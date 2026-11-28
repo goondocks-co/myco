@@ -31,16 +31,20 @@ export function authorizeUrl(config: OwnerConfig, redirectUri: string, state: st
   return url.toString();
 }
 
-/** The access token for a callback code, or null on any failure. */
-export async function exchangeCode(fetchImpl: OutboundFetch, config: OwnerConfig, redirectUri: string, code: string): Promise<string | null> {
+/** Why a code exchange gave no token: GitHub's own error name, or the HTTP status it answered with. */
+export type ExchangeRefusal = { refused: string };
+
+/** The access token for a callback code, or what GitHub answered instead. */
+export async function exchangeCode(fetchImpl: OutboundFetch, config: OwnerConfig, redirectUri: string, code: string): Promise<string | ExchangeRefusal> {
   const response = await fetchImpl(ACCESS_TOKEN, {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     body: JSON.stringify({ client_id: config.clientId, client_secret: config.clientSecret, code, redirect_uri: redirectUri }),
   });
-  if (!response.ok) return null;
-  const body = (await response.json().catch(() => null)) as { access_token?: unknown } | null;
-  return typeof body?.access_token === 'string' && body.access_token.length > 0 ? body.access_token : null;
+  if (!response.ok) return { refused: `http_${response.status}` };
+  const body = (await response.json().catch(() => null)) as { access_token?: unknown; error?: unknown } | null;
+  if (typeof body?.access_token === 'string' && body.access_token.length > 0) return body.access_token;
+  return { refused: typeof body?.error === 'string' && /^[a-z_]{1,64}$/.test(body.error) ? body.error : 'no_token' };
 }
 
 /** The authenticated GitHub identity, or null. */
