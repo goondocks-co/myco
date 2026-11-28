@@ -1046,11 +1046,11 @@ describe('a read of the source database over the operator login', () => {
     ])).rejects.toMatchObject({transient:false});
   });
 
-  it('stops a 7403 that persists at its bound, naming the code, and never reads again past it', async () => {
-    let reads = 0;
+  it('stops a 7403 that persists at its bound, naming the code, after asking for the login again once', async () => {
+    let reads = 0, dropped = 0;
     const fetch = (async () => { reads += 1; return refused(7403); }) as CloudflareFetch;
-    const failure = await queryD1(context(fetch), 'SELECT 1').then(() => null, (error: unknown) => error as { transient: boolean; apiCodes: string[]; message: string });
-    expect(reads).toBe(D1_QUERY_ATTEMPTS);
+    const failure = await queryD1(context(fetch, { login: { ...login, refused: () => { dropped += 1; } } }), 'SELECT 1').then(() => null, (error: unknown) => error as { transient: boolean; apiCodes: string[]; message: string });
+    expect({ reads, dropped }).toEqual({ reads: D1_QUERY_ATTEMPTS, dropped: 1 });
     expect({ transient: failure?.transient, codes: failure?.apiCodes }).toEqual({ transient: true, codes: ['7403'] });
     expect(failure?.message).toContain('[code: 7403]');
   });

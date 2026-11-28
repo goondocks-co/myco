@@ -5,7 +5,7 @@ import { useSetupProgress } from '../../hooks/use-setup-progress';
 import { setupChecks } from '../../lib/setup-progress';
 import { useProjects } from '../../hooks/use-projects';
 import { repositoryNeededWords } from './words';
-import { PEOPLE_PATH, RUNNERS_PATH } from '../../routes/nav';
+import { PEOPLE_PATH, RUNNERS_PATH, SETTINGS_PATH } from '../../routes/nav';
 import type { SetupProgress } from './wire';
 
 const SETUP_COMMAND = 'myco setup';
@@ -41,7 +41,7 @@ export function setupItems(progress: SetupProgress | undefined, admin: boolean, 
       return { id: `repository:${projectId}`, title: words.title, nextAction: words.detail, to: words.action!.to, link: words.action!.label };
     }),
     { id: 'work', title: 'See Myco’s work in the last 31 days',
-      nextAction: <>Myco’s work starts after a live session and a ready runner.</>, to: '/work', link: 'Myco’s work' },
+      nextAction: <>Myco’s work starts a few minutes after a live session, with a ready runner and <strong>Work on its own</strong> turned on in Settings.</>, to: SETTINGS_PATH, link: 'Settings' },
   ] : [items[0]!, { id: 'project-capture', title: 'Connect a project and capture a session',
     nextAction: <>Start a session in your agent in that repository. It connects the project and captures the session.</>, to: '/sessions', link: 'Sessions' }];
   return definitions.map(item => ({ ...item, done: checks[item.id] === true }));
