@@ -166,7 +166,7 @@ const sessionRows = (sqlite: Database) =>
 
 describe('the recall leaves', () => {
   it('defaults the nudge on and carries the injection leaves through', () => {
-    expect(recallLeaves({})).toEqual({ ...ON, injection: { enabled: true, maxPerPrompt: 7 }, instructionsTemplate: '' });
+    expect(recallLeaves({})).toEqual({ ...ON, injection: { enabled: true, maxPerPrompt: 7 }, instructionsTemplate: expect.stringContaining('## Myco-enabled project') });
     expect(recallLeaves({ 'cortex.plans.inject_intent_nudge_on_prompt_submit': false }).planNudge).toBe(false);
     expect(recallLeaves({ 'cortex.plans.inject_intent_nudge_on_prompt_submit': 'yes' }).planNudge).toBe(true);
     expect(recallLeaves({ 'cortex.spores.max_per_prompt': 1 }).injection.maxPerPrompt).toBe(1);
@@ -174,7 +174,7 @@ describe('the recall leaves', () => {
 
   it('starts a session with the template and without any generated artifact', () => {
     expect(recallLeaves({})).toMatchObject({
-      instructionsAtSessionStart: true, instructionsAtSubagentStart: true, instructionsTemplate: '',
+      instructionsAtSessionStart: true, instructionsAtSubagentStart: true, instructionsTemplate: expect.stringContaining('myco_search'),
     });
     expect(recallLeaves({ 'instructions.template': '# hi' }).instructionsTemplate).toBe('# hi');
     expect(recallLeaves({ 'cortex.instructions.inject_on_session_start': false }).instructionsAtSessionStart).toBe(false);

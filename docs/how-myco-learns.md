@@ -51,7 +51,7 @@ Any member can start these tasks without enabling the schedule. The project swit
 
 ## What agents get back
 
-**At session start**, an agent gets the project id and the server's session-start instructions, when **Context for sessions** and the corresponding injection setting are on. These instructions are text an administrator writes, shared across the server's projects.
+**At session start**, an agent gets the project id and the server's session-start instructions, when **Context for sessions** and the corresponding injection setting are on. Myco ships a standard text that tells the agent what Myco is and when to search and save; an administrator can replace it under **Settings › Advanced › What sessions are given**. It is shared across the server's projects.
 
 **With each prompt**, relevant spores and plans can be served within a small shared budget. Myco tracks what that session has already received. A planning prompt can also receive a reminder to save the plan. The controls are under **Settings › Myco’s work › What sessions receive**.
 

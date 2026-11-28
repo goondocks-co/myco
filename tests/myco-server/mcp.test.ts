@@ -32,7 +32,7 @@ import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { uuidv5 } from '@myco-server-worker/hash.js';
 import { PLAN_BODY_CALL, TOOL_DEFINITIONS } from '@myco-server-worker/mcp/definitions.js';
 import { validateInput } from '@myco-server-worker/mcp/validate.js';
-import { NO_INSTRUCTIONS_MESSAGE } from '@myco-server-worker/mcp/tools/cortex.js';
+import { DEFAULT_SESSION_INSTRUCTIONS } from '@myco-server-worker/core/session-instructions.js';
 import { NO_BODY_FOR_GRANT, NO_STATUS_MESSAGE, skillBodyLocation } from '@myco-server-worker/mcp/tools/skills.js';
 import { INSTRUCTIONS_TEMPLATE_LEAF, settingsWriter } from '@myco-server-worker/core/settings.js';
 import { FIRST_MODERN_REVISION, SERVED_PROTOCOL_VERSIONS, SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS_MAX_BYTES } from '@myco-server-worker/mcp/server.js';
@@ -423,11 +423,11 @@ describe('POST /mcp', () => {
     expect((await call(t1.token, 'myco_sessions', { op: 'get', id: 'sess_1', prompt_id: promptId, project: 'proj_2' })).result.ok).toBe(false);
   });
 
-  it('answers the instructions template beside the Project id, and says so when none is written', async () => {
+  it('answers the instructions template beside the Project id: Myco’s own until an owner writes one', async () => {
     const { call, db, t1 } = await setup();
     // The default op: an agent that names none is answered the standing guidance.
     expect((await call(t1.token, 'myco_cortex')).result)
-      .toEqual({ content: NO_INSTRUCTIONS_MESSAGE, project_id: 'proj_1', configured: false });
+      .toEqual({ content: DEFAULT_SESSION_INSTRUCTIONS, project_id: 'proj_1', configured: true });
 
     await settingsWriter(db).setLeaf(INSTRUCTIONS_TEMPLATE_LEAF, '# Keep the plan current.', 'mem_machine_1', 10);
     expect((await call(t1.token, 'myco_cortex', { op: 'instructions' })).result)

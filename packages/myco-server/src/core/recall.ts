@@ -47,6 +47,7 @@ import { BLOCK_JOIN, projectLine, sessionInjectionKind, type SessionContextReque
 import { isHarnessSystemNotification } from '@goondocks/myco-shared/capture-rules';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { sessionAgent } from '../db/documents/turn-catalog.js';
+import { DEFAULT_SESSION_INSTRUCTIONS } from './session-instructions.js';
 import { promptKeyHash, type DeliveredSessionRecord } from '@goondocks/myco-shared/prompt-identity';
 
 /** The most text one prompt is served. A part that would cross it is dropped whole. */
@@ -100,7 +101,7 @@ export interface RecallLeaves {
   planNudge: boolean;
   instructionsAtSessionStart: boolean;
   instructionsAtSubagentStart: boolean;
-  /** The Deployment's session-start text, empty where none is written. */
+  /** The Deployment's session-start text: the owner's, or Myco's own where none is stored. */
   instructionsTemplate: string;
 }
 
@@ -114,7 +115,7 @@ export function recallLeaves(leaves: Record<string, unknown>): RecallLeaves {
     planNudge: bool(leaves[PLAN_NUDGE_LEAF], PLAN_NUDGE_DEFAULT),
     instructionsAtSessionStart: bool(leaves[INSTRUCTIONS_START_LEAF], INSTRUCTIONS_START_DEFAULT),
     instructionsAtSubagentStart: bool(leaves[INSTRUCTIONS_SUBAGENT_LEAF], INSTRUCTIONS_SUBAGENT_DEFAULT),
-    instructionsTemplate: typeof template === 'string' ? template : '',
+    instructionsTemplate: typeof template === 'string' ? template : DEFAULT_SESSION_INSTRUCTIONS,
   };
 }
 
