@@ -865,6 +865,8 @@ async function queryD1Answers(context: D1QueryContext, request: { sql: string; p
         attempt -= 1;
         continue;
       }
+      // D1 answers 7403 in passing and also for a login that expired after it was asked for, so the next read asks for the login again.
+      if (codes.includes('7403') && !refreshed) { refreshed = true; context.login.refused(used); }
       const transient = !refusedLogin && (transientStatus(response.status) || codes.some((code) => transientApiCode(code)));
       failure = new ObjectReadError(`D1 did not answer the read (HTTP ${response.status}${codes.map((c) => ` [code: ${c}]`).join('')}${said === '' ? '' : `: ${redacted(said)}`})`,
         { transient, apiCodes: codes });

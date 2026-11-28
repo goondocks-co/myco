@@ -169,6 +169,8 @@ export function manifestPage(manifest: GitHubAppManifest, action: string): strin
   ].join('\n');
 }
 
+/** GitHub drops a submitted registration when it first asks the person to confirm who they are. */
+const MANIFEST_LOST = 'If GitHub asks you to confirm your identity and then shows an empty "Create GitHub App" form, it dropped the registration: run the command again and it goes through.';
 const DONE_PAGE = '<!doctype html><meta charset="utf-8"><title>Received</title><body style="font-family:system-ui;margin:3rem auto;max-width:36rem"><h1>Received.</h1><p>Return to the terminal; it reports what GitHub answered and installs the credentials.</p>';
 const NOT_FOUND_PAGE = '<!doctype html><meta charset="utf-8"><title>Not found</title>';
 const OPENED_ONCE_PAGE = '<!doctype html><meta charset="utf-8"><title>Already opened</title><body style="font-family:system-ui;margin:3rem auto;max-width:36rem"><h1>This page was already opened once.</h1><p>Run the command again for a fresh one.</p>';
@@ -538,7 +540,7 @@ async function registerWithInstaller(options: RegisterOptions, install: (app: Si
       openingReported = true;
       log(line);
     };
-    const reportOpened = () => reportOpening('Opened the GitHub App registration page in your browser. The link is single-use. Run the command again for a new one.');
+    const reportOpened = () => reportOpening(`Opened the GitHub App registration page in your browser. The link is single-use. Run the command again for a new one. ${MANIFEST_LOST}`);
     let callbackTaken = false;
     let manifest: GitHubAppManifest | null = null;
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -575,7 +577,7 @@ async function registerWithInstaller(options: RegisterOptions, install: (app: Si
       res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
       res.end(NOT_FOUND_PAGE);
     });
-    const timer = setTimeout(() => finish(new RegistrationRefused(`no registration arrived within ${Math.round((options.timeoutMs ?? REGISTRATION_TIMEOUT_MS) / 60_000)} minutes`)), options.timeoutMs ?? REGISTRATION_TIMEOUT_MS);
+    const timer = setTimeout(() => finish(new RegistrationRefused(`no registration arrived within ${Math.round((options.timeoutMs ?? REGISTRATION_TIMEOUT_MS) / 60_000)} minutes. ${MANIFEST_LOST}`)), options.timeoutMs ?? REGISTRATION_TIMEOUT_MS);
     let settled = false;
     function finish(err: Error | null, value?: RegisteredApp): void {
       if (settled) return;
@@ -592,7 +594,7 @@ async function registerWithInstaller(options: RegisterOptions, install: (app: Si
       const local = `http://${LOOPBACK}:${address.port}`;
       manifest = manifestFor({ url: options.url, name, redirectUrl: `${local}/callback` });
       const page = `${local}${formPath}`;
-      const manual = () => reportOpening(`Open this page in your browser to register the app:\n  ${page}`);
+      const manual = () => reportOpening(`Open this page in your browser to register the app:\n  ${page}\nThe link is single-use. ${MANIFEST_LOST}`);
       Promise.resolve().then(() => options.openUrl ? options.openUrl(page) : false)
         .then(opened => { if (opened === false) manual(); else reportOpened(); }, manual);
     });
