@@ -287,12 +287,12 @@ describe('the instructions template leaf', () => {
       const answered = await w.setLeaf(INSTRUCTIONS_TEMPLATE_LEAF, value, 'member_1', NOW);
       expect({ value, applied: answered.applied }).toEqual({ value, applied: false });
     }
-    expect(await instructionsTemplate(db)).toBe('');
+    expect(await instructionsTemplate(db)).toStartWith('## Myco-enabled project');
   });
 
-  it('answers empty where the Deployment has written none', async () => {
+  it('answers Myco’s own text where the Deployment has written none', async () => {
     const { db } = rig();
-    expect(await instructionsTemplate(db)).toBe('');
+    expect(await instructionsTemplate(db)).toStartWith('## Myco-enabled project');
   });
 
   it('refuses a value that breaks a live leaf\'s rule, storing nothing', async () => {

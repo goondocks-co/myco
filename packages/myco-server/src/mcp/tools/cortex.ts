@@ -32,7 +32,7 @@ import { snake } from '../shape.js';
 const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** The answer when a Deployment holds no template; an empty answer would read as a failure to retrieve one. */
-export const NO_INSTRUCTIONS_MESSAGE = 'This Deployment has no session-start instructions. An owner writes them under Settings.';
+export const NO_INSTRUCTIONS_MESSAGE = 'This Deployment’s owner left its session-start instructions empty. An owner writes them under Settings.';
 
 interface InstructionsResult {
   content: string;

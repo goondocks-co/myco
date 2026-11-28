@@ -51,7 +51,7 @@ export function effectiveWords(field: LeafField, row: LeafRow | undefined, name:
   const sources = { configured: 'stored value', default: 'server default', 'task-override': 'per-task override', platform: 'platform', derived: 'built into Myco', unset: 'not set', invalid: 'stored value does not apply', 'member-cache': 'confirmed by the machine' };
   const inactive = row.state === 'inactive';
   const verb = field.kind === 'toggle' ? `${inactive ? 'this' : 'This'} setting is` : 'Myco uses';
-  const active = row.state === 'unknown' ? 'The effective value is not known.' : `${inactive ? 'When active, ' : ''}${verb} ${valueWords(field, row.effective)} (${sources[row.source]}).`;
+  const active = row.state === 'unknown' ? 'The effective value is not known.' : `${inactive ? 'When active, ' : ''}${verb} ${field.kind === 'textarea' && typeof row.effective === 'string' && row.effective !== '' ? 'the text shown' : valueWords(field, row.effective)} (${sources[row.source]}).`;
   return [active, row.reason, row.configured ? `It was ${savedWords(row, name).replace(/^Saved/, 'saved')}.` : null].filter(Boolean).join(' ');
 }
 

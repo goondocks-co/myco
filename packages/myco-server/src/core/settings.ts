@@ -21,6 +21,7 @@ import {
 } from './embedding/policy.js';
 import { readSwitch } from './embedding/switch-store.js';
 import { SWITCH_STANDS_SQL, heldModels } from '../db/embeddings/switch.js';
+import { DEFAULT_SESSION_INSTRUCTIONS } from './session-instructions.js';
 
 /**
  * Deployment Settings: one operation every write goes through.
@@ -445,10 +446,10 @@ export function leafRuleViolation(spec: LeafSpec, value: unknown, previous?: unk
   return bytes > spec.maxBytes ? `expected at most ${spec.maxBytes} bytes, got ${bytes}` : null;
 }
 
-/** The Deployment's session-start instructions, empty where none is written. */
+/** The Deployment's session-start instructions: the owner's text, or Myco's own where none is stored. */
 export async function instructionsTemplate(db: RelationalStore): Promise<string> {
   const raw = (await leafValues(db, [INSTRUCTIONS_TEMPLATE_LEAF])).get(INSTRUCTIONS_TEMPLATE_LEAF);
-  if (raw === undefined) return '';
+  if (raw === undefined) return DEFAULT_SESSION_INSTRUCTIONS;
   try {
     const parsed: unknown = JSON.parse(raw);
     return typeof parsed === 'string' ? parsed : '';

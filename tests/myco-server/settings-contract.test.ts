@@ -207,7 +207,7 @@ async function titlesQuietSession(r: Rig): Promise<number> {
 const mapSchedule = async (r: Rig) => scheduledTasks((await scheduleLeaves(r.env)).overrides).find((t) => t.task === MAP_TASK)?.schedule ?? null;
 const sessionParts = async (r: Rig, kind: 'start' | 'subagent') =>
   (await composeSessionContext(r.env.db, { projectId: 'proj_1' }, await readRecallLeaves(r.env.db), true,
-    { kind, sessionId: `s_${crypto.randomUUID()}`, agentId: 'sub', now: NOW }, { preview: true })).parts.map((p) => p.kind);
+    { kind, sessionId: `s_${crypto.randomUUID()}`, agentId: 'sub', now: NOW }, { preview: true })).context;
 const promptSkips = async (r: Rig, text: string) =>
   (await composePromptContext(r.env.db, { projectId: 'proj_1' }, await readRecallLeaves(r.env.db), true,
     ((sessionId) => ({ sessionId, admission: sessionWriteAdmission({ projectId: 'proj_1', machineId: 'machine_1' }, sessionId), promptId: 'p', text, now: NOW }))(`s_${crypto.randomUUID()}`))).skipped.concat();
