@@ -54,11 +54,11 @@ describe('github oauth', () => {
     expect(new URL(String((calls[0] as unknown as Request).url ?? calls[0])).host).toBe('github.com');
   });
 
-  it('returns null when the exchange fails or answers no token', async () => {
+  it('answers what GitHub said when the exchange fails or answers no token', async () => {
     const failing = async () => Response.json({ error: 'bad_verification_code' }, { status: 200 });
-    expect(await exchangeCode(failing as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toBeNull();
+    expect(await exchangeCode(failing as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'bad_verification_code' });
     const http500 = async () => new Response('nope', { status: 500 });
-    expect(await exchangeCode(http500 as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toBeNull();
+    expect(await exchangeCode(http500 as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'http_500' });
   });
 
   it('reads the numeric account id, not the login', async () => {

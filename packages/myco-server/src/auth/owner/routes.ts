@@ -1,4 +1,5 @@
-import { SIGN_IN_RESTART } from '@goondocks/myco-shared/setup-guidance';
+import { SIGN_IN_REFUSED_BY_GITHUB, SIGN_IN_RESTART } from '@goondocks/myco-shared/setup-guidance';
+import { emit } from '../../telemetry.js';
 import type { AuthContext } from '../../context.js';
 import { setCookie, signPayload, verifyPayload, signSession, SESSION_TTL_MS } from './cookie.js';
 import { authorizeUrl, exchangeCode, fetchIdentity, OAUTH_STATE_COOKIE, OAUTH_STATE_TTL_SECONDS, OAUTH_STATE_TYP, type OAuthState } from './github.js';
@@ -8,8 +9,9 @@ const redirectUriFor = (origin: string): string => `${origin}/auth/callback`;
 const stateCookie = (state: string, maxAge: number): string =>
   `${OAUTH_STATE_COOKIE}=${state}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 
-function restartSignIn(): Response {
-  const { title, reason } = SIGN_IN_RESTART;
+function restartSignIn(refused?: string): Response {
+  const { title } = SIGN_IN_RESTART;
+  const reason = refused === undefined ? SIGN_IN_RESTART.reason : SIGN_IN_REFUSED_BY_GITHUB(refused);
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>:root{color-scheme:light dark}body{font:1.1rem system-ui;max-width:40rem;margin:15vh auto;padding:1.5rem}</style><main><h1>${title}</h1><p>${reason}</p></main></html>`,
     { status: 400, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': stateCookie('', 0) } },
@@ -42,7 +44,10 @@ export async function handleCallback(request: Request, ctx: AuthContext): Promis
     return restartSignIn();
   }
   const accessToken = await exchangeCode(ctx.fetchImpl, ctx.config, redirectUriFor(ctx.origin), code);
-  if (accessToken === null) return restartSignIn();
+  if (typeof accessToken !== 'string') {
+    emit({ kind: 'sign_in_exchange_refused', github: accessToken.refused });
+    return restartSignIn(accessToken.refused);
+  }
   const identity = await fetchIdentity(ctx.fetchImpl, accessToken);
   if (identity === null) return new Response(null, { status: 403, headers: { 'set-cookie': stateCookie('', 0) } });
   // The session names the account; whether that account is a member is decided on every request it makes.
