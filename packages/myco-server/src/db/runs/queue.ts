@@ -120,9 +120,10 @@ export async function readTaskBudgetHolds(db: RelationalStore): Promise<BudgetHo
   }) : null };
 }
 
+/** Reads queued runs only: CROSS JOIN fixes the queue as the outer loop whatever the planner knows of run history. */
 const queuedRuns = read<[string, number], QueuedRunRef>({ name: 'runs.queuedAcrossProjects', sql: `SELECT r.project_id AS projectId,r.id,r.task,r.queued_at AS queuedAt,
   ${taskHoldSql('d.source_hold', 'd.origin')} AS heldBy,r.dispatch_spec AS dispatchSpec,r.dispatched_by AS dispatchedBy,d.origin,${contextValue(BUDGET_QUOTE_USD_KEY)} AS budgetQuoteUsd
-  FROM task_due d JOIN agent_runs r ON r.project_id=d.project_id AND r.id=d.run_id
+  FROM task_due d CROSS JOIN agent_runs r ON r.project_id=d.project_id AND r.id=d.run_id
   WHERE r.runner_fallback_from IS NOT NULL OR d.origin<>'automatic' OR r.task IS NULL OR d.task NOT IN (SELECT value FROM json_each(?1))
   ORDER BY d.queued_at,d.run_id,d.project_id LIMIT ?2` });
 export async function listQueuedAcrossProjects(db: RelationalStore, limit: number, excludeAutomaticTasks: readonly string[] = []): Promise<QueuedRunRef[]> {
