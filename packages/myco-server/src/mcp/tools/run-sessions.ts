@@ -29,7 +29,6 @@ import { SUMMARY_MAX_CHARS, TITLE_MAX_CHARS, titlingParamsOf } from '../../core/
 import { singleTurnMaterial } from '../../content/single-turn-material.js';
 import { preview } from '../../core/run-material.js';
 import { TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
-import { emit } from '../../telemetry.js';
 import { assertSessionMaterialReady } from '../../db/sessions/material.js';
 import { noteRunReads, runOf, type ToolContext } from '../context.js';
 import type { ToolInput } from '../validate.js';
@@ -113,7 +112,6 @@ export async function handleRunSessions(input: ToolInput, ctx: ToolContext): Pro
     mode: params.mode === 'claim' ? 'first' : 'overwrite', by: params.by ?? null, snapshot, attribution });
   if (!written) await assertSessionMaterialReady(db, ctx.projectId, sessionId);
   if (written) {
-    emit({ kind: 'session_titled', projectId: ctx.projectId, sessionId, mode: params.mode, runId: run.runId });
   }
   return { session_id: sessionId, written };
 }

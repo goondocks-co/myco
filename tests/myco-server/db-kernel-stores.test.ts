@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { assertion, commit, commitAfter, commitNamed, first, read, refusalCode, refusalDetail, refused, rows, write, type RefusalCode } from '@myco-server-worker/db/index.js';
+import { assertion, commit, commitAfter, commitNamed, first, read, refusalCode, refusalDetail, refused, rows, write, HEAVY_BATCH_ROWS_READ, type RefusalCode } from '@myco-server-worker/db/index.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import * as telemetry from '@myco-server-worker/telemetry.js';
@@ -165,13 +165,18 @@ describe.each([['native'], ['D1']])('kernel executors on %s', target => {
     expect(refused(missing, STALE)).toBe(false);
   });
 
-  it('names every statement of a keyed commit in telemetry', async () => {
-    const db = store();
-    await reset(db);
+  it('names every statement of a heavy keyed commit in telemetry', async () => {
+    const plain = store();
+    await reset(plain);
+    const db: RelationalStore = {
+      prepare: text => plain.prepare(text),
+      batch: async statements => (await plain.batch(statements)).map(result => ({ ...result, meta: { ...result.meta, rows_read: HEAVY_BATCH_ROWS_READ } })),
+    };
     const emit = spyOn(telemetry, 'emit');
     try {
       await commitNamed(db, { guard: present.bind('a'), raised: bump.bind('a') });
       await first(db, one.bind('a'));
+      await first(plain, one.bind('a'));
       const named = emit.mock.calls.flatMap(([event]) => event.kind === 'db_batch' ? [(event.statements as { statement: string }[]).map(item => item.statement)] : []);
       expect(named).toEqual([['kernelStores.present', 'kernelStores.bump'], ['kernelStores.one']]);
     } finally { emit.mockRestore(); }

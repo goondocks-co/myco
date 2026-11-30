@@ -392,7 +392,6 @@ export async function enqueueDispatch(env: ServerEnv, prepared: PreparedDispatch
     }
     throw new Error('run id already taken');
   }
-  emit({ kind: 'harness_queued', runId, task: prepared.task, projectId: prepared.projectId, actor: spec.actor, heldBy: held });
   try { await env.wake?.(); } catch { /* the clock's floor still wakes the Deployment */ }
   return { runId, task: prepared.task, projectId: prepared.projectId, heldBy: held };
 }
@@ -488,7 +487,6 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
     const built = await buildTaskInput(env, queued.task, queued.projectId, now, { runId: queued.id, fresh: stored.options?.fresh === true, params: stored.params });
     if (built !== null && built.unchanged) {
       await endQueuedRun(env, scope, queued, now, { skipped: INPUT_UNCHANGED });
-      emit({ kind: 'task_skipped', task: queued.task, projectId: queued.projectId, skip: INPUT_UNCHANGED });
       continue;
     }
     const rebuilt: Pick<LaunchSpec, 'instruction' | 'inputHash' | 'counts'> = built === null || built.unchanged
@@ -661,7 +659,6 @@ export async function launchDispatch(env: ServerEnv, prepared: PreparedDispatch,
   const provider = prepared.providerType ?? 'unknown';
   const landed = async (options: { retire?: string | null } = {}): Promise<Launched> => {
     if (options.retire !== minted.tokenId) await retireDispatchCredential(env, options.retire ?? null, now);
-    emit({ kind: 'harness_dispatch', runId, task: prepared.task, projectId: prepared.projectId, actor: spec.actor });
     try { await env.wake?.(); } catch { /* the clock's floor still wakes the Deployment */ }
     return { runId, task: prepared.task, projectId: prepared.projectId, timeoutSeconds, provider };
   };
@@ -928,7 +925,6 @@ export async function claimNextRun(
   };
   const skipCandidate = async (row: ClaimCandidate, skip: string): Promise<void> => {
     await endQueuedRun(env, { projectId: row.projectId }, row, worker.now, { skipped: skip });
-    emit({ kind: 'task_skipped', task: row.task, projectId: row.projectId, skip });
   };
   let candidate = await next();
   let chosen: SelectedExecution | null = null;
@@ -1014,7 +1010,6 @@ export async function claimNextRun(
   if (built === null && builder?.emptySkip !== undefined) return skipRefused(builder.emptySkip);
   if (built !== null && built.unchanged) {
     await endQueuedRun(env, scope, { id: candidate.id }, worker.now, { skipped: INPUT_UNCHANGED });
-    emit({ kind: 'task_skipped', task: candidate.task, projectId: candidate.projectId, skip: INPUT_UNCHANGED });
     return { claimed: false, reason: 'no_work' };
   }
   // A run with nothing to say to its harness is ended here, before anything is
@@ -1023,7 +1018,6 @@ export async function claimNextRun(
   const instruction = instructionFor(built, candidate.instruction, builder !== null || pulledRetry !== null);
   if (instruction === null) {
     await endQueuedRun(env, scope, { id: candidate.id }, worker.now, { failed: uninstructedError(candidate.task), errorCode: 'task_start_failed' });
-    emit({ kind: 'task_skipped', task: candidate.task, projectId: candidate.projectId, skip: 'uninstructed' });
     // The next row is taken now; a worker told `no_work` sleeps a poll interval per such row.
     return claimNextRun(env, worker);
   }
@@ -1056,7 +1050,6 @@ export async function claimNextRun(
   }
 
   if(claimed===null || minted===undefined) throw new Error('A claimed run requires its issued credential');
-  emit({ kind: 'worker_claimed', runId: row.id, task: row.task, projectId: row.projectId, harness, ...workerTelemetry(worker.principal) });
   return {
     claimed: true,
     run: {
@@ -1142,7 +1135,6 @@ async function pullAtClaim(
       if (await queuedAdmissible(env.db, queues, limits, worker.now)) return 'queued';
       continue;
     }
-    emit({ kind: 'worker_claimed', runId: claimed.row.id, task: claimed.row.task, projectId: claimed.row.projectId, harness: chosen.harness, ...workerTelemetry(worker.principal) });
     return {
       claimed: true,
       run: {
@@ -1212,7 +1204,6 @@ export async function endLeasedRun(
     emit({ kind: 'run_postcondition_unmet', runId: run.runId, projectId: run.projectId, task: row.task, reported: run.status, unmet, ...workerTelemetry(worker.principal) });
   }
   emitLateHarnessError(run.projectId, row, context);
-  emit({ kind: 'worker_ended', runId: run.runId, projectId: run.projectId, status, ...workerTelemetry(worker.principal) });
   return { ended: true, status };
 }
 

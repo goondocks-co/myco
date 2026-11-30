@@ -171,10 +171,8 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
       // A limit holds the run in the queue; the claim stands, and the run's own window opens when it launches.
       const dispatched = await dispatchPrepared(env, prepared.prepared, spec, now, opts.ceiling === undefined ? {} : { ceiling: opts.ceiling });
       if (dispatched.queued) {
-        emit({ kind: 'session_title_queued', projectId, sessionId, mode, runId: dispatched.runId, heldBy: dispatched.heldBy });
         return { outcome: 'queued', runId: dispatched.runId };
       }
-      emit({ kind: 'session_title_dispatched', projectId, sessionId, mode, runId: dispatched.runId });
       return { outcome: 'dispatched', runId: dispatched.runId };
     } catch (error) {
       // A launch the runtime refused, or a write the ceiling refused: the session keeps its own attempt, and an owner may ask again at once.

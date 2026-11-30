@@ -150,8 +150,6 @@ describe('titleSession', () => {
       .toEqual({ status: 'queued', task: 'title-summary', agent: 'myco-agent', held: 'worker', credential: null, provider: null, model: null });
     // The launch the dispatch asked for rides the row: where the run calls back, who it is attributed to, its bound, and the task's parameters.
     expect(JSON.parse(run.dispatch_spec ?? 'null')).toEqual({ serverUrl: ORIGIN, actor: 'deployment', timeoutSeconds: TITLING_RUN_TIMEOUT_SECONDS, params: { session_id: 's1', mode: 'claim' } });
-    expect(logged.some((l) => l.includes('session_title_queued'))).toBe(true);
-    expect(logged.some((l) => l.includes('harness_queued'))).toBe(true);
 
     expect((await h.title('s1')).outcome).toBe('already');
     expect(h.runRows()).toHaveLength(1);

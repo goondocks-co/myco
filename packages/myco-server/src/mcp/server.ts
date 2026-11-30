@@ -405,7 +405,7 @@ export function createProtocolServer(ctx: ProtocolContext, version: string, onFa
       answered = { tool: admitted?.tool ?? name, ...(admitted === null ? {} : { op: admitted.op }), result: { ok: false, code: failure.code, error: failure.message } };
     }
     const refusal = refusalOf(answered.result);
-    emit({ kind: 'mcp_tool', tool: answered.tool, ...(answered.op === undefined ? {} : { op: answered.op }), status: refusal?.code ?? 'ok', ...principalFields(ctx) });
+    if (refusal !== null) emit({ kind: 'mcp_tool', tool: answered.tool, ...(answered.op === undefined ? {} : { op: answered.op }), status: refusal.code, ...principalFields(ctx) });
     if (answered.op !== undefined && ctx.projectId !== null) {
       await recordRunToolCall(ctx, { tool: answered.tool, op: answered.op, durationMs: Date.now() - began, ...(refusal === null ? {} : { failure: refusal }) });
     }
