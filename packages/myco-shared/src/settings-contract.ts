@@ -75,12 +75,14 @@ export interface QuickJobsModelOption {
 /**
  * The Workers AI models the included answerer may use, the default first. Each answered the production titling request
  * with schema-valid JSON in at least nine of ten measured calls (2026-11-30); prices follow `QUICK_JOBS_CATALOGUE_SOURCE`.
- * Mistral Small leads: every call valid, a median near 4 s, and none near the direct title budget. The gpt-oss models
- * write richer titles and run slower; gpt-oss-20b was the default before and ran past the budget in measured calls.
+ * Llama 3.3 70B fast leads: every measured call valid and between 2.6 s and 5.1 s across three sittings, the steadiest
+ * by far. Mistral Small led first and was withdrawn the same day: on a live Deployment it timed out at the direct title
+ * budget in five of six runs, and probes took 7 s to 28 s for about 100 tokens. The gpt-oss models write richer titles
+ * and run slower; gpt-oss-20b was the default before and ran past the budget in measured calls.
  */
 export const QUICK_JOBS_MODELS: readonly QuickJobsModelOption[] = [
-  { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', usdPerMillionInput: 0.351, usdPerMillionOutput: 0.555 },
   { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', usdPerMillionInput: 0.293, usdPerMillionOutput: 2.253 },
+  { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', usdPerMillionInput: 0.351, usdPerMillionOutput: 0.555 },
   { id: '@cf/openai/gpt-oss-120b', usdPerMillionInput: 0.35, usdPerMillionOutput: 0.75 },
   { id: '@cf/openai/gpt-oss-20b', usdPerMillionInput: 0.2, usdPerMillionOutput: 0.3 },
 ];
