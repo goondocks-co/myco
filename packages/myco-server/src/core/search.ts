@@ -85,9 +85,21 @@ interface WordSearch {
 /** A word search with the binding its cursors carry and the page input its rankings feed. */
 interface Walk extends WordSearch { binding: string; input: (scores: ReadonlyMap<number, number> | null) => PageInput }
 
+/** An empty first page of a match-all search of several words names the searched-word count and the next call. */
+function emptyMatchNote(request: SearchRequest, answer: WordAnswer): string | undefined {
+  if (request.cursor !== null || request.match !== 'all' || request.frequencies === undefined) return;
+  const searched = request.terms.length;
+  if (answer.hits.length > 0 || answer.nextCursor !== null || searched < 2) return;
+  return `No record holds all ${searched} searched words. Next call: myco_search with the same query and match: "any", or one subject per search.`;
+}
+
 async function wordSearch(search: WordSearch): Promise<WordAnswer> {
   const answer = await wordSearchPage(search);
-  return { ...answer, ...(search.request.wordTruncation === undefined ? {} : { wordTruncation: search.request.wordTruncation }) };
+  const note = emptyMatchNote(search.request, answer);
+  return {
+    ...answer, ...(search.request.wordTruncation === undefined ? {} : { wordTruncation: search.request.wordTruncation }),
+    ...(note === undefined ? {} : { note }),
+  };
 }
 
 async function wordSearchPage(search: WordSearch): Promise<WordAnswer> {

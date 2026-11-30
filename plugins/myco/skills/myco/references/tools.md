@@ -6,6 +6,8 @@ Eight tools. Every one takes `project` — a project id or the repository's git 
 
 One argument that matters: `query`. Returns ranked hits across spores, sessions and plans, each with an id and a one-line preview.
 
+Search one subject per search, as a plain question or a short phrase; several subjects are several searches.
+
 The preview is for choosing. Fetch the hit in full with the tool that owns it.
 
 ## myco_cortex
