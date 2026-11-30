@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import type { QuickJobs as QuickJobsFact, QuickJobsAnswerer } from '@goondocks/myco-shared/settings-contract';
+import type { QuickJobs as QuickJobsFact, QuickJobsAnswerer, QuickJobsModelOption } from '@goondocks/myco-shared/settings-contract';
 import { Button, Select } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
 import { settingsRefusalText, useSecrets, useSettingsActions } from '../../../hooks/use-settings';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import type { LeafGroup } from './catalogue';
+import { shortModel } from './EmbeddingSwitch';
 import { KeyDialog } from './KeyDialog';
 import { LeafControl } from './LeafControl';
 import type { LeafRow } from './wire';
@@ -28,6 +29,16 @@ const ANSWERERS: Readonly<Record<QuickJobsAnswerer, { label: string; help: strin
   },
 };
 
+/** The leaf that names the included model. */
+const MODEL_LEAF = 'single_turn.model';
+
+/** One included model as the choice lists it: its name and what Cloudflare charges for it. */
+const modelOption = (option: QuickJobsModelOption, defaultModel: string) => ({
+  value: option.id,
+  label: `${shortModel(option.id)}${option.id === defaultModel ? ' (default)' : ''} · $${option.usdPerMillionInput} in, $${option.usdPerMillionOutput} out per million tokens`,
+  short: shortModel(option.id),
+});
+
 /**
  * Quick jobs: who answers session titles and summaries. One choice among the answerers this server offers; the words
  * under it say what that choice costs and needs, and the fields only an address uses appear only for it. The server
@@ -41,7 +52,8 @@ export function QuickJobs({ group, rows, fact }: { group: LeafGroup; rows: Reado
   const [error, setError] = useState<string | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
   const shown = chosen ?? fact.answeredBy;
-  const pending = actions.clearQuickJobsAddress.isPending;
+  const pending = actions.clearQuickJobsAddress.isPending || actions.setLeaf.isPending || actions.resetLeaf.isPending;
+  const included = fact.answeredBy === 'included' && shown === 'included' ? fact.included : undefined;
   const key = secrets.data?.secrets.find((secret) => secret.name === ADDRESS_KEY);
 
   /** Removes the address and its model in one write, so the server's own answerer takes quick jobs. */
@@ -53,6 +65,15 @@ export function QuickJobs({ group, rows, fact }: { group: LeafGroup; rows: Reado
       onSuccess: () => setChosen(null),
       onError: (failure) => { setChosen(null); setError(settingsRefusalText(failure)); },
     });
+  };
+
+  /** Stores the chosen model; choosing the default removes the stored one, so the default follows Myco's releases. */
+  const chooseModel = (model: string) => {
+    if (included === undefined || model === included.model) return;
+    setError(null);
+    const done = { onError: (failure: unknown) => setError(settingsRefusalText(failure)) };
+    if (model === included.defaultModel && rows.get(MODEL_LEAF)?.configured === true) actions.resetLeaf.mutate({ leaf: MODEL_LEAF }, done);
+    else actions.setLeaf.mutate({ leaf: MODEL_LEAF, value: model }, done);
   };
 
   const status = error ?? (shown !== fact.answeredBy
@@ -82,6 +103,27 @@ export function QuickJobs({ group, rows, fact }: { group: LeafGroup; rows: Reado
             />
           )}
         />
+        {included !== undefined && (
+          <SettingRow
+            stacked
+            setting="quick-jobs-model"
+            label="Cloudflare model"
+            htmlFor="quick-jobs-model"
+            note="Titles and summaries use this Cloudflare model, billed to your Cloudflare account at the price shown."
+            control={(
+              <Select
+                id="quick-jobs-model"
+                label="Cloudflare model"
+                wrap
+                className="max-w-measure"
+                value={included.model}
+                disabled={!admin || pending}
+                options={included.models.map((option) => modelOption(option, included.defaultModel))}
+                onValueChange={chooseModel}
+              />
+            )}
+          />
+        )}
         {shown === 'address' && <>
           {group.leaves.map((field) => <LeafControl key={field.leaf} field={field} row={rows.get(field.leaf)} />)}
           <SettingRow
