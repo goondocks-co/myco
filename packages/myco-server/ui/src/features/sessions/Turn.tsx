@@ -386,7 +386,7 @@ function Contribution({ label }: { label: string }) {
 const SKIP_WORDS: Record<string, string> = {
   capability: 'Project context is turned off', notification: 'This prompt is a task notification', repeat: 'Context already prepared',
   'spores:disabled': 'Spore suggestions are turned off', 'spores:short_prompt': 'Prompt too short to match',
-  'spores:empty': 'No relevant memories found', 'spores:repeat': 'Relevant memories already served',
+  'spores:empty': 'No relevant memories found', 'spores:too_few_calibrated': 'Too few memories yet to judge relevance', 'spores:repeat': 'Relevant memories already served',
   'spores:zero_max': 'Memory limit is zero', 'spores:capability': 'Project context is turned off',
   'spores:no_semantic': 'Memory search is not configured', 'spores:provider_unavailable': 'Memory search is unavailable',
   'plan-nudge:off': 'Plan reminder is turned off', 'plan-nudge:no_intent': 'No planning request',

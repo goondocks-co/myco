@@ -23,7 +23,8 @@
 import type { RelationalStore } from './adapters.js';
 import { decodeCursor, encodeCursor, MAX_PAGE, type ProjectSet, type ReadScope } from '../read/scope.js';
 import { decodeProjectCursor, encodeProjectCursor } from '../read/project-cursor.js';
-import { readSporePage, type SporeBrowseFilters, type SporePageKey } from '../db/spores/browse.js';
+import { countEmbeddedCurrentSpores, readSporePage, type SporeBrowseFilters, type SporePageKey } from '../db/spores/browse.js';
+import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 import { SPORE_DAY_MS, sporeTotal, sporeTotalAndFacets, utcDays, type SporeCountFilters, type SporeFacetCounts } from '../db/spores/counts.js';
 import { readOriginPage, type OriginFilter } from '../db/spores/origins.js';
 import { listSupersedingSporeIdsOf } from '../db/spores/edges.js';
@@ -243,20 +244,24 @@ export async function listSporeOriginPage(db: RelationalStore, scope: ReadScope,
 /**
  * One page of the spores of every Project in the set, newest first, then by id and Project, with the cursor after its
  * last row. The first page also carries `facets` where a counter answers the filters: each type's count over the named
- * Projects whatever type is chosen, and each visible Project's count whatever Projects are named. Null for a cursor this
- * list did not issue.
+ * Projects whatever type is chosen, and each visible Project's count whatever Projects are named. The first page of one
+ * Project also carries `promptMemory`: how many of its current spores hold a vector, counted up to the minimum prompt-time
+ * memory needs before it attaches any, and that minimum. Null for a cursor this list did not issue.
  */
 export async function listSporePageAcross(db: RelationalStore, set: ProjectSet, o: ListSporesOptions = {}):
-  Promise<(SporeListPage<SporeAcrossRow> & { facets?: SporeFacets }) | null> {
+  Promise<(SporeListPage<SporeAcrossRow> & { facets?: SporeFacets; promptMemory?: PromptMemoryReadiness }) | null> {
   const after = o.cursor === undefined ? null : decodeProjectCursor(o.cursor);
   if (o.cursor !== undefined && after === null) return null;
   const limit = limitOf(o.limit);
   const count = counted(o);
-  const [rows, first, later] = await Promise.all([
+  const only = after === null && !set.all && set.projectIds.length === 1 ? set.projectIds[0]! : null;
+  const [rows, first, later, embedded] = await Promise.all([
     readSporePage(db, { scope: set, filters: filtersOf(o), after, limit }),
     count === null || after !== null ? null : sporeTotalAndFacets(db, set, count),
     count === null || after === null ? null : sporeTotal(db, set, count),
+    only === null ? null : countEmbeddedCurrentSpores(db, only, SPORE_MIN_CALIBRATION),
   ]);
+  const promptMemory = embedded === null ? null : { spores: embedded, minimum: SPORE_MIN_CALIBRATION };
   const shown = (await listed(db, rows.slice(0, limit), row => String(row.projectId))) as unknown as SporeAcrossRow[];
   const hasMore = rows.length > limit;
   const last = shown.at(-1);
@@ -265,6 +270,9 @@ export async function listSporePageAcross(db: RelationalStore, set: ProjectSet, 
   return {
     rows: shown, hasMore,
     cursor: hasMore && last !== undefined ? encodeProjectCursor({ createdAt: last.createdAt, projectId: last.projectId, id: last.id }) : null,
-    ...totals, ...windowField(o),
+    ...totals, ...windowField(o), ...(promptMemory === null ? {} : { promptMemory }),
   };
 }
+
+/** A Project's current spores that hold a vector, counted no further than `minimum`, the count prompt-time memory needs before it attaches any. */
+export interface PromptMemoryReadiness { spores: number; minimum: number }

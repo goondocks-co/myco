@@ -15,7 +15,7 @@ import { type SporeRow } from './spores.js';
 import { listSporesByIds } from '../db/spores/records.js';
 import { plans_getPlan as getPlan, type plans_ProjectPlanSummary as PlanRow } from '../read/catalog/plans.js';
 import type { ReadScope } from '../read/scope.js';
-import { distributionStats, PLAN_MIN_CALIBRATION, selectRelevantPlans, selectRelevantSpores, type PlanCalibration, type SporeScoring } from '@goondocks/myco-shared/relevance';
+import { distributionStats, PLAN_MIN_CALIBRATION, SPORE_MIN_CALIBRATION, selectRelevantPlans, selectRelevantSpores, type PlanCalibration, type SporeScoring } from '@goondocks/myco-shared/relevance';
 import {
   embedding_semanticHits as semanticHits,
   type embedding_SemanticSearch as SemanticSearch,
@@ -104,7 +104,8 @@ export interface InjectionLeaves {
 }
 
 /** Why the selector served nothing. Null means it served what it selected. */
-export type InjectionSkip = 'capability' | 'disabled' | 'short_prompt' | 'zero_max' | 'repeat' | 'duplicate_prompt' | 'unwritable' | 'empty' | 'no_semantic' | 'provider_unavailable';
+export type InjectionSkip = 'capability' | 'disabled' | 'short_prompt' | 'zero_max' | 'repeat' | 'duplicate_prompt' | 'unwritable' | 'empty'
+  | 'too_few_calibrated' | 'no_semantic' | 'provider_unavailable';
 
 /** Counts at each selector stage, including matches rejected by the receipt join or metadata post-filter. */
 export interface InjectionCounts {
@@ -426,7 +427,7 @@ async function choosePromptItems(
   const served = itemsWithinBudget(ordered);
   counts.budgetKept = served.length;
   const judged: Judgement = { relevant: relevant.map((s) => s.id), current: new Set(bySpore.keys()), scoring };
-  if (served.length === 0) return { skipped: 'empty', counts, judged };
+  if (served.length === 0) return { skipped: counts.sporeHits > 0 && counts.sporeCalibrated < SPORE_MIN_CALIBRATION ? 'too_few_calibrated' : 'empty', counts, judged };
   const similarity = new Map([...sporeHits, ...planHits].map((h) => [h.record_id, h.score]));
   const scores = new Map([...relevant, ...planCandidates].map((s) => [s.id, { mp: s.mp, similarity: similarity.get(s.id) ?? 0 }]));
   return { skipped: null, counts, served, more: ordered.length > served.length, planRows: livePlans, scores, ...judged };

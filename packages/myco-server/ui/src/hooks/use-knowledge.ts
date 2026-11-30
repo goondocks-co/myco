@@ -57,6 +57,7 @@ export function useSporeStream(filters: SporeStreamFilters) {
     total: head?.total,
     counting: head?.counting === 'building',
     facets: head?.facets as SporeFacets | undefined,
+    promptMemory: head?.promptMemory,
     isPending: query.isPending,
     error: query.error,
     hasMore: query.hasNextPage,

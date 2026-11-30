@@ -18,6 +18,7 @@ import { DEFAULT_PAGE, MAX_PAGE } from '../read/scope.js';
 import { AGENT_LINE_MAX_CHARS, MIN_PROMPT_CHARS, PREVIEW_NEAR_CUT, PROMPT_PREVIEW_MAX_CHARS } from '../core/injection.js';
 import { AGENT_LINE_NOTATION_RULES, AGENT_LINE_RULE } from '../core/agent-line.js';
 import { OBSERVATION_TYPES } from '@goondocks/myco-shared/member-protocol';
+import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 import { ARTIFACT_KINDS } from '../core/session-artifacts.js';
 import { SEARCH_MAX_LIMIT, SEARCH_MAX_TERMS, SEARCH_WORD_CEILING, SEARCH_RELEVANCE_WEIGHTS, SEARCH_QUERY_MAX_CHARS, SEARCH_STOPWORDS, SEARCH_TOOL_LIMIT, SEARCH_TYPES, SEARCH_WINDOW, SEARCH_WINDOW_TTL_MS } from '@goondocks/myco-shared/search-types';
 
@@ -207,7 +208,7 @@ const definitions: readonly ServedToolDefinition[] = [
   },
   {
     "name": "myco_cortex",
-    "description": `Retrieve project intelligence. op: "instructions" (default) returns the Deployment's session-start instructions and this project's id. op: "projects_activity" returns each project's last activity and active flag. op: "canopy_map" returns the project's repository map as markdown and the repository commit it describes. op: "prompt_preview" answers what prompt-time memory would attach in this project for one prompt's text, by the selection the prompt hook runs, with no session and nothing recorded as delivered: attached (each item in order, with the mutual_proximity and similarity it was chosen by), left_out (at most ${PREVIEW_NEAR_CUT} scored spores nearest the cut, each with the rule that stopped it), cut, context (the block's text), skipped (the gate that closed, or null), counts at each selection stage, and took_ms. It requires prompt, 1 to ${PROMPT_PREVIEW_MAX_CHARS} characters; a prompt under ${MIN_PROMPT_CHARS} characters answers skipped "short_prompt". Example: {"op":"prompt_preview","prompt":"How do we retry a stalled delivery?"}`,
+    "description": `Retrieve project intelligence. op: "instructions" (default) returns the Deployment's session-start instructions and this project's id. op: "projects_activity" returns each project's last activity and active flag. op: "canopy_map" returns the project's repository map as markdown and the repository commit it describes. op: "prompt_preview" answers what prompt-time memory would attach in this project for one prompt's text, by the selection the prompt hook runs, with no session and nothing recorded as delivered: attached (each item in order, with the mutual_proximity and similarity it was chosen by), left_out (at most ${PREVIEW_NEAR_CUT} scored spores nearest the cut, each with the rule that stopped it), cut, context (the block's text), skipped (the gate that closed, or null), counts at each selection stage, and took_ms. It requires prompt, 1 to ${PROMPT_PREVIEW_MAX_CHARS} characters; a prompt under ${MIN_PROMPT_CHARS} characters answers skipped "short_prompt". Spores matched but fewer than ${SPORE_MIN_CALIBRATION} of them calibrated answers skipped "too_few_calibrated" with too_few_calibrated naming the calibrated count and the minimum; skipped "empty" means nothing reached the cut. Example: {"op":"prompt_preview","prompt":"How do we retry a stalled delivery?"}`,
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,

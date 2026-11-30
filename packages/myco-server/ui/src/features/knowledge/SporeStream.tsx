@@ -11,7 +11,7 @@ import { useNow } from '../../hooks/use-today';
 import { cn } from '../../lib/cn';
 import { KNOWLEDGE_SUFFIX, keptFilters, projectPath } from '../../routes/nav';
 import type { SporeFacets, SporeStreamRow } from './wire';
-import { count, DEFAULT_SPORE_STATUS, firstLine, SPORE_STATUS_FILTER, SPORE_WINDOW_FILTER, sporeDate, sporeHeadline, sporeOriginWords, sporeStatusTone, sporeStatusWord, sporeTypePlural, sporeTypeWord, typeFacetRows, typeFilter, windowSince,  } from './words';
+import { count, DEFAULT_SPORE_STATUS, firstLine, promptMemoryWords, SPORE_STATUS_FILTER, SPORE_WINDOW_FILTER, sporeDate, sporeHeadline, sporeOriginWords, sporeStatusTone, sporeStatusWord, sporeTypePlural, sporeTypeWord, typeFacetRows, typeFilter, windowSince,  } from './words';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
 /** How long the search box waits after the last keystroke before the stream is read again. */
@@ -80,6 +80,9 @@ export function SporeStream({ projectId, projectName }: SporeStreamProps) {
           />
         )}
         <div className="flex min-w-0 flex-col gap-s4">
+          {stream.promptMemory !== undefined && stream.promptMemory.spores < stream.promptMemory.minimum && (
+            <p className="t-small text-muted" data-prompt-memory="">{promptMemoryWords(stream.promptMemory)}</p>
+          )}
           {searching ? (
             <SearchMatches
               scope={projectId === null ? 'all' : { projectId }}
