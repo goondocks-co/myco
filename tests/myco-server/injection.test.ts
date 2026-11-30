@@ -30,6 +30,10 @@ import { cosineSimilarity } from '@myco-server-worker/core/embedding/vectors.js'
 import { catchUpPhase, catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
+import { turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { handleCortexPromptPreview } from '@myco-server-worker/mcp/tools/cortex.js';
+import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
+import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 /** The admission a write by this rig's machine carries; a session no machine holds yet is writable. */
 const admit = (projectId: string, sessionId: string) => sessionWriteAdmission({ projectId, machineId: 'machine_1' }, sessionId);
 
@@ -124,6 +128,19 @@ describe('the gates, in order', () => {
     expect([hook.skipped, hook.items, hook.context, hook.receiptId, rows(sqlite)]).toEqual(['empty', [], '', undefined, []]);
     const preview = await previewPromptItems(db, SCOPE, ON, true, { prompt: PROMPT, now: NOW }, async () => weak);
     expect([preview.skipped, preview.attached, preview.leftOut.length > 0, preview.leftOut.every(item => item.reason === 'close_to_everything'), preview.cut?.probability]).toEqual(['empty', [], true, true, 0.5]);
+  });
+
+  it('previews a lone matching spore as too few calibrated, naming the count and the minimum', async () => {
+    const { db, sqlite } = store();
+    turnOnGatedCapabilities(sqlite, [SCOPE.projectId]);
+    await insertSpore(db, SCOPE, spore('sp1', { agentLine: 'When the selector changes, recalibrate.' }));
+    const semantic = await semanticRecall(db, SCOPE, { backgroundSpores: false })();
+    const env = { db, vectors: semantic.vectors, embeddingProvider: async () => semantic.provider } as unknown as ServerEnv;
+    const answer = await handleCortexPromptPreview({ prompt: PROMPT }, { env, projectId: SCOPE.projectId, now: NOW,
+      principal: { kind: 'member', memberId: 'mem_1', machineId: 'machine_1', tokenId: 'fixture' } }) as Record<string, any>;
+    expect([answer.skipped, answer.attached, answer.left_out, answer.counts.spore_hits, answer.counts.spore_calibrated]).toEqual(['too_few_calibrated', [], [], 1, 1]);
+    expect(answer.too_few_calibrated).toMatchObject({ calibrated: 1, minimum: SPORE_MIN_CALIBRATION });
+    expect(answer.too_few_calibrated.detail).toContain(`1 of the ${SPORE_MIN_CALIBRATION}`);
   });
 
   it('answers `empty` with no record when the Project holds no active spore', async () => {
@@ -280,7 +297,7 @@ describe('the record', () => {
     const ask = () => selectSporesForPrompt(db, SCOPE, ON, true, {
       sessionId: SESSION, admission: admit(SCOPE.projectId, SESSION), promptId: 'new-prompt', promptHash: 'same', prompt: PROMPT, now: NOW,
     }, async () => semantic);
-    expect((await ask()).skipped).toBe('empty');
+    expect((await ask()).skipped).toBe('too_few_calibrated');
     expect(rows(sqlite)).toEqual([]);
     sqlite.exec('UPDATE embedding_receipts SET neighbor_mean = 0.5, neighbor_std = 0.1');
     expect((await ask()).items.map(i => i.id)).toEqual(['new']);

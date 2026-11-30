@@ -293,6 +293,18 @@ describe('the spore stream', () => {
     expect(await screen.findByText('No spores yet. Myco writes them as it learns from your sessions.')).toBeTruthy();
   });
 
+  it('says when a project has too few spores for Myco to bring any into prompts, and stops saying it at the minimum', async () => {
+    const page = (spores: number) => Response.json({ spores: [spore()], cursor: null, hasMore: false, total: 1, maxPage: 200, facets: FACETS, promptMemory: { spores, minimum: 5 } });
+    server(base({ [`/api/spores?project=${MYCO}&status=active&limit=25`]: () => page(2) }));
+    mount(`/p/${MYCO}/knowledge`);
+    expect(await screen.findByText('Myco starts bringing spores into your agents’ prompts once this project has 5 spores. It has 2.')).toBeTruthy();
+    cleanup();
+    server(base({ [`/api/spores?project=${MYCO}&status=active&limit=25`]: () => page(5) }));
+    mount(`/p/${MYCO}/knowledge`);
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    expect(document.querySelector('[data-prompt-memory]')).toBeNull();
+  });
+
   it('sends the old spores list, with its filters, to Knowledge under the same project', async () => {
     const { requested } = server(base({ [`/api/spores?project=${MYCO}&type=gotcha&status=superseded&limit=25`]: () => stream([spore({ status: 'superseded' })], 1) }));
     mount(`/p/${MYCO}/spores?status=superseded&type=gotcha&offset=25`);
