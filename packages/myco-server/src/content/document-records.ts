@@ -13,7 +13,7 @@ import { utf8Preview } from '../hash.js';
 import { assembleToolOutcome, type OutcomeSource, type ToolAssembly } from '../ingest/tool-outcome.js';
 import { TOOL_EVIDENCE_VERSION, DOCUMENT_PREVIEW_BYTES, type DocRecord, type RecordKind } from './document.js';
 import { isPromptNotice } from '../read/turn-lead.js';
-import { capturedMycoActivity } from './turn-myco-activity.js';
+import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
 
 /** Characters a tool's one-line input summary keeps. */
 const TOOL_SUMMARY_CHARS = 200;
@@ -74,8 +74,9 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
   const input = text(p.input);
   const failed = p.success === false || kind === 'tool.failure';
   const myco = mycoToolFields(str(p.toolName) ?? '', p.input);
-  const activity = !failed && p.reportedError !== true && myco.mycoTool !== undefined
-    ? capturedMycoActivity(String(p.toolName), p.input, p.output) : undefined;
+  const activity = !failed && p.reportedError !== true
+    ? extractMycoActivity(String(p.toolName), p.input, p.mycoResult === undefined ? { output: p.output } : { captured: p.mycoResult })?.activity
+    : undefined;
   return {
     k, id: String(p.toolCallId), prompt_id: str(p.promptId), ...origin,
     tool_name: str(p.toolName) ?? 'unknown', myco_tool: str(p.mycoTool) ?? myco.mycoTool ?? null, myco_op: str(p.mycoOp) ?? myco.mycoOp ?? null,

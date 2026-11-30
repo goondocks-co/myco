@@ -3,7 +3,11 @@ import type {
   session_activity_SessionActivityRow as SessionActivityRow,
 } from '@myco-server-worker/read/catalog/session-activity.js';
 import { TURN_MYCO_ACTIVITY_LIMIT } from '@myco-server-worker/constants.js';
-import type { SearchAnswer } from '@goondocks/myco-shared/search-types';
+import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
+import { SEARCH_MAX_LIMIT, type SearchAnswer } from '@goondocks/myco-shared/search-types';
+import { normalizeHookInput } from '@myco/hooks/normalize.js';
+import { TOOL_OUTPUT_CAPTURE_CHARS } from '@myco/constants.js';
+import { toolUseEvent } from '@myco/member/envelope.js';
 import { turn } from '../clients/capture.ts';
 import { saveSpore } from '../clients/knowledge.ts';
 import { mcp } from '../clients/requests.ts';
@@ -20,12 +24,13 @@ export const sessionActivityParity: ParityScenario = {
     const searchCallId = crypto.randomUUID();
     const query = `orchard${stamp}`;
     const input = { query, type: 'spore', mode: 'semantic', status: 'all', match: 'all', limit: 2 };
-    const post = async (kind: string, at: number, payload: Record<string, unknown>) => {
+    const post = async (kind: string, at: number, payload: Record<string, unknown>, refusal?: string) => {
       const response = await fetch(`${target.url}/events`, {
         method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' },
         body: JSON.stringify({ eventId: crypto.randomUUID(), sessionId: session, kind, createdAt: at, channel: 'cli', producer: { adapter: 'parity', version: '1' }, payload }),
       });
-      await expectPersisted(response, kind);
+      if (refusal === undefined) await expectPersisted(response, kind);
+      else expect(await response.json()).toMatchObject({ persisted: false, code: refusal });
     };
     const read = async (query = '') => {
       const response = await fetch(`${target.url}/api/projects/${target.projectId}/sessions/${session}/activity${query}`, { headers: target.ownerHeaders() });
@@ -72,22 +77,55 @@ export const sessionActivityParity: ParityScenario = {
     expect(answer).toMatchObject({ mode: 'fts', fallback_reason: 'history' });
     const getInput = { op: 'get' as const, id: answer.hits[0]!.id };
     const fetched = await mcp(target, 'myco_spores', getInput);
-    const readTurn = async () => (await mcp(target, 'myco_sessions', { op: 'get', id: session, prompt_id: prompt })).tools as { mycoActivity: unknown };
+    const readTurn = async () => (await mcp(target, 'myco_sessions', { op: 'get', id: session, prompt_id: prompt })).tools as { mycoActivity: { calls: (MycoActivity & { ordinal: number })[]; overflow: number } };
     expect((await readTurn()).mycoActivity).toEqual({ calls: [], overflow: 0 });
 
-    await post('tool.use', stamp + 21, { toolCallId: searchCallId, promptId: prompt, toolName: 'myco-myco_search', input, output: JSON.stringify(answer), success: true });
+    const wrapped = (result: unknown) => JSON.stringify({ result });
+    const blocks = (result: unknown) => [{ type: 'text', text: wrapped(result) }];
+    const searchName = 'myco-myco_search';
+    await post('tool.use', stamp + 21, { toolCallId: searchCallId, promptId: prompt, toolName: searchName, input, output: wrapped(answer), success: true });
+    const largeHits = Array.from({ length: SEARCH_MAX_LIMIT }, (_, index) => ({ id: `spore-${index}-${'é'.repeat(50)}`, type: 'spore' as const }));
+    const largeInput = { ...input, limit: SEARCH_MAX_LIMIT };
+    const largeOutput = { ...answer, hits: largeHits.map(hit => ({ ...hit, summary: query.repeat(20) })) };
+    await post('tool.use', stamp + 22, { toolCallId: crypto.randomUUID(), promptId: prompt, toolName: searchName,
+      input: largeInput, output: JSON.stringify(largeOutput).slice(0, TOOL_OUTPUT_CAPTURE_CHARS), success: true });
+    const argv = process.argv;
+    const cursorInput = (() => {
+      process.argv = ['node', 'myco', 'hook', 'post-tool-use', '--symbiont', 'cursor'];
+      try {
+        return normalizeHookInput({ conversation_id: session, tool_name: searchName, tool_input: largeInput, tool_output: JSON.stringify(blocks(largeOutput)) });
+      } finally { process.argv = argv; }
+    })();
+    const cursorEvent = toolUseEvent({ agent: 'cursor', sessionId: session, stage: () => { throw new Error('unexpected blob'); }, version: '1' },
+      cursorInput, { promptId: prompt });
+    await post('tool.use', stamp + 23, cursorEvent.envelope.payload);
+    await post('tool.use', stamp + 24, { ...cursorEvent.envelope.payload, toolCallId: crypto.randomUUID(), mycoResult: null }, 'invalid_field');
     await documentsPublished(target, session);
-    for (let index = 0; index < TURN_MYCO_ACTIVITY_LIMIT; index += 1) {
-      await post('tool.use', stamp + 22 + index, { toolCallId: crypto.randomUUID(), promptId: prompt, toolName: 'call_mcp_tool',
+    const getOutputs = [
+      JSON.stringify(blocks(fetched)),
+      JSON.stringify({ content: blocks(fetched) }),
+      JSON.stringify({ result_type: 'success', text_result_for_llm: wrapped(fetched) }),
+      JSON.stringify({ structuredContent: { result: fetched } }),
+      JSON.stringify([{ type: 'output_text', text: wrapped(fetched) }]),
+    ];
+    for (let index = 0; index < TURN_MYCO_ACTIVITY_LIMIT - 1; index += 1) {
+      await post('tool.use', stamp + 25 + index, { toolCallId: crypto.randomUUID(), promptId: prompt, toolName: 'call_mcp_tool',
         input: { ServerName: 'myco', ToolName: 'myco_spores', Arguments: getInput },
-        output: JSON.stringify({ structuredContent: { result: fetched } }), success: true });
+        output: getOutputs[index % getOutputs.length], success: true });
     }
     await documentsPublished(target, session);
     const activity = (await readTurn()).mycoActivity;
+    const large = activity.calls[1];
+    if (large?.tool !== 'myco_search') throw new Error('missing large search activity');
+    expect(large.droppedHits).toBeGreaterThan(0);
+    expect(large.hits.length + (large.droppedHits ?? 0)).toBe(SEARCH_MAX_LIMIT);
     expect(activity).toEqual({ calls: [
       { ordinal: 1, tool: 'myco_search', query, type: 'spore', modeAsked: 'semantic', modeAnswered: answer.mode,
         fallbackReason: 'history', match: 'all', status: 'all', limit: 2, hits: answer.hits.map(({ id, type }) => ({ id, type })) },
-      ...Array.from({ length: TURN_MYCO_ACTIVITY_LIMIT - 1 }, (_, index) => ({ ordinal: index + 2, tool: 'myco_spores' as const, ...getInput })),
+      { ordinal: 2, tool: 'myco_search', query, type: 'spore', modeAsked: 'semantic', modeAnswered: answer.mode,
+        fallbackReason: 'history', match: 'all', status: 'all', limit: SEARCH_MAX_LIMIT,
+        hits: largeHits.slice(0, large.hits.length), droppedHits: large.droppedHits },
+      ...Array.from({ length: TURN_MYCO_ACTIVITY_LIMIT - 2 }, (_, index) => ({ ordinal: index + 3, tool: 'myco_spores' as const, ...getInput })),
     ], overflow: 1 });
     const dashboard = await turn(target, session, prompt);
     expect(dashboard.status).toBe(200);

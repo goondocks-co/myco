@@ -18,7 +18,7 @@ import { IMPORT_PLAN_MAX_CANDIDATES as SERVER_PLAN_MAX } from '@myco-server-work
 import { IMPORT_PLAN_MAX_CANDIDATES as MEMBER_PLAN_MAX } from '@myco/member/import.js';
 import { OUTBOUND_CHANNELS as MEMBER_CHANNELS } from '@myco/member/envelope.js';
 import { KINDS, kindSpec, PLAN_SOURCES as SERVER_PLAN_SOURCES, PLAN_STATUSES as SERVER_PLAN_STATUSES, PROMPT_ORIGINS as SERVER_PROMPT_ORIGINS, TRANSCRIPT_ROLES as SERVER_TRANSCRIPT_ROLES } from '@myco-server-worker/ingest/kinds.js';
-import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE, featuresNamed, MEMBER_KINDS, PLAN_SOURCES, PLAN_STATUSES, PROMPT_ORIGINS, TRANSCRIPT_ROLES } from '@goondocks/myco-shared/member-protocol';
+import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE, featuresNamed, MEMBER_KINDS, PLAN_SOURCES, PLAN_STATUSES, PROMPT_ORIGINS, TRANSCRIPT_ROLES } from '@goondocks/myco-shared/member-protocol';
 import { CaptureRuleSchema } from '@goondocks/myco-shared/capture-rule-schema';
 import { MEMBER_TOKEN_PATTERN as SERVER_TOKEN_PATTERN } from '@myco-server-worker/auth/tokens.js';
 import { longestDeclaredHookTimeoutMs } from '@myco/member/budget.js';
@@ -88,6 +88,9 @@ const FINAL_SHAPE_BY_PROTOCOL: Record<number, { memberKinds: readonly string[]; 
       'launch-parent': {
         'session.start': { launchParentSessionId: { required: false, enums: null } },
       },
+      'myco-tool-result': {
+        'tool.use': { mycoResult: { required: false, bound: { type: 'mycoResult', maxBytes: 8192 } } },
+      },
       'tool-result-reason': {
         'tool.failure': { resultReason: { required: false, enums: ['no_result', 'pending_limit', 'reported'] } },
         'tool.use': { resultReason: { required: false, enums: ['no_result', 'pending_limit', 'reported'] } },
@@ -133,7 +136,11 @@ function finalShape(): unknown {
     return [spec.name, { ...(sourceKeys.length ? { sourceKeys } : {}), required, enums, ...(spec.exactlyOne ? { exactlyOne: [...spec.exactlyOne] } : {}), ...(spec.atMostOne ? { atMostOne: [...spec.atMostOne] } : {}), ...(spec.pairs ? { pairs: spec.pairs.map((p) => ({ fields: [...p.fields], rule: p.rule })) } : {}) }];
   }));
   const launchParent = kindSpec('session.start')?.fields.launchParentSessionId;
+  const mycoResult = kindSpec('tool.use')?.fields.mycoResult;
   const featureFields = {
+    [MYCO_TOOL_RESULT_FEATURE]: {
+      'tool.use': { mycoResult: mycoResult === undefined ? null : { required: mycoResult.required === true, bound: mycoResult.bound } },
+    },
     [LAUNCH_PARENT_FEATURE]: {
       'session.start': { launchParentSessionId: launchParent === undefined ? null : { required: launchParent.required === true, enums: launchParent.bound.type === 'enum' ? [...launchParent.bound.values].sort() : null } },
     },
@@ -180,6 +187,7 @@ describe('member ↔ worker pins', () => {
     expect(featuresNamed(PROJECT_NAME_FEATURE)).toEqual(['project-name']);
     expect(featuresNamed(TOOL_RESULT_REASON_FEATURE)).toEqual(['tool-result-reason']);
     expect(featuresNamed(LAUNCH_PARENT_FEATURE)).toEqual(['launch-parent']);
+    expect(featuresNamed(MYCO_TOOL_RESULT_FEATURE)).toEqual(['myco-tool-result']);
     const advertised: readonly string[] = Object.values(FEATURE_KINDS).sort();
     expect({ protocol: MEMBER_PROTOCOL, featureKinds: advertised }).toEqual({ protocol: MEMBER_PROTOCOL, featureKinds: FINAL_SHAPE_BY_PROTOCOL[MEMBER_PROTOCOL]?.featureKinds });
     expect(advertised.filter((kind) => kindSpec(kind) === null)).toEqual([]);
