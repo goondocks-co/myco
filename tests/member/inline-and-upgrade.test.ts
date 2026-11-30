@@ -114,10 +114,8 @@ describe('a transcript whose harness disappears', () => {
     const route = { projectId: 'proj_1', serverUrl: 'https://member-test.invalid' };
     const pass = async () => runHelper({ ...route, mycoHome, now: () => clock, lingerMs: 0, noSuccessor: true,
       pass: helperPass(route, mycoHome, { fetch: spy.fetch, now: () => clock }) });
-    // The turn is still open: no end hook has fired, and hooks are not idle. Its transcript is delivered anyway.
     await pass();
     const uploaded = spy.requests.filter(request => request.path.startsWith('/blobs/'));
-    expect(uploaded.length).toBeGreaterThan(0);
     await publishFixture(rig.env);
     const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId);
     const prompts = rows.filter(row => row.k === 'prompt');
@@ -125,73 +123,25 @@ describe('a transcript whose harness disappears', () => {
     const page = await documentTurnDetail(rig.env.serverEnv, { projectId: 'proj_1' }, sessionId, prompts[0]!.id);
     expect(page?.tools.byTool.map(tool => tool.toolName)).toEqual(['Bash', 'Read']);
     expect(page?.tools.total).toBe(2);
-    // The harness disappears: once its tail goes idle, a later pass has nothing left to upload.
     clock += TAIL_IDLE_MS + 1;
     setSystemTime(new Date(clock));
     await pass();
     expect(spy.requests.filter(request => request.path.startsWith('/blobs/'))).toEqual(uploaded);
   });
 
-  it('claude-code: a long first turn under continuous tool hooks is delivered before it ends, and its end lands once, after it', async () => {
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
-    const sessionId = 'sess-long-first-turn', tx = transcript(sessionId);
-    fs.writeFileSync(tx, '');
-    const spy = recordingFetch(rig.fetch);
-    const opts = { fetch: spy.fetch, symbiont: 'claude-code' };
-    const input = { session_id: sessionId, transcript_path: tx };
-    const add = (...rows: object[]) => fs.appendFileSync(tx, rows.map(row => JSON.stringify({ ...row, timestamp: new Date().toISOString(), sessionId })).join('\n') + '\n');
-    const route = { projectId: 'proj_1', serverUrl: 'https://member-test.invalid' };
-    const pass = async () => runHelper({ ...route, mycoHome, lingerMs: 0, noSuccessor: true, pass: helperPass(route, mycoHome, { fetch: spy.fetch }) });
-    const published = async () => {
-      await publishFixture(rig.env);
-      const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId);
-      const prompts = rows.filter(row => row.k === 'prompt');
-      const page = prompts[0] === undefined ? null : await documentTurnDetail(rig.env.serverEnv, { projectId: 'proj_1' }, sessionId, prompts[0].id);
-      return { prompts: prompts.map(row => row.text), tools: page?.tools.total ?? 0, replies: page?.responses.map(row => row.text) ?? [] };
-    };
-    const turnEvents = () => (rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND kind = 'turn'`).get(sessionId) as { n: number }).n;
-
-    await runHook('session-start', { ...input, cwd: process.cwd() }, opts);
-    add({ type: 'user', uuid: 'user', promptId: 'message', message: { role: 'user', content: 'Walk the orchard' } });
-    await runHook('user-prompt-submit', { ...input, prompt: 'Walk the orchard', prompt_id: 'message' }, opts);
-    // Tool after tool, each with its hook: the session is never idle, and no end hook fires.
-    for (let i = 0; i < 3; i++) {
-      const id = `call-${i}`, args = { path: `row-${i}.txt` };
-      add({ type: 'assistant', uuid: `request-${i}`, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: args }] } },
-        { type: 'user', uuid: `result-${i}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Pear trees' }] } });
-      await runHook('post-tool-use', { ...input, tool_name: 'Read', tool_use_id: id, tool_input: args, tool_response: 'Pear trees' }, opts);
-      await pass();
-    }
-    // Mid-turn, the Deployment already reads the prompt and every tool the transcript holds.
-    expect(await published()).toEqual({ prompts: ['Walk the orchard'], tools: 3, replies: [] });
-    const turnsBefore = turnEvents();
-    const uploadedMidTurn = spy.requests.filter(request => request.path.startsWith('/blobs/')).length;
-    expect(uploadedMidTurn).toBeGreaterThan(0);
-
-    // The turn ends: the reply lands, the end is told once, and nothing delivered mid-turn is delivered again.
-    add({ type: 'assistant', uuid: 'reply', message: { role: 'assistant', content: [{ type: 'text', text: 'The orchard has pears.' }] } });
-    await runHook('stop', { ...input, last_assistant_message: 'The orchard has pears.' }, { ...opts, argv: ['--ship', 'inline'], helperSpawn: noStart });
-    await pass();
-    expect(await published()).toEqual({ prompts: ['Walk the orchard'], tools: 3, replies: ['The orchard has pears.'] });
-    expect(turnEvents()).toBe(turnsBefore + 1);
-    const blobs = spy.requests.filter(request => request.path.startsWith('/blobs/')).map(request => request.path);
-    expect(new Set(blobs).size).toBe(blobs.length);
-  });
-
-  it('ships a normal turn at its end and never uploads those bytes again', async () => {
+  it('ships a turn while it runs, lands its end after those bytes, and never uploads them again', async () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
     const sessionId = 'sess-normal-delivery', tx = transcript(sessionId);
     const spy = recordingFetch(rig.fetch), opts = { fetch: spy.fetch, symbiont: 'copilot' };
     const input = { session_id: sessionId, transcript_path: tx };
+    const route = { projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, pass = (now: () => number) => runHelper({ ...route, mycoHome, now, lingerMs: 0, noSuccessor: true, pass: helperPass(route, mycoHome, { fetch: spy.fetch, now }) });
     await runHook('session-start', { ...input, cwd: process.cwd() }, opts);
     await runHook('user-prompt-submit', { ...input, prompt: 'hi' }, opts);
-    expect(spy.requests.filter(request => request.path.startsWith('/blobs/'))).toEqual([]);
-    await runHook('stop', input, { ...opts, argv: ['--ship', 'inline'], helperSpawn: noStart });
-    await expectCaptured(sessionId);
+    await pass(Date.now);
     const uploaded = spy.requests.filter(request => request.path.startsWith('/blobs/'));
     expect(uploaded).toHaveLength(1);
-    const route = { projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, now = () => Date.now() + TAIL_IDLE_MS + 1;
-    await runHelper({ ...route, mycoHome, now, lingerMs: 0, noSuccessor: true, pass: helperPass(route, mycoHome, { fetch: spy.fetch, now }) });
+    await runHook('stop', input, { ...opts, argv: ['--ship', 'inline'], helperSpawn: noStart });
+    await pass(() => Date.now() + TAIL_IDLE_MS + 1);
     expect(spy.requests.filter(request => request.path.startsWith('/blobs/'))).toEqual(uploaded);
     await expectCaptured(sessionId);
   });

@@ -378,7 +378,6 @@ describe('member hooks through the worker: claude-code, transcript-first', () =>
     expect((await run('session-start', { transcript_path: tx, cwd: '/work/repo', source: 'compact' })).stdout).toContain('Keep the plan current.');
     expect(readSessionState(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).dir, session).delivered).toEqual(['cortex', 'cortex-compact:1', 'cortex-compact:2']);
     expect((await run('session-start', { transcript_path: tx, cwd: '/work/repo', source: 'resume' })).stdout).toBe('');
-    // Compaction restarts send starts only; the transcript ships as it is written, from the first start.
     expect(new Set(memberKinds())).toEqual(new Set(['session.start', 'transcript.segment']));
   });
 });
