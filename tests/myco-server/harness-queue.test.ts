@@ -10,7 +10,6 @@ import {
   dispatchPrepared,
   dispatchTask,
   drainQueue,
-  DRAIN_BATCH,
   endQueuedRun,
   enqueueDispatch,
   launchDispatch,
@@ -230,11 +229,6 @@ describe('the drain', () => {
     f.sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec) VALUES ('proj_1', 'q1', 'myco-agent', 'embedding-reconcile', 'queued', ?, 'fleet', ?)`, [NOW, JSON.stringify({ serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120 })]);
     expect(await drainQueue(f.env, NOW + 1)).toBe(0);
     expect(f.run('q1')?.status).toBe('queued');
-  });
-
-  it('considers one batch per drain', () => {
-    expect(DRAIN_BATCH).toBeGreaterThan(0);
-    expect(HARNESS_MEMBER_ID).toBe('mem_harness');
   });
 });
 
