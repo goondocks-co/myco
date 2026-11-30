@@ -14,8 +14,8 @@ import { memberHarnessStatus, provisionGlobally, runProvision, provisionBackup }
 import { runHelperVerb } from '@myco/cli/member-helper.js';
 import { keepCurrent, reportHarnesses, harnessRanAt } from '@myco/cli/member-keep-current.js';
 import { readProvisionRecord, recordProvision, holdHookTrust, settleHookTrust } from '@myco/symbionts/member-provision-record.js';
-import { writeDeploymentMembership, writeRegistryEntry, deploymentPath, deploymentFeaturesPath, REGISTRY_VERSION } from '@myco/member/registry.js';
-import { readDeploymentFeatures, updateProjectContext } from '@myco/member/context-cache.js';
+import { writeDeploymentMembership, writeRegistryEntry, deploymentPath, deploymentFeaturesPath, readDeploymentMembership, REGISTRY_VERSION } from '@myco/member/registry.js';
+import { cacheDeploymentFeatures, readDeploymentFeatures, updateProjectContext } from '@myco/member/context-cache.js';
 import { updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { PROTOCOL_HEADER, MEMBER_PROTOCOL } from '@goondocks/myco-shared/member-protocol';
@@ -29,6 +29,7 @@ import { parseProvisionedHarnessReport } from '@myco-server-worker/core/harness-
 import { readAttention } from '@myco-server-worker/core/attention.js';
 
 const SERVER = 'https://myco.example';
+const report = { serverUrl: SERVER, ready: [], harnesses: [{ id: 'codex', provisioned: true as const, state: 'binary_missing' as const, action: 'Install Codex again' }] };
 let home: string;
 let agentHome: string;
 const saved = { HOME: process.env.HOME, MYCO_HOME: process.env.MYCO_HOME, CODEX_HOME: process.env.CODEX_HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, PATH: process.env.PATH };
@@ -215,7 +216,6 @@ it('doctor names missing hooks or MCP without writing any configuration', () => 
 it('reports repair status only after the Deployment advertises the feature', async () => {
   const entry = { version: REGISTRY_VERSION, projectId: 'proj_test', root: agentHome, serverUrl: SERVER, token: 'A'.repeat(43), machineId: 'm1', joinedAt: 1, updatedAt: 1 };
   writeRegistryEntry(entry, { mycoHome: home });
-  const report = { serverUrl: SERVER, ready: [], harnesses: [{ id: 'codex', provisioned: true as const, state: 'binary_missing' as const, action: 'Install Codex again' }] };
   const requests: Request[] = [];
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     requests.push(new Request(input, init));
@@ -273,6 +273,15 @@ it('an unrepairable helper pass reaches Deployment Health through the real repor
     kind: 'harness_needs_repair', machineId: 'machine_1', harness: 'codex', state: 'repair_failed', action: 'Fix the file, then run `myco member provision codex`.',
   }));
   expect(fs.readFileSync(config(), 'utf8')).toBe('invalid TOML [');
+});
+
+it('renews a lapsed credential a report was refused on, on a Deployment this machine only reports to, and the report lands', async () => {
+  const rig = await memberRig({ now: Date.now() - 8 * 86_400_000 });
+  rig.env.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_1', 'mem_machine_1', ?)`, [Date.now()]);
+  writeDeploymentMembership({ serverUrl: SERVER, token: rig.token, tokenId: rig.tokenId, expiresAt: rig.expiresAt, machineId: 'machine_1', joinedAt: 1, updatedAt: 1 }, { mycoHome: home }); cacheDeploymentFeatures(SERVER, [HARNESS_HEALTH_FEATURE], home);
+  await reportHarnesses(report, home, Date.now() + 10_000, { fetch: rig.fetch });
+  expect((await readAttention(rig.env.serverEnv, Date.now())).items).toContainEqual(expect.objectContaining({ machineId: 'machine_1', harness: 'codex', state: 'binary_missing' }));
+  expect(readDeploymentMembership(SERVER, home)!.token).not.toBe(rig.token);
 });
 
 it('retains a trust action through offline reporting and unused Codex, then clears the local hold on accepted delivery of later use', async () => {
