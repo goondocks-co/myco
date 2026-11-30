@@ -1,4 +1,5 @@
-import { heldToolCalls } from '../db/documents/turn-statistics.js';
+import { heldToolCalls, readTurnMycoActivity } from '../db/documents/turn-statistics.js';
+import type { TurnMycoActivity } from './turn-myco-activity.js';
 import { turnPageRows } from '../db/documents/turn-pages.js';
 /**
  * A turn as the session page reads it, from the turn's own pages of the live document: the prompt, its steering
@@ -57,6 +58,7 @@ interface ToolSummary {
   files: string[];
   filesNamed: number;
   myco: { tool: string; op: string | null; count: number; failed: number }[];
+  mycoActivity?: TurnMycoActivity;
 }
 interface PlanAppearanceRow {
   planKey: string; promptId: string | null; title: string | null; status: string; content: string | null; blobKey: string | null;
@@ -290,8 +292,11 @@ export async function documentTurnDetail(env: ContentStore, scope: ReadScope, se
     const [turn] = await turnPageRows(env.db, { project: scope.projectId, session: sessionId, origins: 'all', originView: 'launch', turn: promptId, order: 'ASC', boundary: null, limit: 1 });
     if (turn !== undefined) body.prompt.origin = turn.origin ?? body.prompt.origin;
     const catalog = await promptCatalogRow(env.db, scope.projectId, sessionId, promptId);
-    const calls = await heldToolCalls(env.db, [scope.projectId, sessionId, doc.generation],
-      records.filter(({ record }) => record.k === 'tool' && record.bodies?.input !== undefined).map(({ record }) => ({ owner: promptId, id: record.id })));
+    const key = [scope.projectId, sessionId, doc.generation] as const;
+    const [calls, mycoActivity] = await Promise.all([
+      heldToolCalls(env.db, key, records.filter(({ record }) => record.k === 'tool' && record.bodies?.input !== undefined).map(({ record }) => ({ owner: promptId, id: record.id }))),
+      readTurnMycoActivity(env.db, key, promptId),
+    ]);
     const shown = toolSummary(records.filter(({ record }) => record.k === 'tool'), whole, catalog?.agent ?? null, calls, top.record);
     const state = catalog?.tool_state == null ? null : parseToolState(catalog.tool_state);
     const rollup = catalog?.tool_rollup == null ? null : JSON.parse(catalog.tool_rollup) as ToolRollup;
@@ -299,7 +304,7 @@ export async function documentTurnDetail(env: ContentStore, scope: ReadScope, se
     if (catalog !== null) body.cardCoverage = { sourceHash: catalog.card_input_hash, current: catalog.card_state === 'carded' && catalog.card_input_hash !== null && catalog.card_input_hash === catalog.live_input_hash, writtenAt: catalog.carded_at };
     if (catalog?.partial_reason != null) body.cardPartial = true;
     body.card = catalog?.fields ?? catalog?.card ?? null;
-    body.tools = rollup === null ? shown : { ...shown, evidenceReady: state?.evidenceReady ?? shown.evidenceReady, nested: state?.nested ?? shown.nested, reportedErrors: state?.reportedErrors ?? shown.reportedErrors, total: catalog!.tools, failed: catalog!.failed_tools,
+    body.tools = rollup === null ? { ...shown, mycoActivity } : { ...shown, mycoActivity, evidenceReady: state?.evidenceReady ?? shown.evidenceReady, nested: state?.nested ?? shown.nested, reportedErrors: state?.reportedErrors ?? shown.reportedErrors, total: catalog!.tools, failed: catalog!.failed_tools,
       filesNamed: catalog!.files_named, byTool: rollup.tools.map(row => ({ toolName: row.name, count: row.count })) };
   }
   return body;

@@ -39,6 +39,9 @@ export const TITLING_MAX_ATTEMPTS = 3;
  * sends. It exceeds the longest hook timeout a symbiont template declares.
  */
 export const SESSION_END_SETTLE_MS = 35_000;
+
+/** Successful Myco calls whose search or fetch details a turn keeps. */
+export const TURN_MYCO_ACTIVITY_LIMIT = 16;
 /** Titling: how long a session still open must have sent nothing before it counts as ended for titling, when `agent.titling_idle_close_minutes` holds no value. */
 export const TITLING_IDLE_CLOSE_MINUTES_DEFAULT = 120;
 /** Titling: a session whose latest activity or end falls inside this window is fresh work, ahead of older backlog. */

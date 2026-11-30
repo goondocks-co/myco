@@ -32,7 +32,8 @@ const codex = [
   row('response_item', { type: 'custom_tool_call_output', call_id: 'patch', output: 'Success' }), message('assistant', 'Added the files'),
   row('event_msg', { type: 'task_complete', turn_id: 'turn-a' }), row('compacted', { message: 'compact context' }),
   row('event_msg', { type: 'task_started', turn_id: 'turn-b' }), message('user', '<relay sender="reviewer">Check the result</relay>'),
-  row('event_msg', { type: 'item_completed', turn_id: 'turn-b', item: { type: 'McpToolCall', id: 'search', server: 'myco', tool: 'myco_search', arguments: { query: 'result' }, status: 'completed', result: { content: [] } } }),
+  row('event_msg', { type: 'item_completed', turn_id: 'turn-b', item: { type: 'McpToolCall', id: 'search', server: 'myco', tool: 'myco_search', arguments: { query: 'result' }, status: 'completed',
+    result: { content: [{ type: 'text', text: JSON.stringify({ mode: 'fts', hits: [{ id: 'spore-result', type: 'spore' }] }) }] } } }),
   message('assistant', 'Checked'), row('event_msg', { type: 'task_complete', turn_id: 'turn-b' }),
 ];
 const claude = [
@@ -96,6 +97,10 @@ for (const [agent, records, calls, edits] of [
       if (agent === 'codex') expect(material.prompt).toBe('<relay sender="planner">Read the task</relay>');
       expect(detail.prompt.originSessionId).toBeNull();
       if (agent === 'codex') expect([detail.prompt.text, detail.prompt.envelope]).toEqual(['Read the task', { name: 'relay', attributes: 'sender="planner"' }]);
+      const inspected = await get(session, `/turns/${turns[1].promptId}`);
+      expect(inspected.tools.mycoActivity).toEqual({ overflow: 0, calls: agent === 'codex' ? [expect.objectContaining({
+        ordinal: 1, tool: 'myco_search', query: 'result', modeAsked: 'auto', modeAnswered: 'fts', hits: [{ id: 'spore-result', type: 'spore' }],
+      })] : [] });
       expect((await get(session, '/turns?origins=user')).rows.length).toBe(agent === 'codex' ? 0 : parent === undefined ? 2 : 1);
       expect((await get(session, '/files?kind=edited')).files.map((file: any) => file.path)).toEqual(agent === 'codex' ? ['alpha.txt', 'beta.txt'] : ['alpha.txt']);
       const lineage = await get(session, '/lineage');
