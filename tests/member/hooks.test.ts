@@ -281,7 +281,7 @@ describe('member hooks through the worker: claude-code, transcript-first', () =>
     const row = () => rig.env.sqlite.query('SELECT plan_key, title, content, status, origin_path, prompt_id FROM plans').get() as Record<string, unknown>;
     // The parse derives the turn's prompt id; the member names none on the file.
     expect(row()).toEqual({ plan_key: key, title: 'Feature', content: '# Feature\n\n- [ ] step\n', status: 'active', origin_path: `.claude/plans/${path.basename(file)}`, prompt_id: null });
-    expect(memberKinds()).toEqual(['session.start', 'plan', 'transcript.segment']);
+    expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'plan']);
     // The same content again is not re-sent; a status set on the Deployment survives the next write.
     await run('stop', { transcript_path: tx, last_assistant_message: 'done', cwd: root });
     expect(rig.rows('plans')).toBe(1);
@@ -378,7 +378,7 @@ describe('member hooks through the worker: claude-code, transcript-first', () =>
     expect((await run('session-start', { transcript_path: tx, cwd: '/work/repo', source: 'compact' })).stdout).toContain('Keep the plan current.');
     expect(readSessionState(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).dir, session).delivered).toEqual(['cortex', 'cortex-compact:1', 'cortex-compact:2']);
     expect((await run('session-start', { transcript_path: tx, cwd: '/work/repo', source: 'resume' })).stdout).toBe('');
-    expect(memberKinds().every((k) => k === 'session.start')).toBe(true);
+    expect(new Set(memberKinds())).toEqual(new Set(['session.start', 'transcript.segment']));
   });
 });
 
@@ -414,7 +414,7 @@ describe('member hooks through the worker: the turn-end mark', () => {
     // the turn's own end, not the time it shipped.
     const txB = transcript([line('b')], 'sess-b');
     await runHook('session-start', { session_id: 'sess-b', hook_event_name: 'SessionStart', transcript_path: txB, cwd: '/work/repo' }, { helpers: 'run', fetch: fetchSpy.fetch });
-    expect(segmentPosts()).toEqual(['sess-a marked']);
+    expect(segmentPosts().filter((p) => p.startsWith('sess-a'))).toEqual(['sess-a marked']);
     expect(segmentStamps('sess-a')).toEqual([stoppedAt]);
     expect(spool.pendingTurnEnds('sess-a')).toEqual([]);
 
@@ -701,7 +701,7 @@ describe('member hooks through the worker: codex', () => {
     await run('post-tool-use', { hook_event_name: 'PostToolUse', transcript_path: tx, tool_name: 'shell', tool_input: { command: 'ls' }, tool_response: 'a.ts', cwd: '/repo' }, undefined, 'codex');
     expect(rig.rows("events WHERE kind IN ('tool.use','tool.failure')")).toBe(1);
     await run('stop', { hook_event_name: 'Stop', transcript_path: tx, last_assistant_message: 'done', cwd: '/repo' }, undefined, 'codex');
-    expect(memberKinds()).toEqual(['session.start', 'tool.use', 'transcript.segment']);
+    expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'tool.use']);
     await parseAll();
     expect((await texts('prompt'))).toEqual(['summarise the ingest path']);
     expect(await texts('reply')).toHaveLength(1);
@@ -735,7 +735,7 @@ describe('member hooks through the worker: cursor', () => {
     expect((await texts('reply'))).toHaveLength(1);
     expect((await texts('reply')).some((text) => text.endsWith('Nothing was modified.'))).toBe(true);
     await cursor('session-end', { hook_event_name: 'sessionEnd' });
-    expect(memberKinds()).toEqual(['session.start', 'tool.use', 'tool.failure', 'transcript.segment', 'session.end', 'session.end']);
+    expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'tool.use', 'tool.failure', 'session.end', 'session.end']);
     assertNoRetired();
   });
   it('a session whose first hook is a tool use ships its transcript in that delivery pass, which names its agent', async () => {

@@ -316,13 +316,12 @@ export async function runMemberHook(
       // A session id that hooks again after its end has resumed: its transcript waits on turn ends once more.
       if (hookName !== 'session-end') delete state.endedAt;
       outcome.record?.(state);
-      // A session that has sent no start ships its transcript from its first hook, so the segment names its agent.
+      // A transcript is remembered at its session's first hook and ships as it grows, so a turn still under way is
+      // delivered before it ends and a session whose harness disappears is recovered from what the pointer names.
       if (transcriptPath && state.transcript === undefined) {
         const pointer = transcriptPointerFor(transcriptPath, getMachineId());
-        const started = hookName === 'session-start' || state.sessionStartRecorded === true;
-        if (pointer) state.transcript = { ...pointer, ...(started ? { awaitingTurnEnd: true as const } : {}) };
+        if (pointer) state.transcript = pointer;
       }
-      if (outcome.ends && state.transcript?.transcriptId === outcome.transcriptAt?.transcriptId) delete state.transcript?.awaitingTurnEnd;
       transcriptWork = state.promptBackfill !== undefined;
       const asked = ask();
       if (asked) state.contextAsks = withAsk(state.contextAsks, asked);

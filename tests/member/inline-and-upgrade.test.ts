@@ -86,7 +86,7 @@ async function expectCaptured(sessionId: string, prompts = ['hi']): Promise<void
 }
 
 describe('a transcript whose harness disappears', () => {
-  for (const agent of ['copilot', 'claude-code']) it(`${agent}: recovers a first turn without an end hook after its tail goes idle`, async () => {
+  for (const agent of ['copilot', 'claude-code']) it(`${agent}: delivers a first turn while it runs, with no end hook, and uploads nothing again once it goes idle`, async () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
     const sessionId = `sess-crashed-${agent}`, tx = transcript(sessionId);
     fs.writeFileSync(tx, '');
@@ -115,10 +115,7 @@ describe('a transcript whose harness disappears', () => {
     const pass = async () => runHelper({ ...route, mycoHome, now: () => clock, lingerMs: 0, noSuccessor: true,
       pass: helperPass(route, mycoHome, { fetch: spy.fetch, now: () => clock }) });
     await pass();
-    expect(spy.requests.filter(request => request.path.startsWith('/blobs/'))).toEqual([]);
-    clock += TAIL_IDLE_MS + 1;
-    setSystemTime(new Date(clock));
-    await pass();
+    const uploaded = spy.requests.filter(request => request.path.startsWith('/blobs/'));
     await publishFixture(rig.env);
     const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId);
     const prompts = rows.filter(row => row.k === 'prompt');
@@ -126,22 +123,25 @@ describe('a transcript whose harness disappears', () => {
     const page = await documentTurnDetail(rig.env.serverEnv, { projectId: 'proj_1' }, sessionId, prompts[0]!.id);
     expect(page?.tools.byTool.map(tool => tool.toolName)).toEqual(['Bash', 'Read']);
     expect(page?.tools.total).toBe(2);
+    clock += TAIL_IDLE_MS + 1;
+    setSystemTime(new Date(clock));
+    await pass();
+    expect(spy.requests.filter(request => request.path.startsWith('/blobs/'))).toEqual(uploaded);
   });
 
-  it('ships a normal turn at its end and never uploads those bytes again', async () => {
+  it('ships a turn while it runs, lands its end after those bytes, and never uploads them again', async () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
     const sessionId = 'sess-normal-delivery', tx = transcript(sessionId);
     const spy = recordingFetch(rig.fetch), opts = { fetch: spy.fetch, symbiont: 'copilot' };
     const input = { session_id: sessionId, transcript_path: tx };
+    const route = { projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, pass = (now: () => number) => runHelper({ ...route, mycoHome, now, lingerMs: 0, noSuccessor: true, pass: helperPass(route, mycoHome, { fetch: spy.fetch, now }) });
     await runHook('session-start', { ...input, cwd: process.cwd() }, opts);
     await runHook('user-prompt-submit', { ...input, prompt: 'hi' }, opts);
-    expect(spy.requests.filter(request => request.path.startsWith('/blobs/'))).toEqual([]);
-    await runHook('stop', input, { ...opts, argv: ['--ship', 'inline'], helperSpawn: noStart });
-    await expectCaptured(sessionId);
+    await pass(Date.now);
     const uploaded = spy.requests.filter(request => request.path.startsWith('/blobs/'));
     expect(uploaded).toHaveLength(1);
-    const route = { projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, now = () => Date.now() + TAIL_IDLE_MS + 1;
-    await runHelper({ ...route, mycoHome, now, lingerMs: 0, noSuccessor: true, pass: helperPass(route, mycoHome, { fetch: spy.fetch, now }) });
+    await runHook('stop', input, { ...opts, argv: ['--ship', 'inline'], helperSpawn: noStart });
+    await pass(() => Date.now() + TAIL_IDLE_MS + 1);
     expect(spy.requests.filter(request => request.path.startsWith('/blobs/'))).toEqual(uploaded);
     await expectCaptured(sessionId);
   });

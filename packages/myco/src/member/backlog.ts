@@ -81,11 +81,13 @@ const TRANSCRIPTS_CONTINUE: readonly ShipResult['endedBy'][] = ['done', 'absent'
 export const TAIL_IDLE_MS = 15 * 60_000;
 
 /**
- * A newly discovered transcript of a session that sent its start waits for its first end hook. A Deployment that learns turn ends from the
- * transcript alone also holds bytes past the last end mark. Once hooks go quiet or the session ends, every byte ships.
+ * Whether bytes past the last turn-end mark wait. A Deployment that takes `turn` events learns turn ends from hooks,
+ * so every byte ships as it is written, a first turn's as much as any other. One that learns turn ends from the
+ * transcript alone holds bytes past the last end mark, so no byte is sent before the mark that must ride with it;
+ * once hooks go quiet or the session ends, every byte ships.
  */
 export function holdsTranscriptTail(spool: MemberSpool, state: SessionState, now: number, serverUrl: string, takesTurns = featureAdvertised({ serverUrl, projectId: spool.projectId }, spool.mycoHome, 'turn')): boolean {
-  if (takesTurns && state.transcript?.awaitingTurnEnd !== true) return false;
+  if (takesTurns) return false;
   if (state.endedAt !== undefined || state.hookAt === undefined) return false;
   return now - state.hookAt < TAIL_IDLE_MS;
 }
