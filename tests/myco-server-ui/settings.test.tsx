@@ -27,7 +27,7 @@ import { OUTCOME_TASKS, TASK_TIERS, TASK_WORDS, type RetainedTask } from '../../
 const taskName = (task: string): string => TASK_WORDS[task as RetainedTask].name;
 import { rawIdsIn } from '../helpers/raw-ids';
 import { settingsMoving } from '../../packages/myco-server/ui/src/hooks/use-settings';
-import type { EmbeddingSwitchStatus } from '../../packages/myco-shared/src/settings-contract';
+import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS, type EmbeddingSwitchStatus, type QuickJobsModelOption } from '../../packages/myco-shared/src/settings-contract';
 
 const ADA = 'mem_q3Vb8xRk2LmT7wYz';
 const LIN = 'mem_Hn5-pC0dJfA9sE_u';
@@ -1000,6 +1000,37 @@ describe('Models', () => {
     expect(await screen.findByLabelText('Address')).toBeTruthy();
     expect(statusOf('quick-jobs')).toBe('Cloudflare (included) still answers until the address and model are saved.');
     expect(sent).toHaveLength(1);
+  });
+
+  it('lists each Cloudflare model with its price under the included answerer, stores a chosen one, and removes it when the default is chosen again', async () => {
+    let model: string | null = null;
+    const other = QUICK_JOBS_MODELS.find((option) => option.id !== QUICK_JOBS_DEFAULT_MODEL)!;
+    const words = (option: QuickJobsModelOption) => `${option.id.split('/').at(-1)}${option.id === QUICK_JOBS_DEFAULT_MODEL ? ' (default)' : ''} · $${option.usdPerMillionInput} in, $${option.usdPerMillionOutput} out per million tokens`;
+    const { sent } = server(base({
+      '/api/settings': () => Response.json({ ...leaves(model === null ? {} : { 'single_turn.model': { value: model } }),
+        quickJobs: { ...HOSTED_QUICK_JOBS, included: { model: model ?? QUICK_JOBS_DEFAULT_MODEL, defaultModel: QUICK_JOBS_DEFAULT_MODEL, models: QUICK_JOBS_MODELS } } }),
+      '/api/settings/single_turn.model': (init) => { model = init?.method === 'DELETE' ? null : JSON.parse(String(init!.body)).value; return Response.json({ applied: true }); },
+    }));
+    mount('/settings/models');
+    fireEvent.click(await screen.findByLabelText(/^Cloudflare model(?::|$)/));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(QUICK_JOBS_MODELS.map(words));
+    fireEvent.click(screen.getByRole('option', { name: words(other) }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ method: 'PUT', path: '/api/settings/single_turn.model', body: { value: other.id } });
+    await waitFor(() => expect(screen.getByLabelText(/^Cloudflare model(?::|$)/).textContent).toContain(other.id.split('/').at(-1)));
+    await pick('Cloudflare model', words(QUICK_JOBS_MODELS.find((option) => option.id === QUICK_JOBS_DEFAULT_MODEL)!));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ method: 'DELETE', path: '/api/settings/single_turn.model' });
+  });
+
+  it('offers no Cloudflare model while an address answers quick jobs', async () => {
+    server(base({
+      '/api/settings': () => Response.json({ ...leaves({ 'single_turn.base_url': { value: 'http://localhost:1234/v1' }, 'single_turn.model': { value: 'qwen3' } }),
+        quickJobs: { ...HOSTED_QUICK_JOBS, answeredBy: 'address', included: { model: QUICK_JOBS_DEFAULT_MODEL, defaultModel: QUICK_JOBS_DEFAULT_MODEL, models: QUICK_JOBS_MODELS } } }),
+    }));
+    mount('/settings/models');
+    expect(await screen.findByLabelText('Address')).toBeTruthy();
+    expect(screen.queryByLabelText(/^Cloudflare model(?::|$)/)).toBeNull();
   });
 
   it('says with no agent chosen which agent each runner uses today, offers only agents runners report, and clears a choice back to no preference', async () => {

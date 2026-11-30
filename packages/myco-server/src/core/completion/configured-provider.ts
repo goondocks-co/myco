@@ -1,4 +1,4 @@
-import type { QuickJobs, QuickJobsAnswerer } from '@goondocks/myco-shared/settings-contract';
+import { QUICK_JOBS_MODELS, type QuickJobs, type QuickJobsAnswerer } from '@goondocks/myco-shared/settings-contract';
 import type { OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
 import { storedSettings } from '../settings.js';
 import { openCompletionCredential } from '../provider-credentials.js';
@@ -21,8 +21,8 @@ export type QuickJobsRoute =
   | { answeredBy: 'included'; model: string }
   | { answeredBy: 'address'; model: string; base: string };
 
-/** Cloudflare's model service names each of its models with a leading `@`, as `@cf/…` or `@hf/…`. */
-const includedModel = (model: string | undefined): string => (model?.startsWith('@') ? model : DEFAULT_COMPLETION_MODEL);
+/** The included answerer uses a stored model only when it is one Myco lists; any other stored name leaves the default. */
+const includedModel = (model: string | undefined): string => QUICK_JOBS_MODELS.find((option) => option.id === model)?.id ?? DEFAULT_COMPLETION_MODEL;
 
 /**
  * Who answers quick jobs on `target` given the stored model and address: an address needs both, the included model
@@ -45,7 +45,11 @@ async function storedRoute(db: RelationalStore, target: CompletionPlatform['targ
 
 /** Who answers quick jobs now, and which answerers this target offers. */
 export async function readQuickJobs(db: RelationalStore, target: CompletionPlatform['target']): Promise<QuickJobs> {
-  return { answeredBy: (await storedRoute(db, target)).answeredBy, offered: QUICK_JOBS_OFFERED[target] };
+  const route = await storedRoute(db, target);
+  const offered = QUICK_JOBS_OFFERED[target];
+  if (!offered.includes('included')) return { answeredBy: route.answeredBy, offered };
+  const model = route.answeredBy === 'included' ? route.model : DEFAULT_COMPLETION_MODEL;
+  return { answeredBy: route.answeredBy, offered, included: { model, defaultModel: DEFAULT_COMPLETION_MODEL, models: QUICK_JOBS_MODELS } };
 }
 
 /** The model and optional HTTP endpoint selected by Deployment settings. */

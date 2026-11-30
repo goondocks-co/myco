@@ -1,3 +1,5 @@
+import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS } from '@goondocks/myco-shared/settings-contract';
+
 /** One bounded, non-streaming OpenAI-shaped completion. */
 export const COMPLETION_MODEL_CHARS = 256;
 export const COMPLETION_BASE_URL_CHARS = 2048;
@@ -8,7 +10,7 @@ export const COMPLETION_OUTPUT_TOKENS = 3_000;
 export const DIRECT_CALL_WINDOW_MS = 60_000;
 export const DIRECT_CALLS_PER_MINUTE = 10;
 export const COMPLETION_ATTEMPTS = 2;
-export const DEFAULT_COMPLETION_MODEL = '@cf/openai/gpt-oss-20b';
+export const DEFAULT_COMPLETION_MODEL = QUICK_JOBS_DEFAULT_MODEL;
 
 export interface CompletionRequest {
   messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
@@ -64,10 +66,10 @@ export async function boundedCompletion(work: (signal: AbortSignal) => Promise<u
   }
 }
 
-/** Published USD per million tokens; models absent from this catalogue have unknown cost. */
-export const COMPLETION_PRICES: Readonly<Record<string, { input: number; output: number }>> = {
-  [DEFAULT_COMPLETION_MODEL]: { input: 0.20, output: 0.30 },
-};
+/** Published USD per million tokens for every model the included answerer may use; any other model has unknown cost. */
+export const COMPLETION_PRICES: Readonly<Record<string, { input: number; output: number }>> = Object.fromEntries(
+  QUICK_JOBS_MODELS.map((option) => [option.id, { input: option.usdPerMillionInput, output: option.usdPerMillionOutput }]),
+);
 export function completionCost(model: string, usage: CompletionAnswer['usage']): number | null {
   const price = COMPLETION_PRICES[model];
   return price === undefined || usage === null ? null : (usage.input * price.input + usage.output * price.output) / 1_000_000;
