@@ -34,7 +34,7 @@ import { cardWrites, heldTurnKeys, insertPromptsWrite, placePromptsWrite, priorT
 import { growPathsWrite, saveMycoCallsWrite, shrinkPathWrites, transcriptPlanWrites } from '../db/documents/session-rows.js';
 import { catalogAfterPublication, catalogAfterRestore, type CatalogDelta } from '../db/documents/catalog-row.js';
 import type { Holder } from '../db/documents/retired-holders.js';
-import { heldToolCalls, turnStatisticsStatements, type StatisticsChange } from '../db/documents/turn-statistics.js';
+import { heldToolCalls, turnMycoActivityStatements, turnStatisticsStatements, type MycoActivityEntry, type StatisticsChange } from '../db/documents/turn-statistics.js';
 
 export { SESSION_PATHS_LIMIT } from '../db/document-tables.js';
 /** Statements and blob calls a pass keeps for its registration and commit, above the wake's reserve for later jobs. */
@@ -161,6 +161,7 @@ export class DocumentBatch {
   private readonly newPrompts: { record: DocRecord; turnKey: string | null }[] = [];
   private readonly paths = new Map<string, { n: number; edits: number; at: number; turn: string | null }>();
   private readonly toolChanges: { owner: string; record: DocRecord; held: DocRecord | null; harness: string | null }[] = [];
+  private readonly mycoActivity: MycoActivityEntry[] = [];
   private rewrittenBefore: number | null = null;
   private fallbackHarness: string | null | undefined;
   private readonly mycoCalls = new Map<string, DocRecord & { harness: string | null }>();
@@ -303,20 +304,20 @@ export class DocumentBatch {
     const bytes = this.toolChanges.reduce((sum, change) => sum + 500 + new TextEncoder().encode(JSON.stringify({
       name: change.record.tool_name, myco: change.record.myco_tool, op: change.record.myco_op, files: change.record.files_affected,
     })).length * 8, 0) + this.writer.touched.size * 1_000;
-    return toolPromptLinkStatements(this.projectId, this.sessionId, this.toolPrompts).length + DOCUMENT_COMMIT_FIXED_STATEMENTS + this.writer.metadataStatementCount + Math.ceil(bytes / STATEMENT_JSON_BYTES) * 5 + jsonPages(transcriptPlanRows(this.transcriptPlans)).length * PLAN_STATEMENTS_PER_PAGE;
+    return toolPromptLinkStatements(this.projectId, this.sessionId, this.toolPrompts).length + DOCUMENT_COMMIT_FIXED_STATEMENTS + this.writer.metadataStatementCount + Math.ceil(bytes / STATEMENT_JSON_BYTES) * 5 + jsonPages(transcriptPlanRows(this.transcriptPlans)).length * PLAN_STATEMENTS_PER_PAGE + jsonPages(this.mycoActivity).length;
   }
 
   private mark(): { writer: WriterMark; counts: DocumentBatch['counts']; records: number; lastRecordAt: number | null; openTurn: string | null;
     firstPrompt: string | null; unplaced: number; unresolved: number; inserted: number; newPrompts: number; turns: Map<string, string | null>;
     added: Map<string, TurnAdded>; toolPrompts: ToolPromptLinks;
     resolved: Set<string>; paths: Map<string, { n: number; edits: number; at: number; turn: string | null }>; toolChanges: number; mycoCalls: Map<string, DocRecord & { harness: string | null }>;
-    transcriptPlans: Map<string, TranscriptPlan>; latestUserPrompt: number | null } {
+    transcriptPlans: Map<string, TranscriptPlan>; latestUserPrompt: number | null; mycoActivity: number } {
     this.floor = this.writer.versions;
     return {
       writer: this.writer.mark(), toolPrompts: new ToolPromptLinks(this.toolPrompts), counts: { ...this.counts }, records: this.records, lastRecordAt: this.lastRecordAt, openTurn: this.openTurn,
       firstPrompt: this.firstPrompt, unplaced: this.unplaced, unresolved: this.unresolved, inserted: this.inserted.length,
       newPrompts: this.newPrompts.length, turns: new Map(this.turns), added: new Map([...this.added].map(([owner, held]) => [owner, { ...held }])), resolved: new Set(this.resolved), paths: new Map(this.paths),
-      toolChanges: this.toolChanges.length, mycoCalls: new Map(this.mycoCalls), transcriptPlans: new Map(this.transcriptPlans), latestUserPrompt: this.latestUserPrompt,
+      toolChanges: this.toolChanges.length, mycoCalls: new Map(this.mycoCalls), transcriptPlans: new Map(this.transcriptPlans), latestUserPrompt: this.latestUserPrompt, mycoActivity: this.mycoActivity.length,
     };
   }
 
@@ -328,6 +329,7 @@ export class DocumentBatch {
     this.inserted.splice(mark.inserted);
     this.newPrompts.splice(mark.newPrompts);
     this.toolChanges.splice(mark.toolChanges);
+    this.mycoActivity.splice(mark.mycoActivity);
     for (const [into, from] of [[this.toolPrompts, mark.toolPrompts], [this.turns, mark.turns], [this.added, mark.added], [this.paths, mark.paths], [this.mycoCalls, mark.mycoCalls],
       [this.transcriptPlans, mark.transcriptPlans]] as const) {
       (into as Map<string, unknown>).clear();
@@ -385,6 +387,8 @@ export class DocumentBatch {
     const out: (DocRecord | null)[] = [];
     for (const incoming of records) {
       const record = incoming.k === 'tool' ? { ...incoming, harness: incoming.harness ?? harness } : incoming;
+      const activity = record.captured_myco_activity;
+      delete record.captured_myco_activity;
       if (record.k === 'tool') {
         record.files_affected = toolFiles(record, harness);
         const myco = recordMycoFields(record);
@@ -392,11 +396,17 @@ export class DocumentBatch {
         record.myco_op = myco.op;
       }
       let owner = this.ownerOf(record);
+      const activityEntry = { owner, id: record.id, activity };
+      if (activity !== undefined && owner !== SESSION_OWNER && utf8(JSON.stringify(activityEntry)).length + 3 <= STATEMENT_JSON_BYTES) {
+        record.myco_activity_counted = true;
+      }
       const newPlan = record.k === 'plan' && !(await this.planHeld(owner, planKeyOf(record)));
       const placed = await this.writer.upsert(record, owner);
       if (placed.outcome !== 'unchanged') owner = placed.owner;
       out.push(placed.outcome === 'unchanged' ? null : placed.record);
       if (placed.outcome === 'unchanged') continue;
+      if (activity !== undefined && owner !== SESSION_OWNER && placed.record.myco_activity_counted === true
+        && (placed.outcome === 'inserted' || placed.held.myco_activity_counted !== true)) this.mycoActivity.push({ owner, id: record.id, activity });
       this.records += 1;
       this.lastRecordAt = Math.max(this.lastRecordAt ?? 0, record.created_at);
       if (record.k === 'tool' && typeof placed.record.myco_tool === 'string') this.mycoCalls.set(record.id, { ...placed.record, harness });
@@ -628,6 +638,7 @@ export class DocumentBatch {
     for (const page of jsonPages(settled)) statements.push(...this.cardStatements(page, chunkState === 'building', now));
     for (const page of jsonPages(settled)) statements.push(settleTurnsWrite(key, JSON.stringify(page)));
     statements.push(...turnStatisticsStatements(key, statistics, statistics.map(change => change.id)));
+    statements.push(...turnMycoActivityStatements(key, this.mycoActivity));
     if (chunkState === 'live' && (this.writer.touched.size > 0 || this.transcriptPlans.size > 0)) statements.push(...sessionRowStatements(p, s, g, this.doc.token_id, this.transcriptPlans, this.latestUserPrompt, this.lastRecordAt, now));
     if (this.paths.size > 0) {
       statements.push(...sessionEditPaths(p, s, g, [...this.paths].filter(([, held]) => held.edits > 0).map(([path]) => path)));
