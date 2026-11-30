@@ -155,7 +155,6 @@ export async function recordRunToolCall(
 ): Promise<void> {
   const p = ctx.principal;
   if (p.kind !== 'run') return;
-  emit({ kind: 'run_tool', runId: p.runId, task: p.task, tool: call.tool, op: call.op, tokenId: p.tokenId, ...(call.failure === undefined ? {} : { failure: call.failure.code }) });
   await recordRunCall(ctx.env.db, { projectId: ctx.projectId }, {
     runId: p.runId, toolName: call.tool, op: call.op, durationMs: call.durationMs, recordedAt: ctx.now,
     ...(call.failure === undefined ? {} : { failure: call.failure }),

@@ -138,7 +138,6 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
     try {
       const answered = await run(measured.env, now, state, { drainOnly });
       const { changed, more } = typeof answered === 'number' ? { changed: answered, more: false } : answered;
-      emit({ kind: 'job_ran', job: name, state, changed, more });
       reports.push({ name, changed, failed: null, more, ...(typeof answered !== 'number' && answered.continueAfterMs !== undefined ? { continueAfterMs: answered.continueAfterMs } : {}) });
     } catch (err) {
       const failed = classify(err, env.platform?.classifyError);
@@ -147,7 +146,6 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
       reports.push({ name, changed: 0, failed, more: false });
     }
   }
-  emit({ kind: 'wake_job_usage', ...measured.usage, elapsed_ms: Date.now() - started });
   return reports;
 }
 

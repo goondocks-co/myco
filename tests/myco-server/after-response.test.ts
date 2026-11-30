@@ -64,10 +64,7 @@ describe('afterResponse', () => {
     sqlite.close();
 
     // The work left behind is a titling dispatch for an ended session: a run queued for a worker to claim, and the session's claim spent. close() lands both before the store closes.
-    const logged: string[] = [];
-    const originalLog = console.log;
-    console.log = (...args: unknown[]) => { logged.push(args.map(String).join(' ')); };
-    try {
+    {
       const handler = await createBunHandler({ databasePath, blobDir: join(root, 'blobs'), header: 'x-forwarded-for', wakeLoop: false } as never);
       const post = (over: Record<string, unknown>) => handler.fetch(memberPost(token, envelope(over), '/events', { 'x-forwarded-for': '1.2.3.4' }));
       expect((await post({ eventId: uuid(1), kind: 'session.start', payload: { agent: 'a', startedAt: 1_000 } })).status).toBe(200);
@@ -81,10 +78,7 @@ describe('afterResponse', () => {
       const closing = handler.close();
       slow.done();
       await closing;
-    } finally {
-      console.log = originalLog;
     }
-    expect(logged.some((l) => l.includes('session_title_queued'))).toBe(true);
     const reopened = new Database(databasePath, { readonly: true });
     const session = reopened.query(`SELECT title, titled_at AS titledAt FROM sessions WHERE session_id = 'sess_1'`).get() as { title: string | null; titledAt: number | null };
     expect({ title: session.title, stamped: session.titledAt !== null }).toEqual({ title: null, stamped: true });
