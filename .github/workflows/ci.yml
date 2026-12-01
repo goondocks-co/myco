@@ -347,7 +347,11 @@ jobs:
       # The tests run in a memory-limited scope, so a group that outgrows it is ended by the kernel with its log kept. Four times
       # on 2026-12-01 the machine stopped answering under one shard and the job was force-ended with no log; memory is the
       # suspected cause, not a proven one. The summary step prints the lowest available memory the sampler saw.
-      - run: sudo -E systemd-run --quiet --scope --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax=12G -p MemorySwapMax=0 env "PATH=$PATH" "HOME=$HOME" timeout --signal=KILL 815 npm test
+      - name: Run the tests
+        run: |
+          export -p > "$RUNNER_TEMP/test-env.sh"
+          sudo systemd-run --quiet --scope --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax=12G -p MemorySwapMax=0 \
+            bash -c 'source "$1"; exec timeout --signal=KILL 815 npm test' _ "$RUNNER_TEMP/test-env.sh"
       - name: Per-test timeout headroom
         if: always() && matrix.kind == 'node'
         run: node scripts/check-test-shards.mjs --test-reports target/test-reports
