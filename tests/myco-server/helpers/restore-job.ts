@@ -101,7 +101,7 @@ export async function bundledBackup(sessions: number): Promise<DocumentBackup> {
         VALUES ('proj_rs', ?, ?, 'mt_seed', 'notification', 'cli', ?, ?, 1, ?, 7, 1)`, [id, `sess_${i}`, `{"body":"${id}"}`, id.padEnd(64, '0'), NOW - 120 * 86_400_000]);
     }
     let archived = 0;
-    for (let pass = 0; pass < sessions * 4 && archived < sessions; pass++) archived += await archiveRawSources(source.serverEnv, NOW, 90);
+    for (let pass = 0; pass < sessions * 4 && archived < sessions; pass++) archived += (await archiveRawSources(source.serverEnv, NOW, 90)).changed;
     if (archived < sessions) throw new Error(`retention archived ${archived} of ${sessions} events`);
     const backup = await createBackup(source.db, source.bucket, { producer: 'fixture', now: 1 });
     const blobs = source.sqlite.query<Record<string, unknown>, []>('SELECT * FROM blobs').all();

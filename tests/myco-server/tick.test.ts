@@ -428,10 +428,14 @@ it('keeps later non-archive jobs running after the first job spends the advisory
   });
   try {
     await stampRequest(f.env.db, NOW);
-    const report = await runTick(f.env, NOW, { wake: 'request' });
+    const pacer = tickPacer();
+    const report = await runTick(f.env, NOW, { wake: 'clock', pacer });
     expect(report.jobs.length).toBeGreaterThan(2);
     expect(report.jobs.filter((job) => job.failed)).toEqual([]);
     expect(report.jobs.some((job) => job.name === 'session-titling')).toBe(true);
+    expect(report.jobs.find(job => job.name === 'transcript-retention')).toMatchObject({ changed: 0, more: true });
+    const dedicated = await runTick(f.env, NOW + report.nextWakeMs!, { wake: 'clock', pacer });
+    expect(dedicated.jobs).toMatchObject([{ name: 'transcript-retention', changed: 0, failed: null, more: false }]);
   } finally {
     job.mockRestore();
     f.sqlite.close();

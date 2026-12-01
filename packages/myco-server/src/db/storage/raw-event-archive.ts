@@ -2,6 +2,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { learningHoldsSql } from '../learning/hold.js';
 import { effectiveRawOwnerSql } from '../raw/claims.js';
 import { first, read, rows } from '../index.js';
+import { HOLD_OPEN } from './release-queue.js';
 
 /**
  * Hot event bodies and transcript segments due for the archive, read in age order through their due indexes: a page
@@ -28,11 +29,19 @@ const cursor = read<[], RawEventCursor>({ name: 'storage.rawEventArchiveCursor',
   'SELECT cursor_received,cursor_rowid,revision FROM raw_event_archive_state WHERE id=1' });
 export const rawEventArchiveCursor = (db: RelationalStore) => first(db, cursor.bind());
 
+/** Equal receipts seek by rowid, and the remaining window starts at the next receipt. */
 const due = read<[cutoff: number, afterReceived: number, afterRowid: number, limit: number], DueRawEvent>({ name: 'storage.rawEventDuePage', sql:
-  `SELECT ${IDENTITY},CASE WHEN ${archiveWaitsSql('e.project_id', 'e.session_id')} THEN 1 ELSE 0 END AS held
-    FROM events e INDEXED BY idx_events_hot_received LEFT JOIN raw_credentials c ON c.token_id=e.token_id
-    WHERE e.payload_format='inline' AND e.received_at<=?1 AND (e.received_at,e.rowid)>(?2,?3)
-    ORDER BY e.received_at,e.rowid LIMIT ?4` });
+  `WITH same_receipt AS MATERIALIZED (
+      SELECT rowid AS rid FROM events INDEXED BY idx_events_hot_received
+        WHERE payload_format='inline' AND received_at=?2 AND ?2<=?1 AND rowid>?3 ORDER BY rowid LIMIT ?4
+    ), later_receipts AS MATERIALIZED (
+      SELECT rowid AS rid FROM events INDEXED BY idx_events_hot_received
+        WHERE payload_format='inline' AND received_at>?2 AND received_at<=?1 ORDER BY received_at,rowid
+        LIMIT (?4-(SELECT COUNT(*) FROM same_receipt))
+    ), page AS (SELECT rid FROM same_receipt UNION ALL SELECT rid FROM later_receipts)
+    SELECT ${IDENTITY},CASE WHEN ${archiveWaitsSql('e.project_id', 'e.session_id')} THEN 1 ELSE 0 END AS held
+    FROM page CROSS JOIN events e ON e.rowid=page.rid LEFT JOIN raw_credentials c ON c.token_id=e.token_id
+    ORDER BY e.received_at,e.rowid` });
 /** The next page of hot events past the cursor, oldest first, each with whether the archive waits on its session. */
 export const dueRawEvents = (db: RelationalStore, position: Pick<RawEventCursor, 'cursor_received' | 'cursor_rowid'>, cutoff: number, limit: number) =>
   rows(db, due.bind(cutoff, position.cursor_received, position.cursor_rowid, limit));
@@ -61,12 +70,16 @@ export const publishedOffsetSql = (row: string): string => `COALESCE((SELECT p.p
   WHERE d.project_id=${row}.project_id AND d.session_id=${row}.session_id AND d.state='live' AND p.state<>'failed'),-1)`;
 
 const dueSegmentPage = read<[cutoff: number, received: number, project: string, kind: string, id: string, limit: number], DueSegment>({ name: 'storage.rawSegmentDuePage', sql:
-  `SELECT r.project_id,r.source_kind,r.source_id,r.session_id,r.size,r.received_at,r.transcript_id,r.base_offset,r.length,r.created_at,
-    r.source_blob_key,r.source_generation,r.token_id,r.eligible_at,
-    CASE WHEN ${archiveWaitsSql('r.project_id', 'r.session_id')} THEN 1 ELSE 0 END AS held,${publishedOffsetSql('r')} AS published
-    FROM raw_archive_refs r INDEXED BY idx_raw_archive_refs_due WHERE r.disposition='hot' AND r.eligible_at<=?1
-      AND (r.eligible_at,r.project_id,r.source_kind,r.source_id)>(?2,?3,?4,?5)
-    ORDER BY r.eligible_at,r.project_id,r.source_kind,r.source_id LIMIT ?6` });
+  `WITH page AS MATERIALIZED (
+      SELECT project_id,source_kind,source_id,session_id,size,received_at,transcript_id,base_offset,length,created_at,
+        source_blob_key,source_generation,token_id,eligible_at
+      FROM raw_archive_refs INDEXED BY idx_raw_archive_refs_due WHERE disposition='hot' AND eligible_at<=?1
+        AND (eligible_at,project_id,source_kind,source_id)>(?2,?3,?4,?5)
+      ORDER BY eligible_at,project_id,source_kind,source_id LIMIT ?6
+    )
+    SELECT r.*,CASE WHEN ${HOLD_OPEN} OR ${archiveWaitsSql('r.project_id', 'r.session_id')} THEN 1 ELSE 0 END AS held,
+      ${publishedOffsetSql('r')} AS published FROM page r
+    ORDER BY r.eligible_at,r.project_id,r.source_kind,r.source_id` });
 /** One page of the transcript due queue past its cursor, with every row's eligibility read in the same statement. */
 export const dueSegments = (db: RelationalStore, cutoff: number, after: { received: number; project: string; kind: string; id: string }, limit: number) =>
   rows(db, dueSegmentPage.bind(cutoff, after.received, after.project, after.kind, after.id, limit));
