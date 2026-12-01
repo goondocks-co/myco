@@ -148,14 +148,8 @@ process.env[TEST_PER_USER_LOCKS_ROOT_ENV] = fs.mkdtempSync(path.join(os.tmpdir()
 // "which test was running when it hung" meant scrolling through thousands
 // of log lines, often impossible mid-run.
 //
-// These constants drive a per-phase quiet-line detector. Every `INTERVAL`
-// ms the runner checks how long it's been since the subprocess last wrote
-// a non-empty line. If that quiet window exceeds `QUIET_MS`, the runner
-// emits a structured `[run-bun-tests] STILL RUNNING …` line with the
-// elapsed time AND the last non-empty line the subprocess produced —
-// which is usually the test name Bun was about to or just started running.
-// That single grepable line is enough to identify the hanger without
-// re-reading the full log.
+// The watchdog reports phases with no output or no test progress for
+// `QUIET_MS`. A test result or a new test file counts as progress.
 //
 // Override via env vars to tighten/relax for local debugging:
 //   MYCO_RUNNER_QUIET_MS — quiet threshold before a heartbeat is emitted
@@ -1314,6 +1308,7 @@ async function runWithTeeAndHeartbeat(command, args, teeFile, label, { deadline,
 
     let lastNonEmptyLine = '';
     let lastOutputMs = Date.now();
+    let lastTestProgressMs = lastOutputMs;
     // Where Bun is: the file whose header it printed last and the last test it
     // reported in that file. Server logs a test prints are not a test's name.
     let runningFile = null;
@@ -1352,6 +1347,7 @@ async function runWithTeeAndHeartbeat(command, args, teeFile, label, { deadline,
           const result = header ? null : BUN_TEST_RESULT.exec(plain);
           if (header) { runningFile = header[1]; lastTest = null; }
           else if (result) lastTest = result[1];
+          if (header || result) lastTestProgressMs = lastOutputMs;
         }
       }
     }
@@ -1382,11 +1378,13 @@ async function runWithTeeAndHeartbeat(command, args, teeFile, label, { deadline,
         reportAndKill(`[run-bun-tests] WEDGED ${label} — no output for ${sinceLastOutput}ms (>${PHASE_KILL_QUIET_MS}ms), ${totalElapsed}ms elapsed, ${where()}; killing phase tree. Last line: ${lastNonEmptyLine || '(none)'}`);
         return;
       }
-      if (sinceLastOutput >= WATCHDOG_QUIET_MS) {
-        const msg = `[run-bun-tests] STILL RUNNING ${label} — ${totalElapsed}ms elapsed, ${sinceLastOutput}ms since last output, ${where()}; last line: ${lastNonEmptyLine || '(none)'}\n`;
-        process.stderr.write(msg);
-        appendEvidence(msg);
-      }
+      const sinceTestProgress = now - lastTestProgressMs;
+      const quiet = sinceLastOutput >= WATCHDOG_QUIET_MS;
+      if (!quiet && (runningFile === null || sinceTestProgress < WATCHDOG_QUIET_MS)) return;
+      const waiting = quiet ? `${sinceLastOutput}ms since last output` : `${sinceTestProgress}ms since last test progress`;
+      const msg = `[run-bun-tests] STILL RUNNING ${label} — ${totalElapsed}ms elapsed, ${waiting}, ${where()}; last line: ${lastNonEmptyLine || '(none)'}\n`;
+      process.stderr.write(msg);
+      appendEvidence(msg);
     }
     // The budget fires on time even when it falls between heartbeat ticks.
     const budgetTimer = setTimeout(checkDeadlines, Math.max(0, deadline.at - Date.now()));

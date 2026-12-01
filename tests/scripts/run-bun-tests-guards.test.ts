@@ -511,7 +511,8 @@ describe('run-bun-tests guards', () => {
       MYCO_RUNNER_HANG_FIXTURE: '1',
       MYCO_RUNNER_HANG_PIDS_FILE: pidsFile,
       MYCO_RUNNER_GROUP_BUDGET_MS: String(BUDGET_MS),
-      MYCO_RUNNER_HEARTBEAT_INTERVAL_MS: '1000',
+      MYCO_RUNNER_QUIET_MS: '500',
+      MYCO_RUNNER_HEARTBEAT_INTERVAL_MS: '250',
       MYCO_RUNNER_REPORT_DIR: reports,
     }, ['-t', 'blocks|token=s3cr3tvalue123']);
 
@@ -520,6 +521,7 @@ describe('run-bun-tests guards', () => {
     expect(output).toContain('KILLED (over budget) node env');
     // The kill and the summary name the file and the test the group was in, not the last line it printed.
     const where = `in ${HANG_FIXTURE}, in the test after "finishes before the one that blocks"`;
+    expect(output).toMatch(/STILL RUNNING node env [^\n]+ since last test progress[^\n]+last line: FIXTURE_BLOCKED/);
     expect(output).toContain(`${where}; killing its process tree`);
     expect(output).toContain(`=== OVER BUDGET ===\n[node env] killed at its ${BUDGET_MS}ms group budget, ${where}; diagnostics: `);
     expect(output).toContain(`\n  ${HANG_FIXTURE}`);
