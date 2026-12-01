@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { expect, it } from 'bun:test';
 import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
+import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
 import { pageSegments } from '@myco-server-worker/read/transcript.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
 import { registerBlob } from './helpers/d1.js';
@@ -22,8 +23,7 @@ async function heldSegment(parsedOffset: number, publication: 'active' | 'failed
   const f=sqliteEnv();
   const text='retained source bytes';
   const blobKey=digest(text);
-  f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-    VALUES('proj_1','s-held','m','token',1,1)`).run();
+  f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-held','m','token',1,1)`).run();
   const physical=registerBlob(f.sqlite,{projectId:'proj_1',key:blobKey,size:Buffer.byteLength(text),receivedAt:1});
   f.bucket.seed(physical,{size:Buffer.byteLength(text),bytes:new TextEncoder().encode(text)});
   f.sqlite.query(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,
@@ -42,17 +42,18 @@ async function heldSegment(parsedOffset: number, publication: 'active' | 'failed
   return f;
 }
 
-it('archives an aged inline event exactly before clearing its stored body', async () => {
+it('archives an aged inline event exactly before clearing its stored body, though storing it outlasts the wake allowance', async () => {
   const f=sqliteEnv();
   try {
     const payload='{"text":"exact  é  bytes","origin":"user"}';
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','sess_archive','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','sess_archive','m','token',1,1)`).run();
     f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
       created_at,received_at,payload_bytes,raw_revision) VALUES('proj_1','evt_archive','sess_archive','token',
       'prompt','import',?,?,1,1,?,1)`).run(payload,digest('envelope'),Buffer.byteLength(payload));
+    const put=f.serverEnv.blobs.put.bind(f.serverEnv.blobs); f.serverEnv.blobs.put=async(...args)=>{await new Promise(done=>setTimeout(done,120));return put(...args);};
+    const slow=measuredContentEnv(f.serverEnv,{statements:500,blobCalls:500,wallMs:100}).env;
     let archived=0;
-    for(let pass=0;pass<6&&archived===0;pass+=1) archived=(await archiveRawSources(f.serverEnv,NOW,90)).changed;
+    for(let pass=0;pass<6&&archived===0;pass+=1) archived=(await archiveRawSources(slow,NOW,90)).changed;
     expect(archived).toBe(1);
     expect(f.sqlite.query(`SELECT payload,payload_format FROM events WHERE event_id='evt_archive'`).get())
       .toEqual({payload:JSON.stringify({promptId:null,responseId:null,toolCallId:null,blob:null,outputBlob:null,parentPromptId:null,subagentId:null,phase:null}),payload_format:'archived'});
@@ -66,8 +67,7 @@ it('splits one session at a claim-owner boundary while retaining exact event byt
   const f=sqliteEnv();
   try {
     f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','s-claims','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-claims','m','token',1,1)`).run();
     f.sqlite.query(`INSERT INTO raw_credentials(token_id,owner_member_id,provenance)
       VALUES('token',NULL,'missing')`).run();
     f.sqlite.query(`INSERT INTO raw_claims(id,owner_member_id,cutoff_revision,min_revision,created_at,preview)
@@ -92,8 +92,7 @@ it('holds a bundle when a claim changes one entry owner before adoption', async 
   const f=sqliteEnv();
   try {
     f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','s-claim-race','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-claim-race','m','token',1,1)`).run();
     f.sqlite.query(`INSERT INTO raw_credentials(token_id,owner_member_id,provenance)
       VALUES('token',NULL,'missing')`).run();
     for(let index=1;index<=2;index+=1) {
@@ -123,8 +122,7 @@ it('packs one session across distinct event revisions with the same uploader', a
   const f=sqliteEnv();
   try {
     f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','s-packed','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-packed','m','token',1,1)`).run();
     f.sqlite.query(`INSERT INTO raw_credentials(token_id,owner_member_id,provenance)
       VALUES('token','mem_machine_1','recorded')`).run();
     const bodies=Array.from({length:5},(_,i)=>JSON.stringify({text:`event ${i}`}));
@@ -149,8 +147,7 @@ it('keeps session archive and tombstone ownership separate for one uploader', as
     f.sqlite.query(`INSERT INTO raw_credentials(token_id,owner_member_id,provenance)
       VALUES('token','mem_machine_1','recorded')`).run();
     for(const [index,session] of ['s-first','s-second'].entries()) {
-      f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-        VALUES('proj_1',?,'m','token',1,1)`).run(session);
+      f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1',?,'m','token',1,1)`).run(session);
       const payload=JSON.stringify({session});
       f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
         created_at,received_at,payload_bytes,raw_revision)
@@ -168,8 +165,7 @@ it('archives an event once it comes due, whatever was archived before it', async
   const f=sqliteEnv();
   try {
     f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','s-wrap','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-wrap','m','token',1,1)`).run();
     const young='{"age":"young"}',old='{"age":"old"}';
     for(const [id,payload,created,received] of [['e-young',young,1,NOW],['e-old',old,2,1]] as const) {
       f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
@@ -191,8 +187,7 @@ it('streams a source beyond the ordinary page target without blocking a later du
   try {
     const large=JSON.stringify({text:'é'.repeat(600_000)});
     const small='{"later":true}';
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','sess_large','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','sess_large','m','token',1,1)`).run();
     for (const [id,payload] of [['a-large',large],['b-later',small]] as const) {
       f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
         created_at,received_at,payload_bytes,raw_revision)
@@ -217,8 +212,7 @@ it('archives a historical segment with its exact bytes and offset', async () => 
   try {
     const text='transcript bytes';
     const key=digest(text);
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','sess_segment','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','sess_segment','m','token',1,1)`).run();
     const physical=registerBlob(f.sqlite,{projectId:'proj_1',key,size:Buffer.byteLength(text),receivedAt:1});
     f.bucket.seed(physical,{size:Buffer.byteLength(text),bytes:new TextEncoder().encode(text)});
     f.sqlite.query(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,
@@ -270,8 +264,7 @@ it('keeps inline bytes and its cursor when publication lacks a durability acknow
   const f=sqliteEnv();
   try {
     f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','s-fault','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-fault','m','token',1,1)`).run();
     const payload='{"held":"original"}';
     f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
       created_at,received_at,payload_bytes,raw_revision)
@@ -342,8 +335,7 @@ it('refuses a changed source or a source that crosses the raw age boundary befor
     const f=sqliteEnv();
     try {
       const payload='{"source":"held"}';
-      f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-        VALUES('proj_1','s-guard','m','token',1,1)`).run();
+      f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-guard','m','token',1,1)`).run();
       f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
         created_at,received_at,payload_bytes,raw_revision)
         VALUES('proj_1','e-guard','s-guard','token','prompt','import',?,?,1,1,?,1)`)
@@ -370,8 +362,7 @@ it('keeps inline event bytes when a prepared receipt loses its registered proof 
   const f=sqliteEnv();
   try {
     const payload='{"receipt":"required"}';
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','s-receipt','m','token',1,1)`).run();
+    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-receipt','m','token',1,1)`).run();
     f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
       created_at,received_at,payload_bytes,raw_revision)
       VALUES('proj_1','e-receipt','s-receipt','token','prompt','import',?,?,1,1,?,1)`)
