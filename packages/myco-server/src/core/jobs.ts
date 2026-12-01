@@ -48,6 +48,8 @@ interface ServerJob {
 /** Which wake a tick is: the target's own clock, or one an owner asked for. */
 export type TickWake = 'clock' | 'request';
 
+export const RAW_RETENTION_JOB = 'transcript-retention';
+
 /**
  * Work a wake continues before it reads storage.
  *
@@ -200,8 +202,8 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     converges: 'every accepted reread sends each selected transcript back to its first retained byte, in pages, so the publisher reads it again under its pinned identities',
   },
   {
-    name: 'transcript-retention',
-    runsThrough: 'idle',
+    name: RAW_RETENTION_JOB,
+    runsThrough: 'sleep',
     converges: 'no raw transcript segment behind the parse cursor outlives the Deployment window, and no blob any row still references is removed while no blob nothing references is kept; a segment inside the window or ahead of the cursor, and every derived row, is never pruned',
   },
   // Release provenance

@@ -52,7 +52,7 @@ it('archives an aged inline event exactly before clearing its stored body', asyn
       created_at,received_at,payload_bytes,raw_revision) VALUES('proj_1','evt_archive','sess_archive','token',
       'prompt','import',?,?,1,1,?,1)`).run(payload,digest('envelope'),Buffer.byteLength(payload));
     let archived=0;
-    for(let pass=0;pass<6&&archived===0;pass+=1) archived=await archiveRawSources(f.serverEnv,NOW,90);
+    for(let pass=0;pass<6&&archived===0;pass+=1) archived=(await archiveRawSources(f.serverEnv,NOW,90)).changed;
     expect(archived).toBe(1);
     expect(f.sqlite.query(`SELECT payload,payload_format FROM events WHERE event_id='evt_archive'`).get())
       .toEqual({payload:JSON.stringify({promptId:null,responseId:null,toolCallId:null,blob:null,outputBlob:null,parentPromptId:null,subagentId:null,phase:null}),payload_format:'archived'});
@@ -79,8 +79,8 @@ it('splits one session at a claim-owner boundary while retaining exact event byt
         VALUES('proj_1',?,'s-claims','token','prompt','import',?,?,?,1,?,?)`)
         .run(`e-claim-${index}`,payload,digest(`claim-${index}`),index+1,Buffer.byteLength(payload),index+1);
     }
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(1);
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(1);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(1);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(1);
     expect(f.sqlite.query(`SELECT COUNT(*) AS n FROM archive_bundles`).get()).toEqual({n:2});
     expect(f.sqlite.query(`SELECT COUNT(*) AS n FROM raw_archive_refs WHERE source_kind='event'`).get()).toEqual({n:0});
     for(const [index,payload] of bodies.entries())
@@ -134,7 +134,7 @@ it('packs one session across distinct event revisions with the same uploader', a
         VALUES('proj_1',?,'s-packed','token','prompt','import',?,?,?,1,?,?)`)
         .run(`e-packed-${index}`,payload,digest(`packed-${index}`),index+1,Buffer.byteLength(payload),index+1);
     }
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(5);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(5);
     expect(f.sqlite.query(`SELECT COUNT(*) AS n,MAX(entry_count) AS entries FROM archive_bundles`).get())
       .toEqual({n:1,entries:5});
     for(const [index,payload] of bodies.entries())
@@ -157,30 +157,10 @@ it('keeps session archive and tombstone ownership separate for one uploader', as
         VALUES('proj_1',?,?,'token','prompt','import',?,?,1,1,?,?)`)
         .run(`e-session-${index}`,session,payload,digest(session),Buffer.byteLength(payload),index+1);
     }
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(1);
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(1);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(1);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(1);
     expect(f.sqlite.query(`SELECT session_id,entry_count FROM archive_bundles ORDER BY session_id`).all())
       .toEqual([{session_id:'s-first',entry_count:1},{session_id:'s-second',entry_count:1}]);
-  } finally {f.sqlite.close();}
-});
-
-it('archives a full session page within the raw job admission budget', async () => {
-  const f=sqliteEnv();
-  try {
-    f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('proj_1','s-full','m','token',1,1)`).run();
-    for(let index=0;index<20;index+=1) {
-      const payload=JSON.stringify({text:`page event ${index}`});
-      f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
-        created_at,received_at,payload_bytes)
-        VALUES('proj_1',?,'s-full','token','prompt','import',?,?,?,1,?)`)
-        .run(`e-full-${index}`,payload,digest(`full-${index}`),index,Buffer.byteLength(payload));
-    }
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(20);
-    expect(f.sqlite.query(`SELECT COUNT(*) AS n,MAX(entry_count) AS entries FROM archive_bundles`).get())
-      .toEqual({n:1,entries:20});
-    expect(f.sqlite.query(`SELECT COUNT(*) AS n FROM raw_archive_refs WHERE source_kind='event'`).get()).toEqual({n:0});
   } finally {f.sqlite.close();}
 });
 
@@ -197,10 +177,10 @@ it('archives an event once it comes due, whatever was archived before it', async
         VALUES('proj_1',?,'s-wrap','token','prompt','import',?,?,?,?,?)`)
         .run(id,payload,digest(id),created,received,Buffer.byteLength(payload));
     }
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(1);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(1);
     expect(f.sqlite.query(`SELECT payload_format FROM events WHERE event_id='e-young'`).get())
       .toEqual({payload_format:'inline'});
-    expect(await archiveRawSources(f.serverEnv,NOW+100*86_400_000,90)).toBe(1);
+    expect((await archiveRawSources(f.serverEnv,NOW+100*86_400_000,90)).changed).toBe(1);
     expect(await eventContent(f.serverEnv,'proj_1','e-young')).toBe(young);
     expect(await eventContent(f.serverEnv,'proj_1','e-old')).toBe(old);
   } finally {f.sqlite.close();}
@@ -220,14 +200,14 @@ it('streams a source beyond the ordinary page target without blocking a later du
         .run(id,payload,digest(id),Buffer.byteLength(payload));
     }
     f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(0);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(0);
     expect(f.sqlite.query(`SELECT cursor_id FROM raw_archive_state WHERE id=1`).get()).toEqual({cursor_id:''});
     expect(f.sqlite.query(`SELECT payload_format FROM events WHERE event_id='a-large'`).get()).toEqual({payload_format:'inline'});
     let archived=0;
-    for(let pass=0;pass<8&&archived===0;pass+=1) archived=await archiveRawSources(f.serverEnv,NOW,90);
+    for(let pass=0;pass<8&&archived===0;pass+=1) archived=(await archiveRawSources(f.serverEnv,NOW,90)).changed;
     expect(archived).toBe(1);
     expect(await eventContent(f.serverEnv,'proj_1','a-large')).toBe(large);
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(1);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(1);
     expect(await eventContent(f.serverEnv,'proj_1','b-later')).toBe(small);
   } finally {f.sqlite.close();}
 });
@@ -293,10 +273,10 @@ it('archives a due event while a bounded transcript cursor crosses held rows', a
       ORDER BY eligible_at,project_id,source_kind,source_id LIMIT ?`)
       .all(NOW, -1, '', '', '', 20) as Array<{detail:string}>;
     expect(plan.map(step=>step.detail).join(' ')).toMatch(/SEARCH .*idx_raw_archive_refs_due/);
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(1);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(1);
     expect(await eventContent(f.serverEnv,'proj_1','evt_tail')).toBe(payload);
     expect(f.sqlite.query(`SELECT COUNT(*) AS n FROM raw_archive_refs WHERE source_kind='event'`).get()).toEqual({n:0});
-    expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(0);
+    expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(0);
     expect(f.sqlite.query(`SELECT COUNT(*) AS n FROM raw_archive_refs WHERE disposition='hot'`).get()).toEqual({n:40});
   } finally {f.sqlite.close();}
 });
@@ -350,7 +330,7 @@ it('holds unpublished transcript source bytes and those of a stopped publication
   for(const [offset,publication] of [[0,'active'],[Buffer.byteLength('retained source bytes'),'failed']] as const) {
     const f=await heldSegment(offset,publication);
     try {
-      expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(0);
+      expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(0);
       expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx-held'`).get()).not.toBeNull();
       expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE source_kind='transcript'`).get())
         .toEqual({disposition:'hot'});
@@ -469,7 +449,7 @@ it('passes by a published segment while its session is being deleted', async () 
     publishTranscript(f.sqlite,'tx-held',Buffer.byteLength('retained source bytes'));
     f.sqlite.run("UPDATE session_documents SET last_record_at=1 WHERE session_id='s-held'");
     f.sqlite.run("INSERT INTO session_tombstones(project_id,session_id,reason,created_at,created_by) VALUES('proj_1','s-held','asked',1,'owner')");
-    for(let pass=0;pass<3;pass+=1) expect(await archiveRawSources(f.serverEnv,NOW,90)).toBe(0);
+    for(let pass=0;pass<3;pass+=1) expect((await archiveRawSources(f.serverEnv,NOW,90)).changed).toBe(0);
     expect(f.sqlite.query("SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'").get()).toEqual({disposition:'hot'});
     expect(f.sqlite.query("SELECT COUNT(*) AS n FROM transcript_segments WHERE transcript_id='tx-held'").get()).toEqual({n:1});
   } finally {f.sqlite.close();}

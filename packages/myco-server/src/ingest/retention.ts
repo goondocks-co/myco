@@ -1,4 +1,4 @@
-import { archiveRawSources } from '../core/raw-archive.js';
+import { archiveRawSources, rawSourcesDue } from '../core/raw-archive.js';
 import { measuredContentEnv, remainingContentBudget } from '../core/content-budget.js';
 /**
  * Raw retention archives eligible event bodies and parsed transcript segments
@@ -26,6 +26,12 @@ type RetentionFact =
 const RAW_RETENTION_LEAF = 'retention.raw_days';
 const RAW_RETENTION_DEFAULT_DAYS = 90;
 
+/** Whether a cold Deployment has aged raw sources to sweep under its current policy. */
+export async function rawRetentionDue(db: RelationalStore, now: number): Promise<boolean> {
+  const fact = await transcriptRetentionFact(db);
+  return fact.state === 'days' && await rawSourcesDue(db, now, fact.days);
+}
+
 /** Canonical raw age policy; an explicit legacy forever choice holds archival until a finite choice is made. */
 export async function transcriptRetentionFact(db: RelationalStore): Promise<RetentionFact> {
   const held = await storedSettings(db, [RAW_RETENTION_LEAF, TRANSCRIPT_RETENTION_LEAF]);
@@ -44,13 +50,14 @@ export async function transcriptRetentionFact(db: RelationalStore): Promise<Rete
  * Runs one bounded orphan page and one bounded raw archive page under the
  * effective age policy. Derived rows and unread transcript bytes remain held.
  */
-export async function transcriptRetention(env: ServerEnv, now: number): Promise<number> {
+export async function transcriptRetention(env: ServerEnv, now: number, rewind: boolean): Promise<{ changed: number; more: boolean }> {
   const measured = measuredContentEnv(env, remainingContentBudget(env.db));
   const orphans = await freeOrphanedBlobs(measured.env,now);
   const fact = await transcriptRetentionFact(measured.env.db);
-  if(fact.state==='unavailable') { emit({kind:'transcript_retention_refused',reason:'refused'});return orphans; }
-  if(fact.state==='forever') return orphans;
-  return orphans + await archiveRawSources(measured.env,now,fact.days);
+  if (fact.state === 'unavailable') emit({ kind: 'transcript_retention_refused', reason: 'refused' });
+  if (fact.state !== 'days') return { changed: orphans, more: false };
+  const pass = await archiveRawSources(measured.env, now, fact.days, rewind);
+  return { changed: orphans + pass.changed, more: pass.more };
 }
 
 /** Examines one page of registered blobs for what nothing references, and reports what the audit released. */
