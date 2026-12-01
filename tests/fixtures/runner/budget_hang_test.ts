@@ -28,9 +28,5 @@ it.skipIf(process.env.MYCO_RUNNER_HANG_FIXTURE !== '1')('blocks synchronously, b
     for (const child of [inGroup, ownSession]) child.kill('SIGKILL');
     throw error;
   }
-  const parked = new Int32Array(new SharedArrayBuffer(4));
-  for (;;) {
-    console.log('FIXTURE_BLOCKED');
-    Atomics.wait(parked, 0, 0, 100);
-  }
+  for (const parked = new Int32Array(new SharedArrayBuffer(4)); ; Atomics.wait(parked, 0, 0, 100)) console.log('FIXTURE_BLOCKED');
 });

@@ -511,8 +511,7 @@ describe('run-bun-tests guards', () => {
       MYCO_RUNNER_HANG_FIXTURE: '1',
       MYCO_RUNNER_HANG_PIDS_FILE: pidsFile,
       MYCO_RUNNER_GROUP_BUDGET_MS: String(BUDGET_MS),
-      MYCO_RUNNER_QUIET_MS: '500',
-      MYCO_RUNNER_HEARTBEAT_INTERVAL_MS: '250',
+      MYCO_RUNNER_QUIET_MS: '500', MYCO_RUNNER_HEARTBEAT_INTERVAL_MS: '250',
       MYCO_RUNNER_REPORT_DIR: reports,
     }, ['-t', 'blocks|token=s3cr3tvalue123']);
 
