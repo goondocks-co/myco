@@ -14,7 +14,7 @@
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { expect, it } from 'bun:test';
+import { it } from 'bun:test';
 
 it.skipIf(process.env.MYCO_RUNNER_HANG_FIXTURE !== '1')('finishes before the one that blocks', () => {});
 
@@ -28,6 +28,5 @@ it.skipIf(process.env.MYCO_RUNNER_HANG_FIXTURE !== '1')('blocks synchronously, b
     for (const child of [inGroup, ownSession]) child.kill('SIGKILL');
     throw error;
   }
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
-  expect.unreachable();
+  for (const parked = new Int32Array(new SharedArrayBuffer(4)); ; Atomics.wait(parked, 0, 0, 100)) console.log('FIXTURE_BLOCKED');
 });
