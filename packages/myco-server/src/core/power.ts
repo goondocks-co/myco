@@ -107,10 +107,8 @@ export interface WakeIntervals {
 /**
  * When to wake next, or null in deep sleep.
  *
- * **Null is the point of deep sleep, not a missing answer.** No wake scheduled
- * means nothing runs and nothing is billed. A recovery wake is configured
- * separately and externally: a scheduled wake is state the Deployment holds,
- * and a Deployment that never held one has no way back on its own.
+ * Deep sleep has no ordinary cadence. A clock can still advance bounded raw
+ * retention or a recovery continuation, and its floor checks for newly due work.
  */
 export function nextWakeDelayMs(state: PowerState, intervals: WakeIntervals): number | null {
   if (state === 'deep_sleep') return null;

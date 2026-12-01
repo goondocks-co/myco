@@ -8,7 +8,7 @@ import { verifiedContentSql } from '../db/storage/content-source.js';
 import { cleanupCandidateRows, type CleanupCandidate } from '../db/storage/cleanup.js';
 import { prepareArchiveStep, type ContentRow } from './event-content.js';
 import { ARCHIVE_BUNDLE_ENTRIES, bundleArchiveStatements, discardArchiveBundle, prepareArchiveBundle } from './archive-bundle.js';
-import { dueRawEvents, dueRawEventsBeside, dueSegments, rawEventArchiveCursor, type DueRawEvent, type DueSegment } from '../db/storage/raw-event-archive.js';
+import { dueRawEvent, dueRawEventsBeside, dueRawSegment, historicalRawSegmentDue, rawEventArchiveCursor, type DueRawEvent, type DueSegment, type RawEventCursor } from '../db/storage/raw-event-archive.js';
 import { transcriptRetentionFact } from '../ingest/retention.js';
 import { observedSettingsGuard } from './settings.js';
 import { emit } from '../telemetry.js';
@@ -19,8 +19,6 @@ const RAW_EVENT_PAGE_BYTES = 1024 * 1024;
 const RAW_EVENT_STATEMENT_RESERVE = 88;
 const RAW_EVENT_BLOB_RESERVE = 8;
 const readState=readRawArchiveState;
-const EVENT_START = { cursor_received: -1, cursor_rowid: -1 };
-const SEGMENT_START = { received: -1, project: '', kind: '', id: '' };
 
 interface ArchivePass { changed: number; more: boolean }
 const FINISHED: ArchivePass = { changed: 0, more: false };
@@ -30,13 +28,12 @@ export class RawArchiveWallBudgetExhausted extends Error {
   constructor() { super('raw_archive_wall_budget_exhausted'); }
 }
 
-/** The clock's cold-wake probe visits at most one due identity in each source. */
+/** One eligible source is enough to admit a retention wake. */
 export async function rawSourcesDue(db: RelationalStore, now: number, days: number): Promise<boolean> {
   const cutoff = now - days * DAY_MS;
-  if ((await dueRawEvents(db, EVENT_START, cutoff, 1)).length > 0) return true;
-  if ((await dueSegments(db, cutoff, SEGMENT_START, 1)).length > 0) return true;
+  if (await dueRawEvent(db, cutoff) !== null || await dueRawSegment(db, cutoff) !== null) return true;
   const state = await readState(db);
-  return state !== null && state.phase < 2 && (await segmentsAfter(db, state, 1)).length > 0;
+  return state !== null && state.phase < 2 && await historicalRawSegmentDue(db, cutoff, state);
 }
 
 /** The stored leaves keep their observed versions through the archive transaction. */
@@ -53,16 +50,15 @@ async function commit(db:RelationalStore,s:State,next:Partial<State>,writes:Boun
 }
 
 /** Historical segment identities are seeded in numeric-offset pages. */
-async function seedSegments(db:RelationalStore,s:State):Promise<boolean> {
+async function seedSegments(db:RelationalStore,s:State):Promise<void> {
   const results=await segmentsAfter(db,s,PAGE);
   if(results.length===0) {
     await commit(db,s,{phase:2,cursor_project:'',cursor_id:'',cursor_offset:-1,due_received:-1,due_kind:''},[]);
-    return false;
+    return;
   }
   const writes=results.flatMap(seedSegmentRef);
   const last=results.at(-1)!;
   await commit(db,s,{cursor_project:last.project_id,cursor_id:last.transcript_id,cursor_offset:last.base_offset},writes);
-  return true;
 }
 
 /** A published segment's existing registered generation becomes its retained cold locator. */
@@ -93,63 +89,37 @@ async function archiveSegment(env:Pick<ServerEnv,'db'|'blobs'>,s:State,row:DueSe
     body,receiptKey:receipt.key,policy,bodyProof,receiptProof}));
 }
 
-/** The due index bounds identities examined even when most sources are held; one statement reads each row's holds. */
-async function archiveDue(env:Pick<ServerEnv,'db'|'blobs'>,s:State,now:number,days:number,deadline:number,rewind:boolean):Promise<ArchivePass> {
+interface ArchiveAdmission { deadline: number; admitted(): boolean }
+
+/** Takes one eligible segment and checks for another from the committed position. */
+async function archiveDue(env:Pick<ServerEnv,'db'|'blobs'>,s:State,now:number,days:number,admission:ArchiveAdmission):Promise<ArchivePass> {
   const db=env.db;
   const cutoff=now-days*DAY_MS;
-  const page=await dueSegments(db,cutoff,{received:s.due_received,project:s.cursor_project,kind:s.due_kind,id:s.cursor_id},PAGE);
-  if(page.length===0) {
-    if (!rewind || (s.due_received === -1 && s.cursor_project === '')) return FINISHED;
-    await commit(db,s,{cursor_project:'',cursor_id:'',due_received:-1,due_kind:''},[]);
-    return CONTINUE;
-  }
-  for(const row of page) {
-    if(row.held===1||row.base_offset===null||row.length===null||row.published<row.base_offset+row.length) continue;
-    await archiveSegment(env,s,row,now,days,deadline);
-    return { changed: 1, more: true };
-  }
-  const last=page.at(-1)!;
-  await commit(db,s,{cursor_project:last.project_id,cursor_id:last.source_id,due_received:last.eligible_at,
-    due_kind:last.source_kind},[]);
-  return page.length === PAGE ? CONTINUE : FINISHED;
+  const row=await dueRawSegment(db,cutoff,{received:s.due_received,project:s.cursor_project,kind:s.due_kind,id:s.cursor_id});
+  if (row === null) return FINISHED;
+  if (!admission.admitted()) return CONTINUE;
+  await archiveSegment(env,s,row,now,days,admission.deadline);
+  const next=await dueRawSegment(db,cutoff,{received:row.eligible_at,project:row.project_id,kind:row.source_kind,id:row.source_id});
+  return { changed: 1, more: next !== null };
 }
 
 /** Whether two rows may share one archive bundle: one session and one immutable uploader evidence class. */
 const sameEvidence=(a:DueRawEvent,b:DueRawEvent)=>a.project_id===b.project_id&&a.session_id===b.session_id&&a.token_id===b.token_id
   &&a.raw_owner===b.raw_owner&&a.raw_provenance===b.raw_provenance;
 
-/** One page of hot events past the held cursor, oldest first: a due head and its session neighbours become one bundle, and only rows that remain due and unheld stay ahead of the cursor. */
-async function archiveRawEventPage(env:Pick<ServerEnv,'db'|'blobs'>,now:number,days:number,deadline:number,rewind:boolean):Promise<ArchivePass> {
+/** One eligible event and its session neighbours become a bundle. The cursor commits at the head, preserving interleaved sessions. */
+async function archiveRawEventPage(env:Pick<ServerEnv,'db'|'blobs'>,state:RawEventCursor,now:number,days:number,admission:ArchiveAdmission):Promise<ArchivePass> {
   const db=env.db;
+  const cutoff=now-days*DAY_MS;
+  const head=await dueRawEvent(db,cutoff,state.cursor_received,state.cursor_rowid);
+  if (head === null) return FINISHED;
+  if (!admission.admitted()) return CONTINUE;
   // Each small body takes one additional statement to read into the bundle.
   const entries = Math.min(ARCHIVE_BUNDLE_ENTRIES, 1 + remainingContentBudget(db).statements - RAW_EVENT_STATEMENT_RESERVE);
-  const state=await rawEventArchiveCursor(db);
-  if(state===null) throw new Error('raw_event_archive_state_missing');
-  const cutoff=now-days*DAY_MS;
-  const heads=await dueRawEvents(db,state,cutoff,PAGE);
-  const advance=async(last:Pick<DueRawEvent,'received_at'|'source_rowid'>|null,writes:Bound<never,'write'>[],policy=false):Promise<void>=>{
-    const held=policy?await policyGuard(db,days):null;
-    if(!await commitRawEventPage(db,state,last,writes,held)) throw new Error('raw_event_archive_cursor_changed');
-  };
-  if(heads.length===0) {
-    if (!rewind || (state.cursor_received === -1 && state.cursor_rowid === -1)) return FINISHED;
-    await advance(null,[]);
-    return CONTINUE;
-  }
-  const firstEligible=heads.findIndex(head=>head.held===0);
-  if(firstEligible===-1) {
-    await advance(heads.at(-1)!,[]);
-    return heads.length === PAGE ? CONTINUE : FINISHED;
-  }
-  const lastSkipped=firstEligible>0?heads[firstEligible-1]!:null;
-  const head=heads[firstEligible]!;
   const neighbours=await dueRawEventsBeside(db,head,entries,cutoff);
   const ids:CleanupCandidate[]=neighbours.map(row=>({project_id:row.project_id,resource_id:row.event_id,resource_kind:'event'}));
   const candidates=new Map((await cleanupCandidateRows(db,ids,true)).map(row=>[row.resource_id,row]));
-  if(!candidates.has(head.event_id)) {
-    await advance(head,[]);
-    return CONTINUE;
-  }
+  if(!candidates.has(head.event_id)) throw new Error('raw_event_archive_source_changed');
   const selected:Array<{kind:'event';row:ContentRow;identity:DueRawEvent}>=[];
   let bytes=0;
   for(const identity of neighbours) {
@@ -168,24 +138,22 @@ async function archiveRawEventPage(env:Pick<ServerEnv,'db'|'blobs'>,now:number,d
   const step=first.row.bytes>RAW_EVENT_PAGE_BYTES
     ?await prepareArchiveStep(env,'event',first.row,now)
     :null;
-  if(step?.status==='pending') {
-    if(lastSkipped!==null) await advance(lastSkipped,[]);
-    return CONTINUE;
-  }
+  if(step?.status==='pending') return CONTINUE;
   const bundle=step===null
     ?await prepareArchiveBundle(env,selected.map(({kind,row})=>({kind,row})),now)
     :step.archive.bundle;
   try {
-    if(Date.now()>=deadline) throw new RawArchiveWallBudgetExhausted();
+    if(Date.now()>=admission.deadline) throw new RawArchiveWallBudgetExhausted();
     const writes=[...rawEventsStillDue(JSON.stringify(selected.map(({identity})=>identity)),cutoff),
       ...bundleArchiveStatements(db,bundle)];
-    await advance(lastSkipped??{received_at:state.cursor_received,source_rowid:state.cursor_rowid},writes,true);
-    return { changed: selected.length, more: true };
+    const policy=await policyGuard(db,days);
+    if(!await commitRawEventPage(db,state,head,writes,policy)) throw new Error('raw_event_archive_cursor_changed');
   } finally { await discardArchiveBundle(env,bundle,now); }
+  return { changed: selected.length, more: await dueRawEvent(db,cutoff,head.received_at,head.source_rowid) !== null };
 }
 
 /** One bounded seed or due page; every clear holds an exact registered body and receipt. */
-export async function archiveRawSources(env:ServerEnv,now:number,days:number,rewind=true):Promise<ArchivePass> {
+export async function archiveRawSources(env:ServerEnv,now:number,days:number):Promise<ArchivePass> {
   const started=Date.now();
   const remaining=remainingContentBudget(env.db);
   if(remaining.wallMs<=0) throw new RawArchiveWallBudgetExhausted();
@@ -197,20 +165,22 @@ export async function archiveRawSources(env:ServerEnv,now:number,days:number,rew
     await commit(measured.env.db,state,{phase:1,cursor_project:'',cursor_id:'',cursor_offset:-1},[]);
     report = { changed: 0, more: await rawSourcesDue(measured.env.db, now, days) };
   } else if(state.phase===1) {
-    report = { changed: 0, more: await seedSegments(measured.env.db,state) || await rawSourcesDue(measured.env.db, now, days) };
+    await seedSegments(measured.env.db,state);
+    report = { changed: 0, more: await rawSourcesDue(measured.env.db, now, days) };
   } else if(state.phase===2) {
     const budget=()=>remainingContentBudget(measured.env.db);
-    const admitted=()=>{const left=budget();return left.statements>=RAW_EVENT_STATEMENT_RESERVE
-      &&left.blobCalls>=RAW_EVENT_BLOB_RESERVE&&left.wallMs>0&&Date.now()<started+remaining.wallMs;};
+    const deadline=started+remaining.wallMs;
+    const admission={deadline,admitted:()=>{const left=budget();return left.statements>=RAW_EVENT_STATEMENT_RESERVE
+      &&left.blobCalls>=RAW_EVENT_BLOB_RESERVE&&left.wallMs>0&&Date.now()<deadline;}};
     const rawState=await rawEventArchiveCursor(measured.env.db);
     if(rawState===null) throw new Error('raw_event_archive_state_missing');
-    if (budget().wallMs <= 0) throw new RawArchiveWallBudgetExhausted();
     const rawFirst=(state.revision+rawState.revision)%2===0;
-    const event = () => archiveRawEventPage(measured.env,now,days,started+remaining.wallMs,rewind);
-    const segment = () => archiveDue(measured.env,state,now,days,started+remaining.wallMs,rewind);
-    const first = admitted() ? await (rawFirst ? event : segment)() : CONTINUE;
-    const second = admitted() ? await (rawFirst ? segment : event)() : CONTINUE;
+    const event = () => archiveRawEventPage(measured.env,rawState,now,days,admission);
+    const segment = () => archiveDue(measured.env,state,now,days,admission);
+    const first = await (rawFirst ? event : segment)();
+    const second = await (rawFirst ? segment : event)();
     report = { changed: first.changed + second.changed, more: first.more || second.more };
+    if (report.changed === 0 && report.more && budget().wallMs <= 0) throw new RawArchiveWallBudgetExhausted();
   } else throw new Error('raw_archive_phase_invalid');
   emit({kind:'raw_archive_pass',rows:report.changed,more:report.more,...measured.usage,elapsed_ms:Date.now()-started});
   return report;

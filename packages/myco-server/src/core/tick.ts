@@ -65,9 +65,10 @@ export const BACKLOG_CHAINED_WAKE_MS = 250;
 export const WAKE_JOB_STATEMENT_LIMIT = 800;
 export const WAKE_JOB_BLOB_LIMIT = 240;
 const ARCHIVE_JOBS = new Set(['storage-content-cleanup', RAW_RETENTION_JOB]);
-const RAW_RETENTION_ASSERTION = 'raw-retention:due';
 /** A missed archive gets a bounded run of fresh wakes before capture resumes ordinary admission. */
 const RAW_ARCHIVE_RESERVED_WAKES = 4;
+/** Settings, event head, segment head, seed position, and unseeded segment head. */
+const RAW_RETENTION_PROBE_STATEMENTS = 5;
 
 export interface TickReport {
   state: PowerState;
@@ -79,7 +80,7 @@ export interface TickReport {
   /** Milliseconds of inactivity at this wake; null when the Deployment never saw activity. */
   idleMs: number | null;
   jobs: JobReport[];
-  /** Milliseconds until the next wake this tick asks for; null in deep sleep, where nothing is scheduled. */
+  /** Milliseconds until the next wake this tick asks for; null when the clock can wait for its floor. */
   nextWakeMs: number | null;
   /** What the publisher has due, as this wake counted it. */
   backlog: PublicationBacklog;
@@ -106,8 +107,6 @@ export interface TickPacer {
   drainAt?: Record<string, number>;
   /** Dedicated archive wakes left after an ordinary wake denied the job a budget. */
   rawArchiveTurns?: number;
-  /** An archive sweep already started and is still walking forward. */
-  rawArchiveDraining?: boolean;
 }
 
 /** A clock's pacer before its first wake: that wake runs every job due. */
@@ -118,17 +117,20 @@ export function tickPacer(): TickPacer {
 /** Whether the wake at `now` runs only the jobs the pacer holds as draining. */
 function drainOnlyAt(pacer: TickPacer | undefined, now: number): pacer is TickPacer & { fullAt: number; state: PowerState } {
   if (pacer === undefined || pacer.fullAt === null || pacer.state === null) return false;
-  const cadence = nextWakeDelayMs(pacer.state, WAKE_INTERVALS);
-  return cadence !== null && now - pacer.fullAt < cadence;
+  return now - pacer.fullAt < fullWakeInterval(pacer.state);
 }
 
+/** Archive wakes in deep sleep still recheck the ordinary power assertions at the sleep cadence. */
+const fullWakeInterval = (state: PowerState) => nextWakeDelayMs(state, WAKE_INTERVALS) ?? WAKE_INTERVALS.sleepMs;
+
 /** Runs `jobs` at `state`, reporting each as it ends. */
-async function runJobs(env: ServerEnv, now: number, state: PowerState, options: { jobs: readonly string[]; drainOnly?: boolean; rawArchiveDraining?: boolean; telemetry: TelemetryWork }) {
+async function runJobs(env: ServerEnv, now: number, state: PowerState, options: { jobs: readonly string[]; drainOnly?: boolean; telemetry: TelemetryWork }) {
   const reports: JobReport[] = [];
   let rawArchiveDeferred = false;
-  let rawArchiveDraining = options.rawArchiveDraining ?? false;
   const started = Date.now();
   const measured = measuredContentEnv(env, { statements: WAKE_JOB_STATEMENT_LIMIT, blobCalls: WAKE_JOB_BLOB_LIMIT,wallMs:CONTENT_WALL_MS });
+  const archiveDue = async () => measured.usage.statements + RAW_RETENTION_PROBE_STATEMENTS <= WAKE_JOB_STATEMENT_LIMIT
+    && await rawRetentionDue(measured.env.db, now);
   const jobs = telemetryJobs({ work: options.telemetry, now, jobs: options.jobs });
   const drainOnly = options.drainOnly ?? false;
   const ordered = [...jobs.filter(name => name === 'transcript-parse'),
@@ -140,31 +142,35 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
       reports.push({ name, changed: 0, failed: 'unimplemented', more: false });
       continue;
     }
-    if (measured.usage.statements + CONTENT_WAKE_JOB_RESERVE > WAKE_JOB_STATEMENT_LIMIT
-      || measured.usage.blobCalls + CONTENT_BLOB_LIMIT > WAKE_JOB_BLOB_LIMIT
-      || (ARCHIVE_JOBS.has(name) && Date.now() - started >= CONTENT_WALL_MS)) {
-      if (name === RAW_RETENTION_JOB && reports.length > 0) rawArchiveDeferred = true;
-      reports.push({ name, changed: 0, failed: null, more: true,
-        ...(rawArchiveDeferred && name === RAW_RETENTION_JOB ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : {}) });
-      continue;
-    }
     try {
-      const answered = await run(measured.env, now, state, { drainOnly, rawArchiveDraining });
+      if (measured.usage.statements + CONTENT_WAKE_JOB_RESERVE > WAKE_JOB_STATEMENT_LIMIT
+        || measured.usage.blobCalls + CONTENT_BLOB_LIMIT > WAKE_JOB_BLOB_LIMIT
+        || (ARCHIVE_JOBS.has(name) && Date.now() - started >= CONTENT_WALL_MS)) {
+        const deferred = name === RAW_RETENTION_JOB && reports.length > 0 && await archiveDue();
+        rawArchiveDeferred ||= deferred;
+        const more = name !== RAW_RETENTION_JOB || deferred;
+        reports.push({ name, changed: 0, failed: null, more,
+          ...(deferred ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : {}) });
+        continue;
+      }
+      const answered = await run(measured.env, now, state, { drainOnly });
       const { changed, more } = typeof answered === 'number' ? { changed: answered, more: false } : answered;
-      if (name === RAW_RETENTION_JOB) rawArchiveDraining = more;
       reports.push({ name, changed, failed: null, more, ...(typeof answered !== 'number' && answered.continueAfterMs !== undefined ? { continueAfterMs: answered.continueAfterMs } : {}) });
     } catch (err) {
-      const needsOwnWake = name === RAW_RETENTION_JOB && reports.length > 0 && err instanceof RawArchiveWallBudgetExhausted;
-      rawArchiveDeferred ||= needsOwnWake;
-      if (name === RAW_RETENTION_JOB && !needsOwnWake) rawArchiveDraining = false;
-      const failed = classify(err, env.platform?.classifyError);
-      const detail = failed === 'constraint' ? constraintDetail(err) : undefined;
+      let error = err;
+      let deferred = false;
+      if (name === RAW_RETENTION_JOB && reports.length > 0 && err instanceof RawArchiveWallBudgetExhausted) {
+        try { deferred = await archiveDue(); } catch (probeError) { error = probeError; }
+      }
+      rawArchiveDeferred ||= deferred;
+      const failed = classify(error, env.platform?.classifyError);
+      const detail = failed === 'constraint' ? constraintDetail(error) : undefined;
       emit({ kind: 'job_failed', job: name, state, error_class: failed, ...(detail === undefined ? {} : { constraint_detail: detail }) });
-      reports.push({ name, changed: 0, failed, more: needsOwnWake,
-        ...(needsOwnWake ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : {}) });
+      reports.push({ name, changed: 0, failed, more: deferred,
+        ...(deferred ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : {}) });
     }
   }
-  return { jobs: reports, rawArchiveDeferred, rawArchiveDraining };
+  return { jobs: reports, rawArchiveDeferred };
 }
 
 /** The queue's drain after the jobs: capacity the jobs freed is spent at once. */
@@ -237,41 +243,38 @@ function continuationDelay(now: number, cadence: number | null, drainAt: Record<
 export async function runTick(env: ServerEnv, now: number, options: { serverUrl?: string; wake?: TickWake; pacer?: TickPacer; workRequested?: boolean } = {}): Promise<TickReport> {
   const pacer = options.pacer;
   const telemetry = await telemetryWork(env.db);
-  if (drainOnlyAt(pacer, now) && !(pacer.heldBy === EMBEDDING_SWEEP_ASSERTION && await embeddingKeepsAwake(env, now))) {
+  if (drainOnlyAt(pacer, now) && !(pacer.state === 'deep_sleep' && options.workRequested)
+    && !(pacer.heldBy === EMBEDDING_SWEEP_ASSERTION && await embeddingKeepsAwake(env, now))) {
     const workState = options.workRequested ? 'active' : pacer.state;
     const requested = options.workRequested ? jobsDueAt(workState, options.wake ?? 'clock').filter(job => job.onWorkWake).map(job => job.name) : [];
     const due = [...new Set([...pacer.draining.filter((name) => (pacer.drainAt?.[name] ?? 0) <= now), ...requested])];
     const turnsLeft = pacer.rawArchiveTurns ?? 0;
     const archiveTurn = turnsLeft > 0 && due.includes(RAW_RETENTION_JOB);
     const selected = archiveTurn ? [RAW_RETENTION_JOB] : due;
-    const { jobs, rawArchiveDeferred, rawArchiveDraining } = await runJobs(env, now, workState, {
-      jobs: selected, drainOnly: true, rawArchiveDraining: pacer.rawArchiveDraining, telemetry,
-    });
-    // A queued run waits on no cadence: an owner's dispatch during a drain starts as it would at any other wake.
-    const drained = await drainAfterJobs(env, now, workState);
+    const { jobs, rawArchiveDeferred } = await runJobs(env, now, workState, { jobs: selected, drainOnly: true, telemetry });
+    const coldArchive = workState === 'deep_sleep';
+    const drained = archiveTurn || coldArchive ? 0 : await drainAfterJobs(env, now, workState);
     const retained = [...new Set([...pacer.draining, ...requested])].filter((name) => !selected.includes(name));
+    const archiveReport = archiveTurn ? jobs.find(job => job.name === RAW_RETENTION_JOB) : undefined;
     const rawArchiveTurns = rawArchiveDeferred ? RAW_ARCHIVE_RESERVED_WAKES
-      : archiveTurn ? (rawArchiveDraining ? turnsLeft - 1 : 0) : turnsLeft;
-    const archiveReport = archiveTurn && rawArchiveTurns > 0 ? jobs.find(job => job.name === RAW_RETENTION_JOB) : undefined;
-    if (archiveReport?.more) archiveReport.continueAfterMs = BACKLOG_CHAINED_WAKE_MS;
+      : archiveTurn ? (archiveReport?.more ? turnsLeft - 1 : 0) : turnsLeft;
+    if (archiveReport?.more && rawArchiveTurns > 0) archiveReport.continueAfterMs = BACKLOG_CHAINED_WAKE_MS;
     const continuation = continuedJobs(now, jobs, retained, pacer.drainAt);
-    const untilFull = Math.max(0, pacer.fullAt + nextWakeDelayMs(pacer.state, WAKE_INTERVALS)! - now);
-    const nextWakeMs = continuationDelay(now, pacer.heldBy === RAW_RETENTION_ASSERTION && !options.workRequested ? null : untilFull,
-      continuation.drainAt, rawArchiveTurns);
-    Object.assign(pacer, continuation, { fullAt: nextWakeMs === null ? null : pacer.fullAt, rawArchiveDraining, rawArchiveTurns });
+    const untilFull = Math.max(0, pacer.fullAt + fullWakeInterval(pacer.state) - now);
+    const cadence = coldArchive && continuation.draining.length === 0 ? null : untilFull;
+    const nextWakeMs = continuationDelay(now, cadence, continuation.drainAt, rawArchiveTurns);
+    Object.assign(pacer, continuation, { fullAt: nextWakeMs === null ? null : pacer.fullAt, rawArchiveTurns });
     const backlog = await pendingPublication(env.db, now);
     return { state: workState, heldBy: pacer.heldBy, drained, scheduled: { dispatched: 0, skipped: 0 }, idleMs: pacer.idleMs, jobs, nextWakeMs, backlog, drainOnly: true };
   }
   const last = await lastActivityAt(env.db);
   const idleMs = last === null ? null : Math.max(0, now - last);
   const assertions = await engineAssertions(env, now, telemetry);
-  let resolved = resolvePowerState(idleMs ?? Number.POSITIVE_INFINITY, POWER_THRESHOLDS, assertions);
-  const archiveWoke = resolved.state === 'deep_sleep' && await rawRetentionDue(env.db, now);
-  if (archiveWoke) resolved = { state: 'sleep', heldBy: RAW_RETENTION_ASSERTION };
+  const resolved = resolvePowerState(idleMs ?? Number.POSITIVE_INFINITY, POWER_THRESHOLDS, assertions);
+  const archiveOnly = resolved.state === 'deep_sleep' && await rawRetentionDue(env.db, now);
 
-  const { jobs, rawArchiveDeferred, rawArchiveDraining } = await runJobs(env, now, resolved.state, {
-    jobs: jobsDueAt(resolved.state, options.wake ?? 'request').map((job) => job.name),
-    rawArchiveDraining: pacer?.draining.includes(RAW_RETENTION_JOB) && pacer.rawArchiveDraining,
+  const { jobs, rawArchiveDeferred } = await runJobs(env, now, resolved.state, {
+    jobs: archiveOnly ? [RAW_RETENTION_JOB] : jobsDueAt(resolved.state, options.wake ?? 'request').map((job) => job.name),
     telemetry,
   });
 
@@ -291,14 +294,14 @@ export async function runTick(env: ServerEnv, now: number, options: { serverUrl?
   }
 
   // Capacity the jobs freed is spent at once; a queue that stays held waits for the next wake.
-  const drained = await drainAfterJobs(env, now, resolved.state);
+  const drained = archiveOnly ? 0 : await drainAfterJobs(env, now, resolved.state);
 
   // Work a job left is taken by a wake soon after this one; the cadence is the longest the next wake waits.
-  const cadence = archiveWoke ? null : nextWakeDelayMs(resolved.state, WAKE_INTERVALS);
+  const cadence = nextWakeDelayMs(resolved.state, WAKE_INTERVALS);
   const continuation = continuedJobs(now, jobs);
   const rawArchiveTurns = rawArchiveDeferred ? RAW_ARCHIVE_RESERVED_WAKES : 0;
   const nextWakeMs = continuationDelay(now, cadence, continuation.drainAt, rawArchiveTurns);
   const backlog = await pendingPublication(env.db, now);
-  if (pacer !== undefined) Object.assign(pacer, { fullAt: nextWakeMs === null ? null : now, state: resolved.state, heldBy: resolved.heldBy, idleMs, rawArchiveTurns, rawArchiveDraining, ...continuation });
+  if (pacer !== undefined) Object.assign(pacer, { fullAt: nextWakeMs === null ? null : now, state: resolved.state, heldBy: resolved.heldBy, idleMs, rawArchiveTurns, ...continuation });
   return { state: resolved.state, heldBy: resolved.heldBy, drained, scheduled, idleMs, jobs, nextWakeMs, backlog, drainOnly: false };
 }

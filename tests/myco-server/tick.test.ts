@@ -432,6 +432,7 @@ it('keeps later non-archive jobs running after the first job spends the advisory
     expect(report.jobs.length).toBeGreaterThan(2);
     expect(report.jobs.filter((job) => job.failed)).toEqual([]);
     expect(report.jobs.some((job) => job.name === 'session-titling')).toBe(true);
+    expect(report.jobs.find((job) => job.name === 'transcript-retention')).toMatchObject({ changed: 0, more: false });
   } finally {
     job.mockRestore();
     f.sqlite.close();
