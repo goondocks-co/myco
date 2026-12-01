@@ -1,3 +1,4 @@
+import { UNUSED_INDEX_RETIREMENT_STEPS } from './schema-steps-unused-index-retirement.js';
 import { RELEASE_WORK_GENERATION_STEPS } from './schema-steps-release-work-generation.js';
 import { RUNNER_PAYER_STEPS } from './schema-steps-runner-payer.js';
 import { RUNNER_MACHINE_STEPS } from './schema-steps-runner-machine.js';
@@ -2447,6 +2448,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   ...RUNNER_PAYER_STEPS.map(stamp),
   ...RUNNER_MACHINE_STEPS.map(stamp),
   ...RELEASE_WORK_GENERATION_STEPS.map(stamp),
+  ...UNUSED_INDEX_RETIREMENT_STEPS.map(stamp),
 ];
 
 /** Every statement of every step, in application order. */
