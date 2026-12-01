@@ -403,7 +403,7 @@ export class DocumentBatch {
       const moved = placed.outcome === 'merged' && placed.previousOwner !== owner;
       const priorInOwner = moved ? null : prior;
       const activity = placed.record.captured_myco_activity;
-      if (activity !== undefined && owner !== SESSION_OWNER
+      if (activity !== undefined && owner !== SESSION_OWNER && placed.record.success === 1 && placed.record.reported_error !== true
         && priorInOwner?.captured_myco_activity === undefined && priorInOwner?.myco_activity_counted !== true) {
         this.mycoActivity.push({ owner, id: record.id, activity });
       }
