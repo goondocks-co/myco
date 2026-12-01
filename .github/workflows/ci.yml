@@ -344,7 +344,10 @@ jobs:
           mkdir -p target/test-reports
           nohup bash -c 'while :; do { date -u +%FT%TZ; cat /proc/loadavg; free -m | sed -n 2,3p; ps -eo pid,ppid,stat,pcpu,rss,etime,args --sort=-rss | head -12 | cut -c1-200; echo; } >> target/test-reports/machine.log 2>&1; sleep 20; done' >/dev/null 2>&1 &
       # The kernel ends a test step that outlives the runner's own deadline, so the reporting steps still run and the evidence is kept.
-      - run: timeout --signal=KILL 815 npm test
+      # The tests run in a memory-limited scope, so a group that outgrows it is ended by the kernel with its log kept. Four times
+      # on 2026-12-01 the machine stopped answering under one shard and the job was force-ended with no log; memory is the
+      # suspected cause, not a proven one. The summary step prints the lowest available memory the sampler saw.
+      - run: sudo -E systemd-run --quiet --scope --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax=12G -p MemorySwapMax=0 env "PATH=$PATH" "HOME=$HOME" timeout --signal=KILL 815 npm test
       - name: Per-test timeout headroom
         if: always() && matrix.kind == 'node'
         run: node scripts/check-test-shards.mjs --test-reports target/test-reports
@@ -353,6 +356,7 @@ jobs:
         shell: bash
         run: |
           echo '### Test phase timings' >> "$GITHUB_STEP_SUMMARY"
+          awk '/^Mem:/{if(min==""||$7+0<min)min=$7+0} END{print "Lowest available memory during the tests: " min " MB"}' target/test-reports/machine.log | tee -a "$GITHUB_STEP_SUMMARY"
           find target/test-reports -name '*.log' -type f -exec grep -hE '\[run-bun-tests\] (FINISHED|KILLED)' {} + >> "$GITHUB_STEP_SUMMARY"
       - name: Node duration drift
         if: always() && matrix.kind == 'node'
