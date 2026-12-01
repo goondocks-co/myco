@@ -321,7 +321,7 @@ jobs:
       MYCO_TEST_SHARD: ${{ matrix.shard }}
     steps:
       # The test runner ends the group still running 13 minutes into the job, naming its file and test, and starts no other;
-      # the job's reporting steps run in the 2 minutes left of its limit.
+      # the job's reporting steps run in the time left of its limit.
       - name: Set the test run deadline
         run: echo "MYCO_RUNNER_DEADLINE_AT_MS=$(( $(date +%s) * 1000 + 780000 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
@@ -338,7 +338,13 @@ jobs:
           key: libsqlite3-linux-x64-${{ hashFiles('packages/myco/scripts/build-libsqlite3-target.sh', 'packages/myco/scripts/check-native-build-tools.sh') }}
       - if: matrix.kind == 'node' && steps.libsqlite.outputs.cache-hit != 'true'
         run: bash packages/myco/scripts/build-libsqlite3-target.sh linux-x64
-      - run: npm test
+      # Memory, load and the largest processes every 20 seconds, kept with the test reports.
+      - name: Sample the machine during the tests
+        run: |
+          mkdir -p target/test-reports
+          nohup bash -c 'while :; do { date -u +%FT%TZ; cat /proc/loadavg; free -m | sed -n 2,3p; ps -eo pid,ppid,stat,pcpu,rss,etime,args --sort=-rss | head -12 | cut -c1-200; echo; } >> target/test-reports/machine.log 2>&1; sleep 20; done' >/dev/null 2>&1 &
+      # The kernel ends a test step that outlives the runner's own deadline, so the reporting steps still run and the evidence is kept.
+      - run: timeout --signal=KILL 815 npm test
       - name: Per-test timeout headroom
         if: always() && matrix.kind == 'node'
         run: node scripts/check-test-shards.mjs --test-reports target/test-reports
