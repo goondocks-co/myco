@@ -36,9 +36,9 @@ export interface DocRecord {
   created_at: number;
   src?: readonly [string, number, number];
   ev?: string;
-  /** Publication evidence consumed before the record is placed on a page. */
+  /** Bounded result evidence retained with the canonical tool call. */
   captured_myco_activity?: MycoActivity;
-  /** This canonical call has contributed to its turn's activity count. */
+  /** Legacy records may have published activity without retaining its result evidence. */
   myco_activity_counted?: true;
   bodies?: Record<string, BodyRef>;
   [field: string]: unknown;

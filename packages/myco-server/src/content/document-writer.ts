@@ -27,7 +27,9 @@ interface BodyChunkWrite { chunkNo: number; text: string; ref: BodyRef }
 interface PageWrite { owner: string; page: number; chunkNo: number; records: number; bytes: number }
 export interface DocumentLayout { pageChunks: PageChunkWrite[]; bodyChunks: BodyChunkWrite[]; pages: PageWrite[] }
 
-type Upsert = { outcome: 'inserted'; owner: string; record: DocRecord } | { outcome: 'merged'; owner: string; record: DocRecord; held: DocRecord } | { outcome: 'unchanged' };
+type Upsert = { outcome: 'inserted'; owner: string; record: DocRecord }
+  | { outcome: 'merged'; owner: string; previousOwner: string; record: DocRecord; held: DocRecord }
+  | { outcome: 'unchanged' };
 
 /** The writer's changes as they stood at a mark, restored by `undo`. */
 export interface WriterMark {
@@ -358,17 +360,18 @@ export class DocumentWriter {
         if (at < 0) continue;
         const held = page.records[at]!;
         const merged = mergeRecord(held, record);
-        if (JSON.stringify(merged) === JSON.stringify(held)) return { outcome: 'unchanged' };
+        const moved = candidate !== owner;
+        if (!moved && JSON.stringify(merged) === JSON.stringify(held)) return { outcome: 'unchanged' };
         this.keep(page);
-        const fitted = this.fit(merged);
+        const fitted = this.fit(moved ? { ...merged, prompt_id: record.prompt_id } : merged);
         page.records[at] = fitted;
         this.markDirty(page);
-        if (pageBytes(page) > DOCUMENT_PAGE_BYTES) {
+        if (moved || pageBytes(page) > DOCUMENT_PAGE_BYTES) {
           page.records.splice(at, 1);
           if (this.sealedPages.get(candidate)?.has(page.page)) this.moved.push({ o: candidate, k: record.k, i: record.id });
-          this.append(candidate, pages, fitted);
+          this.append(owner, moved ? await this.pagesOf(owner) : pages, fitted);
         }
-        return { outcome: 'merged', owner: candidate, record: fitted, held };
+        return { outcome: 'merged', owner, previousOwner: candidate, record: fitted, held };
       }
     }
     const fitted = this.fit(record);

@@ -1044,6 +1044,7 @@
     "runners: explicit per-agent stored sign-in, own default and unavailable credential holds": 60000,
     "search by time: a session's identical card matches reached by cursor past cards elsewhere, once each, on HTTP and MCP": 60000,
     "search: scoped HTTP and MCP, every kind, spilled bodies, updates and explicit semantic availability": 90000,
+    "session activity: hook and transcript copies share one ordered search result": 15000,
     "session activity: stored reasons, scoped keyset filters, prompt targets and success upgrade": 15000,
     "session artifacts: declared report, idempotent re-report, conflict refusal, deletion": 15000,
     "session authority: a member who is not an admin is refused administration and answered the read views": 12000,

@@ -74,9 +74,10 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
   const input = text(p.input);
   const failed = p.success === false || kind === 'tool.failure';
   const myco = mycoToolFields(str(p.toolName) ?? '', p.input);
-  const activity = !failed && p.reportedError !== true
+  const evidence = !failed && p.reportedError !== true
     ? extractMycoActivity(String(p.toolName), p.input, p.mycoResult === undefined ? { output: p.output } : { captured: p.mycoResult })?.activity
     : undefined;
+  const activity = evidence?.tool === 'myco_search' ? { ...evidence, status: preview(evidence.status) } : evidence;
   return {
     k, id: String(p.toolCallId), prompt_id: str(p.promptId), ...origin,
     tool_name: str(p.toolName) ?? 'unknown', myco_tool: str(p.mycoTool) ?? myco.mycoTool ?? null, myco_op: str(p.mycoOp) ?? myco.mycoOp ?? null,
@@ -104,7 +105,9 @@ export function mergeRecord(held: DocRecord, incoming: DocRecord): DocRecord {
   });
   const merged = assembleToolOutcome(assembly(held), assembly(incoming));
   const record: DocRecord = { ...(merged.values as DocRecord), nested: held.nested === true && incoming.nested === true, call_source: merged.call, outcome_source: merged.outcome };
-  if (incoming.myco_activity_counted === true && merged.outcome === incoming.outcome_source && record.success === 1) record.myco_activity_counted = true;
+  if (record.success === 1 && record.reported_error !== true && incoming.captured_myco_activity !== undefined) {
+    record.captured_myco_activity ??= incoming.captured_myco_activity;
+  }
   if (held.call_source == null && incoming.call_source != null) {
     record.summary = incoming.summary;
     const { input: _replaced, ...bodies } = held.bodies ?? {};

@@ -53,7 +53,7 @@ const settleRollups = write<Keyed>({ name: 'turnStatistics.settleRollups', sql: 
     WHERE p.project_id=?1 AND p.session_id=?2 AND p.generation=?3 AND p.prompt_id IN (SELECT value FROM json_each(?4))` });
 
 /** Writes exact keyed contributions and bounded, indexed summaries in the document's transaction. */
-export function turnStatisticsStatements(key: DocumentKey, changes: readonly StatisticsChange[], finished: readonly string[]): Bound[] {
+export function turnStatisticsStatements(key: DocumentKey, changes: readonly StatisticsChange[], finished: readonly string[], activity: readonly MycoActivityEntry[] = []): Bound[] {
   const [project, session, generation] = key;
   const keyed = (statement: typeof ensureTotals, page: readonly unknown[]) => statement.bind(project, session, generation, JSON.stringify(page));
   const statements: Bound[] = [];
@@ -73,6 +73,7 @@ export function turnStatisticsStatements(key: DocumentKey, changes: readonly Sta
   for (const page of jsonPages(removed)) statements.push(keyed(removeErrors, page));
   for (const page of jsonPages(entries)) statements.push(keyed(upsertEntries, page), keyed(dropEmptyEntries, page));
   for (const page of jsonPages(finished)) statements.push(keyed(settleRollups, page));
+  for (const page of jsonPages(activity)) statements.push(keyed(appendMycoActivity, page));
   return statements;
 }
 
@@ -109,10 +110,6 @@ const appendMycoActivity = write<Keyed>({ name: 'turnStatistics.appendMycoActivi
   UNION ALL
   SELECT ?1,?2,?3,owner,'myco_activity','',MAX(ordinal),0,0,NULL FROM numbered GROUP BY owner
   ON CONFLICT(project_id,session_id,generation,owner,kind,name) DO UPDATE SET n=excluded.n WHERE excluded.name=''` });
-
-export function turnMycoActivityStatements(key: DocumentKey, entries: readonly MycoActivityEntry[]): Bound[] {
-  return jsonPages(entries).map(page => appendMycoActivity.bind(...key, JSON.stringify(page)));
-}
 
 const mycoActivity = read<[...DocumentKey, owner: string], { name: string; n: number; text: string | null }>({ name: 'turnStatistics.mycoActivity', sql: `
   SELECT name,n,text FROM session_turn_entries
