@@ -1,4 +1,4 @@
-import { archiveRawSources, rawSourcesDue } from '../core/raw-archive.js';
+import { archiveRawSources } from '../core/raw-archive.js';
 import { measuredContentEnv, remainingContentBudget } from '../core/content-budget.js';
 /**
  * Raw retention archives eligible event bodies and parsed transcript segments
@@ -25,12 +25,6 @@ type RetentionFact =
 
 const RAW_RETENTION_LEAF = 'retention.raw_days';
 const RAW_RETENTION_DEFAULT_DAYS = 90;
-
-/** Whether a cold Deployment has aged raw sources to sweep under its current policy. */
-export async function rawRetentionDue(db: RelationalStore, now: number): Promise<boolean> {
-  const fact = await transcriptRetentionFact(db);
-  return fact.state === 'days' && await rawSourcesDue(db, now, fact.days);
-}
 
 /** Canonical raw age policy; an explicit legacy forever choice holds archival until a finite choice is made. */
 export async function transcriptRetentionFact(db: RelationalStore): Promise<RetentionFact> {

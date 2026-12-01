@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
+import { archiveRawSources, RAW_ARCHIVE_WINDOW } from '@myco-server-worker/core/raw-archive.js';
+import { transcriptRetention } from '@myco-server-worker/ingest/retention.js';
 import { ARCHIVE_BUNDLE_ENTRIES } from '@myco-server-worker/core/archive-bundle.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
 import { stampRequest } from '@myco-server-worker/core/activity.js';
@@ -64,12 +65,14 @@ describe('hot event archive due work', () => {
         await captureDocumentSession(db, 'project', 'next', { blobs, idOffset: 100 });
         let archived = 0;
         let publishedAt = Infinity;
-        for (let wake = 0; wake < 10 && archive(report)?.more !== false; wake++) {
+        for (let wake = 0; wake < count && archive(report)?.more !== false; wake++) {
           expect(report.nextWakeMs, adapter).toBeLessThan(WAKE_INTERVALS.activeMs);
           now = wall += Math.max(report.nextWakeMs!, 1);
           delayArchive = wake < 4;
+          delayPublication = wake === 4;
           report = await runTick(env, now, { wake: 'clock', pacer, workRequested: wake === 0 });
           if (wake === 0) expect(archive(report), adapter).toMatchObject({ changed: 1, failed: null, more: true });
+          if (wake === 4) expect(archive(report), adapter).toMatchObject({ changed: 0, failed: null, more: true });
           archived += archive(report)?.changed ?? 0;
           if ((publication(report)?.changed ?? 0) > 0) publishedAt = Math.min(publishedAt, now);
         }
@@ -84,11 +87,12 @@ describe('hot event archive due work', () => {
     });
   });
 
-  it('keeps held rows on the ordinary cadence and runs only eligible retention from deep sleep', async () => {
+  it('keeps cold wakes quiet and reaches eligible work on ordinary wakes past held rows', async () => {
     const f = sqliteEnv();
     try {
       await setStorageCleanupPaused(f.db, true, NOW);
       f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
+      f.sqlite.run('UPDATE raw_archive_state SET phase=2 WHERE id=1');
       sessionOf(f, 'held');
       for (let i = 0; i < 1000; i++) eventOf(f, `held-${i}`, 'held', OLD - 1);
       const pacer = tickPacer();
@@ -97,24 +101,29 @@ describe('hot event archive due work', () => {
       for (let floor = 0; floor < 3; floor++, now += WAKE_FLOOR_MS) {
         expect(await tick()).toMatchObject({ state: 'deep_sleep', jobs: [], nextWakeMs: null });
       }
-      await stampRequest(f.db, now - POWER_THRESHOLDS.idleMs);
-      for (let wake = 0; wake < 5; wake++, now += WAKE_INTERVALS.activeMs) {
-        expect(await tick()).toMatchObject({ state: 'idle', nextWakeMs: WAKE_INTERVALS.activeMs });
-      }
-      now += POWER_THRESHOLDS.deepSleepMs;
       for (const id of ['free-1', 'free-2']) {
         sessionOf(f, id);
         eventOf(f, id, id, OLD);
         f.sqlite.run("INSERT INTO session_documents(project_id,session_id,state,generation,updated_at,last_record_at) VALUES(?,?,'live',1,1,1)", [PROJECT, id]);
       }
+      for (let floor = 0; floor < 3; floor++, now += WAKE_FLOOR_MS) {
+        expect(await tick()).toMatchObject({ state: 'deep_sleep', jobs: [], nextWakeMs: null });
+      }
+      for (let wake = 0; wake < Math.floor(1000 / RAW_ARCHIVE_WINDOW); wake++, now += WAKE_INTERVALS.activeMs) {
+        await stampRequest(f.db, now - POWER_THRESHOLDS.idleMs);
+        expect(await tick()).toMatchObject({ state: 'idle', nextWakeMs: WAKE_INTERVALS.activeMs });
+      }
+      await stampRequest(f.db, now - POWER_THRESHOLDS.idleMs);
       const report = await tick();
-      expect(report).toMatchObject({ state: 'deep_sleep', drained: 0, scheduled: { dispatched: 0, skipped: 0 },
-        jobs: [{ name: 'transcript-retention', changed: 1, failed: null, more: true }] });
+      expect(report.jobs.find(job => job.name === 'transcript-retention')).toMatchObject({ changed: 1, failed: null, more: true });
       expect(format(f, 'free-1')).toBe('archived');
       expect(format(f, 'held-0')).toBe('inline');
       f.bucket.failNextPut = 'object store refused archive';
+      const nextOrdinaryWake = now + WAKE_INTERVALS.activeMs;
       now += report.nextWakeMs!;
-      expect(await tick()).toMatchObject({ state: 'deep_sleep', jobs: [{ name: 'transcript-retention', failed: expect.any(String), more: false }], nextWakeMs: null });
+      const refused = await tick();
+      expect(refused.jobs).toMatchObject([{ name: 'transcript-retention', failed: expect.any(String), more: false }]);
+      expect(now + refused.nextWakeMs!).toBe(nextOrdinaryWake);
       expect(format(f, 'free-2')).toBe('inline');
     } finally { f.sqlite.close(); }
   });
@@ -204,26 +213,33 @@ describe('hot event archive due work', () => {
     expect(format(f, 'held-1')).toBe('archived');
   });
 
-  it('costs the same D1 rows to find nothing due at 1,000 and 20,000 hot young events', async () => {
-    const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
+  it('reads the same D1 rows per retention pass and idle wake at 1,000 and 20,000 held events', async () => {
+    const fixtures = ['small', 'large'];
+    const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: fixtures, resourcePersistencePath: await schemaD1Root(fixtures) }));
     try {
-      const db = await mf.getD1Database('DB');
-      await db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?, ?, 1)').bind(PROJECT, PROJECT).run();
-      await db.prepare(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-      const measured = measuredStore(db);
-      const env = { ...serverEnvFromBindings({ MYCO_DB: measured.db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() }), afterResponse: () => {} };
-      const reads: number[] = [];
-      let seeded = 0;
-      for (const size of [1_000, 20_000]) {
-        await db.prepare(`WITH RECURSIVE seq(i) AS (SELECT ${seeded + 1} UNION ALL SELECT i+1 FROM seq WHERE i<${size})
+      const reads: Array<{ pass: number; wake: number }> = [];
+      for (const [i, size] of [1_000, 20_000].entries()) {
+        const db = await mf.getD1Database(fixtures[i]!);
+        await db.batch([
+          db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?, ?, 1)').bind(PROJECT, PROJECT),
+          db.prepare('UPDATE raw_archive_state SET phase=2 WHERE id=1'),
+          db.prepare("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')"),
+        ]);
+        await db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?2)
           INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_bytes,raw_revision)
-          SELECT ?1,'young-'||i,'s','token','notification','cli','{}',printf('%064d',i),i,${NOW},2,1 FROM seq`).bind(PROJECT).run();
-        seeded = size;
+          SELECT ?1,printf('held-%05d',i),'s','token','notification','cli','{}',printf('%064d',i),i,?3,2,1 FROM seq`).bind(PROJECT, size, OLD).run();
+        const measured = measuredStore(db);
+        const env = { ...serverEnvFromBindings({ MYCO_DB: measured.db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() }), afterResponse: () => {} };
+        await setStorageCleanupPaused(measured.db, true, NOW);
+        await stampRequest(measured.db, NOW - POWER_THRESHOLDS.idleMs);
         measured.reset();
-        await archiveRawSources(env, NOW, 90);
-        reads.push(measured.reads());
+        expect(await transcriptRetention(env, NOW)).toEqual({ changed: 0, more: false });
+        const pass = measured.reads();
+        measured.reset();
+        expect(await runTick(env, NOW, { wake: 'clock' })).toMatchObject({ state: 'idle', nextWakeMs: WAKE_INTERVALS.activeMs });
+        reads.push({ pass, wake: measured.reads() });
       }
-      expect(reads[1]).toBe(reads[0]);
+      expect(reads[1]).toEqual(reads[0]);
     } finally { await mf.dispose(); }
   });
 });

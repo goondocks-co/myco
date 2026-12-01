@@ -3,8 +3,6 @@ import { createHash } from 'node:crypto';
 import { expect, it } from 'bun:test';
 import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
-import { setStorageCleanupPaused } from '@myco-server-worker/core/storage-cleanup.js';
-import { runTick, tickPacer } from '@myco-server-worker/core/tick.js';
 import { pageSegments } from '@myco-server-worker/read/transcript.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
 import { registerBlob } from './helpers/d1.js';
@@ -214,7 +212,7 @@ it('streams a source beyond the ordinary page target without blocking a later du
   } finally {f.sqlite.close();}
 });
 
-it('a cold clock archives a historical segment with its exact bytes and offset', async () => {
+it('archives a historical segment with its exact bytes and offset', async () => {
   const f=sqliteEnv();
   try {
     const text='transcript bytes';
@@ -236,17 +234,7 @@ it('a cold clock archives a historical segment with its exact bytes and offset',
       created_at,received_at,token_id) VALUES('proj_1','tx_segment',0,? ,?,'evt_segment',1,1,'token')`)
       .run(Buffer.byteLength(text),key);
     f.sqlite.run("DELETE FROM raw_archive_refs WHERE transcript_id='tx_segment'");
-    f.sqlite.run("UPDATE events SET received_at=? WHERE event_id='evt_segment'", [NOW-86_400_000]);
-    f.sqlite.run("DELETE FROM document_due WHERE session_id='sess_segment'");
-    await setStorageCleanupPaused(f.db,true,NOW);
-    const pacer=tickPacer();
-    let at=NOW;
-    for(let pass=0;pass<8;pass++) {
-      const {state,heldBy,nextWakeMs}=await runTick(f.serverEnv,at,{wake:'clock',pacer});
-      expect({state,heldBy}).toEqual({state:'deep_sleep',heldBy:null});
-      if(nextWakeMs===null) break;
-      at+=nextWakeMs;
-    }
+    for(let pass=0;pass<10;pass+=1) await archiveRawSources(f.serverEnv,NOW,90);
     expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx_segment'`).get()).toBeNull();
     expect(f.sqlite.query(`SELECT disposition,archive_key FROM raw_archive_refs
       WHERE source_kind='transcript' AND transcript_id='tx_segment'`).get())
@@ -308,7 +296,7 @@ it('holds unpublished or failed segments while eligible event bodies can archive
     const f=await heldSegment(offset,publication);
     try {
       if(publication==='active') f.sqlite.run("UPDATE events SET received_at=1 WHERE event_id='e-held'");
-      expect(await archiveRawSources(f.serverEnv,NOW,90)).toEqual({changed:publication==='active'?1:0,more:false});
+      expect(await archiveRawSources(f.serverEnv,NOW,90)).toEqual(publication==='active'?{changed:1,more:true}:{changed:0,more:false});
       expect(f.sqlite.query(`SELECT 1 FROM transcript_segments WHERE transcript_id='tx-held'`).get()).not.toBeNull();
       expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE source_kind='transcript'`).get())
         .toEqual({disposition:'hot'});
