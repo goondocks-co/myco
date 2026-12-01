@@ -16,8 +16,6 @@ import { emit } from '../telemetry.js';
 const DAY_MS = 86_400_000;
 /** Maximum aged candidates examined in each source family and historical segment page. */
 export const RAW_ARCHIVE_WINDOW = 32;
-/** Durable bundle adoption shares the read allowance with both candidate windows. */
-const RAW_ARCHIVE_BUNDLE_ENTRIES = 5;
 const RAW_EVENT_PAGE_BYTES = 1024 * 1024;
 const RAW_EVENT_STATEMENT_RESERVE = 88;
 const RAW_EVENT_BLOB_RESERVE = 8;
@@ -139,7 +137,7 @@ async function archiveRawEventPage(env:Pick<ServerEnv,'db'|'blobs'>,state:RawEve
   if(!admission.admitted()) return CONTINUE;
   const lastSkipped=firstEligible>0?heads[firstEligible-1]!:null;
   const head=heads[firstEligible]!;
-  const entries=Math.min(ARCHIVE_BUNDLE_ENTRIES,RAW_ARCHIVE_BUNDLE_ENTRIES,
+  const entries=Math.min(ARCHIVE_BUNDLE_ENTRIES,
     1+remainingContentBudget(db).statements-RAW_EVENT_STATEMENT_RESERVE);
   const neighbours=await dueRawEventsBeside(db,head,entries,cutoff);
   const ids:CleanupCandidate[]=neighbours.map(row=>({project_id:row.project_id,resource_id:row.event_id,resource_kind:'event'}));

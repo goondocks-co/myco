@@ -44,14 +44,17 @@ export async function transcriptRetentionFact(db: RelationalStore): Promise<Rete
  * Runs one bounded orphan page and one bounded raw archive page under the
  * effective age policy. Derived rows and unread transcript bytes remain held.
  */
-export async function transcriptRetention(env: ServerEnv, now: number): Promise<{ changed: number; more: boolean }> {
+/** A pass with more to archive is followed this long after, so a draining backlog stays a small share of a day's database reads. */
+export const RAW_RETENTION_CONTINUE_MS = 30_000;
+
+export async function transcriptRetention(env: ServerEnv, now: number): Promise<{ changed: number; more: boolean; continueAfterMs?: number }> {
   const measured = measuredContentEnv(env, remainingContentBudget(env.db));
   const orphans = await freeOrphanedBlobs(measured.env,now);
   const fact = await transcriptRetentionFact(measured.env.db);
   if (fact.state === 'unavailable') emit({ kind: 'transcript_retention_refused', reason: 'refused' });
   if (fact.state !== 'days') return { changed: orphans, more: false };
   const pass = await archiveRawSources(measured.env, now, fact.days);
-  return { changed: orphans + pass.changed, more: pass.more };
+  return { changed: orphans + pass.changed, more: pass.more, ...(pass.more ? { continueAfterMs: RAW_RETENTION_CONTINUE_MS } : {}) };
 }
 
 /** Examines one page of registered blobs for what nothing references, and reports what the audit released. */

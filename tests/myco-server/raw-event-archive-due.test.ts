@@ -72,7 +72,7 @@ describe('hot event archive due work', () => {
           delayPublication = wake === 4;
           report = await runTick(env, now, { wake: 'clock', pacer, workRequested: wake === 0 });
           if (wake === 0) expect(archive(report), adapter).toMatchObject({ changed: 1, failed: null, more: true });
-          if (wake === 4) expect(archive(report), adapter).toMatchObject({ changed: 0, failed: null, more: true });
+          if (wake === 4) expect(archive(report)?.changed ?? 0, adapter).toBe(0);
           archived += archive(report)?.changed ?? 0;
           if ((publication(report)?.changed ?? 0) > 0) publishedAt = Math.min(publishedAt, now);
         }
