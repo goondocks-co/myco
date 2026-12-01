@@ -71,11 +71,11 @@ npx wrangler d1 execute myco-server --remote -c wrangler.deploy.toml --command \
 npx wrangler d1 execute myco-server --remote -c wrangler.deploy.toml --command "$(npm run -s token:revoke -- <TOKEN_ID> <YOUR_MEMBER_ID>)"
 ```
 
-Attribution: every `events` row carries the `token_id` that wrote it, so what a revoked credential wrote is a query, not a guess. A credential spans the Deployment, so the query below is per Project and answers for that Project only — drop `project_id` from the predicate to see the whole footprint, at the cost of the `idx_events_token (project_id, token_id, created_at)` index it is ordered by. `sessions.created_by_token_id` names the token that first opened the session and is not updated by later writers; query `events`, not `sessions`, for a token's footprint:
+The attribution query uses the token-leading `idx_events_token_only` and filters its matches to one Project. Omit the `project_id` predicate to see the credential's Deployment-wide footprint. `sessions.created_by_token_id` records the credential that first opened the session.
 
 ```bash
 npx wrangler d1 execute myco-server --remote -c wrangler.deploy.toml --command \
-  "SELECT session_id, COUNT(*) AS events, MIN(received_at), MAX(received_at) FROM events WHERE project_id = '<PROJECT_ID>' AND token_id = '<TOKEN_ID>' GROUP BY session_id"
+  "SELECT session_id, COUNT(*) AS events, MIN(received_at), MAX(received_at) FROM events INDEXED BY idx_events_token_only WHERE project_id = '<PROJECT_ID>' AND token_id = '<TOKEN_ID>' GROUP BY session_id"
 ```
 
 Blobs carry the same attribution: `blobs.token_id` names the first uploader of each key in the project (a later duplicate upload by another token is answered from the row and never re-attributed), and `events.blob_key` names the blob an event referenced:
