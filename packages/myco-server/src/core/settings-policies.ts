@@ -46,7 +46,7 @@ import { keptStagings } from './staging-retention.js';
 import { backupRetentionPolicy } from './backup-retention.js';
 import { cadenceOf, MAINTENANCE_CHECKS, MAINTENANCE_SETTINGS } from './store-maintenance.js';
 import { importPolicy, sporeImportEnabled } from './import-policy.js';
-import { transcriptRetentionFact } from '../ingest/retention.js';
+import { RAW_RETENTION_DEFAULT_DAYS, transcriptRetentionFact } from '../ingest/retention.js';
 import { autoCreateProjects } from '../db/storage/projects.js';
 import { keepsEmbeddingWhileIdle } from './embedding/jobs.js';
 import { embeddingResolution, type EmbeddingPlatform } from './embedding/configured-provider.js';
@@ -194,7 +194,7 @@ const records: SettingPolicy = {
     return {
       'agent.run_retention_days': { effective: days, meanwhile: `Task records are kept for ${days} days` },
       'retention.transcripts': fact.state === 'days' ? { effective: fact.days, meanwhile:'Raw content is preserved in archive storage.' } : { effective: null, reason: fact.state==='forever'?'A legacy forever choice holds archival.':fact.reason, meanwhile:'Raw content remains held.' },
-      'retention.raw_days': fact.state==='days' ? { effective:fact.days,reason:fact.compatibility==='default'?'The default raw window is 90 days.':fact.compatibility==='legacy-finite'?'The finite legacy window supplies this value.':undefined } : { effective:null,reason:fact.state==='forever'?'Set a finite raw window to release the legacy hold.':fact.reason,meanwhile:'Raw content remains held.' },
+      'retention.raw_days': fact.state==='days' ? { effective:fact.days,reason:fact.compatibility==='default'?`The default raw window is ${RAW_RETENTION_DEFAULT_DAYS} days.`:fact.compatibility==='legacy-finite'?'The finite legacy window supplies this value.':undefined } : { effective:null,reason:fact.state==='forever'?'Set a finite raw window to release the legacy hold.':fact.reason,meanwhile:'Raw content remains held.' },
     };
   },
 };

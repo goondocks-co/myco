@@ -506,7 +506,7 @@ describe('the settings contract', () => {
         const r = rigFor(target);
         if (leaf === 'retention.transcripts') {
           const before = await behavior.observe(r);
-          expect(before).toMatchObject({ state: 'days', days: 90, compatibility: 'default' });
+          expect(before).toMatchObject({ state: 'days', days: 30, compatibility: 'default' });
           expect(await json(await put(r, leaf, 0))).toEqual({ applied: true });
           expect(await behavior.observe(r)).toMatchObject({ state: 'forever', compatibility: 'legacy-hold' });
           expect(await row(r, leaf)).toMatchObject({ configured: true, stored: 0, effective: null });
@@ -517,7 +517,7 @@ describe('the settings contract', () => {
           expect(await behavior.observe(r)).toMatchObject({ state: 'unavailable', reason: expect.any(String) });
           expect(await json(await reset(r, leaf))).toEqual({ applied: true });
           expect(await behavior.observe(r)).toEqual(before);
-          expect(await row(r, leaf)).toMatchObject({ configured: false, effective: 90 });
+          expect(await row(r, leaf)).toMatchObject({ configured: false, effective: 30 });
           return;
         }
         for (const [setupLeaf, setupValue] of behavior.setup?.(target) ?? []) {

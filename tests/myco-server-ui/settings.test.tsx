@@ -1149,7 +1149,7 @@ describe('Advanced', () => {
     });
     expect(document.querySelector('[data-fold="backups"]')!.textContent).toContain('A scheduled backup pauses the dashboard while it runs');
     expect(document.querySelector('[data-fold="backups"]')!.textContent).toContain('Cloudflare can also put the database back to a recent point without one.');
-    expect(document.querySelector('[data-fold="kept"]')!.textContent).toContain('Raw transcripts move to archive after 90 days.');
+    expect(document.querySelector('[data-fold="kept"]')!.textContent).toContain('Raw transcripts move to archive after 30 days.');
     expect(screen.queryByLabelText('Small jobs model')).toBeNull();
     cleanup();
     server(base({ '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own']] }])) }));

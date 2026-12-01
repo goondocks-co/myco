@@ -118,7 +118,7 @@ it('models migrate-then-deploy old-code writes and admits only a preflight with 
       }
       expect(await oldRequeueLapsedLease(f.db,{projectId:'proj_1'},'lapsed',null,NOW+1)).toBe(false);
       let archived=0;
-      for(let pass=0;pass<3;pass++) archived+=await oldArchive(f.serverEnv,NOW+WINDOW,90);
+      for(let pass=0;pass<3;pass++) archived+=await oldArchive(f.serverEnv,NOW+WINDOW,30);
       expect(archived>0).toBe(!admitted);
       if(admitted) {
         expect(f.sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE task='extract-curate' AND status IN ('queued','pending','running')").get()).toEqual({n:0});

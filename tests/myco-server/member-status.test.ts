@@ -49,7 +49,7 @@ describe('POST /members/status', () => {
       target: e.serverEnv.platform.name,
       schema: { expected: SERVER_SCHEMA_VERSION, found: SERVER_SCHEMA_VERSION, matches: true },
       stored: measured(charged),
-      retention: { transcripts: { state: 'days', days: 90, configured: false, compatibility: 'default' } },
+      retention: { transcripts: { state: 'days', days: 30, configured: false, compatibility: 'default' } },
       storage: [
         { name: 'blob_bytes', state: 'unavailable', reason: NOT_MEASURED, measuredAt: null },
         { name: 'size', state: 'unavailable', reason: NOT_MEASURED, measuredAt: null },
