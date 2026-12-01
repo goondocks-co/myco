@@ -153,7 +153,9 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
       rawArchiveDeferred ||= deferred;
       const failed = classify(err, env.platform?.classifyError);
       const detail = failed === 'constraint' ? constraintDetail(err) : undefined;
-      emit({ kind: 'job_failed', job: name, state, error_class: failed, ...(detail === undefined ? {} : { constraint_detail: detail }) });
+      const code = err instanceof Error && /^[a-z][a-z0-9_]{2,63}$/.test(err.message) ? err.message : undefined;
+      emit({ kind: 'job_failed', job: name, state, error_class: failed, ...(code === undefined ? { error_name: err instanceof Error ? err.name : typeof err } : { error_code: code }),
+        ...(detail === undefined ? {} : { constraint_detail: detail }) });
       reports.push({ name, changed: 0, failed, more: deferred,
         ...(deferred ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : {}) });
     }
