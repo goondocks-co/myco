@@ -6,8 +6,8 @@
 // turn's end and the session's end, plus Claude Code's recall hook with nothing held, in a git repository joined to a loopback
 // port nothing listens on, which refuses every connection at once: once with the credential read from the registry
 // and once from the environment, whose turn and session ends deliver in the hook by design. Over `--runs` sessions,
-// each hook's median must stay inside its budget times `--scale`, and its slowest run inside a ceiling no stall of a
-// shared runner reaches but a hook waiting on something would. The scale is 1 where Linux runs natively, 2 on the
+// each hook's median must stay inside its budget times `--scale`, and its second-slowest run inside a ceiling: one
+// stalled run on a shared runner passes, while a hook waiting on something exceeds it run after run. The scale is 1 where Linux runs natively, 2 on the
 // shared macOS runner and 3 on the Windows one, where a hook that does nothing already takes about 110 ms against
 // Linux's 40. This measures how long each hook's own work takes; that no hook dials the Deployment is G1's to prove
 // (`tests/member/hook-no-network.test.ts`, against one that never answers).
@@ -147,7 +147,7 @@ try {
       const pick = (q: number) => sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)];
       const budget = BUDGET_MS[name] * scale;
       const ceiling = CEILING_MS * scale;
-      const over = pick(0.5) > budget || sorted.at(-1)! > ceiling;
+      const over = pick(0.5) > budget || (sorted.at(-2) ?? sorted.at(-1)!) > ceiling;
       failed ||= over;
       process.stdout.write(`[hook-work] ${source.padEnd(8)} ${name.padEnd(18)} p50 ${pick(0.5).toFixed(1).padStart(6)} ms  p95 ${pick(0.95).toFixed(1).padStart(6)} ms  max ${sorted.at(-1)!.toFixed(1).padStart(6)} ms  (median budget ${budget} ms, ceiling ${ceiling} ms)${over ? '  OVER' : ''}\n`);
     }
