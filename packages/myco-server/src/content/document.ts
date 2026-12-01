@@ -10,7 +10,7 @@ export const TOOL_EVIDENCE_VERSION = 1;
  * holds one body, uncompressed, for a record that would not fit an empty page.
  */
 import { utf8, utf8Preview } from '../hash.js';
-import type { MycoActivity } from './turn-myco-activity.js';
+import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
 
 const DOCUMENT_FORMAT = 1;
 /** Encoded bytes one page holds, its header included. */

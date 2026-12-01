@@ -1,7 +1,8 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ToolState } from '../../content/tool-rollup.js';
 import { ROLLUP_TOOLS } from '../../content/tool-rollup.js';
-import type { MycoActivity, TurnMycoActivity } from '../../content/turn-myco-activity.js';
+import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
+import type { TurnMycoActivity } from '../../content/turn-myco-activity.js';
 import { TURN_MYCO_ACTIVITY_LIMIT } from '../../constants.js';
 import { jsonPages } from '../json-pages.js';
 import { read, readSet, rows, write, type Bound } from '../index.js';

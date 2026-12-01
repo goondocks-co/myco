@@ -134,6 +134,7 @@
       "import": "./dist/dot-path.js",
       "types": "./dist/dot-path.d.ts"
     },
+    "./myco-activity": { "import": "./dist/myco-activity.js", "types": "./dist/myco-activity.d.ts" },
     "./member-protocol": {
       "import": "./dist/member-protocol.js",
       "types": "./dist/member-protocol.d.ts"
