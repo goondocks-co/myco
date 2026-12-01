@@ -353,6 +353,8 @@ jobs:
         shell: bash
         run: |
           echo '### Test phase timings' >> "$GITHUB_STEP_SUMMARY"
+          # A shard that leaves under 4 GB available is close to stopping its machine, which loses the job's log: it is named here.
+          awk '/^Mem:/{if(min==""||$7+0<min)min=$7+0} END{print "Lowest available memory during the tests: " min " MB"; if(min!=""&&min<4096)print "::warning title=Test shard is short of memory::Only " min " MB stayed available; find the test that holds it."}' target/test-reports/machine.log | tee -a "$GITHUB_STEP_SUMMARY"
           find target/test-reports -name '*.log' -type f -exec grep -hE '\[run-bun-tests\] (FINISHED|KILLED)' {} + >> "$GITHUB_STEP_SUMMARY"
       - name: Node duration drift
         if: always() && matrix.kind == 'node'
