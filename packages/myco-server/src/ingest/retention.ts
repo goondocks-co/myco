@@ -16,7 +16,7 @@ const TRANSCRIPT_RETENTION_LEAF = 'retention.transcripts';
 /**
  * The effective raw age policy: a canonical leaf wins, a finite legacy leaf is
  * honored, and an explicit legacy zero holds archival. Without either leaf,
- * the 90-day default applies. Unreadable settings hold archival visibly.
+ * the 30-day default applies. Unreadable settings hold archival visibly.
  */
 type RetentionFact =
   | { state: 'forever'; configured: boolean; compatibility: 'legacy-hold' }
@@ -24,7 +24,7 @@ type RetentionFact =
   | { state: 'unavailable'; reason: string };
 
 const RAW_RETENTION_LEAF = 'retention.raw_days';
-const RAW_RETENTION_DEFAULT_DAYS = 90;
+export const RAW_RETENTION_DEFAULT_DAYS = 30;
 
 /** Canonical raw age policy; an explicit legacy forever choice holds archival until a finite choice is made. */
 export async function transcriptRetentionFact(db: RelationalStore): Promise<RetentionFact> {

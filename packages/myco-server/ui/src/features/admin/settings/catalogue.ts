@@ -252,7 +252,7 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     label: 'What Myco keeps',
     note: 'How long this server keeps raw transcripts and its own records.',
     leaves: [
-      { leaf: 'retention.raw_days', label: 'Keep raw transcripts in active storage for', kind: 'number', min: 1, max: 3650, unit: 'days', note: 'Defaults to 90 days. After that, raw transcripts move to archive storage, where they stay, checked. A transcript Myco has not read yet, or one a restore still needs, moves later. A server set to keep them forever keeps them here until a number of days is set. Sessions, prompts, replies, tool calls, plans and spores stay indefinitely.' },
+      { leaf: 'retention.raw_days', label: 'Keep raw transcripts in active storage for', kind: 'number', min: 1, max: 3650, unit: 'days', note: 'Defaults to 30 days. After that, raw transcripts move to archive storage, where they stay, checked. A transcript Myco has not read yet, or one a restore still needs, moves later. A server set to keep them forever keeps them here until a number of days is set. Sessions, prompts, replies, tool calls, plans and spores stay indefinitely.' },
       { leaf: 'agent.run_retention_days', label: 'Keep task records for', kind: 'number', min: 1, max: 365, unit: 'days', note: 'How long the record of each task Myco ran is kept.' },
     ],
   },

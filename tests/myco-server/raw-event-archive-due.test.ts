@@ -136,7 +136,7 @@ describe('hot event archive due work', () => {
     for (let index = 0; index < 400; index += 1) eventOf(f, `young-${index}`, 'aaa-young', NOW);
     eventOf(f, 'due-1', 'zzz-due', OLD);
     let archived = 0;
-    for (let pass = 0; pass < 2 && archived === 0; pass += 1) archived = (await archiveRawSources(f.serverEnv, NOW, 90)).changed;
+    for (let pass = 0; pass < 2 && archived === 0; pass += 1) archived = (await archiveRawSources(f.serverEnv, NOW,30)).changed;
     expect(archived).toBe(1);
     expect(format(f, 'due-1')).toBe('archived');
     expect(format(f, 'young-0')).toBe('inline');
@@ -152,7 +152,7 @@ describe('hot event archive due work', () => {
     eventOf(f, 'kept-1', 'kept', OLD + 1);
     expect(await tombstoneSession(f.serverEnv, { projectId: PROJECT }, 'deleted', 'mem', NOW, 'asked')).not.toBeNull();
     let archived = 0;
-    for (let pass = 0; pass < 4 && archived === 0; pass += 1) archived = (await archiveRawSources(f.serverEnv, NOW, 90)).changed;
+    for (let pass = 0; pass < 4 && archived === 0; pass += 1) archived = (await archiveRawSources(f.serverEnv, NOW,30)).changed;
     expect(archived).toBe(1);
     expect(format(f, 'kept-1')).toBe('archived');
     expect(format(f, 'deleted-0')).toBe('inline');
@@ -176,7 +176,7 @@ describe('hot event archive due work', () => {
       }
       return db.batch(statements);
     } } };
-    await expect((async () => { for (let pass = 0; pass < 4 && !tombstoned; pass += 1) await archiveRawSources(env, NOW, 90); })()).rejects.toThrow();
+    await expect((async () => { for (let pass = 0; pass < 4 && !tombstoned; pass += 1) await archiveRawSources(env, NOW,30); })()).rejects.toThrow();
     expect(tombstoned).toBe(true);
     expect(format(f, 'late-1')).toBe('inline');
     expect(f.sqlite.query(`SELECT COUNT(*) AS n FROM archive_bundles`).get()).toEqual({ n: 0 });
@@ -188,8 +188,8 @@ describe('hot event archive due work', () => {
     sessionOf(f, 's');
     eventOf(f, 'stored', 's', OLD);
     f.sqlite.run(`UPDATE events SET payload_format='blob' WHERE event_id='stored'`);
-    expect((await archiveRawSources(f.serverEnv, NOW, 90)).changed).toBe(0);
-    expect((await archiveRawSources(f.serverEnv, NOW, 90)).changed).toBe(0);
+    expect((await archiveRawSources(f.serverEnv, NOW,30)).changed).toBe(0);
+    expect((await archiveRawSources(f.serverEnv, NOW,30)).changed).toBe(0);
     expect(format(f, 'stored')).toBe('blob');
   });
 
@@ -204,12 +204,12 @@ describe('hot event archive due work', () => {
     f.sqlite.run(`INSERT INTO session_documents(project_id,session_id,state,generation,updated_at,last_record_at) VALUES('${PROJECT}','free','live',1,1,1)`);
     f.sqlite.run(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')`);
     let total = 0;
-    for (let pass = 0; pass < 6 && format(f, 'free-1') === 'inline'; pass += 1) total += (await archiveRawSources(f.serverEnv, NOW, 90)).changed;
+    for (let pass = 0; pass < 6 && format(f, 'free-1') === 'inline'; pass += 1) total += (await archiveRawSources(f.serverEnv, NOW,30)).changed;
     expect(format(f, 'free-1')).toBe('archived');
     expect(total).toBe(1);
     expect(format(f, 'held-1')).toBe('inline');
     f.sqlite.run(`DELETE FROM deployment_settings WHERE leaf='agent.scheduled_tasks_enabled'`);
-    for (let pass = 0; pass < 8 && format(f, 'held-1') === 'inline'; pass += 1) await archiveRawSources(f.serverEnv, NOW, 90);
+    for (let pass = 0; pass < 8 && format(f, 'held-1') === 'inline'; pass += 1) await archiveRawSources(f.serverEnv, NOW,30);
     expect(format(f, 'held-1')).toBe('archived');
   });
 

@@ -1161,7 +1161,7 @@ Four blocks hold dynamic children the schema cannot enumerate — `agent.tasks`,
 | `notifications.system_notifications` | DROP | — | — | 1.4 daemon notification delivery; a 2.0 member delivers no notifications | #1393 |
 | `notifications.default_mode` | DROP | — | — | 1.4 daemon notification delivery; a 2.0 member delivers no notifications | #1393 |
 | `notifications.retention_days` | DROP | — | — | No Deployment notification history consumer; Needs you is computed from actionable work. | settings audit |
-| `retention.raw_days` | KEEP | Deployment | Core | Days raw content stays hot, 1-3650, default 90. Older raw content is preserved in verified archive storage before inline bodies or hot segment rows are released. An explicitly stored legacy zero holds archival until a finite choice is made. Processed history stays indefinitely. | #1679 |
+| `retention.raw_days` | KEEP | Deployment | Core | Days raw content stays hot, 1-3650, default 30. Older raw content is preserved in verified archive storage before inline bodies or hot segment rows are released. An explicitly stored legacy zero holds archival until a finite choice is made. Processed history stays indefinitely. | #1679 |
 | `retention.transcripts` | KEEP | Deployment | Core | Compatibility alias for `retention.raw_days`. Existing finite values remain effective. An explicitly stored **0** holds archival; an absent value uses the canonical 90-day default. Finite writes converge to the canonical leaf under the settings authority | A3, #1416 |
 | `worker.harness` | KEEP | Deployment | Core | New in 2.0: the harness a worker prefers to drive. A worker offers what it has installed and logged in, the Deployment names what it wants, and the claim chooses the first of preference then fallback the worker actually has. An absent value means the fallback order alone decides | B1 |
 | `worker.harness_fallback` | KEEP | Deployment | Core | New in 2.0: the ordered harnesses a claim falls back through when the preferred one is not on the worker. Per-task override rides the `agent.tasks` document as `agent.tasks.<task>.harness`, there is no dotted-path leaf | B1 |
@@ -1202,7 +1202,7 @@ The leaf registry (`core/settings.ts`) and this table are held equal in both dir
 |---|---|---|
 | `instructions.template` | Advanced › What sessions are given, `/settings/advanced` | Session-start Markdown, bounded at 4 KB of UTF-8 |
 | `worker.harness`, `worker.harness_fallback` | Models, `/settings/models`, and Advanced › Model sizes | Preferred agent and ordered fallback list |
-| `retention.raw_days` | Advanced › How long things are kept, `/settings/advanced` | Hot raw window, 1–3650 days; default 90. The effective policy surfaces an explicit legacy zero hold |
+| `retention.raw_days` | Advanced › How long things are kept, `/settings/advanced` | Hot raw window, 1–3650 days; default 30. The effective policy surfaces an explicit legacy zero hold |
 | `import.spores_enabled`, `import.enabled`, `import.window_days`, `import.max_sessions_per_harness` | Advanced › New repositories and past sessions, `/settings/advanced` | Import switch, history window and per-agent cap |
 | `agent.limits.concurrent_runs`, `agent.limits.task_concurrent_runs`, `agent.limits.task_runs_per_hour` | Advanced › Pace, `/settings/advanced` | Deployment and per-task run ceilings |
 | `agent.reasoning_map.*`, `agent.effort_map.*` | Advanced › Model sizes, `/settings/advanced` | Per-harness tier profiles |

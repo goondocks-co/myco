@@ -114,7 +114,7 @@ describe('settings API', () => {
     expect(await json(await worker.fetch(await remove(e.db, '/api/settings/retention.raw_days'), e.all))).toEqual({ applied: true });
     expect(e.sqlite.query(`SELECT leaf FROM deployment_settings WHERE leaf LIKE 'retention.%'`).all()).toEqual([]);
     const resetLeaves = (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>;
-    expect(resetLeaves.find((row) => row.leaf === 'retention.raw_days')).toMatchObject({ configured: false, effective: 90 });
+    expect(resetLeaves.find((row) => row.leaf === 'retention.raw_days')).toMatchObject({ configured: false, effective: 30 });
     expect(e.sqlite.query(`SELECT leaf,reset_by FROM deployment_setting_resets WHERE leaf LIKE 'retention.%' ORDER BY leaf`).all())
       .toEqual([
         { leaf: 'retention.raw_days', reset_by: 'mem_machine_1' },
