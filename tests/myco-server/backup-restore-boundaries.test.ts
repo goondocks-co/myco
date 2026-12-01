@@ -141,7 +141,7 @@ test('restoring a hot transcript range after archival keeps one selected range',
       .bind(text.length, now, transcript).run();
     const clock = spyOn(Date, 'now').mockReturnValue(now);
     try {
-      for (let pass = 0; pass < 8; pass++) await archiveRawSources(env, now + 100 * 86_400_000, 90);
+      for (let pass = 0; pass < 8; pass++) await archiveRawSources(env, now + 100 * 86_400_000,30);
     } finally { clock.mockRestore(); }
     expect(await db.prepare('SELECT COUNT(*) n FROM transcript_segments').first(), target).toEqual({ n: 0 });
     const { planKind } = await import('@myco-server-worker/ingest/projections.js');

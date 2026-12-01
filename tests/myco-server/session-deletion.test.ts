@@ -310,7 +310,7 @@ describe('a Deployment backup while a deletion runs', () => {
     archived(f, 'evt_doomed', 'doomed', 'doomedcanarytext');
     archived(f, 'evt_kept', 'kept', 'keptcanarytext');
     let moved = 0;
-    for (let pass = 0; pass < 8 && moved < 2; pass += 1) moved += (await archiveRawSources(f.serverEnv, NOW_MS, 90)).changed;
+    for (let pass = 0; pass < 8 && moved < 2; pass += 1) moved += (await archiveRawSources(f.serverEnv, NOW_MS,30)).changed;
     expect(moved).toBe(2);
     expect(f.sqlite.query('SELECT COUNT(*) AS n FROM archive_bundles').get()).toEqual({ n: 2 });
     await tombstoneSession(f.serverEnv, SCOPE, 'doomed', 'owner', NOW_MS);
