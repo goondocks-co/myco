@@ -59,8 +59,8 @@ async function seedSegments(db:RelationalStore,s:State):Promise<void> {
 }
 
 /** A published segment's existing registered generation becomes its retained cold locator. */
-async function archiveSegment(env:Pick<ServerEnv,'db'|'blobs'>,s:State,args:{row:DueSegment;through:DueSegment;now:number;days:number;deadline:number}):Promise<void> {
-  const {row,through,now,days,deadline}=args;
+async function archiveSegment(env:Pick<ServerEnv,'db'|'blobs'>,s:State,args:{row:DueSegment;through:DueSegment;now:number;days:number}):Promise<void> {
+  const {row,through,now,days}=args;
   const db=env.db;
   if(row.transcript_id===null||row.base_offset===null||row.length===null||row.created_at===null
     ||row.source_blob_key===null||row.size!==row.length) throw new Error('raw_archive_segment_metadata_missing');
@@ -77,7 +77,6 @@ async function archiveSegment(env:Pick<ServerEnv,'db'|'blobs'>,s:State,args:{row
   const receipt=await prepareDerivedContent(env,{...source,sourceKind:'receipt',resourceId:`transcript:${row.source_id}`},
     JSON.stringify({version:1,source,body,baseOffset:row.base_offset,length:row.length,
       createdAt:row.created_at,receivedAt:row.received_at}),now);
-  if(Date.now()>=deadline) throw new RawArchiveWallBudgetExhausted();
   const policy=await policyGuard(db,days);
   const bodyProof=verifiedContentSql(source,body);
   const receiptProof=verifiedContentSql({...source,sourceKind:'receipt',resourceId:`transcript:${row.source_id}`},receipt);
@@ -108,7 +107,7 @@ async function archiveDue(env:Pick<ServerEnv,'db'|'blobs'>,s:State,now:number,da
   }
   if(!admission.admitted()) return CONTINUE;
   const through=consumedThrough(page,item=>item!==row&&eligible(item))!;
-  await archiveSegment(env,s,{row,through,now,days,deadline:admission.deadline});
+  await archiveSegment(env,s,{row,through,now,days});
   return {changed:1,more:true};
 }
 
@@ -172,7 +171,6 @@ async function archiveRawEventPage(env:Pick<ServerEnv,'db'|'blobs'>,state:RawEve
     ?await prepareArchiveBundle(env,selected.map(({kind,row})=>({kind,row})),now)
     :step.archive.bundle;
   try {
-    if(Date.now()>=admission.deadline) throw new RawArchiveWallBudgetExhausted();
     const writes=[...rawEventsStillDue(JSON.stringify(selected.map(({identity})=>identity)),cutoff),
       ...bundleArchiveStatements(db,bundle)];
     const archived=new Set(selected.map(({identity})=>identity.source_rowid));
