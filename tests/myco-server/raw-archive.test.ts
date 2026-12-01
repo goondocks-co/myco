@@ -240,6 +240,18 @@ it('archives a historical segment with its exact bytes and offset', async () => 
   } finally {f.sqlite.close();}
 });
 
+it('passes by a segment whose record lost its source key, and still archives a due event', async () => {
+  const f=await heldSegment(Buffer.byteLength('retained source bytes'));
+  try {
+    for(let pass=0;pass<3;pass+=1) await archiveRawSources(f.serverEnv,NOW+100*86_400_000,90).catch(()=>undefined);
+    f.sqlite.query(`UPDATE raw_archive_refs SET disposition='hot',source_blob_key=NULL WHERE transcript_id='tx-held'`).run();
+    f.sqlite.query(`UPDATE events SET received_at=1,kind='prompt',payload='{"text":"due"}',payload_bytes=14,payload_format='inline' WHERE event_id='e-held'`).run();
+    for(let pass=0;pass<6;pass+=1) await archiveRawSources(f.serverEnv,NOW,90);
+    expect(f.sqlite.query(`SELECT payload_format FROM events WHERE event_id='e-held'`).get()).toEqual({payload_format:'archived'});
+    expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'`).get()).toEqual({disposition:'hot'});
+  } finally {f.sqlite.close();}
+});
+
 it('reaches a parsed transcript after same-age held transcript pages', async () => {
   const f=await heldSegment(Buffer.byteLength('retained source bytes'));
   try {

@@ -85,6 +85,10 @@ async function archiveSegment(env:Pick<ServerEnv,'db'|'blobs'>,s:State,args:{row
     body,receiptKey:receipt.key,policy,bodyProof,receiptProof}));
 }
 
+/** Defects of one stored segment: the pass leaves it hot and moves on, and meets it again on its next sweep. */
+const UNARCHIVABLE_SEGMENT=new Set(['raw_archive_segment_metadata_missing','raw_archive_segment_source_missing',
+  'raw_archive_segment_source_changed','raw_archive_segment_registration_missing']);
+
 const segmentPosition=(row:DueSegment):Partial<State>=>({cursor_project:row.project_id,cursor_id:row.source_id,
   due_received:row.eligible_at,due_kind:row.source_kind});
 
@@ -107,7 +111,13 @@ async function archiveDue(env:Pick<ServerEnv,'db'|'blobs'>,s:State,now:number,da
   }
   if(!admission.admitted()) return CONTINUE;
   const through=consumedThrough(page,item=>item!==row&&eligible(item))!;
-  await archiveSegment(env,s,{row,through,now,days});
+  try { await archiveSegment(env,s,{row,through,now,days}); }
+  catch(err) {
+    if(!(err instanceof Error)||!UNARCHIVABLE_SEGMENT.has(err.message)) throw err;
+    emit({kind:'raw_archive_segment_passed_by',error_code:err.message});
+    await commit(db,s,segmentPosition(through),[]);
+    return {changed:0,more:true};
+  }
   return {changed:1,more:true};
 }
 
@@ -201,9 +211,13 @@ export async function archiveRawSources(env:ServerEnv,now:number,days:number):Pr
     const event=(slot:ArchiveAdmission)=>archiveRawEventPage(measured.env,rawState,now,days,slot);
     const segment=(slot:ArchiveAdmission)=>archiveDue(measured.env,state,now,days,slot);
     const [firstPage,secondPage]=rawFirst?[event,segment]:[segment,event];
-    const first=await firstPage(admission);
+    let refused:unknown;
+    const first=await firstPage(admission).catch((err:unknown)=>{
+      if(err instanceof RawArchiveWallBudgetExhausted) throw err;
+      refused=err; return FINISHED; });
     const second=await secondPage({...admission,admitted:()=>first.changed===0&&admission.admitted()});
-    report={changed:first.changed+second.changed,more:first.more||second.more};
+    if(refused!==undefined&&second.changed===0) throw refused;
+    report={changed:first.changed+second.changed,more:first.more||second.more||refused!==undefined};
     if(report.changed===0&&report.more&&budget().wallMs<=0) throw new RawArchiveWallBudgetExhausted();
   } else throw new Error('raw_archive_phase_invalid');
   emit({kind:'raw_archive_pass',rows:report.changed,more:report.more,...measured.usage,elapsed_ms:Date.now()-started});
