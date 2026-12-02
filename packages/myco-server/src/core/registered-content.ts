@@ -14,7 +14,7 @@ export interface DerivedContentSource {
   eventId: string;
   tokenId: string;
   envelopeHash: string;
-  sourceKind: 'event' | 'tool-input' | 'receipt' | 'transcript' | 'bundle' | 'document';
+  sourceKind: 'event' | 'tool-input' | 'receipt' | 'transcript' | 'bundle' | 'document' | 'session-pack';
   resourceId?: string;
   memberTokenId?: string;
 }
