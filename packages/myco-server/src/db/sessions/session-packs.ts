@@ -5,8 +5,8 @@ import { jsonKeys } from '../ddl.js';
 import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write } from '../index.js';
 import { SETTINGS_REVISION_CONFLICT } from '../meta/settings-observation.js';
 import { sessionMaterialReadySql } from './material.js';
-import { enqueuePackRecheckSql, PACK_RECHECK_TABLE, PACK_VERIFIED_FORMAT_INDEX } from './session-pack-recheck-schema.js';
-import { claimedPackRecheck, recheckAfter } from './session-pack-rechecks.js';
+import { enqueuePackRecheckSql, PACK_FAILURE_TABLE, PACK_RECHECK_DELAY_MS, PACK_RECHECK_TABLE, PACK_VERIFIED_FORMAT_INDEX } from './session-pack-recheck-schema.js';
+import { claimedPackRecheck } from './session-pack-rechecks.js';
 import { SESSION_PACK_WORK_V1 } from './session-pack-schema.js';
 
 const DAY_MS = 86_400_000;
@@ -20,6 +20,7 @@ export const SESSION_PACK_DELETION_KEYS = [
   ['session_packs', ['project_id', 'pack_id']],
   ['session_temperature', ['project_id', 'session_id']],
   [PACK_RECHECK_TABLE, ['project_id', 'session_id']],
+  [PACK_FAILURE_TABLE, ['project_id', 'session_id']],
 ] as const;
 export const SESSION_OWNED_PACK_TABLES = SESSION_PACK_DELETION_KEYS.map(([table]) => table);
 
@@ -57,7 +58,7 @@ const IDENTITY = '(k.project_id,k.session_id)';
 const owned = (alias: string) => `(${alias}.project_id,${alias}.session_id)=${IDENTITY}`;
 
 /** The facts reported for discovery and rechecked by the claim. Missing session or document rows fail their facts. */
-const facts = (cutoff: string) => ({
+const facts = (cutoff: string, now = 'NULL') => ({
   e1: `COALESCE(s.last_received_at<=${cutoff},0)`,
   e2: "COALESCE(d.state='live',0) AND d.generation IS NOT NULL AND d.restore_hold IS NULL",
   e3: sessionMaterialReadySql('k'),
@@ -71,7 +72,8 @@ const facts = (cutoff: string) => ({
   e10: "NOT EXISTS(SELECT 1 FROM restore_jobs WHERE state='running')",
   e11: `NOT EXISTS(SELECT 1 FROM session_packs p WHERE ${owned('p')})
     AND NOT EXISTS(SELECT 1 FROM session_temperature t WHERE ${owned('t')} AND t.temperature<>'hot')
-    AND NOT EXISTS(SELECT 1 FROM ${PACK_RECHECK_TABLE} r WHERE ${owned('r')} AND r.format_version=${SESSION_PACK_FORMAT})`,
+    AND NOT EXISTS(SELECT 1 FROM ${PACK_FAILURE_TABLE} f WHERE ${owned('f')} AND f.format_version=${SESSION_PACK_FORMAT}
+      AND (f.error_code IS NOT NULL OR (f.generation=d.generation AND f.retry_after>${now})))`,
 });
 type Fact = keyof ReturnType<typeof facts>;
 type Eligibility = Observation & Record<Fact, 0 | 1> & { token_id: string | null };
@@ -134,19 +136,19 @@ const candidatesAfter = read<[received: number, project: string, session: string
   name: 'sessionPacks.candidatesAfter',
   sql: `SELECT last_received_at,project_id,session_id FROM sessions INDEXED BY idx_sessions_pack_due
     WHERE (last_received_at,project_id,session_id)>(?1,?2,?3) AND last_received_at<=?4
-    ORDER BY last_received_at,project_id,session_id LIMIT ${SESSION_PACK_CANDIDATES}`,
+    ORDER BY last_received_at,project_id,session_id LIMIT ${SESSION_PACK_CANDIDATES + 1}`,
 });
-const eligibility = read<[keys: string, cutoff: number | null], Eligibility>({
+const eligibility = read<[keys: string, cutoff: number | null, now: number], Eligibility>({
   name: 'sessionPacks.eligibility',
   sql: `SELECT k.project_id,k.session_id,s.last_received_at,d.generation,s.created_by_token_id AS token_id,
-    ${Object.entries(facts('?2')).map(([name, predicate]) => `(${predicate}) AS ${name}`).join(',')}
+    ${Object.entries(facts('?2', '?3')).map(([name, predicate]) => `(${predicate}) AS ${name}`).join(',')}
     ${factsFrom(jsonKeys(SESSION_KEY))}`,
 });
 const ineligible = refusalCode('session_pack_ineligible');
-const claimEligible = assertion<[project: string, session: string, cutoff: number, received: number | null, generation: number | null]>({
+const claimEligible = assertion<[project: string, session: string, cutoff: number, received: number | null, generation: number | null, now: number]>({
   name: 'sessionPacks.claimEligible', refusal: ineligible,
   when: `EXISTS(SELECT 1 ${factsFrom('SELECT ?1 AS project_id,?2 AS session_id')}
-    WHERE s.last_received_at=?4 AND d.generation=?5 AND ${Object.values(facts('?3')).map(predicate => `(${predicate})`).join(' AND ')})`,
+    WHERE s.last_received_at=?4 AND d.generation=?5 AND ${Object.values(facts('?3', '?6')).map(predicate => `(${predicate})`).join(' AND ')})`,
 });
 const hasToken = assertion<[project: string, session: string]>({
   name: 'sessionPacks.hasToken', refusal: sessionPackTokenMissing,
@@ -176,8 +178,12 @@ const cursorUnchanged = assertion<[...Window, revision: number]>({ name: 'sessio
       LIMIT ${SESSION_PACK_CANDIDATES + 1}))<=${SESSION_PACK_CANDIDATES}` });
 const recordPassed = write<[...Window, checkAt: number]>({
   name: 'sessionPacks.recordPassedReceipts',
-  sql: enqueuePackRecheckSql(`SELECT s.project_id,s.session_id,?7,'ineligible',NULL,0
-    FROM sessions s INDEXED BY idx_sessions_pack_due WHERE ${receiptInterval}
+  sql: enqueuePackRecheckSql(`SELECT s.project_id,s.session_id,MAX(?7,COALESCE(f.retry_after,0)),
+    CASE WHEN f.error_code IS NULL THEN 'ineligible' ELSE 'defect' END,f.error_code,
+    CASE WHEN f.error_code IS NULL THEN 0 ELSE f.format_version END,${PACK_RECHECK_DELAY_MS}
+    FROM sessions s INDEXED BY idx_sessions_pack_due LEFT JOIN ${PACK_FAILURE_TABLE} f
+      ON (f.project_id,f.session_id)=(s.project_id,s.session_id) AND f.format_version=${SESSION_PACK_FORMAT}
+    WHERE ${receiptInterval}
       AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(s.project_id,s.session_id))
       AND NOT EXISTS(SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(s.project_id,s.session_id))`),
 });
@@ -192,7 +198,7 @@ const receiptPage = (cursor: Cursor, through: PackCandidate, now: number) => {
   const interval: Window = [...receiptPosition(cursor), ...end];
   return {
     guard: [cursorUnchanged.bind(...interval, cursor.revision)],
-    finish: [recordPassed.bind(...interval, recheckAfter(now)), cursorAdvance.bind(...end, cursor.revision)],
+    finish: [recordPassed.bind(...interval, now + PACK_RECHECK_DELAY_MS), cursorAdvance.bind(...end, cursor.revision)],
   };
 };
 const oldVerified = read<[], { project_id: string; pack_id: string }>({
@@ -213,9 +219,12 @@ const totals = read<[], { kind: 'temperature' | 'pack'; state: string; count: nu
 
 /** Discovery, resumable work and derived counts for a Deployment-wide pack pass. */
 export const sessionPacks = {
-  candidatesAfter: (db: RelationalStore, cursor: Cursor, cutoff: number) => rows(db, candidatesAfter.bind(...receiptPosition(cursor), cutoff)),
-  eligibility: (db: RelationalStore, keys: readonly SessionKey[], cutoff: number | null) => rows(db,
-    eligibility.bind(JSON.stringify(keys.map(key => [key.project_id, key.session_id])), cutoff)),
+  async candidatesAfter(db: RelationalStore, cursor: Cursor, cutoff: number) {
+    const candidates = await rows(db, candidatesAfter.bind(...receiptPosition(cursor), cutoff));
+    return { page: candidates.slice(0, SESSION_PACK_CANDIDATES), more: candidates.length > SESSION_PACK_CANDIDATES };
+  },
+  eligibility: (db: RelationalStore, keys: readonly SessionKey[], cutoff: number | null, now = Date.now()) => rows(db,
+    eligibility.bind(JSON.stringify(keys.map(key => [key.project_id, key.session_id])), cutoff, now)),
   state: (db: RelationalStore) => first(db, state.bind()),
   async finishReceiptPage(db: RelationalStore, cursor: Cursor, through: PackCandidate, now: number) {
     const page = receiptPage(cursor, through, now);
@@ -242,7 +251,7 @@ export async function claimSessionPack(db: RelationalStore, input: {
   const page = cursor === undefined ? { guard: [], finish: [] } : receiptPage(cursor, through, now);
   try {
     const result = await commitNamed(db, {
-      eligibility: claimEligible.bind(project, session, packCutoff(now, fact.days), received, generation),
+      eligibility: claimEligible.bind(project, session, packCutoff(now, fact.days), received, generation, now),
       policy: guard.assertion,
       attribution: hasToken.bind(project, session),
       cursor: page.guard,

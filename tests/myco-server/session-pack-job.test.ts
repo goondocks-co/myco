@@ -19,7 +19,7 @@ import { documentFileStores } from './helpers/document-stores.js';
 import { claimAt, received, sessionPackFixture } from './helpers/session-pack.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 
-const stores = documentFileStores(14);
+const stores = documentFileStores(17);
 afterAll(() => stores.close());
 const jobAt = claimAt + 1;
 const cap = SESSION_PACK_PART_BYTES / 4096;
@@ -114,6 +114,7 @@ test('a published tool call stales the pack, and retirement records its candidat
     expect(await packRow(db), target).toMatchObject({ stale: 1, stale_reason: 'write' });
     await sessionPacking(env, jobAt + BLOB_RESERVATION_TTL_MS * 2);
     expect(await packRow(db), target).toBeNull();
+    expect(await recheckFor(db), target).toBeNull();
     expect(await packPartsCount(db), target).toEqual({ n: 0 });
     expect(await proofCount(db), target).toEqual({ n: 1 });
     expect(await stateOf(db), target).toEqual({ temperature: 'hot', revision: 3, pack_id: null });
@@ -211,6 +212,71 @@ test('a defective session stays out of claim for its failed format', () => store
   const temperature = await stateOf(db);
   expect(await sessionPacking(env, nextDay), target).toEqual({ changed: 0, more: false });
   expect(await stateOf(db), target).toEqual(temperature);
+}));
+
+test('ineligible work accounts for fewer looks as its retry delay grows', () => stores(async (db, target) => {
+  const fixture = await sessionPackFixture(db);
+  const interval = 6 * 60 * 60_000;
+  await db.prepare('UPDATE transcript_publication SET published_offset=0').run();
+  expect((await sessionPacking(fixture.env, jobAt)).more, target).toBe(false);
+
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const counts = [];
+    for (let band = 0; band < 3; band++) {
+      log.mockClear();
+      for (let slot = 1; slot <= 8; slot++) {
+        const tick = jobAt + (band * 8 + slot) * interval;
+        expect((await sessionPacking(fixture.env, tick)).more, target).toBe(false);
+      }
+      counts.push(log.mock.calls.map(([line]) => JSON.parse(String(line)))
+        .filter(event => event.kind === 'session_pack_pass').reduce((sum, event) => sum + Number(event.examined), 0));
+    }
+    expect(counts, target).toEqual([3, 1, 0]);
+  } finally { log.mockRestore(); }
+  await fixture.append();
+  expect(await recheckFor(db), target).toBeNull();
+}));
+
+test('a deterministic verification mismatch uploads twice and then holds the format', () => stores(async (db, target) => {
+  const { env, blobs } = await sessionPackFixture(db);
+  const priorPuts = blobs.puts.length;
+  const get = env.blobs.get.bind(env.blobs);
+  env.blobs.get = async (...args) => {
+    const object = await get(...args);
+    if (object === null || (await packRow(db))?.state !== 'produced') return object;
+    await object.body.cancel();
+    return { ...object, body: new Blob([new Uint8Array(object.size)]).stream() };
+  };
+  await sessionPacking(env, jobAt);
+  await sessionPacking(env, jobAt + 1);
+  await sessionPacking(env, jobAt + 2);
+  expect(await recheckFor(db), target).toMatchObject({ reason: 'mismatch', error_code: null });
+
+  const retry = jobAt + 2 + 6 * 60 * 60_000;
+  expect((await sessionPacking(env, retry - 1)).more, target).toBe(false);
+  expect(blobs.puts.length - priorPuts, target).toBe(1);
+  for (const now of [retry, retry + 1, retry + 2, nextDay]) await sessionPacking(env, now);
+  expect(blobs.puts.length - priorPuts, target).toBe(2);
+  expect(await packRow(db), target).toBeNull();
+  expect(await recheckFor(db), target).toEqual({ reason: 'defect', error_code: 'session_pack_mismatch', format_version: SESSION_PACK_FORMAT });
+}));
+
+test('a pass revisits 32 backdated receipts before continuing', () => stores(async (db, target) => {
+  const { env } = await packThroughJob(db);
+  await db.prepare(`WITH RECURSIVE batch(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM batch WHERE n<33)
+    INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
+    SELECT s.project_id,'backdated-'||n,s.machine_id,s.created_by_token_id,s.first_received_at,s.last_received_at-1
+    FROM sessions s CROSS JOIN batch`).run();
+  const now = Date.now();
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    expect((await sessionPacking(env, now)).more, target).toBe(true);
+    expect(passLog({ kind: 'session_pack_pass', examined: 32 }, log.mock.calls), target).toBe(true);
+    log.mockClear();
+    expect((await sessionPacking(env, now + 1)).more, target).toBe(false);
+    expect(passLog({ kind: 'session_pack_pass', examined: 1 }, log.mock.calls), target).toBe(true);
+  } finally { log.mockRestore(); }
 }));
 
 test('an expired wait gives way to material that becomes ready before the abandonment commit', () => stores(async (db, target) => {

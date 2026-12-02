@@ -6,7 +6,7 @@ import {
   claimSessionPack, SESSION_PACK_WORK_PAGE, packCursorMoved, packCutoff, packEligible, packMaterialReady, sessionPacks,
   recordPackEligibility, sessionPackMoved, sessionPackTokenMissing, type SessionPack,
 } from '../db/sessions/session-packs.js';
-import { duePackRechecks, postponePackRecheck, recordUnattributedPack, RECHECK_PAGE } from '../db/sessions/session-pack-rechecks.js';
+import { duePackRechecks, postponePackRecheck, recordUnattributedPack } from '../db/sessions/session-pack-rechecks.js';
 import { transcriptRetentionFact } from '../ingest/retention.js';
 import { emit } from '../telemetry.js';
 import type { ServerEnv } from './adapters.js';
@@ -31,7 +31,7 @@ function passedBy(project: string, session: string, code: string) {
 
 async function advancePack(pass: Pass, initial: SessionPack, cutoff: number | null) {
   const { env: { db }, now } = pass;
-  const [facts] = await sessionPacks.eligibility(db, [initial], cutoff);
+  const [facts] = await sessionPacks.eligibility(db, [initial], cutoff, now);
   if (facts === undefined || facts.e9 === 0) return false;
   if (facts.generation !== initial.generation) {
     const changed = await markPackStale(db, initial, 'mismatch', now);
@@ -87,15 +87,15 @@ async function advancePack(pass: Pass, initial: SessionPack, cutoff: number | nu
 }
 
 async function recordMissingToken(db: ServerEnv['db'], key: { project_id: string; session_id: string }, now: number) {
-  await commit(db, recordUnattributedPack(key.project_id, key.session_id, now, sessionPackTokenMissing));
+  await commit(db, ...recordUnattributedPack(key.project_id, key.session_id, sessionPackTokenMissing, now));
   passedBy(key.project_id, key.session_id, sessionPackTokenMissing);
 }
 
 async function recheck(pass: Pass, cutoff: number) {
   const { env: { db }, now } = pass;
-  const page = await duePackRechecks(db, now);
+  const { page, more } = await duePackRechecks(db, now);
   if (page.length === 0) return { claimed: false, more: false };
-  const facts = await sessionPacks.eligibility(db, page, cutoff);
+  const facts = await sessionPacks.eligibility(db, page, cutoff, now);
   for (const item of page) {
     if (!pass.admitted()) return { claimed: false, more: true };
     const observed = facts.find(row => row.project_id === item.project_id && row.session_id === item.session_id)!;
@@ -110,17 +110,17 @@ async function recheck(pass: Pass, cutoff: number) {
     }
     await commit(db, postponePackRecheck(item, now));
   }
-  return { claimed: false, more: page.length === RECHECK_PAGE };
+  return { claimed: false, more };
 }
 
 async function discover(pass: Pass, cutoff: number): Promise<boolean> {
   const { env: { db }, now } = pass;
   const cursor = await sessionPacks.state(db);
   if (cursor === null) throw new Error('session_pack_state_missing');
-  const candidates = await sessionPacks.candidatesAfter(db, cursor, cutoff);
+  const { page: candidates, more } = await sessionPacks.candidatesAfter(db, cursor, cutoff);
   if (candidates.length === 0) return false;
 
-  const facts = await sessionPacks.eligibility(db, candidates, cutoff);
+  const facts = await sessionPacks.eligibility(db, candidates, cutoff, now);
   for (const candidate of candidates) {
     if (!pass.admitted()) return true;
     const observed = facts.find(row => row.project_id === candidate.project_id && row.session_id === candidate.session_id)!;
@@ -134,7 +134,7 @@ async function discover(pass: Pass, cutoff: number): Promise<boolean> {
     return true;
   }
   await sessionPacks.finishReceiptPage(db, cursor, candidates.at(-1)!, now);
-  return true;
+  return more;
 }
 
 async function runPass(pass: Pass) {

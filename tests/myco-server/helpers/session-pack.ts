@@ -19,7 +19,7 @@ export async function sessionPackFixture(db: RelationalStore, project = 'project
   const publish = (at: number) => publishFixtureDocuments(env, at + 20 * MIN);
   await publish(received);
   const cursor = (await sessionPacks.state(db))!;
-  const [candidate] = await sessionPacks.candidatesAfter(db, cursor, received);
+  const { page: [candidate] } = await sessionPacks.candidatesAfter(db, cursor, received);
   const [observed] = await sessionPacks.eligibility(db, [key], received);
   return {
     db, key, env, blobs, observed: observed!, cursor, candidate: candidate!,

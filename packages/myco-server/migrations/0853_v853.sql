@@ -2,37 +2,67 @@
 
 CREATE TABLE IF NOT EXISTS session_pack_rechecks(
       project_id TEXT NOT NULL CHECK (project_id NOT GLOB '*[^A-Za-z0-9._-]*' AND length(project_id) BETWEEN 1 AND 64 AND project_id NOT IN ('.', '..')),session_id TEXT NOT NULL,check_at INTEGER NOT NULL,
-      reason TEXT NOT NULL CHECK(reason IN ('receipt','ineligible','retired','defect')),
+      reason TEXT NOT NULL CHECK(reason IN ('receipt','ineligible','retired','mismatch','defect')),
       error_code TEXT,format_version INTEGER NOT NULL DEFAULT 0,
+      delay_ms INTEGER NOT NULL CHECK(delay_ms BETWEEN 0 AND 2592000000),
       CHECK ((reason='defect' AND error_code IS NOT NULL AND format_version>0)
         OR (reason<>'defect' AND error_code IS NULL AND format_version=0)),
       PRIMARY KEY(project_id,session_id)) WITHOUT ROWID;
 
-CREATE INDEX IF NOT EXISTS idx_session_pack_rechecks_due ON session_pack_rechecks(format_version,check_at,project_id,session_id);
+CREATE TABLE IF NOT EXISTS session_pack_failures(
+      project_id TEXT NOT NULL CHECK (project_id NOT GLOB '*[^A-Za-z0-9._-]*' AND length(project_id) BETWEEN 1 AND 64 AND project_id NOT IN ('.', '..')),session_id TEXT NOT NULL,format_version INTEGER NOT NULL,generation INTEGER,
+      retry_after INTEGER NOT NULL,error_code TEXT,
+      CHECK (generation IS NOT NULL OR error_code IS NOT NULL),
+      PRIMARY KEY(project_id,session_id)) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_session_pack_rechecks_due ON session_pack_rechecks(format_version,check_at,project_id,session_id) WHERE reason<>'receipt';
+
+CREATE INDEX IF NOT EXISTS idx_session_pack_receipt_rechecks_due ON session_pack_rechecks(format_version,check_at,project_id,session_id) WHERE reason='receipt';
 
 CREATE INDEX IF NOT EXISTS idx_session_packs_verified_format ON session_packs(format_version,updated_at,project_id,pack_id)
       WHERE state='verified' AND stale=0;
 
 CREATE TRIGGER IF NOT EXISTS session_pack_receipt_insert AFTER INSERT ON sessions WHEN EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
-    (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session))
+  (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session))
     AND NOT EXISTS(SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(NEW.project_id,NEW.session_id))
-    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id)) BEGIN INSERT INTO session_pack_rechecks(project_id,session_id,check_at,reason,error_code,format_version)
+    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id)) BEGIN INSERT INTO session_pack_rechecks(project_id,session_id,check_at,reason,error_code,format_version,delay_ms)
     SELECT NEW.project_id,NEW.session_id,
-    CAST(strftime('%s','now') AS INTEGER)*1000,'receipt',NULL,0 WHERE true
+    MAX(CAST(strftime('%s','now') AS INTEGER)*1000,COALESCE(f.retry_after,0)),
+    CASE WHEN f.error_code IS NULL THEN 'receipt' ELSE 'defect' END,f.error_code,
+    CASE WHEN f.error_code IS NULL THEN 0 ELSE f.format_version END,
+    CASE WHEN f.error_code IS NULL AND f.retry_after>CAST(strftime('%s','now') AS INTEGER)*1000 THEN 21600000 ELSE 0 END
+    FROM (SELECT 1) LEFT JOIN session_pack_failures f ON (f.project_id,f.session_id)=(NEW.project_id,NEW.session_id) WHERE true
   ON CONFLICT(project_id,session_id) DO UPDATE SET check_at=excluded.check_at,reason=excluded.reason,
-    error_code=excluded.error_code,format_version=excluded.format_version
-  WHERE excluded.format_version>session_pack_rechecks.format_version; END;
+    error_code=excluded.error_code,format_version=excluded.format_version,delay_ms=excluded.delay_ms
+  WHERE excluded.format_version>session_pack_rechecks.format_version
+    OR (excluded.format_version=0 AND session_pack_rechecks.format_version=0 AND excluded.reason<>session_pack_rechecks.reason
+      AND excluded.reason<>'receipt'); END;
+
+CREATE TRIGGER IF NOT EXISTS session_pack_receipt_insert_ahead AFTER INSERT ON sessions WHEN EXISTS(SELECT 1 FROM session_pack_rechecks r WHERE (r.project_id,r.session_id)=(NEW.project_id,NEW.session_id)) BEGIN DELETE FROM session_pack_rechecks
+    WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id) AND NOT EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
+  (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session)); END;
 
 CREATE TRIGGER IF NOT EXISTS session_pack_receipt_update AFTER UPDATE OF last_received_at,project_id,session_id ON sessions WHEN (OLD.last_received_at IS NOT NEW.last_received_at OR OLD.project_id IS NOT NEW.project_id OR OLD.session_id IS NOT NEW.session_id) AND EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
-    (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session))
+  (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session))
     AND NOT EXISTS(SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(NEW.project_id,NEW.session_id))
-    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id)) BEGIN INSERT INTO session_pack_rechecks(project_id,session_id,check_at,reason,error_code,format_version)
+    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id)) BEGIN INSERT INTO session_pack_rechecks(project_id,session_id,check_at,reason,error_code,format_version,delay_ms)
     SELECT NEW.project_id,NEW.session_id,
-    CAST(strftime('%s','now') AS INTEGER)*1000,'receipt',NULL,0 WHERE true
+    MAX(CAST(strftime('%s','now') AS INTEGER)*1000,COALESCE(f.retry_after,0)),
+    CASE WHEN f.error_code IS NULL THEN 'receipt' ELSE 'defect' END,f.error_code,
+    CASE WHEN f.error_code IS NULL THEN 0 ELSE f.format_version END,
+    CASE WHEN f.error_code IS NULL AND f.retry_after>CAST(strftime('%s','now') AS INTEGER)*1000 THEN 21600000 ELSE 0 END
+    FROM (SELECT 1) LEFT JOIN session_pack_failures f ON (f.project_id,f.session_id)=(NEW.project_id,NEW.session_id) WHERE true
   ON CONFLICT(project_id,session_id) DO UPDATE SET check_at=excluded.check_at,reason=excluded.reason,
-    error_code=excluded.error_code,format_version=excluded.format_version
-  WHERE excluded.format_version>session_pack_rechecks.format_version; END;
+    error_code=excluded.error_code,format_version=excluded.format_version,delay_ms=excluded.delay_ms
+  WHERE excluded.format_version>session_pack_rechecks.format_version
+    OR (excluded.format_version=0 AND session_pack_rechecks.format_version=0 AND excluded.reason<>session_pack_rechecks.reason
+      AND excluded.reason<>'receipt'); END;
 
-CREATE TRIGGER IF NOT EXISTS session_pack_recheck_tombstone AFTER INSERT ON session_tombstones BEGIN DELETE FROM session_pack_rechecks WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id); END;
+CREATE TRIGGER IF NOT EXISTS session_pack_receipt_update_ahead AFTER UPDATE OF last_received_at,project_id,session_id ON sessions WHEN (OLD.last_received_at IS NOT NEW.last_received_at OR OLD.project_id IS NOT NEW.project_id OR OLD.session_id IS NOT NEW.session_id) AND EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
+  (OLD.last_received_at,OLD.project_id,OLD.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session)) BEGIN DELETE FROM session_pack_rechecks
+    WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id) AND NOT EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
+  (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session)); END;
+
+CREATE TRIGGER IF NOT EXISTS session_pack_recheck_tombstone AFTER INSERT ON session_tombstones BEGIN DELETE FROM session_pack_rechecks WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id); DELETE FROM session_pack_failures WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id); END;
 
 INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', '853');

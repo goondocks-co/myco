@@ -2,7 +2,8 @@ import { BLOB_RESERVATION_TTL_MS, SESSION_PACK_FORMAT } from '../../constants.js
 import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commit, first, write } from '../index.js';
 import { holderReleaseCandidatesSql, RELEASE_PAGE } from '../storage/release-queue.js';
-import { enqueuePackRecheckSql } from './session-pack-recheck-schema.js';
+import { enqueuePackRecheckSql, PACK_FAILURE_TABLE, PACK_MISMATCH, PACK_RECHECK_DELAY_MS, packReceiptBehindSql } from './session-pack-recheck-schema.js';
+import { recordPackFailureSql } from './session-pack-rechecks.js';
 import { sessionPackMoved, type SessionPack } from './session-packs.js';
 
 type Key = [project: string, pack: string];
@@ -29,7 +30,8 @@ export const markOldPack = (db: RelationalStore, project: string, pack: string, 
 
 const defect = write<[...Mark, code: string]>({
   name: 'sessionPacks.recordRetiringDefect',
-  sql: enqueuePackRecheckSql(`SELECT p.project_id,p.session_id,?4,'defect',?8,p.format_version FROM session_packs p WHERE ${markable}`),
+  sql: recordPackFailureSql(`SELECT p.project_id,p.session_id,p.format_version,p.generation,0,?8
+    FROM session_packs p WHERE ${markable}`),
 });
 
 export async function markPackDefect(db: RelationalStore, pack: SessionPack, code: string, now: number) {
@@ -71,10 +73,28 @@ const empty = assertion<Key>({
   name: 'sessionPacks.noRetiringParts', refusal: sessionPackMoved,
   when: `NOT EXISTS(SELECT 1 FROM session_pack_parts q WHERE ${scope('q')})`,
 });
+const recordMismatch = write<[...Key, retryAfter: number]>({
+  name: 'sessionPacks.recordMismatchFailure',
+  sql: `INSERT INTO ${PACK_FAILURE_TABLE}(project_id,session_id,format_version,generation,retry_after,error_code)
+    SELECT p.project_id,p.session_id,p.format_version,p.generation,?3,NULL FROM session_packs p
+      WHERE ${scope('p')} AND p.stale=1 AND p.stale_reason='mismatch' AND ${untombstoned}
+    ON CONFLICT(project_id,session_id) DO UPDATE SET
+      error_code=CASE WHEN ${PACK_FAILURE_TABLE}.format_version=excluded.format_version THEN
+        COALESCE(${PACK_FAILURE_TABLE}.error_code,
+          CASE WHEN ${PACK_FAILURE_TABLE}.generation=excluded.generation THEN '${PACK_MISMATCH}' END) END,
+      format_version=excluded.format_version,generation=excluded.generation,retry_after=excluded.retry_after
+    WHERE ${PACK_FAILURE_TABLE}.format_version<=excluded.format_version`,
+});
 const requeue = write<[...Key, checkAt: number]>({
   name: 'sessionPacks.recheckRetired',
-  sql: enqueuePackRecheckSql(`SELECT p.project_id,p.session_id,?3,'retired',NULL,0
-    FROM session_packs p WHERE ${scope('p')} AND p.stale=1 AND ${untombstoned}`),
+  sql: enqueuePackRecheckSql(`SELECT p.project_id,p.session_id,
+    CASE WHEN p.stale_reason='mismatch' AND f.error_code IS NULL THEN MAX(?3,COALESCE(f.retry_after,0)) ELSE ?3 END,
+    CASE WHEN f.error_code IS NOT NULL THEN 'defect' WHEN p.stale_reason='mismatch' THEN 'mismatch' ELSE 'retired' END,
+    f.error_code,CASE WHEN f.error_code IS NULL THEN 0 ELSE f.format_version END,
+    CASE WHEN p.stale_reason='mismatch' AND f.error_code IS NULL THEN ${PACK_RECHECK_DELAY_MS} ELSE 0 END
+    FROM session_packs p JOIN sessions s USING(project_id,session_id)
+    LEFT JOIN ${PACK_FAILURE_TABLE} f ON (f.project_id,f.session_id)=(p.project_id,p.session_id) AND f.format_version=${SESSION_PACK_FORMAT}
+    WHERE ${scope('p')} AND p.stale=1 AND ${untombstoned} AND ${packReceiptBehindSql('s')}`),
 });
 const retire = write<Key, { session_id: string; stale_reason: NonNullable<SessionPack['stale_reason']>; parts: number }>({
   name: 'sessionPacks.retire', sql: `DELETE FROM session_packs WHERE ${scope('session_packs')} AND stale=1
@@ -92,7 +112,8 @@ export async function retirePackPage(db: RelationalStore, pack: SessionPack, now
   const [, , , page] = await commit(db, stalePack.bind(...k), record.bind(...k, now, now - BLOB_RESERVATION_TTL_MS),
     proofs.bind(...k), parts.bind(...k));
   if (page.results.length === RELEASE_PAGE) return null;
-  const [, , , retired] = await commit(db, stalePack.bind(...k), empty.bind(...k), requeue.bind(...k, now),
+  const [, , , , retired] = await commit(db, stalePack.bind(...k), empty.bind(...k),
+    recordMismatch.bind(...k, now + PACK_RECHECK_DELAY_MS), requeue.bind(...k, now),
     retire.bind(...k), recordHot.bind(...k, now, pack.session_id));
   return retired.results[0]!;
 }
