@@ -101,7 +101,7 @@ async function recheck(pass: Pass, cutoff: number) {
     const observed = facts.find(row => row.project_id === item.project_id && row.session_id === item.session_id)!;
     pass.examined++;
     if (packEligible(observed)) {
-      const result = await claimSessionPack(db, { observed, now });
+      const result = await claimSessionPack(db, { observed, now, recheck: item });
       if (result.status === 'claimed') return { claimed: true, more: true };
       if (result.code === sessionPackTokenMissing) {
         await recordMissingToken(db, item, now);

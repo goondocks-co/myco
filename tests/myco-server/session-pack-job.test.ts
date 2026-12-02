@@ -11,7 +11,7 @@ import { prepareDerivedStream } from '@myco-server-worker/core/registered-conten
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { SESSION_PACK_CONTINUE_MS, sessionPacking } from '@myco-server-worker/core/session-pack.js';
 import { packPartAt, packParts } from '@myco-server-worker/db/sessions/session-pack-parts.js';
-import { claimSessionPack, sessionPacks } from '@myco-server-worker/db/sessions/session-packs.js';
+import { sessionPacks } from '@myco-server-worker/db/sessions/session-packs.js';
 import { OBJECT_WALK_QUARANTINE_MS, reconcileStoredObjects } from '@myco-server-worker/db/storage/object-reconciliation.js';
 import { RAW_RETENTION_DEFAULT_DAYS, freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
 import { one } from './helpers/document-publication.js';
@@ -19,7 +19,7 @@ import { documentFileStores } from './helpers/document-stores.js';
 import { claimAt, received, sessionPackFixture } from './helpers/session-pack.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 
-const stores = documentFileStores(17);
+const stores = documentFileStores(18);
 afterAll(() => stores.close());
 const jobAt = claimAt + 1;
 const cap = SESSION_PACK_PART_BYTES / 4096;
@@ -130,14 +130,14 @@ test('a published tool call stales the pack, and retirement records its candidat
 }));
 
 test('a generation change retires a claim, and a changed discovery cursor refuses an otherwise eligible claim', () => stores(async (db, target) => {
-  const { claim, cursor, candidate, observed, env } = await sessionPackFixture(db);
+  const { claim, cursor, candidate, env } = await sessionPackFixture(db);
   await sessionPacks.finishReceiptPage(db, cursor, candidate, jobAt);
   expect(await claim(), target).toMatchObject({ status: 'refused', code: 'session_pack_cursor_moved' });
   expect(await packRow(db), target).toBeNull();
-  await claimSessionPack(db, { observed, now: jobAt });
+  await sessionPacking(env, nextDay);
   await db.prepare('UPDATE session_documents SET generation=generation+1').run();
   expect(await packRow(db), target).toMatchObject({ stale: 1, stale_reason: 'generation' });
-  await sessionPacking(env, jobAt + 1);
+  await sessionPacking(env, nextDay + 1);
   expect(await packRow(db), target).toBeNull();
   expect(await stateOf(db), target).toMatchObject({ temperature: 'hot', revision: 2 });
 }));
@@ -188,6 +188,17 @@ test('a passed-over session is packed once its publication catches up', () => st
   expect(await packRow(db), target).toMatchObject({ state: 'verified' });
   expect(await recheckFor(db), target).toBeNull();
   expect(await sessionPacks.state(db), target).toEqual(cursor);
+}));
+
+test('a receipt that moves ahead during a recheck returns to the forward walk', () => stores(async (db, target) => {
+  const { env, cursor, candidate } = await sessionPackFixture(db);
+  await sessionPacks.finishReceiptPage(db, cursor, candidate, jobAt);
+  const arrival = changingAtStatement(db, 'sessionPacks.eligibility', () =>
+    db.prepare('UPDATE sessions SET last_received_at=?').bind(received + 1).run());
+  await sessionPacking({ ...env, db: arrival.store }, nextDay);
+  expect(await sessionPacks.state(db), target).toMatchObject({ cursor_received: received + 1 });
+  expect(await packRow(db), target).toMatchObject({ state: 'producing' });
+  expect(await recheckFor(db), target).toBeNull();
 }));
 
 test('retirement makes the same idle receipt claimable again', () => stores(async (db, target) => {

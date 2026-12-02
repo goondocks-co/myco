@@ -6,7 +6,7 @@ import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows
 import { SETTINGS_REVISION_CONFLICT } from '../meta/settings-observation.js';
 import { sessionMaterialReadySql } from './material.js';
 import { enqueuePackRecheckSql, PACK_FAILURE_TABLE, PACK_RECHECK_DELAY_MS, PACK_RECHECK_TABLE, PACK_VERIFIED_FORMAT_INDEX } from './session-pack-recheck-schema.js';
-import { claimedPackRecheck } from './session-pack-rechecks.js';
+import { claimedPackRecheck, packRecheckClaimGuard, packRecheckMoved, type PackRecheck } from './session-pack-rechecks.js';
 import { SESSION_PACK_WORK_V1 } from './session-pack-schema.js';
 
 const DAY_MS = 86_400_000;
@@ -240,15 +240,20 @@ type ClaimResult = { status: 'claimed'; pack: Claim } | { status: 'refused'; cod
 /** Claims one observed session and advances discovery in the same transaction. */
 export async function claimSessionPack(db: RelationalStore, input: {
   observed: Observation; now: number;
-} & ({ cursor: Cursor; through: PackCandidate } | { cursor?: undefined; through?: undefined })): Promise<ClaimResult> {
-  const { observed, now, cursor, through } = input;
+} & ({ cursor: Cursor; through: PackCandidate; recheck?: undefined }
+  | { cursor?: undefined; through?: undefined; recheck: PackRecheck })): Promise<ClaimResult> {
+  const { observed, now, cursor, through, recheck } = input;
   const { fact, guard } = await observeTranscriptRetention(db);
   if (fact.state !== 'days') return { status: 'refused', code: ineligible };
   const { project_id: project, session_id: session, last_received_at: received, generation } = observed;
   if (through !== undefined && (through.project_id !== project || through.session_id !== session || through.last_received_at !== received))
     return { status: 'refused', code: ineligible };
+  if (recheck !== undefined && (recheck.project_id !== project || recheck.session_id !== session))
+    return { status: 'refused', code: ineligible };
   const pack = crypto.randomUUID();
-  const page = cursor === undefined ? { guard: [], finish: [] } : receiptPage(cursor, through, now);
+  const page = cursor === undefined
+    ? { guard: [packRecheckClaimGuard(recheck, now)], finish: [] }
+    : receiptPage(cursor, through, now);
   try {
     const result = await commitNamed(db, {
       eligibility: claimEligible.bind(project, session, packCutoff(now, fact.days), received, generation, now),
@@ -262,7 +267,7 @@ export async function claimSessionPack(db: RelationalStore, input: {
     });
     return { status: 'claimed', pack: result.pack.results[0]! };
   } catch (error) {
-    if (refused(error, ineligible) || refused(error, SETTINGS_REVISION_CONFLICT)) return { status: 'refused', code: ineligible };
+    if (refused(error, ineligible) || refused(error, packRecheckMoved) || refused(error, SETTINGS_REVISION_CONFLICT)) return { status: 'refused', code: ineligible };
     if (refused(error, sessionPackTokenMissing)) return { status: 'refused', code: sessionPackTokenMissing };
     if (refused(error, packCursorMoved)) return { status: 'refused', code: packCursorMoved };
     throw error;

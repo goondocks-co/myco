@@ -1,7 +1,7 @@
 import { SESSION_PACK_FORMAT } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { binaryOrder } from '../../read/scope.js';
-import { read, readSet, write, type Bound } from '../index.js';
+import { assertion, read, readSet, refusalCode, write, type Bound } from '../index.js';
 import {
   enqueuePackRecheckSql, PACK_FAILURE_TABLE, PACK_RECEIPT_RECHECK_INDEX, PACK_RECHECK_CAP_MS, PACK_RECHECK_DELAY_MS,
   PACK_RECHECK_INDEX, PACK_RECHECK_TABLE, packReceiptBehindSql,
@@ -10,7 +10,7 @@ import {
 const RECHECK_PAGE = 4;
 const RECEIPT_PAGE = 32;
 type Key = [project: string, session: string];
-interface PackRecheck {
+export interface PackRecheck {
   project_id: string;
   session_id: string;
   check_at: number;
@@ -49,6 +49,17 @@ const postpone = write<[...Key, previous: number, format: number, delay: number,
       reason=CASE WHEN format_version=0 THEN reason ELSE 'ineligible' END,error_code=NULL,format_version=0
     WHERE (project_id,session_id,check_at,format_version,delay_ms)=(?1,?2,?3,?4,?5)`,
 });
+export const packRecheckMoved = refusalCode('session_pack_recheck_moved');
+type DueKey = [...Key, at: number, format: number, delay: number, now: number];
+const due = assertion<DueKey>({
+  name: 'sessionPacks.recheckStands', refusal: packRecheckMoved,
+  when: `EXISTS(SELECT 1 FROM ${PACK_RECHECK_TABLE} r JOIN sessions s USING(project_id,session_id)
+    WHERE (r.project_id,r.session_id,r.check_at,r.format_version,r.delay_ms)=(?1,?2,?3,?4,?5)
+      AND r.check_at<=?6 AND ${packReceiptBehindSql('s')})`,
+});
+export const packRecheckClaimGuard = (item: PackRecheck, now: number) =>
+  due.bind(item.project_id, item.session_id, item.check_at, item.format_version, item.delay_ms, now);
+
 const claimed = write<Key>({
   name: 'sessionPacks.claimedRecheck',
   sql: `DELETE FROM ${PACK_RECHECK_TABLE} WHERE (project_id,session_id)=(?1,?2)`,
@@ -78,6 +89,5 @@ const queueFailure = write<[...Key, now: number]>({
 export const postponePackRecheck = (item: PackRecheck, now: number): Bound =>
   postpone.bind(item.project_id, item.session_id, item.check_at, item.format_version, item.delay_ms, now);
 export const claimedPackRecheck = claimed.bind;
-export const queuePackFailure = queueFailure.bind;
 export const recordUnattributedPack = (project: string, session: string, code: string, now: number) =>
-  [unattributed.bind(project, session, code), queuePackFailure(project, session, now)];
+  [unattributed.bind(project, session, code), queueFailure.bind(project, session, now)];
