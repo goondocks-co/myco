@@ -148,6 +148,8 @@ export function setTelemetrySuppression(isSuppressed: () => boolean): void {
  *
  * A line is written for what someone must notice: a failure, a refusal, an anomaly such as a heavy database batch, or a change to data or access that needs an audit trail (a deletion, a revocation, a membership or grant change). Routine success — a request served, an event stored, a job that ran, a run claimed — is not logged: it repeats on every request or tick, the database already records it, and every line is billed as Workers Logs.
  */
-export function emit(event: TelemetryEvent): void {
+export function emit(event: TelemetryEvent | {
+  kind: 'session_pack_retired'; reason: 'write' | 'generation' | 'format' | 'mismatch' | 'abandoned'; parts: number;
+}): void {
   if (!telemetrySuppressed?.()) console.log(JSON.stringify(event));
 }

@@ -9,7 +9,7 @@ import { SESSION_PACK_WORK_V1 } from './session-pack-schema.js';
 
 const DAY_MS = 86_400_000;
 const SESSION_PACK_CANDIDATES = 32;
-const SESSION_PACK_WORK_PAGE = 4;
+export const SESSION_PACK_WORK_PAGE = 4;
 
 /** The pack rows a session owns, in deletion order, with their primary keys. */
 export const SESSION_PACK_DELETION_KEYS = [
@@ -20,11 +20,11 @@ export const SESSION_PACK_DELETION_KEYS = [
 export const SESSION_OWNED_PACK_TABLES = SESSION_PACK_DELETION_KEYS.map(([table]) => table);
 
 interface SessionKey { project_id: string; session_id: string }
-interface Candidate extends SessionKey { last_received_at: number }
+export interface PackCandidate extends SessionKey { last_received_at: number }
 interface Cursor { cursor_received: number; cursor_project: string; cursor_session: string; rest_until: number; revision: number }
 interface Observation extends SessionKey { last_received_at: number | null; generation: number | null }
 interface Claim { pack_id: string; generation: number; transition_revision: number }
-interface Pack extends Claim, SessionKey {
+export interface SessionPack extends Claim, SessionKey {
   state: 'producing' | 'produced' | 'verified' | 'restored';
   stale: 0 | 1;
   stale_reason: 'write' | 'generation' | 'format' | 'mismatch' | 'abandoned' | null;
@@ -67,11 +67,23 @@ const facts = (cutoff: string) => ({
   e11: `NOT EXISTS(SELECT 1 FROM session_packs p WHERE ${owned('p')})
     AND NOT EXISTS(SELECT 1 FROM session_temperature t WHERE ${owned('t')} AND t.temperature<>'hot')`,
 });
-type Eligibility = Observation & Record<keyof ReturnType<typeof facts>, 0 | 1>;
+type Fact = keyof ReturnType<typeof facts>;
+type Eligibility = Observation & Record<Fact, 0 | 1> & { token_id: string | null; old_pack_id: string | null };
+const DISCOVERY_FACTS = Object.keys(facts('?2')) as Fact[];
+const CONTINUING_FACTS = DISCOVERY_FACTS.filter(fact => fact !== 'e1' && fact !== 'e11');
+
+export const packEligible = (row: Eligibility): boolean => DISCOVERY_FACTS.every(fact => row[fact] === 1);
+export const packMaterialReady = (row: Eligibility): boolean => CONTINUING_FACTS.every(fact => row[fact] === 1);
+export const packCutoff = (now: number, days: number) => now - days * DAY_MS;
 const factsFrom = (keys: string) => `FROM (${keys}) k LEFT JOIN sessions s ON ${owned('s')}
   LEFT JOIN session_documents d ON ${owned('d')}`;
 
-const candidatesAfter = read<[received: number, project: string, session: string, cutoff: number], Candidate>({
+/** The live generation and settlement facts a restored pack must reprove. */
+export const restoredPackReadySql = (project: string, session: string, generation: string) =>
+  `EXISTS(SELECT 1 ${factsFrom(`SELECT ${project} AS project_id,${session} AS session_id`)}
+    WHERE d.generation=${generation} AND ${CONTINUING_FACTS.map(fact => `(${facts('NULL')[fact]})`).join(' AND ')})`;
+
+const candidatesAfter = read<[received: number, project: string, session: string, cutoff: number], PackCandidate>({
   name: 'sessionPacks.candidatesAfter',
   sql: `SELECT last_received_at,project_id,session_id FROM sessions INDEXED BY idx_sessions_pack_due
     WHERE (last_received_at,project_id,session_id)>(?1,?2,?3) AND last_received_at<=?4
@@ -79,7 +91,9 @@ const candidatesAfter = read<[received: number, project: string, session: string
 });
 const eligibility = read<[keys: string, cutoff: number | null], Eligibility>({
   name: 'sessionPacks.eligibility',
-  sql: `SELECT k.project_id,k.session_id,s.last_received_at,d.generation,
+  sql: `SELECT k.project_id,k.session_id,s.last_received_at,d.generation,s.created_by_token_id AS token_id,
+    (SELECT p.pack_id FROM session_packs p WHERE ${owned('p')} AND p.state='verified'
+      AND p.stale=0 AND p.format_version<${SESSION_PACK_FORMAT}) AS old_pack_id,
     ${Object.entries(facts('?2')).map(([name, predicate]) => `(${predicate}) AS ${name}`).join(',')}
     ${factsFrom(jsonKeys(SESSION_KEY))}`,
 });
@@ -103,20 +117,22 @@ const recordTransition = write<[project: string, pack: string]>({
 });
 const state = read<[], Cursor>({ name: 'sessionPacks.state',
   sql: 'SELECT cursor_received,cursor_project,cursor_session,rest_until,revision FROM session_pack_state WHERE id=1' });
-const cursorMoved = refusalCode('session_pack_cursor_moved');
-const cursorUnchanged = assertion<[revision: number]>({ name: 'sessionPacks.cursorUnchanged', refusal: cursorMoved,
+export const packCursorMoved = refusalCode('session_pack_cursor_moved');
+const cursorUnchanged = assertion<[revision: number]>({ name: 'sessionPacks.cursorUnchanged', refusal: packCursorMoved,
   when: 'EXISTS(SELECT 1 FROM session_pack_state WHERE id=1 AND revision=?1)' });
 const cursorAdvance = write<[received: number, project: string, session: string, restUntil: number, revision: number], { revision: number }>({
   name: 'sessionPacks.cursorAdvance',
   sql: `UPDATE session_pack_state SET cursor_received=?1,cursor_project=?2,cursor_session=?3,rest_until=?4,revision=revision+1
     WHERE id=1 AND revision=?5 RETURNING revision`,
 });
-const workPage = read<[], Pack>({ name: 'sessionPacks.workPage',
-  sql: `SELECT * FROM session_packs INDEXED BY idx_session_packs_work WHERE ${SESSION_PACK_WORK_V1}
+const workPage = read<[], SessionPack>({ name: 'sessionPacks.workPage',
+  sql: `SELECT * FROM session_packs INDEXED BY idx_session_packs_work WHERE (${SESSION_PACK_WORK_V1})
+    AND NOT EXISTS(SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(session_packs.project_id,session_packs.session_id))
     ORDER BY stale DESC,updated_at,project_id,pack_id LIMIT ${SESSION_PACK_WORK_PAGE}` });
 const totals = read<[], { kind: 'temperature' | 'pack'; state: string; count: number }>({ name: 'sessionPacks.totals',
   sql: `SELECT 'temperature' AS kind,temperature AS state,sessions AS count FROM session_temperature_totals
-    UNION ALL SELECT 'pack',state,packs FROM session_pack_totals` });
+    UNION ALL SELECT 'pack',state,packs FROM session_pack_totals
+    UNION ALL SELECT 'temperature','all',COALESCE(SUM(session_count),0) FROM project_session_counts` });
 
 const advance = (revision: number, next: Position) => cursorAdvance.bind(next.cursor_received, next.cursor_project,
   next.cursor_session, next.rest_until, revision);
@@ -136,11 +152,11 @@ export const sessionPacks = {
   totals: (db: RelationalStore) => rows(db, totals.bind()),
 };
 
-type ClaimResult = { status: 'claimed'; pack: Claim } | { status: 'refused'; code: typeof ineligible | typeof cursorMoved };
+type ClaimResult = { status: 'claimed'; pack: Claim } | { status: 'refused'; code: typeof ineligible | typeof packCursorMoved };
 
 /** Claims one observed session and advances discovery in the same transaction. */
 export async function claimSessionPack(db: RelationalStore, input: {
-  observed: Observation; now: number; cursor: Cursor; through: Candidate;
+  observed: Observation; now: number; cursor: Cursor; through: PackCandidate;
 }): Promise<ClaimResult> {
   const { observed, now, cursor, through } = input;
   const { fact, guard } = await observeTranscriptRetention(db);
@@ -149,7 +165,7 @@ export async function claimSessionPack(db: RelationalStore, input: {
   const pack = crypto.randomUUID();
   try {
     const result = await commitNamed(db, {
-      eligibility: claimEligible.bind(project, session, now - fact.days * DAY_MS, received, generation),
+      eligibility: claimEligible.bind(project, session, packCutoff(now, fact.days), received, generation),
       policy: guard.assertion,
       cursor: cursorUnchanged.bind(cursor.revision),
       pack: claim.bind(project, session, pack, generation, now),
@@ -160,7 +176,7 @@ export async function claimSessionPack(db: RelationalStore, input: {
     return { status: 'claimed', pack: result.pack.results[0]! };
   } catch (error) {
     if (refused(error, ineligible) || refused(error, SETTINGS_REVISION_CONFLICT)) return { status: 'refused', code: ineligible };
-    if (refused(error, cursorMoved)) return { status: 'refused', code: cursorMoved };
+    if (refused(error, packCursorMoved)) return { status: 'refused', code: packCursorMoved };
     throw error;
   }
 }

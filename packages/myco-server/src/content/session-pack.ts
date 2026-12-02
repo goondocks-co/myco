@@ -69,7 +69,7 @@ function validateRow(value: unknown): asserts value is SessionPackRow {
   throw new Error('session_pack_invalid_row');
 }
 
-function compareRows(left: SessionPackRow, right: SessionPackRow): number {
+export function comparePackRows(left: SessionPackRow, right: SessionPackRow): number {
   const owners = left[1] === right[1] ? 0 : binaryOrder(left[1], right[1]);
   if (owners !== 0) return owners;
   if (left[0] === 't') return right[0] === 't' ? 0 : -1;
@@ -79,12 +79,12 @@ function compareRows(left: SessionPackRow, right: SessionPackRow): number {
 
 function requireRowOrder(rows: readonly SessionPackRow[]): void {
   for (let index = 1; index < rows.length; index++) {
-    if (compareRows(rows[index - 1]!, rows[index]!) >= 0) throw new Error('session_pack_row_order');
+    if (comparePackRows(rows[index - 1]!, rows[index]!) >= 0) throw new Error('session_pack_row_order');
   }
 }
 
 /** A key is the row's primary-key suffix, serialized as a JSON array. */
-function rowKey(row: SessionPackRow): string {
+export function packRowKey(row: SessionPackRow): string {
   return JSON.stringify(row[0] === 't' ? [row[1]] : [row[1], row[2], row[3]]);
 }
 
@@ -95,9 +95,20 @@ async function describePart(rows: readonly SessionPackRow[], bytes: Uint8Array<A
     decodedDigest: await sha256HexOf(bytes),
     entryRows: rows.length - totalRows,
     totalRows,
-    firstKey: rowKey(rows[0]!),
-    lastKey: rowKey(rows[rows.length - 1]!),
+    firstKey: packRowKey(rows[0]!),
+    lastKey: packRowKey(rows[rows.length - 1]!),
   };
+}
+
+/** Size of the canonical header and row lines, including their line endings. */
+export const packHeaderBytes = (binding: SessionPackBinding): number => utf8(headerLine(binding)).byteLength + 1;
+export const packRowBytes = (row: SessionPackRow): number => utf8(JSON.stringify(row)).byteLength + 1;
+
+/** Identifies the canonical uncompressed bytes without invoking a compressor. */
+export function packRowsDigest(binding: SessionPackBinding, rows: readonly SessionPackRow[]): Promise<string> {
+  for (const row of rows) validateRow(row);
+  requireRowOrder(rows);
+  return sha256Hex([headerLine(binding), ...rows.map(row => JSON.stringify(row)), ''].join('\n'));
 }
 
 /** Emits complete parts starting at the supplied part number. The cap includes the header and line endings. */
@@ -108,7 +119,7 @@ export async function* encodeParts(
   const partBinding = { ...binding };
   const ordered = [...rows];
   for (const row of ordered) validateRow(row);
-  ordered.sort(compareRows);
+  ordered.sort(comparePackRows);
   requireRowOrder(ordered);
 
   let part = partBinding.part;
@@ -116,7 +127,7 @@ export async function* encodeParts(
   let header = headerLine(partBinding);
   while (start < ordered.length) {
     const lines = [header];
-    let decodedBytes = utf8(header).byteLength + 1;
+    let decodedBytes = packHeaderBytes({ ...partBinding, part });
     let end = start;
     for (; end < ordered.length; end++) {
       const line = JSON.stringify(ordered[end]);
