@@ -65,14 +65,18 @@ const recordForBundle = write<[page: string, now: number, project: string, bundl
  * upload grace may be a member's upload whose event has not arrived, whoever registered it: its candidate waits out the
  * grace as `'*'`, due when the grace ends so it cannot hold the queue's head, and is then judged like any other.
  */
+export const holderReleaseCandidatesSql = (holders: string, now: string, cutoff: string) => `
+  INSERT INTO blob_release_candidates(project_id,key,created_at,generation)
+    SELECT b.project_id,b.key,CASE WHEN b.received_at<=${cutoff} THEN ${now} ELSE b.received_at+(${now}-${cutoff}) END,
+      CASE WHEN b.received_at<=${cutoff} THEN b.generation ELSE '*' END FROM ${holders} WHERE true
+    ${REOBSERVE}`;
+
 const recordForHolders = write<[page: string, now: number, cutoff: number]>({ name: 'storage.recordHolderBlobCandidates', sql:
-  `INSERT INTO blob_release_candidates(project_id,key,created_at,generation)
-    SELECT r.project_id,r.blob_key,CASE WHEN b.received_at<=?3 THEN ?2 ELSE b.received_at+(?2-?3) END,CASE WHEN b.received_at<=?3 THEN b.generation ELSE '*' END FROM json_each(?1) j
+  holderReleaseCandidatesSql(`json_each(?1) j
       JOIN retired_objects r ON r.project_id=json_extract(j.value,'$.p') AND r.session_id=json_extract(j.value,'$.s')
         AND r.blob_key=json_extract(j.value,'$.k') AND r.source_id=json_extract(j.value,'$.i')
       JOIN registered_content_proofs p ON p.project_id=r.project_id AND p.key=r.blob_key AND p.source_kind='document' AND p.source_id=r.source_id
-      JOIN blobs b ON b.project_id=r.project_id AND b.key=r.blob_key AND b.generation IS p.generation WHERE true
-    ${REOBSERVE}` });
+      JOIN blobs b ON b.project_id=r.project_id AND b.key=r.blob_key AND b.generation IS p.generation`, '?2', '?3') });
 const recordAgedOrphans = write<[page: string, now: number, cutoff: number]>({ name: 'storage.recordAgedOrphans', sql:
   `INSERT INTO blob_release_candidates(project_id,key,created_at,generation)
     SELECT b.project_id,b.key,?2,b.generation FROM (SELECT json_extract(j.value,'$.p') AS p,json_extract(j.value,'$.k') AS k,json_extract(j.value,'$.g') AS g FROM json_each(?1) j) c

@@ -692,6 +692,7 @@
     "tests/myco-server/session-long.test.ts": 120000,
     "tests/myco-server/session-pack-codec.test.ts": 800,
     "tests/myco-server/session-pack-eligibility.test.ts": 4500,
+    "tests/myco-server/session-pack-job.test.ts": 12000,
     "tests/myco-server/session-pack.test.ts": 11450,
     "tests/myco-server/session-pages-api.test.ts": 4038,
     "tests/myco-server/session-read-cost.test.ts": 9441,

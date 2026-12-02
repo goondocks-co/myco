@@ -1,0 +1,213 @@
+import { afterAll, expect, spyOn, test } from 'bun:test';
+import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
+import { comparePackRows, decodePart, manifestDigest, packRowsDigest, SESSION_PACK_PART_BYTES, type SessionPackRow } from '@myco-server-worker/content/session-pack.js';
+import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
+import { CONTENT_WALL_MS } from '@myco-server-worker/core/content-budget.js';
+import { RAW_RETENTION_JOB, SESSION_PACK_JOB } from '@myco-server-worker/core/jobs.js';
+import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
+import { runTick, tickPacer, type TickPacer } from '@myco-server-worker/core/tick.js';
+import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
+import { prepareDerivedStream } from '@myco-server-worker/core/registered-content.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import { SESSION_PACK_CONTINUE_MS, sessionPacking } from '@myco-server-worker/core/session-pack.js';
+import { packPartAt, packParts } from '@myco-server-worker/db/sessions/session-pack-parts.js';
+import { sessionPacks } from '@myco-server-worker/db/sessions/session-packs.js';
+import { OBJECT_WALK_QUARANTINE_MS, reconcileStoredObjects } from '@myco-server-worker/db/storage/object-reconciliation.js';
+import { RAW_RETENTION_DEFAULT_DAYS, freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
+import { one } from './helpers/document-publication.js';
+import { documentFileStores } from './helpers/document-stores.js';
+import { claimAt, received, sessionPackFixture } from './helpers/session-pack.js';
+
+const stores = documentFileStores(7);
+afterAll(() => stores.close());
+const jobAt = claimAt + 1;
+const cap = SESSION_PACK_PART_BYTES / 4096;
+const packRow = (db: RelationalStore) => one(db, 'SELECT * FROM session_packs');
+const proofCount = (db: RelationalStore) => one(db, "SELECT count(*) AS n FROM registered_content_proofs WHERE source_kind='session-pack'");
+const stateOf = (db: RelationalStore) => one(db, 'SELECT temperature, revision, pack_id FROM session_temperature');
+const partProofs = (db: RelationalStore) => db.prepare(`SELECT q.part_no,q.blob_key,p.generation,q.decoded_digest
+  FROM session_pack_parts q JOIN registered_content_proofs p ON p.project_id=q.project_id AND p.source_id=q.source_id
+  WHERE p.source_kind='session-pack' ORDER BY q.part_no`).all<{ part_no: number; blob_key: string; generation: string; decoded_digest: string }>();
+const byteTotal = (db: RelationalStore) => one(db, 'SELECT bytes_written FROM member_credentials WHERE id=(SELECT created_by_token_id FROM sessions)');
+const packPartsCount = (db: RelationalStore) => one(db, 'SELECT count(*) AS n FROM session_pack_parts');
+const passLog = (event: { kind: string; [key: string]: unknown }, calls: readonly unknown[][]) =>
+  calls.some(([value]) => typeof value === 'string' && Object.entries(event).every(([key, expected]) => JSON.parse(value)[key] === expected));
+
+async function packThroughJob(db: RelationalStore, size = SESSION_PACK_PART_BYTES) {
+  const fixture = await sessionPackFixture(db);
+  const bytes = await byteTotal(db);
+  const claimed = await sessionPacking(fixture.env, jobAt, size);
+  expect(claimed).toMatchObject({ more: true });
+  const finished = await sessionPacking(fixture.env, jobAt + 1, size);
+  expect(finished.changed).toBe(2);
+  const pack = (await packRow(db))!;
+  expect(pack).toMatchObject({ state: 'verified', stale: 0 });
+  return { ...fixture, pack, bytes };
+}
+
+test('a small cap produces contiguous parts that verify to the original rows without charging the capture credential', () => stores(async (db, target) => {
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const { env, pack, key, bytes } = await packThroughJob(db, cap);
+    const parts = (await partProofs(db)).results;
+    expect(parts.length, target).toBeGreaterThan(1);
+    const source = [key.project_id, key.session_id, pack.generation];
+    const { results: totals } = await db.prepare('SELECT owner,files,named FROM session_turn_totals WHERE project_id=? AND session_id=? AND generation=?')
+      .bind(...source).all<{ owner: string; files: number; named: number }>();
+    const { results: entries } = await db.prepare('SELECT owner,kind,name,n,failed,at,text FROM session_turn_entries WHERE project_id=? AND session_id=? AND generation=?')
+      .bind(...source).all<{ owner: string; kind: string; name: string; n: number; failed: number; at: number; text: string | null }>();
+    const live: SessionPackRow[] = [...totals.map(({ owner, files, named }) => ['t', owner, files, named] as const),
+      ...entries.map(({ owner, kind, name, n, failed, at, text }) => ['e', owner, kind, name, n, failed, at, text] as const)];
+    live.sort(comparePackRows);
+    const identity = { project: key.project_id, session: key.session_id, generation: Number(pack.generation),
+      revision: Number(pack.transition_revision), pack: String(pack.pack_id) };
+    let offset = 0;
+    const directory = [];
+    for (const part of parts) {
+      const binding = { ...identity, part: part.part_no };
+      const object = await env.blobs.get(blobObjectKey(identity.project, part.blob_key, part.generation));
+      const decoded = await decodePart(binding, object!.body);
+      const next = offset + decoded.rows.length;
+      expect(decoded.rows, target).toEqual(live.slice(offset, next));
+      expect(decoded.decodedDigest, target).toBe(await packRowsDigest(binding, live.slice(offset, next)));
+      expect(decoded.decodedDigest, target).toBe(part.decoded_digest);
+      directory.push({ ...decoded, part: part.part_no, blobKey: part.blob_key, storedBytes: object!.size });
+      offset = next;
+    }
+    expect(offset, target).toBe(live.length);
+    expect(await manifestDigest(identity, { entryRows: entries.length, totalRows: totals.length }, directory), target).toBe(String(pack.manifest_digest));
+    expect(await stateOf(db), target).toEqual({ temperature: 'packed', revision: 2, pack_id: pack.pack_id });
+    expect(await byteTotal(db), target).toEqual(bytes);
+    expect(passLog({ kind: 'session_pack_pass', produced: 1, verified: 1, sessions_packed: 1, packs_verified: 1 }, log.mock.calls), target).toBe(true);
+  } finally { log.mockRestore(); }
+}));
+
+test('a published tool call stales the pack, and retirement records its candidates without releasing a second proof', () => stores(async (db, target) => {
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const { append, env, key, pack } = await packThroughJob(db, cap);
+    const proofs = (await partProofs(db)).results;
+    const aged = Date.now() + BLOB_RESERVATION_TTL_MS + OBJECT_WALK_QUARANTINE_MS;
+    await freeOrphanedBlobs(env, aged);
+    await reconcileStoredObjects(env, aged);
+    await drainObjectReleases(env, aged + OBJECT_WALK_QUARANTINE_MS);
+    for (const part of proofs) expect(await env.blobs.head(blobObjectKey(key.project_id, part.blob_key, part.generation)), target).not.toBeNull();
+
+
+    const [shared] = proofs;
+    const physical = blobObjectKey(key.project_id, shared!.blob_key, shared!.generation);
+    const heldObject = (await env.blobs.get(physical))!;
+    const another = { ...pack, pack_id: crypto.randomUUID() };
+    // Pack headers contain their identities. A second proof deliberately shares this key to exercise the release guard.
+    const holder = `pack:${key.session_id}:${pack.generation}:${pack.transition_revision}:${another.pack_id}:0`;
+    const token = (await one(db, 'SELECT created_by_token_id FROM sessions'))!.created_by_token_id;
+    await prepareDerivedStream(env, { sourceKind: 'session-pack', projectId: key.project_id, sessionId: key.session_id,
+      eventId: holder, envelopeHash: holder, resourceId: holder, tokenId: String(token) },
+    { size: heldObject.size, digest: shared!.blob_key, stream: () => heldObject.body }, jobAt);
+
+
+    await append();
+    expect(await packRow(db), target).toMatchObject({ stale: 1, stale_reason: 'write' });
+    await sessionPacking(env, jobAt + BLOB_RESERVATION_TTL_MS * 2);
+    expect(await packRow(db), target).toBeNull();
+    expect(await packPartsCount(db), target).toEqual({ n: 0 });
+    expect(await proofCount(db), target).toEqual({ n: 1 });
+    expect(await stateOf(db), target).toEqual({ temperature: 'hot', revision: 3, pack_id: null });
+    const { results } = await db.prepare('SELECT key FROM blob_release_candidates').all<{ key: string }>();
+    expect(results.map(row => row.key), target).toEqual(expect.arrayContaining(proofs.map(row => row.blob_key)));
+    await drainObjectReleases(env, aged + 2 * OBJECT_WALK_QUARANTINE_MS);
+    expect(await env.blobs.head(physical), target).not.toBeNull();
+    expect(passLog({ kind: 'session_pack_retired', reason: 'write', parts: proofs.length }, log.mock.calls), target).toBe(true);
+  } finally { log.mockRestore(); }
+}));
+
+test('a generation change retires a claim, and a changed discovery cursor refuses an otherwise eligible claim', () => stores(async (db, target) => {
+  const { claim, cursor, env } = await sessionPackFixture(db);
+  await sessionPacks.cursorAdvance(db, cursor.revision, cursor);
+  expect(await claim(), target).toMatchObject({ status: 'refused', code: 'session_pack_cursor_moved' });
+  expect(await packRow(db), target).toBeNull();
+  await sessionPacking(env, jobAt);
+  await db.prepare('UPDATE session_documents SET generation=generation+1').run();
+  expect(await packRow(db), target).toMatchObject({ stale: 1, stale_reason: 'generation' });
+  await sessionPacking(env, jobAt + 1);
+  expect(await packRow(db), target).toBeNull();
+  expect(await stateOf(db), target).toMatchObject({ temperature: 'hot', revision: 2 });
+}));
+
+test('verification progress refuses a publication that wins after sealing', () => stores(async (db, target) => {
+  const { env, append } = await sessionPackFixture(db);
+  await sessionPacking(env, jobAt);
+  const get = env.blobs.get.bind(env.blobs);
+  let changed = false;
+  env.blobs.get = async (...args) => {
+    const [pack] = await sessionPacks.workPage(db);
+    if (!changed && pack?.state === 'produced' && pack.stale === 0) {
+      changed = true;
+      const part = (await packPartAt(db, pack, 0))!;
+      await append();
+      await expect(packParts.verifiedPart(db, pack, part, jobAt)).rejects.toThrow('session_pack_moved');
+    }
+    return get(...args);
+  };
+  try { await sessionPacking(env, jobAt + 1); }
+  finally { env.blobs.get = get; }
+  expect(await packRow(db), target).toMatchObject({ state: 'produced', verified_parts: 0, stale_reason: 'write' });
+  await sessionPacking(env, jobAt + 2);
+  expect(await packRow(db), target).toBeNull();
+}));
+
+test('an interruption after registration leaves the held proof and resumes without another put', () => stores(async (db, target) => {
+  const { env, blobs } = await sessionPackFixture(db);
+  await sessionPacking(env, jobAt);
+  let interrupted = false;
+  const stop: RelationalStore = { prepare: sql => db.prepare(sql), batch: async statements => {
+    const held = await one(db, `SELECT 1 FROM session_pack_parts q JOIN registered_content_proofs p ON p.project_id=q.project_id
+      AND p.source_id=q.source_id AND p.key=q.blob_key WHERE q.state='uploading' AND p.source_kind='session-pack'`);
+    if (!interrupted && held !== null) {
+      interrupted = true;
+      throw new Error('interrupted after durable registration');
+    }
+    return db.batch(statements);
+  } };
+  await expect(sessionPacking({ ...env, db: stop }, jobAt + 1)).rejects.toThrow('interrupted after durable registration');
+  expect(await one(db, 'SELECT state FROM session_pack_parts'), target).toEqual({ state: 'uploading' });
+  const [part] = (await partProofs(db)).results;
+  const bytes = await byteTotal(db);
+  await sessionPacking(env, jobAt + 2);
+  expect(await packRow(db), target).toMatchObject({ state: 'verified' });
+  const physical = blobObjectKey('project', part!.blob_key, part!.generation);
+  // An object-store put is externally visible even when the key is already present.
+  expect(blobs.puts.filter(key => key === physical), target).toEqual([physical]);
+  expect(await byteTotal(db), target).toEqual(bytes);
+}));
+
+test('the trailing job reports a continuation when raw retention spends the remaining wall', async () => {
+  const baseline = new Map<string, { report: Awaited<ReturnType<typeof runTick>>['jobs'][number] | undefined; reserved: number | undefined }>();
+  for (const withPack of [false, true]) await stores(async (db, target) => {
+    const { env } = await sessionPackFixture(db);
+    for (let pass = 0; pass < 3; pass++) await archiveRawSources(env, received, RAW_RETENTION_DEFAULT_DAYS);
+    const pacer: TickPacer = { ...tickPacer(), fullAt: jobAt - 1, state: 'active' as const,
+      draining: withPack ? [SESSION_PACK_JOB, RAW_RETENTION_JOB] : [RAW_RETENTION_JOB] };
+    let clock = Date.now();
+    const time = spyOn(Date, 'now').mockImplementation(() => clock);
+    const log = spyOn(console, 'log').mockImplementation(value => {
+      const event = JSON.parse(String(value));
+      if (event.kind === 'raw_archive_pass' && event.more) clock += CONTENT_WALL_MS;
+    });
+    try {
+      const tick = await runTick(env, jobAt, { pacer, wake: 'clock' });
+      const report = tick.jobs.find(job => job.name === RAW_RETENTION_JOB);
+      expect(report, target).toMatchObject({ failed: null, more: true });
+      const raw = { report, reserved: pacer.rawArchiveTurns };
+      if (!withPack) { baseline.set(target, raw); return; }
+      expect(raw, target).toEqual(baseline.get(target)!);
+      expect(tick.jobs.find(job => job.name === SESSION_PACK_JOB), target)
+        .toEqual({ name: SESSION_PACK_JOB, changed: 0, failed: null, more: true, continueAfterMs: SESSION_PACK_CONTINUE_MS });
+      expect(passLog({ kind: 'session_pack_pass' }, log.mock.calls), target).toBe(false);
+      expect(await packRow(db), target).toBeNull();
+    } finally {
+      log.mockRestore();
+      time.mockRestore();
+    }
+  });
+});
