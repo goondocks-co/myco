@@ -82,7 +82,7 @@ export async function producePackStep(work: Work, pack: SessionPack, token: stri
   }
   const source = packPartSource(pack, encoded.part, token);
   const part = await packParts.hold(env.db, pack, encoded);
-  if (part.decodedDigest !== encoded.decodedDigest) return { kind: 'paused' };
+  if (part.decodedDigest !== encoded.decodedDigest || !work.admitted()) return { kind: 'paused' };
   const content = await prepareDerivedStream(env, source, {
     size: part.storedBytes,
     digest: part.blobKey,
@@ -97,7 +97,7 @@ export async function producePackStep(work: Work, pack: SessionPack, token: stri
     }
     throw error;
   });
-  if (content === null) return { kind: 'paused' };
+  if (content === null || !work.admitted()) return { kind: 'paused' };
   return { kind: 'progress', pack: await packParts.store(env.db, pack, part, content, now) };
 }
 
