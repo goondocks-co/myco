@@ -46,7 +46,7 @@ function checkAdmission(result: Awaited<ReturnType<typeof snapshotAdmission>>) {
   expect(result.race.error).toContain('10001 rows');
   expect(result.race.transferred).toBe(0);
   expect(result.byteRace.interleaved).toBe(true);
-  expect(result.byteRace.error).toContain('conservative bytes');
+  expect(result.byteRace.error).toContain('serialized bytes');
   expect(result.byteRace.transferred).toBe(0);
   expect(result.accepted).toEqual({ rows: 8, exact: true });
 }

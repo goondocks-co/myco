@@ -11,9 +11,28 @@ import { pinMapRepositoryForRun, pinMapSourceForRun, recordKnowledgeRepositoryUn
 import { taskRunFacts } from '@myco-server-worker/db/runs/task-facts.js';
 import { readSporePage } from '@myco-server-worker/db/spores/browse.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
+import { backupSnapshot } from '@myco-server-worker/core/backup.js';
 import { seededSqlite } from '../myco-server/helpers/d1.js';
+import { memoryBlobStore } from '../myco-server/helpers/fixtures.js';
 
 const DB = resolve('packages/myco-server/src/db');
+
+it('leaves at least 20,000 bytes of hosted statement headroom for portable backup', async () => {
+  const sqlite = seededSqlite();
+  const store = sqliteRelationalStore(sqlite);
+  let preparedBytes = 0;
+  try {
+    await backupSnapshot({
+      prepare(statement) {
+        preparedBytes = Math.max(preparedBytes, Buffer.byteLength(statement, 'utf8'));
+        if (preparedBytes > 80_000) throw new Error(`Portable backup prepared ${preparedBytes} bytes, past the 80,000-byte gate. Split the composition into one atomic read batch or reuse the serialized rows.`);
+        return store.prepare(statement);
+      },
+      batch: statements => store.batch(statements),
+    }, memoryBlobStore(), { producer: 'statement-headroom', now: 1 });
+    expect(preparedBytes).toBeGreaterThan(0);
+  } finally { sqlite.close(); }
+});
 /** Statements needing an index the operator path builds, named so the exception goes stale when that changes. */
 const NEEDS_OPERATOR_INDEX: Readonly<Record<string, string>> = { 'meta.estimateCursor': 'idx_attempts_settled', 'meta.estimateSettlements': 'idx_attempts_settled' };
 

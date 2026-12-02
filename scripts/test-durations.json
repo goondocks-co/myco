@@ -690,6 +690,7 @@
     "tests/myco-server/session-lifecycle-facts.test.ts": 12219,
     "tests/myco-server/session-lifecycle.test.ts": 11359,
     "tests/myco-server/session-long.test.ts": 120000,
+    "tests/myco-server/session-pack-backup.test.ts": 15000,
     "tests/myco-server/session-pack-codec.test.ts": 800,
     "tests/myco-server/session-pack-eligibility.test.ts": 4500,
     "tests/myco-server/session-pack-job.test.ts": 12000,

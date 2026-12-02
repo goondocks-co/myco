@@ -21,6 +21,7 @@ import { refusedAccountCode, transientReadFailure } from './object-read.js';
 import { fingerprintSchema, STAGING_FORMAT } from './recovery-contract.js';
 import { quoteIdentifier } from './recovery-schema.js';
 import { recoveryBundleInventory } from './recovery-bundle-inventory.js';
+import { reportRecoveryPackClosure } from './recovery-pack-closure.js';
 
 const MANIFEST_FILE = 'recovery.json';
 const DATABASE_FILE = 'myco.sqlite';
@@ -153,8 +154,8 @@ export async function verifyCopiedBundleEntries(db: Database, store: BlobStore):
 }
 
 /** The objects a snapshot registers, by artifact key: its blob rows, and its catalogued backups with their digests. */
-export function snapshotObjectFacts(file: string): Map<string, { bytes: number; sha256: string | null }> {
-  const db = openSnapshot(file);
+export function snapshotObjectFacts(file: string, report?: (line: string) => void): Map<string, { bytes: number; sha256: string | null }> {
+  const db = openSnapshot(file, report);
   try {
     const facts = new Map<string, { bytes: number; sha256: string | null }>();
     for (const row of registeredObjects(db)) facts.set(row.key, { bytes: row.bytes, sha256: row.sha256 });
@@ -315,7 +316,7 @@ function snapshotReferences(schemaVersion: number) {
   return references;
 }
 
-function openSnapshot(file: string): Database {
+function openSnapshot(file: string, report?: (line: string) => void): Database {
   const db = new Database(file, { readonly: true, create: false });
   try {
     const integrity = db.query<{ integrity_check: string }, []>('PRAGMA integrity_check').all();
@@ -377,6 +378,7 @@ function openSnapshot(file: string): Database {
       }
 
     }
+    if (report !== undefined) reportRecoveryPackClosure(db, schemaVersion, report);
     return db;
   } catch (error) { db.close(); throw error; }
 }
@@ -943,7 +945,7 @@ async function writeRecoveryBundle(
     const store = diskBlobStore(path.join(root, 'blobs'));
     ensureContentDirectory(workDir);
     ensureContentDirectory(path.join(root, 'blobs'), manifest.status === 'complete');
-    const db = openSnapshot(databasePath);
+    const db = openSnapshot(databasePath, report);
     try {
       const facts = snapshotFacts(db);
       if (facts.deploymentId !== snapshot.deploymentId || facts.schemaVersion !== snapshot.schemaVersion

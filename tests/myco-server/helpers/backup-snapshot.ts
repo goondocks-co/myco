@@ -210,7 +210,7 @@ export async function snapshotAdmission(db: RelationalStore) {
   const race = await racingProbe(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 10001)
     INSERT INTO snapshot_admission_gate SELECT 'racing' FROM n`);
   const byteRace = await racingProbe(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 8)
-    INSERT INTO snapshot_admission_gate SELECT replace(hex(zeroblob(100000)), '0', 'x') FROM n`);
+    INSERT INTO snapshot_admission_gate SELECT replace(hex(zeroblob(90000)), '0', char(1)) FROM n`);
   await db.prepare('DELETE FROM snapshot_admission_gate').run();
   await db.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 8)
     INSERT INTO snapshot_admission_gate SELECT replace(hex(zeroblob(85000)), '0', char(1)) FROM n`).run();

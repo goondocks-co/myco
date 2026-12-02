@@ -3,6 +3,7 @@ import { isArchivedEventMetadata } from '../db/document-tables.js';
 import type { ContentStore, RelationalStore } from './adapters.js';
 import { bundleContentEnv, readBundleEntry } from './archive-bundle.js';
 import { snapshotAdmission, snapshotColumns, snapshotLines, snapshotRowCount, type SnapshotAdmission } from '../db/recovery/relational-snapshot.js';
+import { isSessionPackProof } from './session-pack-snapshot.js';
 
 type Row = Record<string, unknown>;
 
@@ -16,14 +17,16 @@ const MAX_RELATIONAL_SNAPSHOT_BYTES = DASHBOARD_BACKUP_LIMITS.bytes;
 const OPERATOR_BACKUP = 'myco server backup --to <directory> --target <deployment-target>';
 
 export class RelationalSnapshotAdmissionError extends RelationalSnapshotError {
-  constructor(readonly rows: number, readonly conservativeBytes: number | null) {
-    super(`the additive snapshot needs ${rows} rows${conservativeBytes === null ? '' : ` and at most ${conservativeBytes} conservative bytes`}; its admission limits are ${MAX_RELATIONAL_SNAPSHOT_ROWS} rows and ${MAX_RELATIONAL_SNAPSHOT_BYTES} conservative bytes. Use ${OPERATOR_BACKUP} for full operator recovery`);
+  constructor(readonly rows: number, readonly conservativeBytes: number | null, serializedBytes?: number) {
+    const size = serializedBytes !== undefined ? ` and ${serializedBytes} serialized bytes`
+      : conservativeBytes === null ? '' : ` and at most ${conservativeBytes} conservative bytes`;
+    super(`the additive snapshot needs ${rows} rows${size}; its admission limits are ${MAX_RELATIONAL_SNAPSHOT_ROWS} rows and ${MAX_RELATIONAL_SNAPSHOT_BYTES} bytes. Use ${OPERATOR_BACKUP} for full operator recovery`);
   }
 }
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Count admission precedes payload reads; the snapshot repeats admission at its committed instant. */
+/** Conservative admission precedes payload reads. The committed view holds to the row and exact serialized byte limits. */
 export async function relationalSnapshot(db: RelationalStore, tables: readonly string[], maxBytes: number): Promise<ReadonlyMap<string, readonly Row[]>> {
   if (tables.length === 0 || !tables.every((table) => IDENTIFIER.test(table))) throw new RelationalSnapshotError('snapshot tables must be store identifiers');
   const count = await snapshotRowCount(db, tables);
@@ -31,7 +34,7 @@ export async function relationalSnapshot(db: RelationalStore, tables: readonly s
   if (count > MAX_RELATIONAL_SNAPSHOT_ROWS) throw new RelationalSnapshotAdmissionError(count, null);
   const columns = await snapshotColumns(db, tables);
   const names = tables.map((table, index) => {
-    const fields = columns[index]!;
+    const fields = columns[index]!.map(field => field.name);
     if (fields.length === 0 || !fields.every((name) => IDENTIFIER.test(name))) throw new RelationalSnapshotError(`the snapshot table ${table} has no readable schema`);
     return fields;
   });
@@ -44,13 +47,18 @@ export async function relationalSnapshot(db: RelationalStore, tables: readonly s
     if (receipt.admission_bytes > maxBytes) throw new RelationalSnapshotTooLargeError(receipt.admission_bytes);
   };
   admit(await snapshotAdmission(db, tables, names, MAX_RELATIONAL_SNAPSHOT_ROWS));
-  const rows = await snapshotLines(db, tables, names, MAX_RELATIONAL_SNAPSHOT_ROWS, byteLimit);
-  admit(rows[0]);
+  const rows = await snapshotLines(db, tables, columns, MAX_RELATIONAL_SNAPSHOT_ROWS, byteLimit);
   const measured = rows[0];
-  if (measured === undefined) throw new RelationalSnapshotError('the snapshot returned no completeness receipt; no artifact was published');
+  if (measured === undefined || typeof measured.admission_count !== 'number' || typeof measured.snapshot_bytes !== 'number') {
+    throw new RelationalSnapshotError('the snapshot returned no completeness receipt; no artifact was published');
+  }
+  if (measured.admission_count > MAX_RELATIONAL_SNAPSHOT_ROWS) throw new RelationalSnapshotAdmissionError(measured.admission_count, null);
+  if (measured.snapshot_bytes > MAX_RELATIONAL_SNAPSHOT_BYTES) throw new RelationalSnapshotAdmissionError(measured.admission_count, null, measured.snapshot_bytes);
   if (measured.snapshot_bytes > maxBytes) throw new RelationalSnapshotTooLargeError(measured.snapshot_bytes);
   const lines = rows.filter((row) => row.line !== null);
-  if (measured.snapshot_count !== lines.length) throw new RelationalSnapshotError('the snapshot is incomplete; no artifact was published');
+  if (measured.admission_count !== measured.snapshot_count || measured.snapshot_count !== lines.length) {
+    throw new RelationalSnapshotError('the snapshot is incomplete; no artifact was published');
+  }
   const snapshot = new Map<string, Row[]>(tables.map((table) => [table, []]));
   for (const row of lines) {
     const parsed = JSON.parse(row.line!) as { t: string; r: Row };
@@ -116,6 +124,7 @@ export function assertArchivedContentClosure(snapshot: ReadonlyMap<string, reado
     }
   }
   for (const proof of proofs) {
+    if (isSessionPackProof(proof)) continue;
     const blob = blobs.get(JSON.stringify([proof.project_id, proof.key]));
     if (blob === undefined || blob.generation !== proof.generation || blob.key !== proof.digest || blob.size !== proof.size) {
       throw new RelationalSnapshotError('the snapshot of registered_content_proofs disagrees with its blob; no artifact was published');

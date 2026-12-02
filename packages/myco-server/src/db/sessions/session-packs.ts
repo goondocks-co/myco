@@ -30,6 +30,7 @@ interface Cursor { cursor_received: number; cursor_project: string; cursor_sessi
 interface Observation extends SessionKey { last_received_at: number | null; generation: number | null }
 interface Claim { pack_id: string; generation: number; transition_revision: number }
 export interface SessionPack extends Claim, SessionKey {
+  content_revision: number | null;
   state: 'producing' | 'produced' | 'verified' | 'restored';
   stale: 0 | 1;
   stale_reason: 'write' | 'generation' | 'format' | 'mismatch' | 'abandoned' | null;
