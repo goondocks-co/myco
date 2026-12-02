@@ -49,6 +49,7 @@ export const TITLING_FRESH_WINDOW_MS = 86_400_000;
 /** Titling: the fraction of the daily ceiling kept for fresh sessions is one over this number, rounded down; older backlog may use the rest. */
 export const TITLING_FRESH_RESERVE_DIVISOR = 3;
 export const SERVER_PROTOCOL = 1;
+export const SESSION_PACK_FORMAT = 1;
 export const MIN_COMPAT_MEMBER_PROTOCOL = 1;
 export const PROTOCOL_HEADER = 'x-myco-protocol';
 /**
