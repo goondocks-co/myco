@@ -49,6 +49,7 @@ interface ServerJob {
 export type TickWake = 'clock' | 'request';
 
 export const RAW_RETENTION_JOB = 'transcript-retention';
+export const SESSION_PACK_JOB = 'session-pack';
 
 /**
  * Work a wake continues before it reads storage.
@@ -205,6 +206,11 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: RAW_RETENTION_JOB,
     runsThrough: 'idle',
     converges: 'no raw transcript segment behind the parse cursor outlives the Deployment window, and no blob any row still references is removed while no blob nothing references is kept; a segment inside the window or ahead of the cursor, and every derived row, is never pruned',
+  },
+  {
+    name: SESSION_PACK_JOB,
+    runsThrough: 'idle',
+    converges: 'each settled session idle past the raw window holds a verified pack beside its live turn statistics at its current generation and format. Stale parts are retired through the release queue. Packing uses the wake allowance left by raw retention',
   },
   // Release provenance
   {

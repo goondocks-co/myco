@@ -19,7 +19,7 @@ import { rawBackfillPending } from '../db/raw/backfill.js';
  * applies, and a second tick on the same clock changes nothing.
  */
 import type { ServerEnv } from './adapters.js';
-import { jobsDueAt, RAW_RETENTION_JOB, type TickWake } from './jobs.js';
+import { jobsDueAt, RAW_RETENTION_JOB, SESSION_PACK_JOB, type TickWake } from './jobs.js';
 import { JOB_IMPLEMENTATIONS } from './jobs-run.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS, RUN_OVERRUN_MARGIN_MS } from './run-deadline.js';
 import { nextWakeDelayMs, resolvePowerState, type PowerAssertion, type PowerState, type PowerThresholds, type WakeIntervals } from './power.js';
@@ -36,6 +36,7 @@ import { holdSettlementDue } from './recovery-hold.js';
 import { pendingPublication, type PublicationBacklog } from '../db/documents/status.js';
 import { embeddingKeepsAwake, embeddingSweepPending, EMBEDDING_SWEEP_ASSERTION } from './embedding/jobs.js';
 import { anyMaintenanceDue } from './store-maintenance.js';
+import { SESSION_PACK_CONTINUE_MS } from './session-pack.js';
 import { RawArchiveWallBudgetExhausted } from './raw-archive.js';
 
 /** Inactivity before each depth: the same thresholds the 1.4 daemon applies on a machine. */
@@ -63,6 +64,7 @@ export const CHAINED_WAKE_MS = 2_000;
 export const BACKLOG_CHAINED_WAKE_MS = 250;
 export const WAKE_JOB_STATEMENT_LIMIT = 800;
 export const WAKE_JOB_BLOB_LIMIT = 240;
+const TRAILING_JOBS = new Set([SESSION_PACK_JOB]);
 const ARCHIVE_JOBS = new Set(['storage-content-cleanup', RAW_RETENTION_JOB]);
 /** A missed archive gets a bounded run of fresh wakes before capture resumes ordinary admission. */
 const RAW_ARCHIVE_RESERVED_WAKES = 4;
@@ -127,21 +129,24 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
   const jobs = telemetryJobs({ work: options.telemetry, now, jobs: options.jobs });
   const drainOnly = options.drainOnly ?? false;
   const ordered = [...jobs.filter(name => name === 'transcript-parse'),
-    ...jobs.filter(name => name !== 'transcript-parse' && !ARCHIVE_JOBS.has(name)),
-    ...jobs.filter(name => ARCHIVE_JOBS.has(name))];
+    ...jobs.filter(name => name !== 'transcript-parse' && !ARCHIVE_JOBS.has(name) && !TRAILING_JOBS.has(name)),
+    ...jobs.filter(name => ARCHIVE_JOBS.has(name)),
+    ...jobs.filter(name => TRAILING_JOBS.has(name))];
   for (const name of ordered) {
     const run = JOB_IMPLEMENTATIONS[name];
     if (run === undefined) {
       reports.push({ name, changed: 0, failed: 'unimplemented', more: false });
       continue;
     }
+    const trailing = TRAILING_JOBS.has(name);
     if (measured.usage.statements + CONTENT_WAKE_JOB_RESERVE > WAKE_JOB_STATEMENT_LIMIT
       || measured.usage.blobCalls + CONTENT_BLOB_LIMIT > WAKE_JOB_BLOB_LIMIT
-      || (ARCHIVE_JOBS.has(name) && Date.now() - started >= CONTENT_WALL_MS)) {
+      || ((ARCHIVE_JOBS.has(name) || trailing) && Date.now() - started >= CONTENT_WALL_MS)
+      || (trailing && rawArchiveDeferred)) {
       const deferred = name === RAW_RETENTION_JOB && reports.length > 0;
       rawArchiveDeferred ||= deferred;
       reports.push({ name, changed: 0, failed: null, more: name !== RAW_RETENTION_JOB || deferred,
-        ...(deferred ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : {}) });
+        ...(deferred ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : trailing ? { continueAfterMs: SESSION_PACK_CONTINUE_MS } : {}) });
       continue;
     }
     try {

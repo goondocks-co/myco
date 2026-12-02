@@ -91,6 +91,15 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   return { captured, sibling, transcript, tombstoned, word };
 }
 
+/** Seeds a pack through the owner wake so the upgrade carries an existing pack row. */
+export async function seedSessionPack(target: SeedTarget, sessionId: string): Promise<void> {
+  // The owner wake claims a settled session at its member receipt cutoff.
+  const idle = 2 * 24 * 60 * 60_000;
+  await ageRows(target, { table: 'sessions', column: 'last_received_at', byMs: idle, match: { project_id: target.projectId, session_id: sessionId } });
+  await untilPublished(target, () => target.sql(`SELECT pack_id FROM session_packs
+    WHERE project_id=${lit(target.projectId)} AND session_id=${lit(sessionId)} LIMIT 1`), rows => rows.length > 0);
+}
+
 /** What members read of the seeded sessions: the Project's home and list, each session, its turns and their bodies, and search. */
 export async function observeSessions(target: RouteTarget, seed: SessionsSeed): Promise<Record<string, unknown>> {
   const project = `/api/projects/${target.projectId}`;

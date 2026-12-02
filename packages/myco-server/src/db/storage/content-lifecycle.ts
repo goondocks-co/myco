@@ -12,7 +12,7 @@ import { clearSettledIntent, beginUploadIntentStatement } from './object-lifecyc
  * authorizes the bytes; both register through these statements.
  */
 const contentReservationRefused = refusalCode('content_reservation_refused');
-const contentRegistrationGone = refusalCode('content_registration_gone');
+export const contentRegistrationGone = refusalCode('content_registration_gone');
 
 export interface ContentRegistration { size: number; media_type: string; generation: string | null }
 const registration = read<[project: string, key: string], ContentRegistration>({ name: 'storage.contentRegistration', sql:

@@ -64,7 +64,7 @@ export async function commit<const Statements extends readonly Bound[]>(
 /** A condition the batch must hold, still rendered as text by the family that owns it. */
 export interface BatchGuard { readonly sql: string; readonly params: readonly unknown[] }
 
-const guardRefused = refusalCode('batch_guard_refused');
+export const batchGuardRefused = refusalCode('batch_guard_refused');
 const GUARD_STATEMENT = 'storage.batchGuard';
 
 /**
@@ -75,7 +75,7 @@ export async function commitAfter<const Statements extends readonly Bound[]>(
   db: RelationalStore, guards: readonly BatchGuard[], ...statements: Statements
 ): Promise<CommitResults<Statements>> {
   if (guards.some(guard => guard.sql.includes(';'))) throw new StorageContractError('a batch guard is one condition and cannot hold a statement separator');
-  const before = guards.map(guard => db.prepare(`SELECT CASE WHEN (${guard.sql}) THEN 1 ELSE ${abortSql(guardRefused)} END`).bind(...guard.params));
+  const before = guards.map(guard => db.prepare(`SELECT CASE WHEN (${guard.sql}) THEN 1 ELSE ${abortSql(batchGuardRefused)} END`).bind(...guard.params));
   const results = await batch(db, [...before, ...statements.map(statement => prepareBound(db, statement))]);
   if (results.length !== before.length + statements.length) throw new StorageContractError('batch result count differs from statement count');
   reportHeavy(results, index => index < before.length ? GUARD_STATEMENT : statements[index - before.length]!.name);

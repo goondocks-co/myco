@@ -6,7 +6,7 @@ import { observeMachines, seedMachines, type MachinesSeed } from './machines.ts'
 import { observeRelease, seedRelease, type ReleaseSeed } from './release.ts';
 import { pick, type RouteTarget, type SeedTarget } from './requests.ts';
 import { observeRuns, seedRuns, type RunsSeed } from './runs.ts';
-import { observeSessions, seedSessions, type SessionsSeed } from './sessions.ts';
+import { observeSessions, seedSessionPack, seedSessions, type SessionsSeed } from './sessions.ts';
 import { seedTelemetry } from './telemetry.ts';
 
 /**
@@ -37,6 +37,7 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
   const release = await seedRelease(target, stamp);
   await seedTelemetry(target, { lead: sessions.captured.sessionId, child: sessions.sibling.sessionId, at: stamp,
     capture: { launched: `upgrade-launch-${stamp}`, pending: `upgrade-pending-${stamp}` } });
+  await seedSessionPack(target, sessions.sibling.sessionId);
   const seeded = { sessions, knowledge, machines, runs, release };
   const result = { ...seeded, observed: await observe(target, seeded) };
   SEEDED.set(target.deploymentId, result);
