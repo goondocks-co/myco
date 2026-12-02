@@ -16,9 +16,9 @@ CREATE INDEX IF NOT EXISTS idx_session_packs_verified_format ON session_packs(fo
 CREATE TRIGGER IF NOT EXISTS session_pack_receipt_insert AFTER INSERT ON sessions WHEN EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
     (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session))
     AND NOT EXISTS(SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(NEW.project_id,NEW.session_id))
-    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id)) BEGIN 
-  INSERT INTO session_pack_rechecks(project_id,session_id,check_at,reason,error_code,format_version)
-    SELECT NEW.project_id,NEW.session_id,0,'receipt',NULL,0 WHERE true
+    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id)) BEGIN INSERT INTO session_pack_rechecks(project_id,session_id,check_at,reason,error_code,format_version)
+    SELECT NEW.project_id,NEW.session_id,
+    CAST(strftime('%s','now') AS INTEGER)*1000,'receipt',NULL,0 WHERE true
   ON CONFLICT(project_id,session_id) DO UPDATE SET check_at=excluded.check_at,reason=excluded.reason,
     error_code=excluded.error_code,format_version=excluded.format_version
   WHERE excluded.format_version>session_pack_rechecks.format_version; END;
@@ -26,9 +26,9 @@ CREATE TRIGGER IF NOT EXISTS session_pack_receipt_insert AFTER INSERT ON session
 CREATE TRIGGER IF NOT EXISTS session_pack_receipt_update AFTER UPDATE OF last_received_at,project_id,session_id ON sessions WHEN (OLD.last_received_at IS NOT NEW.last_received_at OR OLD.project_id IS NOT NEW.project_id OR OLD.session_id IS NOT NEW.session_id) AND EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
     (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session))
     AND NOT EXISTS(SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(NEW.project_id,NEW.session_id))
-    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id)) BEGIN 
-  INSERT INTO session_pack_rechecks(project_id,session_id,check_at,reason,error_code,format_version)
-    SELECT NEW.project_id,NEW.session_id,0,'receipt',NULL,0 WHERE true
+    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id)) BEGIN INSERT INTO session_pack_rechecks(project_id,session_id,check_at,reason,error_code,format_version)
+    SELECT NEW.project_id,NEW.session_id,
+    CAST(strftime('%s','now') AS INTEGER)*1000,'receipt',NULL,0 WHERE true
   ON CONFLICT(project_id,session_id) DO UPDATE SET check_at=excluded.check_at,reason=excluded.reason,
     error_code=excluded.error_code,format_version=excluded.format_version
   WHERE excluded.format_version>session_pack_rechecks.format_version; END;

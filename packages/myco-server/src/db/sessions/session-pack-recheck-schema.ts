@@ -18,7 +18,8 @@ export function sessionPackRecheckSchemaStatements(): string[] {
     (NEW.last_received_at,NEW.project_id,NEW.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session))
     AND NOT EXISTS(SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(NEW.project_id,NEW.session_id))
     AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE (p.project_id,p.session_id)=(NEW.project_id,NEW.session_id))`;
-  const receipt = enqueuePackRecheckSql("SELECT NEW.project_id,NEW.session_id,0,'receipt',NULL,0 WHERE true");
+  const receipt = enqueuePackRecheckSql(`SELECT NEW.project_id,NEW.session_id,
+    CAST(strftime('%s','now') AS INTEGER)*1000,'receipt',NULL,0 WHERE true`).trim();
   return [
     `CREATE TABLE IF NOT EXISTS ${PACK_RECHECK_TABLE}(
       project_id TEXT NOT NULL CHECK (${PROJECT_ID_GRAMMAR}),session_id TEXT NOT NULL,check_at INTEGER NOT NULL,

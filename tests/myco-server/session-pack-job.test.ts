@@ -156,8 +156,9 @@ test('idle history is skipped on a later pass while a receipt inserted behind th
     expect(await sessionPacks.state(db), target).toEqual(cursor);
     const late = await sessionPackFixture(db, 'other');
     expect(await recheckFor(db), target).toMatchObject({ reason: 'receipt' });
-    await sessionPacking(late.env, nextDay + 1);
-    await sessionPacking(late.env, nextDay + 2);
+    const lateWake = Math.max(nextDay, Date.now());
+    await sessionPacking(late.env, lateWake);
+    await sessionPacking(late.env, lateWake + 1);
     expect(await one(db, 'SELECT state FROM session_packs WHERE project_id=?', 'other'), target).toEqual({ state: 'verified' });
     expect(await sessionPacks.state(db), target).toEqual(cursor);
   } finally { log.mockRestore(); }
