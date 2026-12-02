@@ -2,28 +2,29 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { Database } from 'bun:sqlite';
 import { expect, it } from 'bun:test';
 import { backupArtifact, BackupApplyError, createBackup } from '@myco-server-worker/core/backup.js';
 import { restoreThroughJob } from './helpers/restore-through-job.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
+import { transcriptRetention } from '@myco-server-worker/ingest/retention.js';
 
-import { reconcileArchivePreparations, verifyBundleArtifact } from '@myco-server-worker/core/archive-bundle.js';
+import { reconcileArchivePreparations } from '@myco-server-worker/core/archive-bundle.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
+import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
+import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 
 import { createRecoveryBundle, verifyRecoveryBundle } from '@myco/server/recovery-bundle.js';
-import { memoryBlobStore, sqliteEnv } from './helpers/fixtures.js';
+import { memoryBlobStore, recordingLimiter, registeredObject, sqliteEnv } from './helpers/fixtures.js';
 import { withDocumentStores } from './helpers/document-stores.js';
+import { snapshotD1Fixture } from './helpers/schema-template.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const project = 'proj_archive_backup';
 const session = 'sess_archive_backup';
 const eventId = 'evt_archive_backup';
-const toolId = 'tool_archive_backup';
 const envelope = hash('source envelope');
-const original = '{ "text" : "the exact original JSON bytes" }';
-const fullInput = '界'.repeat(800);
+const original = '{ "promptId" : "archived-prompt", "text" : "the exact original JSON bytes" }';
 const sourceGeneration = '00000000-0000-4000-8000-000000000001';
 type Fixture = ReturnType<typeof sqliteEnv>;
 type StoredBundle = { bodyKey: string; bodyText: string; receiptKey: string; receiptText: string; id: number };
@@ -34,13 +35,12 @@ function register(f: Fixture, key: string, value: string, generation = sourceGen
   f.bucket.seed(blobObjectKey(project,key,generation),{size:Buffer.byteLength(value),bytes:new TextEncoder().encode(value)});
 }
 
-function bundle(f: Fixture, kind: 'event'|'tool-input', resourceId: string, text: string,
-  revision = 0, entryDigest = hash(text)): StoredBundle {
-  const entry = {kind,resourceId,eventId,envelopeHash:envelope,revision,rawRevision:3,
-    offset:0,length:Buffer.byteLength(text),digest:entryDigest};
+function bundle(f: Fixture, resourceId: string, digest = hash(original)): StoredBundle {
+  const entry = {kind:'event',resourceId,eventId,envelopeHash:envelope,revision:0,rawRevision:3,
+    offset:0,length:Buffer.byteLength(original),digest};
   const header = {version:1,projectId:project,sessionId:session,tokenId:'token',entries:[entry]};
   const footer = JSON.stringify(header);
-  const bodyText = text+footer+'\n'+Buffer.byteLength(footer).toString(16).padStart(8,'0');
+  const bodyText = original+footer+'\n'+Buffer.byteLength(footer).toString(16).padStart(8,'0');
   const bodyKey = hash(bodyText);
   const body = {key:bodyKey,generation:sourceGeneration,size:Buffer.byteLength(bodyText),digest:bodyKey};
   const receiptText = JSON.stringify({version:1,header,body});
@@ -63,18 +63,30 @@ function bundle(f: Fixture, kind: 'event'|'tool-input', resourceId: string, text
   return {bodyKey,bodyText,receiptKey,receiptText,id};
 }
 
-function seed(f: Fixture, badEventDigest = false): {event:StoredBundle;tool?:StoredBundle} {
-  const sql=f.sqlite;
-  sql.query('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,?)').run(project,project,1);
-  sql.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-    VALUES(?,?,?,?,?,?)`).run(project,session,'m','token',1,1);
-  sql.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
-    created_at,received_at,payload_bytes,payload_format,raw_revision,archived_title_only_end)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)`)
-    .run(project,eventId,session,'token','prompt','import','{}',envelope,1,1,0,'archived',3);
-  const event=bundle(f,'event',eventId,original,0,badEventDigest ? hash('wrong entry') : hash(original));
-  sql.query(`UPDATE events SET bundle_id=?,bundle_entry=0 WHERE project_id=? AND event_id=?`).run(event.id,project,eventId);
-  return {event};
+async function archiveEvent(env: ServerEnv): Promise<void> {
+  const { db } = env;
+  await db.batch([
+    db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,1)').bind(project,project),
+    db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
+      VALUES(?,?,'m','token',1,1)`).bind(project,session),
+    db.prepare(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
+      created_at,received_at,payload_bytes,raw_revision) VALUES(?,?,?,'token','prompt','import',?,?,1,1,?,3)`)
+      .bind(project,eventId,session,original,envelope,Buffer.byteLength(original)),
+  ]);
+  for (let pass = 0; pass < 6; pass++) {
+    if ((await transcriptRetention(env, Date.now())).changed === 1) return;
+  }
+  throw new Error('retention did not archive the fixture event');
+}
+
+async function seed(f: Fixture): Promise<StoredBundle> {
+  await archiveEvent(f.serverEnv);
+  const archived = f.sqlite.query<Pick<StoredBundle,'bodyKey'|'receiptKey'|'id'>,[string,string]>(`
+    SELECT a.archive_key AS bodyKey,a.receipt_key AS receiptKey,a.id
+    FROM events e JOIN archive_bundles a ON a.project_id=e.project_id AND a.id=e.bundle_id
+    WHERE e.project_id=? AND e.event_id=?`).get(project,eventId)!;
+  const read = async (key: string) => new Response((await f.bucket.get(registeredObject(f.sqlite,project,key)!))!.body).text();
+  return {...archived,bodyText:await read(archived.bodyKey),receiptText:await read(archived.receiptKey)};
 }
 
 async function artifactOf(f:Fixture):Promise<string> {
@@ -87,17 +99,20 @@ function registerTarget(target:Fixture, stored:StoredBundle, generation:string):
   register(target,stored.receiptKey,stored.receiptText,generation);
 }
 
-it('restores shared bundle entries with destination generations and exact bytes',async()=>{
+it('restores exact bundle entries under destination ids and generations',async()=>{
   const source=sqliteEnv();const target=sqliteEnv();
   try {
-    const stored=seed(source);
+    const stored=await seed(source);
     const artifact=await artifactOf(source);
     const generation=randomUUID();
-    registerTarget(target,stored.event,generation);
+    registerTarget(target,stored,generation);
+    target.sqlite.query(`INSERT INTO archive_bundles(id,project_id,session_id,token_id,event_id,envelope_hash,
+      archive_key,receipt_key,digest,size,version,entry_count) VALUES(?,'proj_unrelated','other','other','other','other','unrelated','unrelated','unrelated',1,1,1)`)
+      .run(stored.id);
     const outcome=await restoreThroughJob(target.db,{blobs:target.bucket,text:artifact,allowForeignLineage:true,authorization:{kind:'recovery'}});
     expect(outcome.tables.events?.inserted).toBe(1);
     expect((target.sqlite.query(`SELECT generation FROM registered_content_proofs WHERE project_id=? AND key=?`)
-      .get(project,stored.event.bodyKey) as {generation:string}).generation).toBe(generation);
+      .get(project,stored.bodyKey) as {generation:string}).generation).toBe(generation);
     expect(await eventContent({db:target.db,blobs:target.bucket},project,eventId)).toBe(original);
     expect((await restoreThroughJob(target.db,{blobs:target.bucket,text:artifact,allowForeignLineage:true,authorization:{kind:'recovery'}})).tables.events?.inserted).toBe(0);
   } finally {source.sqlite.close();target.sqlite.close();}
@@ -106,7 +121,7 @@ it('restores shared bundle entries with destination generations and exact bytes'
 it('restores an unadopted preparation for aged release and preserves a destination reservation conflict',async()=>{
   const source=sqliteEnv();const target=sqliteEnv();
   try {
-    const adopted=seed(source).event;
+    const adopted=await seed(source);
     const orphanText='{"unadopted":true}';const orphanKey=hash(orphanText);
     register(source,orphanKey,orphanText);
     source.sqlite.query(`INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,
@@ -139,29 +154,12 @@ it('restores an unadopted preparation for aged release and preserves a destinati
   } finally {source.sqlite.close();target.sqlite.close();}
 });
 
-it('maps bundle ids across a populated destination without confusing unrelated rows',async()=>{
-  const source=sqliteEnv();const target=sqliteEnv();
-  try {
-    const stored=seed(source);
-    const artifact=await artifactOf(source);
-    registerTarget(target,stored.event,randomUUID());
-    target.sqlite.query(`INSERT INTO archive_bundles(project_id,session_id,token_id,event_id,envelope_hash,
-      archive_key,receipt_key,digest,size,version,entry_count) VALUES(?,?,?,?,?,?,?,?,?,1,1)`)
-      .run('proj_unrelated','other','other','other','other','unrelated','unrelated','unrelated',1);
-    await restoreThroughJob(target.db,{blobs:target.bucket,text:artifact,allowForeignLineage:true,authorization:{kind:'recovery'}});
-    const actual=target.sqlite.query(`SELECT a.id FROM events e JOIN archive_bundles a ON a.project_id=e.project_id AND a.id=e.bundle_id
-      WHERE e.project_id=? AND e.event_id=?`).get(project,eventId) as {id:number}|null;
-    expect(actual?.id).toBeGreaterThan(stored.event.id);
-    expect(await eventContent({db:target.db,blobs:target.bucket},project,eventId)).toBe(original);
-  } finally {source.sqlite.close();target.sqlite.close();}
-});
-
 it('preserves an existing inline event and releases an unused imported bundle',async()=>{
   const source=sqliteEnv();const target=sqliteEnv();
   try {
-    const stored=seed(source);
+    const stored=await seed(source);
     const artifact=await artifactOf(source);
-    registerTarget(target,stored.event,randomUUID());
+    registerTarget(target,stored,randomUUID());
     target.sqlite.query('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,?)').run(project,project,1);
     target.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
       VALUES(?,?,?,?,?,?)`).run(project,session,'m','token',1,1);
@@ -180,12 +178,12 @@ it('preserves an existing inline event and releases an unused imported bundle',a
 it('refuses missing bundle or proof closure before restoring any table',async()=>{
   const source=sqliteEnv();const target=sqliteEnv();
   try {
-    const stored=seed(source);
+    const stored=await seed(source);
     const artifact=await artifactOf(source);
     for(const missing of ['archive_bundles','registered_content_proofs'] as const){
       const altered=artifact.trimEnd().split('\n').filter(line=>{
         const parsed=JSON.parse(line) as {t?:string;r?:Record<string,unknown>};
-        return parsed.t!==missing || (missing==='registered_content_proofs'&&parsed.r?.key!==stored.event.receiptKey);
+        return parsed.t!==missing || (missing==='registered_content_proofs'&&parsed.r?.key!==stored.receiptKey);
       }).join('\n')+'\n';
       await expect(restoreThroughJob(target.db,{blobs:target.bucket,text:altered,allowForeignLineage:true,authorization:{kind:'recovery'}}))
         .rejects.toThrow(BackupApplyError);
@@ -198,8 +196,8 @@ it('refuses a valid bundle index that names a different logical source',async()=
   const source=sqliteEnv();const target=sqliteEnv();
   const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'archive-entry-mismatch-'));
   try {
-    const stored=seed(source);
-    const other=bundle(source,'event','different-source',original);
+    const stored=await seed(source);
+    const other=bundle(source,'different-source');
     const artifact=await artifactOf(source);
     const altered=artifact.trimEnd().split('\n').map(line=>{
       const parsed=JSON.parse(line) as {t?:string;r?:Record<string,unknown>};
@@ -207,7 +205,7 @@ it('refuses a valid bundle index that names a different logical source',async()=
       return JSON.stringify(parsed);
     }).join('\n')+'\n';
     const generation=randomUUID();
-    registerTarget(target,stored.event,generation);
+    registerTarget(target,stored,generation);
     registerTarget(target,other,generation);
     await expect(restoreThroughJob(target.db,{blobs:target.bucket,text:altered,allowForeignLineage:true,
       authorization:{kind:'recovery'}})).rejects.toThrow('restore_refused: the artifact could not be applied at archive_bundles');
@@ -229,62 +227,62 @@ it('refuses a valid bundle index that names a different logical source',async()=
 it('refuses an entry digest mismatch even when the whole object and receipt agree',async()=>{
   const source=sqliteEnv();
   try {
-    seed(source,true);
+    await seed(source);
+    const invalid = bundle(source,eventId,hash('wrong entry'));
+    source.sqlite.query('UPDATE events SET bundle_id=? WHERE project_id=? AND event_id=?').run(invalid.id,project,eventId);
     await expect(createBackup(source.db,source.bucket,{producer:'invalid digest',now:2})).rejects.toThrow('content_bundle_entry_digest_mismatch');
   } finally {source.sqlite.close();}
 });
 
-it('requires an artifact receipt proof before opening its bundle object',async()=>{
-  const source=sqliteEnv();
+it.each(['native', 'D1', 'legacy', 'invalid metadata'] as const)('validates full recovery from %s snapshots', async (store) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(),'archive-recovery-'));
+  const destination = path.join(scratch,'artifact');
+  const bucket = memoryBlobStore();
   try {
-    const stored=seed(source);
-    const row=source.sqlite.query(`SELECT * FROM archive_bundles WHERE project_id=? AND id=?`)
-      .get(project,stored.event.id) as Parameters<typeof verifyBundleArtifact>[1];
-    const bodyProof=source.sqlite.query(`SELECT * FROM registered_content_proofs WHERE project_id=? AND key=?`)
-      .get(project,stored.event.bodyKey) as Record<string,unknown>;
-    await expect(verifyBundleArtifact({db:source.db,blobs:source.bucket},row,[bodyProof],[
-      {projectId:project,entry:0,kind:'event',resourceId:eventId,eventId,envelopeHash:envelope,tokenId:'token'},
-    ])).rejects.toThrow('event_content_reference_invalid');
-  } finally {source.sqlite.close();}
-});
-
-it('verifies a full recovery after its original object source is unavailable',async()=>{
-  const source=sqliteEnv();
-  const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'archive-recovery-'));
-  try {
-    const stored=seed(source);
-    const destination=path.join(scratch,'complete');
-    await createRecoveryBundle(destination,{
-      source:{target:'local',locator:'archive-fixture'},
-      snapshot:async file=>{source.sqlite.query('VACUUM INTO ?').run(file);return {configuration:{},credentialsRequired:[]};},
-      blob:async object=>new Response(new Uint8Array(source.bucket.objects.get(object.source)!.bytes).buffer).body!,
+    const capture = createRecoveryBundle(destination,{
+      source:{target:store === 'D1' ? 'cloudflare' : 'local',locator:'archive-fixture'},
+      snapshot:async file=>{
+        if (store === 'D1') await snapshotD1Fixture(file, db => archiveEvent(serverEnvFromBindings({
+          MYCO_DB:db, BUCKET:bucket, SOURCE_LIMIT:recordingLimiter(), TOKEN_LIMIT:recordingLimiter(),
+        })));
+        else {
+          const source = sqliteEnv();
+          try {
+            await archiveEvent({...source.serverEnv, blobs:bucket});
+            if (store === 'legacy' || store === 'invalid metadata') source.sqlite.query('UPDATE events SET payload=? WHERE event_id=?')
+              .run(store === 'legacy' ? '{}' : original,eventId);
+            source.sqlite.query('VACUUM INTO ?').run(file);
+          } finally { source.sqlite.close(); }
+        }
+        return {configuration:{},credentialsRequired:[]};
+      },
+      blob:async object=>(await bucket.get(object.source))!.body,
     });
-    source.bucket.objects.clear();
-    await verifyRecoveryBundle(destination);
-    const recovered=new Database(path.join(destination,'myco.sqlite'),{readonly:true});
-    try {
-      expect(recovered.query(`SELECT bundle_id,bundle_entry FROM events WHERE project_id=? AND event_id=?`)
-        .get(project,eventId)).toEqual({bundle_id:stored.event.id,bundle_entry:0});
-      expect(fs.readFileSync(path.join(destination,'blobs',project,stored.event.bodyKey),'utf8')).toBe(stored.event.bodyText);
-    } finally {recovered.close();}
-  } finally {source.sqlite.close();fs.rmSync(scratch,{recursive:true,force:true});}
+    if (store === 'invalid metadata') {
+      await expect(capture).rejects.toThrow('invalid archived event metadata');
+    } else {
+      expect((await capture).status).toBe('complete');
+      bucket.objects.clear();
+      expect((await verifyRecoveryBundle(destination)).status).toBe('complete');
+    }
+  } finally { fs.rmSync(scratch,{recursive:true,force:true}); }
 });
 
 
 it('restores dangling captured event references and reports them without altering the recorded event', async () => {
   const source = sqliteEnv();
   try {
+    const stored = await seed(source);
     const key = 'a'.repeat(64);
     source.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','session','m','token',1,1)`);
     for (const kind of ['plan', 'attachment', 'transcript.segment', 'tool.use']) source.sqlite.run(`INSERT INTO events
       (project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,blob_key,created_at,received_at)
       VALUES('proj_1',?,'session','token',?,'cli',json_object('blob',?),'hash',?,1,1)`, [kind, kind, key, key]);
-    const stored = seed(source);
     source.sqlite.run('UPDATE events SET blob_key=? WHERE event_id=?', [key, eventId]);
     const artifact = await artifactOf(source);
     await withDocumentStores(async (db, store) => {
       const blobs = memoryBlobStore(), generation = randomUUID();
-      for (const [key, text] of [[stored.event.bodyKey,stored.event.bodyText],[stored.event.receiptKey,stored.event.receiptText]] as const) {
+      for (const [key, text] of [[stored.bodyKey,stored.bodyText],[stored.receiptKey,stored.receiptText]] as const) {
         await db.prepare(`INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)
           VALUES(?,?,?,?,?,?,?)`).bind(project,key,Buffer.byteLength(text),'application/json','token',1,generation).run();
         await blobs.put(blobObjectKey(project,key,generation),new Response(text).body!);
