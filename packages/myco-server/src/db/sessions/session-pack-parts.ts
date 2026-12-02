@@ -12,8 +12,10 @@ type Progress = [...PackKey, session: string, state: SessionPack['state'], gener
   verified: number, owner: string | null, kind: string | null, name: string | null, manifest: string | null];
 const incomplete = refusalCode('session_pack_incomplete');
 
-export const packIdentity = (pack: SessionPack): SessionPackIdentity => ({
-  project: pack.project_id, session: pack.session_id, generation: pack.generation, revision: pack.transition_revision, pack: pack.pack_id,
+type PackBinding = Pick<SessionPack, 'project_id' | 'session_id' | 'generation' | 'transition_revision' | 'content_revision' | 'pack_id'>;
+export const packIdentity = (pack: PackBinding): SessionPackIdentity => ({
+  project: pack.project_id, session: pack.session_id, generation: pack.generation,
+  revision: pack.content_revision ?? pack.transition_revision, pack: pack.pack_id,
 });
 
 const packKey = (pack: SessionPack): PackKey => [pack.project_id, pack.pack_id];
@@ -121,7 +123,7 @@ const advancePart = write<[...PackKey, owner: string, kind: string | null, name:
     WHERE ${scope('session_packs')} AND state='producing' AND stale=0 RETURNING *`,
 });
 
-export function packPartSourceId(pack: SessionPack, part: number) {
+export function packPartSourceId(pack: PackBinding, part: number) {
   const { session, generation, revision, pack: id } = packIdentity(pack);
   return `pack:${session}:${generation}:${revision}:${id}:${part}`;
 }

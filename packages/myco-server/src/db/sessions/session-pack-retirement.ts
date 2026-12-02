@@ -28,6 +28,20 @@ export const markPackStale = (db: RelationalStore, pack: SessionPack, reason: Re
 export const markOldPack = (db: RelationalStore, project: string, pack: string, now: number) =>
   first(db, mark.bind(project, pack, 'format', now, null, null, null));
 
+const snapshotMismatch = write<[...Key, session: string, generation: number, revision: number, contentRevision: number | null,
+  manifest: string | null, parts: number, verified: number, updated: number, now: number]>({
+  name: 'sessionPacks.markSnapshotMismatch',
+  sql: `UPDATE session_packs AS p SET stale=1,stale_reason='mismatch',updated_at=?11
+    WHERE ${scope('p')} AND ${untombstoned} AND p.state='verified' AND p.stale=0 AND p.format_version=${SESSION_PACK_FORMAT}
+      AND (p.session_id,p.generation,p.transition_revision,p.parts,p.verified_parts,p.updated_at)=(?3,?4,?5,?8,?9,?10)
+      AND p.content_revision IS ?6 AND p.manifest_digest IS ?7`,
+});
+
+/** Marks the exact pack revision seen by the snapshot, after its read has finished. */
+export const markSnapshotPackMismatch = (db: RelationalStore, pack: SessionPack, now: number) =>
+  commit(db, snapshotMismatch.bind(...key(pack), pack.session_id, pack.generation, pack.transition_revision,
+    pack.content_revision ?? null, pack.manifest_digest, pack.parts, pack.verified_parts, pack.updated_at, now));
+
 const defect = write<[...Mark, code: string]>({
   name: 'sessionPacks.recordRetiringDefect',
   sql: recordPackFailureSql(`SELECT p.project_id,p.session_id,p.format_version,p.generation,0,?8

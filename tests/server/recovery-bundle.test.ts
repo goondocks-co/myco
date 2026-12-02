@@ -1,18 +1,23 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
-import { createBackup } from '@myco-server-worker/core/backup.js';
+import { backupSnapshot, createBackup } from '@myco-server-worker/core/backup.js';
+import { sessionPacking } from '@myco-server-worker/core/session-pack.js';
+import { SESSION_PACK_PART_BYTES } from '@myco-server-worker/core/session-pack-codec.js';
+import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
+import { advanceSessionDeletions } from '@myco-server-worker/db/sessions/deletion.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import {
-  copyRecoveryBundle, copyRecoveryObjects, createRecoveryBundle, preparedObjectKeys, RECOVERY_RETRY, verifyRecoveryBundle,
+  copyRecoveryBundle, copyRecoveryObjects, createRecoveryBundle, preparedObjectKeys, RECOVERY_RETRY, snapshotObjectFacts, verifyRecoveryBundle,
   type RecoveryAdapter, type RecoveryObjectDestination, type RecoveryRetryPolicy,
 } from '@myco/server/recovery-bundle.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { legacyBlob, migrateAndSeed } from '../myco-server/helpers/d1.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
+import { claimAt, sessionPackFixture } from '../myco-server/helpers/session-pack.js';
 
 const LEGACY_BODIES = ['first content', 'second content'] as const;
 
@@ -82,6 +87,58 @@ function addBackup(f: ReturnType<typeof fixture>, id = 'pinned', { recorded = tr
 const sameLengthSubstitute = (body: string): string => body.replace('lineage', 'LINEAGE');
 
 describe('verified recovery artifacts', () => {
+  it('reports a missing pack proof during recovery and omits and retires the pack during portable backup', async () => {
+    const f = fixture();
+    const logged = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { env, key } = await sessionPackFixture(f.source.db, 'proj_1');
+      const cap = SESSION_PACK_PART_BYTES / 4096;
+      await sessionPacking(env, claimAt + 1, cap);
+      await sessionPacking(env, claimAt + 2, cap);
+      const pack = f.source.sqlite.query<{ pack_id: string; state: string }, []>('SELECT pack_id,state FROM session_packs').get()!;
+      expect(pack.state).toBe('verified');
+      f.source.sqlite.run(`DELETE FROM registered_content_proofs WHERE source_kind='session-pack'
+        AND source_id=(SELECT source_id FROM session_pack_parts WHERE part_no=0)`);
+      expect(f.source.sqlite.query("SELECT count(*) AS n FROM registered_content_proofs WHERE source_kind='session-pack'").get()).toEqual({ n: 1 });
+      const reports: string[] = [];
+      const recovered = await createRecoveryBundle(f.destination, { ...f.adapter, blob: async (object, workDir) =>
+        (await env.blobs.get(object.source))?.body ?? await f.adapter.blob(object, workDir) }, line => reports.push(line));
+      expect(recovered.status).toBe('complete');
+      expect(reports).toContainEqual(expect.stringContaining('has a part without its pack or registered proof'));
+
+      const artifact = await backupSnapshot(env.db, env.blobs, { producer: 'recovery-pack-test', now: claimAt + 3 });
+      expect(artifact.header.counts).toMatchObject({ sessions: 1, session_packs: 0, session_pack_parts: 0 });
+      expect(new TextDecoder().decode(artifact.bytes)).not.toContain('"source_kind":"session-pack"');
+      expect(logged.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual({
+        kind: 'session_pack_backup_skipped', project: key.project_id, session: key.session_id, pack: pack.pack_id, check: 'registered_proof',
+      });
+      expect(f.source.sqlite.query('SELECT stale,stale_reason FROM session_packs').get()).toEqual({ stale: 1, stale_reason: 'mismatch' });
+    } finally { logged.mockRestore(); f.cleanup(); }
+  });
+
+  it('accepts a recovery snapshot while a tombstoned pack still has proof rows awaiting deletion', async () => {
+    const f = fixture();
+    try {
+      const { env, key } = await sessionPackFixture(f.source.db, 'proj_1');
+      await sessionPacking(env, claimAt + 1);
+      await sessionPacking(env, claimAt + 2);
+      const part = f.source.sqlite.query<{ blob_key: string }, []>('SELECT blob_key FROM session_pack_parts').get()!;
+      const now = claimAt + 3;
+      await tombstoneSession(env, { projectId: key.project_id }, key.session_id, 'test', now);
+      for (let wake = 0; wake < 20 && f.source.sqlite.query('SELECT part_no FROM session_pack_parts').get() !== null; wake++) {
+        await advanceSessionDeletions(f.source.db, now, 1);
+      }
+      expect(f.source.sqlite.query('SELECT part_no FROM session_pack_parts').all()).toEqual([]);
+      expect(f.source.sqlite.query("SELECT key FROM registered_content_proofs WHERE source_kind='session-pack'").all())
+        .toEqual([{ key: part.blob_key }]);
+      const file = path.join(f.root, 'mid-deletion.sqlite');
+      f.source.sqlite.query('VACUUM INTO ?').run(file);
+      const reports: string[] = [];
+      expect([...snapshotObjectFacts(file, line => reports.push(line)).values()]).toContainEqual(expect.objectContaining({ sha256: part.blob_key }));
+      expect(reports).toEqual([]);
+    } finally { f.cleanup(); }
+  });
+
   it('accepts a schema-99 snapshot with no view reference tables', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-'));
     const source = schemaSqlite({ through: 99, foreignKeys: false });

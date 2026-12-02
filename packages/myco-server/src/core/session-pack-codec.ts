@@ -171,6 +171,12 @@ export async function decodePart(
 export function manifestDigest(
   identity: SessionPackIdentity, counts: RowCounts, parts: readonly SessionPackPartDirectory[],
 ): Promise<string> {
+  return sha256Hex(manifestText(identity, counts, parts));
+}
+
+export function manifestText(
+  identity: SessionPackIdentity, counts: RowCounts, parts: readonly SessionPackPartDirectory[],
+): string {
   const { project, session, generation, revision, pack } = identity;
   requireSafeIntegers(generation, revision, counts.entryRows, counts.totalRows);
   const directory = [...parts].sort((left, right) => left.part - right.part).map(part => {
@@ -180,7 +186,7 @@ export function manifestDigest(
       part.entryRows, part.totalRows, part.firstKey, part.lastKey,
     ];
   });
-  return sha256Hex(JSON.stringify([
+  return JSON.stringify([
     SESSION_PACK_FORMAT, project, session, generation, revision, pack, counts.entryRows, counts.totalRows, directory,
-  ]));
+  ]);
 }

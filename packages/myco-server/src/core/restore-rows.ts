@@ -8,6 +8,7 @@ import { unregisteredAmong } from '../db/storage/release-queue.js';
 import { runsPresentAmong, runsWithoutInstruction } from '../db/runs/body-restore.js';
 import { RUN_CHILD_TABLES } from '../db/runs/retention.js';
 import type { BlobRef } from './blob-references.js';
+import { isSessionPackProof } from './session-pack-snapshot.js';
 
 type Row = Record<string, unknown>;
 const identity = (project: unknown, id: unknown) => JSON.stringify([project, id]);
@@ -140,6 +141,7 @@ async function restoreDeletionGuard(source: RelationalStore): Promise<Relational
 
 /** Includes immutable document directories and prepared archive bytes in restore's object closure. */
 export function restoreBlobReferences(table: string, row: Readonly<Row>): BlobRef[] {
+  if (table === 'registered_content_proofs' && isSessionPackProof(row)) return [];
   const columns: Readonly<Record<string, readonly string[]>> = {
     session_chunks: ['blob_key'], prepared_archive_bundles: ['archive_key'],
   };
