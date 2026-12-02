@@ -1,5 +1,5 @@
 import { SESSION_PACK_FORMAT } from '../constants.js';
-import { SESSION_PACK_PART_BYTES } from './session-pack-codec.js';
+import { invalidPackRow, SESSION_PACK_PART_BYTES } from './session-pack-codec.js';
 import { batchGuardRefused, refused, type Bound } from '../db/index.js';
 import { deferPack, markOldPack, markPackStale, retirePackPage } from '../db/sessions/session-pack-retirement.js';
 import {
@@ -17,7 +17,6 @@ const REST_MS = 6 * 60 * 60_000;
 const BLOB_CALLS = 24;
 const BLOB_RESERVE = 4;
 const STATEMENT_RESERVE = 24;
-const rowDefects = new Set(['session_pack_unsafe_integer', 'session_pack_invalid_row']);
 
 type Pass = Parameters<typeof producePackStep>[0] & {
   produced: number;
@@ -79,7 +78,7 @@ async function advancePack(pass: Pass, initial: SessionPack, cutoff: number | nu
       if (step.kind === 'produced') pass.produced++;
       pack = step.pack;
     } catch (error) {
-      if (pack.state !== 'producing' || !(error instanceof Error) || !rowDefects.has(error.message)) throw error;
+      if (pack.state !== 'producing' || !invalidPackRow(error)) throw error;
       if (await markPackStale(db, pack, 'abandoned', now) !== null) passedBy(pack.project_id, pack.session_id, error.message);
       return true;
     }

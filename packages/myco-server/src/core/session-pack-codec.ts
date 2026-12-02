@@ -43,6 +43,11 @@ interface EncodedPart extends SessionPackPartDirectory {
   bytes: Uint8Array<ArrayBuffer>;
 }
 
+/** A source row cannot be encoded in the pack format. */
+export function invalidPackRow(error: unknown): error is Error {
+  return error instanceof Error && (error.message === 'session_pack_unsafe_integer' || error.message === 'session_pack_invalid_row');
+}
+
 function requireSafeIntegers(...values: readonly unknown[]): void {
   if (!values.every(Number.isSafeInteger)) throw new Error('session_pack_unsafe_integer');
 }

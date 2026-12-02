@@ -2,7 +2,7 @@ import type { ServerEnv } from './adapters.js';
 import { blobObjectKey } from './blob-objects.js';
 import { prepareDerivedStream, readVerifiedContentBytes } from './registered-content.js';
 import {
-  decodePart, encodePart, manifestDigest, packHeaderBytes, packRowBytes, packRowsDigest,
+  decodePart, encodePart, invalidPackRow, manifestDigest, packHeaderBytes, packRowBytes, packRowsDigest,
   type SessionPackBinding, type SessionPackRow,
 } from './session-pack-codec.js';
 import { packDirectory, packIdentity, packPartAt, packParts, packPartSource, packPartSourceId, packUploadGuard } from '../db/sessions/session-pack-parts.js';
@@ -148,7 +148,13 @@ export async function verifyPackStep(work: Work, pack: SessionPack): Promise<Ste
   const { decodedDigest } = decoded;
   const rows = await sourceRows(work, pack, after, { binding, through, maxRows: part.entryRows + part.totalRows });
   if (rows === null) return { kind: 'paused' };
-  const liveDigest = await packRowsDigest(binding, rows);
+  let liveDigest: string;
+  try {
+    liveDigest = await packRowsDigest(binding, rows);
+  } catch (error) {
+    if (invalidPackRow(error)) return mismatch(decodedDigest, null);
+    throw error;
+  }
   if (decodedDigest !== part.decodedDigest || liveDigest !== part.decodedDigest
       || decoded.firstKey !== part.firstKey || decoded.lastKey !== part.lastKey || decoded.decodedBytes !== part.decodedBytes
       || decoded.entryRows !== part.entryRows || decoded.totalRows !== part.totalRows) return mismatch(decodedDigest, liveDigest);
