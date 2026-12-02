@@ -85,18 +85,21 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   // The upgrade carries an archive bundle created by the retention job.
   await untilPublished(target, () => target.sql(`SELECT id FROM archive_bundles WHERE project_id=${lit(target.projectId)} AND session_id=${lit(sibling.sessionId)} LIMIT 1`), rows => rows.length > 0);
 
-  // The owner wake claims a settled session at its member receipt cutoff.
-  const idle = 2 * 24 * 60 * 60_000;
-  await ageRows(target, { table: 'sessions', column: 'last_received_at', byMs: idle, match: { project_id: target.projectId, session_id: sibling.sessionId } });
-  const [rest] = await target.sql('SELECT rest_until FROM session_pack_state WHERE id=1');
-  if (Number(rest?.rest_until) > 0) await ageRows(target, { table: 'session_pack_state', column: 'rest_until', byMs: idle, match: { id: '1' } });
-  await untilPublished(target, () => target.sql(`SELECT pack_id FROM session_packs
-    WHERE project_id=${lit(target.projectId)} AND session_id=${lit(sibling.sessionId)} LIMIT 1`), rows => rows.length > 0);
-
   const turns = await owner(target, `/api/projects/${target.projectId}/sessions/${transcript.sessionId}/turns`);
   transcript.promptIds = (turns.body.rows as Array<{ promptId: string }>).map((row) => row.promptId);
   expect(transcript.promptIds.length).toBe(2);
   return { captured, sibling, transcript, tombstoned, word };
+}
+
+/** Seeds a pack through the owner wake so the upgrade carries an existing pack row. */
+export async function seedSessionPack(target: SeedTarget, sessionId: string): Promise<void> {
+  // The owner wake claims a settled session at its member receipt cutoff.
+  const idle = 2 * 24 * 60 * 60_000;
+  await ageRows(target, { table: 'sessions', column: 'last_received_at', byMs: idle, match: { project_id: target.projectId, session_id: sessionId } });
+  const [rest] = await target.sql('SELECT rest_until FROM session_pack_state WHERE id=1');
+  if (Number(rest?.rest_until) > 0) await ageRows(target, { table: 'session_pack_state', column: 'rest_until', byMs: idle, match: { id: '1' } });
+  await untilPublished(target, () => target.sql(`SELECT pack_id FROM session_packs
+    WHERE project_id=${lit(target.projectId)} AND session_id=${lit(sessionId)} LIMIT 1`), rows => rows.length > 0);
 }
 
 /** What members read of the seeded sessions: the Project's home and list, each session, its turns and their bodies, and search. */
