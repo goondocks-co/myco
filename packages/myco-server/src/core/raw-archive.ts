@@ -9,8 +9,7 @@ import { cleanupCandidateRows, type CleanupCandidate } from '../db/storage/clean
 import { prepareArchiveStep, type ContentRow } from './event-content.js';
 import { ARCHIVE_BUNDLE_ENTRIES, bundleArchiveStatements, discardArchiveBundle, prepareArchiveBundle } from './archive-bundle.js';
 import { dueRawEvents, dueRawEventsBeside, dueSegments, rawEventArchiveCursor, type DueRawEvent, type DueSegment, type RawEventCursor } from '../db/storage/raw-event-archive.js';
-import { transcriptRetentionFact } from '../ingest/retention.js';
-import { observedSettingsGuard } from './settings.js';
+import { observeTranscriptRetention } from '../ingest/retention.js';
 import { emit } from '../telemetry.js';
 
 const DAY_MS = 86_400_000;
@@ -38,8 +37,7 @@ function consumedThrough<T>(page: readonly T[], outstanding: (row: T) => boolean
 
 /** The stored leaves keep their observed versions through the archive transaction. */
 async function policyGuard(db:RelationalStore,days:number):Promise<{sql:string;params:unknown[]}> {
-  const guard=await observedSettingsGuard(db,['retention.raw_days','retention.transcripts']);
-  const fact=await transcriptRetentionFact(guard.view);
+  const {fact,guard}=await observeTranscriptRetention(db);
   if(fact.state!=='days'||fact.days!==days) throw new Error('raw_archive_policy_changed');
   return {sql:guard.sql,params:guard.params};
 }

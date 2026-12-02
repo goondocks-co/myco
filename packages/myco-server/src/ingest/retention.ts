@@ -7,7 +7,7 @@ import { measuredContentEnv, remainingContentBudget } from '../core/content-budg
  */
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import { auditBlobOrphans } from '../db/storage/blob-orphan-audit.js';
-import { storedSettings } from '../core/settings.js';
+import { observedSettingsGuard, storedSettings } from '../core/settings.js';
 import { emit } from '../telemetry.js';
 
 /** The legacy raw age leaf. */
@@ -24,11 +24,12 @@ type RetentionFact =
   | { state: 'unavailable'; reason: string };
 
 const RAW_RETENTION_LEAF = 'retention.raw_days';
+const RETENTION_LEAVES = [RAW_RETENTION_LEAF, TRANSCRIPT_RETENTION_LEAF] as const;
 export const RAW_RETENTION_DEFAULT_DAYS = 30;
 
 /** Canonical raw age policy; an explicit legacy forever choice holds archival until a finite choice is made. */
 export async function transcriptRetentionFact(db: RelationalStore): Promise<RetentionFact> {
-  const held = await storedSettings(db, [RAW_RETENTION_LEAF, TRANSCRIPT_RETENTION_LEAF]);
+  const held = await storedSettings(db, RETENTION_LEAVES);
   const canonical = held.get(RAW_RETENTION_LEAF);
   if (canonical !== undefined) return canonical.violation === null
     ? { state:'days',days:canonical.value as number,configured:true,compatibility:'canonical' }
@@ -38,6 +39,12 @@ export async function transcriptRetentionFact(db: RelationalStore): Promise<Rete
   if (legacy.violation !== null) return { state:'unavailable',reason:'The legacy raw window does not read; archival is held.' };
   return legacy.value === 0 ? { state:'forever',configured:true,compatibility:'legacy-hold' }
     : { state:'days',days:legacy.value as number,configured:true,compatibility:'legacy-finite' };
+}
+
+/** The effective age policy and the guard for committing a decision made from it. */
+export async function observeTranscriptRetention(db: RelationalStore) {
+  const guard = await observedSettingsGuard(db, RETENTION_LEAVES);
+  return { fact: await transcriptRetentionFact(guard.view), guard };
 }
 
 /**

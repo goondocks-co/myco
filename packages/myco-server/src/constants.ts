@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_UNUSED_INDEX_RETIREMENT } from './db/schema-vNEXT-unused-index-retirement.js';
-export const SERVER_SCHEMA_VERSION = NEXT_UNUSED_INDEX_RETIREMENT;
+import { LAST_SESSION_PACKS } from './db/schema-vNEXT-session-packs.js';
+export const SERVER_SCHEMA_VERSION = LAST_SESSION_PACKS;
 /** How long a member token lives before it must be refreshed. */
 export { MEMBER_TOKEN_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** How long an unrefreshed credential lineage stays renewable. */
@@ -11,6 +11,8 @@ export const SPORE_READ_STATE_PREFIX = 'spore_reads:';
 
 /** Derived transcript output version recorded with each publication. */
 export const PARSER_VERSION = 8;
+/** Format written by a new session pack claim. */
+export const SESSION_PACK_FORMAT = 1;
 
 /** The member identity every dispatched runtime authenticates as; durable so attribution survives across runs. */
 export const HARNESS_MEMBER_ID = 'mem_harness';

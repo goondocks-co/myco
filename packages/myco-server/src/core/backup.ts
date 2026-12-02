@@ -19,6 +19,7 @@ import { storedDeploymentId, storedSchemaVersion } from '../db/meta/deployment.j
 import { restoreAttemptStatement,restoreAgentStateStatement,attemptRestoreComparison,portableAttemptRow } from './attempt-accounting.js';
 import { LAST_RELEASE_RESTORING_RETIRED_FORMAT } from './retired-format-release.js';
 import { DOCUMENT_SESSION_TABLES, DOCUMENT_ARTIFACT_TABLES } from '../db/document-tables.js';
+import { SESSION_OWNED_PACK_TABLES } from '../db/sessions/session-packs.js';
 import { DROPPED_CONTENT_TABLES } from '../db/schema-v265.js';
 import { RETIRED_SEARCH_TABLES } from '../db/schema-steps-search-retirement.js';
 import { RETIRED_BACKUP_TABLES, retiredBackupNotice, retiredBackupTable } from '@goondocks/myco-shared/backup-words';
@@ -147,6 +148,8 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   'spore_resolution_edges', 'spore_origin_facts', 'spore_origin_counts', 'learning_project_counts', 'learning_ready_projects', 'learning_quiet_policy', 'project_settings', 'spore_curation_coverage', 'spore_curation_candidates', 'spore_curation_changes', 'spore_curation_cursor', 'spore_curation_clock',
   'learning_sessions',
   ...DOCUMENT_SESSION_TABLES.filter(table=>!(DOCUMENT_ARTIFACT_TABLES as readonly string[]).includes(table)),
+  ...SESSION_OWNED_PACK_TABLES,
+  'session_pack_state', 'session_pack_totals', 'session_temperature_totals',
   'search_documents', 'search_blob_refs', 'search_blobs', 'search_index_status', 'search_result_windows',
   'session_read_facts', 'session_served_items', 'project_session_counts', 'session_statistics', 'session_attachment_counts', 'project_session_days', 'context_placements', 'context_placement_days', 'machine_capture_heads',
   'embedding_retirement_queue','embedding_models','embedding_due','embedding_hubness_commits','embedding_hubness_revision','embedding_calibration_state','embedding_calibration_population','embedding_vector_pages','embedding_provider_holds',
