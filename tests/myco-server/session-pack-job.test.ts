@@ -3,9 +3,10 @@ import { BLOB_RESERVATION_TTL_MS, SESSION_PACK_FORMAT } from '@myco-server-worke
 import { comparePackRows, decodePart, manifestDigest, packRowsDigest, SESSION_PACK_PART_BYTES, type SessionPackRow } from '@myco-server-worker/core/session-pack-codec.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { CONTENT_WALL_MS } from '@myco-server-worker/core/content-budget.js';
+import { stampRequest } from '@myco-server-worker/core/activity.js';
 import { RAW_RETENTION_JOB, SESSION_PACK_JOB } from '@myco-server-worker/core/jobs.js';
 import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
-import { runTick, tickPacer, type TickPacer } from '@myco-server-worker/core/tick.js';
+import { runTick, SESSION_PACK_YIELD_LIMIT, tickPacer, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { prepareDerivedStream } from '@myco-server-worker/core/registered-content.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -14,8 +15,9 @@ import { packPartAt, packParts } from '@myco-server-worker/db/sessions/session-p
 import { sessionPacks } from '@myco-server-worker/db/sessions/session-packs.js';
 import { OBJECT_WALK_QUARANTINE_MS, reconcileStoredObjects } from '@myco-server-worker/db/storage/object-reconciliation.js';
 import { RAW_RETENTION_DEFAULT_DAYS, freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
-import { one } from './helpers/document-publication.js';
-import { documentFileStores } from './helpers/document-stores.js';
+import { MIN, one, user } from './helpers/document-publication.js';
+import { captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';
+import { publishFixtureDocuments } from './helpers/fixtures.js';
 import { claimAt, received, sessionPackFixture } from './helpers/session-pack.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 
@@ -362,33 +364,81 @@ test('an interruption after registration leaves the held proof and resumes witho
   expect(await byteTotal(db), target).toEqual(bytes);
 }));
 
-test('the trailing job reports a continuation when raw retention spends the remaining wall', async () => {
-  const baseline = new Map<string, { report: Awaited<ReturnType<typeof runTick>>['jobs'][number] | undefined; reserved: number | undefined }>();
-  for (const withPack of [false, true]) await stores(async (db, target) => {
-    const { env } = await sessionPackFixture(db);
-    for (let pass = 0; pass < 3; pass++) await archiveRawSources(env, received, RAW_RETENTION_DEFAULT_DAYS);
-    const pacer: TickPacer = { ...tickPacer(), fullAt: jobAt - 1, state: 'active' as const,
-      draining: withPack ? [SESSION_PACK_JOB, RAW_RETENTION_JOB] : [RAW_RETENTION_JOB] };
-    let clock = Date.now();
-    const time = spyOn(Date, 'now').mockImplementation(() => clock);
-    const log = spyOn(console, 'log').mockImplementation(value => {
-      const event = JSON.parse(String(value));
-      if (event.kind === 'raw_archive_pass' && event.more) clock += CONTENT_WALL_MS;
-    });
-    try {
-      const tick = await runTick(env, jobAt, { pacer, wake: 'clock' });
-      const report = tick.jobs.find(job => job.name === RAW_RETENTION_JOB);
-      expect(report, target).toMatchObject({ failed: null, more: true });
-      const raw = { report, reserved: pacer.rawArchiveTurns };
-      if (!withPack) { baseline.set(target, raw); return; }
-      expect(raw, target).toEqual(baseline.get(target)!);
-      expect(tick.jobs.find(job => job.name === SESSION_PACK_JOB), target)
-        .toEqual({ name: SESSION_PACK_JOB, changed: 0, failed: null, more: true, continueAfterMs: SESSION_PACK_CONTINUE_MS });
-      expect(passLog({ kind: 'session_pack_pass' }, log.mock.calls), target).toBe(false);
-      expect(await packRow(db), target).toBeNull();
-    } finally {
-      log.mockRestore();
-      time.mockRestore();
-    }
+function wakeAllowance(spendOnArchive: (more: boolean) => boolean) {
+  let clock = Date.now();
+  const expire = () => { clock += CONTENT_WALL_MS; };
+  const time = spyOn(Date, 'now').mockImplementation(() => clock);
+  const turns: unknown[] = [];
+  const log = spyOn(console, 'log').mockImplementation(value => {
+    const event = JSON.parse(String(value));
+    if (event.kind === 'raw_archive_pass' && spendOnArchive(event.more)) expire();
+    if (event.kind === 'session_pack_turn') turns.push(event);
   });
-});
+  return { expire, turns, restore() { log.mockRestore(); time.mockRestore(); } };
+}
+
+test('four allowance yields grant one pack wake and raw retention resumes on the next wake', () => stores(async (db, target) => {
+  const { env, blobs, key } = await sessionPackFixture(db);
+  for (let i = 0; i <= SESSION_PACK_YIELD_LIMIT; i++) {
+    const transcript = `tx_${i.toString(16).padStart(32, '0')}`;
+    await captureDocumentTranscript(db, blobs, `archive-${i}`, transcript, user('turn', `old prompt ${i}`), received + 1, 0, 'codex');
+  }
+  await publishFixtureDocuments(env, received + 20 * MIN);
+  for (let pass = 0; pass < 3; pass++) await archiveRawSources(env, received, RAW_RETENTION_DEFAULT_DAYS);
+  await stampRequest(db, jobAt);
+  const pacer = { ...tickPacer(), fullAt: jobAt - 1, state: 'active' as const, draining: [SESSION_PACK_JOB, RAW_RETENTION_JOB] };
+  const { turns, restore } = wakeAllowance(more => more);
+  try {
+    let now = jobAt;
+    const wake = (at: number) => runTick(env, at, { pacer, wake: 'clock' });
+    for (let i = 0; i < SESSION_PACK_YIELD_LIMIT; i++, now += SESSION_PACK_CONTINUE_MS) {
+      const { jobs } = await wake(now);
+      expect(jobs.find(job => job.name === RAW_RETENTION_JOB), target).toMatchObject({ failed: null, more: true });
+      expect(jobs.find(job => job.name === SESSION_PACK_JOB), target)
+        .toMatchObject({ changed: 0, failed: null, more: true, yielded: true });
+    }
+    const fifth = await wake(now);
+    expect(fifth.jobs, target).toMatchObject([{ name: SESSION_PACK_JOB, failed: null, more: true }]);
+    expect(await packRow(db), target).toMatchObject({ ...key, state: 'producing' });
+    expect((await wake(now + fifth.nextWakeMs!)).jobs, target)
+      .toContainEqual(expect.objectContaining({ name: RAW_RETENTION_JOB, failed: null, more: true }));
+
+    const reserved = { ...pacer, fullAt: now, draining: [RAW_RETENTION_JOB, SESSION_PACK_JOB],
+      drainAt: {}, rawArchiveTurns: 1, sessionPackYields: SESSION_PACK_YIELD_LIMIT };
+    const priority = await runTick(env, now + 1, { pacer: reserved, wake: 'clock' });
+    expect(priority.jobs, target).toMatchObject([{ name: RAW_RETENTION_JOB, failed: null }]);
+    expect(turns, target).toEqual([{ kind: 'session_pack_turn', yields: SESSION_PACK_YIELD_LIMIT }]);
+  } finally {
+    restore();
+  }
+}));
+
+test('a quiet pack pass clears a streak, while exhaustion before examining work reports a yield', () => stores(async (db, target) => {
+  const { env } = await sessionPackFixture(db);
+  const pacer = { ...tickPacer(), sessionPackYields: SESSION_PACK_YIELD_LIMIT - 1 };
+  let exhaustAllowance = false;
+  const { expire, turns, restore } = wakeAllowance(() => exhaustAllowance);
+  try {
+    const expireOnRead: RelationalStore = {
+      prepare: sql => db.prepare(sql),
+      batch: statements => {
+        expire();
+        return db.batch(statements);
+      },
+    };
+    expect(await sessionPacking({ ...env, db: expireOnRead }, received), target)
+      .toEqual({ changed: 0, more: true, continueAfterMs: SESSION_PACK_CONTINUE_MS, yielded: true });
+    for (const [index, exhaust] of [false, true, false].entries()) {
+      exhaustAllowance = exhaust;
+      const now = received + index * WAKE_INTERVALS.activeMs;
+      const { jobs } = await runTick(env, now, { pacer, wake: 'clock' });
+      expect(jobs.find(job => job.name === RAW_RETENTION_JOB), target).toMatchObject({ failed: null, more: false });
+      expect(jobs.find(job => job.name === SESSION_PACK_JOB), target)
+        .toEqual({ name: SESSION_PACK_JOB, changed: 0, failed: null, more: exhaust,
+          ...(exhaust ? { continueAfterMs: SESSION_PACK_CONTINUE_MS, yielded: true } : {}) });
+    }
+    expect(turns, target).toEqual([]);
+  } finally {
+    restore();
+  }
+}));

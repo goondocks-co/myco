@@ -19,6 +19,7 @@ const BLOB_RESERVE = 4;
 const STATEMENT_RESERVE = 24;
 
 type Pass = Parameters<typeof producePackStep>[0] & {
+  admitWork(): boolean;
   produced: number;
   verified: number;
   retired: number;
@@ -97,7 +98,7 @@ async function recheck(pass: Pass, cutoff: number) {
   if (page.length === 0) return { claimed: false, more: false };
   const facts = await sessionPacks.eligibility(db, page, cutoff, now);
   for (const item of page) {
-    if (!pass.admitted()) return { claimed: false, more: true };
+    if (!pass.admitWork()) return { claimed: false, more: true };
     const observed = facts.find(row => row.project_id === item.project_id && row.session_id === item.session_id)!;
     pass.examined++;
     if (packEligible(observed)) {
@@ -122,7 +123,7 @@ async function discover(pass: Pass, cutoff: number): Promise<boolean> {
 
   const facts = await sessionPacks.eligibility(db, candidates, cutoff, now);
   for (const candidate of candidates) {
-    if (!pass.admitted()) return true;
+    if (!pass.admitWork()) return true;
     const observed = facts.find(row => row.project_id === candidate.project_id && row.session_id === candidate.session_id)!;
     pass.examined++;
     if (!packEligible(observed)) continue;
@@ -144,7 +145,7 @@ async function runPass(pass: Pass) {
   const cutoff = fact.state === 'days' ? packCutoff(now, fact.days) : null;
   let more = false;
   for (const pack of work.filter(pack => pack.stale === 1)) {
-    if (!pass.admitted()) return true;
+    if (!pass.admitWork()) return true;
     const result = await retirePackPage(db, pack, now).catch((error: unknown) => {
       if (refused(error, sessionPackMoved)) return null;
       throw error;
@@ -157,16 +158,16 @@ async function runPass(pass: Pass) {
     emit({ kind: 'session_pack_retired', stale_reason: result.stale_reason, parts: result.parts });
   }
   for (const pack of work.filter(pack => pack.stale === 0 && pack.format_version === SESSION_PACK_FORMAT)) {
-    if (!pass.admitted()) return true;
+    if (!pass.admitWork()) return true;
     more = await advancePack(pass, pack, cutoff) || more;
   }
   for (const pack of work.filter(pack => pack.stale === 0 && pack.format_version < SESSION_PACK_FORMAT)) {
-    if (!pass.admitted()) return true;
+    if (!pass.admitWork()) return true;
     if (await markOldPack(db, pack.project_id, pack.pack_id, now) !== null) more = true;
   }
   if (!pass.admitted()) return true;
   for (const pack of await sessionPacks.oldVerified(db)) {
-    if (!pass.admitted()) return true;
+    if (!pass.admitWork()) return true;
     if (await markOldPack(db, pack.project_id, pack.pack_id, now) !== null) more = true;
   }
   if (cutoff === null) return more || work.length === SESSION_PACK_WORK_PAGE;
@@ -191,17 +192,26 @@ async function gauges(db: ServerEnv['db']) {
   };
 }
 
-/** Uses the wake allowance left by archive work to verify copies of live turn statistics. */
+/** Verifies copies of live turn statistics within the remaining wake allowance. */
 export async function sessionPacking(env: ServerEnv, now: number, partBytes = SESSION_PACK_PART_BYTES) {
   const started = Date.now();
   const budget = remainingContentBudget(env.db);
   const measured = measuredContentEnv(env, { ...budget, blobCalls: Math.min(BLOB_CALLS, budget.blobCalls) });
+  let examinedWork = false;
+  let yielded = false;
   const admitted = () => {
     const left = remainingContentBudget(measured.env.db);
-    return left.statements >= STATEMENT_RESERVE && left.blobCalls >= BLOB_RESERVE && left.wallMs > 0;
+    const allowed = left.statements >= STATEMENT_RESERVE && left.blobCalls >= BLOB_RESERVE && left.wallMs > 0;
+    if (!allowed && !examinedWork) yielded = true;
+    return allowed;
   };
-  const pass: Pass = { env: measured.env, now, admitted, partBytes, produced: 0, verified: 0, retired: 0, examined: 0 };
-  if (!admitted()) return { changed: 0, more: true, continueAfterMs: SESSION_PACK_CONTINUE_MS };
+  const admitWork = () => {
+    if (!admitted()) return false;
+    examinedWork = true;
+    return true;
+  };
+  const pass: Pass = { env: measured.env, now, admitted, admitWork, partBytes, produced: 0, verified: 0, retired: 0, examined: 0 };
+  if (!admitted()) return { changed: 0, more: true, continueAfterMs: SESSION_PACK_CONTINUE_MS, yielded: true as const };
   const more = await runPass(pass).catch((error: unknown) => {
     if (refused(error, sessionPackMoved) || refused(error, packCursorMoved) || refused(error, batchGuardRefused)) return true;
     throw error;
@@ -212,5 +222,6 @@ export async function sessionPacking(env: ServerEnv, now: number, partBytes = SE
     emit({ kind: 'session_pack_pass', produced, verified, retired, examined, more,
       ...observed, ...measured.usage, elapsed_ms: Date.now() - started });
   }
-  return { changed: produced + verified + retired, more, ...(more ? { continueAfterMs: SESSION_PACK_CONTINUE_MS } : {}) };
+  return { changed: produced + verified + retired, more, ...(more ? { continueAfterMs: SESSION_PACK_CONTINUE_MS } : {}),
+    ...(yielded ? { yielded: true as const } : {}) };
 }
