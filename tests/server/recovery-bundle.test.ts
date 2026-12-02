@@ -5,6 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { backupSnapshot, createBackup } from '@myco-server-worker/core/backup.js';
+import { acceptUploadedRestore, advanceRestore, stopRestore } from '@myco-server-worker/core/restore-job.js';
+import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
+import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
+import { pruneWorkerContacts, recordWorkerContact, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { sessionPacking } from '@myco-server-worker/core/session-pack.js';
 import { SESSION_PACK_PART_BYTES } from '@myco-server-worker/core/session-pack-codec.js';
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
@@ -17,6 +21,10 @@ import {
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { legacyBlob, migrateAndSeed } from '../myco-server/helpers/d1.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
+import { artifactOf, NOW, OWNER } from '../myco-server/helpers/restore-job.js';
+import { issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { claimAt, sessionPackFixture } from '../myco-server/helpers/session-pack.js';
 
 const LEGACY_BODIES = ['first content', 'second content'] as const;
@@ -87,6 +95,64 @@ function addBackup(f: ReturnType<typeof fixture>, id = 'pinned', { recorded = tr
 const sameLengthSubstitute = (body: string): string => body.replace('lineage', 'LINEAGE');
 
 describe('verified recovery artifacts', () => {
+  it('carries the exact upload of a restore that has started applying rows', async () => {
+    const f = fixture();
+    try {
+      const text = await artifactOf(10);
+      await bootstrapOwnership(f.source.db, OWNER, OWNER, '0', NOW);
+      const job = await acceptUploadedRestore(f.source.serverEnv, text, { allowForeignLineage: true, memberId: OWNER, now: NOW });
+      expect(job.state).toBe('running');
+      const pass = await advanceRestore(f.source.serverEnv, NOW, 1);
+      expect(pass.more).toBe(true);
+      expect(pass.walked).toBeGreaterThan(0);
+      const key = [...f.source.bucket.objects.keys()][0]!;
+      const hold = 'fixture-recovery-hold';
+      expect(await acquireRecoveryHold(f.source.db, hold, NOW)).toBe(true);
+      await createRecoveryBundle(f.destination, {
+        ...f.adapter,
+        snapshot: async (file, workDir) => {
+          const captured = await f.adapter.snapshot(file, workDir);
+          expect(await stopRestore(f.source.serverEnv, job.id, NOW + 1)).toMatchObject({ stopped: { state: 'failed' } });
+          await drainObjectReleases(f.source.serverEnv, NOW + 2);
+          return captured;
+        },
+        blob: async (object, workDir) => {
+          if (object.key !== key) return f.adapter.blob(object, workDir);
+          const held = await f.source.bucket.get(key);
+          if (held === null) throw new Error('snapshot restore upload was released before it could be copied');
+          return held.body;
+        },
+      });
+      const file = path.join(f.destination, 'blobs', key);
+      expect(fs.readFileSync(file, 'utf8')).toBe(text);
+      expect(await releaseRecoveryHold(f.source.db, hold, NOW + 3, 'closed')).toBe(true);
+      await drainObjectReleases(f.source.serverEnv, NOW + 4);
+      expect(await f.source.bucket.head(key)).toBeNull();
+      fs.unlinkSync(file);
+      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
+    } finally { f.cleanup(); }
+  });
+
+  it('carries an expired worker contact after its export has replaced the live row', async () => {
+    const f = fixture();
+    try {
+      await ensureMember(f.source.db, OWNER, NOW, 'admin', OWNER);
+      const { tokenId } = await issueMemberToken(f.source.db, { memberId: OWNER, machineId: 'fixture' }, NOW);
+      expect(await recordWorkerContact(f.source.db, {
+        credentialId: tokenId, machineId: 'fixture', reason: 'no_work', now: NOW - WORKER_CONTACT_RETENTION_MS - 1,
+      })).toBe(true);
+      expect(await pruneWorkerContacts(f.source.serverEnv, NOW, WORKER_CONTACT_RETENTION_MS, 1)).toBe(1);
+      const [[key, object]] = [...f.source.bucket.objects];
+      const text = new TextDecoder().decode(object.bytes);
+      f.bodies.set(key, text);
+      await createRecoveryBundle(f.destination, f.adapter);
+      const file = path.join(f.destination, 'blobs', key);
+      expect(fs.existsSync(file)).toBe(true);
+      expect(fs.readFileSync(file, 'utf8')).toBe(text);
+      fs.unlinkSync(file);
+      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
+    } finally { f.cleanup(); }
+  });
   it('reports a missing pack proof during recovery and omits and retires the pack during portable backup', async () => {
     const f = fixture();
     const logged = spyOn(console, 'log').mockImplementation(() => {});
@@ -414,7 +480,7 @@ describe('verified recovery artifacts', () => {
     } finally { f.cleanup(); }
   });
 
-  it('verifies legacy registered content while explicitly reporting omitted catalogued backups', async () => {
+  it('refuses a legacy artifact missing a catalogued backup', async () => {
     const f = fixture();
     try {
       const backup = addBackup(f);
@@ -424,9 +490,7 @@ describe('verified recovery artifacts', () => {
       fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify(legacy));
       fs.rmSync(path.join(f.destination, 'blobs', backup.key));
       f.bodies.clear();
-      const reports: string[] = [];
-      expect(await createRecoveryBundle(f.destination, f.adapter, (line) => reports.push(line))).toEqual(legacy);
-      expect(reports.join('\n')).toContain('1 catalogued backup object is outside this legacy artifact');
+      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(backup.key);
       expect(f.manifest()).toEqual(legacy);
     } finally { f.cleanup(); }
   });

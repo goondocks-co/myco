@@ -3,13 +3,14 @@
  * what it never claims. No provider, no workerd; the runtime behaviour of the checkpoint object and the clock's
  * continuation is proven separately under wrangler dev.
  */
+import type { InventoryObject } from '@myco-server-worker/core/recovery-objects.js';
 import { expect, it } from 'bun:test';
 import {
   ADVANCING_STAGES, continueAttempt, exportWait, exportWaitBoundMs, freshScan, PRODUCER_LIMITS, TransientProducerFailure,
   type AttemptCheckpoint, type AttemptObject, type AttemptPart, type AttemptState, type CopyAnswer,
   type ExportAnswer, type PortFailure, type ProducerPorts, type RangeAnswer, type ScanProgress, type UnsettledExport,
 } from '@myco-server-worker/core/recovery-producer.js';
-import { newInventoryProgress, type InventoryObject, type InventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
+import { newInventoryProgress, type InventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
 
 const digestOf = async (bytes: Uint8Array): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', bytes as unknown as ArrayBuffer);
@@ -138,8 +139,10 @@ function ports(options: PortOptions = {}) {
     digest: (bytes) => digestOf(bytes),
     async copyObject(prefix, { key }, expected) {
       calls.copies.push(key);
-      if (options.copyObject === undefined) return { status: 'copied', sha256: expected.sha256 ?? await digestOf(body(7, expected.bytes)), bytes: expected.bytes };
-      return options.copyObject(prefix, key, expected);
+      if (expected.bytes === null) throw new Error('fixture object size is unknown');
+      const known = { ...expected, bytes: expected.bytes };
+      if (options.copyObject !== undefined) return options.copyObject(prefix, key, known);
+      return { status: 'copied', sha256: known.sha256 ?? await digestOf(body(7, known.bytes)), bytes: known.bytes };
     },
   };
   return { port, calls };

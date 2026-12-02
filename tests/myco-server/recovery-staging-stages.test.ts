@@ -5,6 +5,7 @@
  * What the checkpoint holds is proven here as plain data; the Durable Object's own storage and the clock's
  * continuation are proven separately under wrangler dev.
  */
+import type { InventoryObject } from '@myco-server-worker/core/recovery-objects.js';
 import { expect, it } from 'bun:test';
 import { cloudflareProducerPorts, type StagingBucket } from '@myco-server-worker/platform/cloudflare/recovery-export.js';
 import {
@@ -12,7 +13,7 @@ import {
   type AttemptCheckpoint, type AttemptObject, type AttemptPart, type AttemptState, type CopyAnswer,
   type ProducerPorts, type ScanProgress,
 } from '@myco-server-worker/core/recovery-producer.js';
-import { newInventoryProgress, type InventoryObject, type InventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
+import { newInventoryProgress, type InventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
 import { STAGING_MANIFEST_FILE, STAGING_OBJECTS_DIRECTORY, stagingPath } from '@myco-server-worker/core/recovery-staging.js';
 
 const digestOf = async (bytes: Uint8Array): Promise<string> => {
@@ -147,7 +148,8 @@ async function staged(options: StoreOptions = {}, partBytes = 128) {
     digest: (value) => digestOf(value),
     async copyObject(_prefix, { key }, expected, signal) {
       calls.copies.push(key);
-      if (options.copyObject !== undefined) return options.copyObject(key, expected, signal);
+      if (expected.bytes === null) throw new Error('fixture object size is unknown');
+      if (options.copyObject !== undefined) return options.copyObject(key, { ...expected, bytes: expected.bytes }, signal);
       const held = new Uint8Array(expected.bytes).fill(7);
       return { status: 'copied', sha256: expected.sha256 ?? await digestOf(held), bytes: expected.bytes };
     },
@@ -494,7 +496,10 @@ it('refuses a staging another completion already published, and publishes nothin
   const budget = await staged({ now: () => late.now });
   const budgetState = await atCopy(budget, late);
   budgetState.state.copyStartedAt = 0;
-  for (const object of budgetState.objects()) budgetState.recordCopied(1, object.key, { sha256: object.sha256 ?? digest('d'), bytes: object.bytes });
+  for (const object of budgetState.objects()) {
+    if (object.bytes === null) throw new Error('fixture object size is unknown');
+    budgetState.recordCopied(1, object.key, { sha256: object.sha256 ?? digest('d'), bytes: object.bytes });
+  }
   late.now = 5_000;
   const ended = await continueAttempt(budgetState, budget.port, { ...PRODUCER_LIMITS, copyMs: 10, maxObjectsPerStep: 99 });
   expect([ended.stage, ended.error]).toEqual(['failed', 'copy_stalled']);

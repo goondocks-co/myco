@@ -1,3 +1,4 @@
+import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
 import { TELEMETRY_TABLES } from './telemetry-policy.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
 import { classify, emit } from '../telemetry.js';
@@ -72,7 +73,6 @@ import type { PromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 import { authorizeRestore, RestoreAuthorizationError, type RestoreAuthorization } from './restore-authorization.js';
 
 export const BACKUP_FORMAT = 'myco-backup/1';
-export const BACKUP_KEY_PREFIX = 'backups/';
 /** The largest artifact the create path assembles; past this, a backup is refused loudly, never truncated. */
 export const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
 /** The largest request body the upload-restore route admits; sized past the artifact bound so a JSON-escaped artifact still fits. */

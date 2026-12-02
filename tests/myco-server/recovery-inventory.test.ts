@@ -15,6 +15,7 @@ import {
 } from '@myco-server-worker/core/recovery-inventory.js';
 import { tableColumns } from '@myco-server-worker/db/sql-statements.js';
 import { snapshotObjectFacts } from '@myco/server/recovery-bundle.js';
+import { RECOVERY_OBJECT_DISPOSITIONS } from '@myco-server-worker/core/recovery-objects.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 
 const digestOf = async (bytes: Uint8Array): Promise<string> => {
@@ -63,10 +64,24 @@ const EXPORT = [
   `INSERT INTO blobs VALUES('proj_1','${'a'.repeat(64)}',12,'text/plain');`,
   "INSERT INTO events VALUES('proj_1','ev_1','a prompt holding INSERT INTO blobs VALUES(0)');",
   `INSERT INTO blobs VALUES('proj_1','${'b'.repeat(64)}',34,'text/plain');`,
-  "INSERT INTO backups VALUES('b1','backups/b1',1789590000000,56,'{}',41,'myco',0,'cccc');",
-  "INSERT INTO backups VALUES('b2','backups/b2',1789590000001,78,'{}',41,'myco',0,NULL);",
+  "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');",
+  "INSERT INTO backups VALUES('b2','backups/b2.jsonl',1789590000001,78,'{}',41,'myco',0,NULL);",
   '',
 ].join('\n');
+
+it('requires a recovery disposition for the schema columns that identify physical objects', () => {
+  const db = schemaSqlite();
+  try {
+    const declared = RECOVERY_OBJECT_DISPOSITIONS.map(entry => `${entry.table}.${entry.key}`).sort();
+    const physical = db.query<{ name: string }, []>(`SELECT t.name || '.' || c.name AS name
+      FROM pragma_table_list t, pragma_table_info(t.name) c WHERE t.schema='main' AND t.type='table'
+      AND (c.name IN ('object_key','upload_key','physical') OR c.name GLOB '*_object_key'
+        OR (c.name='key' AND t.name IN ('blobs','backups','backup_publications'))
+        OR (t.name='blob_reservations' AND c.name='reservation_id')
+        OR (t.name='object_store_reconciliation' AND c.name='after_key'))`).all().map(row => row.name).sort();
+    expect(physical).toEqual(declared);
+  } finally { db.close(); }
+});
 
 it('answers the object set the canonical owner reads back, on the pinned schema', async () => {
   // The canonical owner reads a real snapshot, so the oracle holds the current schema and then the very rows the
@@ -130,8 +145,8 @@ it('reads the stored object a blobs row registers, and refuses a row whose mappi
 });
 
 it('reads a schema-41 backups row by the columns the schema declares', () => {
-  const row = "INSERT INTO backups VALUES('b1','backups/b1',1789590000000,56,'{}',41,'myco',0,'cccc');";
-  expect(inventoryObjectOf(row, COLUMNS)).toEqual({ key: 'backups/b1', source: 'backups/b1', bytes: 56, sha256: 'cccc' });
+  const row = "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');";
+  expect(inventoryObjectOf(row, COLUMNS)).toEqual({ key: 'backups/b1.jsonl', source: 'backups/b1.jsonl', bytes: 56, sha256: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' });
   // Without the schema's column order there is nothing to read the row by, and it is refused rather than guessed.
   expect(() => inventoryObjectOf(row, { blobs: COLUMNS.blobs })).toThrow();
 });
@@ -156,8 +171,8 @@ it('refuses replaced bytes of the recorded length, before they reach either read
 it('refuses a relevant row it cannot read rather than losing the object', async () => {
   // A valid export form this reader does not decode, in a field the inventory does not even use.
   const withExpression = EXPORT.replace(
-    "INSERT INTO backups VALUES('b1','backups/b1',1789590000000,56,'{}',41,'myco',0,'cccc');",
-    "INSERT INTO backups VALUES('b1','backups/b1',1789590000000,56,'{' || char(13) || '}',41,'myco',0,'cccc');",
+    "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');",
+    "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{' || char(13) || '}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');",
   );
   const held = await staged(withExpression, 128);
   const step = await run(held);

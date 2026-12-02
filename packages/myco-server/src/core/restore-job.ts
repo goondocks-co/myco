@@ -5,6 +5,7 @@
  * there. One runs at a time. A restore is always finished, failed with its outcome so far, or running with a cursor the
  * tick resumes from.
  */
+import { RESTORE_UPLOAD_PREFIX } from './recovery-objects.js';
 import type { ServerEnv } from './adapters.js';
 import {
   admitRestore, backupArtifact, BackupApplyError, BackupFormatRetiredError, BackupIntegrityError, BackupLineageError, BackupObjectsMissingError,
@@ -45,7 +46,6 @@ const UNIT_BLOB_CALLS = 8;
 const COUNTED_UNITS = 5;
 const UNIT_WALL_MS = 200;
 /** Where an uploaded artifact's bytes are kept while its restore runs. */
-const UPLOAD_PREFIX = 'restores/';
 
 /** Why a restore stopped, by the code the routes and the dashboard name it with. */
 export interface RestoreFailure { code: string; message: string }
@@ -170,7 +170,7 @@ export async function acceptUploadedRestore(env: Pick<ServerEnv, 'db' | 'blobs'>
   const admitted = await admitRestore(env.db, restoreOptions(env, text, request));
   const id = `rs_${crypto.randomUUID()}`;
   const bytes = utf8(text);
-  const key = `${UPLOAD_PREFIX}${id}.jsonl`;
+  const key = `${RESTORE_UPLOAD_PREFIX}${id}.jsonl`;
   const job = await recordJob(env, id, { upload: { key, size: bytes.byteLength } }, request, admitted);
   try {
     await env.blobs.put(key, new Response(bytes).body, { sha256: admitted.hash, httpMetadata: { contentType: 'application/jsonl' } });

@@ -4,6 +4,7 @@
  *
  * Nothing here hand-writes a manifest. What the hosted stages produce is exactly what the consumer is given.
  */
+import type { InventoryObject } from '@myco-server-worker/core/recovery-objects.js';
 import { expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -13,7 +14,7 @@ import {
   type AttemptCheckpoint, type AttemptObject, type AttemptPart, type AttemptState, type ProducerPorts,
   type ScanProgress,
 } from '@myco-server-worker/core/recovery-producer.js';
-import { newInventoryProgress, type InventoryObject, type InventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
+import { newInventoryProgress, type InventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
 import { STAGING_FORMAT, STAGING_MANIFEST_FILE, STAGING_OBJECTS_DIRECTORY } from '@myco-server-worker/core/recovery-staging.js';
 import { tableColumns } from '@myco-server-worker/db/sql-statements.js';
 import { snapshotObjectFacts } from '@myco/server/recovery-bundle.js';
@@ -73,12 +74,22 @@ function checkpoint(initial: Partial<AttemptState>) {
 }
 
 it('completes a staging the materialize command accepts, over a real migrated source', async () => {
-  const fixture = stagingFixture();
+  const contact = new TextEncoder().encode('{"contacts":[{"machine_id":"retired"}]}');
+  const contactKey = `exports/legacy-worker-contacts/${digestOf(contact)}.json`;
+  const upload = new TextEncoder().encode('{"format":"myco-backup/1"}\n');
+  const uploadKey = 'restores/rs_fixture.jsonl';
+  const fixture = stagingFixture(db => {
+    db.run('INSERT INTO legacy_contact_exports VALUES(?,?,1,1)', [contactKey, digestOf(contact)]);
+    db.run(`INSERT INTO restore_jobs(id,upload_key,upload_size,artifact_sha256,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at)
+      VALUES('rs_fixture',?,?,?,'fixture',0,'{}',1,'{}',1,1)`, [uploadKey, upload.byteLength, digestOf(upload)]);
+  });
   try {
     // What the Deployment's own object store holds, and what a recovery must copy out of it.
     const sources: Record<string, Uint8Array> = {
       [`proj_1/${fixture.blobDigest}`]: fixture.bytes,
       [fixture.backupKey]: new TextEncoder().encode(fixture.backupBody),
+      [contactKey]: contact,
+      [uploadKey]: upload,
     };
     // The copy stage is what puts the objects in the staging, so the fixture's own copies go first.
     fs.rmSync(path.join(fixture.staging, STAGING_OBJECTS_DIRECTORY), { recursive: true, force: true });
@@ -178,10 +189,14 @@ it('completes a staging the materialize command accepts, over a real migrated so
     expect(manifest.objects.map((object) => object.key).sort()).toEqual([...facts.keys()].sort());
     for (const object of manifest.objects) {
       const held = facts.get(object.key)!;
-      expect({ key: object.key, bytes: object.bytes }).toEqual({ key: object.key, bytes: held.bytes });
+      expect(object.bytes).toBe(held.bytes ?? sources[object.key]!.byteLength);
       // A row that records a digest is held to it; a row that records none is staged under the digest of its copy.
       if (held.sha256 !== null) expect(object.sha256).toBe(held.sha256);
       else expect(object.sha256).toBe(digestOf(sources[object.key]!));
     }
+    expect(manifest.objects).toContainEqual({ key: contactKey, bytes: contact.byteLength, sha256: digestOf(contact) });
+    expect(manifest.objects).toContainEqual({ key: uploadKey, bytes: upload.byteLength, sha256: digestOf(upload) });
+    fixture.write({ ...manifest, objects: manifest.objects.filter(object => object.key !== uploadKey) });
+    await expect(fixture.materialize(path.join(fixture.root, 'incomplete'))).rejects.toThrow('1 absent');
   } finally { fixture.cleanup(); }
 });

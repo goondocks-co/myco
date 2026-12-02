@@ -51,7 +51,8 @@ interface AttemptRow {
   re_exports: number; sql_bytes: number | null; sql_etag: string | null; upload_id: string | null;
   download_offset: number; reconcile_offset: number; reconciled: number; locator: string; tables: string;
   schema_sha256: string; schema_bytes: number; captured: string; defined: string; scan: string; scan_bytes: string;
-  inventory_started_at: number | null; inventory_parts: number; inventory_bytes: number; inventory_scan: string;
+  inventory_started_at: number | null; inventory_parts: number; inventory_object_coverage_parts: number;
+  inventory_bytes: number; inventory_scan: string;
   inventory_scan_bytes: string; inventory_digest: string | null; database_sha256: string | null;
   database_bytes: number | null; copy_started_at: number | null; completed_at: number | null; admission: string | null;
   hold_token: string | null; last_progress_at: number | null; in_flight: string | null;
@@ -63,9 +64,11 @@ interface ObjectRow {
   key: string; source: string | null; bytes: number; sha256: string | null; staged_sha256: string | null; staged_bytes: number | null;
 }
 
+// The checkpoint's bytes column is non-null. A digest-only catalogue has no database size.
+const DIGEST_ONLY_SIZE = -1;
 const objectOf = (row: ObjectRow): AttemptObject => ({
   // A row recorded before sources were recorded names an object stored under its key.
-  key: row.key, source: row.source ?? row.key, bytes: row.bytes, sha256: row.sha256, stagedSha256: row.staged_sha256, stagedBytes: row.staged_bytes,
+  key: row.key, source: row.source ?? row.key, bytes: row.bytes === DIGEST_ONLY_SIZE ? null : row.bytes, sha256: row.sha256, stagedSha256: row.staged_sha256, stagedBytes: row.staged_bytes,
 });
 
 const COLUMN: Record<keyof AttemptState, string> = {
@@ -88,6 +91,7 @@ const COLUMN: Record<keyof AttemptState, string> = {
 const ADDED_COLUMNS: readonly [string, string][] = [
   ['inventory_started_at', 'INTEGER'],
   ['inventory_parts', 'INTEGER NOT NULL DEFAULT 0'],
+  ['inventory_object_coverage_parts', 'INTEGER NOT NULL DEFAULT 0'],
   ['inventory_bytes', 'INTEGER NOT NULL DEFAULT 0'],
   ['inventory_scan', "TEXT NOT NULL DEFAULT ''"],
   ['inventory_scan_bytes', "TEXT NOT NULL DEFAULT ''"],
@@ -208,7 +212,16 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     return {
       open: () => {
         const row = this.row(`stage IN (${ADVANCING_STAGES_SQL})`);
-        return row === null ? null : stateOf(row);
+        if (row === null) return null;
+        if ((row.stage === 'inventory' || row.stage === 'copy') && row.inventory_parts !== row.inventory_object_coverage_parts) {
+          // Resume inventory only from a cursor that covered this release's required object rows.
+          sql.exec(`UPDATE attempts SET stage = 'inventory', inventory_started_at = NULL, inventory_parts = 0,
+            inventory_object_coverage_parts = 0, inventory_bytes = 0, inventory_scan = '', inventory_scan_bytes = '',
+            inventory_digest = NULL, database_sha256 = NULL, database_bytes = NULL, copy_started_at = NULL, in_flight = NULL
+            WHERE id = ? AND stage = ? AND inventory_parts = ?`, row.id, row.stage, row.inventory_parts);
+          return stateOf(this.row('id = ?', row.id)!);
+        }
+        return stateOf(row);
       },
       update: (id, fields) => {
         const entries = Object.entries(fields) as Array<[keyof AttemptState, AttemptState[keyof AttemptState]]>;
@@ -240,13 +253,13 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
               `INSERT INTO objects (attempt, key, source, bytes, sha256, staged_sha256, staged_bytes, registered)
                  VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)
                  ON CONFLICT (attempt, key) DO UPDATE SET source = excluded.source, bytes = excluded.bytes, sha256 = excluded.sha256`,
-              id, object.key, object.source, object.bytes, object.sha256, progress.parts,
+              id, object.key, object.source, object.bytes ?? DIGEST_ONLY_SIZE, object.sha256, progress.parts,
             );
           }
           sql.exec(
-            `UPDATE attempts SET inventory_parts = ?, inventory_bytes = ?, inventory_scan = ?, inventory_scan_bytes = ?,
+            `UPDATE attempts SET inventory_parts = ?, inventory_object_coverage_parts = ?, inventory_bytes = ?, inventory_scan = ?, inventory_scan_bytes = ?,
                inventory_digest = ?, attempts = 0, error = NULL, in_flight = NULL, last_progress_at = ? WHERE id = ?`,
-            progress.parts, progress.bytes, JSON.stringify(progress.scan), progress.scanBytes,
+            progress.parts, progress.parts, progress.bytes, JSON.stringify(progress.scan), progress.scanBytes,
             JSON.stringify(progress.digest), Date.now(), id,
           );
         });
@@ -334,7 +347,7 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     // An earlier attempt resting unconfirmed is read once more before a new attempt supersedes it,
     // so a manifest that landed late is recorded as the complete staging it is. A read that settles nothing leaves
     // that attempt resting as it was, and never holds the new admission back.
-    const resting = this.row("stage = 'unconfirmed'");
+    const resting = this.row("stage = 'unconfirmed' AND inventory_parts > 0 AND inventory_parts = inventory_object_coverage_parts");
     if (resting !== null) {
       const ports = cloudflareProducerPorts(this.target(JSON.parse(resting.tables) as string[]), this.bucket(), this.env.BUCKET, {
         testRoutes: this.env.HARNESS_LAUNCH_MODE === 'record',

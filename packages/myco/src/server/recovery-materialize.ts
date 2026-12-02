@@ -66,7 +66,7 @@ function assertInventoryCovers(snapshot: string, inventory: Map<string, Recovery
   }
   for (const [key, expected] of registered) {
     const staged = inventory.get(key)!;
-    if (staged.bytes !== expected.bytes) throw new Error(`recovery staging lists ${key} with a different size than its snapshot`);
+    if (expected.bytes !== null && staged.bytes !== expected.bytes) throw new Error(`recovery staging lists ${key} with a different size than its snapshot`);
     if (expected.sha256 !== null && expected.sha256 !== staged.sha256) {
       throw new Error(`recovery staging lists ${key} with a different digest than its snapshot`);
     }

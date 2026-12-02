@@ -1,3 +1,4 @@
+import { RUNNING_RESTORE_UPLOAD } from '../../core/recovery-objects.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { objectJournalSql } from '../storage/object-journal.js';
 import { assertion, commitNamed, first, refusalCode, refused, rows, write, read } from '../index.js';
@@ -59,7 +60,7 @@ const advance = write<[cursor: string, done: number, outcome: string, at: number
     WHERE id=?5 AND revision=?6 AND state='running' RETURNING revision` });
 /** The uploaded artifact's object goes to the release journal while the job still stands where its last pass left it. */
 const releaseUpload = write<[id: string, revision: number, at: number]>({ name: 'restore.releaseUpload', sql:
-  objectJournalSql(`SELECT upload_key,'upload',?3 FROM restore_jobs WHERE id=?1 AND revision=?2 AND state='running' AND upload_key IS NOT NULL`) });
+  objectJournalSql(`SELECT upload_key,'upload',?3 FROM restore_jobs WHERE id=?1 AND revision=?2 AND ${RUNNING_RESTORE_UPLOAD}`) });
 const complete = write<[cursor: string, done: number, outcome: string, at: number, id: string, revision: number], RestoreJobRow>({ name: 'restore.completeJob', sql:
   `UPDATE restore_jobs SET cursor=?1,rows_done=?2,outcome=?3,updated_at=?4,completed_at=?4,failure=NULL,failure_detail=NULL,failed_at=NULL,retries=0,
       state='complete',revision=revision+1

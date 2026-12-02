@@ -16,15 +16,11 @@
  */
 import { SHA256 } from '@stablelib/sha256';
 import { endStatements, feedStatements, newStatementScan, readStatement, type StatementScan } from '../db/sql-statements.js';
-import { blobArtifactKey, snapshotBlobObject } from './blob-objects.js';
+import { RECOVERY_OBJECT_INVENTORY, recoveryObjectColumns, recoveryObjectFromRow, type InventoryObject } from './recovery-objects.js';
 
-/** The tables whose rows name an object an artifact must carry. */
-const INVENTORY_TABLES = ['blobs', 'backups'] as const;
+const INVENTORY_TABLES = RECOVERY_OBJECT_INVENTORY.map(entry => entry.table);
 
 /** One object the export names, in the shape a staging manifest lists. */
-/** An object a snapshot row names: `key` is where an artifact holds it, `source` where the source store holds its bytes. */
-export interface InventoryObject { key: string; source: string; bytes: number; sha256: string | null }
-
 /** How far the inventory has read, and what it has found. Plain data, so a checkpoint carries it. */
 export interface InventoryProgress {
   /** Parts verified, decoded and hashed so far; the pass resumes at this part. */
@@ -204,38 +200,24 @@ export function inventoryObjectOf(
   if (reading.kind === 'unreadable') throw new Unreadable(`a row of ${reading.table} cannot be read`);
   if (reading.kind === 'other') return null;
   const { row } = reading;
-  if (!(INVENTORY_TABLES as readonly string[]).includes(row.table)) return null;
+  const entry = RECOVERY_OBJECT_INVENTORY.find(candidate => candidate.table === row.table);
+  if (entry === undefined) return null;
   const order = row.columns ?? columns[row.table] ?? null;
   if (order === null) throw new Unreadable(`no captured schema names the columns of ${row.table}`);
-  if (order.length !== row.values.length) throw new Unreadable(`a row of ${row.table} names ${row.values.length} of ${order.length} columns`);
-  const at = (name: string) => {
-    const index = order.indexOf(name);
-    return index < 0 ? null : row.values[index] ?? null;
-  };
-  if (row.table === 'blobs') {
-    const project = at('project_id');
-    const key = at('key');
-    const size = at('size');
-    const generation = at('generation');
-    if (project?.kind !== 'text' || key?.kind !== 'text' || size?.kind !== 'integer') {
-      throw new Unreadable('a blobs row does not carry a project, a key and a size');
-    }
-    if (generation !== null && generation.kind !== 'text' && generation.kind !== 'null') throw new Unreadable('a blobs row carries a generation this reader cannot read');
-    let object;
-    try {
-      object = snapshotBlobObject({ project_id: project.text, key: key.text, generation: generation?.kind === 'text' ? generation.text : null });
-    } catch {
-      throw new Unreadable('a blobs row names an object outside the stored grammar');
-    }
-    // A blob is content-addressed: its key is the digest its bytes must hash to.
-    return { key: blobArtifactKey(object.projectId, object.key), source: object.objectKey, bytes: size.integer, sha256: object.key };
+  if (order.length !== row.values.length || !recoveryObjectColumns(entry).required.every(column => order.includes(column))) {
+    throw new Unreadable(`a row of ${row.table} does not name its object columns`);
   }
-  const key = at('key');
-  const size = at('size_bytes');
-  const digest = at('sha256');
-  if (key?.kind !== 'text' || size?.kind !== 'integer') throw new Unreadable('a backups row does not carry a key and a size');
-  if (digest !== null && digest.kind !== 'text' && digest.kind !== 'null') throw new Unreadable('a backups row carries a digest this reader cannot read');
-  return { key: key.text, source: key.text, bytes: size.integer, sha256: digest?.kind === 'text' ? digest.text : null };
+  try {
+    return recoveryObjectFromRow(entry, column => {
+      const value = row.values[order.indexOf(column)];
+      if (value === undefined || value.kind === 'null') return null;
+      if (value.kind === 'text') return value.text;
+      if (value.kind === 'integer') return value.integer;
+      return value;
+    });
+  } catch (error) {
+    throw new Unreadable(error instanceof Error ? error.message : String(error));
+  }
 }
 
 const ordered = (parts: readonly RecordedPart[]): RecordedPart[] => [...parts].sort((left, right) => left.part - right.part);
