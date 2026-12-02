@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { SESSION_PACK_FORMAT } from '../../packages/myco-server/src/constants.js';
 import {
-  decodePart, encodePart, encodeParts, manifestDigest, type SessionPackRow,
+  decodePart, encodePart, manifestDigest, type SessionPackRow,
 } from '../../packages/myco-server/src/core/session-pack-codec.js';
 
 const binding = { project: 'project', session: 'session', generation: 7, revision: 3, pack: 'pack', part: 0 };
@@ -39,7 +39,11 @@ test('counts UTF-8 bytes at the part boundary and isolates an oversized row', as
   const oversized = ['e', 'b', 'tool', 'b', 1, 0, 44, '🐾'.repeat(40)] as const;
   const tail = ['t', 'c', 0, 0] as const;
   const byteCap = Buffer.byteLength(`${header}\n${JSON.stringify(total)}\n${JSON.stringify(entry)}\n`);
-  const parts = await Array.fromAsync(encodeParts(binding, [tail, total, oversized, entry], byteCap));
+  const parts = [
+    (await encodePart(binding, [tail, total, oversized, entry], byteCap))!,
+    (await encodePart({ ...binding, part: 1 }, [tail, oversized], byteCap))!,
+    (await encodePart({ ...binding, part: 2 }, [tail], byteCap))!,
+  ];
   expect(parts.map(part => [part.part, part.firstKey, part.lastKey, part.entryRows, part.totalRows])).toEqual([
     [0, '["a"]', '["a","error","é"]', 1, 1],
     [1, '["b","tool","b"]', '["b","tool","b"]', 1, 0],
@@ -56,7 +60,7 @@ test('counts UTF-8 bytes at the part boundary and isolates an oversized row', as
     expect((await encodePart(expected, decoded.rows, byteCap))?.decodedDigest).toBe(part.decodedDigest);
   }
   expect(decodedRows).toEqual([[total, entry], [oversized], [tail]]);
-  expect(await Array.fromAsync(encodeParts(binding, [total, entry], byteCap - 1))).toHaveLength(2);
+  expect((await encodePart(binding, [total, entry], byteCap - 1))?.lastKey).toBe('["a"]');
   expect(await encodePart(binding, [])).toBeNull();
 });
 

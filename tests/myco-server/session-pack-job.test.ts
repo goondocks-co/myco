@@ -1,5 +1,5 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
-import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
+import { BLOB_RESERVATION_TTL_MS, SESSION_PACK_FORMAT } from '@myco-server-worker/constants.js';
 import { comparePackRows, decodePart, manifestDigest, packRowsDigest, SESSION_PACK_PART_BYTES, type SessionPackRow } from '@myco-server-worker/core/session-pack-codec.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { CONTENT_WALL_MS } from '@myco-server-worker/core/content-budget.js';
@@ -11,7 +11,7 @@ import { prepareDerivedStream } from '@myco-server-worker/core/registered-conten
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { SESSION_PACK_CONTINUE_MS, sessionPacking } from '@myco-server-worker/core/session-pack.js';
 import { packPartAt, packParts } from '@myco-server-worker/db/sessions/session-pack-parts.js';
-import { sessionPacks } from '@myco-server-worker/db/sessions/session-packs.js';
+import { claimSessionPack, sessionPacks } from '@myco-server-worker/db/sessions/session-packs.js';
 import { OBJECT_WALK_QUARANTINE_MS, reconcileStoredObjects } from '@myco-server-worker/db/storage/object-reconciliation.js';
 import { RAW_RETENTION_DEFAULT_DAYS, freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
 import { one } from './helpers/document-publication.js';
@@ -19,7 +19,7 @@ import { documentFileStores } from './helpers/document-stores.js';
 import { claimAt, received, sessionPackFixture } from './helpers/session-pack.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 
-const stores = documentFileStores(9);
+const stores = documentFileStores(14);
 afterAll(() => stores.close());
 const jobAt = claimAt + 1;
 const cap = SESSION_PACK_PART_BYTES / 4096;
@@ -124,21 +124,92 @@ test('a published tool call stales the pack, and retirement records its candidat
       one(db, 'SELECT key FROM blobs WHERE project_id=? AND key=?', key.project_id, part.blob_key)));
     expect(registrations.filter(row => row !== null), target).toEqual([{ key: shared!.blob_key }]);
     expect(await env.blobs.head(physical), target).not.toBeNull();
-    expect(passLog({ kind: 'session_pack_retired', reason: 'write', parts: proofs.length }, log.mock.calls), target).toBe(true);
+    expect(passLog({ kind: 'session_pack_retired', stale_reason: 'write', parts: proofs.length }, log.mock.calls), target).toBe(true);
   } finally { log.mockRestore(); }
 }));
 
 test('a generation change retires a claim, and a changed discovery cursor refuses an otherwise eligible claim', () => stores(async (db, target) => {
-  const { claim, cursor, env } = await sessionPackFixture(db);
-  await sessionPacks.cursorAdvance(db, cursor.revision, cursor);
+  const { claim, cursor, candidate, observed, env } = await sessionPackFixture(db);
+  await sessionPacks.finishReceiptPage(db, cursor, candidate, jobAt);
   expect(await claim(), target).toMatchObject({ status: 'refused', code: 'session_pack_cursor_moved' });
   expect(await packRow(db), target).toBeNull();
-  await sessionPacking(env, jobAt);
+  await claimSessionPack(db, { observed, now: jobAt });
   await db.prepare('UPDATE session_documents SET generation=generation+1').run();
   expect(await packRow(db), target).toMatchObject({ stale: 1, stale_reason: 'generation' });
   await sessionPacking(env, jobAt + 1);
   expect(await packRow(db), target).toBeNull();
   expect(await stateOf(db), target).toMatchObject({ temperature: 'hot', revision: 2 });
+}));
+
+const nextDay = jobAt + 24 * 60 * 60_000;
+const recheckFor = (db: RelationalStore) => one(db, 'SELECT reason,error_code,format_version FROM session_pack_rechecks');
+
+test('idle history is skipped on a later pass while a receipt inserted behind the cursor is still found', () => stores(async (db, target) => {
+  const first = await packThroughJob(db);
+  const cursor = await sessionPacks.state(db);
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    expect(await sessionPacking(first.env, nextDay), target).toEqual({ changed: 0, more: false });
+    const reports = log.mock.calls.map(([line]) => JSON.parse(String(line))).filter(event => event.kind === 'session_pack_pass');
+    expect(reports.reduce((count, report) => count + Number(report.examined), 0), target).toBe(0);
+    expect(reports, target).toEqual([]);
+    expect(await sessionPacks.state(db), target).toEqual(cursor);
+    const late = await sessionPackFixture(db, 'other');
+    expect(await recheckFor(db), target).toMatchObject({ reason: 'receipt' });
+    await sessionPacking(late.env, nextDay + 1);
+    await sessionPacking(late.env, nextDay + 2);
+    expect(await one(db, 'SELECT state FROM session_packs WHERE project_id=?', 'other'), target).toEqual({ state: 'verified' });
+    expect(await sessionPacks.state(db), target).toEqual(cursor);
+  } finally { log.mockRestore(); }
+}));
+
+test('a receipt that arrives inside an advancing page is owed a recheck', () => stores(async (db, target) => {
+  const first = await sessionPackFixture(db);
+  const racing = changingAtStatement(db, 'sessionPacks.receiptPageStands', () => sessionPackFixture(db, 'other'));
+  await sessionPacking({ ...first.env, db: racing.store }, jobAt);
+  expect(await one(db, 'SELECT project_id,reason FROM session_pack_rechecks'), target)
+    .toEqual({ project_id: 'other', reason: 'ineligible' });
+  expect(await sessionPacks.state(db), target).toMatchObject({ cursor_project: 'project' });
+}));
+
+test('a passed-over session is packed once its publication catches up', () => stores(async (db, target) => {
+  const { env } = await sessionPackFixture(db);
+  const row = (await one(db, 'SELECT published_offset FROM transcript_publication'))!;
+  await db.prepare('UPDATE transcript_publication SET published_offset=0').run();
+  await sessionPacking(env, jobAt);
+  expect(await recheckFor(db), target).toMatchObject({ reason: 'ineligible' });
+  expect(await packRow(db), target).toBeNull();
+  const cursor = await sessionPacks.state(db);
+  await db.prepare('UPDATE transcript_publication SET published_offset=?').bind(row.published_offset).run();
+  await sessionPacking(env, nextDay);
+  await sessionPacking(env, nextDay + 1);
+  expect(await packRow(db), target).toMatchObject({ state: 'verified' });
+  expect(await recheckFor(db), target).toBeNull();
+  expect(await sessionPacks.state(db), target).toEqual(cursor);
+}));
+
+test('retirement makes the same idle receipt claimable again', () => stores(async (db, target) => {
+  const { env, pack } = await packThroughJob(db);
+  const cursor = await sessionPacks.state(db);
+  await db.prepare('UPDATE session_turn_totals SET files=files').run();
+  await sessionPacking(env, nextDay);
+  await sessionPacking(env, nextDay + 1);
+  expect(await packRow(db), target).toMatchObject({ state: 'verified', stale: 0 });
+  expect((await packRow(db))?.pack_id, target).not.toBe(pack.pack_id);
+  expect(await sessionPacks.state(db), target).toEqual(cursor);
+}));
+
+test('a defective session stays out of claim for its failed format', () => stores(async (db, target) => {
+  const { env } = await sessionPackFixture(db);
+  await db.prepare('UPDATE session_turn_entries SET n=?').bind(Number.MAX_SAFE_INTEGER + 1).run();
+  await sessionPacking(env, jobAt);
+  await sessionPacking(env, jobAt + 1);
+  await sessionPacking(env, jobAt + 2);
+  expect(await packRow(db), target).toBeNull();
+  expect(await recheckFor(db), target).toEqual({ reason: 'defect', error_code: 'session_pack_unsafe_integer', format_version: SESSION_PACK_FORMAT });
+  const temperature = await stateOf(db);
+  expect(await sessionPacking(env, nextDay), target).toEqual({ changed: 0, more: false });
+  expect(await stateOf(db), target).toEqual(temperature);
 }));
 
 test('an expired wait gives way to material that becomes ready before the abandonment commit', () => stores(async (db, target) => {

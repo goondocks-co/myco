@@ -1,11 +1,12 @@
 import { SESSION_PACK_FORMAT } from '../constants.js';
 import { invalidPackRow, SESSION_PACK_PART_BYTES } from './session-pack-codec.js';
-import { batchGuardRefused, refused } from '../db/index.js';
-import { deferPack, markOldPack, markPackStale, retirePackPage } from '../db/sessions/session-pack-retirement.js';
+import { batchGuardRefused, commit, refused } from '../db/index.js';
+import { deferPack, markOldPack, markPackDefect, markPackStale, retirePackPage } from '../db/sessions/session-pack-retirement.js';
 import {
   claimSessionPack, SESSION_PACK_WORK_PAGE, packCursorMoved, packCutoff, packEligible, packMaterialReady, sessionPacks,
-  recordPackEligibility, sessionPackMoved, sessionPackTokenMissing, type PackCandidate, type SessionPack,
+  recordPackEligibility, sessionPackMoved, sessionPackTokenMissing, type SessionPack,
 } from '../db/sessions/session-packs.js';
+import { duePackRechecks, postponePackRecheck, recordUnattributedPack, RECHECK_PAGE } from '../db/sessions/session-pack-rechecks.js';
 import { transcriptRetentionFact } from '../ingest/retention.js';
 import { emit } from '../telemetry.js';
 import type { ServerEnv } from './adapters.js';
@@ -13,7 +14,6 @@ import { measuredContentEnv, remainingContentBudget } from './content-budget.js'
 import { producePackStep, verifyPackStep } from './session-pack-work.js';
 
 export const SESSION_PACK_CONTINUE_MS = 60_000;
-const REST_MS = 6 * 60 * 60_000;
 const BLOB_CALLS = 24;
 const BLOB_RESERVE = 4;
 const STATEMENT_RESERVE = 24;
@@ -51,7 +51,7 @@ async function advancePack(pass: Pass, initial: SessionPack, cutoff: number | nu
       pack = recorded;
     }
     if (facts.token_id === null) {
-      if (await markPackStale(db, pack, 'abandoned', now) !== null)
+      if (await markPackDefect(db, pack, sessionPackTokenMissing, now) !== null)
         passedBy(pack.project_id, pack.session_id, sessionPackTokenMissing);
       return true;
     }
@@ -79,54 +79,61 @@ async function advancePack(pass: Pass, initial: SessionPack, cutoff: number | nu
       pack = step.pack;
     } catch (error) {
       if (pack.state !== 'producing' || !invalidPackRow(error)) throw error;
-      if (await markPackStale(db, pack, 'abandoned', now) !== null) passedBy(pack.project_id, pack.session_id, error.message);
+      if (await markPackDefect(db, pack, error.message, now) !== null) passedBy(pack.project_id, pack.session_id, error.message);
       return true;
     }
   }
   return true;
 }
 
-const positionOf = (key: PackCandidate) => ({
-  cursor_received: key.last_received_at, cursor_project: key.project_id, cursor_session: key.session_id, rest_until: 0,
-});
+async function recordMissingToken(db: ServerEnv['db'], key: { project_id: string; session_id: string }, now: number) {
+  await commit(db, recordUnattributedPack(key.project_id, key.session_id, now, sessionPackTokenMissing));
+  passedBy(key.project_id, key.session_id, sessionPackTokenMissing);
+}
 
-async function discover(pass: Pass, cutoff: number | null): Promise<boolean> {
+async function recheck(pass: Pass, cutoff: number) {
   const { env: { db }, now } = pass;
-  // A format upgrade visits newer receipts even while new claims are held.
-  const horizon = SESSION_PACK_FORMAT > 1 ? now : cutoff;
-  if (horizon === null) return false;
+  const page = await duePackRechecks(db, now);
+  if (page.length === 0) return { claimed: false, more: false };
+  const facts = await sessionPacks.eligibility(db, page, cutoff);
+  for (const item of page) {
+    if (!pass.admitted()) return { claimed: false, more: true };
+    const observed = facts.find(row => row.project_id === item.project_id && row.session_id === item.session_id)!;
+    pass.examined++;
+    if (packEligible(observed)) {
+      const result = await claimSessionPack(db, { observed, now });
+      if (result.status === 'claimed') return { claimed: true, more: true };
+      if (result.code === sessionPackTokenMissing) {
+        await recordMissingToken(db, item, now);
+        continue;
+      }
+    }
+    await commit(db, postponePackRecheck(item, now));
+  }
+  return { claimed: false, more: page.length === RECHECK_PAGE };
+}
+
+async function discover(pass: Pass, cutoff: number): Promise<boolean> {
+  const { env: { db }, now } = pass;
   const cursor = await sessionPacks.state(db);
   if (cursor === null) throw new Error('session_pack_state_missing');
-  if (cursor.rest_until > now) return false;
-
-  const candidates = await sessionPacks.candidatesAfter(db, cursor, horizon);
-  if (candidates.length === 0) {
-    await sessionPacks.cursorAdvance(db, cursor.revision,
-      { cursor_received: -1, cursor_project: '', cursor_session: '', rest_until: now + REST_MS });
-    return false;
-  }
+  const candidates = await sessionPacks.candidatesAfter(db, cursor, cutoff);
+  if (candidates.length === 0) return false;
 
   const facts = await sessionPacks.eligibility(db, candidates, cutoff);
   for (const candidate of candidates) {
-    const observed = facts.find(row => row.project_id === candidate.project_id && row.session_id === candidate.session_id);
-    if (observed === undefined) throw new Error('session_pack_eligibility_missing');
     if (!pass.admitted()) return true;
+    const observed = facts.find(row => row.project_id === candidate.project_id && row.session_id === candidate.session_id)!;
     pass.examined++;
-    if (observed.old_pack_id !== null) await markOldPack(db, observed.project_id, observed.old_pack_id, now);
     if (!packEligible(observed)) continue;
-    if (observed.token_id === null) {
-      passedBy(observed.project_id, observed.session_id, sessionPackTokenMissing);
-      continue;
-    }
-    // The page may contain eligible sessions after this claim's key.
     const claim = await claimSessionPack(db, { observed, now, cursor, through: candidate });
     if (claim.status === 'refused' && claim.code === sessionPackTokenMissing) {
-      passedBy(observed.project_id, observed.session_id, claim.code);
+      await recordMissingToken(db, candidate, now);
       continue;
     }
     return true;
   }
-  await sessionPacks.cursorAdvance(db, cursor.revision, positionOf(candidates.at(-1)!));
+  await sessionPacks.finishReceiptPage(db, cursor, candidates.at(-1)!, now);
   return true;
 }
 
@@ -147,7 +154,7 @@ async function runPass(pass: Pass) {
       continue;
     }
     pass.retired++;
-    emit({ kind: 'session_pack_retired', reason: result.stale_reason, parts: result.parts });
+    emit({ kind: 'session_pack_retired', stale_reason: result.stale_reason, parts: result.parts });
   }
   for (const pack of work.filter(pack => pack.stale === 0 && pack.format_version === SESSION_PACK_FORMAT)) {
     if (!pass.admitted()) return true;
@@ -157,7 +164,15 @@ async function runPass(pass: Pass) {
     if (!pass.admitted()) return true;
     if (await markOldPack(db, pack.project_id, pack.pack_id, now) !== null) more = true;
   }
-  return !pass.admitted() || await discover(pass, cutoff) || more || work.length === SESSION_PACK_WORK_PAGE;
+  if (!pass.admitted()) return true;
+  for (const pack of await sessionPacks.oldVerified(db)) {
+    if (!pass.admitted()) return true;
+    if (await markOldPack(db, pack.project_id, pack.pack_id, now) !== null) more = true;
+  }
+  if (cutoff === null) return more || work.length === SESSION_PACK_WORK_PAGE;
+  const rechecked = await recheck(pass, cutoff);
+  if (rechecked.claimed || !pass.admitted()) return true;
+  return await discover(pass, cutoff) || rechecked.more || more || work.length === SESSION_PACK_WORK_PAGE;
 }
 
 async function gauges(db: ServerEnv['db']) {
@@ -191,9 +206,11 @@ export async function sessionPacking(env: ServerEnv, now: number, partBytes = SE
     if (refused(error, sessionPackMoved) || refused(error, packCursorMoved) || refused(error, batchGuardRefused)) return true;
     throw error;
   });
-  const observed = await gauges(measured.env.db);
   const { produced, verified, retired, examined } = pass;
-  emit({ kind: 'session_pack_pass', produced, verified, retired, examined, more,
-    ...observed, ...measured.usage, elapsed_ms: Date.now() - started });
+  if (produced + verified + retired + examined > 0) {
+    const observed = await gauges(measured.env.db);
+    emit({ kind: 'session_pack_pass', produced, verified, retired, examined, more,
+      ...observed, ...measured.usage, elapsed_ms: Date.now() - started });
+  }
   return { changed: produced + verified + retired, more, ...(more ? { continueAfterMs: SESSION_PACK_CONTINUE_MS } : {}) };
 }

@@ -48,7 +48,7 @@ const verificationGuards = (pack: SessionPack) => [
   ...(pack.state === 'restored' ? [restoredReady.bind(pack.project_id, pack.session_id, pack.generation)] : []),
 ];
 
-export interface StoredPackPart extends SessionPackPartDirectory {
+interface StoredPackPart extends SessionPackPartDirectory {
   sourceId: string;
   state: 'uploading' | 'stored';
   proved: 0 | 1;

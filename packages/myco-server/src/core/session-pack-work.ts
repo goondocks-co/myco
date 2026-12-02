@@ -97,7 +97,7 @@ export async function producePackStep(work: Work, pack: SessionPack, token: stri
     }
     throw error;
   });
-  if (content === null || !work.admitted()) return { kind: 'paused' };
+  if (content === null) return { kind: 'paused' };
   return { kind: 'progress', pack: await packParts.store(env.db, pack, part, content, now) };
 }
 

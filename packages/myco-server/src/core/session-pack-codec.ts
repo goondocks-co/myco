@@ -115,52 +115,37 @@ export function packRowsDigest(binding: SessionPackBinding, rows: readonly Sessi
   return sha256Hex([headerLine(binding), ...rows.map(row => JSON.stringify(row)), ''].join('\n'));
 }
 
-/** Emits complete parts starting at the supplied part number. The cap includes the header and line endings. */
-export async function* encodeParts(
-  binding: SessionPackBinding, rows: readonly SessionPackRow[], byteCap = SESSION_PACK_PART_BYTES,
-): AsyncGenerator<EncodedPart> {
-  if (!Number.isSafeInteger(byteCap) || byteCap < 1) throw new Error('session_pack_invalid_part_cap');
-  const partBinding = { ...binding };
-  const ordered = [...rows];
-  for (const row of ordered) validateRow(row);
-  ordered.sort(comparePackRows);
-  requireRowOrder(ordered);
-
-  let part = partBinding.part;
-  let start = 0;
-  let header = headerLine(partBinding);
-  while (start < ordered.length) {
-    const lines = [header];
-    let decodedBytes = packHeaderBytes({ ...partBinding, part });
-    let end = start;
-    for (; end < ordered.length; end++) {
-      const line = JSON.stringify(ordered[end]);
-      const size = utf8(line).byteLength + 1;
-      if (end > start && decodedBytes + size > byteCap) break;
-      lines.push(line);
-      decodedBytes += size;
-    }
-    const decoded = utf8(`${lines.join('\n')}\n`);
-    const gzip = new Blob([decoded]).stream().pipeThrough(new CompressionStream('gzip'));
-    const bytes = new Uint8Array(await new Response(gzip).arrayBuffer());
-    yield {
-      ...await describePart(ordered.slice(start, end), decoded),
-      part,
-      blobKey: await sha256HexOf(bytes),
-      storedBytes: bytes.byteLength,
-      bytes,
-    };
-    start = end;
-    if (start < ordered.length) header = headerLine({ ...partBinding, part: ++part });
-  }
-}
-
 /** Encodes the first part. The row counts and last key identify the prefix consumed. */
 export async function encodePart(
   binding: SessionPackBinding, rows: readonly SessionPackRow[], byteCap = SESSION_PACK_PART_BYTES,
 ): Promise<EncodedPart | null> {
-  for await (const part of encodeParts(binding, rows, byteCap)) return part;
-  return null;
+  if (!Number.isSafeInteger(byteCap) || byteCap < 1) throw new Error('session_pack_invalid_part_cap');
+  const ordered = [...rows];
+  for (const row of ordered) validateRow(row);
+  ordered.sort(comparePackRows);
+  requireRowOrder(ordered);
+  let decodedBytes = packHeaderBytes(binding);
+  if (ordered.length === 0) return null;
+
+  const lines = [headerLine(binding)];
+  let end = 0;
+  for (; end < ordered.length; end++) {
+    const line = JSON.stringify(ordered[end]);
+    const size = utf8(line).byteLength + 1;
+    if (end > 0 && decodedBytes + size > byteCap) break;
+    lines.push(line);
+    decodedBytes += size;
+  }
+  const decoded = utf8(`${lines.join('\n')}\n`);
+  const gzip = new Blob([decoded]).stream().pipeThrough(new CompressionStream('gzip'));
+  const bytes = new Uint8Array(await new Response(gzip).arrayBuffer());
+  return {
+    ...await describePart(ordered.slice(0, end), decoded),
+    part: binding.part,
+    blobKey: await sha256HexOf(bytes),
+    storedBytes: bytes.byteLength,
+    bytes,
+  };
 }
 
 /** Decodes one stored part under its expected identity and returns the digest of the original decoded bytes. */
