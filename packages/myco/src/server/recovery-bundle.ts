@@ -1,4 +1,4 @@
-import { eventPayloadFieldSql } from '@myco-server-worker/db/document-tables.js';
+import { eventPayloadFieldSql, isArchivedEventMetadata } from '@myco-server-worker/db/document-tables.js';
 import { RETIRED_BACKUP_TABLES, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -358,13 +358,18 @@ function openSnapshot(file: string, report?: (line: string) => void): Database {
             AND p.digest=a.receipt_key AND p.durable=1) LIMIT 1`).get() !== null) {
         throw new Error('recovery database has an archive bundle without verified body and receipt');
       }
-      if (db.query(`SELECT 1 FROM events e LEFT JOIN archive_bundles a
-          ON a.project_id=e.project_id AND a.id=e.bundle_id
-        WHERE e.payload_format='archived' AND (e.payload <> '{}' OR a.id IS NULL
+      const archivedEvents = db.prepare<{ payload: string; invalid_locator: number | null }, []>(`
+        SELECT e.payload, (a.id IS NULL
           OR a.session_id IS NOT e.session_id OR a.token_id IS NOT e.token_id
-          OR e.bundle_entry < 0 OR e.bundle_entry >= a.entry_count) LIMIT 1`).get() !== null) {
-        throw new Error('recovery database has an archived event without its source bundle');
-      }
+          OR e.bundle_entry < 0 OR e.bundle_entry >= a.entry_count) AS invalid_locator
+        FROM events e LEFT JOIN archive_bundles a ON a.project_id=e.project_id AND a.id=e.bundle_id
+        WHERE e.payload_format='archived'`);
+      try {
+        for (const event of archivedEvents.iterate()) {
+          if (event.invalid_locator) throw new Error('recovery database has an archived event without its source bundle');
+          if (!isArchivedEventMetadata(event.payload)) throw new Error('recovery database has invalid archived event metadata');
+        }
+      } finally { archivedEvents.finalize(); }
       if (db.query(`SELECT 1 FROM raw_archive_refs r WHERE r.disposition = 'archived'
         AND (r.archive_key IS NULL OR r.receipt_key IS NULL OR r.digest IS NOT r.archive_key
           OR NOT EXISTS (SELECT 1 FROM registered_content_proofs p WHERE p.project_id=r.project_id
