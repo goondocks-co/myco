@@ -312,6 +312,7 @@
     "tests/meta/shared-subpath-declarations.test.ts": 432,
     "tests/meta/sign-executable.test.ts": 120,
     "tests/meta/statement-prepare.test.ts": 7903,
+    "tests/meta/table-declarations.test.ts": 5000,
     "tests/meta/temp-dirs-under-tmpdir.test.ts": 351,
     "tests/meta/test-addition-rules.test.ts": 168,
     "tests/meta/test-suite-integrity.test.ts": 315,

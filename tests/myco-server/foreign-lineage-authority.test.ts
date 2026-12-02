@@ -1,3 +1,4 @@
+import { EXPORT_ORDER } from '@myco-server-worker/db/table-declarations.js';
 /**
  * A backup from another Deployment carries that Deployment's people and access. A fork F restoring a post-fork backup
  * of its source A lists A's newly added people without access and lands every one of A's credentials, keys and grants
@@ -6,7 +7,7 @@
  */
 import { restoreStoredBackup } from './helpers/stored-restore.js';
 import { describe, expect, it } from 'bun:test';
-import { BACKUP_TABLES, backupArtifact, createBackup, deploymentId, FOREIGN_AUTHORITY_NOTICE, FOREIGN_AUTHORITY_TABLES, previewRestore } from '@myco-server-worker/core/backup.js';
+import { backupArtifact, createBackup, deploymentId, FOREIGN_AUTHORITY_NOTICE, FOREIGN_AUTHORITY_TABLES, previewRestore } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { authenticateServerMemberToken, releasedRunCredential } from '@myco-server-worker/auth/tokens.js';
 import { authenticateGrant } from '@myco-server-worker/auth/grants.js';
@@ -100,7 +101,7 @@ describe('foreign-lineage restore of people and access', () => {
     const env = sqliteEnv();
     try {
       const columnsOf = (table: string) => env.sqlite.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((column) => column.name);
-      const bearing = BACKUP_TABLES.filter((table) => columnsOf(table).some((column) => ['key_hash', 'token_hash', 'github_id'].includes(column)));
+      const bearing = EXPORT_ORDER.filter((table) => columnsOf(table).some((column) => ['key_hash', 'token_hash', 'github_id'].includes(column)));
       expect([...bearing].sort()).toEqual([...FOREIGN_AUTHORITY_TABLES].sort());
       for (const table of FOREIGN_AUTHORITY_TABLES) expect(columnsOf(table)).toEqual(expect.arrayContaining(['revoked_at', 'revoked_by']));
     } finally { env.sqlite.close(); }

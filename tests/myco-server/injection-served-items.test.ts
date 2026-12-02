@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { BACKUP_FORMAT, BACKUP_TABLES, deploymentId } from '@myco-server-worker/core/backup.js';
+import { BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 import { receiptPlans } from '@myco-server-worker/db/context/served-plans.js';
@@ -43,7 +43,6 @@ describe('receipt plan snapshots', () => {
     const target = sqliteEnv();
     try {
       const tables = ['sessions', 'spore_injections', 'injection_served_items'] as const;
-      expect(BACKUP_TABLES.indexOf('injection_served_items')).toBeGreaterThan(BACKUP_TABLES.indexOf('spore_injections'));
       const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(target.db), schemaVersion: 97,
         createdAt: 2, producer: 'test', counts: Object.fromEntries(tables.map(table => [table, source.sqlite.query(`SELECT * FROM ${table}`).all().length])) };
       const artifact = [header, ...tables.flatMap(table => source.sqlite.query(`SELECT * FROM ${table}`).all().map(row => ({ t: table, r: row })))];

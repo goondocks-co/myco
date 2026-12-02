@@ -4,6 +4,7 @@ import { CHECKED_TABLES_SQL, quickCheckSql } from '@myco-server-worker/db/mainte
 import { type ParityScenario } from '../harness.ts';
 import { event, mcp, owner, untilPublished } from '../clients/requests.ts';
 import { freshSchemaObjects, SCHEMA_OBJECTS_SQL } from '../schema-upgrade.ts';
+import { assertHostedTableCoverage } from '../../helpers/table-declaration-gates.ts';
 import { observe, seededDeployment } from '../upgrade-seed/index.ts';
 
 /**
@@ -27,6 +28,7 @@ export const latestSchemaUpgrade: ParityScenario = {
     const fresh = await freshSchemaObjects();
     const declared = new Set(fresh.map((object) => `${object.type}:${object.name}`));
     expect((await target.sql(SCHEMA_OBJECTS_SQL)).filter((object) => declared.has(`${object.type}:${object.name}`))).toEqual(fresh);
+    if (target.name === 'cloudflare') await assertHostedTableCoverage(target.sql, SCHEMA_STEPS);
     expect(await target.sql('PRAGMA foreign_key_check')).toEqual([]);
     const problems: unknown[] = [];
     for (const { name } of await target.sql(CHECKED_TABLES_SQL)) {

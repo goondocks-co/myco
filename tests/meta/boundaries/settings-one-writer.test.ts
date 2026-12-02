@@ -9,6 +9,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runtimeImportNames, moduleKey } from '../../helpers/import-closure.js';
+import { isDomainTableDeclaration, isPlainTableDeclaration } from '../../helpers/table-declaration-boundary.js';
 
 const SRC = fileURLToPath(new URL('../../../packages/myco-server/src/', import.meta.url)).replace(/\/$/, '');
 const allFiles = (dir: string): string[] =>
@@ -20,6 +21,13 @@ const files = (dir: string): string[] => allFiles(dir).filter((f) => f.endsWith(
 const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
 describe('settings one writer', () => {
+  it('admits table data while refusing imports of writers and embedded statements', () => {
+    const domain = join('db', 'fixture', 'table-declarations.ts');
+    expect(isPlainTableDeclaration(domain, "export const TABLES = [{ table: 'project_capabilities' }];")).toBe(true);
+    expect(isPlainTableDeclaration(domain, "import './writer.js'; export const TABLES = [];")).toBe(false);
+    expect(isPlainTableDeclaration(domain, "export const TABLES = ['DELETE FROM project_capabilities'];")).toBe(false);
+  });
+
   it('keeps db/settings persistence private to the admitted writer', () => {
     const family = `${moduleKey(join(SRC, 'db', 'settings'))}/`;
     const writer = moduleKey(join(SRC, 'core', 'settings.ts'));
@@ -41,11 +49,14 @@ describe('settings one writer', () => {
     ]);
     // The admission SQL other batches read through is shared on purpose: it holds no write.
     const shared = family + 'admission.ts';
+    const declarations = family + 'table-declarations.ts';
+    const plainDeclarations = isPlainTableDeclaration(declarations, readFileSync(declarations, 'utf8'));
     const offenders: string[] = [];
     for (const file of files(SRC)) {
       const from = moduleKey(file);
       for (const target of runtimeImportNames(readFileSync(file, 'utf8'), file).keys()) {
-        if (target.startsWith(family) && target !== shared && !owners.get(target)?.has(from)) offenders.push(`${from} imports ${target}`);
+        if (!target.startsWith(family) || target === shared || target === declarations && plainDeclarations) continue;
+        if (!owners.get(target)?.has(from)) offenders.push(`${from} imports ${target}`);
       }
     }
     expect(offenders).toEqual([]);
@@ -75,9 +86,14 @@ describe('settings one writer', () => {
     const offenders: string[] = [];
     for (const file of files(SRC)) {
       const rel = file.slice(SRC.length + 1);
+      const text = readFileSync(file, 'utf8');
+      if (isDomainTableDeclaration(rel)) {
+        if (!isPlainTableDeclaration(rel, text)) offenders.push(`${rel} must hold literal data and import only types. Move SQL and runtime imports beside their writer.`);
+        continue;
+      }
       if (rel.startsWith(`db${sep}`) && !rel.startsWith(`db${sep}settings${sep}`)) {
         if (!rel.startsWith(`db${sep}schema`)) {
-          const source = stripComments(readFileSync(file, 'utf8'));
+          const source = stripComments(text);
           for (const table of ['setting_revisions', 'deployment_settings', 'deployment_setting_resets', 'project_settings', 'project_capabilities']) {
             if (new RegExp(`\\b${table}\\b`).test(source)) offenders.push(`${rel} names ${table}`);
           }
@@ -88,15 +104,9 @@ describe('settings one writer', () => {
       // Comments are stripped first: the property is about a second WRITER, and a
       // docstring that names a table in prose is not one. Scanning raw source made
       // the gate fire on its own explanation of what it protects.
-      const source = stripComments(readFileSync(file, 'utf8'));
+      const source = stripComments(text);
       for (const [table, owner] of Object.entries(OWNED)) {
         if (rel === owner) continue;
-        // The backup engine's exclusion ledger names these tables to keep them out
-        // of every artifact; only a line that also carries a SQL verb is a writer.
-        if (rel === join('core', 'backup.ts')) {
-          const sqlLines = source.split('\n').filter((l) => new RegExp(`\\b${table}\\b`).test(l) && /\b(INTO|UPDATE|DELETE|SELECT)\b/i.test(l));
-          if (sqlLines.length === 0) continue;
-        }
         if (new RegExp(`\\b${table}\\b`).test(source)) offenders.push(`${rel} names ${table}`);
       }
     }

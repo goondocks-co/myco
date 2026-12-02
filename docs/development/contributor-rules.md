@@ -36,6 +36,18 @@ and `budget: populated schema upgrade`) filtered on both parity targets. Seed a 
 in `tests/parity/upgrade-seed/` if the carry refuses an empty table. A step narrowing CHECK, NOT NULL or UNIQUE
 over older writers' values, or moving data out before dropping a column, needs a test at the release's shape.
 
+### Table declarations
+
+Declare every new storage table in `packages/myco-server/src/db/<domain>/table-declarations.ts` beside its writer.
+Give its primary key in schema order, nature, scope, export disposition and session deletion action. Add a carried
+table to `EXPORT_ORDER` after its parents. An additive restore saves its position in that order. Put paged deletion
+and run-retirement children in `SESSION_DELETION_ORDER` and `RUN_RETIREMENT_ORDER`, respectively. Name each stored
+object reference and any recovery transform. A rebuild names a round-trip case in
+`tests/myco-server/round-trip/cases.ts`. An omitted primary table names what the import loses. When a step drops
+a declared table, move the name to `RETIRED_TABLE_NAMES` with the step's version and its artifact disposition.
+
+Run `npm test -- tests/meta/table-declarations.test.ts` and `npm run typecheck:tests`.
+
 ## Tests and dashboard
 
 `AGENTS.md` owns the test-behavior and budget rules; `npm run check:test-additions` enforces common violations.
