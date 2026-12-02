@@ -81,11 +81,13 @@ export const JOB_BATCH = 500;
 type JobRun = (env: ServerEnv, now: number, state: PowerState, context?: { drainOnly: boolean }) => Promise<number | JobOutcome>;
 
 /** What a draining job answers: rows it changed, and whether work remains for another pass. */
-interface JobOutcome {
+export interface JobOutcome {
   changed: number;
   more: boolean;
   /** Delay before another bounded pass, or the default drain cadence. */
   continueAfterMs?: number;
+  /** The wake allowance stopped the job before it could examine any work. */
+  yielded?: true;
 }
 
 /**
