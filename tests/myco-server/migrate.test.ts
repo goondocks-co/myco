@@ -617,6 +617,8 @@ describe('versioned schema steps', () => {
     writerRows.set('session_temperature', { session_id: 'grammar-session', temperature: 'hot', revision: 1, changed_at: 0 });
     writerRows.set('session_packs', { pack_id: 'grammar-pack', session_id: 'grammar-session', generation: 1, transition_revision: 1, format_version: 1, state: 'producing', created_at: 0, updated_at: 0 });
     writerRows.set('session_pack_parts', { pack_id: 'grammar-pack', part_no: 0, session_id: 'grammar-session', blob_key: 'k', source_id: 's', stored_bytes: 0, decoded_bytes: 0, decoded_digest: 'd', entry_rows: 0, total_rows: 0, first_key: 'a', last_key: 'a', last_owner: 'a', state: 'uploading' });
+    writerRows.set('session_pack_rechecks', { session_id: 'grammar-session', check_at: 0, reason: 'receipt', delay_ms: 0 });
+    writerRows.set('session_pack_failures', { session_id: 'grammar-session', format_version: 1, generation: 1, retry_after: 0 });
     try {
       expect(await ingestEvent(source.db, { projectId: 'proj_1', machineId: 'machine', tokenId: 'capture', now: 1, bodyBytes: 0, writeOrigin: 'server' }, {
         eventId: crypto.randomUUID(), sessionId: 'grammar-session', kind: 'prompt', createdAt: 1, channel: 'cli',
@@ -697,7 +699,7 @@ describe('versioned schema steps', () => {
     }
     expect(checked.sort()).toEqual([
       'telemetry_lineage_reports', 'telemetry_session_changes', 'telemetry_resolutions', 'context_delivery_anchors', 'tool_prompt_links', 'spore_origin_facts', 'spore_origin_counts',
-      'publication_dependencies','session_lifecycle_facts','session_temperature','session_packs','session_pack_parts','session_title_work','session_statistics','session_attachment_counts','context_placement_days','session_user_prompt_firsts','document_locator_repair',
+      'publication_dependencies','session_lifecycle_facts','session_temperature','session_packs','session_pack_parts','session_pack_rechecks','session_pack_failures','session_title_work','session_statistics','session_attachment_counts','context_placement_days','session_user_prompt_firsts','document_locator_repair',
       'document_owners','document_continuations','document_plan_keys','document_metadata_ready','document_metadata_progress',
       'document_transcript_pins','document_group_pins','document_pin_totals','document_failure_contributions','document_failure_totals','document_rebuild_receipts',
       'document_publication_contributions','document_publication_totals','document_publication_ready',
