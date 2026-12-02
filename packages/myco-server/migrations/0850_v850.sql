@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS session_packs(
       decoded_bytes INTEGER NOT NULL DEFAULT 0, stored_bytes INTEGER NOT NULL DEFAULT 0,
       manifest_digest TEXT,
       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, produced_at INTEGER, verified_at INTEGER,
+      CHECK ((stale = 1) = (stale_reason IS NOT NULL)),
       CHECK ((state IN ('produced','verified','restored')) = (manifest_digest IS NOT NULL)),
       PRIMARY KEY(project_id,pack_id)) WITHOUT ROWID;
 
