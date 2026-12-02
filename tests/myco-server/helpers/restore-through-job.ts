@@ -1,6 +1,6 @@
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import type { RestoreOptions, RestoreOutcome } from '@myco-server-worker/core/backup.js';
-import { acceptUploadedRestore, advanceRestore, restoreJobProgress } from '@myco-server-worker/core/restore-job.js';
+import type { RestoreOptions } from '@myco-server-worker/core/backup.js';
+import { acceptUploadedRestore, advanceRestore, restoreJobProgress, type ReadRestoreOutcome } from '@myco-server-worker/core/restore-job.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { restoreDocuments } from '@myco-server-worker/ingest/document-restore.js';
@@ -22,7 +22,7 @@ const RESTORE_OWNER = 'mem_restore_owner';
  * document side a request brings until the job ends. Answers the outcome, or throws the admission's refusal or the
  * failed job's code. The destination's owner asks; one is recorded first when the Deployment has none.
  */
-export async function restoreThroughJob(db: RelationalStore, opts: Omit<RestoreOptions, 'authorization'> & { authorization?: unknown }): Promise<RestoreOutcome> {
+export async function restoreThroughJob(db: RelationalStore, opts: Omit<RestoreOptions, 'authorization'> & { authorization?: unknown }): Promise<ReadRestoreOutcome> {
   const blobs = opts.blobs ?? memoryBlobStore();
   const now = opts.now ?? Date.now();
   const owner = await db.prepare('SELECT member_id FROM deployment_ownership WHERE id = 1').first<{ member_id: string | null }>();

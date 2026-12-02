@@ -43,7 +43,7 @@ function personLine(member: MemberRow, showMachineCount: boolean): string {
 
 export interface PeopleListProps {
   live: MemberRow[];
-  /** People a restore from another server listed without access, until the owner re-admits them. */
+  /** People an import from another server listed without access, until the owner re-admits them. */
   held: MemberRow[];
   removed: MemberRow[];
   viewerId: string | null;
@@ -106,7 +106,7 @@ export function PeopleList({ live, held, removed, viewerId, isAdmin, isOwner, ow
                 <Avatar name={nameOfPerson(member)} />
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="t-body text-ink-2">{nameOfPerson(member)}</span>
-                  <span className="t-small text-muted">From another server’s backup. They can’t sign in until the owner re-admits them.</span>
+                  <span className="t-small text-muted">From another server’s export. They can’t sign in until the owner re-admits them.</span>
                 </div>
                 {isOwner && <Button onClick={() => { setReadmitError(null); actions.changeRole.reset(); setReadmitting(member); }}>Re-admit</Button>}
               </li>

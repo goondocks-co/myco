@@ -9,6 +9,7 @@ import worker from '@myco-server-worker/index.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, asOwnerPost, OWNER_ENV } from './helpers/owner.js';
 import { MAX_BACKUP_BYTES } from '@myco-server-worker/core/backup.js';
+import { EXPORT_TOO_LARGE_WORDS } from '@goondocks/myco-shared/backup-words';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 
 const setup = () => {
@@ -17,13 +18,13 @@ const setup = () => {
 };
 
 describe('the backup routes', () => {
-  it('refuses oversized in-app exports with the operator backup command', async () => {
+  it('refuses an export of an unsupported size, naming the command that backs up a server', async () => {
     const { env, sqlite, bucket, db } = setup();
     sqlite.query('UPDATE projects SET name = ?').run('x'.repeat(2 * 1024 * 1024));
     const response = await worker.fetch(await asOwnerPost(db, '/api/backups', {}), env);
-    const answer = await response.json() as { reason: string };
-    expect(response.status).toBe(400);
-    expect(answer.reason).toContain('myco server backup --to <directory> --target <deployment-target>');
+    const answer = await response.json() as { error: string; message: string };
+    expect([response.status, answer.error]).toEqual([400, 'export_too_large']);
+    expect(answer.message).toStartWith(EXPORT_TOO_LARGE_WORDS);
     expect(bucket.objects.size).toBe(0);
     expect(sqlite.query('SELECT id FROM backups').all()).toEqual([]);
     sqlite.close();
@@ -34,7 +35,7 @@ describe('the backup routes', () => {
     const artifact = '界'.repeat(Math.ceil(MAX_BACKUP_BYTES / 3));
     const res = await worker.fetch(await asOwnerPost(db, '/api/backups/restore-upload', { artifact }), env);
     expect({ status: res.status, body: await res.json() }).toEqual({
-      status: 400, body: { error: 'bad_request', reasonCode: 'invalid_request', reason: 'the artifact is past the byte bound this path serves' },
+      status: 400, body: { error: 'bad_request', reasonCode: 'invalid_request', reason: 'the export is larger than an import accepts' },
     });
     sqlite.close();
   });
@@ -139,6 +140,6 @@ describe('the backup routes', () => {
     const { env, db } = setup();
     const oversized = 'x'.repeat(400 * 1024);
     const res = await worker.fetch(await asOwnerPost(db, '/api/backups/restore-upload', { artifact: oversized }), env);
-    expect({ status: res.status, reason: ((await res.json()) as { reason: string }).reason }).toEqual({ status: 400, reason: 'the artifact is not a backup this server can read' });
+    expect({ status: res.status, reason: ((await res.json()) as { reason: string }).reason }).toEqual({ status: 400, reason: 'the file is not an export this server can read' });
   });
 });

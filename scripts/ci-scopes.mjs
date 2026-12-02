@@ -26,7 +26,7 @@ export const HEAVY_AND_SCALE_SUITES = [
   'tests/myco-server/capture-write-cost.test.ts',
   'tests/myco-server/document-publication-recovery.test.ts',
   'tests/myco-server/document-publish-continuations.test.ts',
-  'tests/myco-server/document-restore-statistics.test.ts',
+  'tests/myco-server/document-import-statistics.test.ts',
   'tests/myco-server/embedding-bounded-cost.test.ts',
   'tests/myco-server/embedding-read-budget.test.ts',
   'tests/myco-server/embedding-running-cost.test.ts',

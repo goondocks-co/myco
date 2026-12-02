@@ -196,6 +196,11 @@ export class DocumentBatch {
     });
   }
 
+  /** Each record this batch changed, by `kind:id`: the owner it was placed on, and the version it merged into, if any. */
+  get placed(): ReadonlyMap<string, { owner: string; held: DocRecord | null }> {
+    return new Map(this.toolChanges.map((change) => [`${change.record.k}:${change.record.id}`, { owner: change.owner, held: change.held }]));
+  }
+
   /** Reads the last page chunk and its continuation. */
   async open(): Promise<void> {
     const reads = this.writer.reads;

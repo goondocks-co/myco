@@ -164,7 +164,7 @@ describe('portable machine identities', () => {
         VALUES('pre-v86',?,1,?,? ,85,'pre-v86',0)`, [key, new TextEncoder().encode(oldArtifact).byteLength, JSON.stringify(header.counts)]);
       expect((await previewRestore(target.db, target.bucket, 'pre-v86'))).toMatchObject({
         tables: { ...expectedSkips, knowledge_release_state: { rows: 2, inserted: 0, skipped: 'retired' } },
-        retiredNotice: "This backup includes older data this version no longer keeps (generated skills, digests, old instructions). It won't be restored.",
+        retiredNotice: "This export includes older data this version no longer keeps (generated skills, digests, old instructions). It won't be imported.",
       });
       for (let repeat = 0; repeat < 2; repeat++) {
         const outcome = await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text: oldArtifact, allowForeignLineage: true });

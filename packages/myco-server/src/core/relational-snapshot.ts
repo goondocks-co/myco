@@ -1,4 +1,4 @@
-import { DASHBOARD_BACKUP_LIMITS } from '@goondocks/myco-shared/backup-words';
+import { DASHBOARD_BACKUP_LIMITS, EXPORT_TOO_LARGE_WORDS } from '@goondocks/myco-shared/backup-words';
 import { isArchivedEventMetadata } from '../db/document-tables.js';
 import type { ContentStore, RelationalStore } from './adapters.js';
 import { bundleContentEnv, readBundleEntry } from './archive-bundle.js';
@@ -14,13 +14,12 @@ export class RelationalSnapshotTooLargeError extends RelationalSnapshotError {
 
 const MAX_RELATIONAL_SNAPSHOT_ROWS = DASHBOARD_BACKUP_LIMITS.rows;
 const MAX_RELATIONAL_SNAPSHOT_BYTES = DASHBOARD_BACKUP_LIMITS.bytes;
-const OPERATOR_BACKUP = 'myco server backup --to <directory> --target <deployment-target>';
 
 export class RelationalSnapshotAdmissionError extends RelationalSnapshotError {
   constructor(readonly rows: number, readonly conservativeBytes: number | null, serializedBytes?: number) {
-    const size = serializedBytes !== undefined ? ` and ${serializedBytes} serialized bytes`
-      : conservativeBytes === null ? '' : ` and at most ${conservativeBytes} conservative bytes`;
-    super(`the additive snapshot needs ${rows} rows${size}; its admission limits are ${MAX_RELATIONAL_SNAPSHOT_ROWS} rows and ${MAX_RELATIONAL_SNAPSHOT_BYTES} bytes. Use ${OPERATOR_BACKUP} for full operator recovery`);
+    const size = serializedBytes !== undefined ? ` and ${serializedBytes} bytes`
+      : conservativeBytes === null ? '' : ` and up to ${conservativeBytes} bytes`;
+    super(`${EXPORT_TOO_LARGE_WORDS} This export would hold ${rows} records${size}.`);
   }
 }
 
