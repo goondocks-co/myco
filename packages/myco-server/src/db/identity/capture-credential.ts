@@ -38,7 +38,9 @@ export async function storedBytes(db: RelationalStore, tokenId: string): Promise
 
 /**
  * What a rotated successor takes over from its predecessor, as SQL: the
- * predecessor's stored-bytes count plus its live blob reservations. An upload
+ * predecessor's stored-bytes count plus its live blob reservations for the
+ * member's own uploads. A reservation the Deployment holds for a body it derived
+ * is never the member's bytes and is not carried. An upload
  * in flight at rotation still registers against the predecessor's row, which
  * nothing reads again, so its bytes are counted once in the lineage by being
  * carried here. A count, never an admission.
@@ -46,5 +48,5 @@ export async function storedBytes(db: RelationalStore, tokenId: string): Promise
 export function carriedBytes(predecessorSlot: string, nowSlot: string): string {
   return `(SELECT bytes_written FROM member_credentials WHERE id=${predecessorSlot})
     +(SELECT COALESCE(SUM(size),0) FROM (SELECT size FROM blob_reservations INDEXED BY idx_blob_reservations_credential
-      WHERE token_id=${predecessorSlot} AND expires_at>${nowSlot} ORDER BY expires_at DESC LIMIT ${CARRIED_RESERVATIONS}))`;
+      WHERE token_id=${predecessorSlot} AND expires_at>${nowSlot} AND authority_kind='member' ORDER BY expires_at DESC LIMIT ${CARRIED_RESERVATIONS}))`;
 }
