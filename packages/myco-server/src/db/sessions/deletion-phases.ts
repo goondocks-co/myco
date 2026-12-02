@@ -3,11 +3,13 @@ import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { DOCUMENT_SESSION_TABLES } from '../document-tables.js';
 import { jsonKeys } from '../ddl.js';
 import { read, write, type Bound, type Statement } from '../index.js';
+import { SESSION_PACK_DELETION_KEYS, SESSION_OWNED_PACK_TABLES } from './session-packs.js';
 
 /** The tables a session's derived rows live in, each carrying `session_id` itself. */
 export const DERIVED_TABLES = [
   'learning_sessions', 'event_refs', 'context_delivery_anchors', 'tool_prompt_links',
   ...DOCUMENT_SESSION_TABLES,
+  ...SESSION_OWNED_PACK_TABLES,
   'archive_bundles', 'raw_archive_refs', 'registered_content_proofs', 'storage_cleanup_queue', 'content_scan_checkpoints',
   'transcripts', 'attachments', 'plans', 'spore_injections', 'session_served_items', 'prompt_context_answers', 'session_injections', 'prompt_identity_conflicts',
   'extraction_acks', 'turn_cards', 'session_artifacts', 'events',
@@ -68,6 +70,7 @@ const SPECS: ReadonlyArray<readonly [table: string, spec: PhaseSpec]> = [
   ['session_title_work', { key: ['project_id', 'session_id', 'mode'] }],
   ['release_work_due', { key: ['project_id', 'session_id'] }],
   ['release_propagation_due', { key: ['project_id', 'session_id'] }],
+  ...SESSION_PACK_DELETION_KEYS.map(([table, key]) => [table, { key }] as const),
   ['session_documents', { key: ['project_id', 'session_id'] }],
   ['session_prompts', { key: ['project_id', 'session_id', 'generation', 'prompt_id'], before: promptsLeaveSpores(3) }],
   ['session_chunks', { key: ['project_id', 'session_id', 'generation', 'chunk_no'] }],

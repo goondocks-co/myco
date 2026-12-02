@@ -690,6 +690,8 @@
     "tests/myco-server/session-lifecycle-facts.test.ts": 12219,
     "tests/myco-server/session-lifecycle.test.ts": 11359,
     "tests/myco-server/session-long.test.ts": 120000,
+    "tests/myco-server/session-pack-eligibility.test.ts": 4500,
+    "tests/myco-server/session-pack.test.ts": 11450,
     "tests/myco-server/session-pages-api.test.ts": 4038,
     "tests/myco-server/session-read-cost.test.ts": 9441,
     "tests/myco-server/session-read-projections.test.ts": 3680,
