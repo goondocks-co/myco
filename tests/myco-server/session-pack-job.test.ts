@@ -92,7 +92,10 @@ test('a published tool call stales the pack, and retirement records its candidat
     await freeOrphanedBlobs(env, aged);
     await reconcileStoredObjects(env, aged);
     await drainObjectReleases(env, aged + OBJECT_WALK_QUARANTINE_MS);
-    for (const part of proofs) expect(await env.blobs.head(blobObjectKey(key.project_id, part.blob_key, part.generation)), target).not.toBeNull();
+    for (const part of proofs) {
+      expect(await one(db, 'SELECT key FROM blobs WHERE project_id=? AND key=?', key.project_id, part.blob_key), target).not.toBeNull();
+      expect(await env.blobs.head(blobObjectKey(key.project_id, part.blob_key, part.generation)), target).not.toBeNull();
+    }
 
 
     const [shared] = proofs;
@@ -117,6 +120,9 @@ test('a published tool call stales the pack, and retirement records its candidat
     const { results } = await db.prepare('SELECT key FROM blob_release_candidates').all<{ key: string }>();
     expect(results.map(row => row.key), target).toEqual(expect.arrayContaining(proofs.map(row => row.blob_key)));
     await drainObjectReleases(env, aged + 2 * OBJECT_WALK_QUARANTINE_MS);
+    const registrations = await Promise.all(proofs.map(part =>
+      one(db, 'SELECT key FROM blobs WHERE project_id=? AND key=?', key.project_id, part.blob_key)));
+    expect(registrations.filter(row => row !== null), target).toEqual([{ key: shared!.blob_key }]);
     expect(await env.blobs.head(physical), target).not.toBeNull();
     expect(passLog({ kind: 'session_pack_retired', reason: 'write', parts: proofs.length }, log.mock.calls), target).toBe(true);
   } finally { log.mockRestore(); }
