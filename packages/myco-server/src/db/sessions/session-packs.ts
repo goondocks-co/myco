@@ -2,7 +2,7 @@ import { PARSER_VERSION, SESSION_PACK_FORMAT } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { observeTranscriptRetention } from '../../ingest/retention.js';
 import { jsonKeys } from '../ddl.js';
-import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
+import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write } from '../index.js';
 import { SETTINGS_REVISION_CONFLICT } from '../meta/settings-observation.js';
 import { sessionMaterialReadySql } from './material.js';
 import { SESSION_PACK_WORK_V1 } from './session-pack-schema.js';
@@ -113,12 +113,11 @@ const recordEligibility = write<[project: string, pack: string, session: string,
 });
 
 /** Starts or clears the durable wait, or abandons an expired wait, against fresh material and the observed policy. */
-export async function recordPackEligibility(db: RelationalStore, pack: SessionPack, observation: {
-  now: number; cutoff: number | null; policy: Bound;
-}): Promise<SessionPack | null> {
-  const { now, cutoff, policy } = observation;
+export async function recordPackEligibility(db: RelationalStore, pack: SessionPack, now: number): Promise<SessionPack | null> {
+  const { fact, guard } = await observeTranscriptRetention(db);
+  const cutoff = fact.state === 'days' ? packCutoff(now, fact.days) : null;
   try {
-    const [, result] = await commit(db, policy, recordEligibility.bind(pack.project_id, pack.pack_id, pack.session_id, pack.generation,
+    const [, result] = await commit(db, guard.assertion, recordEligibility.bind(pack.project_id, pack.pack_id, pack.session_id, pack.generation,
       pack.transition_revision, pack.ineligible_since, cutoff, now, now - SESSION_PACK_ABANDON_MS));
     return result.results[0] ?? null;
   } catch (error) {
