@@ -1,6 +1,6 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
-import { comparePackRows, decodePart, manifestDigest, packRowsDigest, SESSION_PACK_PART_BYTES, type SessionPackRow } from '@myco-server-worker/content/session-pack.js';
+import { comparePackRows, decodePart, manifestDigest, packRowsDigest, SESSION_PACK_PART_BYTES, type SessionPackRow } from '@myco-server-worker/core/session-pack-codec.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { CONTENT_WALL_MS } from '@myco-server-worker/core/content-budget.js';
 import { RAW_RETENTION_JOB, SESSION_PACK_JOB } from '@myco-server-worker/core/jobs.js';
@@ -17,8 +17,9 @@ import { RAW_RETENTION_DEFAULT_DAYS, freeOrphanedBlobs } from '@myco-server-work
 import { one } from './helpers/document-publication.js';
 import { documentFileStores } from './helpers/document-stores.js';
 import { claimAt, received, sessionPackFixture } from './helpers/session-pack.js';
+import { changingAtStatement } from './helpers/store-faults.js';
 
-const stores = documentFileStores(7);
+const stores = documentFileStores(9);
 afterAll(() => stores.close());
 const jobAt = claimAt + 1;
 const cap = SESSION_PACK_PART_BYTES / 4096;
@@ -132,6 +133,31 @@ test('a generation change retires a claim, and a changed discovery cursor refuse
   await sessionPacking(env, jobAt + 1);
   expect(await packRow(db), target).toBeNull();
   expect(await stateOf(db), target).toMatchObject({ temperature: 'hot', revision: 2 });
+}));
+
+test('an expired wait gives way to material that becomes ready before the abandonment commit', () => stores(async (db, target) => {
+  const { env } = await sessionPackFixture(db);
+  const day = 24 * 60 * 60_000;
+  await sessionPacking(env, jobAt);
+  const ready = (await one(db, 'SELECT published_offset FROM transcript_publication'))!.published_offset;
+  const setPublished = (offset: unknown) => db.prepare('UPDATE transcript_publication SET published_offset=?').bind(offset).run();
+  await setPublished(0);
+  const firstHeld = jobAt + 2 * day;
+  await sessionPacking(env, firstHeld);
+  expect(await packRow(db), target).toMatchObject({ state: 'producing', stale: 0, ineligible_since: firstHeld });
+
+  const recovered = changingAtStatement(db, 'sessionPacks.recordEligibility', () => setPublished(ready));
+  await sessionPacking({ ...env, db: recovered.store }, firstHeld + day);
+  expect(await packRow(db), target).toMatchObject({ state: 'verified', stale: 0, ineligible_since: null });
+}));
+
+test('a continuously observed ineligible claim is abandoned after the recorded wait expires', () => stores(async (db, target) => {
+  const { env } = await sessionPackFixture(db);
+  await sessionPacking(env, jobAt);
+  await db.prepare('UPDATE transcript_publication SET published_offset=0').run();
+  await sessionPacking(env, jobAt + 1);
+  await sessionPacking(env, jobAt + 1 + 24 * 60 * 60_000);
+  expect(await packRow(db), target).toMatchObject({ state: 'producing', stale: 1, stale_reason: 'abandoned' });
 }));
 
 test('verification progress refuses a publication that wins after sealing', () => stores(async (db, target) => {

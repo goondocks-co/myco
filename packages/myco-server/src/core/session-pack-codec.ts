@@ -1,7 +1,6 @@
-import { SESSION_PACK_FORMAT } from '../constants.js';
+import { DOCUMENT_CHUNK_BYTES, SESSION_PACK_FORMAT } from '../constants.js';
 import { sha256Hex, sha256HexOf, utf8 } from '../hash.js';
 import { binaryOrder } from '../read/scope.js';
-import { DOCUMENT_CHUNK_BYTES } from './document.js';
 
 export const SESSION_PACK_PART_BYTES = DOCUMENT_CHUNK_BYTES;
 const HEADER_TAG = 'myco-session-pack';

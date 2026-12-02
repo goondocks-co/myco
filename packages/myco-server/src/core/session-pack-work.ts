@@ -4,9 +4,11 @@ import { prepareDerivedStream, readVerifiedContentBytes } from './registered-con
 import {
   decodePart, encodePart, manifestDigest, packHeaderBytes, packRowBytes, packRowsDigest,
   type SessionPackBinding, type SessionPackRow,
-} from '../content/session-pack.js';
+} from './session-pack-codec.js';
 import { packDirectory, packIdentity, packPartAt, packParts, packPartSource, packPartSourceId, packUploadGuard } from '../db/sessions/session-pack-parts.js';
 import { packCursor, packRowsBetween, readPackKey } from '../db/sessions/session-pack-rows.js';
+import { refused } from '../db/index.js';
+import { contentRegistration, contentRegistrationGone } from '../db/storage/content-lifecycle.js';
 import type { SessionPack } from '../db/sessions/session-packs.js';
 
 interface Work {
@@ -27,6 +29,9 @@ type Step =
   | { kind: 'paused' }
   | { kind: 'mismatch'; mismatch: Mismatch };
 
+// A part's full source range must fit a fresh verification pass as well as production.
+const SOURCE_PAGES_PER_PART = 8;
+
 type RowKey = ReturnType<typeof readPackKey>;
 const bodyOf = (bytes: Uint8Array<ArrayBuffer>) => new Blob([bytes]).stream();
 
@@ -39,11 +44,9 @@ async function sourceRows(work: Work, pack: SessionPack, after: RowKey | null, o
   const { binding, cap, through, maxRows } = options;
   const rows: SessionPackRow[] = [];
   let bytes = packHeaderBytes(binding);
-  for (;;) {
-    if (!work.admitted()) {
-      // A new part can be closed at a page boundary. A held part must re-read its exact original range.
-      return cap !== undefined && rows.length > 0 ? rows : null;
-    }
+  for (let pages = 0; ; pages++) {
+    if (!work.admitted()) return null;
+    if (cap !== undefined && pages === SOURCE_PAGES_PER_PART) return rows;
     const page = await packRowsBetween(work.env.db, pack, after, through);
     for (const row of page.rows) {
       const size = packRowBytes(row);
@@ -70,13 +73,16 @@ export async function producePackStep(work: Work, pack: SessionPack, token: stri
     return { kind: 'mismatch', mismatch: { part: pending.part, expectedDigest: pending.decodedDigest,
       storedDigest: null, liveDigest: encoded?.decodedDigest ?? null } };
   }
+  if (!work.admitted()) return { kind: 'paused' };
   if (encoded === null) {
     const directory = await packDirectory(env.db, pack);
     const digest = await manifestDigest(binding, { entryRows: pack.entry_rows, totalRows: pack.total_rows }, directory);
+    if (!work.admitted()) return { kind: 'paused' };
     return { kind: 'produced', pack: await packParts.seal(env.db, pack, digest, now) };
   }
   const source = packPartSource(pack, encoded.part, token);
   const part = await packParts.hold(env.db, pack, encoded);
+  if (part.decodedDigest !== encoded.decodedDigest) return { kind: 'paused' };
   const content = await prepareDerivedStream(env, source, {
     size: part.storedBytes,
     digest: part.blobKey,
@@ -84,7 +90,14 @@ export async function producePackStep(work: Work, pack: SessionPack, token: stri
       if (part.blobKey !== encoded.blobKey) throw new Error('session_pack_registration_missing');
       return bodyOf(encoded.bytes);
     },
-  }, now, packUploadGuard(pack, part));
+  }, now, packUploadGuard(pack, part)).catch(async (error: unknown) => {
+    if (refused(error, contentRegistrationGone)) {
+      const winner = await contentRegistration(env.db, pack.project_id, part.blobKey);
+      if (winner?.size === part.storedBytes) return null;
+    }
+    throw error;
+  });
+  if (content === null) return { kind: 'paused' };
   return { kind: 'progress', pack: await packParts.store(env.db, pack, part, content, now) };
 }
 
@@ -101,6 +114,7 @@ export async function verifyPackStep(work: Work, pack: SessionPack): Promise<Ste
     if (digest !== pack.manifest_digest || trailing.rows.length !== 0) {
       return { kind: 'mismatch', mismatch: { part: null, expectedDigest: pack.manifest_digest, storedDigest: digest, liveDigest: null } };
     }
+    if (!work.admitted()) return { kind: 'paused' };
     await packParts.verify(env.db, pack, now);
     return { kind: 'verified' };
   }
@@ -138,5 +152,6 @@ export async function verifyPackStep(work: Work, pack: SessionPack): Promise<Ste
   if (decodedDigest !== part.decodedDigest || liveDigest !== part.decodedDigest
       || decoded.firstKey !== part.firstKey || decoded.lastKey !== part.lastKey || decoded.decodedBytes !== part.decodedBytes
       || decoded.entryRows !== part.entryRows || decoded.totalRows !== part.totalRows) return mismatch(decodedDigest, liveDigest);
+  if (!work.admitted()) return { kind: 'paused' };
   return { kind: 'progress', pack: await packParts.verifiedPart(env.db, pack, part, now) };
 }

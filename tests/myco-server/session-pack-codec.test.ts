@@ -4,7 +4,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { SESSION_PACK_FORMAT } from '../../packages/myco-server/src/constants.js';
 import {
   decodePart, encodePart, encodeParts, manifestDigest, type SessionPackRow,
-} from '../../packages/myco-server/src/content/session-pack.js';
+} from '../../packages/myco-server/src/core/session-pack-codec.js';
 
 const binding = { project: 'project', session: 'session', generation: 7, revision: 3, pack: 'pack', part: 0 };
 const header = '["myco-session-pack",1,{"project":"project","session":"session","generation":7,"revision":3,"pack":"pack","part":0}]';

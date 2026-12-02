@@ -1,13 +1,12 @@
 import { SESSION_PACK_FORMAT } from '../constants.js';
-import { SESSION_PACK_PART_BYTES } from '../content/session-pack.js';
-import { batchGuardRefused, refused } from '../db/index.js';
-import { sessionPackMoved } from '../db/sessions/session-pack-parts.js';
+import { SESSION_PACK_PART_BYTES } from './session-pack-codec.js';
+import { batchGuardRefused, refused, type Bound } from '../db/index.js';
 import { deferPack, markOldPack, markPackStale, retirePackPage } from '../db/sessions/session-pack-retirement.js';
 import {
   claimSessionPack, SESSION_PACK_WORK_PAGE, packCursorMoved, packCutoff, packEligible, packMaterialReady, sessionPacks,
-  type PackCandidate, type SessionPack,
+  recordPackEligibility, sessionPackMoved, sessionPackTokenMissing, type PackCandidate, type SessionPack,
 } from '../db/sessions/session-packs.js';
-import { transcriptRetentionFact } from '../ingest/retention.js';
+import { observeTranscriptRetention } from '../ingest/retention.js';
 import { emit } from '../telemetry.js';
 import type { ServerEnv } from './adapters.js';
 import { measuredContentEnv, remainingContentBudget } from './content-budget.js';
@@ -15,7 +14,6 @@ import { producePackStep, verifyPackStep } from './session-pack-work.js';
 
 export const SESSION_PACK_CONTINUE_MS = 60_000;
 const REST_MS = 6 * 60 * 60_000;
-const ABANDON_MS = 24 * 60 * 60_000;
 const BLOB_CALLS = 24;
 const BLOB_RESERVE = 4;
 const STATEMENT_RESERVE = 24;
@@ -32,7 +30,7 @@ function passedBy(project: string, session: string, code: string) {
   emit({ kind: 'session_pack_passed_by', project, session, error_code: code });
 }
 
-async function advancePack(pass: Pass, initial: SessionPack, cutoff: number | null) {
+async function advancePack(pass: Pass, initial: SessionPack, cutoff: number | null, policy: Bound) {
   const { env: { db }, now } = pass;
   const [facts] = await sessionPacks.eligibility(db, [initial], cutoff);
   if (facts === undefined || facts.e9 === 0) return false;
@@ -44,16 +42,23 @@ async function advancePack(pass: Pass, initial: SessionPack, cutoff: number | nu
   }
 
   let pack = initial;
-  const producing = pack.state === 'producing';
-  if ((producing || pack.state === 'restored') && (!packMaterialReady(facts) || (producing && !facts.e1))) {
-    if (producing && now - pack.created_at >= ABANDON_MS) return await markPackStale(db, pack, 'abandoned', now) !== null;
+  const ready = packMaterialReady(facts);
+  if (pack.state === 'producing') {
+    const eligible = ready && facts.e1 === 1;
+    if (!eligible || pack.ineligible_since !== null) {
+      const recorded = await recordPackEligibility(db, pack, { now, cutoff, policy });
+      if (recorded === null || recorded.stale === 1) return true;
+      if (recorded.ineligible_since !== null) return false;
+      pack = recorded;
+    }
+    if (facts.token_id === null) {
+      if (await markPackStale(db, pack, 'abandoned', now) !== null)
+        passedBy(pack.project_id, pack.session_id, sessionPackTokenMissing);
+      return true;
+    }
+  } else if (pack.state === 'restored' && !ready) {
     await deferPack(db, pack, now);
     return false;
-  }
-  if (producing && facts.token_id === null) {
-    if (await markPackStale(db, pack, 'abandoned', now) !== null)
-      passedBy(pack.project_id, pack.session_id, 'session_pack_token_missing');
-    return true;
   }
 
   while (pass.admitted()) {
@@ -87,13 +92,15 @@ const positionOf = (key: PackCandidate) => ({
 });
 
 async function discover(pass: Pass, cutoff: number | null): Promise<boolean> {
-  if (cutoff === null) return false;
   const { env: { db }, now } = pass;
+  // A format upgrade visits newer receipts even while new claims are held.
+  const horizon = SESSION_PACK_FORMAT > 1 ? now : cutoff;
+  if (horizon === null) return false;
   const cursor = await sessionPacks.state(db);
   if (cursor === null) throw new Error('session_pack_state_missing');
   if (cursor.rest_until > now) return false;
 
-  const candidates = await sessionPacks.candidatesAfter(db, cursor, cutoff);
+  const candidates = await sessionPacks.candidatesAfter(db, cursor, horizon);
   if (candidates.length === 0) {
     await sessionPacks.cursorAdvance(db, cursor.revision,
       { cursor_received: -1, cursor_project: '', cursor_session: '', rest_until: now + REST_MS });
@@ -109,11 +116,15 @@ async function discover(pass: Pass, cutoff: number | null): Promise<boolean> {
     if (observed.old_pack_id !== null) await markOldPack(db, observed.project_id, observed.old_pack_id, now);
     if (!packEligible(observed)) continue;
     if (observed.token_id === null) {
-      passedBy(observed.project_id, observed.session_id, 'session_pack_token_missing');
+      passedBy(observed.project_id, observed.session_id, sessionPackTokenMissing);
       continue;
     }
     // The page may contain eligible sessions after this claim's key.
-    await claimSessionPack(db, { observed, now, cursor, through: candidate });
+    const claim = await claimSessionPack(db, { observed, now, cursor, through: candidate });
+    if (claim.status === 'refused' && claim.code === sessionPackTokenMissing) {
+      passedBy(observed.project_id, observed.session_id, claim.code);
+      continue;
+    }
     return true;
   }
   await sessionPacks.cursorAdvance(db, cursor.revision, positionOf(candidates.at(-1)!));
@@ -123,7 +134,7 @@ async function discover(pass: Pass, cutoff: number | null): Promise<boolean> {
 async function runPass(pass: Pass) {
   const { env: { db }, now } = pass;
   const work = await sessionPacks.workPage(db);
-  const fact = await transcriptRetentionFact(db);
+  const { fact, guard } = await observeTranscriptRetention(db);
   const cutoff = fact.state === 'days' ? packCutoff(now, fact.days) : null;
   let more = false;
   for (const pack of work.filter(pack => pack.stale === 1)) {
@@ -141,7 +152,7 @@ async function runPass(pass: Pass) {
   }
   for (const pack of work.filter(pack => pack.stale === 0 && pack.format_version === SESSION_PACK_FORMAT)) {
     if (!pass.admitted()) return true;
-    more = await advancePack(pass, pack, cutoff) || more;
+    more = await advancePack(pass, pack, cutoff, guard.assertion) || more;
   }
   for (const pack of work.filter(pack => pack.stale === 0 && pack.format_version < SESSION_PACK_FORMAT)) {
     if (!pass.admitted()) return true;

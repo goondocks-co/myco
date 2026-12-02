@@ -2,8 +2,7 @@ import { BLOB_RESERVATION_TTL_MS, SESSION_PACK_FORMAT } from '../../constants.js
 import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commit, first, write } from '../index.js';
 import { holderReleaseCandidatesSql, RELEASE_PAGE } from '../storage/release-queue.js';
-import { sessionPackMoved } from './session-pack-parts.js';
-import type { SessionPack } from './session-packs.js';
+import { sessionPackMoved, type SessionPack } from './session-packs.js';
 
 type Key = [project: string, pack: string];
 type Reason = 'format' | 'mismatch' | 'abandoned';

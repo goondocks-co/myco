@@ -1,4 +1,4 @@
-import { comparePackRows, packRowKey, type SessionPackRow } from '../../content/session-pack.js';
+import { comparePackRows, packRowKey, type SessionPackRow } from '../../core/session-pack-codec.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import type { SessionPack } from './session-packs.js';
@@ -62,6 +62,7 @@ export async function packRowsBetween(db: RelationalStore, pack: SessionPack, af
   const merged = [...totals.map(total), ...entries.map(entry)].sort(comparePackRows);
   const page = merged.slice(0, PAGE);
   const last = page.at(-1);
-  return { rows: page, next: last === undefined ? null : readPackKey(packRowKey(last)),
-    more: merged.length >= PAGE };
+  const lastKey = last === undefined ? null : packRowKey(last);
+  return { rows: page, next: lastKey === null ? null : readPackKey(lastKey),
+    more: merged.length >= PAGE && lastKey !== JSON.stringify(through) };
 }

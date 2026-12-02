@@ -1,15 +1,15 @@
 import { SESSION_PACK_FORMAT } from '../../constants.js';
-import type { SessionPackIdentity, SessionPackPartDirectory } from '../../content/session-pack.js';
+import type { SessionPackIdentity, SessionPackPartDirectory } from '../../core/session-pack-codec.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { DerivedContentSource, VerifiedContent } from '../../core/registered-content.js';
 import { assertion, commit, commitNamed, first, read, refusalCode, rows, write } from '../index.js';
+import { verifiedContentProofSql } from '../storage/content-source.js';
 import { packCursor, readPackKey } from './session-pack-rows.js';
-import { restoredPackReadySql, type SessionPack } from './session-packs.js';
+import { restoredPackReadySql, sessionPackMoved, type SessionPack } from './session-packs.js';
 
 type PackKey = [project: string, pack: string];
 type Progress = [...PackKey, session: string, state: SessionPack['state'], generation: number, revision: number, parts: number,
   verified: number, owner: string | null, kind: string | null, name: string | null, manifest: string | null];
-export const sessionPackMoved = refusalCode('session_pack_moved');
 const incomplete = refusalCode('session_pack_incomplete');
 
 export const packIdentity = (pack: SessionPack): SessionPackIdentity => ({
@@ -33,6 +33,7 @@ const matchesProgress = (s: string[]) => `EXISTS(SELECT 1 FROM session_packs p J
   WHERE (p.project_id,p.pack_id,p.session_id,p.state,p.generation,p.transition_revision,p.parts,p.verified_parts)=
     (${s.slice(0, 8).join(',')}) AND p.after_owner IS ${s[8]} AND p.after_kind IS ${s[9]} AND p.after_name IS ${s[10]}
     AND p.manifest_digest IS ${s[11]} AND p.stale=0 AND p.format_version=${SESSION_PACK_FORMAT}
+    AND p.ineligible_since IS NULL
     AND t.revision=p.transition_revision AND t.temperature='hot' AND d.generation=p.generation AND ${live('p')})`;
 const numberedProgress = Array.from({ length: 12 }, (_, index) => `?${index + 1}`);
 const continuing = assertion<Progress>({
@@ -54,13 +55,11 @@ export interface StoredPackPart extends SessionPackPartDirectory {
   generation: string | null;
 }
 
-const proofJoin = (part: string, p: string) => `${p}.project_id=${part}.project_id AND ${p}.source_kind='session-pack'
-  AND ${p}.source_id=${part}.source_id AND ${p}.session_id=${part}.session_id
-  AND ${p}.event_id=${part}.source_id AND ${p}.envelope_hash=${part}.source_id
-  AND ${p}.key=${part}.blob_key AND ${p}.digest=${p}.key AND ${p}.size=${part}.stored_bytes AND ${p}.durable=1`;
-const registered = (part: string) => `SELECT p.generation FROM registered_content_proofs p
-  JOIN blobs b ON b.project_id=p.project_id AND b.key=p.key AND b.generation IS p.generation AND b.size=p.size
-  WHERE ${proofJoin(part, 'p')}`;
+const registered = (part: string) => verifiedContentProofSql({
+  project: `${part}.project_id`, kind: "'session-pack'", source: `${part}.source_id`,
+  event: `${part}.source_id`, envelope: `${part}.source_id`, key: `${part}.blob_key`,
+  size: `${part}.stored_bytes`, session: `${part}.session_id`,
+});
 const directory = `q.part_no AS part,q.blob_key AS blobKey,q.stored_bytes AS storedBytes,q.decoded_bytes AS decodedBytes,
   q.decoded_digest AS decodedDigest,q.entry_rows AS entryRows,q.total_rows AS totalRows,q.first_key AS firstKey,q.last_key AS lastKey,
   q.source_id AS sourceId,q.state,EXISTS(${registered('q')}) AS proved,(${registered('q')}) AS generation`;

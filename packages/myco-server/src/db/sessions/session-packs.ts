@@ -2,12 +2,13 @@ import { PARSER_VERSION, SESSION_PACK_FORMAT } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { observeTranscriptRetention } from '../../ingest/retention.js';
 import { jsonKeys } from '../ddl.js';
-import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write } from '../index.js';
+import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
 import { SETTINGS_REVISION_CONFLICT } from '../meta/settings-observation.js';
 import { sessionMaterialReadySql } from './material.js';
 import { SESSION_PACK_WORK_V1 } from './session-pack-schema.js';
 
 const DAY_MS = 86_400_000;
+const SESSION_PACK_ABANDON_MS = DAY_MS;
 const SESSION_PACK_CANDIDATES = 32;
 export const SESSION_PACK_WORK_PAGE = 4;
 
@@ -42,6 +43,7 @@ export interface SessionPack extends Claim, SessionKey {
   manifest_digest: string | null;
   created_at: number;
   updated_at: number;
+  ineligible_since: number | null;
   produced_at: number | null;
   verified_at: number | null;
 }
@@ -78,10 +80,52 @@ export const packCutoff = (now: number, days: number) => now - days * DAY_MS;
 const factsFrom = (keys: string) => `FROM (${keys}) k LEFT JOIN sessions s ON ${owned('s')}
   LEFT JOIN session_documents d ON ${owned('d')}`;
 
+const packReadySql = ({ project, session, generation, cutoff }: {
+  project: string; session: string; generation: string; cutoff?: string;
+}) => {
+  const predicates = facts(cutoff ?? 'NULL');
+  const required = cutoff === undefined ? CONTINUING_FACTS : ['e1', ...CONTINUING_FACTS] as const;
+  return `EXISTS(SELECT 1 ${factsFrom(`SELECT ${project} AS project_id,${session} AS session_id`)}
+    WHERE d.generation=${generation} AND ${required.map(fact => `(${predicates[fact]})`).join(' AND ')})`;
+};
+
 /** The live generation and settlement facts a restored pack must reprove. */
 export const restoredPackReadySql = (project: string, session: string, generation: string) =>
-  `EXISTS(SELECT 1 ${factsFrom(`SELECT ${project} AS project_id,${session} AS session_id`)}
-    WHERE d.generation=${generation} AND ${CONTINUING_FACTS.map(fact => `(${facts('NULL')[fact]})`).join(' AND ')})`;
+  packReadySql({ project, session, generation });
+
+export const sessionPackMoved = refusalCode('session_pack_moved');
+export const sessionPackTokenMissing = refusalCode('session_pack_token_missing');
+
+const currentReady = '(SELECT ready FROM observation)';
+const oldHold = `p.ineligible_since<=?9 AND ${currentReady}=0`;
+const recordEligibility = write<[project: string, pack: string, session: string, generation: number, revision: number,
+  since: number | null, cutoff: number | null, at: number, abandonBefore: number], SessionPack>({
+  name: 'sessionPacks.recordEligibility',
+  sql: `WITH observation AS MATERIALIZED (SELECT ${packReadySql({
+    project: '?1', session: '?3', generation: '?4', cutoff: '?7',
+  })} AS ready)
+    UPDATE session_packs AS p SET ineligible_since=CASE WHEN ${currentReady} THEN NULL ELSE COALESCE(p.ineligible_since,?8) END,
+      updated_at=?8,stale=CASE WHEN ${oldHold} THEN 1 ELSE 0 END,
+      stale_reason=CASE WHEN ${oldHold} THEN 'abandoned' ELSE NULL END
+    WHERE (p.project_id,p.pack_id,p.session_id,p.generation,p.transition_revision)=(?1,?2,?3,?4,?5)
+      AND p.state='producing' AND p.stale=0 AND p.ineligible_since IS ?6 AND p.updated_at<=?8
+      AND NOT EXISTS(SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(?1,?3)) RETURNING *`,
+});
+
+/** Starts or clears the durable wait, or abandons an expired wait, against fresh material and the observed policy. */
+export async function recordPackEligibility(db: RelationalStore, pack: SessionPack, observation: {
+  now: number; cutoff: number | null; policy: Bound;
+}): Promise<SessionPack | null> {
+  const { now, cutoff, policy } = observation;
+  try {
+    const [, result] = await commit(db, policy, recordEligibility.bind(pack.project_id, pack.pack_id, pack.session_id, pack.generation,
+      pack.transition_revision, pack.ineligible_since, cutoff, now, now - SESSION_PACK_ABANDON_MS));
+    return result.results[0] ?? null;
+  } catch (error) {
+    if (refused(error, SETTINGS_REVISION_CONFLICT)) return null;
+    throw error;
+  }
+}
 
 const candidatesAfter = read<[received: number, project: string, session: string, cutoff: number], PackCandidate>({
   name: 'sessionPacks.candidatesAfter',
@@ -102,6 +146,10 @@ const claimEligible = assertion<[project: string, session: string, cutoff: numbe
   name: 'sessionPacks.claimEligible', refusal: ineligible,
   when: `EXISTS(SELECT 1 ${factsFrom('SELECT ?1 AS project_id,?2 AS session_id')}
     WHERE s.last_received_at=?4 AND d.generation=?5 AND ${Object.values(facts('?3')).map(predicate => `(${predicate})`).join(' AND ')})`,
+});
+const hasToken = assertion<[project: string, session: string]>({
+  name: 'sessionPacks.hasToken', refusal: sessionPackTokenMissing,
+  when: 'EXISTS(SELECT 1 FROM sessions WHERE project_id=?1 AND session_id=?2 AND created_by_token_id IS NOT NULL)',
 });
 const claim = write<[project: string, session: string, pack: string, generation: number | null, now: number], Claim>({
   name: 'sessionPacks.claim',
@@ -152,7 +200,7 @@ export const sessionPacks = {
   totals: (db: RelationalStore) => rows(db, totals.bind()),
 };
 
-type ClaimResult = { status: 'claimed'; pack: Claim } | { status: 'refused'; code: typeof ineligible | typeof packCursorMoved };
+type ClaimResult = { status: 'claimed'; pack: Claim } | { status: 'refused'; code: typeof ineligible | typeof packCursorMoved | typeof sessionPackTokenMissing };
 
 /** Claims one observed session and advances discovery in the same transaction. */
 export async function claimSessionPack(db: RelationalStore, input: {
@@ -162,11 +210,14 @@ export async function claimSessionPack(db: RelationalStore, input: {
   const { fact, guard } = await observeTranscriptRetention(db);
   if (fact.state !== 'days') return { status: 'refused', code: ineligible };
   const { project_id: project, session_id: session, last_received_at: received, generation } = observed;
+  if (through.project_id !== project || through.session_id !== session || through.last_received_at !== received)
+    return { status: 'refused', code: ineligible };
   const pack = crypto.randomUUID();
   try {
     const result = await commitNamed(db, {
       eligibility: claimEligible.bind(project, session, packCutoff(now, fact.days), received, generation),
       policy: guard.assertion,
+      attribution: hasToken.bind(project, session),
       cursor: cursorUnchanged.bind(cursor.revision),
       pack: claim.bind(project, session, pack, generation, now),
       position: advance(cursor.revision, { cursor_received: through.last_received_at, cursor_project: through.project_id,
@@ -176,6 +227,7 @@ export async function claimSessionPack(db: RelationalStore, input: {
     return { status: 'claimed', pack: result.pack.results[0]! };
   } catch (error) {
     if (refused(error, ineligible) || refused(error, SETTINGS_REVISION_CONFLICT)) return { status: 'refused', code: ineligible };
+    if (refused(error, sessionPackTokenMissing)) return { status: 'refused', code: sessionPackTokenMissing };
     if (refused(error, packCursorMoved)) return { status: 'refused', code: packCursorMoved };
     throw error;
   }
