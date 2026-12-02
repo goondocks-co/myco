@@ -16,8 +16,7 @@ import { cardWriteStatement, NONE_CARD } from '@myco-server-worker/core/turn-car
 import { sessionProgressStatement } from '@myco-server-worker/db/learning/progress.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { createBackup, backupArtifact } from '@myco-server-worker/core/backup.js';
-import { restoreThroughJob } from './helpers/restore-through-job.js';
-import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
+import { restoreThroughJob, shareBlobs } from './helpers/restore-through-job.js';
 import { asOwner, OWNER_ENV, LINKED_SUB } from './helpers/owner.js';
 import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
@@ -213,13 +212,7 @@ test('summary catch-up resumes on the publisher budget and preserves cards in ba
   });
   await withDocumentStores(async (db, target) => {
     const source = artifacts.get(target)!, blobs = memoryBlobStore();
-    for (const [index, row] of source.rows.entries()) {
-      const generation = uuid(40000 + index), columns = Object.keys(row);
-      const bytes = source.blobs.objects.get(blobObjectKey(String(row.project_id), String(row.key), row.generation as string | null))!;
-      blobs.seed(blobObjectKey(String(row.project_id), String(row.key), generation), bytes);
-      await db.prepare(`INSERT INTO blobs(${columns.join(',')}) VALUES(${columns.map(() => '?').join(',')})`)
-        .bind(...columns.map(column => column === 'generation' ? generation : row[column])).run();
-    }
+    await shareBlobs(db, blobs, source, 40_000);
     await restoreThroughJob(db, { text: source.text, blobs, allowForeignLineage: true, authorization: { kind: 'recovery' } });
     expect(await db.prepare(`SELECT files_edited,myco_calls FROM session_documents WHERE session_id='old'`).first(), target).toEqual({ files_edited: 2, myco_calls: 3 });
     expect(await db.prepare(`SELECT headline FROM turn_cards WHERE turn_key=?`).bind(source.turn).first(), target).toEqual({ headline: 'shipped' });

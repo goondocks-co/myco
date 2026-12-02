@@ -4,7 +4,8 @@ import { acceptUploadedRestore, advanceRestore, restoreJobProgress } from '@myco
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { restoreDocuments } from '@myco-server-worker/ingest/document-restore.js';
-import { memoryBlobStore } from './fixtures.js';
+import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
+import { memoryBlobStore, uuid, type MemoryBlobStore } from './fixtures.js';
 
 /** A restore that ended failed, carrying its named code and words. */
 export class RestoreJobFailed extends Error {
@@ -39,4 +40,13 @@ export async function restoreThroughJob(db: RelationalStore, opts: Omit<RestoreO
   const job = await restoreJobProgress(env, accepted.id);
   if (job?.state !== 'complete') throw new RestoreJobFailed(job?.failure?.code ?? 'restore_not_finished', job?.failure?.message ?? '');
   return job.outcome;
+}
+
+/** Registers each of the source's blob rows in `db` under its own fresh object generation, counted from `base`, holding the same bytes: a Deployment sharing those objects. */
+export async function shareBlobs(db: RelationalStore, blobs: MemoryBlobStore, source: { rows: Record<string, unknown>[]; blobs: MemoryBlobStore }, base: number): Promise<void> {
+  for (const [index, row] of source.rows.entries()) {
+    const generation = uuid(base + index), columns = Object.keys(row);
+    blobs.seed(blobObjectKey(String(row.project_id), String(row.key), generation), source.blobs.objects.get(blobObjectKey(String(row.project_id), String(row.key), row.generation as string | null))!);
+    await db.prepare(`INSERT INTO blobs(${columns.join(',')}) VALUES(${columns.map(() => '?').join(',')})`).bind(...columns.map(column => column === 'generation' ? generation : row[column])).run();
+  }
 }
