@@ -1,6 +1,6 @@
 import { changing, reaching, type SchemaStep } from './schema-step.js';
 import { LAST_SESSION_PACKS, NEXT_SESSION_PACK_INELIGIBILITY, NEXT_SESSION_PACK_RECHECKS, NEXT_SESSION_PACKS } from './schema-vNEXT-session-packs.js';
-import { PACK_VERIFIED_FORMAT_INDEX, sessionPackRecheckSchemaStatements } from './sessions/session-pack-recheck-schema.js';
+import { PACK_RECHECK_INDEX, PACK_VERIFIED_FORMAT_INDEX, sessionPackRecheckSchemaStatements } from './sessions/session-pack-recheck-schema.js';
 import { sessionPackSchemaStatements } from './sessions/session-pack-schema.js';
 
 export const SESSION_PACK_STEPS: readonly SchemaStep[] = [
@@ -27,6 +27,9 @@ export const SESSION_PACK_STEPS: readonly SchemaStep[] = [
     statements: sessionPackRecheckSchemaStatements(),
     reaches: reaching(['sessions', 'session_tombstones', 'session_packs'],
       'Receipts behind the pack cursor and tombstones maintain rechecks. The format lookup finds old verified packs.'),
-    deploymentIndexes: [{ index: PACK_VERIFIED_FORMAT_INDEX, read: 'The pack job finds old formats without walking current packs.' }],
+    deploymentIndexes: [
+      { index: PACK_RECHECK_INDEX, read: 'The pack job takes the oldest due session rechecks across the Deployment.' },
+      { index: PACK_VERIFIED_FORMAT_INDEX, read: 'The pack job finds old formats without walking current packs.' },
+    ],
   },
 ];
