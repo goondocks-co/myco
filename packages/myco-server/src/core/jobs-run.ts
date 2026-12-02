@@ -45,10 +45,9 @@ import { storedSettings } from './settings.js';
 import { releaseRun } from './release.js';
 import { reconcileSearchIndex } from './search-index.js';
 import { searchBlobsDue } from '../db/search/blob-index.js';
-import { jobDispatchesAt, RAW_RETENTION_JOB, SCHEDULE_JOB, SESSION_PACK_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
+import { jobDispatchesAt, RAW_RETENTION_JOB, SCHEDULE_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
 import { runEmbeddingJob } from './embedding/jobs.js';
 import { reclaimFinishedAuthorities } from '../db/identity/authority-retention.js';
-import { sessionPacking } from './session-pack.js';
 import { transcriptRetention } from '../ingest/retention.js';
 import { advanceSessionDeletions } from '../db/sessions/deletion.js';
 import { advanceRereads } from '../db/documents/reread.js';
@@ -315,7 +314,6 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   'session-titling': titleReadySessions,
   'titling-backfill': backfillTitles,
   [RAW_RETENTION_JOB]: transcriptRetention,
-  [SESSION_PACK_JOB]: (env, now) => sessionPacking(env, now),
   'backup-restore': async (env, now) => {
     const pass = await advanceRestore(env, now);
     return { changed: pass.walked, more: pass.more };

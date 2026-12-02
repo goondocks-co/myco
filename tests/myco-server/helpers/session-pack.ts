@@ -22,7 +22,7 @@ export async function sessionPackFixture(db: RelationalStore, project = 'project
   const [candidate] = await sessionPacks.candidatesAfter(db, cursor, received);
   const [observed] = await sessionPacks.eligibility(db, [key], received);
   return {
-    db, key, env, blobs, observed: observed!, cursor,
+    db, key, env, observed: observed!, cursor,
     claim: (now = claimAt) => claimSessionPack(db, { observed: observed!, now, cursor, through: candidate! }),
     append: async () => {
       await capture(user('turn2', 'next prompt') + ran('next') + reply('next reply'), claimAt, new TextEncoder().encode(initial).length);
