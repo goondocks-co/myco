@@ -5,7 +5,7 @@
  * What the checkpoint holds is proven here as plain data; the Durable Object's own storage and the clock's
  * continuation are proven separately under wrangler dev.
  */
-import type { InventoryObject } from '@myco-server-worker/core/recovery-objects.js';
+import type { InventoryObject, RecoveryOmission } from '@myco-server-worker/core/recovery-objects.js';
 import { expect, it } from 'bun:test';
 import { cloudflareProducerPorts, type StagingBucket } from '@myco-server-worker/platform/cloudflare/recovery-export.js';
 import {
@@ -97,7 +97,11 @@ function checkpoint(initial: Partial<AttemptState> = {}) {
         inventoryScanBytes: progress.scanBytes, inventoryDigest: progress.digest,
       });
     },
-    pendingObjects: (_id: number, limit: number) => store.objectRows.filter((held) => held.stagedSha256 === null).slice(0, limit),
+    pendingObjects: (_id: number, limit: number) => store.objectRows.filter((held) => held.stagedSha256 === null && held.omission === undefined).slice(0, limit),
+    recordOmitted: (_id: number, omission: RecoveryOmission) => {
+      const object = store.objectRows.find(held => held.key === omission.key);
+      if (object !== undefined) object.omission = omission.reason;
+    },
     recordCopied: (_id: number, key: string, staged: { sha256: string; bytes: number }) => {
       const held = store.objectRows.find((object) => object.key === key);
       if (held !== undefined) Object.assign(held, { stagedSha256: staged.sha256, stagedBytes: staged.bytes });
@@ -106,6 +110,7 @@ function checkpoint(initial: Partial<AttemptState> = {}) {
     objectCounts: () => ({
       registered: store.objectRows.length,
       staged: store.objectRows.filter((held) => held.stagedSha256 !== null).length,
+      omitted: store.objectRows.filter(held => held.omission !== undefined).length,
     }),
     signedUrl: async () => store.signed,
     setSignedUrl: async (_id: number, url: string | null) => { store.signed = url; },
@@ -191,7 +196,7 @@ it('reads the inventory, copies every object it names, and completes the staging
   expect([state.state.databaseSha256, state.state.databaseBytes]).toEqual([held.sha256, held.bytes.byteLength]);
   // All and only the objects the export's own rows register, each copied once.
   expect(held.calls.copies.sort()).toEqual(Object.keys(OBJECTS).sort());
-  expect(state.objectCounts()).toEqual({ registered: 3, staged: 3 });
+  expect(state.objectCounts()).toEqual({ registered: 3, staged: 3, omitted: 0 });
 
   const manifest = JSON.parse(held.files[STAGING_MANIFEST_FILE]!) as Record<string, unknown>;
   expect(manifest.status).toBe('complete');
@@ -288,7 +293,7 @@ it('republishes the same manifest after an interruption between the write and th
   const manifest = JSON.parse(held.files[STAGING_MANIFEST_FILE]!) as Record<string, unknown>;
   expect(manifest.completedAt).toBe(new Date(1_700_000_000_000).toISOString());
   // A published staging is never lost and never published as a second, different staging.
-  expect(state.objectCounts()).toEqual({ registered: 3, staged: 3 });
+  expect(state.objectCounts()).toEqual({ registered: 3, staged: 3, omitted: 0 });
 });
 
 it('refuses to complete a staging whose admission it cannot read back', async () => {

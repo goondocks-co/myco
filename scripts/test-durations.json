@@ -245,6 +245,7 @@
     "tests/meta/boundaries/retired-settings.test.ts": 293,
     "tests/meta/boundaries/server-capability-readers.test.ts": 179,
     "tests/meta/boundaries/settings-one-writer.test.ts": 1211,
+    "tests/meta/boundaries/stored-object-namespaces.test.ts": 150,
     "tests/meta/boundaries/supervisor-start-boundary.test.ts": 143784,
     "tests/meta/budget-boundaries.test.ts": 171,
     "tests/meta/claude-sibling-lines.test.ts": 8335,

@@ -1,6 +1,6 @@
 import type { ContentStore, ListedObject } from '../../core/adapters.js';
 import { blobObjectName } from '../../core/blob-objects.js';
-import { vectorPageProject } from '../../core/embedding/vector-pages.js';
+import { vectorPageProject } from '../../core/recovery-objects.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { assertion, commitNamed, read, readSet, refusalCode, refused, write } from '../index.js';
 import { blobHeld } from './blob-held.js';

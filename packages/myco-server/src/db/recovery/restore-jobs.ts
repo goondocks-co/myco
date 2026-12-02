@@ -1,4 +1,4 @@
-import { RUNNING_RESTORE_UPLOAD } from '../../core/recovery-objects.js';
+import { RESTORE_UPLOAD_PREFIX, RESTORE_UPLOAD_SUFFIX, RUNNING_RESTORE_UPLOAD } from '../../core/recovery-objects.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { objectJournalSql } from '../storage/object-journal.js';
 import { assertion, commitNamed, first, refusalCode, refused, rows, write, read } from '../index.js';
@@ -49,6 +49,12 @@ const insertJob = write<[id: string, backup: string | null, upload: string | nul
   `INSERT INTO restore_jobs(id,backup_id,upload_key,upload_size,artifact_sha256,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at)
     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11) RETURNING ${COLUMNS}` });
 
+export const FAILED_RESTORE_UPLOAD_SQL = `SELECT 1 AS failed FROM restore_jobs
+  WHERE id=substr(?1,${RESTORE_UPLOAD_PREFIX.length + 1},length(?1)-${RESTORE_UPLOAD_PREFIX.length + RESTORE_UPLOAD_SUFFIX.length})
+    AND upload_key=?1 AND state='failed'`;
+const failedUpload = read<[key: string], { failed: number }>({ name: 'restore.failedUpload', sql: FAILED_RESTORE_UPLOAD_SQL });
+export const restoreUploadFailed = async (db: RelationalStore, key: string): Promise<boolean> =>
+  (await first(db, failedUpload.bind(key)))?.failed === 1;
 const byId = read<[id: string], RestoreJobRow>({ name: 'restore.job', sql: `SELECT ${COLUMNS} FROM restore_jobs WHERE id=?1` });
 const running = read<[], RestoreJobRow>({ name: 'restore.runningJob', sql:
   `SELECT ${COLUMNS} FROM restore_jobs INDEXED BY idx_restore_jobs_running WHERE state='running'` });

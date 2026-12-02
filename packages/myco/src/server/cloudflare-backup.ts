@@ -1,11 +1,12 @@
+import { FAILED_RESTORE_UPLOAD_SQL } from '@myco-server-worker/db/recovery/restore-jobs.js';
 import type { CommandRunner } from './runner.js';
 import fs from 'node:fs';
 import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
-import { D1ExportStartBudget, exportD1, exportResultPath, queryD1, releaseD1Export, releaseKeptD1Export, settleD1Export, type D1ExportOptions } from './cloudflare-d1-export.js';
+import { D1ExportStartBudget, exportD1, exportResultPath, queryD1, queryD1Answer, releaseD1Export, releaseKeptD1Export, settleD1Export, type D1ExportOptions } from './cloudflare-d1-export.js';
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  assertWranglerReady, deploymentRecordPath, cloudflareBlobReader, D1_STATEMENT_TIMEOUT_MS, ensureCommandDir, operatorLogin, queryCloudflareDatabase, runCloudflareStatement,
+  assertWranglerReady, deploymentRecordPath, cloudflareBlobReader, D1_STATEMENT_TIMEOUT_MS, ensureCommandDir, operatorLogin, queryCloudflareDatabase, runCloudflareStatement, CloudflareObjectMissing,
   missingDeploymentRecordMessage, readDeploymentRecord, type CloudflareOptions, type CloudflareFetch, type DeploymentRecord, type OperatorObjectTimeouts, type OperatorNetworkRetry,
 } from './cloudflare.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
@@ -14,7 +15,7 @@ import { HOSTED_RECOVERY_CREDENTIAL_NAMES } from '@myco-server-worker/core/recov
 import { recoveryHoldOf, recoveryHoldSql } from '@myco-server-worker/db/recovery/holds.js';
 import { recoveryConfigurationOf } from './cloudflare-resources.js';
 import {
-  CaptureRefusedBeforeSnapshot, createRecoveryBundle, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
+  CaptureRefusedBeforeSnapshot, createRecoveryBundle, MissingRecoverySourceObject, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
 } from './recovery-bundle.js';
 import { assertRecoverableSchema, buildSnapshotDatabase, exportedTables } from './recovery-snapshot.js';
 import { schemaObjects, SCHEMA_QUERY } from './recovery-schema.js';
@@ -166,6 +167,17 @@ export async function backupCloudflareDeployment(
       releaseD1Export(exportContext);
       return { configuration: { ...recorded }, credentialsRequired: [...HOSTED_RECOVERY_CREDENTIAL_NAMES] };
     },
-    blob: async (blob) => readBlob(blob.source, blob),
+    blob: async (blob) => {
+      try { return await readBlob(blob.source, blob); }
+      catch (error) {
+        if (error instanceof CloudflareObjectMissing) throw new MissingRecoverySourceObject(error.message, { cause: error });
+        throw error;
+      }
+    },
+    restoreFailed: async (key) => {
+      const { results } = await queryD1Answer({ accountId: record.accountId, databaseId, login: operator, fetch: options.fetch, report: options.report,
+        ...options.d1Export }, FAILED_RESTORE_UPLOAD_SQL, [key]);
+      return z.array(z.object({ failed: z.literal(1) })).parse(results).length > 0;
+    },
   }, options.report, options.retry);
 }

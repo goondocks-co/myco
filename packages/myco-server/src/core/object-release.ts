@@ -17,8 +17,7 @@ import { BLOB_RESERVATION_TTL_MS } from '../constants.js';
  *
  * A deletion records what it may have freed as release candidates, in the transaction that removes the rows naming it;
  * a decision then journals what nothing references. While a recovery hold is open nothing registered is journaled: the
- * candidates stay recorded, and a decision after the hold judges them against the rows as they stand then. Unregistered upload bytes are never in a snapshot, so their
- * journal is not held.
+ * candidates stay recorded, and a decision after the hold judges them against the rows as they stand then. The journal also defers deletion of any directly owned object that the recovery catalogue protects.
  */
 import type { BlobStore, ObjectReleaseStore, RelationalStore, ServerEnv } from './adapters.js';
 import { BLOB_REFERENCES, referencedBlobValue, type BlobRef } from './blob-references.js';

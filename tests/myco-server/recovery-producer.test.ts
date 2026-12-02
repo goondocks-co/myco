@@ -3,7 +3,7 @@
  * what it never claims. No provider, no workerd; the runtime behaviour of the checkpoint object and the clock's
  * continuation is proven separately under wrangler dev.
  */
-import type { InventoryObject } from '@myco-server-worker/core/recovery-objects.js';
+import type { InventoryObject, RecoveryOmission } from '@myco-server-worker/core/recovery-objects.js';
 import { expect, it } from 'bun:test';
 import {
   ADVANCING_STAGES, continueAttempt, exportWait, exportWaitBoundMs, freshScan, PRODUCER_LIMITS, TransientProducerFailure,
@@ -58,7 +58,11 @@ function checkpoint(initial: Partial<AttemptState> = {}): AttemptCheckpoint & {
         inventoryScanBytes: progress.scanBytes, inventoryDigest: progress.digest, attempts: 0, error: null,
       });
     },
-    pendingObjects: (_id: number, limit: number) => store.staged.filter((held) => held.stagedSha256 === null).slice(0, limit),
+    pendingObjects: (_id: number, limit: number) => store.staged.filter((held) => held.stagedSha256 === null && held.omission === undefined).slice(0, limit),
+    recordOmitted: (_id: number, omission: RecoveryOmission) => {
+      const object = store.staged.find(held => held.key === omission.key);
+      if (object !== undefined) object.omission = omission.reason;
+    },
     recordCopied: (_id: number, key: string, staged: { sha256: string; bytes: number }) => {
       const held = store.staged.find((object) => object.key === key);
       if (held !== undefined) Object.assign(held, { stagedSha256: staged.sha256, stagedBytes: staged.bytes });
@@ -67,6 +71,7 @@ function checkpoint(initial: Partial<AttemptState> = {}): AttemptCheckpoint & {
     objectCounts: () => ({
       registered: store.staged.length,
       staged: store.staged.filter((held) => held.stagedSha256 !== null).length,
+      omitted: store.staged.filter(held => held.omission !== undefined).length,
     }),
     signedUrl: async () => store.signed,
     setSignedUrl: async (_id: number, url: string | null) => { store.signed = url; },

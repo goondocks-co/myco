@@ -10,7 +10,10 @@ export {
   STAGING_FORMAT, STAGING_MANIFEST_FILE, STAGING_OBJECTS_DIRECTORY, STAGING_SCHEMA_FILE, STAGING_SQL_FILE,
   type RecoveryFingerprint, type RecoveryStagingObject,
 } from '@myco-server-worker/core/recovery-staging.js';
+import { RECOVERY_OMISSION_REASONS } from '@myco-server-worker/core/recovery-objects.js';
 import { STAGING_FORMAT } from '@myco-server-worker/core/recovery-staging.js';
+
+export const recoveryOmissionSchema = z.object({ key: z.string().min(1), reason: z.enum(RECOVERY_OMISSION_REASONS) });
 
 export const fingerprintSchema = z.object({ sha256: z.string().regex(BLOB_KEY_GRAMMAR), bytes: z.number().int().nonnegative() });
 
@@ -34,8 +37,12 @@ export const stagingManifestSchema = z.object({
   configuration: z.record(z.string(), z.unknown()),
   credentialsRequired: z.array(z.string()),
   objects: z.array(stagingObjectSchema),
+  uncopiedObjects: z.array(recoveryOmissionSchema).optional(),
 }).superRefine((value, ctx) => {
   if (value.status === 'complete' && value.completedAt === undefined) ctx.addIssue({ code: 'custom', message: 'staging completion time is missing' });
+  for (const omission of value.uncopiedObjects ?? []) {
+    if (omission.reason === 'legacy_unrecorded') ctx.addIssue({ code: 'custom', message: `invalid staged omission for ${omission.key}` });
+  }
   if (new Set(value.objects.map((object) => object.key)).size !== value.objects.length) {
     ctx.addIssue({ code: 'custom', message: 'staging inventory repeats an object key' });
   }
@@ -55,6 +62,9 @@ export function stagingIdentity(manifest: RecoveryStagingManifest): string {
     manifest.exportBookmark ?? null, manifest.configuration, manifest.credentialsRequired,
     [...manifest.objects].sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
       .map((object) => [object.key, object.bytes, object.sha256]),
+    ...(manifest.uncopiedObjects === undefined ? [] : [
+      [...manifest.uncopiedObjects].sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0).map(({ key, reason }) => [key, reason]),
+    ]),
   ]);
   return createHash('sha256').update(canonical).digest('hex');
 }

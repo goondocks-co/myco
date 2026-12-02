@@ -15,7 +15,6 @@ import {
 } from '@myco-server-worker/core/recovery-inventory.js';
 import { tableColumns } from '@myco-server-worker/db/sql-statements.js';
 import { snapshotObjectFacts } from '@myco/server/recovery-bundle.js';
-import { RECOVERY_OBJECT_DISPOSITIONS } from '@myco-server-worker/core/recovery-objects.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 
 const digestOf = async (bytes: Uint8Array): Promise<string> => {
@@ -69,18 +68,11 @@ const EXPORT = [
   '',
 ].join('\n');
 
-it('requires a recovery disposition for the schema columns that identify physical objects', () => {
-  const db = schemaSqlite();
-  try {
-    const declared = RECOVERY_OBJECT_DISPOSITIONS.map(entry => `${entry.table}.${entry.key}`).sort();
-    const physical = db.query<{ name: string }, []>(`SELECT t.name || '.' || c.name AS name
-      FROM pragma_table_list t, pragma_table_info(t.name) c WHERE t.schema='main' AND t.type='table'
-      AND (c.name IN ('object_key','upload_key','physical') OR c.name GLOB '*_object_key'
-        OR (c.name='key' AND t.name IN ('blobs','backups','backup_publications'))
-        OR (t.name='blob_reservations' AND c.name='reservation_id')
-        OR (t.name='object_store_reconciliation' AND c.name='after_key'))`).all().map(row => row.name).sort();
-    expect(physical).toEqual(declared);
-  } finally { db.close(); }
+it('ignores terminal restore rows with unrelated expressions before decoding their values', () => {
+  const insert = (state: string) => `INSERT INTO restore_jobs (state,upload_key,upload_size,artifact_sha256,failure_detail)
+    VALUES ('${state}','restores/rs_fixture.jsonl',4,'${'f'.repeat(64)}','failed' || char(13) || 'upload');`;
+  expect(inventoryObjectOf(insert('failed'), {})).toBeNull();
+  expect(() => inventoryObjectOf(insert('running'), {})).toThrow('cannot be read');
 });
 
 it('answers the object set the canonical owner reads back, on the pinned schema', async () => {

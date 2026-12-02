@@ -37,6 +37,7 @@ function checkpoint(initial: Partial<AttemptState>): AttemptCheckpoint & { state
     // These stages end at the inventory hand-off, so the objects an inventory would register are never asked for.
     recordInventory: () => { throw new Error('the schema stages read no inventory'); },
     pendingObjects: () => [],
+    recordOmitted: () => { throw new Error('the schema stages omit no object'); },
     recordCopied: () => { throw new Error('the schema stages copy no object'); },
     objects: () => [],
     objectCounts: () => ({ registered: 0, staged: 0 }),

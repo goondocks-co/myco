@@ -14,13 +14,14 @@ import type { BlobStore } from '@myco-server-worker/core/adapters.js';
 import { BLOB_KEY_GRAMMAR } from '@myco-server-worker/ingest/kinds.js';
 import {
   BACKUP_KEY_PREFIX, RECOVERY_OBJECT_INVENTORY, matchesInventoryObject, objectEligibilitySql, recoveryObjectColumns, recoveryObjectFromRow,
-  type InventoryObject, type RecoveryObjectInventory,
+  classifyRecoveryAbsence, recordMissingRecoveryObject, recoveryOmissions, reportRecoveryOmission,
+  type InventoryObject, type RecoveryObjectInventory, type RecoveryOmission,
 } from '@myco-server-worker/core/recovery-objects.js';
 import { RECOVERY_CREDENTIAL_NAMES, recordedFleet } from '@myco-server-worker/core/recovery-staging.js';
 import { atomicWriteFileSync, syncDirectoryForDurability as syncDirectory } from '@myco/utils/atomic-write.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { refusedAccountCode, transientReadFailure } from './object-read.js';
-import { fingerprintSchema, STAGING_FORMAT } from './recovery-contract.js';
+import { fingerprintSchema, recoveryOmissionSchema, STAGING_FORMAT } from './recovery-contract.js';
 import { quoteIdentifier } from './recovery-schema.js';
 import { recoveryBundleInventory } from './recovery-bundle-inventory.js';
 import { reportRecoveryPackClosure } from './recovery-pack-closure.js';
@@ -54,7 +55,7 @@ const manifestFields = {
 const manifestSchema = z.discriminatedUnion('format', [
   z.object({ ...manifestFields, format: z.literal('myco-recovery/1') }),
   // The manifest's backupObjects field carries receipts for all objects stored outside the blob register.
-  z.object({ ...manifestFields, format: z.literal('myco-recovery/2'), backupObjects: z.array(blobSchema) }),
+  z.object({ ...manifestFields, format: z.literal('myco-recovery/2'), backupObjects: z.array(blobSchema), uncopiedObjects: z.array(recoveryOmissionSchema).optional() }),
 ]).superRefine((value, ctx) => {
   if (value.status !== 'snapshot' && value.snapshot === undefined) ctx.addIssue({ code: 'custom', message: 'recovery snapshot is missing' });
   if (value.status === 'complete' && value.completedAt === undefined) ctx.addIssue({ code: 'custom', message: 'recovery completion time is missing' });
@@ -64,7 +65,7 @@ export type RecoverySource = z.infer<typeof sourceSchema>;
 export type RecoveryBlob = z.infer<typeof blobSchema>;
 /** An object as a source adapter reads it: its artifact key, and the key its source store holds its bytes under. */
 export type RecoverySourceObject = InventoryObject;
-export type RecoverySnapshot = Pick<z.infer<typeof snapshotSchema>, 'configuration' | 'credentialsRequired'>;
+export type RecoverySnapshot = Pick<z.infer<typeof snapshotSchema>, 'configuration' | 'credentialsRequired'> & { uncopiedObjects?: RecoveryOmission[] };
 export type RecoveryManifest = z.infer<typeof manifestSchema>;
 
 /**
@@ -167,6 +168,8 @@ export function snapshotObjectFacts(file: string, report?: (line: string) => voi
   } finally { db.close(); }
 }
 
+export class MissingRecoverySourceObject extends Error {}
+
 export interface RecoveryAdapter {
   source: RecoverySource;
   /**
@@ -174,8 +177,9 @@ export interface RecoveryAdapter {
    * recovery hold `holdToken` names (null for a source that keeps none).
    */
   snapshot(databasePath: string, workDir: string, holdToken?: string | null): Promise<RecoverySnapshot>;
-  /** Stream a registered blob or catalogued backup from this source, read at its `source` key, or throw on absence. */
-  blob(object: RecoverySourceObject, workDir: string): Promise<ReadableStream>;
+  /** Stream an object at its source key. Null answers a confirmed absence. */
+  blob(object: RecoverySourceObject, workDir: string): Promise<ReadableStream | null>;
+  restoreFailed?(objectKey: string): Promise<boolean>;
   /**
    * This source's recovery hold, where the source keeps one. A backup protects every object its snapshot names by
    * opening a hold before the snapshot and releasing it when the artifact completes: while it is open, the source
@@ -912,13 +916,16 @@ async function writeRecoveryBundle(
     if (seed !== undefined && manifest?.snapshot !== undefined
       && (JSON.stringify(manifest.snapshot) !== JSON.stringify(seed.snapshot)
         || JSON.stringify(manifest.format === 'myco-recovery/2' ? manifest.backupObjects : [])
-          !== JSON.stringify(seed.format === 'myco-recovery/2' ? seed.backupObjects : []))) {
+          !== JSON.stringify(seed.format === 'myco-recovery/2' ? seed.backupObjects : [])
+        || (manifest.format === 'myco-recovery/2' && manifest.uncopiedObjects !== undefined
+          && JSON.stringify(manifest.uncopiedObjects) !== JSON.stringify(seed.format === 'myco-recovery/2' ? seed.uncopiedObjects ?? [] : [])))) {
       throw new Error('recovery copy belongs to a different source snapshot');
     }
     if (manifest === null) {
       manifest = { format: 'myco-recovery/2', source: sourceSchema.parse(adapter.source), startedAt: new Date().toISOString(), status: 'snapshot',
         backupObjects: seed?.format === 'myco-recovery/2' ? [...seed.backupObjects] : [],
-        ...(seed === undefined ? {} : { snapshot: seed.snapshot }) };
+        ...(seed === undefined ? {} : { snapshot: seed.snapshot }),
+        uncopiedObjects: seed?.format === 'myco-recovery/2' ? seed.uncopiedObjects : undefined };
       writeManifest(root, manifest);
     }
     const databasePath = path.join(root, DATABASE_FILE);
@@ -951,7 +958,9 @@ async function writeRecoveryBundle(
       syncFile(incoming);
       fs.renameSync(incoming, databasePath);
       syncFile(databasePath);
-      manifest = { ...manifest, status: 'content', snapshot };
+      manifest = manifest.format === 'myco-recovery/2'
+        ? { ...manifest, status: 'content', snapshot, uncopiedObjects: captured.uncopiedObjects ?? manifest.uncopiedObjects ?? [] }
+        : { ...manifest, status: 'content', snapshot };
       writeManifest(root, manifest);
     }
     const snapshot = manifest.snapshot!;
@@ -982,10 +991,13 @@ async function writeRecoveryBundle(
         for (let attempt = 1; ; attempt += 1) {
           let body: ReturnType<typeof readerKept> | undefined;
           try {
-            body = readerKept(await adapter.blob(blob, workDir));
+            const source = await adapter.blob(blob, workDir);
+            if (source === null) throw new MissingRecoverySourceObject(`source Deployment is missing recovery object ${blob.key}`);
+            body = readerKept(source);
             return await store.put(blob.key, body.stream, blob.sha256 === null ? undefined : { sha256: blob.sha256 });
           } catch (error) {
             await body?.end(error);
+            if (error instanceof MissingRecoverySourceObject) throw error;
             if (!transientReadFailure(error) || attempt >= bound.attempts) {
               const tries = attempt === 1 ? '' : ` after ${attempt} attempts`;
               throw new Error(`recovery object ${blob.key} was not stored${tries}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
@@ -1019,7 +1031,7 @@ async function writeRecoveryBundle(
       };
       const objects = directObjects(db);
       const expected = new Map(objects.map(object => [object.key, object]));
-      if (expected.size !== objects.length) throw new Error('recovery backup coverage has duplicate catalogued keys');
+      if (expected.size !== objects.length) throw new Error('recovery object coverage has duplicate catalogued keys');
       const backups = objects.filter(object => object.key.startsWith(BACKUP_KEY_PREFIX));
       const receipts = manifest.format === 'myco-recovery/2' ? new Map(manifest.backupObjects.map(receipt => [receipt.key, receipt])) : null;
       if (receipts !== null && manifest.format === 'myco-recovery/2') {
@@ -1027,10 +1039,8 @@ async function writeRecoveryBundle(
           || [...receipts].some(([key, receipt]) => {
             const object = expected.get(key);
             return object === undefined || !matchesInventoryObject(object, receipt);
-          })
-          || (complete && receipts.size !== expected.size)) {
-          const missing = complete ? objects.find(object => !receipts.has(object.key)) : undefined;
-          throw new Error(`recovery backup coverage does not match its database${missing ? `: missing ${missing.key}` : ''}`);
+          })) {
+          throw new Error('recovery object coverage does not match its database');
         }
         const undigested = backups.filter(object => object.sha256 === null).length;
         if (undigested > 0) {
@@ -1045,16 +1055,38 @@ async function writeRecoveryBundle(
       }
       await verifyCopiedBundleEntries(db,store);
       if (manifest.format === 'myco-recovery/2' && receipts !== null) {
-        for (const [index, expected] of objects.entries()) {
-          const receipt = receipts.get(expected.key);
-          const label = expected.key.startsWith(BACKUP_KEY_PREFIX) ? 'catalogued backup' : 'stored object';
-          const copied = await copyObject(receipt === undefined ? expected : { ...expected, ...receipt },
-            `Copying ${label} ${index + 1} of ${objects.length}`);
-          if (receipt === undefined) {
-            manifest.backupObjects.push(copied);
+        const omissions = new Map(recoveryOmissions(expected, new Set(receipts.keys()), manifest.uncopiedObjects, complete)
+          .map(omission => [omission.key, omission]));
+        for (const [index, object] of objects.entries()) {
+          const omitted = omissions.get(object.key);
+          if (omitted !== undefined) {
+            if (seed === undefined) report(reportRecoveryOmission(omitted));
+            continue;
+          }
+          const receipt = receipts.get(object.key);
+          const label = object.key.startsWith(BACKUP_KEY_PREFIX) ? 'catalogued backup' : 'stored object';
+          try {
+            const copied = await copyObject(receipt === undefined ? object : { ...object, ...receipt },
+              `Copying ${label} ${index + 1} of ${objects.length}`);
+            if (receipt === undefined) {
+              manifest.backupObjects.push(copied);
+              writeManifest(root, manifest);
+            }
+          } catch (error) {
+            if (!(error instanceof MissingRecoverySourceObject) || receipt !== undefined) throw error;
+            const reason = await classifyRecoveryAbsence(object.key, adapter.restoreFailed);
+            if (reason === null) throw error;
+            const omission = { key: object.key, reason };
+            omissions.set(object.key, omission);
+            manifest.uncopiedObjects = [...omissions.values()];
             writeManifest(root, manifest);
+            recordMissingRecoveryObject(omission);
+            report(reportRecoveryOmission(omission));
           }
         }
+        manifest = { ...manifest, uncopiedObjects: complete && manifest.uncopiedObjects === undefined && omissions.size === 0
+          ? undefined : [...omissions.values()] };
+
       }
     } finally { db.close(); }
     fs.rmSync(workDir, { recursive: true, force: true });

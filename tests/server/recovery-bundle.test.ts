@@ -7,6 +7,7 @@ import { Database } from 'bun:sqlite';
 import { backupSnapshot, createBackup } from '@myco-server-worker/core/backup.js';
 import { acceptUploadedRestore, advanceRestore, stopRestore } from '@myco-server-worker/core/restore-job.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
+import { restoreUploadFailed } from '@myco-server-worker/db/recovery/restore-jobs.js';
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { pruneWorkerContacts, recordWorkerContact, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { sessionPacking } from '@myco-server-worker/core/session-pack.js';
@@ -130,6 +131,18 @@ describe('verified recovery artifacts', () => {
       expect(await f.source.bucket.head(key)).toBeNull();
       fs.unlinkSync(file);
       await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
+      const missing = (object: Parameters<RecoveryAdapter['blob']>[0], workDir: string) =>
+        object.key === key ? Promise.resolve(null) : f.adapter.blob(object, workDir);
+      const snapshot = (file: string) => {
+        fs.copyFileSync(path.join(f.destination, 'myco.sqlite'), file);
+        return Promise.resolve({ configuration: {}, credentialsRequired: [] });
+      };
+      await expect(createRecoveryBundle(path.join(f.root, 'running-upload'), { ...f.adapter, snapshot, blob: missing }))
+        .rejects.toThrow(key);
+      const accepted = await createRecoveryBundle(path.join(f.root, 'failed-upload'), {
+        ...f.adapter, snapshot, blob: missing, restoreFailed: key => restoreUploadFailed(f.source.db, key),
+      });
+      expect(accepted).toMatchObject({ status: 'complete', uncopiedObjects: [{ key, reason: 'restore_ended' }] });
     } finally { f.cleanup(); }
   });
 
@@ -151,6 +164,21 @@ describe('verified recovery artifacts', () => {
       expect(fs.readFileSync(file, 'utf8')).toBe(text);
       fs.unlinkSync(file);
       await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
+
+      const { uncopiedObjects: _newReceipt, ...legacy } = f.manifest();
+      legacy.backupObjects = [];
+      fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify(legacy));
+      const copied = await copyRecoveryBundle(f.destination, path.join(f.root, 'legacy-copy'));
+      expect(copied).toMatchObject({ uncopiedObjects: [{ key, reason: 'legacy_unrecorded' }] });
+
+      const missing = path.join(f.root, 'missing-export');
+      const reports: string[] = [];
+      await createRecoveryBundle(missing, { ...f.adapter, blob: (object, into) =>
+        object.key === key ? Promise.resolve(null) : f.adapter.blob(object, into) });
+      expect(await verifyRecoveryBundle(missing, line => reports.push(line))).toMatchObject({
+        status: 'complete', uncopiedObjects: [{ key, reason: 'source_missing' }],
+      });
+      expect(reports).toContainEqual(expect.stringContaining(key));
     } finally { f.cleanup(); }
   });
   it('reports a missing pack proof during recovery and omits and retires the pack during portable backup', async () => {
@@ -383,7 +411,7 @@ describe('verified recovery artifacts', () => {
       for (const backupObjects of [[], [{ ...saved.backupObjects[0], key: '../outside' }],
         [...saved.backupObjects, ...saved.backupObjects]]) {
         fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify({ ...saved, backupObjects }));
-        await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('backup coverage');
+        await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('object coverage');
       }
     } finally { f.cleanup(); }
   });
@@ -423,8 +451,8 @@ describe('verified recovery artifacts', () => {
       saved.backupObjects = [{ key: backup.key, bytes: backup.bytes, sha256: digestOf(substitute) }];
       fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify(saved));
       f.bodies.clear();
-      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow('recovery backup coverage does not match its database');
-      await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('recovery backup coverage does not match its database');
+      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow('recovery object coverage does not match its database');
+      await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('recovery object coverage does not match its database');
       expect(fs.readFileSync(file, 'utf8')).toBe(substitute);
       expect(f.manifest()).toEqual(saved);
     } finally { f.cleanup(); }

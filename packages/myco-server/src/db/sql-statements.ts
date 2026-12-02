@@ -419,30 +419,40 @@ type StatementReading =
   | { kind: 'unreadable'; table: string }
   | { kind: 'other' };
 
-export function readStatement(statement: string, tables: readonly string[] = []): StatementReading {
-  const row = insertedRow(statement);
-  if (row !== null) return { kind: 'row', row };
-  // Comments and whitespace are stripped by the same reader that strips them everywhere else.
+type RowSelection = (row: { table: string; columns: string[] | null; read: (index: number) => SqlValue | null }) => boolean;
+
+export function readStatement(statement: string, tables: readonly string[] = [], select?: RowSelection): StatementReading {
   const sql = significantStatement(statement).replace(/;\s*$/, '');
   const form = INSERT_FORM.exec(sql);
   if (form === null) return { kind: 'other' };
   const named = identifierAt(sql, form[0].length);
   if (named === null || named.qualified) return { kind: 'other' };
+  const formRow = insertedRowForm(sql, named.name, form[0].length);
+  if (formRow !== null) {
+    if (select !== undefined && !select({ table: named.name, columns: formRow.columns,
+      read: index => sqlValue(formRow.members[index] ?? '') })) return { kind: 'other' };
+    const row = literalRow(named.name, formRow);
+    if (row !== null) return { kind: 'row', row };
+  }
   return tables.includes(named.name) ? { kind: 'unreadable', table: named.name } : { kind: 'other' };
 }
 
-/**
- * The row one complete `INSERT` statement carries, or null for any other statement. A statement whose form or whose
- * values this reader does not accept answers null rather than a guess, so a caller refuses instead of inventing a
- * row: nothing else in the Worker reads a SQL literal.
- */
+type InsertedRowForm = { columns: string[] | null; members: string[] };
+
+function literalRow(table: string, row: InsertedRowForm): InsertedRow | null {
+  const values = row.members.map(sqlValue);
+  if (values.some(value => value === null)) return null;
+  return { table, columns: row.columns, values: values as SqlValue[] };
+}
+
+/** The row one complete statement carries when each value is a supported literal. */
 export function insertedRow(statement: string): InsertedRow | null {
-  const sql = significantStatement(statement).replace(/;\s*$/, '');
-  const form = INSERT_FORM.exec(sql);
-  if (form === null) return null;
-  const named = identifierAt(sql, form[0].length);
-  if (named === null || named.qualified) return null;
-  let at = sql.indexOf(named.name, form[0].length) + named.name.length;
+  const reading = readStatement(statement);
+  return reading.kind === 'row' ? reading.row : null;
+}
+
+function insertedRowForm(sql: string, table: string, from: number): InsertedRowForm | null {
+  let at = sql.indexOf(table, from) + table.length;
   while (at < sql.length && /[\s"`\]]/.test(sql[at]!)) at += 1;
   let columns: string[] | null = null;
   if (sql[at] === '(') {
@@ -459,13 +469,9 @@ export function insertedRow(statement: string): InsertedRow | null {
   while (at < sql.length && /\s/.test(sql[at]!)) at += 1;
   const list = bracketed(sql, at);
   if (list === null) return null;
-  const values = list.members.map(sqlValue);
-  if (values.some((value) => value === null)) return null;
   // One row per statement: a multi-row insert is a form this reader does not accept.
-  let after = list.after;
-  while (after < sql.length && /\s/.test(sql[after]!)) after += 1;
-  if (after !== sql.length) return null;
-  return { table: named.name, columns, values: values as SqlValue[] };
+  if (sql.slice(list.after).trim() !== '') return null;
+  return { columns, members: list.members };
 }
 
 /**

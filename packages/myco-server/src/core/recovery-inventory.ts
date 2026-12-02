@@ -195,7 +195,14 @@ function splitCharacters(bytes: Uint8Array): { text: string; tail: Uint8Array } 
 export function inventoryObjectOf(
   statement: string, columns: Readonly<Record<string, readonly string[]>>,
 ): InventoryObject | null {
-  const reading = readStatement(statement, [...INVENTORY_TABLES]);
+  const reading = readStatement(statement, INVENTORY_TABLES, ({ table, columns: stated, read }) => {
+    const entry = RECOVERY_OBJECT_INVENTORY.find(candidate => candidate.table === table);
+    if (entry?.disposition !== 'carry' || entry.only === undefined) return true;
+    const order = stated ?? columns[table];
+    const state = read(order?.indexOf(entry.only.column) ?? -1);
+    const key = read(order?.indexOf(entry.key) ?? -1);
+    return !(state?.kind === 'text' && state.text !== entry.only.value) && key?.kind !== 'null';
+  });
   // A row of an inventory table this reader cannot read is not a statement to pass over.
   if (reading.kind === 'unreadable') throw new Unreadable(`a row of ${reading.table} cannot be read`);
   if (reading.kind === 'other') return null;

@@ -4,7 +4,7 @@
  *
  * Nothing here hand-writes a manifest. What the hosted stages produce is exactly what the consumer is given.
  */
-import type { InventoryObject } from '@myco-server-worker/core/recovery-objects.js';
+import type { InventoryObject, RecoveryOmission } from '@myco-server-worker/core/recovery-objects.js';
 import { expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -57,7 +57,11 @@ function checkpoint(initial: Partial<AttemptState>) {
         inventoryScanBytes: progress.scanBytes, inventoryDigest: progress.digest,
       });
     },
-    pendingObjects: (_id: number, limit: number) => store.rows.filter((held) => held.stagedSha256 === null).slice(0, limit),
+    pendingObjects: (_id: number, limit: number) => store.rows.filter((held) => held.stagedSha256 === null && held.omission === undefined).slice(0, limit),
+    recordOmitted: (_id: number, omission: RecoveryOmission) => {
+      const object = store.rows.find(held => held.key === omission.key);
+      if (object !== undefined) object.omission = omission.reason;
+    },
     recordCopied: (_id: number, key: string, staged: { sha256: string; bytes: number }) => {
       const held = store.rows.find((object) => object.key === key);
       if (held !== undefined) Object.assign(held, { stagedSha256: staged.sha256, stagedBytes: staged.bytes });
@@ -66,6 +70,7 @@ function checkpoint(initial: Partial<AttemptState>) {
     objectCounts: () => ({
       registered: store.rows.length,
       staged: store.rows.filter((held) => held.stagedSha256 !== null).length,
+      omitted: store.rows.filter(held => held.omission !== undefined).length,
     }),
     signedUrl: async () => null,
     setSignedUrl: async () => {},
@@ -88,7 +93,6 @@ it('completes a staging the materialize command accepts, over a real migrated so
     const sources: Record<string, Uint8Array> = {
       [`proj_1/${fixture.blobDigest}`]: fixture.bytes,
       [fixture.backupKey]: new TextEncoder().encode(fixture.backupBody),
-      [contactKey]: contact,
       [uploadKey]: upload,
     };
     // The copy stage is what puts the objects in the staging, so the fixture's own copies go first.
@@ -175,7 +179,7 @@ it('completes a staging the materialize command accepts, over a real migrated so
 
     // The inventory the export's own rows name is the object set the canonical snapshot reader registers.
     const manifest = JSON.parse(fs.readFileSync(path.join(fixture.staging, STAGING_MANIFEST_FILE), 'utf8')) as {
-      status: string; database: { sha256: string; bytes: number }; objects: Array<{ key: string; bytes: number; sha256: string }>;
+      status: string; uncopiedObjects?: unknown; database: { sha256: string; bytes: number }; objects: Array<{ key: string; bytes: number; sha256: string }>;
     };
     expect(manifest.status).toBe('complete');
     expect(manifest.database).toEqual({ sha256: digestOf(staged), bytes: staged.byteLength });
@@ -186,7 +190,7 @@ it('completes a staging the materialize command accepts, over a real migrated so
 
     // The object set the materialized snapshot registers is exactly what the manifest listed.
     const facts = snapshotObjectFacts(path.join(fixture.destination, 'myco.sqlite'));
-    expect(manifest.objects.map((object) => object.key).sort()).toEqual([...facts.keys()].sort());
+    expect(manifest.objects.map((object) => object.key).sort()).toEqual([...facts.keys()].filter(key => key !== contactKey).sort());
     for (const object of manifest.objects) {
       const held = facts.get(object.key)!;
       expect(object.bytes).toBe(held.bytes ?? sources[object.key]!.byteLength);
@@ -194,9 +198,17 @@ it('completes a staging the materialize command accepts, over a real migrated so
       if (held.sha256 !== null) expect(object.sha256).toBe(held.sha256);
       else expect(object.sha256).toBe(digestOf(sources[object.key]!));
     }
-    expect(manifest.objects).toContainEqual({ key: contactKey, bytes: contact.byteLength, sha256: digestOf(contact) });
+    expect(manifest.uncopiedObjects).toEqual([{ key: contactKey, reason: 'source_missing' }]);
     expect(manifest.objects).toContainEqual({ key: uploadKey, bytes: upload.byteLength, sha256: digestOf(upload) });
     fixture.write({ ...manifest, objects: manifest.objects.filter(object => object.key !== uploadKey) });
-    await expect(fixture.materialize(path.join(fixture.root, 'incomplete'))).rejects.toThrow('1 absent');
+    await expect(fixture.materialize(path.join(fixture.root, 'incomplete'))).rejects.toThrow(uploadKey);
+    const missingUpload = manifest.objects.filter(object => object.key !== uploadKey);
+    fixture.write({ ...manifest, objects: missingUpload, uncopiedObjects: [{ key: uploadKey, reason: 'legacy_unrecorded' }] });
+    await expect(fixture.materialize(path.join(fixture.root, 'false-legacy'))).rejects.toThrow('invalid staged omission');
+    const { uncopiedObjects: _newReceipt, ...legacy } = manifest;
+    fixture.write({ ...legacy, objects: legacy.objects.filter(object => object.key !== uploadKey && object.key !== contactKey) });
+    expect(await fixture.materialize(path.join(fixture.root, 'legacy'))).toMatchObject({ status: 'complete', uncopiedObjects: [
+      { key: uploadKey, reason: 'legacy_unrecorded' }, { key: contactKey, reason: 'legacy_unrecorded' },
+    ] });
   } finally { fixture.cleanup(); }
 });
