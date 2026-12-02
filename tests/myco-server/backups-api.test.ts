@@ -118,7 +118,7 @@ describe('the backup routes', () => {
     changed[changed.indexOf(0x7b) + 1] ^= 0x20;
     bucket.objects.set(backup.key, { ...original, bytes: changed });
 
-    const message = `the stored backup artifact ${backup.id} does not match the SHA-256 digest recorded when it was created; it was not previewed, restored or downloaded`;
+    const message = `the stored export ${backup.id} does not match the SHA-256 digest recorded when it was created; it was not previewed, imported or downloaded`;
     for (const request of [
       await asOwnerPost(db, `/api/backups/${backup.id}/restore-preview`, {}),
       await asOwnerPost(db, `/api/backups/${backup.id}/restore`, {}),

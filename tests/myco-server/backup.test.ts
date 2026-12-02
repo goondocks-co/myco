@@ -333,7 +333,7 @@ describe('stored artifact integrity', () => {
     bucket.objects.set(backup.key, { ...original, bytes: sameLengthChange(original.bytes) });
 
     await expect(previewRestore(db, bucket, backup.id)).rejects.toThrow(BackupIntegrityError);
-    await expect(restoreStoredBackup(db, bucket, { authorization: { kind: 'recovery' }, id: backup.id })).rejects.toThrow(`the stored backup artifact ${backup.id} does not match the SHA-256 digest recorded when it was created`);
+    await expect(restoreStoredBackup(db, bucket, { authorization: { kind: 'recovery' }, id: backup.id })).rejects.toThrow(`the stored export ${backup.id} does not match the SHA-256 digest recorded when it was created`);
     await expect(backupArtifact(db, bucket, backup.id)).rejects.toThrow(BackupIntegrityError);
     expect(sqlite.query(`SELECT verification_state, verification_detail FROM backups WHERE id = ?`).get(backup.id)).toEqual({ verification_state: 'failed', verification_detail: 'sha256' });
     expect(sqlite.query(`SELECT COUNT(*) AS n FROM sessions`).get()).toEqual({ n: 0 });

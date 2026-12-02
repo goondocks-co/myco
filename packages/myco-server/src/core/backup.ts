@@ -259,7 +259,7 @@ export function assertBackupSize(text: string, previousBytes = 0): number {
 }
 export class BackupIntegrityError extends Error {
   constructor(readonly id: string, evidence: 'size' | 'sha256') {
-    super(`the stored backup artifact ${id} does not match the ${evidence === 'sha256' ? 'SHA-256 digest' : 'size'} recorded when it was created; it was not previewed, restored or downloaded`);
+    super(`the stored export ${id} does not match the ${evidence === 'sha256' ? 'SHA-256 digest' : 'size'} recorded when it was created; it was not previewed, imported or downloaded`);
     this.name = 'BackupIntegrityError';
   }
 }

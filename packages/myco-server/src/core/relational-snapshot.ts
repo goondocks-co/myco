@@ -17,8 +17,8 @@ const MAX_RELATIONAL_SNAPSHOT_BYTES = DASHBOARD_BACKUP_LIMITS.bytes;
 
 export class RelationalSnapshotAdmissionError extends RelationalSnapshotError {
   constructor(readonly rows: number, readonly conservativeBytes: number | null, serializedBytes?: number) {
-    const size = serializedBytes !== undefined ? ` and ${serializedBytes} bytes`
-      : conservativeBytes === null ? '' : ` and up to ${conservativeBytes} bytes`;
+    const size = serializedBytes !== undefined ? ` and ${serializedBytes} bytes once written`
+      : conservativeBytes === null ? '' : ` and up to ${conservativeBytes} bytes by Myco’s cautious estimate`;
     super(`${EXPORT_TOO_LARGE_WORDS} This export would hold ${rows} records${size}.`);
   }
 }
