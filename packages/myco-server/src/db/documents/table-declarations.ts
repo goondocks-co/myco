@@ -279,7 +279,9 @@ export const DOCUMENTS_TABLES = [
     table: 'transcript_reread_jobs', owner: 'db/documents', key: ['id'],
     nature: 'local', scope: { kind: 'session', route: { kind: 'column' } },
     export: { kind: 'destination', reason: 'The destination queues manual rereads on request.' },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'keep', question: 'Delete a queued manual reread when its session is deleted, or keep it?' }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'id'] },
+      { kind: 'keep', reason: 'A whole-agent reread retains its positional cursor and aggregate counts while skipping tombstoned sessions.' },
+    ] },
   },
   {
     table: 'transcript_segments', owner: 'db/documents', key: ['project_id', 'transcript_id', 'base_offset'],

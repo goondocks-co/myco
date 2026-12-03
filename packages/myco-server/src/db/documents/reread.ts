@@ -23,6 +23,10 @@ interface JobRow { id: string; state: 'running' | 'complete'; walked: number; re
 
 const toJob = (row: JobRow): RereadJob => ({ id: row.id, state: row.state, walked: row.walked, rewound: row.rewound, createdAt: row.created_at, completedAt: row.completed_at });
 
+export const REREAD_SESSION_DELETED = refusalCode('reread_session_deleted');
+const sessionAvailable = assertion<[project: string | null, session: string | null]>({ name: 'reread.sessionAvailable', refusal: REREAD_SESSION_DELETED,
+  when: 'NOT EXISTS (SELECT 1 FROM session_tombstones WHERE project_id=?1 AND session_id=?2)' });
+
 const openJob = write<[id: string, agent: string | null, project: string | null, session: string | null, by: string, at: number]>({ name: 'reread.open', sql:
   `INSERT INTO transcript_reread_jobs(id,agent,project_id,session_id,requested_by,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?6)
     ON CONFLICT(COALESCE(agent,''),COALESCE(project_id,''),COALESCE(session_id,'')) WHERE state='running' DO NOTHING` });
@@ -36,7 +40,7 @@ export async function requestReread(db: RelationalStore, selector: RereadSelecto
   const project = 'agent' in selector ? null : selector.projectId;
   const session = 'agent' in selector ? null : selector.sessionId;
   const id = crypto.randomUUID();
-  const { held } = await commitNamed(db, { open: openJob.bind(id, agent, project, session, by, now), held: jobOfSelector.bind(agent, project, session) });
+  const { held } = await commitNamed(db, { available: sessionAvailable.bind(project, session), open: openJob.bind(id, agent, project, session, by, now), held: jobOfSelector.bind(agent, project, session) });
   return toJob(held.results[0]!);
 }
 

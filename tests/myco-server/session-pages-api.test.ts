@@ -284,7 +284,7 @@ describe('a session\'s lineage', () => {
     expect(wide.nodes.filter((n) => n.current).map((n) => n.sessionId)).toEqual(['spoke-204']);
   });
 
-  it('clears a deleted session\'s own parents when it is deleted, while a surviving child keeps naming it', async () => {
+  it('clears a deleted session\'s own parents and its link from a surviving child', async () => {
     const { add, lineage, tree, sqlite, db } = await family();
     add('proj_1', 'grandparent', 0);
     add('proj_1', 'middle', 1, { launch: 'grandparent', continues: 'grandparent', reason: 'fork' });
@@ -292,10 +292,9 @@ describe('a session\'s lineage', () => {
     expect((await tombstoneSession({ db }, { projectId: 'proj_1' }, 'middle', 'owner', NOW)).applied).toBe(true);
     const parents = (id: string) => sqlite.query('SELECT parent_session_id, parent_reason, launch_parent_session_id FROM sessions WHERE project_id = ? AND session_id = ?').get('proj_1', id);
     expect(parents('middle')).toEqual({ parent_session_id: null, parent_reason: null, launch_parent_session_id: null });
-    expect(parents('child')).toEqual({ parent_session_id: null, parent_reason: null, launch_parent_session_id: 'middle' });
+    expect(parents('child')).toEqual({ parent_session_id: null, parent_reason: null, launch_parent_session_id: null });
     const read = await lineage('child');
-    expect(tree(read)).toEqual(['middle', '  child* <launched']);
-    expect(read.nodes[0]).toMatchObject({ captured: false, label: null });
+    expect(tree(read)).toEqual(['child*']);
     expect(tree(await lineage('grandparent'))).toEqual(['grandparent*']);
   });
 

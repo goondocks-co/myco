@@ -1,3 +1,5 @@
+import { refused } from '../db/index.js';
+import { RUN_SESSION_TOMBSTONED } from '../db/runs/claim.js';
 /**
  * The harness dispatch route: a member's ask for one task to be run.
  *
@@ -128,6 +130,7 @@ export async function handleHarnessDispatch(env: ServerEnv, ctx: OwnerContext): 
     const dispatched = await dispatchPrepared(env, prepared.prepared, { serverUrl: ctx.url.origin, actor: ctx.member.id, timeoutSeconds, ...input, params, options: { dryRun, fresh } }, ctx.now, { ceiling, actor: { memberId: ctx.member.id, authority: isAdmin(ctx.member.role) ? 'admin' : 'member' } });
     return ok({ ...dispatched, ...(preview === null ? {} : { outcome: preview.outcome, continuation: preview.continuation }) });
   } catch (error) {
+    if (refused(error, RUN_SESSION_TOMBSTONED)) return Response.json({ error: 'session_tombstoned', message: 'The session was deleted. No run was started.' }, { status: 409 });
     if (error instanceof CeilingReached && ceiling !== undefined) return dailyLimit(env, ceiling, ctx.now);
     if (error instanceof DispatchAdmissionRefused) return refuseAdmission(error.refusal, error.capability);
     throw error;

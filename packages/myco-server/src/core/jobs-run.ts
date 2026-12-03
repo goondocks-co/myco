@@ -321,7 +321,7 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
     return { changed: pass.walked, more: pass.more };
   },
   'session-deletion': async (env, now) => {
-    const result = await advanceSessionDeletions(env.db, now, undefined, env.platform?.classifyError);
+    const result = await advanceSessionDeletions(env.db, now, undefined, env.platform?.classifyError, env.blobs);
     if (result.failed > 0 && !result.more) throw new Error('session_deletion_failed');
     return result;
   },

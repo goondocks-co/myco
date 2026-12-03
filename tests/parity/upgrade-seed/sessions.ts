@@ -11,6 +11,7 @@ export interface SessionsSeed {
   sibling: { sessionId: string; promptIds: string[] };
   transcript: { sessionId: string; promptIds: string[] };
   tombstoned: { sessionId: string };
+  rereadJobId: string;
   /** A word only the seeded records hold, for search. */
   word: string;
 }
@@ -88,7 +89,13 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   const turns = await owner(target, `/api/projects/${target.projectId}/sessions/${transcript.sessionId}/turns`);
   transcript.promptIds = (turns.body.rows as Array<{ promptId: string }>).map((row) => row.promptId);
   expect(transcript.promptIds.length).toBe(2);
-  return { captured, sibling, transcript, tombstoned, word };
+  const requested = await owner(target, '/api/transcripts/reread', {
+    method: 'POST', body: JSON.stringify({ projectId: target.projectId, sessionId: captured.sessionId }),
+  });
+  expect(requested.status).toBe(202);
+  const rereadJobId = String(requested.body.job.id);
+  await untilPublished(target, () => owner(target, `/api/transcripts/reread/${rereadJobId}`), response => response.body.job.state === 'complete');
+  return { captured, sibling, transcript, tombstoned, word, rereadJobId };
 }
 
 /** Carries a legacy verified pack through the current Deployment's additive import route. */
@@ -137,6 +144,7 @@ export async function observeSessions(target: RouteTarget, seed: SessionsSeed): 
   const projects = await owner(target, '/api/projects');
   const activity = await owner(target, `${project}/activity`);
   const listed = await owner(target, `${project}/sessions`);
+  const reread = await owner(target, `/api/transcripts/reread/${seed.rereadJobId}`);
   return {
     home: [projects.status, pick((projects.body.projects ?? []).find((row: { projectId: string }) => row.projectId === target.projectId), ['projectId', 'sessionCount'])],
     activity: [activity.status, activity.body.stats],
@@ -144,6 +152,7 @@ export async function observeSessions(target: RouteTarget, seed: SessionsSeed): 
     captured: await session(seed.captured.sessionId, seed.captured.promptIds),
     sibling: await session(seed.sibling.sessionId, seed.sibling.promptIds),
     transcript: await session(seed.transcript.sessionId, seed.transcript.promptIds),
+    reread: [reread.status, pick(reread.body.job, ['id', 'state', 'walked', 'rewound'])],
     tombstoned: (await owner(target, `${project}/sessions/${seed.tombstoned.sessionId}`)).status,
   };
 }

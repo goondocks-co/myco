@@ -36,7 +36,7 @@ import { restoreTableKey } from '../db/recovery/restore-keys.js';
 import { reserveRawRestore } from './raw-claims.js';
 import { heldTables } from '../db/backup/reads.js';
 import { claimRestoreTable, readRestoreProgress, restoredRowsHeld, restoredRowsDiffer, advanceRestoreProgress } from '../db/recovery/restore-progress.js';
-import { restoredRow, restoredOrderedRow, restoredBundle, restoredTranscript, restoredContentProof, referencedEventHeld, type RestoreOwner } from '../db/recovery/restore-inserts.js';
+import { restoredRow, restoredRawResource, restoredOrderedRow, restoredBundle, restoredTranscript, restoredContentProof, referencedEventHeld, type RestoreOwner } from '../db/recovery/restore-inserts.js';
 import { heldByKeyCount, heldBundleByObject, unusedBundleRemoval } from '../db/recovery/restore-held.js';
 import { restoreTranscriptReference } from '../db/recovery/transcript-reference.js';
 import { hasRunRetirementConflict, restoreRunRetirement, RUN_RETIREMENT_CONFLICT } from '../db/runs/retention.js';
@@ -232,7 +232,7 @@ export async function backupSnapshot(
     if (error instanceof RelationalSnapshotTooLargeError) throw new BackupTooLargeError(error.bytes);
     throw error;
   });
-  const liveRows = excludeDeletedSnapshotRows(captured);
+  const liveRows = await excludeDeletedSnapshotRows(captured, blobs);
   assertCaptureClosure(liveRows);
   await assertBundleObjectClosure({db,blobs},liveRows);
   const snapshot = await portableSnapshotPacks(db, liveRows, opts.now);
@@ -589,7 +589,7 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
     throw new BackupApplyError('blobs', 'a row carries no project and key');
   }
   const artifactBlobs = byTable.get('blobs') ?? [];
-  db = await excludeDeletedRestoreRows(db, byTable);
+  db = await excludeDeletedRestoreRows(db, byTable, { blobs: opts.blobs, foreign });
   const retiredRuns = await excludeRetiredRuns(db, byTable, foreign);
   if (retiredRuns.unrecoverable > 0) throw new BackupObjectsMissingError(retiredRuns.unrecoverable);
   const runRetirements = new Map<string, Row>();
@@ -1079,7 +1079,7 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
     let inserted = 0;
     for (const row of page) {
       try {
-        const insert = restoredRow(table, row);
+        const insert = restoredRawResource(row);
         const identity = transcriptIdentity(row.project_id, row.resource_id);
         inserted += row.kind === 'transcript'
           ? await restoreTranscriptReference(db, row, decided.parents.get(identity), context.transcriptSegments.get(identity) ?? [], insert)

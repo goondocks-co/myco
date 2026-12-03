@@ -76,7 +76,7 @@ const sessionDeletionOrder = [
   'spore_injections', 'session_served_items', 'prompt_context_answers', 'context_delivery_anchors',
   'tool_prompt_links', 'session_injections', 'prompt_identity_conflicts', 'extraction_acks',
   'run_reads', 'run_served_material', 'learning_sessions', 'session_title_work',
-  'release_work_due', 'release_propagation_due', 'session_pack_parts', 'session_packs',
+  'release_work_due', 'release_propagation_due', 'knowledge_git_provenance', 'transcript_reread_jobs', 'session_pack_parts', 'session_packs',
   'session_temperature', 'session_pack_rechecks', 'session_pack_failures', 'session_documents',
   'session_prompts', 'session_chunks', 'retired_objects', 'session_pages',
   'session_sealed_records', 'transcript_publication', 'publish_queue', 'session_paths',
@@ -90,7 +90,10 @@ const sessionDeletionOrder = [
   'session_attachment_counts', 'context_placements', 'document_pin_totals',
 ] as const;
 export type SessionDeletionTable = typeof sessionDeletionOrder[number];
-export const SESSION_DELETION_ORDER: readonly string[] = sessionDeletionOrder;
+export const SESSION_DELETION_ORDER: readonly string[] = [
+  'agent_reports', 'agent_runs', 'run_subject_interruptions', 'knowledge_release_state',
+  ...sessionDeletionOrder, 'sessions', 'work_run_contribution',
+];
 
 const conversionClears = new Set(TABLE_DECLARATIONS.filter(({ export: disposition }) => disposition.conversion === 'clear').map(({ table }) => table));
 export const CONVERSION_CLEAR_TABLES: readonly string[] = SESSION_DELETION_ORDER.filter(table => conversionClears.has(table));

@@ -6,7 +6,7 @@ const session = `json_extract(NEW.run_context, '$.session_id')`;
 const ownedRetry = `${retry('attemptId')} = NEW.dispatched_by`;
 
 /** Sign-in failures release the retry reservation; ordinary task failures retain their backoff. */
-export function loginRetryStatements(additional: readonly string[] = []): readonly string[] {
+export function loginRetryStatements(additional: readonly string[] = [], holds = ''): readonly string[] {
   const signIn = additional.length === 0 ? "NEW.error_code = 'agent_not_signed_in'"
     : `NEW.error_code IN (${['agent_not_signed_in', ...additional].map(value => `'${value}'`).join(',')})`;
   const other = additional.length === 0 ? "NEW.error_code IS NOT 'agent_not_signed_in'"
@@ -15,7 +15,7 @@ export function loginRetryStatements(additional: readonly string[] = []): readon
   'DROP TRIGGER IF EXISTS card_run_retry',
   `CREATE TRIGGER IF NOT EXISTS card_run_retry AFTER UPDATE OF status ON agent_runs
     WHEN NEW.task = 'turn-cards' AND OLD.status IS NOT NEW.status AND NEW.status IN ('completed','failed')
-      AND ${other} BEGIN
+      AND ${other}${holds} BEGIN
     UPDATE learning_sessions SET
       card_retry_at = CASE WHEN NEW.status = 'completed' THEN 0 ELSE COALESCE(NEW.completed_at,NEW.started_at) +
         CASE WHEN card_failures <= 1 THEN 3600000 WHEN card_failures = 2 THEN 21600000 ELSE 86400000 END END,
@@ -23,7 +23,7 @@ export function loginRetryStatements(additional: readonly string[] = []): readon
     WHERE project_id = NEW.project_id AND session_id = CASE WHEN json_valid(NEW.run_context) THEN ${session} END; END`,
   `CREATE TRIGGER IF NOT EXISTS agent_run_login_retry AFTER UPDATE OF status ON agent_runs
     WHEN OLD.status IS NOT NEW.status AND NEW.status = 'failed' AND ${signIn}
-      AND json_valid(NEW.run_context) BEGIN
+      AND json_valid(NEW.run_context)${holds} BEGIN
     UPDATE learning_sessions SET card_failures = ${retry('cardFailures')}, card_retry_at = ${retry('cardRetryAt')}
       WHERE NEW.task = 'turn-cards' AND ${ownedRetry} AND project_id = NEW.project_id AND session_id = ${session}
         AND card_failures = ${retry('cardFailures')} + 1;

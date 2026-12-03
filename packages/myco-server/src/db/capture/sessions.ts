@@ -8,10 +8,12 @@ export interface Stored { project: string; session: string; event: string; nonce
 /** A fact is the earliest start's, whether it carries the field or not: an event ranking earlier replaces it, a later one leaves it. */
 const EARLIER = 'started_at IS NULL OR ?1 < started_at OR (?1 = started_at AND (facts_event_id IS NULL OR ?2 < facts_event_id))';
 const fact = (column: string, slot: string) => `${column} = CASE WHEN ${EARLIER} THEN ${slot} ELSE ${column} END`;
+const liveParent = (slot: string) => `NOT EXISTS (SELECT 1 FROM session_tombstones WHERE project_id=?9 AND session_id=${slot})`;
+const parentFact = (slot: string, parent: string) => `CASE WHEN ${liveParent(parent)} THEN ${slot} END`;
 const facts = write<[startedAt: number, event: string, agent: string | null, branch: string | null, originPath: string | null, parentSession: string | null,
   parentReason: string | null, launchParent: string | null, project: string, session: string, nonce: string], { applied: number }>({ name: 'capture.sessionStartFacts', sql:
-  `UPDATE sessions SET ${fact('agent', '?3')}, ${fact('branch', '?4')}, ${fact('origin_path', '?5')}, ${fact('parent_session_id', '?6')},
-      ${fact('parent_reason', '?7')}, ${fact('launch_parent_session_id', '?8')}, ${fact('facts_event_id', '?2')}, ${fact('started_at', '?1')}
+  `UPDATE sessions SET ${fact('agent', '?3')}, ${fact('branch', '?4')}, ${fact('origin_path', '?5')}, ${fact('parent_session_id', parentFact('?6', '?6'))},
+      ${fact('parent_reason', parentFact('?7', '?6'))}, ${fact('launch_parent_session_id', parentFact('?8', '?8'))}, ${fact('facts_event_id', '?2')}, ${fact('started_at', '?1')}
     WHERE project_id = ?9 AND session_id = ?10 AND ${storedByThisRequest('?9', '?2', '?11')} RETURNING 1 AS applied` });
 
 /** The facts a `session.start` carries, by the order it ranks in: client time, then the smaller event id. */

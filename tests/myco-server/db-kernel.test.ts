@@ -89,7 +89,7 @@ it('keeps restore frontier assertions and their positional results inside the su
   sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('project','project',1)");
   const context = { marker: 'restore' };
   Object.assign(db, { [RELATIONAL_CONTEXT]: context });
-  const restoring = await excludeDeletedRestoreRows(db, new Map());
+  const restoring = await excludeDeletedRestoreRows(db, new Map(), { foreign: false });
   expect(Reflect.get(restoring, RELATIONAL_CONTEXT)).toBe(context);
   const [inserted, revised] = await commit(restoring, insert.bind('b', 2), update.bind('a', 3));
   expect(inserted.results).toEqual([{ id: 'b', n: 2 }]);

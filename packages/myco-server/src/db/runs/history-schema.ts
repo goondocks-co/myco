@@ -49,7 +49,7 @@ const fact = (r: string) => {
     `CASE WHEN ${produced} THEN 1 ELSE 0 END`,
     `CASE WHEN ${r}.task IN ${SPORE_TASK_SET} THEN ${sporeCount(r, 'COUNT(*)')} ELSE 0 END`,
     `CASE WHEN ${r}.task IN ${SPORE_TASK_SET} THEN ${sporeCount(r, 'COUNT(DISTINCT sp.session_id)')} ELSE CASE WHEN ${title} IS NOT NULL THEN 1 ELSE 0 END END`,
-    title,
+    `CASE WHEN NOT EXISTS (SELECT 1 FROM session_tombstones z WHERE z.project_id=${r}.project_id AND z.session_id=${title}) THEN ${title} END`,
     `CASE WHEN ${r}.status='failed' OR (${r}.status='completed' AND ${produced}) THEN 1 ELSE 0 END`,
   ];
 };
@@ -132,14 +132,15 @@ const countWindow = (r: string, by: number) => `INSERT INTO work_window_totals(p
   ON CONFLICT(project_id,task,span_days,end_day) DO UPDATE SET sessions=sessions+excluded.sessions`;
 const windowKey = (r: string) => `project_id=${r}.project_id AND task=${r}.task AND span_days=${r}.span_days AND end_day=${r}.end_day`;
 
-const RUN_COLUMNS = ['project_id', 'id', 'task', 'status', 'origin', 'dispatch_spec', 'queued_at', 'started_at', 'completed_at', 'tokens_used', 'cost_usd', 'dry_run'];
+const RUN_COLUMNS = ['project_id', 'id', 'task', 'status', 'origin', 'queued_at', 'started_at', 'completed_at', 'tokens_used', 'cost_usd', 'dry_run'];
 const taskIn = (row: string) => `${row}.task IN ${TASKS}`;
 
-export function workTriggers(): Trigger[] {
+/** Source writes and catch-up apply the same projection rules to the work facts. */
+export function workSourceTriggers(): Trigger[] {
   return [
     trigger('work_run_insert', 'agent_runs', 'INSERT', reconcileWork(key('NEW')), `${taskIn('NEW')} AND NOT NEW.${IN_FLIGHT_RUN_STATUSES}`),
-    trigger('work_run_update', 'agent_runs', `UPDATE OF ${RUN_COLUMNS.join(',')}`, reconcileWork(`${key('OLD')} UNION ${key('NEW')}`),
-      `(${changed(RUN_COLUMNS)}) AND (${taskIn('OLD')} OR ${taskIn('NEW')}) AND (NOT OLD.${IN_FLIGHT_RUN_STATUSES} OR NOT NEW.${IN_FLIGHT_RUN_STATUSES})`),
+    trigger('work_run_update', 'agent_runs', `UPDATE OF ${RUN_COLUMNS.join(',')},dispatch_spec`, reconcileWork(`${key('OLD')} UNION ${key('NEW')}`),
+      `(${changed(RUN_COLUMNS)} OR ${runOriginSql('OLD')} IS NOT ${runOriginSql('NEW')}) AND (${taskIn('OLD')} OR ${taskIn('NEW')}) AND (NOT OLD.${IN_FLIGHT_RUN_STATUSES} OR NOT NEW.${IN_FLIGHT_RUN_STATUSES})`),
     trigger('work_run_delete', 'agent_runs', 'DELETE', reconcileWork(key('OLD')), taskIn('OLD')),
     trigger('work_spore_insert', 'spores', 'INSERT', reconcileWork(key('NEW', 'author')), `NEW.author IS NOT NULL AND ${hasFact('NEW', 'author')}`),
     trigger('work_spore_update', 'spores', 'UPDATE OF project_id,author,session_id', reconcileWork(`${key('OLD', 'author')} UNION ${key('NEW', 'author')}`),
@@ -150,6 +151,12 @@ export function workTriggers(): Trigger[] {
       return trigger(`work_event_${action.toLowerCase()}`, 'agent_run_events', action, reconcileWork(key(row, 'run_id')),
         `${row}.event_type='${RUN_WRITE_EVENT}' AND ${row}.tool_name IN ${OUTPUT_TOOLS} AND ${hasFact(row, 'run_id')}`);
     }),
+  ];
+}
+
+export function workTriggers(): Trigger[] {
+  return [
+    ...workSourceTriggers(),
     trigger('work_fact_add', 'work_run_contribution', 'INSERT', [addFact('NEW')]),
     trigger('work_fact_remove', 'work_run_contribution', 'DELETE', removeFact('OLD')),
     trigger('work_fact_move', 'work_run_contribution', 'UPDATE', [...removeFact('OLD'), addFact('NEW')]),

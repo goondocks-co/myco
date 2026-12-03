@@ -14,10 +14,7 @@ import { assertTriggerFollows, type SchemaTrigger } from '../helpers/table-trigg
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { ROUND_TRIP_CASES } from '../myco-server/round-trip/cases.js';
 
-const UNRESOLVED_DELETION: ReadonlySet<string> = new Set([
-  'agent_runs', 'knowledge_git_provenance', 'knowledge_release_state', 'raw_resources',
-  'run_output_membership', 'transcript_reread_jobs', 'work_run_contribution', 'work_window_sessions',
-]);
+const UNRESOLVED_DELETION: ReadonlySet<string> = new Set();
 
 const APPROXIMATE_ALLOWANCE: ReadonlySet<string> = new Set([
   'active_project_count', 'admission_contribution', 'attempt_head', 'attempt_spend',

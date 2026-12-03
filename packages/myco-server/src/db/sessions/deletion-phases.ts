@@ -1,8 +1,15 @@
+import { dedicatedRunReportsPhase } from '../runs/session-deletion-reports.js';
+import { holderReleaseCandidatesSql } from '../storage/release-queue.js';
+import { blobObjectKey } from '../../core/blob-objects.js';
+import type { BlobStore, RelationalStore } from '../../core/adapters.js';
+import { readVerifiedContentText } from '../../core/registered-content.js';
+import { PLAN_ASSIGNMENT_CHANGED, planAssignmentSessions, redactPlanAssignment } from './deletion-plan-assignments.js';
 import { BLOB_REFERENCES, blobReferenceColumn, kindFilter } from '../../core/blob-references.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { jsonKeys } from '../ddl.js';
-import { read, write, type Bound, type Statement } from '../index.js';
-import type { BeforeWriteName, SessionDeletionAction, SessionRoute } from '../table-declaration.js';
+import { assertion, read, refusalCode, rows, write, type Bound, type Statement } from '../index.js';
+import type { BeforeWriteName, PagedSessionRedaction, SessionDeletionAction, SessionReference, SessionRoute } from '../table-declaration.js';
+import { referenceAssignments, referenceMatch, runInstructionSessionSql, PLAN_ASSIGNMENT_TABLES, SESSION_REDACTIONS, SESSION_REMOVALS } from './deletion-references.js';
 import { SESSION_DELETION_ORDER, TABLE_DECLARATIONS } from '../table-declarations.js';
 
 /** Rows one deletion page removes from one table. */
@@ -13,6 +20,7 @@ export interface RecordedCandidate { project_id: string; key: string }
 
 type KeyRow = Record<string, string | number>;
 
+const deletionName = (table: string) => `deletion.${table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())}`;
 const SESSION_OWNED = 'r.session_id=?2';
 const JSON_COLUMN = (position: number) => `json_extract(value,'$[${position}]')`;
 const tags = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM tags WHERE (project_id,entity_kind,entity_id) IN
@@ -28,12 +36,29 @@ const servedItems = (name: string) => write<[keys: string]>({ name, sql: `DELETE
 const eventOmissions = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM storage_cleanup_omissions
   WHERE (project_id,resource_kind,resource_id) IN (SELECT ${JSON_COLUMN(0)},'event',${JSON_COLUMN(1)} FROM json_each(?1))` });
 
+const rawParents = (TABLE_DECLARATIONS.find(({ table }) => table === 'raw_resources')?.parents ?? [])
+  .flatMap(({ parent, where, tombstoneFilter }) => {
+    if (!tombstoneFilter) return [];
+    if (where?.kind === undefined) throw new Error(`Raw provenance under ${parent} needs a kind`);
+    return [{ parent, kind: where.kind }];
+  });
+const rawResourceKeys = (kind: string) => `kind='${kind}' AND (project_id,resource_id) IN
+  (SELECT ${JSON_COLUMN(0)},${JSON_COLUMN(1)} FROM json_each(?1))`;
+const eventRawResources = (name: string) => write<[keys: string]>({ name, sql:
+  `DELETE FROM raw_resources WHERE ${rawResourceKeys('event')}` });
+const rawReferencesRemain = refusalCode('deletion_raw_references_remain');
+const rawReferencesCleared = new Map<string, Statement<[keys: string], unknown, 'assertion'>>(rawParents.map(({ parent, kind }) => [parent,
+  assertion<[keys: string]>({ name: `deletion.verifyRaw${parent}`, refusal: rawReferencesRemain,
+    when: `NOT EXISTS (SELECT 1 FROM raw_resources WHERE ${rawResourceKeys(kind)})` }),
+] as const));
+
 const beforeWrites = {
   tagsOfPlans: tags,
   promptsLeaveSpores: promptsLeaveSpores(3),
   eventRefPromptsLeaveSpores,
   servedItemsOfReceipts: servedItems,
   eventOmissions,
+  eventRawResources,
 } satisfies Record<BeforeWriteName, (name: string) => Statement<[keys: string], never, 'write'>>;
 
 type PhaseAction = Extract<SessionDeletionAction, { kind: 'phase' }>;
@@ -42,9 +67,12 @@ type PhaseAction = Extract<SessionDeletionAction, { kind: 'phase' }>;
 export interface DeletionPhase {
   readonly name: string;
   readonly table: string;
+  readonly redacts?: true;
+  prepare?: typeof preparePlanRun;
   remainingTerm(project: string, session: string): string;
-  readonly page: Statement<[project: string, session: string, limit: number], KeyRow, 'read'>;
-  statements(keys: string, session: string, cutoff: number, now: number): { before: Bound[]; recorded: Array<Bound<RecordedCandidate>>; removed: Bound<{ removed: number }> };
+  readonly scan?: Statement<[project: string, after: string, limit: number], KeyRow, 'read'>;
+  readonly pages: readonly Statement<[project: string, session: string, limit: number], KeyRow, 'read'>[];
+  statements(keys: string, session: string, cutoff: number, now: number): { before: Bound[]; recorded: Array<Bound<RecordedCandidate>>; removed: Bound<{ removed: number }>; beforeRedaction?: Bound[]; after?: Bound };
 }
 
 const CUTOFF_DELAY = BLOB_RESERVATION_TTL_MS;
@@ -61,7 +89,7 @@ function phase(table: string, spec: PhaseAction, route: SessionRoute, index: num
   const owner = route.kind === 'through'
     ? `EXISTS(SELECT 1 FROM ${route.parent} t WHERE ${throughJoin(route, 'r', true)} AND t.session_id=?2)`
     : SESSION_OWNED;
-  const name = `deletion.${table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())}`;
+  const name = deletionName(table);
   const keys = spec.key.join(',');
   const selection = `(${spec.key.map(column => `r.${column}`).join(',')}) IN (${jsonKeys(spec.key)})`;
   const references = BLOB_REFERENCES.filter(ref => ref.table === table);
@@ -79,7 +107,9 @@ function phase(table: string, spec: PhaseAction, route: SessionRoute, index: num
   });
   const removal = write<[keys: string, session: string], { removed: number }>({ name: `${name}Remove`, sql:
     `DELETE FROM ${table} AS r WHERE ${selection} AND ${owner} RETURNING 1 AS removed` });
-  const before = spec.before === undefined ? undefined : beforeWrites[spec.before](`${name}Before`);
+  const before = (typeof spec.before === 'string' ? [spec.before] : spec.before ?? [])
+    .map(hook => beforeWrites[hook](`${name}Before${hook}`));
+  const rawCheck = rawReferencesCleared.get(table);
   const orderBy = spec.pageOrder === undefined ? '' : ` ORDER BY ${spec.pageOrder}`;
   const page = read<[project: string, session: string, limit: number], KeyRow>({ name: `${name}Page${index}`, sql:
     route.kind === 'through'
@@ -87,14 +117,115 @@ function phase(table: string, spec: PhaseAction, route: SessionRoute, index: num
           WHERE t.project_id=?1 AND t.session_id=?2${orderBy} LIMIT ?3`
       : `SELECT ${keys} FROM ${table} WHERE project_id=?1 AND session_id=?2${orderBy} LIMIT ?3` });
   return {
-    name: table, table, page,
+    name: table, table, pages: [page],
     remainingTerm: (project, session) => route.kind === 'through'
       ? `EXISTS(SELECT 1 FROM ${route.parent} t JOIN ${table} s ON ${throughJoin(route, 's')} WHERE t.project_id=${project} AND t.session_id=${session} LIMIT 1)`
       : `EXISTS(SELECT 1 FROM ${table} WHERE project_id=${project} AND session_id=${session} LIMIT 1)`,
     statements: (keys, session, cutoff, now) => ({
-      before: before === undefined ? [] : [before.bind(keys)],
+      before: before.map(statement => statement.bind(keys)),
       recorded: recorded.map(statement => statement.bind(keys, session, cutoff, now)),
       removed: removal.bind(keys, session),
+      after: rawCheck?.bind(keys),
+    }),
+  };
+}
+
+const erasedRunBodies = `SELECT b.project_id,b.run_id,b.key FROM (${jsonKeys(['project_id','id'])}) page
+  JOIN agent_runs r USING(project_id,id) JOIN run_bodies b ON (b.project_id,b.run_id)=(r.project_id,r.id)
+  WHERE b.body_kind='instruction' AND ${runInstructionSessionSql('r')}=?2`;
+const runBodyCandidates = write<[keys: string, session: string, now: number, cutoff: number], RecordedCandidate>({
+  name: 'deletion.runInstructionCandidates',
+  sql: `${holderReleaseCandidatesSql(`(${erasedRunBodies}) erased JOIN blobs b USING(project_id,key)`, '?3', '?4')} RETURNING project_id,key`,
+});
+const removeRunBodies = write<[keys: string, session: string]>({
+  name: 'deletion.eraseRunInstructions', sql: `DELETE FROM run_bodies WHERE body_kind='instruction'
+    AND (project_id,run_id) IN (SELECT project_id,run_id FROM (${erasedRunBodies}))`,
+});
+
+type PlanRun = { project_id: string; id: string; task: string; instruction: string | null; run_context: string | null };
+const planRun = read<[keys: string], PlanRun>({ name: 'deletion.planRun', sql: `SELECT project_id,id,task,instruction,run_context
+  FROM agent_runs WHERE (project_id,id) IN (${jsonKeys(['project_id','id'])}) AND task='curate-plans'` });
+type MovedInstruction = { key: string; generation: string | null; size: number };
+const movedInstruction = `SELECT b.key,bl.generation,b.size FROM run_bodies b
+  JOIN blobs bl ON (bl.project_id,bl.key)=(b.project_id,b.key)
+  WHERE b.project_id=?1 AND b.run_id=?2 AND b.body_kind='instruction' AND b.item_id=0`;
+const moved = read<[project: string, run: string], MovedInstruction>({ name: 'deletion.movedPlanInstruction', sql: movedInstruction });
+const instructionsUnmoved = assertion<[project: string, run: string, context: string | null, inline: string | null, key: string | null, generation: string | null]>({
+  name: 'deletion.planInstructionUnchanged', refusal: refusalCode('deletion_moved_instruction_changed'),
+  when: `EXISTS (SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND run_context IS ?3 AND instruction IS ?4)
+    AND CASE WHEN ?5 IS NULL THEN NOT EXISTS (${movedInstruction})
+      ELSE EXISTS (SELECT 1 FROM (${movedInstruction}) body WHERE body.key=?5 AND body.generation IS ?6) END`,
+});
+const rewritePlanRun = write<[project: string, run: string, context: string, instruction: string | null]>({
+  name: 'deletion.rewritePlanRun', sql: `UPDATE agent_runs SET run_context=?3,instruction=?4,
+    dispatch_spec=CASE WHEN status='pending' THEN json_set(CASE WHEN json_valid(dispatch_spec) THEN dispatch_spec ELSE '{}' END,
+      '$.${PLAN_ASSIGNMENT_CHANGED}',json('true')) ELSE dispatch_spec END WHERE project_id=?1 AND id=?2`,
+});
+const planBodyCandidates = write<[project: string, run: string, now: number, cutoff: number], RecordedCandidate>({
+  name: 'deletion.planInstructionCandidates',
+  sql: `${holderReleaseCandidatesSql("run_bodies held JOIN blobs b ON (b.project_id,b.key)=(held.project_id,held.key) AND held.project_id=?1 AND held.run_id=?2 AND held.body_kind='instruction' AND held.item_id=0", '?3', '?4')} RETURNING project_id,key`,
+});
+const removePlanBody = write<[project: string, run: string]>({ name: 'deletion.erasePlanInstruction',
+  sql: "DELETE FROM run_bodies WHERE project_id=?1 AND run_id=?2 AND body_kind='instruction' AND item_id=0" });
+async function preparePlanRun(db: RelationalStore, keys: string, session: string, now: number, blobs?: BlobStore) {
+  const [prior] = await rows(db, planRun.bind(keys));
+  if (prior === undefined || !planAssignmentSessions(prior).includes(session)) return;
+  const { project_id: project, id: run } = prior;
+  const [body] = await rows(db, moved.bind(project, run));
+  let instruction = prior.instruction;
+  if (body !== undefined) {
+    if (blobs === undefined) throw new Error('Deleting a moved plan instruction requires the Deployment content store');
+    instruction = await readVerifiedContentText({ blobs }, blobObjectKey(project, body.key, body.generation), body.size, body.key);
+  }
+  const revised = { ...prior, instruction };
+  redactPlanAssignment(revised, [session]);
+  return {
+    before: [instructionsUnmoved.bind(project, run, prior.run_context, prior.instruction, body?.key ?? null, body?.generation ?? null)],
+    recorded: body === undefined ? [] : [planBodyCandidates.bind(project, run, now, RESERVATION_CUTOFF(now))],
+    beforeRedaction: body === undefined ? [] : [removePlanBody.bind(project, run)],
+    write: rewritePlanRun.bind(project, run, revised.run_context!, revised.instruction),
+  };
+}
+
+function referencePhase(table: string, key: readonly string[], actions: readonly PagedSessionRedaction[], removals: readonly SessionReference[]): DeletionPhase {
+  const columns = key.join(',');
+  const references = [...actions.map(({ reference }) => reference), ...removals];
+  const planAssignments = PLAN_ASSIGNMENT_TABLES.has(table);
+  const match = (project: string, session: string) =>
+    references.map(reference => `project_id=${project} AND ${referenceMatch(reference, session)}${planAssignments ? " AND task IS NOT 'curate-plans'" : ''}`);
+  const scan = planAssignments ? read<[project: string, after: string, limit: number], KeyRow>({
+    name: 'deletion.planAssignmentsPage', sql: `SELECT project_id,id FROM agent_runs INDEXED BY idx_agent_runs_plan_deletion
+      WHERE project_id=?1 AND task='curate-plans' AND id>?2 ORDER BY id LIMIT ?3`,
+  }) : undefined;
+  const pages = match('?1', '?2').map((where, index) =>
+    read<[project: string, session: string, limit: number], KeyRow>({ name: `${deletionName(table)}RedactPage${index}`,
+      sql: `SELECT ${columns} FROM ${table} WHERE ${where} LIMIT ?3` }));
+  const held = `(${columns}) IN (${jsonKeys(key)})`;
+  const removal = removals.length === 0 ? undefined : write<[keys: string, session: string], { removed: number }>({
+    name: `${deletionName(table)}RemoveReferences`,
+    sql: `DELETE FROM ${table} WHERE ${held} AND (${removals.map(ref => `(${referenceMatch(ref, '?2')})`).join(' OR ')}) RETURNING 1 AS removed`,
+  });
+  const runs = table === 'agent_runs';
+  const erased = `${runInstructionSessionSql('agent_runs')}=?2`;
+  const payload = runs ? `,instruction=CASE WHEN ${erased} THEN NULL ELSE instruction END` : '';
+  const assignments = referenceAssignments(actions, ref => referenceMatch(ref, '?2'),
+    runs ? {
+      dispatch_spec: `CASE WHEN ${erased} THEN json_set(CASE WHEN json_valid(dispatch_spec) THEN dispatch_spec ELSE '{}' END,'$.sessionDeleted',json('true')) ELSE dispatch_spec END`,
+    } : {});
+  const redact = actions.length === 0 ? undefined : write<[keys: string, session: string], { removed: number }>({
+    name: `${deletionName(table)}Redact`,
+    sql: `UPDATE ${table} SET ${assignments}${payload} WHERE ${held}${planAssignments ?
+      ` AND (${references.map(ref => `(${referenceMatch(ref, '?2')})`).join(' OR ')})` : ''} RETURNING 0 AS removed`,
+  });
+  return {
+    name: table, table, pages, scan, prepare: planAssignments ? preparePlanRun : undefined, redacts: redact === undefined ? undefined : true,
+    remainingTerm: (project, session) => match(project, session).map(where =>
+      `EXISTS (SELECT 1 FROM ${table} WHERE ${where} LIMIT 1)`).join(' OR '),
+    statements: (keys, session, cutoff, now) => ({
+      before: removal !== undefined && redact !== undefined ? [removal.bind(keys, session)] : [],
+      recorded: runs ? [runBodyCandidates.bind(keys, session, now, cutoff)] : [],
+      beforeRedaction: runs ? [removeRunBodies.bind(keys, session)] : [],
+      removed: (redact ?? removal)!.bind(keys, session),
     }),
   };
 }
@@ -103,7 +234,11 @@ const declarationsByTable = new Map(TABLE_DECLARATIONS.map(declaration => [decla
 
 export const DELETION_PHASES: readonly DeletionPhase[] = SESSION_DELETION_ORDER.map((table, index) => {
   const declaration = declarationsByTable.get(table);
+  const references = SESSION_REDACTIONS.get(table);
+  const removals = SESSION_REMOVALS.get(table);
+  if (declaration !== undefined && (references !== undefined || removals !== undefined)) return referencePhase(table, declaration.key, references ?? [], removals ?? []);
   const deletion = declaration?.sessionDeletion;
+  if (deletion?.kind === 'actions' && deletion.actions.some(action => action.kind === 'redactDedicatedRunReports')) return dedicatedRunReportsPhase();
   const action = deletion?.kind === 'actions' ? deletion.actions.find(action => action.kind === 'phase') : undefined;
   if (declaration?.scope.kind !== 'session' || action === undefined) {
     throw new Error(`${table} in SESSION_DELETION_ORDER needs a session scope and a deletion phase`);

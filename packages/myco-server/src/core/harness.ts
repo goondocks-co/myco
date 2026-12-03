@@ -1,3 +1,5 @@
+import { DELETED_RUN_SKIP } from '../db/sessions/deletion-references.js';
+import { refused } from '../db/index.js';
 import { CARDS_PENDING_HOLD } from '@goondocks/myco-shared/run-holds';
 import { manualLearningNeedsCards } from '../db/learning/manual.js';
 import { queuedPriority, queuedAdmissible } from '../db/runs/pull-policy.js';
@@ -94,7 +96,7 @@ import { lapsedLeases, renewRunLeaseExpiry, settleLapsedLease } from '../db/runs
 import { runRemainingMs, getRun } from '../db/runs/lifecycle.js';
 import { applyRunUpdate, runUpdateStatement } from '../db/runs/change.js';
 import { ensureAgent } from '../db/runs/state.js';
-import { recordDispatch, launchQueued, recordQueued, hasLiveTaskRun, restoreDispatchCredential, returnToQueue, skipQueued, NO_LIMITS } from '../db/runs/claim.js';
+import { recordDispatch, launchQueued, recordQueued, hasLiveTaskRun, restoreDispatchCredential, returnToQueue, skipQueued, queuedRunSessionDeleted, RUN_SESSION_TOMBSTONED, NO_LIMITS } from '../db/runs/claim.js';
 import { dispatchLoad } from '../db/runs/live.js';
 import { INPUT_UNCHANGED } from '../db/schedule-entry.js';
 import { embeddingWorkPlan } from './embedding/switch.js';
@@ -115,8 +117,10 @@ import {
 } from './worker-selection.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from './run-deadline.js';
 
-import { PULLED_ONLY_TASKS, CURATION_TASK, isCurationPreview, admissionForTask, OUTCOME_TASKS, runTimeoutForTask, UNLANDED_TASKS, EXTRACTION_TASK } from './task-catalogue.js';
+import { PULLED_ONLY_TASKS, CURATION_TASK, PLAN_CURATION_TASK, isCurationPreview, admissionForTask, OUTCOME_TASKS, runTimeoutForTask, UNLANDED_TASKS, EXTRACTION_TASK } from './task-catalogue.js';
 import { buildTaskInput, inputBuilderFor, instructionFor, instructionsFileFor, uninstructedError } from './task-inputs.js';
+import { planAssignmentSessions } from '../db/sessions/deletion-plan-assignments.js';
+import { tombstonedAmong } from '../db/sessions/tombstones.js';
 
 /** The agent identity a dispatched runtime claims under when its task names none. */
 export const HARNESS_AGENT_ID = 'myco-agent';
@@ -465,6 +469,10 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
       await endQueuedRun(env, scope, queued, now, { failed: NO_LAUNCH_ERROR, errorCode: 'task_start_failed' });
       continue;
     }
+    if (await queuedRunSessionDeleted(env.db, queued.projectId, queued.id)) {
+      await endQueuedRun(env, scope, queued, now, { skipped: DELETED_RUN_SKIP });
+      continue;
+    }
     const prepared = await prepareDispatch(env, queued.task, queued.projectId, { curationPreview: queued.task === CURATION_TASK && (await getRun(env.db, scope, queued.id))?.dryRun === 1 });
     if (!prepared.ok) {
       if (prepared.refusal === 'harness_unavailable') return launched;
@@ -498,6 +506,10 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
     } catch (err) {
       // A runtime that is not taking runs takes none of the rows after this one either; this wake ends and the next retries.
       if (err instanceof RuntimeDraining) return launched;
+      if (refused(err, RUN_SESSION_TOMBSTONED)) {
+        await endQueuedRun(env, scope, queued, now, { skipped: DELETED_RUN_SKIP });
+        continue;
+      }
       if (err instanceof DispatchAdmissionRefused) {
         await endQueuedRun(env, scope, queued, now, { skipped: err.refusal });
         emit({ kind: 'task_skipped', task: queued.task, projectId: queued.projectId, skip: err.refusal });
@@ -737,6 +749,7 @@ export async function dispatchTask(env: ServerEnv, task: string, projectId: stri
   try {
     return { dispatched: true, ...(await dispatchPrepared(env, prepared.prepared, spec, now, options)) };
   } catch (error) {
+    if (refused(error, RUN_SESSION_TOMBSTONED)) return { dispatched: false, refusal: 'not_landed' };
     if (!(error instanceof DispatchAdmissionRefused)) throw error;
     return { dispatched: false, refusal: error.refusal, ...(error.capability === undefined ? {} : { capability: error.capability }) };
   }
@@ -918,6 +931,7 @@ export async function claimNextRun(
     return heads.find(row=>limitHolders.get(row.task)===null&&!refusedHeads.has(headKey(row)))??null;
   };
   const candidateRefusal = async (row: ClaimCandidate): Promise<string | null> => {
+    if (await queuedRunSessionDeleted(env.db, row.projectId, row.id)) return DELETED_RUN_SKIP;
     if (!(await projectWorkEnabled(env.db, row.projectId))) return 'unknown_project';
     if (row.task === CURATION_TASK && isCurationPreview(row.task, { dryRun: (await getRun(env.db, { projectId: row.projectId }, row.id))?.dryRun === 1 })) return null;
     const capability = capabilityOf(row.task);
@@ -1039,6 +1053,10 @@ export async function claimNextRun(
     if (worker.principal.kind === 'runner' && !(await runnerAcceptsWork(env.db, worker.principal.runnerId))) return { claimed: false, reason: 'paused' };
     const refusal = await candidateRefusal(candidate);
     if (refusal !== null) return skipRefused(refusal);
+    if (candidate.task === PLAN_CURATION_TASK && built !== null && !built.unchanged && retries < 2) {
+      const sessions = planAssignmentSessions({ task: candidate.task, run_context: JSON.stringify(built.input.context) });
+      if ((await tombstonedAmong(env.db, candidate.projectId, sessions)).size > 0) return claimNextRun(env, worker, retries + 1);
+    }
     const held = await admitDispatch(env, candidate.task, worker.now, limits, candidate.id);
     if (held === null) {
       const budgetWait = await budgetHold(env.db,candidate.projectId,candidate.id,price.estimate,worker.now);

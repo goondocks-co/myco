@@ -1,3 +1,5 @@
+import { planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
+import { runTargetDeletedSql } from '../sessions/deletion-references.js';
 /**
  * Restoring a moved body's reference on its natural key.
  *
@@ -12,9 +14,10 @@ type Params = [project: string, run: string, kind: string, item: number, key: st
 const restore = (name: string, target: string) => write<Params, { rowid: number }>({ name: `runs.restoreBody${name}`, sql:
   `INSERT OR IGNORE INTO run_bodies (project_id, run_id, body_kind, item_id, key, size, moved_at)
    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (${target}) RETURNING rowid` });
-const reportEmpty = (column: string) => `SELECT 1 FROM agent_reports WHERE project_id = ?1 AND run_id = ?2 AND id = ?4 AND ${column} IS NULL`;
+const reportEmpty = (column: string) => `SELECT 1 FROM agent_reports p JOIN agent_runs r ON (r.project_id,r.id)=(p.project_id,p.run_id)
+  WHERE p.project_id = ?1 AND p.run_id = ?2 AND p.id = ?4 AND p.${column} IS NULL AND NOT ${runTargetDeletedSql('r')}`;
 const RESTORES: Readonly<Record<string, ReturnType<typeof restore>>> = {
-  instruction: restore('Instruction', `SELECT 1 FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND ?4 = 0 AND instruction IS NULL`),
+  instruction: restore('Instruction', `SELECT 1 FROM agent_runs r WHERE project_id = ?1 AND id = ?2 AND ?4 = 0 AND instruction IS NULL AND NOT ${runTargetDeletedSql('r')}`),
   report_details: restore('Details', reportEmpty('details')),
   report_audit: restore('Audit', reportEmpty('audit')),
 };
@@ -51,4 +54,20 @@ export async function runsPresentAmong(db: RelationalStore, project: string, run
     for (const row of rows) held.add(row.id);
   }
   return held;
+}
+
+const registration = read<[project: string, key: string], { generation: string | null }>({
+  name: 'runs.instructionRegistration', sql: 'SELECT generation FROM blobs WHERE project_id=?1 AND key=?2',
+});
+export async function restoredInstructionGeneration(db: RelationalStore, project: string, key: string) {
+  return (await readSet(db, registration.bind(project, key)))[0][0];
+}
+
+const maskedInstructionHeld = read<[project: string, run: string], { id: string }>({
+  name: 'runs.maskedInstructionHeld', sql: `SELECT id FROM agent_runs r WHERE project_id=?1 AND id=?2
+    AND (r.instruction IS NOT NULL OR EXISTS (SELECT 1 FROM run_bodies b WHERE (b.project_id,b.run_id)=(r.project_id,r.id) AND b.body_kind='instruction'))
+    AND NOT (${planAssignmentTombstoned('r')})`,
+});
+export async function hasMaskedInstruction(db: RelationalStore, project: string, run: string): Promise<boolean> {
+  return (await readSet(db, maskedInstructionHeld.bind(project, run)))[0].length > 0;
 }

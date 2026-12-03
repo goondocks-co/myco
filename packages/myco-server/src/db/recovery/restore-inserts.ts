@@ -17,6 +17,7 @@ function checkedColumns(table: string, columns: readonly string[]): readonly str
 }
 
 const rowInserts = restoredTableStatements<Inserted, 'write'>('recovery.restoreRow');
+const rawInserts = restoredTableStatements<Inserted, 'write'>('recovery.restoreRawResource');
 const orderedInserts = restoredTableStatements<Inserted, 'write'>('recovery.restoreOrderedRow');
 const bundleInserts = restoredTableStatements<{ id: number }, 'write'>('recovery.restoreBundle');
 const transcriptInserts = restoredTableStatements<Inserted, 'write'>('recovery.restorePinned');
@@ -29,6 +30,18 @@ export function restoredRow(table: string, row: Readonly<Record<string, unknown>
   return rowInserts(table, columns.join(','), name => write<BindValue[], Inserted>({ name, sql:
     `INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) SELECT ${columns.map(() => '?').join(', ')} RETURNING rowid` }))
     .bind(...restoredValues(row, columns));
+}
+
+/** Raw blob and event provenance is attached only while the corresponding resource exists. */
+export function restoredRawResource(row: Readonly<Record<string, unknown>>): Bound<Inserted, 'write'> {
+  const table = 'raw_resources';
+  if (row.kind !== 'blob' && row.kind !== 'event') return restoredRow(table, row);
+  const [parent, key] = row.kind === 'blob' ? ['blobs', 'key'] : ['events', 'event_id'];
+  const columns = checkedColumns(table, Object.keys(row));
+  return rawInserts(table, `${row.kind}:${columns.join(',')}`, name => write<BindValue[], Inserted>({ name, sql:
+    `INSERT OR IGNORE INTO raw_resources (${columns.join(', ')}) SELECT ${columns.map(() => '?').join(', ')}
+      WHERE EXISTS (SELECT 1 FROM ${parent} WHERE project_id=? AND ${key}=?) RETURNING rowid` }))
+    .bind(...restoredValues(row, columns), ...restoredValues(row, ['project_id', 'resource_id']));
 }
 
 /** The restore that claimed an insertion-ordered table, and the artifact row its next batch starts from. */

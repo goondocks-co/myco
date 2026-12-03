@@ -7,6 +7,12 @@ const count = (row: string, delta: string) => `INSERT INTO learning_project_coun
   ON CONFLICT(project_id) DO UPDATE SET partial_turns=partial_turns+excluded.partial_turns;
   UPDATE change_marks SET revision=revision+1 WHERE kind='learning';`;
 
+export const turnSourceFailedTrigger = (target = '') => `CREATE TRIGGER IF NOT EXISTS turn_source_failed AFTER UPDATE OF status ON agent_runs
+      WHEN NEW.status='failed' AND OLD.status<>'failed' BEGIN
+      UPDATE turn_cards SET source_failures=source_failures+1,source_run_id=NULL,
+        partial_reason=CASE WHEN source_failures+1>=${TURN_SOURCE_FAILURE_LIMIT} THEN 'read_failed' ELSE partial_reason END
+      WHERE project_id=NEW.project_id AND source_run_id=NEW.id AND state='pending'${target}; END`;
+
 export const TURN_COVERAGE_STEPS: readonly SchemaStep[] = [{
   version: NEXT_TURN_COVERAGE,
   statements: [
@@ -16,11 +22,7 @@ export const TURN_COVERAGE_STEPS: readonly SchemaStep[] = [{
     'ALTER TABLE turn_cards ADD COLUMN source_run_id TEXT',
     'ALTER TABLE learning_project_counts ADD COLUMN partial_turns INTEGER NOT NULL DEFAULT 0',
     `CREATE INDEX IF NOT EXISTS idx_turn_cards_source_run ON turn_cards(project_id,source_run_id) WHERE source_run_id IS NOT NULL AND state='pending'`,
-    `CREATE TRIGGER IF NOT EXISTS turn_source_failed AFTER UPDATE OF status ON agent_runs
-      WHEN NEW.status='failed' AND OLD.status<>'failed' BEGIN
-      UPDATE turn_cards SET source_failures=source_failures+1,source_run_id=NULL,
-        partial_reason=CASE WHEN source_failures+1>=${TURN_SOURCE_FAILURE_LIMIT} THEN 'read_failed' ELSE partial_reason END
-      WHERE project_id=NEW.project_id AND source_run_id=NEW.id AND state='pending'; END`,
+    turnSourceFailedTrigger(),
     `CREATE TRIGGER IF NOT EXISTS turn_source_changed AFTER UPDATE OF changes ON turn_cards WHEN NEW.changes<>OLD.changes
       AND (OLD.partial_reason IS NOT NULL OR OLD.source_failures<>0 OR OLD.source_run_id IS NOT NULL) BEGIN
       UPDATE turn_cards SET partial_reason=NULL,source_failures=0,source_run_id=NULL
