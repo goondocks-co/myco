@@ -418,7 +418,8 @@ describe('Health', () => {
         const tables = { sessions: { rows: 4, inserted: 4 }, spores: { rows: 12, inserted: 1, skipped: 'newer rows are kept' } };
         const sessionNotes = [{ projectId: 'p', sessionId: 's-plain', records: 3, mycoCalls: 0, moved: 0, failedEdits: 0 }, { projectId: 'p', sessionId: 's-short', records: 9, mycoCalls: 2, moved: 1, failedEdits: 1 }]
           .map((note) => ({ ...note, words: importNoteWords(note) }));
-        return Response.json({ applied: true, tables, job: restoreJob({ state: 'complete', rowsDone: 16, rowsTotal: 16, completedAt: NOW, outcome: { tables, sessionNotes } }) });
+        const publicationNote = 'Queued 2 imported records for publication again. Earlier publication failure and retry history is not carried.';
+        return Response.json({ applied: true, tables, job: restoreJob({ state: 'complete', rowsDone: 16, rowsTotal: 16, completedAt: NOW, outcome: { tables, sessionNotes, publicationNote } }) });
       },
     }));
     mount(BACKUPS);
@@ -442,6 +443,7 @@ describe('Health', () => {
     await waitFor(() => expect(posts.at(-1)).toEqual({ path: '/api/backups/bk_7f3a9c0e21/restore', body: { allowForeignLineage: true } }));
     expect((await screen.findByText(/^Imported: /)).textContent).toBe('Imported: 5 records added.');
     expect(screen.getByText('spores: newer rows are kept')).toBeTruthy();
+    expect(screen.getByText('Queued 2 imported records for publication again. Earlier publication failure and retry history is not carried.')).toBeTruthy();
     expect([...document.querySelectorAll('[data-import-note]')].map((note) => note.textContent)).toEqual([
       'Session s-short: Rebuilt its turns and their counts from 9 records. 2 Myco tool calls have no per-turn record here: an export does not carry the per-turn record of Myco’s own tool calls. 1 tool call or sub-prompt is in a different turn than before: one that sat outside a turn may be placed in a turn. 1 failed large write may no longer count as an edited file.',
       '1 other session was imported with nothing else left out.',

@@ -1,11 +1,14 @@
 import { afterAll, expect, test } from 'bun:test';
 import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
 import { restoreThroughJob, shareBlobs } from './helpers/restore-through-job.js';
-import { documentFileStores } from './helpers/document-stores.js';
+import { captureDocumentSession, documentFileStores } from './helpers/document-stores.js';
+import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
+import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
+import { sessionOutcome } from '@myco-server-worker/db/runs/reads.js';
 import { memoryBlobStore, uuid as u } from './helpers/fixtures.js';
 import { publishTurnStatisticsFixtures, storeEnv, turnStatisticsView, viewDifferences } from './helpers/turn-statistics-fixtures.js';
 
-const stores = documentFileStores(2);
+const stores = documentFileStores(6);
 afterAll(() => stores.close());
 
 const READ_AT = Date.now();
@@ -89,4 +92,56 @@ test('an export imported into an empty server reproduces its turn statistics and
     return [session, { counts, named, said: named.length }];
   }));
   expect(imported).toEqual(Object.fromEntries([...sources.keys()].map(name => [name, { differences, notes, again: [] }])));
+}, 240_000);
+
+test('an imported retiring run stays hidden and bounded retirement finishes outside the retention window', async () => {
+  const exports = new Map<string, string>();
+  const run = 'retiring';
+  const scope = { projectId: 'project' };
+  const now = Date.now();
+  await stores(async (db, name) => {
+    await db.prepare("INSERT INTO agents (id,name,source,enabled,created_at) VALUES ('test','test','built-in',1,1)").run();
+    await captureDocumentSession(db);
+    await db.prepare(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,started_at,completed_at,instruction,resumable,run_context)
+      VALUES ('project',?,'test','extract-curate','completed',1,2,'inline',0,'{"session_id":"session"}')`).bind(run).run();
+    await db.prepare(`INSERT INTO agent_run_events (project_id,run_id,event_type,recorded_at)
+      VALUES ('project',?,'run_tool',1),('project',?,'run_tool',2)`).bind(run, run).run();
+    expect(await pruneTerminalRuns(db, now, 1, 1, now), name).toBe(0);
+    const blobs = memoryBlobStore(), backup = await createBackup(db, blobs, { producer: 'test', now });
+    exports.set(name, (await backupArtifact(db, blobs, backup.id))!.text);
+  });
+  await stores(async (db, name) => {
+    await restoreThroughJob(db, { text: exports.get(name)!, allowForeignLineage: true, now });
+    expect(await getRun(db, scope, run), name).toBeNull();
+    expect((await sessionOutcome(db, scope, 'session')).runs, name).toEqual([]);
+    expect(await db.prepare('SELECT event_type FROM agent_run_events WHERE project_id=? AND run_id=?').bind(scope.projectId, run).all(), name)
+      .toMatchObject({ results: [{ event_type: 'run_tool' }] });
+    expect(await pruneTerminalRuns(db, 0, 1, 1, now), name).toBe(1);
+  });
+}, 240_000);
+
+test('an import reports the publication work it re-queued and the history it left out', async () => {
+  const exports = new Map<string, string>();
+  const now = Date.now();
+  const publication = (db: Parameters<typeof captureDocumentSession>[0]) => db.prepare(
+    'SELECT event_id, failure, retry_at, retry_cause FROM publish_queue WHERE project_id=? AND session_id=? ORDER BY event_id',
+  ).bind('project', 'queue').all<{ event_id: string; failure: string | null; retry_at: number; retry_cause: string | null }>();
+  await stores(async (db, name) => {
+    await captureDocumentSession(db, 'project', 'queue');
+    await db.prepare('DELETE FROM publish_queue WHERE project_id=? AND event_id=?').bind('project', u(2)).run();
+    await db.prepare("UPDATE publish_queue SET failure='unreadable' WHERE project_id=? AND event_id=?").bind('project', u(3)).run();
+    await db.prepare('UPDATE publish_queue SET retry_at=?,retry_cause=? WHERE project_id=? AND event_id=?')
+      .bind(now, '{"kind":"read"}', 'project', u(4)).run();
+    expect((await publication(db)).results.slice(0, 2), name).toMatchObject([{ event_id: u(3), failure: 'unreadable' }, { event_id: u(4), retry_at: now }]);
+    const blobs = memoryBlobStore(), backup = await createBackup(db, blobs, { producer: 'test', now });
+    exports.set(name, (await backupArtifact(db, blobs, backup.id))!.text);
+  });
+  await stores(async (db, name) => {
+    const options = { text: exports.get(name)!, allowForeignLineage: true, now };
+    const first = await restoreThroughJob(db, options);
+    const { results: queued } = await publication(db);
+    expect(queued, name).toEqual([u(2), u(3), u(4), u(5)].map(event_id => ({ event_id, failure: null, retry_at: 0, retry_cause: null })));
+    expect(first, name).toMatchObject({ publicationRequeued: queued.length, publicationNote: expect.stringContaining('Earlier publication failure and retry history is not carried.') });
+    expect((await restoreThroughJob(db, options)).publicationRequeued, name).toBe(0);
+  });
 }, 240_000);

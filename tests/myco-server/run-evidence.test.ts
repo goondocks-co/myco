@@ -483,14 +483,15 @@ describe('a backup holding moved bodies', () => {
     await expect(restore(source.e as never, text)).rejects.toThrow(BackupObjectsMissingError);
   });
 
-  it('restores a run caught mid-retirement with its bodies intact and rebuilds the counts the backup leaves out', async () => {
+  it('imports an older export without retirement marks and rebuilds the run counts', async () => {
     const source = await movedSource();
     await storeStepPage(source.env.db, SCOPE, 'run_1', page(Array.from({ length: 30 }, (_, i) => i)), WORKER, NOW);
     await pruneTerminalRuns(source.env.db, NOW, 10, 5, NOW);
-    expect(source.db.query(`SELECT COUNT(*) AS n FROM run_retirements`).get()).toEqual({ n: 1 });
     const target = destination(source);
-    await restore(target, await artifactOf(source));
-    expect(target.sqlite.query(`SELECT COUNT(*) AS n FROM run_retirements`).get()).toEqual({ n: 0 });
+    const [first, ...lines] = (await artifactOf(source)).trimEnd().split('\n');
+    const header = JSON.parse(first!) as { counts: Record<string, number> };
+    delete header.counts.run_retirements;
+    await restore(target, [JSON.stringify(header), ...lines.filter(line => JSON.parse(line).t !== 'run_retirements')].join('\n'));
     expect(await runInstructionBody(target.serverEnv, SCOPE, 'run_1')).toBe(LONG_INSTRUCTION);
     expect((await runAttempts(target.serverEnv.db, SCOPE, 'run_1')).total).toBeNull();
     while ((await catchUpProjections(target.serverEnv.db)).more);

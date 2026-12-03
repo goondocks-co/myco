@@ -103,7 +103,7 @@ export interface RecoveryDisposition {
 
 // Export and additive import
 export interface ExportApply {
-  write: 'insert' | 'emptyOnly' | 'session' | 'document' | 'pack' | 'registered' | 'ownership' | { owned: OwnedRestorerName };
+  write: 'insert' | 'emptyOnly' | 'session' | 'document' | 'pack' | 'registered' | 'ownership' | 'runRetirement' | { owned: OwnedRestorerName };
   foreignAuthority?: true;   // a foreign-lineage import inserts the row revoked
   paced?: true;              // one row per batch
   uncounted?: true;          // the import never inserts it; its count is decided without writing
