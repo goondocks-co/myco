@@ -1,5 +1,7 @@
+import { R2_FIXTURE_KEY, signedFixtureR2 } from './helpers/r2.js';
+import { signS3Request } from '@myco/server/s3-signing.js';
 import { withWranglerPrerequisites } from './helpers/wrangler.js';
-import { describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { BACKUP_GET_SPACING_MS, BACKUP_RATE_LIMIT_MAX_PAUSES, BACKUP_RATE_LIMIT_PAUSE_MS, CloudflareObjectMissing, cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
 const cloudflareBlobReader = (options: Parameters<typeof createBlobReader>[0]) => createBlobReader({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 const cloudflareObjectStore = (options: Parameters<typeof createObjectStore>[0]) => createObjectStore({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
@@ -25,6 +27,100 @@ it('distinguishes a missing object from a missing recovery source bucket', async
   expect(error).not.toBeInstanceOf(CloudflareObjectMissing);
 });
 
+it('signs the published AWS GET Object example', () => {
+  // AWS GET Object test vector: https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html#example-signature-calculations
+  const headers = signS3Request({
+    credentials: { accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY' },
+    method: 'GET', url: new URL('https://examplebucket.s3.amazonaws.com/test.txt'), date: new Date('2013-05-24T00:00:00Z'),
+    region: 'us-east-1', headers: new Headers({ range: 'bytes=0-9' }),
+  });
+  expect(headers.get('authorization')).toBe('AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,SignedHeaders=host;range;x-amz-content-sha256;x-amz-date,Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
+});
+
+describe('Cloudflare storage read key route', () => {
+  const key = { ...options, ...R2_FIXTURE_KEY };
+  const trickyKey = "project/n !'()*%+#é";
+  const reader = (answer: CloudflareFetch, credentials = key) => createBlobReader({
+    ...options, fetch: signedFixtureR2(answer), timeouts: { responseMs: 100, stallMs: 15 },
+    networkRetry: { sleep: async () => {} },
+    runner: { run: async () => { throw new Error('Unexpected Wrangler login'); } },
+  }, credentials);
+
+  it('signs the encoded object path and returns the stored bytes', async () => {
+    const read = reader(async url => {
+      expect(url).toBe('https://fixture-account.r2.cloudflarestorage.com/fixture-bucket/project/n%20%21%27%28%29%2A%25%2B%23%C3%A9');
+      return new Response(Uint8Array.of(0, 255));
+    });
+    expect(new Uint8Array(await new Response(await read(trickyKey)).arrayBuffer())).toEqual(Uint8Array.of(0, 255));
+  });
+
+  it('only confirms NoSuchKey and classifies throttles and outages as transient', async () => {
+    const cases = [[404, 'NoSuchKey', false], [404, 'NoSuchBucket', false], [404, 'NotFound', false], [404, 'ConflictingCodes', false],
+      [429, 'SlowDown', true], [503, 'ServiceUnavailable', true]] as const;
+    for (const [status, code, transient] of cases) {
+      const codes = code === 'ConflictingCodes' ? '<Code>NoSuchKey</Code><Code>NoSuchBucket</Code>' : `<Code>${code}</Code>`;
+      const read = reader(async () => new Response(`<?xml version="1.0"?><Error><Message>Fixture error</Message>${codes}</Error>`, { status }));
+      const error = await read('project/object').catch((failure: unknown) => failure);
+      expect(error).toBeInstanceOf(Error);
+      expect(error instanceof CloudflareObjectMissing).toBe(code === 'NoSuchKey');
+      expect(transientReadFailure(error)).toBe(transient);
+    }
+  });
+
+  it('reports a refused signature once without fetching a Wrangler login', async () => {
+    let requests = 0;
+    const verify = signedFixtureR2(async () => { throw new Error('Unexpected valid signature'); });
+    const read = createBlobReader({ ...options, fetch: (url, init) => {
+      requests += 1;
+      return verify(url, init);
+    } }, { ...key, secretAccessKey: 'incorrect-fixture-key' });
+    await expect(read('project/object')).rejects.toThrow('myco server storage-key --target cloudflare');
+    expect(requests).toBe(1);
+  });
+
+  it('reports clock skew on a refused read without asking to replace the key', async () => {
+    const read = reader(async () => new Response('<Error><Code>RequestTimeTooSkewed</Code></Error>', { status: 403 }));
+    const failure = await read('project/object').catch((error: unknown) => error);
+    expect(String(failure)).toContain('Check this machine’s clock');
+    expect(String(failure)).not.toContain('replace it');
+    expect(transientReadFailure(failure)).toBe(false);
+  });
+
+  it('retries a dropped connection and aborts a stalled response body', async () => {
+    let requests = 0;
+    let signal: AbortSignal | undefined;
+    const read = reader(async (_url, init) => {
+      if (++requests === 1) throw Object.assign(new Error('Dropped connection'), { code: 'ECONNRESET' });
+      signal = init.signal!;
+      return new Response(new ReadableStream());
+    });
+    const start = performance.now();
+    await expect(new Response(await read('project/stalled')).text()).rejects.toThrow('stalled');
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(signal?.aborted).toBe(true);
+    expect(requests).toBe(2);
+  });
+});
+
+describe('object reads on loopback', () => {
+  let server: ReturnType<typeof Bun.serve>;
+  let redirected = false;
+  beforeAll(() => {
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      if (new URL(request.url).pathname === '/destination') redirected = true;
+      return new Response(null, { status: 302, headers: { location: '/destination' } });
+    } });
+  });
+  afterAll(() => server.stop(true));
+  const fetchLocal: CloudflareFetch = (url, init) => fetch(new URL(new URL(url).pathname, server.url), init);
+
+  it('refuses a redirect without visiting its destination', async () => {
+    const read = createBlobReader({ ...options, fetch: signedFixtureR2(fetchLocal) }, { ...options, ...R2_FIXTURE_KEY });
+    await expect(read('project/redirect')).rejects.toThrow(/redirect/i);
+    expect(redirected).toBe(false);
+  });
+});
+
 it('shares one operator login across object streams, pins the API origin and disables credential logging', async () => {
   let authentications = 0;
   const runner: CommandRunner = { async run(command, args, runOptions) {
@@ -43,7 +139,6 @@ it('shares one operator login across object streams, pins the API origin and dis
     starts.push(time);
     urls.push(String(input));
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-token');
-    expect(init?.redirect).toBe('error');
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     // R2 honours this and sends the stored bytes, so no decode stands between the connection and the digest check.
     expect(new Headers(init?.headers).get('accept-encoding')).toBe('identity');

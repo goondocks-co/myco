@@ -29,7 +29,8 @@ import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { retryAfterMs } from '@myco/utils/retry-after.js';
 import { sleep as wait } from '@myco/utils/sleep.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
-import { connectionFailure, objectReadFailureDetail, ObjectReadError, transientStatus } from './object-read.js';
+import { connectionFailure, objectReadFailureDetail, ObjectReadError, RECOVERY_OBJECT_COPY_CONCURRENCY, transientStatus } from './object-read.js';
+import { r2ErrorText, r2StorageErrorCode, r2StorageHeaders, r2StorageUrl, sameR2Target, R2_FETCH_OPTIONS, storageReadKeyRefusal, type StorageReadKey } from './cloudflare-r2.js';
 
 /** Wrangler refuses to guess between accounts, and guessing is what must not happen. */
 export class AccountNotSelected extends Error {
@@ -775,20 +776,90 @@ export function operatorLogin(options: CloudflareOptions): OperatorLogin {
   };
 }
 
-/** Stream R2 transfers through one origin and one in-memory operator credential. */
-export function cloudflareObjectStore(
-  options: CloudflareOptions & OperatorObjectOptions,
-  backupGets?: ReturnType<typeof backupGetPacer>,
-): { get(key: string, readScope?: object, absence?: 'confirm-object'): Promise<ReadableStream | null>; put(key: string, body: () => Blob): Promise<void> } {
+type ObjectMethod = 'GET' | 'PUT';
+
+interface ObjectRoute {
+  url(key: string): string;
+  authenticate(): Promise<{
+    sign(method: ObjectMethod, url: string, headers: Headers, body?: Blob): Headers | Promise<Headers>;
+    refresh?: () => void;
+  }>;
+  confirmsMissing(errorText: string): boolean;
+  refusal?: (status: number, errorText: string) => string;
+  pacer?: ReturnType<typeof backupGetPacer>;
+  readConcurrency: number;
+}
+
+function restObjectRoute(options: CloudflareOptions & OperatorObjectOptions, pacer?: ObjectRoute['pacer']): ObjectRoute {
+  const operator = options.login ?? operatorLogin(options);
+  const segment = (value: string): string => {
+    if (value === '' || value === '.' || value === '..') throw new Error('Cloudflare object path has an invalid segment');
+    return encodeURIComponent(value);
+  };
+  return {
+    url(key) {
+      const objectPath = key.split('/').map(segment).join('/');
+      return `https://api.cloudflare.com/client/v4/accounts/${segment(options.accountId)}/r2/buckets/${segment(options.bucketName)}/objects/${objectPath}`;
+    },
+    async authenticate() {
+      const used = operator.current();
+      const credential = await used;
+      return {
+        sign(_method, _url, headers) {
+          credential.forEach((value, name) => headers.set(name, value));
+          return headers;
+        },
+        refresh: () => operator.refused(used),
+      };
+    },
+    confirmsMissing(errorText) {
+      let value: unknown;
+      try { value = JSON.parse(errorText); } catch { return false; }
+      return z.object({ errors: z.tuple([z.object({ code: z.literal(R2_NO_SUCH_KEY) })]) }).safeParse(value).success;
+    },
+    pacer,
+    readConcurrency: RECOVERY_OBJECT_COPY_CONCURRENCY,
+  };
+}
+
+const R2_NO_SUCH_KEY = 10007;
+const R2_STORAGE_READ_CONCURRENCY = 16;
+
+function storageObjectRoute(key: StorageReadKey): ObjectRoute {
+  return {
+    url: object => r2StorageUrl(key, object).href,
+    async authenticate() {
+      return {
+        sign(method, url) {
+          if (method !== 'GET') throw new Error('This Cloudflare storage route only supports reads');
+          return r2StorageHeaders(key, method, new URL(url));
+        },
+      };
+    },
+    confirmsMissing: errorText => r2StorageErrorCode(errorText) === 'NoSuchKey',
+    refusal: storageReadKeyRefusal,
+    readConcurrency: R2_STORAGE_READ_CONCURRENCY,
+  };
+}
+
+export function cloudflareObjectStore(options: CloudflareOptions & OperatorObjectOptions) {
+  return objectStore(options, restObjectRoute(options));
+}
+
+/** Stream R2 transfers with per-read connection budgets and separate header and body windows. */
+function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
+  get(key: string, readScope?: object, absence?: 'confirm-object'): Promise<ReadableStream | null>;
+  put(key: string, body: () => Blob): Promise<void>;
+} {
   const fetchObject = options.fetch ?? globalThis.fetch;
   const timeouts = options.timeouts ?? OPERATOR_OBJECT_TIMEOUTS;
-  const operator = options.login ?? operatorLogin(options);
-  const now = backupGets?.networkNow ?? options.networkRetry?.now ?? Date.now;
+  const pacer = route.pacer;
+  const now = pacer?.networkNow ?? options.networkRetry?.now ?? Date.now;
   const sleep = options.networkRetry?.sleep ?? wait;
   const random = options.networkRetry?.random ?? Math.random;
   const report = options.report ?? ((line: string) => console.error(line));
   const budgets = new WeakMap<object, OperatorObjectBudget>();
-  const connectedFetch = async (key: string, url: string, init: () => RequestInit, responseMs: number, message: string, budget: OperatorObjectBudget): Promise<{ response: Response; abort: (reason: Error) => void; finish: () => void }> => {
+  const connectedFetch = async (key: string, url: string, method: ObjectMethod, init: () => Promise<RequestInit>, responseMs: number, message: string, budget: OperatorObjectBudget): Promise<{ response: Response; abort: (reason: Error) => void; finish: () => void }> => {
     let retrying = false;
     const exhausted = (): ObjectReadError => new ObjectReadError(
       `Cloudflare network unreachable after ${OPERATOR_NETWORK_RETRY_BUDGET_MS / 60_000} minutes for object ${key}; no response headers: ${objectReadFailureDetail(budget.failure)}`,
@@ -799,7 +870,7 @@ export function cloudflareObjectStore(
     };
     for (;;) {
       checkDeadline(now());
-      const requestInit = init();
+      const requestInit = await init();
       const ending = new AbortController();
       const abort = (reason: Error): void => { ending.abort(reason); };
       const timeout = (): void => abort(new DOMException(message, 'TimeoutError'));
@@ -807,22 +878,22 @@ export function cloudflareObjectStore(
       const start = () => {
         const attemptStarted = now();
         checkDeadline(attemptStarted);
-        const windowMs = requestInit.method === 'PUT' ? responseMs
+        const windowMs = method === 'PUT' ? responseMs
           : Math.min(responseMs, budget.deadline > attemptStarted ? budget.deadline - attemptStarted : responseMs);
         const timer = setTimeout(timeout, windowMs);
         return { attemptStarted, timer, response: fetchResponse() };
       };
-      const started = backupGets !== undefined && requestInit.method === 'GET' ? await backupGets.start(start) : start();
+      const started = pacer !== undefined && method === 'GET' ? await pacer.start(start) : start();
       let { timer } = started;
       try {
         const response = await started.response;
         clearTimeout(timer);
-        if (requestInit.method === 'PUT') timer = setTimeout(timeout, Math.max(0, responseMs - (now() - started.attemptStarted)));
+        if (method === 'PUT') timer = setTimeout(timeout, Math.max(0, responseMs - (now() - started.attemptStarted)));
         return { response, abort, finish: () => clearTimeout(timer) };
       } catch (error) {
         clearTimeout(timer);
         const failure = ending.signal.aborted ? ending.signal.reason : error;
-        if (!connectionFailure(failure, requestInit.method !== 'PUT')) throw error;
+        if (!connectionFailure(failure, method !== 'PUT')) throw error;
         budget.failure = failure;
         if (budget.started === null) {
           budget.started = started.attemptStarted;
@@ -843,42 +914,36 @@ export function cloudflareObjectStore(
     }
   };
   /**
-   * One request, with the credential refreshed once on a 401 or 403. A read's window closes when its response begins,
+   * A refreshable credential gets one retry on a 401 or 403. A read's window closes when its response begins,
    * and `abort` ends the request afterwards; an upload's window covers the request and its acknowledgement.
    */
   const request = async (key: string, method: 'GET' | 'PUT', body?: () => Blob, readScope: object = {}): Promise<{ response: Response; abort: (reason: Error) => void; finish: () => void }> => {
-    const segment = (value: string): string => {
-      if (value === '' || value === '.' || value === '..') throw new Error('Cloudflare object path has an invalid segment');
-      return encodeURIComponent(value);
-    };
-    const objectPath = key.split('/').map(segment).join('/');
-    const url = `https://api.cloudflare.com/client/v4/accounts/${segment(options.accountId)}/r2/buckets/${segment(options.bucketName)}/objects/${objectPath}`;
+    const url = route.url(key);
     let budget = budgets.get(readScope);
     if (budget === undefined) {
       budget = { started: null, deadline: Infinity, lastReport: 0, backoff: OPERATOR_NETWORK_BACKOFF_MIN_MS, failure: undefined };
       budgets.set(readScope, budget);
     }
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const used = operator.current();
-      const headers = new Headers(await used);
-      if (method === 'GET') {
-        // R2 otherwise gzips the object in transit; asking for its stored bytes avoids a decode a lost connection can cut short.
-        headers.set('accept-encoding', 'identity');
-      }
-      const { response, abort, finish } = await connectedFetch(key, url, () => {
+      const auth = await route.authenticate();
+      const { response, abort, finish } = await connectedFetch(key, url, method, async () => {
+        const headers = new Headers();
         const content = body?.();
         if (content !== undefined) {
           if (content.size > OPERATOR_UPLOAD_MAX_BYTES) throw new Error('Cloudflare operator uploads are limited to 300 MB per object');
           headers.set('content-type', 'application/octet-stream');
           headers.set('content-length', String(content.size));
         }
-        return { method, headers, ...(content === undefined ? {} : { body: content }), redirect: 'error' };
+        const signedHeaders = await auth.sign(method, url, headers, content);
+        // R2 otherwise gzips the object in transit; asking for its stored bytes avoids a decode a lost connection can cut short.
+        if (method === 'GET') signedHeaders.set('accept-encoding', 'identity');
+        return { ...R2_FETCH_OPTIONS, method, headers: signedHeaders, ...(content === undefined ? {} : { body: content }) };
       }, method === 'GET' ? timeouts.responseMs : OPERATOR_UPLOAD_TIMEOUT_MS,
       method === 'GET' ? `Cloudflare did not begin answering the read of ${key} within ${seconds(timeouts.responseMs)}`
         : `Cloudflare did not begin answering the write of ${key} within ${seconds(OPERATOR_UPLOAD_TIMEOUT_MS)}`, budget);
-      if ((response.status === 401 || response.status === 403) && attempt === 0) {
+      if ((response.status === 401 || response.status === 403) && attempt === 0 && auth.refresh !== undefined) {
         try { await response.body?.cancel(); } finally { finish(); }
-        operator.refused(used);
+        auth.refresh();
         continue;
       }
       return { response, abort, finish };
@@ -889,8 +954,8 @@ export function cloudflareObjectStore(
     async get(key, readScope = {}, absence) {
       for (;;) {
         const { response, abort } = await request(key, 'GET', undefined, readScope);
-        if (response.status === 429 && backupGets !== undefined) {
-          try { backupGets.rateLimited(response.headers.get('retry-after')); }
+        if (response.status === 429 && pacer !== undefined) {
+          try { pacer.rateLimited(response.headers.get('retry-after')); }
           finally {
             const reason = new Error('Cloudflare rate-limited the object read');
             abort(reason);
@@ -899,19 +964,24 @@ export function cloudflareObjectStore(
           }
           continue;
         }
+        const errorText = async () => response.body === null ? ''
+          : r2ErrorText(stallBounded(response.body, timeouts.stallMs, abort, key));
+        if ((response.status === 401 || response.status === 403) && route.refusal !== undefined) {
+          throw new ObjectReadError(route.refusal(response.status, await errorText()), { transient: false });
+        }
         if (response.status === 404) {
           if (absence !== 'confirm-object') {
             await response.body?.cancel();
             return null;
           }
-          if (response.body !== null && await confirmsMissingR2Key(stallBounded(response.body, timeouts.stallMs, abort, key))) return null;
+          if (route.confirmsMissing(await errorText())) return null;
           throw new ObjectReadError(`Cloudflare object read failed for ${key} (HTTP 404)`, { transient: false });
         }
         if (response.status !== 200 || response.body === null) {
           await response.body?.cancel();
           throw new ObjectReadError(`Cloudflare object read failed for ${key} (HTTP ${response.status})`, { transient: transientStatus(response.status) });
         }
-        return stallBounded(response.body, timeouts.stallMs, abort, key, backupGets?.readComplete);
+        return stallBounded(response.body, timeouts.stallMs, abort, key, pacer?.readComplete);
       }
     },
     async put(key, body) {
@@ -926,23 +996,6 @@ export function cloudflareObjectStore(
       } finally { finish(); }
     },
   };
-}
-
-const R2_NO_SUCH_KEY = 10007;
-const R2_ERROR_BYTES = 8192;
-
-async function confirmsMissingR2Key(body: ReadableStream<Uint8Array>): Promise<boolean> {
-  let bytes = 0;
-  const bounded = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      bytes += chunk.byteLength;
-      if (bytes > R2_ERROR_BYTES) throw new Error('Cloudflare object error response exceeded its byte limit');
-      controller.enqueue(chunk);
-    },
-  }));
-  const value: unknown = await new Response(bounded).json().catch(() => null);
-  const result = z.object({ errors: z.tuple([z.object({ code: z.literal(R2_NO_SUCH_KEY) })]) }).safeParse(value);
-  return result.success;
 }
 
 /** One backup shares the rate-limit window across all of its object GETs. */
@@ -1015,13 +1068,19 @@ export class CloudflareObjectMissing extends ObjectReadError {}
 /** Required backup objects must exist; a missing source is a failed backup. */
 export function cloudflareBlobReader(
   options: CloudflareOptions & OperatorObjectOptions,
-): (key: string, readScope?: object) => Promise<ReadableStream> {
-  const store = cloudflareObjectStore(options, backupGetPacer(options));
-  return async (key, readScope) => {
+  storageKey?: StorageReadKey,
+) {
+  if (storageKey !== undefined && !sameR2Target(storageKey, options)) {
+    throw new Error('Storage read key does not match the backup destination');
+  }
+  const route = storageKey === undefined ? restObjectRoute(options, backupGetPacer(options)) : storageObjectRoute(storageKey);
+  const store = objectStore(options, route);
+  const read = async (key: string, readScope?: object): Promise<ReadableStream> => {
     const body = await store.get(key, readScope, 'confirm-object');
     if (body === null) throw new CloudflareObjectMissing(`Cloudflare object read failed for ${key} (HTTP 404); retry the backup after resolving the source failure`, { transient: false });
     return body;
   };
+  return Object.assign(read, { readConcurrency: route.readConcurrency });
 }
 
 /**

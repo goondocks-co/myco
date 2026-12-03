@@ -19,6 +19,7 @@ import {
 } from './recovery-bundle.js';
 import { assertRecoverableSchema, buildSnapshotDatabase, exportedTables } from './recovery-snapshot.js';
 import { schemaObjects, SCHEMA_QUERY } from './recovery-schema.js';
+import { backupStorageReadKey, type BackupStorageKeyPrompt } from './storage-read-key.js';
 
 /** What a backup records about a Deployment from its record: the recovery configuration it resolves to, and the version it runs. */
 function recordedConfiguration(record: DeploymentRecord) {
@@ -109,6 +110,7 @@ export async function backupCloudflareDeployment(
   options: LifecycleOptions & {
     destination: string; fetch?: CloudflareFetch; timeouts?: OperatorObjectTimeouts; retry?: RecoveryRetryPolicy;
     networkRetry?: OperatorNetworkRetry;
+    storageKeyPrompt?: BackupStorageKeyPrompt;
     /** The export's clock, pause and bound overrides. */
     d1Export?: Pick<D1ExportOptions, 'now' | 'sleep' | 'boundMs' | 'marginMs' | 'pollMs'>;
   },
@@ -116,6 +118,7 @@ export async function backupCloudflareDeployment(
   const record = readDeploymentRecord(options.mycoHome);
   if (record === null) throw new Error(missingDeploymentRecordMessage(options.mycoHome));
   if (record.accountId !== options.accountId) throw new Error('backup account does not match the Cloudflare Deployment record');
+  const storageKey = await backupStorageReadKey(record, options);
   options.report?.(HOSTED_BACKUP_PAUSE_NOTICE);
   // One capture of the record names the export, renders its config and is what the artifact records.
   const config = renderDeployConfig(record, deploymentRecordPath(options.mycoHome));
@@ -127,9 +130,9 @@ export async function backupCloudflareDeployment(
   const databaseName = bindings[0]!.binding;
   const configDir = ensureCommandDir(options.mycoHome);
   options = { ...options, runner: await assertWranglerReady({ runner: options.runner, cwd: configDir, mycoHome: options.mycoHome, report: options.report }) };
-  // One operator login serves the export and every object read.
+  // One operator login serves the export and any REST object reads.
   const operator = operatorLogin({ ...options, configDir });
-  const readBlob = cloudflareBlobReader({ ...options, configDir, bucketName: record.bucketName, login: operator });
+  const reader = cloudflareBlobReader({ ...options, configDir, bucketName: record.bucketName, login: operator }, storageKey);
   const source = { target: 'cloudflare' as const, locator: `${record.accountId}/${record.databaseId}/${record.bucketName}` };
   // The hold's statements run before any snapshot work directory exists, so its configuration is staged beside this
   // machine's own Cloudflare state, with the same rendered bindings the snapshot uses.
@@ -139,6 +142,7 @@ export async function backupCloudflareDeployment(
   return createRecoveryBundle(options.destination, {
     source,
     progressNow: options.networkRetry?.now,
+    readConcurrency: reader.readConcurrency,
     hold: cloudflareRecoveryHold({ ...options, configDir, configFile: holdConfigFile, databaseName }, record),
     snapshot: async (file, _workDir, holdToken) => {
       // The export's SQL is kept beside its record rather than in the attempt's work directory: once it is downloaded,
@@ -169,7 +173,7 @@ export async function backupCloudflareDeployment(
       return { configuration: { ...recorded }, credentialsRequired: [...HOSTED_RECOVERY_CREDENTIAL_NAMES] };
     },
     blob: async (blob) => {
-      try { return await readBlob(blob.source, blob); }
+      try { return await reader(blob.source, blob); }
       catch (error) {
         if (error instanceof CloudflareObjectMissing) throw new MissingRecoverySourceObject(error.message, { cause: error });
         throw error;

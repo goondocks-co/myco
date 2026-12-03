@@ -1,6 +1,8 @@
 import { CommandFailed, CommandTimedOut, jsonDocument, jsonFailure } from './runner.js';
 import { stripVTControlCharacters } from 'node:util';
 
+export const RECOVERY_OBJECT_COPY_CONCURRENCY = 4;
+
 /**
  * What a failed read from a source says about trying it again.
  *

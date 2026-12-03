@@ -14,6 +14,8 @@ import { type LifecycleOptions, type CreatePlan, cloudflareUpdateLines, cloudfla
 import { composeRetiredMessage, retiredComposeBundle } from '../server/targets.js';
 import { parseFlags } from './flags.js';
 import { BACKUP_CREDENTIAL_COMMAND, BackupCredentialCancelled, installBackupCredential } from '@myco/server/backup-credential.js';
+import { installStorageReadKey, StorageKeyCancelled, storageReadKeyStatus } from '@myco/server/storage-read-key.js';
+import { STORAGE_KEY_COMMAND } from '@myco/server/cloudflare-r2.js';
 import path from 'node:path';
 import { ownerLinkNext } from '@goondocks/myco-shared/setup-guidance';
 import { resolveMycoHome } from '../paths/home.js';
@@ -104,6 +106,7 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           names against deletion until the artifact completes, so
                                           storage grows by what deletion would have freed until then.
                                           Run the same command again to resume an interrupted copy.
+                                          Hosted object copies can use this machine’s storage read key.
   recovery-hold --to <dir> [--target local|cloudflare]
                                           What the backup in <dir> holds on its source. --abandon
                                           gives that hold up, so deferred deletions are decided
@@ -142,6 +145,8 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           once; the next update deploys it.
   backup-credential --target cloudflare   Add or rotate the backup access key using a hidden prompt or
                                           piped stdin. Checks access before saving it on the server.
+  storage-key --target cloudflare         Add or rotate this machine’s storage read key for manual backups.
+                                          Use hidden prompts or pipe the two key values on separate lines.
   github-app --existing --client-id <id> --client-secret-stdin --url <url> [--target local|cloudflare]
                                           Install or rotate sign-in credentials with an existing App.
                                           Repository-key setup follows separately; sign-in needs no App key.
@@ -235,6 +240,7 @@ interface ServerCliDeps {
   fetchImpl?: typeof fetch;
   openUrl?: RegisterOptions['openUrl'];
   readSecret?: () => Promise<string>;
+  storageKeyInput?: Parameters<typeof installStorageReadKey>[0]['input'];
   cloudflareOwner?: typeof setupCloudflareOwner;
   localOwner?: typeof setupLocalOwner;
   local?: LocalLifecycleDeps;
@@ -436,9 +442,12 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
 
 
     if (command === 'status' && target() === 'cloudflare') {
-      if (readDeploymentRecord() === null) { console.log(`${missingDeploymentRecordMessage()} myco server create --target cloudflare --account-id <id> provisions one.`); return; }
-      const status = (await cloudflareDeploymentStatus(cloudflareOptions()))!;
+      const record = readDeploymentRecord();
+      if (record === null) { console.log(`${missingDeploymentRecordMessage()} myco server create --target cloudflare --account-id <id> provisions one.`); return; }
+      const options = cloudflareOptions();
       console.log('\nCloudflare Deployment');
+      console.log(`  ${storageReadKeyStatus(record)}`);
+      const status = (await cloudflareDeploymentStatus(options))!;
       console.log(`  Worker:     ${status.record.workerName} (account ${status.record.accountId})`);
       console.log(`  Worker (live): ${status.workerPropagation ?? (status.workerError === null ? status.deployed ? status.versionId ?? 'version unavailable' : 'not deployed' : `unavailable — ${status.workerError}`)}`);
       console.log(`  ${cloudflareWrappingKeyLine()}`);
@@ -611,6 +620,15 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       return;
     }
 
+    if (command === 'storage-key') {
+      if (positionals.length > 0 || [...flags.keys()].some(key => key !== 'target') || rest.length > 2) {
+        fail(`Run \`${STORAGE_KEY_COMMAND}\` with the hidden prompts or pipe the two key values on separate lines.`);
+      }
+      if (flags.get('target') !== 'cloudflare') fail(`Run \`${STORAGE_KEY_COMMAND}\`.`);
+      await installStorageReadKey({ fetch: deps.fetchImpl, input: deps.storageKeyInput, report });
+      return;
+    }
+
     if (command === 'backup-credential') {
       if (positionals.length > 0 || [...flags.keys()].some((key) => key !== 'target')) fail('backup-credential accepts only --target cloudflare. Use the hidden prompt or pipe the key on stdin; never pass it as an argument.');
       if (flags.get('target') !== 'cloudflare') fail('backup-credential needs --target cloudflare.');
@@ -677,7 +695,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
     console.log(SERVER_HELP);
     process.exit(2);
   } catch (err) {
-    if (err instanceof BackupCredentialCancelled) { console.log(err.message); process.exit(130); }
+    if (err instanceof BackupCredentialCancelled || err instanceof StorageKeyCancelled) { console.log(err.message); process.exit(130); }
     if (err instanceof RegistrationRefused || err instanceof WranglerNotReady) fail(err.message);
     if (err instanceof DeployConfigIncomplete) fail(err.message);
     if (err instanceof LocalDeploymentAbsent || err instanceof LocalRecordUnreadable) fail(err.message);
