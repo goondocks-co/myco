@@ -40,6 +40,7 @@ export async function excludeRetiredRuns(db: RelationalStore, tables: Map<string
   const lostReports = new Set(lost.filter(row => row.body_kind !== 'instruction').map(row => JSON.stringify([row.project_id, row.run_id, row.item_id])));
   tables.set('run_bodies', (tables.get('run_bodies') ?? []).filter(row => !lostRefs.has(row) && !retired.has(identity(row.project_id, row.run_id))));
   tables.set('agent_runs', (tables.get('agent_runs') ?? []).filter(row => !retired.has(identity(row.project_id, row.id))));
+  if (tables.has('run_retirements')) tables.set('run_retirements', tables.get('run_retirements')!.filter(row => !retired.has(identity(row.project_id, row.run_id))));
   for (const table of RUN_RETIREMENT_ORDER) if (tables.has(table)) tables.set(table, tables.get(table)!.filter(row => !retired.has(identity(row.project_id, row.run_id))));
   if (tables.has('agent_reports')) tables.set('agent_reports', tables.get('agent_reports')!.filter(row => !lostReports.has(JSON.stringify([row.project_id, row.run_id, row.id]))));
   return { excluded: retired.size, unrecoverable };

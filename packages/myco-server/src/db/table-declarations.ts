@@ -68,6 +68,7 @@ export const EXPORT_ORDER: readonly string[] = [
   'agent_run_events', 'agent_run_write_intents', 'agent_turns', 'agent_reports', 'run_bodies',
   'knowledge_git_provenance', 'session_artifacts', 'turn_cards', 'session_documents', 'session_chunks', 'transcript_publication',
   'session_temperature', 'session_packs', 'session_pack_parts',
+  'run_retirements',
 ];
 
 const sessionDeletionOrder = [

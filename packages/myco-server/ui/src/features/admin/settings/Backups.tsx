@@ -182,6 +182,8 @@ export function BackupsSection() {
           {(backups.continueRestore.error ?? backups.stopRestore.error) !== null && <p role="alert" className="t-small text-bad">{failure(backups.continueRestore.error ?? backups.stopRestore.error)}</p>}
           {restore.state === 'complete' && restore.outcome.retiredNotice !== undefined && <p className="t-small text-warn" data-restore-retired="">{restore.outcome.retiredNotice}</p>}
           {skips.map(([table, t]) => <p key={table} className="t-small text-warn">{table.replace(/_/g, ' ')}: {t.skipped}</p>)}
+          {restore.state !== 'running' && restore.outcome.publicationNote !== undefined &&
+            <p className="t-small text-muted">{restore.outcome.publicationNote}</p>}
           {restore.state === 'complete' && <ImportNotes notes={restore.outcome.sessionNotes ?? []} />}
         </Card>
       )}

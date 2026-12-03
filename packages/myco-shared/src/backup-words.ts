@@ -28,6 +28,10 @@ export type SaidImportNote = ImportSessionNote & { words: string[] };
 
 const counted = (n: number, one: string, many: string): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
+export function importPublicationNote(count: number, loss: string): string {
+  return `Queued ${counted(count, 'imported record', 'imported records')} for publication again. ${loss}`;
+}
+
 /** One session's import in plain words: what it rebuilt, then each thing the export did not carry. */
 export function importNoteWords(note: ImportSessionNote): string[] {
   return [

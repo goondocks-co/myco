@@ -14,6 +14,8 @@ Settings › Advanced › Backups › Create export produces a manual JSONL expo
 
 ### Importing an export from another Deployment
 
+An import reports how many event records it queued again for publication on the destination. The export omits earlier publication failure and retry history. New exports also carry in-progress run retirement marks. Importing them keeps those runs hidden while retention finishes removing their evidence. Older exports can still be imported and have no retirement marks to apply. Compatible older readers recognise the table name and skip its rows, so a retiring run may be visible when imported with one of those readers.
+
 An export made on another Deployment is imported additively by uploading its text: `POST /api/backups/restore-upload` with an owner session and the JSON body `{ "artifact": "<the downloaded JSONL text>", "allowForeignLineage": true }`. The artifact is limited to 64 MiB, as for a created export; download it on the Deployment that made it (Settings › Advanced › Backups › Exports › Download). An export carries no stored bytes, so one holding session documents or other rows that name stored blobs is refused with `objects_missing` unless this Deployment already holds those blobs; recover from a complete recovery artifact with `myco server restore --from <directory>` instead.
 
 An export in the format before session documents is refused with `artifact_format_retired` before any write. Import an export taken after the format change, or recover from a complete recovery artifact.

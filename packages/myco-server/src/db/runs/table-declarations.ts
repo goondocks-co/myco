@@ -163,7 +163,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'run_retirements', owner: 'db/runs', key: ['project_id', 'run_id'],
     nature: 'primary', scope: { kind: 'run', retire: 'keep' },
-    export: { kind: 'notCarried', loss: 'Retirement marks are omitted. Retired runs can reappear on import.' },
+    export: { kind: 'carry', apply: { write: 'runRetirement', runRetention: true } },
     sessionDeletion: { kind: 'none' },
   },
   {

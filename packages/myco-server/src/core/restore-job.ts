@@ -12,17 +12,19 @@ import {
   BackupSchemaError, invocationSpent, RESTORE_START, restorePass, type RestoreCursor, type RestoreDocuments, type RestoreOptions,
   type RestoreOutcome, type RestorePace, type RestorePhase,
 } from './backup.js';
-import { importNoteWords, type SaidImportNote } from '@goondocks/myco-shared/backup-words';
+import { importNoteWords, importPublicationNote, type SaidImportNote } from '@goondocks/myco-shared/backup-words';
 import { remainingInvocationBudget } from './content-budget.js';
 import { RestoreAuthorizationError } from './restore-authorization.js';
 import { readStoredObject } from './stored-object.js';
 import { PublicationRestoreBuilding } from '../db/documents/readiness.js';
 import { RecordSchemeError } from '../db/documents/record-pins.js';
+import { DOCUMENTS_TABLES } from '../db/documents/table-declarations.js';
 import { sha256Hex, utf8 } from '../hash.js';
 import { classify, emit } from '../telemetry.js';
+import { refused } from '../db/index.js';
 import {
   advanceRestoreJob, completeRestoreJob, failRestoreJob, latestRestoreJob, noteRestoreRetry, recordRestoreJob, restoreJob,
-  runningRestoreJob, type RestoreJobRow, type RestoreJobState,
+  runningRestoreJob, RESTORE_JOB_MOVED, type RestoreJobRow, type RestoreJobState,
 } from '../db/recovery/restore-jobs.js';
 
 /** What a running job names on itself while it waits for an owner's request to place session documents. */
@@ -77,10 +79,16 @@ export interface RestoreJobProgress {
 }
 
 /** A restore's outcome as a reader receives it: each session's import note with its words. */
-export type ReadRestoreOutcome = Omit<RestoreOutcome, 'sessionNotes'> & { sessionNotes?: SaidImportNote[] };
+export type ReadRestoreOutcome = Omit<RestoreOutcome, 'sessionNotes'> & { sessionNotes?: SaidImportNote[]; publicationNote?: string };
+
+const PUBLICATION_LOSS = DOCUMENTS_TABLES.find(declaration => declaration.table === 'publish_queue')!.export.loss;
 
 function withNoteWords({ sessionNotes, ...outcome }: RestoreOutcome): ReadRestoreOutcome {
-  return sessionNotes === undefined ? outcome : { ...outcome, sessionNotes: sessionNotes.map((note) => ({ ...note, words: importNoteWords(note) })) };
+  return {
+    ...outcome,
+    ...(outcome.publicationRequeued ? { publicationNote: importPublicationNote(outcome.publicationRequeued, PUBLICATION_LOSS) } : {}),
+    ...(sessionNotes === undefined ? {} : { sessionNotes: sessionNotes.map((note) => ({ ...note, words: importNoteWords(note) })) }),
+  };
 }
 
 export const restoreProgress = (row: RestoreJobRow): RestoreJobProgress => ({
@@ -209,9 +217,10 @@ export interface RestoreAdvance { job: RestoreJobProgress | null; walked: number
  * A pass paced by what the invocation behind `env.db` has left, committing where the restore stands after each unit.
  * An invocation that states no allowance is paced by rows alone.
  */
-function paceFor(env: Pick<ServerEnv, 'db'>, job: RestoreJobRow, now: number): RestorePace & { revision(): number } {
+function paceFor(env: Pick<ServerEnv, 'db'>, job: RestoreJobRow, now: number): RestorePace {
   let revision = job.revision;
   return {
+    job: () => ({ id: job.id, revision }),
     exhausted() {
       const left = remainingInvocationBudget(env.db);
       return left !== null && (left.statements < UNIT_STATEMENTS || left.blobCalls < UNIT_BLOB_CALLS || left.wallMs < UNIT_WALL_MS);
@@ -224,7 +233,6 @@ function paceFor(env: Pick<ServerEnv, 'db'>, job: RestoreJobRow, now: number): R
       revision = next;
       return true;
     },
-    revision: () => revision,
   };
 }
 
@@ -245,14 +253,14 @@ export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Part
   // A wake that earlier work left without room for one unit tries again at the next wake; it says nothing of the job.
   if (pace.exhausted()) return { job: null, walked: 0, more: false };
   const end = async (failure: RestoreFailure): Promise<RestoreAdvance> => {
-    const failed = await failRestoreJob(env.db, { id: job.id, revision: pace.revision() }, { code: failure.code, detail: failure.message, now });
+    const failed = await failRestoreJob(env.db, pace.job(), { code: failure.code, detail: failure.message, now });
     emit({ kind: 'restore_job_failed', code: failure.code });
     return { job: failed === null ? null : restoreProgress(failed), walked: 0, more: false };
   };
   const stalled = async (errorClass: string, walked: number, limit = RESTORE_RETRY_LIMIT): Promise<RestoreAdvance> => {
     let retries: number | null;
     try {
-      retries = await noteRestoreRetry(env.db, { id: job.id, revision: pace.revision() }, errorClass, now, true);
+      retries = await noteRestoreRetry(env.db, pace.job(), errorClass, now, true);
     } catch (error) {
       // A pass that spent the whole invocation cannot record itself; the next wake tries again.
       if (invocationSpent(error)) return { job: null, walked, more: false };
@@ -263,7 +271,7 @@ export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Part
     }
     return { job: null, walked, more: false };
   };
-  const moved = () => pace.revision() !== job.revision;
+  const moved = () => pace.job().revision !== job.revision;
   const room = remainingInvocationBudget(env.db);
   const counted = room === null || (room.statements >= COUNTED_UNITS * UNIT_STATEMENTS && room.blobCalls >= COUNTED_UNITS * UNIT_BLOB_CALLS
     && room.wallMs >= COUNTED_UNITS * UNIT_WALL_MS);
@@ -284,20 +292,21 @@ export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Part
     });
     if (pass.moved) return { job: null, walked: pass.walked, more: true };
     if (pass.next.phase === 'done') {
-      const completed = await completeRestoreJob(env.db, { id: job.id, revision: pace.revision() }, {
+      const completed = await completeRestoreJob(env.db, pace.job(), {
         cursor: JSON.stringify(pass.next), rowsDone: job.rows_total, outcome: JSON.stringify(pass.outcome), now,
       });
       return { job: completed === null ? null : restoreProgress(completed), walked: pass.walked, more: false };
     }
     if (pass.awaitingDocuments) {
       // Waiting for an owner's request is not a pass that failed: it leaves the count where it stands.
-      await noteRestoreRetry(env.db, { id: job.id, revision: pace.revision() }, AWAITING_DOCUMENTS, now, false);
+      await noteRestoreRetry(env.db, pace.job(), AWAITING_DOCUMENTS, now, false);
       return { job: null, walked: pass.walked, more: false };
     }
     // A pass that ran out before committing one unit would run out the same way at every wake.
     if (moved()) return { job: null, walked: pass.walked, more: true };
     return counted ? stalled(PASS_EXCEEDS_ALLOWANCE, pass.walked) : { job: null, walked: pass.walked, more: false };
   } catch (error) {
+    if (refused(error, RESTORE_JOB_MOVED)) return { job: null, walked: 0, more: true };
     const failure = restoreFailure(error);
     if (failure !== null) return end(failure);
     // A spent invocation after a committed unit is not an error: the next wake goes on from there.

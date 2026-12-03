@@ -20,6 +20,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, type Bound } from '../index.js';
 import { RUN_WRITE_EVENT } from './evidence.js';
+import { runNotRetiring } from './evidence-schema.js';
 import { TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { contextValue } from '../run-context.js';
@@ -91,7 +92,8 @@ export interface RunReads {
 
 const SPORE_COLUMNS = `sp.id, sp.observation_type AS observationType, sp.status, sp.agent_line AS agentLine,
   sp.session_id AS sessionId, sp.created_at AS createdAt,
-  CASE WHEN EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id = sp.project_id AND r.id = sp.author) THEN sp.author END AS runId`;
+  CASE WHEN EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id = sp.project_id AND r.id = sp.author
+    AND ${runNotRetiring('r.project_id', 'r.id')}) THEN sp.author END AS runId`;
 
 /**
  * The runs that read a session, wrote from it, or were dispatched on it: one row per run, its first read if it has
@@ -109,6 +111,7 @@ const SESSION_RUNS_SQL = `SELECT r.id AS runId, r.task, r.status, r.started_at A
           SELECT id AS runId, NULL AS readAt FROM agent_runs WHERE project_id = ?3 AND ${contextValue('session_id')} = ?1)
         GROUP BY runId) x
   CROSS JOIN agent_runs r ON r.project_id = ?3 AND r.id = x.runId
+  WHERE ${runNotRetiring('r.project_id', 'r.id')}
   ORDER BY COALESCE(r.started_at, r.queued_at, x.readAt) DESC, r.id DESC
   LIMIT ?4`;
 

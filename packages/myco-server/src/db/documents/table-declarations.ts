@@ -1,6 +1,6 @@
 import type { TableDeclaration } from '../table-declaration.js';
 
-export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
+export const DOCUMENTS_TABLES = [
   {
     table: 'document_continuations', owner: 'db/documents', key: ['project_id', 'session_id', 'generation', 'transcript_id'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
@@ -177,7 +177,7 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'publish_queue', owner: 'db/documents', key: ['project_id', 'session_id', 'rank', 'created_at', 'event_id'],
     nature: 'local', scope: { kind: 'session', route: { kind: 'column' } },
-    export: { kind: 'destination', reason: 'Event imports create new publication work with the destination retry state.', loss: 'Settled work can be queued again. Earlier retry and failure history is omitted.' },
+    export: { kind: 'destination', reason: 'The import reports how many records it queued for publication again at the destination.', loss: 'Earlier publication failure and retry history is not carried.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id', 'rank', 'created_at', 'event_id'] }] },
   },
   {
@@ -295,4 +295,4 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
     export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id', 'turn_key'] }] },
   },
-];
+] as const satisfies readonly TableDeclaration[];
