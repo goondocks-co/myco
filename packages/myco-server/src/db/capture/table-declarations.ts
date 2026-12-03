@@ -4,7 +4,7 @@ export const CAPTURE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'attachments', owner: 'db/capture', key: ['project_id', 'attachment_id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
-    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: true }],
+    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: 5 }],
     objects: [{ column: 'blob_key', sinceSchema: 75, family: 'blob', held: 'row' }],
     export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'attachment_id'] }] },
@@ -19,7 +19,7 @@ export const CAPTURE_TABLES: readonly TableDeclaration[] = [
     table: 'events', owner: 'db/capture', key: ['project_id', 'event_id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
     parents: [
-      { parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: true },
+      { parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: 1 },
       { parent: 'archive_bundles', join: { project_id: 'project_id', bundle_id: 'id' } },
     ],
     objects: [{ column: 'blob_key', kinds: ['prompt', 'tool.use', 'tool.failure', 'response', 'plan', 'attachment', 'transcript.segment', 'compaction.pre', 'compaction.post'], onMissing: 'report', sinceSchema: 75, family: 'blob', held: 'row' }],
@@ -66,7 +66,7 @@ export const CAPTURE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'transcripts', owner: 'db/capture', key: ['project_id', 'transcript_id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
-    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: true }],
+    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: 6 }],
     export: { kind: 'carry', apply: { write: { owned: 'transcript' } } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'transcript_id'] }] },
   },

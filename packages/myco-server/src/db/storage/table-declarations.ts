@@ -128,7 +128,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'raw_archive_refs', owner: 'db/storage', key: ['project_id', 'source_kind', 'source_id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
-    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: true }],
+    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: 3 }],
     objects: [
       { column: 'archive_key', sinceSchema: 75, family: 'blob', held: 'row' },
       { column: 'receipt_key', sinceSchema: 75, family: 'blob', held: 'row' },

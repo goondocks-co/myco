@@ -31,15 +31,18 @@ export type Scope =
   | { kind: 'run'; retire: 'child' | 'body' | 'keep' };
 
 /** An edge SQL does not enforce: a join, a JSON field or a namespace/record id naming another table's row. */
-export interface LogicalParent {
-  parent: string;
+interface LogicalJoin {
   join: Readonly<Record<string, string>>;
   where?: Readonly<Record<string, string>>;
-  /** The export's capture closure refuses a snapshot holding a row without this parent (today `SESSION_CHILDREN` and the segment check). */
-  capture?: true;
   /** Drop this row from a portable snapshot or import when a matching parent belongs to a tombstoned session. */
   tombstoneFilter?: true;
 }
+
+export type LogicalParent = LogicalJoin & (
+  /** The order in which export refuses missing capture parents. */
+  | { parent: 'sessions' | 'transcripts'; capture: number }
+  | { parent: string; capture?: never }
+);
 
 /** A column naming a stored object. `held: 'row'` holds the object itself; `'proof'` holds it through `registered_content_proofs`. */
 export interface ObjectReference {

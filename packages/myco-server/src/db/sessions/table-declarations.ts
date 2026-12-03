@@ -32,7 +32,7 @@ export const SESSIONS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'session_artifacts', owner: 'db/sessions', key: ['project_id', 'id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
-    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: true }],
+    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: 7 }],
     export: { kind: 'carry', apply: { write: { owned: 'sessionArtifact' } } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'id'] }] },
   },

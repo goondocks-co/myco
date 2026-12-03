@@ -332,6 +332,28 @@ describe('a Deployment backup while a deletion runs', () => {
     f.sqlite.close();
   });
 
+  it('exports only live sessions’ processed resources and archive preparations', async () => {
+    const f = sqliteEnv();
+    try {
+      for (const id of ['doomed', 'kept']) {
+        sessionRow(f, id);
+        archived(f, `evt_${id}`, id, `${id} prompt`);
+      }
+      let moved = 0;
+      for (let pass = 0; pass < 8 && moved < 2; pass += 1) moved += (await archiveRawSources(f.serverEnv, NOW_MS, 30)).changed;
+      expect(moved).toBe(2);
+      f.sqlite.run(`INSERT INTO processed_resources (project_id,kind,resource_id,blob_key,source_token_id,event_id)
+        SELECT project_id,'prompt',session_id,archive_key,token_id,event_id FROM archive_bundles`);
+      f.sqlite.run(`INSERT INTO prepared_archive_bundles (preparation_id,project_id,archive_key,expires_at)
+        SELECT session_id,project_id,archive_key,? FROM archive_bundles`, [NOW_MS + 1000]);
+      const exportedIds = async () => (await lines(f)).flatMap(({ t, r }) =>
+        t === 'prepared_archive_bundles' ? [`preparation:${r.preparation_id}`] : t === 'processed_resources' ? [`resource:${r.resource_id}`] : []).sort();
+      expect(await exportedIds()).toEqual(['preparation:doomed', 'preparation:kept', 'resource:doomed', 'resource:kept']);
+      await tombstoneSession(f.serverEnv, SCOPE, 'doomed', 'owner', NOW_MS);
+      expect(await exportedIds()).toEqual(['preparation:kept', 'resource:kept']);
+    } finally { f.sqlite.close(); }
+  });
+
   it('keeps a blob a live row still names when the deleted session named it too, and drops one only it named', async () => {
     const e = await rig();
     e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1','neighbour','machine_1','t',0,0)`);
