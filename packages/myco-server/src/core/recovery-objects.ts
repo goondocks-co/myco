@@ -1,6 +1,7 @@
 import { NEXT_S8C } from '../db/schema-vNEXT-s8c.js';
+import { isProjectId } from '../db/project-id.js';
 import { BLOB_KEY_GRAMMAR } from '../ingest/kinds.js';
-import { blobArtifactKey, blobObjectName, GENERATION_GRAMMAR, snapshotBlobObject } from './blob-objects.js';
+import { blobArtifactKey, GENERATION_GRAMMAR, snapshotBlobObject } from './blob-objects.js';
 import { sha256Hex } from '../hash.js';
 import type { BlobStore } from './adapters.js';
 import { emit } from '../telemetry.js';
@@ -122,14 +123,15 @@ const directFamily = (key: string): Carried | undefined =>
 export const heldJournalNamespaces = RECOVERY_OBJECT_DISPOSITIONS.flatMap(entry =>
   entry.disposition === 'carry' && 'journaledByOwner' in entry ? [entry.prefix] : []);
 
-/** The storage writer admits only namespaces with declared recovery ownership. */
+/** Project IDs can share names with declared families. Writers and inventory readers own the shape within a namespace. */
 export function guardDeploymentBlobWrites(store: BlobStore): BlobStore {
   return {
     ...store,
     async put(key, body, options) {
-      const declared = RECOVERY_OBJECT_DISPOSITIONS.some(entry => entry.disposition === 'registered'
-        ? blobObjectName(key) !== null
-        : 'prefix' in entry && inNamespace(entry, key));
+      const separator = key.indexOf('/');
+      const projectContent = separator > 0 && separator < key.length - 1 && isProjectId(key.slice(0, separator));
+      const declared = projectContent || RECOVERY_OBJECT_DISPOSITIONS.some(entry =>
+        'prefix' in entry && key.length > entry.prefix.length && key.startsWith(entry.prefix));
       if (!declared) throw new Error(`undeclared stored-object namespace for ${key}; declare it in core/recovery-objects.ts`);
       return store.put(key, body, options);
     },
