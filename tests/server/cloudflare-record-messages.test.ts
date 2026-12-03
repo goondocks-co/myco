@@ -41,10 +41,14 @@ afterEach(() => {
 });
 
 const options = () => ({ mycoHome: process.env.MYCO_HOME!, accountId, runner });
+const unattendedBackup = {
+  report: () => {},
+  storageKeyPrompt: { isTTY: false, confirm: async () => { throw new Error('Unexpected confirmation'); } },
+};
 const recordFile = () => path.join(process.env.MYCO_HOME!, 'server', 'cloudflare', 'record.json');
 
 it('names the backup record file', async () => {
-  await expect(backupCloudflareDeployment({ ...options(), destination: path.join(root, 'backup') })).rejects.toThrow(recordFile());
+  await expect(backupCloudflareDeployment({ ...options(), ...unattendedBackup, destination: path.join(root, 'backup') })).rejects.toThrow(recordFile());
 });
 it('names the recovery hold record file', () => {
   expect(() => cloudflareRecoveryHoldOf(options())).toThrow(recordFile());
@@ -162,7 +166,7 @@ it.each(['backup', 'hold', 'stage'] as const)('passes the explicit home record p
   writeDeploymentRecord(record, explicitHome);
   const file = path.join(explicitHome, 'server', 'cloudflare', 'record.json');
   if (surface === 'backup') {
-    await expect(backupCloudflareDeployment({ ...options, destination: path.join(root, 'backup') })).rejects.toThrow(file);
+    await expect(backupCloudflareDeployment({ ...options, ...unattendedBackup, destination: path.join(root, 'backup') })).rejects.toThrow(file);
   } else if (surface === 'hold') {
     expect(() => cloudflareRecoveryHoldOf(options)).toThrow(file);
   } else {

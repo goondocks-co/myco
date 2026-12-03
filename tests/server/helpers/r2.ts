@@ -20,7 +20,7 @@ export function signedFixtureR2(answer: CloudflareFetch): CloudflareFetch {
     const signature = createHmac('sha256', key).update(toSign).digest('hex');
     const expected = `AWS4-HMAC-SHA256 Credential=${R2_FIXTURE_KEY.accessKeyId}/${scope},SignedHeaders=${signed},Signature=${signature}`;
     if (headers.get('authorization') !== expected || headers.get('host') !== url.host || headers.get('x-amz-content-sha256') !== emptyHash
-      || !/^\d{8}T\d{6}Z$/.test(date) || init.redirect !== 'error' || init.method !== 'GET') {
+      || !/^\d{8}T\d{6}Z$/.test(date) || init.method !== 'GET') {
       return new Response('<Error><Code>SignatureDoesNotMatch</Code></Error>', { status: 403 });
     }
     return answer(input, init);

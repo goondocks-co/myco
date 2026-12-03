@@ -25,7 +25,7 @@ An export in the format before session documents is refused with `artifact_forma
 
 A manual hosted backup can use a storage read key to copy objects directly from the recorded bucket. In Cloudflare, open **R2 → Manage API tokens → Create Account API token**, choose **Object Read only**, and apply it only to this Deployment’s bucket. Run `myco server storage-key --target cloudflare` and enter the **Access Key ID** and **Secret Access Key** in the hidden prompts, or pipe them on two lines in that order. Myco checks read access before saving the key in an owner-only file beside the deployment record on this machine. `myco server status --target cloudflare` reports whether this machine holds a key for the recorded account and bucket.
 
-Before the export notice, an interactive backup or resume offers to add a key if none matches. Without one, the backup copies objects over Cloudflare’s rate-limited management route at about 200 stored objects a minute using your Wrangler login. A rejected Wrangler credential is refreshed at most once per object. The direct bucket route and the management route both refuse redirects. The D1 export uses Wrangler credentials.
+Before the export notice, an interactive backup or resume offers to add a key if none matches. Without one, the backup copies objects over Cloudflare’s rate-limited management route at about 200 stored objects a minute using your Wrangler login. A rejected Wrangler credential is refreshed at most once per object. Both object routes disable credential logging and refuse redirects. The D1 export uses Wrangler credentials.
 
 Both targets use one artifact writer. The directory contains:
 

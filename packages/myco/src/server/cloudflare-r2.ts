@@ -1,8 +1,8 @@
 import { encodeS3Component, signS3Request, type S3Credentials } from './s3-signing.js';
 
 export const STORAGE_KEY_COMMAND = 'myco server storage-key --target cloudflare';
-// Bun’s verbose fetch output can include the signed Authorization header.
-export const SIGNED_R2_FETCH_OPTIONS = { redirect: 'error', verbose: false } as const;
+// Bun’s verbose fetch output can include Authorization. Its decoder changes stored bytes.
+export const R2_FETCH_OPTIONS = { redirect: 'error', verbose: false, decompress: false } as const;
 
 export interface R2Target {
   accountId: string;
@@ -44,6 +44,15 @@ export function r2StorageErrorCode(xml: string): string | undefined {
     }
   }
   return offset === error.length ? code : undefined;
+}
+
+export function storageReadKeyRefusal(status: number, xml: string, bucketName?: string): string {
+  const refusal = `Cloudflare refused the storage read key (HTTP ${status}).`;
+  const install = bucketName === undefined ? refusal : `${refusal} No key was saved.`;
+  if (r2StorageErrorCode(xml) === 'RequestTimeTooSkewed') return `${install} Check this machine’s clock and run the command again.`;
+  return bucketName === undefined
+    ? `${refusal} Run \`${STORAGE_KEY_COMMAND}\` to replace it.`
+    : `${install} Check the Object Read only permission and that it applies to the ${bucketName} bucket. Run \`${STORAGE_KEY_COMMAND}\` again.`;
 }
 
 export async function r2ErrorText(body: ReadableStream<Uint8Array>): Promise<string> {

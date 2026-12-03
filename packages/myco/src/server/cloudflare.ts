@@ -30,7 +30,7 @@ import { retryAfterMs } from '@myco/utils/retry-after.js';
 import { sleep as wait } from '@myco/utils/sleep.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { connectionFailure, objectReadFailureDetail, ObjectReadError, RECOVERY_OBJECT_COPY_CONCURRENCY, transientStatus } from './object-read.js';
-import { r2ErrorText, r2StorageErrorCode, r2StorageHeaders, r2StorageUrl, sameR2Target, SIGNED_R2_FETCH_OPTIONS, STORAGE_KEY_COMMAND, type StorageReadKey } from './cloudflare-r2.js';
+import { r2ErrorText, r2StorageErrorCode, r2StorageHeaders, r2StorageUrl, sameR2Target, R2_FETCH_OPTIONS, storageReadKeyRefusal, type StorageReadKey } from './cloudflare-r2.js';
 
 /** Wrangler refuses to guess between accounts, and guessing is what must not happen. */
 export class AccountNotSelected extends Error {
@@ -785,9 +785,8 @@ interface ObjectRoute {
     refresh?: () => void;
   }>;
   confirmsMissing(errorText: string): boolean;
-  refusal?: (status: number) => string;
+  refusal?: (status: number, errorText: string) => string;
   pacer?: ReturnType<typeof backupGetPacer>;
-  fetchOptions?: typeof SIGNED_R2_FETCH_OPTIONS;
   readConcurrency: number;
 }
 
@@ -838,8 +837,7 @@ function storageObjectRoute(key: StorageReadKey): ObjectRoute {
       };
     },
     confirmsMissing: errorText => r2StorageErrorCode(errorText) === 'NoSuchKey',
-    refusal: status => `Cloudflare refused the storage read key (HTTP ${status}). Run \`${STORAGE_KEY_COMMAND}\` to replace it.`,
-    fetchOptions: SIGNED_R2_FETCH_OPTIONS,
+    refusal: storageReadKeyRefusal,
     readConcurrency: R2_STORAGE_READ_CONCURRENCY,
   };
 }
@@ -937,9 +935,8 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
           headers.set('content-length', String(content.size));
         }
         const signedHeaders = await auth.sign(method, url, headers, content);
-        // Ask for the stored bytes without a transfer encoding.
-        if (method === 'GET') signedHeaders.set('accept-encoding', 'identity');
-        return { method, headers: signedHeaders, ...(content === undefined ? {} : { body: content }), redirect: 'error', ...route.fetchOptions };
+        signedHeaders.set('accept-encoding', 'identity');
+        return { ...R2_FETCH_OPTIONS, method, headers: signedHeaders, ...(content === undefined ? {} : { body: content }) };
       }, method === 'GET' ? timeouts.responseMs : OPERATOR_UPLOAD_TIMEOUT_MS,
       method === 'GET' ? `Cloudflare did not begin answering the read of ${key} within ${seconds(timeouts.responseMs)}`
         : `Cloudflare did not begin answering the write of ${key} within ${seconds(OPERATOR_UPLOAD_TIMEOUT_MS)}`, budget);
@@ -966,18 +963,22 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
           }
           continue;
         }
+        const errorText = async () => response.body === null ? ''
+          : r2ErrorText(stallBounded(response.body, timeouts.stallMs, abort, key));
+        if ((response.status === 401 || response.status === 403) && route.refusal !== undefined) {
+          throw new ObjectReadError(route.refusal(response.status, await errorText()), { transient: false });
+        }
         if (response.status === 404) {
           if (absence !== 'confirm-object') {
             await response.body?.cancel();
             return null;
           }
-          if (response.body !== null && route.confirmsMissing(await r2ErrorText(stallBounded(response.body, timeouts.stallMs, abort, key)))) return null;
+          if (route.confirmsMissing(await errorText())) return null;
           throw new ObjectReadError(`Cloudflare object read failed for ${key} (HTTP 404)`, { transient: false });
         }
         if (response.status !== 200 || response.body === null) {
           await response.body?.cancel();
-          const refusal = response.status === 401 || response.status === 403 ? route.refusal?.(response.status) : undefined;
-          throw new ObjectReadError(refusal ?? `Cloudflare object read failed for ${key} (HTTP ${response.status})`, { transient: transientStatus(response.status) });
+          throw new ObjectReadError(`Cloudflare object read failed for ${key} (HTTP ${response.status})`, { transient: transientStatus(response.status) });
         }
         return stallBounded(response.body, timeouts.stallMs, abort, key, pacer?.readComplete);
       }

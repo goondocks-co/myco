@@ -4,7 +4,6 @@ import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words'
 import { describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -236,18 +235,20 @@ it('reconstructs FTS and triggers, preserves sequence high-water and exact value
     f.downloadFails(false);
     expect(reports.filter(line => line.includes('myco server storage-key --target cloudflare'))).toHaveLength(1);
     const signedReads: string[] = [];
-    const transient = [429, 503];
-    const result = await f.backup({
-      report: line => reports.push(line),
-      storageKeyPrompt: { isTTY: true, confirm: async () => { reports.push('Confirmed'); return true; }, readKey: async () => R2_FIXTURE_KEY },
-      fetch: f.signedFetch(async key => {
-        const status = key === f.blobSource ? transient.shift() : undefined;
-        if (status !== undefined) return new Response(null, { status });
-        signedReads.push(key);
-        return new Response(key === f.blobSource ? f.bytes : f.backupObjects.get(key));
-      }),
+    const refusals = [429, 503, 403];
+    const fetch = f.signedFetch(async key => {
+      const status = key === f.blobSource ? refusals.shift() : undefined;
+      if (status !== undefined) return new Response(null, { status });
+      signedReads.push(key);
+      return new Response(key === f.blobSource ? f.bytes : f.backupObjects.get(key));
     });
+    await expect(f.backup({
+      report: line => reports.push(line), fetch,
+      storageKeyPrompt: { isTTY: true, confirm: async () => { reports.push('Confirmed'); return true; }, readKey: async () => R2_FIXTURE_KEY },
+    })).rejects.toThrow('myco server storage-key --target cloudflare');
     expect(reports.indexOf('Confirmed')).toBeLessThan(reports.lastIndexOf(HOSTED_BACKUP_PAUSE_NOTICE));
+    expect(JSON.parse(fs.readFileSync(path.join(f.destination, 'recovery.json'), 'utf8')).status).toBe('content');
+    const result = await f.backup({ fetch });
     expect(signedReads.sort()).toEqual([f.blobSource, f.backupKey].sort());
     expect(result.status).toBe('complete');
     // The producer's hold and both schema reads go over the operator login to the query endpoint, not a subprocess.
@@ -347,7 +348,7 @@ it('refuses schema drift and leaves the artifact incomplete', async () => {
 it('refuses a conflicting account before provider commands or destination writes', async () => {
   const f = fixture();
   try {
-    await expect(backupCloudflareDeployment({ accountId: 'other', mycoHome: f.mycoHome, destination: f.destination, runner: f.runner })).rejects.toThrow('account does not match');
+    await expect(backupCloudflareDeployment({ accountId: 'other', mycoHome: f.mycoHome, destination: f.destination, runner: f.runner, storageKeyPrompt: noninteractiveStorageKey })).rejects.toThrow('account does not match');
     expect(f.calls).toHaveLength(0);
     expect(fs.existsSync(f.destination)).toBe(false);
   } finally { f.cleanup(); }
@@ -549,52 +550,6 @@ it('retries a server error and a reset connection, and leaves no partial file be
     expect(new Uint8Array(fs.readFileSync(path.join(f.destination, 'blobs', 'proj_1', f.digest)))).toEqual(f.bytes);
     expect((await verifyRecoveryBundle(f.destination)).status).toBe('complete');
   } finally { f.cleanup(); }
-});
-
-/**
- * A server that answers each read of the blob with the body `answer` gives it, sent `content-encoding: gzip` whatever
- * the request asks for, and a fetch that sends the blob's reads to it. Bun decodes the body as it would R2's.
- */
-function gzipServer(f: ReturnType<typeof fixture>, answer: (read: number) => Uint8Array) {
-  let reads = 0;
-  const server = Bun.serve({ port: 0, fetch() {
-    const body = answer(++reads);
-    // The body arrives and then the response ends, however much of the gzip stream it held.
-    return new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(body); controller.close(); } }),
-      { headers: { 'content-encoding': 'gzip', 'content-type': 'application/octet-stream' } });
-  } });
-  const fetch: CloudflareFetch = async (input, init) => String(input).endsWith(f.blobSource)
-    ? globalThis.fetch(`http://127.0.0.1:${server.port}/`, init) : f.fetchObject(input, init);
-  return { fetch, reads: () => reads, stop: () => server.stop(true) };
-}
-
-it('retries a read whose gzip body was cut short, as Bun reports it, and completes a verified artifact', async () => {
-  const f = fixture();
-  const whole = gzipSync(f.bytes);
-  const source = gzipServer(f, (read) => read === 1 ? whole.subarray(0, Math.floor(whole.length / 2)) : whole);
-  try {
-    const reports: string[] = [];
-    const result = await f.backup({ fetch: source.fetch, report: (line) => reports.push(line) });
-    expect(result.status).toBe('complete');
-    expect(source.reads()).toBe(2);
-    expect(reports.filter((line) => line.includes('ZlibError'))).toEqual([
-      expect.stringContaining(`(attempt 2 of ${RECOVERY_RETRY.objectReads.attempts})`),
-    ]);
-    expect(new Uint8Array(fs.readFileSync(path.join(f.destination, 'blobs', 'proj_1', f.digest)))).toEqual(f.bytes);
-    expect((await verifyRecoveryBundle(f.destination)).status).toBe('complete');
-  } finally { source.stop(); f.cleanup(); }
-});
-
-it('fails at once on a gzip body that decodes whole but does not match its digest', async () => {
-  const f = fixture();
-  const wrong = f.bytes.map((byte) => byte ^ 0xff);
-  const source = gzipServer(f, () => gzipSync(wrong));
-  try {
-    const failure = await f.backup({ fetch: source.fetch }).then(() => null, (error: Error) => error.message);
-    expect(failure).toMatch(/was not stored: stored bytes do not match the declared sha256 digest$/);
-    expect(source.reads()).toBe(1);
-    expect(storedFiles(f.destination).filter((name) => name.startsWith('proj_1'))).toEqual([]);
-  } finally { source.stop(); f.cleanup(); }
 });
 
 describe('a recovery hold write that does not answer', () => {
@@ -1285,6 +1240,27 @@ it('stops before installing a key if the recorded bucket changes during confirma
         return true;
       }, readKey: async () => { throw new Error('Unexpected credential prompt'); } },
     })).rejects.toThrow('No storage read key was saved');
+    expect(reports).not.toContain(HOSTED_BACKUP_PAUSE_NOTICE);
+    expect(f.exportCalls()).toEqual([]);
+  } finally { f.cleanup(); }
+});
+
+it('explains how to use the slower route when cancellation or a failed check prevents backup', async () => {
+  const f = fixture();
+  try {
+    const reports: string[] = [];
+    for (const cancel of [true, false]) {
+      const backup = f.backup({ report: line => reports.push(line), fetch: async () => new Response(null, { status: 403 }),
+        storageKeyPrompt: { isTTY: true, readKey: async () => R2_FIXTURE_KEY, confirm: async () => {
+          if (cancel) throw Object.assign(new Error('Fixture cancelled'), { name: 'ExitPromptError' });
+          return true;
+        } },
+      });
+      const failure = await backup.catch((error: Error) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).name).toBe(cancel ? 'StorageKeyCancelled' : 'Error');
+      expect(String(failure)).toContain('The backup did not start. Run the same backup command again and answer no to use the slower route.');
+    }
     expect(reports).not.toContain(HOSTED_BACKUP_PAUSE_NOTICE);
     expect(f.exportCalls()).toEqual([]);
   } finally { f.cleanup(); }

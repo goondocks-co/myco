@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { deploymentRecordPath, missingDeploymentRecordMessage, readDeploymentRecord, type CloudflareFetch } from './cloudflare.js';
-import { r2ErrorText, r2StorageErrorCode, r2StorageHeaders, r2StorageUrl, sameR2Target, SIGNED_R2_FETCH_OPTIONS, STORAGE_KEY_COMMAND, type R2Target, type StorageReadKey } from './cloudflare-r2.js';
+import { r2ErrorText, r2StorageHeaders, r2StorageUrl, sameR2Target, R2_FETCH_OPTIONS, storageReadKeyRefusal, STORAGE_KEY_COMMAND, type R2Target, type StorageReadKey } from './cloudflare-r2.js';
 
 const KEY_PART_LIMIT = 4096;
 const VALIDATION_TIMEOUT_MS = 60_000;
@@ -47,7 +47,10 @@ export function storageReadKeyStatus(target: R2Target, mycoHome?: string): strin
 }
 
 export class StorageKeyCancelled extends Error {
-  constructor() { super('Cancelled. No storage read key was saved.'); this.name = 'StorageKeyCancelled'; }
+  constructor(guidance = '') {
+    super(`Cancelled. No storage read key was saved.${guidance}`);
+    this.name = 'StorageKeyCancelled';
+  }
 }
 
 type KeyInput = Readable & { isTTY?: boolean };
@@ -100,17 +103,17 @@ export const installStorageReadKey = cloudflareOperation(async (options: Install
   const key = { accountId, bucketName, ...parsed.data };
   let response: Response;
   try {
+    const headers = r2StorageHeaders(key, 'GET', url);
+    headers.set('accept-encoding', 'identity');
     response = await (options.fetch ?? fetch)(url.href, {
-      method: 'GET', ...SIGNED_R2_FETCH_OPTIONS, signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS),
-      headers: r2StorageHeaders(key, 'GET', url),
+      ...R2_FETCH_OPTIONS, method: 'GET', signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS), headers,
     });
   } catch {
     throw new Error(`Cloudflare did not answer the storage read key check. No key was saved. ${addKey}`);
   }
   if (response.status === 401 || response.status === 403) {
-    const code = response.body === null ? undefined : r2StorageErrorCode(await r2ErrorText(response.body));
-    const clock = code === 'RequestTimeTooSkewed' ? ' Check this machine’s clock.' : '';
-    throw new Error(`Cloudflare refused the storage read key (HTTP ${response.status}). No key was saved. Check the Object Read only permission and that it applies to the ${bucketName} bucket.${clock} ${addKey}`);
+    const errorText = response.body === null ? '' : await r2ErrorText(response.body);
+    throw new Error(storageReadKeyRefusal(response.status, errorText, bucketName));
   }
   await response.body?.cancel();
   if (response.status !== 200) throw new Error(`Cloudflare could not verify the storage read key (HTTP ${response.status}). No key was saved. ${addKey}`);
@@ -144,13 +147,15 @@ export async function backupStorageReadKey(
   }
   if (issue) report(issue + addKey);
   report('A storage read key lets this backup read objects directly from the Deployment’s bucket.');
-  report('Without the key, Cloudflare limits this machine to about 200 stored objects a minute.');
-  let accepted: boolean;
-  try { accepted = await prompt.confirm(); }
-  catch (error) {
-    if (error instanceof Error && error.name === 'ExitPromptError') throw new StorageKeyCancelled();
-    throw error;
+  report('Without the key, this backup copies about 200 stored objects a minute over Cloudflare’s rate-limited route.');
+  try {
+    if (!await prompt.confirm()) return undefined;
+    return await installStorageReadKey({ ...options, expectedTarget: target, readKey: prompt.readKey });
+  } catch (error) {
+    const guidance = ' The backup did not start. Run the same backup command again and answer no to use the slower route.';
+    if (error instanceof Error && (error instanceof StorageKeyCancelled || error.name === 'ExitPromptError')) {
+      throw new StorageKeyCancelled(guidance);
+    }
+    throw new Error(`${error instanceof Error ? error.message : String(error)}${guidance}`, { cause: error });
   }
-  if (!accepted) return undefined;
-  return installStorageReadKey({ ...options, expectedTarget: target, readKey: prompt.readKey });
 }
