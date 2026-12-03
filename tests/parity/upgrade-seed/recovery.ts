@@ -22,6 +22,7 @@ export function seedRecoveryEdges(copy: Database, project: string, seed: SeededD
   copy.run(`INSERT INTO blob_reservations(reservation_id,project_id,key,token_id,size,expires_at)
     VALUES (?,?,?,?,1,?)`, [crypto.randomUUID(), project, 'a'.repeat(64), 'recovery-upload', expires]);
   copy.run("INSERT INTO recovery_holds(token,acquired_at) VALUES ('recovery-hold',?)", [now]);
+  copy.run("INSERT OR IGNORE INTO storage_usage(project_id,blobs,registered_logical_bytes) VALUES ('',1,1)");
   copy.run("UPDATE object_reconciliation_cursor SET physical='backups/recovery-pending.json' WHERE slot=1");
   copy.run(`INSERT INTO embedding_switches(slot,id,provider,model,model_key,from_model_key,estimated_tokens,estimated_sources,
     progressed_at,state,started_at,started_by,updated_at)
