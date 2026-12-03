@@ -1,4 +1,5 @@
 import { EXCLUDED_TABLES, EXPORT_ORDER } from '../db/table-declarations.js';
+import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
 import { classify, emit } from '../telemetry.js';
 import { pinBackup } from '../db/storage/backup-pin.js';
@@ -23,7 +24,7 @@ import { nextPackHolderTally, restorePackPage, type PackHolderTally } from './se
 import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from './session-pack-snapshot.js';
 import { DROPPED_CONTENT_TABLES } from '../db/schema-v265.js';
 import { RETIRED_SEARCH_TABLES } from '../db/schema-steps-search-retirement.js';
-import { RETIRED_BACKUP_TABLES, retiredBackupNotice, retiredBackupTable } from '@goondocks/myco-shared/backup-words';
+import { EXPORT_TOO_LARGE_WORDS, RETIRED_BACKUP_TABLES, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID } from '../constants.js';
 import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/restored-authority.js';
@@ -71,7 +72,6 @@ import type { PromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 import { authorizeRestore, RestoreAuthorizationError, type RestoreAuthorization } from './restore-authorization.js';
 
 export const BACKUP_FORMAT = 'myco-backup/1';
-export const BACKUP_KEY_PREFIX = 'backups/';
 /** The largest artifact the create path assembles; past this, a backup is refused loudly, never truncated. */
 export const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
 /** The largest request body the upload-restore route admits; sized past the artifact bound so a JSON-escaped artifact still fits. */
@@ -177,13 +177,13 @@ export class BackupFormatRetiredError extends Error {
  */
 export class BackupObjectsMissingError extends Error {
   constructor(readonly missing: number) {
-    super(`the backup needs ${missing} stored blob${missing === 1 ? '' : 's'} this Deployment does not hold; a backup carries no blob bytes, so nothing was restored from it. Recover the Deployment from a complete recovery artifact with \`myco server restore\` instead`);
+    super(`the export needs ${missing} stored file${missing === 1 ? '' : 's'} this server does not hold; an export carries no stored files, so nothing was imported from it. To move a whole server, recover it from a complete recovery copy with \`myco server restore\` instead`);
     this.name = 'BackupObjectsMissingError';
   }
 }
 export class BackupTooLargeError extends Error {
   constructor(bytes: number) {
-    super(`the assembled backup is ${bytes} bytes, past the ${MAX_BACKUP_BYTES}-byte bound this path serves`);
+    super(`${EXPORT_TOO_LARGE_WORDS} This export would take ${bytes} bytes; an export file holds at most ${MAX_BACKUP_BYTES}.`);
     this.name = 'BackupTooLargeError';
   }
 }
@@ -198,19 +198,19 @@ export function assertBackupSize(text: string, previousBytes = 0): number {
 }
 export class BackupIntegrityError extends Error {
   constructor(readonly id: string, evidence: 'size' | 'sha256') {
-    super(`the stored backup artifact ${id} does not match the ${evidence === 'sha256' ? 'SHA-256 digest' : 'size'} recorded when it was created; it was not previewed, restored or downloaded`);
+    super(`the stored export ${id} does not match the ${evidence === 'sha256' ? 'SHA-256 digest' : 'size'} recorded when it was created; it was not previewed, imported or downloaded`);
     this.name = 'BackupIntegrityError';
   }
 }
 export class BackupLineageError extends Error {
   constructor(readonly dumpId: string, readonly liveId: string) {
-    super('the backup names another Deployment; restoring it is a deliberate adoption, asked for explicitly');
+    super('the export comes from another server; importing it must be asked for explicitly');
     this.name = 'BackupLineageError';
   }
 }
 export class BackupSchemaError extends Error {
   constructor(readonly dumpVersion: number, readonly liveVersion: number) {
-    super(`the backup carries schema version ${dumpVersion} and this store is at ${liveVersion}; update the Deployment first`);
+    super(`the export carries schema version ${dumpVersion} and this server is at ${liveVersion}; update this server first`);
     this.name = 'BackupSchemaError';
   }
 }
@@ -362,7 +362,7 @@ function restoreRows(lines: Iterable<string>, header: BackupHeader): {
     } else rows.push(row);
   }
   if (Object.keys(retiredFormat).length > 0) throw new BackupFormatRetiredError(retiredFormat);
-  const notice = retiredBackupNotice(retiredCounts);
+  const notice = retiredBackupNotice(retiredCounts, 'export');
   return { rows, tables, ...(notice === null ? {} : { retiredNotice: notice }) };
 }
 
@@ -424,7 +424,7 @@ export interface RestoreDocuments {
    * walked, and the last, or null once none remain.
    */
   apply(byTable: ReadonlyMap<string, readonly Record<string, unknown>[]>, page: { after: string | null; limit: number; now: number; decisions: readonly [string, string][] }): Promise<{
-    sessions: number; last: string | null;
+    sessions: number; last: string | null; notes: ImportSessionNote[];
   }>;
 }
 
@@ -434,6 +434,8 @@ export interface RestoreOutcome {
   /** Runs in the artifact that retention removed here, left out with their evidence. */
   retiredRunsExcluded?: number;
   documents?: DocumentRestoreSummary;
+  /** What the import counted for each session it placed. */
+  sessionNotes?: ImportSessionNote[];
   /** `reused` counts `blobs` rows this Deployment already registers, kept as they stand. */
   tables: Record<string, { rows: number; inserted: number; skipped?: string; reused?: number }>;
 }
@@ -825,6 +827,9 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
     const applied = await prepared.documents.apply(byTable, { after: cursor.after, limit: 1, now: prepared.restoredAt, decisions: cursor.documents });
     walked += applied.sessions;
     budget -= Math.max(applied.sessions, 1);
+    for (const note of applied.notes) {
+      outcome.sessionNotes = [...(outcome.sessionNotes ?? []).filter((held) => held.projectId !== note.projectId || held.sessionId !== note.sessionId), note];
+    }
     cursor = applied.last === null ? { ...cursor, phase: 'bundles', after: null } : { ...cursor, after: applied.last };
     if (!await unitDone()) return result();
   }

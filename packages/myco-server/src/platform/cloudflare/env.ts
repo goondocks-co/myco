@@ -1,3 +1,4 @@
+import { guardDeploymentBlobWrites } from '../../core/recovery-objects.js';
 import { cloudflareCompletionProvider, type CompletionBinding } from './completion.js';
 import { configuredCompletionProvider } from '../../core/completion/configured-provider.js';
 /**
@@ -270,7 +271,7 @@ export function serverEnvFromBindings(bindings: CloudflareBindings, deferred?: D
     platform: cloudflarePlatform(bindings, embeddingRuntime),
     releaseRetention: 'd1-time-travel',
     db: bindings.MYCO_DB,
-    blobs: durableR2Bucket(bindings.BUCKET),
+    blobs: guardDeploymentBlobWrites(durableR2Bucket(bindings.BUCKET)),
     sourceLimit: bindings.SOURCE_LIMIT,
     tokenLimit: bindings.TOKEN_LIMIT,
     wrappingKey,

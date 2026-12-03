@@ -57,6 +57,12 @@ export const BUNDLE_REFERENCES: readonly ReferenceColumns[] = [
   { table: 'events', column: 'bundle_id' },
 ];
 
+/** Registered objects carry their current generation. Their holders name the logical key or its bundle. */
+export const REGISTERED_BLOB_OBJECTS = {
+  table: 'blobs', key: 'key', project: 'project_id', size: 'size', generation: 'generation',
+  blobHolders: BLOB_REFERENCES, bundleHolders: BUNDLE_REFERENCES,
+} as const;
+
 /** The stored key selected by one declared reference. */
 export function blobReferenceColumn(ref: ReferenceColumns, alias?: string): string {
   const column=alias===undefined?ref.column:`${alias}.${ref.column}`;

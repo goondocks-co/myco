@@ -5,6 +5,7 @@
  * staging identity it came from. Nothing here writes to the staging.
  */
 import fs from 'node:fs';
+import { recoveryOmissions, type RecoveryOmission } from '@myco-server-worker/core/recovery-objects.js';
 import path from 'node:path';
 import { createRecoveryBundle, fingerprintFile, snapshotObjectFacts, type RecoveryManifest } from './recovery-bundle.js';
 import {
@@ -57,20 +58,18 @@ async function pinStagedFile(file: string, into: string, expected: RecoveryFinge
 }
 
 /** Holds the staging inventory to the snapshot's own object set: every key, no extras, and matching sizes and digests. */
-function assertInventoryCovers(snapshot: string, inventory: Map<string, RecoveryStagingObject>): void {
+function assertInventoryCovers(snapshot: string, inventory: Map<string, RecoveryStagingObject>, declared?: RecoveryOmission[]): RecoveryOmission[] {
   const registered = snapshotObjectFacts(snapshot);
-  const missing = [...registered.keys()].filter((key) => !inventory.has(key));
   const extra = [...inventory.keys()].filter((key) => !registered.has(key));
-  if (missing.length > 0 || extra.length > 0) {
-    throw new Error(`recovery staging inventory does not match its snapshot: ${missing.length} absent, ${extra.length} unregistered`);
-  }
-  for (const [key, expected] of registered) {
-    const staged = inventory.get(key)!;
-    if (staged.bytes !== expected.bytes) throw new Error(`recovery staging lists ${key} with a different size than its snapshot`);
+  if (extra.length > 0) throw new Error(`recovery staging inventory does not match its snapshot: ${extra.length} unregistered`);
+  for (const [key, staged] of inventory) {
+    const expected = registered.get(key)!;
+    if (expected.bytes !== null && staged.bytes !== expected.bytes) throw new Error(`recovery staging lists ${key} with a different size than its snapshot`);
     if (expected.sha256 !== null && expected.sha256 !== staged.sha256) {
       throw new Error(`recovery staging lists ${key} with a different digest than its snapshot`);
     }
   }
+  return recoveryOmissions(registered, new Set(inventory.keys()), declared, true);
 }
 
 export interface MaterializeOptions {
@@ -102,8 +101,8 @@ export async function materializeRecoveryStaging(options: MaterializeOptions): P
         await pinStagedFile(schemaFile, path.join(workDir, 'staged-schema.json'), manifest.schema, 'schema capture'), 'utf8')));
       report('Reconstructing the snapshot from the staged export');
       await buildSnapshotDatabase(file, sql, schema);
-      assertInventoryCovers(file, inventory);
-      return { configuration: manifest.configuration, credentialsRequired: manifest.credentialsRequired };
+      const uncopiedObjects = assertInventoryCovers(file, inventory, manifest.uncopiedObjects);
+      return { configuration: manifest.configuration, credentialsRequired: manifest.credentialsRequired, uncopiedObjects };
     },
     blob: async (object, workDir) => {
       const staged = inventory.get(object.key);

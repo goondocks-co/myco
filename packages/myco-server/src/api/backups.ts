@@ -57,7 +57,7 @@ export async function handleCreateBackup(env: ServerEnv, ctx: OwnerContext): Pro
     const pruned = await pruneBackups(env.db, ctx.now);
     return ok({ backup, retention: pruned } satisfies CreateBackupAnswer);
   } catch (err) {
-    if (err instanceof BackupTooLargeError || err instanceof BackupAdmissionError) return badRequest(err.message);
+    if (err instanceof BackupTooLargeError || err instanceof BackupAdmissionError) return Response.json({ error: 'export_too_large', message: err.message }, { status: 400 });
     throw err;
   }
 }
@@ -120,7 +120,7 @@ export async function handleRestorePreview(env: ServerEnv, ctx: OwnerContext): P
     if (refusal !== null) return refusal;
     if (err instanceof BackupFormatRetiredError) return formatRetired(err);
     if (err instanceof BackupApplyError) return badRequest(err.message);
-    if (err instanceof SyntaxError) return badRequest('the artifact is not a backup this server can read');
+    if (err instanceof SyntaxError) return badRequest('the file is not an export this server can read');
     throw err;
   }
 }
@@ -199,7 +199,7 @@ export async function handleRestoreBackup(env: ServerEnv, ctx: OwnerContext): Pr
 export async function handleContinueRestore(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
   const job = await restoreJobProgress(env, ctx.params.restoreId);
   if (job === null) return notFound();
-  if (job.state !== 'running') return Response.json({ error: 'restore_ended', message: `this restore is ${job.state}; there is nothing to continue. Read it with GET /api/backups/restores/${job.id}, or start another restore`, job }, { status: 409 });
+  if (job.state !== 'running') return Response.json({ error: 'restore_ended', message: `this import is ${job.state}; there is nothing to continue. Read it with GET /api/backups/restores/${job.id}, or start another import`, job }, { status: 409 });
   return answerAccepted(env, job, ctx.now);
 }
 
@@ -211,8 +211,8 @@ export async function handleStopRestore(env: ServerEnv, ctx: OwnerContext): Prom
   const answer = await stopRestore(env, ctx.params.restoreId, ctx.now);
   if ('stopped' in answer) return ok({ job: answer.stopped });
   if (answer.refused === 'absent') return notFound();
-  if (answer.refused === 'ended') return Response.json({ error: 'restore_ended', message: `this restore is already ${answer.job.state}; there is nothing to stop. Read it with GET /api/backups/restores/${answer.job.id}`, job: answer.job }, { status: 409 });
-  return Response.json({ error: 'restore_moved', message: `a pass moved this restore while it was being stopped; read it with GET /api/backups/restores/${ctx.params.restoreId} and stop it again if it is still running` }, { status: 409 });
+  if (answer.refused === 'ended') return Response.json({ error: 'restore_ended', message: `this import is already ${answer.job.state}; there is nothing to stop. Read it with GET /api/backups/restores/${answer.job.id}`, job: answer.job }, { status: 409 });
+  return Response.json({ error: 'restore_moved', message: `a pass moved this import while it was being stopped; read it with GET /api/backups/restores/${ctx.params.restoreId} and stop it again if it is still running` }, { status: 409 });
 }
 
 /** One restore's progress and outcome, while it runs and after it ends. */
@@ -255,7 +255,7 @@ export async function handleRestoreUpload(env: ServerEnv, ctx: OwnerContext): Pr
     assertBackupSize(body.artifact);
     accepted = await acceptUploadedRestore(env, body.artifact, { allowForeignLineage: body.allowForeignLineage === true, memberId: ctx.member.id, now: ctx.now, documents: restoreDocuments(env) });
   } catch (err) {
-    if (err instanceof BackupTooLargeError) return badRequest('the artifact is past the byte bound this path serves');
+    if (err instanceof BackupTooLargeError) return badRequest('the export is larger than an import accepts');
     const refusal = refusedAcceptance(err);
     if (refusal !== null) return refusal;
     throw err;

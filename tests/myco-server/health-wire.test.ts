@@ -12,7 +12,7 @@ import type * as Ui from '../../packages/myco-server/ui/src/features/admin/healt
 import type { MachineHarnessHealth } from '../../packages/myco-server/ui/src/features/today/wire.ts';
 import type { provisionedHarnessHealth } from '../../packages/myco-server/src/core/harness-health.ts';
 import type { KpiReport, KpiAnswer } from '../../packages/myco-server/src/db/insights/kpis';
-import type { RestoreOutcome } from '../../packages/myco-server/src/core/backup.ts';
+import type { ReadRestoreOutcome } from '../../packages/myco-server/src/core/restore-job.ts';
 import type { ListedBackup } from '../../packages/myco-server/src/db/storage/backup-list.ts';
 import type { BackupsAnswer, CreateBackupAnswer, RestorePreviewAnswer } from '../../packages/myco-server/src/api/backups.ts';
 import type { MaintenanceCheckStatus, MaintenanceOutcome } from '../../packages/myco-server/src/core/store-maintenance.ts';
@@ -27,7 +27,7 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Reads<Server, Dashboard> = [Server] extends [Dashboard] ? true : false;
 
 /** `POST /api/backups/{id}/restore`: the body `handleRestoreBackup` answers. */
-type RestoreAnswer = { applied: true } & RestoreOutcome;
+type RestoreAnswer = { applied: true } & ReadRestoreOutcome;
 /** `GET /api/recovery/exports`: the producer's status with the schedule, or that it could not be read; or that the Deployment runs no producer. */
 type RecoveryAnswer = (RecoveryProducerStatus & { supported: true; recoverable: false; schedule: RecoverySchedule | { unreadable: string } }) | RecoveryUnsupportedAnswer;
 

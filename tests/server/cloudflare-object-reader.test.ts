@@ -1,6 +1,6 @@
 import { withWranglerPrerequisites } from './helpers/wrangler.js';
 import { describe, expect, it, spyOn } from 'bun:test';
-import { cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
+import { CloudflareObjectMissing, cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
 const cloudflareBlobReader = (options: Parameters<typeof createBlobReader>[0]) => createBlobReader({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 const cloudflareObjectStore = (options: Parameters<typeof createObjectStore>[0]) => createObjectStore({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 import { cloudflareErrorCodes, refusedAccountCode, transientReadFailure } from '@myco/server/object-read.js';
@@ -12,6 +12,18 @@ import path from 'node:path';
 import { exportD1, D1_EXPORT_DOWNLOAD_ATTEMPTS } from '@myco/server/cloudflare-d1-export.js';
 
 const options = { accountId: 'fixture-account', bucketName: 'fixture-bucket', configDir: '/operator' };
+
+it('distinguishes a missing object from a missing recovery source bucket', async () => {
+  let code = 10007;
+  const read = createBlobReader({ ...options, login: {
+    current: async () => new Headers(), headers: async () => new Headers(), refused: () => {},
+  }, fetch: async () => Response.json({ errors: [{ code }] }, { status: 404 }) });
+  await expect(read('fixture/object')).rejects.toBeInstanceOf(CloudflareObjectMissing);
+  code = 10006;
+  const error = await read('fixture/object').catch((failure: unknown) => failure);
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(CloudflareObjectMissing);
+});
 
 it('shares one operator login across object streams, pins the API origin and disables credential logging', async () => {
   let authentications = 0;

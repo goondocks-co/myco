@@ -17,8 +17,8 @@ import { createRecoveryBundle } from '@myco/server/recovery-bundle.js';
 import { assertRecoveryTenantChoice } from '@myco-server-worker/core/recovered-tenant.js';
 import { restoreLocalDeployment } from '@myco/server/local-recovery.js';
 import { LOCAL_SECRET_NAMES, readLocalRecord, readLocalSecrets, resolveLocalPaths } from '@myco/server/local.js';
-import { envelope, sqliteEnv, uuid } from '../myco-server/helpers/fixtures.js';
-import { legacyBlob, seedCredential } from '../myco-server/helpers/d1.js';
+import { sqliteEnv, uuid } from '../myco-server/helpers/fixtures.js';
+import { legacyBlob } from '../myco-server/helpers/d1.js';
 import { configureSqliteLibrary } from '../../packages/myco-server/src/platform/bun/sqlite-library.js';
 import { sqliteRelationalStore } from '../../packages/myco-server/src/platform/bun/sqlite.js';
 import { sqliteVectorStore } from '../../packages/myco-server/src/platform/bun/vectors.js';
@@ -43,9 +43,7 @@ import { blobObjectKey } from '../../packages/myco-server/src/core/blob-objects.
 import { registeredObjectKeySql } from '../../packages/myco-server/src/db/storage/registered-object-key.js';
 import { migrateOnly, startDeployment } from '../../packages/myco-server/src/platform/bun/server-main.js';
 import { getBlob } from '../../packages/myco-server/src/read/blobs.js';
-import { SessionDocument } from '../../packages/myco-server/src/content/session-pages.js';
-import { publishFixture, readFixtureRecords } from '../myco-server/helpers/fixtures.js';
-import { ingestEvent } from '../../packages/myco-server/src/ingest/events.js';
+import { publishTurnStatisticsFixtures, storeEnv, turnStatisticsView, viewDifferences } from '../myco-server/helpers/turn-statistics-fixtures.js';
 import { SERVER_SCHEMA_VERSION } from '../../packages/myco-server/src/constants.js';
 import { RECOVERED_SWITCH } from '../../packages/myco-server/src/core/embedding/switch-store.js';
 import { asSchema41, asHistoricalSchema } from './legacy-recovery-fixture.js';
@@ -113,8 +111,6 @@ async function storedBlobs(source: ReturnType<typeof sqliteEnv>) {
   return held;
 }
 
-const RECOVERED_TOOL_ID = uuid(9002);
-const RECOVERED_TOOL_INPUT = { text: 'restore input '.repeat(300), file_path: '/repo/recovered.ts' };
 
 /** Spores embedded into the native store through the write path, and calibrated until a stored page holds members' vectors. */
 async function seedSealedCalibration(source: ReturnType<typeof sqliteEnv>, modelKey: string) {
@@ -134,7 +130,7 @@ async function seedSealedCalibration(source: ReturnType<typeof sqliteEnv>, model
 }
 
 async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
-  { legacy = false, configuration = {} as Record<string, unknown>, bundledInput = false, authority = false,
+  { legacy = false, configuration = {} as Record<string, unknown>, turnStatistics = false, authority = false,
     learningSource = null as 'paused' | 'pre-pause' | null, budgetSource = null as 'current'|'pre-budget'|null, thinRun = false, sealedCalibration = false, credentialConsumers = false } = {}) {
   const source = legacySource();
   const blobs = await storedBlobs(source);
@@ -163,16 +159,7 @@ async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
   const provider = { modelKey: 'fixture-model', embed: async () => [1, 0] };
   await reconcileEmbedding({ db: source.db, blobs: source.bucket, provider,
     vectors: target === 'local' ? sqliteVectorStore(source.sqlite) : cloudflareVectorStore(indexFixture()) }, 'proj_1', 1000);
-  if (bundledInput) {
-    const now = Date.now();
-    const tokenId = seedCredential(source.sqlite, { expiresAt: now + 60_000 });
-    expect(await ingestEvent(source.db, { projectId: 'proj_1', machineId: 'machine_1', tokenId,
-      bodyBytes: 0, now }, envelope({ eventId: uuid(9001), sessionId: 'sess_recovery_input',
-      kind: 'tool.use', payload: { toolCallId: RECOVERED_TOOL_ID, toolName: 'Write',
-        input: RECOVERED_TOOL_INPUT, success: true } }), source.serverEnv))
-      .toMatchObject({ persisted: true, projected: true });
-  }
-  if(bundledInput)await publishFixture(source);
+  if (turnStatistics) await publishTurnStatisticsFixtures(source.db, source.bucket, 'proj_1');
   const carriedToken = authority ? await issueMemberToken(source.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now()) : null;
   if (authority) seedRecoveryAuthority(source.sqlite);
   if(learningSource!==null) {
@@ -330,25 +317,16 @@ it('preserves a native snapshot and its vectors without resetting their ready re
   } finally { f.cleanup(); }
 });
 
-it('serves a document tool input after native restore assigns a fresh object generation', async () => {
-  const f = await fixture('local', { bundledInput: true });
+it('recovers every turn statistic, Myco activity, spilled tool input and turn reader of its sessions through a full native recovery', async () => {
+  const f = await fixture('local', { turnStatistics: true });
   try {
-    const sourceProof = f.source.sqlite.query(`SELECT generation FROM registered_content_proofs
-      WHERE source_kind='document' LIMIT 1`).get() as { generation: string };
+    const now = Date.now(), source = await turnStatisticsView(storeEnv(f.source.db, f.source.bucket), 'proj_1', now);
+    expect([(source.turn_detail![`overflow|${uuid(200)}`] as any).tools.mycoActivity.overflow, Object.keys(source.tool_inputs!)]).toEqual([4, [`late-failure|${uuid(301)}`]]);
     f.source.bucket.objects.clear();
     await f.restore();
     const db = new Database(f.paths.databasePath);
-    try {
-      const proof = db.query(`SELECT p.generation AS proof_generation,b.generation AS blob_generation
-        FROM registered_content_proofs p JOIN blobs b ON b.project_id=p.project_id AND b.key=p.key
-        WHERE p.source_kind='document' LIMIT 1`).get() as { proof_generation: string; blob_generation: string };
-      expect(proof.proof_generation).toBe(proof.blob_generation);
-      expect(proof.blob_generation).not.toBe(sourceProof.generation);
-      const env={db:sqliteRelationalStore(db),blobs:diskBlobStore(f.paths.blobDir)};
-      const record=(await readFixtureRecords(env,'proj_1','sess_recovery_input')).find(record=>record.k==='tool'&&record.id===RECOVERED_TOOL_ID)!;
-      const doc=(await SessionDocument.open(env,'proj_1','sess_recovery_input'))!;
-      expect(await doc.body(record,'input')).toBe(JSON.stringify(RECOVERED_TOOL_INPUT));
-    } finally { db.close(); }
+    try { expect(viewDifferences(source, await turnStatisticsView(storeEnv(sqliteRelationalStore(db), diskBlobStore(f.paths.blobDir)), 'proj_1', now))).toEqual([]); }
+    finally { db.close(); }
   } finally { f.cleanup(); }
 });
 
