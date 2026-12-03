@@ -31,7 +31,7 @@ import {
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { CloudflareUploads } from './cloudflare-upload.js';
 import { STORAGE_KEY_COMMAND } from './cloudflare-r2.js';
-import { removeRestoreStorageKey, restoreStorageKey, type StorageKeyPrompt } from './storage-read-key.js';
+import { removeRestoreStorageKey, reportStagedRestoreKey, restoreStorageKey, type StorageKeyPrompt } from './storage-read-key.js';
 
 const journalSchema = z.object({
   format: z.literal('myco-hosted-recovery/1'), accountId: z.string().min(1),
@@ -61,14 +61,30 @@ async function databaseFingerprint(file: string): Promise<string> {
   return hash.digest('hex');
 }
 
-/** Restore a fresh hosted Deployment; resource receipts survive interruption and no source resources are adopted. */
-export const restoreCloudflareDeployment = cloudflareOperation(async (options: LifecycleOptions & {
+type RestoreOptions = LifecycleOptions & {
   source: string; secretsFile?: string; newCredentials?: boolean; newSignIn?: boolean; tenantMode?: RecoveryTenantMode; sourceRetired?: boolean; native?: NativeSqlite; fetch?: CloudflareFetch;
   storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt; objectRetry?: RecoveryRetryPolicy; networkRetry?: OperatorObjectOptions['networkRetry'];
-}): Promise<{ record: DeploymentRecord; schemaVersion: number; rebuildEmbeddings: true; credentialsToReenter?: RecoveryCredential[] }> => {
+};
+
+/** Restore a fresh hosted Deployment; resource receipts survive interruption and no source resources are adopted. */
+export const restoreCloudflareDeployment = cloudflareOperation(async (options: RestoreOptions) => {
   assertRecoveryTenantChoice(options.tenantMode, options.sourceRetired);
   if (readDeploymentRecord(options.mycoHome) !== null) throw new Error(`Cloudflare Deployment record already exists at ${deploymentRecordPath(options.mycoHome)}. Hosted recovery requires a fresh MYCO_HOME without a Cloudflare Deployment record.`);
   const root = ensureCommandDir(options.mycoHome);
+  const report = () => reportStagedRestoreKey(root, options.report ?? console.log);
+  const interrupt = () => {
+    try { report(); }
+    finally { process.kill(process.pid, 'SIGINT'); }
+  };
+  process.once('SIGINT', interrupt);
+  try { return await restoreIntoCloudflare(root, options); }
+  catch (error) {
+    report();
+    throw error;
+  } finally { process.off('SIGINT', interrupt); }
+});
+
+async function restoreIntoCloudflare(root: string, options: RestoreOptions): Promise<{ record: DeploymentRecord; schemaVersion: number; rebuildEmbeddings: true; credentialsToReenter?: RecoveryCredential[] }> {
   const journalFile = path.join(root, 'recovery.json');
   const journalEntry = fs.lstatSync(journalFile, { throwIfNoEntry: false });
   if (journalEntry !== undefined && !journalEntry.isFile()) throw new Error('hosted recovery journal must be a regular file');
@@ -149,7 +165,7 @@ export const restoreCloudflareDeployment = cloudflareOperation(async (options: L
     const removedStorageKey = removeRestoreStorageKey(root);
     writeDeploymentRecord(record, options.mycoHome);
     if (removedStorageKey || held().storageKeyUsed) {
-      options.report?.(`Myco removed its staged copy of the restore storage key from this machine. You can delete the token in the Cloudflare dashboard. Run \`${STORAGE_KEY_COMMAND}\` to add a read-only storage key for backups.`);
+      options.report?.(`Myco removed its staged copy of the restore storage key from this machine. Any file supplied with --storage-key-from was left in place and still holds the write key. You can delete the token in the Cloudflare dashboard. Run \`${STORAGE_KEY_COMMAND}\` to add a read-only storage key for backups.`);
     }
     options.report?.(cloudflareWrappingKeyLine(options.mycoHome));
   };
@@ -254,4 +270,4 @@ export const restoreCloudflareDeployment = cloudflareOperation(async (options: L
   publish(record);
   options.report?.('Replacement deployed. Verify sign-in, persisted artifacts, workers and embedding readiness before cutover.');
   return { record, schemaVersion: restored.schemaVersion, rebuildEmbeddings: true, ...(credentials === undefined ? {} : { credentialsToReenter: credentials }) };
-});
+}

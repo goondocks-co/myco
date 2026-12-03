@@ -656,8 +656,8 @@ export async function queryCloudflareDatabase(
  */
 export interface OperatorObjectTimeouts { responseMs: number; stallMs: number }
 const OPERATOR_OBJECT_TIMEOUTS: OperatorObjectTimeouts = { responseMs: 60_000, stallMs: 60_000 };
-/** An upload's progress is not observable from here, so one window bounds its whole request and acknowledgement. */
-const OPERATOR_UPLOAD_TIMEOUT_MS = 120_000;
+const OPERATOR_UPLOAD_ACK_ALLOWANCE_MS = 120_000;
+const OPERATOR_UPLOAD_LINK_FLOOR_BYTES_PER_SECOND = 256 * 1024;
 const OPERATOR_UPLOAD_MAX_BYTES = 300_000_000;
 export const OPERATOR_NETWORK_RETRY_BUDGET_MS = 15 * 60_000;
 export const OPERATOR_NETWORK_BACKOFF_MIN_MS = 2_000;
@@ -873,7 +873,7 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
   const random = options.networkRetry?.random ?? Math.random;
   const report = options.report ?? ((line: string) => console.error(line));
   const budgets = new WeakMap<object, OperatorObjectBudget>();
-  const connectedFetch = async (key: string, url: string, method: ObjectMethod, init: () => Promise<RequestInit>, responseMs: number, message: string, budget: OperatorObjectBudget): Promise<{ response: Response; abort: (reason: Error) => void; finish: () => void }> => {
+  const connectedFetch = async (key: string, url: string, method: ObjectMethod, init: () => Promise<{ requestInit: RequestInit; uploadBytes?: number }>, budget: OperatorObjectBudget) => {
     let retrying = false;
     const exhausted = (): ObjectReadError => new ObjectReadError(
       `Cloudflare network unreachable after ${OPERATOR_NETWORK_RETRY_BUDGET_MS / 60_000} minutes for object ${key}; no response headers: ${objectReadFailureDetail(budget.failure)}`,
@@ -884,10 +884,15 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
     };
     for (;;) {
       checkDeadline(now());
-      const requestInit = await init();
+      const { requestInit, uploadBytes } = await init();
+      // A link at or above the floor cannot exhaust this send allowance through contention among this route's uploads alone.
+      const responseMs = uploadBytes === undefined ? timeouts.responseMs : OPERATOR_UPLOAD_ACK_ALLOWANCE_MS
+        + Math.ceil(uploadBytes * route.readConcurrency * 1000 / OPERATOR_UPLOAD_LINK_FLOOR_BYTES_PER_SECOND);
       const ending = new AbortController();
       const abort = (reason: Error): void => { ending.abort(reason); };
-      const timeout = (): void => abort(new DOMException(message, 'TimeoutError'));
+      const timeout = (): void => abort(new DOMException(method === 'GET'
+        ? `Cloudflare did not begin answering the read of ${key} within ${seconds(responseMs)}`
+        : `Cloudflare did not finish the write of ${key} within ${seconds(responseMs)}`, 'TimeoutError'));
       const fetchResponse = async (): Promise<Response> => fetchObject(url, { ...requestInit, signal: ending.signal });
       const start = () => {
         const attemptStarted = now();
@@ -902,12 +907,18 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
       try {
         const response = await started.response;
         clearTimeout(timer);
-        if (method === 'PUT') timer = setTimeout(timeout, Math.max(0, responseMs - (requestNow() - started.uploadStarted)));
-        return { response, abort, finish: () => clearTimeout(timer) };
+        if (method === 'PUT') {
+          const remaining = responseMs - (requestNow() - started.uploadStarted);
+          if (remaining <= 0) timeout();
+          ending.signal.throwIfAborted();
+          timer = setTimeout(timeout, remaining);
+        }
+        return { response, abort, signal: ending.signal, finish: () => clearTimeout(timer) };
       } catch (error) {
         clearTimeout(timer);
         const failure = ending.signal.aborted ? ending.signal.reason : error;
-        if (method === 'PUT' && route.kind === 'storage' && connectionFailure(failure)) {
+        if (method === 'PUT' && ending.signal.aborted) throw failure;
+        if (method === 'PUT' && route.kind === 'storage' && connectionFailure(failure, false)) {
           throw new ObjectReadError(`Cloudflare connection dropped during the write of ${key}`, { transient: true, cause: failure });
         }
         if (!connectionFailure(failure, method !== 'PUT')) throw error;
@@ -934,7 +945,7 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
    * A refreshable credential gets one retry on a 401 or 403. A read's window closes when its response begins,
    * and `abort` ends the request afterwards; an upload's window covers the request and its acknowledgement.
    */
-  const request = async (key: string, method: ObjectMethod, scope: object, upload?: { body: () => Blob; sha256?: string }): Promise<{ response: Response; abort: (reason: Error) => void; finish: () => void }> => {
+  const request = async (key: string, method: ObjectMethod, scope: object, upload?: { body: () => Blob; sha256?: string }) => {
     const url = route.url(key);
     let budget = budgets.get(scope);
     if (budget === undefined) {
@@ -944,7 +955,7 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
     let refreshed = false;
     for (;;) {
       const auth = await route.authenticate();
-      const { response, abort, finish } = await connectedFetch(key, url, method, async () => {
+      const { response, abort, signal, finish } = await connectedFetch(key, url, method, async () => {
         const headers = new Headers();
         const content = upload?.body();
         if (content !== undefined) {
@@ -955,10 +966,11 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
         const signedHeaders = await auth.sign(method, url, headers, upload?.sha256);
         // R2 otherwise gzips the object in transit; asking for its stored bytes avoids a decode a lost connection can cut short.
         if (method === 'GET') signedHeaders.set('accept-encoding', 'identity');
-        return { ...R2_FETCH_OPTIONS, method, headers: signedHeaders, ...(content === undefined ? {} : { body: content }) };
-      }, method === 'GET' ? timeouts.responseMs : OPERATOR_UPLOAD_TIMEOUT_MS,
-      method === 'GET' ? `Cloudflare did not begin answering the read of ${key} within ${seconds(timeouts.responseMs)}`
-        : `Cloudflare did not begin answering the write of ${key} within ${seconds(OPERATOR_UPLOAD_TIMEOUT_MS)}`, budget);
+        return {
+          requestInit: { ...R2_FETCH_OPTIONS, method, headers: signedHeaders, ...(content === undefined ? {} : { body: content }) },
+          uploadBytes: content?.size,
+        };
+      }, budget);
       if ((response.status === 401 || response.status === 403) && !refreshed && auth.refresh !== undefined) {
         try { await response.body?.cancel(); } finally { finish(); }
         auth.refresh();
@@ -975,7 +987,7 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
         }
         continue;
       }
-      return { response, abort, finish };
+      return { response, abort, signal, finish };
     }
   };
   return {
@@ -1002,7 +1014,7 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
       return stallBounded(response.body, timeouts.stallMs, abort, key, pacer?.requestComplete);
     },
     async put(key, body, transfer) {
-      const { response, finish } = await request(key, 'PUT', transfer?.scope ?? {}, { body, sha256: transfer?.sha256 });
+      const { response, signal, finish } = await request(key, 'PUT', transfer?.scope ?? {}, { body, sha256: transfer?.sha256 });
       try {
         if ((response.status === 401 || response.status === 403) && route.refusal !== undefined) {
           const errorText = response.body === null ? '' : await r2ErrorText(response.body);
@@ -1021,6 +1033,9 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
           if (!z.object({ success: z.literal(true) }).safeParse(document).success) throw new Error(`Cloudflare did not confirm object write for ${key}`);
         }
         pacer?.requestComplete();
+      } catch (error) {
+        signal.throwIfAborted();
+        throw error;
       } finally { finish(); }
     },
   };

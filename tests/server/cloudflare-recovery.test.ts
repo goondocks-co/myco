@@ -28,7 +28,7 @@ import { cloudflareResources, recoveryConfigurationOf } from '@myco/server/cloud
 import { getPluginVersion } from '@myco/version.js';
 import { run as runServer } from '@myco/cli/server.js';
 import { R2_FIXTURE_KEY, signedFixtureR2 } from './helpers/r2.js';
-import { storageReadKeyStatus } from '@myco/server/storage-read-key.js';
+import { restoreStorageKey, storageReadKeyStatus } from '@myco/server/storage-read-key.js';
 
 type RestoreOptions = Pick<Parameters<typeof restoreCloudflareDeployment>[0], 'fetch' | 'storageKeyPrompt' | 'storageKeyFile' | 'objectRetry' | 'networkRetry'>;
 
@@ -147,7 +147,11 @@ async function fixture(failVectorRead = false, { legacy = false, authority = fal
   };
   return { sourceRecord, provisioned, source, secretsFile, mycoHome, destination, deployments, secretCommands, key, wrapKey, creates: () => creates, bodies, stored, runner, fetchObject,
     reports, freshKeyInstalled: () => freshKeyInstalled,
-    restore: (newSignIn = false, tenantMode: 'replacement' | 'fork' = 'replacement', newCredentials = false, options: RestoreOptions = {}) => restoreCloudflareDeployment({ sourceRetired: true, tenantMode, source, secretsFile: newCredentials && newSignIn ? undefined : secretsFile, mycoHome, accountId: 'fixture-account', runner, newSignIn, newCredentials, fetch: fetchObject, report: (line: string) => { reports.push(line); }, ...options }),
+    restore: (newSignIn = false, tenantMode: 'replacement' | 'fork' = 'replacement', newCredentials = false, options: RestoreOptions = {}) => restoreCloudflareDeployment({
+      sourceRetired: true, tenantMode, source, secretsFile: newCredentials && newSignIn ? undefined : secretsFile, mycoHome, accountId: 'fixture-account', runner,
+      newSignIn, newCredentials, fetch: fetchObject, storageKeyPrompt: { isTTY: false, confirm: async () => { throw new Error('unexpected storage key prompt'); } },
+      report: (line: string) => { reports.push(line); }, ...options,
+    }),
     cleanup: () => { destination.close(); fs.rmSync(root, { recursive: true, force: true }); },
   };
 }
@@ -199,7 +203,8 @@ it('stages a direct key after bucket creation, then accepts a replacement file a
   });
   try {
     await expect(restore()).rejects.toThrow('Cloudflare recovery import did not finish');
-    await expect(restore()).rejects.toThrow('Object Read & Write');
+    expect(f.reports.filter(line => line.includes('still staged'))).toEqual([expect.stringContaining(staged)]);
+    await expect(restore()).rejects.toThrow(/Object Read & Write.*--storage-key-from <file>.*delete the staged key file/);
     expect(peak).toBe(16);
     expect(active).toBe(0);
     await expect(restore()).rejects.toThrow('Object Read & Write');
@@ -216,6 +221,7 @@ it('stages a direct key after bucket creation, then accepts a replacement file a
     expect(fs.existsSync(keyInput)).toBe(true);
     expect(storageReadKeyStatus(readDeploymentRecord(f.mycoHome)!, f.mycoHome)).toContain('absent on this machine');
     expect(f.reports.join('\n')).toContain('Myco removed its staged copy of the restore storage key');
+    expect(f.reports.join('\n')).toContain('Any file supplied with --storage-key-from was left in place and still holds the write key.');
     for (const value of [...Object.values(readOnly), ...Object.values(R2_FIXTURE_KEY)]) expect(f.reports.join('\n')).not.toContain(value);
   } finally {
     if (priorHome === undefined) delete process.env.MYCO_HOME;
@@ -225,6 +231,45 @@ it('stages a direct key after bucket creation, then accepts a replacement file a
     logs.mockRestore();
     f.cleanup();
   }
+});
+
+it('refuses missing and malformed storage key inputs before staging or using a key', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-restore-key-'));
+  const storageKeyFile = path.join(root, 'input');
+  const target = { accountId: 'fixture-account', bucketName: 'new-bucket' };
+  const fetch: CloudflareFetch = async () => { throw new Error('unexpected key validation'); };
+  try {
+    await expect(restoreStorageKey(target, root, { storageKeyFile, fetch })).rejects.toThrow('could not be read. No key was saved');
+    for (const value of ['a'.repeat(10_000), 'id\nsecret\nthird']) {
+      fs.writeFileSync(storageKeyFile, value);
+      await expect(restoreStorageKey(target, root, { storageKeyFile, fetch })).rejects.toThrow('No storage key was saved');
+    }
+    expect(fs.readdirSync(root)).toEqual(['input']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('reports the same cancellation from either restore storage key prompt', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-restore-key-'));
+  const target = { accountId: 'fixture-account', bucketName: 'new-bucket' };
+  const cancel = async (): Promise<never> => { throw Object.assign(new Error('fixture cancellation'), { name: 'ExitPromptError' }); };
+  const message = 'Cancelled. No storage key was saved. The restore stopped before copying stored objects. Run the same command again to be asked for a storage key.';
+  try {
+    for (const confirm of [cancel, async () => true]) {
+      await expect(restoreStorageKey(target, root, { report: () => {}, storageKeyPrompt: { isTTY: true, confirm, readKey: cancel } })).rejects.toThrow(message);
+    }
+    expect(fs.readdirSync(root)).toEqual([]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('refuses a storage key staged for another restore bucket', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-restore-key-'));
+  const target = { accountId: 'fixture-account', bucketName: 'old-bucket' };
+  try {
+    const options = { report: () => {}, fetch: signedFixtureR2(async () => new Response()),
+      storageKeyPrompt: { isTTY: true, confirm: async () => true, readKey: async () => R2_FIXTURE_KEY } };
+    await restoreStorageKey(target, root, options);
+    await expect(restoreStorageKey({ ...target, bucketName: 'new-bucket' }, root, options)).rejects.toThrow(/different Cloudflare account or bucket.*delete the staged key file/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 it('paces the management route after declining a key and retries transient reads and uploads', async () => {
@@ -295,6 +340,7 @@ it('resumes data transfer on the same fresh resources and publishes only after b
     const result = await f.restore();
     expect(result.record.fleet).toBe(2);
     expect(f.reports).toContain('Recorded fleet 2 carried to the restored Deployment.');
+    expect(f.reports).toContain('The restore will use Cloudflare’s rate-limited route for stored objects. Pass --storage-key-from <file> to write directly to the new bucket.');
     // The replacement's own producer is rendered the replacement's configuration, not its source's.
     const published = f.deployments.at(-1)!;
     expect(published).toContain('MYCO_RECOVERY_CONFIGURATION = ');

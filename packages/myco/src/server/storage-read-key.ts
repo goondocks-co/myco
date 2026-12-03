@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { atomicWriteFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { deploymentRecordPath, missingDeploymentRecordMessage, readDeploymentRecord, type CloudflareFetch } from './cloudflare.js';
-import { r2ErrorText, r2StorageHeaders, r2StorageUrl, sameR2Target, R2_FETCH_OPTIONS, storageKeyRefusal, RESTORE_STORAGE_PERMISSION, STORAGE_KEY_COMMAND, type R2Target, type StorageKeyPurpose, type StorageKey } from './cloudflare-r2.js';
+import { r2ErrorText, r2StorageHeaders, r2StorageUrl, sameR2Target, R2_FETCH_OPTIONS, storageKeyRefusal, RESTORE_STORAGE_PERMISSION, STAGED_RESTORE_KEY_GUIDANCE, STORAGE_KEY_COMMAND, type R2Target, type StorageKeyPurpose, type StorageKey } from './cloudflare-r2.js';
 
 const KEY_PART_LIMIT = 4096;
 const VALIDATION_TIMEOUT_MS = 60_000;
@@ -51,6 +51,10 @@ export class StorageKeyCancelled extends Error {
     super(`Cancelled. No ${label} was saved.${guidance}`);
     this.name = 'StorageKeyCancelled';
   }
+}
+
+function cancelledRestoreKey(): StorageKeyCancelled {
+  return new StorageKeyCancelled(' The restore stopped before copying stored objects. Run the same command again to be asked for a storage key.', 'storage key');
 }
 
 type KeyInput = Readable & { isTTY?: boolean };
@@ -109,7 +113,9 @@ async function validateStorageKey(
   let input: unknown;
   try { input = await (options.readKey ?? (() => readStorageKey(options.input)))(); }
   catch (error) {
-    if (error instanceof Error && error.name === 'ExitPromptError') throw new StorageKeyCancelled('', label);
+    if (error instanceof Error && error.name === 'ExitPromptError') {
+      throw purpose === 'restore' ? cancelledRestoreKey() : new StorageKeyCancelled();
+    }
     throw new Error(`The ${label} could not be read. No key was saved. ${guidance}`);
   }
   const parsed = credentialsSchema.safeParse(input);
@@ -173,9 +179,16 @@ function storageKeyPrompt(message: string): StorageKeyPrompt {
   return { isTTY: process.stdin.isTTY === true, confirm: () => confirm({ message, default: false }) };
 }
 
-const RESTORE_KEY_GUIDANCE = 'Run the same restore command again with --storage-key-from <file> for a replacement key.';
+const RESTORE_KEY_GUIDANCE = 'Run the same restore command again with a working storage key.';
 const restoreKeyDirectory = (root: string): string => path.join(root, 'recovery-storage-key');
 const STAGED_KEY_FILE = 'key.json';
+
+export function reportStagedRestoreKey(root: string, report: (line: string) => void): void {
+  const stagedFile = path.join(restoreKeyDirectory(root), STAGED_KEY_FILE);
+  if (fs.existsSync(stagedFile)) {
+    report(`The restore storage key is still staged on this machine at ${stagedFile}. Rerun without --storage-key-from to reuse it without asking. Deleting the file discards the staged key. The next run asks again on a terminal or uses the slower route without a terminal.`);
+  }
+}
 
 export async function restoreStorageKey(
   target: R2Target, root: string, options: Pick<InstallStorageKeyOptions, 'report' | 'fetch'> & { storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt },
@@ -199,11 +212,16 @@ export async function restoreStorageKey(
   };
 
   const inputFile = options.storageKeyFile;
-  if (inputFile !== undefined) return acquire(() => readStorageKey(fs.createReadStream(inputFile)));
+  if (inputFile !== undefined) {
+    if (fs.existsSync(inputFile) && fs.realpathSync(inputFile) === path.join(fs.realpathSync(root), path.basename(directory), STAGED_KEY_FILE)) {
+      throw new Error('The --storage-key-from file must be separate from the staged storage key. Omit the flag to reuse the staged key.');
+    }
+    return acquire(() => readStorageKey(fs.createReadStream(inputFile)));
+  }
 
   const held = observeKey(target, stagedFile);
   if (held.state === 'ready') return held.key;
-  if (held.state !== 'missing') throw new Error(`${keyIssue[held.state]} ${RESTORE_KEY_GUIDANCE}`);
+  if (held.state !== 'missing') throw new Error(`${keyIssue[held.state]} ${STAGED_RESTORE_KEY_GUIDANCE}`);
 
   const prompt = options.storageKeyPrompt ?? storageKeyPrompt('Use a storage key for this restore?');
   if (prompt.isTTY) {
@@ -213,12 +231,13 @@ export async function restoreStorageKey(
     let accepted: boolean;
     try { accepted = await prompt.confirm(); }
     catch (error) {
-      if (error instanceof Error && error.name === 'ExitPromptError') throw new StorageKeyCancelled(` ${RESTORE_KEY_GUIDANCE}`, 'storage key');
+      if (error instanceof Error && error.name === 'ExitPromptError') throw cancelledRestoreKey();
       throw error;
     }
     if (accepted) return acquire(prompt.readKey);
   }
-  report('The restore will use Cloudflare’s rate-limited route for stored objects.');
+  const direct = prompt.isTTY ? '' : ' Pass --storage-key-from <file> to write directly to the new bucket.';
+  report(`The restore will use Cloudflare’s rate-limited route for stored objects.${direct}`);
   return undefined;
 }
 
