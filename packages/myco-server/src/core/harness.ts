@@ -1,3 +1,5 @@
+import { DELETED_RUN_SKIP } from '../db/sessions/deletion-references.js';
+import { refused } from '../db/index.js';
 import { CARDS_PENDING_HOLD } from '@goondocks/myco-shared/run-holds';
 import { manualLearningNeedsCards } from '../db/learning/manual.js';
 import { queuedPriority, queuedAdmissible } from '../db/runs/pull-policy.js';
@@ -94,7 +96,7 @@ import { lapsedLeases, renewRunLeaseExpiry, settleLapsedLease } from '../db/runs
 import { runRemainingMs, getRun } from '../db/runs/lifecycle.js';
 import { applyRunUpdate, runUpdateStatement } from '../db/runs/change.js';
 import { ensureAgent } from '../db/runs/state.js';
-import { recordDispatch, launchQueued, recordQueued, hasLiveTaskRun, restoreDispatchCredential, returnToQueue, skipQueued, NO_LIMITS } from '../db/runs/claim.js';
+import { recordDispatch, launchQueued, recordQueued, hasLiveTaskRun, restoreDispatchCredential, returnToQueue, skipQueued, queuedRunSessionDeleted, RUN_SESSION_TOMBSTONED, NO_LIMITS } from '../db/runs/claim.js';
 import { dispatchLoad } from '../db/runs/live.js';
 import { INPUT_UNCHANGED } from '../db/schedule-entry.js';
 import { embeddingWorkPlan } from './embedding/switch.js';
@@ -232,7 +234,6 @@ interface StoredSpec {
   timeoutSeconds: number;
   params?: Record<string, string>;
   pulledKey?: string;
-  sessionDeleted?: true;
   options?: DispatchOptions;
 }
 
@@ -270,8 +271,6 @@ function storedSpecOf(spec: LaunchSpec): StoredSpec {
 export const STALE_CREDENTIAL_REFUSAL = 'this run is dispatched under another credential';
 
 /** How a queued row whose launch spec cannot be read is failed. */
-const DISPATCH_SESSION_DELETED = 'session_tombstoned';
-
 export const NO_LAUNCH_ERROR = 'the queued dispatch carries no launch';
 
 /** How many queued runs one drain considers; the next wake continues. */
@@ -468,8 +467,8 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
       await endQueuedRun(env, scope, queued, now, { failed: NO_LAUNCH_ERROR, errorCode: 'task_start_failed' });
       continue;
     }
-    if (stored.sessionDeleted === true) {
-      await endQueuedRun(env, scope, queued, now, { skipped: DISPATCH_SESSION_DELETED });
+    if (await queuedRunSessionDeleted(env.db, queued.projectId, queued.id)) {
+      await endQueuedRun(env, scope, queued, now, { skipped: DELETED_RUN_SKIP });
       continue;
     }
     const prepared = await prepareDispatch(env, queued.task, queued.projectId, { curationPreview: queued.task === CURATION_TASK && (await getRun(env.db, scope, queued.id))?.dryRun === 1 });
@@ -505,6 +504,10 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
     } catch (err) {
       // A runtime that is not taking runs takes none of the rows after this one either; this wake ends and the next retries.
       if (err instanceof RuntimeDraining) return launched;
+      if (refused(err, RUN_SESSION_TOMBSTONED)) {
+        await endQueuedRun(env, scope, queued, now, { skipped: DELETED_RUN_SKIP });
+        continue;
+      }
       if (err instanceof DispatchAdmissionRefused) {
         await endQueuedRun(env, scope, queued, now, { skipped: err.refusal });
         emit({ kind: 'task_skipped', task: queued.task, projectId: queued.projectId, skip: err.refusal });
@@ -744,6 +747,7 @@ export async function dispatchTask(env: ServerEnv, task: string, projectId: stri
   try {
     return { dispatched: true, ...(await dispatchPrepared(env, prepared.prepared, spec, now, options)) };
   } catch (error) {
+    if (refused(error, RUN_SESSION_TOMBSTONED)) return { dispatched: false, refusal: 'not_landed' };
     if (!(error instanceof DispatchAdmissionRefused)) throw error;
     return { dispatched: false, refusal: error.refusal, ...(error.capability === undefined ? {} : { capability: error.capability }) };
   }
@@ -925,6 +929,7 @@ export async function claimNextRun(
     return heads.find(row=>limitHolders.get(row.task)===null&&!refusedHeads.has(headKey(row)))??null;
   };
   const candidateRefusal = async (row: ClaimCandidate): Promise<string | null> => {
+    if (await queuedRunSessionDeleted(env.db, row.projectId, row.id)) return DELETED_RUN_SKIP;
     if (!(await projectWorkEnabled(env.db, row.projectId))) return 'unknown_project';
     if (row.task === CURATION_TASK && isCurationPreview(row.task, { dryRun: (await getRun(env.db, { projectId: row.projectId }, row.id))?.dryRun === 1 })) return null;
     const capability = capabilityOf(row.task);
@@ -1001,7 +1006,6 @@ export async function claimNextRun(
     await skipCandidate(candidate, skip);
     return claimNextRun(env, worker);
   };
-  if (stored?.sessionDeleted === true) return skipRefused(DISPATCH_SESSION_DELETED);
   const retry = candidate.fallbackRetry;
   const pulledKey = stored?.pulledKey;
   const stage = retry === undefined || pulledKey === undefined ? undefined : pulledStages().find(stage => stage.task === candidate.task);

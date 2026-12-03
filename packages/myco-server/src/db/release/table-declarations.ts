@@ -7,7 +7,10 @@ export const RELEASE_TABLES: readonly TableDeclaration[] = [
     sessionReferences: [{ column: 'source_session_id', handled: { kind: 'redactReferences', reference: { column: 'source_session_id' } } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', source_session_id: 'session_id' } }],
     export: { kind: 'carry', apply: { write: 'insert' } },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The release classification stands on its stored release evidence.' }] },
+    sessionDeletion: { kind: 'actions', actions: [
+      { kind: 'removeReferences', references: [{ column: 'record_id', where: { namespace: ['sessions', 'session'] } }] },
+      { kind: 'keep', reason: 'Release history for other records stands on its stored release evidence.' },
+    ] },
   },
   {
     table: 'project_release_provenance', owner: 'db/release', key: ['project_id'],

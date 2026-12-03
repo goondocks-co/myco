@@ -1,8 +1,8 @@
-import type { ErrorClassifier, RelationalStore } from '../../core/adapters.js';
+import type { BlobStore, ErrorClassifier, RelationalStore } from '../../core/adapters.js';
 import type { BlobRef } from '../../core/blob-references.js';
 import { assertion, commitNamed, first, read, readSet, refusalCode, refused, rows, write } from '../index.js';
 import { RELEASE_PAGE, HOLD_OPEN, decideRecordedBlobs } from '../storage/release-queue.js';
-import { DELETION_PAGE, DELETION_PHASES, RESERVATION_CUTOFF, rawResourcesRemain, type DeletionPhase, type RecordedCandidate } from './deletion-phases.js';
+import { DELETION_PAGE, DELETION_PHASES, RESERVATION_CUTOFF, type DeletionPhase, type RecordedCandidate } from './deletion-phases.js';
 import { sessionFactsCleared, sessionPresent } from './tombstones.js';
 import { classify, emit } from '../../telemetry.js';
 
@@ -81,9 +81,11 @@ const progressOf = (row: StatusRow): DeletionProgress => ({
 });
 
 /** One page of a phase's rows, bound for the commit that removes them: the keys read here, every other value re-read from the live rows inside the commit. */
-function pageStatements(phase: DeletionPhase, page: readonly Record<string, string | number>[], session: string, now: number) {
+async function pageStatements(db: RelationalStore, phase: DeletionPhase, page: readonly Record<string, string | number>[], session: string, now: number, blobs?: BlobStore) {
   const keys = JSON.stringify(page.map(row => Object.values(row)));
-  return phase.statements(keys, session, RESERVATION_CUTOFF(now), now);
+  const statements = phase.statements(keys, session, RESERVATION_CUTOFF(now), now);
+  const prepared = await phase.prepare?.(db, keys, session, blobs) ?? [];
+  return { ...statements, before: [...prepared, ...statements.before] };
 }
 
 const CANDIDATES = (recorded: readonly (readonly RecordedCandidate[])[]): BlobRef[] => {
@@ -135,21 +137,21 @@ async function decideCandidates(db: RelationalStore, candidates: readonly BlobRe
   return released;
 }
 
-interface HeldJob { project_id: string; session_id: string; phase: string; revision: number; held: number; restoring: number }
+interface HeldJob { project_id: string; session_id: string; phase: string; after_key: string; revision: number; held: number; restoring: number }
 const runningJobs = read<[limit: number, now: number], HeldJob>({ name: 'deletion.runningJobs', sql:
-  `SELECT j.project_id,j.session_id,j.phase,j.revision,${HOLD_OPEN} AS held,
+  `SELECT j.project_id,j.session_id,j.phase,j.after_key,j.revision,${HOLD_OPEN} AS held,
       EXISTS(SELECT 1 FROM session_documents d WHERE d.project_id=j.project_id AND d.session_id=j.session_id AND d.restore_hold IS NOT NULL AND (d.due_at IS NULL OR d.due_at>?2)) AS restoring
     FROM session_deletion_jobs j INDEXED BY idx_session_deletion_jobs_running WHERE j.state='running' ORDER BY j.failed_at IS NOT NULL,j.accepted_at,j.project_id,j.session_id LIMIT ?1` });
 
-const advance = write<[phase: string, removed: number, at: number, project: string, session: string, revision: number]>({ name: 'deletion.advance', sql:
-  'UPDATE session_deletion_jobs SET phase=?1,removed=removed+?2,updated_at=?3,failure=NULL,failed_at=NULL,revision=revision+1 WHERE project_id=?4 AND session_id=?5 AND revision=?6' });
+const advance = write<[phase: string, removed: number, at: number, project: string, session: string, revision: number, afterKey: string, scannedPlanAssignments: number]>({ name: 'deletion.advance', sql:
+  'UPDATE session_deletion_jobs SET phase=?1,after_key=?7,plan_assignments_done=MAX(plan_assignments_done,?8),removed=removed+?2,updated_at=?3,failure=NULL,failed_at=NULL,revision=revision+1 WHERE project_id=?4 AND session_id=?5 AND revision=?6' });
 const creditBlobs = write<[released: number, project: string, session: string]>({ name: 'deletion.creditBlobs', sql:
   'UPDATE session_deletion_jobs SET blobs_released=blobs_released+?1 WHERE project_id=?2 AND session_id=?3' });
 const restartPhases = write<[phase: string, at: number, project: string, session: string, revision: number]>({ name: 'deletion.restartPhases', sql:
-  "UPDATE session_deletion_jobs SET phase=?1,updated_at=?2,failure=NULL,failed_at=NULL,revision=revision+1 WHERE project_id=?3 AND session_id=?4 AND revision=?5 AND state='running'" });
+  "UPDATE session_deletion_jobs SET phase=?1,after_key='',updated_at=?2,failure=NULL,failed_at=NULL,revision=revision+1 WHERE project_id=?3 AND session_id=?4 AND revision=?5 AND state='running'" });
 const finish = write<[at: number, project: string, session: string, revision: number], { finished: number }>({ name: 'deletion.finish', sql:
   `UPDATE session_deletion_jobs SET state='complete',phase='complete',completed_at=?1,updated_at=?1,failure=NULL,failed_at=NULL,revision=revision+1
-    WHERE project_id=?2 AND session_id=?3 AND revision=?4 AND state='running' AND NOT (${DELETION_PHASES.map(phase => phase.remainingTerm('?2', '?3')).join(' OR ')} OR ${rawResourcesRemain('?2', '?3')})
+    WHERE project_id=?2 AND session_id=?3 AND revision=?4 AND state='running' AND plan_assignments_done=1 AND NOT (${DELETION_PHASES.map(phase => phase.remainingTerm('?2', '?3')).join(' OR ')})
     RETURNING 1 AS finished` });
 
 const recordFailure = write<[failure: string, at: number, project: string, session: string]>({ name: 'deletion.recordFailure', sql:
@@ -157,18 +159,20 @@ const recordFailure = write<[failure: string, at: number, project: string, sessi
 
 /** Empty tables one step reads past before it commits how far it got. */
 const EMPTY_PHASES_PER_STEP = 8;
+/** One moved instruction can approach the database value limit. */
+const PLAN_INSTRUCTION_PAGE = 1;
 /** Deletion steps one wake runs, across every job it takes. */
 const DELETION_STEPS_PER_WAKE = 8;
 /** Jobs one wake can reach before it returns to the oldest. */
 const JOBS_PER_WAKE = 8;
 
-interface StepOutcome { removed: number; released: number; pausedBy: DeletionPause | null; state: 'running' | 'complete'; phase: string; revision: number }
+interface StepOutcome { afterKey?: string; removed: number; released: number; pausedBy: DeletionPause | null; state: 'running' | 'complete'; phase: string; revision: number }
 
 /**
  * Takes one bounded step of a deletion job. Every statement that deletes runs under the hold and revision checks, in
  * one commit with the job's own advance; a step that loses its revision or finds a hold changes nothing.
  */
-async function stepDeletion(db: RelationalStore, job: HeldJob, now: number): Promise<StepOutcome> {
+async function stepDeletion(db: RelationalStore, job: HeldJob, now: number, blobs?: BlobStore): Promise<StepOutcome> {
   const { project_id: project, session_id: session, phase: phaseName, revision } = job;
   const still = (next: string): StepOutcome => ({ removed: 0, released: 0, pausedBy: null, state: 'running', phase: next, revision: revision + 1 });
   if (job.held === 1 || job.restoring === 1) return { ...still(phaseName), revision, pausedBy: job.held === 1 ? 'recovery_hold' : 'restore' };
@@ -185,18 +189,29 @@ async function stepDeletion(db: RelationalStore, job: HeldJob, now: number): Pro
   let cursor = phaseIndex(phaseName);
   let phase = DELETION_PHASES[cursor];
   let page: readonly Record<string, string | number>[] = [];
+  let scannedPlans = false;
+  let finishedPlanScan = false;
   for (let scanned = 0; phase !== undefined && scanned < EMPTY_PHASES_PER_STEP; scanned += 1) {
     const matches = await readSet(db, ...phase.pages.map(query => query.bind(project, session, DELETION_PAGE)));
     page = matches.length === 1 ? matches[0]! :
       [...new Map(matches.flat().map(row => [JSON.stringify(Object.values(row)), row])).values()].slice(0, DELETION_PAGE);
     if (page.length > 0) break;
+    if (phase.scan !== undefined) {
+      [page] = await readSet(db, phase.scan.bind(project, phase.name === phaseName ? job.after_key : '', PLAN_INSTRUCTION_PAGE));
+      scannedPlans = page.length > 0;
+      finishedPlanScan = page.length < PLAN_INSTRUCTION_PAGE;
+      if (scannedPlans) break;
+    }
     cursor += 1;
     phase = DELETION_PHASES[cursor];
   }
   const next = phase === undefined ? FINAL_PHASE
     : page.length === 0 ? phase.name
-    : page.length === DELETION_PAGE ? phase.name : DELETION_PHASES[cursor + 1]?.name ?? FINAL_PHASE;
-  const statements = page.length === 0 || phase === undefined ? null : pageStatements(phase, page, session, now);
+    : page.length === DELETION_PAGE || (phase.scan !== undefined && !finishedPlanScan) ? phase.name : DELETION_PHASES[cursor + 1]?.name ?? FINAL_PHASE;
+  const afterKey = next === phase?.name && phase.scan !== undefined
+    ? scannedPlans ? String(page.at(-1)!.id) : phase.name === phaseName ? job.after_key : ''
+    : '';
+  const statements = page.length === 0 || phase === undefined ? null : await pageStatements(db, phase, page, session, now, blobs);
   const removed = phase?.redacts ? 0 : page.length;
   try {
     const { recorded } = await commitNamed(db, {
@@ -204,14 +219,15 @@ async function stepDeletion(db: RelationalStore, job: HeldJob, now: number): Pro
       unchanged: unchanged.bind(project, session, revision),
       before: statements?.before ?? [],
       recorded: statements?.recorded ?? [],
+      beforeRedaction: statements?.beforeRedaction ?? [],
       removed: statements === null ? [] : [statements.removed],
       verified: statements?.after === undefined ? [] : [statements.after],
-      advance: advance.bind(next, removed, now, project, session, revision),
+      advance: advance.bind(next, removed, now, project, session, revision, afterKey, Number(finishedPlanScan)),
     });
     const candidates = CANDIDATES(recorded.map(result => result.results));
     const released = candidates.length === 0 ? 0 : await decideCandidates(db, candidates, now);
     if (released > 0) await rows(db, creditBlobs.bind(released, project, session));
-    return { ...still(next), removed, released };
+    return { ...still(next), afterKey, removed, released };
   } catch (error) {
     if (refused(error, paused)) return { ...still(phaseName), revision, pausedBy: 'recovery_hold' };
     if (refused(error, moved)) return { ...still(phaseName), revision };
@@ -231,7 +247,7 @@ async function noteStepFailure(db: RelationalStore, job: HeldJob, error: unknown
  * a job paused by a hold changes nothing and is judged again next wake. Answers rows removed, whether a wake right
  * after this one has work, and how many steps failed.
  */
-export async function advanceSessionDeletions(db: RelationalStore, now: number, stepBudget = DELETION_STEPS_PER_WAKE, classifier?: ErrorClassifier): Promise<{ changed: number; more: boolean; failed: number }> {
+export async function advanceSessionDeletions(db: RelationalStore, now: number, stepBudget = DELETION_STEPS_PER_WAKE, classifier?: ErrorClassifier, blobs?: BlobStore): Promise<{ changed: number; more: boolean; failed: number }> {
   const jobs = await rows(db, runningJobs.bind(JOBS_PER_WAKE, now));
   let steps = stepBudget;
   let changed = 0;
@@ -244,14 +260,14 @@ export async function advanceSessionDeletions(db: RelationalStore, now: number, 
       steps -= 1;
       let step: StepOutcome;
       try {
-        step = await stepDeletion(db, job, now);
+        step = await stepDeletion(db, job, now, blobs);
       } catch (error) {
         await noteStepFailure(db, job, error, now, classifier);
         failed += 1;
         continue;
       }
       changed += step.removed + step.released;
-      if (step.state === 'running' && step.pausedBy === null) carried.push({ ...job, phase: step.phase, revision: step.revision });
+      if (step.state === 'running' && step.pausedBy === null) carried.push({ ...job, phase: step.phase, after_key: step.afterKey ?? (step.phase === job.phase ? job.after_key : ''), revision: step.revision });
     }
     working = carried;
   }

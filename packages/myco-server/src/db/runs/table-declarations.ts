@@ -25,7 +25,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     table: 'agent_run_events', owner: 'db/runs', key: ['id'],
     nature: 'primary', scope: { kind: 'run', retire: 'child' },
     export: { kind: 'carry', apply: { write: 'emptyOnly', runRetention: true } },
-    sessionDeletion: { kind: 'none' },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'Title-write payload session identifiers supply output membership and aggregate counts.' }] },
   },
   {
     table: 'agent_run_steps', owner: 'db/runs', key: ['project_id', 'run_id', 'attempt_id', 'seq'],
@@ -49,9 +49,10 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     export: { kind: 'carry', apply: { write: 'insert', runRetention: true } },
     sessionDeletion: { kind: 'actions', actions: [
       { kind: 'keep', reason: 'The run history retains its status, timing and outcomes.' },
-      { kind: 'redactReferences', reference: { column: 'run_context', path: 'session_id' }, also: [{ column: 'run_context', path: 'assignment' }] },
-      { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'params.session_id' }, also: [{ column: 'dispatch_spec', path: 'sessionDeleted', value: true }] },
-      { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'pulledKey', where: { task: ['extract-curate', 'turn-cards'] } }, also: [{ column: 'dispatch_spec', path: 'sessionDeleted', value: true }] },
+      { kind: 'redactPlanAssignments' },
+      { kind: 'redactReferences', reference: { column: 'run_context', path: 'session_id' }, also: [{ column: 'run_context', path: 'assignment' }, { column: 'run_context', path: 'materialRead' }, { column: 'run_context', path: 'learningRetry' }] },
+      { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'params.session_id' } },
+      { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'pulledKey', where: { task: ['extract-curate', 'turn-cards'] } } },
       { kind: 'redactReferences', reference: { column: 'subject', prefix: 'session:' } },
       { kind: 'redactReferences', reference: { column: 'subject', prefix: 'cards:' } },
     ] },
@@ -115,7 +116,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'primary', scope: { kind: 'run', retire: 'body' },
     objects: [{ column: 'key', sinceSchema: 731, family: 'blob', held: 'row', order: 9 }],
     export: { kind: 'carry', apply: { write: { owned: 'runBody' }, runRetention: true } },
-    sessionDeletion: { kind: 'none' },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'async', job: 'The agent-runs phase releases its session-owned instruction body and masks multi-session instructions before releasing their previous body.' }] },
   },
   {
     table: 'run_body_failures', owner: 'db/runs', key: ['project_id', 'run_id', 'body_kind', 'item_id'],
@@ -183,7 +184,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     table: 'run_subject_interruptions', owner: 'db/runs', key: ['project_id', 'task', 'subject'],
     nature: 'primary', scope: { kind: 'project' },
     export: { kind: 'carry', apply: { write: 'insert' } },
-    sessionDeletion: { kind: 'none' },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'removeReferences', references: [{ column: 'subject', prefix: 'session:' }, { column: 'subject', prefix: 'cards:' }] }] },
   },
   {
     table: 'run_wait_hour', owner: 'db/runs', key: ['left_hour', 'entered_hour', 'project_id', 'taken'],

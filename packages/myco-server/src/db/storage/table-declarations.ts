@@ -182,7 +182,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'actions', actions: [
       { kind: 'trigger', follows: ['transcripts', 'transcript_segments', 'blobs'] },
       { kind: 'withParent', parent: 'events', join: { project_id: 'project_id', resource_id: 'event_id' }, where: { kind: 'event' }, write: 'eventRawResources' },
-      { kind: 'keep', reason: 'Blob provenance belongs to the Project registration. It remains until that registration is released.' },
+      { kind: 'keep', reason: 'Blob provenance belongs to the Project registration until release. Each transcript and event deletion batch proves its raw provenance is absent before committing.' },
     ] },
   },
   {

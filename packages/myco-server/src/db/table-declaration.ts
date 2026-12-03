@@ -135,7 +135,7 @@ export interface PagedSessionRedaction {
   kind: 'redactReferences';
   reference: SessionReference;
   /** Clear these fields alongside the matched reference. */
-  also?: readonly { column: string; path?: string; value?: true }[];
+  also?: readonly { column: string; path?: string }[];
 }
 
 export type SessionDeletionAction =
@@ -146,6 +146,8 @@ export type SessionDeletionAction =
   /** Columns set to null (or a mask) on surviving rows. */
   | { kind: 'redact'; columns: Readonly<Record<string, null | 0 | 1>>; at: 'acceptance' | { with: BeforeWriteName } }
   | PagedSessionRedaction
+  | { kind: 'redactPlanAssignments' }
+  | { kind: 'removeReferences'; references: readonly SessionReference[] }
   /** Maintained by triggers on the listed source tables. */
   | { kind: 'trigger'; follows: readonly string[] }
   /** Reconciled later by a named job; the deletion's completion makes no claim about it. */

@@ -1,3 +1,4 @@
+import { isTombstoned } from '../db/sessions/tombstones.js';
 import { projectWorkEnabled } from '../db/settings/admission.js';
 import { beginDirectTitle } from '../db/runs/direct-titles.js';
 import { executeDirectTitle } from './direct-titling.js';
@@ -144,7 +145,7 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
         const admitted = await beginDirectTitle(env.db, { project: projectId, session: sessionId, run: runId, model: provider.model, now, mode, ...(opts.by === undefined ? {} : { by: opts.by }) });
         if (!admitted) {
           await releaseUnlaunched();
-          return skipped('ceiling');
+          return skipped(await isTombstoned(env.db, projectId, sessionId) ? 'no_material' : 'ceiling');
         }
       } catch (error) {
         await releaseUnlaunched();
@@ -153,6 +154,7 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
       const execute = () => executeDirectTitle(env, provider, { project: projectId, session: sessionId, run: runId, stamp: now, previous, mode, ...(opts.by === undefined ? {} : { by: opts.by }) });
       if (mode === 'owner') {
         const answer = await execute();
+        if (answer === null && await isTombstoned(env.db, projectId, sessionId)) return skipped('no_material');
         return answer === null ? { outcome: 'error', runId } : { outcome: 'completed', runId, ...answer };
       }
       env.afterResponse(async () => { await execute(); });

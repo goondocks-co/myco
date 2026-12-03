@@ -232,7 +232,7 @@ export async function backupSnapshot(
     if (error instanceof RelationalSnapshotTooLargeError) throw new BackupTooLargeError(error.bytes);
     throw error;
   });
-  const liveRows = excludeDeletedSnapshotRows(captured);
+  const liveRows = await excludeDeletedSnapshotRows(captured, blobs);
   assertCaptureClosure(liveRows);
   await assertBundleObjectClosure({db,blobs},liveRows);
   const snapshot = await portableSnapshotPacks(db, liveRows, opts.now);
@@ -589,7 +589,7 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
     throw new BackupApplyError('blobs', 'a row carries no project and key');
   }
   const artifactBlobs = byTable.get('blobs') ?? [];
-  db = await excludeDeletedRestoreRows(db, byTable);
+  db = await excludeDeletedRestoreRows(db, byTable, { blobs: opts.blobs, foreign });
   const retiredRuns = await excludeRetiredRuns(db, byTable, foreign);
   if (retiredRuns.unrecoverable > 0) throw new BackupObjectsMissingError(retiredRuns.unrecoverable);
   const runRetirements = new Map<string, Row>();

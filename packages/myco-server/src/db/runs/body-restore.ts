@@ -1,3 +1,4 @@
+import { planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
 /**
  * Restoring a moved body's reference on its natural key.
  *
@@ -51,4 +52,20 @@ export async function runsPresentAmong(db: RelationalStore, project: string, run
     for (const row of rows) held.add(row.id);
   }
   return held;
+}
+
+const registration = read<[project: string, key: string], { generation: string | null }>({
+  name: 'runs.instructionRegistration', sql: 'SELECT generation FROM blobs WHERE project_id=?1 AND key=?2',
+});
+export async function restoredInstructionGeneration(db: RelationalStore, project: string, key: string) {
+  return (await readSet(db, registration.bind(project, key)))[0][0];
+}
+
+const maskedInstructionHeld = read<[project: string, run: string], { id: string }>({
+  name: 'runs.maskedInstructionHeld', sql: `SELECT id FROM agent_runs r WHERE project_id=?1 AND id=?2
+    AND (r.instruction IS NOT NULL OR EXISTS (SELECT 1 FROM run_bodies b WHERE (b.project_id,b.run_id)=(r.project_id,r.id) AND b.body_kind='instruction'))
+    AND NOT (${planAssignmentTombstoned('r')})`,
+});
+export async function hasMaskedInstruction(db: RelationalStore, project: string, run: string): Promise<boolean> {
+  return (await readSet(db, maskedInstructionHeld.bind(project, run)))[0].length > 0;
 }

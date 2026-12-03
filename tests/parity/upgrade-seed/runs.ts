@@ -1,9 +1,9 @@
-import { event, owner } from '../clients/requests.ts';
+import { event, owner, untilPublished } from '../clients/requests.ts';
 import { expect } from 'bun:test';
 import { toBase64Url } from '@myco-server-worker/base64.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
-import { documentsPublished } from '../harness.ts';
+import { ageRows, documentsPublished } from '../harness.ts';
 import { client, pick, setting, type RouteTarget, type SeedTarget } from './requests.ts';
 
 /** The runs, runner and backup a Deployment's owner started. */
@@ -48,6 +48,10 @@ export async function seedRuns(target: SeedTarget, stamp: number, ended: string)
   const claim = await client(target, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES }, token);
   expect(claim.body).toMatchObject({ claimed: true });
   const claimed = String(claim.body.run.id);
+  await ageRows(target, { table: 'agent_runs', column: 'lease_expires_at', byMs: 3_600_000, match: { project_id: target.projectId, id: claimed } });
+  await untilPublished(target, () => owner(target, `/api/projects/${target.projectId}/runs/${claimed}`),
+    answer => answer.body.run?.status === 'skipped');
+
   expect((await owner(target, '/api/secrets/anthropic', { method: 'PUT', body: JSON.stringify({ value: `sk-ant-api-upgrade-seed-${stamp}` }) })).status).toBe(200);
   expect((await owner(target, `/api/runners/${runner.id}/sign-in`, { method: 'POST', body: JSON.stringify({ agent: 'claude-code', choice: 'stored' }) })).status).toBe(200);
   const queued = await dispatch(target);
