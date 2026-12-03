@@ -110,13 +110,3 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   ]),
   ...RETIRED_TABLE_NAMES.filter(({ artifact }) => artifact === 'skip').map(({ table }) => table),
 ]);
-
-export function assertTableOrderMatches(
-  running: { name: string; tables: readonly string[] },
-  declared: { name: string; tables: readonly string[] },
-): void {
-  const firstDifference = running.tables.findIndex((table, index) => table !== declared.tables[index]);
-  if (firstDifference < 0 && running.tables.length === declared.tables.length) return;
-  const index = firstDifference < 0 ? running.tables.length : firstDifference;
-  throw new Error(`${running.name} and ${declared.name} differ at position ${index + 1}: ${running.tables[index] ?? 'end of list'} and ${declared.tables[index] ?? 'end of list'}. Update both lists in the same order.`);
-}

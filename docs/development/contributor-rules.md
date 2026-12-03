@@ -44,10 +44,10 @@ table's stated nature against its writer and retention behavior. The gates check
 Append carried tables to `EXPORT_ORDER` unless a dependency requires another position. An in-flight additive restore
 saves an index into that order.
 
-Session deletion runs `SPECS` in `db/sessions/deletion-phases.ts`. Add paged deletion there and in
-`SESSION_DELETION_ORDER`. Run retirement runs `RUN_CHILD_TABLES` in `db/runs/retention.ts`. Add retirement children
-there and in `RUN_RETIREMENT_ORDER`. Both implementations check their declared order at load time. A trigger
-action lists all source tables whose migrated triggers write the declared table.
+Session deletion pages and verifies the tables in `SESSION_DELETION_ORDER`. Add a phase action and session scope to
+the table's declaration, then place it in that order. The phase's before-write name selects an implementation in
+`db/sessions/deletion-phases.ts`. Run retirement uses `RUN_RETIREMENT_ORDER` for its children. A trigger action lists
+all source tables whose migrated triggers write the declared table.
 
 Name each stored object reference and any recovery transform. A rebuild adds its case to
 `tests/myco-server/round-trip/cases.ts` and its name to `RoundTripCaseName`. Approximate rebuilds and unresolved
