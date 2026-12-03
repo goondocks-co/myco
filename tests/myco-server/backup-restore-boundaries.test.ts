@@ -1,9 +1,10 @@
-import { claimRun, recordQueued, RUN_SESSION_TOMBSTONED } from '@myco-server-worker/db/runs/claim.js';
+import { claimRun, recordDispatch, recordQueued, RUN_SESSION_TOMBSTONED } from '@myco-server-worker/db/runs/claim.js';
 import { drainQueue } from '@myco-server-worker/core/harness.js';
+import { planCurationPrompt } from '@myco-server-worker/core/plan-curation.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { requestReread } from '@myco-server-worker/db/documents/reread.js';
 import { tombstoneSession as acceptSessionDeletion } from '@myco-server-worker/core/tombstones.js';
-import { deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
+import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { commit, refused } from '@myco-server-worker/db/index.js';
 import { expect, spyOn, test } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -22,6 +23,8 @@ import { EVENT_INLINE_PAYLOAD_BYTES } from '@myco-server-worker/ingest/event-pay
 import { latestRestore } from '@myco-server-worker/core/restore-job.js';
 import { observing } from './helpers/store-faults.js';
 import { observeRestoreStore } from './helpers/restore-observer.js';
+import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { issueMemberToken } from './helpers/member-token.js';
 
 await withDocumentStores(async () => {});
 
@@ -289,6 +292,10 @@ test('the tombstone refuses queued work and deletion clears run payloads while a
     const queued = { id: 'queued', agentId: 'deletion-runner', task: 'title-summary', instruction: 'private title material',
       provider: null, model: null, heldBy: 'worker', queuedAt: now, dispatchSpec: JSON.stringify({ params: { session_id: dead } }), runContext: ctx } as const;
     expect(await recordQueued(e.db, scope, queued)).toBe(true);
+    await ensureMember(e.db, 'mem_deletion_runtime', now, 'admin', 'Runtime');
+    const runtime = await issueMemberToken(e.db, { memberId: 'mem_deletion_runtime', machineId: 'runtime' }, now);
+    const pending = { ...queued, id: 'pending', dispatchedBy: runtime.tokenId, startedAt: now };
+    expect(await recordDispatch(e.db, scope, pending)).toBe(true);
     e.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,origin,subject,status,run_context,session_ref,instruction,started_at)
       VALUES ('proj_1','ended','deletion-runner','extract-curate','automatic',?,'running',?,?,?,1),
       ('proj_1','active','deletion-runner','extract-curate','automatic',?,'running',?,?,?,1),
@@ -301,47 +308,84 @@ test('the tombstone refuses queued work and deletion clears run payloads while a
     interrupt('ended');
     expect(count(e.sqlite, 'run_subject_interruptions')).toBe(1);
 
-    const instruction = JSON.stringify({ evidence: [`session:${dead}`, `session:${live}`], session: dead });
-    const plan = (sessions: string[]) => ({ planCuration: { kind: 'plan-curation', plans: [{ revision: 14, sessions, evidence: ['progress', ...sessions.map(id => `session:${id}`)] }] } });
-    e.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,run_context,started_at,completed_at)
-      VALUES('proj_1','plans','deletion-runner','curate-plans','completed',?,1,2)`, [JSON.stringify(plan([dead, live]))]);
-    const body = async (run: string, text: string) => {
+    const deadPlan = { key: 'private-plan', revision: 12, sessions: dead, evidence: ['pr:private'] };
+    const livePlan = { key: 'live-plan', revision: 14, sessions: [live, true, dead], evidence: ['progress', false, `session:${live}`, `session:${dead}`] };
+    const plan = (...plans: unknown[]) => ({ planCuration: { kind: 'plan-curation', plans } });
+    const keptPlan = { ...livePlan, sessions: [live, true], evidence: ['progress', false, `session:${live}`] };
+    const keptMaterial = { plan_id: livePlan.key, title: 'Live plan', opening: 'Live opening', evidence: [{ id: `session:${live}` }, { id: 'session:[deleted session]' }] };
+    const prompt = (material: unknown[]) => planCurationPrompt(JSON.stringify(material, null, 1));
+    const instruction = prompt([{ plan_id: deadPlan.key, title: 'Private title', opening: 'Private opening', evidence: ['pr:private'] },
+      { ...keptMaterial, evidence: [{ id: `session:${live}` }, { id: `session:${dead}` }] }]);
+    const context = JSON.stringify(plan(deadPlan, true, livePlan));
+    e.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,run_context,instruction,started_at,completed_at)
+      VALUES('proj_1','plans-inline','deletion-runner','curate-plans','completed',?,?,1,2),
+      ('proj_1','plans-moved','deletion-runner','curate-plans','completed',?,NULL,1,2)`, [context, instruction, context]);
+    const body = async (run: string, text: string, kind = 'instruction', item = 0) => {
       const key = await sha256Hex(text), size = new TextEncoder().encode(text).length;
       const physical = registerBlob(e.sqlite, { projectId: scope.projectId, key, size });
-      await e.serverEnv.blobs.put(physical, new Response(text).body!);
+      if (await e.serverEnv.blobs.get(physical) === null) {
+        await e.serverEnv.blobs.put(physical, new Response(text).body!);
+      }
       e.sqlite.run(`INSERT INTO run_bodies(project_id,run_id,body_kind,item_id,key,size,moved_at)
-        VALUES('proj_1',?,'instruction',0,?,?,1)`, [run, key, size]);
+        VALUES('proj_1',?,?,?,?,?,1)`, [run, kind, item, key, size]);
+      return physical;
     };
     e.sqlite.run("UPDATE agent_runs SET instruction=NULL WHERE id='ended'");
     await body('ended', 'private handoff');
-    await body('plans', instruction);
+    const sharedPlanBody = await body('plans-moved', instruction);
+    e.sqlite.run(`INSERT INTO agent_reports(id,project_id,run_id,agent_id,action,summary,details,audit,created_at) VALUES
+      (1,'proj_1','ended','deletion-runner','captured','private report','private details',NULL,1),
+      (2,'proj_1','neighbor','deletion-runner','captured','live report',NULL,NULL,1)`);
+    await body('ended', 'private audit', 'report_audit', 1);
+    await body('neighbor', instruction, 'report_details', 2);
     e.sqlite.run(`INSERT INTO knowledge_release_state(project_id,id,identity_key,namespace,record_id,source_session_id,state,confidence,checked_at,created_at)
       VALUES('proj_1','own','own','sessions',?,?,'released','high',1,1)`, [dead, dead]);
 
     await acceptSessionDeletion(e.serverEnv, scope, dead, 'owner', now);
+    e.sqlite.run("UPDATE agent_runs SET run_context='{}',subject=NULL,session_ref=NULL,dispatch_spec=NULL WHERE id='ended'");
     const denied = await recordQueued(e.db, scope, { ...queued, id: 'new' }).catch(error => refused(error, RUN_SESSION_TOMBSTONED) ? 'tombstoned' : Promise.reject(error));
     expect(denied).toBe('tombstoned');
     const claim = await claimRun(e.db, scope, { ...queued, dryRun: false, harness: null, startedAt: now, dispatchedBy: null, id: 'attempt' },
       { taskName: 'title-summary', admission: { kind: 'capture' } }, now);
     expect(claim.claimed).toBe(false);
+    expect((await claimRun(e.db, scope, { ...pending, instruction: null, dryRun: false, harness: null, runContext: null },
+      { taskName: 'title-summary', admission: { kind: 'capture' }, dispatchedOnly: true }, now)).claimed).toBe(false);
     await drainQueue(e.serverEnv, now);
     const held = (id: string) => e.sqlite.query<{ status: string; instruction: string | null; context: string; session_ref: string | null }, [string]>(
       'SELECT status,instruction,run_context AS context,session_ref FROM agent_runs WHERE id=?').get(id)!;
     expect(held('queued')).toMatchObject({ status: 'skipped', instruction: null, context: '{"reason":"session_tombstoned"}' });
     const metadata = await backupSnapshot(e.db, e.serverEnv.blobs, { producer: 'test', now });
     const carried = new TextDecoder().decode(metadata.bytes).split('\n').filter(Boolean).slice(1).map(line => JSON.parse(line));
-    const carriedPlan = carried.find(({ t, r }) => t === 'agent_runs' && r.id === 'plans').r;
-    expect(JSON.parse(carriedPlan.run_context)).toEqual(plan([live]));
-    expect(carriedPlan.instruction).toContain(`session:${live}`);
+    const carriedPlan = carried.find(({ t, r }) => t === 'agent_runs' && r.id === 'plans-moved').r;
+    expect(JSON.parse(carriedPlan.run_context)).toEqual(plan(true, keptPlan));
+    expect(carriedPlan.instruction).toBe(prompt([keptMaterial]));
+    expect(carried.find(({ t, r }) => t === 'agent_reports' && r.id === 1).r).toMatchObject({ summary: '', details: null, audit: null });
+
+    const interrupted = spyOn(e.serverEnv.blobs, 'get').mockRejectedValueOnce(new Error('Object store interrupted'));
+    try {
+      for (let wake = 0; wake < 10; wake++) {
+        if ((await advanceSessionDeletions(e.db, now, undefined, undefined, e.serverEnv.blobs)).failed === 1) break;
+      }
+      expect(held('plans-inline').instruction).toBe(prompt([keptMaterial]));
+      expect(await deletionProgress(e.db, scope.projectId, dead, now)).toMatchObject({ state: 'running', failure: expect.any(Object) });
+    } finally { interrupted.mockRestore(); }
 
     await drainSessionDeletions(e.serverEnv, now);
     expect(await deletionProgress(e.db, scope.projectId, dead, now)).toMatchObject({ state: 'complete' });
     expect(held('active')).toMatchObject({ status: 'running', instruction: null, context: '{}', session_ref: null });
     expect(held('neighbor')).toMatchObject({ instruction: 'live instruction', context: JSON.stringify({ session_id: live }), session_ref: null });
     expect(held('same-id')).toMatchObject({ instruction: 'different project instruction', context: ctx, session_ref: dead });
-    expect(JSON.parse(held('plans').context)).toEqual(plan([live]));
-    expect(JSON.parse(held('plans').instruction!)).toEqual({ evidence: ['session:[deleted session]', `session:${live}`], session: '[deleted session]' });
-    expect(['run_bodies', 'knowledge_release_state', 'run_subject_interruptions'].map(table => count(e.sqlite, table))).toEqual([0, 0, 0]);
+    expect(JSON.parse(held('plans-moved').context)).toEqual(plan(true, keptPlan));
+    expect(held('plans-moved').instruction).toBe(prompt([keptMaterial]));
+    expect(['run_bodies', 'knowledge_release_state', 'run_subject_interruptions'].map(table => count(e.sqlite, table))).toEqual([1, 0, 0]);
+    await drainObjectReleases(e.serverEnv, now);
+    expect(await e.serverEnv.blobs.get(sharedPlanBody)).not.toBeNull();
+    e.sqlite.run(`INSERT INTO agent_reports(id,project_id,run_id,agent_id,action,summary,details,audit,created_at) VALUES
+      (3,'proj_1','active','deletion-runner','captured','late report','late details','late audit',2)`);
+    expect(e.sqlite.query('SELECT action,summary,details,audit FROM agent_reports ORDER BY id').all()).toEqual([
+      { action: 'captured', summary: '', details: null, audit: null }, { action: 'captured', summary: 'live report', details: null, audit: null },
+      { action: 'captured', summary: '', details: null, audit: null },
+    ]);
 
     e.sqlite.run(`UPDATE agent_runs SET run_context=?,instruction='private handoff',subject=? WHERE id='active'`, [ctx, `session:${dead}`]);
     e.sqlite.run(`UPDATE agent_runs SET run_context=json_set(run_context,'$.materialRead',json(?)) WHERE id='active'`,

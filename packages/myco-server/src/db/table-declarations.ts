@@ -91,7 +91,7 @@ const sessionDeletionOrder = [
 ] as const;
 export type SessionDeletionTable = typeof sessionDeletionOrder[number];
 export const SESSION_DELETION_ORDER: readonly string[] = [
-  'agent_runs', 'run_subject_interruptions', 'knowledge_release_state',
+  'agent_reports', 'agent_runs', 'run_subject_interruptions', 'knowledge_release_state',
   ...sessionDeletionOrder, 'sessions', 'work_run_contribution',
 ];
 

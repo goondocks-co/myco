@@ -13,7 +13,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     table: 'agent_reports', owner: 'db/runs', key: ['id'],
     nature: 'primary', scope: { kind: 'run', retire: 'child' },
     export: { kind: 'carry', apply: { write: 'emptyOnly', runRetention: true } },
-    sessionDeletion: { kind: 'none' },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'redactDedicatedRunReports' }] },
   },
   {
     table: 'agent_run_attempts', owner: 'db/runs', key: ['project_id', 'run_id', 'attempt_id'],
@@ -50,6 +50,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'actions', actions: [
       { kind: 'keep', reason: 'The run history retains its status, timing and outcomes.' },
       { kind: 'redactPlanAssignments' },
+      { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'sessionDeletionOwner' } },
       { kind: 'redactReferences', reference: { column: 'run_context', path: 'session_id' }, also: [{ column: 'run_context', path: 'assignment' }, { column: 'run_context', path: 'materialRead' }, { column: 'run_context', path: 'learningRetry' }] },
       { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'params.session_id' } },
       { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'pulledKey', where: { task: ['extract-curate', 'turn-cards'] } } },

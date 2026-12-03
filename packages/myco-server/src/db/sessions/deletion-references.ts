@@ -32,9 +32,9 @@ export function referenceValue({ column, path }: SessionReference, alias = ''): 
 const predicates = (ref: SessionReference, alias: string): string[] =>
   Object.entries(ref.where ?? {}).map(([column, values]) => `${alias}${column} IN (${values.map(literal).join(',')})`);
 
-export function referenceMatch(ref: SessionReference, session: string): string {
+export function referenceMatch(ref: SessionReference, session: string, alias = ''): string {
   const target = ref.prefix === undefined ? session : `(${literal(ref.prefix)} || ${session})`;
-  return [`${referenceValue(ref)}=${target}`, ...predicates(ref, '')].join(' AND ');
+  return [`${referenceValue(ref, alias)}=${target}`, ...predicates(ref, alias)].join(' AND ');
 }
 
 function deletedReference(ref: SessionReference, row: string): string {
@@ -49,6 +49,7 @@ const fields = ({ reference, also }: PagedSessionRedaction) =>
 
 const singleSessionTasks = ['title-summary', 'extract-curate', 'turn-cards'];
 const ownerReferences: readonly SessionReference[] = [
+  { column: 'dispatch_spec', path: 'sessionDeletionOwner' },
   { column: 'run_context', path: 'session_id' },
   { column: 'dispatch_spec', path: 'params.session_id' },
   { column: 'dispatch_spec', path: 'pulledKey' },
@@ -71,6 +72,10 @@ const runInstructionSession = (row: Row): string | undefined => singleSessionTas
 export function deletesRunInstruction(row: Row, deleted: (session: string) => boolean): boolean {
   const session = runInstructionSession(row);
   return session !== undefined && deleted(session);
+}
+
+export function erasesDedicatedRunPayload(row: Row, deleted: (session: string) => boolean): boolean {
+  return jsonField(row.dispatch_spec, 'sessionDeleted')?.record.sessionDeleted === true || deletesRunInstruction(row, deleted);
 }
 
 export const runPayload = (row: string, matches: string): string =>
@@ -106,25 +111,31 @@ export function runTargetDeletedSql(row: string): string {
 
 /** Run writers may settle an outstanding operation after its source session was erased. */
 export function runSessionRedactionTriggers(): Trigger[] {
-  const actions = SESSION_REDACTIONS.get('agent_runs')!;
+  const actions = SESSION_REDACTIONS.get('agent_runs')!.filter(({ reference }) => reference.path !== 'sessionDeletionOwner');
   const columns = ['instruction', ...new Set(actions.map(({ reference }) => reference.column))];
   const marker = `${referenceValue({ column: 'dispatch_spec', path: 'sessionDeleted' }, 'NEW.')} IS 1`;
   const ownedContextFields = ['assignment', 'materialRead', 'learningRetry'];
   const contextFields = ownedContextFields.map(jsonPath).join(',');
   const heldContext = ownedContextFields.map(path => `json_type(NEW.run_context,${jsonPath(path)}) IS NOT NULL`).join(' OR ');
   const latePayload = `(NEW.instruction IS NOT NULL OR (json_valid(NEW.run_context) AND (${heldContext})))`;
-  const when = [...actions.map(({ reference }) => `(${deletedReference(reference, 'NEW')})`), `(${latePayload} AND ${marker})`].join(' OR ');
-  const session = runInstructionSessionSql('NEW');
-  const erased = `EXISTS (SELECT 1 FROM session_tombstones z WHERE z.project_id=NEW.project_id AND z.session_id=${session})`;
-  const redact = `UPDATE agent_runs SET ${referenceAssignments(actions, ref => deletedReference(ref, 'NEW'), {
+  const oldOwner = `(SELECT z.session_id FROM session_tombstones z WHERE z.project_id=OLD.project_id AND z.session_id=${runInstructionSessionSql('OLD')})`;
+  return ['INSERT', `UPDATE OF ${columns.join(',')}`].map((event, index) => {
+    const session = index === 0 ? runInstructionSessionSql('NEW') : `COALESCE(${oldOwner},${runInstructionSessionSql('NEW')})`;
+    const erased = `EXISTS (SELECT 1 FROM session_tombstones z WHERE z.project_id=NEW.project_id AND z.session_id=${session})`;
+    // An open deletion keeps the owner until its report phase and run-reference phase have reached the run.
+    const jobOwner = `(SELECT j.session_id FROM session_deletion_jobs j WHERE j.project_id=NEW.project_id
+      AND j.session_id=${session} AND j.state='running')`;
+    const marked = `json_set(CASE WHEN json_valid(dispatch_spec) THEN dispatch_spec ELSE '{}' END,'$.sessionDeleted',json('true'))`;
+    const when = [...actions.map(({ reference }) => `(${deletedReference(reference, 'NEW')})`),
+      `(${latePayload} AND ${marker})`, ...(index === 0 ? [] : [`(${oldOwner} IS NOT NULL AND NOT (${marker}))`])].join(' OR ');
+    const redact = `UPDATE agent_runs SET ${referenceAssignments(actions, ref => deletedReference(ref, 'NEW'), {
       run_context: `CASE WHEN (${erased} OR ${marker}) AND json_valid(run_context) THEN json_remove(run_context,${contextFields}) ELSE run_context END`,
-      dispatch_spec: `CASE WHEN ${erased} THEN json_set(CASE WHEN json_valid(dispatch_spec) THEN dispatch_spec ELSE '{}' END,'$.sessionDeleted',json('true')) ELSE dispatch_spec END`,
+      dispatch_spec: `CASE WHEN ${erased} AND ${jobOwner} IS NOT NULL THEN json_set(${marked},'$.sessionDeletionOwner',${session})
+        WHEN ${erased} THEN ${marked} ELSE dispatch_spec END`,
     })},${runPayload('NEW', `(${erased}) OR (${marker})`)}
     WHERE (project_id,id)=(NEW.project_id,NEW.id)`;
-  return [
-    trigger('agent_runs_redact_deleted_session_insert', 'agent_runs', 'INSERT', redact, when),
-    trigger('agent_runs_redact_deleted_session_update', 'agent_runs', `UPDATE OF ${columns.join(',')}`, redact, when),
-  ];
+    return trigger(`agent_runs_redact_deleted_session_${index === 0 ? 'insert' : 'update'}`, 'agent_runs', event, redact, when);
+  });
 }
 
 function jsonObject(text: unknown): Row | undefined {

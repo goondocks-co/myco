@@ -147,6 +147,7 @@ export type SessionDeletionAction =
   | { kind: 'redact'; columns: Readonly<Record<string, null | 0 | 1>>; at: 'acceptance' | { with: BeforeWriteName } }
   | PagedSessionRedaction
   | { kind: 'redactPlanAssignments' }
+  | { kind: 'redactDedicatedRunReports' }
   | { kind: 'removeReferences'; references: readonly SessionReference[] }
   /** Maintained by triggers on the listed source tables. */
   | { kind: 'trigger'; follows: readonly string[] }

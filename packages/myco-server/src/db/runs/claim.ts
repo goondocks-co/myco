@@ -1,5 +1,5 @@
-import { planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
-import { DELETED_RUN_CONTEXT_SQL, DELETED_RUN_SKIP, runTargetDeletedSql } from '../sessions/deletion-references.js';
+import { PLAN_ASSIGNMENT_CHANGED, planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
+import { DELETED_RUN_CONTEXT_SQL, DELETED_RUN_SKIP, referenceValue, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import { learningClaimAdmission, cardClaimAdmission } from '../learning/admission.js';
 import { storedQueueHold } from './queue.js';
 import { CREDENTIAL_INSERT_SQL } from './claim-companions.js';
@@ -48,10 +48,12 @@ const CLAIM_SQL = `INSERT INTO agent_runs
   SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?,'manual'
    WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)`;
 
+// The legacy caller launches with its dispatch-time context, and claim returns no replacement context.
 const CLAIM_DISPATCHED_SQL = `UPDATE agent_runs
    SET status = 'running', harness = ?, instruction = COALESCE(?, instruction), provider = COALESCE(provider, ?), model = COALESCE(model, ?),
        started_at = COALESCE(started_at, ?), held_by = NULL
- WHERE project_id = ? AND id = ? AND ${UNCLAIMED_RUN_STATUSES} AND dispatched_by = ? AND task IS ? AND NOT ${runTargetDeletedSql('agent_runs')} AND NOT (${planAssignmentTombstoned('agent_runs')})`;
+ WHERE project_id = ? AND id = ? AND ${UNCLAIMED_RUN_STATUSES} AND dispatched_by = ? AND task IS ? AND NOT ${runTargetDeletedSql('agent_runs')}
+   AND NOT (${planAssignmentTombstoned('agent_runs')}) AND ${referenceValue({ column: 'dispatch_spec', path: PLAN_ASSIGNMENT_CHANGED })} IS NOT 1`;
 
 const NOT_THE_RUN_ADMITTED = '(? IS NULL OR id != ?)';
 

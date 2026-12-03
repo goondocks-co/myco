@@ -2,6 +2,7 @@ import { STORED_KEY_READER_CODES } from '@goondocks/myco-shared/run-diagnostic';
 import { loginRetryStatements } from './schema-v694.js';
 import { turnSourceFailedTrigger } from './schema-steps-turn-coverage.js';
 import { subjectInterruptionTriggers } from './runs/interruptions.js';
+import { reportSessionContentIndex, reportSessionRedactionTriggers } from './runs/session-deletion-reports.js';
 import { PLAN_RETIREMENT_INDEX, planRetirementPredicate } from './plans/retirement.js';
 import { changing, reaching, retiring, type SchemaStep } from './schema-step.js';
 import { NEXT_SESSION_DELETION_REACH } from './schema-vNEXT-session-deletion-reach.js';
@@ -29,6 +30,8 @@ export const SESSION_DELETION_REACH_STEPS: readonly SchemaStep[] = [{
     ...loginRetryStatements(['agent_invalid_key', ...Object.values(STORED_KEY_READER_CODES)], ` AND ${targetLives}`),
     'DROP TRIGGER IF EXISTS turn_source_failed', source,
     ...runSessionRedactionTriggers().map(({ sql }) => sql),
+    reportSessionContentIndex,
+    ...reportSessionRedactionTriggers().map(({ sql }) => sql),
     'CREATE INDEX IF NOT EXISTS idx_transcript_reread_session ON transcript_reread_jobs(project_id,session_id,id) WHERE session_id IS NOT NULL',
     ...work.flatMap(({ name, sql }) => [`DROP TRIGGER IF EXISTS ${name}`, sql]),
   ],
@@ -36,6 +39,6 @@ export const SESSION_DELETION_REACH_STEPS: readonly SchemaStep[] = [{
     ...retiring('index', [PLAN_RETIREMENT_INDEX], 'Plan reads hide contributions from acceptance through the plans phase.'),
     ...retiring('trigger', [...work.map(({ name }) => name), interrupted.name, 'card_run_retry', 'agent_run_login_retry', 'turn_source_failed'], 'Work history clears deleted title-session links while retaining counts and membership.'),
   ],
-  reaches: [...changing(['session_deletion_jobs'], 'Plan assignments are walked in run-key order, with a durable checkpoint.'), ...reaching(['agent_runs', 'agent_run_events', 'spores', 'work_run_contribution', 'transcript_reread_jobs', 'run_subject_interruptions'],
+  reaches: [...changing(['session_deletion_jobs'], 'Plan assignments are walked in run-key order, with a durable checkpoint.'), ...reaching(['agent_runs', 'agent_reports', 'agent_run_events', 'spores', 'work_run_contribution', 'transcript_reread_jobs', 'run_subject_interruptions'],
     'Session deletion seeks references by Project and session. Work history omits deleted title-session links.')],
 }];

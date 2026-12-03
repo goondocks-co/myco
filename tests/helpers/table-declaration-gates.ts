@@ -155,7 +155,7 @@ export function assertDeclarationConsistency(
       if (scope.kind !== 'session') throw new Error(`${table} has a deletion phase. Declare its session scope and route.`);
       phased.add(table);
     }
-    if (sessionActionsOf(declaration).some(action => action.kind === 'redactReferences' || action.kind === 'removeReferences')) phased.add(table);
+    if (sessionActionsOf(declaration).some(action => action.kind === 'redactReferences' || action.kind === 'removeReferences' || action.kind === 'redactDedicatedRunReports')) phased.add(table);
     if (childOfRun(declaration)) runChildren.add(table);
     if (disposition.kind === 'approximate' && !allowances.approximate.has(table)) {
       throw new Error(`${table} is not on the approximate allowance; a new derived table proves its rebuild: declare rebuild with a case in tests/myco-server/round-trip/cases.ts, or carry it.`);

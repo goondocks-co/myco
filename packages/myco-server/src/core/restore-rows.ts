@@ -4,7 +4,7 @@ import { planAssignmentSessions } from '../db/sessions/deletion-plan-assignments
 import type { BlobStore, RelationalStore } from './adapters.js';
 import { guardedStore } from '../db/kernel/guarded-store.js';
 import { readTombstoneFrontier, tombstoneFrontier, tombstonesUnmoved } from '../db/recovery/restore-guards.js';
-import { deletesRunInstruction, redactSessionReferences, referencedSessions, removesSessionReference } from '../db/sessions/deletion-references.js';
+import { erasesDedicatedRunPayload, redactSessionReferences, referencedSessions, removesSessionReference } from '../db/sessions/deletion-references.js';
 import { tombstonedAmong } from '../db/sessions/tombstones.js';
 import { referencedBlobsOf } from './object-release.js';
 import { unregisteredAmong } from '../db/storage/release-queue.js';
@@ -75,8 +75,9 @@ async function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: Reado
     ...['session_prompts'].flatMap(table => (tables.get(table) ?? []).filter(deletedContent).map(row => identity(row.project_id, row.prompt_id))),
   ]);
   const deletedReceipts = new Set((tables.get('spore_injections') ?? []).filter(deletedContent).map(row => identity(row.project_id,row.id)));
-  const erasedRunInstructions = new Set((tables.get('agent_runs') ?? []).filter(row =>
-    deletesRunInstruction(row, session => deleted.has(identity(row.project_id, session)))).map(row => identity(row.project_id, row.id)));
+  const erasedDedicatedRuns = new Set((tables.get('agent_runs') ?? []).filter(row =>
+    erasesDedicatedRunPayload(row, session => deleted.has(identity(row.project_id, session)))).map(row => identity(row.project_id, row.id)));
+  const erasedRunInstructions = new Set(erasedDedicatedRuns);
   const planRuns = new Map((tables.get('agent_runs') ?? []).filter(row =>
     planAssignmentSessions(row).some(session => deleted.has(identity(row.project_id, session)))).map(row => [identity(row.project_id, row.id), row]));
   for (const body of tables.get('run_bodies') ?? []) {
@@ -104,6 +105,10 @@ async function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: Reado
       const removed = deletedContent(row);
       if (removesSessionReference(table, row, session => deleted.has(identity(row.project_id, session)))) return false;
       if (table === 'run_bodies' && row.body_kind === 'instruction' && erasedRunInstructions.has(identity(row.project_id, row.run_id))) return false;
+      if (erasedDedicatedRuns.has(identity(row.project_id, row.run_id))) {
+        if (table === 'agent_reports') Object.assign(row, { summary: '', details: null, audit: null });
+        if (table === 'run_bodies' && (row.body_kind === 'report_details' || row.body_kind === 'report_audit')) return false;
+      }
       if (filters.some(filter => filter.matches(row))) return false;
       if (table === 'tags' && row.entity_kind === 'plan' && deletedPlans.has(identity(row.project_id, row.entity_id))) return false;
       if (table === 'storage_cleanup_omissions' && row.resource_kind === 'event' && deletedEvents.has(identity(row.project_id,row.resource_id))) return false;

@@ -84,8 +84,12 @@ const progressOf = (row: StatusRow): DeletionProgress => ({
 async function pageStatements(db: RelationalStore, phase: DeletionPhase, page: readonly Record<string, string | number>[], session: string, now: number, blobs?: BlobStore) {
   const keys = JSON.stringify(page.map(row => Object.values(row)));
   const statements = phase.statements(keys, session, RESERVATION_CUTOFF(now), now);
-  const prepared = await phase.prepare?.(db, keys, session, blobs) ?? [];
-  return { ...statements, before: [...prepared, ...statements.before] };
+  const prepared = await phase.prepare?.(db, keys, session, now, blobs);
+  if (prepared === undefined) return statements;
+  return {
+    ...statements, before: [...prepared.before, ...statements.before], recorded: [...prepared.recorded, ...statements.recorded],
+    beforeRedaction: [...prepared.beforeRedaction, prepared.write, ...statements.beforeRedaction ?? []],
+  };
 }
 
 const CANDIDATES = (recorded: readonly (readonly RecordedCandidate[])[]): BlobRef[] => {
@@ -149,9 +153,11 @@ const creditBlobs = write<[released: number, project: string, session: string]>(
   'UPDATE session_deletion_jobs SET blobs_released=blobs_released+?1 WHERE project_id=?2 AND session_id=?3' });
 const restartPhases = write<[phase: string, at: number, project: string, session: string, revision: number]>({ name: 'deletion.restartPhases', sql:
   "UPDATE session_deletion_jobs SET phase=?1,after_key='',updated_at=?2,failure=NULL,failed_at=NULL,revision=revision+1 WHERE project_id=?3 AND session_id=?4 AND revision=?5 AND state='running'" });
+// Each phase gets a separate branch within D1's expression-depth limit.
+const phasesClear = `CASE ${DELETION_PHASES.map(phase => `WHEN ${phase.remainingTerm('?2', '?3')} THEN 0`).join(' ')} ELSE 1 END`;
 const finish = write<[at: number, project: string, session: string, revision: number], { finished: number }>({ name: 'deletion.finish', sql:
   `UPDATE session_deletion_jobs SET state='complete',phase='complete',completed_at=?1,updated_at=?1,failure=NULL,failed_at=NULL,revision=revision+1
-    WHERE project_id=?2 AND session_id=?3 AND revision=?4 AND state='running' AND plan_assignments_done=1 AND NOT (${DELETION_PHASES.map(phase => phase.remainingTerm('?2', '?3')).join(' OR ')})
+    WHERE project_id=?2 AND session_id=?3 AND revision=?4 AND state='running' AND plan_assignments_done=1 AND ${phasesClear}=1
     RETURNING 1 AS finished` });
 
 const recordFailure = write<[failure: string, at: number, project: string, session: string]>({ name: 'deletion.recordFailure', sql:

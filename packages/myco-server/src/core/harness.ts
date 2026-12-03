@@ -117,8 +117,10 @@ import {
 } from './worker-selection.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from './run-deadline.js';
 
-import { PULLED_ONLY_TASKS, CURATION_TASK, isCurationPreview, admissionForTask, OUTCOME_TASKS, runTimeoutForTask, UNLANDED_TASKS, EXTRACTION_TASK } from './task-catalogue.js';
+import { PULLED_ONLY_TASKS, CURATION_TASK, PLAN_CURATION_TASK, isCurationPreview, admissionForTask, OUTCOME_TASKS, runTimeoutForTask, UNLANDED_TASKS, EXTRACTION_TASK } from './task-catalogue.js';
 import { buildTaskInput, inputBuilderFor, instructionFor, instructionsFileFor, uninstructedError } from './task-inputs.js';
+import { planAssignmentSessions } from '../db/sessions/deletion-plan-assignments.js';
+import { tombstonedAmong } from '../db/sessions/tombstones.js';
 
 /** The agent identity a dispatched runtime claims under when its task names none. */
 export const HARNESS_AGENT_ID = 'myco-agent';
@@ -1051,6 +1053,10 @@ export async function claimNextRun(
     if (worker.principal.kind === 'runner' && !(await runnerAcceptsWork(env.db, worker.principal.runnerId))) return { claimed: false, reason: 'paused' };
     const refusal = await candidateRefusal(candidate);
     if (refusal !== null) return skipRefused(refusal);
+    if (candidate.task === PLAN_CURATION_TASK && built !== null && !built.unchanged && retries < 2) {
+      const sessions = planAssignmentSessions({ task: candidate.task, run_context: JSON.stringify(built.input.context) });
+      if ((await tombstonedAmong(env.db, candidate.projectId, sessions)).size > 0) return claimNextRun(env, worker, retries + 1);
+    }
     const held = await admitDispatch(env, candidate.task, worker.now, limits, candidate.id);
     if (held === null) {
       const budgetWait = await budgetHold(env.db,candidate.projectId,candidate.id,price.estimate,worker.now);
