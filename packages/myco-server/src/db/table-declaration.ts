@@ -63,16 +63,28 @@ export interface Derivation {
 }
 
 // Recovery
-export type RecoveryStep =
-  | 'carriedState' | 'forkTenant' | 'objectLifecycle' | 'orphanAudit' | 'restoreGeneration'
-  | 'embeddingReset' | 'nativeVectorPages' | 'recoveredSwitch' | 'newCredentials';
-export interface RecoveryTransform {
-  step: RecoveryStep;
-  effect: 'clear' | 'expire' | 'revoke' | 'fail' | 'rotate' | 'rename' | 'reset' | 'hold' | 'discard';
+/** The ordered, uniform writes generated from table declarations during recovery. */
+export type OrderedRecoveryWrite =
+  | { step: 'carriedState'; effect: 'clear'; order: number }
+  | { step: 'forkTenant'; effect: 'revoke'; order: number }
+  | { step: 'objectLifecycle'; effect: 'clear'; order: number; statement: `storage.reset${string}` };
+
+type NamedRecoveryWrite =
+  | { step: 'carriedState'; effect: 'expire' }
+  | { step: 'forkTenant'; effect: 'fail' | 'rotate' | 'reconcile' }
+  | { step: 'objectLifecycle' | 'orphanAudit'; effect: 'reset' }
+  | { step: 'embeddingReset'; effect: 'clear' | 'reset' | 'reconcile' }
+  | { step: 'restoreGeneration'; effect: 'rename' }
+  | { step: 'nativeVectorPages'; effect: 'clear' | 'reset' | 'reconcile' }
+  | { step: 'recoveredSwitch'; effect: 'hold' }
+  | { step: 'newCredentials'; effect: 'discard' | 'reconcile' };
+
+export type RecoveryTransform = (OrderedRecoveryWrite | NamedRecoveryWrite) & {
   modes: readonly ('replacement' | 'fork')[];
   stores?: readonly StoreShape[];          // absent: both
   when?: 'newCredentials' | 'rebuildEmbeddings';
-}
+};
+export type RecoveryStep = RecoveryTransform['step'];
 export type RecoveryCheck = 'archiveLocator' | 'contentProof' | 'packClosure';
 export interface RecoveryDisposition {
   /** Absent: the copy is kept as it is. */

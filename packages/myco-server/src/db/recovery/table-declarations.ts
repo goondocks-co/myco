@@ -28,7 +28,10 @@ export const RECOVERY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'recovery_holds', owner: 'db/recovery', key: ['token'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'objectLifecycle', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'objectLifecycle', effect: 'clear', order: 1, statement: 'storage.resetRecoveryHolds',
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'The destination owns the control state for work on its registered objects and artifacts.' },
     sessionDeletion: { kind: 'none' },
   },

@@ -79,6 +79,7 @@ export const HEAVY_AND_SCALE_SUITES = [
   'tests/server/recovery-hold-destination.test.ts',
   'tests/server/recovery-materialize-boundaries.test.ts',
   'tests/server/recovery-materialize.test.ts',
+  'tests/server/recovery-transforms.test.ts',
   'tests/setup/create-sigkill-resume-cloudflare.test.ts',
   'tests/setup/create-sigkill-resume-local.test.ts',
   'tests/setup/journeys-legacy.test.ts',
