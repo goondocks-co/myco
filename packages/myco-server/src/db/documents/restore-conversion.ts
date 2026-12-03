@@ -8,6 +8,7 @@ import type { ContentPublicationGuard } from '../../core/registered-content.js';
 import { first, write, read, type Bound } from '../index.js';
 import { namedContentGuard } from '../storage/content-guard.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
+import { CONVERSION_CLEAR_TABLES } from '../table-declarations.js';
 
 /** The target's document as a restore found it: none, or its state, hold and generation. */
 export type RestoreSelection = { project: string; session: string } & (
@@ -78,12 +79,8 @@ const openDocument = write<[project: string, session: string, generation: number
 /** A document row for a session that has none, live at the restored generation. */
 export const openRestoredDocumentWrite = (project: string, session: string, generation: number, now: number): Bound => openDocument.bind(project, session, generation, now);
 
-/** The catalog tables a conversion fills before its flip. */
-const BUILT = ['document_owners', 'document_continuations', 'document_plan_keys', 'document_metadata_ready', 'document_metadata_progress', 'session_chunks',
-  'session_pages', 'session_sealed_records', 'session_prompts', 'session_paths', 'session_edit_paths', 'session_turn_entries', 'session_turn_totals',
-  'session_path_build', 'myco_tool_calls', 'transcript_publication'] as const;
 const camel = (table: string) => table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()).replace(/^./, letter => letter.toUpperCase());
-const clearBuilt = BUILT.map(table => write<[project: string, session: string]>({ name: `documentRestore.clear${camel(table)}`, sql:
+const clearBuilt = CONVERSION_CLEAR_TABLES.map(table => write<[project: string, session: string]>({ name: `documentRestore.clear${camel(table)}`, sql:
   `DELETE FROM ${table} WHERE project_id=?1 AND session_id=?2` }));
 const retireChunks = write<[now: number, project: string, session: string]>({ name: 'documentRestore.retireChunks', sql: `INSERT OR IGNORE INTO retired_objects(project_id,session_id,blob_key,source_id,retired_at)
   SELECT project_id,session_id,blob_key,source_id,?1 FROM session_chunks WHERE project_id=?2 AND session_id=?3` });

@@ -1,4 +1,5 @@
 import type { ProjectionName } from './projections/catchup.js';
+import type { SessionDeletionTable } from './table-declarations.js';
 
 export type OwnedRestorerName = 'agentState' | 'runBody' | 'attempt' | 'extractionAck' | 'transcriptSegment' | 'sessionArtifact' | 'transcript';
 export type BeforeWriteName = 'tagsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions';
@@ -66,16 +67,28 @@ export interface Derivation {
 }
 
 // Recovery
-export type RecoveryStep =
-  | 'carriedState' | 'forkTenant' | 'objectLifecycle' | 'orphanAudit' | 'restoreGeneration'
-  | 'embeddingReset' | 'nativeVectorPages' | 'recoveredSwitch' | 'newCredentials';
-export interface RecoveryTransform {
-  step: RecoveryStep;
-  effect: 'clear' | 'expire' | 'revoke' | 'fail' | 'rotate' | 'rename' | 'reset' | 'hold' | 'discard';
+/** The ordered, uniform writes generated from table declarations during recovery. */
+export type OrderedRecoveryWrite =
+  | { step: 'carriedState'; effect: 'clear'; order: number }
+  | { step: 'forkTenant'; effect: 'revoke'; order: number }
+  | { step: 'objectLifecycle'; effect: 'clear'; order: number; statement: `storage.reset${string}` };
+
+type NamedRecoveryWrite =
+  | { step: 'carriedState'; effect: 'expire' }
+  | { step: 'forkTenant'; effect: 'fail' | 'rotate' | 'reconcile' }
+  | { step: 'objectLifecycle' | 'orphanAudit'; effect: 'reset' }
+  | { step: 'embeddingReset'; effect: 'clear' | 'reset' | 'reconcile' }
+  | { step: 'restoreGeneration'; effect: 'rename' }
+  | { step: 'nativeVectorPages'; effect: 'clear' | 'reset' | 'reconcile' }
+  | { step: 'recoveredSwitch'; effect: 'hold' }
+  | { step: 'newCredentials'; effect: 'discard' | 'reconcile' };
+
+export type RecoveryTransform = (OrderedRecoveryWrite | NamedRecoveryWrite) & {
   modes: readonly ('replacement' | 'fork')[];
   stores?: readonly StoreShape[];          // absent: both
   when?: 'newCredentials' | 'rebuildEmbeddings';
-}
+};
+export type RecoveryStep = RecoveryTransform['step'];
 export type RecoveryCheck = 'archiveLocator' | 'contentProof' | 'packClosure';
 export interface RecoveryDisposition {
   /** Absent: the copy is kept as it is. */
@@ -122,8 +135,7 @@ export type SessionDeletionAction =
 export type SessionDeletion = { kind: 'none' } | { kind: 'actions'; actions: readonly [SessionDeletionAction, ...SessionDeletionAction[]] };
 
 
-export interface TableDeclaration {
-  table: string;
+export type TableDeclaration = {
   /** The module that owns the table's writes, relative to `packages/myco-server/src/`. */
   owner: string;
   /** Primary key columns in key order; the gate holds them equal to `pragma_table_info`. */
@@ -137,9 +149,11 @@ export interface TableDeclaration {
   objects?: readonly ObjectReference[];
   derivation?: Derivation;                    // required when nature is 'derived'
   recovery?: RecoveryDisposition;
-  export: ExportDisposition;
   sessionDeletion: SessionDeletion;
-}
+} & (
+  | { table: SessionDeletionTable; scope: Extract<Scope, { kind: 'session' }> & { route: { kind: 'column' } }; export: ExportDisposition }
+  | { table: string; export: ExportDisposition & { conversion?: never } }
+);
 
 /** A table a numbered step dropped, and what an artifact naming it gets. */
 export interface RetiredTableName { table: string; retiredAt: number; artifact: 'refuse' | 'skip' | 'report' }

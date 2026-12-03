@@ -49,6 +49,10 @@ the table's declaration, then place it in that order. The phase's before-write n
 `db/sessions/deletion-phases.ts`. Run retirement uses `RUN_RETIREMENT_ORDER` for its children. A trigger action lists
 all source tables whose migrated triggers write the declared table.
 
+Document restore conversion clears the tables marked `export.conversion: 'clear'` in `SESSION_DELETION_ORDER`.
+Each table marked for conversion needs a deletion phase and its own `session_id` column. Keep `session_turn_entries` before
+`session_turn_totals` because the entry deletion trigger writes the totals.
+
 Name each stored object reference and any recovery transform. A rebuild adds its case to
 `tests/myco-server/round-trip/cases.ts` and its name to `RoundTripCaseName`. Approximate rebuilds and unresolved
 deletion actions are reserved for their existing allowances. An omitted primary table names what the import

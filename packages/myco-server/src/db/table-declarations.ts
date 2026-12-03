@@ -23,7 +23,7 @@ import { SETTINGS_TABLES } from './settings/table-declarations.js';
 import { SPORES_TABLES } from './spores/table-declarations.js';
 import { STORAGE_TABLES } from './storage/table-declarations.js';
 import { TELEMETRY_TABLES } from './telemetry/table-declarations.js';
-import type { RetiredTableName, TableDeclaration } from './table-declaration.js';
+import type { OrderedRecoveryWrite, RecoveryTransform, RetiredTableName, TableDeclaration } from './table-declaration.js';
 
 export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...ACTIVITY_TABLES,
@@ -67,7 +67,7 @@ export const EXPORT_ORDER: readonly string[] = [
   'session_temperature', 'session_packs', 'session_pack_parts',
 ];
 
-export const SESSION_DELETION_ORDER: readonly string[] = [
+const sessionDeletionOrder = [
   'plans', 'turn_cards', 'attachments', 'session_artifacts',
   'spore_injections', 'session_served_items', 'prompt_context_answers', 'context_delivery_anchors',
   'tool_prompt_links', 'session_injections', 'prompt_identity_conflicts', 'extraction_acks',
@@ -84,7 +84,12 @@ export const SESSION_DELETION_ORDER: readonly string[] = [
   'storage_cleanup_queue', 'content_scan_checkpoints', 'transcript_segments', 'transcripts',
   'document_transcript_pins', 'event_refs', 'events', 'session_statistics',
   'session_attachment_counts', 'context_placements', 'document_pin_totals',
-];
+] as const;
+export type SessionDeletionTable = typeof sessionDeletionOrder[number];
+export const SESSION_DELETION_ORDER: readonly string[] = sessionDeletionOrder;
+
+const conversionClears = new Set(TABLE_DECLARATIONS.filter(({ export: disposition }) => disposition.conversion === 'clear').map(({ table }) => table));
+export const CONVERSION_CLEAR_TABLES: readonly string[] = SESSION_DELETION_ORDER.filter(table => conversionClears.has(table));
 
 export const RUN_RETIREMENT_ORDER: readonly string[] = [
   'agent_run_steps', 'agent_turns', 'agent_run_events', 'agent_run_write_intents',
@@ -110,3 +115,15 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   ]),
   ...RETIRED_TABLE_NAMES.filter(({ artifact }) => artifact === 'skip').map(({ table }) => table),
 ]);
+
+/** The recovery batch executes these writes in declared order. */
+export function orderedRecoveryWrites<Step extends OrderedRecoveryWrite['step']>(
+  step: Step,
+): { table: string; transform: Extract<OrderedRecoveryWrite, { step: Step }> }[] {
+  return TABLE_DECLARATIONS.flatMap(({ table, recovery }) =>
+    (recovery?.transforms ?? [])
+      .filter((transform): transform is RecoveryTransform & Extract<OrderedRecoveryWrite, { step: Step }> =>
+        transform.step === step && 'order' in transform)
+      .map((transform) => ({ table, transform })),
+  ).sort((left, right) => left.transform.order - right.transform.order);
+}
