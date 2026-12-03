@@ -58,6 +58,7 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
   },
   {
     table: 'document_metadata_progress', owner: 'db/documents', key: ['project_id', 'session_id', 'generation', 'chunk_no'],
+    objects: [{ column: 'blob_key', family: 'blob', held: 'none', reason: 'Progress identifies the chunk version it read.' }],
     nature: 'local', scope: { kind: 'session', route: { kind: 'column' } },
     export: { kind: 'destination', reason: 'The destination publisher maintains the progress and transient rows for its own generations.', conversion: 'clear' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id', 'generation', 'chunk_no'] }] },
@@ -153,6 +154,7 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
   },
   {
     table: 'processed_resources', owner: 'db/documents', key: ['project_id', 'kind', 'resource_id', 'blob_key'],
+    objects: [{ column: 'blob_key', family: 'blob', held: 'none', reason: 'Processing evidence identifies the input version and survives release of its bytes.' }],
     nature: 'primary', scope: { kind: 'project' },
     parents: [{ parent: 'events', join: { project_id: 'project_id', event_id: 'event_id' }, tombstoneFilter: true }],
     export: { kind: 'carry', apply: { write: 'insert' } },
@@ -283,7 +285,7 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
     table: 'transcript_segments', owner: 'db/documents', key: ['project_id', 'transcript_id', 'base_offset'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'through', parent: 'transcripts', join: { project_id: 'project_id', transcript_id: 'transcript_id' } } },
     parents: [{ parent: 'transcripts', join: { project_id: 'project_id', transcript_id: 'transcript_id' }, capture: 8 }],
-    objects: [{ column: 'blob_key', sinceSchema: 75, family: 'blob', held: 'row' }],
+    objects: [{ source: 'captureProjection', sinceSchema: 75, family: 'blob', held: 'row' }],
     export: { kind: 'carry', apply: { write: { owned: 'transcriptSegment' } } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'transcript_id', 'base_offset'] }] },
   },

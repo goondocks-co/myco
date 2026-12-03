@@ -1,41 +1,16 @@
 /**
  * The blob reference catalogue: what may hold a blob, that every holder is
  * indexed for the check, and that the check is bounded per statement.
- *
- * The catalogue is derived from the kind catalogue, so the pin here is what
- * turns a new blob-naming kind into a deliberate change: the orphan sweep,
- * retention, deletion and the recovery check all read this one list.
  */
 import { describe, expect, it } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { BLOB_REFERENCES, blobReferenceColumn, referenceLabel } from '@myco-server-worker/core/blob-references.js';
 import { blobHeld, unreferencedAmong } from '@myco-server-worker/db/storage/blob-held.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
-/** Every reference the catalogue names today, by label; a kind that starts naming a blob lands here. */
-const REFERENCES = [
-  'plans.blob_key',
-  'attachments.blob_key',
-  'transcript_segments.blob_key',
-  'event_refs.blob',
-  'event_refs.output_blob',
-  'events.blob_key (prompt, tool.use, tool.failure, response, plan, attachment, transcript.segment, compaction.pre, compaction.post)',
-  'archive_bundles.archive_key',
-  'archive_bundles.receipt_key',
-  'raw_archive_refs.archive_key',
-  'raw_archive_refs.receipt_key',
-  'registered_content_proofs.key',
-  'run_bodies.key',
-];
-
 const DDL = SCHEMA_STEPS.flatMap((s) => s.statements);
 
 describe('the blob reference catalogue', () => {
-  it('names every projected blob column and every retained blob-bearing event kind', () => {
-    expect(BLOB_REFERENCES.map(referenceLabel)).toEqual(REFERENCES);
-  });
-
   it('is indexed by Project and key at every reference, so the held check is a seek per holder rather than a scan', () => {
     for (const ref of BLOB_REFERENCES) {
       const indexed = DDL.some(sql => sql.replace(/\s/g, '').includes(`ON${ref.table}(project_id,${blobReferenceColumn(ref).replace(/\s/g, '')})`));

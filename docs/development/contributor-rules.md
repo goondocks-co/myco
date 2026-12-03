@@ -53,7 +53,15 @@ Document restore conversion clears the tables marked `export.conversion: 'clear'
 Each table marked for conversion needs a deletion phase and its own `session_id` column. Keep `session_turn_entries` before
 `session_turn_totals` because the entry deletion trigger writes the totals.
 
-Name each stored object reference and any recovery transform. A rebuild adds its case to
+Declare Project blob columns under the owning table's `objects`. Row holders drive the shared release checks
+and recovery validation. Capture projections take their columns and order from `ingest/kinds.ts`. Give other row
+holders their recovery validation order. A proof-held column joins additive restore's required object closure
+when it sets `importRequires`. Give non-holding lookups a reason.
+The recovery catalogue in `core/recovery-objects.ts` combines the registered-blob definition with independent
+object families and their dispositions. Use object-key column names such as `blob_key` and `object_key` so the
+migrated-schema gate can identify them even before they appear in a declaration.
+
+Name any recovery transform. A rebuild adds its case to
 `tests/myco-server/round-trip/cases.ts` and its name to `RoundTripCaseName`. Approximate rebuilds and unresolved
 deletion actions are reserved for their existing allowances. An omitted primary table names what the import
 loses. A derived table with an omitted disposition needs an approved allowance. When a step drops a declared
