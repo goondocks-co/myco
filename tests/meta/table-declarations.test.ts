@@ -8,6 +8,7 @@ import {
   assertDeclarationConsistency, assertRetiredTables, assertRoundTripCases, assertSessionReferences, assertTableCoverage,
   TABLE_CATALOGUE_SQL, TABLE_COLUMNS_SQL, type TableDetails,
 } from '../helpers/table-declaration-gates.js';
+import { assertTriggerFollows, type SchemaTrigger } from '../helpers/table-trigger-follows.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { ROUND_TRIP_CASES } from '../myco-server/round-trip/cases.js';
 
@@ -45,6 +46,8 @@ const APPROXIMATE_ALLOWANCE: ReadonlySet<string> = new Set([
   'work_daily', 'work_run_contribution', 'work_window_sessions', 'work_window_totals',
 ]);
 
+const DERIVED_OMISSION_ALLOWANCE: ReadonlySet<string> = new Set();
+
 const orders = (exports: readonly string[]) => ({
   exports: { name: 'EXPORT_ORDER', tables: exports },
   deletion: { name: 'SESSION_DELETION_ORDER', tables: SESSION_DELETION_ORDER },
@@ -70,7 +73,11 @@ it('declares the migrated native schema, with its export, retirement and session
       ...RETIRED_TABLE_NAMES,
       ...[...RETIRED_TABLES].map(([table, retiredAt]) => ({ table, retiredAt, artifact: 'report' as const })),
     ], RETIRED_INPUT_TABLES, details, SCHEMA_STEPS);
-    assertDeclarationConsistency(TABLE_DECLARATIONS, details, orders(EXPORT_ORDER), APPROXIMATE_ALLOWANCE, UNRESOLVED_DELETION);
+    assertDeclarationConsistency(TABLE_DECLARATIONS, details, orders(EXPORT_ORDER), {
+      approximate: APPROXIMATE_ALLOWANCE, derivedOmissions: DERIVED_OMISSION_ALLOWANCE, unresolved: UNRESOLVED_DELETION,
+    });
+    const triggers = sqlite.query<SchemaTrigger, []>("SELECT name, tbl_name, sql FROM sqlite_schema WHERE type = 'trigger'").all();
+    assertTriggerFollows(TABLE_DECLARATIONS, new Set(details.keys()), triggers);
     assertSessionReferences(TABLE_DECLARATIONS, details, UNRESOLVED_DELETION);
     assertRoundTripCases(TABLE_DECLARATIONS, ROUND_TRIP_CASES);
     for (const table of EMPTY_ONLY_TABLES) {
@@ -88,11 +95,16 @@ const sample = new Map<string, TableDetails>([
   ['parent_table', { columns: [], foreignParents: [] }],
 ]);
 const empty: ReadonlySet<string> = new Set();
+const noAllowances = { approximate: empty, derivedOmissions: empty, unresolved: empty };
+const noOrders = { exports: { name: 'EXPORT_ORDER', tables: [] }, deletion: { name: 'SESSION_DELETION_ORDER', tables: [] },
+  retirement: { name: 'RUN_RETIREMENT_ORDER', tables: [] } };
 
 it('tells the schema author where to declare a new table and which step created it', () => {
   const exampleStep = { version: 855, statements: ['CREATE TABLE unregistered_table (session_id TEXT)'] };
-  expect(() => assertTableCoverage('native', [{ name: example.table, type: 'table' }], [exampleStep], []))
-    .toThrow('table unregistered_table exists in the migrated schema (created by step 855) but has no declaration. Add one to packages/myco-server/src/db/<domain>/table-declarations.ts');
+  for (const store of ['native', 'hosted'] as const) {
+    expect(() => assertTableCoverage(store, [{ name: example.table, type: 'table' }], [exampleStep], []))
+      .toThrow('table unregistered_table exists in the migrated schema (created by step 855) but has no declaration. Add one to packages/myco-server/src/db/<domain>/table-declarations.ts');
+  }
 });
 
 it('diagnoses a table declared on both shapes when one store intentionally lacks it', () => {
@@ -100,14 +112,13 @@ it('diagnoses a table declared on both shapes when one store intentionally lacks
   const lazy: TableDeclaration = { ...example, storage: { kind: 'lazy', stores: ['native'], createdBy: 'fixture' } };
   expect(() => assertTableCoverage('hosted', catalogue, [], [lazy])).not.toThrow();
   expect(() => assertTableCoverage('hosted', catalogue, [], [example]))
-    .toThrow("unregistered_table exists on the native store but not the hosted one (or the reverse); declare storage: { kind: 'lazy', stores: [...] } if that is intended.");
+    .toThrow("unregistered_table is declared on the hosted store, but is missing there.");
 });
 
 it('rejects carrying a child before its migrated foreign-key parent', () => {
   const declarations = [example, { ...example, table: 'parent_table' }];
-  const misplaced = { ...orders([example.table, 'parent_table']),
-    deletion: { name: 'SESSION_DELETION_ORDER', tables: [] }, retirement: { name: 'RUN_RETIREMENT_ORDER', tables: [] } };
-  expect(() => assertDeclarationConsistency(declarations, sample, misplaced, empty, empty))
+  const misplaced = { ...noOrders, exports: { name: 'EXPORT_ORDER', tables: [example.table, 'parent_table'] } };
+  expect(() => assertDeclarationConsistency(declarations, sample, misplaced, noAllowances))
     .toThrow('EXPORT_ORDER puts unregistered_table before its parent parent_table; a restore applies tables in this order.');
 });
 
@@ -126,4 +137,38 @@ it('ratchets unresolved deletions against the owner decision list', () => {
 it('rejects a rebuild named for a case the registry does not hold', () => {
   expect(() => assertRoundTripCases([{ table: example.table, export: { kind: 'rebuild', roundTrip: 'missing' } }], ROUND_TRIP_CASES))
     .toThrow('unregistered_table names round-trip case missing, which tests/myco-server/round-trip/cases.ts does not register.');
+});
+
+it('refuses missing, extra and nonexistent trigger sources', () => {
+  const trigger = { name: 'feed_projection', tbl_name: 'parent_table',
+    sql: `CREATE TRIGGER feed_projection AFTER DELETE ON parent_table WHEN OLD.session_id <> 'BEGIN DELETE'
+      BEGIN SELECT 'DELETE FROM other_table;'; DELETE FROM "unregistered_table" WHERE session_id = OLD.session_id; END` };
+  const tables = new Set([example.table, 'parent_table', 'other_table']);
+  const check = (follows: readonly string[]) => assertTriggerFollows([
+    { ...example, sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows }] } },
+  ], tables, [trigger]);
+  expect(() => check(['parent_table'])).not.toThrow();
+  expect(() => check(['other_table'])).toThrow('Missing: parent_table. Extra: other_table.');
+  expect(() => check(['missing_table'])).toThrow('missing_table in trigger follows, but it is not a migrated table');
+});
+
+it('requires an explicit allowance for either omission of derived data', () => {
+  const derived: TableDeclaration = { ...example, nature: 'derived', derivation: { inputs: [], by: { kind: 'trigger' } } };
+  for (const disposition of [{ kind: 'destination', reason: 'Fixture reason' }, { kind: 'notCarried', loss: 'Fixture loss' }] as const) {
+    const declarations = [{ ...derived, export: disposition }];
+    expect(() => assertDeclarationConsistency(declarations, sample, noOrders, noAllowances)).toThrow('has no omission allowance');
+    expect(() => assertDeclarationConsistency(declarations, sample, noOrders, {
+      ...noAllowances, derivedOmissions: new Set([example.table]),
+    })).not.toThrow();
+  }
+});
+
+it('rejects blank disposition text including a deletion action on a session reference', () => {
+  const check = (entry: TableDeclaration) => assertDeclarationConsistency([entry], sample, noOrders, noAllowances);
+  expect(() => check({ ...example, nature: 'local', export: { kind: 'destination', reason: ' ' } })).toThrow('blank export reason');
+  expect(() => check({ ...example, export: { kind: 'notCarried', loss: ' ' } })).toThrow('blank export loss');
+  expect(() => check({ ...example, sessionReferences: [{ column: 'session_id', handled: { kind: 'keep', reason: ' ' } }] }))
+    .toThrow('blank session deletion keep reason');
+  expect(() => check({ ...example, sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'keep', question: ' ' }] } }))
+    .toThrow('blank unresolved session deletion question');
 });

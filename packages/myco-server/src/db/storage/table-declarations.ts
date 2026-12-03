@@ -102,6 +102,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'prepared_archive_bundles', owner: 'db/storage', key: ['preparation_id'],
     nature: 'primary', scope: { kind: 'project' },
+    parents: [{ parent: 'registered_content_proofs', join: { project_id: 'project_id', archive_key: 'key' }, tombstoneFilter: true }],
     objects: [{ column: 'archive_key', family: 'blob', held: 'proof', sinceSchema: 75, importRequires: true }],
     export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The prepared archive expires through the storage lifecycle.' }] },

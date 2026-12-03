@@ -23,7 +23,7 @@ import { SETTINGS_TABLES } from './settings/table-declarations.js';
 import { SPORES_TABLES } from './spores/table-declarations.js';
 import { STORAGE_TABLES } from './storage/table-declarations.js';
 import { TELEMETRY_TABLES } from './telemetry/table-declarations.js';
-import type { ObjectFamily, RetiredTableName, TableDeclaration } from './table-declaration.js';
+import type { RetiredTableName, TableDeclaration } from './table-declaration.js';
 
 export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...ACTIVITY_TABLES,
@@ -111,44 +111,12 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   ...RETIRED_TABLE_NAMES.filter(({ artifact }) => artifact === 'skip').map(({ table }) => table),
 ]);
 
-export const OBJECT_FAMILIES: readonly ObjectFamily[] = [
-  {
-    family: 'blob', owner: 'db/storage', prefix: '<projectId>/',
-    registry: { table: 'blobs', key: ['project_id', 'key'], digest: 'key', size: 'size' }, heldBy: 'references',
-    recovery: { kind: 'carry', verify: 'sha256' }, export: { kind: 'requiresRegistered' }, rewind: { kind: 'journaled' },
-  },
-  {
-    family: 'backup', owner: 'db/storage', prefix: 'backups/',
-    registry: { table: 'backups', key: ['key'], digest: 'sha256', size: 'size_bytes' }, heldBy: 'registry',
-    recovery: { kind: 'carry', verify: 'sha256WhenPresent' }, export: { kind: 'notCarried', reason: 'The destination maintains its own export catalogue.' },
-    rewind: { kind: 'journaled' },
-  },
-  {
-    family: 'vectorPage', owner: 'core/embedding/vector-pages.ts', prefix: 'vector-pages/',
-    registry: { table: 'embedding_vector_pages', key: ['object_key'], size: 'size' }, heldBy: 'registry',
-    recovery: { kind: 'rebuild', by: 'embeddingReset', reason: 'Recovery omits vector page bytes. Native discards copied page rows, and hosted advances the embedding epoch.' },
-    export: { kind: 'notCarried', reason: 'Embedding calibration on the destination writes its own vector pages.' },
-    rewind: { kind: 'journaled' },
-  },
-  {
-    family: 'restoreUpload', owner: 'core/restore-job.ts', prefix: 'restores/',
-    registry: { table: 'restore_jobs', key: ['upload_key'] }, heldBy: 'registry',
-    recovery: { kind: 'discard', reason: 'Recovery inventory omits in-progress restore uploads.', resets: [] },
-    export: { kind: 'notCarried', reason: 'An upload belongs to the restore job that admitted it.' },
-    rewind: { kind: 'journaled' },
-  },
-  {
-    family: 'contactExport', owner: 'db/runners/contacts.ts', prefix: 'exports/legacy-worker-contacts/',
-    registry: { table: 'legacy_contact_exports', key: ['object_key'], digest: 'sha256' }, heldBy: 'registry',
-    recovery: { kind: 'discard', reason: 'Recovery inventory omits legacy runner contact export bytes.', resets: [] },
-    export: { kind: 'notCarried', reason: 'The export registry and downloads stay with the source Deployment.' },
-    rewind: { kind: 'unheld', reason: 'Legacy contact downloads lack rewind retention.' },
-  },
-  {
-    family: 'recoveryStaging', owner: 'core/recovery-producer.ts', prefix: 'staging/',
-    registry: null, heldBy: 'producer',
-    recovery: { kind: 'discard', reason: 'The recovery producer owns its staging separately from the snapshot.', resets: [] },
-    export: { kind: 'notCarried', reason: 'Staging files belong to their producer attempt.' },
-    rewind: { kind: 'unheld', reason: 'The producer prunes staging independently of database rewind.' },
-  },
-];
+export function assertTableOrderMatches(
+  running: { name: string; tables: readonly string[] },
+  declared: { name: string; tables: readonly string[] },
+): void {
+  const firstDifference = running.tables.findIndex((table, index) => table !== declared.tables[index]);
+  if (firstDifference < 0 && running.tables.length === declared.tables.length) return;
+  const index = firstDifference < 0 ? running.tables.length : firstDifference;
+  throw new Error(`${running.name} and ${declared.name} differ at position ${index + 1}: ${running.tables[index] ?? 'end of list'} and ${declared.tables[index] ?? 'end of list'}. Update both lists in the same order.`);
+}

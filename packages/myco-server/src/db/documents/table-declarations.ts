@@ -95,14 +95,14 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['transcripts', 'transcript_publication', 'session_documents', 'session_chunks'], by: { kind: 'catchup', projection: 'publication' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['transcripts', 'transcript_publication', 'session_documents', 'session_chunks'] }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['transcript_publication', 'transcripts'] }] },
   },
   {
     table: 'document_publication_facts', owner: 'db/document-facts.ts', key: ['project_id', 'session_id'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['session_documents', 'transcripts', 'transcript_publication'], by: { kind: 'trigger' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['session_documents', 'transcripts', 'transcript_publication', 'publish_queue'] }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['session_documents', 'transcript_publication', 'transcripts'] }] },
   },
   {
     table: 'document_publication_ready', owner: 'db/documents', key: ['project_id', 'session_id'],
@@ -116,7 +116,7 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['document_publication_contributions', 'session_documents'], by: { kind: 'trigger' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['document_publication_contributions', 'session_documents'] }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['document_publication_contributions'] }] },
   },
   {
     table: 'document_rebuild_receipts', owner: 'db/documents', key: ['project_id', 'session_id', 'version'],
@@ -154,6 +154,7 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'processed_resources', owner: 'db/documents', key: ['project_id', 'kind', 'resource_id', 'blob_key'],
     nature: 'primary', scope: { kind: 'project' },
+    parents: [{ parent: 'events', join: { project_id: 'project_id', event_id: 'event_id' }, tombstoneFilter: true }],
     export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['attachments', 'plans'] }] },
   },

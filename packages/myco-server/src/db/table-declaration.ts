@@ -2,7 +2,6 @@ import type { ProjectionName } from './projections/catchup.js';
 
 export type OwnedRestorerName = 'agentState' | 'runBody' | 'attempt' | 'extractionAck' | 'transcriptSegment' | 'sessionArtifact' | 'transcript';
 export type BeforeWriteName = 'tagsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions';
-export type ObjectFamilyName = 'blob' | 'backup' | 'vectorPage' | 'restoreUpload' | 'contactExport' | 'recoveryStaging';
 export type RoundTripCaseName = never;
 
 /** The two store shapes a Deployment runs on. */
@@ -38,12 +37,14 @@ export interface LogicalParent {
   where?: Readonly<Record<string, string>>;
   /** The export's capture closure refuses a snapshot holding a row without this parent (today `SESSION_CHILDREN` and the segment check). */
   capture?: true;
+  /** Drop this row from a portable snapshot or import when a matching parent belongs to a tombstoned session. */
+  tombstoneFilter?: true;
 }
 
 /** A column naming a stored object. `held: 'row'` holds the object itself; `'proof'` holds it through `registered_content_proofs`. */
 export interface ObjectReference {
   column: string;
-  family: ObjectFamilyName;
+  family: 'blob';
   held: 'row' | 'proof';
   /** First snapshot schema whose table must hold this reference. */
   sinceSchema: number;
@@ -108,7 +109,7 @@ export type SessionDeletionAction =
   | { kind: 'withParent'; parent: string; join: Readonly<Record<string, string>>; where?: Readonly<Record<string, string>>; write: BeforeWriteName }
   /** Columns set to null (or a mask) on surviving rows. */
   | { kind: 'redact'; columns: Readonly<Record<string, null | 0 | 1>>; at: 'acceptance' | { with: BeforeWriteName } }
-  /** Maintained by triggers on the tables it follows; verified by those tables' phases. */
+  /** Maintained by triggers on the listed source tables. */
   | { kind: 'trigger'; follows: readonly string[] }
   /** Reconciled later by a named job; the deletion's completion makes no claim about it. */
   | { kind: 'async'; job: string }
@@ -139,16 +140,3 @@ export interface TableDeclaration {
 
 /** A table a numbered step dropped, and what an artifact naming it gets. */
 export interface RetiredTableName { table: string; retiredAt: number; artifact: 'refuse' | 'skip' | 'report' }
-
-export interface ObjectFamily {
-  family: ObjectFamilyName;
-  owner: string;                       // the module that writes and releases it
-  prefix: string;                      // physical key prefix in the bucket or blob directory
-  /** Where its registrations live; null for families with no registry rows. */
-  registry: { table: string; key: readonly string[]; digest?: string; size?: string } | null;
-  /** Who keeps an object alive: the declared table references, or the registry row itself. */
-  heldBy: 'references' | 'registry' | 'producer';
-  recovery: { kind: 'carry'; verify: 'sha256' | 'sha256WhenPresent' | 'size' } | { kind: 'rebuild'; by: RecoveryStep; reason: string } | { kind: 'discard'; reason: string; resets: readonly string[] };
-  export: { kind: 'notCarried'; reason: string } | { kind: 'requiresRegistered' };
-  rewind: { kind: 'journaled' } | { kind: 'unheld'; reason: string };
-}

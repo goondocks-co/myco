@@ -20,7 +20,7 @@ export const SEARCH_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['sessions', 'turn_cards', 'spores', 'plans', 'session_tombstones'], by: { kind: 'catchup', projection: 'search_documents' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['sessions', 'session_tombstones', 'turn_cards'] }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['plans', 'sessions', 'spores', 'turn_cards'] }] },
   },
   {
     table: 'search_documents_fts', owner: 'db/search/documents-schema.ts', key: [],

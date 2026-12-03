@@ -6,6 +6,6 @@ export const ACTIVITY_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['sessions', 'session_tombstones', 'project_settings'], by: { kind: 'catchup', projection: 'project_activity' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['sessions', 'session_tombstones'] }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['agent_runs', 'plans', 'session_tombstones', 'sessions', 'spores'] }] },
   },
 ];

@@ -37,13 +37,12 @@ export function assertTableCoverage(
 
   const hostedPlatform = (name: string) => store === 'hosted' && (name === 'd1_migrations' || name.startsWith('_cf_'));
   const actual = new Map(catalogue.filter(({ name }) => !hostedPlatform(name)).map(({ name, type }) => [name, type]));
-  const requireStoreDeclaration = (name: string) => {
-    if (store === 'hosted') throw new Error(`${name} exists on the native store but not the hosted one (or the reverse); declare storage: { kind: 'lazy', stores: [...] } if that is intended.`);
-  };
   for (const [name, type] of actual) {
     const declared = expected.get(name);
     if (declared === undefined) {
-      requireStoreDeclaration(name);
+      if (declaredNames.has(name)) {
+        throw new Error(`${name} exists on the ${store} store, but its declaration excludes that shape. Correct storage.stores.`);
+      }
       const step = steps.find(({ statements }) => statements.some(sql => tableIn(sql, creation) === name));
       const created = step ? ` (created by step ${step.version})` : '';
       throw new Error(`table ${name} exists in the migrated schema${created} but has no declaration. Add one to packages/myco-server/src/db/<domain>/table-declarations.ts beside the module that writes it, deciding its nature, scope, export and session deletion: see docs/development/contributor-rules.md "Table declarations".`);
@@ -52,7 +51,9 @@ export function assertTableCoverage(
   }
   for (const name of expected.keys()) {
     if (actual.has(name)) continue;
-    requireStoreDeclaration(name);
+    if (store === 'hosted') {
+      throw new Error(`${name} is declared on the hosted store, but is missing there. Repair its migration or declare storage: { kind: 'lazy', stores: ['native'] } if it is native only.`);
+    }
     throw new Error(`the declaration of ${name} names no table in the migrated schema; if a step dropped it, move it to RETIRED_TABLE_NAMES with that step's version.`);
   }
 }
@@ -83,6 +84,9 @@ export function assertRetiredTables(
 }
 
 const actionsOf = ({ sessionDeletion }: TableDeclaration) => sessionDeletion.kind === 'actions' ? sessionDeletion.actions : [];
+export const sessionActionsOf = (entry: TableDeclaration) => [
+  ...actionsOf(entry), ...(entry.sessionReferences?.map(({ handled }) => handled) ?? []),
+];
 const childOfRun = ({ scope }: TableDeclaration) => scope.kind === 'run' && scope.retire === 'child'
   || scope.kind === 'session' && scope.runRetirement === 'child';
 
@@ -99,18 +103,34 @@ function assertOrder({ name, tables }: TableOrder, expected: ReadonlySet<string>
   return positions;
 }
 
+function assertDispositionText(entry: TableDeclaration): void {
+  const { table, export: disposition } = entry;
+  const requireText = (field: string, value: unknown) => {
+    if (typeof value !== 'string' || !value.trim()) throw new Error(`${table} has a blank ${field}. Describe the decision in its declaration.`);
+  };
+  if (disposition.kind === 'destination') requireText('export reason', disposition.reason);
+  if (disposition.kind === 'notCarried' || (disposition.kind === 'destination' && disposition.loss !== undefined)
+    || (disposition.kind === 'approximate' && disposition.loss !== null)) requireText('export loss', disposition.loss);
+  for (const action of sessionActionsOf(entry)) {
+    if (action.kind === 'keep') requireText('session deletion keep reason', action.reason);
+    if (action.kind === 'unresolved') requireText('unresolved session deletion question', action.question);
+  }
+}
+
 export function assertDeclarationConsistency(
   declarations: readonly TableDeclaration[], details: ReadonlyMap<string, TableDetails>,
   orders: { exports: TableOrder; deletion: TableOrder; retirement: TableOrder },
-  approximate: ReadonlySet<string>, unresolved: ReadonlySet<string>,
+  allowances: { approximate: ReadonlySet<string>; derivedOmissions: ReadonlySet<string>; unresolved: ReadonlySet<string> },
 ) {
   const names = new Set(declarations.map(({ table }) => table));
   const carried = new Set<string>();
   const phased = new Set<string>();
   const runChildren = new Set<string>();
+  const derivedOmissions = new Set<string>();
 
   for (const declaration of declarations) {
     const { table, nature, derivation, scope, export: disposition } = declaration;
+    assertDispositionText(declaration);
     const shape = details.get(table);
     if (shape !== undefined) assertPrimaryKey(declaration, shape.columns);
     if (nature === 'derived' && derivation === undefined) throw new Error(`${table} is derived. Add derivation with its input tables and writer.`);
@@ -121,7 +141,13 @@ export function assertDeclarationConsistency(
       || disposition.kind === 'approximate' && !disposition.loss?.trim())) {
       throw new Error(`${table} holds primary data. Carry it or describe the loss in its export disposition.`);
     }
-    if (nature === 'local' && disposition.kind !== 'destination' && !unresolved.has(table)) {
+    if (nature === 'derived' && (disposition.kind === 'destination' || disposition.kind === 'notCarried')) {
+      if (!allowances.derivedOmissions.has(table)) {
+        throw new Error(`${table} is derived and its ${disposition.kind} disposition has no omission allowance. Carry it, declare a rebuild, or record the approved exception in DERIVED_OMISSION_ALLOWANCE.`);
+      }
+      derivedOmissions.add(table);
+    }
+    if (nature === 'local' && disposition.kind !== 'destination' && !allowances.unresolved.has(table)) {
       throw new Error(`${table} is store-local. Declare export destination and explain which destination writer supplies it.`);
     }
     if (disposition.kind === 'carry') carried.add(table);
@@ -130,8 +156,8 @@ export function assertDeclarationConsistency(
       phased.add(table);
     }
     if (childOfRun(declaration)) runChildren.add(table);
-    if (disposition.kind === 'approximate' && !approximate.has(table)) {
-      throw new Error(`${table} is not on the approximate allowance; a new derived table proves its rebuild: declare rebuild with a case in tests/myco-server/round-trip/cases.ts, carry it, or declare notCarried with the loss.`);
+    if (disposition.kind === 'approximate' && !allowances.approximate.has(table)) {
+      throw new Error(`${table} is not on the approximate allowance; a new derived table proves its rebuild: declare rebuild with a case in tests/myco-server/round-trip/cases.ts, or carry it.`);
     }
   }
   const exportPositions = assertOrder(orders.exports, carried, { included: 'the export carries', excluded: 'the export omits' });
@@ -151,7 +177,10 @@ export function assertDeclarationConsistency(
       }
     }
   }
-  for (const table of approximate) {
+  for (const table of allowances.derivedOmissions) {
+    if (!derivedOmissions.has(table)) throw new Error(`remove ${table} from DERIVED_OMISSION_ALLOWANCE; its declaration no longer uses destination or notCarried for derived data.`);
+  }
+  for (const table of allowances.approximate) {
     if (declarations.find(entry => entry.table === table)?.export.kind !== 'approximate') {
       throw new Error(`remove ${table} from APPROXIMATE_ALLOWANCE; its declaration no longer uses approximate.`);
     }
@@ -203,11 +232,10 @@ export function assertSessionReferences(
 ) {
   const pending = new Set<string>();
   for (const declaration of declarations) {
-    const { table, sessionReferences } = declaration;
+    const { table } = declaration;
     const shape = details.get(table);
     if (shape !== undefined) assertSessionColumns(declaration, shape.columns);
-    const references = sessionReferences?.map(({ handled }) => handled) ?? [];
-    if ([...actionsOf(declaration), ...references].some(action => action.kind === 'unresolved')) {
+    if (sessionActionsOf(declaration).some(action => action.kind === 'unresolved')) {
       if (!unresolved.has(table)) throw new Error(`unresolved is for tables decided before the declaration landed; decide ${table}'s session deletion with the owner.`);
       pending.add(table);
     }

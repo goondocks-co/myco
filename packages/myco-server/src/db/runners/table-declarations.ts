@@ -16,9 +16,9 @@ export const RUNNERS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'machine_capture_heads', owner: 'db/runners', key: ['machine_id', 'agent_json'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
-    derivation: { inputs: ['sessions', 'session_tombstones'], by: { kind: 'trigger' } },
+    derivation: { inputs: ['sessions'], by: { kind: 'trigger' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['sessions', 'session_tombstones'] }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['sessions'] }] },
   },
   {
     table: 'machine_harness_reports', owner: 'db/runners', key: ['machine_id', 'harness'],

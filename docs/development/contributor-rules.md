@@ -39,12 +39,21 @@ over older writers' values, or moving data out before dropping a column, needs a
 ### Table declarations
 
 Declare every new storage table in `packages/myco-server/src/db/<domain>/table-declarations.ts` beside its writer.
-Give its primary key in schema order, nature, scope, export disposition and session deletion action. Add a carried
-table to `EXPORT_ORDER` after its parents. An additive restore saves its position in that order. Put paged deletion
-and run-retirement children in `SESSION_DELETION_ORDER` and `RUN_RETIREMENT_ORDER`, respectively. Name each stored
-object reference and any recovery transform. A rebuild names a round-trip case in
-`tests/myco-server/round-trip/cases.ts`. An omitted primary table names what the import loses. When a step drops
-a declared table, move the name to `RETIRED_TABLE_NAMES` with the step's version and its artifact disposition.
+Give its primary key in schema order, nature, scope, export disposition and session deletion action. Review the
+table's stated nature against its writer and retention behavior. The gates check consistency with the declared nature.
+Append carried tables to `EXPORT_ORDER` unless a dependency requires another position. An in-flight additive restore
+saves an index into that order.
+
+Session deletion runs `SPECS` in `db/sessions/deletion-phases.ts`. Add paged deletion there and in
+`SESSION_DELETION_ORDER`. Run retirement runs `RUN_CHILD_TABLES` in `db/runs/retention.ts`. Add retirement children
+there and in `RUN_RETIREMENT_ORDER`. Both implementations check their declared order at load time. A trigger
+action lists all source tables whose migrated triggers write the declared table.
+
+Name each stored object reference and any recovery transform. A rebuild adds its case to
+`tests/myco-server/round-trip/cases.ts` and its name to `RoundTripCaseName`. Approximate rebuilds and unresolved
+deletion actions are reserved for their existing allowances. An omitted primary table names what the import
+loses. A derived table with an omitted disposition needs an approved allowance. When a step drops a declared
+table, move the name to `RETIRED_TABLE_NAMES` with the step's version and artifact disposition.
 
 Run `npm test -- tests/meta/table-declarations.test.ts` and `npm run typecheck:tests`.
 

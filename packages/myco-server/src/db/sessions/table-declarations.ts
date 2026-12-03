@@ -96,7 +96,7 @@ export const SESSIONS_TABLES: readonly TableDeclaration[] = [
     derivation: { inputs: ['sessions', 'session_tombstones'], by: { kind: 'trigger' } },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'actions', actions: [
-      { kind: 'trigger', follows: ['sessions', 'session_documents', 'session_tombstones'] },
+      { kind: 'trigger', follows: ['session_tombstones', 'sessions'] },
       { kind: 'keep', reason: 'A read fact can represent a tombstoned session.' },
     ] },
   },
