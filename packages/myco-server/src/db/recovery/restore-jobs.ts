@@ -1,3 +1,4 @@
+import { RESTORE_UPLOAD_PREFIX, RESTORE_UPLOAD_SUFFIX, RUNNING_RESTORE_UPLOAD } from '../../core/recovery-objects.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { objectJournalSql } from '../storage/object-journal.js';
 import { assertion, commitNamed, first, refusalCode, refused, rows, write, read } from '../index.js';
@@ -48,6 +49,12 @@ const insertJob = write<[id: string, backup: string | null, upload: string | nul
   `INSERT INTO restore_jobs(id,backup_id,upload_key,upload_size,artifact_sha256,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at)
     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11) RETURNING ${COLUMNS}` });
 
+export const FAILED_RESTORE_UPLOAD_SQL = `SELECT 1 AS failed FROM restore_jobs
+  WHERE id=substr(?1,${RESTORE_UPLOAD_PREFIX.length + 1},length(?1)-${RESTORE_UPLOAD_PREFIX.length + RESTORE_UPLOAD_SUFFIX.length})
+    AND upload_key=?1 AND state='failed'`;
+const failedUpload = read<[key: string], { failed: number }>({ name: 'restore.failedUpload', sql: FAILED_RESTORE_UPLOAD_SQL });
+export const restoreUploadFailed = async (db: RelationalStore, key: string): Promise<boolean> =>
+  (await first(db, failedUpload.bind(key)))?.failed === 1;
 const byId = read<[id: string], RestoreJobRow>({ name: 'restore.job', sql: `SELECT ${COLUMNS} FROM restore_jobs WHERE id=?1` });
 const running = read<[], RestoreJobRow>({ name: 'restore.runningJob', sql:
   `SELECT ${COLUMNS} FROM restore_jobs INDEXED BY idx_restore_jobs_running WHERE state='running'` });
@@ -59,7 +66,7 @@ const advance = write<[cursor: string, done: number, outcome: string, at: number
     WHERE id=?5 AND revision=?6 AND state='running' RETURNING revision` });
 /** The uploaded artifact's object goes to the release journal while the job still stands where its last pass left it. */
 const releaseUpload = write<[id: string, revision: number, at: number]>({ name: 'restore.releaseUpload', sql:
-  objectJournalSql(`SELECT upload_key,'upload',?3 FROM restore_jobs WHERE id=?1 AND revision=?2 AND state='running' AND upload_key IS NOT NULL`) });
+  objectJournalSql(`SELECT upload_key,'upload',?3 FROM restore_jobs WHERE id=?1 AND revision=?2 AND ${RUNNING_RESTORE_UPLOAD}`) });
 const complete = write<[cursor: string, done: number, outcome: string, at: number, id: string, revision: number], RestoreJobRow>({ name: 'restore.completeJob', sql:
   `UPDATE restore_jobs SET cursor=?1,rows_done=?2,outcome=?3,updated_at=?4,completed_at=?4,failure=NULL,failure_detail=NULL,failed_at=NULL,retries=0,
       state='complete',revision=revision+1

@@ -130,6 +130,19 @@ it('commits progress, clears its operation and resets consecutive transients in 
   } finally { sql.close(); }
 });
 
+it('fails an attempt admitted by a different inventory and leaves the next attempt free to start', async () => {
+  const sql = new Database(':memory:');
+  try {
+    const producer = producerOver(sql, []);
+    const admitted = await producer.admit(admission('old-inventory'));
+    sql.run("UPDATE attempts SET stage='inventory', inventory_identity='old' WHERE id=?", [admitted.attempt]);
+    const current = producerOver(sql, []);
+    expect(await current.continue()).toMatchObject({ stage: 'failed', error: 'inventory_changed' });
+    expect(await current.settleHold('old-inventory')).toMatchObject({ state: 'closed' });
+    expect(await current.admit(admission('new-inventory'))).toMatchObject({ stage: 'export' });
+  } finally { sql.close(); }
+});
+
 it('answers an admission replayed with a carried token with its own attempt at every stage and across a restart, staging nothing again', async () => {
   const sql = new Database(':memory:');
   const writes: string[] = [];

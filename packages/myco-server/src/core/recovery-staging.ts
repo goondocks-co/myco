@@ -4,6 +4,7 @@
  * a staging on disk stays with the reader that has zod. A staging is never a recovery artifact: it carries a SQL
  * export and the schema captured beside it, and becomes an artifact only by materializing.
  */
+import type { RecoveryOmission } from './recovery-objects.js';
 export const STAGING_FORMAT = 'myco-recovery/3';
 export const STAGING_MANIFEST_FILE = 'recovery.json';
 export const STAGING_SQL_FILE = 'd1.sql';
@@ -31,6 +32,7 @@ export interface RecoveryStagingManifest {
   configuration: Record<string, unknown>;
   credentialsRequired: string[];
   objects: RecoveryStagingObject[];
+  uncopiedObjects?: RecoveryOmission[];
 }
 
 /**

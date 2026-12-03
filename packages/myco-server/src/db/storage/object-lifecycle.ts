@@ -4,8 +4,10 @@ import { clearStorageUsage, restartStorageUsage } from './usage.js';
 import { OBJECT_PUT_IN_FLIGHT_MS } from '../../constants.js';
 import type { ObjectReleaseStore, RelationalStore } from '../../core/adapters.js';
 import { blobObjectKeySql } from '../../core/blob-objects.js';
+import { heldJournalNamespaces } from '../../core/recovery-objects.js';
 import { assertion, commit, read, readSet, write } from '../index.js';
 import { resetObjectStoreWalk } from './object-reconciliation.js';
+import { HOLD_OPEN } from './release-queue.js';
 
 const RELEASE_RETRY_BASE_MS = 30_000;
 const RELEASE_RETRY_MAX_MS = 60 * 60 * 1000;
@@ -30,8 +32,10 @@ export const clearSettledIntent = write<[physical: string]>({ name: 'storage.cle
   'DELETE FROM object_settlement_intents WHERE physical=?' });
 /** When a journal row is due: its rescheduled attempt, or its creation while no delete has failed. The queue index is over exactly this expression. */
 const EFFECTIVE_DUE = 'CASE WHEN retry_at=0 THEN created_at ELSE retry_at END';
+// A snapshot can still own an upload after its restore job ends and journals the object.
+const SNAPSHOT_UPLOAD_HELD = `(${heldJournalNamespaces.map(prefix => `physical GLOB '${prefix}*'`).join(' OR ') || '0'}) AND ${HOLD_OPEN}`;
 const releaseQuery = (expression: string, name: string) => read<[now: number, limit: number], { physical: string; attempts: number }>({ name,
-  sql: `SELECT physical,attempts FROM object_releases WHERE ${expression}<=?1 ORDER BY ${expression},physical LIMIT ?2` });
+  sql: `SELECT physical,attempts FROM object_releases WHERE ${expression}<=?1 AND NOT (${SNAPSHOT_UPLOAD_HELD}) ORDER BY ${expression},physical LIMIT ?2` });
 const due = releaseQuery(EFFECTIVE_DUE, 'storage.dueObjectReleases');
 const retainedDue = releaseQuery(retainedReleaseDue, 'storage.dueRetainedObjectReleases');
 const dueIn = (retention: ObjectReleaseStore['releaseRetention']) => retention === 'd1-time-travel' ? retainedDue : due;

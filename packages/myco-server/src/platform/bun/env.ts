@@ -1,3 +1,4 @@
+import { guardDeploymentBlobWrites } from '../../core/recovery-objects.js';
 import { configuredCompletionProvider } from '../../core/completion/configured-provider.js';
 /**
  * The self-hosted adapter: a SQLite file and a mounted volume in, `ServerEnv` out.
@@ -126,7 +127,7 @@ export function serverEnvFromBunConfig(config: BunServerConfig): BunServerEnv {
     // secrets: an env value outside the store it protects.
     wrappingKey,
     db,
-    blobs: diskBlobStore(config.blobDir),
+    blobs: guardDeploymentBlobWrites(diskBlobStore(config.blobDir)),
     sourceLimit: inProcessRateLimiter({ ...SOURCE_LIMIT, now }),
     tokenLimit: inProcessRateLimiter({ ...TOKEN_LIMIT, now }),
   };

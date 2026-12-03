@@ -63,10 +63,17 @@ const EXPORT = [
   `INSERT INTO blobs VALUES('proj_1','${'a'.repeat(64)}',12,'text/plain');`,
   "INSERT INTO events VALUES('proj_1','ev_1','a prompt holding INSERT INTO blobs VALUES(0)');",
   `INSERT INTO blobs VALUES('proj_1','${'b'.repeat(64)}',34,'text/plain');`,
-  "INSERT INTO backups VALUES('b1','backups/b1',1789590000000,56,'{}',41,'myco',0,'cccc');",
-  "INSERT INTO backups VALUES('b2','backups/b2',1789590000001,78,'{}',41,'myco',0,NULL);",
+  "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');",
+  "INSERT INTO backups VALUES('b2','backups/b2.jsonl',1789590000001,78,'{}',41,'myco',0,NULL);",
   '',
 ].join('\n');
+
+it('ignores terminal restore rows with unrelated expressions before decoding their values', () => {
+  const insert = (state: string) => `INSERT INTO restore_jobs (state,upload_key,upload_size,artifact_sha256,failure_detail)
+    VALUES ('${state}','restores/rs_fixture.jsonl',4,'${'f'.repeat(64)}','failed' || char(13) || 'upload');`;
+  expect(inventoryObjectOf(insert('failed'), {})).toBeNull();
+  expect(() => inventoryObjectOf(insert('running'), {})).toThrow('cannot be read');
+});
 
 it('answers the object set the canonical owner reads back, on the pinned schema', async () => {
   // The canonical owner reads a real snapshot, so the oracle holds the current schema and then the very rows the
@@ -130,8 +137,8 @@ it('reads the stored object a blobs row registers, and refuses a row whose mappi
 });
 
 it('reads a schema-41 backups row by the columns the schema declares', () => {
-  const row = "INSERT INTO backups VALUES('b1','backups/b1',1789590000000,56,'{}',41,'myco',0,'cccc');";
-  expect(inventoryObjectOf(row, COLUMNS)).toEqual({ key: 'backups/b1', source: 'backups/b1', bytes: 56, sha256: 'cccc' });
+  const row = "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');";
+  expect(inventoryObjectOf(row, COLUMNS)).toEqual({ key: 'backups/b1.jsonl', source: 'backups/b1.jsonl', bytes: 56, sha256: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' });
   // Without the schema's column order there is nothing to read the row by, and it is refused rather than guessed.
   expect(() => inventoryObjectOf(row, { blobs: COLUMNS.blobs })).toThrow();
 });
@@ -156,8 +163,8 @@ it('refuses replaced bytes of the recorded length, before they reach either read
 it('refuses a relevant row it cannot read rather than losing the object', async () => {
   // A valid export form this reader does not decode, in a field the inventory does not even use.
   const withExpression = EXPORT.replace(
-    "INSERT INTO backups VALUES('b1','backups/b1',1789590000000,56,'{}',41,'myco',0,'cccc');",
-    "INSERT INTO backups VALUES('b1','backups/b1',1789590000000,56,'{' || char(13) || '}',41,'myco',0,'cccc');",
+    "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');",
+    "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{' || char(13) || '}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');",
   );
   const held = await staged(withExpression, 128);
   const step = await run(held);

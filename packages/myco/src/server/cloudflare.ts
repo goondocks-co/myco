@@ -768,7 +768,7 @@ export function operatorLogin(options: CloudflareOptions): OperatorLogin {
 /** Stream R2 transfers through one origin and one in-memory operator credential. */
 export function cloudflareObjectStore(
   options: CloudflareOptions & OperatorObjectOptions,
-): { get(key: string, readScope?: object): Promise<ReadableStream | null>; put(key: string, body: () => Blob): Promise<void> } {
+): { get(key: string, readScope?: object, absence?: 'confirm-object'): Promise<ReadableStream | null>; put(key: string, body: () => Blob): Promise<void> } {
   const fetchObject = options.fetch ?? globalThis.fetch;
   const timeouts = options.timeouts ?? OPERATOR_OBJECT_TIMEOUTS;
   const operator = options.login ?? operatorLogin(options);
@@ -865,9 +865,16 @@ export function cloudflareObjectStore(
     throw new Error('Cloudflare refused the refreshed operator credential');
   };
   return {
-    async get(key, readScope) {
+    async get(key, readScope, absence) {
       const { response, abort } = await request(key, 'GET', undefined, readScope);
-      if (response.status === 404) { await response.body?.cancel(); return null; }
+      if (response.status === 404) {
+        if (absence !== 'confirm-object') {
+          await response.body?.cancel();
+          return null;
+        }
+        if (response.body !== null && await confirmsMissingR2Key(stallBounded(response.body, timeouts.stallMs, abort, key))) return null;
+        throw new ObjectReadError(`Cloudflare object read failed for ${key} (HTTP 404)`, { transient: false });
+      }
       if (response.status !== 200 || response.body === null) {
         await response.body?.cancel();
         throw new ObjectReadError(`Cloudflare object read failed for ${key} (HTTP ${response.status})`, { transient: transientStatus(response.status) });
@@ -888,14 +895,32 @@ export function cloudflareObjectStore(
   };
 }
 
+const R2_NO_SUCH_KEY = 10007;
+const R2_ERROR_BYTES = 8192;
+
+async function confirmsMissingR2Key(body: ReadableStream<Uint8Array>): Promise<boolean> {
+  let bytes = 0;
+  const bounded = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      if (bytes > R2_ERROR_BYTES) throw new Error('Cloudflare object error response exceeded its byte limit');
+      controller.enqueue(chunk);
+    },
+  }));
+  const value: unknown = await new Response(bounded).json().catch(() => null);
+  const result = z.object({ errors: z.tuple([z.object({ code: z.literal(R2_NO_SUCH_KEY) })]) }).safeParse(value);
+  return result.success;
+}
+
+export class CloudflareObjectMissing extends ObjectReadError {}
 /** Required backup objects must exist; a missing source is a failed backup. */
 export function cloudflareBlobReader(
   options: CloudflareOptions & OperatorObjectOptions,
 ): (key: string, readScope?: object) => Promise<ReadableStream> {
   const store = cloudflareObjectStore(options);
   return async (key, readScope) => {
-    const body = await store.get(key, readScope);
-    if (body === null) throw new ObjectReadError(`Cloudflare object read failed for ${key} (HTTP 404); retry the backup after resolving the source failure`, { transient: false });
+    const body = await store.get(key, readScope, 'confirm-object');
+    if (body === null) throw new CloudflareObjectMissing(`Cloudflare object read failed for ${key} (HTTP 404); retry the backup after resolving the source failure`, { transient: false });
     return body;
   };
 }

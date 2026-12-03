@@ -367,14 +367,14 @@ export function cloudflareProducerPorts(
         const object = await source.get(sourceKey);
         if (object === null) return { status: 'missing' as const };
         // A source whose size is not the size its row records is refused before a byte of it is written.
-        if (signal.aborted || object.size !== expected.bytes) {
+        if (signal.aborted || (expected.bytes !== null && object.size !== expected.bytes)) {
           await discardStoredBody(object.body);
           if (signal.aborted) return { status: 'error' as const, failure: failure('transport', null, true) };
           return { status: 'error' as const, failure: failure('provider', null, false) };
         }
-        const metered = streamStoredObject(object.body, expected.bytes, signal, expected.sha256 === null);
+        const metered = streamStoredObject(object.body, object.size, signal, expected.sha256 === null);
         // R2 takes a stream only of a declared length, so on the Worker runtime the copy is declared at its size.
-        const body = typeof FixedLengthStream === 'function' ? metered.stream.pipeThrough(new FixedLengthStream(expected.bytes)) : metered.stream;
+        const body = typeof FixedLengthStream === 'function' ? metered.stream.pipeThrough(new FixedLengthStream(object.size)) : metered.stream;
         try {
           const options = expected.sha256 === null
             ? { httpMetadata: { contentType: 'application/octet-stream' } }
@@ -382,7 +382,7 @@ export function cloudflareProducerPorts(
             : { httpMetadata: { contentType: 'application/octet-stream' }, sha256: expected.sha256 };
           const written = await bucket.put(stagingPath(prefix, STAGING_OBJECTS_DIRECTORY, key), body, options);
           const held = metered.result();
-          if (held.overrun || !held.finished || held.bytes !== expected.bytes || written === null || written.size !== expected.bytes) {
+          if (held.overrun || !held.finished || held.bytes !== object.size || written === null || written.size !== object.size) {
             return { status: 'error' as const, failure: failure('provider', null, false) };
           }
           return { status: 'copied' as const, sha256: expected.sha256 ?? held.sha256!, bytes: held.bytes };

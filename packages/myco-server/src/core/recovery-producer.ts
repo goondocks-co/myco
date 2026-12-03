@@ -11,6 +11,7 @@
  * ports are the only way out to a provider or a store, which is what makes the machine testable without one. A port
  * answers classified facts and never text, so no provider message, URL or exception can reach a status or a log.
  */
+import { classifyRecoveryAbsence, matchesInventoryObject, recordMissingRecoveryObject, type InventoryObject, type RecoveryOmission } from './recovery-objects.js';
 import { emit } from '../telemetry.js';
 import { discardStoredBody, streamStoredObject, type StoredObjectHash, type StoredObjectStream } from './stored-object.js';
 import type { ErrorClass } from './adapters.js';
@@ -18,7 +19,7 @@ import {
   STAGING_FORMAT, STAGING_MANIFEST_FILE, STAGING_SCHEMA_FILE, STAGING_SQL_FILE, stagingPath, type RecoveryStagingManifest,
 } from './recovery-staging.js';
 import {
-  continueInventory, newInventoryProgress, Stalled, within, type InventoryObject, type InventoryProgress,
+  continueInventory, newInventoryProgress, Stalled, within, type InventoryProgress,
   type InventoryRefusal, type SavedDigest,
 } from './recovery-inventory.js';
 import {
@@ -134,17 +135,11 @@ export interface AttemptPart { part: number; bytes: number; sha256: string; etag
 export interface UnsettledExport { attempt: number; requestedAt: number; answeredAt: number | null; bookmark: string | null }
 
 /** One object the staged export's own rows name, and what a staged copy of it records. */
-export interface AttemptObject {
-  /** The key an artifact stores the object under, which is the key the source rows name. */
-  key: string;
-  /** The key the source store holds the object's bytes under, as the source rows name it (`core/blob-objects.ts`). */
-  source: string;
-  bytes: number;
-  /** The digest the source rows record, or null where a row records none. */
-  sha256: string | null;
+export interface AttemptObject extends InventoryObject {
   /** The digest the staged copy's own bytes hashed to, once it is staged. */
   stagedSha256: string | null;
   stagedBytes: number | null;
+  omission?: RecoveryOmission['reason'];
 }
 
 /** The durable store an attempt advances in; the hosted target backs this with its own checkpoint SQL. */
@@ -162,11 +157,13 @@ export interface AttemptCheckpoint {
   recordInventory(id: number, progress: InventoryProgress, objects: readonly InventoryObject[]): void;
   /** Objects the inventory registered whose copy is not staged yet, in the order they were registered. */
   pendingObjects(id: number, limit: number): AttemptObject[];
+  /** Records why one named object could not be copied. */
+  recordOmitted(id: number, omission: RecoveryOmission): void;
   /** Records one staged object copy, by the digest and size its own staged bytes answered. */
   recordCopied(id: number, key: string, staged: { sha256: string; bytes: number }): void;
   /** Every object the inventory registered, staged or not. */
   objects(id: number): AttemptObject[];
-  objectCounts(id: number): { registered: number; staged: number };
+  objectCounts(id: number): { registered: number; staged: number; omitted?: number };
   /**
    * The most recent attempt's export whose end no answer has shown (`exportRequestedAt` set), whatever that attempt's
    * stage, or null where every export requested has been seen to end.
@@ -248,7 +245,8 @@ export interface ProducerPorts {
    * the signal aborts, the port stops streaming and releases what it holds; a store write that cannot be cancelled
    * may still land, and a later copy of the same key replaces it.
    */
-  copyObject(prefix: string, object: { key: string; source: string }, expected: { bytes: number; sha256: string | null }, signal: AbortSignal): Promise<CopyAnswer>;
+  copyObject(prefix: string, object: { key: string; source: string }, expected: Pick<InventoryObject, 'bytes' | 'sha256'>, signal: AbortSignal): Promise<CopyAnswer>;
+  restoreFailed?(objectKey: string): Promise<boolean>;
   /** Write the staging manifest and the captured schema. */
   writeStagingFile(prefix: string, name: string, body: string, signal?: AbortSignal): Promise<void>;
   /** Read back a staging file this attempt published, or null where the staging holds none. */
@@ -372,7 +370,7 @@ export type ProducerRefusal =
   | 'backup_disabled'
   | 'download_unranged' | 'download_changed' | 'download_lost' | 'staging_unreconciled'
   | 'staging_changed' | 'inventory_disagrees' | 'inventory_unreadable' | 'inventory_oversize'
-  | 'object_missing' | 'object_changed' | 'copy_stalled' | 'staging_incomplete'
+  | 'inventory_changed' | 'object_missing' | 'object_changed' | 'copy_stalled' | 'staging_incomplete'
   | 'schema_disagrees' | 'producer_stalled' | 'internal';
 
 /** What the inventory pass's own refusals mean in the producer's closed set. */
@@ -886,11 +884,16 @@ async function copyStage(
     if (left(now) <= 0) return stalled(now);
     if (now - started >= limits.stepMs) break;
     const object = pending[0]!;
-    let answer: CopyAnswer;
+    let copy: { answer: CopyAnswer; absence: Awaited<ReturnType<typeof classifyRecoveryAbsence>> };
     state = operation(checkpoint, state, ports, 'copy');
     try {
-      answer = await within(
-        (signal) => ports.copyObject(state.prefix, { key: object.key, source: object.source }, { bytes: object.bytes, sha256: object.sha256 }, signal),
+      copy = await within(
+        async (signal) => {
+          const answer = await ports.copyObject(state.prefix, { key: object.key, source: object.source }, object, signal);
+          const absence = answer.status === 'missing' && !signal.aborted
+            ? await classifyRecoveryAbsence(object.key, ports.restoreFailed) : null;
+          return { answer, absence };
+        },
         Math.min(limits.objectMs, left(now)), ports.now,
       );
     } catch (error) {
@@ -899,22 +902,28 @@ async function copyStage(
       if (left(at) <= 0) return stalled(at);
       throw new TransientProducerFailure({ cause: 'transport', status: null, transient: true });
     }
+    const { answer, absence } = copy;
     if (answer.status === 'missing') {
-      return failAttempt(state, checkpoint, ports, 'object_missing', { bytes: object.bytes });
+      if (absence === null) return failAttempt(state, checkpoint, ports, 'object_missing');
+      const omission = { key: object.key, reason: absence };
+      checkpoint.recordOmitted(state.id, omission);
+      recordMissingRecoveryObject(omission);
+      progressed = true;
+      continue;
     }
     if (answer.status === 'error') {
       if (answer.failure.transient) throw new TransientProducerFailure(answer.failure);
       return failAttempt(state, checkpoint, ports, COPY_REFUSAL[answer.failure.cause], { status: answer.failure.status ?? 0 });
     }
     // A staged copy answers for itself: its size, and the digest the source recorded wherever it recorded one.
-    if (answer.bytes !== object.bytes || (object.sha256 !== null && answer.sha256 !== object.sha256)) {
-      return failAttempt(state, checkpoint, ports, 'object_changed', { staged: answer.bytes, expected: object.bytes });
+    if (!matchesInventoryObject(object, answer)) {
+      return failAttempt(state, checkpoint, ports, 'object_changed', { staged: answer.bytes, ...(object.bytes === null ? {} : { expected: object.bytes }) });
     }
     checkpoint.recordCopied(state.id, object.key, { sha256: answer.sha256, bytes: answer.bytes });
     progressed = true;
   }
   const counts = checkpoint.objectCounts(state.id);
-  if (counts.staged < counts.registered) {
+  if (counts.staged + (counts.omitted ?? 0) < counts.registered) {
     return { attempt: state.id, stage: 'copy', progressed, nextInMs: 0, sourcePaused: false };
   }
   return await completeStaging(state, checkpoint, ports, limits);
@@ -949,6 +958,7 @@ function completeStagingManifest(input: {
   database: { sha256: string; bytes: number };
   bookmark: string | null;
   objects: readonly { key: string; bytes: number; sha256: string }[];
+  uncopiedObjects?: RecoveryOmission[];
 }): RecoveryStagingManifest {
   return {
     format: STAGING_FORMAT,
@@ -961,6 +971,7 @@ function completeStagingManifest(input: {
     ...(input.bookmark === null ? {} : { exportBookmark: input.bookmark }),
     configuration: input.admitted.configuration,
     credentialsRequired: input.admitted.credentialsRequired,
+    ...(input.uncopiedObjects === undefined ? {} : { uncopiedObjects: input.uncopiedObjects }),
     objects: [...input.objects].sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0)),
   };
 }
@@ -988,7 +999,7 @@ async function completeStaging(
 ): Promise<ContinuationReport> {
   state = operation(checkpoint, state, ports, 'manifest');
   const objects = checkpoint.objects(state.id);
-  const unstaged = objects.filter((object) => object.stagedSha256 === null);
+  const unstaged = objects.filter(object => object.omission === undefined && (object.stagedSha256 === null || object.stagedBytes === null));
   if (unstaged.length > 0) return failAttempt(state, checkpoint, ports, 'staging_incomplete', { unstaged: unstaged.length });
   if (state.databaseSha256 === null || state.databaseBytes === null) {
     return failAttempt(state, checkpoint, ports, 'staging_incomplete', { database: false });
@@ -1043,11 +1054,12 @@ async function completeStaging(
  */
 export async function reconcileUnconfirmed(
   state: AttemptState, checkpoint: AttemptCheckpoint, ports: ProducerPorts, limits: ProducerLimits = PRODUCER_LIMITS,
+  options?: { legacyReceipt: boolean },
 ): Promise<AttemptStage> {
   if (state.stage !== 'unconfirmed' || state.completedAt === null || state.databaseBytes === null) return state.stage;
   const objects = checkpoint.objects(state.id);
-  if (objects.some((object) => object.stagedSha256 === null)) return state.stage;
-  const expected = expectedManifest(state, objects);
+  if (objects.some(object => object.omission === undefined && (object.stagedSha256 === null || object.stagedBytes === null))) return state.stage;
+  const expected = expectedManifest(state, objects, options);
   if (expected === null) return state.stage;
   const read = await readPublished(state, ports, limits);
   if (read.status === 'unreadable' || read.body !== expected(state.completedAt)) return state.stage;
@@ -1072,7 +1084,7 @@ async function readPublished(
  * owner holds: the admission it recorded, the export fingerprint and the staged objects it verified. What a staging
  * holds is compared with this, and never contributes to it. Null where the checkpoint holds no admission.
  */
-function expectedManifest(state: AttemptState, objects: readonly AttemptObject[]): ((completedAt: number) => string) | null {
+function expectedManifest(state: AttemptState, objects: readonly AttemptObject[], options?: { legacyReceipt: boolean }): ((completedAt: number) => string) | null {
   const admission = state.admission ?? null;
   if (admission === null || state.databaseSha256 === null || state.databaseBytes === null) return null;
   const database = { sha256: state.databaseSha256, bytes: state.databaseBytes };
@@ -1081,7 +1093,10 @@ function expectedManifest(state: AttemptState, objects: readonly AttemptObject[]
     completedAt,
     database,
     bookmark: state.bookmark,
-    objects: objects.map((object) => ({ key: object.key, bytes: object.stagedBytes ?? object.bytes, sha256: object.stagedSha256! })),
+    objects: objects.flatMap(object => object.omission === undefined
+      ? [{ key: object.key, bytes: object.stagedBytes!, sha256: object.stagedSha256! }] : []),
+    uncopiedObjects: options?.legacyReceipt ? undefined : objects.flatMap(object => object.omission === undefined ? [] : [{ key: object.key, reason: object.omission }])
+      .sort((left, right) => left.key < right.key ? -1 : 1),
   }), null, 2);
 }
 
@@ -1278,7 +1293,7 @@ export interface RecoveryProducerStatus {
   staged: {
     prefix: string; sqlBytes: number | null; downloadedBytes: number; parts: number;
     /** The objects the export's own rows registered, and how many of them have a verified staged copy. */
-    objects: { registered: number; staged: number };
+    objects: { registered: number; staged: number; omitted?: number };
   } | null;
   export: {
     /** An advancing attempt whose latest provider answer says its export runs. */

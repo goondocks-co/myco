@@ -139,6 +139,7 @@ const PRODUCER_FAILURE_WORDS: Readonly<Record<string, string>> = {
   inventory_disagrees: 'what it saved does not match the export',
   inventory_unreadable: 'what it saved could not be listed',
   inventory_oversize: 'the export is larger than it can hold',
+  inventory_changed: 'the backup file list changed with a server update',
   object_missing: 'a stored file was missing',
   object_changed: 'a stored file changed while it copied',
   copy_stalled: 'copying stopped making progress',

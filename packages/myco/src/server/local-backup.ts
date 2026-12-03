@@ -6,6 +6,7 @@ import { configureSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
 import { acquireRecoveryHold, openRecoveryHold, readRecoveryHold, releaseOperatorHold } from '@myco-server-worker/db/recovery/holds.js';
+import { restoreUploadFailed } from '@myco-server-worker/db/recovery/restore-jobs.js';
 import { LOCAL_SECRET_NAMES, readLocalRecord, resolveLocalPaths, type LocalDeploymentPaths } from './local.js';
 import { LocalVolume } from './local-volume.js';
 import { createRecoveryBundle, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy } from './recovery-bundle.js';
@@ -77,10 +78,10 @@ export async function backupLocalDeployment(options: {
       if (JSON.stringify(before) !== JSON.stringify(configuration(paths))) throw new Error('Deployment configuration changed during its snapshot; retry');
       return { configuration: before, credentialsRequired: [...LOCAL_SECRET_NAMES] };
     },
-    blob: async (blob) => {
-      const held = await source.get(blob.source);
-      if (held === null) throw new Error(`source Deployment is missing blob ${blob.key}`);
-      return held.body;
+    blob: async (blob) => (await source.get(blob.source))?.body ?? null,
+    restoreFailed: async (key) => {
+      const db = new Database(paths.databasePath, { readonly: true, create: false });
+      try { return await restoreUploadFailed(sqliteRelationalStore(db), key); } finally { db.close(); }
     },
   }, options.report, options.retry));
 }

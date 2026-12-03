@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { BLOB_REFERENCES, BUNDLE_REFERENCES, blobReferenceColumn, kindFilter, type BlobRef, type BlobReference } from '../../core/blob-references.js';
+import { REGISTERED_BLOB_OBJECTS, blobReferenceColumn, kindFilter, type BlobRef, type BlobReference } from '../../core/blob-references.js';
 import { read, readSet } from '../index.js';
 
 /** SQL true when a row of `ref` names blob `key` in Project `project`; both are SQL expressions in the enclosing statement. */
@@ -9,11 +9,11 @@ function referenceHolds(ref: Omit<BlobReference, 'sinceSchema'>, project: string
 
 /** SQL true when any row in the catalogue names blob `key` in Project `project`. Each check is scoped to `project`; a row in another Project does not hold the key. */
 export const blobHeld = (project: string, key: string): string =>
-  BLOB_REFERENCES.map((ref) => referenceHolds(ref, project, key)).join(' OR ');
+  REGISTERED_BLOB_OBJECTS.blobHolders.map((ref) => referenceHolds(ref, project, key)).join(' OR ');
 
 /** SQL true when a retained event names the bundle in its Project. */
 export function bundleHeld(project: string, id: string): string {
-  return BUNDLE_REFERENCES.map(ref => referenceHolds(ref, project, id)).join(' OR ');
+  return REGISTERED_BLOB_OBJECTS.bundleHolders.map(ref => referenceHolds(ref, project, id)).join(' OR ');
 }
 
 /**

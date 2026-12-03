@@ -1,3 +1,4 @@
+import { LEGACY_CONTACT_EXPORT_PREFIX } from '../../core/recovery-objects.js';
 import type { BlobStore, ContentStore, RelationalStore } from '../../core/adapters.js';
 import { CONTACT_THROTTLE_MS } from '../../constants.js';
 import { emit, classify } from '../../telemetry.js';
@@ -77,7 +78,6 @@ const clearRunnerObservation = write<[runner: string]>({ name: 'runners.clearObs
 export const runnerContactInvalidations = (runnerId: string): readonly Bound[] => [clearRunnerContact.bind(runnerId), clearRunnerObservation.bind(runnerId)];
 
 const EXPORT_FORMAT = 'myco-legacy-worker-contacts/1';
-const EXPORT_PREFIX = 'exports/legacy-worker-contacts/';
 
 interface LegacyContactRow extends WorkerContactRow { updated_at: number; last_claim_at: number | null }
 
@@ -101,7 +101,7 @@ const deleteExported = write<[keys: string, now: number, key: string], { credent
 async function exportContacts(blobs: BlobStore, contacts: readonly LegacyContactRow[], now: number): Promise<{ key: string; digest: string } | null> {
   const body = JSON.stringify({ format: EXPORT_FORMAT, exportedAt: now, contacts });
   const digest = await sha256Hex(body);
-  const key = `${EXPORT_PREFIX}${digest}.json`;
+  const key = `${LEGACY_CONTACT_EXPORT_PREFIX}${digest}.json`;
   const bytes = new TextEncoder().encode(body);
   await blobs.put(key, new Response(bytes).body, { httpMetadata: { contentType: 'application/json' } });
   const stored = await blobs.head(key);
