@@ -1,6 +1,7 @@
 import type { RelationalStore } from './adapters.js';
 import { guardedStore } from '../db/kernel/guarded-store.js';
 import { readTombstoneFrontier, tombstoneFrontier, tombstonesUnmoved } from '../db/recovery/restore-guards.js';
+import { redactSessionReferences, referencedSessions } from '../db/sessions/deletion-references.js';
 import { tombstonedAmong } from '../db/sessions/tombstones.js';
 import { referencedBlobsOf } from './object-release.js';
 import { unregisteredAmong } from '../db/storage/release-queue.js';
@@ -96,11 +97,10 @@ function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: ReadonlySet
         return true;
       }
       if ((REMOVED_SESSION_TABLES.has(table) && removed) || deletedTranscripts.has(identity(row.project_id, row.transcript_id))) return false;
-      if (table === 'raw_resources') {
-        if (row.kind === 'transcript' && deletedTranscripts.has(identity(row.project_id, row.resource_id))) return false;
-        if (row.kind === 'event' && deletedEvents.has(identity(row.project_id, row.resource_id))) return false;
-      }
       return true;
+    }).map(row => {
+      redactSessionReferences(table, row, session => deleted.has(identity(row.project_id, session)));
+      return row;
     }));
   }
 }
@@ -119,26 +119,41 @@ function blobsNamed(tables: Map<string, Row[]>): Set<string> {
 export function excludeDeletedSnapshotRows(snapshot: ReadonlyMap<string, readonly Row[]>): ReadonlyMap<string, readonly Row[]> {
   const deleted = new Set((snapshot.get('session_tombstones') ?? []).map(row => identity(row.project_id, row.session_id)));
   if (deleted.size === 0) return snapshot;
-  const tables = new Map<string, Row[]>([...snapshot].map(([table, rows]) => [table, [...rows]]));
+  const tables = new Map([...snapshot].map(([table, rows]) => [table, rows.map(row => ({ ...row }))]));
+  excludeDeletedRows(tables, deleted);
+  return tables;
+}
+
+function excludeDeletedRows(tables: Map<string, Row[]>, deleted: ReadonlySet<string>): void {
   const before = blobsNamed(tables);
   dropDeletedSessionRows(tables, deleted);
   const after = blobsNamed(tables);
-  tables.set('blobs', (tables.get('blobs') ?? []).filter(row => { const held = identity(row.project_id, row.key); return !before.has(held) || after.has(held); }));
-  return tables;
+  const discarded = (project: unknown, key: unknown) => {
+    const held = identity(project, key);
+    return before.has(held) && !after.has(held);
+  };
+  tables.set('blobs', (tables.get('blobs') ?? []).filter(row => !discarded(row.project_id, row.key)));
+  if (tables.has('raw_resources')) tables.set('raw_resources', tables.get('raw_resources')!.filter(row =>
+    row.kind !== 'blob' || !discarded(row.project_id, row.resource_id)));
 }
 
 /** Excludes deleted session content before object closure and document planning. */
 export async function excludeDeletedRestoreRows(db: RelationalStore, tables: Map<string, Row[]>): Promise<RelationalStore> {
   const guarded = await restoreDeletionGuard(db);
   const sessions = new Map<string, Set<string>>();
-  for (const rows of tables.values()) for (const row of rows) {
-    if (typeof row.project_id === 'string' && typeof row.session_id === 'string') {
-      sessions.set(row.project_id, (sessions.get(row.project_id) ?? new Set()).add(row.session_id));
-    }
+  for (const [table, rows] of tables) for (const row of rows) {
+    const project = row.project_id;
+    if (typeof project !== 'string') continue;
+    const refs = referencedSessions(table, row);
+    if (typeof row.session_id === 'string') refs.push(row.session_id);
+    if (refs.length === 0) continue;
+    const ids = sessions.get(project) ?? new Set<string>();
+    for (const id of refs) ids.add(id);
+    sessions.set(project, ids);
   }
   const deleted = new Set((tables.get('session_tombstones') ?? []).map(row => identity(row.project_id, row.session_id)));
   for (const [project, ids] of sessions) for (const id of await tombstonedAmong(db, project, [...ids])) deleted.add(identity(project, id));
-  dropDeletedSessionRows(tables, deleted);
+  if (deleted.size > 0) excludeDeletedRows(tables, deleted);
   const required = new Set([...tables].flatMap(([table, rows]) => table === 'blobs' ? [] : rows.flatMap(row => restoreBlobReferences(table, row)))
     .map(pair => identity(pair.projectId, pair.key)));
   tables.set('blobs', (tables.get('blobs') ?? []).filter(row => required.has(identity(row.project_id, row.key))));

@@ -175,7 +175,15 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     table: 'raw_resources', owner: 'db/storage', key: ['project_id', 'kind', 'resource_id', 'reference_id'],
     nature: 'primary', scope: { kind: 'project' },
     export: { kind: 'carry', apply: { write: 'insert', paced: true } },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'indirect', question: 'Add a deletion phase, or keep the transcript and blob lifecycle as the handler?' }] },
+    parents: [
+      { parent: 'transcripts', join: { project_id: 'project_id', resource_id: 'transcript_id' }, where: { kind: 'transcript' }, tombstoneFilter: true },
+      { parent: 'events', join: { project_id: 'project_id', resource_id: 'event_id' }, where: { kind: 'event' }, tombstoneFilter: true },
+    ],
+    sessionDeletion: { kind: 'actions', actions: [
+      { kind: 'trigger', follows: ['transcripts', 'transcript_segments', 'blobs'] },
+      { kind: 'withParent', parent: 'events', join: { project_id: 'project_id', resource_id: 'event_id' }, where: { kind: 'event' }, write: 'eventRawResources' },
+      { kind: 'keep', reason: 'Blob provenance belongs to the Project registration. It remains until that registration is released.' },
+    ] },
   },
   {
     table: 'registered_content_proofs', owner: 'db/storage', key: ['project_id', 'source_kind', 'source_id', 'key'],

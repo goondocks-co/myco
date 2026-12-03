@@ -10,7 +10,8 @@
  */
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
-import { requestReread, rereadJob, type RereadJob, type RereadSelector } from '../db/documents/reread.js';
+import { REREAD_SESSION_DELETED, requestReread, rereadJob, type RereadJob, type RereadSelector } from '../db/documents/reread.js';
+import { refused } from '../db/index.js';
 import { parserFor } from '../ingest/parsers/registry.js';
 import { emit } from '../telemetry.js';
 import { badRequest, notFound, ok, readJsonObject, resolveProjectScope } from './scope.js';
@@ -40,7 +41,12 @@ export async function handleRereadTranscripts(env: ServerEnv, ctx: OwnerContext)
     if (scope === null) return notFound();
     selector.projectId = scope.projectId;
   }
-  const job = await requestReread(env.db, selector, ctx.member.id, ctx.now);
+  let job;
+  try { job = await requestReread(env.db, selector, ctx.member.id, ctx.now); }
+  catch (error) {
+    if (refused(error, REREAD_SESSION_DELETED)) return notFound();
+    throw error;
+  }
   emit({ kind: 'transcripts_reread_requested', actor: ctx.member.id, job: job.id });
   try { await env.wake?.(); } catch { /* the clock's floor still wakes the Deployment */ }
   return Response.json(rereadBody(job), { status: 202 });

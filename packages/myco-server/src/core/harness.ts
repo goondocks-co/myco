@@ -232,6 +232,7 @@ interface StoredSpec {
   timeoutSeconds: number;
   params?: Record<string, string>;
   pulledKey?: string;
+  sessionDeleted?: true;
   options?: DispatchOptions;
 }
 
@@ -269,6 +270,8 @@ function storedSpecOf(spec: LaunchSpec): StoredSpec {
 export const STALE_CREDENTIAL_REFUSAL = 'this run is dispatched under another credential';
 
 /** How a queued row whose launch spec cannot be read is failed. */
+const DISPATCH_SESSION_DELETED = 'session_tombstoned';
+
 export const NO_LAUNCH_ERROR = 'the queued dispatch carries no launch';
 
 /** How many queued runs one drain considers; the next wake continues. */
@@ -463,6 +466,10 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
     let stored: StoredSpec;
     try { stored = JSON.parse(queued.dispatchSpec) as StoredSpec; } catch {
       await endQueuedRun(env, scope, queued, now, { failed: NO_LAUNCH_ERROR, errorCode: 'task_start_failed' });
+      continue;
+    }
+    if (stored.sessionDeleted === true) {
+      await endQueuedRun(env, scope, queued, now, { skipped: DISPATCH_SESSION_DELETED });
       continue;
     }
     const prepared = await prepareDispatch(env, queued.task, queued.projectId, { curationPreview: queued.task === CURATION_TASK && (await getRun(env.db, scope, queued.id))?.dryRun === 1 });
@@ -994,6 +1001,7 @@ export async function claimNextRun(
     await skipCandidate(candidate, skip);
     return claimNextRun(env, worker);
   };
+  if (stored?.sessionDeleted === true) return skipRefused(DISPATCH_SESSION_DELETED);
   const retry = candidate.fallbackRetry;
   const pulledKey = stored?.pulledKey;
   const stage = retry === undefined || pulledKey === undefined ? undefined : pulledStages().find(stage => stage.task === candidate.task);

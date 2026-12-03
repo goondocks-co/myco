@@ -2,7 +2,7 @@ import type { ProjectionName } from './projections/catchup.js';
 import type { SessionDeletionTable } from './table-declarations.js';
 
 export type OwnedRestorerName = 'agentState' | 'runBody' | 'attempt' | 'extractionAck' | 'transcriptSegment' | 'sessionArtifact' | 'transcript';
-export type BeforeWriteName = 'tagsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions';
+export type BeforeWriteName = 'tagsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions' | 'eventRawResources';
 export type RoundTripCaseName = never;
 
 /** The two store shapes a Deployment runs on. */
@@ -123,13 +123,29 @@ export type ExportDisposition<CaseName extends string = RoundTripCaseName> = Exp
 );
 
 // Session deletion
+export interface SessionReference {
+  column: string;
+  path?: string;
+  /** A stored subject can embed the session after a fixed namespace prefix. */
+  prefix?: string;
+  where?: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface PagedSessionRedaction {
+  kind: 'redactReferences';
+  reference: SessionReference;
+  /** Clear these fields alongside the matched reference. */
+  also?: readonly { column: string; path?: string; value?: true }[];
+}
+
 export type SessionDeletionAction =
   /** Paged and removed in its own phase; the order is `SESSION_DELETION_ORDER`. The route is the table's scope route. */
-  | { kind: 'phase'; key: readonly string[]; before?: BeforeWriteName; generation?: string; pageOrder?: string }
+  | { kind: 'phase'; key: readonly string[]; before?: BeforeWriteName | readonly BeforeWriteName[]; generation?: string; pageOrder?: string }
   /** Removed in the commit of another table's page, through a declared edge. */
   | { kind: 'withParent'; parent: string; join: Readonly<Record<string, string>>; where?: Readonly<Record<string, string>>; write: BeforeWriteName }
   /** Columns set to null (or a mask) on surviving rows. */
   | { kind: 'redact'; columns: Readonly<Record<string, null | 0 | 1>>; at: 'acceptance' | { with: BeforeWriteName } }
+  | PagedSessionRedaction
   /** Maintained by triggers on the listed source tables. */
   | { kind: 'trigger'; follows: readonly string[] }
   /** Reconciled later by a named job; the deletion's completion makes no claim about it. */

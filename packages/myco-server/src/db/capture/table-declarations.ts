@@ -25,13 +25,13 @@ export const CAPTURE_TABLES: readonly TableDeclaration[] = [
     objects: [{ column: 'blob_key', source: 'captureLog', onMissing: 'report', sinceSchema: 75, family: 'blob', held: 'row', order: 3 }],
     recovery: { checks: ['archiveLocator'] },
     export: { kind: 'carry', apply: { write: 'insert', paced: true } },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'event_id'], before: 'eventOmissions' }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'event_id'], before: ['eventOmissions', 'eventRawResources'] }] },
   },
   {
     table: 'knowledge_git_provenance', owner: 'db/capture', key: ['id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
     export: { kind: 'carry', apply: { write: 'emptyOnly' } },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'keep', question: 'Delete raw Git observations with the session, or keep them as independent evidence?' }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'id'] }] },
   },
   {
     table: 'prompt_identity_conflicts', owner: 'db/schema-v91.ts', key: ['project_id', 'session_id', 'prompt_id', 'source_key', 'source_thread', 'source_record'],
@@ -44,8 +44,8 @@ export const CAPTURE_TABLES: readonly TableDeclaration[] = [
     nature: 'primary', scope: { kind: 'project' },
     sessionReferences: [
       { column: 'session_id', handled: { kind: 'redact', columns: { title: null, summary: null, titled_at: null, titled_by: null, parent_session_id: null, parent_reason: null, launch_parent_session_id: null }, at: 'acceptance' } },
-      { column: 'parent_session_id', handled: { kind: 'keep', reason: 'Other sessions retain their recorded parent.' } },
-      { column: 'launch_parent_session_id', handled: { kind: 'keep', reason: 'Other sessions retain their recorded launch parent.' } },
+      { column: 'parent_session_id', handled: { kind: 'redactReferences', reference: { column: 'parent_session_id' }, also: [{ column: 'parent_reason' }] } },
+      { column: 'launch_parent_session_id', handled: { kind: 'redactReferences', reference: { column: 'launch_parent_session_id' } } },
     ],
     export: { kind: 'carry', apply: { write: 'session' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'redact', columns: { title: null, summary: null, titled_at: null, titled_by: null, parent_session_id: null, parent_reason: null, launch_parent_session_id: null }, at: 'acceptance' }] },

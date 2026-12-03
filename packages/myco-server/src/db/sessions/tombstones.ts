@@ -38,7 +38,7 @@ const clearDeletedParents = write<[project: string, sessions: string]>({ name: '
       AND (parent_session_id IS NOT NULL OR parent_reason IS NOT NULL OR launch_parent_session_id IS NOT NULL)
       AND EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id=sessions.project_id AND t.session_id=sessions.session_id)` });
 
-/** What the session says of itself, cleared: a surviving session that names it as a parent keeps that reference. */
+/** The deleted session's own display facts and parent links, cleared at acceptance. */
 export const sessionFactsCleared = (projectId: string, sessionId: string): Bound[] => [
   clearOwnFacts.bind(projectId, sessionId),
   clearDeletedParents.bind(projectId, JSON.stringify([sessionId])),

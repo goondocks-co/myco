@@ -2,7 +2,7 @@ import type { ErrorClassifier, RelationalStore } from '../../core/adapters.js';
 import type { BlobRef } from '../../core/blob-references.js';
 import { assertion, commitNamed, first, read, readSet, refusalCode, refused, rows, write } from '../index.js';
 import { RELEASE_PAGE, HOLD_OPEN, decideRecordedBlobs } from '../storage/release-queue.js';
-import { DELETION_PAGE, DELETION_PHASES, RESERVATION_CUTOFF, type DeletionPhase, type RecordedCandidate } from './deletion-phases.js';
+import { DELETION_PAGE, DELETION_PHASES, RESERVATION_CUTOFF, rawResourcesRemain, type DeletionPhase, type RecordedCandidate } from './deletion-phases.js';
 import { sessionFactsCleared, sessionPresent } from './tombstones.js';
 import { classify, emit } from '../../telemetry.js';
 
@@ -149,7 +149,7 @@ const restartPhases = write<[phase: string, at: number, project: string, session
   "UPDATE session_deletion_jobs SET phase=?1,updated_at=?2,failure=NULL,failed_at=NULL,revision=revision+1 WHERE project_id=?3 AND session_id=?4 AND revision=?5 AND state='running'" });
 const finish = write<[at: number, project: string, session: string, revision: number], { finished: number }>({ name: 'deletion.finish', sql:
   `UPDATE session_deletion_jobs SET state='complete',phase='complete',completed_at=?1,updated_at=?1,failure=NULL,failed_at=NULL,revision=revision+1
-    WHERE project_id=?2 AND session_id=?3 AND revision=?4 AND state='running' AND NOT (${DELETION_PHASES.map(phase => phase.remainingTerm('?2', '?3')).join(' OR ')})
+    WHERE project_id=?2 AND session_id=?3 AND revision=?4 AND state='running' AND NOT (${DELETION_PHASES.map(phase => phase.remainingTerm('?2', '?3')).join(' OR ')} OR ${rawResourcesRemain('?2', '?3')})
     RETURNING 1 AS finished` });
 
 const recordFailure = write<[failure: string, at: number, project: string, session: string]>({ name: 'deletion.recordFailure', sql:
@@ -186,7 +186,9 @@ async function stepDeletion(db: RelationalStore, job: HeldJob, now: number): Pro
   let phase = DELETION_PHASES[cursor];
   let page: readonly Record<string, string | number>[] = [];
   for (let scanned = 0; phase !== undefined && scanned < EMPTY_PHASES_PER_STEP; scanned += 1) {
-    [page] = await readSet(db, phase.page.bind(project, session, DELETION_PAGE));
+    const matches = await readSet(db, ...phase.pages.map(query => query.bind(project, session, DELETION_PAGE)));
+    page = matches.length === 1 ? matches[0]! :
+      [...new Map(matches.flat().map(row => [JSON.stringify(Object.values(row)), row])).values()].slice(0, DELETION_PAGE);
     if (page.length > 0) break;
     cursor += 1;
     phase = DELETION_PHASES[cursor];
@@ -195,6 +197,7 @@ async function stepDeletion(db: RelationalStore, job: HeldJob, now: number): Pro
     : page.length === 0 ? phase.name
     : page.length === DELETION_PAGE ? phase.name : DELETION_PHASES[cursor + 1]?.name ?? FINAL_PHASE;
   const statements = page.length === 0 || phase === undefined ? null : pageStatements(phase, page, session, now);
+  const removed = phase?.redacts ? 0 : page.length;
   try {
     const { recorded } = await commitNamed(db, {
       proceeds: proceeds.bind(project, session, now),
@@ -202,12 +205,13 @@ async function stepDeletion(db: RelationalStore, job: HeldJob, now: number): Pro
       before: statements?.before ?? [],
       recorded: statements?.recorded ?? [],
       removed: statements === null ? [] : [statements.removed],
-      advance: advance.bind(next, page.length, now, project, session, revision),
+      verified: statements?.after === undefined ? [] : [statements.after],
+      advance: advance.bind(next, removed, now, project, session, revision),
     });
     const candidates = CANDIDATES(recorded.map(result => result.results));
     const released = candidates.length === 0 ? 0 : await decideCandidates(db, candidates, now);
     if (released > 0) await rows(db, creditBlobs.bind(released, project, session));
-    return { ...still(next), removed: page.length, released };
+    return { ...still(next), removed, released };
   } catch (error) {
     if (refused(error, paused)) return { ...still(phaseName), revision, pausedBy: 'recovery_hold' };
     if (refused(error, moved)) return { ...still(phaseName), revision };

@@ -43,11 +43,18 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'agent_runs', owner: 'db/runs', key: ['project_id', 'id'],
     nature: 'primary', scope: { kind: 'project' },
-    sessionReferences: [{ column: 'session_ref', handled: { kind: 'unresolved', today: 'keep', question: 'Clear the run’s session reference, or keep it as run history?' } }],
+    sessionReferences: [{ column: 'session_ref', handled: { kind: 'redactReferences', reference: { column: 'session_ref' } } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_ref: 'session_id' } }],
     recovery: { transforms: [{ step: 'forkTenant', effect: 'fail', modes: ['fork'] }] },
     export: { kind: 'carry', apply: { write: 'insert', runRetention: true } },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'keep', question: 'Clear the run’s session reference, or keep it as run history?' }] },
+    sessionDeletion: { kind: 'actions', actions: [
+      { kind: 'keep', reason: 'The run history retains its status, timing and outcomes.' },
+      { kind: 'redactReferences', reference: { column: 'run_context', path: 'session_id' }, also: [{ column: 'run_context', path: 'assignment' }] },
+      { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'params.session_id' }, also: [{ column: 'dispatch_spec', path: 'sessionDeleted', value: true }] },
+      { kind: 'redactReferences', reference: { column: 'dispatch_spec', path: 'pulledKey', where: { task: ['extract-curate', 'turn-cards'] } }, also: [{ column: 'dispatch_spec', path: 'sessionDeleted', value: true }] },
+      { kind: 'redactReferences', reference: { column: 'subject', prefix: 'session:' } },
+      { kind: 'redactReferences', reference: { column: 'subject', prefix: 'cards:' } },
+    ] },
   },
   {
     table: 'agent_state', owner: 'db/runs', key: ['project_id', 'agent_id', 'key'],
@@ -152,7 +159,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores'], by: { kind: 'catchup', projection: 'work_history' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'keep', question: 'Delete the run output’s session membership, or keep it?' }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'Work history keeps the run and session identifiers for output counts. This row carries no session content.' }] },
   },
   {
     table: 'run_reads', owner: 'db/runs', key: ['project_id', 'run_id', 'session_id'],
@@ -212,19 +219,19 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'work_run_contribution', owner: 'db/runs/history-schema.ts', key: ['project_id', 'run_id'],
     nature: 'derived', scope: { kind: 'run', retire: 'keep' },
-    sessionReferences: [{ column: 'title_session', handled: { kind: 'unresolved', today: 'keep', question: 'Clear the title session from run history, or keep it?' } }],
+    sessionReferences: [{ column: 'title_session', handled: { kind: 'redactReferences', reference: { column: 'title_session' } } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', title_session: 'session_id' } }],
-    derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores'], by: { kind: 'catchup', projection: 'work_history' } },
+    derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores', 'session_tombstones'], by: { kind: 'catchup', projection: 'work_history' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'keep', question: 'Clear the title session from run history, or keep it?' }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The run’s work contribution retains historical counts.' }] },
   },
   {
     table: 'work_window_sessions', owner: 'db/runs/history-schema.ts', key: ['project_id', 'task', 'span_days', 'end_day', 'session_id'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores'], by: { kind: 'catchup', projection: 'work_history' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'keep', question: 'Delete the work window’s session membership, or keep it?' }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'Work history keeps the session identifier and its count in each aggregation window. This row carries no session content.' }] },
   },
   {
     table: 'work_window_totals', owner: 'db/runs/history-schema.ts', key: ['project_id', 'task', 'span_days', 'end_day'],

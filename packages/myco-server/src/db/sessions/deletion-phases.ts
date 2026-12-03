@@ -1,8 +1,9 @@
 import { BLOB_REFERENCES, blobReferenceColumn, kindFilter } from '../../core/blob-references.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { jsonKeys } from '../ddl.js';
-import { read, write, type Bound, type Statement } from '../index.js';
-import type { BeforeWriteName, SessionDeletionAction, SessionRoute } from '../table-declaration.js';
+import { assertion, read, refusalCode, write, type Bound, type Statement } from '../index.js';
+import type { BeforeWriteName, PagedSessionRedaction, SessionDeletionAction, SessionRoute } from '../table-declaration.js';
+import { referenceAssignments, referenceMatch, SESSION_REDACTIONS } from './deletion-references.js';
 import { SESSION_DELETION_ORDER, TABLE_DECLARATIONS } from '../table-declarations.js';
 
 /** Rows one deletion page removes from one table. */
@@ -13,6 +14,7 @@ export interface RecordedCandidate { project_id: string; key: string }
 
 type KeyRow = Record<string, string | number>;
 
+const deletionName = (table: string) => `deletion.${table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())}`;
 const SESSION_OWNED = 'r.session_id=?2';
 const JSON_COLUMN = (position: number) => `json_extract(value,'$[${position}]')`;
 const tags = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM tags WHERE (project_id,entity_kind,entity_id) IN
@@ -28,12 +30,37 @@ const servedItems = (name: string) => write<[keys: string]>({ name, sql: `DELETE
 const eventOmissions = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM storage_cleanup_omissions
   WHERE (project_id,resource_kind,resource_id) IN (SELECT ${JSON_COLUMN(0)},'event',${JSON_COLUMN(1)} FROM json_each(?1))` });
 
+const rawParents = (TABLE_DECLARATIONS.find(({ table }) => table === 'raw_resources')?.parents ?? [])
+  .flatMap(({ parent, join, where, tombstoneFilter }) => {
+    if (!tombstoneFilter) return [];
+    if (where?.kind === undefined) throw new Error(`Raw provenance under ${parent} needs a kind`);
+    return [{ parent, join, kind: where.kind }];
+  });
+const rawResourceKeys = (kind: string) => `kind='${kind}' AND (project_id,resource_id) IN
+  (SELECT ${JSON_COLUMN(0)},${JSON_COLUMN(1)} FROM json_each(?1))`;
+const eventRawResources = (name: string) => write<[keys: string]>({ name, sql:
+  `DELETE FROM raw_resources WHERE ${rawResourceKeys('event')}` });
+const rawReferencesRemain = refusalCode('deletion_raw_references_remain');
+const rawReferencesCleared = new Map<string, Statement<[keys: string], unknown, 'assertion'>>(rawParents.map(({ parent, kind }) => [parent,
+  assertion<[keys: string]>({ name: `deletion.verifyRaw${parent}`, refusal: rawReferencesRemain,
+    when: `NOT EXISTS (SELECT 1 FROM raw_resources WHERE ${rawResourceKeys(kind)})` }),
+] as const));
+
+export function rawResourcesRemain(project: string, session: string): string {
+  return rawParents.map(({ parent, join, kind }) => {
+    const linked = Object.entries(join).map(([column, source]) => `r.${column}=p.${source}`).join(' AND ');
+    return `EXISTS (SELECT 1 FROM ${parent} p CROSS JOIN raw_resources r ON ${linked}
+      WHERE p.project_id=${project} AND p.session_id=${session} AND r.kind='${kind}' LIMIT 1)`;
+  }).join(' OR ');
+}
+
 const beforeWrites = {
   tagsOfPlans: tags,
   promptsLeaveSpores: promptsLeaveSpores(3),
   eventRefPromptsLeaveSpores,
   servedItemsOfReceipts: servedItems,
   eventOmissions,
+  eventRawResources,
 } satisfies Record<BeforeWriteName, (name: string) => Statement<[keys: string], never, 'write'>>;
 
 type PhaseAction = Extract<SessionDeletionAction, { kind: 'phase' }>;
@@ -42,9 +69,10 @@ type PhaseAction = Extract<SessionDeletionAction, { kind: 'phase' }>;
 export interface DeletionPhase {
   readonly name: string;
   readonly table: string;
+  readonly redacts?: true;
   remainingTerm(project: string, session: string): string;
-  readonly page: Statement<[project: string, session: string, limit: number], KeyRow, 'read'>;
-  statements(keys: string, session: string, cutoff: number, now: number): { before: Bound[]; recorded: Array<Bound<RecordedCandidate>>; removed: Bound<{ removed: number }> };
+  readonly pages: readonly Statement<[project: string, session: string, limit: number], KeyRow, 'read'>[];
+  statements(keys: string, session: string, cutoff: number, now: number): { before: Bound[]; recorded: Array<Bound<RecordedCandidate>>; removed: Bound<{ removed: number }>; after?: Bound };
 }
 
 const CUTOFF_DELAY = BLOB_RESERVATION_TTL_MS;
@@ -61,7 +89,7 @@ function phase(table: string, spec: PhaseAction, route: SessionRoute, index: num
   const owner = route.kind === 'through'
     ? `EXISTS(SELECT 1 FROM ${route.parent} t WHERE ${throughJoin(route, 'r', true)} AND t.session_id=?2)`
     : SESSION_OWNED;
-  const name = `deletion.${table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())}`;
+  const name = deletionName(table);
   const keys = spec.key.join(',');
   const selection = `(${spec.key.map(column => `r.${column}`).join(',')}) IN (${jsonKeys(spec.key)})`;
   const references = BLOB_REFERENCES.filter(ref => ref.table === table);
@@ -79,7 +107,9 @@ function phase(table: string, spec: PhaseAction, route: SessionRoute, index: num
   });
   const removal = write<[keys: string, session: string], { removed: number }>({ name: `${name}Remove`, sql:
     `DELETE FROM ${table} AS r WHERE ${selection} AND ${owner} RETURNING 1 AS removed` });
-  const before = spec.before === undefined ? undefined : beforeWrites[spec.before](`${name}Before`);
+  const before = (typeof spec.before === 'string' ? [spec.before] : spec.before ?? [])
+    .map(hook => beforeWrites[hook](`${name}Before${hook}`));
+  const rawCheck = rawReferencesCleared.get(table);
   const orderBy = spec.pageOrder === undefined ? '' : ` ORDER BY ${spec.pageOrder}`;
   const page = read<[project: string, session: string, limit: number], KeyRow>({ name: `${name}Page${index}`, sql:
     route.kind === 'through'
@@ -87,15 +117,34 @@ function phase(table: string, spec: PhaseAction, route: SessionRoute, index: num
           WHERE t.project_id=?1 AND t.session_id=?2${orderBy} LIMIT ?3`
       : `SELECT ${keys} FROM ${table} WHERE project_id=?1 AND session_id=?2${orderBy} LIMIT ?3` });
   return {
-    name: table, table, page,
+    name: table, table, pages: [page],
     remainingTerm: (project, session) => route.kind === 'through'
       ? `EXISTS(SELECT 1 FROM ${route.parent} t JOIN ${table} s ON ${throughJoin(route, 's')} WHERE t.project_id=${project} AND t.session_id=${session} LIMIT 1)`
       : `EXISTS(SELECT 1 FROM ${table} WHERE project_id=${project} AND session_id=${session} LIMIT 1)`,
     statements: (keys, session, cutoff, now) => ({
-      before: before === undefined ? [] : [before.bind(keys)],
+      before: before.map(statement => statement.bind(keys)),
       recorded: recorded.map(statement => statement.bind(keys, session, cutoff, now)),
       removed: removal.bind(keys, session),
+      after: rawCheck?.bind(keys),
     }),
+  };
+}
+
+function redactionPhase(table: string, key: readonly string[], actions: readonly PagedSessionRedaction[]): DeletionPhase {
+  const columns = key.join(',');
+  const match = (project: string, session: string) => actions.map(({ reference }) =>
+    `project_id=${project} AND ${referenceMatch(reference, session)}`);
+  const pages = match('?1', '?2').map((where, index) =>
+    read<[project: string, session: string, limit: number], KeyRow>({ name: `${deletionName(table)}RedactPage${index}`,
+      sql: `SELECT ${columns} FROM ${table} WHERE ${where} LIMIT ?3` }));
+  const redact = write<[keys: string, session: string], { removed: number }>({ name: `${deletionName(table)}Redact`, sql:
+    `UPDATE ${table} AS r SET ${referenceAssignments(actions, ref => referenceMatch(ref, '?2'))}
+      WHERE (${columns}) IN (${jsonKeys(key)}) RETURNING 0 AS removed` });
+  return {
+    name: table, table, pages, redacts: true,
+    remainingTerm: (project, session) => match(project, session).map(where =>
+      `EXISTS (SELECT 1 FROM ${table} WHERE ${where} LIMIT 1)`).join(' OR '),
+    statements: (keys, session) => ({ before: [], recorded: [], removed: redact.bind(keys, session) }),
   };
 }
 
@@ -103,6 +152,8 @@ const declarationsByTable = new Map(TABLE_DECLARATIONS.map(declaration => [decla
 
 export const DELETION_PHASES: readonly DeletionPhase[] = SESSION_DELETION_ORDER.map((table, index) => {
   const declaration = declarationsByTable.get(table);
+  const references = SESSION_REDACTIONS.get(table);
+  if (declaration !== undefined && references !== undefined) return redactionPhase(table, declaration.key, references);
   const deletion = declaration?.sessionDeletion;
   const action = deletion?.kind === 'actions' ? deletion.actions.find(action => action.kind === 'phase') : undefined;
   if (declaration?.scope.kind !== 'session' || action === undefined) {

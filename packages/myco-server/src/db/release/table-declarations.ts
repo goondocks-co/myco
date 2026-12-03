@@ -4,10 +4,10 @@ export const RELEASE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'knowledge_release_state', owner: 'db/release', key: ['project_id', 'id'],
     nature: 'primary', scope: { kind: 'project' },
-    sessionReferences: [{ column: 'source_session_id', handled: { kind: 'unresolved', today: 'keep', question: 'Clear the source session from release state, or keep it?' } }],
+    sessionReferences: [{ column: 'source_session_id', handled: { kind: 'redactReferences', reference: { column: 'source_session_id' } } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', source_session_id: 'session_id' } }],
     export: { kind: 'carry', apply: { write: 'insert' } },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'unresolved', today: 'keep', question: 'Clear the source session from release state, or keep it?' }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The release classification stands on its stored release evidence.' }] },
   },
   {
     table: 'project_release_provenance', owner: 'db/release', key: ['project_id'],

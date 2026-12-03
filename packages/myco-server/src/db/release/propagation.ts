@@ -49,7 +49,8 @@ const copy = write<[keys: string, project: string, session: string, now: number]
   `INSERT INTO knowledge_release_state ${RELEASE_WRITE_COLUMNS}
    SELECT k.project_id,'rs_'||lower(hex(randomblob(16))),k.project_id||':'||j.ns||':'||j.rec,j.ns,j.rec,?3,k.state,k.confidence,k.basis_kind,k.basis_ref,k.basis_sha,k.release_pr_number,k.reason,
      CASE WHEN json_valid(k.evidence_json) THEN json_remove(k.evidence_json,'$.previous') END,k.checked_at,?4,k.source_key,k.config_revision,k.refs_fingerprint,k.paths_mark,1
-   FROM ${pageKeys} j JOIN knowledge_release_state k ON k.project_id=?2 AND k.identity_key=?2||':sessions:'||?3 WHERE true
+   FROM ${pageKeys} j JOIN knowledge_release_state k ON k.project_id=?2 AND k.identity_key=?2||':sessions:'||?3
+   WHERE NOT EXISTS (SELECT 1 FROM session_tombstones z WHERE z.project_id=?2 AND z.session_id=?3)
    ${RELEASE_UPSERT}` });
 
 const advance = write<[project: string, session: string, generation: number, afterNamespace: string, afterRecord: string, now: number], { project_id: string }>({ name: 'releasePropagation.advance', sql:

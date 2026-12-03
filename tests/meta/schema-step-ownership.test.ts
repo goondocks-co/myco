@@ -1,3 +1,4 @@
+import { NEXT_SESSION_DELETION_REACH } from '@myco-server-worker/db/schema-vNEXT-session-deletion-reach.js';
 import { V723 } from '@myco-server-worker/db/schema-v723.js';
 import { V727 } from '@myco-server-worker/db/schema-v727.js';
 import { NEXT_S6 } from '@myco-server-worker/db/schema-vNEXT-s6.js';
@@ -19,7 +20,7 @@ import { sourceStateTriggers } from '@myco-server-worker/db/embeddings/state.js'
 import { kpiTriggers } from '@myco-server-worker/db/insights/kpi-reconcile.js';
 import { planCountSchemaStatements } from '@myco-server-worker/db/plans/counts.js';
 import { spendSchemaStatements, spendTriggers } from '@myco-server-worker/db/runs/admission.js';
-import { workSchemaStatements, workTriggers } from '@myco-server-worker/db/runs/history-schema.js';
+import { workSchemaStatements, workSourceTriggers } from '@myco-server-worker/db/runs/history-schema.js';
 import { liveTriggers } from '@myco-server-worker/db/runs/live.js';
 import { sporeCountSchemaStatements } from '@myco-server-worker/db/spores/counts.js';
 import { V711 } from '@myco-server-worker/db/schema-v711.js';
@@ -276,8 +277,8 @@ const GENERATOR_PINS: readonly (readonly [step: number, generated: () => readonl
   [V723, publicationPinSchema],
   [V723, publicationFailureSchema],
   [V723, publicationRebuildSchema],
-  [V724, workSchemaStatements],
-  [V724, () => triggerSql(workTriggers())],
+  [V724, () => workSchemaStatements().filter(sql => !triggerSql(workSourceTriggers()).includes(sql))],
+  [NEXT_SESSION_DELETION_REACH, () => triggerSql(workSourceTriggers())],
   [V727, storageUsageSchemaStatements],
   [SESSION_LIFECYCLE_STEPS[0]!.version, () => [SESSION_LIFECYCLE_EVENTS_INDEX]],
   [V730, sessionLifecycleSchema],

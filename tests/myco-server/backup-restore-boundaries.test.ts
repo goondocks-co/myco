@@ -1,14 +1,18 @@
+import { requestReread } from '@myco-server-worker/db/documents/reread.js';
+import { tombstoneSession as acceptSessionDeletion } from '@myco-server-worker/core/tombstones.js';
+import { deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { expect, spyOn, test } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { backupArtifact, createBackup, deploymentId } from '@myco-server-worker/core/backup.js';
+import { backupArtifact, backupSnapshot, createBackup, deploymentId } from '@myco-server-worker/core/backup.js';
+import { registerBlob } from './helpers/d1.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { restoreThroughJob } from './helpers/restore-through-job.js';
 import { drainSessionDeletions, tombstoneSession } from './helpers/session-deletion.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { captureDocumentSession, captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
-import { envelope, memoryBlobStore, uuid } from './helpers/fixtures.js';
+import { count, envelope, memoryBlobStore, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { ingestEvent } from '@myco-server-worker/ingest/events.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
 import { EVENT_INLINE_PAYLOAD_BYTES } from '@myco-server-worker/ingest/event-payload.js';
@@ -60,6 +64,8 @@ test('restore cannot bring back the raw events or transcripts of an unpublished 
     expect(await held('events'), target).toBe(before);
     await releaseRecoveryHold(db, 'retained', Date.now(), 'closed');
     await drainSessionDeletions({ db }, Date.now());
+    expect(await deletionProgress(db, 'project', 'deleted', Date.now()), target).toMatchObject({ state: 'complete' });
+    expect(await db.prepare("SELECT resource_id FROM raw_resources WHERE project_id='project' AND kind='transcript'").first(), target).toBeNull();
     for (const table of ['events','transcripts','session_documents','publish_queue']) expect(await held(table), target + table).toBe(0);
     expect(await db.prepare('SELECT COUNT(*) n FROM transcript_segments').first(), target).toEqual({ n: 0 });
   });
@@ -190,6 +196,83 @@ test('a refused restore preserves the prior document and frontier without leavin
   });
 });
 
+test('erases session evidence and unlinks retained history in storage and portable restore', async () => {
+  const e = sqliteEnv();
+  const NOW = Date.now(), SCOPE = { projectId: 'proj_1' }, S = 'erased-session';
+  const eventId = uuid(1);
+  await captureDocumentSession(e.db, SCOPE.projectId, S, { blobs: e.serverEnv.blobs, idOffset: 800 });
+  e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
+    VALUES('proj_1',?,?,'test','prompt','cli','{}','hash',1,1)`, [eventId, S]);
+  try {
+    e.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,parent_session_id,parent_reason,launch_parent_session_id)
+      VALUES('proj_1','child','machine_1','t',0,0,?,'resume',?)`, [S, S]);
+    e.sqlite.run(`INSERT INTO knowledge_git_provenance(project_id,identity_key,session_id,capture_point,captured_at,project_root,status_hash,created_at)
+      VALUES('proj_1','git',?,'session_start',1,'/private/example','',1)`, [S]);
+    e.sqlite.run(`INSERT INTO agents(id,name,source,enabled,created_at) VALUES('deletion-test','a','built-in',1,0)`);
+    e.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,session_ref,run_context,dispatch_spec,task,status,started_at,completed_at)
+      VALUES('proj_1','title-run','deletion-test',?,?,?,'title-summary','completed',1,2)`, [
+      S, JSON.stringify({ session_id: S, execution: 'direct' }), JSON.stringify({ params: { session_id: S, mode: 'owner' } }),
+    ]);
+    e.sqlite.run(`INSERT INTO agent_run_events(project_id,run_id,event_type,tool_name,payload,recorded_at)
+      VALUES('proj_1','title-run','run_write','myco_run_sessions',?,2)`, [JSON.stringify({ session_id: S })]);
+    e.sqlite.run(`INSERT INTO knowledge_release_state(project_id,id,identity_key,namespace,record_id,source_session_id,state,confidence,evidence_json,checked_at,created_at)
+      VALUES('proj_1','release','release','spores','record',?,'released','high',?,1,1)`, [S, JSON.stringify({ source: 'session_start:commit:0' })]);
+    e.sqlite.run(`INSERT INTO raw_resources(project_id,kind,resource_id,reference_id) VALUES('proj_1','event',?,'')`, [eventId]);
+    await requestReread(e.db, { projectId: SCOPE.projectId, sessionId: S }, 'owner', NOW);
+    const shared = await requestReread(e.db, { agent: 'claude-code' }, 'owner', NOW);
+    const artifact = async () => new TextDecoder().decode((await backupSnapshot(e.db, e.serverEnv.blobs, { producer: 'test', now: NOW })).bytes);
+    const old = await artifact();
+    const countEvidence = (f: ReturnType<typeof sqliteEnv>) => ({
+      git: count(f.sqlite, 'knowledge_git_provenance'),
+      raw: count(f.sqlite, 'raw_resources'),
+      parent: f.sqlite.query(`SELECT parent_session_id,parent_reason,launch_parent_session_id FROM sessions WHERE session_id='child'`).get(),
+      run: f.sqlite.query(`SELECT session_ref,run_context,dispatch_spec FROM agent_runs WHERE id='title-run'`).get(),
+      release: f.sqlite.query(`SELECT source_session_id,evidence_json FROM knowledge_release_state WHERE id='release'`).get(),
+      title: f.sqlite.query(`SELECT title_session FROM work_run_contribution WHERE run_id='title-run'`).get(),
+      memberships: [count(f.sqlite, 'run_output_membership'), count(f.sqlite, 'work_window_sessions')],
+    });
+    const expected = {
+      git: 0, raw: 0,
+      parent: { parent_session_id: null, parent_reason: null, launch_parent_session_id: null },
+      run: { session_ref: null, run_context: '{"execution":"direct"}', dispatch_spec: '{"params":{"mode":"owner"},"sessionDeleted":true}' },
+      release: { source_session_id: null, evidence_json: '{"source":"session_start:commit:0"}' },
+      title: { title_session: null }, memberships: countEvidence(e).memberships,
+    };
+    await acceptSessionDeletion(e.serverEnv, SCOPE, S, 'owner', NOW);
+    const mid = await artifact();
+    await drainSessionDeletions(e.serverEnv, NOW);
+    expect({ ...countEvidence(e), ...await deletionProgress(e.db, SCOPE.projectId, S, NOW) }).toMatchObject({ ...expected, state: 'complete' });
+    expect(e.sqlite.query('SELECT id FROM transcript_reread_jobs').all()).toEqual([{ id: shared.id }]);
+    e.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,status,run_context)
+      VALUES('proj_1','late-run','deletion-test','running',?)`, [JSON.stringify({ session_id: S, execution: 'direct' })]);
+    expect(e.sqlite.query("SELECT run_context FROM agent_runs WHERE id='late-run'").get()).toEqual({ run_context: '{"execution":"direct"}' });
+    const unreferencedKey = 'a'.repeat(64);
+    registerBlob(e.sqlite, { projectId: SCOPE.projectId, key: unreferencedKey, size: 1, receivedAt: NOW });
+    const complete = await artifact();
+    const carried = (text: string) => text.split('\n').filter(Boolean).slice(1).map(line => JSON.parse(line));
+    expect(carried(complete).some(({ t, r }) => t === 'raw_resources' && r.kind === 'blob' && r.resource_id === unreferencedKey)).toBe(true);
+    for (const [state, text] of [['pending', mid], ['complete with a retained registration', complete], ['before', old]] as const) {
+      const target = sqliteEnv();
+      try {
+        if (state === 'before') {
+          target.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
+            VALUES('proj_1',?,'machine_1','t',0,0)`, [S]);
+          await tombstoneSession(target.serverEnv, SCOPE, S, 'owner', NOW);
+        }
+        if (state !== 'before') {
+          const exported = carried(text);
+          expect(exported.some(({ t, r }) => t === 'knowledge_git_provenance' || (t === 'raw_resources' && r.kind !== 'blob') ||
+            (t === 'sessions' && r.session_id === 'child' && (r.parent_session_id || r.launch_parent_session_id)) ||
+            (t === 'agent_runs' && (r.session_ref || JSON.parse(r.run_context ?? '{}').session_id || JSON.parse(r.dispatch_spec ?? '{}').params?.session_id)) ||
+            (t === 'knowledge_release_state' && r.source_session_id)), state).toBe(false);
+        }
+        await restoreThroughJob(target.db, { allowForeignLineage: true, text });
+        expect({ state, ...countEvidence(target) }).toEqual({ state, ...expected });
+      } finally { target.sqlite.close(); }
+    }
+  } finally { e.sqlite.close(); }
+});
+
 test('restore retains saved knowledge and anonymizes served snapshots when their source session is deleted', async () => {
   await withDocumentStores(async (db, target) => {
     const rows = [
@@ -208,7 +291,7 @@ test('restore retains saved knowledge and anonymizes served snapshots when their
     expect(await db.prepare("SELECT content,session_id,prompt_id FROM spores WHERE id='knowledge'").first(), target)
       .toEqual({ content: 'retained knowledge', session_id: 'deleted', prompt_id: null });
     expect(await db.prepare("SELECT spore_id FROM resolution_events WHERE id='resolution'").first(), target).toEqual({ spore_id: 'knowledge' });
-    expect(await db.prepare("SELECT identity_key FROM knowledge_git_provenance").first(), target).toEqual({ identity_key: 'provenance' });
+    expect(await db.prepare("SELECT identity_key FROM knowledge_git_provenance").first(), target).toBeNull();
     expect(await db.prepare('SELECT receipt_id,title,session_id,content_hash,unavailable FROM injection_served_items').first(), target)
       .toEqual({ receipt_id: 'receipt', title: null, session_id: null, content_hash: null, unavailable: 1 });
   });
