@@ -2,7 +2,7 @@ import type { ErrorClassifier, RelationalStore } from '../../core/adapters.js';
 import type { BlobRef } from '../../core/blob-references.js';
 import { assertion, commitNamed, first, read, readSet, refusalCode, refused, rows, write } from '../index.js';
 import { RELEASE_PAGE, HOLD_OPEN, decideRecordedBlobs } from '../storage/release-queue.js';
-import { DELETION_PAGE, DELETION_PHASES, RESERVATION_CUTOFF, REMAINING_TABLES, remainingTerm, type DeletionPhase, type RecordedCandidate } from './deletion-phases.js';
+import { DELETION_PAGE, DELETION_PHASES, RESERVATION_CUTOFF, type DeletionPhase, type RecordedCandidate } from './deletion-phases.js';
 import { sessionFactsCleared, sessionPresent } from './tombstones.js';
 import { classify, emit } from '../../telemetry.js';
 
@@ -149,7 +149,7 @@ const restartPhases = write<[phase: string, at: number, project: string, session
   "UPDATE session_deletion_jobs SET phase=?1,updated_at=?2,failure=NULL,failed_at=NULL,revision=revision+1 WHERE project_id=?3 AND session_id=?4 AND revision=?5 AND state='running'" });
 const finish = write<[at: number, project: string, session: string, revision: number], { finished: number }>({ name: 'deletion.finish', sql:
   `UPDATE session_deletion_jobs SET state='complete',phase='complete',completed_at=?1,updated_at=?1,failure=NULL,failed_at=NULL,revision=revision+1
-    WHERE project_id=?2 AND session_id=?3 AND revision=?4 AND state='running' AND NOT (${REMAINING_TABLES.map(table => remainingTerm(table, '?2', '?3')).join(' OR ')})
+    WHERE project_id=?2 AND session_id=?3 AND revision=?4 AND state='running' AND NOT (${DELETION_PHASES.map(phase => phase.remainingTerm('?2', '?3')).join(' OR ')})
     RETURNING 1 AS finished` });
 
 const recordFailure = write<[failure: string, at: number, project: string, session: string]>({ name: 'deletion.recordFailure', sql:
