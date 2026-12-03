@@ -68,7 +68,7 @@ export interface DeletionPhase {
   readonly name: string;
   readonly table: string;
   readonly redacts?: true;
-  prepare?: typeof preparePlanRun;
+  rewrite?: typeof preparePlanRun;
   remainingTerm(project: string, session: string): string;
   readonly scan?: Statement<[project: string, after: string, limit: number], KeyRow, 'read'>;
   readonly pages: readonly Statement<[project: string, session: string, limit: number], KeyRow, 'read'>[];
@@ -218,7 +218,7 @@ function referencePhase(table: string, key: readonly string[], actions: readonly
       ` AND (${references.map(ref => `(${referenceMatch(ref, '?2')})`).join(' OR ')})` : ''} RETURNING 0 AS removed`,
   });
   return {
-    name: table, table, pages, scan, prepare: planAssignments ? preparePlanRun : undefined, redacts: redact === undefined ? undefined : true,
+    name: table, table, pages, scan, rewrite: planAssignments ? preparePlanRun : undefined, redacts: redact === undefined ? undefined : true,
     remainingTerm: (project, session) => match(project, session).map(where =>
       `EXISTS (SELECT 1 FROM ${table} WHERE ${where} LIMIT 1)`).join(' OR '),
     statements: (keys, session, cutoff, now) => ({

@@ -84,7 +84,7 @@ const progressOf = (row: StatusRow): DeletionProgress => ({
 async function pageStatements(db: RelationalStore, phase: DeletionPhase, page: readonly Record<string, string | number>[], session: string, now: number, blobs?: BlobStore) {
   const keys = JSON.stringify(page.map(row => Object.values(row)));
   const statements = phase.statements(keys, session, RESERVATION_CUTOFF(now), now);
-  const prepared = await phase.prepare?.(db, keys, session, now, blobs);
+  const prepared = await phase.rewrite?.(db, keys, session, now, blobs);
   if (prepared === undefined) return statements;
   return {
     ...statements, before: [...prepared.before, ...statements.before], recorded: [...prepared.recorded, ...statements.recorded],
