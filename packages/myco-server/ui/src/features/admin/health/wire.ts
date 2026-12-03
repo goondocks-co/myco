@@ -146,10 +146,11 @@ export interface RestorePreview {
   authorityExcluded: { tables: string[]; notice: string } | null;
 }
 
-/** What a restore added, table by table. */
+/** What an import added, table by table, and for each session it placed what it rebuilt and what the export did not carry. */
 export interface RestoreOutcome {
   retiredNotice?: string;
   tables: Record<string, { rows: number; inserted: number; skipped?: string }>;
+  sessionNotes?: { projectId: string; sessionId: string; records: number; mycoCalls: number; moved: number; failedEdits: number; words: string[] }[];
 }
 
 /** `GET /api/backups/restores/{id}`: one restore, walked by the server in bounded steps until it completes or stops. */

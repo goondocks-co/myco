@@ -29,7 +29,7 @@ it('a restore refused at its documents keeps its backup until the retry complete
       plan: async () => ({ summary: { convert: 1, merge: 0 }, decisions: [['["proj_1","s1"]', 'convert']] }),
       apply: async () => {
         if (refuse) throw new PublicationRestoreBuilding('ownership');
-        return { sessions: 1, last: null };
+        return { sessions: 1, last: null, notes: [] };
       },
     };
     const held = async () => {
