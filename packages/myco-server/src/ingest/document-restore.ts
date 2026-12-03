@@ -3,6 +3,8 @@ import { PublicationRestoreBuilding } from '../db/documents/readiness.js';
 import { isTombstoned, sessionPresent } from '../db/sessions/tombstones.js';
 import { decodePageChunk, type DecodedChunk, type DocRecord } from '../content/document.js';
 import { readStoredObject } from '../core/stored-object.js';
+import { editedFiles } from '../content/tool-rollup.js';
+import type { ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 /**
  * A backup's session documents are restored from its immutable chunks. A session without a live document is converted
  * from the artifact's snapshot; a live document merges the snapshot's records. A converting session's records,
@@ -23,7 +25,8 @@ import type { RestoreDocuments } from '../core/backup.js';
 type Row = Record<string, unknown>;
 
 interface SessionRef { projectId: string; sessionId: string }
-interface ArtifactDocument { records:DocRecord[]; states:Map<string,Row>; owners:DecodedChunk['owners']; plans:Set<string>; frontiers:readonly Row[]; chunks:readonly Row[] }
+/** `sources` holds the page owner each tool call and prompt sat on, as `kind:id`; `spilled` the tool calls whose input left its record. */
+interface ArtifactDocument { records:DocRecord[]; states:Map<string,Row>; owners:DecodedChunk['owners']; plans:Set<string>; frontiers:readonly Row[]; chunks:readonly Row[]; sources:Map<string,string>; spilled:Set<string> }
 type HeldDocument = SessionRef & { snapshot: ArtifactDocument };
 interface DocumentRestorePlan {
   convert: HeldDocument[];
@@ -66,7 +69,7 @@ async function artifactDocument(env:Pick<ServerEnv,'db'|'blobs'>, tables:Readonl
     if(object.kind!=='read'||await sha256HexOf(object.bytes)!==row.blob_key)throw new Error('artifact_document_digest');
     return object.bytes;
   };
-  const snapshot:ArtifactDocument={records:[],states:new Map(),owners:null,plans:new Set(),frontiers:(tables.get('transcript_publication')??[]).filter(same),chunks};
+  const snapshot:ArtifactDocument={records:[],states:new Map(),owners:null,plans:new Set(),frontiers:(tables.get('transcript_publication')??[]).filter(same),chunks,sources:new Map(),spilled:new Set()};
   for(const row of chunks){
     if(row.kind==='body'&&row.metadata!==1)continue;
     if(row.kind!=='page'&&row.metadata!==1)throw new Error('artifact_document_chunk_kind');
@@ -85,6 +88,8 @@ async function artifactDocument(env:Pick<ServerEnv,'db'|'blobs'>, tables:Readonl
     if(row.metadata===1)continue;
     for(const page of chunk.pages)for(const original of page.records){
       const record={...original};
+      if(record.k==='tool'||record.k==='prompt')snapshot.sources.set(`${record.k}:${record.id}`,page.owner);
+      if(record.k==='tool'&&record.bodies?.input!==undefined)snapshot.spilled.add(record.id);
       for(const [field,ref]of Object.entries(record.bodies??{})){
         const body=byNumber.get(ref.chunk);
         if(body?.kind!=='body'||body.blob_key!==ref.digest||body.bytes!==ref.bytes)throw new Error('artifact_document_body_reference');
@@ -139,15 +144,36 @@ function artifactFrontiers(batch: DocumentBatch, snapshot: ArtifactDocument): Ro
     u:row.unfinished,r:row.reply_unfinished,a:row.reply_latest_at,ps:row.prompt_scheme,rs:row.record_scheme,v:row.parser_version,s:row.state,f:row.failure,w:row.awaited_size,n:row.placed_records??null,d:row.placed_digest??null,diag:row.diagnostic??null}));
 }
 
-/** Publishes each restored document atomically against its current catalog and frontier. */
-export async function applyDocumentRestore(env: Pick<ServerEnv, 'db' | 'blobs'>, plan: DocumentRestorePlan, now: number): Promise<void> {
+/** Publishes each restored document atomically against its current catalog and frontier; what each session's import counted. */
+export async function applyDocumentRestore(env: Pick<ServerEnv, 'db' | 'blobs'>, plan: DocumentRestorePlan, now: number): Promise<ImportSessionNote[]> {
   for(const session of [...plan.convert,...plan.merge])for(const chunk of session.snapshot.chunks)
     await commit(env.db,holdArtifactChunkWrite(session.projectId,session.sessionId,{key:chunk.blob_key as string,source:chunk.source_id as string},now));
-  for (const session of plan.convert) await mergeSession(env, session, now, true);
-  for (const session of plan.merge) await mergeSession(env, session, now, false);
+  const notes: ImportSessionNote[] = [];
+  for (const session of plan.convert) notes.push(await mergeSession(env, session, now, true));
+  for (const session of plan.merge) notes.push(await mergeSession(env, session, now, false));
+  return notes;
 }
 
-async function mergeSession(env: Pick<ServerEnv, 'db' | 'blobs'>, session: HeldDocument, now: number, plannedConversion: boolean): Promise<void> {
+/**
+ * What placing one session's records did, counted once per record this import placed: Myco calls that counted toward
+ * their turn's record of Myco's own calls, which an export does not carry, unless the version they merged into here
+ * had counted; records new here placed on another owner than the page the export held them on, where a merged record
+ * stays where this server holds it; and failed writes with a large input, new here, that would have edited a file.
+ */
+function importNote(session: HeldDocument, placed: ReadonlyMap<string, { owner: string; held: DocRecord | null }>, harness: string | null): ImportSessionNote {
+  const records = [...new Map(session.snapshot.records.map((record) => [`${record.k}:${record.id}`, record])).entries()]
+    .flatMap(([key, record]) => { const at = placed.get(key); return at === undefined ? [] : [{ key, record, ...at }]; });
+  const tools = records.filter(({ record }) => record.k === 'tool');
+  return {
+    projectId: session.projectId, sessionId: session.sessionId, records: records.length,
+    mycoCalls: tools.filter(({ record, held }) => record.myco_activity_counted === true && held?.myco_activity_counted !== true).length,
+    moved: records.filter(({ key, owner, held }) => { const from = session.snapshot.sources.get(key); return held === null && from !== undefined && from !== owner; }).length,
+    failedEdits: tools.filter(({ record, held }) => held === null && record.success === 0 && session.snapshot.spilled.has(record.id)
+      && editedFiles({ ...record, success: 1 }, harness).length > 0).length,
+  };
+}
+
+async function mergeSession(env: Pick<ServerEnv, 'db' | 'blobs'>, session: HeldDocument, now: number, plannedConversion: boolean): Promise<ImportSessionNote> {
   const db = env.db;
   const held = await restoreTarget(db, session.projectId, session.sessionId);
   if (held === null || (held.state !== null && !['live','convert'].includes(held.state))) throw new RestorePlanStale();
@@ -174,6 +200,7 @@ async function mergeSession(env: Pick<ServerEnv, 'db' | 'blobs'>, session: HeldD
     if (converting && !absent) before.push(...clearForConversionWrites(session.projectId, session.sessionId, doc.generation, now));
     return { before, after: [...(frontiers.length===0?[]:[publicationStatement(session.projectId,session.sessionId,doc.generation,now,frontiers)]), batch.restoredCatalogStatement(now, { generation: doc.generation, build: doc.build })] };
   });
+  return importNote(session, batch.placed, doc.agent);
 }
 
 /**
@@ -194,9 +221,9 @@ export function restoreDocuments(env: Pick<ServerEnv, 'db' | 'blobs'>): RestoreD
     async apply(byTable, { after, limit, now, decisions }) {
       const remaining = documentSessionKeys(byTable).filter((key) => after === null || key > after);
       const page = remaining.slice(0, limit);
-      if (page.length === 0) return { sessions: 0, last: null };
-      await applyDocumentRestore(env, await planDocumentRestore(env, byTable, { only: new Set(page), decided: new Map(decisions as readonly [string, DocumentDecision][]) }), now);
-      return { sessions: page.length, last: page.length === remaining.length ? null : page.at(-1)! };
+      if (page.length === 0) return { sessions: 0, last: null, notes: [] };
+      const notes = await applyDocumentRestore(env, await planDocumentRestore(env, byTable, { only: new Set(page), decided: new Map(decisions as readonly [string, DocumentDecision][]) }), now);
+      return { sessions: page.length, last: page.length === remaining.length ? null : page.at(-1)!, notes };
     },
   };
 }

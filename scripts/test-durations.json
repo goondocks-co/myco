@@ -431,6 +431,7 @@
     "tests/myco-server/deployment-clock-object.test.ts": 165,
     "tests/myco-server/device.test.ts": 2087,
     "tests/myco-server/diagnostics.test.ts": 1187,
+    "tests/myco-server/document-import-statistics.test.ts": 25000,
     "tests/myco-server/document-locator-race.test.ts": 2990,
     "tests/myco-server/document-locator-repair.test.ts": 16838,
     "tests/myco-server/document-publication-recovery.test.ts": 25772,

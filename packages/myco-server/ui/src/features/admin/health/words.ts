@@ -66,18 +66,18 @@ export function whenLabel(at: number, now: number): string {
 }
 
 /** What a server that runs no automatic recovery says of it. */
-export const RECOVERY_UNAVAILABLE_WORDS = 'Automatic recovery doesn’t run on this server. Use Create backup above, or the operator backup procedure.';
+export const RECOVERY_UNAVAILABLE_WORDS = 'Automatic recovery doesn’t run on this server. Back it up with myco server backup, as the operator backup procedure describes.';
 
 export const BACKUP_ACCESS_COMMAND = 'myco server backup-credential --target cloudflare';
 
 /**
- * What a backup in a format this release no longer restores asks of its owner: restore a newer backup, or recover from a
- * complete recovery copy, which carries the stored content a backup does not. `restoresOn` names the last release that
+ * What an export in a format this release no longer imports asks of its owner: import a newer export, or recover from a
+ * complete recovery copy, which carries the stored content an export does not. `restoresOn` names the last release that
  * read the format, for the record.
  */
 export function retiredFormatWords(restoresOn: unknown): string {
   const release = typeof restoresOn === 'string' ? ` Myco ${restoresOn} was the last release that read it.` : '';
-  return `This backup is in an older format this release can’t restore, so nothing was restored.${release} Restore a backup taken after the format change, or recover from a complete recovery copy, which carries the stored content. Once this server is retired, run myco server restore --target cloudflare --from <recovery copy folder> --secrets-from <recovery secrets file> --account-id <Cloudflare account ID> --source-retired --yes (for a Myco on your own computer: myco server restore --target local --from <recovery copy folder> --secrets-from <recovery secrets file> --source-retired --yes). To keep this server running, use --fork in place of --source-retired.`;
+  return `This export is in an older format this release can’t import, so nothing was imported.${release} Import an export taken after the format change, or recover from a complete recovery copy, which carries the stored content. Once this server is retired, run myco server restore --target cloudflare --from <recovery copy folder> --secrets-from <recovery secrets file> --account-id <Cloudflare account ID> --source-retired --yes (for a Myco on your own computer: myco server restore --target local --from <recovery copy folder> --secrets-from <recovery secrets file> --source-retired --yes). To keep this server running, use --fork in place of --source-retired.`;
 }
 
 /** What the recovery schedule is doing, in one line an owner can act on. */
@@ -237,28 +237,28 @@ export const sizeLabel = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(
 
 export const backupDate = (ms: number): string => dateTimeWords(ms);
 
-/** What a restore would add, table by table, in words: "sessions 12 · spores 40". Tables adding nothing are left out. */
+/** What an import would add, table by table, in words: "sessions 12 · spores 40". Tables adding nothing are left out. */
 export function countsWords(counts: Record<string, number>): string {
   const parts = Object.entries(counts).filter(([, n]) => n > 0).map(([table, n]) => `${table.replace(/_/g, ' ')} ${n.toLocaleString()}`);
   return parts.length === 0 ? 'It holds no records.' : parts.join(' · ');
 }
 
-/** A restore as its owner reads it: how far it has walked, what it added, or why it stopped and what to do. */
+/** An import as its owner reads it: how far it has walked, what it added, or why it stopped and what to do. */
 export function restoreWords(job: { state: 'running' | 'complete' | 'failed'; rowsDone: number; rowsTotal: number; acceptedAt: number;
   outcome: { tables: Record<string, { inserted: number }> }; failure: { message: string } | null; retrying: { errorClass: string } | null;
   awaitingDocuments: boolean }): { title: string; detail: string | null } {
   const added = Object.values(job.outcome.tables).reduce((sum, t) => sum + t.inserted, 0).toLocaleString();
   const started = backupDate(job.acceptedAt);
-  if (job.state === 'complete') return { title: `Restored: ${added} records added.`, detail: null };
+  if (job.state === 'complete') return { title: `Imported: ${added} records added.`, detail: null };
   if (job.state === 'failed') {
-    return { title: `The restore started ${started} stopped.`, detail: `${job.failure?.message ?? 'It met an error it cannot continue past.'} Records it added stay; restoring the same backup again picks up from them.` };
+    return { title: `The import started ${started} stopped.`, detail: `${job.failure?.message ?? 'It met an error it cannot continue past.'} Records it added stay; importing the same export again picks up from them.` };
   }
   const percent = job.rowsTotal === 0 ? 0 : Math.min(99, Math.floor((job.rowsDone / job.rowsTotal) * 100));
   if (job.awaitingDocuments) {
-    return { title: `Restoring: ${percent}% done, ${added} records added so far.`, detail: 'Session transcripts are restored only while this page continues the restore. Continue it to finish.' };
+    return { title: `Importing: ${percent}% done, ${added} records added so far.`, detail: 'Session transcripts are imported only while this page continues the import. Continue it to finish.' };
   }
   return {
-    title: `Restoring: ${percent}% done, ${added} records added so far.`,
+    title: `Importing: ${percent}% done, ${added} records added so far.`,
     detail: job.retrying !== null ? 'Its last step failed and is being tried again; records already added stay.' : 'It continues on the server in small steps; you can leave this page.',
   };
 }
@@ -310,7 +310,7 @@ export function groupedFindings(findings: readonly string[]): Array<{ text: stri
   return [...counts].map(([text, count]) => ({ text, count }));
 }
 
-/** What the last recorded check of one backup found, and when; a check says what it saw then, never what the store holds now. */
+/** What the last recorded check of one export found, and when; a check says what it saw then, never what the store holds now. */
 export function verificationWords(verification: BackupVerification): string {
   if (verification.checkedAt === null) return 'not checked yet';
   const when = backupDate(verification.checkedAt);

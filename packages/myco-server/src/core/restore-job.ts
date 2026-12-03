@@ -11,6 +11,7 @@ import {
   BackupSchemaError, invocationSpent, RESTORE_START, restorePass, type RestoreCursor, type RestoreDocuments, type RestoreOptions,
   type RestoreOutcome, type RestorePace, type RestorePhase,
 } from './backup.js';
+import { importNoteWords, type SaidImportNote } from '@goondocks/myco-shared/backup-words';
 import { remainingInvocationBudget } from './content-budget.js';
 import { RestoreAuthorizationError } from './restore-authorization.js';
 import { readStoredObject } from './stored-object.js';
@@ -63,7 +64,7 @@ export interface RestoreJobProgress {
   updatedAt: number;
   completedAt: number | null;
   /** What the restore has added so far, or in all once it is complete. */
-  outcome: RestoreOutcome;
+  outcome: ReadRestoreOutcome;
   /** Why a failed restore stopped. The rows it restored before that stay; restoring the same backup again continues it. */
   failure: RestoreFailure | null;
   /** The error class the latest pass of a running restore ended on; the next wake tries the same pass again. */
@@ -73,6 +74,13 @@ export interface RestoreJobProgress {
    * tick never reads documents, so the job waits here, with everything before it restored.
    */
   awaitingDocuments: boolean;
+}
+
+/** A restore's outcome as a reader receives it: each session's import note with its words. */
+export type ReadRestoreOutcome = Omit<RestoreOutcome, 'sessionNotes'> & { sessionNotes?: SaidImportNote[] };
+
+function withNoteWords({ sessionNotes, ...outcome }: RestoreOutcome): ReadRestoreOutcome {
+  return sessionNotes === undefined ? outcome : { ...outcome, sessionNotes: sessionNotes.map((note) => ({ ...note, words: importNoteWords(note) })) };
 }
 
 export const restoreProgress = (row: RestoreJobRow): RestoreJobProgress => ({
@@ -85,7 +93,7 @@ export const restoreProgress = (row: RestoreJobRow): RestoreJobProgress => ({
   acceptedAt: row.accepted_at,
   updatedAt: row.updated_at,
   completedAt: row.completed_at,
-  outcome: JSON.parse(row.outcome) as RestoreOutcome,
+  outcome: withNoteWords(JSON.parse(row.outcome) as RestoreOutcome),
   failure: row.state === 'failed' ? { code: row.failure ?? 'restore_failed', message: row.failure_detail ?? '' } : null,
   retrying: row.state === 'running' && row.failure !== null && row.failure !== AWAITING_DOCUMENTS ? { errorClass: row.failure, at: row.failed_at ?? row.updated_at } : null,
   awaitingDocuments: row.state === 'running' && row.failure === AWAITING_DOCUMENTS,
@@ -101,21 +109,21 @@ export function restoreFailure(error: unknown): RestoreFailure | null {
   if (error instanceof RestoreAuthorizationError) return { code: error.code, message: error.message };
   if (error instanceof RecordSchemeError) return { code: error.code, message: error.message };
   if (error instanceof BackupApplyError) return { code: 'restore_refused', message: error.message };
-  if (error instanceof SyntaxError) return { code: 'artifact_unreadable', message: 'the artifact is not a backup this server can read' };
+  if (error instanceof SyntaxError) return { code: 'artifact_unreadable', message: 'the file is not an export this server can read' };
   return null;
 }
 
 /** Another restore is running; it finishes or fails before another is accepted. */
 export class RestoreRunningError extends Error {
   constructor(readonly runningId: string | null) {
-    super(`another restore is running${runningId === null ? '' : ` (${runningId})`}; wait for it to finish, or stop it with POST /api/backups/restores/${runningId ?? '{restoreId}'}/stop, then restore again`);
+    super(`another import is running${runningId === null ? '' : ` (${runningId})`}; wait for it to finish, or stop it with POST /api/backups/restores/${runningId ?? '{restoreId}'}/stop, then import again`);
     this.name = 'RestoreRunningError';
   }
 }
 /** The backup was released, or its bytes changed, while the restore was being accepted. */
 export class RestoreBackupGoneError extends Error {
   constructor() {
-    super('the backup was released or changed while the restore was being accepted; nothing was restored');
+    super('the export was released or changed while the import was being accepted; nothing was imported');
     this.name = 'RestoreBackupGoneError';
   }
 }
@@ -175,7 +183,7 @@ export async function acceptUploadedRestore(env: Pick<ServerEnv, 'db' | 'blobs'>
   try {
     await env.blobs.put(key, new Response(bytes).body, { sha256: admitted.hash, httpMetadata: { contentType: 'application/jsonl' } });
   } catch (error) {
-    const failed = await failRestoreJob(env.db, job, { code: 'upload_unavailable', detail: 'the uploaded backup could not be kept for the restore; nothing was restored. Upload it again', now: request.now });
+    const failed = await failRestoreJob(env.db, job, { code: 'upload_unavailable', detail: 'the uploaded export could not be kept for the import; nothing was imported. Upload it again', now: request.now });
     emit({ kind: 'restore_upload_failed', error_class: classify(error) });
     return restoreProgress(failed ?? job);
   }
@@ -251,7 +259,7 @@ export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Part
       throw error;
     }
     if (retries !== null && retries >= limit) {
-      return end({ code: 'retries_exhausted', message: `the restore stopped after ${retries} passes in a row moved nothing (${errorClass}); the rows it restored stay. Restore the same backup again once the cause is resolved` });
+      return end({ code: 'retries_exhausted', message: `the import stopped after ${retries} passes in a row moved nothing (${errorClass}); the rows it imported stay. Import the same export again once the cause is resolved` });
     }
     return { job: null, walked, more: false };
   };
@@ -266,10 +274,10 @@ export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Part
       return { job: null, walked: 0, more: false };
     }
     if (text === null) return end({ code: 'backup_unavailable', message: job.upload_key === null
-      ? 'the backup this restore reads is no longer stored; the rows it restored stay'
-      : 'the uploaded backup this restore reads is not stored; the rows it restored stay. Upload it again to finish the restore' });
+      ? 'the export this import reads is no longer stored; the rows it imported stay'
+      : 'the uploaded export this import reads is not stored; the rows it imported stay. Upload it again to finish the import' });
     if (await sha256Hex(text) !== job.artifact_sha256) {
-      return end({ code: 'artifact_integrity', message: 'the backup this restore reads changed after the restore was accepted; the rows it restored stay' });
+      return end({ code: 'artifact_integrity', message: 'the export this import reads changed after the import was accepted; the rows it imported stay' });
     }
     const pass = await restorePass(env.db, restoreOptions(env, text, { allowForeignLineage: job.adopt_lineage === 1, memberId: job.requested_by, now, documents }), {
       from: JSON.parse(job.cursor) as RestoreCursor, rows, outcome: JSON.parse(job.outcome) as RestoreOutcome, admitted: true, pace,
@@ -313,7 +321,7 @@ export async function stopRestore(env: Pick<ServerEnv, 'db'>, id: string, now: n
   const job = await restoreJob(env.db, id);
   if (job === null) return { refused: 'absent' };
   if (job.state !== 'running') return { refused: 'ended', job: restoreProgress(job) };
-  const stopped = await failRestoreJob(env.db, job, { code: 'stopped', detail: 'the restore was stopped by its owner; the rows it restored stay, and restoring the same backup again continues it', now });
+  const stopped = await failRestoreJob(env.db, job, { code: 'stopped', detail: 'the import was stopped by its owner; the rows it imported stay, and importing the same export again continues it', now });
   return stopped === null ? { refused: 'moved' } : { stopped: restoreProgress(stopped) };
 }
 
