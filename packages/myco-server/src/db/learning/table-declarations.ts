@@ -30,6 +30,7 @@ export const LEARNING_TABLES: readonly TableDeclaration[] = [
   {
     table: 'learning_sessions', owner: 'db/learning', key: ['project_id', 'session_id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
+    recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
     export: { kind: 'notCarried', loss: 'Learning handoffs, completion history, and pending or deferred work can change or disappear.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id'] }] },
   },

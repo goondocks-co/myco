@@ -1,3 +1,4 @@
+import { orderedRecoveryWrites } from '../table-declarations.js';
 import { retainedReleaseDue } from './rewind-retention.js';
 import { objectJournalSql as journalSql } from './object-journal.js';
 import { clearStorageUsage, restartStorageUsage } from './usage.js';
@@ -113,15 +114,12 @@ export async function retryRelease(db: RelationalStore, physical: string, now: n
   await commit(db,retry.bind(physical,now+delay,attempts+1,failure));
 }
 
-const resetHolds = write<[]>({ name: 'storage.resetRecoveryHolds', sql: 'DELETE FROM recovery_holds' });
-const resetJournal = write<[]>({ name: 'storage.resetObjectReleases', sql: 'DELETE FROM object_releases' });
-const resetUploads = write<[]>({ name: 'storage.resetUploadAuthorities', sql: 'DELETE FROM blob_reservations' });
-const resetBackups = write<[]>({ name: 'storage.resetBackupPublications', sql: 'DELETE FROM backup_publications' });
-const resetCandidates = write<[]>({ name: 'storage.resetBackupCandidates', sql: 'DELETE FROM backup_release_candidates' });
-const resetIntents = write<[]>({ name: 'storage.resetObjectIntents', sql: 'DELETE FROM object_settlement_intents' });
+const clearLifecycleRows = orderedRecoveryWrites('objectLifecycle').map(({ table, transform }) =>
+  write<[]>({ name: transform.statement, sql: `DELETE FROM ${table}` }));
+
 export async function resetObjectLifecycle(db: RelationalStore) {
-  await commit(db,resetHolds.bind(),resetJournal.bind(),resetUploads.bind(),resetBackups.bind(),
-    resetCandidates.bind(),resetIntents.bind(),advance.bind(''),resetObjectStoreWalk.bind(Date.now()),clearStorageUsage.bind(),restartStorageUsage.bind());
+  await commit(db,...clearLifecycleRows.map(statement => statement.bind()),
+    advance.bind(''),resetObjectStoreWalk.bind(Date.now()),clearStorageUsage.bind(),restartStorageUsage.bind());
 }
 
 const retainedAuthority = write<[reservation: string, now: number]>({ name: 'storage.retainConsumedUploadIntent', sql:

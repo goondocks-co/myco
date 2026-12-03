@@ -11,14 +11,20 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'backup_publications', owner: 'db/storage', key: ['key'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'objectLifecycle', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'objectLifecycle', effect: 'clear', order: 4, statement: 'storage.resetBackupPublications',
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'The destination maintains the catalogue and lifecycle of its own export objects.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'backup_release_candidates', owner: 'db/storage', key: ['id'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'objectLifecycle', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'objectLifecycle', effect: 'clear', order: 5, statement: 'storage.resetBackupCandidates',
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'The destination maintains the catalogue and lifecycle of its own export objects.' },
     sessionDeletion: { kind: 'none' },
   },
@@ -53,7 +59,10 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     nature: 'local', scope: { kind: 'project' },
     sessionReferences: [{ column: 'source_session_id', handled: { kind: 'keep', reason: 'The upload reservation expires through the storage lifecycle.' } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', source_session_id: 'session_id' } }],
-    recovery: { transforms: [{ step: 'objectLifecycle', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'objectLifecycle', effect: 'clear', order: 3, statement: 'storage.resetUploadAuthorities',
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'The destination owns the control state for work on its registered objects and artifacts.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The upload reservation expires through the storage lifecycle.' }] },
   },
@@ -74,14 +83,20 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'object_releases', owner: 'db/storage', key: ['physical'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'objectLifecycle', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'objectLifecycle', effect: 'clear', order: 2, statement: 'storage.resetObjectReleases',
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'The destination owns the control state for work on its registered objects and artifacts.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'object_settlement_intents', owner: 'db/storage', key: ['physical'],
     nature: 'local', scope: { kind: 'project' },
-    recovery: { transforms: [{ step: 'objectLifecycle', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'objectLifecycle', effect: 'clear', order: 6, statement: 'storage.resetObjectIntents',
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'The destination owns the control state for work on its registered objects and artifacts.' },
     sessionDeletion: { kind: 'none' },
   },
@@ -192,7 +207,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     table: 'storage_usage', owner: 'db/storage', key: ['project_id'],
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['blobs', 'backups'], by: { kind: 'catchup', projection: 'storage_usage' } },
-    recovery: { transforms: [{ step: 'objectLifecycle', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{ step: 'objectLifecycle', effect: 'reset', modes: ['replacement', 'fork'] }] },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },

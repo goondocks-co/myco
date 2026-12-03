@@ -5,7 +5,7 @@ import { jsonKeys } from '../ddl.js';
 import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write } from '../index.js';
 import { SETTINGS_REVISION_CONFLICT } from '../meta/settings-observation.js';
 import { sessionMaterialReadySql } from './material.js';
-import { enqueuePackRecheckSql, PACK_FAILURE_TABLE, PACK_RECHECK_DELAY_MS, PACK_RECHECK_TABLE, PACK_VERIFIED_FORMAT_INDEX } from './session-pack-recheck-schema.js';
+import { enqueuePackRecheckSql, PACK_FAILURE_TABLE, PACK_RECHECK_DELAY_MS, PACK_VERIFIED_FORMAT_INDEX } from './session-pack-recheck-schema.js';
 import { claimedPackRecheck, packRecheckClaimGuard, packRecheckMoved, type PackRecheck } from './session-pack-rechecks.js';
 import { SESSION_PACK_WORK_V1 } from './session-pack-schema.js';
 
@@ -13,16 +13,6 @@ const DAY_MS = 86_400_000;
 const SESSION_PACK_ABANDON_MS = DAY_MS;
 const SESSION_PACK_CANDIDATES = 32;
 export const SESSION_PACK_WORK_PAGE = 4;
-
-/** The pack rows a session owns, in deletion order, with their primary keys. */
-export const SESSION_PACK_DELETION_KEYS = [
-  ['session_pack_parts', ['project_id', 'pack_id', 'part_no']],
-  ['session_packs', ['project_id', 'pack_id']],
-  ['session_temperature', ['project_id', 'session_id']],
-  [PACK_RECHECK_TABLE, ['project_id', 'session_id']],
-  [PACK_FAILURE_TABLE, ['project_id', 'session_id']],
-] as const;
-export const SESSION_OWNED_PACK_TABLES = SESSION_PACK_DELETION_KEYS.map(([table]) => table);
 
 interface SessionKey { project_id: string; session_id: string }
 interface PackCandidate extends SessionKey { last_received_at: number }
