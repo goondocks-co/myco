@@ -47,20 +47,27 @@ export const RUNNERS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'runner_contacts', owner: 'db/runs/contact-writes.ts', key: ['runner_id'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'carriedState', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'carriedState', effect: 'clear', order: 1,
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'Machines and runners report again to the Deployment they reach.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'runner_credentials', owner: 'db/runners', key: ['id'],
     nature: 'primary', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'forkTenant', effect: 'revoke', modes: ['fork'] }] },
+    recovery: { transforms: [{
+      step: 'forkTenant', effect: 'revoke', order: 2,
+      modes: ['fork'],
+    }] },
     export: { kind: 'carry', apply: { write: 'insert', foreignAuthority: true } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'runner_head', owner: 'db/runners', key: ['runner_id'],
     nature: 'local', scope: { kind: 'deployment' },
+    recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
     export: { kind: 'destination', reason: 'Machines and runners report again to the Deployment they reach.' },
     sessionDeletion: { kind: 'none' },
   },
@@ -73,14 +80,20 @@ export const RUNNERS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'runner_model_catalogs', owner: 'db/runners', key: ['runner_id', 'harness'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'carriedState', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'carriedState', effect: 'clear', order: 3,
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'Machines and runners report again to the Deployment they reach.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'runner_observations', owner: 'db/runners', key: ['runner_id'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'carriedState', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'carriedState', effect: 'clear', order: 2,
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'Machines and runners report again to the Deployment they reach.' },
     sessionDeletion: { kind: 'none' },
   },
@@ -99,14 +112,20 @@ export const RUNNERS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'runner_update_reports', owner: 'db/runners', key: ['runner_id'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'carriedState', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'carriedState', effect: 'clear', order: 5,
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'Machines and runners report again to the Deployment they reach.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'runner_update_requests', owner: 'db/runners', key: ['runner_id'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'carriedState', effect: 'clear', modes: ['replacement', 'fork'] }] },
+    recovery: { transforms: [{
+      step: 'carriedState', effect: 'clear', order: 4,
+      modes: ['replacement', 'fork'],
+    }] },
     export: { kind: 'destination', reason: 'Machines and runners report again to the Deployment they reach.' },
     sessionDeletion: { kind: 'none' },
   },

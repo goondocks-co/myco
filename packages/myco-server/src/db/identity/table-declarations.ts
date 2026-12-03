@@ -5,6 +5,7 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
     table: 'credential_lineages', owner: 'db/identity', key: ['lineage_root'],
     nature: 'derived', scope: { kind: 'deployment' },
     derivation: { inputs: ['member_credentials'], by: { kind: 'catchup', projection: 'credential_lineages' } },
+    recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
@@ -36,21 +37,30 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'enrollment_authorities', owner: 'db/identity', key: ['id'],
     nature: 'primary', scope: { kind: 'project' },
-    recovery: { transforms: [{ step: 'forkTenant', effect: 'revoke', modes: ['fork'] }] },
+    recovery: { transforms: [{
+      step: 'forkTenant', effect: 'revoke', order: 3,
+      modes: ['fork'],
+    }] },
     export: { kind: 'carry', apply: { write: 'insert', foreignAuthority: true } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'external_grants', owner: 'db/identity', key: ['id'],
     nature: 'primary', scope: { kind: 'project' },
-    recovery: { transforms: [{ step: 'forkTenant', effect: 'revoke', modes: ['fork'] }] },
+    recovery: { transforms: [{
+      step: 'forkTenant', effect: 'revoke', order: 5,
+      modes: ['fork'],
+    }] },
     export: { kind: 'carry', apply: { write: 'insert', foreignAuthority: true } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'identity_link_authorities', owner: 'db/identity', key: ['id'],
     nature: 'primary', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'forkTenant', effect: 'revoke', modes: ['fork'] }] },
+    recovery: { transforms: [{
+      step: 'forkTenant', effect: 'revoke', order: 4,
+      modes: ['fork'],
+    }] },
     export: { kind: 'carry', apply: { write: 'insert', foreignAuthority: true } },
     sessionDeletion: { kind: 'none' },
   },
@@ -63,7 +73,10 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'member_credentials', owner: 'db/identity', key: ['id'],
     nature: 'primary', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'forkTenant', effect: 'revoke', modes: ['fork'] }] },
+    recovery: { transforms: [{
+      step: 'forkTenant', effect: 'revoke', order: 1,
+      modes: ['fork'],
+    }] },
     export: { kind: 'carry', apply: { write: 'insert', foreignAuthority: true } },
     sessionDeletion: { kind: 'none' },
   },

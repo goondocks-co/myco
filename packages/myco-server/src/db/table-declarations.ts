@@ -23,7 +23,7 @@ import { SETTINGS_TABLES } from './settings/table-declarations.js';
 import { SPORES_TABLES } from './spores/table-declarations.js';
 import { STORAGE_TABLES } from './storage/table-declarations.js';
 import { TELEMETRY_TABLES } from './telemetry/table-declarations.js';
-import type { RetiredTableName, TableDeclaration } from './table-declaration.js';
+import type { OrderedRecoveryWrite, RecoveryTransform, RetiredTableName, TableDeclaration } from './table-declaration.js';
 
 export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...ACTIVITY_TABLES,
@@ -119,4 +119,17 @@ export function assertTableOrderMatches(
   if (firstDifference < 0 && running.tables.length === declared.tables.length) return;
   const index = firstDifference < 0 ? running.tables.length : firstDifference;
   throw new Error(`${running.name} and ${declared.name} differ at position ${index + 1}: ${running.tables[index] ?? 'end of list'} and ${declared.tables[index] ?? 'end of list'}. Update both lists in the same order.`);
+}
+
+
+/** The recovery batch executes these writes in declared order. */
+export function orderedRecoveryWrites<Step extends OrderedRecoveryWrite['step']>(
+  step: Step,
+): { table: string; transform: Extract<OrderedRecoveryWrite, { step: Step }> }[] {
+  return TABLE_DECLARATIONS.flatMap(({ table, recovery }) =>
+    (recovery?.transforms ?? [])
+      .filter((transform): transform is RecoveryTransform & Extract<OrderedRecoveryWrite, { step: Step }> =>
+        transform.step === step && 'order' in transform)
+      .map((transform) => ({ table, transform })),
+  ).sort((left, right) => left.transform.order - right.transform.order);
 }

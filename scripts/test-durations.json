@@ -884,6 +884,7 @@
     "tests/server/recovery-hold-destination.test.ts": 12099,
     "tests/server/recovery-materialize-boundaries.test.ts": 74636,
     "tests/server/recovery-materialize.test.ts": 39679,
+    "tests/server/recovery-transforms.test.ts": 60000,
     "tests/server/recovery-number-guard.test.ts": 12737,
     "tests/server/recovery-sql.test.ts": 579,
     "tests/server/recovery-staging-materialize.test.ts": 9781,
