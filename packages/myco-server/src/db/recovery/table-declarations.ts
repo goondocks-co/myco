@@ -4,7 +4,7 @@ export const RECOVERY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'archive_bundles', owner: 'db/recovery', key: ['id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
-    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: true }],
+    parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: 2 }],
     objects: [
       { column: 'archive_key', sinceSchema: 75, family: 'blob', held: 'row' },
       { column: 'receipt_key', sinceSchema: 75, family: 'blob', held: 'row' },

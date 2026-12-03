@@ -1,4 +1,5 @@
-import { EXCLUDED_TABLES, EXPORT_ORDER } from '../db/table-declarations.js';
+import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
+import { EXCLUDED_TABLES, EXPORT_ORDER, TABLE_DECLARATIONS } from '../db/table-declarations.js';
 import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
 import { classify, emit } from '../telemetry.js';
@@ -19,7 +20,6 @@ import { estimateInvalidationStatements } from '../db/meta/budget-estimates.js';
 import { storedDeploymentId, storedSchemaVersion } from '../db/meta/deployment.js';
 import { restoreAttemptStatement,restoreAgentStateStatement,attemptRestoreComparison,portableAttemptRow } from './attempt-accounting.js';
 import { LAST_RELEASE_RESTORING_RETIRED_FORMAT } from './retired-format-release.js';
-import { DOCUMENT_ARTIFACT_TABLES } from '../db/document-tables.js';
 import { nextPackHolderTally, restorePackPage, type PackHolderTally } from './session-pack-restore.js';
 import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from './session-pack-snapshot.js';
 import { DROPPED_CONTENT_TABLES } from '../db/schema-v265.js';
@@ -99,16 +99,23 @@ export const RETIRED_TABLES: ReadonlyMap<string, number> = new Map(
   [...RETIRED_BACKUP_TABLES].map(([table, kind]) => [table, kind.version]),
 );
 
+const EXPORT_APPLY = new Map<string, ExportApply>(TABLE_DECLARATIONS.flatMap(({ table, export: disposition }) =>
+  disposition.kind === 'carry' ? [[table, disposition.apply]] : []));
+
+function tablesWithApply(matches: (apply: ExportApply) => boolean): string[] {
+  return EXPORT_ORDER.filter((table) => {
+    const apply = EXPORT_APPLY.get(table);
+    return apply !== undefined && matches(apply);
+  });
+}
+
 /**
  * Append-only tables whose integer id IS the insertion order. Their ids are
  * per-database, so an additive merge into a populated table would drop rows
  * that collide on id while looking idempotent. A restore claims an empty
  * table and resumes only the same artifact; unclaimed history is skipped.
  */
-export const EMPTY_ONLY_TABLES: ReadonlySet<string> = new Set([
-  'agent_run_events', 'agent_run_write_intents', 'agent_turns', 'agent_reports',
-  'knowledge_git_provenance',
-]);
+export const EMPTY_ONLY_TABLES: ReadonlySet<string> = new Set(tablesWithApply(({ write }) => write === 'emptyOnly'));
 
 /**
  * Carried tables whose rows let someone act here: a bearer secret's hash, which presenting the secret proves, or a
@@ -118,7 +125,7 @@ export const EMPTY_ONLY_TABLES: ReadonlySet<string> = new Set([
  * role; a credential, key or grant so revoked never authenticates again. The Deployment's own runtime member, and
  * every row the destination already holds, are untouched. A same-lineage restore inserts them as they are.
  */
-export const FOREIGN_AUTHORITY_TABLES: readonly string[] = ['members', 'enrollment_authorities', 'identity_link_authorities', 'member_credentials', 'runner_credentials', 'external_grants'];
+export const FOREIGN_AUTHORITY_TABLES: readonly string[] = tablesWithApply(({ foreignAuthority }) => foreignAuthority === true);
 /** What a foreign-lineage preview tells the owner about the people and access the artifact carries. */
 export const FOREIGN_AUTHORITY_NOTICE = 'People from the other server are listed here but cannot sign in until the owner re-admits them on the People page. Its machine sign-ins, runner credentials, enrollment and account-link keys, and external agent grants arrive revoked and cannot be used here: enroll machines, register runners and issue agent grants again on this server. This server keeps its own owner.';
 
@@ -460,16 +467,16 @@ interface RestoreDecisions {
 type OwnedRowRestorer = (row: ArtifactRow, decided: RestoreDecisions) => Bound<unknown, 'write'>;
 
 /** Owned state restores through the capability that admits its writes. */
-const OWNED_ROW_RESTORERS: Readonly<Partial<Record<string, OwnedRowRestorer>>> = {
-  agent_state: restoreAgentStateStatement,
-  run_bodies: restoreRunBodyStatement,
-  agent_run_attempts: restoreAttemptStatement,
-  extraction_acks: restoreExtractionAck,
-  transcript_segments: restoreTranscriptSegmentStatement,
-  session_artifacts: restoreSessionArtifactStatement,
+const OWNED_ROW_RESTORERS = {
+  agentState: restoreAgentStateStatement,
+  runBody: restoreRunBodyStatement,
+  attempt: restoreAttemptStatement,
+  extractionAck: restoreExtractionAck,
+  transcriptSegment: restoreTranscriptSegmentStatement,
+  sessionArtifact: restoreSessionArtifactStatement,
   // A transcript is pinned with its insert, to the scheme its group is admitted to over the whole artifact.
-  transcripts: (row, decided) => restoredTranscript(row, restoredPin(row, decided.schemes)),
-};
+  transcript: (row, decided) => restoredTranscript(row, restoredPin(row, decided.schemes)),
+} satisfies Record<OwnedRestorerName, OwnedRowRestorer>;
 
 const transcriptIdentity = (project: unknown, id: unknown): string => JSON.stringify([project, id]);
 
@@ -521,9 +528,9 @@ const RESTORE_ARCHIVED_UNIT = 2;
 /** Bundles one unit of a restore's start reads and verifies: two objects each. */
 const RESTORE_VERIFY_UNIT = 4;
 /** The tables whose rows each write in a batch of their own. */
-const PER_ROW_TABLES: ReadonlySet<string> = new Set(['archive_bundles', 'raw_resources', 'events', 'event_refs', 'registered_content_proofs']);
+const PER_ROW_TABLES: ReadonlySet<string> = new Set(tablesWithApply(({ paced }) => paced === true));
 /** Tables a restore never inserts into: what it reports of them is decided without writing. */
-const UNCOUNTED_TABLES: ReadonlySet<string> = new Set(['raw_provenance_state', 'raw_provenance_backfill', 'deployment_ownership', 'blobs', 'session_pack_parts', ...DOCUMENT_ARTIFACT_TABLES]);
+const UNCOUNTED_TABLES: ReadonlySet<string> = new Set(tablesWithApply(({ uncounted }) => uncounted === true));
 
 type Row = Record<string, unknown>;
 
@@ -987,7 +994,7 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
     const held = outcome.tables[table];
     outcome.tables[table] = { rows, inserted: (held?.inserted ?? 0) + inserted, ...extra };
   };
-  if ((DOCUMENT_ARTIFACT_TABLES as readonly string[]).includes(table)) {
+  if (EXPORT_APPLY.get(table)?.write === 'document') {
     counted(0, all.length, { skipped: 'document restore owns catalog publication' });
     return pending.length;
   }
@@ -1165,6 +1172,8 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
   const from = eligible.findIndex((row) => waiting.has(row));
   const rows = from === -1 ? [] : eligible;
   const ordered = EMPTY_ONLY_TABLES.has(table);
+  const write = EXPORT_APPLY.get(table)?.write;
+  const restoreOwned = typeof write === 'object' ? OWNED_ROW_RESTORERS[write.owned] : undefined;
   if (ordered && (rows.some((row) => !Number.isSafeInteger(row.id)) || new Set(rows.map((row) => row.id)).size !== rows.length)) {
     throw new BackupApplyError(table, 'insertion-ordered rows require unique safe integer ids');
   }
@@ -1205,7 +1214,6 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
       if (table === 'deployment_ownership_audit') return restoreAuthorityReceipt(table, row, prepared.ownership);
       if (table === 'member_role_audit') return restoreAuthorityReceipt(table, row,
         prepared.byTable.get('members')?.find(member => member.id === row.member_id));
-      const restoreOwned = OWNED_ROW_RESTORERS[table];
       if (restoreOwned !== undefined) return restoreOwned(row, decided);
       return ordered ? restoredOrderedRow(owner, row) : restoredRow(table, row);
     }));

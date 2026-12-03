@@ -282,7 +282,7 @@ export const DOCUMENTS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'transcript_segments', owner: 'db/documents', key: ['project_id', 'transcript_id', 'base_offset'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'through', parent: 'transcripts', join: { project_id: 'project_id', transcript_id: 'transcript_id' } } },
-    parents: [{ parent: 'transcripts', join: { project_id: 'project_id', transcript_id: 'transcript_id' }, capture: true }],
+    parents: [{ parent: 'transcripts', join: { project_id: 'project_id', transcript_id: 'transcript_id' }, capture: 8 }],
     objects: [{ column: 'blob_key', sinceSchema: 75, family: 'blob', held: 'row' }],
     export: { kind: 'carry', apply: { write: { owned: 'transcriptSegment' } } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'transcript_id', 'base_offset'] }] },

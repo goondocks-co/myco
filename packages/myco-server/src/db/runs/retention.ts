@@ -2,7 +2,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { emit } from '../../telemetry.js';
 import { commit, read, readSet, write } from '../index.js';
-import { assertTableOrderMatches, RUN_RETIREMENT_ORDER } from '../table-declarations.js';
+import { RUN_RETIREMENT_ORDER } from '../table-declarations.js';
 
 export const RETENTION_CANDIDATES_SQL = `SELECT project_id AS projectId, id FROM agent_runs
   WHERE status IN ('completed', 'failed', 'skipped') AND resumable = 0 AND COALESCE(completed_at, started_at) < ?1
@@ -20,17 +20,11 @@ const RUNS = `SELECT value FROM json_each(?2)`;
 const markRetiring = write<[project: string, runs: string, now: number]>({ name: 'runs.retireMark', sql:
   `INSERT INTO run_retirements (project_id, run_id, marked_at) SELECT ?1, value, ?3 FROM json_each(?2) WHERE true ON CONFLICT DO NOTHING` });
 
-/** Every table holding a run's own evidence, keyed by `run_id`. */
-export const RUN_CHILD_TABLES = ['agent_run_steps', 'agent_turns', 'agent_run_events', 'agent_run_write_intents', 'run_reads', 'run_served_material', 'spore_curation_candidates', 'spore_curation_answers', 'agent_reports', 'agent_run_attempts'] as const;
-assertTableOrderMatches(
-  { name: 'RUN_CHILD_TABLES', tables: RUN_CHILD_TABLES },
-  { name: 'RUN_RETIREMENT_ORDER', tables: RUN_RETIREMENT_ORDER },
-);
 const statementName = (table: string) => table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
-const childDeletes = RUN_CHILD_TABLES.map((table) => write<[project: string, runs: string, limit: number], { gone: number }>({ name: `runs.retire.${statementName(table)}`, sql:
+const childDeletes = RUN_RETIREMENT_ORDER.map((table) => write<[project: string, runs: string, limit: number], { gone: number }>({ name: `runs.retire.${statementName(table)}`, sql:
   `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE project_id = ?1 AND run_id IN (${RUNS}) LIMIT ?3) RETURNING 1 AS gone` }));
 
-const noChild = (run: string) => RUN_CHILD_TABLES.map((table) => `NOT EXISTS (SELECT 1 FROM ${table} c WHERE c.project_id = ?1 AND c.run_id = ${run})`).join(' AND ');
+const noChild = (run: string) => RUN_RETIREMENT_ORDER.map((table) => `NOT EXISTS (SELECT 1 FROM ${table} c WHERE c.project_id = ?1 AND c.run_id = ${run})`).join(' AND ');
 const evidenceGone = read<[project: string, runs: string], { id: string }>({ name: 'runs.retireEvidenceGone', sql:
   `SELECT j.value AS id FROM json_each(?2) j WHERE ${noChild('j.value')}` });
 
