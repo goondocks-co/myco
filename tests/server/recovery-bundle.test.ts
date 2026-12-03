@@ -14,7 +14,7 @@ import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import {
-  copyRecoveryBundle, copyRecoveryObjects, createRecoveryBundle, preparedObjectKeys, RECOVERY_OBJECT_COPY_CONCURRENCY, RECOVERY_RETRY, snapshotObjectFacts, verifyRecoveryBundle,
+  copyRecoveryBundle, copyRecoveryObjects, createRecoveryBundle, preparedObjectKeys, RECOVERY_OBJECT_COPY_CONCURRENCY, RECOVERY_OBJECT_PROGRESS_INTERVAL_MS, RECOVERY_RETRY, snapshotObjectFacts, verifyRecoveryBundle,
   type RecoveryAdapter, type RecoveryObjectDestination, type RecoveryRetryPolicy,
 } from '@myco/server/recovery-bundle.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
@@ -397,10 +397,18 @@ describe('verified recovery artifacts', () => {
       expect(fs.existsSync(path.join(f.destination, 'blobs', second.key))).toBe(false);
       f.bodies.delete(first.key);
       const reports: string[] = [];
-      const result = await createRecoveryBundle(f.destination, f.adapter, line => reports.push(line));
+      let elapsed = 0;
+      const result = await createRecoveryBundle(f.destination, { ...f.adapter, progressNow: () => elapsed, blob: async (blob, workDir) => {
+        if (blob.key === second.key) {
+          expect(reports).toContain('Copying catalogued backup 0 of 10');
+          elapsed = RECOVERY_OBJECT_PROGRESS_INTERVAL_MS;
+        }
+        return f.adapter.blob(blob, workDir);
+      } }, line => reports.push(line));
       expect(result.status).toBe('complete');
-      expect(reports.filter(line => line.startsWith('Copying catalogued backup')))
-        .toEqual(['Copying catalogued backup 1 of 10', 'Copying catalogued backup 10 of 10']);
+      const progress = reports.filter(line => line.startsWith('Copying catalogued backup'));
+      expect(progress).toEqual(['Copying catalogued backup 0 of 10', expect.stringMatching(/Copying catalogued backup [1-9] of 10/),
+        'Copying catalogued backup 10 of 10']);
       expect(f.snapshots()).toBe(1);
       expect(f.reads.filter((key) => key === first.key)).toHaveLength(1);
       expect(fs.readFileSync(path.join(f.destination, 'blobs', first.key), 'utf8')).toBe(first.body);

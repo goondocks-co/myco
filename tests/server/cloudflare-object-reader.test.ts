@@ -1,6 +1,6 @@
 import { withWranglerPrerequisites } from './helpers/wrangler.js';
 import { describe, expect, it, spyOn } from 'bun:test';
-import { BACKUP_GET_SPACING_MS, CloudflareObjectMissing, cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
+import { BACKUP_GET_SPACING_MS, BACKUP_RATE_LIMIT_MAX_PAUSES, BACKUP_RATE_LIMIT_PAUSE_MS, CloudflareObjectMissing, cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
 const cloudflareBlobReader = (options: Parameters<typeof createBlobReader>[0]) => createBlobReader({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 const cloudflareObjectStore = (options: Parameters<typeof createObjectStore>[0]) => createObjectStore({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 import { cloudflareErrorCodes, refusedAccountCode, transientReadFailure } from '@myco/server/object-read.js';
@@ -90,6 +90,66 @@ it('ends a retry whose paced turn falls past its connection deadline', async () 
   } });
   await expect(read('fixture/broken')).rejects.toThrow(/^Cloudflare network unreachable after \d+ minutes for object fixture\/broken; no response headers: fixture reset$/);
   expect(starts).toEqual(['broken', 'healthy']);
+});
+
+describe('hosted backup rate limits', () => {
+  const login = { current: async () => new Headers(), headers: async () => new Headers(), refused: () => {} };
+  const textOf = async (body: Promise<ReadableStream>) => new Response(await body).text();
+
+  it('coalesces overlapping 429s even with Retry-After zero and resumes waiting reads in order', async () => {
+    let time = 0;
+    const starts: [string, number][] = [];
+    const reports: string[] = [];
+    const firstPairStarted = Promise.withResolvers<void>();
+    const firstPairReplies = Promise.withResolvers<void>();
+    const paused = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const read = createBlobReader({ ...options, login, report: line => reports.push(line),
+      networkRetry: { now: () => time, sleep: async ms => {
+        if (starts.length === 2) { paused.resolve(); await resume.promise; }
+        time += ms;
+      } }, fetch: async url => {
+        const key = url.split('/').at(-1)!;
+        starts.push([key, time]);
+        if (starts.length > 2) return new Response(key);
+        if (starts.length === 2) firstPairStarted.resolve();
+        await firstPairReplies.promise;
+        return new Response(null, { status: 429, headers: { 'retry-after': '0' } });
+      },
+    });
+    const first = [textOf(read('fixture/a')), textOf(read('fixture/b'))];
+    await firstPairStarted.promise;
+    firstPairReplies.resolve();
+    await paused.promise;
+    const waiting = [textOf(read('fixture/c')), textOf(read('fixture/d'))];
+    expect(starts).toEqual([['a', 0], ['b', BACKUP_GET_SPACING_MS]]);
+    resume.resolve();
+    expect(await Promise.all([...first, ...waiting])).toEqual(['a', 'b', 'c', 'd']);
+    const until = 2 * BACKUP_GET_SPACING_MS;
+    expect(starts.slice(2)).toEqual(['a', 'b', 'c', 'd'].map((key, index) => [key, until + index * BACKUP_GET_SPACING_MS]));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain(new Date(until).toISOString());
+  });
+
+  it('honors Retry-After and the five-minute fallback, resets on success, and bounds pauses', async () => {
+    const retrySeconds = 17;
+    let time = 0;
+    let requests = 0;
+    const reports: string[] = [];
+    const read = createBlobReader({ ...options, login, report: line => reports.push(line),
+      networkRetry: { now: () => time, sleep: async ms => { time += ms; } },
+      fetch: async () => {
+        if (++requests === BACKUP_RATE_LIMIT_MAX_PAUSES + 1) return new Response('read completed');
+        const headers = requests === 1 ? { 'retry-after': String(retrySeconds) } : undefined;
+        return new Response(null, { status: 429, headers });
+      },
+    });
+    expect(await textOf(read('fixture/healthy'))).toBe('read completed');
+    expect(time).toBe(retrySeconds * 1_000 + (BACKUP_RATE_LIMIT_MAX_PAUSES - 1) * BACKUP_RATE_LIMIT_PAUSE_MS);
+    expect(reports[1]).toContain(new Date(retrySeconds * 1_000 + BACKUP_RATE_LIMIT_PAUSE_MS).toISOString());
+    await expect(read('fixture/limited')).rejects.toThrow(/Cloudflare's rate limit persisted.*Resume the backup by running the same command/);
+    expect(reports).toHaveLength(2 * BACKUP_RATE_LIMIT_MAX_PAUSES);
+  });
 });
 
 it('uses a refreshed OAuth token for the resumed object request', async () => {
@@ -286,7 +346,7 @@ describe('the windows an object read waits in', () => {
 
   it('classifies a server error as worth retrying, and an absent object or refused credential as final', async () => {
     const answering = (status: number) => settled(reader(async () => new Response(null, { status }))('project/key'));
-    for (const status of [500, 502, 503, 429]) expect(transientReadFailure(await answering(status))).toBe(true);
+    for (const status of [500, 502, 503]) expect(transientReadFailure(await answering(status))).toBe(true);
     for (const status of [404, 403, 400]) expect(transientReadFailure(await answering(status))).toBe(false);
   });
 });

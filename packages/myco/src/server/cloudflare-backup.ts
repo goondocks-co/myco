@@ -138,6 +138,7 @@ export async function backupCloudflareDeployment(
   const startBudget = new D1ExportStartBudget();
   return createRecoveryBundle(options.destination, {
     source,
+    progressNow: options.networkRetry?.now,
     hold: cloudflareRecoveryHold({ ...options, configDir, configFile: holdConfigFile, databaseName }, record),
     snapshot: async (file, _workDir, holdToken) => {
       // The export's SQL is kept beside its record rather than in the attempt's work directory: once it is downloaded,
