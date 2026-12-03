@@ -1,7 +1,4 @@
-/**
- * The backup engine: table dispositions drift-guarded against the DDL, the
- * round trip, the refusal gates, and the retention rule.
- */
+/** The export and additive restore engine: round trips, refusal gates, and retention. */
 import { consolidateSpores } from '@myco-server-worker/db/spores/lifecycle.js';
 import { getSpore } from '@myco-server-worker/db/spores/records.js';
 import { sporeCurationUndo,undoSporeCuration } from '@myco-server-worker/core/spore-curation-undo.js';
@@ -10,18 +7,18 @@ import { restoreStoredBackup } from './helpers/stored-restore.js';
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { Database } from 'bun:sqlite';
-import { BACKUP_FORMAT, BACKUP_TABLES, backupArtifact, BackupIntegrityError, BackupLineageError, BackupSchemaError, BackupTooLargeError, MAX_BACKUP_BYTES, createBackup, deploymentId, EMPTY_ONLY_TABLES, EXCLUDED_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES, previewRestore, setBackupPinned, verifyBackup, type BackupIndexRow } from '@myco-server-worker/core/backup.js';
+import { BACKUP_FORMAT, backupArtifact, BackupIntegrityError, BackupLineageError, BackupSchemaError, BackupTooLargeError, MAX_BACKUP_BYTES, createBackup, deploymentId, previewRestore, setBackupPinned, verifyBackup, type BackupIndexRow } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import {
   RelationalSnapshotAdmissionError as BackupAdmissionError,
 } from '@myco-server-worker/core/relational-snapshot.js';
 import { pruneBackups } from '@myco-server-worker/core/backup-retention.js';
 import { listBackupPage } from '@myco-server-worker/db/storage/backup-list.js';
-import { SCHEMA_DDL, SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
+import { EXPORT_ORDER } from '@myco-server-worker/db/table-declarations.js';
+import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { renderMigrationFile } from '@myco-server-worker/db/migrate.js';
 import { journaled, sqliteEnv } from './helpers/fixtures.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
-import { sqliteVectorStore } from '@myco-server-worker/platform/bun/vectors.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 
 const seeded = () => {
@@ -32,33 +29,6 @@ const seeded = () => {
   fixture.sqlite.query(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_bk', 'a', 'built-in', 1, ?)`).run(now);
   return { ...fixture, now };
 };
-
-describe('table dispositions', () => {
-  it('GATE: every current schema table is named in exactly one disposition', async () => {
-    const ddlTables = new Set<string>();
-    const fixture = sqliteEnv();
-    await sqliteVectorStore(fixture.sqlite).query({ projectId: 'proj_1', modelKey: 'fixture' }, { values: [1], topK: 1 });
-    for (const row of fixture.sqlite.query<{ name: string }, []>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).all()) ddlTables.add(row.name);
-    fixture.sqlite.close();
-    const dispositions = [...BACKUP_TABLES, ...EXCLUDED_TABLES, ...RETIRED_TABLES.keys()];
-    const named = new Set<string>(dispositions);
-    expect(dispositions.length).toBe(named.size);
-    const droppedHistorically = new Set(SCHEMA_DDL.flatMap((statement) => {
-      const name = /^DROP TABLE (?:IF EXISTS )?(\w+)/.exec(statement)?.[1];
-      return name === undefined ? [] : [name];
-    }));
-    expect([...ddlTables].filter((t) => !named.has(t)).sort()).toEqual([]);
-    expect([...named].filter((t) => !ddlTables.has(t) && !droppedHistorically.has(t)).sort()).toEqual([]);
-    expect(BACKUP_TABLES.filter((t) => EXCLUDED_TABLES.has(t))).toEqual([]);
-    expect([...RETIRED_INPUT_TABLES].filter((t) => ddlTables.has(t) || named.has(t) || !droppedHistorically.has(t.replace(/_(data|idx|docsize|config)$/, '')))).toEqual([]);
-    for (const [table, version] of RETIRED_TABLES) {
-      expect(ddlTables.has(table)).toBe(false);
-      expect(SCHEMA_STEPS.find(step => step.version === version)?.statements)
-        .toContain(`DROP TABLE IF EXISTS ${table}`);
-    }
-    for (const t of EMPTY_ONLY_TABLES) expect(BACKUP_TABLES).toContain(t);
-  });
-});
 
 describe('served material lifecycle', () => {
   it('restores served rows after their run, removes a tombstoned session, and cascades run deletion', async () => {
@@ -71,7 +41,6 @@ describe('served material lifecycle', () => {
         (project_id, served_id, run_id, session_id, instance_id, record_id, source_transcript_id, source_offset, source_end, served_at)
         VALUES ('proj_bk', 'served_1', 'run_served', 'sess_1', NULL, 'record_1', NULL, NULL, NULL, ?)`, [source.now]);
 
-      expect(BACKUP_TABLES.indexOf('run_served_material')).toBe(BACKUP_TABLES.indexOf('agent_runs') + 1);
       const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(target.db),
         schemaVersion: Number((target.sqlite.query(`SELECT value FROM schema_meta WHERE key = 'version'`).get() as { value: string }).value),
         createdAt: source.now, producer: 'test', counts: { agent_runs: 1, run_served_material: 1 } };
@@ -287,7 +256,7 @@ describe('create, list, preview', () => {
     const backup = await createBackup(liveDb, bucket, { producer: 'test', now });
     const text = new TextDecoder().decode(bucket.objects.get(backup.key)!.bytes);
     const [header, ...rows] = text.trimEnd().split('\n').map((line) => JSON.parse(line));
-    const actual = Object.fromEntries(BACKUP_TABLES.map((table) => [table, rows.filter((row) => row.t === table).length]));
+    const actual = Object.fromEntries(EXPORT_ORDER.map((table) => [table, rows.filter((row) => row.t === table).length]));
     expect(header.counts).toEqual(actual);
     expect(JSON.parse(backup.counts_json)).toEqual(actual);
     expect(actual.sessions).toBe(1);

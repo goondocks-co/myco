@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { isPlainTableDeclaration } from '../../helpers/table-declaration-boundary.js';
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -9,7 +10,7 @@ function sources(dir: string): string[] {
   });
 }
 
-it('keeps project capability SQL in settings, apart from schema and backup ownership', () => {
+it('keeps project capability SQL in settings, apart from schema ownership', () => {
   const owners = new Set([
     'packages/myco-server/src/core/settings.ts',
     'packages/myco-server/src/db/schema.ts',
@@ -17,8 +18,11 @@ it('keeps project capability SQL in settings, apart from schema and backup owner
     'packages/myco-server/src/db/schema-v710.ts',
     'packages/myco-server/src/db/settings/leaves.ts',
     'packages/myco-server/src/db/settings/admission.ts',
-    'packages/myco-server/src/core/backup.ts',
   ]);
   expect(sources('packages/myco-server/src')
-    .filter((path) => !owners.has(path) && /\bproject_capabilities\b/.test(readFileSync(path, 'utf8')))).toEqual([]);
+    .filter((path) => {
+      if (owners.has(path)) return false;
+      const text = readFileSync(path, 'utf8');
+      return /\bproject_capabilities\b/.test(text) && !isPlainTableDeclaration(path, text);
+    })).toEqual([]);
 });

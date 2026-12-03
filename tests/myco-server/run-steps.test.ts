@@ -16,7 +16,6 @@ import { claimNextRun, endLeasedRun, expireLeases } from '@myco-server-worker/co
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 import { STEP_ATTEMPT_UNHELD } from '@myco-server-worker/db/runs/steps.js';
-import { BACKUP_TABLES } from '@myco-server-worker/core/backup.js';
 import { getRunDetail, getRunSteps } from '@myco-server-worker/read/runs.js';
 import { MAX_RUN_STEPS, stepPages, type WorkerStep } from '@goondocks/myco-shared/worker-steps';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
@@ -193,8 +192,6 @@ describe('a run\'s log over its lifetime', () => {
     const run = await r.claim(r.first.tokenId, 'm1', NOW + 1);
     await r.send(r.first.token, 'run_1', stepPages(run.attemptId, steps(3), 0, { total: 0, shapes: {} })[0]!);
     await endLeasedRun(r.e.serverEnv, { principal: legacyWorker(r.first.tokenId, 'm1'), now: NOW + 2 }, { projectId: 'proj_1', runId: 'run_1', status: 'failed', error: 'stopped' });
-    expect(BACKUP_TABLES.indexOf('agent_run_attempts')).toBeGreaterThan(BACKUP_TABLES.indexOf('agent_runs'));
-    expect(BACKUP_TABLES.indexOf('agent_run_steps')).toBeGreaterThan(BACKUP_TABLES.indexOf('agent_run_attempts'));
     expect(await pruneTerminalRuns(r.e.db, NOW + 10, 100)).toBeGreaterThanOrEqual(1);
     expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_runs WHERE id = 'run_1'`).get()).toEqual({ n: 0 });
     expect(r.e.sqlite.query(`SELECT (SELECT COUNT(*) FROM agent_run_attempts) AS attempts, (SELECT COUNT(*) FROM agent_run_steps) AS steps`).get()).toEqual({ attempts: 0, steps: 0 });

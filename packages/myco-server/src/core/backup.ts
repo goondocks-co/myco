@@ -1,5 +1,5 @@
+import { EXCLUDED_TABLES, EXPORT_ORDER } from '../db/table-declarations.js';
 import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
-import { TELEMETRY_TABLES } from './telemetry-policy.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
 import { classify, emit } from '../telemetry.js';
 import { pinBackup } from '../db/storage/backup-pin.js';
@@ -19,8 +19,7 @@ import { estimateInvalidationStatements } from '../db/meta/budget-estimates.js';
 import { storedDeploymentId, storedSchemaVersion } from '../db/meta/deployment.js';
 import { restoreAttemptStatement,restoreAgentStateStatement,attemptRestoreComparison,portableAttemptRow } from './attempt-accounting.js';
 import { LAST_RELEASE_RESTORING_RETIRED_FORMAT } from './retired-format-release.js';
-import { DOCUMENT_SESSION_TABLES, DOCUMENT_ARTIFACT_TABLES } from '../db/document-tables.js';
-import { PACK_FAILURE_TABLE, PACK_RECHECK_TABLE } from '../db/sessions/session-pack-recheck-schema.js';
+import { DOCUMENT_ARTIFACT_TABLES } from '../db/document-tables.js';
 import { nextPackHolderTally, restorePackPage, type PackHolderTally } from './session-pack-restore.js';
 import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from './session-pack-snapshot.js';
 import { DROPPED_CONTENT_TABLES } from '../db/schema-v265.js';
@@ -82,23 +81,6 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Rows per applied batch on restore; one statement per row keeps every statement under the bind-count bound. */
 const RESTORE_CHUNK_ROWS = 20;
 
-/**
- * Every data table, in an order that satisfies the schema's foreign keys:
- * parents before children.
- */
-export const BACKUP_TABLES: readonly string[] = [
-  'projects', 'project_remotes', 'members', 'runners', 'device_decision_audit', 'device_requests', 'machine_claims', 'uncaptured_roots', 'enrollment_authorities', 'identity_link_authorities',
-  'member_credentials', 'runner_credentials', 'runner_audit', 'runner_metadata_audit', 'runner_signin_audit', 'runner_key_removals', 'legacy_worker_audit', 'runner_update_audit', 'deployment_ownership', 'deployment_ownership_audit', 'member_role_audit', 'raw_provenance_state', 'raw_provenance_backfill', 'raw_claims', 'raw_credentials', 'agents',
-  'sessions', 'session_tombstones', 'blobs', 'archive_bundles', 'registered_content_proofs', 'prepared_archive_bundles', 'events', 'event_refs', 'processed_resources', 'plans',
-  'attachments', 'transcripts', 'transcript_segments', 'raw_resources', 'raw_archive_refs', 'tags',
-  'spore_curation_work', 'spore_curation_receipts', 'spore_curation_owners',
-  'agent_tasks', 'agent_runs', 'run_served_material', 'run_subject_interruptions', 'extraction_acks', 'agent_run_attempts', 'agent_run_steps', 'run_reads', 'agent_state', 'spores', 'spore_curation_units', 'spore_curation_unit_members', 'spore_curation_considerations', 'spore_curation_answers', 'resolution_events', 'spore_injections', 'session_injections', 'prompt_context_answers', 'prompt_identity_conflicts', 'context_delivery_anchors', 'tool_prompt_links',
-  'injection_served_items', 'canopy_maps', 'knowledge_release_state', 'release_state_unresolved', 'external_grants',
-  'agent_run_events', 'agent_run_write_intents', 'agent_turns', 'agent_reports', 'run_bodies',
-  'knowledge_git_provenance', 'session_artifacts', 'turn_cards', ...DOCUMENT_ARTIFACT_TABLES,
-  'session_temperature', 'session_packs', 'session_pack_parts',
-];
-
 /** The content tables of the format before session documents; an artifact holding any of their rows is refused as retired. */
 const RETIRED_FORMAT_TABLES: readonly string[] = ['prompt_batches', 'responses', 'tool_calls', 'fact_classes', 'transcript_parser_state_chunks', 'prompt_key_owners'];
 
@@ -126,49 +108,6 @@ export const RETIRED_TABLES: ReadonlyMap<string, number> = new Map(
 export const EMPTY_ONLY_TABLES: ReadonlySet<string> = new Set([
   'agent_run_events', 'agent_run_write_intents', 'agent_turns', 'agent_reports',
   'knowledge_git_provenance',
-]);
-
-/**
- * Tables an artifact never carries, each for a stated reason: migration-owned
- * state, transient upload-reservation state, the credential-store table nothing else may
- * touch, the backup index itself, the migration guard and holding tables, operator
- * configuration, and current machine and worker reports, which attached machines send again. Settings (the Deployment's and each machine's), capability
- * admissions, repository connections, approved GitHub App accounts, release provenance settings and sealed secrets require their validated writers and a recorded actor.
- * Operators re-enter configuration on the dashboard after a restore. Embedding state is rebuilt from the sources an
- * artifact carries, calibration members and their stored vector pages among it; the sources embedding passes over are found again, and an embedding model switch is not carried, so a restored Deployment
- * spends on another model only once an admin there starts the switch again. The search index, its stored plan-body work and
- * its stored rankings are rebuilt from the records an artifact carries.
- */
-export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
-  ...TELEMETRY_TABLES,
-  'document_rebuild_receipts', 'document_rebuild_totals',
-  'document_transcript_pins', 'document_group_pins', 'document_pin_totals',
-  'document_owners', 'document_continuations', 'document_plan_keys', 'document_metadata_ready','document_metadata_progress',
-  'document_failure_contributions', 'document_failure_totals', 'document_failure_head', 'publication_dependency_totals', 'document_locator_repair',
-  'document_publication_ready', 'document_publication_contributions', 'document_publication_totals',
-  'setting_revisions', 'embedding_passed_over', 'change_marks', 'member_naming_failures', 'embedding_source_state', 'embedding_model_totals', 'embedding_attempt_clock', 'embedding_resets', 'embedding_eligible_sources', 'embedding_work_attention', 'embedding_work_audit',
-  'credential_lineages', 'storage_usage', 'kpi_fact', 'kpi_daily', 'kpi_lineage', 'projection_catchup', 'work_run_contribution', 'work_daily', 'run_output_membership', 'work_window_sessions', 'work_window_totals', 'run_hour', 'run_finished', 'run_wait_hour', 'runner_contact_hour', 'run_head', 'attempt_head', 'run_body_failures', 'run_retirements', 'spore_count_facts', 'spore_counts', 'spore_session_counts', 'spore_daily', 'plan_count_facts', 'plan_counts', 'plan_metadata', 'project_activity', 'session_title_work', 'session_title_work_counts', 'attempt_spend', 'budget_totals', 'admission_contribution', 'run_live', 'task_runtime', 'task_due', 'legacy_contact_exports',
-  'spore_resolution_edges', 'spore_origin_facts', 'spore_origin_counts', 'learning_project_counts', 'learning_ready_projects', 'learning_quiet_policy', 'project_settings', 'spore_curation_coverage', 'spore_curation_candidates', 'spore_curation_changes', 'spore_curation_cursor', 'spore_curation_clock',
-  'learning_sessions',
-  ...DOCUMENT_SESSION_TABLES.filter(table=>!(DOCUMENT_ARTIFACT_TABLES as readonly string[]).includes(table)),
-  // Session receipt writes enqueue work behind the destination's cursor. Transition triggers maintain its totals.
-  'session_pack_state', PACK_RECHECK_TABLE, PACK_FAILURE_TABLE, 'session_pack_totals', 'session_temperature_totals',
-  'search_documents', 'search_blob_refs', 'search_blobs', 'search_index_status', 'search_result_windows',
-  'session_read_facts', 'session_served_items', 'project_session_counts', 'session_statistics', 'session_attachment_counts', 'project_session_days', 'context_placements', 'context_placement_days', 'machine_capture_heads',
-  'embedding_retirement_queue','embedding_models','embedding_due','embedding_hubness_commits','embedding_hubness_revision','embedding_calibration_state','embedding_calibration_population','embedding_vector_pages','embedding_provider_holds',
-  'document_due','document_status_totals','document_difference_totals','document_publication_facts',
-  'embedding_work_state', 'embedding_versions', 'embedding_receipts', 'embedding_cursors', 'embedding_hubness_members', 'embedding_switches', 'embedding_source_failures', 'local_vectors',
-  ...['', '_data', '_idx', '_docsize', '_config'].map(suffix => `search_documents_fts${suffix}`),
-  'raw_restore_revisions', 'schema_meta', 'member_tokens', 'blob_reservations', 'step_up_authorities', 'identity_link_redemptions', 'active_project_count',
-  'backup_week_heads', 'backup_retention_state', 'deployment_settings', 'deployment_setting_resets', 'retired_deployment_settings', 'machine_settings', 'project_capabilities', 'project_repositories', 'github_app_accounts', 'project_release_provenance', 'deployment_secrets', 'backups',
-  'backup_restore_progress', 'restore_jobs', 'backup_publications', 'recovery_forget_commands', 'session_deletion_jobs', 'transcript_reread_jobs',
-  'storage_cleanup_state', 'storage_cleanup_queue', 'storage_cleanup_omissions', 'content_scan_checkpoints', 'raw_archive_state', 'raw_event_archive_state', 'orphan_sweep_state', 'storage_content_guard',
-  'object_settlement_intents', 'object_reconciliation_cursor', 'object_store_reconciliation', 'object_releases', 'blob_release_candidates', 'backup_release_candidates', 'recovery_holds', 'restore_reference_guard',
-  'worker_contacts', 'worker_model_catalogs', 'runner_contacts', 'runner_observations', 'runner_model_catalogs', 'runner_update_requests', 'runner_update_reports', 'machine_harness_reports', 'machine_settings_snapshots', 'machine_head', 'runner_head', 'release_check_due', 'release_work_due', 'release_propagation_due',
-  '_v2_guard_project_id_grammar', '_v2_guard_session_machine_id',
-  '_v68_guard_retired_settings',
-  '_v5_guard_credential_backfillable', '_v5_guard_backfill_complete',
-  '_v48_credential_rows', '_v48_guard_rows_kept',
 ]);
 
 /**
@@ -296,8 +235,8 @@ export async function backupSnapshot(
   db: RelationalStore, blobs: BlobStore, opts: { producer: string; now: number },
 ): Promise<{ header: BackupHeader; bytes: Uint8Array<ArrayBuffer> }> {
   // A store at an older schema carries the tables its schema holds; its header names that schema.
-  const present = await heldTables(db, BACKUP_TABLES);
-  const captured = await relationalSnapshot(db, ['schema_meta', ...BACKUP_TABLES.filter((table) => present.has(table))], MAX_BACKUP_BYTES).catch((error: unknown) => {
+  const present = await heldTables(db, EXPORT_ORDER);
+  const captured = await relationalSnapshot(db, ['schema_meta', ...EXPORT_ORDER.filter((table) => present.has(table))], MAX_BACKUP_BYTES).catch((error: unknown) => {
     if (error instanceof RelationalSnapshotTooLargeError) throw new BackupTooLargeError(error.bytes);
     throw error;
   });
@@ -312,7 +251,7 @@ export async function backupSnapshot(
   const counts: Record<string, number> = {};
   const lines: string[] = [];
   let bytes = 0;
-  for (const table of BACKUP_TABLES) {
+  for (const table of EXPORT_ORDER) {
     counts[table] = 0;
     for (const columns of snapshot.get(table) ?? []) {
       const line = JSON.stringify({ t: table, r: portableRow(table, columns) });
@@ -392,7 +331,7 @@ const readArtifact = async (db: RelationalStore, blobs: BlobStore, id: string): 
 
 /** Admit every table named by the artifact before any restore write. */
 function artifactTable(table: string): void {
-  if (!BACKUP_TABLES.includes(table) && !RETIRED_FORMAT_TABLES.includes(table) && !EXCLUDED_TABLES.has(table) && !RETIRED_INPUT_TABLES.has(table) && !RETIRED_TABLES.has(table)) {
+  if (!EXPORT_ORDER.includes(table) && !RETIRED_FORMAT_TABLES.includes(table) && !EXCLUDED_TABLES.has(table) && !RETIRED_INPUT_TABLES.has(table) && !RETIRED_TABLES.has(table)) {
     throw new BackupApplyError(table, 'unknown artifact table');
   }
 }
@@ -554,7 +493,7 @@ export type RestorePhase = 'start' | 'tables' | 'documents' | 'bundles' | 'done'
 export interface RestoreTally { table: number; stage: 'before' | 'rows' | 'after'; checked: number; before: number; after: number }
 
 /**
- * Where a restore's next pass begins. `table` is the place in `BACKUP_TABLES` a `tables` pass is at and `row` the
+ * Where a restore's next pass begins. `table` is the place in `EXPORT_ORDER` a `tables` pass is at and `row` the
  * artifact row of that table it starts from; the later phases walk their items in key order after `after`.
  */
 export interface RestoreCursor {
@@ -717,7 +656,7 @@ export async function admitRestore(db: RelationalStore, opts: RestoreOptions): P
 }
 
 function restoreRowsTotal(prepared: PreparedRestore): number {
-  const tables = BACKUP_TABLES.reduce((sum, table) => sum + (prepared.artifactRows.get(table) ?? 0), 0);
+  const tables = EXPORT_ORDER.reduce((sum, table) => sum + (prepared.artifactRows.get(table) ?? 0), 0);
   // A bundle is walked twice: verified before the restore writes, and released at the end if nothing uses it.
   return tables
     + (prepared.documents === undefined ? 0 : prepared.documents.sessions(prepared.byTable).length)
@@ -829,7 +768,7 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
     restoredBundleIds: new Map(), keys: new Map() };
 
   while (cursor.phase === 'tables' && ready()) {
-    const table = BACKUP_TABLES[cursor.table];
+    const table = EXPORT_ORDER[cursor.table];
     if (table === undefined) {
       for (const [name, skipped] of Object.entries(prepared.admitted.tables)) {
         const applied = outcome.tables[name];
@@ -974,7 +913,7 @@ async function heldByKey(context: TablePassContext, table: string, rows: readonl
   let keys = context.keys.get(table);
   if (keys === undefined) {
     keys = table === 'archive_bundles' ? ['project_id', 'archive_key'] : await restoreTableKey(context.db, table);
-    if (!keys.every((key) => IDENTIFIER.test(key)) || !BACKUP_TABLES.includes(table)) throw new BackupApplyError(table, 'the table has no key a restore can count by');
+    if (!keys.every((key) => IDENTIFIER.test(key)) || !EXPORT_ORDER.includes(table)) throw new BackupApplyError(table, 'the table has no key a restore can count by');
     context.keys.set(table, keys);
   }
   if (keys.length === 0) return 0;

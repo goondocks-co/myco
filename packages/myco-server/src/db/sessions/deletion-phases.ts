@@ -3,6 +3,7 @@ import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { DOCUMENT_SESSION_TABLES } from '../document-tables.js';
 import { jsonKeys } from '../ddl.js';
 import { read, write, type Bound, type Statement } from '../index.js';
+import { assertTableOrderMatches, SESSION_DELETION_ORDER } from '../table-declarations.js';
 import { SESSION_PACK_DELETION_KEYS, SESSION_OWNED_PACK_TABLES } from './session-packs.js';
 
 /** The tables a session's derived rows live in, each carrying `session_id` itself. */
@@ -178,6 +179,10 @@ assertBlobReferencesRouted(BLOB_REFERENCES);
 
 /** A statement body for every table a verified completion checks: one row is enough to say the phases did not finish. */
 export const REMAINING_TABLES: readonly string[] = SPECS.map(([table]) => table);
+assertTableOrderMatches(
+  { name: 'REMAINING_TABLES', tables: REMAINING_TABLES },
+  { name: 'SESSION_DELETION_ORDER', tables: SESSION_DELETION_ORDER },
+);
 
 /** One SELECT term per table: the phases' keys, so verification and the pages read the same rows. */
 export const remainingTerm = (table: string, project: string, session: string): string => table === 'transcript_segments'

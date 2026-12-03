@@ -28,17 +28,3 @@ export const TELEMETRY_RETENTION_MS = TELEMETRY_RETENTION_DAYS * TELEMETRY_DAY_M
 export const TELEMETRY_MATCH_WAIT_MS = 7 * TELEMETRY_DAY_MS;
 export const TELEMETRY_TRACE_PAGE = 8;
 export const TELEMETRY_ANCESTOR_LIMIT = 32;
-
-/** Deployment-local credentials and short-lived facts stay out of portable Project exports. */
-export const TELEMETRY_TABLES = [
-  'telemetry_keys',
-  'telemetry_totals',
-  'telemetry_traces',
-  'telemetry_trace_keys',
-  'telemetry_spans',
-  'telemetry_resolutions',
-  'telemetry_lineage_reports',
-  'telemetry_dependency_ids',
-  'telemetry_session_changes',
-  'telemetry_counts',
-] as const;
