@@ -103,10 +103,8 @@ export const installStorageReadKey = cloudflareOperation(async (options: Install
   const key = { accountId, bucketName, ...parsed.data };
   let response: Response;
   try {
-    const headers = r2StorageHeaders(key, 'GET', url);
-    headers.set('accept-encoding', 'identity');
     response = await (options.fetch ?? fetch)(url.href, {
-      ...R2_FETCH_OPTIONS, method: 'GET', signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS), headers,
+      ...R2_FETCH_OPTIONS, method: 'GET', signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS), headers: r2StorageHeaders(key, 'GET', url),
     });
   } catch {
     throw new Error(`Cloudflare did not answer the storage read key check. No key was saved. ${addKey}`);

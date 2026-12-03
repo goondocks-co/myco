@@ -1,8 +1,8 @@
 import { encodeS3Component, signS3Request, type S3Credentials } from './s3-signing.js';
 
 export const STORAGE_KEY_COMMAND = 'myco server storage-key --target cloudflare';
-// Bun’s verbose fetch output can include Authorization. Its decoder changes stored bytes.
-export const R2_FETCH_OPTIONS = { redirect: 'error', verbose: false, decompress: false } as const;
+// Bun’s verbose fetch output can include Authorization.
+export const R2_FETCH_OPTIONS = { redirect: 'error', verbose: false } as const;
 
 export interface R2Target {
   accountId: string;

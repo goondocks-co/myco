@@ -935,7 +935,8 @@ function objectStore(options: OperatorObjectOptions, route: ObjectRoute): {
           headers.set('content-length', String(content.size));
         }
         const signedHeaders = await auth.sign(method, url, headers, content);
-        signedHeaders.set('accept-encoding', 'identity');
+        // R2 otherwise gzips the object in transit; asking for its stored bytes avoids a decode a lost connection can cut short.
+        if (method === 'GET') signedHeaders.set('accept-encoding', 'identity');
         return { ...R2_FETCH_OPTIONS, method, headers: signedHeaders, ...(content === undefined ? {} : { body: content }) };
       }, method === 'GET' ? timeouts.responseMs : OPERATOR_UPLOAD_TIMEOUT_MS,
       method === 'GET' ? `Cloudflare did not begin answering the read of ${key} within ${seconds(timeouts.responseMs)}`

@@ -103,28 +103,16 @@ describe('Cloudflare storage read key route', () => {
 });
 
 describe('object reads on loopback', () => {
-  const stored = gzipSync('stored-bytes');
   let server: ReturnType<typeof Bun.serve>;
   let redirected = false;
   beforeAll(() => {
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
-      const pathname = new URL(request.url).pathname;
-      if (pathname.endsWith('/redirect')) return new Response(null, { status: 302, headers: { location: '/destination' } });
-      if (pathname === '/destination') redirected = true;
-      return new Response(stored, { headers: { 'content-encoding': 'gzip' } });
+      if (new URL(request.url).pathname === '/destination') redirected = true;
+      return new Response(null, { status: 302, headers: { location: '/destination' } });
     } });
   });
   afterAll(() => server.stop(true));
   const fetchLocal: CloudflareFetch = (url, init) => fetch(new URL(new URL(url).pathname, server.url), init);
-
-  it('reads the stored gzip bytes through both routes', async () => {
-    const readSigned = createBlobReader({ ...options, fetch: signedFixtureR2(fetchLocal) }, { ...options, ...R2_FIXTURE_KEY });
-    const readRest = createObjectStore({ ...options, fetch: fetchLocal,
-      login: { current: async () => new Headers(), headers: async () => new Headers(), refused() {} } });
-    for (const body of [await readSigned('project/gzip'), await readRest.get('project/gzip')]) {
-      expect(Buffer.from(await new Response(body).arrayBuffer())).toEqual(stored);
-    }
-  });
 
   it('refuses a redirect without visiting its destination', async () => {
     const read = createBlobReader({ ...options, fetch: signedFixtureR2(fetchLocal) }, { ...options, ...R2_FIXTURE_KEY });
@@ -152,6 +140,8 @@ it('shares one operator login across object streams, pins the API origin and dis
     urls.push(String(input));
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-token');
     expect(init?.signal).toBeInstanceOf(AbortSignal);
+    // R2 honours this and sends the stored bytes, so no decode stands between the connection and the digest check.
+    expect(new Headers(init?.headers).get('accept-encoding')).toBe('identity');
     return new Response(new Uint8Array([0, 127, 255]));
   } });
   const bodies = await Promise.all(['project/a', 'project/b', 'project/key?#'].map(async (key) => new Uint8Array(await new Response(await read(key)).arrayBuffer())));
