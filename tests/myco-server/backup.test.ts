@@ -70,6 +70,25 @@ describe('served material lifecycle', () => {
 });
 
 describe('portable machine identities', () => {
+  it('silently skips a retired search index and its shadow while restoring retained rows', async () => {
+    const target = sqliteEnv();
+    try {
+      const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(target.db), schemaVersion: 85,
+        createdAt: 1, producer: 'test', counts: { search_blob_chunks_fts: 1, search_blob_chunks_fts_data: 1, projects: 1 } };
+      const rows = [
+        { t: 'search_blob_chunks_fts', r: { rowid: 1 } },
+        { t: 'search_blob_chunks_fts_data', r: { id: 1 } },
+        { t: 'projects', r: { project_id: 'proj_search_backup', name: 'Retained project', created_at: 1 } },
+      ];
+      const text = [header, ...rows].map(row => JSON.stringify(row)).join('\n') + '\n';
+      const outcome = await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text });
+      expect(outcome.tables.projects).toEqual({ rows: 1, inserted: 1 });
+      expect(outcome.tables.search_blob_chunks_fts).toBeUndefined();
+      expect(outcome.tables.search_blob_chunks_fts_data).toBeUndefined();
+      expect(outcome.retiredNotice).toBeUndefined();
+    } finally { target.sqlite.close(); }
+  });
+
   it('refuses unknown artifact tables in rows and header counts before restoring retained rows', async () => {
     const target = sqliteEnv();
     try {
