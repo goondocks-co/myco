@@ -44,10 +44,14 @@ table's stated nature against its writer and retention behavior. The gates check
 Append carried tables to `EXPORT_ORDER` unless a dependency requires another position. An in-flight additive restore
 saves an index into that order.
 
-Session deletion runs `SPECS` in `db/sessions/deletion-phases.ts`. Add paged deletion there and in
-`SESSION_DELETION_ORDER`. Run retirement runs `RUN_CHILD_TABLES` in `db/runs/retention.ts`. Add retirement children
-there and in `RUN_RETIREMENT_ORDER`. Both implementations check their declared order at load time. A trigger
-action lists all source tables whose migrated triggers write the declared table.
+Session deletion pages and verifies the tables in `SESSION_DELETION_ORDER`. Add a phase action and session scope to
+the table's declaration, then place it in that order. The phase's before-write name selects an implementation in
+`db/sessions/deletion-phases.ts`. Run retirement uses `RUN_RETIREMENT_ORDER` for its children. A trigger action lists
+all source tables whose migrated triggers write the declared table.
+
+Document restore conversion clears the tables marked `export.conversion: 'clear'` in `SESSION_DELETION_ORDER`.
+Each table marked for conversion needs a deletion phase and its own `session_id` column. Keep `session_turn_entries` before
+`session_turn_totals` because the entry deletion trigger writes the totals.
 
 Declare Project blob columns under the owning table's `objects`. Row holders drive the shared release checks
 and recovery validation. Capture projections take their columns and order from `ingest/kinds.ts`. Give other row
@@ -61,7 +65,11 @@ Name any recovery transform. A rebuild adds its case to
 `tests/myco-server/round-trip/cases.ts` and its name to `RoundTripCaseName`. Approximate rebuilds and unresolved
 deletion actions are reserved for their existing allowances. An omitted primary table names what the import
 loses. A derived table with an omitted disposition needs an approved allowance. When a step drops a declared
-table, move the name to `RETIRED_TABLE_NAMES` with the step's version and artifact disposition.
+table, include it in `RETIRED_TABLE_NAMES` with the step's version and artifact disposition. Export import reads
+the lists derived in `db/table-declarations.ts`. A refused name is allowed in header counts alone, but a row
+under that name refuses the export. A skipped name is accepted and its rows are ignored. To report lost
+data, add its version, display name and any namespace aliases to the shared `RETIRED_BACKUP_TABLES`.
+The historical content and search groups supply their own dropped names and FTS shadows.
 
 Run `npm test -- tests/meta/table-declarations.test.ts` and `npm run typecheck:tests`.
 

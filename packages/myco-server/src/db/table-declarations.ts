@@ -1,3 +1,4 @@
+import { RETIRED_BACKUP_TABLES } from '@goondocks/myco-shared/backup-words';
 import { ACTIVITY_TABLES } from './activity/table-declarations.js';
 import { CANOPY_TABLES } from './canopy/table-declarations.js';
 import { CAPTURE_TABLES } from './capture/table-declarations.js';
@@ -17,6 +18,8 @@ import { RECOVERY_TABLES } from './recovery/table-declarations.js';
 import { RELEASE_TABLES } from './release/table-declarations.js';
 import { RUNNERS_TABLES } from './runners/table-declarations.js';
 import { RUNS_TABLES } from './runs/table-declarations.js';
+import { RETIRED_SEARCH_TABLES, SEARCH_RETIREMENT_STEPS } from './schema-steps-search-retirement.js';
+import { DROPPED_CONTENT_TABLES, DROP_CONTENT_SCHEMA_STEPS } from './schema-v265.js';
 import { SEARCH_TABLES } from './search/table-declarations.js';
 import { SESSIONS_TABLES } from './sessions/table-declarations.js';
 import { SETTINGS_TABLES } from './settings/table-declarations.js';
@@ -67,7 +70,7 @@ export const EXPORT_ORDER: readonly string[] = [
   'session_temperature', 'session_packs', 'session_pack_parts',
 ];
 
-export const SESSION_DELETION_ORDER: readonly string[] = [
+const sessionDeletionOrder = [
   'plans', 'turn_cards', 'attachments', 'session_artifacts',
   'spore_injections', 'session_served_items', 'prompt_context_answers', 'context_delivery_anchors',
   'tool_prompt_links', 'session_injections', 'prompt_identity_conflicts', 'extraction_acks',
@@ -84,12 +87,42 @@ export const SESSION_DELETION_ORDER: readonly string[] = [
   'storage_cleanup_queue', 'content_scan_checkpoints', 'transcript_segments', 'transcripts',
   'document_transcript_pins', 'event_refs', 'events', 'session_statistics',
   'session_attachment_counts', 'context_placements', 'document_pin_totals',
-];
+] as const;
+export type SessionDeletionTable = typeof sessionDeletionOrder[number];
+export const SESSION_DELETION_ORDER: readonly string[] = sessionDeletionOrder;
+
+const conversionClears = new Set(TABLE_DECLARATIONS.filter(({ export: disposition }) => disposition.conversion === 'clear').map(({ table }) => table));
+export const CONVERSION_CLEAR_TABLES: readonly string[] = SESSION_DELETION_ORDER.filter(table => conversionClears.has(table));
 
 export const RUN_RETIREMENT_ORDER: readonly string[] = [
   'agent_run_steps', 'agent_turns', 'agent_run_events', 'agent_run_write_intents',
   'run_reads', 'run_served_material', 'spore_curation_candidates', 'spore_curation_answers',
   'agent_reports', 'agent_run_attempts',
+];
+
+type DroppedContentTable = (typeof DROPPED_CONTENT_TABLES)[number];
+const RETIRED_CONTENT_DISPOSITIONS: Readonly<Partial<Record<DroppedContentTable, 'refuse'>>> = {
+  prompt_batches: 'refuse',
+  responses: 'refuse',
+  tool_calls: 'refuse',
+  fact_classes: 'refuse',
+  transcript_parser_state_chunks: 'refuse',
+  prompt_key_owners: 'refuse',
+};
+
+const retiredInputVersions = new Map([...DROP_CONTENT_SCHEMA_STEPS, ...SEARCH_RETIREMENT_STEPS]
+  .flatMap(({ version, retires }) => (retires ?? []).flatMap(({ kind, name }) =>
+    kind === 'table' ? [[name, version] as const] : [])));
+
+function retiredInput(table: string, artifact: 'refuse' | 'skip'): RetiredTableName {
+  const retiredAt = retiredInputVersions.get(table);
+  if (retiredAt === undefined) throw new Error(`No schema step retires artifact table ${table}.`);
+  return { table, retiredAt, artifact };
+}
+
+const RETIRED_INPUT_NAMES = [
+  ...DROPPED_CONTENT_TABLES.map(table => retiredInput(table, RETIRED_CONTENT_DISPOSITIONS[table] ?? 'skip')),
+  ...RETIRED_SEARCH_TABLES.map(table => retiredInput(table, 'skip')),
 ];
 
 export const RETIRED_TABLE_NAMES: readonly RetiredTableName[] = [
@@ -101,26 +134,35 @@ export const RETIRED_TABLE_NAMES: readonly RetiredTableName[] = [
   { table: '_v5_guard_credential_backfillable', retiredAt: 5, artifact: 'skip' },
   { table: '_v68_guard_retired_settings', retiredAt: 68, artifact: 'skip' },
   { table: 'step_up_authorities', retiredAt: 759, artifact: 'skip' },
+  ...RETIRED_INPUT_NAMES,
+  ...[...RETIRED_BACKUP_TABLES].map(([table, { version }]): RetiredTableName =>
+    ({ table, retiredAt: version, artifact: 'report' })),
 ];
+
+export const RETIRED_FORMAT_TABLES: readonly string[] = RETIRED_TABLE_NAMES
+  .filter(({ artifact }) => artifact === 'refuse').map(({ table }) => table);
+
+const retiredInputRoots = RETIRED_INPUT_NAMES.map(({ table }) => table);
+export const RETIRED_FTS_SHADOWS: ReadonlySet<string> = new Set(retiredInputRoots.filter(table => table.endsWith('_fts'))
+  .flatMap(table => ['_data', '_idx', '_docsize', '_config'].map(suffix => table + suffix)));
+
+// Refused roots also belong to the historical input set. Import checks for refused rows before skipping.
+export const RETIRED_INPUT_TABLES: ReadonlySet<string> = new Set([
+  ...retiredInputRoots,
+  ...RETIRED_FTS_SHADOWS,
+]);
+
+export const RETIRED_TABLES: ReadonlyMap<string, number> = new Map(RETIRED_TABLE_NAMES
+  .filter(({ artifact }) => artifact === 'report').map(({ table, retiredAt }) => [table, retiredAt]));
 
 export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   ...TABLE_DECLARATIONS.flatMap(({ table, storage, export: disposition }) => [
     ...(disposition.kind === 'carry' ? [] : [table]),
     ...(storage?.kind === 'fts5' ? storage.shadows : []),
   ]),
-  ...RETIRED_TABLE_NAMES.filter(({ artifact }) => artifact === 'skip').map(({ table }) => table),
+  ...RETIRED_TABLE_NAMES.filter(({ table, artifact }) => artifact === 'skip' && !RETIRED_INPUT_TABLES.has(table))
+    .map(({ table }) => table),
 ]);
-
-export function assertTableOrderMatches(
-  running: { name: string; tables: readonly string[] },
-  declared: { name: string; tables: readonly string[] },
-): void {
-  const firstDifference = running.tables.findIndex((table, index) => table !== declared.tables[index]);
-  if (firstDifference < 0 && running.tables.length === declared.tables.length) return;
-  const index = firstDifference < 0 ? running.tables.length : firstDifference;
-  throw new Error(`${running.name} and ${declared.name} differ at position ${index + 1}: ${running.tables[index] ?? 'end of list'} and ${declared.tables[index] ?? 'end of list'}. Update both lists in the same order.`);
-}
-
 
 /** The recovery batch executes these writes in declared order. */
 export function orderedRecoveryWrites<Step extends OrderedRecoveryWrite['step']>(

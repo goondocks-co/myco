@@ -139,9 +139,9 @@ describe('worker login probe cadence', () => {
       expect(first!.offer).toMatchObject({ id: 'claude-code', installed: true, authenticated: true });
       expect(first!.offer).not.toHaveProperty('version');
       expect(first!.afterMs).toBeLessThan(2_000);
-      // The stopped worker leaves no probe behind.
-      const asking = Number(readFileSync(versions, 'utf8').trim().split(' ')[1]);
-      expect(() => process.kill(asking, 0)).toThrow();
+      // The stopped worker leaves no probe behind. A probe stopped before it recorded itself wrote no file.
+      for (let waited = 0; waited < 500 && !existsSync(versions); waited += 25) await new Promise(resolve => setTimeout(resolve, 25));
+      if (existsSync(versions)) expect(() => process.kill(Number(readFileSync(versions, 'utf8').trim().split(' ')[1]), 0)).toThrow();
     }, { versionSeconds: 3 });
   });
 

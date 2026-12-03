@@ -1,10 +1,10 @@
 import { expect, it } from 'bun:test';
-import { EMPTY_ONLY_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES } from '@myco-server-worker/core/backup.js';
+import { EMPTY_ONLY_TABLES } from '@myco-server-worker/core/backup.js';
 import { BLOB_REFERENCES } from '@myco-server-worker/core/blob-references.js';
 import { RECOVERY_OBJECT_DISPOSITIONS, recoveryObjectColumns } from '@myco-server-worker/core/recovery-objects.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import type { TableDeclaration } from '@myco-server-worker/db/table-declaration.js';
-import { EXPORT_ORDER, RETIRED_TABLE_NAMES, RUN_RETIREMENT_ORDER, SESSION_DELETION_ORDER, TABLE_DECLARATIONS } from '@myco-server-worker/db/table-declarations.js';
+import { EXPORT_ORDER, RETIRED_FTS_SHADOWS, RETIRED_TABLE_NAMES, RUN_RETIREMENT_ORDER, SESSION_DELETION_ORDER, TABLE_DECLARATIONS } from '@myco-server-worker/db/table-declarations.js';
 import { sqliteVectorStore } from '@myco-server-worker/platform/bun/vectors.js';
 import {
   assertDeclarationConsistency, assertRetiredTables, assertRoundTripCases, assertSessionReferences, assertTableCoverage,
@@ -107,10 +107,7 @@ it('declares the migrated native schema, with its export, retirement, stored obj
     const details = new Map(catalogue.map(({ name }) => [name, {
       columns: columns.all(name), foreignParents: foreign.all(name).map(({ table }) => table),
     }]));
-    assertRetiredTables([
-      ...RETIRED_TABLE_NAMES,
-      ...[...RETIRED_TABLES].map(([table, retiredAt]) => ({ table, retiredAt, artifact: 'report' as const })),
-    ], RETIRED_INPUT_TABLES, details, SCHEMA_STEPS);
+    assertRetiredTables(RETIRED_TABLE_NAMES, RETIRED_FTS_SHADOWS, details, SCHEMA_STEPS);
     assertDeclarationConsistency(TABLE_DECLARATIONS, details, orders(EXPORT_ORDER), {
       approximate: APPROXIMATE_ALLOWANCE, derivedOmissions: DERIVED_OMISSION_ALLOWANCE, unresolved: UNRESOLVED_DELETION,
     });
