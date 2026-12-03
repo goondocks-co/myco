@@ -34,6 +34,9 @@ const HOLD_BOUND_FILE = '.recovery-hold-bound.json';
 const SNAPSHOT_DIRECTORY = '.snapshot';
 const OWNER_DIRECTORY_MODE = 0o700;
 const OWNER_FILE_MODE = 0o600;
+export const RECOVERY_OBJECT_COPY_CONCURRENCY = 4;
+const OBJECT_COPY_REPORT_INTERVAL = 1_000;
+export const RECOVERY_OBJECT_PROGRESS_INTERVAL_MS = 30_000;
 const DIGEST = BLOB_KEY_GRAMMAR;
 
 /** `receipt` names the exact source snapshot an artifact came from, where its producer can name one. */
@@ -177,8 +180,9 @@ export interface RecoveryAdapter {
    * recovery hold `holdToken` names (null for a source that keeps none).
    */
   snapshot(databasePath: string, workDir: string, holdToken?: string | null): Promise<RecoverySnapshot>;
-  /** Stream an object at its source key. Null answers a confirmed absence. */
+  /** Stream an object at its source key. Calls for different keys may overlap. Null answers a confirmed absence. */
   blob(object: RecoverySourceObject, workDir: string): Promise<ReadableStream | null>;
+  progressNow?: () => number;
   restoreFailed?(objectKey: string): Promise<boolean>;
   /**
    * This source's recovery hold, where the source keeps one. A backup protects every object its snapshot names by
@@ -895,6 +899,41 @@ async function releaseRefusedHold(root: string, owner: RecoveryHoldOwner, report
     + `give it up with \`myco server recovery-hold${token === null ? '' : ` --token ${token}`} --abandon --target ${target}\``, { cause: error });
 }
 
+/** Pull from one inventory, then drain the active copies before releasing it or reporting the first failure. */
+async function copyRecoveryContent<T>(
+  objects: Iterable<T>, total: number, copy: (object: T) => Promise<unknown>,
+  report: ((processed: number) => void) | undefined, now: () => number,
+): Promise<void> {
+  const cursor = objects[Symbol.iterator]();
+  let processed = 0;
+  let reportedAt = now();
+  let failure: { error: unknown } | undefined;
+  if (total > 0) report?.(0);
+  const worker = async (): Promise<void> => {
+    try {
+      while (failure === undefined) {
+        const next = cursor.next();
+        if (next.done) return;
+        await copy(next.value);
+        processed += 1;
+        if (report !== undefined) {
+          const at = now();
+          if (processed === total || processed % OBJECT_COPY_REPORT_INTERVAL === 0 || at - reportedAt >= RECOVERY_OBJECT_PROGRESS_INTERVAL_MS) {
+            report(processed);
+            reportedAt = at;
+          }
+        }
+      }
+    } catch (error) {
+      failure ??= { error };
+    }
+  };
+  // Even an empty inventory validates its source when the cursor is first advanced.
+  const workers = Math.min(Math.max(total, 1), RECOVERY_OBJECT_COPY_CONCURRENCY);
+  await Promise.all(Array.from({ length: workers }, worker));
+  try { cursor.return?.(); } finally { if (failure !== undefined) throw failure.error; }
+}
+
 /** One writer owns snapshot publication, content verification and the final completion manifest on both targets. */
 async function writeRecoveryBundle(
   destination: string, adapter: RecoveryAdapter, report: (line: string) => void, seed?: RecoveryManifest, retry: RecoveryRetryPolicy = RECOVERY_RETRY,
@@ -1008,7 +1047,7 @@ async function writeRecoveryBundle(
           }
         }
       };
-      const copyObject = async (blob: RecoverySourceObject, progress: string): Promise<RecoveryBlob> => {
+      const copyObject = async (blob: RecoverySourceObject): Promise<RecoveryBlob> => {
         const file = blobPath(root, blob.key, complete);
         const existing = fs.lstatSync(file, { throwIfNoEntry: false });
         if (existing !== undefined) {
@@ -1019,7 +1058,6 @@ async function writeRecoveryBundle(
           await store.delete(blob.key);
         }
         if (complete) throw new Error(`completed recovery artifact is missing blob ${blob.key}`);
-        report(progress);
         const stored = await readAndStore(blob);
         if (blob.bytes !== null && stored.size !== blob.bytes) {
           await store.delete(blob.key);
@@ -1049,28 +1087,29 @@ async function writeRecoveryBundle(
       } else if (objects.length > 0) {
         throw new Error(`legacy artifact lacks recovery object coverage for ${objects[0]!.key}; capture a new recovery artifact`);
       }
-      let index = 0;
-      for (const row of registeredObjects(db)) {
-        await copyObject(row, `Copying blob ${++index} of ${snapshot.blobCount}`);
-      }
+      const progressNow = adapter.progressNow ?? (() => performance.now());
+      const copyProgress = (label: string, total: number) => complete ? undefined
+        : (processed: number) => report(`Copying ${label} ${processed} of ${total}`);
+      await copyRecoveryContent(registeredObjects(db), snapshot.blobCount, copyObject,
+        copyProgress('blob', snapshot.blobCount), progressNow);
       await verifyCopiedBundleEntries(db,store);
       if (manifest.format === 'myco-recovery/2' && receipts !== null) {
-        const omissions = new Map(recoveryOmissions(expected, new Set(receipts.keys()), manifest.uncopiedObjects, complete)
+        const catalogued = manifest;
+        const omissions = new Map(recoveryOmissions(expected, new Set(receipts.keys()), catalogued.uncopiedObjects, complete)
           .map(omission => [omission.key, omission]));
-        for (const [index, object] of objects.entries()) {
+        const label = backups.length === objects.length ? 'catalogued backup' : 'stored object';
+        await copyRecoveryContent(objects, objects.length, async object => {
           const omitted = omissions.get(object.key);
           if (omitted !== undefined) {
             if (seed === undefined) report(reportRecoveryOmission(omitted));
-            continue;
+            return;
           }
           const receipt = receipts.get(object.key);
-          const label = object.key.startsWith(BACKUP_KEY_PREFIX) ? 'catalogued backup' : 'stored object';
           try {
-            const copied = await copyObject(receipt === undefined ? object : { ...object, ...receipt },
-              `Copying ${label} ${index + 1} of ${objects.length}`);
+            const copied = await copyObject(receipt === undefined ? object : { ...object, ...receipt });
             if (receipt === undefined) {
-              manifest.backupObjects.push(copied);
-              writeManifest(root, manifest);
+              catalogued.backupObjects.push(copied);
+              writeManifest(root, catalogued);
             }
           } catch (error) {
             if (!(error instanceof MissingRecoverySourceObject) || receipt !== undefined) throw error;
@@ -1078,13 +1117,13 @@ async function writeRecoveryBundle(
             if (reason === null) throw error;
             const omission = { key: object.key, reason };
             omissions.set(object.key, omission);
-            manifest.uncopiedObjects = [...omissions.values()];
-            writeManifest(root, manifest);
+            catalogued.uncopiedObjects = [...omissions.values()];
+            writeManifest(root, catalogued);
             recordMissingRecoveryObject(omission);
             report(reportRecoveryOmission(omission));
           }
-        }
-        manifest = { ...manifest, uncopiedObjects: complete && manifest.uncopiedObjects === undefined && omissions.size === 0
+        }, copyProgress(label, objects.length), progressNow);
+        manifest = { ...catalogued, uncopiedObjects: complete && catalogued.uncopiedObjects === undefined && omissions.size === 0
           ? undefined : [...omissions.values()] };
 
       }

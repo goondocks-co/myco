@@ -118,6 +118,7 @@ const ALLOWLIST: readonly string[] = [
   'utils/windows-atomic-replace.ts',
   'utils/sync-directory.ts',
   'utils/dot-path.ts',
+  'utils/retry-after.ts',
   'utils/terminal-text.ts',
   'utils/git.ts',
   // A repository's identity read from git's own files, so no hook starts git for it (#1561). Node built-ins only.

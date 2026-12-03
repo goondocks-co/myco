@@ -1147,15 +1147,23 @@ it('gives each backup object its own connection retry budget', async () => {
   } finally { f.cleanup(); }
 });
 
-it('retains HTTP attempt bounds after a healthy long body outlasts an earlier connection budget', async () => {
+it('retains HTTP attempt bounds through a rate-limit pause after a long body', async () => {
   const f = fixture();
   try {
     const clock = simulatedNetwork();
     let answered = false;
+    let rateLimited = false;
     let httpFailures = 0;
     const fetch: CloudflareFetch = async (url, init) => {
       if (!url.endsWith(f.blobSource)) return f.fetchObject(url, init);
-      if (answered) { httpFailures++; return new Response(null, { status: 500 }); }
+      if (answered) {
+        if (!rateLimited) {
+          rateLimited = true;
+          return new Response(null, { status: 429 });
+        }
+        httpFailures++;
+        return new Response(null, { status: 500 });
+      }
       if (clock.at < 14 * 60_000) throw Object.assign(new Error('DNS unavailable'), { code: 'EAI_AGAIN' });
       answered = true;
       return new Response(new ReadableStream<Uint8Array>({ start(controller) {
