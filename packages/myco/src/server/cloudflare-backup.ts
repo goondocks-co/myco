@@ -19,7 +19,7 @@ import {
 } from './recovery-bundle.js';
 import { assertRecoverableSchema, buildSnapshotDatabase, exportedTables } from './recovery-snapshot.js';
 import { schemaObjects, SCHEMA_QUERY } from './recovery-schema.js';
-import { backupStorageReadKey, type BackupStorageKeyPrompt } from './storage-read-key.js';
+import { backupStorageReadKey, type StorageKeyPrompt } from './storage-read-key.js';
 
 /** What a backup records about a Deployment from its record: the recovery configuration it resolves to, and the version it runs. */
 function recordedConfiguration(record: DeploymentRecord) {
@@ -110,7 +110,7 @@ export async function backupCloudflareDeployment(
   options: LifecycleOptions & {
     destination: string; fetch?: CloudflareFetch; timeouts?: OperatorObjectTimeouts; retry?: RecoveryRetryPolicy;
     networkRetry?: OperatorNetworkRetry;
-    storageKeyPrompt?: BackupStorageKeyPrompt;
+    storageKeyPrompt?: StorageKeyPrompt;
     /** The export's clock, pause and bound overrides. */
     d1Export?: Pick<D1ExportOptions, 'now' | 'sleep' | 'boundMs' | 'marginMs' | 'pollMs'>;
   },

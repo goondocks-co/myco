@@ -12,8 +12,31 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { exportD1, D1_EXPORT_DOWNLOAD_ATTEMPTS } from '@myco/server/cloudflare-d1-export.js';
+import { createHash } from 'node:crypto';
 
 const options = { accountId: 'fixture-account', bucketName: 'fixture-bucket', configDir: '/operator' };
+
+it('signs the upload bytes and returns an ambiguous direct write to the object retry', async () => {
+  const body = new Blob(['test payload']);
+  const sha256 = createHash('sha256').update('test payload').digest('hex');
+  let loseReply = true;
+  const stored = new Map<string, Blob>();
+  const store = createObjectStore({ ...options, fetch: signedFixtureR2(async (url, init) => {
+    expect(new URL(url).hostname).toBe('fixture-account.r2.cloudflarestorage.com');
+    if (init.method === 'GET') return new Response(stored.get(url));
+    stored.set(url, init.body as Blob);
+    if (loseReply) throw new Error('Unable to connect');
+    return new Response();
+  }) }, { storageKey: { ...options, ...R2_FIXTURE_KEY } });
+  const upload = { sha256, scope: {} };
+  await expect(store.put('project/bad', () => new Blob(['different']), upload)).rejects.toThrow('HTTP 400');
+  expect(stored.size).toBe(0);
+  const dropped = await store.put('project/key', () => body, upload).catch((error: unknown) => error);
+  expect(transientReadFailure(dropped)).toBe(true);
+  expect(await new Response(await store.get('project/key')).text()).toBe('test payload');
+  loseReply = false;
+  await store.put('project/other', () => body, upload);
+});
 
 it('distinguishes a missing object from a missing recovery source bucket', async () => {
   let code = 10007;

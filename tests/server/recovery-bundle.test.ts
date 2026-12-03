@@ -25,6 +25,7 @@ import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { idleAt, seedLegacyPack, sessionPackFixture } from '../myco-server/helpers/session-pack.js';
+import { ObjectReadError } from '@myco/server/object-read.js';
 
 const LEGACY_BODIES = ['first content', 'second content'] as const;
 
@@ -348,6 +349,36 @@ describe('verified recovery artifacts', () => {
       };
       await expect(copyRecoveryObjects(f.destination, corrupt, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')))).rejects.toThrow('persisted verification');
       expect(writes).toBe(1);
+    } finally { f.cleanup(); }
+  });
+
+  it('counts verified concurrent restores and reports time-based progress before the batch finishes', async () => {
+    const f = fixture();
+    try {
+      addBackup(f);
+      await createRecoveryBundle(f.destination, f.adapter);
+      const objects = new Map([...f.bodies].slice(0, 1));
+      const reports: string[] = [];
+      let now = 0;
+      let replyLost = false;
+      const target: RecoveryObjectDestination = {
+        copyConcurrency: 2,
+        get: async key => objects.has(key) ? new Response(objects.get(key)!).body : null,
+        put: async (key, body) => {
+          objects.set(key, await body().text());
+          now += RECOVERY_OBJECT_PROGRESS_INTERVAL_MS;
+          if (!replyLost) {
+            replyLost = true;
+            throw new ObjectReadError('upload reply lost', { transient: true });
+          }
+        },
+      };
+      const result = await copyRecoveryObjects(f.destination, target, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')),
+        line => { if (line.startsWith('Copying stored object')) reports.push(line); },
+        { progressNow: () => now, retry: { ...RECOVERY_RETRY, objectReads: { attempts: 2, backoffMs: [] } } });
+      expect(result).toEqual({ copied: 2, reused: 1 });
+      expect(objects).toEqual(f.bodies);
+      expect(reports).toEqual(['Copying stored object 0 of 3', 'Copying stored object 2 of 3', 'Copying stored object 3 of 3']);
     } finally { f.cleanup(); }
   });
 

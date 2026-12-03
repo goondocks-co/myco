@@ -539,6 +539,21 @@ const accountRefusal = (error: unknown): string => {
   return code === null ? '' : `; the source refused this account (code ${code}), so the credential or the account may be wrong`;
 };
 
+async function retryRecoveryObject<T>(
+  action: () => Promise<T>, options: { key: string; verb: 'Reading' | 'Copying'; bound: RetryBound; report: (line: string) => void; failure: (error: unknown, attempt: number) => unknown },
+): Promise<T> {
+  const { key, verb, bound, report, failure } = options;
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await action(); }
+    catch (error) {
+      if (!transientReadFailure(error) || attempt >= bound.attempts) throw failure(error, attempt);
+      const wait = backoff(bound, attempt);
+      report(`${verb} ${key} failed (${briefly(error)}); trying again in ${Math.round(wait / 1000)} s (attempt ${attempt + 1} of ${bound.attempts})`);
+      await pause(wait);
+    }
+  }
+}
+
 /**
  * How long the reads of one round may take together.
  *
@@ -900,6 +915,11 @@ async function releaseRefusedHold(root: string, owner: RecoveryHoldOwner, report
     + `give it up with \`myco server recovery-hold${token === null ? '' : ` --token ${token}`} --abandon --target ${target}\``, { cause: error });
 }
 
+function checkedCopyConcurrency(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error('Recovery object read concurrency must be a positive safe integer');
+  return value;
+}
+
 /** Pull from one inventory, then drain the active copies before releasing it or reporting the first failure. */
 async function copyRecoveryContent<T>(
   objects: Iterable<T>, total: number, copy: (object: T) => Promise<unknown>,
@@ -939,10 +959,7 @@ async function copyRecoveryContent<T>(
 async function writeRecoveryBundle(
   destination: string, adapter: RecoveryAdapter, report: (line: string) => void, seed?: RecoveryManifest, retry: RecoveryRetryPolicy = RECOVERY_RETRY,
 ): Promise<RecoveryManifest> {
-  const readConcurrency = adapter.readConcurrency ?? RECOVERY_OBJECT_COPY_CONCURRENCY;
-  if (!Number.isSafeInteger(readConcurrency) || readConcurrency < 1) {
-    throw new Error('Recovery object read concurrency must be a positive safe integer');
-  }
+  const readConcurrency = checkedCopyConcurrency(adapter.readConcurrency ?? RECOVERY_OBJECT_COPY_CONCURRENCY);
   const root = path.resolve(destination);
   assertOwnedDirectory(root);
   const held = LifecycleLock.acquire(path.join(root, LOCK_FILE), { command: 'myco server backup' });
@@ -1030,28 +1047,25 @@ async function writeRecoveryBundle(
        * its key only once every byte arrived and its digest holds, so a failed attempt leaves nothing a retry or a later
        * resume would accept.
        */
-      const readAndStore = async (blob: RecoverySourceObject): Promise<{ size: number }> => {
-        const bound = retry.objectReads;
-        for (let attempt = 1; ; attempt += 1) {
-          let body: ReturnType<typeof readerKept> | undefined;
-          try {
-            const source = await adapter.blob(blob, workDir);
-            if (source === null) throw new MissingRecoverySourceObject(`source Deployment is missing recovery object ${blob.key}`);
-            body = readerKept(source);
-            return await store.put(blob.key, body.stream, blob.sha256 === null ? undefined : { sha256: blob.sha256 });
-          } catch (error) {
-            await body?.end(error);
-            if (error instanceof MissingRecoverySourceObject) throw error;
-            if (!transientReadFailure(error) || attempt >= bound.attempts) {
-              const tries = attempt === 1 ? '' : ` after ${attempt} attempts`;
-              throw new Error(`recovery object ${blob.key} was not stored${tries}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-            }
-            const wait = backoff(bound, attempt);
-            report(`Reading ${blob.key} failed (${briefly(error)}); trying again in ${Math.round(wait / 1000)} s (attempt ${attempt + 1} of ${bound.attempts})`);
-            await pause(wait);
-          }
+      const readAndStore = (blob: RecoverySourceObject): Promise<{ size: number }> => retryRecoveryObject(async () => {
+        let body: ReturnType<typeof readerKept> | undefined;
+        try {
+          const source = await adapter.blob(blob, workDir);
+          if (source === null) throw new MissingRecoverySourceObject(`source Deployment is missing recovery object ${blob.key}`);
+          body = readerKept(source);
+          return await store.put(blob.key, body.stream, blob.sha256 === null ? undefined : { sha256: blob.sha256 });
+        } catch (error) {
+          await body?.end(error);
+          throw error;
         }
-      };
+      }, {
+        key: blob.key, verb: 'Reading', bound: retry.objectReads, report,
+        failure: (error, attempt) => {
+          if (error instanceof MissingRecoverySourceObject) return error;
+          const tries = attempt === 1 ? '' : ` after ${attempt} attempts`;
+          return new Error(`recovery object ${blob.key} was not stored${tries}: ${described(error)}`, { cause: error });
+        },
+      });
       const copyObject = async (blob: RecoverySourceObject): Promise<RecoveryBlob> => {
         const file = blobPath(root, blob.key, complete);
         const existing = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -1209,8 +1223,9 @@ export async function copyRecoveryBundle(source: string, destination: string, re
 }
 
 export interface RecoveryObjectDestination {
-  get(key: string): Promise<ReadableStream<Uint8Array> | null>;
-  put(key: string, body: () => Blob): Promise<void>;
+  copyConcurrency?: number;
+  get(key: string, scope: object): Promise<ReadableStream<Uint8Array> | null>;
+  put(key: string, body: () => Blob, transfer: { sha256: string; scope: object }): Promise<void>;
 }
 
 /**
@@ -1233,8 +1248,9 @@ export function preparedObjectKeys(file: string): Map<string, { objectKey: strin
  */
 export async function copyRecoveryObjects(
   source: string, destination: RecoveryObjectDestination, objectKeys: ReadonlyMap<string, { objectKey: string; bytes: number }>,
-  report: (line: string) => void = () => {},
+  report: (line: string) => void = () => {}, options: { retry?: RecoveryRetryPolicy; progressNow?: () => number } = {},
 ): Promise<{ copied: number; reused: number }> {
+  const copyConcurrency = checkedCopyConcurrency(destination.copyConcurrency ?? 1);
   const { manifest } = await completeRecoverySource(source, report);
   const result = { copied: 0, reused: 0 };
   const matches = async (body: ReadableStream<Uint8Array>, object: RecoveryBlob): Promise<boolean> => {
@@ -1251,24 +1267,35 @@ export async function copyRecoveryObjects(
       }
       return sameFingerprint({ bytes, sha256: hash.digest('hex') }, object);
     } catch (error) {
-      await reader.cancel(error);
+      await reader.cancel(error).catch(() => {});
       throw error;
     } finally { reader.releaseLock(); }
   };
-  const copy = async (object: RecoveryBlob, target: string) => {
-    const existing = await destination.get(target);
-    if (existing !== null) {
-      if (!await matches(existing, object)) throw new Error(`recovery destination holds different bytes for ${object.key}`);
-      result.reused++;
-    } else {
+  const copy = async ({ object, target }: { object: RecoveryBlob; target: string }) => {
+    const scope = {};
+    let wasAbsent = false;
+    await retryRecoveryObject(async () => {
+      const existing = await destination.get(target, scope);
+      if (existing !== null) {
+        if (!await matches(existing, object)) {
+          throw new Error(wasAbsent ? `recovery object failed persisted verification: ${object.key}`
+            : `recovery destination holds different bytes for ${object.key}`);
+        }
+        return;
+      }
+      wasAbsent = true;
       const file = blobPath(source, object.key, true);
       if (!sameFingerprint(await fingerprintFile(file), object)) throw new Error('source recovery object changed during transfer');
-      await destination.put(target, () => Bun.file(file));
-      const persisted = await destination.get(target);
+      await destination.put(target, () => Bun.file(file), { sha256: object.sha256, scope });
+      const persisted = await destination.get(target, scope);
       if (persisted === null || !await matches(persisted, object)) throw new Error(`recovery object failed persisted verification: ${object.key}`);
-      result.copied++;
-    }
-    report(`Verified recovery object ${result.copied + result.reused}`);
+    }, {
+      key: object.key, verb: 'Copying', bound: (options.retry ?? RECOVERY_RETRY).objectReads, report,
+      failure: (error, attempt) => attempt === 1 ? error
+        : new Error(`recovery object ${object.key} was not verified after ${attempt} attempts: ${described(error)}`, { cause: error }),
+    });
+    if (wasAbsent) result.copied++;
+    else result.reused++;
   };
   const db = openSnapshot(path.join(source, DATABASE_FILE));
   try {
@@ -1277,8 +1304,13 @@ export async function copyRecoveryObjects(
     if (unmatched > 0 || objectKeys.size !== registered.length) {
       throw new Error('prepared recovery database does not register the artifact\'s blobs; no object was written');
     }
-    for (const { source: _source, ...row } of registered) await copy(row, objectKeys.get(row.key)!.objectKey);
-    if (manifest.format === 'myco-recovery/2') for (const object of manifest.backupObjects) await copy(object, object.key);
+    function* transfers() {
+      for (const object of registered) yield { object, target: objectKeys.get(object.key)!.objectKey };
+      if (manifest.format === 'myco-recovery/2') for (const object of manifest.backupObjects) yield { object, target: object.key };
+    }
+    const total = registered.length + (manifest.format === 'myco-recovery/2' ? manifest.backupObjects.length : 0);
+    await copyRecoveryContent(transfers(), total, copy, processed => report(`Copying stored object ${processed} of ${total}`),
+      options.progressNow ?? (() => performance.now()), copyConcurrency);
   } finally { db.close(); }
   if (!sameFingerprint(await fingerprintFile(path.join(source, DATABASE_FILE)), manifest.snapshot!.database)) {
     throw new Error('source recovery database changed during object transfer');
