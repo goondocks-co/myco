@@ -12,8 +12,31 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { exportD1, D1_EXPORT_DOWNLOAD_ATTEMPTS } from '@myco/server/cloudflare-d1-export.js';
+import { createHash } from 'node:crypto';
 
 const options = { accountId: 'fixture-account', bucketName: 'fixture-bucket', configDir: '/operator' };
+
+it('signs the upload bytes and returns an ambiguous direct write to the object retry', async () => {
+  const body = new Blob(['test payload']);
+  const sha256 = createHash('sha256').update('test payload').digest('hex');
+  let loseReply = true;
+  const stored = new Map<string, Blob>();
+  const store = createObjectStore({ ...options, fetch: signedFixtureR2(async (url, init) => {
+    expect(new URL(url).hostname).toBe('fixture-account.r2.cloudflarestorage.com');
+    if (init.method === 'GET') return new Response(stored.get(url));
+    stored.set(url, init.body as Blob);
+    if (loseReply) throw new Error('Unable to connect');
+    return new Response();
+  }) }, { storageKey: { ...options, ...R2_FIXTURE_KEY } });
+  const upload = { sha256, scope: {} };
+  await expect(store.put('project/bad', () => new Blob(['different']), upload)).rejects.toThrow('HTTP 400');
+  expect(stored.size).toBe(0);
+  const dropped = await store.put('project/key', () => body, upload).catch((error: unknown) => error);
+  expect(transientReadFailure(dropped)).toBe(true);
+  expect(await new Response(await store.get('project/key')).text()).toBe('test payload');
+  loseReply = false;
+  await store.put('project/other', () => body, upload);
+});
 
 it('distinguishes a missing object from a missing recovery source bucket', async () => {
   let code = 10007;
@@ -625,13 +648,14 @@ describe('object retry review contracts', () => {
 
   it('fails a slowly consumed PUT at its upload window after one attempt without network retries', async () => {
     const time = clock();
+    const uploadWindow = 124_000;
     let requests = 0;
     let fireWindow: (() => void) | undefined;
     const set = globalThis.setTimeout;
     const timer = set(() => {}, 0);
     clearTimeout(timer);
     const schedule = Object.assign((handler: Parameters<typeof set>[0], ms?: number, ...args: unknown[]) => {
-      if (ms !== 120_000 || typeof handler !== 'function') return set(handler, ms, ...args);
+      if (ms !== uploadWindow || typeof handler !== 'function') return set(handler, ms, ...args);
       fireWindow = () => handler(...args);
       return timer;
     }, set);
@@ -645,7 +669,7 @@ describe('object retry review contracts', () => {
           expect((await body.read()).value!.byteLength).toBeGreaterThan(0);
           time.advance(60_000);
           expect((await body.read()).value!.byteLength).toBeGreaterThan(0);
-          time.advance(60_001);
+          time.advance(uploadWindow - 60_000 + 1);
           fireWindow!();
           await body.cancel();
           expect(init.signal!.aborted).toBe(true);
@@ -655,11 +679,36 @@ describe('object retry review contracts', () => {
       const failure = await store.put('project/slow-upload', () => new Blob([new Uint8Array(256 * 1024)]))
         .then(() => null, (error: unknown) => error);
       expect(failure).toBeInstanceOf(DOMException);
-      expect(String(failure)).toContain('within 120 s');
+      expect(String(failure)).toContain('within 124 s');
       expect(String(failure)).not.toContain('network unreachable');
       expect(requests).toBe(1);
       expect(time.pauses).toEqual([]);
     } finally { window.mockRestore(); }
+  });
+
+  it('gives direct uploads a window for their size and sixteen-way contention', async () => {
+    const time = clock();
+    const delays: number[] = [];
+    const set = globalThis.setTimeout;
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign(
+      (handler: Parameters<typeof set>[0], ms?: number, ...args: unknown[]) => {
+        delays.push(ms!);
+        return set(handler, ms, ...args);
+      }, set,
+    ));
+    const largeBytes = 64 * 1024 * 1024;
+    const store = createObjectStore({ ...options, networkRetry: time.retry, fetch: async (_url, init) => {
+      if (new Headers(init.headers).get('content-length') === String(largeBytes)) time.advance(121_000);
+      expect(init.signal?.aborted).toBe(false);
+      return new Response();
+    } }, { storageKey: { ...options, ...R2_FIXTURE_KEY } });
+    try {
+      for (const bytes of [1, largeBytes]) {
+        const body = Object.defineProperty(new Blob(), 'size', { value: bytes });
+        await store.put(`project/object-${bytes}`, () => body, { sha256: 'a'.repeat(64), scope: {} });
+      }
+      expect(delays).toEqual([120_001, 120_001, 4_216_000, 4_095_000]);
+    } finally { timer.mockRestore(); }
   });
 
   it('rejects TLS and redirect errors immediately for GET and PUT without sleeping', async () => {

@@ -9,7 +9,10 @@ export interface R2Target {
   bucketName: string;
 }
 
-export type StorageReadKey = R2Target & S3Credentials;
+export type StorageKey = R2Target & S3Credentials;
+export type StorageKeyPurpose = 'backup' | 'restore';
+export const RESTORE_STORAGE_PERMISSION = 'Object Read & Write';
+export const STAGED_RESTORE_KEY_GUIDANCE = 'Pass --storage-key-from <file> with a working key, or delete the staged key file to be asked again on a terminal.';
 
 export function sameR2Target(left: R2Target, right: R2Target): boolean {
   return left.accountId === right.accountId && left.bucketName === right.bucketName;
@@ -27,8 +30,8 @@ export function r2StorageUrl(target: R2Target, key?: string): URL {
   return new URL(`https://${target.accountId}.r2.cloudflarestorage.com/${segments.map(encodeS3Component).join('/')}`);
 }
 
-export function r2StorageHeaders(credentials: S3Credentials, method: 'GET', url: URL): Headers {
-  return signS3Request({ credentials, method, url, region: 'auto', date: new Date() });
+export function r2StorageHeaders(credentials: S3Credentials, method: 'GET' | 'PUT', url: URL, upload?: { headers: Headers; payloadHash: string }): Headers {
+  return signS3Request({ credentials, method, url, region: 'auto', date: new Date(), ...upload });
 }
 
 export function r2StorageErrorCode(xml: string): string | undefined {
@@ -46,10 +49,17 @@ export function r2StorageErrorCode(xml: string): string | undefined {
   return offset === error.length ? code : undefined;
 }
 
-export function storageReadKeyRefusal(status: number, xml: string, bucketName?: string): string {
-  const refusal = `Cloudflare refused the storage read key (HTTP ${status}).`;
-  const install = bucketName === undefined ? refusal : `${refusal} No key was saved.`;
-  if (r2StorageErrorCode(xml) === 'RequestTimeTooSkewed') return `${install} Check this machine’s clock and run the command again.`;
+export function storageKeyRefusal(status: number, xml: string, purpose: StorageKeyPurpose, bucketName?: string, saved = false): string {
+  const refusal = `Cloudflare refused the storage ${purpose === 'backup' ? 'read key' : 'key'} (HTTP ${status}).`;
+  const install = bucketName === undefined || saved ? refusal : `${refusal} No key was saved.`;
+  const skewed = r2StorageErrorCode(xml) === 'RequestTimeTooSkewed';
+  if (purpose === 'restore') {
+    const check = skewed ? 'Check this machine’s clock and run the command again.'
+      : `Check the ${RESTORE_STORAGE_PERMISSION} permission and that it applies to the ${bucketName} bucket.`;
+    const retry = saved ? STAGED_RESTORE_KEY_GUIDANCE : 'Run the same restore command again with a working key.';
+    return `${install} ${check} ${retry}`;
+  }
+  if (skewed) return `${install} Check this machine’s clock and run the command again.`;
   return bucketName === undefined
     ? `${refusal} Run \`${STORAGE_KEY_COMMAND}\` to replace it.`
     : `${install} Check the Object Read only permission and that it applies to the ${bucketName} bucket. Run \`${STORAGE_KEY_COMMAND}\` again.`;
