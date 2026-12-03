@@ -1,5 +1,7 @@
 import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
-import { EXCLUDED_TABLES, EXPORT_ORDER, TABLE_DECLARATIONS } from '../db/table-declarations.js';
+import {
+  EXCLUDED_TABLES, EXPORT_ORDER, RETIRED_FORMAT_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES, TABLE_DECLARATIONS,
+} from '../db/table-declarations.js';
 import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
 import { classify, emit } from '../telemetry.js';
@@ -22,9 +24,7 @@ import { restoreAttemptStatement,restoreAgentStateStatement,attemptRestoreCompar
 import { LAST_RELEASE_RESTORING_RETIRED_FORMAT } from './retired-format-release.js';
 import { nextPackHolderTally, restorePackPage, type PackHolderTally } from './session-pack-restore.js';
 import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from './session-pack-snapshot.js';
-import { DROPPED_CONTENT_TABLES } from '../db/schema-v265.js';
-import { RETIRED_SEARCH_TABLES } from '../db/schema-steps-search-retirement.js';
-import { EXPORT_TOO_LARGE_WORDS, RETIRED_BACKUP_TABLES, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
+import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID } from '../constants.js';
 import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/restored-authority.js';
@@ -80,24 +80,6 @@ export const MAX_UPLOAD_BODY_BYTES = 80 * 1024 * 1024;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Rows per applied batch on restore; one statement per row keeps every statement under the bind-count bound. */
 const RESTORE_CHUNK_ROWS = 20;
-
-/** The content tables of the format before session documents; an artifact holding any of their rows is refused as retired. */
-const RETIRED_FORMAT_TABLES: readonly string[] = ['prompt_batches', 'responses', 'tool_calls', 'fact_classes', 'transcript_parser_state_chunks', 'prompt_key_owners'];
-
-/**
- * Artifact names of tables later steps dropped: the content storage tables of steps 265 to 464, and the search structures
- * unified search replaced. A restore admits the names and skips their rows.
- */
-export const RETIRED_INPUT_TABLES: ReadonlySet<string> = new Set([
-  ...DROPPED_CONTENT_TABLES,
-  ...RETIRED_SEARCH_TABLES,
-  ...[...DROPPED_CONTENT_TABLES, ...RETIRED_SEARCH_TABLES].filter(table => table.endsWith('_fts')).flatMap(table => ['_data', '_idx', '_docsize', '_config'].map(suffix => table + suffix)),
-]);
-
-/** Artifact tables whose data class is retired by a numbered schema step. */
-export const RETIRED_TABLES: ReadonlyMap<string, number> = new Map(
-  [...RETIRED_BACKUP_TABLES].map(([table, kind]) => [table, kind.version]),
-);
 
 const EXPORT_APPLY = new Map<string, ExportApply>(TABLE_DECLARATIONS.flatMap(({ table, export: disposition }) =>
   disposition.kind === 'carry' ? [[table, disposition.apply]] : []));

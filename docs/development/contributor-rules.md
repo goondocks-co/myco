@@ -57,7 +57,11 @@ Name each stored object reference and any recovery transform. A rebuild adds its
 `tests/myco-server/round-trip/cases.ts` and its name to `RoundTripCaseName`. Approximate rebuilds and unresolved
 deletion actions are reserved for their existing allowances. An omitted primary table names what the import
 loses. A derived table with an omitted disposition needs an approved allowance. When a step drops a declared
-table, move the name to `RETIRED_TABLE_NAMES` with the step's version and artifact disposition.
+table, include it in `RETIRED_TABLE_NAMES` with the step's version and artifact disposition. Export import reads
+the lists derived in `db/table-declarations.ts`. A refused name is allowed in header counts alone, but a row
+under that name refuses the export. A skipped name is accepted and its rows are ignored. To report lost
+data, add its version, display name and any namespace aliases to the shared `RETIRED_BACKUP_TABLES`.
+The historical content and search groups supply their own dropped names and FTS shadows.
 
 Run `npm test -- tests/meta/table-declarations.test.ts` and `npm run typecheck:tests`.
 
