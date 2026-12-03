@@ -3,6 +3,8 @@ import { isArchivedEventMetadata } from '../db/document-tables.js';
 import type { ContentStore, RelationalStore } from './adapters.js';
 import { bundleContentEnv, readBundleEntry } from './archive-bundle.js';
 import { snapshotAdmission, snapshotColumns, snapshotLines, snapshotRowCount, type SnapshotAdmission } from '../db/recovery/relational-snapshot.js';
+import { TABLE_DECLARATIONS } from '../db/table-declarations.js';
+import type { LogicalParent } from '../db/table-declaration.js';
 import { isSessionPackProof } from './session-pack-snapshot.js';
 
 type Row = Record<string, unknown>;
@@ -66,7 +68,6 @@ export async function relationalSnapshot(db: RelationalStore, tables: readonly s
   return snapshot;
 }
 
-const SESSION_CHILDREN = ['events', 'archive_bundles', 'raw_archive_refs', 'plans', 'attachments', 'transcripts', 'session_artifacts'];
 const identity = (row: Row, key: string) => JSON.stringify([row.project_id, row[key]]);
 
 /** A snapshot must carry the registered bytes and evidence for every archived event. */
@@ -162,18 +163,33 @@ export async function assertBundleObjectClosure(env: ContentStore, snapshot: Rea
   }
 }
 
-/** Every capture row requires the session through which the Deployment reads it. */
+const CAPTURE_PARENTS = TABLE_DECLARATIONS.flatMap(({ table, parents }) =>
+  (parents ?? []).flatMap(edge => edge.capture === undefined ? [] : [{
+    table, parent: edge.parent, order: edge.capture, childColumns: Object.keys(edge.join),
+    parentColumns: Object.values(edge.join), where: Object.entries(edge.where ?? {}),
+  }]),
+).sort((left, right) => left.order - right.order);
+
+const CAPTURE_PARENT_LABELS = {
+  sessions: 'session',
+  transcripts: 'transcript',
+} satisfies Record<Extract<LogicalParent, { capture: number }>['parent'], string>;
+
+/** Every capture row requires the parent through which the Deployment reads it. */
 export function assertCaptureClosure(snapshot: ReadonlyMap<string, readonly Row[]>): void {
-  const sessions = new Set((snapshot.get('sessions') ?? []).map((row) => identity(row, 'session_id')));
-  for (const table of SESSION_CHILDREN) {
-    if ((snapshot.get(table) ?? []).some((row) => !sessions.has(identity(row, 'session_id')))) {
-      throw new RelationalSnapshotError(`the snapshot of ${table} names a missing session; no artifact was published`);
+  const parentKeys = new Map<string, ReadonlySet<string>>();
+  for (const { table, parent, childColumns, parentColumns, where } of CAPTURE_PARENTS) {
+    const children = snapshot.get(table);
+    if (!children?.length) continue;
+    const index = JSON.stringify([parent, parentColumns]);
+    let keys = parentKeys.get(index);
+    if (!keys) {
+      keys = new Set((snapshot.get(parent) ?? []).map(row => JSON.stringify(parentColumns.map(column => row[column]))));
+      parentKeys.set(index, keys);
     }
-  }
-  const transcripts = new Set((snapshot.get('transcripts') ?? []).map((row) => identity(row, 'transcript_id')));
-  for (const table of ['transcript_segments']) {
-    if ((snapshot.get(table) ?? []).some((row) => !transcripts.has(identity(row, 'transcript_id')))) {
-      throw new RelationalSnapshotError(`the snapshot of ${table} names a missing transcript; no artifact was published`);
+    if (children.some(row => where.every(([column, value]) => row[column] === value)
+      && !keys.has(JSON.stringify(childColumns.map(column => row[column]))))) {
+      throw new RelationalSnapshotError(`the snapshot of ${table} names a missing ${CAPTURE_PARENT_LABELS[parent]}; no artifact was published`);
     }
   }
   assertArchivedContentClosure(snapshot);

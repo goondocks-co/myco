@@ -1,12 +1,11 @@
 import type { RelationalStore } from './adapters.js';
 import { guardedStore } from '../db/kernel/guarded-store.js';
 import { readTombstoneFrontier, tombstoneFrontier, tombstonesUnmoved } from '../db/recovery/restore-guards.js';
-import { DERIVED_TABLES } from '../db/sessions/deletion-phases.js';
 import { tombstonedAmong } from '../db/sessions/tombstones.js';
 import { referencedBlobsOf } from './object-release.js';
 import { unregisteredAmong } from '../db/storage/release-queue.js';
 import { runsPresentAmong, runsWithoutInstruction } from '../db/runs/body-restore.js';
-import { RUN_CHILD_TABLES } from '../db/runs/retention.js';
+import { RUN_RETIREMENT_ORDER, TABLE_DECLARATIONS } from '../db/table-declarations.js';
 import type { BlobRef } from './blob-references.js';
 import { isSessionPackProof } from './session-pack-snapshot.js';
 
@@ -41,10 +40,21 @@ export async function excludeRetiredRuns(db: RelationalStore, tables: Map<string
   const lostReports = new Set(lost.filter(row => row.body_kind !== 'instruction').map(row => JSON.stringify([row.project_id, row.run_id, row.item_id])));
   tables.set('run_bodies', (tables.get('run_bodies') ?? []).filter(row => !lostRefs.has(row) && !retired.has(identity(row.project_id, row.run_id))));
   tables.set('agent_runs', (tables.get('agent_runs') ?? []).filter(row => !retired.has(identity(row.project_id, row.id))));
-  for (const table of RUN_CHILD_TABLES) if (tables.has(table)) tables.set(table, tables.get(table)!.filter(row => !retired.has(identity(row.project_id, row.run_id))));
+  for (const table of RUN_RETIREMENT_ORDER) if (tables.has(table)) tables.set(table, tables.get(table)!.filter(row => !retired.has(identity(row.project_id, row.run_id))));
   if (tables.has('agent_reports')) tables.set('agent_reports', tables.get('agent_reports')!.filter(row => !lostReports.has(JSON.stringify([row.project_id, row.run_id, row.id]))));
   return { excluded: retired.size, unrecoverable };
 }
+
+const REMOVED_SESSION_TABLES = new Set(TABLE_DECLARATIONS.filter(({ export: disposition, scope, sessionDeletion }) =>
+  disposition.kind === 'carry' && scope.kind === 'session' && scope.route.kind === 'column'
+  && sessionDeletion.kind === 'actions' && sessionDeletion.actions.some(action => action.kind === 'phase'),
+).map(({ table }) => table));
+
+const TOMBSTONE_FILTER_EDGES = TABLE_DECLARATIONS.flatMap(({ table, parents }) =>
+  (parents ?? []).filter(edge => edge.tombstoneFilter).map(({ parent, join, where }) => ({
+    table, parent, childColumns: Object.keys(join), parentColumns: Object.values(join), where: Object.entries(where ?? {}),
+  })),
+);
 
 /** Removes every row of the `deleted` sessions from a table map, keeping their sessions and tombstones as the deletion itself does. */
 function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: ReadonlySet<string>): void {
@@ -53,21 +63,27 @@ function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: ReadonlySet
   const deletedEvents = new Set((tables.get('events') ?? []).filter(row => deleted.has(identity(row.project_id, row.session_id)))
     .map(row => identity(row.project_id, row.event_id)));
   const deletedContent = (row: Row) => deleted.has(identity(row.project_id, row.session_id));
-  const deletedKeys = new Set((tables.get('registered_content_proofs') ?? []).filter(deletedContent).map(row => identity(row.project_id, row.key)));
   const deletedPlans = new Set((tables.get('plans') ?? []).filter(deletedContent).map(row => identity(row.project_id, row.plan_key)));
   const deletedPrompts = new Set([
     ...(tables.get('event_refs') ?? []).filter(row => deletedContent(row) && row.kind === 'prompt').map(row => identity(row.project_id, row.record_id)),
     ...['session_prompts'].flatMap(table => (tables.get(table) ?? []).filter(deletedContent).map(row => identity(row.project_id, row.prompt_id))),
   ]);
   const deletedReceipts = new Set((tables.get('spore_injections') ?? []).filter(deletedContent).map(row => identity(row.project_id,row.id)));
-  const removedTables = new Set<string>([...DERIVED_TABLES, 'run_reads', 'run_served_material']);
+  // Index the original parents before filtering any tables.
+  const tombstoneFilters = TOMBSTONE_FILTER_EDGES.flatMap(({ table, parent, childColumns, parentColumns, where }) => {
+    if (!tables.get(table)?.length) return [];
+    const keys = new Set((tables.get(parent) ?? []).filter(deletedContent)
+      .map(row => JSON.stringify(parentColumns.map(column => row[column]))));
+    return [{ table, matches: (row: Row) => where.every(([column, value]) => row[column] === value)
+      && keys.has(JSON.stringify(childColumns.map(column => row[column]))) }];
+  });
   for (const [table, rows] of tables) {
     if (table === 'session_tombstones') continue;
+    const filters = tombstoneFilters.filter(filter => filter.table === table);
     tables.set(table, rows.filter(row => {
       const removed = deletedContent(row);
-      if (table === 'prepared_archive_bundles' && deletedKeys.has(identity(row.project_id, row.archive_key))) return false;
+      if (filters.some(filter => filter.matches(row))) return false;
       if (table === 'tags' && row.entity_kind === 'plan' && deletedPlans.has(identity(row.project_id, row.entity_id))) return false;
-      if (table === 'processed_resources' && deletedEvents.has(identity(row.project_id, row.event_id))) return false;
       if (table === 'storage_cleanup_omissions' && row.resource_kind === 'event' && deletedEvents.has(identity(row.project_id,row.resource_id))) return false;
       if (table === 'injection_served_items') {
         if (deletedReceipts.has(identity(row.project_id,row.receipt_id))) return false;
@@ -78,7 +94,7 @@ function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: ReadonlySet
         if (removed) for (const column of ['title','summary','titled_at','titled_by','parent_session_id','parent_reason','launch_parent_session_id']) row[column] = null;
         return true;
       }
-      if ((removedTables.has(table) && removed) || deletedTranscripts.has(identity(row.project_id, row.transcript_id))) return false;
+      if ((REMOVED_SESSION_TABLES.has(table) && removed) || deletedTranscripts.has(identity(row.project_id, row.transcript_id))) return false;
       if (table === 'raw_resources') {
         if (row.kind === 'transcript' && deletedTranscripts.has(identity(row.project_id, row.resource_id))) return false;
         if (row.kind === 'event' && deletedEvents.has(identity(row.project_id, row.resource_id))) return false;
