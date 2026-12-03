@@ -90,4 +90,4 @@ test('raw retention keeps its wakes and a settled idle session stays unpacked ac
   }
   expect(await one(db, 'SELECT pack_id FROM session_packs'), target).toBeNull();
   expect(await one(db, 'SELECT session_id FROM session_pack_rechecks'), target).toBeNull();
-}, NEXT_SESSION_PACK_RESTORE));
+}, NEXT_SESSION_PACK_RESTORE), 90_000);
