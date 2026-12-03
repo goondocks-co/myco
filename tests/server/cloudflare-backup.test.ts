@@ -1,3 +1,6 @@
+import { R2_FIXTURE_KEY, signedFixtureR2 } from './helpers/r2.js';
+import { installStorageReadKey } from '@myco/server/storage-read-key.js';
+import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
 import { describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
@@ -43,6 +46,10 @@ function simulatedNetwork() {
   };
 }
 
+const noninteractiveStorageKey = {
+  isTTY: false, confirm: async () => { throw new Error('Unexpected confirmation'); },
+};
+
 function fixture() {
   const source = sqliteEnv();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-cloud-backup-'));
@@ -63,7 +70,12 @@ function fixture() {
     VALUES ('proj_1','s_backup','m_fixture','mt_fixture',1,1,'Recovered 🌱 title')`);
   const backupKey = 'backups/lineage__1__bk_pinned.jsonl';
   const backupBody = '{"format":"myco-backup/1"}\n';
-  source.sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned) VALUES ('pinned',?,1,?,'{}',13,'fixture',1)`, [backupKey, Buffer.byteLength(backupBody)]);
+  const backupObjects = new Map<string, string>();
+  const addBackup = (id: string, key: string) => {
+    source.sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned) VALUES (?,?,1,?,'{}',13,'fixture',1)`, [id, key, Buffer.byteLength(backupBody)]);
+    backupObjects.set(key, backupBody);
+  };
+  addBackup('pinned', backupKey);
   source.sqlite.exec('CREATE TABLE recovery_fixture(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT, bytes BLOB)');
   source.sqlite.run('INSERT INTO recovery_fixture VALUES (71, NULL, NULL)');
   source.sqlite.run('DELETE FROM recovery_fixture');
@@ -169,11 +181,30 @@ function fixture() {
     const prefix = `https://api.cloudflare.com/client/v4/accounts/${record.accountId}/r2/buckets/${record.bucketName}/objects/`;
     expect(String(input).startsWith(prefix)).toBe(true);
     const key = String(input).slice(prefix.length);
-    expect([`proj_1/${digest}~${generation}`, backupKey]).toContain(key);
+    expect([`proj_1/${digest}~${generation}`, ...backupObjects.keys()]).toContain(key);
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-operator-token');
-    return downloadFails ? new Response('object unavailable', { status: 503 }) : new Response(key === backupKey ? backupBody : bytes);
+    return downloadFails ? new Response('object unavailable', { status: 503 }) : new Response(backupObjects.get(key) ?? bytes);
+  };
+  const keyProbe = signedFixtureR2(async url => {
+    expect(url).toBe(`https://${record.accountId}.r2.cloudflarestorage.com/${record.bucketName}?list-type=2&max-keys=1`);
+    return new Response('<ListBucketResult/>');
+  });
+  const storageHost = `${record.accountId}.r2.cloudflarestorage.com`;
+  const signedFetch = (object: (key: string) => Promise<Response>): CloudflareFetch => {
+    const signed = signedFixtureR2(async url => {
+      const target = new URL(url);
+      expect(target.pathname.startsWith(`/${record.bucketName}/`)).toBe(true);
+      return object(target.pathname.slice(record.bucketName.length + 2));
+    });
+    return (url, init) => {
+      const target = new URL(url);
+      if (target.host === storageHost) return target.search ? keyProbe(url, init) : signed(url, init);
+      expect(target.pathname).not.toContain('/r2/');
+      return fetchObject(url, init);
+    };
   };
   return { source, root, mycoHome, destination, record, runner, calls, leftovers, statements, body, bytes, digest, backupKey, backupBody,
+    addBackup, backupObjects, signedFetch, keyProbe,
     /** Every export the provider was asked to start, and every request made of the export API. */
     exports: () => exports, exportCalls: () => exportCalls, downloads: () => downloads,
     /** Every read sent over the D1 API; answer one with `fail` in place of the database. */
@@ -185,9 +216,11 @@ function fixture() {
     blobSource: `proj_1/${digest}~${generation}`,
     fetchObject,
     drift: () => { drift = true; }, downloadFails: (value: boolean) => { downloadFails = value; },
-    backup: (use: { fetch?: CloudflareFetch; runner?: CommandRunner; timeouts?: OperatorObjectTimeouts; networkRetry?: Parameters<typeof backupCloudflareDeployment>[0]['networkRetry']; report?: (line: string) => void; retry?: RecoveryRetryPolicy; d1Export?: Parameters<typeof backupCloudflareDeployment>[0]['d1Export']; destination?: string } = {}) =>
+    backup: (use: { fetch?: CloudflareFetch; runner?: CommandRunner; timeouts?: OperatorObjectTimeouts; networkRetry?: Parameters<typeof backupCloudflareDeployment>[0]['networkRetry']; report?: (line: string) => void; retry?: RecoveryRetryPolicy; d1Export?: Parameters<typeof backupCloudflareDeployment>[0]['d1Export']; destination?: string; storageKeyPrompt?: Parameters<typeof backupCloudflareDeployment>[0]['storageKeyPrompt'] } = {}) =>
       backupCloudflareDeployment({ accountId: record.accountId, mycoHome, destination: use.destination ?? destination, runner: use.runner ?? runner,
-        fetch: use.fetch ?? fetchObject, retry: use.retry ?? IMMEDIATE_RETRY, timeouts: use.timeouts, networkRetry: use.networkRetry ?? simulatedNetwork().retry, report: use.report, d1Export: use.d1Export ?? { pollMs: 0, sleep: async () => {} } }),
+        fetch: use.fetch ?? fetchObject,
+        storageKeyPrompt: use.storageKeyPrompt ?? noninteractiveStorageKey,
+        retry: use.retry ?? IMMEDIATE_RETRY, timeouts: use.timeouts, networkRetry: use.networkRetry ?? simulatedNetwork().retry, report: use.report ?? (() => {}), d1Export: use.d1Export ?? { pollMs: 0, sleep: async () => {} } }),
     cleanup: () => { source.sqlite.close(); fs.rmSync(root, { recursive: true, force: true }); },
   };
 }
@@ -201,7 +234,21 @@ it('reconstructs FTS and triggers, preserves sequence high-water and exact value
     expect(reports).toContain('Each hosted backup pauses database requests while it exports the database: the dashboard and tools cannot read or save data, capture waits on members’ machines for later delivery, and larger databases take longer.');
     expect(JSON.parse(fs.readFileSync(path.join(f.destination, 'recovery.json'), 'utf8')).status).toBe('content');
     f.downloadFails(false);
-    const result = await f.backup();
+    expect(reports.filter(line => line.includes('myco server storage-key --target cloudflare'))).toHaveLength(1);
+    const signedReads: string[] = [];
+    const transient = [429, 503];
+    const result = await f.backup({
+      report: line => reports.push(line),
+      storageKeyPrompt: { isTTY: true, confirm: async () => { reports.push('Confirmed'); return true; }, readKey: async () => R2_FIXTURE_KEY },
+      fetch: f.signedFetch(async key => {
+        const status = key === f.blobSource ? transient.shift() : undefined;
+        if (status !== undefined) return new Response(null, { status });
+        signedReads.push(key);
+        return new Response(key === f.blobSource ? f.bytes : f.backupObjects.get(key));
+      }),
+    });
+    expect(reports.indexOf('Confirmed')).toBeLessThan(reports.lastIndexOf(HOSTED_BACKUP_PAUSE_NOTICE));
+    expect(signedReads.sort()).toEqual([f.blobSource, f.backupKey].sort());
     expect(result.status).toBe('complete');
     // The producer's hold and both schema reads go over the operator login to the query endpoint, not a subprocess.
     expect(f.queries().filter((sql) => sql.includes('sqlite_master')).length).toBeGreaterThanOrEqual(2);
@@ -335,7 +382,7 @@ async function backupWhileRecordChanges(restore: boolean) {
     return f.runner.run(command, args, options);
   } };
   const fetch: CloudflareFetch = f.fetchObject;
-  const outcome = await backupCloudflareDeployment({ accountId: f.record.accountId, mycoHome: f.mycoHome, destination: f.destination, runner, fetch, d1Export: { pollMs: 0 } })
+  const outcome = await backupCloudflareDeployment({ accountId: f.record.accountId, mycoHome: f.mycoHome, destination: f.destination, runner, fetch, storageKeyPrompt: noninteractiveStorageKey, d1Export: { pollMs: 0 } })
     .then((result) => ({ result }), (error: unknown) => ({ error: String(error) }));
   spy.mockRestore();
   return { f, reads, renderedFleet, outcome };
@@ -1174,5 +1221,71 @@ it('retains HTTP attempt bounds through a rate-limit pause after a long body', a
     };
     await expect(f.backup({ fetch, networkRetry: clock.retry })).rejects.toThrow('after 6 attempts: Cloudflare object read failed');
     expect(httpFailures).toBe(RECOVERY_RETRY.objectReads.attempts - 1);
+  } finally { f.cleanup(); }
+});
+
+it.each([['stored', 16], ['declined', 4]] as const)('uses the %s route and bounds concurrent object reads to %i', async (choice, limit) => {
+  const f = fixture();
+  try {
+    for (let index = 0; index < 17; index++) f.addBackup(`extra-${index}`, `backups/lineage__1__bk_extra-${index}.jsonl`);
+    await installStorageReadKey({ mycoHome: f.mycoHome, fetch: f.keyProbe, readKey: async () => R2_FIXTURE_KEY, report: () => {} });
+    if (choice === 'declined') {
+      writeDeploymentRecord({ ...f.record, bucketName: 'replacement-bucket' }, f.mycoHome);
+      f.record.bucketName = 'replacement-bucket';
+    }
+    let active = 0;
+    let peak = 0;
+    const reads = new Set<string>();
+    const hold = Promise.withResolvers<void>();
+    let release: ReturnType<typeof setTimeout> | undefined;
+    const serve = async (key: string, response: () => Promise<Response>) => {
+      reads.add(key);
+      if (!f.backupObjects.has(key)) return response();
+      peak = Math.max(peak, ++active);
+      release ??= setTimeout(hold.resolve, 1000);
+      if (active === limit) {
+        clearTimeout(release);
+        setImmediate(hold.resolve);
+      }
+      try { await hold.promise; return await response(); }
+      finally { active--; }
+    };
+    const fetch = choice === 'stored'
+      ? f.signedFetch(key => serve(key, async () => new Response(key === f.blobSource ? f.bytes : f.backupObjects.get(key))))
+      : (url: string, init: RequestInit) => {
+        const key = new URL(url).pathname.split('/objects/')[1];
+        return key === undefined ? f.fetchObject(url, init) : serve(key, () => f.fetchObject(url, init));
+      };
+    const reports: string[] = [];
+    const completed = await f.backup({ fetch, report: line => reports.push(line),
+      storageKeyPrompt: { isTTY: true, confirm: async () => {
+        if (choice === 'stored') throw new Error('Unexpected confirmation');
+        reports.push('Declined');
+        return false;
+      } } });
+    expect(completed.status).toBe('complete');
+    expect(peak).toBe(limit);
+    expect(reads).toEqual(new Set([f.blobSource, ...f.backupObjects.keys()]));
+    if (choice === 'declined') {
+      expect(reports.filter(line => line.includes('different Cloudflare account or bucket'))).toEqual([
+        expect.stringContaining('myco server storage-key --target cloudflare'),
+      ]);
+      expect(reports.indexOf('Declined')).toBeLessThan(reports.indexOf(HOSTED_BACKUP_PAUSE_NOTICE));
+    }
+  } finally { f.cleanup(); }
+});
+
+it('stops before installing a key if the recorded bucket changes during confirmation', async () => {
+  const f = fixture();
+  try {
+    const reports: string[] = [];
+    await expect(f.backup({ report: line => reports.push(line),
+      storageKeyPrompt: { isTTY: true, confirm: async () => {
+        writeDeploymentRecord({ ...f.record, bucketName: 'replacement-bucket' }, f.mycoHome);
+        return true;
+      }, readKey: async () => { throw new Error('Unexpected credential prompt'); } },
+    })).rejects.toThrow('No storage read key was saved');
+    expect(reports).not.toContain(HOSTED_BACKUP_PAUSE_NOTICE);
+    expect(f.exportCalls()).toEqual([]);
   } finally { f.cleanup(); }
 });

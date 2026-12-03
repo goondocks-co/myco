@@ -20,7 +20,7 @@ import {
 import { RECOVERY_CREDENTIAL_NAMES, recordedFleet } from '@myco-server-worker/core/recovery-staging.js';
 import { atomicWriteFileSync, syncDirectoryForDurability as syncDirectory } from '@myco/utils/atomic-write.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { refusedAccountCode, transientReadFailure } from './object-read.js';
+import { RECOVERY_OBJECT_COPY_CONCURRENCY, refusedAccountCode, transientReadFailure } from './object-read.js';
 import { fingerprintSchema, recoveryOmissionSchema, STAGING_FORMAT } from './recovery-contract.js';
 import { quoteIdentifier } from './recovery-schema.js';
 import { recoveryBundleInventory } from './recovery-bundle-inventory.js';
@@ -34,7 +34,7 @@ const HOLD_BOUND_FILE = '.recovery-hold-bound.json';
 const SNAPSHOT_DIRECTORY = '.snapshot';
 const OWNER_DIRECTORY_MODE = 0o700;
 const OWNER_FILE_MODE = 0o600;
-export const RECOVERY_OBJECT_COPY_CONCURRENCY = 4;
+export { RECOVERY_OBJECT_COPY_CONCURRENCY };
 const OBJECT_COPY_REPORT_INTERVAL = 1_000;
 export const RECOVERY_OBJECT_PROGRESS_INTERVAL_MS = 30_000;
 const DIGEST = BLOB_KEY_GRAMMAR;
@@ -182,6 +182,7 @@ export interface RecoveryAdapter {
   snapshot(databasePath: string, workDir: string, holdToken?: string | null): Promise<RecoverySnapshot>;
   /** Stream an object at its source key. Calls for different keys may overlap. Null answers a confirmed absence. */
   blob(object: RecoverySourceObject, workDir: string): Promise<ReadableStream | null>;
+  readConcurrency?: number;
   progressNow?: () => number;
   restoreFailed?(objectKey: string): Promise<boolean>;
   /**
@@ -902,7 +903,7 @@ async function releaseRefusedHold(root: string, owner: RecoveryHoldOwner, report
 /** Pull from one inventory, then drain the active copies before releasing it or reporting the first failure. */
 async function copyRecoveryContent<T>(
   objects: Iterable<T>, total: number, copy: (object: T) => Promise<unknown>,
-  report: ((processed: number) => void) | undefined, now: () => number,
+  report: ((processed: number) => void) | undefined, now: () => number, readConcurrency: number,
 ): Promise<void> {
   const cursor = objects[Symbol.iterator]();
   let processed = 0;
@@ -929,7 +930,7 @@ async function copyRecoveryContent<T>(
     }
   };
   // Even an empty inventory validates its source when the cursor is first advanced.
-  const workers = Math.min(Math.max(total, 1), RECOVERY_OBJECT_COPY_CONCURRENCY);
+  const workers = Math.min(Math.max(total, 1), readConcurrency);
   await Promise.all(Array.from({ length: workers }, worker));
   try { cursor.return?.(); } finally { if (failure !== undefined) throw failure.error; }
 }
@@ -938,6 +939,10 @@ async function copyRecoveryContent<T>(
 async function writeRecoveryBundle(
   destination: string, adapter: RecoveryAdapter, report: (line: string) => void, seed?: RecoveryManifest, retry: RecoveryRetryPolicy = RECOVERY_RETRY,
 ): Promise<RecoveryManifest> {
+  const readConcurrency = adapter.readConcurrency ?? RECOVERY_OBJECT_COPY_CONCURRENCY;
+  if (!Number.isSafeInteger(readConcurrency) || readConcurrency < 1) {
+    throw new Error('Recovery object read concurrency must be a positive safe integer');
+  }
   const root = path.resolve(destination);
   assertOwnedDirectory(root);
   const held = LifecycleLock.acquire(path.join(root, LOCK_FILE), { command: 'myco server backup' });
@@ -1091,7 +1096,7 @@ async function writeRecoveryBundle(
       const copyProgress = (label: string, total: number) => complete ? undefined
         : (processed: number) => report(`Copying ${label} ${processed} of ${total}`);
       await copyRecoveryContent(registeredObjects(db), snapshot.blobCount, copyObject,
-        copyProgress('blob', snapshot.blobCount), progressNow);
+        copyProgress('blob', snapshot.blobCount), progressNow, readConcurrency);
       await verifyCopiedBundleEntries(db,store);
       if (manifest.format === 'myco-recovery/2' && receipts !== null) {
         const catalogued = manifest;
@@ -1122,7 +1127,7 @@ async function writeRecoveryBundle(
             recordMissingRecoveryObject(omission);
             report(reportRecoveryOmission(omission));
           }
-        }, copyProgress(label, objects.length), progressNow);
+        }, copyProgress(label, objects.length), progressNow, readConcurrency);
         manifest = { ...catalogued, uncopiedObjects: complete && catalogued.uncopiedObjects === undefined && omissions.size === 0
           ? undefined : [...omissions.values()] };
 

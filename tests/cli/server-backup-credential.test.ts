@@ -1,3 +1,5 @@
+import { R2_FIXTURE_KEY, signedFixtureR2 } from '../server/helpers/r2.js';
+import { storageReadKeyStatus } from '@myco/server/storage-read-key.js';
 import { fakeWranglerRunner } from '../server/helpers/wrangler.js';
 import { afterEach, beforeEach, expect, it } from 'bun:test';
 import fs from 'node:fs';
@@ -469,4 +471,37 @@ it('names the default home and suggests an explicit home override', async () => 
   expect(output).toContain('This is the default home.');
   expect(output).toContain('MYCO_HOME set to that home');
   expect(reads).toBe(0);
+});
+
+it('storage-key validates piped credentials before atomically saving them on this machine', async () => {
+  record();
+  const target = { accountId: ACCOUNT, bucketName: 'fixture-blobs' };
+  const saved = path.join(ensureCommandDir(root), 'storage-read-key.json');
+  let status = 403;
+  const verify = signedFixtureR2(async url => {
+    expect(url).toBe(`https://${ACCOUNT}.r2.cloudflarestorage.com/fixture-blobs?list-type=2&max-keys=1`);
+    expect(fs.existsSync(saved)).toBe(false);
+    expect(logs.join(' ')).toContain('Object Read only');
+    expect(logs.join(' ')).toContain(target.bucketName);
+    return new Response(`<Error><Code>RequestTimeTooSkewed</Code><Message>${R2_FIXTURE_KEY.secretAccessKey}</Message></Error>`, { status });
+  });
+  async function install() {
+    const storageKeyInput = Readable.from([`${R2_FIXTURE_KEY.accessKeyId}\r\n${R2_FIXTURE_KEY.secretAccessKey}\r\n`]);
+    const fetchImpl = Object.assign((url: RequestInfo | URL, init?: RequestInit) => verify(String(url), init!), { preconnect: () => {} });
+    await run(['storage-key', '--target', 'cloudflare'], { storageKeyInput, fetchImpl });
+  }
+  await expect(install()).rejects.toThrow('fixture exit');
+  expect(exitCode).toBe(1);
+  expect(storageReadKeyStatus(target, root)).toContain('absent on this machine');
+  expect(logs.join(' ')).toContain('Check this machine’s clock');
+  expect(logs.join(' ')).toContain('No key was saved');
+  status = 200;
+  await install();
+  expect(fs.statSync(saved).mode & 0o777).toBe(0o600);
+  expect(storageReadKeyStatus(target, root)).toContain('held on this machine for this Deployment');
+  expect(storageReadKeyStatus({ ...target, bucketName: 'other-bucket' }, root)).toContain('different Cloudflare account or bucket');
+  for (const value of Object.values(R2_FIXTURE_KEY)) {
+    expect(logs.join(' ')).not.toContain(value);
+    expect(fs.readFileSync(path.join(ensureCommandDir(root), 'record.json'), 'utf8')).not.toContain(value);
+  }
 });
