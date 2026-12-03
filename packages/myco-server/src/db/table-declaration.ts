@@ -1,4 +1,5 @@
 import type { ProjectionName } from './projections/catchup.js';
+import type { SessionDeletionTable } from './table-declarations.js';
 
 export type OwnedRestorerName = 'agentState' | 'runBody' | 'attempt' | 'extractionAck' | 'transcriptSegment' | 'sessionArtifact' | 'transcript';
 export type BeforeWriteName = 'tagsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions';
@@ -122,8 +123,7 @@ export type SessionDeletionAction =
 export type SessionDeletion = { kind: 'none' } | { kind: 'actions'; actions: readonly [SessionDeletionAction, ...SessionDeletionAction[]] };
 
 
-export interface TableDeclaration {
-  table: string;
+export type TableDeclaration = {
   /** The module that owns the table's writes, relative to `packages/myco-server/src/`. */
   owner: string;
   /** Primary key columns in key order; the gate holds them equal to `pragma_table_info`. */
@@ -137,9 +137,11 @@ export interface TableDeclaration {
   objects?: readonly ObjectReference[];
   derivation?: Derivation;                    // required when nature is 'derived'
   recovery?: RecoveryDisposition;
-  export: ExportDisposition;
   sessionDeletion: SessionDeletion;
-}
+} & (
+  | { table: SessionDeletionTable; scope: Extract<Scope, { kind: 'session' }> & { route: { kind: 'column' } }; export: ExportDisposition }
+  | { table: string; export: ExportDisposition & { conversion?: never } }
+);
 
 /** A table a numbered step dropped, and what an artifact naming it gets. */
 export interface RetiredTableName { table: string; retiredAt: number; artifact: 'refuse' | 'skip' | 'report' }
