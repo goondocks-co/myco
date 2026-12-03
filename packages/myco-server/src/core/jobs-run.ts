@@ -48,7 +48,7 @@ import { searchBlobsDue } from '../db/search/blob-index.js';
 import { jobDispatchesAt, RAW_RETENTION_JOB, SCHEDULE_JOB, SESSION_PACK_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
 import { runEmbeddingJob } from './embedding/jobs.js';
 import { reclaimFinishedAuthorities } from '../db/identity/authority-retention.js';
-import { sessionPacking } from './session-pack.js';
+import { retireSessionPacks } from './session-pack.js';
 import { transcriptRetention } from '../ingest/retention.js';
 import { advanceSessionDeletions } from '../db/sessions/deletion.js';
 import { advanceRereads } from '../db/documents/reread.js';
@@ -86,8 +86,6 @@ export interface JobOutcome {
   more: boolean;
   /** Delay before another bounded pass, or the default drain cadence. */
   continueAfterMs?: number;
-  /** The wake allowance stopped the job before it could examine any work. */
-  yielded?: true;
 }
 
 /**
@@ -317,7 +315,7 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   'session-titling': titleReadySessions,
   'titling-backfill': backfillTitles,
   [RAW_RETENTION_JOB]: transcriptRetention,
-  [SESSION_PACK_JOB]: (env, now) => sessionPacking(env, now),
+  [SESSION_PACK_JOB]: (env, now) => retireSessionPacks(env, now),
   'backup-restore': async (env, now) => {
     const pass = await advanceRestore(env, now);
     return { changed: pass.walked, more: pass.more };

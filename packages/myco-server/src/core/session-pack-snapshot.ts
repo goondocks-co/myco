@@ -1,18 +1,47 @@
-import { manifestText, type SessionPackPartDirectory } from './session-pack-codec.js';
 import { SESSION_PACK_FORMAT } from '../constants.js';
 import { sha256Hex } from '../hash.js';
-import { packIdentity, packPartSourceId } from '../db/sessions/session-pack-parts.js';
-import type { SessionPack } from '../db/sessions/session-packs.js';
 import type { RelationalStore } from './adapters.js';
 import { markSnapshotPackMismatch } from '../db/sessions/session-pack-retirement.js';
 import { classify, emit } from '../telemetry.js';
 
 type Row = Readonly<Record<string, unknown>>;
-export type PackManifest = Pick<SessionPack, 'project_id' | 'session_id' | 'pack_id' | 'generation' | 'transition_revision'
-  | 'content_revision' | 'format_version' | 'parts' | 'entry_rows' | 'total_rows'
-  | 'stored_bytes' | 'decoded_bytes' | 'created_at' | 'produced_at'> & { manifest_digest: string };
-type Part = SessionPackPartDirectory & { sourceId: string; lastOwner: string };
+export type PackManifest = {
+  project_id: string;
+  session_id: string;
+  pack_id: string;
+  generation: number;
+  transition_revision: number;
+  content_revision: number | null;
+  format_version: number;
+  parts: number;
+  entry_rows: number;
+  total_rows: number;
+  stored_bytes: number;
+  decoded_bytes: number;
+  created_at: number;
+  produced_at: number | null;
+  manifest_digest: string;
+};
+
+type Part = {
+  entryRows: number;
+  totalRows: number;
+  part: number;
+  blobKey: string;
+  storedBytes: number;
+  decodedBytes: number;
+  decodedDigest: string;
+  firstKey: string;
+  lastKey: string;
+  sourceId: string;
+  lastOwner: string;
+};
+
 export type PortablePack = { pack: PackManifest; parts: Array<Part & { verifiedAt: number }> };
+
+function packPartSourceId(pack: PackManifest, part: number) {
+  return `pack:${pack.session_id}:${pack.generation}:${pack.content_revision ?? pack.transition_revision}:${pack.pack_id}:${part}`;
+}
 
 const key = (...fields: unknown[]) => JSON.stringify(fields);
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -59,7 +88,14 @@ export function packSnapshotManifest(row: Row, partRows: readonly Row[]) {
     || parts.reduce((sum, part) => sum + part.decodedBytes, 0) !== decoded_bytes) {
     throw new PackSnapshotError('directory', 'has an incomplete or inconsistent manifest directory');
   }
-  const text = manifestText(packIdentity(pack), { entryRows: entry_rows, totalRows: total_rows }, parts);
+  const directory = parts.map(part => [
+    part.part, part.blobKey, part.storedBytes, part.decodedBytes, part.decodedDigest,
+    part.entryRows, part.totalRows, part.firstKey, part.lastKey,
+  ]);
+  const text = JSON.stringify([
+    SESSION_PACK_FORMAT, project_id, session_id, generation, content_revision ?? transition_revision,
+    pack_id, entry_rows, total_rows, directory,
+  ]);
   return { pack, parts, text, digest: manifest_digest };
 }
 
@@ -123,10 +159,10 @@ export async function portableSnapshotPacks(db: RelationalStore, snapshot: Reado
       kept.push(pack);
       continue;
     }
-    const observation = pack as unknown as SessionPack;
+    const observation = pack as unknown as PackManifest & { verified_parts: number; updated_at: number };
     const identity = { project: observation.project_id, session: observation.session_id, pack: observation.pack_id };
     emit({ kind: 'session_pack_backup_skipped', ...identity, check });
-    try { await markSnapshotPackMismatch(db, observation, now); }
+    try { await markSnapshotPackMismatch(db, { ...observation, content_revision: observation.content_revision ?? null }, now); }
     catch (error) { emit({ kind: 'session_pack_backup_repair_failed', ...identity, error_class: classify(error) }); }
   }
   const owners = new Set(kept.map(pack => key(pack.project_id, pack.pack_id, pack.session_id)));

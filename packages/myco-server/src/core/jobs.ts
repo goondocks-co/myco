@@ -209,8 +209,8 @@ export const SERVER_JOBS: readonly ServerJob[] = [
   },
   {
     name: SESSION_PACK_JOB,
-    runsThrough: 'idle',
-    converges: 'each settled session idle past the raw window holds a verified pack beside its live turn statistics at its current generation and format. Stale parts are retired through the release queue. Packing uses the wake allowance left by raw retention and gets a dedicated wake after consecutive allowance yields',
+    runsThrough: 'sleep',
+    converges: 'every existing session pack, including one restored from an older artifact, is retired in bounded pages, its parts go through the release queue, and its session returns to hot',
   },
   // Release provenance
   {

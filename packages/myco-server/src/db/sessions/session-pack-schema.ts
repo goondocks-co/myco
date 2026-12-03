@@ -2,7 +2,7 @@ import { changed, trigger } from '../ddl.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 
 const project = `project_id TEXT NOT NULL CHECK (${PROJECT_ID_GRAMMAR})`;
-export const SESSION_PACK_WORK_V1 = "stale=1 OR state IN ('producing','produced','restored')";
+const SESSION_PACK_WORK_V1 = "stale=1 OR state IN ('producing','produced','restored')";
 
 /** Totals follow the effective state, including a pack's stale flag. */
 function totalsTriggers({ table, totals, column, count, of, state }: {

@@ -1,21 +1,20 @@
 import { changed, trigger } from '../ddl.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 
-export const PACK_RECHECK_TABLE = 'session_pack_rechecks';
+const PACK_RECHECK_TABLE = 'session_pack_rechecks';
 export const PACK_FAILURE_TABLE = 'session_pack_failures';
 export const PACK_VERIFIED_FORMAT_INDEX = 'idx_session_packs_verified_format';
 export const PACK_RECHECK_INDEX = 'idx_session_pack_rechecks_due';
 export const PACK_RECEIPT_RECHECK_INDEX = 'idx_session_pack_receipt_rechecks_due';
 
-export const PACK_RECHECK_DELAY_MS = 6 * 60 * 60_000;
-export const PACK_RECHECK_CAP_MS = 30 * 24 * 60 * 60_000;
-export const PACK_MISMATCH = 'session_pack_mismatch';
+const PACK_RECHECK_DELAY_MS = 6 * 60 * 60_000;
+const PACK_RECHECK_CAP_MS = 30 * 24 * 60 * 60_000;
 
-export const packReceiptBehindSql = (session: string) => `EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
+const packReceiptBehindSql = (session: string) => `EXISTS(SELECT 1 FROM session_pack_state c WHERE c.id=1 AND
   (${session}.last_received_at,${session}.project_id,${session}.session_id)<=(c.cursor_received,c.cursor_project,c.cursor_session))`;
 
 /** A current-format defect survives ordinary requeues, and an unchanged reason retains its delay. */
-export const enqueuePackRecheckSql = (selection: string) => `
+const enqueuePackRecheckSql = (selection: string) => `
   INSERT INTO ${PACK_RECHECK_TABLE}(project_id,session_id,check_at,reason,error_code,format_version,delay_ms)
     ${selection}
   ON CONFLICT(project_id,session_id) DO UPDATE SET check_at=excluded.check_at,reason=excluded.reason,

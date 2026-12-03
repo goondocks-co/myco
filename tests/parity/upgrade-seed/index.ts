@@ -37,9 +37,9 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
   const release = await seedRelease(target, stamp);
   await seedTelemetry(target, { lead: sessions.captured.sessionId, child: sessions.sibling.sessionId, at: stamp,
     capture: { launched: `upgrade-launch-${stamp}`, pending: `upgrade-pending-${stamp}` } });
-  await seedSessionPack(target, sessions.sibling.sessionId);
   const seeded = { sessions, knowledge, machines, runs, release };
   const result = { ...seeded, observed: await observe(target, seeded) };
+  await seedSessionPack(target, sessions.sibling.sessionId, stamp);
   SEEDED.set(target.deploymentId, result);
   return result;
 }

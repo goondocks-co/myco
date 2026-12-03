@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_SESSION_PACK_RESTORE } from './db/schema-vNEXT-session-packs.js';
-export const SERVER_SCHEMA_VERSION = NEXT_SESSION_PACK_RESTORE;
+import { NEXT_SESSION_PACK_OFF } from './db/schema-vNEXT-session-packs.js';
+export const SERVER_SCHEMA_VERSION = NEXT_SESSION_PACK_OFF;
 /** How long a member token lives before it must be refreshed. */
 export { MEMBER_TOKEN_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** How long an unrefreshed credential lineage stays renewable. */
@@ -11,9 +11,9 @@ export const SPORE_READ_STATE_PREFIX = 'spore_reads:';
 
 /** Derived transcript output version recorded with each publication. */
 export const PARSER_VERSION = 8;
-/** Format written by a new session pack claim. */
+/** Pack format recognized by backup, restore and recovery. */
 export const SESSION_PACK_FORMAT = 1;
-/** The uncompressed byte cap for a session document chunk and a session pack part. */
+/** The uncompressed byte cap for a session document chunk. */
 export const DOCUMENT_CHUNK_BYTES = 1_048_576;
 
 /** The member identity every dispatched runtime authenticates as; durable so attribution survives across runs. */

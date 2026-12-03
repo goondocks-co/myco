@@ -124,6 +124,12 @@ To rotate, create a replacement token with the same permissions and run the same
 
 Permission and dashboard references: Cloudflare's [API token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) and [Create API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/). Export request and polling fields: [D1 export API](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/export/) and the installed Wrangler D1 export implementation (`node_modules/wrangler/wrangler-dist/cli.js`, `exportRemotely` / `pollExport`).
 
+Session packing is disabled. Backup, export, import and recovery still handle pack rows from older
+Deployments and artifacts. Import accepts verified packs with their registered objects. After
+restore finishes, the `session-pack` wake job retires those packs and any packs already on the
+Deployment, returns their sessions to hot, and queues their objects for release. The turn statistics
+remain in the database.
+
 ## Stored objects
 
 A blob row is keyed by its content, `(project_id, key)`. The stored object it registered carries the row's generation as well: `<project>/<sha256>~<generation>`, a UUID the upload's own reservation minted before any byte moved. Rows registered before schema 42 have no generation and name `<project>/<sha256>`. Nothing writes that name now: uploads never adopt bytes already in the store, and both restore paths name every restored blob under one fresh restore generation.

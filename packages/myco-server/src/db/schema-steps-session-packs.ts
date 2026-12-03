@@ -1,7 +1,12 @@
-import { changing, reaching, type SchemaStep } from './schema-step.js';
-import { LAST_SESSION_PACKS, NEXT_SESSION_PACK_INELIGIBILITY, NEXT_SESSION_PACK_RECHECKS, NEXT_SESSION_PACK_RESTORE, NEXT_SESSION_PACKS } from './schema-vNEXT-session-packs.js';
+import { changing, reaching, retiring, type SchemaStep } from './schema-step.js';
+import { LAST_SESSION_PACKS, NEXT_SESSION_PACK_INELIGIBILITY, NEXT_SESSION_PACK_RECHECKS, NEXT_SESSION_PACK_OFF, NEXT_SESSION_PACK_RESTORE, NEXT_SESSION_PACKS } from './schema-vNEXT-session-packs.js';
 import { PACK_RECEIPT_RECHECK_INDEX, PACK_RECHECK_INDEX, PACK_VERIFIED_FORMAT_INDEX, sessionPackRecheckSchemaStatements } from './sessions/session-pack-recheck-schema.js';
 import { sessionPackSchemaStatements } from './sessions/session-pack-schema.js';
+
+const packReceiptTriggers = [
+  'session_pack_receipt_insert', 'session_pack_receipt_insert_ahead',
+  'session_pack_receipt_update', 'session_pack_receipt_update_ahead',
+];
 
 export const SESSION_PACK_STEPS: readonly SchemaStep[] = [
   {
@@ -37,5 +42,10 @@ export const SESSION_PACK_STEPS: readonly SchemaStep[] = [
     version: NEXT_SESSION_PACK_RESTORE,
     statements: ['ALTER TABLE session_packs ADD COLUMN content_revision INTEGER'],
     reaches: changing(['session_packs'], 'Restored pack bytes retain the revision in their headers independently of the live transition.'),
+  },
+  {
+    version: NEXT_SESSION_PACK_OFF,
+    statements: packReceiptTriggers.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+    retires: retiring('trigger', packReceiptTriggers, 'Session receipts no longer schedule pack rechecks.'),
   },
 ];
