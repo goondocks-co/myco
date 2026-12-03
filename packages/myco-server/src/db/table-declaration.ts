@@ -44,20 +44,25 @@ export type LogicalParent = LogicalJoin & (
   | { parent: string; capture?: never }
 );
 
-/** A column naming a stored object. `held: 'row'` holds the object itself; `'proof'` holds it through `registered_content_proofs`. */
-export interface ObjectReference {
-  column: string;
-  family: 'blob';
-  held: 'row' | 'proof';
+type BlobHolder = {
   /** First snapshot schema whose table must hold this reference. */
   sinceSchema: number;
-  /** For the raw event log: the event kinds whose retained row holds the object. */
-  kinds?: readonly string[];
-  /** A missing object is reported by recovery rather than refused. */
-  onMissing?: 'report';
-  /** An import refuses a row whose object is not registered at the destination. */
-  importRequires?: true;
-}
+} & (
+  /** Columns and order come from the capture kind catalogue. */
+  | { held: 'row'; source: 'captureProjection' }
+  | {
+    held: 'row'; column: string; source?: 'captureLog';
+    /** The order of the holder check after the capture projections. */
+    order: number;
+    /** A missing object is reported by recovery. */
+    onMissing?: 'report';
+  }
+  /** The bytes are held through a registered content proof. */
+  | { held: 'proof'; column: string; importRequires?: true }
+);
+
+/** How a table names a Project blob, including lookups that do not keep bytes alive. */
+export type ObjectReference = { family: 'blob' } & (BlobHolder | { held: 'none'; column: string; reason: string });
 
 /** Where a derived table's rows come from. A rebuild disposition is judged against these inputs. */
 export interface Derivation {

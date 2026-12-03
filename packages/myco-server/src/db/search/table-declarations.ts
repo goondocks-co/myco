@@ -4,6 +4,7 @@ export const SEARCH_TABLES: readonly TableDeclaration[] = [
   {
     table: 'search_blob_refs', owner: 'db/search/blob-index-schema.ts', key: ['project_id', 'plan_key'],
     nature: 'derived', scope: { kind: 'project' },
+    objects: [{ column: 'blob_key', family: 'blob', held: 'none', reason: 'The search projection follows the plan that holds the content.' }],
     derivation: { inputs: ['plans', 'processed_resources'], by: { kind: 'trigger' } },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
@@ -11,6 +12,7 @@ export const SEARCH_TABLES: readonly TableDeclaration[] = [
   {
     table: 'search_blobs', owner: 'db/search', key: ['project_id', 'blob_key'],
     nature: 'derived', scope: { kind: 'project' },
+    objects: [{ column: 'blob_key', family: 'blob', held: 'none', reason: 'Indexing work follows the live plan references.' }],
     derivation: { inputs: ['search_blob_refs', 'plans', 'registered_content_proofs'], by: { kind: 'writer', name: 'searchBlobIndexer' } },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
@@ -18,6 +20,7 @@ export const SEARCH_TABLES: readonly TableDeclaration[] = [
   {
     table: 'search_documents', owner: 'db/search', key: ['doc_id'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
+    objects: [{ column: 'blob_key', family: 'blob', held: 'none', reason: 'Indexed excerpts identify their source content.' }],
     derivation: { inputs: ['sessions', 'turn_cards', 'spores', 'plans', 'session_tombstones'], by: { kind: 'catchup', projection: 'search_documents' } },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['plans', 'sessions', 'spores', 'turn_cards'] }] },

@@ -49,6 +49,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   },
   {
     table: 'blob_release_candidates', owner: 'db/storage', key: ['project_id', 'key'],
+    objects: [{ column: 'key', family: 'blob', held: 'none', reason: 'A candidate names the registration to check for release.' }],
     nature: 'local', scope: { kind: 'project' },
     recovery: { transforms: [{ step: 'restoreGeneration', effect: 'rename', modes: ['replacement', 'fork'] }] },
     export: { kind: 'destination', reason: 'The destination owns the control state for work on its registered objects and artifacts.' },
@@ -56,6 +57,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   },
   {
     table: 'blob_reservations', owner: 'db/storage', key: ['reservation_id'],
+    objects: [{ column: 'key', family: 'blob', held: 'none', reason: 'The logical key identifies a proposed registration. The reservation owns only its unpublished generation.' }],
     nature: 'local', scope: { kind: 'project' },
     sessionReferences: [{ column: 'source_session_id', handled: { kind: 'keep', reason: 'The upload reservation expires through the storage lifecycle.' } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', source_session_id: 'session_id' } }],
@@ -92,6 +94,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   },
   {
     table: 'object_settlement_intents', owner: 'db/storage', key: ['physical'],
+    objects: [{ column: 'key', family: 'blob', held: 'none', reason: 'The logical key identifies a registration when checking settlement of a physical generation.' }],
     nature: 'local', scope: { kind: 'project' },
     recovery: { transforms: [{
       step: 'objectLifecycle', effect: 'clear', order: 6, statement: 'storage.resetObjectIntents',
@@ -118,7 +121,10 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     table: 'prepared_archive_bundles', owner: 'db/storage', key: ['preparation_id'],
     nature: 'primary', scope: { kind: 'project' },
     parents: [{ parent: 'registered_content_proofs', join: { project_id: 'project_id', archive_key: 'key' }, tombstoneFilter: true }],
-    objects: [{ column: 'archive_key', family: 'blob', held: 'proof', sinceSchema: 75, importRequires: true }],
+    objects: [
+      { column: 'archive_key', family: 'blob', held: 'proof', sinceSchema: 75, importRequires: true },
+      { column: 'receipt_key', family: 'blob', held: 'proof', sinceSchema: 75 },
+    ],
     export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The prepared archive expires through the storage lifecycle.' }] },
   },
@@ -145,8 +151,9 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: 3 }],
     objects: [
-      { column: 'archive_key', sinceSchema: 75, family: 'blob', held: 'row' },
-      { column: 'receipt_key', sinceSchema: 75, family: 'blob', held: 'row' },
+      { column: 'archive_key', sinceSchema: 75, family: 'blob', held: 'row', order: 6 },
+      { column: 'receipt_key', sinceSchema: 75, family: 'blob', held: 'row', order: 7 },
+      { column: 'source_blob_key', family: 'blob', held: 'none', reason: 'The locator identifies the source generation used to build the archive.' },
     ],
     recovery: { transforms: [{ step: 'restoreGeneration', effect: 'rename', modes: ['replacement', 'fork'] }], checks: ['archiveLocator'] },
     export: { kind: 'carry', apply: { write: 'insert' } },
@@ -173,7 +180,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'registered_content_proofs', owner: 'db/storage', key: ['project_id', 'source_kind', 'source_id', 'key'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
-    objects: [{ column: 'key', sinceSchema: 75, family: 'blob', held: 'row' }],
+    objects: [{ column: 'key', sinceSchema: 75, family: 'blob', held: 'row', order: 8 }],
     recovery: { transforms: [{ step: 'restoreGeneration', effect: 'rename', modes: ['replacement', 'fork'] }], checks: ['contentProof', 'packClosure'] },
     export: { kind: 'carry', apply: { write: 'registered', paced: true } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'source_kind', 'source_id', 'key'], generation: 'generation' }] },

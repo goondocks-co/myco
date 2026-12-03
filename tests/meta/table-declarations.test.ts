@@ -1,5 +1,7 @@
 import { expect, it } from 'bun:test';
 import { EMPTY_ONLY_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES } from '@myco-server-worker/core/backup.js';
+import { BLOB_REFERENCES } from '@myco-server-worker/core/blob-references.js';
+import { RECOVERY_OBJECT_DISPOSITIONS, recoveryObjectColumns } from '@myco-server-worker/core/recovery-objects.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import type { TableDeclaration } from '@myco-server-worker/db/table-declaration.js';
 import { EXPORT_ORDER, RETIRED_TABLE_NAMES, RUN_RETIREMENT_ORDER, SESSION_DELETION_ORDER, TABLE_DECLARATIONS } from '@myco-server-worker/db/table-declarations.js';
@@ -54,7 +56,41 @@ const orders = (exports: readonly string[]) => ({
   retirement: { name: 'RUN_RETIREMENT_ORDER', tables: RUN_RETIREMENT_ORDER },
 });
 
-it('declares the migrated native schema, with its export, retirement and session deletion dispositions', async () => {
+const namedObjectColumn = /(?:^|_)(?:blob(?:_key)?|object_key|archive_key|receipt_key|upload_key|physical)$/;
+
+function assertStoredObjectColumns(columnsByTable: ReadonlyMap<string, ReadonlySet<string>>) {
+  const projectBlobs = new Set(BLOB_REFERENCES.map(({ table, column }) => `${table}.${column}`));
+  const inventory = new Set<string>();
+  const requireColumn = (table: string, column: string) => {
+    if (!columnsByTable.get(table)?.has(column)) throw new Error(`Declared stored-object column ${table}.${column} is absent from the schema.`);
+  };
+  for (const { table, objects } of TABLE_DECLARATIONS) for (const ref of objects ?? []) {
+    if ('column' in ref) projectBlobs.add(`${table}.${ref.column}`);
+  }
+  for (const entry of RECOVERY_OBJECT_DISPOSITIONS) {
+    const label = `${entry.table}.${entry.key}`;
+    if (projectBlobs.has(label)) throw new Error(`${label} has both a Project blob reference and an inventory disposition.`);
+    inventory.add(label);
+    requireColumn(entry.table, entry.key);
+    if (entry.disposition === 'registered' || entry.disposition === 'carry') {
+      const { required, optional } = recoveryObjectColumns(entry);
+      for (const column of [...required, ...optional]) requireColumn(entry.table, column);
+    }
+  }
+  for (const [table, columns] of columnsByTable) for (const column of columns) {
+    const label = `${table}.${column}`;
+    const sizedProjectKey = column === 'key' && columns.has('project_id') && (columns.has('size') || columns.has('generation'));
+    if ((sizedProjectKey || namedObjectColumn.test(column)) && !projectBlobs.has(label) && !inventory.has(label)) {
+      throw new Error(`${label} names a stored object without a declaration. Add a Project blob reference or a recovery object disposition.`);
+    }
+  }
+  for (const label of projectBlobs) {
+    const [table, column] = label.split('.');
+    requireColumn(table!, column!);
+  }
+}
+
+it('declares the migrated native schema, with its export, retirement, stored object and session deletion dispositions', async () => {
   const { sqlite } = sqliteEnv();
   try {
     for (const { table, storage } of TABLE_DECLARATIONS) {
@@ -64,6 +100,8 @@ it('declares the migrated native schema, with its export, retirement and session
     }
     const catalogue = sqlite.query<{ name: string; type: string }, []>(TABLE_CATALOGUE_SQL).all();
     assertTableCoverage('native', catalogue, SCHEMA_STEPS);
+    const objectColumns = sqlite.query<{ name: string }, [string]>('SELECT name FROM pragma_table_xinfo(?)');
+    assertStoredObjectColumns(new Map(catalogue.map(({ name }) => [name, new Set(objectColumns.all(name).map(column => column.name))])));
     const columns = sqlite.query<{ name: string; pk: number }, [string]>(TABLE_COLUMNS_SQL);
     const foreign = sqlite.query<{ table: string }, [string]>('SELECT "table" FROM pragma_foreign_key_list(?)');
     const details = new Map(catalogue.map(({ name }) => [name, {

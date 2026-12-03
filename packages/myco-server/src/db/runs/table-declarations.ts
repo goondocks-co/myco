@@ -106,7 +106,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'run_bodies', owner: 'db/runs', key: ['project_id', 'run_id', 'body_kind', 'item_id'],
     nature: 'primary', scope: { kind: 'run', retire: 'body' },
-    objects: [{ column: 'key', sinceSchema: 731, family: 'blob', held: 'row' }],
+    objects: [{ column: 'key', sinceSchema: 731, family: 'blob', held: 'row', order: 9 }],
     export: { kind: 'carry', apply: { write: { owned: 'runBody' }, runRetention: true } },
     sessionDeletion: { kind: 'none' },
   },

@@ -26,7 +26,7 @@ export const PLANS_TABLES: readonly TableDeclaration[] = [
     table: 'plans', owner: 'db/plans', key: ['project_id', 'plan_key'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' }, capture: 4 }],
-    objects: [{ column: 'blob_key', sinceSchema: 75, family: 'blob', held: 'row' }],
+    objects: [{ source: 'captureProjection', sinceSchema: 75, family: 'blob', held: 'row' }],
     export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'plan_key'], before: 'tagsOfPlans', pageOrder: 'updated_at DESC,plan_key DESC' }] },
   },

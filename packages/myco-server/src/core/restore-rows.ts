@@ -155,12 +155,17 @@ async function restoreDeletionGuard(source: RelationalStore): Promise<Relational
   });
 }
 
-/** Includes immutable document directories and prepared archive bytes in restore's object closure. */
+const importProofColumns = new Map(TABLE_DECLARATIONS.map(({ table, objects }) => [
+  table, (objects ?? []).flatMap(ref => ref.held === 'proof' && ref.importRequires ? [ref.column] : []),
+]));
+
+/** The Project blobs that an imported row requires at its destination. */
 export function restoreBlobReferences(table: string, row: Readonly<Row>): BlobRef[] {
   if (table === 'registered_content_proofs' && isSessionPackProof(row)) return [];
-  const columns: Readonly<Record<string, readonly string[]>> = {
-    session_chunks: ['blob_key'], prepared_archive_bundles: ['archive_key'],
-  };
-  return [...referencedBlobsOf(table, row, 'required'), ...(columns[table] ?? []).flatMap(column =>
-    typeof row.project_id === 'string' && typeof row[column] === 'string' ? [{ projectId: row.project_id, key: row[column] as string }] : [])];
+  const projectId = row.project_id;
+  if (typeof projectId !== 'string') return [];
+  return [...referencedBlobsOf(table, row, 'required'), ...(importProofColumns.get(table) ?? []).flatMap(column => {
+    const key = row[column];
+    return typeof key === 'string' ? [{ projectId, key }] : [];
+  })];
 }
