@@ -1,6 +1,6 @@
 import { withWranglerPrerequisites } from './helpers/wrangler.js';
 import { describe, expect, it, spyOn } from 'bun:test';
-import { CloudflareObjectMissing, cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
+import { BACKUP_GET_SPACING_MS, CloudflareObjectMissing, cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
 const cloudflareBlobReader = (options: Parameters<typeof createBlobReader>[0]) => createBlobReader({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 const cloudflareObjectStore = (options: Parameters<typeof createObjectStore>[0]) => createObjectStore({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 import { cloudflareErrorCodes, refusedAccountCode, transientReadFailure } from '@myco/server/object-read.js';
@@ -36,7 +36,11 @@ it('shares one operator login across object streams, pins the API origin and dis
     return { code: 0, stdout: JSON.stringify({ type: 'oauth', token: 'fixture-token' }), stderr: '' };
   } };
   const urls: string[] = [];
-  const read = cloudflareBlobReader({ ...options, runner, fetch: async (input, init) => {
+  let time = 0;
+  const starts: number[] = [];
+  const networkRetry = { now: () => time, sleep: async (ms: number) => { time += ms; } };
+  const read = cloudflareBlobReader({ ...options, runner, networkRetry, fetch: async (input, init) => {
+    starts.push(time);
     urls.push(String(input));
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-token');
     expect(init?.redirect).toBe('error');
@@ -47,6 +51,7 @@ it('shares one operator login across object streams, pins the API origin and dis
   } });
   const bodies = await Promise.all(['project/a', 'project/b', 'project/key?#'].map(async (key) => new Uint8Array(await new Response(await read(key)).arrayBuffer())));
   expect(authentications).toBe(1);
+  expect(starts).toEqual([0, BACKUP_GET_SPACING_MS, 2 * BACKUP_GET_SPACING_MS]);
   expect(bodies).toEqual(Array.from({ length: 3 }, () => new Uint8Array([0, 127, 255])));
   expect(urls.at(-1)).toBe('https://api.cloudflare.com/client/v4/accounts/fixture-account/r2/buckets/fixture-bucket/objects/project/key%3F%23');
 });
@@ -66,6 +71,25 @@ it('refreshes a rejected login once and keeps an authentication failure explicit
   expect(message).toContain('HTTP 403');
   expect(message).not.toContain('fixture-private');
   expect({ authentications, requests }).toEqual({ authentications: 2, requests: 2 });
+});
+
+it('ends a retry whose paced turn falls past its connection deadline', async () => {
+  let time = 0;
+  const starts: string[] = [];
+  const read = createBlobReader({ ...options, login: {
+    current: async () => new Headers(), headers: async () => new Headers(), refused: () => {},
+  }, networkRetry: { now: () => time, sleep: async ms => {
+    if (ms <= BACKUP_GET_SPACING_MS) { time += ms; return; }
+    time = OPERATOR_NETWORK_RETRY_BUDGET_MS - BACKUP_GET_SPACING_MS / 2;
+    await (await read('fixture/healthy')).cancel();
+  } }, fetch: async url => {
+    const key = url.split('/').at(-1)!;
+    starts.push(key);
+    if (key === 'broken') throw Object.assign(new Error('fixture reset'), { code: 'ECONNRESET' });
+    return new Response('healthy');
+  } });
+  await expect(read('fixture/broken')).rejects.toThrow(/^Cloudflare network unreachable after \d+ minutes for object fixture\/broken; no response headers: fixture reset$/);
+  expect(starts).toEqual(['broken', 'healthy']);
 });
 
 it('uses a refreshed OAuth token for the resumed object request', async () => {
