@@ -14,7 +14,7 @@ export interface DerivedContentSource {
   eventId: string;
   tokenId: string;
   envelopeHash: string;
-  sourceKind: 'event' | 'tool-input' | 'receipt' | 'transcript' | 'bundle' | 'document' | 'session-pack';
+  sourceKind: 'event' | 'tool-input' | 'receipt' | 'transcript' | 'bundle' | 'document';
   resourceId?: string;
   memberTokenId?: string;
 }
@@ -45,17 +45,6 @@ export async function readVerifiedContentText(env:Pick<ContentStore,'blobs'>,phy
   parts.push(decode());
   if(invalid!==undefined)throw new Error('content_text_invalid',{cause:invalid});
   return parts.join('');
-}
-
-/** Returns bytes only after the shared verifier checks their registered size and digest. */
-export async function readVerifiedContentBytes(env: Pick<ContentStore, 'blobs'>, physical: string, size: number, digest: string): Promise<Uint8Array<ArrayBuffer>> {
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  await visitVerifiedContent(env, physical, size, digest, (chunk) => {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  });
-  return bytes;
 }
 
 async function visitVerifiedContent(env:Pick<ContentStore,'blobs'>,physical:string,size:number,digest:string,chunk?:(bytes:Uint8Array)=>void):Promise<void>{

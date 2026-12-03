@@ -39,8 +39,10 @@ export interface RestoreJobRow {
 
 const COLUMNS = 'id,backup_id,upload_key,upload_size,artifact_sha256,requested_by,adopt_lineage,state,cursor,rows_done,rows_total,outcome,revision,accepted_at,updated_at,completed_at,failure,failure_detail,failed_at,retries';
 
+export const RESTORE_RUNNING_SQL = "EXISTS(SELECT 1 FROM restore_jobs WHERE state='running')";
+
 const noneRunning = assertion<[]>({ name: 'restore.noneRunning', refusal: RESTORE_RUNNING,
-  when: "NOT EXISTS(SELECT 1 FROM restore_jobs WHERE state='running')",
+  when: `NOT ${RESTORE_RUNNING_SQL}`,
   detail: "(SELECT id FROM restore_jobs WHERE state='running')" });
 const backupHeld = assertion<[backup: string | null, sha256: string]>({ name: 'restore.backupHeld', refusal: RESTORE_BACKUP_GONE,
   when: `?1 IS NULL OR EXISTS(SELECT 1 FROM backups b WHERE b.id=?1 AND (b.sha256 IS NULL OR b.sha256=?2)

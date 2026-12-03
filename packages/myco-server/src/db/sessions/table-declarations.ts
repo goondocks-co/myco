@@ -50,9 +50,9 @@ export const SESSIONS_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The job holds the deletion’s progress and receipt.' }] },
   },
   {
-    table: 'session_pack_failures', owner: 'db/sessions/session-pack-rechecks.ts', key: ['project_id', 'session_id'],
+    table: 'session_pack_failures', owner: 'db/sessions/session-pack-recheck-schema.ts', key: ['project_id', 'session_id'],
     nature: 'local', scope: { kind: 'session', route: { kind: 'column' } },
-    export: { kind: 'destination', reason: 'Pack discovery and verification maintain their own progress on the destination.' },
+    export: { kind: 'destination', reason: 'Pack discovery progress belongs to the destination database.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id'] }] },
   },
   {
@@ -65,15 +65,15 @@ export const SESSIONS_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'pack_id', 'part_no'] }] },
   },
   {
-    table: 'session_pack_rechecks', owner: 'db/sessions/session-pack-rechecks.ts', key: ['project_id', 'session_id'],
+    table: 'session_pack_rechecks', owner: 'db/sessions/session-pack-recheck-schema.ts', key: ['project_id', 'session_id'],
     nature: 'local', scope: { kind: 'session', route: { kind: 'column' } },
-    export: { kind: 'destination', reason: 'Pack discovery and verification maintain their own progress on the destination.' },
+    export: { kind: 'destination', reason: 'Pack discovery progress belongs to the destination database.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id'] }] },
   },
   {
     table: 'session_pack_state', owner: 'db/sessions', key: ['id'],
     nature: 'local', scope: { kind: 'deployment' },
-    export: { kind: 'destination', reason: 'Pack discovery and verification maintain their own progress on the destination.' },
+    export: { kind: 'destination', reason: 'Pack discovery progress belongs to the destination database.' },
     sessionDeletion: { kind: 'none' },
   },
   {

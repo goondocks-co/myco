@@ -23,7 +23,7 @@ import {
   RUN_RETENTION_DAYS_DEFAULT,
 } from '@myco-server-worker/core/jobs-run.js';
 import { STALE_RUN_ERROR } from '@myco-server-worker/core/reader-codes.js';
-import { SERVER_JOBS } from '@myco-server-worker/core/jobs.js';
+import { SERVER_JOBS, SESSION_PACK_JOB, TELEMETRY_JOB } from '@myco-server-worker/core/jobs.js';
 import { lastActivityAt, REQUEST_STAMP_INTERVAL_MS, stampRequest } from '@myco-server-worker/core/activity.js';
 import { CHAINED_WAKE_MS, POWER_THRESHOLDS, runTick, tickPacer, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
 import { seedCredential } from './helpers/d1.js';
@@ -34,6 +34,7 @@ import { handleDeviceStart } from '@myco-server-worker/auth/device.js';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
+const conditionalJobs = new Set<string>([SESSION_PACK_JOB, TELEMETRY_JOB]);
 const AGENT = 'myco-agent';
 
 function fixture() {
@@ -137,12 +138,13 @@ describe('the power state a tick resolves', () => {
     const f = fixture();
     f.seedSession('s1', NOW);
     const ran = (await runTick(f.env, NOW)).jobs.map((j) => j.name);
-    expect(ran).not.toContain('telemetry-reconcile');
-    // Clock-owned jobs require the target's clock; telemetry requires a due work flag.
-    expect([...ran].sort()).toEqual(SERVER_JOBS.filter((j) => j.wake === undefined && j.name !== 'telemetry-reconcile').map((j) => j.name).sort());
+    expect(ran).not.toContain(TELEMETRY_JOB);
+    expect(ran).not.toContain(SESSION_PACK_JOB);
+    // Clock-owned jobs require the target's clock. Conditional jobs require pending work.
+    expect([...ran].sort()).toEqual(SERVER_JOBS.filter((j) => j.wake === undefined && !conditionalJobs.has(j.name)).map((j) => j.name).sort());
     expect(ran[0]).toBe('transcript-parse');
     expect(ran.indexOf('storage-content-cleanup')).toBeGreaterThan(ran.indexOf('raw-provenance-backfill'));
-    expect((await runTick(f.env, NOW, { wake: 'clock' })).jobs.map((j) => j.name).sort()).toEqual(SERVER_JOBS.filter(j => j.name !== 'telemetry-reconcile').map((j) => j.name).sort());
+    expect((await runTick(f.env, NOW, { wake: 'clock' })).jobs.map((j) => j.name).sort()).toEqual(SERVER_JOBS.filter(j => !conditionalJobs.has(j.name)).map((j) => j.name).sort());
     expect(ran).toEqual(expect.arrayContaining(['agent-run-retention', 'run-stale-sweep', 'search-index', 'embedding-reconcile']));
   });
 
@@ -264,7 +266,7 @@ describe('run-stale-sweep', () => {
     const broken: ServerEnv = { ...f.env, db: retire.store };
     const report = await runTick(broken, NOW);
     expect(retire.failures()).toBeGreaterThan(0);
-    expect(report.jobs.map((j) => j.name).sort()).toEqual(SERVER_JOBS.filter((j) => j.runsThrough !== 'idle' && j.wake === undefined && j.name !== 'telemetry-reconcile').map((j) => j.name).sort());
+    expect(report.jobs.map((j) => j.name).sort()).toEqual(SERVER_JOBS.filter((j) => j.runsThrough !== 'idle' && j.wake === undefined && !conditionalJobs.has(j.name)).map((j) => j.name).sort());
     expect(report.jobs.find((j) => j.name === 'agent-run-retention')).toMatchObject({ name: 'agent-run-retention', failed: expect.any(String) });
     expect(report.jobs.find((j) => j.name === 'run-stale-sweep')).toEqual({ name: 'run-stale-sweep', changed: 0, failed: null, more: false });
   });

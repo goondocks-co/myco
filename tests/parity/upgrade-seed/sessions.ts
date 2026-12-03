@@ -1,6 +1,6 @@
 import { event, owner, putSetting, untilPublished } from '../clients/requests.ts';
 import { expect } from 'bun:test';
-import { sha256HexOf, uuidv5 } from '@myco-server-worker/hash.js';
+import { sha256Hex, sha256HexOf, uuidv5 } from '@myco-server-worker/hash.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { ageRows, documentsPublished, expectPersisted, lit } from '../harness.ts';
 import { pick, type RouteTarget, type SeedTarget } from './requests.ts';
@@ -91,13 +91,25 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   return { captured, sibling, transcript, tombstoned, word };
 }
 
-/** Seeds a pack through the owner wake so the upgrade carries an existing pack row. */
-export async function seedSessionPack(target: SeedTarget, sessionId: string): Promise<void> {
-  // The owner wake claims a settled session at its member receipt cutoff.
-  const idle = 2 * 24 * 60 * 60_000;
-  await ageRows(target, { table: 'sessions', column: 'last_received_at', byMs: idle, match: { project_id: target.projectId, session_id: sessionId } });
-  await untilPublished(target, () => target.sql(`SELECT pack_id FROM session_packs
-    WHERE project_id=${lit(target.projectId)} AND session_id=${lit(sessionId)} LIMIT 1`), rows => rows.length > 0);
+/** Carries a legacy verified pack through the current Deployment's additive import route. */
+export async function seedSessionPack(target: SeedTarget, sessionId: string, now: number): Promise<void> {
+  const project_id = target.projectId;
+  const pack_id = `legacy-${sessionId}`;
+  const binding = { project_id, session_id: sessionId, generation: 1, transition_revision: 1, format_version: 1 };
+  const manifest_digest = await sha256Hex(JSON.stringify([1, project_id, sessionId, 1, 1, pack_id, 0, 0, []]));
+  const artifact = [
+    { format: 'myco-backup/1', deploymentId: target.deploymentId, schemaVersion: 854,
+      createdAt: now, producer: 'upgrade-fixture', counts: { session_temperature: 1, session_packs: 1 } },
+    { t: 'session_temperature', r: { project_id, session_id: sessionId, revision: 1, changed_at: now } },
+    { t: 'session_packs', r: { ...binding, pack_id, state: 'verified', stale: 0, manifest_digest,
+      parts: 0, entry_rows: 0, total_rows: 0, stored_bytes: 0, decoded_bytes: 0, created_at: now, produced_at: now } },
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  let restore = await owner(target, '/api/backups/restore-upload', { method: 'POST', body: JSON.stringify({ artifact }) });
+  for (let pass = 0; restore.status === 202 && pass < 20; pass++) {
+    restore = await owner(target, `/api/backups/restores/${restore.body.job.id}/continue`, { method: 'POST', body: '{}' });
+  }
+  expect(restore.body).toMatchObject({ tables: { session_packs: { inserted: 1 } } });
 }
 
 /** What members read of the seeded sessions: the Project's home and list, each session, its turns and their bodies, and search. */

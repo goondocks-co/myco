@@ -1,32 +1,39 @@
 import { BLOB_RESERVATION_TTL_MS, SESSION_PACK_FORMAT } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import { assertion, commit, first, write } from '../index.js';
-import { holderReleaseCandidatesSql, RELEASE_PAGE } from '../storage/release-queue.js';
-import { enqueuePackRecheckSql, PACK_FAILURE_TABLE, PACK_MISMATCH, PACK_RECHECK_DELAY_MS, packReceiptBehindSql } from './session-pack-recheck-schema.js';
-import { recordPackFailureSql } from './session-pack-rechecks.js';
-import { sessionPackMoved, type SessionPack } from './session-packs.js';
+import type { PackManifest } from '../../core/session-pack-snapshot.js';
+import { assertion, commit, first, read, refusalCode, refused, rows, write } from '../index.js';
+import { RESTORE_RUNNING_SQL } from '../recovery/restore-jobs.js';
+import { HOLD_OPEN, holderReleaseCandidatesSql, RELEASE_PAGE } from '../storage/release-queue.js';
 
 type Key = [project: string, pack: string];
-type Reason = 'format' | 'mismatch' | 'abandoned';
-const key = (pack: SessionPack): Key => [pack.project_id, pack.pack_id];
+type SnapshotPack = PackManifest & { verified_parts: number; updated_at: number };
 const scope = (p: string) => `${p}.project_id=?1 AND ${p}.pack_id=?2`;
 const untombstoned = `NOT EXISTS (SELECT 1 FROM session_tombstones z WHERE (z.project_id,z.session_id)=(p.project_id,p.session_id))`;
-const stalePack = assertion<Key>({
-  name: 'sessionPacks.stalePack', refusal: sessionPackMoved,
-  when: `EXISTS(SELECT 1 FROM session_packs p WHERE ${scope('p')} AND p.stale=1 AND ${untombstoned})`,
+const retirementAvailable = `NOT ${HOLD_OPEN} AND NOT ${RESTORE_RUNNING_SQL}`;
+const retiringPacks = `FROM session_packs p WHERE ${retirementAvailable} AND ${untombstoned}`;
+const retirementMoved = refusalCode('session_pack_retirement_moved');
+
+const pending = read<[], { pending: number }>({
+  name: 'sessionPacks.retirementPending',
+  sql: `SELECT 1 AS pending ${retiringPacks} LIMIT 1`,
 });
-const markable = `${scope('p')} AND p.stale=0 AND ${untombstoned}
-  AND ((?3='format' AND p.format_version<${SESSION_PACK_FORMAT})
-    OR (?3<>'format' AND (p.state,p.parts,p.verified_parts)=(?5,?6,?7)))`;
-type Mark = [...Key, reason: Reason, now: number, state: SessionPack['state'] | null, parts: number | null, verified: number | null];
-const mark = write<Mark, { stale_reason: Reason }>({
-  name: 'sessionPacks.markStale',
-  sql: `UPDATE session_packs AS p SET stale=1,stale_reason=?3,updated_at=?4 WHERE ${markable} RETURNING stale_reason`,
+export const packRetirementPending = async (db: RelationalStore) => await first(db, pending.bind()) !== null;
+
+const page = read<[limit: number], { project_id: string; pack_id: string; session_id: string }>({
+  name: 'sessionPacks.retirementPage',
+  sql: `SELECT p.project_id,p.pack_id,p.session_id ${retiringPacks} ORDER BY p.project_id,p.pack_id LIMIT ?1`,
 });
-export const markPackStale = (db: RelationalStore, pack: SessionPack, reason: Reason, now: number) =>
-  first(db, mark.bind(...key(pack), reason, now, pack.state, pack.parts, pack.verified_parts));
-export const markOldPack = (db: RelationalStore, project: string, pack: string, now: number) =>
-  first(db, mark.bind(project, pack, 'format', now, null, null, null));
+export const packRetirementPage = (db: RelationalStore, limit: number) => rows(db, page.bind(limit));
+
+const canRetire = assertion<[...Key, session: string]>({
+  name: 'sessionPacks.canRetire',
+  refusal: retirementMoved,
+  when: `EXISTS(SELECT 1 ${retiringPacks} AND ${scope('p')} AND p.session_id=?3)`,
+});
+const markRetiring = write<Key>({
+  name: 'sessionPacks.markRetiring',
+  sql: `UPDATE session_packs AS p SET stale=1,stale_reason='abandoned' WHERE ${scope('p')} AND p.stale=0`,
+});
 
 const snapshotMismatch = write<[...Key, session: string, generation: number, revision: number, contentRevision: number | null,
   manifest: string | null, parts: number, verified: number, updated: number, now: number]>({
@@ -38,31 +45,9 @@ const snapshotMismatch = write<[...Key, session: string, generation: number, rev
 });
 
 /** Marks the exact pack revision seen by the snapshot, after its read has finished. */
-export const markSnapshotPackMismatch = (db: RelationalStore, pack: SessionPack, now: number) =>
-  commit(db, snapshotMismatch.bind(...key(pack), pack.session_id, pack.generation, pack.transition_revision,
-    pack.content_revision ?? null, pack.manifest_digest, pack.parts, pack.verified_parts, pack.updated_at, now));
-
-const defect = write<[...Mark, code: string]>({
-  name: 'sessionPacks.recordRetiringDefect',
-  sql: recordPackFailureSql(`SELECT p.project_id,p.session_id,p.format_version,p.generation,0,?8
-    FROM session_packs p WHERE ${markable}`),
-});
-
-export async function markPackDefect(db: RelationalStore, pack: SessionPack, code: string, now: number) {
-  const args: Mark = [...key(pack), 'abandoned', now, pack.state, pack.parts, pack.verified_parts];
-  const [, marked] = await commit(db, defect.bind(...args, code), mark.bind(...args));
-  return marked.results[0] ?? null;
-}
-
-const defer = write<[...Key, now: number, updated: number, part: number, verified: number], { updated_at: number }>({
-  name: 'sessionPacks.defer', sql: `UPDATE session_packs AS p SET updated_at=?3 WHERE ${scope('p')} AND p.stale=0
-    AND p.updated_at=?4 AND p.updated_at<?3 AND (p.parts,p.verified_parts)=(?5,?6)
-    AND ${untombstoned} RETURNING updated_at`,
-});
-
-/** Gives the next work page a chance while this pack waits for its material to settle. */
-export const deferPack = (db: RelationalStore, pack: SessionPack, now: number) =>
-  first(db, defer.bind(...key(pack), now, pack.updated_at, pack.parts, pack.verified_parts));
+export const markSnapshotPackMismatch = (db: RelationalStore, pack: SnapshotPack, now: number) =>
+  commit(db, snapshotMismatch.bind(pack.project_id, pack.pack_id, pack.session_id, pack.generation, pack.transition_revision,
+    pack.content_revision, pack.manifest_digest, pack.parts, pack.verified_parts, pack.updated_at, now));
 
 const retirePage = `SELECT q.part_no,q.project_id,q.session_id,q.source_id,q.blob_key FROM session_pack_parts q
   WHERE ${scope('q')} ORDER BY q.part_no LIMIT ${RELEASE_PAGE}`;
@@ -78,56 +63,31 @@ const proofs = write<Key>({
   sql: `DELETE FROM registered_content_proofs WHERE project_id=?1 AND source_kind='session-pack'
     AND (source_id,key) IN (SELECT source_id,blob_key FROM (${retirePage}))`,
 });
-const parts = write<Key, { part_no: number }>({
+const parts = write<Key>({
   name: 'sessionPacks.dropParts',
   sql: `DELETE FROM session_pack_parts WHERE ${scope('session_pack_parts')}
-    AND part_no IN (SELECT part_no FROM (${retirePage})) RETURNING part_no`,
+    AND part_no IN (SELECT part_no FROM (${retirePage}))`,
 });
-const empty = assertion<Key>({
-  name: 'sessionPacks.noRetiringParts', refusal: sessionPackMoved,
-  when: `NOT EXISTS(SELECT 1 FROM session_pack_parts q WHERE ${scope('q')})`,
-});
-const recordMismatch = write<[...Key, retryAfter: number]>({
-  name: 'sessionPacks.recordMismatchFailure',
-  sql: `INSERT INTO ${PACK_FAILURE_TABLE}(project_id,session_id,format_version,generation,retry_after,error_code)
-    SELECT p.project_id,p.session_id,p.format_version,p.generation,?3,NULL FROM session_packs p
-      WHERE ${scope('p')} AND p.stale=1 AND p.stale_reason='mismatch' AND ${untombstoned}
-    ON CONFLICT(project_id,session_id) DO UPDATE SET
-      error_code=CASE WHEN ${PACK_FAILURE_TABLE}.format_version=excluded.format_version THEN
-        COALESCE(${PACK_FAILURE_TABLE}.error_code,
-          CASE WHEN ${PACK_FAILURE_TABLE}.generation=excluded.generation THEN '${PACK_MISMATCH}' END) END,
-      format_version=excluded.format_version,generation=excluded.generation,retry_after=excluded.retry_after
-    WHERE ${PACK_FAILURE_TABLE}.format_version<=excluded.format_version`,
-});
-const requeue = write<[...Key, checkAt: number]>({
-  name: 'sessionPacks.recheckRetired',
-  sql: enqueuePackRecheckSql(`SELECT p.project_id,p.session_id,
-    CASE WHEN p.stale_reason='mismatch' AND f.error_code IS NULL THEN MAX(?3,COALESCE(f.retry_after,0)) ELSE ?3 END,
-    CASE WHEN f.error_code IS NOT NULL THEN 'defect' WHEN p.stale_reason='mismatch' THEN 'mismatch' ELSE 'retired' END,
-    f.error_code,CASE WHEN f.error_code IS NULL THEN 0 ELSE f.format_version END,
-    CASE WHEN p.stale_reason='mismatch' AND f.error_code IS NULL THEN ${PACK_RECHECK_DELAY_MS} ELSE 0 END
-    FROM session_packs p JOIN sessions s USING(project_id,session_id)
-    LEFT JOIN ${PACK_FAILURE_TABLE} f ON (f.project_id,f.session_id)=(p.project_id,p.session_id) AND f.format_version=${SESSION_PACK_FORMAT}
-    WHERE ${scope('p')} AND p.stale=1 AND ${untombstoned} AND ${packReceiptBehindSql('s')}`),
-});
-const retire = write<Key, { session_id: string; stale_reason: NonNullable<SessionPack['stale_reason']>; parts: number }>({
-  name: 'sessionPacks.retire', sql: `DELETE FROM session_packs WHERE ${scope('session_packs')} AND stale=1
-    RETURNING session_id,stale_reason,parts`,
-});
+const noParts = `NOT EXISTS(SELECT 1 FROM session_pack_parts q WHERE ${scope('q')})`;
 const recordHot = write<[...Key, now: number, session: string]>({
   name: 'sessionPacks.recordHot', sql: `UPDATE session_temperature AS t SET temperature='hot',revision=revision+1,pack_id=NULL,changed_at=?3
-    WHERE t.project_id=?1 AND t.pack_id=?2 AND t.session_id=?4 AND t.temperature IN ('hot','packed')
-    AND NOT EXISTS(SELECT 1 FROM session_packs p WHERE ${scope('p')})`,
+    WHERE ${scope('t')} AND t.session_id=?4 AND ${noParts}`,
+});
+const retire = write<Key, { stale_reason: string; parts: number }>({
+  name: 'sessionPacks.retire', sql: `DELETE FROM session_packs WHERE ${scope('session_packs')} AND stale=1 AND ${noParts}
+    RETURNING stale_reason,parts`,
 });
 
 /** Retires one release page, with proofs removed only after their candidates are recorded. */
-export async function retirePackPage(db: RelationalStore, pack: SessionPack, now: number) {
-  const k = key(pack);
-  const [, , , page] = await commit(db, stalePack.bind(...k), record.bind(...k, now, now - BLOB_RESERVATION_TTL_MS),
-    proofs.bind(...k), parts.bind(...k));
-  if (page.results.length === RELEASE_PAGE) return null;
-  const [, , , , retired] = await commit(db, stalePack.bind(...k), empty.bind(...k),
-    recordMismatch.bind(...k, now + PACK_RECHECK_DELAY_MS), requeue.bind(...k, now),
-    retire.bind(...k), recordHot.bind(...k, now, pack.session_id));
-  return retired.results[0]!;
+export async function retirePackPage(db: RelationalStore, pack: { project_id: string; pack_id: string; session_id: string }, now: number) {
+  const k: Key = [pack.project_id, pack.pack_id];
+  try {
+    const [, , , , , , retired] = await commit(db, canRetire.bind(...k, pack.session_id), markRetiring.bind(...k),
+      record.bind(...k, now, now - BLOB_RESERVATION_TTL_MS), proofs.bind(...k), parts.bind(...k),
+      recordHot.bind(...k, now, pack.session_id), retire.bind(...k));
+    return retired.results[0] ?? null;
+  } catch (error) {
+    if (refused(error, retirementMoved)) return null;
+    throw error;
+  }
 }

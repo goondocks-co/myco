@@ -3,7 +3,6 @@ import type { PortablePack } from '../../core/session-pack-snapshot.js';
 import { utf8 } from '../../hash.js';
 import { assertion, commit, first, read, refusalCode, refused, write, type Bound } from '../index.js';
 import { verifiedContentProofSql } from '../storage/content-source.js';
-import { claimedPackRecheck } from './session-pack-rechecks.js';
 import { PACK_FAILURE_TABLE } from './session-pack-recheck-schema.js';
 
 const destinationOwnsPack = refusalCode('restore_session_pack_conflict');
@@ -119,12 +118,12 @@ export async function restoreSessionPack(db: RelationalStore, { pack, parts: dir
   flush();
   statements.push(restore.bind(...key, pack.generation, pack.content_revision ?? pack.transition_revision, pack.format_version,
     pack.parts, pack.entry_rows, pack.total_rows, pack.decoded_bytes, pack.stored_bytes, pack.manifest_digest,
-    pack.created_at, pack.produced_at, now), ownTemperature.bind(...key, now), claimedPackRecheck(pack.project_id, pack.session_id));
+    pack.created_at, pack.produced_at, now), ownTemperature.bind(...key, now));
   try {
     await commit(db, ...statements);
     return { inserted: true } as const;
   } catch (error) {
-    if (refused(error, objectsAbsent)) return { skipped: 'pack objects absent or different; the pack job can produce them again' } as const;
+    if (refused(error, objectsAbsent)) return { skipped: 'pack objects absent or different' } as const;
     if (refused(error, failedAtDestination)) return { skipped: 'destination recorded a pack failure for this generation and format' } as const;
     if (refused(error, destinationOwnsPack)) {
       if (await first(db, alreadyHeld.bind(...key, pack.manifest_digest)) !== null) return { inserted: false } as const;
