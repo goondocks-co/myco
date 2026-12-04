@@ -7,7 +7,7 @@
  * obeyed until the announced instant; a 401 on a live send re-reads the
  * registry and retries once.
  */
-import { REJOIN_HINT } from '@goondocks/myco-shared/member-protocol';
+import { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -270,7 +270,7 @@ describe('member token rotation', () => {
     const held = readDeploymentMembership(SERVER_URL, mycoHome)!;
     expect(held.refreshTerminal).toBe(true);
     expect(lines.join('')).toContain('this machine was inactive too long, or its credential ended');
-    expect(lines.join('')).toContain('myco login <link>');
+    expect(lines.join('')).toContain(`myco login ${SERVER_URL}`);
     expect(lines.join('')).not.toMatch(/90 days|lifetime|ceiling/);
     expect((await refreshMembership(SERVER_URL, { mycoHome, fetch: olderServer, budget: budget() })).status).toBe('not-due');
     expect(dials).toBe(1);
@@ -287,7 +287,7 @@ describe('member token rotation', () => {
     } finally {
       process.stderr.write = write;
     }
-    expect(out.join('\n')).toContain(`proj_1: this machine was inactive too long, or its credential ended — ${REJOIN_HINT}`);
+    expect(out.join('\n')).toContain(`proj_1: this machine was inactive too long, or its credential ended — ${rejoinHint(SERVER_URL)}`);
   });
 
   it('`myco member refresh` rotates the entry and says what happened', async () => {

@@ -6,7 +6,7 @@
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { MACHINE_SETTINGS_CONTROLS } from '@goondocks/myco-shared/setup-guidance';
-import { INVITE_CONTROLS, MEMBER_KEEPS_MACHINES, REJOIN_FOR_ADMIN, REJOIN_HINT } from '@goondocks/myco-shared/member-protocol';
+import { INVITE_CONTROLS, MEMBER_KEEPS_MACHINES, REJOIN_FOR_ADMIN, rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -227,7 +227,7 @@ describe('invitations', () => {
     dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toContain('On the machine to add, run:');
     expect(posts).toEqual([{ path: '/api/enrollment', body: { memberId: LIN, ttlMinutes: 1440 } }]);
-    expect(REJOIN_HINT).toContain(`${INVITE_CONTROLS.page} → ${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}`);
+    expect(rejoinHint()).toContain(`${INVITE_CONTROLS.page} → ${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}`);
   });
 
   it('says a refused invitation in words, inside the dialog', async () => {

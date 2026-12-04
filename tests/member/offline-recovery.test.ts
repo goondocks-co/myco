@@ -123,7 +123,7 @@ describe('a credential used from two places', () => {
     // The hook answered before its helper learned why; the next session's start tells the agent.
     const next = await runHook('session-start', { session_id: 'sess-owner-next', hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/work/repo' }, { helpers: 'run', fetch: spy.fetch });
     expect(next.stdout).toContain(TWO_PLACES);
-    expect(next.stdout).toContain('myco login <link>');
+    expect(next.stdout).toContain(`myco login ${SERVER_URL}`);
     expect(new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome }).depth('sess-owner')).toBe(1);
   });
 
@@ -210,7 +210,7 @@ describe('a member that could not deliver', () => {
     const start = await runHook('session-start', { session_id: 'sess-ended', hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/work/repo' }, { helpers: 'run', fetch: spy.fetch });
 
     expect(readRegistryEntry(root, mycoHome)!.refreshTerminal).toBe(true);
-    expect(start.stderr).toContain('myco login <link>');
+    expect(start.stderr).toContain(`myco login ${SERVER_URL}`);
     expect(start.stderr).toContain('inactive too long');
     // The hook answered before its helper learned the credential ended; the next session's start says so.
     const next = await runHook('session-start', { session_id: 'sess-ended-next', hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/work/repo' }, { helpers: 'run', fetch: spy.fetch });
@@ -226,6 +226,15 @@ describe('a member that could not deliver', () => {
     const stop = await runHook('stop', { session_id: 'sess-ended', hook_event_name: 'Stop', transcript_path: tx, last_assistant_message: 'x' }, { helpers: 'run', fetch: spy.fetch });
     expect(spy.requests.filter((r) => r.path === '/tokens/refresh').length).toBe(refreshes);
     expect(stop.stderr).toContain(NOT_DELIVERED);
+
+    // The session that was open when the credential ended is told at its next prompt, once, and again a day later.
+    const prompt = (sessionId: string, at = Date.now()) => runHook('user-prompt-submit',
+      { session_id: sessionId, hook_event_name: 'UserPromptSubmit', prompt: 'carry on', transcript_path: tx, cwd: '/work/repo' }, { helpers: 'run', fetch: spy.fetch, now: () => at });
+    expect((await prompt('sess-ended')).stdout).toContain(`${NOT_DELIVERED}`);
+    expect((await prompt('sess-ended')).stdout).not.toContain(NOT_DELIVERED);
+    expect((await prompt('sess-ended', Date.now() + DAY_MS + 60_000)).stdout).toContain(`myco login ${SERVER_URL}`);
+    // A session told at its start is not told again by its first prompt.
+    expect((await prompt('sess-ended-next')).stdout).not.toContain(NOT_DELIVERED);
   });
 
   it('delivers a session captured while refused — events and turn-end transcript — from the next session\'s turn end after a re-login, after that session\'s own delivery, once', async () => {

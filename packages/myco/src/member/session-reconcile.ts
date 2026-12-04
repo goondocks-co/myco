@@ -55,6 +55,8 @@ export const SESSION_FIELD_RULES = {
   startSettled: 'or', sessionStartRecorded: 'or', startedAt: 'min', planTagCount: 'max', compactionOrdinal: 'max',
   // Report instants: shown, never used to order anything.
   lastAckAt: 'max', lastAccountedAt: 'max', lastDeliveryAt: 'max',
+  // The later handing: a session told on either side is not told again within the repeat interval.
+  deliveryNoticeAt: 'max',
   prompts: 'union', planHashes: 'union', pastedPlans: 'union', planPaths: 'union', attachmentKeys: 'union',
   // Only ever suppresses a second render of a block.
   delivered: 'union',

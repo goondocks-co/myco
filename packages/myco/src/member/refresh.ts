@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import {
   MEMBER_TOKEN_REFRESH_WINDOW_MS, REFRESH_NO_PROJECT_BACKOFF_MS, ROUTE_MISSING_NOTICE_INTERVAL_MS, TERMINAL_RETRY_INTERVAL_MS, type MemberCode,
 } from './constants.js';
-import { REJOIN_HINT } from './delivery-notice.js';
+import { rejoinHint } from './delivery-notice.js';
 import type { CredentialRecord } from './credential.js';
 import {
   acquireRegistryLock, readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, TOKEN_SCOPED_FIELDS, type DeploymentMembership, type RegistryEntry,
@@ -189,7 +189,7 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
           // A credential minted for an environment: it delivers until it expires, and is never asked about again. It is
           // not a terminal refusal, so one an older build recorded against this token no longer holds.
           const until = held.expiresAt === undefined ? 'until it expires' : `until ${new Date(held.expiresAt).toISOString()}`;
-          stderr(`this machine's credential for ${held.serverUrl} does not rotate — capture reaches the server ${until}; before then, ${REJOIN_HINT}`);
+          stderr(`this machine's credential for ${held.serverUrl} does not rotate — capture reaches the server ${until}; before then, ${rejoinHint(held.serverUrl)}`);
           return { status: 'non-rotating', membership: write({ nonRotating: true, refreshTerminal: false }) };
         }
         if (outcome.refreshAfter !== undefined) {
@@ -197,14 +197,14 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
           return { status: outcome.code === 'refresh_too_early' ? 'too-early' : 'terminal', membership: write({ refreshAfter: outcome.refreshAfter, refreshTerminal: false }) };
         }
         if (outcome.code === 'lineage_expired') {
-          stderr(`this machine was inactive too long, or its credential ended — capture stops reaching the server at ${new Date(held.expiresAt ?? now()).toISOString()}; ${REJOIN_HINT}`);
+          stderr(`this machine was inactive too long, or its credential ended — capture stops reaching the server at ${new Date(held.expiresAt ?? now()).toISOString()}; ${rejoinHint(held.serverUrl)}`);
           return { status: 'lineage-expired', membership: write({ refreshTerminal: true, refreshTerminalBy: build, refreshTerminalReason: 'refused' }) };
         }
-        stderr(`token rotation refused (${outcome.code})${outcome.reason ? `: ${outcome.reason}` : ''} — ${REJOIN_HINT}`);
+        stderr(`token rotation refused (${outcome.code})${outcome.reason ? `: ${outcome.reason}` : ''} — ${rejoinHint(held.serverUrl)}`);
         return { status: 'terminal', membership: write({ refreshTerminal: true, refreshTerminalBy: build, refreshTerminalReason: 'refused' }) };
       }
       case 'unauthorized':
-        stderr(outcome.replayed === true ? `this machine's credential was used from two places and has been revoked for safety — ${REJOIN_HINT}` : `member token refused — ${REJOIN_HINT}`);
+        stderr(outcome.replayed === true ? `this machine's credential was used from two places and has been revoked for safety — ${rejoinHint(held.serverUrl)}` : `member token refused — ${rejoinHint(held.serverUrl)}`);
         // The token no longer authenticates anywhere, so its life ended now, whatever expiry it was issued with.
         return {
           status: 'unauthorized',
@@ -245,7 +245,7 @@ async function confirmNonRotating(serverUrl: string, before: DeploymentMembershi
     assertDeploymentTokenPair(held, mycoHome);
     const outcome = await refreshCredential({ serverUrl: held.serverUrl, token: held.token, projectId: opts.projectId }, opts.fetch ?? globalThis.fetch, opts.budget);
     if (outcome.class !== 'unauthorized') return { status: 'non-rotating', membership: held };
-    stderr(`this machine's credential for ${held.serverUrl} does not rotate and the server no longer accepts it — ${REJOIN_HINT}`);
+    stderr(`this machine's credential for ${held.serverUrl} does not rotate and the server no longer accepts it — ${rejoinHint(held.serverUrl)}`);
     writeDeploymentMembership({ ...held, refusedAt: now(), updatedAt: now() }, { mycoHome, locked: true });
     return { status: 'unauthorized', membership: readDeploymentMembership(serverUrl, mycoHome) };
   } finally {

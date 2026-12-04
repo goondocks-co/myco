@@ -1,6 +1,6 @@
 /** Shared executor service targets, lifecycle operations and diagnostics. */
 import { listRunnerRecords } from '../runner/runner-registry.js';
-import { REJOIN_HINT } from '../member/delivery-notice.js';
+import { rejoinHint } from '../member/delivery-notice.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir, resolveMycoHome } from '../paths/home.js';
@@ -169,7 +169,7 @@ export function describeWorkerService(serverUrl: string, deps: WorkerServiceDeps
 /** What a recorded refusal means for a person, and whether anything is theirs to fix. */
 const REFUSAL_WORDS: Readonly<Record<TerminalRefusal, { status: 'ok' | 'warn'; line: string }>> = {
   not_admin: { status: 'ok', line: 'no worker: this membership is not an administrator\'s, so it cannot run work for this Deployment' },
-  unauthorized: { status: 'warn', line: `no worker: the Deployment does not accept this machine's credential: ${REJOIN_HINT}` },
+  unauthorized: { status: 'warn', line: `no worker: the Deployment does not accept this machine's credential: ${rejoinHint()}` },
   no_membership: { status: 'warn', line: 'no worker: the last one stopped because this home held no membership of the Deployment. Sign in with `myco login`' },
 };
 

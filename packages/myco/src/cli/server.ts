@@ -4,7 +4,7 @@ import { recoveryCredentialLines } from '../server/recovery-secret-report.js';
 import { HOSTED_BACKUP_PAUSE_NOTICE, NATIVE_BACKUP_NOTICE } from '@goondocks/myco-shared/backup-words';
 import { cloudflareWrappingKeyLine } from '../server/cloudflare-wrapping-key.js';
 import { localBudgetStatus, cloudflareBudgetStatus, operatorBudgetLine } from '../server/budget-status.js';
-import { REJOIN_HINT } from '@goondocks/myco-shared/member-protocol';
+import { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import nodeFs from 'node:fs';
 import { CommandFailed, type CommandRunner } from '../server/runner.js';
 import { discardSignInPending, registerGitHubApp, RegistrationRefused, resolveSignInTarget, type RegisterOptions } from '../server/github-app.js';
@@ -582,7 +582,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
         const restored = await restoreCloudflareDeployment({ ...cloudflareOptions(), source: from!, secretsFile, storageKeyFile, fetch: deps.fetchImpl,
           newCredentials: flags.has('new-credentials'), newSignIn: flags.has('new-signin'), tenantMode: flags.has('fork') ? 'fork' : 'replacement', sourceRetired: flags.has('source-retired'), native: carriedNativeIfAny() });
         console.log(`${flags.has('fork') ? 'Fork' : 'Replacement'} deployed at ${restored.record.url}, schema ${restored.schemaVersion}, Worker ${restored.record.versionId}.`);
-        console.log(flags.has('fork') ? `A new tenant was created. Copied credentials, invitations and agent access keys are inactive. ${REJOIN_HINT}` : 'The Deployment identity and carried live authority were retained. This is the same tenant.');
+        console.log(flags.has('fork') ? `A new tenant was created. Copied credentials, invitations and agent access keys are inactive. To use it from a machine, ${rejoinHint(restored.record.url)}.` : 'The Deployment identity and carried live authority were retained. This is the same tenant.');
         console.log('Source data was preserved. Sign-in, attached workers and embedding readiness still require verification before cutover.');
         console.log(`Automatic backups need a backup access key validated for the restored database. Reuse the kept account-wide key in the same account, or create a key for a different account. Run \`${BACKUP_CREDENTIAL_COMMAND}\` using the same MYCO_HOME.`);
         if (flags.has('new-signin')) console.log(`Using the same MYCO_HOME (${resolveMycoHome()}), configure destination sign-in with: myco server github-app --target cloudflare --url ${restored.record.url} --name "Myco Recovery"`);
@@ -597,7 +597,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
           tenantMode: flags.has('fork') ? 'fork' : 'replacement', sourceRetired: flags.has('source-retired'),
           ...(port === undefined ? {} : { port: Number(port) }), report: (line) => console.log(line) });
         console.log(`Native recovery volume ready at schema ${restored.schemaVersion}. Source data was preserved.`);
-        console.log(flags.has('fork') ? `A new tenant was created. Copied credentials, invitations and agent access keys are inactive. ${REJOIN_HINT}` : 'The Deployment identity and carried live authority were retained. This is the same tenant.');
+        console.log(flags.has('fork') ? `A new tenant was created. Copied credentials, invitations and agent access keys are inactive. To use it from a machine, ${rejoinHint()}.` : 'The Deployment identity and carried live authority were retained. This is the same tenant.');
         console.log(`Keep MYCO_HOME set to ${resolveMycoHome()} for this recovered Deployment.`);
         console.log(`Start it with this binary (${process.execPath}) and arguments: server run --target local`);
         if (restored.credentialsToReenter !== undefined) for (const line of recoveryCredentialLines(restored.credentialsToReenter)) console.log(line);

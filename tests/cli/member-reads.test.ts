@@ -20,7 +20,7 @@ import { MEMBER_READ_VERBS, type MemberReadVerb } from '@myco/cli/member-verbs.j
 import { callTool } from '@myco/mcp/client-call.js';
 import { deploymentTransport, resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
 import { resolveMemberProjectRoot } from '@myco/member/credential.js';
-import { REJOIN_HINT } from '@myco/member/delivery-notice.js';
+import { rejoinHint } from '@myco/member/delivery-notice.js';
 import { readRegistryEntry } from '@myco/member/registry.js';
 import { memberRig, tempMycoHome, type MemberRig } from '../member/helpers/server.js';
 import { recordingFetch, registerTestMember, runHook } from '../member/helpers/hooks.js';
@@ -336,7 +336,7 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
     const ran = await read('stats', [], spy.fetch);
 
     expect(ran.ok).toBe(false);
-    expect(ran.stderr).toContain(`myco stats: ${SERVER_URL} did not answer myco_cortex (unauthorized): the Deployment refused this machine's credential and it cannot be renewed — ${REJOIN_HINT}`);
+    expect(ran.stderr).toContain(`myco stats: ${SERVER_URL} did not answer myco_cortex (unauthorized): the Deployment refused this machine's credential and it cannot be renewed — ${rejoinHint(SERVER_URL)}`);
     expect(spy.requests.filter((r) => r.path === '/tokens/refresh')).toHaveLength(1);
     expect(readRegistryEntry(checkout, mycoHome)!.refreshTerminal).toBe(true);
     expect(legacyArtifacts()).toEqual([]);

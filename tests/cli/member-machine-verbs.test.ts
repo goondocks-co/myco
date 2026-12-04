@@ -18,7 +18,7 @@ import { runProvision } from '@myco/cli/member.js';
 import { MEMBER_SETTINGS_ISSUE, MEMBER_TIER_LEAVES } from '@myco/cli/member-config.js';
 import type { MemberVerb } from '@myco/cli/member-verbs.js';
 import { describeWorkerService } from '@myco/cli/worker-service.js';
-import { REJOIN_HINT } from '@myco/member/delivery-notice.js';
+import { rejoinHint } from '@myco/member/delivery-notice.js';
 import { readRegistryEntry, registryEntryPath } from '@myco/member/registry.js';
 import { unmemberedDir } from '@myco/member/no-membership.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -357,7 +357,7 @@ describe('a joined member with no 1.4 vault', () => {
     expect(ran.answered).toBe(false);
     expect(ran.stdout).toMatch(/Project access: FAIL .*refused this machine's tool list \(unauthorized\)/);
     expect(ran.stdout).toMatch(/Credential: FAIL .*the Deployment will not renew this credential/);
-    expect(ran.stdout).toContain(REJOIN_HINT);
+    expect(ran.stdout).toContain(rejoinHint(SERVER_URL));
     expect(ran.stdout).toContain(`myco login ${SERVER_URL}`);
     expect(ran.stdout).not.toContain('nothing needs attention');
   });

@@ -1,9 +1,10 @@
 /**
  * Meta gate: a machine whose credential the Deployment will no longer renew is
- * told one act, in one text (#1382). `REJOIN_HINT` in
- * `@goondocks/myco-shared/member-protocol` names the dashboard controls that
- * make an invitation for the machine's existing member, and the dashboard
- * renders those controls from the same constant.
+ * told one act, in one text (#1382). `rejoinHint` in
+ * `@goondocks/myco-shared/member-protocol` gives the command that signs the
+ * machine in again and names the dashboard controls that make a link for a
+ * member with no dashboard sign-in; the dashboard renders those controls from
+ * the same constant.
  *
  *   1. No other source words the remedy on its own: a phrasing of it anywhere
  *      but the constant fails, in the member, the server and the dashboard.
@@ -16,7 +17,7 @@ import { describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { INVITE_CONTROLS, REJOIN_FOR_ADMIN, REJOIN_HINT } from '@goondocks/myco-shared/member-protocol';
+import { INVITE_CONTROLS, REJOIN_FOR_ADMIN, rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { deliveryNotice } from '@myco/member/delivery-notice.js';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
@@ -33,6 +34,7 @@ const REMEDY_WORDING = [
   new RegExp(`${INVITE_CONTROLS.button}\\s*→\\s*${INVITE_CONTROLS.field}`, 'i'),
   /invitation for (your|its|their) (existing )?member/i,
   /for an invite link and run/i,
+  /approve the code it prints/i,
 ];
 
 const allFiles = (dir: string): string[] =>
@@ -58,7 +60,7 @@ describe('the rejoin remedy', () => {
   });
 
   it('quotes the dashboard controls, which the dashboard renders from the same constant', () => {
-    for (const control of [INVITE_CONTROLS.page, INVITE_CONTROLS.button, INVITE_CONTROLS.field]) expect(REJOIN_HINT).toContain(control);
+    for (const control of [INVITE_CONTROLS.page, INVITE_CONTROLS.button, INVITE_CONTROLS.field]) expect(rejoinHint()).toContain(control);
     for (const control of [INVITE_CONTROLS.button, INVITE_CONTROLS.field]) expect(REJOIN_FOR_ADMIN).toContain(control);
     const source = [PEOPLE_PAGE, INVITE_DIALOG, RENAME_DIALOG].map((file) => readFileSync(join(REPO, file), 'utf8')).join('\n');
     for (const name of ['page', 'invite', 'button', 'field']) expect({ name, used: source.includes(`INVITE_CONTROLS.${name}`) }).toEqual({ name, used: true });
@@ -77,6 +79,6 @@ describe('the rejoin remedy', () => {
       deliveryNotice({ ...base, refreshTerminal: true, expiresAt: now + 1_000 }, now),
       deliveryNotice({ ...base, refreshTerminal: true, expiresAt: now - 1_000 }, now),
     ];
-    for (const notice of notices) expect(notice).toContain(REJOIN_HINT);
+    for (const notice of notices) expect(notice).toContain(rejoinHint(base.serverUrl));
   });
 });

@@ -7,6 +7,7 @@ import { featureAdvertised, PROMPT_ASK_MAX_CHARS, type ContextAskRequest } from 
 import { readSessionState, type SessionState } from '../member/session-state.js';
 import { promptContext, queuePromptRecall } from '../member/prompt-context.js';
 import { sha256Text } from '../member/text.js';
+import { sessionNotice } from '../member/delivery-notice.js';
 import type { HookResponse } from './response.js';
 import { HOOK_CONFIG } from './hook-config.generated.js';
 import { transcriptWritesTurnRows } from './turn-rows.js';
@@ -179,6 +180,8 @@ export async function main(opts: HookMainOptions = {}) {
       if (asking?.id === undefined) return { events: [] };
       return promptContext(run, asking.id, asking.response);
     };
+    // An agent that is shown this hook's answer is handed a delivery notice here too: its session may have been open since before the credential ended.
+    const notice = HOOK_CONFIG[agent]?.capabilities.promptSubmitInjection !== false ? sessionNotice(spool.dir, sessionId, run.now, 'prompt') : undefined;
     const optional = (): OptionalHookCapture => ({
       events: featureAdvertised(run.credential, run.mycoHome, 'turn')
         ? [turnEvent(ctx, { phase: 'start', promptId: turnPromptId })]
@@ -196,9 +199,9 @@ export async function main(opts: HookMainOptions = {}) {
           return { events: captured.events, response: captured.response };
         },
         response: { ...response },
-        optional, respond,
+        optional, respond, notice,
       };
     }
-    return { ...capture(named), optional, respond };
+    return { ...capture(named), optional, respond, notice };
   });
 }

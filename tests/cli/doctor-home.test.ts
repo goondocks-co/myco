@@ -18,7 +18,7 @@ import { updateSessionState } from '@myco/member/session-state.js';
 import { formatCheck } from '@myco/cli/doctor-member.js';
 import { optOut } from '@myco/cli/member-auto-join.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
-import { REJOIN_HINT } from '@myco/member/delivery-notice.js';
+import { rejoinHint } from '@myco/member/delivery-notice.js';
 import { logoutDeployment } from '@myco/member/logout.js';
 import { clearLeft, markLeft, rootKeyFor } from '@myco/member/auto-join.js';
 import { recordProvision } from '@myco/symbionts/member-provision-record.js';
@@ -362,7 +362,7 @@ describe('home doctor', () => {
     writeDeploymentMembership({ serverUrl: personal, token: 'A'.repeat(43), machineId: 'machine-one', joinedAt: 1, updatedAt: 1, refreshTerminal: true }, { mycoHome: home });
     const text = await report();
     expect(text).toContain('refused renewal');
-    expect(text).toContain(REJOIN_HINT);
+    expect(text).toContain(rejoinHint(personal));
   });
 
   it('names repositories left alone by scoped logout and preserves the surviving route', async () => {

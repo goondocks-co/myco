@@ -12,7 +12,7 @@ import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
 import { DOCTOR_SIGN_IN, DOCTOR_REFUSED_HOOK_REPAIR } from '@goondocks/myco-shared/setup-guidance';
 import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
-import { REJOIN_HINT } from '../member/delivery-notice.js';
+import { rejoinHint } from '../member/delivery-notice.js';
 import { observationInstant as iso, observeProjectCapture, observeRunnerService } from '@myco/cli/home-observations.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookWords } from '../member/refused-hooks.js';
 import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readRegistryEntryResult, registryConflictWords } from '../member/registry.js';
@@ -260,7 +260,7 @@ export async function projectReport(source: CredentialSource, deps: MemberDoctor
     const membership = after.entry;
     const expired = membership.expiresAt !== undefined && membership.expiresAt <= (deps.now ?? Date.now)();
     checks.push(membership.refreshTerminal === true
-      ? row('Credential', 'fail', `the Deployment will not renew this credential — ${REJOIN_HINT}.`, `the Deployment will not renew this credential. Run \`myco login ${membership.serverUrl}\`; if refused, ${REJOIN_HINT}.`)
+      ? row('Credential', 'fail', `the Deployment will not renew this credential. What this machine captured waits here and is delivered after you ${rejoinHint(membership.serverUrl)}.`)
       : row('Credential', authenticated ? 'ok' : expired ? 'warn' : 'not-checked', `${membership.serverUrl}: ${authenticated ? 'authenticated' : 'authentication not checked'}; expires ${iso(membership.expiresAt)}${expired ? ' (expired)' : ''}. Start a new agent session after restoring access.`, expired && !authenticated ? `${membership.serverUrl}: local credential expiry has passed; authentication not checked. Restore the connection, then run \`myco doctor\` again.` : undefined));
   }
 
@@ -332,7 +332,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
   for (const membership of listing.memberships) {
     checks.push(row('Membership', 'ok', `${membership.serverUrl}${selected?.serverUrl === deploymentUrl(membership.serverUrl) ? ' (default for new repositories)' : ''}; machine ${membership.machineId}, joined ${iso(membership.joinedAt)}.`));
     const state = membership.refreshTerminal === true ? 'refused renewal' : membership.expiresAt !== undefined && membership.expiresAt <= now ? 'expired' : membership.expiresAt === undefined ? 'expiry unknown' : 'locally unexpired';
-    checks.push(row('Credential', state === 'locally unexpired' ? 'not-checked' : membership.refreshTerminal === true ? 'fail' : 'warn', `${membership.serverUrl}: ${state}; expires ${iso(membership.expiresAt)} (local record; authentication not checked)${membership.refreshTerminal === true ? ` — ${REJOIN_HINT}; run \`myco login ${membership.serverUrl}\`` : ' — run `myco doctor` from a connected repository to check this credential'}.`));
+    checks.push(row('Credential', state === 'locally unexpired' ? 'not-checked' : membership.refreshTerminal === true ? 'fail' : 'warn', `${membership.serverUrl}: ${state}; expires ${iso(membership.expiresAt)} (local record; authentication not checked)${membership.refreshTerminal === true ? ` — ${rejoinHint(membership.serverUrl)}` : ' — run `myco doctor` from a connected repository to check this credential'}.`));
     const health = await doctorDeploymentHealth(membership.serverUrl, {
       fetch: deps.fetch ?? globalThis.fetch,
       timeoutMs: Math.min(deps.requestTimeoutMs ?? HOME_HEALTH_TIMEOUT_MS, HOME_HEALTH_TIMEOUT_MS),

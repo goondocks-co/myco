@@ -18,7 +18,7 @@ import { declaredCredentialSource, deploymentTransport, upstreamOf } from '../mc
 import { unboundedBudget, type RequestBudget } from '../member/budget.js';
 import { CONNECT_TIMEOUT_CAP_MS, UNBOUNDED_REQUEST_TIMEOUT_MS, type CredentialSource } from '../member/constants.js';
 import { ENV_MEMBER_TOKEN, ENV_SERVER_URL, isMemberTokenShape, resolveCredential, resolveMemberProjectRoot, type CredentialRecord } from '../member/credential.js';
-import { REJOIN_HINT } from '../member/delivery-notice.js';
+import { rejoinHint } from '../member/delivery-notice.js';
 import { refreshMemberCredential, refreshMembership, type RefreshStatus } from '../member/refresh.js';
 import { deploymentUrl, readDeploymentMembershipResult, readRegistryEntryResult, registryEntryPath } from '../member/registry.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
@@ -110,7 +110,7 @@ const budgetOf = (deps: MemberVerbDeps): RequestBudget => ({
 });
 
 /** One renewal policy for project and Deployment requests, with the credential's own single writer. */
-function renewedCredential<T extends { token: string }>(initial: T, source: CredentialSource, load: () => T | null, rotate: () => Promise<RefreshStatus>, ended: () => boolean, allowRenewal = true) {
+function renewedCredential<T extends { token: string; serverUrl?: string }>(initial: T, source: CredentialSource, load: () => T | null, rotate: () => Promise<RefreshStatus>, ended: () => boolean, allowRenewal = true) {
   let record = initial;
   let renewedAfterRefusal = false;
   return {
@@ -124,7 +124,7 @@ function renewedCredential<T extends { token: string }>(initial: T, source: Cred
       const next = load();
       if (next === null || next.token === presented) {
         return { ok: false, error: { code: 'unauthorized', message: RENEWAL_TERMINAL.includes(status) || ended()
-          ? `the Deployment refused this machine's credential and it cannot be renewed — ${REJOIN_HINT}`
+          ? `the Deployment refused this machine's credential and it cannot be renewed — ${rejoinHint(record.serverUrl)}`
           : `the Deployment refused this machine's credential and it could not be renewed yet (${status}); try again shortly` } };
       }
       record = next;

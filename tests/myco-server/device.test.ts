@@ -205,6 +205,20 @@ describe('device authorization', () => {
     } finally { r.e.sqlite.close(); }
   });
 
+  it('a machine whose sign-in was ended for use from two places signs in again when its own member approves it', async () => {
+    const r = rig();
+    try {
+      for (const ended of [false, true]) {
+        const start = await r.start('device_back');
+        expect(await json(await r.decide(start.user_code))).toEqual({ approved: true });
+        r.advance();
+        expect(await r.poll(start.device_code)).toMatchObject({ joined: true, memberId: MEMBER });
+        if (!ended) r.e.sqlite.run(`UPDATE member_credentials SET revoked_at = ${r.now()}, revoked_by = 'lineage-replay' WHERE machine_id = 'device_back'`);
+      }
+      expect(r.e.sqlite.query("SELECT COUNT(*) AS live FROM member_credentials WHERE machine_id = 'device_back' AND revoked_at IS NULL").get()).toEqual({ live: 1 });
+    } finally { r.e.sqlite.close(); }
+  });
+
   it('revocation after approval voids redemption and a claimed machine stays with its existing member', async () => {
     const r = rig();
     try {
