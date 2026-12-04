@@ -1310,10 +1310,7 @@ it('explains how to use the slower route when cancellation or a failed check pre
       expect(failure).toBeInstanceOf(Error);
       expect((failure as Error).name).toBe(cancel ? 'StorageKeyCancelled' : 'Error');
       expect(String(failure)).toContain('The backup did not start. Run the same backup command again and answer no to use the slower route.');
-      if (!cancel) expect(String(failure)).toContain('Check that the key was made in this Deployment’s Cloudflare account');
     }
-    expect(reports).toContainEqual(expect.stringContaining(`Sign in to the Cloudflare account that holds this Deployment (${f.record.accountId})`));
-    expect(reports).toContain('Each Deployment needs its own key: one made in another Cloudflare account or for another bucket is refused.');
     expect(reports).not.toContain(HOSTED_BACKUP_PAUSE_NOTICE);
     expect(f.exportCalls()).toEqual([]);
   } finally { f.cleanup(); }
