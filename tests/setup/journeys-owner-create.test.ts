@@ -33,7 +33,7 @@ afterEach(async () => {
   fs.rmSync(root, { recursive: true, force: true });
   process.exitCode = 0;
 });
-const base = (): SetupDeps => ({ mycoHome: home, cwd: project, ask: async () => null, agents: () => [], stdout: line => lines.push(line), stderr: line => errors.push(line) });
+const base = (): SetupDeps => ({ mycoHome: home, cwd: project, ask: async () => null, agents: () => [], stdout: line => lines.push(line), stderr: line => errors.push(line), runnerDeps: { detect: () => [{ id: 'claude', installed: true, authenticated: true }] } });
 function holdRunnerLock(lockDir: string): void {
   bindRunnerLock(closers, lockDir);
 }
