@@ -33,14 +33,14 @@ export const otlpReceiver: ParityScenario = {
       rows: { promptId: string; origin: string }[];
     }>(target, turnListPath);
     expect(turns.body.rows.find((row) => row.promptId === promptId)).toMatchObject({
-      origin: 'user',
+      origin: 'agent_dispatch',
     });
     const detail = await owner<{ prompt: { origin: string } }>(
       target,
       `${turnPath}/${promptId}`,
     );
     expect(detail.body.prompt).toMatchObject({
-      origin: 'user',
+      origin: 'agent_dispatch',
     });
     const listed = await owner<{ keys: { id: string; accepted: number; lastUsedAt: number | null }[] }>(
       target,
