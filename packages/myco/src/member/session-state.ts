@@ -79,6 +79,8 @@ export interface SessionState {
   startSettled?: true;
   /** The conversation has recorded its one session start. */
   sessionStartRecorded?: true;
+  /** When the session's agent was last handed a delivery notice (`sessionNotice`). */
+  deliveryNoticeAt?: number;
   /** The current prompt, minted by UserPromptSubmit. */
   promptId?: string;
   /** Capture receipt → canonical prompt id for every prompt this session has captured. */

@@ -1,5 +1,5 @@
 /** Compatibility commands preserve installed member workers and otherwise invoke runner commands. */
-import { REJOIN_HINT } from '../member/delivery-notice.js';
+import { rejoinHint } from '../member/delivery-notice.js';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveMycoHome } from '../paths/home.js';
@@ -143,11 +143,11 @@ export async function run(args: string[], deps: WorkerServiceDeps & RunnerCliDep
 }
 
 /** What a terminal refusal means for a person. */
-const TERMINAL_WORDS: Readonly<Record<TerminalRefusal, string>> = {
+const terminalWords = (serverUrl: string): Readonly<Record<TerminalRefusal, string>> => ({
   not_admin: 'this membership is not an administrator\'s, so it cannot run work for the Deployment. No worker runs here until an administrator\'s machine installs one.',
-  unauthorized: `the Deployment does not accept this machine's credential: ${REJOIN_HINT}.`,
+  unauthorized: `the Deployment does not accept this machine's credential: ${rejoinHint(serverUrl)}.`,
   no_membership: 'this home holds no membership of the Deployment. Run `myco login`.',
-};
+});
 
 /**
  * End a worker the Deployment will refuse on every later request. The refusal
@@ -156,7 +156,7 @@ const TERMINAL_WORDS: Readonly<Record<TerminalRefusal, string>> = {
  */
 function endRefused(serverUrl: string, mycoHome: string, code: TerminalRefusal): true {
   recordWorkerRefusal(mycoHome, serverUrl, code, Date.now());
-  console.error(`myco worker: ${serverUrl}: ${TERMINAL_WORDS[code]}`);
+  console.error(`myco worker: ${serverUrl}: ${terminalWords(serverUrl)[code]}`);
   return true;
 }
 

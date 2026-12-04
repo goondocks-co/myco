@@ -244,7 +244,7 @@ for (const outcome of ['unreachable', 'refused', 'route_missing', 'project-missi
       return Response.json({ persisted: false, code: outcome === 'project-missing' ? 'no_project' : outcome, reason: 'fixture' });
     } });
     expect(result.confirmation).toBe(outcome === 'unauthorized' ? 'sign-in-required' : outcome === 'timeout' ? 'pending' : outcome === 'unreachable' ? 'unavailable' : (outcome === 'refused' || outcome === 'route_missing') ? 'update-required' : outcome);
-    expect(legacyCaptureGuidance(result).hint?.toLowerCase()).toContain(outcome === 'unauthorized' ? 'myco login <link>' : outcome === 'timeout' ? 'will check again' : outcome === 'unreachable' ? 'online' : outcome === 'busy' ? 'another cutover is running' : outcome === 'project-missing' ? 'no longer on' : 'update the deployment');
+    expect(legacyCaptureGuidance(result).hint?.toLowerCase()).toContain(outcome === 'unauthorized' ? 'myco login <address>' : outcome === 'timeout' ? 'will check again' : outcome === 'unreachable' ? 'online' : outcome === 'busy' ? 'another cutover is running' : outcome === 'project-missing' ? 'no longer on' : 'update the deployment');
     expect(readCutoverState(home).migrations).toBeUndefined();
   } finally { if (held?.acquired) held.lock.release(); }
 }, 10_000);

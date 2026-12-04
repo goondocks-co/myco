@@ -56,7 +56,7 @@ import { memberDiagnostics, projectDiagnostics } from '../member/diagnostics.js'
 import { memberTranscriptRoutingKey } from '../member/transcript-routing.js';
 import { MemberSpool, type DrainResult } from '../member/spool.js';
 import { drainEntryBacklog, type BacklogReport } from '../member/backlog.js';
-import { REJOIN_HINT } from '../member/delivery-notice.js';
+import { rejoinHint } from '../member/delivery-notice.js';
 import { ServerClient, type FetchLike } from '../member/transport.js';
 import { openBrowser } from './open-browser.js';
 import { CutoverBackup } from '../member/cutover-backup.js';
@@ -1241,7 +1241,7 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
     out(`token:      ${redact(entry.token)}${membership.tokenId ? ` (${membership.tokenId})` : ''}`);
     out(`expires:    ${membership.unavailableFields.includes('expiresAt') ? 'unknown' : `${when(membership.expiresAt ?? undefined)}${membership.expired === true ? ' (EXPIRED)' : ''}`}`);
     out(`refresh:    ${membership.refreshTerminal === null ? 'unknown'
-      : membership.refreshTerminal ? `unavailable — ${REJOIN_HINT}`
+      : membership.refreshTerminal ? `unavailable — ${rejoinHint(membership.serverUrl ?? undefined)}`
       : membership.unavailableFields.includes('refreshAfter') ? 'unknown'
       : membership.refreshAfter === null ? 'not yet announced' : `after ${when(membership.refreshAfter)}`}`);
     out(`machine:    ${membership.machineId}`);
@@ -1555,11 +1555,11 @@ function refreshLine(report: RefreshReport): string {
     case 'not-due': return `not due — refresh window opens ${when(entry?.refreshAfter ?? (entry?.expiresAt === undefined ? undefined : entry.expiresAt - MEMBER_TOKEN_REFRESH_WINDOW_MS))}`;
     case 'too-early': return `the server is not ready to rotate yet — retry after ${when(entry?.refreshAfter)}`;
     case 'busy': return 'another myco process is rotating this token';
-    case 'lineage-expired': return `this machine was inactive too long, or its credential ended — ${REJOIN_HINT}`;
-    case 'unauthorized': return `the server refused this token — ${REJOIN_HINT}`;
-    case 'terminal': return `the server refused to rotate this token — ${REJOIN_HINT}`;
+    case 'lineage-expired': return `this machine was inactive too long, or its credential ended — ${rejoinHint(entry?.serverUrl)}`;
+    case 'unauthorized': return `the server refused this token — ${rejoinHint(entry?.serverUrl)}`;
+    case 'terminal': return `the server refused to rotate this token — ${rejoinHint(entry?.serverUrl)}`;
     case 'route-missing': return 'this server does not rotate member tokens';
-    case 'non-rotating': return `this credential does not rotate — it delivers until ${when(entry?.expiresAt)}; before then, ${REJOIN_HINT}`;
+    case 'non-rotating': return `this credential does not rotate — it delivers until ${when(entry?.expiresAt)}; before then, ${rejoinHint(entry?.serverUrl)}`;
     case 'protocol': return 'the server refuses this build\'s member protocol — upgrade myco';
     case 'no-entry': return 'no registry entry';
     default: return 'the server could not be reached — try again later';

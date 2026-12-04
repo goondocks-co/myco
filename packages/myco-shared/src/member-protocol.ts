@@ -306,14 +306,16 @@ export const INVITE_CONTROLS = {
 
 /**
  * The one act that restores a machine whose credential the Deployment will no
- * longer renew. The machine's identity stays claimed by its member, so an
- * invitation for a new member is refused (`identity_claimed`); only one for
- * that member signs the machine in again, and its captured backlog is
- * delivered with it.
+ * longer renew: `myco login` with the Deployment's address, approved in the
+ * dashboard by the member the machine belongs to. The machine's identity stays
+ * claimed by that member, so another member's approval, or an invitation for a
+ * new member, is refused (`identity_claimed`). What the machine captured
+ * meanwhile is delivered once it is signed in. A member with no dashboard
+ * sign-in takes a link an admin makes for them.
  */
-export const REJOIN_HINT = `ask a Deployment admin for an invitation for your existing member `
-  + `(dashboard: ${INVITE_CONTROLS.page} → ${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}: <your member>), `
-  + 'then run `myco login <link>` with the link it gives; an invitation for a new member is refused on this machine';
+export const rejoinHint = (serverUrl?: string): string =>
+  `run \`myco login ${serverUrl ?? '<address>'}\` and approve the code it prints in the dashboard, signed in as this machine's member `
+  + `(no dashboard sign-in: an admin makes that member a link under ${INVITE_CONTROLS.page} → ${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}, to pass to \`myco login\`)`;
 
 /**
  * Why an invitation for a new member is refused on a machine that already

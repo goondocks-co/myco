@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { mkdtempSync, rmSync } from "../../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REJOIN_HINT } from '@goondocks/myco-shared/member-protocol';
+import { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { run as login } from '@myco/cli/login.js';
 import { type ParityScenario, type ParityTarget } from '../harness.ts';
 import { members as people, stopMember } from '../clients/identity.ts';
@@ -56,7 +56,7 @@ export const joinIdentityClaimed: ParityScenario = {
           fetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), 'cf-connecting-ip': '1.2.3.4' } })) as typeof fetch,
       });
       expect(signedIn).toBe(false);
-      expect(err.join('\n')).toContain(`(identity_claimed) — ${REJOIN_HINT}`);
+      expect(err.join('\n')).toContain(`(identity_claimed) — ${rejoinHint(target.url)}`);
       expect({ members: await members(), open: await open(contested.id) }).toEqual({ members: before, open: true });
 
       // Redeemable in fact: another machine takes the same invitation.

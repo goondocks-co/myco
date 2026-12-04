@@ -27,7 +27,7 @@ import {
 } from './constants.js';
 import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, observedGitChanges, type GitObservation } from './git-facts.js';
 import type { BlobSource, BlobStager, MemberEnvelope, OutboundEvent } from './envelope.js';
-import { REJOIN_HINT } from './delivery-notice.js';
+import { rejoinHint } from './delivery-notice.js';
 import {
   bufferLockPath, deferAfterRefusal, readSessionState, readSessionStateResult, readSessionStateResultUnlocked, readSessionStateUnlocked, recordMigrationSettledUnlocked, retryWaiting, sessionStatePath, turnsFileOf, updateSessionState,
   writeSessionStateUnlocked, type SessionState, type SessionStateRead,
@@ -1165,7 +1165,7 @@ export class MemberSpool {
         this.markOffline(now);
         return outcome.class;
       case 'unauthorized':
-        stderr(`member token refused — events stay spooled; ${REJOIN_HINT}`);
+        stderr(`member token refused — events stay spooled; ${rejoinHint()}`);
         return outcome.class;
       case 'protocol':
         stderr(`server refuses member protocol ${MEMBER_PROTOCOL} (server_protocol=${outcome.serverProtocol ?? '?'}, min_compat_member_protocol=${outcome.minCompatMemberProtocol ?? '?'}) — upgrade myco; events stay spooled`);

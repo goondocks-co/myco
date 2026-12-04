@@ -3,7 +3,7 @@ import { deviceLogin } from './device-login.js';
 import { warmProjectContext } from '../member/prefetch.js';
 import { machineAutoJoinLeaves, seedMachineSettings } from '../member/machine-settings.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '../member/default-deployment.js';
-import { MACHINE_IDENTITY_NOTE, REJOIN_HINT } from '@goondocks/myco-shared/member-protocol';
+import { MACHINE_IDENTITY_NOTE, rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { getMachineId } from '../machine-id.js';
 import path from 'node:path';
 import { hostname, platform } from 'node:os';
@@ -160,7 +160,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
       { fetch: deps.fetch, stdout: out, sleep: deps.sleep, clock: deps.clock });
   if (!exchange.ok) {
     // This machine's identity is its member's for as long as that member stands, whatever became of its credential.
-    if (exchange.code === 'identity_claimed') return fail(`this machine already belongs to a member of ${code.serverUrl} (identity_claimed) — ${REJOIN_HINT}. ${MACHINE_IDENTITY_NOTE}.`);
+    if (exchange.code === 'identity_claimed') return fail(`this machine already belongs to a member of ${code.serverUrl} (identity_claimed) — ${rejoinHint(code.serverUrl)}. ${MACHINE_IDENTITY_NOTE}.`);
     return fail(`${exchange.reason} (${exchange.code})`);
   }
 

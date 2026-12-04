@@ -4,7 +4,7 @@ import { readTranscriptMeta } from './transcript-meta.js';
 import { gitHead, sessionRepositoryName } from '../member/git-facts.js';
 import { hookCwd, runMemberHook, type HookMainOptions, type HookRun, type HookOutcome } from '../member/capture.js';
 import { sessionStartEvent, type OutboundEvent } from '../member/envelope.js';
-import { withNotice } from '../member/delivery-notice.js';
+import { sessionNotice } from '../member/delivery-notice.js';
 import { compactionStart, recordCompaction } from '../member/compaction.js';
 import { projectLineOnly, renderedBlock, type ContextAskRequest, type SessionBlockKind } from '../member/context-cache.js';
 import { BLOCK_JOIN } from '@goondocks/myco-shared/recall';
@@ -75,7 +75,7 @@ export async function main(opts: HookMainOptions = {}) {
       response,
       // Asked for by the session that renders it: the Deployment's record of having served it names this session.
       ask: due ? ask : undefined,
-      notice: HOOK_CONFIG[agent]?.capabilities.sessionStartInjection === true ? withNotice : undefined,
+      notice: HOOK_CONFIG[agent]?.capabilities.sessionStartInjection === true ? sessionNotice(run.spool.dir, sessionId, run.now, 'start') : undefined,
       record: (state) => {
         if (compacted) recordCompaction(state);
         // Delivered once the Deployment's block was; the Project line alone leaves it for a later hook to serve whole.
@@ -96,7 +96,7 @@ export async function main(opts: HookMainOptions = {}) {
         outcome.record?.(state);
         return { events, response: outcome.response, ask: outcome.ask };
       },
-      notice: (text, response) => first ? withNotice(text, response) : response,
+      notice: (text, response) => first ? sessionNotice(run.spool.dir, sessionId, run.now, 'start')(text, response) : response,
     };
   });
 }
