@@ -308,8 +308,22 @@ function assertLaunchable(cmd, env, cwd) {
   if (!executable(interpreter, env, cwd)) fail();
 }
 
+// A lookup by name answers from the folders the test run owns, whatever PATH the caller composed:
+// a program installed on this machine is then as absent as on a machine without it.
+function lookupInsideRun(cmd, env, cwd) {
+  if (path.basename(cmd[0]) !== 'which' || guardedCommands.has(cmd)) return cmd;
+  const program = executable(cmd[0], env, cwd);
+  if (!program) return cmd;
+  env.PATH = (env.PATH ?? '').split(path.delimiter).filter(dir => {
+    try { return dir !== '' && inside(env.MYCO_TEST_RUN_ROOT, dir); }
+    catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false; throw error; }
+  }).join(path.delimiter);
+  return [program, ...cmd.slice(1)];
+}
+
 export function sandboxServiceChild(cmd, env, cwd = process.cwd(), extraDenied = []) {
   extraDenied = [EXECUTION_BOUNDARY_PROBE, ...extraDenied, ...(env.MYCO_TEST_SERVICE_DENY_EXEC ? JSON.parse(env.MYCO_TEST_SERVICE_DENY_EXEC) : [])];
+  cmd = lookupInsideRun(cmd, env, cwd);
   assertServiceCommand(cmd, env, cwd);
   if (guardedCommands.has(cmd) || !['darwin', 'linux'].includes(process.platform)) return cmd;
   assertLaunchable(cmd, env, cwd);
