@@ -269,7 +269,7 @@ async function signInOptions(ctx: Context): Promise<RegisterOptions> {
       saved.org = null;
       ctx.out('The GitHub sign-in app will belong to your personal account. Use --org <name> to choose an organization.');
     } else {
-      ctx.out('The owner can manage the app in GitHub. The choice leaves its read permissions the same, and you can transfer the app later in GitHub.');
+      ctx.out('The owner manages the app in GitHub, and its repositories are read with no approval: after registering, Myco sends you to install the app on that account; you can transfer the app later in GitHub.');
       const answer = await ctx.ask('Who should own the GitHub sign-in app? Press Enter for your personal account or enter a GitHub organization name: ');
       if (answer === null) throw new Error('Use --org <name> for an organization or --yes for your personal account.');
       const org = answer.trim();

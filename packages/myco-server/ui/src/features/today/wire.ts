@@ -271,6 +271,8 @@ export interface SetupProgress {
   viewerIsOwner: boolean;
   signInWorking: boolean;
   machines: { signedIn: number };
+  /** Live Projects connected to a repository; null for a member. */
+  repositoriesConnected: number | null;
   projects: number;
   liveCapture: boolean;
   runnersReady: number | null;

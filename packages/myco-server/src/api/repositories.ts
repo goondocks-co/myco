@@ -5,6 +5,7 @@ import { githubAppConfigured } from '../core/github-app.js';
 import { projectRepositories, RepositoryConflictError } from '../core/repositories.js';
 import { projectRepositoryListing } from '../db/github-app/project-repositories.js';
 import { githubRefusal } from './github-app.js';
+import { remoteMatch } from '../core/github-app-connect.js';
 import { badRequest, notFound, ok, readJsonObject, resolveProjectScope } from './scope.js';
 
 /** Fields of the token-era connection body, each refused by name rather than ignored. */
@@ -22,6 +23,17 @@ export async function handleProjectRepositories(env: ServerEnv, ctx: OwnerContex
   const limit = Number(ctx.url.searchParams.get('limit') ?? REPOSITORY_PAGE_MAX);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > REPOSITORY_PAGE_MAX) return badRequest(`limit is a whole number from 1 to ${REPOSITORY_PAGE_MAX}.`);
   return ok(await projectRepositoryListing(env.db, ctx.url.searchParams.get('cursor') ?? '', limit));
+}
+
+/**
+ * Why a Project with no repository is or is not connected by the remote its machine joined from, asked of GitHub now.
+ * Nothing is written; a connected Project answers `{ match: null }`.
+ */
+export async function handleRepositoryRemote(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
+  if (await resolveProjectScope(env.db, ctx.member, ctx.params.projectId) === null) return notFound();
+  if (await projectRepositories(env).describe(ctx.params.projectId) !== null) return ok({ match: null });
+  try { return ok({ match: await remoteMatch(env, ctx.now, ctx.params.projectId) }); }
+  catch (error) { return githubRefusal(error); }
 }
 
 /** The stored connection and whether this server can use it, from storage alone. */

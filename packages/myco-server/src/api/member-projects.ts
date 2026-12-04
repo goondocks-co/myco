@@ -29,6 +29,8 @@ import { commit } from '../db/index.js';
 import { clearUncaptured, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
 import { listVisibleProjects, ok, parseJsonObject } from './scope.js';
 import { emit } from '../telemetry.js';
+import { connectByRemote, githubFullName } from '../core/github-app-connect.js';
+import { GitHubAccessRefused, githubAppConfigured } from '../core/github-app.js';
 
 /** A fresh project id in the `proj_<32 hex>` form every project a machine has named uses. */
 const freshProjectId = (): string => `proj_${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
@@ -137,7 +139,19 @@ export async function handleResolveMemberProject(env: ServerEnv, ctx: Credential
     if (!written.applied) return Response.json({ persisted: false, code: written.reason, reason: written.detail ?? 'the connections changed; retry the edit' }, { status: written.reason === 'conflict' ? 409 : 400 });
   }
   await commit(env.db, clearUncaptured(ctx.machineId, rootKey));
+  if (resolved.created && remote !== null && githubFullName(remote) !== null && githubAppConfigured(env)) connectWhenReadable(env, resolved.projectId, resolved.name, ctx.now);
   return ok({ persisted: true, projectId: resolved.projectId, name: resolved.name, created: resolved.created } satisfies RepositoryAnswer);
+}
+
+/**
+ * A Project that first appears connects to the repository its remote names once the answer is sent. When GitHub
+ * refuses or cannot be asked, nothing is connected; the Project's Settings → Repository reads and says why.
+ */
+function connectWhenReadable(env: ServerEnv, projectId: string, name: string, now: number): void {
+  env.afterResponse(async () => {
+    try { await connectByRemote(env, now, { projectId, name }); }
+    catch (error) { emit({ kind: 'github_remote_connect_failed', projectId, failure: error instanceof GitHubAccessRefused ? error.failure : 'error' }); }
+  });
 }
 
 /**

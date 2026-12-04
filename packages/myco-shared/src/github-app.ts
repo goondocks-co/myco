@@ -19,8 +19,8 @@ const JWT_LIFETIME_SECONDS = 9 * 60;
 const REQUEST_TIMEOUT_MS = 10_000;
 const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
 
-/** The account that owns an App, or holds one of its installations. */
-export interface GitHubAppOwner { login: string; type: 'User' | 'Organization' }
+/** The account that owns an App, or holds one of its installations, by GitHub's numeric id. */
+export interface GitHubAppOwner { id: number; login: string; type: 'User' | 'Organization' }
 export interface GitHubAppIdentity {
   id: number;
   clientId: string;
@@ -85,11 +85,12 @@ const MAX_CLIENT_ID_CHARS = 64;
 const MAX_PERMISSIONS = 100;
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** An App's owner as GitHub names it, when it is an account with a valid login. */
+/** An App's owner as GitHub names it, when it is an account with a numeric id and a valid login. */
 export function ownerOf(value: unknown): GitHubAppOwner | null {
   if (!isRecord(value)) return null;
-  const { login, type } = value;
-  return typeof login === 'string' && LOGIN.test(login) && (type === 'User' || type === 'Organization') ? { login, type } : null;
+  const { id, login, type } = value;
+  return Number.isSafeInteger(id) && Number(id) > 0 && typeof login === 'string' && LOGIN.test(login) && (type === 'User' || type === 'Organization')
+    ? { id: Number(id), login, type } : null;
 }
 
 /**

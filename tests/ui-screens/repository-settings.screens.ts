@@ -24,7 +24,11 @@ test.describe('repository requirements in Project settings', () => {
           });
         });
 
+        await page.route(`**/api/projects/${project.projectId}/repository/remote`, (request) => request.fulfill({ json: { match: {
+          state: 'readable', remote: 'github.com/goondocks-co/myco', installationId: 41, repositoryId: 1296269, fullName: 'goondocks-co/myco', defaultBranch: 'main' } } }));
         await page.reload();
+        await expect(page.locator('[data-remote-match="readable"]')).toContainText('Its remote names goondocks-co/myco, which the App can read.');
+        await expect(page.getByRole('button', { name: 'Connect goondocks-co/myco' })).toBeVisible();
         const map = page.locator('[data-setting="capability.canopy"]');
         const learning = page.locator('[data-setting="capability.vault_evolution"]');
         await expect(map).toContainText('Needs this project’s repository to read its code.');

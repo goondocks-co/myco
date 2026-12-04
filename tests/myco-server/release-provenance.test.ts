@@ -136,11 +136,12 @@ describe('the scheduled release check', () => {
     }
   });
 
-  it('records why and reads nothing while the account is unapproved or no repository is connected', async () => {
+  it('records why and reads nothing while the account neither owns the App nor is approved, or no repository is connected', async () => {
     const r = await rig();
     await r.store.save(P, settings(), 'mem_1', 1);
     const seen: string[] = [];
     r.sqlite.run('DELETE FROM github_app_accounts');
+    r.github.state.appOwner = { id: 1, login: 'someone-else', type: 'Organization' };
     await reconcileReleaseProvenance(env(r, REPO, seen), 100 * MIN);
     expect((await r.store.describe(P)).check).toMatchObject({ status: 'unavailable', failure: 'account_not_approved', lookups: 0 });
     const connection = (await projectRepositories(r.app()).describe(P))!;

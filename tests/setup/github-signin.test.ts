@@ -19,7 +19,7 @@ import type { CommandRunner } from '@myco/server/runner.js';
 import { APP_PEM, fakeGitHub, SETUP_APP } from './fixtures/github.js';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { PROTOCOL_HEADER } from '@goondocks/myco-shared/member-protocol';
-import { APP_NAME_MAX, appSlugOf } from '@goondocks/myco-shared/github-app-setup';
+import { APP_NAME_MAX } from '@goondocks/myco-shared/github-app-setup';
 import { convertedBeforeInstall } from './fixtures/interrupted-state.js';
 
 const URL_ = 'https://setup.invalid';
@@ -315,18 +315,17 @@ describe('durable registration recovery', () => {
     expect(f.installs.filter(value => value.GITHUB_CLIENT_ID)).toHaveLength(1);
   });
 
-  it('guides extension of a configured App without replacing the sign-in credentials', async () => {
+  it('changes nothing on a configured server given no key, and names the key import command', async () => {
     const f = hosted();
     f.alreadyConfigured();
     const logs: string[] = [];
     const result = await registerGitHubApp({ ...f.options, log: (line) => logs.push(line) });
     expect(result.repositoryAccess).toBe('instructions');
-    expect(result.app).toMatchObject({ name: 'Myco (setup.invalid)', ownerLogin: 'setup-org' });
+    expect(result.app).toMatchObject({ ownerLogin: null });
     const printed = logs.join('\n');
-    for (const words of ['This server’s App is Myco (setup.invalid), owned by setup-org (an organization)',
-      '1. Permissions: https://github.com/organizations/setup-org/settings/apps/myco-setup-invalid/permissions',
+    for (const words of [`This server already signs in with App client ${SETUP_APP.clientId}; nothing was changed.`,
       'myco server github-app --target cloudflare --url https://setup.invalid --private-key-file <downloaded.pem>',
-      '3. Install: https://github.com/apps/myco-setup-invalid/installations/new', '4. Connect: https://setup.invalid/settings/repositories#github-app']) expect(printed).toContain(words);
+      'Settings → Repositories shows what remains: https://setup.invalid/settings/repositories#github-app']) expect(printed).toContain(words);
     expect(printed).not.toContain('<local|cloudflare>');
     expect(f.installs).toHaveLength(0);
     expect(result.verified).toMatchObject({ ok: false, notChecked: true });
@@ -343,7 +342,7 @@ describe('durable registration recovery', () => {
     }, { preconnect: () => {} });
     expect((await registerThroughBrowser({ ...f.options, fetchImpl, log: line => logs.push(line) })).verified.ok).toBe(true);
     expect(Object.assign({}, ...f.installs)).toEqual({ GITHUB_CLIENT_ID: SETUP_APP.clientId, GITHUB_CLIENT_SECRET: SETUP_APP.clientSecret });
-    expect(logs.join('\n')).toContain('Repository access still needs setup');
+    expect(logs.join('\n')).toContain('Repository access still needs the App’s private key');
     expect(logs.join('\n')).toContain('--private-key-file');
     expect(fs.existsSync(signInPendingPath(f.options.target))).toBe(false);
     expect((await registerGitHubApp(f.options)).repositoryAccess).toBe('installed');
@@ -420,8 +419,7 @@ describe('durable registration recovery', () => {
     atomicWriteFileSync(signInPendingPath(target), JSON.stringify({ ...record, installed: true }), { mode: 0o600, durable: true });
     const github = fakeGitHub();
     await registerThroughBrowser({ url, target, fetchImpl: github.registrationFetch, timeoutMs: 1000 });
-    const lookup = `https://api.github.com/apps/${appSlugOf(await defaultAppName(url))}`;
-    expect(github.calls.filter((call) => call.url !== lookup)).toHaveLength(0);
+    expect(github.calls).toEqual([]);
     expect(fs.existsSync(signInPendingPath(target))).toBe(false);
   });
 

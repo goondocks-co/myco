@@ -638,7 +638,7 @@ describe('gates', () => {
   });
   it('pins the credential-free route set, so it cannot grow silently', () => {
     const free = ROUTES.filter((r) => r.auth === 'public' || r.auth === 'auth').map((r) => `${r.method} ${r.path}`).sort();
-    expect(free).toEqual(['GET /auth/callback', 'GET /auth/login', 'GET /health']);
+    expect(free).toEqual(['GET /auth/callback', 'GET /auth/github-app/installed', 'GET /auth/login', 'GET /health']);
   });
 
   it('serves a signed-in account ahead of membership on exactly the routes that link it, report it and sign it out, and refuses every other session route to an account that is no member, whatever owner the environment names', async () => {

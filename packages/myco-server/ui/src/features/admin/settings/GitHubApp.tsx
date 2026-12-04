@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  appSettingsLocation, GITHUB_APPS_LISTS, githubAppChecklist, githubAppHeadline, githubAppPages, ownerWords, SETUP_WORDS, WITHHELD_WORDS,
-  type GitHubAppSetup, type RepositorySuggestion, type SetupLink, type SetupStep, type StepState,
+  appSettingsLocation, githubAppChecklist, githubAppHeadline, githubAppPages, INSTALL_WORDS, ownerWords, RETURNED_INSTALLATION_PARAM,
+  type GitHubAppSetup, type RemoteConnection, type SetupLink, type SetupStep, type StepState,
 } from '@goondocks/myco-shared/github-app-setup';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { ActionLink, Button, CommandBlock, Disclosure, ErrorState, ExternalLink, LoadingState, StatusChip, tapTarget, type Tone } from '../../../design';
 import {
-  settingsRefusalText, useConnectSuggestion, useGitHubAccountActions, useGitHubAppSetup, useGitHubInstallations, useRepositorySuggestions,
+  settingsRefusalText, useConnectByRemote, useGitHubAccountActions, useGitHubAppSetup, useGitHubInstallations,
 } from '../../../hooks/use-settings';
 import { SETTINGS_SECTIONS } from '../../../routes/nav';
 import { ConnectionRow } from './ConnectionRow';
@@ -107,7 +108,7 @@ export function GitHubReadRow() {
       {pages !== null && done && (
         <div className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-center sm:justify-between sm:gap-s6">
           <p className="max-w-measure t-small text-muted">To read another account’s repositories, install the App there too. Signing in with GitHub does not install it.</p>
-          <ExternalLink href={pages.install} className={`shrink-0 t-small ${tapTarget}`}>Install on another account</ExternalLink>
+          <ExternalLink href={pages.installAnywhere} className={`shrink-0 t-small ${tapTarget}`}>Install on another account</ExternalLink>
         </div>
       )}
     </>
@@ -147,21 +148,15 @@ function ApprovedAccounts({ installations }: { installations: ReturnType<typeof 
   );
 }
 
-/** Which App this is and who owns it, or where to look for it when GitHub has not said. */
+/** Which App this is and who owns it, once GitHub has answered for its key. */
 function AppIdentity({ setup }: { setup: GitHubAppSetup }) {
   const app = setup.app;
-  const pages = app === null ? null : githubAppPages(app.slug, app.owner);
+  if (app === null) return null;
+  const pages = githubAppPages(app.slug, app.owner);
   return <div className="flex flex-col gap-s2" data-app-identity="">
-    {app === null ? <>
-      <p className="t-body">{SETUP_WORDS.find(setup.expectedName, setup.clientId)}</p>
-      <GitHubLinks links={[{ label: 'Your GitHub Apps', href: GITHUB_APPS_LISTS.personal }, { label: 'Your organizations', href: GITHUB_APPS_LISTS.organizations }]} />
-      {setup.lookupError !== null && <p className="t-small text-muted">{`GitHub’s public page for the App did not answer: ${setup.lookupError}`}</p>}
-    </> : <>
-      <p className="t-body">{`This server’s App is ${app.name}${app.owner === null ? '' : `, owned by ${ownerWords(app.owner)}`}.`}</p>
-      {app.owner !== null && <p className="t-small">{appSettingsLocation(app.owner)}</p>}
-      <GitHubLinks links={[{ label: pages!.settings === null ? 'Open the App on GitHub' : 'Open the App’s settings', href: pages!.settings ?? pages!.app }]} />
-    </>}
-    <p className="t-small text-muted">{SETUP_WORDS.confirmAccess}</p>
+    <p className="t-body">{`This server’s App is ${app.name}${app.owner === null ? '' : `, owned by ${ownerWords(app.owner)}`}.`}</p>
+    {app.owner !== null && <p className="t-small">{appSettingsLocation(app.owner)}</p>}
+    <GitHubLinks links={[{ label: pages.settings === null ? 'Open the App on GitHub' : 'Open the App’s settings', href: pages.settings ?? pages.app }]} />
   </div>;
 }
 
@@ -175,7 +170,7 @@ function Checklist({ setup }: { setup: GitHubAppSetup }) {
           <span className="min-w-0 flex-1 t-body">{step.title}</span>
         </div>
         <StepBody step={step} />
-        {step.id === 'approved' && <Unapproved setup={setup} />}
+        {step.id === 'installed' && <Unapproved setup={setup} />}
       </li>)}
     </ol>
   </div>;
@@ -201,46 +196,47 @@ function Unapproved({ setup }: { setup: GitHubAppSetup }) {
   const accounts = useGitHubAccountActions();
   const waiting = setup.installations !== null && 'list' in setup.installations
     ? setup.installations.list.filter((installation) => !installation.approved && !installation.suspended) : [];
-  if (waiting.length === 0 && !accounts.approve.error) return null;
+  const approved = accounts.approve.data;
+  if (waiting.length === 0 && !accounts.approve.error && approved === undefined) return null;
   return <div className="flex flex-col gap-s2">
     {waiting.map((installation) => <div key={installation.installationId} className="flex flex-wrap items-center justify-between gap-s3" data-installation={installation.installationId}>
-      <span className="t-small">{`Installed by an account this server has not approved: ${ownerWords(installation.account)}${installation.permissionsAccepted ? '' : '; has not accepted the new permissions'}`}</span>
+      <span className="t-small">{`Installed by an account this server has not approved: ${ownerWords(installation.account)}`}</span>
       <Button pending={accounts.approve.isPending && accounts.approve.variables === installation.installationId}
         onClick={() => accounts.approve.mutate(installation.installationId)}>Approve</Button>
     </div>)}
     {accounts.approve.error && <p role="alert" className="t-small text-bad">{settingsRefusalText(accounts.approve.error)}</p>}
+    {approved !== undefined && <p role="status" className="t-small" data-connected="">
+      {`Approved ${approved.account.login}. ${approved.notConnected === undefined ? connectedWords(approved.connected) : `No Project was connected by its remote: ${approved.notConnected}`}`}
+    </p>}
   </div>;
 }
 
-/** Proposes, for each Project with no repository, the one repository of the same name; each is connected only when confirmed. */
-export function ProjectRepositories() {
-  const proposals = useRepositorySuggestions();
-  const connect = useConnectSuggestion();
-  const [outcome, setOutcome] = useState<Record<string, string>>({});
-  const save = async (proposal: RepositorySuggestion) => {
-    try { await connect.mutateAsync(proposal); setOutcome((was) => ({ ...was, [proposal.projectId]: 'Connected.' })); }
-    catch (error) { setOutcome((was) => ({ ...was, [proposal.projectId]: settingsRefusalText(error) })); }
-  };
-  const open = (proposals.data?.suggestions ?? []).filter((proposal) => outcome[proposal.projectId] !== 'Connected.');
-  const connectAll = async () => { for (const proposal of open) await save(proposal); };
-  return <div className="flex flex-col gap-s2" data-project-repositories="">
-    <p className="t-small text-muted">Myco can propose, for each Project with no repository, the one repository of the same name in the approved accounts’ installations. Nothing is connected until you confirm it.</p>
-    <div><Button variant="ghost" pending={proposals.isFetching} onClick={() => void proposals.refetch()}>Find repositories for my Projects</Button></div>
-    {proposals.isError && <p role="alert" className="t-small text-bad">{settingsRefusalText(proposals.error)}</p>}
-    {proposals.isSuccess && (proposals.data.suggestions.length === 0
-      ? <p className="t-small text-muted">No Project without a repository has exactly one repository of the same name in the approved accounts’ installations. Connect one from the Project’s Settings → Repository.</p>
-      : <ul className="flex flex-col gap-s2" aria-label="Proposed repositories">
-        {proposals.data.suggestions.map((proposal) => <li key={proposal.projectId} className="flex flex-wrap items-center justify-between gap-s3" data-proposal={proposal.projectId}>
-          <span className="min-w-0 t-small">{`${proposal.project}: ${proposal.fullName}, branch ${proposal.defaultBranch}`}</span>
-          {outcome[proposal.projectId] === 'Connected.' ? <span className="t-small text-ok">Connected.</span>
-            : <Button pending={connect.isPending && connect.variables?.projectId === proposal.projectId} onClick={() => void save(proposal)}>Connect</Button>}
-          {outcome[proposal.projectId] !== undefined && outcome[proposal.projectId] !== 'Connected.' && <p role="alert" className="w-full t-small text-bad">{outcome[proposal.projectId]}</p>}
-        </li>)}
-      </ul>)}
-    {open.length > 1 && <div><Button variant="primary" disabled={connect.isPending} onClick={() => void connectAll()}>{`Connect all ${open.length}`}</Button></div>}
-    {proposals.data?.complete === false && <p className="t-small text-muted">Some accounts hold more repositories than were searched, so no repository is proposed: another of the same name could be among those not searched.</p>}
-    {(proposals.data?.withheld.length ?? 0) > 0 && <ul className="flex flex-col gap-s2" aria-label="Projects to connect by hand">
-      {proposals.data!.withheld.map((project) => <li key={project.projectId} className="t-small" data-withheld={project.projectId}>{`${project.project}: ${WITHHELD_WORDS}`}</li>)}
-    </ul>}
+const connectedWords = (connected: RemoteConnection[]): string => connected.length === 0
+  ? 'No Project with no repository has a remote naming a repository the App reads now. A Project’s Settings → Repository says why.'
+  : `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}`).join(', ')}.`;
+
+/**
+ * Connects Projects with no repository to the repository their remote names, once the App can read it: on its own when
+ * GitHub has just returned an installation here, and on an admin's press.
+ */
+export function ConnectByRemote() {
+  const connect = useConnectByRemote();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const returned = new URLSearchParams(location.search).has(RETURNED_INSTALLATION_PARAM);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!returned || asked.current) return;
+    asked.current = true;
+    connect.mutate();
+    const search = new URLSearchParams(location.search);
+    search.delete(RETURNED_INSTALLATION_PARAM);
+    navigate({ search: search.size === 0 ? '' : `?${search}`, hash: location.hash }, { replace: true });
+  }, [returned, connect, navigate, location.search, location.hash]);
+  return <div className="flex flex-col gap-s2" data-connect-by-remote="">
+    <p className="t-small text-muted">{INSTALL_WORDS.connects}</p>
+    <div><Button variant="ghost" pending={connect.isPending} onClick={() => connect.mutate()}>Connect Projects by their remotes</Button></div>
+    {connect.isError && <p role="alert" className="t-small text-bad">{settingsRefusalText(connect.error)}</p>}
+    {connect.isSuccess && <p role="status" className="t-small" data-connected="">{connectedWords(connect.data.connected)}</p>}
   </div>;
 }

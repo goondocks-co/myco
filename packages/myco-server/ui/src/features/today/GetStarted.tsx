@@ -6,6 +6,7 @@ import { setupChecks } from '../../lib/setup-progress';
 import { useProjects } from '../../hooks/use-projects';
 import { repositoryNeededWords } from './words';
 import { PEOPLE_PATH, RUNNERS_PATH, SETTINGS_PATH } from '../../routes/nav';
+import { GITHUB_APP_SETUP_PATH } from '@goondocks/myco-shared/github-app-setup';
 import type { SetupProgress } from './wire';
 
 const SETUP_COMMAND = 'myco setup';
@@ -31,7 +32,11 @@ export function setupItems(progress: SetupProgress | undefined, admin: boolean, 
       nextAction: <>On the computer that created your Myco, run <code>myco server setup-owner --target cloudflare</code>, or <code>myco server setup-owner --target local</code> if Myco runs on that computer.</> },
     { id: 'sign-in', title: 'Sign-in working',
       nextAction: <>Sign in to this dashboard with your connected GitHub account.</> },
-    ...items,
+    ...items.slice(0, 2),
+    { id: 'repository-access', title: 'Let Myco read your repositories',
+      nextAction: <>Install this server’s GitHub App on the account that owns your repositories, choosing the repositories your Projects use. Each Project then connects to its repository by itself.</>,
+      to: GITHUB_APP_SETUP_PATH, link: 'Repositories' },
+    ...items.slice(2),
     { id: 'runner', title: 'Add a runner',
       nextAction: <>On an always-on machine, run <code>{runnerCommand}</code>.
         {(progress?.legacyWorkers ?? 0) > 0 && <> A machine runs Myco’s work with an older setup; register a runner to replace it.</>}</>,

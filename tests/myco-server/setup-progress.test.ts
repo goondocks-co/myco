@@ -226,7 +226,7 @@ describe('observed setup progress', () => {
       signInWorking: true, machines: { signedIn: 0 }, projects: 0, liveCapture: false, runnersReady: null, legacyWorkers: null, workProduced: false,
     } });
     for (const result of [owner, admin, member]) {
-      expect(Object.keys(result.body).sort()).toEqual(['repositoriesNeeded','ownerLinked','viewerIsOwner','signInWorking','machines','projects','liveCapture','runnersReady','workProduced','legacyWorkers','queuedWithoutRunner'].sort());
+      expect(Object.keys(result.body).sort()).toEqual(['repositoriesNeeded','repositoriesConnected','ownerLinked','viewerIsOwner','signInWorking','machines','projects','liveCapture','runnersReady','workProduced','legacyWorkers','queuedWithoutRunner'].sort());
       expect(JSON.stringify(result.body)).not.toMatch(/secret|token|hash|email|583231|private output|machine_1|runner label/i);
     }
     expect((await get('770004')).status).toBe(401);

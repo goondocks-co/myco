@@ -14,7 +14,7 @@ const originalSetInterval = globalThis.setInterval;
 let client: QueryClient;
 afterEach(() => { cleanup(); client?.clear(); localStorage.clear(); globalThis.setInterval = originalSetInterval; globalThis.fetch = originalFetch; });
 const empty: SetupProgress = { ownerLinked: true, viewerIsOwner: true, signInWorking: true, machines: { signedIn: 0 },
-  projects: 0, liveCapture: false, runnersReady: 0, workProduced: false, legacyWorkers: 0, queuedWithoutRunner: false };
+  repositoriesConnected: 0, projects: 0, liveCapture: false, runnersReady: 0, workProduced: false, legacyWorkers: 0, queuedWithoutRunner: false };
 function mount(role: 'admin' | 'member' = 'admin', answer: () => Response = () => Response.json(empty), projects = false) {
   const asked: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -38,6 +38,8 @@ describe('Get started checklist', () => {
     expect(item('runner').textContent).toContain(`myco setup --runner ${window.location.origin}`);
     expect(item('machine').textContent).toContain(`myco setup --join ${window.location.origin}`);
     expect(item('project').textContent).toContain('myco member join');
+    expect(item('repository-access').getAttribute('data-state')).toBe('later');
+    expect(within(item('repository-access') as HTMLElement).getByRole('link', { name: 'Repositories' }).getAttribute('href')).toBe('/settings/repositories#github-app');
     expect(item('work').textContent).toContain('last 31 days');
     expect(asked.filter(path => path === '/api/setup')).toHaveLength(1);
     expect(within(item('runner') as HTMLElement).getByRole('link').getAttribute('href')).toBe('/work/runners');
@@ -75,7 +77,7 @@ describe('Get started checklist', () => {
   });
 
   it('does not keep green ticks when a refresh fails or an observation changes', async () => {
-    let answer = { ...empty, ownerLinked: false, machines: { signedIn: 1 }, projects: 1, liveCapture: true, runnersReady: 1, workProduced: true };
+    let answer = { ...empty, ownerLinked: false, machines: { signedIn: 1 }, projects: 1, repositoriesConnected: 1, liveCapture: true, runnersReady: 1, workProduced: true };
     let failed = false;
     mount('admin', () => failed ? new Response(null, { status: 503 }) : Response.json(answer));
     await waitFor(() => expect(item('capture').getAttribute('data-state')).toBe('done'));
@@ -101,7 +103,7 @@ describe('Get started checklist', () => {
     globalThis.setInterval = ((handler: TimerHandler, ms?: number, ...args: unknown[]) =>
       originalSetInterval(handler, ms === TICK_MS ? 10 : ms, ...args)) as typeof setInterval;
     const { asked } = mount(role, () => Response.json({ ...empty, machines: { signedIn: 1 }, projects: 1,
-      liveCapture: true, runnersReady: role === 'admin' ? 1 : null, workProduced: role === 'admin' }));
+      liveCapture: true, runnersReady: role === 'admin' ? 1 : null, workProduced: role === 'admin', repositoriesConnected: role === 'admin' ? 1 : null }));
     await waitFor(() => expect(asked.filter(path => path === '/api/setup')).toHaveLength(1));
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Get started' })).toBeNull());
     await Bun.sleep(45);
@@ -161,7 +163,14 @@ it('keeps optional code work visible without gating setup completion', async () 
     .toBe('/p/proj_code/settings?connect=repository#repository');
 });
 
+it('asks an admin for repository access next once a project exists and no project reads its repository', async () => {
+  mount('admin', () => Response.json({ ...empty, machines: { signedIn: 1 }, projects: 1 }));
+  await waitFor(() => expect(item('repository-access').getAttribute('data-state')).toBe('next'));
+  expect(item('repository-access').textContent).toContain('Install this server’s GitHub App on the account that owns your repositories');
+  expect(setupComplete({ ...empty, machines: { signedIn: 1 }, projects: 1, liveCapture: true, runnersReady: 1, workProduced: true }, true)).toBe(false);
+});
+
 it('does not reopen completed setup for optional code work or repository overflow', () => {
-  expect(setupComplete({ ...empty, machines: { signedIn: 1 }, projects: 1, liveCapture: true,
+  expect(setupComplete({ ...empty, machines: { signedIn: 1 }, projects: 1, liveCapture: true, repositoriesConnected: 1,
     runnersReady: 1, workProduced: true, repositoriesNeeded: [{ projectId: 'proj_code' }], repositoriesOverflow: true }, true)).toBe(true);
 });

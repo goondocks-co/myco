@@ -1,5 +1,6 @@
 import { GITHUB_ACCESS_FAILURES, type GitHubAccessFailure } from '@goondocks/myco-shared/repository';
-import { GITHUB_APP_PERMISSIONS, GITHUB_TOKEN_PERMISSIONS, githubAppAccess, gitHubAppPermissionIssues, type GitHubAppIdentity, type GitHubAppOwner, type GitHubAppStatus, type GitHubTokenPurpose } from '@goondocks/myco-shared/github-app';
+import { GITHUB_TOKEN_PERMISSIONS, githubAppAccess, gitHubAppPermissionIssues, type GitHubAppIdentity, type GitHubAppOwner, type GitHubAppStatus, type GitHubTokenPurpose } from '@goondocks/myco-shared/github-app';
+import type { InstalledAnswer } from '@goondocks/myco-shared/github-app-setup';
 import { GitHubAppError, githubApi, rateLimitOf, revokeInstallationToken } from '@goondocks/myco-shared/github-api';
 import { approveAccount, approvedAccount, approvedAccounts, withdrawAccount, type ApprovedAccount } from '../db/github-app/accounts.js';
 import type { ServerEnv } from './adapters.js';
@@ -8,9 +9,10 @@ import { emit } from '../telemetry.js';
 /**
  * The Deployment's GitHub App, as Project repository access uses it.
  *
- * **An installation is usable only for an approved account.** The App is public so that anyone can sign in through
- * it, so anyone can also install it. Only an installation whose GitHub account id is on this Deployment's approved list
- * is offered, saved or minted for, and the account is re-read from GitHub at each of those moments.
+ * **An installation is usable only for a trusted account.** The App is public so that anyone can sign in through
+ * it, so anyone can also install it. Only an installation whose GitHub account id is the App's owner's, as GitHub
+ * states both ids now, or is on this Deployment's approved list, is offered, saved or minted for, and the account is
+ * re-read from GitHub at each of those moments.
  *
  * **Tokens are narrow and short.** Every token names one purpose's read permissions and, outside discovery, exactly one
  * repository by its numeric id. A token is never stored or logged.
@@ -32,16 +34,17 @@ export class GitHubAccessRefused extends Error {
   constructor(readonly failure: GitHubAccessFailure) { super(GITHUB_ACCESS_FAILURES[failure]); }
 }
 
-export interface InstallationAccount extends GitHubAppOwner { id: number }
+export type InstallationAccount = GitHubAppOwner;
 /** One page of the App's installations, whether GitHub holds another after it, and the App they install. */
-export interface InstallationsPage { installations: InstallationView[]; accounts: ApprovedAccount[]; page: number; more: boolean; app: { slug: string; owner: GitHubAppOwner | null } }
+export interface InstallationsPage { installations: InstallationView[]; accounts: ApprovedAccount[]; page: number; more: boolean; app: { slug: string; name: string; owner: GitHubAppOwner | null } }
 export interface InstallationView {
   installationId: number;
   account: InstallationAccount;
+  /** Its repositories are used: the account owns the App, or this Deployment approved it. */
   approved: boolean;
+  /** The account owns the App, as GitHub states both ids; it needs no approval. */
+  owner: boolean;
   suspended: boolean;
-  /** False when GitHub's installation detail shows it has not granted every read the App requests. */
-  permissionsAccepted: boolean;
 }
 export interface RepositoryChoice { id: number; fullName: string; defaultBranch: string; private: boolean }
 /** A repository GitHub confirmed through an approved installation. */
@@ -99,17 +102,16 @@ async function bodyOf(response: Response): Promise<unknown> {
 }
 
 /** https://docs.github.com/en/rest/apps/apps#get-an-installation-for-the-authenticated-app */
-function installationOf(value: unknown): { installationId: number; account: InstallationAccount; suspended: boolean; permissions: Record<string, unknown>; granted: boolean } {
+function installationOf(value: unknown): { installationId: number; account: InstallationAccount; suspended: boolean; permissions: Record<string, unknown>; selection: 'all' | 'selected' } {
   const account = isRecord(value) ? value.account : null;
   if (!isRecord(value) || !positiveId(value.id) || !isRecord(account) || !positiveId(account.id) || typeof account.login !== 'string'
     || (account.type !== 'User' && account.type !== 'Organization')) throw new GitHubAccessRefused('github_unavailable');
   return { installationId: value.id, account: { id: account.id, login: account.login, type: account.type }, suspended: value.suspended_at != null,
-    permissions: isRecord(value.permissions) ? value.permissions : {}, granted: isRecord(value.permissions) };
+    permissions: isRecord(value.permissions) ? value.permissions : {}, selection: value.repository_selection === 'all' ? 'all' : 'selected' };
 }
 
-/** An installation as an admin's list shows it: whether it granted the App's reads, not the grant itself. GitHub omitting the grant is not read as a refusal. */
-const viewOf = ({ installationId, account, suspended, permissions, granted }: ReturnType<typeof installationOf>) =>
-  ({ installationId, account, suspended, permissionsAccepted: !granted || Object.keys(GITHUB_APP_PERMISSIONS).every((name) => permissions[name] === 'read') });
+/** Whether an installation's account owns the App, decided by GitHub's numeric ids for both, never by name. */
+const ownsApp = (identity: Pick<GitHubAppIdentity, 'owner'>, account: InstallationAccount): boolean => identity.owner !== null && identity.owner.id === account.id;
 
 /** https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation */
 function repositoryOf(value: unknown): RepositoryChoice {
@@ -132,6 +134,10 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
     if (!privateKey || !clientId) throw new GitHubAccessRefused('app_not_configured');
     return githubAppAccess({ privateKey, clientId, fetchImpl: env.outbound, now });
   };
+  const identity = async (): Promise<GitHubAppIdentity> => {
+    try { return await app().identity(); }
+    catch (error) { if (error instanceof GitHubAppError) throw new GitHubAccessRefused(error.rateLimited ? 'rate_limited' : 'github_unavailable'); throw error; }
+  };
   const asApp = async (path: string, init: { method?: string; body?: unknown } = {}) => {
     try { return await app().app(path, { ...init, next: NEXT }); }
     catch (error) { if (error instanceof GitHubAppError) throw new GitHubAccessRefused('github_unavailable'); throw error; }
@@ -141,13 +147,25 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
     catch (error) { if (error instanceof GitHubAppError) throw new GitHubAccessRefused('github_unavailable'); throw error; }
   };
 
-  /** The installation as GitHub answers now, refused unless its account is approved here and it is not suspended. */
-  const approvedInstallation = async (installationId: number) => {
+  /** The installation as GitHub answers now, or null when GitHub holds no installation of this App by that id. */
+  const installationNow = async (installationId: number) => {
     const response = await asApp(`/app/installations/${installationId}`);
+    if (response.status === 404 && await rateLimitOf(response) === null) return null;
     if (response.status !== 200) throw await refusalOf(response, 'installation_unavailable');
     const installation = installationOf(await bodyOf(response));
     if (installation.installationId !== installationId) throw new GitHubAccessRefused('github_unavailable');
-    if (await approvedAccount(env.db, installation.account.id) === null) throw new GitHubAccessRefused('account_not_approved');
+    return installation;
+  };
+
+  /** Whether an account's installations are used: approved here, or the owner of the App as GitHub states it now. */
+  const trusted = async (account: InstallationAccount): Promise<boolean> =>
+    await approvedAccount(env.db, account.id) !== null || ownsApp(await identity(), account);
+
+  /** The installation as GitHub answers now, refused unless its account is trusted here and it is not suspended. */
+  const approvedInstallation = async (installationId: number) => {
+    const installation = await installationNow(installationId);
+    if (installation === null) throw new GitHubAccessRefused('installation_unavailable');
+    if (!await trusted(installation.account)) throw new GitHubAccessRefused('account_not_approved');
     if (installation.suspended) throw new GitHubAccessRefused('installation_unavailable');
     return installation;
   };
@@ -213,9 +231,7 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
      * only says whether one exists. https://docs.github.com/en/rest/apps/apps#list-installations-for-the-authenticated-app
      */
     async installations(page = 1): Promise<InstallationsPage> {
-      let identity: GitHubAppIdentity;
-      try { identity = await app().identity(); }
-      catch (error) { if (error instanceof GitHubAppError) throw new GitHubAccessRefused(error.rateLimited ? 'rate_limited' : 'github_unavailable'); throw error; }
+      const answered = await identity();
       const response = await asApp(`/app/installations?per_page=${GITHUB_PAGE_SIZE}&page=${page}`);
       if (response.status !== 200) throw await refusalOf(response, 'github_unavailable');
       const body = await bodyOf(response);
@@ -223,9 +239,12 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
       const accounts = await approvedAccounts(env.db);
       const approved = new Set(accounts.map(account => account.accountId));
       return {
-        installations: body.map(installationOf).map(installation => ({ ...viewOf(installation), approved: approved.has(installation.account.id) })),
+        installations: body.map(installationOf).map(({ installationId, account, suspended }) => {
+          const owner = ownsApp(answered, account);
+          return { installationId, account, suspended, owner, approved: owner || approved.has(account.id) };
+        }),
         accounts, page, more: /rel="next"/.test(response.headers.get('link') ?? '') && page < MAX_REPOSITORY_PAGE,
-        app: { slug: identity.slug, owner: identity.owner },
+        app: { slug: answered.slug, name: answered.name, owner: answered.owner },
       };
     },
     /** Approves the account that holds `installationId`, as GitHub names it now; the request names only the installation. */
@@ -236,6 +255,15 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
       return approveAccount(env.db, { accountId: account.id, login: account.login, type: account.type }, actor, at);
     },
     withdraw: (accountId: number) => withdrawAccount(env.db, accountId),
+    /** One installation as GitHub answers now, with whether its account is trusted here; for the setup address and an admin's return. */
+    async installation(installationId: number): Promise<{ view: InstallationView; selection: 'all' | 'selected'; app: GitHubAppIdentity } | null> {
+      const answered = await identity();
+      const installation = await installationNow(installationId);
+      if (installation === null) return null;
+      const owner = ownsApp(answered, installation.account);
+      const approved = owner || await approvedAccount(env.db, installation.account.id) !== null;
+      return { view: { installationId, account: installation.account, suspended: installation.suspended, owner, approved }, selection: installation.selection, app: answered };
+    },
     /** One page of an approved installation's repositories, read with a metadata-only token that never leaves here. */
     repositories: (installationId: number, page: number): Promise<{ repositories: RepositoryChoice[]; more: boolean }> =>
       used(scoped(installationId, 'discovery', undefined, async ({ token }) => {
@@ -257,5 +285,33 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
       scoped(connection.installationId, purpose, connection.repositoryId, (issued) => work({ ...issued, repository: issued.repository! })),
     /** Ends a token a `HandedOver` receiver could not deliver. */
     revoke,
+  };
+}
+
+/**
+ * The page GitHub returns a person to after they install the App or change its repositories: GitHub's answer for the
+ * installation it named, read with the App's key alone. It reads no storage and writes nothing: anyone can open the
+ * address with any number, so it can only repeat what GitHub states.
+ * https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url
+ */
+export function githubInstallationReader(env: Pick<ServerEnv, 'secrets' | 'outbound'>, now: () => number) {
+  return async (installationId: number): Promise<InstalledAnswer> => {
+    const privateKey = env.secrets.GITHUB_APP_PRIVATE_KEY;
+    const clientId = env.secrets.GITHUB_CLIENT_ID;
+    if (!privateKey || !clientId) return { state: 'unavailable', reason: 'This server does not hold the App’s key yet.' };
+    const access = githubAppAccess({ privateKey, clientId, fetchImpl: env.outbound, now });
+    try {
+      const identity = await access.identity();
+      const response = await access.app(`/app/installations/${installationId}`, { next: NEXT });
+      if (response.status === 404 && await rateLimitOf(response) === null) return { state: 'unknown' };
+      if (response.status !== 200) return { state: 'unavailable', reason: (await refusalOf(response, 'installation_unavailable')).message };
+      const installation = installationOf(await bodyOf(response));
+      if (installation.installationId !== installationId) return { state: 'unknown' };
+      return { state: 'installed', app: { slug: identity.slug, name: identity.name, owner: identity.owner }, account: installation.account,
+        owner: ownsApp(identity, installation.account), suspended: installation.suspended, selection: installation.selection };
+    } catch (error) {
+      if (error instanceof GitHubAppError || error instanceof GitHubAccessRefused) return { state: 'unavailable', reason: error.message };
+      throw error;
+    }
   };
 }

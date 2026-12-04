@@ -42,14 +42,14 @@ const RELEASES = {
   enabled: false, productionRefs: [], integrationRefs: [], packageMap: [], includeUnknown: false, maxLookups: 50,
   revision: null, updatedAt: null, updatedBy: null, repository: { url: REPOSITORY.url, branch: 'main' }, check: null, problem: null, building: false, unresolvedStates: 0,
 };
-/** The server's App installed by the operator's organization, approved here, and by a look-alike account never approved. */
+/** The server's App installed by the organization that owns it, used with no approval, and by a look-alike account never approved. */
 const INSTALLATIONS = {
   installations: [
-    { installationId: 41, account: { id: 9001, login: 'goondocks-co', type: 'Organization' }, approved: true, suspended: false, permissionsAccepted: true },
-    { installationId: 666, account: { id: 6660, login: 'go0ndocks-co', type: 'Organization' }, approved: false, suspended: false, permissionsAccepted: true },
+    { installationId: 41, account: { id: 9001, login: 'goondocks-co', type: 'Organization' }, approved: true, owner: true, suspended: false },
+    { installationId: 666, account: { id: 6660, login: 'go0ndocks-co', type: 'Organization' }, approved: false, owner: false, suspended: false },
   ],
-  accounts: [{ accountId: 9001, login: 'goondocks-co', type: 'Organization', approvedBy: ADA, approvedAt: NOW - HOUR }],
-  page: 1, more: true, app: { slug: 'myco-app', owner: { login: 'goondocks-co', type: 'Organization' } },
+  accounts: [],
+  page: 1, more: true, app: { slug: 'myco-app', name: 'Myco (app)', owner: { id: 9001, login: 'goondocks-co', type: 'Organization' } },
 };
 const CHOICES = { repositories: [{ id: 1296269, fullName: 'goondocks-co/myco', defaultBranch: 'main', private: true }], more: false };
 
@@ -426,7 +426,7 @@ describe('the repository', () => {
   it('shows what is connected, offers only approved installations, and approves an account by its installation', async () => {
     const { sent } = server(base({
       [`PUT ${api}/repository`]: () => Response.json({ repository: REPOSITORY, appConfigured: true }),
-      'POST /api/github-app/accounts': () => Response.json({ account: INSTALLATIONS.accounts[0] }),
+      'POST /api/github-app/accounts': () => Response.json({ account: { accountId: 6660, login: 'go0ndocks-co' }, connected: [] }),
     }));
     mount(`/p/${P}/settings`);
     const section = await waitFor(() => { const s = sectionOf('repository'); expect(s.textContent).toContain('goondocks-co/myco'); return s; });
@@ -436,6 +436,7 @@ describe('the repository', () => {
     const stranger = await within(dialog).findByText('Installed by an account this server has not approved: go0ndocks-co (an organization)');
     fireEvent.click(within(stranger.parentElement as HTMLElement).getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(sent).toEqual([{ method: 'POST', path: '/api/github-app/accounts', body: { installationId: 666 } }]));
+    expect(within(dialog).getByText('goondocks-co (an organization): owns the App')).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'Show the next accounts' })).toBeTruthy();
     fireEvent.click(await within(dialog).findByLabelText(/^Account(?::|$)/));
     expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['goondocks-co']);
@@ -458,6 +459,25 @@ describe('the repository', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByTestId('location').textContent).toBe(`/p/${P}/settings#repository`);
+  });
+
+  it('says why a Project with no repository did not connect by its remote, connects the one readable repository with one press, and names a remote connection', async () => {
+    let match: unknown = { state: 'unreadable', remotes: ['github.com/goondocks-co/other'] };
+    const { sent } = server(base({ [`${api}/repository`]: () => Response.json({ repository: null, appConfigured: true }),
+      [`${api}/repository/remote`]: () => Response.json({ match }),
+      [`PUT ${api}/repository`]: () => Response.json({ repository: { ...REPOSITORY, updatedBy: 'myco:remote' }, appConfigured: true }) }));
+    mount(`/p/${P}/settings`);
+    await screen.findByText(/^Its remote names github\.com\/goondocks-co\/other, which no installation of the App this server uses can read\./);
+    expect(within(sectionOf('repository')).queryByRole('button', { name: /^Connect goondocks/ })).toBeNull();
+    cleanup();
+    match = { state: 'readable', remote: 'github.com/goondocks-co/myco', installationId: 41, repositoryId: 1296269, fullName: 'goondocks-co/myco', defaultBranch: 'main' };
+    mount(`/p/${P}/settings`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect goondocks-co/myco' }));
+    await waitFor(() => expect(sent).toEqual([{ method: 'PUT', path: `${api}/repository`, body: { installationId: 41, repositoryId: 1296269, branch: 'main', revision: null } }]));
+    cleanup();
+    server(base({ [`${api}/repository`]: () => Response.json({ repository: { ...REPOSITORY, updatedBy: 'myco:remote' }, appConfigured: true }) }));
+    mount(`/p/${P}/settings`);
+    await waitFor(() => expect(sectionOf('repository').textContent).toContain('1 h ago by its remote'));
   });
 
   it('disconnects only from its menu, behind a confirm that keeps a refusal in view', async () => {

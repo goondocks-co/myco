@@ -40,7 +40,8 @@ describe('the manifest', () => {
     const manifest = manifestFor({ url: `${URL_}/`, name: await defaultAppName(`${URL_}/`), redirectUrl: 'http://127.0.0.1:4242/callback' });
     expect(manifest).toEqual({
       name: 'Myco (myco.example.co)', url: URL_, redirect_url: 'http://127.0.0.1:4242/callback',
-      callback_urls: [`${URL_}/auth/callback`], public: true, default_permissions: { contents: 'read', pull_requests: 'read', metadata: 'read' },
+      callback_urls: [`${URL_}/auth/callback`], setup_url: `${URL_}/auth/github-app/installed`, setup_on_update: true, public: true,
+      default_permissions: { contents: 'read', pull_requests: 'read', metadata: 'read' },
     });
     expect(manifestFor({ url: URL_, name: 'Team sign-in', redirectUrl: 'http://127.0.0.1:1/callback' }).name).toBe('Team sign-in');
   });
@@ -77,15 +78,15 @@ describe('the manifest', () => {
 });
 
 /** A fake GitHub: converts one code into one app, records every request. */
-function fakeGitHub(app: Partial<{ name: string; owner: { login: string } | null; pem: string | undefined }> = {}) {
+function fakeGitHub(app: Partial<{ name: string; owner: { login: string; id?: number; type?: string } | null; pem: string | undefined }> = {}) {
   const requests: { url: string; method: string }[] = [];
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     requests.push({ url, method: init?.method ?? 'GET' });
-    if (url === 'https://api.github.com/app') return Response.json({ ...APP_RESPONSE, client_id: 'Iv1.deadbeef' });
+    if (url === 'https://api.github.com/app') return Response.json({ ...APP_RESPONSE, client_id: 'Iv1.deadbeef', slug: 'myco-myco-example-co', owner: { id: 31337, login: 'goondocks-co', type: 'Organization' } });
     // https://docs.github.com/en/rest/apps/apps#create-a-github-app-from-a-manifest
     if (/\/app-manifests\/good\/conversions$/.test(url) && init?.method === 'POST') {
-      return Response.json({ id: 1, slug: 'myco-myco-example-co', name: 'Myco (myco.example.co)', html_url: 'https://github.com/apps/myco-myco-example-co', client_id: 'Iv1.deadbeef', client_secret: 's3cr3t', webhook_secret: 'w', pem: APP_PEM, owner: { login: 'goondocks-co' }, ...app }, { status: 201 });
+      return Response.json({ id: 1, slug: 'myco-myco-example-co', name: 'Myco (myco.example.co)', html_url: 'https://github.com/apps/myco-myco-example-co', client_id: 'Iv1.deadbeef', client_secret: 's3cr3t', webhook_secret: 'w', pem: APP_PEM, owner: { id: 31337, login: 'goondocks-co', type: 'Organization' }, ...app }, { status: 201 });
     }
     return new Response(null, { status: 404 });
   }) as typeof fetch;
@@ -96,7 +97,8 @@ describe('the conversion', () => {
   it('posts the code to GitHub and reads the credentials, retaining the downloaded key and discarding the webhook secret', async () => {
     const gh = fakeGitHub();
     const app = await convertManifestCode('good', gh.fetchImpl);
-    expect(app).toEqual({ clientId: 'Iv1.deadbeef', clientSecret: 's3cr3t', privateKeyPem: APP_PEM, slug: 'myco-myco-example-co', htmlUrl: 'https://github.com/apps/myco-myco-example-co', name: 'Myco (myco.example.co)', ownerLogin: 'goondocks-co' });
+    expect(app).toEqual({ clientId: 'Iv1.deadbeef', clientSecret: 's3cr3t', privateKeyPem: APP_PEM, slug: 'myco-myco-example-co', htmlUrl: 'https://github.com/apps/myco-myco-example-co', name: 'Myco (myco.example.co)', ownerLogin: 'goondocks-co',
+      owner: { id: 31337, login: 'goondocks-co', type: 'Organization' } });
     expect(gh.requests).toEqual([{ url: 'https://api.github.com/app-manifests/good/conversions', method: 'POST' }]);
     await expect(convertManifestCode('stale', gh.fetchImpl)).rejects.toThrow(RegistrationRefused);
     expect(await convertManifestCode('good', fakeGitHub({ pem: undefined }).fetchImpl)).toMatchObject({ clientId: 'Iv1.deadbeef', clientSecret: 's3cr3t' });
@@ -214,6 +216,9 @@ describe('the whole flow on a loopback listener', () => {
     expect(form.status).toBe(200);
     expect(html).toContain('organizations/goondocks-co/settings/apps/new');
     expect(back.status).toBe(200);
+    const installPage = await back.text();
+    expect(installPage).toContain('href="https://github.com/apps/myco-myco-example-co/installations/new/permissions?target_id=31337"');
+    expect(installPage).toContain('choose Only select repositories');
     expect(logs.join('\n')).toContain('The link is single-use. Run the command again for a new one.');
     browser.resolve(false);
     const result = await pending;
@@ -226,6 +231,7 @@ describe('the whole flow on a loopback listener', () => {
     expect(JSON.parse(readFileSync(join(home, 'server', 'cloudflare', 'record.json'), 'utf8'))).toMatchObject({ versionId: 'new-version', fleet: 3 });
     expect(logs.join('\n')).not.toContain('s3cr3t');
     expect(logs.join('\n')).toContain('owned by goondocks-co');
+    expect(logs.join('\n')).toContain('Next: install the App on goondocks-co (an organization): https://github.com/apps/myco-myco-example-co/installations/new/permissions?target_id=31337');
     expect(logs.join('\n')).not.toContain(pageUrl);
   });
 
@@ -252,6 +258,7 @@ describe('the whole flow on a loopback listener', () => {
     };
     calls = [];
     const foreign = await drive({ org: 'goondocks-co', app: { owner: { login: 'someone-else' } } });
+    expect(await foreign.back.text()).not.toContain('installations/new');
     expect({ status: foreign.back.status, refused: foreign.outcome instanceof RegistrationRefused, installs: calls.length, forward: foreign.logs.some((l) => /127\.0\.0\.1:(\d+)\/[^]*ssh -L \1:127\.0\.0\.1:\1 /.test(l)) }).toEqual({ status: 200, refused: true, installs: 0, forward: true });
     expect(existsSync(join(home, 'server', 'cloudflare', 'sign-in-pending.json'))).toBe(false);
     const renamed = await drive({ app: { name: 'Myco sign-in (edited)' } });

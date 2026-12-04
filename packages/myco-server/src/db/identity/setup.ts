@@ -3,6 +3,7 @@ import { SETUP_OUTPUT_EVENT_INDEX, SETUP_OUTPUT_EVENT_WHERE } from '../schema-v7
 import { producedSql } from '../runs/run-output.js';
 import { read, readSet } from '../index.js';
 import { repositoriesNeeded } from '../../read/repository-requirements.js';
+import { connectedProjects } from '../github-app/project-repositories.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { deploymentOwnerSql, linkedHumanAdminSql } from './ownership-policy.js';
 import type { RelationalStore, ServerEnv } from '../../core/adapters.js';
@@ -21,6 +22,8 @@ export interface SetupObservations {
   repositoriesOverflow?: boolean;
   repositoriesNeeded?: Array<{ projectId: string; codeMap?: boolean }>;
   machines: { signedIn: number };
+  /** Live Projects connected to a repository; null for a member, who does not set repository access up. */
+  repositoriesConnected: number | null;
   /** Admins count live projects; a member's own first project is evidenced by live capture (zero or one). */
   projects: number;
   liveCapture: boolean;
@@ -44,7 +47,9 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, now
   const produced = outputs?.[0] as { produced: number } | undefined;
   if (scope.all && produced === undefined) throw new Error('Setup work observation unavailable');
   const repositoryRequirements = scope.all ? await repositoriesNeeded(env, { all: true }) : { projects: [], overflow: false };
+  const repositoriesConnected = scope.all ? (await connectedProjects(env.db, 0)).total : null;
   return {
+    repositoriesConnected,
     repositoriesNeeded: repositoryRequirements.projects,
     ...(repositoryRequirements.overflow ? { repositoriesOverflow: true } : {}),
     machines: { signedIn: row.signed_in }, projects: scope.all ? row.projects : Number(row.live_capture === 1), liveCapture: row.live_capture === 1,

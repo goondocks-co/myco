@@ -21,10 +21,9 @@ import { LOCAL_OWNER_NEXT } from '@goondocks/myco-shared/setup-guidance';
  * may sign in.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { GITHUB_APP_PERMISSIONS, type GitHubAppIdentity } from '@goondocks/myco-shared/github-app';
-import { GitHubAppError } from '@goondocks/myco-shared/github-api';
-import { APP_NAME_MAX, appSlugOf, defaultAppName as appNameFor, findAppBySlug, keyImportCommand, knownFromKey } from '@goondocks/myco-shared/github-app-setup';
-import { normalizeAppKey, proveAppKey, repositoryAccessSteps, type AppFinding } from './github-app-key.js';
+import { GITHUB_APP_PERMISSIONS, ownerOf, type GitHubAppIdentity, type GitHubAppOwner } from '@goondocks/myco-shared/github-app';
+import { APP_NAME_MAX, defaultAppName as appNameFor, GITHUB_APP_INSTALLED_PATH, githubAppPages, INSTALL_WORDS, keyImportCommand, ownerWords } from '@goondocks/myco-shared/github-app-setup';
+import { installStep, keyImportStep, normalizeAppKey, proveAppKey } from './github-app-key.js';
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { isIP } from 'node:net';
@@ -57,6 +56,8 @@ export interface GitHubAppManifest {
   url: string;
   redirect_url: string;
   callback_urls: string[];
+  setup_url: string;
+  setup_on_update: true;
   public: true;
   default_permissions: typeof GITHUB_APP_PERMISSIONS;
 }
@@ -71,6 +72,8 @@ export interface RegisteredApp {
   htmlUrl: string;
   name: string;
   ownerLogin: string | null;
+  /** The owning account as GitHub's conversion named it, by numeric id; null when GitHub named none or the App was supplied by hand. */
+  owner?: GitHubAppOwner | null;
 }
 
 export type SignInTarget =
@@ -129,8 +132,10 @@ function isLoopbackHost(host: string): boolean {
 }
 
 /**
- * Public sign-in and read-only repository access. The manifest names no webhook: GitHub requires a delivery URL
- * with any webhook setting, and an app registered without one delivers none.
+ * Public sign-in and read-only repository access. GitHub returns a person to the setup address after they install the
+ * App or change its repositories. The manifest names no webhook: GitHub requires a delivery URL with any webhook
+ * setting, and an app registered without one delivers none.
+ * https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest
  */
 export function manifestFor(opts: { url: string; name: string; redirectUrl: string }): GitHubAppManifest {
   const origin = new URL(opts.url).origin;
@@ -139,6 +144,8 @@ export function manifestFor(opts: { url: string; name: string; redirectUrl: stri
     url: origin,
     redirect_url: opts.redirectUrl,
     callback_urls: [`${origin}/auth/callback`],
+    setup_url: `${origin}${GITHUB_APP_INSTALLED_PATH}`,
+    setup_on_update: true,
     public: true,
     default_permissions: GITHUB_APP_PERMISSIONS,
   };
@@ -154,24 +161,39 @@ export function manifestFormAction(org: string | undefined, state: string): stri
 }
 
 const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const PAGE_HEAD = '<body style="font-family:system-ui;margin:3rem auto;max-width:36rem;line-height:1.5">';
 
-/** The page the browser opens: one form, one button, submitted on load. */
+/** The page the browser opens: what the App may do, and one form whose button sends the manifest to GitHub. */
 export function manifestPage(manifest: GitHubAppManifest, action: string): string {
   return [
-    '<!doctype html><meta charset="utf-8"><title>Register the Myco sign-in app</title>',
-    '<body style="font-family:system-ui;margin:3rem auto;max-width:36rem;line-height:1.5">',
-    `<h1>Register the sign-in app for ${escapeHtml(manifest.url)}</h1>`,
-    '<p>GitHub will show the app it is about to create. Confirm it there; this page then finishes on its own.</p>',
+    '<!doctype html><meta charset="utf-8"><title>Register Myco’s GitHub App</title>', PAGE_HEAD,
+    `<h1>Register the GitHub App for ${escapeHtml(manifest.url)}</h1>`,
+    '<p>Myco signs people in with this App, and reads repositories through it.</p>',
+    `<p>${escapeHtml(INSTALL_WORDS.reads)} It reads a repository only once it is installed on that repository’s account, which comes next.</p>`,
+    '<p>GitHub shows the App it is about to create. Confirm it there.</p>',
     `<form method="post" action="${escapeHtml(action)}">`,
     `<input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}">`,
-    '<button type="submit">Create GitHub App</button></form>',
-    '<script>document.forms[0].submit()</script>',
+    '<button type="submit">Create the App on GitHub</button></form>',
+  ].join('\n');
+}
+
+/** The page GitHub's registration returns to: the App exists, and the next page is GitHub's install page for its owner. */
+export function installPage(app: Pick<RegisteredApp, 'name' | 'slug' | 'owner'>): string {
+  const owner = app.owner ?? null;
+  const install = githubAppPages(app.slug, owner).install;
+  return [
+    `<!doctype html><meta charset="utf-8"><title>${escapeHtml(app.name)} is registered</title>`, PAGE_HEAD,
+    `<h1>${escapeHtml(app.name)} is registered</h1>`,
+    `<p>Next, install it${owner === null ? '' : ` on ${escapeHtml(ownerWords(owner))}`} so Myco can read the repositories your Projects use.</p>`,
+    `<p>${escapeHtml(INSTALL_WORDS.reads)}</p>`,
+    `<p><strong>${escapeHtml(INSTALL_WORDS.choose)}</strong></p>`,
+    `<p><a href="${escapeHtml(install)}">Install ${escapeHtml(app.name)}${owner === null ? '' : ` on ${escapeHtml(owner.login)}`}</a></p>`,
   ].join('\n');
 }
 
 /** GitHub drops a submitted registration when it first asks the person to confirm who they are. */
 const MANIFEST_LOST = 'If GitHub asks you to confirm your identity and then shows an empty "Create GitHub App" form, it dropped the registration: run the command again and it goes through.';
-const DONE_PAGE = '<!doctype html><meta charset="utf-8"><title>Received</title><body style="font-family:system-ui;margin:3rem auto;max-width:36rem"><h1>Received.</h1><p>Return to the terminal; it reports what GitHub answered and installs the credentials.</p>';
+const RETURN_PAGE = '<!doctype html><meta charset="utf-8"><title>Return to the terminal</title><body style="font-family:system-ui;margin:3rem auto;max-width:36rem"><h1>Return to the terminal.</h1><p>It reports what GitHub answered.</p>';
 const NOT_FOUND_PAGE = '<!doctype html><meta charset="utf-8"><title>Not found</title>';
 const OPENED_ONCE_PAGE = '<!doctype html><meta charset="utf-8"><title>Already opened</title><body style="font-family:system-ui;margin:3rem auto;max-width:36rem"><h1>This page was already opened once.</h1><p>Run the command again for a fresh one.</p>';
 
@@ -183,11 +205,14 @@ export async function convertManifestCode(code: string, fetchImpl: typeof fetch 
     headers: { accept: 'application/vnd.github+json', 'content-type': 'application/json', 'x-github-api-version': '2022-11-28' },
   });
   if (res.status !== 201) throw new RegistrationRefused(`GitHub did not convert the registration (HTTP ${res.status})`);
-  const body = await res.json().catch(() => { throw new RegistrationRefused('GitHub returned invalid registration JSON; no credentials were installed. Run myco server github-app again.'); }) as { client_id?: unknown; client_secret?: unknown; slug?: unknown; html_url?: unknown; name?: unknown; pem?: unknown; owner?: { login?: unknown } | null } | null;
+  const body = await res.json().catch(() => { throw new RegistrationRefused('GitHub returned invalid registration JSON; no credentials were installed. Run myco server github-app again.'); }) as { client_id?: unknown; client_secret?: unknown; slug?: unknown; html_url?: unknown; name?: unknown; pem?: unknown; owner?: unknown } | null;
   if (body === null || typeof body !== 'object' || typeof body.client_id !== 'string' || typeof body.client_secret !== 'string' || typeof body.slug !== 'string' || typeof body.html_url !== 'string' || typeof body.name !== 'string') {
     throw new RegistrationRefused('GitHub answered the registration without the app credentials');
   }
-  return { clientId: body.client_id, clientSecret: body.client_secret, privateKeyPem: typeof body.pem === 'string' ? body.pem : undefined, slug: body.slug, htmlUrl: body.html_url, name: body.name, ownerLogin: typeof body.owner?.login === 'string' ? body.owner.login : null };
+  const owner = ownerOf(body.owner);
+  const login = body.owner !== null && typeof body.owner === 'object' ? Reflect.get(body.owner, 'login') : undefined;
+  return { clientId: body.client_id, clientSecret: body.client_secret, privateKeyPem: typeof body.pem === 'string' ? body.pem : undefined, slug: body.slug, htmlUrl: body.html_url, name: body.name,
+    ownerLogin: owner?.login ?? (typeof login === 'string' ? login : null), owner };
 }
 
 /** Install infrastructure App credentials through the target's protected writer. */
@@ -295,6 +320,7 @@ function readSignInPending(target: SignInTarget, url?: string): PendingSignIn | 
     const pending = value as PendingSignIn;
     if (!['clientId', 'clientSecret', 'slug', 'htmlUrl', 'name', 'url'].every((key) => typeof Reflect.get(pending, key) === 'string')
       || !Number.isFinite(pending.at) || !(pending.ownerLogin === null || typeof pending.ownerLogin === 'string')
+      || !(pending.owner === undefined || pending.owner === null || ownerOf(pending.owner) !== null)
       || !(pending.installed === undefined || typeof pending.installed === 'boolean')) throw new Error('invalid pending registration');
     validateCredentials(pending);
     if (pending.privateKey !== undefined && (typeof pending.privateKey !== 'string' || !/^[A-Za-z0-9+/]+=*$/.test(pending.privateKey))) throw new Error('invalid pending App key');
@@ -567,11 +593,15 @@ async function registerWithInstaller(options: RegisterOptions, install: (app: Si
         }
         callbackTaken = true;
         clearTimeout(timer);
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-        res.end(DONE_PAGE);
         convertManifestCode(code, fetchImpl).then((converted) => {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(ownedAsAsked(options, converted) ? installPage(converted) : RETURN_PAGE);
           finish(null, converted);
-        }).catch((err: unknown) => finish(err instanceof Error ? err : new Error(String(err))));
+        }).catch((err: unknown) => {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(RETURN_PAGE);
+          finish(err instanceof Error ? err : new Error(String(err)));
+        });
         return;
       }
       res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
@@ -628,8 +658,12 @@ function recordSignInUrl(options: RegisterOptions): void {
   }
 }
 
+/** Whether GitHub registered the App under the organization the operator named, or under their own account when they named none. */
+const ownedAsAsked = (options: Pick<RegisterOptions, 'org'>, app: Pick<RegisteredApp, 'ownerLogin'>): boolean =>
+  options.org === undefined || app.ownerLogin?.toLowerCase() === options.org.toLowerCase();
+
 function assertRegistrationOwner(options: RegisterOptions, app: RegisteredApp, pending: boolean): void {
-  if (options.org === undefined || app.ownerLogin?.toLowerCase() === options.org.toLowerCase()) return;
+  if (ownedAsAsked(options, app)) return;
   const reason = `GitHub answered with an app owned by ${app.ownerLogin ?? 'an unknown account'}, not ${options.org}`;
   if (pending) throw pendingRefusal(options.target, reason);
   throw new RegistrationRefused(`${reason}. Delete the unwanted app at ${app.htmlUrl}, then run myco server github-app --target ${options.target.kind} --url ${options.url} --org ${options.org} again.`);
@@ -650,32 +684,16 @@ async function finishRepositoryAccess(options: RegisterOptions, app: RegisteredA
       fetchImpl: options.fetchImpl ?? fetch, install: (privateKey) => install({ clientId: app.clientId, clientSecret: app.clientSecret, privateKey }) });
     if (identity !== null) {
       log('GitHub App key installed.');
-      repositoryAccessSteps(log, { target: options.target.kind, origin, finding: { app: knownFromKey(identity) }, keyInstalled: true });
+      installStep(log, { slug: identity.slug, owner: identity.owner });
       return 'installed';
     }
-    log('Sign-in credentials installed. Repository access still needs setup: no App private key was supplied.');
+    log('Sign-in credentials installed. Repository access still needs the App’s private key: GitHub’s registration answer carried none.');
   } catch (error) {
-    log(`Sign-in credentials installed. Repository access still needs setup. ${error instanceof Error ? error.message : 'App key setup failed.'}`);
+    log(`Sign-in credentials installed. Repository access still needs the App’s private key. ${error instanceof Error ? error.message : 'App key setup failed.'}`);
   }
   log(`To resume a pending key import, run myco server github-app --target ${options.target.kind} --url ${origin} again.`);
-  const known = app.slug === '' ? undefined : { slug: app.slug, name: app.name };
-  repositoryAccessSteps(log, { target: options.target.kind, origin, finding: await findApp(options, app.clientId, known), keyInstalled: false });
+  keyImportStep(log, { target: options.target.kind, origin });
   return 'instructions';
-}
-
-/**
- * The App GitHub's public page shows at its slug (registration's, or the one this Deployment's address implies), kept
- * only when its Client ID is this Deployment's; otherwise what is known of it, and why GitHub said nothing more.
- */
-async function findApp(options: RegisterOptions, clientId: string, registered?: { slug: string; name: string }): Promise<AppFinding> {
-  const expectedName = registered?.name ?? await defaultAppName(options.url);
-  try {
-    const app = await findAppBySlug(options.fetchImpl ?? fetch, registered?.slug ?? appSlugOf(expectedName), clientId);
-    return app === null ? { app: null, expectedName, clientId, lookupError: null } : { app };
-  } catch (error) {
-    if (!(error instanceof GitHubAppError)) throw error;
-    return { app: null, expectedName, clientId, lookupError: error.message };
-  }
 }
 
 async function extendApp(options: RegisterOptions, clientId: string, install: (key: string) => Promise<void>): Promise<RegistrationResult> {
@@ -684,13 +702,16 @@ async function extendApp(options: RegisterOptions, clientId: string, install: (k
   const log = options.log ?? (() => undefined);
   const identity = await importAppKey({ file: `${signInPendingPath(options.target)}.key`, target: options.target.kind, clientId, url: origin,
     pem: await readPrivateKey(options), fetchImpl: options.fetchImpl ?? fetch, install });
-  const finding: AppFinding = identity === null ? await findApp(options, clientId) : { app: knownFromKey(identity) };
-  if (identity !== null) log('GitHub App key installed. Sign-in credentials were preserved.');
-  repositoryAccessSteps(log, { target: options.target.kind, origin, finding, keyInstalled: identity !== null });
-  const app = finding.app;
+  if (identity !== null) {
+    log('GitHub App key installed. Sign-in credentials were preserved.');
+    installStep(log, { slug: identity.slug, owner: identity.owner });
+  } else {
+    log(`This server already signs in with App client ${clientId}; nothing was changed.`);
+    keyImportStep(log, { target: options.target.kind, origin });
+  }
   return {
-    app: { clientId, slug: app?.slug ?? '', name: app?.name ?? 'Existing GitHub App', ownerLogin: app?.owner?.login ?? null,
-      htmlUrl: app === null ? 'https://github.com/settings/apps' : `https://github.com/apps/${app.slug}` },
+    app: { clientId, slug: identity?.slug ?? '', name: identity?.name ?? 'Existing GitHub App', ownerLogin: identity?.owner?.login ?? null,
+      htmlUrl: identity === null ? 'https://github.com/settings/apps' : `https://github.com/apps/${identity.slug}` },
     callbackUrl: `${origin}/auth/callback`, verified: { ok: false, notChecked: true, reason: 'Sign-in credentials were unchanged; no sign-in installation was performed.' }, repositoryAccess: identity === null ? 'instructions' : 'installed',
   };
 }

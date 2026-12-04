@@ -13,6 +13,7 @@ import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
 import { parseJsonObject, badRequest } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
 import { ContextTimings, withContextServerTiming } from './core/context-timing.js';
+import { githubInstallationReader } from './core/github-app.js';
 import { runControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
 import type { ErrorClassifier, OutboundFetch, ServerEnv } from './core/adapters.js';
@@ -405,7 +406,7 @@ export function createServer(deps: ServerDeps) {
       }
       if (matched.route.auth === 'auth') {
         if (!protocolAdmitted(matched.route, 'public')) return unauthorized();
-        return matched.route.handler(request, { config, fetchImpl: deps.fetchImpl, now, origin: url.origin, deploymentId });
+        return matched.route.handler(request, { config, fetchImpl: deps.fetchImpl, now, origin: url.origin, deploymentId, githubInstallation: githubInstallationReader(env, () => now) });
       }
       const session = presented === null ? null : await verifySession(config.sessionSecret, presented, now, deploymentId);
       if (session === null) return anonymous();

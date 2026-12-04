@@ -1,7 +1,8 @@
 import type { OwnerContext } from '../context.js';
 import type { ServerEnv } from '../core/adapters.js';
 import { GitHubAccessRefused, githubAppProjects, MAX_REPOSITORY_PAGE } from '../core/github-app.js';
-import { githubAppSetup, repositorySuggestions } from '../core/github-app-setup.js';
+import { connectByRemote } from '../core/github-app-connect.js';
+import { githubAppSetup } from '../core/github-app-setup.js';
 import { badRequest, ok, readJsonObject } from './scope.js';
 
 const NO_STORE = { 'cache-control': 'no-store' };
@@ -23,9 +24,12 @@ export async function handleGitHubApp(env: ServerEnv, ctx: OwnerContext): Promis
   return Response.json(await githubAppSetup(env, ctx.now), { headers: NO_STORE });
 }
 
-/** A repository proposed for each Project with none, by equal name across approved installations; nothing is connected. */
-export async function handleRepositorySuggestions(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  try { return Response.json(await repositorySuggestions(env, ctx.now), { headers: NO_STORE }); }
+/**
+ * Connects every Project with no repository whose recorded remote names exactly one repository a usable installation
+ * reads, as GitHub answers now; the dashboard asks this when GitHub returns a person after an installation.
+ */
+export async function handleConnectByRemote(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
+  try { return ok({ connected: await connectByRemote(env, ctx.now, 'all') }); }
   catch (error) { return githubRefusal(error); }
 }
 
@@ -47,13 +51,23 @@ export async function handleGitHubAppRepositories(env: ServerEnv, ctx: OwnerCont
   catch (error) { return githubRefusal(error); }
 }
 
-/** Approves the GitHub account that holds an installation; GitHub names the account, never the request. */
+/**
+ * Approves the GitHub account that holds an installation; GitHub names the account, never the request. Its
+ * installation is then usable, so Projects whose remote it reads are connected; when that cannot be asked of GitHub
+ * now, the approval stands and `notConnected` says why.
+ */
 export async function handleApproveGitHubAccount(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
   const body = await readJsonObject(ctx.request);
   const installationId = positiveId(body?.installationId);
   if (installationId === null) return badRequest('Nothing was approved: send { installationId } with GitHub’s numeric installation id.');
-  try { return ok({ account: await githubAppProjects(env, () => ctx.now).approve(installationId, ctx.member.id, ctx.now) }); }
+  let account;
+  try { account = await githubAppProjects(env, () => ctx.now).approve(installationId, ctx.member.id, ctx.now); }
   catch (error) { return githubRefusal(error); }
+  try { return ok({ account, connected: await connectByRemote(env, ctx.now, 'all') }); }
+  catch (error) {
+    if (!(error instanceof GitHubAccessRefused)) throw error;
+    return ok({ account, connected: [], notConnected: error.message });
+  }
 }
 
 /** Withdraws an account's approval; its installations are no longer offered, saved or minted for. */

@@ -134,49 +134,46 @@ A home holding `server/` or a Cloudflare operator record refuses purge unless yo
 
 ## Set up repository access
 
-Dashboard **Settings → Connections → GitHub** carries the whole setup as a checklist. Each step is read live from GitHub and this server when the page opens and when you press **Test**; nothing is marked done by hand. It names this server's App and its owner, links straight to the App's own pages, and shows the one command that needs the operator's machine with this Deployment's target and address filled in:
+Repository access is part of registering the App. `myco setup`, or `myco server github-app --target local|cloudflare --url <address>` on a server with no sign-in yet, registers the App for the account or organization you choose, with read-only repository Contents, Pull requests and Metadata, its private key, and this server's setup address (`<address>/auth/github-app/installed`). Before GitHub's create page, Myco's own page says what the App may read. After GitHub creates it, Myco's next page says what to choose on the install page and links straight to GitHub's install page for the owner you chose:
 
-1. **Sign-in is configured.** This server holds the App's Client ID and secret; the step does not run a sign-in itself.
-2. **The App requests read-only repository permissions.** The step names each missing permission and links to the App's permissions page: set repository Contents, Pull requests and Metadata to Read-only and save; leave account permissions and the callback URL unchanged. GitHub then asks each account the App is installed on to accept the change. An App installed nowhere yet has nothing to accept. The step reflects what the App requests; an installation that has not accepted them is named under the next step, when GitHub's installation detail says so.
-3. **The private key is imported.** On the App's settings page, generate a private key. GitHub moves its settings pages: look for the App's private keys, today under Credentials → Key pairs → New key. GitHub downloads a `.pem` file; import it with the command the step shows, for example:
+1. **Install it.** On GitHub's install page choose **Only select repositories**, pick the repositories your Projects use, and press **Install**. The terminal prints the same link.
+2. **GitHub returns you to Myco.** The setup address states what GitHub says now of that installation, read with the App's key: the account, which repositories it can read, and whether it needs an administrator's approval. Opening the address proves nothing by itself and changes nothing. Its link opens **Settings → Repositories**, which connects Projects for the installation (below).
 
-   ```sh
-   myco server github-app --target cloudflare --url https://myco.example.com --private-key-file <downloaded.pem>
-   # A native server is stopped around the import:
-   myco server uninstall --target local
-   myco server github-app --target local --url http://127.0.0.1:8787 --private-key-file <downloaded.pem>
-   myco server install --target local
-   ```
+The account that owns the App needs no approval: the server compares GitHub's numeric ids for the App's owner and the installation's account, never names. Any other account that installs the public App is used only once an administrator presses **Approve** for it in **Settings → Repositories**.
 
-4. **Installed on an account.** Install the App, from the step's link, on each account that owns repositories code tasks should read, choosing **Only select repositories**. An organization is its own account and needs its own installation, even when the App belongs to your personal account; an organization owner may need to approve it. Sign-in works without any installation, so working sign-in does not show the App is installed. If GitHub does not offer the organization, the App is limited to its owner's account: make it public under the App's **Advanced** settings.
-5. **Approved here.** The App is public so anyone can sign in with it, which also means anyone can install it. The step lists installations by accounts this server has not approved, each with **Approve**. Approve only accounts you own or trust.
-6. **A Project reads its repository.** Connect a repository to a Project (below). The section says "Repository access is set up" only once GitHub lets the App read a connected Project's repository. It tries at most three connected Projects, most recently connected first. When none of those can be read and others were not tried, it says access could not be confirmed for the Projects checked, names them, and how to check another: open that Project's Settings → Repository and save its repository again, which checks it with GitHub. Otherwise it says how many steps remain and which is next.
+**Settings → Repositories → GitHub** carries a live checklist: the App is registered and the server holds its key; it is installed on an account whose repositories are used; a Project reads its repository. Each step is read from GitHub when the page opens and when you press **Test**; nothing is marked done by hand. A step that cannot be done yet says what it waits for. The section says "Repository access is set up" only once GitHub lets the App read a connected Project's repository; it tries at most three connected Projects, most recently connected first. A rate limit on GitHub's side reads as "GitHub's rate limit was reached; try again after …", never as a rejected key.
 
-A rate limit on GitHub's side reads as "GitHub's rate limit was reached; try again after …", never as a rejected key.
+### A Project connects to its repository by its remote
 
-GitHub may ask you to confirm access (your password, passkey or two-factor code) before it opens an App's settings; confirm, and the page opens.
+A Project records the git remote its machine joined from, and that names one repository exactly. When a usable installation of the App (the owner's, or an approved account's) reads exactly that repository, the Project is connected to it with its default branch, with no one choosing:
 
-Before the key is imported, the server identifies its App by the name registration gives it, derived from the server's address, and GitHub's public page for that App, kept only when its Client ID matches this server's. An App renamed on GitHub, or a server reached only at a loopback address, is not identified until the key is imported: the section then names the expected App name and Client ID and links to your Apps and your organizations.
+- when a machine's join first creates the Project;
+- when an administrator approves an account;
+- when GitHub returns a person to **Settings → Repositories** after an installation or a change to its repositories, and when an administrator presses **Connect Projects by their remotes** there.
 
-`myco server github-app --target local|cloudflare --url <address>` on an already configured server prints the same steps in the terminal: the App's name and owner, direct links, the exact import command and, after a successful import, the steps that remain (install, connect). For an organization-owned App, go to the organization’s page → **Settings** → **Developer settings** → **GitHub Apps**. For a personal App, start in the owner’s personal **Settings**. To install or rotate a sign-in pair, explicitly use `--existing --client-id <id> --client-secret-stdin`; this installs the supplied pair even when sign-in is already configured. Fresh registration and explicit credential installation finish sign-in before attempting repository-key setup. An absent, invalid or unverifiable key leaves sign-in installed and prints the command to finish repository access.
+Each connection goes through the same writer as a hand-made one, which confirms it with GitHub before it is saved; a repository of the same name under another owner never matches. A Project whose remote names no readable repository is not connected: its **Settings → Repository** says why (no GitHub remote, no installation reads it, its remotes name more than one readable repository, or an installation holds more than the 500 repositories read at once) and offers **Connect** when the one repository is readable.
 
-Piped PEM input uses `--private-key-stdin`; key bytes never belong in command arguments. The command signs an App JWT with the existing Client ID and checks `GET /app` for matching identity and all three reads before storing anything. A wrong key or missing permission leaves sign-in untouched. An interrupted or unacknowledged write can be replayed by rerunning without a key input; an unfinished import remains in the private operator journal until completion or `--discard-pending`. Remove the downloaded PEM after the dashboard shows the key step done; the command leaves it on disk and names its path. After verifying a rotated key, delete the old key in GitHub.
+A person can still connect or disconnect a Project by hand: open its **Settings → Repository** and press **Connect repository**. The dialog lists every installation of the App; an installation by an account this server has not approved has **Approve**. Choose an account, one of its installation's repositories and the branch, then **Save repository**. A Project disconnected by hand stays disconnected until one of the events above connects it again.
+
+The GitHub App section lists the approved accounts; **Remove approval** stops new tokens for that account's installations. The owner's installations need no approval and cannot lose it. Release tracking reads the same connected repository; it has no repository or token of its own.
+
+### The App's private key
+
+Registration installs the key GitHub's registration answer carries. To install a new key, after a rotation or a restore, generate one in the App's settings on GitHub (today under Credentials → Key pairs) and import it:
+
+```sh
+myco server github-app --target cloudflare --url https://myco.example.com --private-key-file <downloaded.pem>
+# A native server is stopped around the import:
+myco server uninstall --target local
+myco server github-app --target local --url http://127.0.0.1:8787 --private-key-file <downloaded.pem>
+myco server install --target local
+```
+
+Piped PEM input uses `--private-key-stdin`; key bytes never belong in command arguments. The command signs an App JWT with the existing Client ID and checks `GET /app` for matching identity and all three reads before storing anything. A wrong key leaves sign-in untouched. An interrupted or unacknowledged write can be replayed by rerunning without a key input; an unfinished import remains in the private operator journal until completion or `--discard-pending`. Remove the downloaded PEM once the dashboard shows the key step done; the command leaves it on disk and names its path. After verifying a rotated key, delete the old key in GitHub. To install or rotate a sign-in pair, explicitly use `--existing --client-id <id> --client-secret-stdin`.
 
 Cloudflare stores `GITHUB_APP_PRIVATE_KEY` as a Worker secret, installed through the existing secret-bulk stdin route. Native stores the same single-line base64 PKCS#8 value in owner-only `server/local/secrets.env`; its private `.bak` can retain the prior key after rotation. An interrupted command holds the key only in its protected pending journal (0600 inside the target’s 0700 directory). No key is stored in the database or sent to members or runners. A native runner sharing the server’s OS user can read that user’s secret files; use separate OS users when that boundary is needed.
 
 The App key is replaceable, not recovery material: backups do not require it, and restore ignores it if present in `--secrets-from`. After restore, generate a new key in GitHub and run the import again. Sign-in, capture and everything that does not read a repository work without the key; code tasks and release checks wait, and the dashboard names the command that sets it up.
-
-### Connect a Project's repository
-
-Myco reads Project repositories only through this Deployment's App. Nothing else gives it repository access: there is no per-Project token and no other Git host.
-
-1. In the dashboard, open the Project's **Settings → Repository** and press **Connect repository**. The dialog lists every installation of the App. An installation by an account this server has not approved is shown as "Installed by an account this server has not approved", with its login and whether it is an organization or a personal account, and an **Approve** action.
-2. Choose an approved account, then one of the repositories its installation selected, and the branch. **Save repository**. The server confirms the choice with GitHub before storing it, by GitHub's numeric repository and installation ids.
-3. When the App is installed nowhere, or the repository is not listed, the dialog links to the App's install page and to the chosen account's installation settings in GitHub. Install it or add the repository there, return, and press **Refresh GitHub access**.
-
-**Find repositories for my Projects**, in the GitHub App section, proposes for each Project with no repository the one repository, across approved accounts' installations, whose name equals the Project's (ignoring case), with its default branch. A Project with no such repository, or more than one, gets no proposal. Up to five pages (500 repositories) of each approved account, on the first page of installations, are searched; when that does not cover everything, nothing is proposed, and each Project with a same-named repository seen reads "Not every repository could be checked; connect this one by hand from its Settings → Repository." Nothing is connected until you press **Connect** on a row or **Connect all**; each connection is saved and checked with GitHub exactly as the dialog saves it.
-
-The GitHub App section lists the approved accounts; **Remove approval** stops new tokens for that account's installations. Release tracking reads the same connected repository; it has no repository or token of its own.
 
 Updating to the release that brings this removes every per-Project token and connection and drops release tracking's own repository. Before updating, note each Project's repository and branch, and turn **Work on its own** off. Between the schema change and the new server going live, the previous server answers repository and release settings, code-task starts, member capture delivery and runner claims with "unavailable, retry later" (members keep their capture and deliver it afterwards), its release checks and scheduled code work fail on each wake, and sign-in keeps working. Finish the update so the new server goes live, then connect each Project again. A key a previous server saved under a retired name during that window is removed by the new server's own housekeeping.
 

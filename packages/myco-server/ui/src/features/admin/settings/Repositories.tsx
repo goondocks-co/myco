@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import { RETURNED_INSTALLATION_PARAM } from '@goondocks/myco-shared/github-app-setup';
 import { ActionLink, Button, ErrorState, LoadingState, StatusChip } from '../../../design';
 import { useProjects } from '../../../hooks/use-projects';
 import { useGitHubAppSetup } from '../../../hooks/use-settings';
@@ -7,7 +9,7 @@ import { fetchJson, isArchived } from '../../../lib/api';
 import { live } from '../../../lib/live';
 import { PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath } from '../../../routes/nav';
 import { AdminSection, RowCard } from '../AdminFrame';
-import { GitHubReadRow, ProjectRepositories } from './GitHubApp';
+import { ConnectByRemote, GitHubReadRow } from './GitHubApp';
 
 /** Where the list of projects and their repositories sits, where an older link to each project's settings lands. */
 export const PROJECTS_ANCHOR = 'projects';
@@ -51,6 +53,8 @@ function ProjectList() {
   const ready = projects.isSuccess && repositories.complete;
   const unconnected = ready && rows.some((row) => !repositories.byProject.has(row.projectId));
   const keyWorks = setup.data?.key.state === 'ready' || setup.data?.key.state === 'permissions_missing';
+  const [params] = useSearchParams();
+  const returned = params.has(RETURNED_INSTALLATION_PARAM);
   const failed = projects.isError ? projects.error : repositories.query.isError ? repositories.query.error : null;
   return (
     <AdminSection id={PROJECTS_ANCHOR} title="Projects and their repositories" description="Code maps and release tracking read the repository a project is connected to. Each project’s access keys, for agents that read it from outside, are in its settings.">
@@ -83,7 +87,7 @@ function ProjectList() {
           </div>
         )}
       </RowCard>
-      {unconnected && keyWorks && <ProjectRepositories />}
+      {(unconnected || returned) && keyWorks && <ConnectByRemote />}
     </AdminSection>
   );
 }
