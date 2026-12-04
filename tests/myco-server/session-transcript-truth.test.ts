@@ -98,7 +98,7 @@ for (const [agent, records, calls, edits] of [
       expect(mcp.result.structuredContent.result.counts).toEqual(header.counts);
       expect([mcp.result.structuredContent.result.turnCount, mcp.result.structuredContent.result.prompt_count]).toEqual([header.turns, header.promptEntries]);
       const turns = (await get(session, '/turns?origins=user,system,agent_dispatch,hook_injected,unknown')).rows;
-      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1], failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 0 : 3, plans: 0, attachments: 0 });
+      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1], failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 2 : 3, plans: 0, attachments: 0 });
       expect([header.turns, header.personTurns, header.reportedErrors, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, 1, agent === 'codex' ? 4 : 0]);
       expect(header.filesEdited).toBe(edits);
       expect(header.observedFilesEdited).toBe(edits);

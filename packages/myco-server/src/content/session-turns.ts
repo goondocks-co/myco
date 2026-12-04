@@ -112,9 +112,9 @@ function toolSummary(tools: readonly Located[], complete: boolean, harness: stri
     for (const path of facts?.named ?? toolFiles(record, harness)) named.add(path);
     const row = toolCallRow(facts === undefined ? record : { ...record, tool_name: facts.name, myco_tool: facts.tool, myco_op: facts.op }, at);
     reportedErrors += Number(reportedToolFailure(record));
-    if (record.nested === true) { nested += 1; continue; }
-    byTool.set(row.toolName, (byTool.get(row.toolName) ?? 0) + 1);
-    if (record.success === 0) {
+    if (record.nested === true) nested += 1;
+    else byTool.set(row.toolName, (byTool.get(row.toolName) ?? 0) + 1);
+    if (record.nested !== true && record.success === 0) {
       failed += 1;
       if (failures.length < SUMMARY_FAILURES) failures.push(row);
     }

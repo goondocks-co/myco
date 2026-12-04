@@ -93,10 +93,12 @@ export function adjustToolState(state: ToolState, record: DocRecord, harness: st
   };
   const failed = Number(record.success === 0);
   state.reportedErrors += sign * Number(reportedToolFailure(record));
-  if (record.nested === true) { state.nested += sign; return; }
-  state.total += sign;
-  state.failed += sign * Number(record.success === 0);
-  state.tools = counts(state.tools, call.name);
+  if (record.nested === true) state.nested += sign;
+  else {
+    state.total += sign;
+    state.failed += sign * Number(record.success === 0);
+    state.tools = counts(state.tools, call.name);
+  }
   for (const path of call.named) state.named = counts(state.named, path);
   for (const path of call.files) state.files = counts(state.files, path);
   if (call.tool !== null) {
