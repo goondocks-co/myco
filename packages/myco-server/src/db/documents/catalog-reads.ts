@@ -2,22 +2,32 @@ import { turnOriginSql } from './turn-origin.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { liveGenerationSql } from './live-generation.js';
+import { ROLLUP_TOOLS, SESSION_OWNER } from '../document-tables.js';
 
 export interface DocumentCountersRow {
   turns: number; user_turns: number; person_entries: number; nested_tools: number; reported_errors: number; tool_evidence_ready: number;
   prompts: number; instruction_prompts: number; replies: number; tool_calls: number; failed_tools: number; files_edited: number; myco_calls: number; plans: number;
   last_record_at: number | null; first_prompt: string | null; attachments: number;
+  script_calls: number; unplaced_tool_calls: number; tools_by_name: string;
 }
 
 const counters = read<[project: string, session: string], DocumentCountersRow>({ name: 'documentCatalog.counters', sql:
-  `WITH totals AS (SELECT COUNT(*) AS turns,COALESCE(SUM(${turnOriginSql('p')}='user'),0) AS user_turns,
+  `WITH totals AS (SELECT COUNT(*) AS turns,COALESCE(SUM(${turnOriginSql('p')}='user'),0) AS user_turns, COALESCE(SUM(tools),0) AS placed_tools,
       COALESCE(SUM(json_extract(tool_state,'$.nested')),0) AS nested_tools,COALESCE(SUM(json_extract(tool_state,'$.reportedErrors')),0) AS reported_errors,
       COALESCE(MIN(json_extract(tool_state,'$.evidenceReady') IS 1),1) AS tool_evidence_ready FROM session_prompts p
       WHERE project_id=?1 AND session_id=?2 AND generation=${liveGenerationSql('?1', '?2')} AND turn_key=prompt_id)
     SELECT prompts, user_prompts AS instruction_prompts, replies, tool_calls, failed_tools, files_edited, myco_calls, plans, last_record_at, first_prompt,totals.turns,totals.user_turns,totals.nested_tools,totals.reported_errors,totals.tool_evidence_ready,
+      tool_calls-totals.placed_tools AS unplaced_tool_calls, COALESCE(script.n,0) AS script_calls,
+      CASE WHEN script.n>0 THEN (SELECT json_group_array(json_object('toolName',name,'count',n)) FROM (
+        SELECT name,n FROM session_turn_entries e INDEXED BY idx_session_turn_entries_count
+        WHERE e.project_id=d.project_id AND e.session_id=d.session_id AND e.generation=d.generation AND e.owner='${SESSION_OWNER}'
+          AND e.kind IN ('tool','myco') AND e.kind='tool' ORDER BY e.n DESC,e.name LIMIT ${ROLLUP_TOOLS})) ELSE '[]' END AS tools_by_name,
       (SELECT COUNT(*) FROM session_prompts p WHERE p.project_id=d.project_id AND p.session_id=d.session_id AND p.generation=d.generation AND p.origin='user' AND COALESCE(p.claim,'')<>'context') AS person_entries,
       (SELECT COUNT(*) FROM attachments a WHERE a.project_id = d.project_id AND a.session_id = d.session_id) AS attachments
-    FROM session_documents d CROSS JOIN totals WHERE project_id = ?1 AND session_id = ?2 AND state = 'live'` });
+    FROM session_documents d CROSS JOIN totals LEFT JOIN session_turn_entries script
+      ON script.project_id=d.project_id AND script.session_id=d.session_id AND script.generation=d.generation
+        AND script.owner='${SESSION_OWNER}' AND script.kind='script' AND script.name=''
+    WHERE d.project_id = ?1 AND d.session_id = ?2 AND d.state = 'live'` });
 const instruction = read<[project: string, session: string], { held: number }>({ name: 'documentCatalog.hasInstruction', sql:
   `SELECT 1 AS held FROM session_documents WHERE project_id = ?1 AND session_id = ?2 AND state = 'live' AND user_prompts > 0` });
 const anchor = read<[project: string, session: string, prompt: string], { ord: number; created_at: number | null; prompt_id: string }>({ name: 'documentCatalog.turnAnchor', sql:

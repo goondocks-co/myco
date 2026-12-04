@@ -28,6 +28,7 @@ export interface SessionAboutProps {
 /** What a reader checks or copies about a session, what came of it, and what it was captured from, beside the page and read only once opened. */
 export function SessionAbout({ open, onClose, answer, projectId, projectName, now, live, rawSection }: SessionAboutProps) {
   const { session, outcome } = answer;
+  const unplacedCalls = answer.unplacedToolCalls ?? 0;
   const sporesHref = `?${new URLSearchParams({ tab: 'spores' })}`;
   return (
     <SlideOver open={open} onOpenChange={(next) => { if (!next) onClose(); }} title="About this session" data-testid="session-about">
@@ -37,6 +38,7 @@ export function SessionAbout({ open, onClose, answer, projectId, projectName, no
         <WhatCameOfIt projectId={projectId} outcome={outcome} open={session.endedAt === null} now={now} sporesHref={sporesHref} />
         <TechnicalDetails answer={answer} />
         <Disclosure summary="Not placed on a turn">
+          {unplacedCalls > 0 && <p className="t-small text-muted">{count(unplacedCalls, 'tool call')} without a matching turn</p>}
           <UnplacedRecords projectId={projectId} sessionId={session.sessionId} now={now} />
         </Disclosure>
         <RawData agent={session.agent} projectId={projectId} sessionId={session.sessionId} open={rawSection} now={now} />
@@ -107,12 +109,14 @@ function Facts({ answer, projectId, projectName, now, live }: { answer: SessionR
 
 /** What only someone checking how the session was recorded needs: calls made inside other calls, and tokens its agent didn't report. */
 function TechnicalDetails({ answer }: { answer: SessionResponse }) {
+  const scripts = answer.scriptCalls ?? 0;
   return (
     <Disclosure summary="Technical details">
       <FactsPanel>
         <FactRow term="Calls inside other calls">{answer.visibility.nestedToolCalls === 'not_visible'
           ? 'This agent doesn’t record them'
           : `${count(answer.nestedToolCalls, 'tool call')} ran inside another call, such as one that started a sub-agent`}</FactRow>
+        {scripts > 0 && <FactRow term="Script calls">{count(scripts, 'script call')} ran tool calls in this session</FactRow>}
         {answer.metrics?.tokens == null && <FactRow term="Tokens">This agent didn’t report how many it used</FactRow>}
       </FactsPanel>
     </Disclosure>

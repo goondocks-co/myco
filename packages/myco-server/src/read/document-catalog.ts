@@ -101,6 +101,9 @@ export const listSessionTurns = (db: RelationalStore, scope: ReadScope, sessionI
 
 interface DocumentCounters {
   toolEvidenceReady: boolean;
+  scriptCalls?: number;
+  unplacedToolCalls?: number;
+  toolsByName?: { toolName: string; count: number }[];
   nestedToolCalls: number;
   reportedErrors: number;
   turns: number;
@@ -124,6 +127,7 @@ export async function documentCounters(db: RelationalStore, scope: ReadScope, se
   const row = await documentCountersRow(db, scope.projectId, sessionId);
   return row === null ? null : {
     toolEvidenceReady: Number(row.tool_evidence_ready) === 1, nestedToolCalls: Number(row.nested_tools), reportedErrors: Number(row.reported_errors), turns: Number(row.turns), userTurns: Number(row.user_turns),
+    scriptCalls: Number(row.script_calls), unplacedToolCalls: Number(row.unplaced_tool_calls), toolsByName: JSON.parse(row.tools_by_name) as DocumentCounters['toolsByName'],
     prompts: Number(row.prompts), instructionPrompts: Number(row.instruction_prompts), userPrompts: Number(row.person_entries), replies: Number(row.replies), toolCalls: Number(row.tool_calls),
     failedTools: Number(row.failed_tools), filesEdited: Number(row.files_edited), mycoCalls: Number(row.myco_calls), plans: Number(row.plans), attachments: Number(row.attachments), lastRecordAt: (row.last_record_at as number | null) ?? null,
     firstPrompt: (row.first_prompt as string | null) ?? null,

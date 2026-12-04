@@ -635,6 +635,10 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       "filesEdited": "observed",
       "commits": "member_report_required"
     },
+    "scriptTools": [
+      "exec",
+      "wait"
+    ],
     "completedTools": [
       {
         "match": {

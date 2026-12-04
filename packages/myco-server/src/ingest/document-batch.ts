@@ -27,7 +27,7 @@ import { SESSION_OWNER } from '../db/document-tables.js';
 import { readPageChunk, type ChunkRow } from '../content/document-reader.js';
 import { DocumentWriter, type DocumentLayout, type SealedRecord, type WriterMark } from '../content/document-writer.js';
 import { ensureSessionLifecycle, presentedDatesAfterPublication, settlePublishedTurn } from '../db/documents/lifecycle.js';
-import { adjustToolState, editedFiles, emptyToolState, recordMycoFields, parseToolState, scalarToolState, toolFiles, type ToolState } from '../content/tool-rollup.js';
+import { adjustToolState, editedFiles, emptyToolState, recordMycoFields, parseToolState, scalarToolState, scriptSessionStatistics, toolContribution, toolFiles, type ToolState } from '../content/tool-rollup.js';
 import { sessionEditPaths } from '../db/documents/edit-paths.js';
 import { adoptVersionWrites, dropSealedRecordsWrite, holdVersionsWrite, releaseHolderWrites, savePagesWrite, saveSealedRecordsWrite, sealPagesWrite, versionsHeldGuard } from '../db/documents/chunk-versions.js';
 import { cardWrites, heldTurnKeys, insertPromptsWrite, placePromptsWrite, priorToolStates, sealedRecordPages, sessionAgentRow, settleTurnsWrite, turnRevisionsHeld } from '../db/documents/prompt-catalog.js';
@@ -368,9 +368,9 @@ export class DocumentBatch {
       || (await this.writer.pagesOf(owner)).some((page) => page.records.some((record) => record.k === 'plan' && planKeyOf(record) === key));
   }
 
-  private addToTurn(owner: string, field: keyof TurnAdded): void {
+  private addToTurn(owner: string, field: keyof TurnAdded, count = 1): void {
     const held = this.added.get(owner) ?? { tools: 0, replies: 0, children: 0, plans: 0 };
-    held[field] += 1;
+    held[field] += count;
     this.added.set(owner, held);
   }
 
@@ -414,7 +414,6 @@ export class DocumentBatch {
         && (placed.outcome === 'inserted' || placed.held.myco_activity_counted !== true)) this.mycoActivity.push({ owner, id: record.id, activity });
       this.records += 1;
       this.lastRecordAt = Math.max(this.lastRecordAt ?? 0, record.created_at);
-      if (record.k === 'tool' && typeof placed.record.myco_tool === 'string') this.mycoCalls.set(record.id, { ...placed.record, harness });
       if (record.k === 'plan' && typeof placed.record.ev !== 'string' && typeof placed.record.content === 'string'
         && record.created_at >= (this.transcriptPlans.get(planKeyOf(record))?.record.created_at ?? 0)) {
         const content = typeof record.content === 'string' ? record.content : placed.record.content;
@@ -425,6 +424,15 @@ export class DocumentBatch {
       this.toolChanges.push({ owner, record: placed.record, held: placed.outcome === 'merged' ? placed.held : null, harness });
       if (record.k === 'tool') {
         const prior = placed.outcome === 'merged' ? placed.held : null;
+        const beforeContribution = toolContribution(prior);
+        const afterContribution = toolContribution(placed.record);
+        const calls = afterContribution.calls - beforeContribution.calls;
+        this.counts.tool_calls += calls;
+        this.counts.failed_tools += afterContribution.failed - beforeContribution.failed;
+        this.counts.myco_calls += Number(afterContribution.details && recordMycoFields(placed.record).tool !== null)
+          - Number(beforeContribution.details && prior !== null && recordMycoFields(prior).tool !== null);
+        if (afterContribution.details && typeof placed.record.myco_tool === 'string') this.mycoCalls.set(record.id, { ...placed.record, harness });
+        if (owner !== SESSION_OWNER && calls !== 0) this.addToTurn(owner, 'tools', calls);
         const before = prior === null ? [] : toolFiles(prior);
         const after = toolFiles(placed.record);
         const beforeEdits = prior === null ? [] : editedFiles(prior, harness);
@@ -438,18 +446,10 @@ export class DocumentBatch {
           });
         }
       }
-      if (placed.outcome === 'merged') {
-        if (record.k === 'tool') {
-          this.counts.tool_calls += Number(placed.record.nested !== true) - Number(placed.held.nested !== true);
-          this.counts.failed_tools += Number(placed.record.nested !== true && placed.record.success === 0) - Number(placed.held.nested !== true && placed.held.success === 0);
-        }
-        if (record.k === 'tool') this.counts.myco_calls += Number(recordMycoFields(placed.record).tool !== null) - Number(recordMycoFields(placed.held).tool !== null);
-        continue;
-      }
+      if (placed.outcome === 'merged') continue;
       this.inserted.push([record.k, record.k === 'plan' ? planKeyOf(record) : record.id]);
       if (owner !== SESSION_OWNER) {
-        if (record.k === 'tool' && record.nested !== true) this.addToTurn(owner, 'tools');
-        else if (record.k === 'reply') this.addToTurn(owner, 'replies');
+        if (record.k === 'reply') this.addToTurn(owner, 'replies');
         else if (record.k === 'prompt' && record.id !== owner) this.addToTurn(owner, 'children');
         else if (newPlan) this.addToTurn(owner, 'plans');
       }
@@ -472,14 +472,6 @@ export class DocumentBatch {
       else if (record.k === 'plan') {
         if (!this.writer.plans.has(planKeyOf(record))) this.counts.plans += 1;
         this.writer.plans.add(planKeyOf(record));
-      }
-      else {
-        // A call to Myco, or a file changed, is one wherever it ran; a call run inside another is not one of the model's own.
-        if (recordMycoFields(record).tool !== null) this.counts.myco_calls += 1;
-        if (record.nested !== true) {
-          this.counts.tool_calls += 1;
-          if (record.success === 0) this.counts.failed_tools += 1;
-        }
       }
     }
     for (const owner of this.writer.touched) if (owner !== SESSION_OWNER) await this.writer.readTurnHead(owner);
@@ -558,7 +550,7 @@ export class DocumentBatch {
       settled.push({
         ...statistics, id: owner, at: prompt.created_at, last: Math.max(...records.map((record) => record.created_at)),
         preview: preview(prompt.text), text_chars: typeof prompt.text === 'string' ? prompt.text.length : 0, ...leadFactsChange(prompt, records, complete),
-        ...(complete ? { tools: input.tools.filter(tool => tool.nested !== true).length, replies: input.replies.length, children: records.filter(record => record.k === 'prompt' && record.id !== owner).length, plans: input.plans.length } : { added }),
+        ...(complete ? { tools: records.reduce((sum, record) => sum + toolContribution(record).calls, 0), replies: input.replies.length, children: records.filter(record => record.k === 'prompt' && record.id !== owner).length, plans: input.plans.length } : { added }),
         input_hash: hash, source_bytes: complete || fingerprint?.bytes != null ? bytes : null, input_chars: trimmed.text.length,
       });
     }
@@ -645,7 +637,9 @@ export class DocumentBatch {
     if (placed.length > 0) statements.push(placePromptsWrite(key, JSON.stringify(placed)));
     for (const page of jsonPages(settled)) statements.push(...this.cardStatements(page, chunkState === 'building', now));
     for (const page of jsonPages(settled)) statements.push(settleTurnsWrite(key, JSON.stringify(page)));
-    statements.push(...turnStatisticsStatements(key, statistics, statistics.map(change => change.id)));
+    const sessionTools = scriptSessionStatistics(this.toolChanges);
+    const sessionStatistics = sessionTools === null ? [] : [{ id: SESSION_OWNER, state: sessionTools, reset: false }];
+    statements.push(...turnStatisticsStatements(key, [...statistics, ...sessionStatistics], statistics.map(change => change.id)));
     statements.push(...turnMycoActivityStatements(key, this.mycoActivity));
     if (chunkState === 'live' && (this.writer.touched.size > 0 || this.transcriptPlans.size > 0)) statements.push(...sessionRowStatements(p, s, g, this.doc.token_id, this.transcriptPlans, this.latestUserPrompt, this.lastRecordAt, now));
     if (this.paths.size > 0) {

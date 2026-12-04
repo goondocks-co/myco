@@ -22,6 +22,7 @@ export const PAGE_ENCODING = 'gzip-ndjson';
 export const BODY_ENCODING = 'identity';
 
 export type RecordKind = 'prompt' | 'reply' | 'tool' | 'plan';
+export type ToolCallRole = 'script' | 'script-child' | 'direct';
 
 /** Where a body that left its record is held: a body chunk of the record's own generation. */
 export interface BodyRef { chunk: number; bytes: number; digest: string }
@@ -34,6 +35,7 @@ export interface DocRecord {
   created_at: number;
   src?: readonly [string, number, number];
   ev?: string;
+  tool_role?: ToolCallRole;
   /** Publication evidence consumed before the record is placed on a page. */
   captured_myco_activity?: MycoActivity;
   /** This canonical call has contributed to its turn's activity count. */

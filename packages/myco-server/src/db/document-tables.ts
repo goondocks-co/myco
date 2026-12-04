@@ -6,6 +6,8 @@ export const SESSION_OWNER = '';
 export const DOCUMENT_PREVIEW_CHARS = 160;
 /** Distinct named paths retained in one session generation. */
 export const SESSION_PATHS_LIMIT = 500;
+/** Named tools retained in a catalog breakdown. */
+export const ROLLUP_TOOLS = 8;
 
 /** Session-owned document catalog rows, each carrying `session_id`. */
 export const DOCUMENT_SESSION_TABLES = [

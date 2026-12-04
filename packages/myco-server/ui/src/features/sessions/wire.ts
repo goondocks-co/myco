@@ -87,6 +87,9 @@ export interface SessionEvidence {
   personTurns: number;
   promptEntries: number;
   nestedToolCalls: number;
+  scriptCalls: number;
+  unplacedToolCalls: number;
+  toolsByName: { toolName: string; count: number }[];
   reportedErrors: number;
   filesEdited: number;
   observedFilesEdited: number;
