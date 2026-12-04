@@ -48,16 +48,19 @@ An upsert's DO UPDATE changes count does not distinguish insertion from update.
 ## Telemetry
 
 The single executor in `db/kernel/commit.ts` emits one `db_batch` event through the
-existing `telemetry.ts` emitter after a successful batch. It lists each supplied
-statement in order with only its fixed `statement` name and finite numeric, top-level
-adapter `meta` fields. One line per batch keeps Workers Logs volume proportional to
-round trips, not statements. Bindings, SQL, error text and nonnumeric metadata are excluded. Failed batches
+existing `telemetry.ts` emitter after a successful heavy batch: one in which a statement
+read at least `HEAVY_BATCH_ROWS_READ` (1,000) rows or ran at least `HEAVY_BATCH_DURATION_MS`
+(100 ms). It lists each supplied statement in order with only its fixed `statement` name and
+finite numeric, top-level adapter `meta` fields. An ordinary batch writes no line: one per
+batch was 95% of the Deployment's Workers Logs, about 2M billed lines a day, and
+`wrangler d1 insights` already reports every query's rows and duration. The line exists to
+surface a scan. Bindings, SQL, error text and nonnumeric metadata are excluded. Failed batches
 emit no success events. Statements added internally by existing decorators are outside
 this named-definition telemetry.
 
 D1 batch results can supply `rows_read`, `rows_written`, `changes`, `duration` and other
-numeric metadata. The native adapter currently supplies only `changes`; missing cost
-fields are omitted, never manufactured as zero. Existing `PreparedStatement.first()`
+numeric metadata. The native adapter currently supplies only `changes`, so a native
+Deployment writes no `db_batch` line; missing cost fields are omitted, never manufactured as zero. Existing `PreparedStatement.first()`
 and `.all()` return no metadata in the shared interface. The kernel uses batch results
 for reads and adds no separate `.first()` execution path.
 

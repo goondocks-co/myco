@@ -1,3 +1,4 @@
+import { isTombstoned } from '../db/sessions/tombstones.js';
 import { projectWorkEnabled } from '../db/settings/admission.js';
 import { beginDirectTitle } from '../db/runs/direct-titles.js';
 import { executeDirectTitle } from './direct-titling.js';
@@ -144,7 +145,7 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
         const admitted = await beginDirectTitle(env.db, { project: projectId, session: sessionId, run: runId, model: provider.model, now, mode, ...(opts.by === undefined ? {} : { by: opts.by }) });
         if (!admitted) {
           await releaseUnlaunched();
-          return skipped('ceiling');
+          return skipped(await isTombstoned(env.db, projectId, sessionId) ? 'no_material' : 'ceiling');
         }
       } catch (error) {
         await releaseUnlaunched();
@@ -153,6 +154,7 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
       const execute = () => executeDirectTitle(env, provider, { project: projectId, session: sessionId, run: runId, stamp: now, previous, mode, ...(opts.by === undefined ? {} : { by: opts.by }) });
       if (mode === 'owner') {
         const answer = await execute();
+        if (answer === null && await isTombstoned(env.db, projectId, sessionId)) return skipped('no_material');
         return answer === null ? { outcome: 'error', runId } : { outcome: 'completed', runId, ...answer };
       }
       env.afterResponse(async () => { await execute(); });
@@ -171,10 +173,8 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
       // A limit holds the run in the queue; the claim stands, and the run's own window opens when it launches.
       const dispatched = await dispatchPrepared(env, prepared.prepared, spec, now, opts.ceiling === undefined ? {} : { ceiling: opts.ceiling });
       if (dispatched.queued) {
-        emit({ kind: 'session_title_queued', projectId, sessionId, mode, runId: dispatched.runId, heldBy: dispatched.heldBy });
         return { outcome: 'queued', runId: dispatched.runId };
       }
-      emit({ kind: 'session_title_dispatched', projectId, sessionId, mode, runId: dispatched.runId });
       return { outcome: 'dispatched', runId: dispatched.runId };
     } catch (error) {
       // A launch the runtime refused, or a write the ceiling refused: the session keeps its own attempt, and an owner may ask again at once.

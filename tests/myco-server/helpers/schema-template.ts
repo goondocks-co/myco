@@ -232,6 +232,14 @@ export async function schemaD1Root(ids: readonly string[] = ['DB'], through = LA
   return root;
 }
 
+/** Captures a standalone SQLite snapshot after a fixture runs against D1. */
+export async function snapshotD1Fixture(file: string, use: (db: RelationalStore) => Promise<void>): Promise<void> {
+  const root = await schemaD1Root();
+  const name = await persistD1(root, 'DB', use);
+  const sqlite = new Database(path.join(root, D1_OBJECT_DIR, name), { readonly: true });
+  try { sqlite.query('VACUUM INTO ?').run(file); } finally { sqlite.close(); }
+}
+
 // Both templates are taken while the importing test file loads, which no test's time limit covers, so the one process
 // of a run that replays them charges that to no test.
 imageThrough(LATEST);

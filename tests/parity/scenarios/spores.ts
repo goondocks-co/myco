@@ -83,6 +83,8 @@ export const spores: ParityScenario = {
       // A listed spore says whether its current revision holds a vector: the current one does, the replaced one does not.
       const vectors = await owner<{ spores: { id: string; embedded: number }[] }>(`/api/projects/${target.projectId}/spores?session=${session}`);
       expect([newId, oldId].map(id => vectors.body.spores.find(s => s.id === id)?.embedded)).toEqual([1, 0]);
+      const readiness = await owner<{ promptMemory: { spores: number; minimum: number } }>(`/api/spores?project=${target.projectId}`);
+      expect(readiness.body.promptMemory.spores).toBeGreaterThanOrEqual(1);
       // A preview makes the hook's selection for the same text and records nothing: the hook then serves the same block.
       const preview = await tool(target, 'myco_cortex', { op: 'prompt_preview', prompt: `recency with a cap ${stamp}` }) as { recorded: boolean; skipped: unknown; attached: { id: string }[]; context: string };
       expect([preview.recorded, preview.skipped, preview.attached.map(item => item.id)]).toEqual([false, null, [newId]]);

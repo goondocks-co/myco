@@ -55,7 +55,7 @@ export const memberStatus: ParityScenario = {
     const liveMember = credentials.body.rows.filter((row) => row.live && row.purpose === 'member');
     expect(liveMember).toHaveLength(1);
     expect(health.stored).toEqual({ state: 'measured', value: liveMember[0]!.bytesWritten, unit: 'bytes' });
-    expect(health.retention).toEqual({ transcripts: { state: 'days', days: 90, configured: false, compatibility: 'default' } });
+    expect(health.retention).toEqual({ transcripts: { state: 'days', days: 30, configured: false, compatibility: 'default' } });
     const named = (name: string) => health.storage.find((m) => m.name === name);
     expect(health.storage.slice(0, 2).map((m) => m.name)).toEqual(['blob_bytes', 'size']);
     for (const m of recorded.measurements) expect(named(m.name)).toEqual({ ...m, measuredAt: recorded.finishedAt });

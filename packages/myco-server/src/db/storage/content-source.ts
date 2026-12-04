@@ -17,13 +17,35 @@ export const sourceLiveGuard = (source: DerivedContentSource) => {
   };
 };
 
+interface ProofBindings {
+  project: string;
+  kind: string;
+  source: string;
+  event: string;
+  envelope: string;
+  key: string;
+  generation?: string;
+  size: string;
+  session?: string;
+}
+
+/** The durable proof and matching registration for the exact source and stored bytes. */
+export function verifiedContentProofSql(bind: ProofBindings): string {
+  return `SELECT p.generation FROM registered_content_proofs p JOIN blobs b
+    ON b.project_id=p.project_id AND b.key=p.key AND b.generation IS p.generation AND b.size=p.size
+    WHERE p.project_id=${bind.project} AND p.source_kind=${bind.kind} AND p.source_id=${bind.source}
+      AND p.event_id=${bind.event} AND p.envelope_hash=${bind.envelope} AND p.key=${bind.key}
+      ${bind.generation === undefined ? '' : `AND p.generation IS ${bind.generation}`}
+      AND p.digest=p.key AND p.size=${bind.size} AND p.durable=1
+      ${bind.session === undefined ? '' : `AND p.session_id=${bind.session}`}`;
+}
+
 /** Exact immutable generation and durable read-back evidence required by a content transition. */
 export function verifiedContentSql(source: DerivedContentSource, content: VerifiedContent): { sql: string; params: unknown[] } {
   return {
-    sql: `EXISTS (SELECT 1 FROM registered_content_proofs p JOIN blobs b
-      ON b.project_id=p.project_id AND b.key=p.key AND b.generation IS p.generation AND b.size=p.size
-      WHERE p.project_id=? AND p.source_kind=? AND p.source_id=? AND p.event_id=? AND p.envelope_hash=?
-        AND p.key=? AND p.generation IS ? AND p.digest=p.key AND p.size=? AND p.durable=1)`,
+    sql: `EXISTS (${verifiedContentProofSql({
+      project: '?', kind: '?', source: '?', event: '?', envelope: '?', key: '?', generation: '?', size: '?',
+    })})`,
     params: [source.projectId, source.sourceKind, source.resourceId ?? source.eventId, source.eventId, source.envelopeHash,
       content.key, content.generation, content.size],
   };

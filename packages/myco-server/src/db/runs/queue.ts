@@ -1,3 +1,4 @@
+import { DELETED_RUN_CONTEXT_SQL, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ClaimCandidate, QueuedRunRef } from '../../core/runs.js';
 import type { ReadScope } from '../../read/scope.js';
@@ -120,9 +121,10 @@ export async function readTaskBudgetHolds(db: RelationalStore): Promise<BudgetHo
   }) : null };
 }
 
+/** Reads queued runs only: CROSS JOIN fixes the queue as the outer loop whatever the planner knows of run history. */
 const queuedRuns = read<[string, number], QueuedRunRef>({ name: 'runs.queuedAcrossProjects', sql: `SELECT r.project_id AS projectId,r.id,r.task,r.queued_at AS queuedAt,
   ${taskHoldSql('d.source_hold', 'd.origin')} AS heldBy,r.dispatch_spec AS dispatchSpec,r.dispatched_by AS dispatchedBy,d.origin,${contextValue(BUDGET_QUOTE_USD_KEY)} AS budgetQuoteUsd
-  FROM task_due d JOIN agent_runs r ON r.project_id=d.project_id AND r.id=d.run_id
+  FROM task_due d CROSS JOIN agent_runs r ON r.project_id=d.project_id AND r.id=d.run_id
   WHERE r.runner_fallback_from IS NOT NULL OR d.origin<>'automatic' OR r.task IS NULL OR d.task NOT IN (SELECT value FROM json_each(?1))
   ORDER BY d.queued_at,d.run_id,d.project_id LIMIT ?2` });
 export async function listQueuedAcrossProjects(db: RelationalStore, limit: number, excludeAutomaticTasks: readonly string[] = []): Promise<QueuedRunRef[]> {
@@ -138,9 +140,14 @@ export async function hasQueuedRun(db: RelationalStore, holder: 'any' | 'budget'
 }
 
 export interface QueueFailureGuard { heldBy: string | null; queuedAt: number; automatic: boolean; openedAt: string | null; quote?: number }
+const deletedTarget = runTargetDeletedSql('agent_runs');
 const failures = [false,true].map(guarded => [false,true].map(automatic => [false,true].map(quoted =>
   write<readonly unknown[], { displaced: string | null }>({ name: `runs.failQueued${guarded ? 'Observed' : 'Identity'}${automatic ? 'Automatic' : 'Manual'}${quoted ? 'Quote' : 'Age'}`,
-    sql: `UPDATE agent_runs SET status='failed',completed_at=?,error=?,error_code=?,held_by=NULL
+    sql: `UPDATE agent_runs SET status=CASE WHEN ${deletedTarget} THEN 'skipped' ELSE 'failed' END,completed_at=?,
+      error=CASE WHEN NOT ${deletedTarget} THEN ? END,error_code=CASE WHEN NOT ${deletedTarget} THEN ? END,held_by=NULL,
+      instruction=CASE WHEN ${deletedTarget} THEN NULL ELSE instruction END,
+      run_context=CASE WHEN ${deletedTarget} THEN ${DELETED_RUN_CONTEXT_SQL} ELSE run_context END,
+      dispatch_spec=CASE WHEN ${deletedTarget} THEN NULL ELSE dispatch_spec END
       WHERE project_id=? AND id=? AND status='queued'
       ${guarded ? `AND ${taskHoldSql('held_by', runOriginSql())} IS ? AND queued_at IS ?
         ${automatic ? `AND EXISTS(SELECT 1 FROM schema_meta WHERE key='${BUDGET_ENABLED}') AND ${BUDGET_QUEUE_OPENED_SQL} IS ?` : ''}

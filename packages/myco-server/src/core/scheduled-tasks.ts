@@ -47,24 +47,22 @@ const DAY_MS = 86_400_000;
 const PERSISTENT_SKIP_INTERVAL_MS = DAY_MS;
 const PERSISTENT_SKIPS = new Set<ScheduleSkip>(['repository_missing', 'repository_unavailable', 'worker_unavailable']);
 
-/** Persistent admission skips are emitted once per Project and task per day, or when the refusal changes. */
+/** A skip that needs someone's attention (a missing or unreachable repository, no worker) is emitted once per Project and task per day, or when it changes; a routine skip is not. */
 async function emitScheduleSkip(env: ServerEnv, projectId: string, task: string, skip: ScheduleSkip, now: number): Promise<void> {
-  if (skip === 'not_yet' || skip === 'quiet' || skip === 'repository_backoff') return;
-  if (PERSISTENT_SKIPS.has(skip)) {
-    type SkipState = { skip: string; at: number };
-    const valid = (value: unknown): value is SkipState => typeof value === 'object' && value !== null && 'skip' in value && 'at' in value
-      && typeof value.skip === 'string' && PERSISTENT_SKIPS.has(value.skip as ScheduleSkip)
-      && typeof value.at === 'number' && Number.isSafeInteger(value.at) && value.at >= 0 && value.at <= now;
-    const state = schedulerState(env.db, projectId, `skip.${task}`, valid, now);
-    const due = (previous: SkipState | null): boolean => previous === null || previous.skip !== skip || now - previous.at >= PERSISTENT_SKIP_INTERVAL_MS;
-    if (!due((await state.read()).value)) return;
-    let changed = false;
-    await state.update(current => {
-      changed = due(current);
-      return changed ? { skip, at: now } : current!;
-    });
-    if (!changed) return;
-  }
+  if (!PERSISTENT_SKIPS.has(skip)) return;
+  type SkipState = { skip: string; at: number };
+  const valid = (value: unknown): value is SkipState => typeof value === 'object' && value !== null && 'skip' in value && 'at' in value
+    && typeof value.skip === 'string' && PERSISTENT_SKIPS.has(value.skip as ScheduleSkip)
+    && typeof value.at === 'number' && Number.isSafeInteger(value.at) && value.at >= 0 && value.at <= now;
+  const state = schedulerState(env.db, projectId, `skip.${task}`, valid, now);
+  const due = (previous: SkipState | null): boolean => previous === null || previous.skip !== skip || now - previous.at >= PERSISTENT_SKIP_INTERVAL_MS;
+  if (!due((await state.read()).value)) return;
+  let changed = false;
+  await state.update(current => {
+    changed = due(current);
+    return changed ? { skip, at: now } : current!;
+  });
+  if (!changed) return;
   emit({ kind: 'task_skipped', task, projectId, skip });
 }
 
@@ -246,7 +244,6 @@ export async function runScheduledTasks(env: ServerEnv, state: PowerState, now: 
           // The entry that filled the window names the episode; it cannot move while the window stays full.
           const filledAt = facts.runs.get(taskFactsKey(project.projectId, task))?.lastEntryAt ?? null;
           await recordClockSkip(env, project.projectId, task, skip, ceilingSkipId(project.projectId, task, filledAt) + (skip === 'reserved_runs_per_day' ? '_reserved' : ''), now);
-          emit({ kind: 'task_skipped', task, projectId: project.projectId, skip });
           report.skipped += 1;
           continue;
         }
@@ -269,7 +266,6 @@ export async function runScheduledTasks(env: ServerEnv, state: PowerState, now: 
         }
         if (built !== null && built.unchanged) {
           await recordClockSkip(env, project.projectId, task, INPUT_UNCHANGED, `${RUN_ID_PREFIX}${crypto.randomUUID()}`, now);
-          emit({ kind: 'task_skipped', task, projectId: project.projectId, skip: INPUT_UNCHANGED });
           report.skipped += 1;
           continue;
         }
@@ -282,7 +278,6 @@ export async function runScheduledTasks(env: ServerEnv, state: PowerState, now: 
           const outcome = await dispatchPrepared(env, prepared.prepared, {
             serverUrl, actor: CLOCK_ACTOR, ...input, ...(budget === null ? {} : { timeoutSeconds: budget }),
           }, now, { singleFlight: schedule.overlap === 'skip' });
-          emit({ kind: 'task_scheduled', task, projectId: project.projectId, runId: outcome.runId, queued: outcome.queued });
           report.dispatched += 1;
         } catch (err) {
           if (err instanceof DispatchAdmissionRefused) {
@@ -290,7 +285,6 @@ export async function runScheduledTasks(env: ServerEnv, state: PowerState, now: 
             continue;
           }
           if (!(err instanceof AlreadyRunning)) throw err;
-          emit({ kind: 'task_skipped', task, projectId: project.projectId, skip: 'already_running' });
         }
       }
     } catch (error) {

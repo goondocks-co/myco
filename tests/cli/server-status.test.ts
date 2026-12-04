@@ -1,3 +1,5 @@
+import { installStorageReadKey } from '@myco/server/storage-read-key.js';
+import { R2_FIXTURE_KEY, signedFixtureR2 } from '../server/helpers/r2.js';
 import { fakeWranglerRunner } from '../server/helpers/wrangler.js';
 import { allocateOwnedFixture } from '../support/owned-fixtures.js';
 import { setFixturePermissions } from '../helpers/permission-fixture.js';
@@ -170,6 +172,16 @@ function expectNoTokenFragments(text: string): void {
 const count = (command: string): number => calls.filter((call) => call.args.slice(2).join(' ').startsWith(command)).length;
 
 describe('Cloudflare status records and live observations', () => {
+  it('reports local storage key custody when Cloudflare login is unavailable', async () => {
+    await installStorageReadKey({ fetch: signedFixtureR2(async () => new Response(null)),
+      readKey: async () => R2_FIXTURE_KEY, report: () => {} });
+    failure = 'whoami';
+    const output = await drive('status');
+    expect(output).toContain('Storage read key: held on this machine for this Deployment.');
+    expect(exitCode).toBe(1);
+    for (const value of Object.values(R2_FIXTURE_KEY)) expect(output).not.toContain(value);
+  });
+
   it('reports a present but unreadable wrapping key file without failing status', async () => {
     await holdCloudflareWrappingKey({});
     const file = cloudflareWrappingKeyPath();

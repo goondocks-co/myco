@@ -36,6 +36,43 @@ and `budget: populated schema upgrade`) filtered on both parity targets. Seed a 
 in `tests/parity/upgrade-seed/` if the carry refuses an empty table. A step narrowing CHECK, NOT NULL or UNIQUE
 over older writers' values, or moving data out before dropping a column, needs a test at the release's shape.
 
+### Table declarations
+
+Declare every new storage table in `packages/myco-server/src/db/<domain>/table-declarations.ts` beside its writer.
+Give its primary key in schema order, nature, scope, export disposition and session deletion action. Review the
+table's stated nature against its writer and retention behavior. The gates check consistency with the declared nature.
+Append carried tables to `EXPORT_ORDER` unless a dependency requires another position. An in-flight additive restore
+saves an index into that order.
+
+Session deletion pages and verifies the tables in `SESSION_DELETION_ORDER`. Add a phase action and session scope to
+the table's declaration, then place it in that order. The phase's before-write name selects an implementation in
+`db/sessions/deletion-phases.ts`. Run retirement uses `RUN_RETIREMENT_ORDER` for its children. A trigger action lists
+all source tables whose migrated triggers write the declared table.
+
+Document restore conversion clears the tables marked `export.conversion: 'clear'` in `SESSION_DELETION_ORDER`.
+Each table marked for conversion needs a deletion phase and its own `session_id` column. Keep `session_turn_entries` before
+`session_turn_totals` because the entry deletion trigger writes the totals.
+
+Declare Project blob columns under the owning table's `objects`. Row holders drive the shared release checks
+and recovery validation. Capture projections take their columns and order from `ingest/kinds.ts`. Give other row
+holders their recovery validation order. A proof-held column joins additive restore's required object closure
+when it sets `importRequires`. Give non-holding lookups a reason.
+The recovery catalogue in `core/recovery-objects.ts` combines the registered-blob definition with independent
+object families and their dispositions. Use object-key column names such as `blob_key` and `object_key` so the
+migrated-schema gate can identify them even before they appear in a declaration.
+
+Name any recovery transform. A rebuild adds its case to
+`tests/myco-server/round-trip/cases.ts` and its name to `RoundTripCaseName`. Approximate rebuilds and unresolved
+deletion actions are reserved for their existing allowances. An omitted primary table names what the import
+loses. A derived table with an omitted disposition needs an approved allowance. When a step drops a declared
+table, include it in `RETIRED_TABLE_NAMES` with the step's version and artifact disposition. Export import reads
+the lists derived in `db/table-declarations.ts`. A refused name is allowed in header counts alone, but a row
+under that name refuses the export. A skipped name is accepted and its rows are ignored. To report lost
+data, add its version, display name and any namespace aliases to the shared `RETIRED_BACKUP_TABLES`.
+The historical content and search groups supply their own dropped names and FTS shadows.
+
+Run `npm test -- tests/meta/table-declarations.test.ts` and `npm run typecheck:tests`.
+
 ## Tests and dashboard
 
 `AGENTS.md` owns the test-behavior and budget rules; `npm run check:test-additions` enforces common violations.

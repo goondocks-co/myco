@@ -20,7 +20,7 @@ const CLAIM_LOST = refusalCode('release_claim_lost');
 const claimHeld = assertion<[project: string, lease: string, revision: string]>({ name: 'releaseClassification.claimHeld', refusal: CLAIM_LOST,
   when: 'EXISTS (SELECT 1 FROM release_check_due WHERE project_id=?1 AND lease_id=?2 AND revision=?3)' });
 
-const SOURCE_STILL = 'EXISTS (SELECT 1 FROM release_work_due w WHERE w.project_id=?1 AND w.session_id=?2 AND w.source_revision=?3)';
+const SOURCE_STILL = 'EXISTS (SELECT 1 FROM release_work_due w WHERE w.project_id=?1 AND w.session_id=?2 AND w.source_revision=?3) AND NOT EXISTS (SELECT 1 FROM session_tombstones z WHERE z.project_id=?1 AND z.session_id=?2)';
 
 const prior = read<[project: string, identity: string], { state: string }>({ name: 'releaseClassification.prior', sql:
   'SELECT state FROM knowledge_release_state WHERE project_id=?1 AND identity_key=?2' });

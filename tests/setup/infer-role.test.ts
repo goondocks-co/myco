@@ -195,6 +195,7 @@ const readyJoin = (): SetupDeps => {
       return fetch(input, init);
     }, { preconnect: () => {} }),
     worker: { home: scratch, lockDir: path.join(scratch, 'locks'), harnessDirs: () => [], runner: () => ({ status: 113 }) },
+    runnerDeps: { detect: () => [{ id: 'claude', installed: true, authenticated: true }] },
     join: async args => {
       const entry = { version: 2 as const, root: args[args.indexOf('--root') + 1]!, projectId: 'proj_ready', serverUrl: args[0]!, token: 'x'.repeat(43), machineId: 'fixture', joinedAt: 1, updatedAt: 1 };
       writeRegistryEntry(entry, { mycoHome: home });
@@ -514,6 +515,13 @@ it('offers working explicit-role advice for inferred creation with unrelated run
   expect(errors.join('\n')).toContain('fixture Cloudflare setup reached');
   expect(errors.join('\n')).not.toContain(record);
   expect(fs.readFileSync(record, 'utf8')).toBe('{');
+});
+
+it('does not offer a runner on a machine with no coding agent installed', async () => {
+  const ready = { ...readyJoin(), runnerDeps: { detect: () => [{ id: 'claude', installed: false, authenticated: false }] } };
+  expect({ code: await run(['--join', FIRST], { ...ready, login: async () => { membership(FIRST); return true; } }), errors, questions }).toEqual({ code: 0, errors: [], questions: [] });
+  expect(lines.join('\n')).toContain('no coding agent installed');
+  expect(readSetupFile(home).answers.runWork).toBe(false);
 });
 
 for (const source of ['flag', 'role answer', 'something else'] as const) for (const damaged of [false, true]) it(`asks and saves the runner choice once for a fresh join from ${source}, unrelated damage ${damaged}`, async () => {

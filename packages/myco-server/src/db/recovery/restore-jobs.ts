@@ -1,11 +1,13 @@
+import { RESTORE_UPLOAD_PREFIX, RESTORE_UPLOAD_SUFFIX, RUNNING_RESTORE_UPLOAD } from '../../core/recovery-objects.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { objectJournalSql } from '../storage/object-journal.js';
-import { assertion, commitNamed, first, refusalCode, refused, rows, write, read } from '../index.js';
+import { assertion, commitNamed, first, refusalCode, refused, rows, write, read, type BindValue } from '../index.js';
 
 /** Another restore is running; one runs at a time, so two artifacts never interleave their writes. */
 const RESTORE_RUNNING = refusalCode('restore_running');
 /** The backup was released, or its bytes changed, between the read that admitted it and the job that would hold it. */
 const RESTORE_BACKUP_GONE = refusalCode('restore_backup_gone');
+export const RESTORE_JOB_MOVED = refusalCode('restore_job_moved');
 
 export type RestoreJobState = 'running' | 'complete' | 'failed';
 
@@ -37,8 +39,10 @@ export interface RestoreJobRow {
 
 const COLUMNS = 'id,backup_id,upload_key,upload_size,artifact_sha256,requested_by,adopt_lineage,state,cursor,rows_done,rows_total,outcome,revision,accepted_at,updated_at,completed_at,failure,failure_detail,failed_at,retries';
 
+export const RESTORE_RUNNING_SQL = "EXISTS(SELECT 1 FROM restore_jobs WHERE state='running')";
+
 const noneRunning = assertion<[]>({ name: 'restore.noneRunning', refusal: RESTORE_RUNNING,
-  when: "NOT EXISTS(SELECT 1 FROM restore_jobs WHERE state='running')",
+  when: `NOT ${RESTORE_RUNNING_SQL}`,
   detail: "(SELECT id FROM restore_jobs WHERE state='running')" });
 const backupHeld = assertion<[backup: string | null, sha256: string]>({ name: 'restore.backupHeld', refusal: RESTORE_BACKUP_GONE,
   when: `?1 IS NULL OR EXISTS(SELECT 1 FROM backups b WHERE b.id=?1 AND (b.sha256 IS NULL OR b.sha256=?2)
@@ -48,20 +52,40 @@ const insertJob = write<[id: string, backup: string | null, upload: string | nul
   `INSERT INTO restore_jobs(id,backup_id,upload_key,upload_size,artifact_sha256,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at)
     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11) RETURNING ${COLUMNS}` });
 
+export const FAILED_RESTORE_UPLOAD_SQL = `SELECT 1 AS failed FROM restore_jobs
+  WHERE id=substr(?1,${RESTORE_UPLOAD_PREFIX.length + 1},length(?1)-${RESTORE_UPLOAD_PREFIX.length + RESTORE_UPLOAD_SUFFIX.length})
+    AND upload_key=?1 AND state='failed'`;
+const failedUpload = read<[key: string], { failed: number }>({ name: 'restore.failedUpload', sql: FAILED_RESTORE_UPLOAD_SQL });
+export const restoreUploadFailed = async (db: RelationalStore, key: string): Promise<boolean> =>
+  (await first(db, failedUpload.bind(key)))?.failed === 1;
 const byId = read<[id: string], RestoreJobRow>({ name: 'restore.job', sql: `SELECT ${COLUMNS} FROM restore_jobs WHERE id=?1` });
 const running = read<[], RestoreJobRow>({ name: 'restore.runningJob', sql:
   `SELECT ${COLUMNS} FROM restore_jobs INDEXED BY idx_restore_jobs_running WHERE state='running'` });
 const latest = read<[], RestoreJobRow>({ name: 'restore.latestJob', sql:
   `SELECT ${COLUMNS} FROM restore_jobs INDEXED BY idx_restore_jobs_accepted ORDER BY accepted_at DESC,id DESC LIMIT 1` });
 
+export const restoreJobAt = assertion<[id: string, revision: number]>({ name: 'restore.jobAt', refusal: RESTORE_JOB_MOVED,
+  when: "EXISTS(SELECT 1 FROM restore_jobs WHERE id=?1 AND revision=?2 AND state='running')" });
+const publicationRequeued = '$.publicationRequeued';
+const keepPublicationCount = `json_patch(?3, json_object('publicationRequeued', json_extract(outcome, '${publicationRequeued}')))`;
+const queuedAfterInsert = `changes()=1 AND EXISTS (SELECT 1 FROM publish_queue
+  WHERE project_id=?1 AND session_id=?2 AND rank IN (0,1) AND created_at=?3 AND event_id=?4)`;
+type QueueIdentity = [project: BindValue, session: BindValue, createdAt: BindValue, event: BindValue];
+/** Records the preceding event insert's publication row for jobs admitted with a publication count. */
+export const recordRestorePublication = write<[...QueueIdentity, id: string]>({ name: 'restore.recordPublication', sql:
+  `UPDATE restore_jobs SET outcome=json_set(outcome, '${publicationRequeued}', json_extract(outcome, '${publicationRequeued}')+1)
+    WHERE id=?5 AND json_type(outcome, '${publicationRequeued}')='integer' AND ${queuedAfterInsert}` });
+export const readRestorePublication = read<QueueIdentity, { queued: number }>({ name: 'restore.readPublication', sql:
+  `SELECT ${queuedAfterInsert} AS queued` });
+
 const advance = write<[cursor: string, done: number, outcome: string, at: number, id: string, revision: number], { revision: number }>({ name: 'restore.advanceJob', sql:
-  `UPDATE restore_jobs SET cursor=?1,rows_done=?2,outcome=?3,updated_at=?4,failure=NULL,failure_detail=NULL,failed_at=NULL,retries=0,revision=revision+1
+  `UPDATE restore_jobs SET cursor=?1,rows_done=?2,outcome=${keepPublicationCount},updated_at=?4,failure=NULL,failure_detail=NULL,failed_at=NULL,retries=0,revision=revision+1
     WHERE id=?5 AND revision=?6 AND state='running' RETURNING revision` });
 /** The uploaded artifact's object goes to the release journal while the job still stands where its last pass left it. */
 const releaseUpload = write<[id: string, revision: number, at: number]>({ name: 'restore.releaseUpload', sql:
-  objectJournalSql(`SELECT upload_key,'upload',?3 FROM restore_jobs WHERE id=?1 AND revision=?2 AND state='running' AND upload_key IS NOT NULL`) });
+  objectJournalSql(`SELECT upload_key,'upload',?3 FROM restore_jobs WHERE id=?1 AND revision=?2 AND ${RUNNING_RESTORE_UPLOAD}`) });
 const complete = write<[cursor: string, done: number, outcome: string, at: number, id: string, revision: number], RestoreJobRow>({ name: 'restore.completeJob', sql:
-  `UPDATE restore_jobs SET cursor=?1,rows_done=?2,outcome=?3,updated_at=?4,completed_at=?4,failure=NULL,failure_detail=NULL,failed_at=NULL,retries=0,
+  `UPDATE restore_jobs SET cursor=?1,rows_done=?2,outcome=${keepPublicationCount},updated_at=?4,completed_at=?4,failure=NULL,failure_detail=NULL,failed_at=NULL,retries=0,
       state='complete',revision=revision+1
     WHERE id=?5 AND revision=?6 AND state='running' RETURNING ${COLUMNS}` });
 const fail = write<[failure: string, detail: string, at: number, id: string, revision: number], RestoreJobRow>({ name: 'restore.failJob', sql:

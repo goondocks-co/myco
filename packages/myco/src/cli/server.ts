@@ -14,6 +14,8 @@ import { type LifecycleOptions, type CreatePlan, cloudflareUpdateLines, cloudfla
 import { composeRetiredMessage, retiredComposeBundle } from '../server/targets.js';
 import { parseFlags } from './flags.js';
 import { BACKUP_CREDENTIAL_COMMAND, BackupCredentialCancelled, installBackupCredential } from '@myco/server/backup-credential.js';
+import { installStorageReadKey, StorageKeyCancelled, storageReadKeyStatus } from '@myco/server/storage-read-key.js';
+import { STORAGE_KEY_COMMAND } from '@myco/server/cloudflare-r2.js';
 import path from 'node:path';
 import { ownerLinkNext } from '@goondocks/myco-shared/setup-guidance';
 import { resolveMycoHome } from '../paths/home.js';
@@ -104,6 +106,7 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           names against deletion until the artifact completes, so
                                           storage grows by what deletion would have freed until then.
                                           Run the same command again to resume an interrupted copy.
+                                          Hosted object copies can use this machine’s storage read key.
   recovery-hold --to <dir> [--target local|cloudflare]
                                           What the backup in <dir> holds on its source. --abandon
                                           gives that hold up, so deferred deletions are decided
@@ -117,9 +120,11 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           Recover into a fresh native Deployment directory. Verify
                                           data and independent credentials before publishing it.
                                           Keeps the source; refuses an existing destination.
-  restore --target cloudflare --from <dir> [--secrets-from <file>] --account-id <id> --yes
+  restore --target cloudflare --from <dir> [--secrets-from <file>] [--storage-key-from <file>] --account-id <id> --yes
                                           Recover into fresh hosted resources under a fresh MYCO_HOME.
                                           Keeps the source and requires independent credentials.
+                                          A storage key writes directly to the new bucket. The file
+                                          holds the Access Key ID and Secret Access Key on two lines.
                                           Verify sign-in and search readiness before cutover.
   restore --target local|cloudflare ... --new-credentials
                                           Generate a new wrapping key; enter stored credentials again.
@@ -142,6 +147,8 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           once; the next update deploys it.
   backup-credential --target cloudflare   Add or rotate the backup access key using a hidden prompt or
                                           piped stdin. Checks access before saving it on the server.
+  storage-key --target cloudflare         Add or rotate this machine’s storage read key for manual backups.
+                                          Use hidden prompts or pipe the two key values on separate lines.
   github-app --existing --client-id <id> --client-secret-stdin --url <url> [--target local|cloudflare]
                                           Install or rotate sign-in credentials with an existing App.
                                           Repository-key setup follows separately; sign-in needs no App key.
@@ -235,6 +242,7 @@ interface ServerCliDeps {
   fetchImpl?: typeof fetch;
   openUrl?: RegisterOptions['openUrl'];
   readSecret?: () => Promise<string>;
+  storageKeyInput?: Parameters<typeof installStorageReadKey>[0]['input'];
   cloudflareOwner?: typeof setupCloudflareOwner;
   localOwner?: typeof setupLocalOwner;
   local?: LocalLifecycleDeps;
@@ -436,9 +444,12 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
 
 
     if (command === 'status' && target() === 'cloudflare') {
-      if (readDeploymentRecord() === null) { console.log(`${missingDeploymentRecordMessage()} myco server create --target cloudflare --account-id <id> provisions one.`); return; }
-      const status = (await cloudflareDeploymentStatus(cloudflareOptions()))!;
+      const record = readDeploymentRecord();
+      if (record === null) { console.log(`${missingDeploymentRecordMessage()} myco server create --target cloudflare --account-id <id> provisions one.`); return; }
+      const options = cloudflareOptions();
       console.log('\nCloudflare Deployment');
+      console.log(`  ${storageReadKeyStatus(record)}`);
+      const status = (await cloudflareDeploymentStatus(options))!;
       console.log(`  Worker:     ${status.record.workerName} (account ${status.record.accountId})`);
       console.log(`  Worker (live): ${status.workerPropagation ?? (status.workerError === null ? status.deployed ? status.versionId ?? 'version unavailable' : 'not deployed' : `unavailable — ${status.workerError}`)}`);
       console.log(`  ${cloudflareWrappingKeyLine()}`);
@@ -562,10 +573,14 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       if (from === undefined || from === '' || from === 'true') fail('restore needs --from <dir>.');
       const secretsFile = flags.get('secrets-from');
       if (secretsFile === '' || secretsFile === 'true') fail('--secrets-from needs a credentials file.');
+      const storageKeyFile = flags.get('storage-key-from');
+      if (storageKeyFile !== undefined && selected !== 'cloudflare') fail('--storage-key-from requires --target cloudflare.');
+      if (storageKeyFile === '' || storageKeyFile === 'true') fail('--storage-key-from needs a storage key file.');
       if (secretsFile === undefined && !flags.has('new-credentials')) fail(`${selected === 'local' ? 'native' : 'hosted'} recovery needs --secrets-from <file> with independently held recovery credentials, or --new-credentials to enter stored credentials again.`);
       if (selected === 'cloudflare') {
         if (!flags.has('yes')) fail('hosted recovery provisions a new Deployment; re-run with --yes to confirm.');
-        const restored = await restoreCloudflareDeployment({ ...cloudflareOptions(), source: from!, secretsFile, newCredentials: flags.has('new-credentials'), newSignIn: flags.has('new-signin'), tenantMode: flags.has('fork') ? 'fork' : 'replacement', sourceRetired: flags.has('source-retired'), native: carriedNativeIfAny() });
+        const restored = await restoreCloudflareDeployment({ ...cloudflareOptions(), source: from!, secretsFile, storageKeyFile, fetch: deps.fetchImpl,
+          newCredentials: flags.has('new-credentials'), newSignIn: flags.has('new-signin'), tenantMode: flags.has('fork') ? 'fork' : 'replacement', sourceRetired: flags.has('source-retired'), native: carriedNativeIfAny() });
         console.log(`${flags.has('fork') ? 'Fork' : 'Replacement'} deployed at ${restored.record.url}, schema ${restored.schemaVersion}, Worker ${restored.record.versionId}.`);
         console.log(flags.has('fork') ? `A new tenant was created. Copied credentials, invitations and agent access keys are inactive. ${REJOIN_HINT}` : 'The Deployment identity and carried live authority were retained. This is the same tenant.');
         console.log('Source data was preserved. Sign-in, attached workers and embedding readiness still require verification before cutover.');
@@ -608,6 +623,15 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
         nodeFs.writeFileSync(out, rendered, { mode: 0o600 });
         console.log(`Deploy config written to ${out}`);
       }
+      return;
+    }
+
+    if (command === 'storage-key') {
+      if (positionals.length > 0 || [...flags.keys()].some(key => key !== 'target') || rest.length > 2) {
+        fail(`Run \`${STORAGE_KEY_COMMAND}\` with the hidden prompts or pipe the two key values on separate lines.`);
+      }
+      if (flags.get('target') !== 'cloudflare') fail(`Run \`${STORAGE_KEY_COMMAND}\`.`);
+      await installStorageReadKey({ fetch: deps.fetchImpl, input: deps.storageKeyInput, report });
       return;
     }
 
@@ -677,7 +701,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
     console.log(SERVER_HELP);
     process.exit(2);
   } catch (err) {
-    if (err instanceof BackupCredentialCancelled) { console.log(err.message); process.exit(130); }
+    if (err instanceof BackupCredentialCancelled || err instanceof StorageKeyCancelled) { console.log(err.message); process.exit(130); }
     if (err instanceof RegistrationRefused || err instanceof WranglerNotReady) fail(err.message);
     if (err instanceof DeployConfigIncomplete) fail(err.message);
     if (err instanceof LocalDeploymentAbsent || err instanceof LocalRecordUnreadable) fail(err.message);

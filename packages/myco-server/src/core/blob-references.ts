@@ -10,7 +10,7 @@
  * recovery snapshot check; the held check itself is `db/storage/blob-held.ts`.
  */
 import { KINDS, blobFields } from '../ingest/kinds.js';
-import { V731 } from '../db/schema-v731.js';
+import { TABLE_DECLARATIONS } from '../db/table-declarations.js';
 
 export interface BlobReference {
   table: string;
@@ -24,38 +24,48 @@ export interface BlobReference {
 }
 
 type ReferenceColumns = Omit<BlobReference, 'sinceSchema'>;
-const COMPLETE_REFERENCE_SCHEMA = 75;
-const atSchema = (sinceSchema: number, refs: readonly ReferenceColumns[]): BlobReference[] =>
-  refs.map(ref => ({ ...ref, sinceSchema }));
+const rowHolders = TABLE_DECLARATIONS.flatMap(({ table, objects }) => (objects ?? []).flatMap(ref =>
+  ref.held === 'row' ? [{ table, ...ref }] : []));
+const captureProjections = new Map(rowHolders.flatMap(ref => ref.source === 'captureProjection' ? [[ref.table, ref]] : []));
+const projectionsWithoutBlobHolders = ['raw', 'prompt_batches', 'responses', 'tool_calls'];
+const captureBlobKinds = KINDS.map(kind => ({ kind, fields: blobFields(kind) })).filter(({ fields }) => fields.length > 0);
+const retainedKinds = captureBlobKinds.map(({ kind }) => kind.name);
 
-const projected: ReferenceColumns[] = [...new Map(KINDS.flatMap((kind) =>
-  ['raw','prompt_batches','responses','tool_calls'].includes(kind.projection) ? [] : blobFields(kind).flatMap((field) => {
+const projectedReferences = [...new Map(captureBlobKinds.flatMap(({ kind, fields }) => {
+  const table = kind.projection;
+  if (projectionsWithoutBlobHolders.includes(table)) return [];
+  return fields.flatMap(field => {
     const column = kind.fields[field]!.column;
-    return column === undefined ? [] : [[`${kind.projection}.${column}`, { table: kind.projection, column }] as const];
-  }),
-)).values()];
+    if (column === undefined) return [];
+    const declaration = captureProjections.get(table);
+    if (!declaration) throw new Error(`${table}.${column} names a capture blob. Declare its captureProjection object beside the table's writer.`);
+    return [[`${table}.${column}`, { table, column, sinceSchema: declaration.sinceSchema }] as const];
+  });
+})).values()];
 
-const retainedKinds = KINDS.filter((kind) => blobFields(kind).length > 0).map((kind) => kind.name);
-
-/** Every reference the catalogue declares, projected columns first and the raw event log last. */
+/** Projected holders follow capture kind order. Remaining holders follow recovery diagnostic order. */
 export const BLOB_REFERENCES: readonly BlobReference[] = [
-  ...atSchema(COMPLETE_REFERENCE_SCHEMA, projected),
-  ...atSchema(117,[{table:'event_refs',column:'blob',onMissing:'report'},{table:'event_refs',column:'output_blob',onMissing:'report'}]),
-  ...atSchema(COMPLETE_REFERENCE_SCHEMA, [
-    ...(retainedKinds.length > 0 ? [{ table: 'events', column: 'blob_key', kinds: retainedKinds, onMissing: 'report' as const }] : []),
-    { table: 'archive_bundles', column: 'archive_key' },
-    { table: 'archive_bundles', column: 'receipt_key' },
-    { table: 'raw_archive_refs', column: 'archive_key' },
-    { table: 'raw_archive_refs', column: 'receipt_key' },
-    { table: 'registered_content_proofs', column: 'key' },
-  ]),
-  ...atSchema(V731, [{ table: 'run_bodies', column: 'key' }]),
+  ...projectedReferences,
+  ...rowHolders
+    .filter(ref => ref.source !== 'captureProjection')
+    .sort((left, right) => left.order - right.order)
+    .flatMap(({ table, column, source, onMissing, sinceSchema }) => {
+      if (source === 'captureLog' && retainedKinds.length === 0) return [];
+      return [{ table, column, ...(source === 'captureLog' ? { kinds: retainedKinds } : {}),
+        ...(onMissing === undefined ? {} : { onMissing }), sinceSchema }];
+    }),
 ];
 
 /** Physical rows that retain an archive bundle in their Project. */
 export const BUNDLE_REFERENCES: readonly ReferenceColumns[] = [
   { table: 'events', column: 'bundle_id' },
 ];
+
+/** Registered objects carry their current generation. Their holders name the logical key or its bundle. */
+export const REGISTERED_BLOB_OBJECTS = {
+  table: 'blobs', key: 'key', project: 'project_id', size: 'size', generation: 'generation',
+  blobHolders: BLOB_REFERENCES, bundleHolders: BUNDLE_REFERENCES,
+} as const;
 
 /** The stored key selected by one declared reference. */
 export function blobReferenceColumn(ref: ReferenceColumns, alias?: string): string {

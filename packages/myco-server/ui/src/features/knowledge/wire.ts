@@ -60,6 +60,8 @@ export interface SporeStreamPage {
   readonly counting?: 'building';
   readonly maxPage: number;
   readonly facets?: SporeFacets;
+  /** On the first page of one Project: its current spores Myco can match a prompt against, counted no further than the minimum, and that minimum. */
+  readonly promptMemory?: { spores: number; minimum: number };
 }
 
 /** A spore's newest change of status: what moved it, who did, when, why when they said, and what took its place when something did. */

@@ -1,15 +1,16 @@
-import { event, owner } from '../clients/requests.ts';
+import { event, owner, untilPublished } from '../clients/requests.ts';
 import { expect } from 'bun:test';
 import { toBase64Url } from '@myco-server-worker/base64.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
-import { documentsPublished } from '../harness.ts';
+import { ageRows, documentsPublished } from '../harness.ts';
 import { client, pick, setting, type RouteTarget, type SeedTarget } from './requests.ts';
 
 /** The runs, runner and backup a Deployment's owner started. */
 export interface RunsSeed {
   queued: string;
   claimed: string;
+  running: string;
   runner: { id: string; token: string };
   backup: string;
 }
@@ -48,12 +49,29 @@ export async function seedRuns(target: SeedTarget, stamp: number, ended: string)
   const claim = await client(target, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES }, token);
   expect(claim.body).toMatchObject({ claimed: true });
   const claimed = String(claim.body.run.id);
+  // An expired automatic attempt publishes a subject interruption through the wake.
+  await ageRows(target, { table: 'agent_runs', column: 'lease_expires_at', byMs: 3_600_000, match: { project_id: target.projectId, id: claimed } });
+  await untilPublished(target, () => owner(target, `/api/projects/${target.projectId}/runs/${claimed}`),
+    answer => answer.body.run?.status === 'skipped');
+
+  const runningSession = `${ended}-running`;
+  const earlier = stamp - 3_600_000;
+  const promptId = crypto.randomUUID();
+  await event(target, runningSession, 'session.start', { agent: 'codex', startedAt: earlier }, earlier);
+  await event(target, runningSession, 'prompt', { promptId, text: 'Verify an active attempt survives schema upgrade.', origin: 'user' }, earlier + 1);
+  await event(target, runningSession, 'response', { responseId: crypto.randomUUID(), promptId, text: 'Preserve the running attempt.' }, earlier + 2);
+  await event(target, runningSession, 'session.end', { endedAt: earlier + 3 }, earlier + 3);
+  await documentsPublished(target, runningSession);
+  const active = await client(target, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES }, token);
+  expect(active.body).toMatchObject({ claimed: true });
+  const running = String(active.body.run.id);
+
   expect((await owner(target, '/api/secrets/anthropic', { method: 'PUT', body: JSON.stringify({ value: `sk-ant-api-upgrade-seed-${stamp}` }) })).status).toBe(200);
   expect((await owner(target, `/api/runners/${runner.id}/sign-in`, { method: 'POST', body: JSON.stringify({ agent: 'claude-code', choice: 'stored' }) })).status).toBe(200);
   const queued = await dispatch(target);
   const backup = await owner(target, '/api/backups', { method: 'POST', body: '{}' });
   expect(backup.status).toBe(200);
-  return { queued, claimed, runner, backup: String(backup.body.backup.id) };
+  return { queued, claimed, running, runner, backup: String(backup.body.backup.id) };
 }
 
 /** What the owner reads of the seeded runs, runner, catalog and backup. */
@@ -68,6 +86,7 @@ export async function observeRuns(target: RouteTarget, seed: RunsSeed): Promise<
   return {
     queued: await run(seed.queued),
     claimed: await run(seed.claimed),
+    running: await run(seed.running),
     runner: [runners.status, (runners.body.runners ?? []).filter((row: { id: string }) => row.id === seed.runner.id).map((row: { models?: unknown[] }) => ({
       ...pick(row, ['id', 'name', 'machineId', 'state', 'offers', 'credentialChoices']),
       // The model catalog the runner reported.

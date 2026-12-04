@@ -10,12 +10,11 @@ export const TOOL_EVIDENCE_VERSION = 1;
  * holds one body, uncompressed, for a record that would not fit an empty page.
  */
 import { utf8, utf8Preview } from '../hash.js';
+import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
 
 const DOCUMENT_FORMAT = 1;
 /** Encoded bytes one page holds, its header included. */
 export const DOCUMENT_PAGE_BYTES = 262_144;
-/** Uncompressed bytes one page chunk holds. */
-export const DOCUMENT_CHUNK_BYTES = 1_048_576;
 /** Bytes a record keeps of a body that moved to a body chunk, and of a tool's output. */
 export const DOCUMENT_PREVIEW_BYTES = 4_096;
 
@@ -35,6 +34,10 @@ export interface DocRecord {
   created_at: number;
   src?: readonly [string, number, number];
   ev?: string;
+  /** Publication evidence consumed before the record is placed on a page. */
+  captured_myco_activity?: MycoActivity;
+  /** This canonical call has contributed to its turn's activity count. */
+  myco_activity_counted?: true;
   bodies?: Record<string, BodyRef>;
   [field: string]: unknown;
 }

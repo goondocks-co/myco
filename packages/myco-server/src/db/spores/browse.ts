@@ -1,7 +1,7 @@
 import { USER_AGENT_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { binaryOrder, type ProjectSet } from '../../read/scope.js';
-import { read, readSet, type BindValue, type Statement } from '../index.js';
+import { first, read, readSet, type BindValue, type Statement } from '../index.js';
 import { ACTIVE_MODELS_INDEX, sporeCuratedSql, sporeSourcesSql } from './origin-sql.js';
 
 /**
@@ -157,4 +157,23 @@ export async function readSporePage(db: RelationalStore, request: {
     const a = at(left), b = at(right);
     return b.createdAt - a.createdAt || binaryOrder(b.id, a.id) || binaryOrder(b.projectId, a.projectId);
   }).slice(0, limit + 1);
+}
+
+/**
+ * A Project's current spores whose current revision holds a ready vector under an active model, walked from the ready
+ * spore receipts and stopped at `?2` distinct spores: the walk covers at most the indexed spores or the ceiling.
+ */
+const embeddedCurrentUpTo = read<[project: string, ceiling: number], { n: number }>({
+  name: 'sporeBrowse.embeddedCurrentUpTo',
+  sql: `SELECT COUNT(*) AS n FROM (SELECT DISTINCT r.record_id FROM embedding_models m INDEXED BY ${ACTIVE_MODELS_INDEX}
+    CROSS JOIN embedding_receipts r INDEXED BY idx_embedding_receipts_spore ON r.project_id=m.project_id AND r.model_key=m.model_key AND r.type='spore' AND r.ready=1
+    WHERE m.project_id=?1 AND m.active=1
+      AND EXISTS (SELECT 1 FROM embedding_versions v WHERE v.project_id=r.project_id AND v.type='spore' AND v.record_id=r.record_id AND v.revision=r.revision)
+      AND EXISTS (SELECT 1 FROM spores s WHERE s.project_id=r.project_id AND s.id=r.record_id AND s.status='active')
+    LIMIT ?2)`,
+});
+
+/** How many of a Project's current spores hold a vector, counted no further than `ceiling`. */
+export async function countEmbeddedCurrentSpores(db: RelationalStore, projectId: string, ceiling: number): Promise<number> {
+  return Number((await first(db, embeddedCurrentUpTo.bind(projectId, ceiling)))?.n ?? 0);
 }

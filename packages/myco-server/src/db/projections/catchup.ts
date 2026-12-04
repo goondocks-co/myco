@@ -53,7 +53,7 @@ const FAMILIES = [
 
 type PhaseNames<Family> = Family extends { phases: infer Phases } ? keyof Phases & string : never;
 type ProjectionPhase = PhaseNames<(typeof FAMILIES)[number]>;
-type ProjectionName = (typeof FAMILIES)[number]['projection'];
+export type ProjectionName = (typeof FAMILIES)[number]['projection'];
 
 interface Phase {
   projection: string;

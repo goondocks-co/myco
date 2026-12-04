@@ -1,3 +1,5 @@
+import { recoveryInventoryIdentity, type RecoveryOmission } from '../../core/recovery-objects.js';
+import { restoreUploadFailed } from '../../db/recovery/restore-jobs.js';
 import { readRecoveryForget } from '../../db/recovery/forget-commands.js';
 import { SCHEDULED_BY } from '../../core/recovery-admission.js';
 /**
@@ -51,7 +53,8 @@ interface AttemptRow {
   re_exports: number; sql_bytes: number | null; sql_etag: string | null; upload_id: string | null;
   download_offset: number; reconcile_offset: number; reconciled: number; locator: string; tables: string;
   schema_sha256: string; schema_bytes: number; captured: string; defined: string; scan: string; scan_bytes: string;
-  inventory_started_at: number | null; inventory_parts: number; inventory_bytes: number; inventory_scan: string;
+  inventory_started_at: number | null; inventory_parts: number; inventory_identity: string | null;
+  inventory_bytes: number; inventory_scan: string;
   inventory_scan_bytes: string; inventory_digest: string | null; database_sha256: string | null;
   database_bytes: number | null; copy_started_at: number | null; completed_at: number | null; admission: string | null;
   hold_token: string | null; last_progress_at: number | null; in_flight: string | null;
@@ -60,12 +63,12 @@ interface AttemptRow {
 }
 
 interface ObjectRow {
-  key: string; source: string | null; bytes: number; sha256: string | null; staged_sha256: string | null; staged_bytes: number | null;
+  key: string; source: string | null; bytes: number; size_known: number; omission: RecoveryOmission['reason'] | null; sha256: string | null; staged_sha256: string | null; staged_bytes: number | null;
 }
 
 const objectOf = (row: ObjectRow): AttemptObject => ({
   // A row recorded before sources were recorded names an object stored under its key.
-  key: row.key, source: row.source ?? row.key, bytes: row.bytes, sha256: row.sha256, stagedSha256: row.staged_sha256, stagedBytes: row.staged_bytes,
+  key: row.key, source: row.source ?? row.key, bytes: row.size_known === 0 ? null : row.bytes, ...(row.omission === null ? {} : { omission: row.omission }), sha256: row.sha256, stagedSha256: row.staged_sha256, stagedBytes: row.staged_bytes,
 });
 
 const COLUMN: Record<keyof AttemptState, string> = {
@@ -88,6 +91,7 @@ const COLUMN: Record<keyof AttemptState, string> = {
 const ADDED_COLUMNS: readonly [string, string][] = [
   ['inventory_started_at', 'INTEGER'],
   ['inventory_parts', 'INTEGER NOT NULL DEFAULT 0'],
+  ['inventory_identity', 'TEXT'],
   ['inventory_bytes', 'INTEGER NOT NULL DEFAULT 0'],
   ['inventory_scan', "TEXT NOT NULL DEFAULT ''"],
   ['inventory_scan_bytes', "TEXT NOT NULL DEFAULT ''"],
@@ -173,7 +177,6 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
       staged_sha256 TEXT, staged_bytes INTEGER, registered INTEGER NOT NULL,
       PRIMARY KEY (attempt, key))`);
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS forgotten_commands (id TEXT PRIMARY KEY, outcome TEXT NOT NULL)');
-    ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS idx_objects_pending ON objects (attempt, staged_sha256, registered)');
     // A hold token no attempt carries, retired once: admission refuses it for ever after.
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS retired_hold_tokens (token TEXT PRIMARY KEY, retired_at INTEGER NOT NULL)');
     const held = new Set((ctx.storage.sql.exec("SELECT name FROM pragma_table_info('attempts')").toArray() as unknown as { name: string }[]).map((column) => column.name));
@@ -189,9 +192,12 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     // One attempt per hold token, ever: an admission replayed with a token some attempt already carries answers that
     // attempt. Attempts admitted before tokens existed carry none and are not constrained.
     ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_attempts_hold_token ON attempts (hold_token) WHERE hold_token IS NOT NULL');
-    if (ctx.storage.sql.exec("SELECT 1 FROM pragma_table_info('objects') WHERE name = 'source'").toArray().length === 0) {
-      ctx.storage.sql.exec('ALTER TABLE objects ADD COLUMN source TEXT');
+    const objectColumns = new Set((ctx.storage.sql.exec("SELECT name FROM pragma_table_info('objects')").toArray() as unknown as { name: string }[]).map(column => column.name));
+    for (const [name, declaration] of [['source', 'TEXT'], ['size_known', 'INTEGER NOT NULL DEFAULT 1'], ['omission', 'TEXT']] as const) {
+      if (!objectColumns.has(name)) ctx.storage.sql.exec(`ALTER TABLE objects ADD COLUMN ${name} ${declaration}`);
     }
+    ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_objects_to_copy ON objects (attempt, registered, key)
+      WHERE staged_sha256 IS NULL AND omission IS NULL`);
   }
 
   private row(where: string, ...args: (string | number)[]): AttemptRow | null {
@@ -237,10 +243,11 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
           if (!stillWritable(id)) return;
           for (const object of objects) {
             sql.exec(
-              `INSERT INTO objects (attempt, key, source, bytes, sha256, staged_sha256, staged_bytes, registered)
-                 VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)
-                 ON CONFLICT (attempt, key) DO UPDATE SET source = excluded.source, bytes = excluded.bytes, sha256 = excluded.sha256`,
-              id, object.key, object.source, object.bytes, object.sha256, progress.parts,
+              `INSERT INTO objects (attempt, key, source, bytes, size_known, sha256, staged_sha256, staged_bytes, registered)
+                 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+                 ON CONFLICT (attempt, key) DO UPDATE SET source = excluded.source, bytes = excluded.bytes,
+                   size_known = excluded.size_known, sha256 = excluded.sha256`,
+              id, object.key, object.source, object.bytes ?? 0, Number(object.bytes !== null), object.sha256, progress.parts,
             );
           }
           sql.exec(
@@ -252,9 +259,16 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
         });
       },
       pendingObjects: (id, limit) => (sql.exec(
-        `SELECT key, source, bytes, sha256, staged_sha256, staged_bytes FROM objects
-           WHERE attempt = ? AND staged_sha256 IS NULL ORDER BY registered, key LIMIT ?`, id, limit,
+        `SELECT key, source, bytes, size_known, sha256, staged_sha256, staged_bytes, omission FROM objects
+           WHERE attempt = ? AND staged_sha256 IS NULL AND omission IS NULL ORDER BY registered, key LIMIT ?`, id, limit,
       ).toArray() as unknown as ObjectRow[]).map(objectOf),
+      recordOmitted: (id, omission) => {
+        storage.transactionSync(() => {
+          if (!stillWritable(id)) return;
+          sql.exec('UPDATE objects SET omission = ? WHERE attempt = ? AND key = ? AND staged_sha256 IS NULL', omission.reason, id, omission.key);
+          sql.exec('UPDATE attempts SET attempts = 0, error = NULL, in_flight = NULL, last_progress_at = ? WHERE id = ?', Date.now(), id);
+        });
+      },
       recordCopied: (id, key, staged) => {
         storage.transactionSync(() => {
           if (!stillWritable(id)) return;
@@ -263,13 +277,13 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
         });
       },
       objects: (id) => (sql.exec(
-        'SELECT key, source, bytes, sha256, staged_sha256, staged_bytes FROM objects WHERE attempt = ? ORDER BY key', id,
+        'SELECT key, source, bytes, size_known, sha256, staged_sha256, staged_bytes, omission FROM objects WHERE attempt = ? ORDER BY key', id,
       ).toArray() as unknown as ObjectRow[]).map(objectOf),
       objectCounts: (id) => {
         const row = sql.exec(
-          `SELECT COUNT(*) AS registered, COUNT(staged_sha256) AS staged FROM objects WHERE attempt = ?`, id,
-        ).one() as unknown as { registered: number; staged: number };
-        return { registered: row.registered, staged: row.staged };
+          `SELECT COUNT(*) AS registered, COUNT(staged_sha256) AS staged, COUNT(omission) AS omitted FROM objects WHERE attempt = ?`, id,
+        ).one() as unknown as { registered: number; staged: number; omitted: number };
+        return { registered: row.registered, staged: row.staged, omitted: row.omitted };
       },
       // Any attempt's, whatever its stage: an export a failed attempt requested may still run.
       unsettledExport: () => {
@@ -334,12 +348,13 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     // An earlier attempt resting unconfirmed is read once more before a new attempt supersedes it,
     // so a manifest that landed late is recorded as the complete staging it is. A read that settles nothing leaves
     // that attempt resting as it was, and never holds the new admission back.
-    const resting = this.row("stage = 'unconfirmed'");
+    const identity = await recoveryInventoryIdentity();
+    const resting = this.row("stage = 'unconfirmed' AND (inventory_identity = ? OR inventory_identity IS NULL)", identity);
     if (resting !== null) {
       const ports = cloudflareProducerPorts(this.target(JSON.parse(resting.tables) as string[]), this.bucket(), this.env.BUCKET, {
         testRoutes: this.env.HARNESS_LAUNCH_MODE === 'record',
       });
-      await within(() => reconcileUnconfirmed(stateOf(resting), this.checkpoint(), ports), limits.requestMs, Date.now).catch(() => undefined);
+      await within(() => reconcileUnconfirmed(stateOf(resting), this.checkpoint(), ports, limits, { legacyReceipt: resting.inventory_identity === null }), limits.requestMs, Date.now).catch(() => undefined);
     }
     const locator = this.locator();
     const now = Math.max(Date.now(), (this.row('1 = 1')?.started_at ?? 0) + 1);
@@ -353,11 +368,11 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     const scan: ScanProgress = freshScan();
     const attempt = this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
-        `INSERT INTO attempts (stage, prefix, locator, started_at, tables, schema_sha256, schema_bytes, captured, defined, scan, scan_bytes, hold_token, last_progress_at)
-           VALUES ('preparing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO attempts (stage, prefix, locator, started_at, tables, schema_sha256, schema_bytes, captured, defined, scan, scan_bytes, hold_token, last_progress_at, inventory_identity)
+           VALUES ('preparing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         prefix, locator, now, JSON.stringify([...admission.tables]), schema.sha256, schema.bytes,
         JSON.stringify(admission.captured), JSON.stringify(scan.defined), JSON.stringify(scan.scan), scan.scanBytes,
-        admission.holdToken, now,
+        admission.holdToken, now, identity,
       );
       return this.row('hold_token = ?', admission.holdToken)!;
     });
@@ -434,11 +449,17 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     await this.settleStoppedAttempts(Date.now(), bounded);
     const open = this.row(`stage IN (${ADVANCING_STAGES_SQL})`);
     if (open === null) return { attempt: null, stage: 'idle', progressed: false, nextInMs: null, sourcePaused: false };
+    const checkpoint = this.checkpoint();
+    if (open.inventory_identity !== await recoveryInventoryIdentity()) {
+      return failAttempt(stateOf(open), checkpoint, cloudflareFailurePorts(this.bucket()), 'inventory_changed');
+    }
     const target = this.target(JSON.parse(open.tables) as string[]);
     const ports = cloudflareProducerPorts(target, this.bucket(), this.env.BUCKET, {
       testRoutes: this.env.HARNESS_LAUNCH_MODE === 'record', requestMs: bounded.requestMs,
     });
-    return continueAttempt(this.checkpoint(), ports, bounded);
+    return continueAttempt(checkpoint, {
+      ...ports, restoreFailed: key => restoreUploadFailed(this.env.MYCO_DB, key),
+    }, bounded);
   }
 
   /** A preparation left without its publication settles as failed; retention owns every file it may have written. */

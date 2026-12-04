@@ -323,7 +323,6 @@ class SessionPublication {
     if (leads && this.full && !placed) throw new Error('document_pass_unaffordable');
     const written = await this.batch.commit(this.batch.writer.changed || this.continuationChanged, 'live', this.now, (version) =>
       liveGenerationHolderGuard(this.projectId, this.sessionId, doc.generation, version.key, version.sourceId), (versions) => this.frontier(versions));
-    if (written > 0) emit({ kind: 'document_published', projectId: this.projectId, sessionId: this.sessionId, records: this.batch.records, chunks: written });
     const fault = this.publications.find((publication) => publication.fault !== undefined)?.fault
       ?? this.failedQueued.find(row => row.error !== undefined)?.code;
     const retryError = this.publications.find(publication => publication.faultError !== undefined)?.faultError

@@ -106,6 +106,11 @@ export function sporeOriginWords(spore: { sources?: number }): string | null {
   return `${sources === 1 ? 'Rewritten' : 'Merged'} from ${count(sources, 'spore')}`;
 }
 
+/** Why a project's prompts bring back no spores yet: Myco starts once it holds the minimum. */
+export function promptMemoryWords(memory: { spores: number; minimum: number }): string {
+  return `Myco starts bringing spores into your agents’ prompts once this project has ${count(memory.minimum, 'spore')}. It has ${memory.spores.toLocaleString()}.`;
+}
+
 /** A retained observation date, or the saved date when no observation is stored. */
 export function sporeDate(spore: { createdAt: number; observedAt?: number | null }): { label: 'Saved' | 'Observed'; at: number } {
   return spore.observedAt == null ? { label: 'Saved', at: spore.createdAt } : { label: 'Observed', at: spore.observedAt };

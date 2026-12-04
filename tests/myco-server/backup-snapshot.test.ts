@@ -33,20 +33,20 @@ function checkFunctions(result: Awaited<ReturnType<typeof snapshotFunctionBounds
 }
 
 function checkAdmission(result: Awaited<ReturnType<typeof snapshotAdmission>>) {
-  expect(result.rows.error).toContain('10001 rows');
+  expect(result.rows.error).toContain('10001 records');
   expect(result.rows.error).toContain('myco server backup');
   expect(result.rows.serialization).toBe(0);
   expect(result.rows.payloadScans).toBe(0);
-  expect(result.bytes.error).toContain('conservative bytes');
+  expect(result.bytes.error).toContain('cautious estimate');
   expect(result.bytes.error).toContain('myco server backup');
   expect(result.bytes.serialization).toBe(0);
   expect(result.bytes.metadataSizes).toBeGreaterThan(0);
   expect(result.bytes.payloadScans).toBe(0);
   expect(result.race.interleaved).toBe(true);
-  expect(result.race.error).toContain('10001 rows');
+  expect(result.race.error).toContain('10001 records');
   expect(result.race.transferred).toBe(0);
   expect(result.byteRace.interleaved).toBe(true);
-  expect(result.byteRace.error).toContain('conservative bytes');
+  expect(result.byteRace.error).toContain('bytes once written');
   expect(result.byteRace.transferred).toBe(0);
   expect(result.accepted).toEqual({ rows: 8, exact: true });
 }

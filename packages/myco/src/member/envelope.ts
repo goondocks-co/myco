@@ -1,4 +1,5 @@
 import { promptPlanKey } from '@goondocks/myco-shared/record-identity';
+import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
 import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
 /**
  * The member envelope: normalized hook input → one phase-1 capture event per
@@ -216,6 +217,9 @@ export function toolOutputText(output: unknown): string | undefined {
 function toolCallPayload(ctx: EnvelopeContext, input: NormalizedHookInput, opts: { promptId?: string; toolCallId?: string; success: boolean }) {
   const toolName = trunc(input.toolName, BOUNDS.toolName) ?? 'unknown';
   const spilled = inlineJsonOrBlob(ctx, 'input', input.toolInput);
+  const myco = mycoToolFields(toolName, input.toolInput);
+  const mycoResult = opts.success
+    ? extractMycoActivity(toolName, input.toolInput, { output: input.toolOutput })?.result : undefined;
   const output = toolOutputText(input.toolOutput)?.slice(0, TOOL_OUTPUT_CAPTURE_CHARS);
   return {
     payload: {
@@ -225,7 +229,8 @@ function toolCallPayload(ctx: EnvelopeContext, input: NormalizedHookInput, opts:
       ...spilled.fields,
       output,
       success: opts.success,
-      ...mycoToolFields(toolName, input.toolInput),
+      ...myco,
+      mycoResult,
       filesAffected: filesNamedByToolInput(input.toolInput),
     },
     blobSource: spilled.blobSource,

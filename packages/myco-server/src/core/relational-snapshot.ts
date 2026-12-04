@@ -1,8 +1,11 @@
-import { DASHBOARD_BACKUP_LIMITS } from '@goondocks/myco-shared/backup-words';
+import { DASHBOARD_BACKUP_LIMITS, EXPORT_TOO_LARGE_WORDS } from '@goondocks/myco-shared/backup-words';
 import { isArchivedEventMetadata } from '../db/document-tables.js';
 import type { ContentStore, RelationalStore } from './adapters.js';
 import { bundleContentEnv, readBundleEntry } from './archive-bundle.js';
 import { snapshotAdmission, snapshotColumns, snapshotLines, snapshotRowCount, type SnapshotAdmission } from '../db/recovery/relational-snapshot.js';
+import { TABLE_DECLARATIONS } from '../db/table-declarations.js';
+import type { LogicalParent } from '../db/table-declaration.js';
+import { isSessionPackProof } from './session-pack-snapshot.js';
 
 type Row = Record<string, unknown>;
 
@@ -13,17 +16,18 @@ export class RelationalSnapshotTooLargeError extends RelationalSnapshotError {
 
 const MAX_RELATIONAL_SNAPSHOT_ROWS = DASHBOARD_BACKUP_LIMITS.rows;
 const MAX_RELATIONAL_SNAPSHOT_BYTES = DASHBOARD_BACKUP_LIMITS.bytes;
-const OPERATOR_BACKUP = 'myco server backup --to <directory> --target <deployment-target>';
 
 export class RelationalSnapshotAdmissionError extends RelationalSnapshotError {
-  constructor(readonly rows: number, readonly conservativeBytes: number | null) {
-    super(`the additive snapshot needs ${rows} rows${conservativeBytes === null ? '' : ` and at most ${conservativeBytes} conservative bytes`}; its admission limits are ${MAX_RELATIONAL_SNAPSHOT_ROWS} rows and ${MAX_RELATIONAL_SNAPSHOT_BYTES} conservative bytes. Use ${OPERATOR_BACKUP} for full operator recovery`);
+  constructor(readonly rows: number, readonly conservativeBytes: number | null, serializedBytes?: number) {
+    const size = serializedBytes !== undefined ? ` and ${serializedBytes} bytes once written`
+      : conservativeBytes === null ? '' : ` and up to ${conservativeBytes} bytes by Myco’s cautious estimate`;
+    super(`${EXPORT_TOO_LARGE_WORDS} This export would hold ${rows} records${size}.`);
   }
 }
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Count admission precedes payload reads; the snapshot repeats admission at its committed instant. */
+/** Conservative admission precedes payload reads. The committed view holds to the row and exact serialized byte limits. */
 export async function relationalSnapshot(db: RelationalStore, tables: readonly string[], maxBytes: number): Promise<ReadonlyMap<string, readonly Row[]>> {
   if (tables.length === 0 || !tables.every((table) => IDENTIFIER.test(table))) throw new RelationalSnapshotError('snapshot tables must be store identifiers');
   const count = await snapshotRowCount(db, tables);
@@ -31,7 +35,7 @@ export async function relationalSnapshot(db: RelationalStore, tables: readonly s
   if (count > MAX_RELATIONAL_SNAPSHOT_ROWS) throw new RelationalSnapshotAdmissionError(count, null);
   const columns = await snapshotColumns(db, tables);
   const names = tables.map((table, index) => {
-    const fields = columns[index]!;
+    const fields = columns[index]!.map(field => field.name);
     if (fields.length === 0 || !fields.every((name) => IDENTIFIER.test(name))) throw new RelationalSnapshotError(`the snapshot table ${table} has no readable schema`);
     return fields;
   });
@@ -44,13 +48,18 @@ export async function relationalSnapshot(db: RelationalStore, tables: readonly s
     if (receipt.admission_bytes > maxBytes) throw new RelationalSnapshotTooLargeError(receipt.admission_bytes);
   };
   admit(await snapshotAdmission(db, tables, names, MAX_RELATIONAL_SNAPSHOT_ROWS));
-  const rows = await snapshotLines(db, tables, names, MAX_RELATIONAL_SNAPSHOT_ROWS, byteLimit);
-  admit(rows[0]);
+  const rows = await snapshotLines(db, tables, columns, MAX_RELATIONAL_SNAPSHOT_ROWS, byteLimit);
   const measured = rows[0];
-  if (measured === undefined) throw new RelationalSnapshotError('the snapshot returned no completeness receipt; no artifact was published');
+  if (measured === undefined || typeof measured.admission_count !== 'number' || typeof measured.snapshot_bytes !== 'number') {
+    throw new RelationalSnapshotError('the snapshot returned no completeness receipt; no artifact was published');
+  }
+  if (measured.admission_count > MAX_RELATIONAL_SNAPSHOT_ROWS) throw new RelationalSnapshotAdmissionError(measured.admission_count, null);
+  if (measured.snapshot_bytes > MAX_RELATIONAL_SNAPSHOT_BYTES) throw new RelationalSnapshotAdmissionError(measured.admission_count, null, measured.snapshot_bytes);
   if (measured.snapshot_bytes > maxBytes) throw new RelationalSnapshotTooLargeError(measured.snapshot_bytes);
   const lines = rows.filter((row) => row.line !== null);
-  if (measured.snapshot_count !== lines.length) throw new RelationalSnapshotError('the snapshot is incomplete; no artifact was published');
+  if (measured.admission_count !== measured.snapshot_count || measured.snapshot_count !== lines.length) {
+    throw new RelationalSnapshotError('the snapshot is incomplete; no artifact was published');
+  }
   const snapshot = new Map<string, Row[]>(tables.map((table) => [table, []]));
   for (const row of lines) {
     const parsed = JSON.parse(row.line!) as { t: string; r: Row };
@@ -59,7 +68,6 @@ export async function relationalSnapshot(db: RelationalStore, tables: readonly s
   return snapshot;
 }
 
-const SESSION_CHILDREN = ['events', 'archive_bundles', 'raw_archive_refs', 'plans', 'attachments', 'transcripts', 'session_artifacts'];
 const identity = (row: Row, key: string) => JSON.stringify([row.project_id, row[key]]);
 
 /** A snapshot must carry the registered bytes and evidence for every archived event. */
@@ -116,6 +124,7 @@ export function assertArchivedContentClosure(snapshot: ReadonlyMap<string, reado
     }
   }
   for (const proof of proofs) {
+    if (isSessionPackProof(proof)) continue;
     const blob = blobs.get(JSON.stringify([proof.project_id, proof.key]));
     if (blob === undefined || blob.generation !== proof.generation || blob.key !== proof.digest || blob.size !== proof.size) {
       throw new RelationalSnapshotError('the snapshot of registered_content_proofs disagrees with its blob; no artifact was published');
@@ -154,18 +163,33 @@ export async function assertBundleObjectClosure(env: ContentStore, snapshot: Rea
   }
 }
 
-/** Every capture row requires the session through which the Deployment reads it. */
+const CAPTURE_PARENTS = TABLE_DECLARATIONS.flatMap(({ table, parents }) =>
+  (parents ?? []).flatMap(edge => edge.capture === undefined ? [] : [{
+    table, parent: edge.parent, order: edge.capture, childColumns: Object.keys(edge.join),
+    parentColumns: Object.values(edge.join), where: Object.entries(edge.where ?? {}),
+  }]),
+).sort((left, right) => left.order - right.order);
+
+const CAPTURE_PARENT_LABELS = {
+  sessions: 'session',
+  transcripts: 'transcript',
+} satisfies Record<Extract<LogicalParent, { capture: number }>['parent'], string>;
+
+/** Every capture row requires the parent through which the Deployment reads it. */
 export function assertCaptureClosure(snapshot: ReadonlyMap<string, readonly Row[]>): void {
-  const sessions = new Set((snapshot.get('sessions') ?? []).map((row) => identity(row, 'session_id')));
-  for (const table of SESSION_CHILDREN) {
-    if ((snapshot.get(table) ?? []).some((row) => !sessions.has(identity(row, 'session_id')))) {
-      throw new RelationalSnapshotError(`the snapshot of ${table} names a missing session; no artifact was published`);
+  const parentKeys = new Map<string, ReadonlySet<string>>();
+  for (const { table, parent, childColumns, parentColumns, where } of CAPTURE_PARENTS) {
+    const children = snapshot.get(table);
+    if (!children?.length) continue;
+    const index = JSON.stringify([parent, parentColumns]);
+    let keys = parentKeys.get(index);
+    if (!keys) {
+      keys = new Set((snapshot.get(parent) ?? []).map(row => JSON.stringify(parentColumns.map(column => row[column]))));
+      parentKeys.set(index, keys);
     }
-  }
-  const transcripts = new Set((snapshot.get('transcripts') ?? []).map((row) => identity(row, 'transcript_id')));
-  for (const table of ['transcript_segments']) {
-    if ((snapshot.get(table) ?? []).some((row) => !transcripts.has(identity(row, 'transcript_id')))) {
-      throw new RelationalSnapshotError(`the snapshot of ${table} names a missing transcript; no artifact was published`);
+    if (children.some(row => where.every(([column, value]) => row[column] === value)
+      && !keys.has(JSON.stringify(childColumns.map(column => row[column]))))) {
+      throw new RelationalSnapshotError(`the snapshot of ${table} names a missing ${CAPTURE_PARENT_LABELS[parent]}; no artifact was published`);
     }
   }
   assertArchivedContentClosure(snapshot);

@@ -1,6 +1,7 @@
 import completion from '../../fixtures/providers/workers-ai-completion.json';
 
 import { expect } from 'bun:test';
+import { QUICK_JOBS_DEFAULT_MODEL } from '../../../packages/myco-shared/src/settings-contract.ts';
 import type { ParityScenario } from '../harness.ts';
 import { owner, sessionDetail, untilPublished } from '../clients/requests.ts';
 import { captureSession, runDetail, runList } from '../clients/runs.ts';
@@ -41,7 +42,7 @@ export const directTitles: ParityScenario = {
       });
       if (hosted) {
         const settings = await owner(target, '/api/settings');
-        expect(settings.body.leaves.find((leaf: { leaf: string }) => leaf.leaf === 'single_turn.model')).toMatchObject({ configured: false, effective: completion.r.model });
+        expect(settings.body.leaves.find((leaf: { leaf: string }) => leaf.leaf === 'single_turn.model')).toMatchObject({ configured: false, effective: QUICK_JOBS_DEFAULT_MODEL });
       }
     } finally { stub?.stop(true); }
   },

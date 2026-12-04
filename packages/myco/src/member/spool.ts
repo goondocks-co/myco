@@ -11,7 +11,7 @@ import { settlePromptRecall } from './prompt-context.js';
  * (`_memberProtocol`, `_blobSource`) that never reach the wire; blob bytes are
  * never spooled — the drain re-reads them from the staged source.
  */
-import { LAUNCH_PARENT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
+import { LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import { featureAdvertised } from './context-cache.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1053,6 +1053,11 @@ export class MemberSpool {
         if ((wire.kind === 'tool.use' || wire.kind === 'tool.failure')
           && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, TOOL_RESULT_REASON_FEATURE)) {
           const { resultReason: _resultReason, ...payload } = wire.payload;
+          wire.payload = payload;
+        }
+        if (wire.kind === 'tool.use' && wire.payload.mycoResult !== undefined
+          && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, MYCO_TOOL_RESULT_FEATURE)) {
+          const { mycoResult: _mycoResult, ...payload } = wire.payload;
           wire.payload = payload;
         }
         const outcome = await activeClient.postEvent(wire, clippedRequestBudget(budget, now()));

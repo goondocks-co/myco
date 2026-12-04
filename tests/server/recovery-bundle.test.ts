@@ -1,18 +1,31 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
-import { createBackup } from '@myco-server-worker/core/backup.js';
+import { backupSnapshot, createBackup } from '@myco-server-worker/core/backup.js';
+import { acceptUploadedRestore, advanceRestore, stopRestore } from '@myco-server-worker/core/restore-job.js';
+import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
+import { restoreUploadFailed } from '@myco-server-worker/db/recovery/restore-jobs.js';
+import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
+import { pruneWorkerContacts, recordWorkerContact, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
+import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
+import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import {
-  copyRecoveryBundle, copyRecoveryObjects, createRecoveryBundle, preparedObjectKeys, RECOVERY_RETRY, verifyRecoveryBundle,
+  copyRecoveryBundle, copyRecoveryObjects, createRecoveryBundle, preparedObjectKeys, RECOVERY_OBJECT_COPY_CONCURRENCY, RECOVERY_OBJECT_PROGRESS_INTERVAL_MS, RECOVERY_RETRY, snapshotObjectFacts, verifyRecoveryBundle,
   type RecoveryAdapter, type RecoveryObjectDestination, type RecoveryRetryPolicy,
 } from '@myco/server/recovery-bundle.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { legacyBlob, migrateAndSeed } from '../myco-server/helpers/d1.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
+import { artifactOf, NOW, OWNER } from '../myco-server/helpers/restore-job.js';
+import { issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
+import { idleAt, seedLegacyPack, sessionPackFixture } from '../myco-server/helpers/session-pack.js';
+import { ObjectReadError } from '@myco/server/object-read.js';
 
 const LEGACY_BODIES = ['first content', 'second content'] as const;
 
@@ -82,6 +95,146 @@ function addBackup(f: ReturnType<typeof fixture>, id = 'pinned', { recorded = tr
 const sameLengthSubstitute = (body: string): string => body.replace('lineage', 'LINEAGE');
 
 describe('verified recovery artifacts', () => {
+  it('carries the exact upload of a restore that has started applying rows', async () => {
+    const f = fixture();
+    try {
+      const text = await artifactOf(10);
+      await bootstrapOwnership(f.source.db, OWNER, OWNER, '0', NOW);
+      const job = await acceptUploadedRestore(f.source.serverEnv, text, { allowForeignLineage: true, memberId: OWNER, now: NOW });
+      expect(job.state).toBe('running');
+      const pass = await advanceRestore(f.source.serverEnv, NOW, 1);
+      expect(pass.more).toBe(true);
+      expect(pass.walked).toBeGreaterThan(0);
+      const key = [...f.source.bucket.objects.keys()][0]!;
+      const hold = 'fixture-recovery-hold';
+      expect(await acquireRecoveryHold(f.source.db, hold, NOW)).toBe(true);
+      await createRecoveryBundle(f.destination, {
+        ...f.adapter,
+        snapshot: async (file, workDir) => {
+          const captured = await f.adapter.snapshot(file, workDir);
+          expect(await stopRestore(f.source.serverEnv, job.id, NOW + 1)).toMatchObject({ stopped: { state: 'failed' } });
+          await drainObjectReleases(f.source.serverEnv, NOW + 2);
+          return captured;
+        },
+        blob: async (object, workDir) => {
+          if (object.key !== key) return f.adapter.blob(object, workDir);
+          const held = await f.source.bucket.get(key);
+          if (held === null) throw new Error('snapshot restore upload was released before it could be copied');
+          return held.body;
+        },
+      });
+      const file = path.join(f.destination, 'blobs', key);
+      expect(fs.readFileSync(file, 'utf8')).toBe(text);
+      expect(await releaseRecoveryHold(f.source.db, hold, NOW + 3, 'closed')).toBe(true);
+      await drainObjectReleases(f.source.serverEnv, NOW + 4);
+      expect(await f.source.bucket.head(key)).toBeNull();
+      fs.unlinkSync(file);
+      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
+      const missing = (object: Parameters<RecoveryAdapter['blob']>[0], workDir: string) =>
+        object.key === key ? Promise.resolve(null) : f.adapter.blob(object, workDir);
+      const snapshot = (file: string) => {
+        fs.copyFileSync(path.join(f.destination, 'myco.sqlite'), file);
+        return Promise.resolve({ configuration: {}, credentialsRequired: [] });
+      };
+      await expect(createRecoveryBundle(path.join(f.root, 'running-upload'), { ...f.adapter, snapshot, blob: missing }))
+        .rejects.toThrow(key);
+      const accepted = await createRecoveryBundle(path.join(f.root, 'failed-upload'), {
+        ...f.adapter, snapshot, blob: missing, restoreFailed: key => restoreUploadFailed(f.source.db, key),
+      });
+      expect(accepted).toMatchObject({ status: 'complete', uncopiedObjects: [{ key, reason: 'restore_ended' }] });
+    } finally { f.cleanup(); }
+  });
+
+  it('carries an expired worker contact after its export has replaced the live row', async () => {
+    const f = fixture();
+    try {
+      await ensureMember(f.source.db, OWNER, NOW, 'admin', OWNER);
+      const { tokenId } = await issueMemberToken(f.source.db, { memberId: OWNER, machineId: 'fixture' }, NOW);
+      expect(await recordWorkerContact(f.source.db, {
+        credentialId: tokenId, machineId: 'fixture', reason: 'no_work', now: NOW - WORKER_CONTACT_RETENTION_MS - 1,
+      })).toBe(true);
+      expect(await pruneWorkerContacts(f.source.serverEnv, NOW, WORKER_CONTACT_RETENTION_MS, 1)).toBe(1);
+      const [[key, object]] = [...f.source.bucket.objects];
+      const text = new TextDecoder().decode(object.bytes);
+      f.bodies.set(key, text);
+      await createRecoveryBundle(f.destination, f.adapter);
+      const file = path.join(f.destination, 'blobs', key);
+      expect(fs.existsSync(file)).toBe(true);
+      expect(fs.readFileSync(file, 'utf8')).toBe(text);
+      fs.unlinkSync(file);
+      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
+
+      const { uncopiedObjects: _newReceipt, ...legacy } = f.manifest();
+      legacy.backupObjects = [];
+      fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify(legacy));
+      const copied = await copyRecoveryBundle(f.destination, path.join(f.root, 'legacy-copy'));
+      expect(copied).toMatchObject({ uncopiedObjects: [{ key, reason: 'legacy_unrecorded' }] });
+
+      const missing = path.join(f.root, 'missing-export');
+      const reports: string[] = [];
+      await createRecoveryBundle(missing, { ...f.adapter, blob: (object, into) =>
+        object.key === key ? Promise.resolve(null) : f.adapter.blob(object, into) });
+      expect(await verifyRecoveryBundle(missing, line => reports.push(line))).toMatchObject({
+        status: 'complete', uncopiedObjects: [{ key, reason: 'source_missing' }],
+      });
+      expect(reports).toContainEqual(expect.stringContaining(key));
+    } finally { f.cleanup(); }
+  });
+  it('reports a missing pack proof during recovery and omits the pack from portable backup', async () => {
+    const f = fixture();
+    const logged = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const packs = await sessionPackFixture(f.source.db, 'proj_1');
+      const { env, key } = packs;
+      await seedLegacyPack(packs, { partCount: 2 });
+      const pack = f.source.sqlite.query<{ pack_id: string; state: string }, []>('SELECT pack_id,state FROM session_packs').get()!;
+      expect(pack.state).toBe('verified');
+      f.source.sqlite.run(`DELETE FROM registered_content_proofs WHERE source_kind='session-pack'
+        AND source_id=(SELECT source_id FROM session_pack_parts WHERE part_no=0)`);
+      expect(f.source.sqlite.query("SELECT count(*) AS n FROM registered_content_proofs WHERE source_kind='session-pack'").get()).toEqual({ n: 1 });
+      const reports: string[] = [];
+      const recovered = await createRecoveryBundle(f.destination, { ...f.adapter, blob: async (object, workDir) =>
+        (await env.blobs.get(object.source))?.body ?? await f.adapter.blob(object, workDir) }, line => reports.push(line));
+      expect(recovered.status).toBe('complete');
+      expect(reports).toContainEqual(expect.stringContaining('has a part without its pack or registered proof'));
+
+      const artifact = await backupSnapshot(env.db, env.blobs, { producer: 'recovery-pack-test', now: idleAt + 3 });
+      expect(artifact.header.counts).toMatchObject({ sessions: 1, session_packs: 0, session_pack_parts: 0 });
+      expect(new TextDecoder().decode(artifact.bytes)).not.toContain('"source_kind":"session-pack"');
+      expect(logged.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual({
+        kind: 'session_pack_backup_skipped', project: key.project_id, session: key.session_id, pack: pack.pack_id, check: 'registered_proof',
+      });
+      expect(f.source.sqlite.query('SELECT stale,stale_reason FROM session_packs').get()).toEqual({ stale: 1, stale_reason: 'mismatch' });
+    } finally { logged.mockRestore(); f.cleanup(); }
+  });
+
+  it('accepts a recovery snapshot while a tombstoned pack still has proof rows awaiting deletion', async () => {
+    const f = fixture();
+    try {
+      const packs = await sessionPackFixture(f.source.db, 'proj_1');
+      const { env, key } = packs;
+      await seedLegacyPack(packs);
+      const part = f.source.sqlite.query<{ blob_key: string }, []>('SELECT blob_key FROM session_pack_parts').get()!;
+      const now = idleAt + 3;
+      await tombstoneSession(env, { projectId: key.project_id }, key.session_id, 'test', now);
+      for (let wake = 0; wake < 20 && f.source.sqlite.query('SELECT part_no FROM session_pack_parts').get() !== null; wake++) {
+        await advanceSessionDeletions(f.source.db, now, 1);
+      }
+      expect(f.source.sqlite.query('SELECT part_no FROM session_pack_parts').all()).toEqual([]);
+      expect(f.source.sqlite.query("SELECT key FROM registered_content_proofs WHERE source_kind='session-pack'").all())
+        .toEqual([{ key: part.blob_key }]);
+      const file = path.join(f.root, 'mid-deletion.sqlite');
+      f.source.sqlite.query('VACUUM INTO ?').run(file);
+      const reports: string[] = [];
+      expect([...snapshotObjectFacts(file, line => reports.push(line)).values()]).toContainEqual(expect.objectContaining({ sha256: part.blob_key }));
+      expect(reports).toEqual([]);
+      for (let wake = 0; wake < 10 && (await advanceSessionDeletions(f.source.db, now)).more; wake++) { /* drain */ }
+      expect(await deletionProgress(f.source.db, key.project_id, key.session_id, now)).toMatchObject({ state: 'complete', failure: null });
+      expect(f.source.sqlite.query('SELECT pack_id FROM session_packs').get()).toBeNull();
+      expect(f.source.sqlite.query("SELECT key FROM registered_content_proofs WHERE source_kind='session-pack'").get()).toBeNull();
+    } finally { f.cleanup(); }
+  });
+
   it('accepts a schema-99 snapshot with no view reference tables', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-'));
     const source = schemaSqlite({ through: 99, foreignKeys: false });
@@ -199,6 +352,36 @@ describe('verified recovery artifacts', () => {
     } finally { f.cleanup(); }
   });
 
+  it('counts verified concurrent restores and reports time-based progress before the batch finishes', async () => {
+    const f = fixture();
+    try {
+      addBackup(f);
+      await createRecoveryBundle(f.destination, f.adapter);
+      const objects = new Map([...f.bodies].slice(0, 1));
+      const reports: string[] = [];
+      let now = 0;
+      let replyLost = false;
+      const target: RecoveryObjectDestination = {
+        copyConcurrency: 2,
+        get: async key => objects.has(key) ? new Response(objects.get(key)!).body : null,
+        put: async (key, body) => {
+          objects.set(key, await body().text());
+          now += RECOVERY_OBJECT_PROGRESS_INTERVAL_MS;
+          if (!replyLost) {
+            replyLost = true;
+            throw new ObjectReadError('upload reply lost', { transient: true });
+          }
+        },
+      };
+      const result = await copyRecoveryObjects(f.destination, target, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')),
+        line => { if (line.startsWith('Copying stored object')) reports.push(line); },
+        { progressNow: () => now, retry: { ...RECOVERY_RETRY, objectReads: { attempts: 2, backoffMs: [] } } });
+      expect(result).toEqual({ copied: 2, reused: 1 });
+      expect(objects).toEqual(f.bodies);
+      expect(reports).toEqual(['Copying stored object 0 of 3', 'Copying stored object 2 of 3', 'Copying stored object 3 of 3']);
+    } finally { f.cleanup(); }
+  });
+
   it('copies exact snapshot evidence and refuses changed source metadata on a repeat copy', async () => {
     const f = fixture();
     try {
@@ -217,22 +400,46 @@ describe('verified recovery artifacts', () => {
     } finally { f.cleanup(); }
   });
 
-  it('resumes catalogued backup copies with persisted digests and verifies them offline', async () => {
+  it('bounds catalogued copies, drains active work on failure, and resumes from verified receipts', async () => {
     const f = fixture();
     try {
-      const first = addBackup(f, 'first');
+      const first = addBackup(f, 'first', { recorded: false });
       const second = addBackup(f, 'second');
-      await expect(createRecoveryBundle(f.destination, { ...f.adapter, blob: async (blob, workDir) => {
-        if (blob.key === second.key) throw new Error('backup source unavailable');
-        return f.adapter.blob(blob, workDir);
-      } })).rejects.toThrow('backup source unavailable');
+      for (let index = 0; index < 8; index += 1) addBackup(f, `tail_${index}`);
+      const started: string[] = [];
+      let active = 0;
+      let peak = 0;
+      const adapter: RecoveryAdapter = { ...f.adapter, blob: async (blob, workDir) => {
+        if (!blob.key.startsWith('backups/')) return f.adapter.blob(blob, workDir);
+        started.push(blob.key);
+        peak = Math.max(peak, ++active);
+        try {
+          if (blob.key === second.key) throw new Error('backup source unavailable');
+          return await f.adapter.blob(blob, workDir);
+        } finally { active -= 1; }
+      } };
+      await expect(createRecoveryBundle(f.destination, adapter))
+        .rejects.toThrow(`recovery object ${second.key} was not stored: backup source unavailable`);
+      expect(peak).toBeGreaterThan(1);
+      expect(started.length).toBeLessThanOrEqual(RECOVERY_OBJECT_COPY_CONCURRENCY);
+      expect(active).toBe(0);
       expect(f.manifest().status).toBe('content');
-      expect(f.manifest().backupObjects).toEqual([{ key: first.key, bytes: Buffer.byteLength(first.body),
-        sha256: createHash('sha256').update(first.body).digest('hex') }]);
+      expect(f.manifest().backupObjects).toContainEqual({ key: first.key, bytes: first.bytes, sha256: digestOf(first.body) });
+      expect(fs.existsSync(path.join(f.destination, 'blobs', second.key))).toBe(false);
       f.bodies.delete(first.key);
-      const result = await createRecoveryBundle(f.destination, f.adapter);
-      expect(result.format).toBe('myco-recovery/2');
+      const reports: string[] = [];
+      let elapsed = 0;
+      const result = await createRecoveryBundle(f.destination, { ...f.adapter, progressNow: () => elapsed, blob: async (blob, workDir) => {
+        if (blob.key === second.key) {
+          expect(reports).toContain('Copying catalogued backup 0 of 10');
+          elapsed = RECOVERY_OBJECT_PROGRESS_INTERVAL_MS;
+        }
+        return f.adapter.blob(blob, workDir);
+      } }, line => reports.push(line));
       expect(result.status).toBe('complete');
+      const progress = reports.filter(line => line.startsWith('Copying catalogued backup'));
+      expect(progress).toEqual(['Copying catalogued backup 0 of 10', expect.stringMatching(/Copying catalogued backup [1-9] of 10/),
+        'Copying catalogued backup 10 of 10']);
       expect(f.snapshots()).toBe(1);
       expect(f.reads.filter((key) => key === first.key)).toHaveLength(1);
       expect(fs.readFileSync(path.join(f.destination, 'blobs', first.key), 'utf8')).toBe(first.body);
@@ -260,7 +467,7 @@ describe('verified recovery artifacts', () => {
       for (const backupObjects of [[], [{ ...saved.backupObjects[0], key: '../outside' }],
         [...saved.backupObjects, ...saved.backupObjects]]) {
         fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify({ ...saved, backupObjects }));
-        await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('backup coverage');
+        await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('object coverage');
       }
     } finally { f.cleanup(); }
   });
@@ -300,8 +507,8 @@ describe('verified recovery artifacts', () => {
       saved.backupObjects = [{ key: backup.key, bytes: backup.bytes, sha256: digestOf(substitute) }];
       fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify(saved));
       f.bodies.clear();
-      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow('recovery backup coverage does not match its database');
-      await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('recovery backup coverage does not match its database');
+      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow('recovery object coverage does not match its database');
+      await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('recovery object coverage does not match its database');
       expect(fs.readFileSync(file, 'utf8')).toBe(substitute);
       expect(f.manifest()).toEqual(saved);
     } finally { f.cleanup(); }
@@ -357,7 +564,7 @@ describe('verified recovery artifacts', () => {
     } finally { f.cleanup(); }
   });
 
-  it('verifies legacy registered content while explicitly reporting omitted catalogued backups', async () => {
+  it('refuses a legacy artifact missing a catalogued backup', async () => {
     const f = fixture();
     try {
       const backup = addBackup(f);
@@ -367,9 +574,7 @@ describe('verified recovery artifacts', () => {
       fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify(legacy));
       fs.rmSync(path.join(f.destination, 'blobs', backup.key));
       f.bodies.clear();
-      const reports: string[] = [];
-      expect(await createRecoveryBundle(f.destination, f.adapter, (line) => reports.push(line))).toEqual(legacy);
-      expect(reports.join('\n')).toContain('1 catalogued backup object is outside this legacy artifact');
+      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(backup.key);
       expect(f.manifest()).toEqual(legacy);
     } finally { f.cleanup(); }
   });
@@ -449,23 +654,23 @@ describe('verified recovery artifacts', () => {
   it('does not retry a digest mismatch or an unclassified failure', async () => {
     const f = fixture();
     try {
-      let reads = 0;
-      const corrupt = createRecoveryBundle(f.destination, { ...f.adapter, blob: async () => { reads += 1; return new Response('wrong bytes').body!; } }, () => {}, immediate);
+      const reads: string[] = [];
+      const corrupt = createRecoveryBundle(f.destination, { ...f.adapter, blob: async blob => {
+        reads.push(blob.key);
+        return new Response('wrong bytes').body!;
+      } }, () => {}, immediate);
       await expect(corrupt).rejects.toThrow(/was not stored: stored bytes do not match the declared sha256 digest$/);
-      expect(reads).toBe(1);
-      const faulty = createRecoveryBundle(f.destination, { ...f.adapter, blob: async () => { reads += 1; throw new Error('volume unreadable'); } }, () => {}, immediate);
-      await expect(faulty).rejects.toThrow(/was not stored: volume unreadable$/);
-      expect(reads).toBe(2);
-      expect(fs.readdirSync(path.join(f.destination, 'blobs'), { recursive: true }).filter((name) => String(name).includes('.partial'))).toEqual([]);
-    } finally { f.cleanup(); }
-  });
-
-  it('keeps a corrupt download incomplete and completes after its source is repaired', async () => {
-    const f = fixture();
-    try {
-      await expect(createRecoveryBundle(f.destination, { ...f.adapter, blob: async () => new Response('wrong bytes').body! }))
-        .rejects.toThrow('sha256');
+      expect(reads).toEqual([...new Set(reads)]);
       expect(f.manifest().status).toBe('content');
+      for (const key of f.bodies.keys()) expect(fs.existsSync(path.join(f.destination, 'blobs', key))).toBe(false);
+      reads.length = 0;
+      const faulty = createRecoveryBundle(f.destination, { ...f.adapter, blob: async blob => {
+        reads.push(blob.key);
+        throw new Error('volume unreadable');
+      } }, () => {}, immediate);
+      await expect(faulty).rejects.toThrow(/was not stored: volume unreadable$/);
+      expect(reads).toEqual([...new Set(reads)]);
+      expect(fs.readdirSync(path.join(f.destination, 'blobs'), { recursive: true }).filter((name) => String(name).includes('.partial'))).toEqual([]);
       expect((await createRecoveryBundle(f.destination, f.adapter)).status).toBe('complete');
       expect(f.snapshots()).toBe(1);
     } finally { f.cleanup(); }

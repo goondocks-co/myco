@@ -12,6 +12,7 @@ import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
  * a caller handed it to store.
  */
 import { describe, expect, it } from 'bun:test';
+import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS } from '@goondocks/myco-shared/settings-contract';
 import worker from '@myco-server-worker/index.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
@@ -46,14 +47,25 @@ const patch = asOwnerPatch;
 const json = async (r: Response) => (await r.json()) as Record<string, unknown>;
 
 describe('settings API', () => {
+  it('answers quick jobs with a listed Cloudflare model an admin chose, and returns to the default once it is reset', async () => {
+    const e = env();
+    const quickJobs = async () => (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).quickJobs as Record<string, unknown>;
+    const chosen = QUICK_JOBS_MODELS.find((option) => option.id !== QUICK_JOBS_DEFAULT_MODEL)!.id;
+    expect((await worker.fetch(await put(e.db, '/api/settings/single_turn.model', { value: chosen }, { 'if-match': '0' }), e.all)).status).toBe(200);
+    expect(await quickJobs()).toEqual({ answeredBy: 'included', offered: ['included', 'address'], included: { model: chosen, defaultModel: QUICK_JOBS_DEFAULT_MODEL, models: QUICK_JOBS_MODELS } });
+    expect((await worker.fetch(await remove(e.db, '/api/settings/single_turn.model'), e.all)).status).toBe(200);
+    expect((await quickJobs()).included).toMatchObject({ model: QUICK_JOBS_DEFAULT_MODEL });
+  });
+
   it('says who answers quick jobs: the included model until an address and its model are saved', async () => {
     const e = env();
     const quickJobs = async () => (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).quickJobs;
-    expect(await quickJobs()).toEqual({ answeredBy: 'included', offered: ['included', 'address'] });
+    const included = (model: string) => ({ model, defaultModel: QUICK_JOBS_DEFAULT_MODEL, models: QUICK_JOBS_MODELS });
+    expect(await quickJobs()).toEqual({ answeredBy: 'included', offered: ['included', 'address'], included: included(QUICK_JOBS_DEFAULT_MODEL) });
     for (const [leaf, value] of [['single_turn.base_url', 'https://openrouter.ai/api/v1'], ['single_turn.model', 'qwen/qwen3']] as const) {
       expect((await worker.fetch(await put(e.db, `/api/settings/${leaf}`, { value }, { 'if-match': '0' }), e.all)).status).toBe(200);
     }
-    expect(await quickJobs()).toEqual({ answeredBy: 'address', offered: ['included', 'address'] });
+    expect(await quickJobs()).toEqual({ answeredBy: 'address', offered: ['included', 'address'], included: included(QUICK_JOBS_DEFAULT_MODEL) });
     const clear = async (revisions: Record<string, number>) => worker.fetch(new Request('https://s/api/quick-jobs/address', {
       method: 'DELETE', headers: { ...Object.fromEntries((await asOwnerPost(e.db, '/api/quick-jobs/address')).headers), 'if-match': JSON.stringify(revisions) },
     }), e.all);
@@ -68,7 +80,7 @@ describe('settings API', () => {
     // A model name left without its address is never handed to the included model.
     e.sqlite.run("INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('single_turn.model','\"qwen/qwen3\"',1,'historic')");
     const leaves = (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>;
-    expect(leaves.find((row) => row.leaf === 'single_turn.model')?.effective).toBe('@cf/openai/gpt-oss-20b');
+    expect(leaves.find((row) => row.leaf === 'single_turn.model')?.effective).toBe(QUICK_JOBS_DEFAULT_MODEL);
   });
 
   it('converges finite legacy raw retention writes on the canonical leaf and records the alias reset', async () => {
@@ -102,7 +114,7 @@ describe('settings API', () => {
     expect(await json(await worker.fetch(await remove(e.db, '/api/settings/retention.raw_days'), e.all))).toEqual({ applied: true });
     expect(e.sqlite.query(`SELECT leaf FROM deployment_settings WHERE leaf LIKE 'retention.%'`).all()).toEqual([]);
     const resetLeaves = (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>;
-    expect(resetLeaves.find((row) => row.leaf === 'retention.raw_days')).toMatchObject({ configured: false, effective: 90 });
+    expect(resetLeaves.find((row) => row.leaf === 'retention.raw_days')).toMatchObject({ configured: false, effective: 30 });
     expect(e.sqlite.query(`SELECT leaf,reset_by FROM deployment_setting_resets WHERE leaf LIKE 'retention.%' ORDER BY leaf`).all())
       .toEqual([
         { leaf: 'retention.raw_days', reset_by: 'mem_machine_1' },

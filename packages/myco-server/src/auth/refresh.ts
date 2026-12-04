@@ -16,14 +16,9 @@ function parseRefreshBody(body: string): Refusal | null {
   return field === undefined ? null : refusal(`unknown field ${field}`, 'unknown_field');
 }
 
-/** Answers in the route's shape: a refusal is 200 `{refreshed:false, code, reason[, refreshAfter]}` with one `refresh_refused` event carrying the classifier only; a success is 200 `{refreshed:true, token, tokenId, expiresAt, refreshAfter}` with one `token_refreshed` event naming the successor and its predecessor by id. */
+/** Answers in the route's shape: a refusal is 200 `{refreshed:false, code, reason[, refreshAfter]}` with one `refresh_refused` event carrying the classifier only; a success is 200 `{refreshed:true, token, tokenId, expiresAt, refreshAfter}`. */
 function answer(ctx: CredentialContext, result: RefreshResult): Response {
-  if (result.refreshed) {
-    emit({ kind: 'token_refreshed', memberId: ctx.memberId, tokenId: result.tokenId, predecessorId: ctx.tokenId });
-  } else {
-    const classifier = result.code;
-    emit({ kind: 'refresh_refused', memberId: ctx.memberId, tokenId: ctx.tokenId, reason: classifier });
-  }
+  if (!result.refreshed) emit({ kind: 'refresh_refused', memberId: ctx.memberId, tokenId: ctx.tokenId, reason: result.code });
   return Response.json(result);
 }
 

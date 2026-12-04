@@ -19,6 +19,7 @@ import { updateProvisionRecord } from '@myco/member/provision-record.js';
 import { readDeploymentFeatureEvidence, readDeploymentFeaturesStrict } from '@myco/member/context-cache.js';
 import { listRegistryEntriesResult, listDeploymentMembershipsResult, deploymentPath, deploymentUrl, type DeploymentMembership, type RegistryEntry } from '@myco/member/registry.js';
 import { ServerClient, classifyEventAnswer, type FetchLike } from '@myco/member/transport.js';
+import { refreshMembership } from '@myco/member/refresh.js';
 import { deploymentHarnessRanAt } from '@myco/symbionts/harness-attribution.js';
 import { readHarnessActivity } from '@myco/symbionts/harness-activity.js';
 import { HARNESS_HEALTH_FEATURE, HARNESS_DEPLOYMENT_ACTIVITY_FEATURE, HARNESS_HELD_ELSEWHERE_FEATURE } from '@goondocks/myco-shared/harness-health';
@@ -263,10 +264,16 @@ async function reportHarnessesTo(result: KeepCurrentResult, mycoHome: string, de
     try { if (fs.readFileSync(hashPath, 'utf8') === digest && trustAcknowledged) return; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    const answer = classifyEventAnswer(await new ServerClient(entry, deps.fetch).request('POST', '/members/harnesses/report', {
+    const post = async (record: DeploymentMembership | RegistryEntry) => classifyEventAnswer(await new ServerClient(record, deps.fetch).request('POST', '/members/harnesses/report', {
       body, headers: { 'content-type': 'application/json' }, scope: 'deployment',
       budget: subRequestBudget(budget, REPORT_CAP_MS, now()),
     }));
+    let answer = await post(entry);
+    // A refused credential is renewed once and the report sent again; a renewal the Deployment refuses for good is recorded, and reporting there stops.
+    if (answer.class === 'unauthorized' && canStartRequest(budget, now())) {
+      const renewed = await refreshMembership(entry.serverUrl, { mycoHome, fetch: deps.fetch, now, budget, force: true });
+      if (renewed.status === 'refreshed' && renewed.membership !== null && canStartRequest(budget, now())) answer = await post({ ...entry, token: renewed.membership.token });
+    }
     if (answer.class === 'acked') {
       atomicWriteFileSync(`${hashPath}.trust`, JSON.stringify(trust));
       atomicWriteFileSync(hashPath, digest);

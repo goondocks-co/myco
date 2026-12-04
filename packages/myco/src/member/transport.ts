@@ -13,6 +13,9 @@ import type { RequestBudget } from './budget.js';
 import type { MemberEnvelope } from './envelope.js';
 import { MEMBER_SENT_AT_HEADER, TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
 import type { MemberTokenSource } from './token-pairing.js';
+import { retryAfterMs } from '@myco/utils/retry-after.js';
+
+export { retryAfterMs };
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -26,14 +29,6 @@ export async function credentialFetch(fetchImpl: FetchLike, input: string | URL 
   const response = await fetchImpl(input, { ...init, redirect: 'manual' });
   if (response.status >= 300 && response.status < 400) throw new CredentialRedirectError();
   return response;
-}
-
-/** Retry-After delay at the receiving clock, in seconds or HTTP-date form. */
-export function retryAfterMs(value: string | null, now = Date.now()): number | undefined {
-  if (value === null) return undefined;
-  if (/^\d+$/.test(value)) return Number(value) * 1000;
-  const at = Date.parse(value);
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
 /** A credential and the Deployment it is for: all a Deployment-scoped request carries. */

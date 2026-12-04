@@ -16,7 +16,7 @@ import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
 import { atomicWriteFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { cloudflareResources } from './cloudflare-resources.js';
-import { copyRecoveryBundle, copyRecoveryObjects, preparedObjectKeys, restoredFleet, verifyRecoveryBundle } from './recovery-bundle.js';
+import { copyRecoveryBundle, copyRecoveryObjects, preparedObjectKeys, restoredFleet, verifyRecoveryBundle, type RecoveryRetryPolicy } from './recovery-bundle.js';
 import { withRecoveryDatabaseCopy } from './recovery-copy.js';
 import { prepareRecoveryCredentials } from './recovery-credentials.js';
 import { assertRecoveryTenantChoice, prepareRecoveredTenant, type RecoveryTenantMode } from '@myco-server-worker/core/recovered-tenant.js';
@@ -26,10 +26,12 @@ import {
   assertWranglerReady, deploymentRecordPath, ensureCommandDir, readDeploymentRecord, writeDeploymentRecord,
   ensureDatabase, ensureBucket, ensureVectorIndexResource, ensureVectorIndexFilters, ensureSecretsStore,
   cloudflareObjectStore, assertCloudflareWorkerAbsent, putStoreSecret, putWorkerSecretValue, putWorkerSecrets, deployWorker,
-  cloudflareSchemaUpdateSchema, type CloudflareFetch, type DeploymentRecord,
+  cloudflareSchemaUpdateSchema, type CloudflareFetch, type DeploymentRecord, type OperatorObjectOptions,
 } from './cloudflare.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { CloudflareUploads } from './cloudflare-upload.js';
+import { STORAGE_KEY_COMMAND } from './cloudflare-r2.js';
+import { removeRestoreStorageKey, reportStagedRestoreKey, restoreStorageKey, type StorageKeyPrompt } from './storage-read-key.js';
 
 const journalSchema = z.object({
   format: z.literal('myco-hosted-recovery/1'), accountId: z.string().min(1),
@@ -45,6 +47,7 @@ const journalSchema = z.object({
   schemaVersion: z.number().int().positive().optional(), preparedFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   newSignIn: z.boolean().default(false),
   newCredentials: z.boolean().default(false), discardedCredentials: z.array(z.union([z.string(), z.object({ name: z.string() })])).default([]),
+  storageKeyUsed: z.boolean().optional(),
   tenantMode: z.enum(['replacement', 'fork']).default('replacement'),
   vectorProvisioned: z.boolean().default(false),
   schemaUpdates: z.array(cloudflareSchemaUpdateSchema).optional(),
@@ -58,13 +61,30 @@ async function databaseFingerprint(file: string): Promise<string> {
   return hash.digest('hex');
 }
 
-/** Restore a fresh hosted Deployment; resource receipts survive interruption and no source resources are adopted. */
-export const restoreCloudflareDeployment = cloudflareOperation(async (options: LifecycleOptions & {
+type RestoreOptions = LifecycleOptions & {
   source: string; secretsFile?: string; newCredentials?: boolean; newSignIn?: boolean; tenantMode?: RecoveryTenantMode; sourceRetired?: boolean; native?: NativeSqlite; fetch?: CloudflareFetch;
-}): Promise<{ record: DeploymentRecord; schemaVersion: number; rebuildEmbeddings: true; credentialsToReenter?: RecoveryCredential[] }> => {
+  storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt; objectRetry?: RecoveryRetryPolicy; networkRetry?: OperatorObjectOptions['networkRetry'];
+};
+
+/** Restore a fresh hosted Deployment; resource receipts survive interruption and no source resources are adopted. */
+export const restoreCloudflareDeployment = cloudflareOperation(async (options: RestoreOptions) => {
   assertRecoveryTenantChoice(options.tenantMode, options.sourceRetired);
   if (readDeploymentRecord(options.mycoHome) !== null) throw new Error(`Cloudflare Deployment record already exists at ${deploymentRecordPath(options.mycoHome)}. Hosted recovery requires a fresh MYCO_HOME without a Cloudflare Deployment record.`);
   const root = ensureCommandDir(options.mycoHome);
+  const report = () => reportStagedRestoreKey(root, options.report ?? console.log);
+  const interrupt = () => {
+    try { report(); }
+    finally { process.kill(process.pid, 'SIGINT'); }
+  };
+  process.once('SIGINT', interrupt);
+  try { return await restoreIntoCloudflare(root, options); }
+  catch (error) {
+    report();
+    throw error;
+  } finally { process.off('SIGINT', interrupt); }
+});
+
+async function restoreIntoCloudflare(root: string, options: RestoreOptions): Promise<{ record: DeploymentRecord; schemaVersion: number; rebuildEmbeddings: true; credentialsToReenter?: RecoveryCredential[] }> {
   const journalFile = path.join(root, 'recovery.json');
   const journalEntry = fs.lstatSync(journalFile, { throwIfNoEntry: false });
   if (journalEntry !== undefined && !journalEntry.isFile()) throw new Error('hosted recovery journal must be a regular file');
@@ -141,13 +161,20 @@ export const restoreCloudflareDeployment = cloudflareOperation(async (options: L
     ...(held().cpuLimitRefusedRelease === undefined ? {} : { cpuLimitRefusedRelease: held().cpuLimitRefusedRelease! }),
     versionId: held().versionId ?? null, deployedAt: held().deployedAt ?? new Date().toISOString(),
   });
+  const publish = (record: DeploymentRecord): void => {
+    const removedStorageKey = removeRestoreStorageKey(root);
+    writeDeploymentRecord(record, options.mycoHome);
+    if (removedStorageKey || held().storageKeyUsed) {
+      options.report?.(`Myco removed its staged copy of the restore storage key from this machine. Any file supplied with --storage-key-from was left in place and still holds the write key. You can delete the token in the Cloudflare dashboard. Run \`${STORAGE_KEY_COMMAND}\` to add a read-only storage key for backups.`);
+    }
+    options.report?.(cloudflareWrappingKeyLine(options.mycoHome));
+  };
   if (held().versionId !== undefined) {
     if (held().schemaVersion === undefined || held().deployedAt === undefined || held().url === undefined
       || held().databaseId === undefined || held().storeId === undefined) throw new Error('hosted recovery publication receipt is incomplete');
     const record = makeRecord();
     const credentials = options.newCredentials ? await credentialDetails() : undefined;
-    writeDeploymentRecord(record, options.mycoHome);
-    options.report?.(cloudflareWrappingKeyLine(options.mycoHome));
+    publish(record);
     return { record, schemaVersion: held().schemaVersion!, rebuildEmbeddings: true, ...(credentials === undefined ? {} : { credentialsToReenter: credentials }) };
   }
 
@@ -204,6 +231,9 @@ export const restoreCloudflareDeployment = cloudflareOperation(async (options: L
   if (held().storeId === undefined) confirmed({ storeId: (await ensureSecretsStore(bare)).storeId });
   if (!held().wrapKeyInstalled) await resource(`wrapping secret ${name}`, () => putStoreSecret({ ...bare,
     storeId: held().storeId!, name, value: secrets.SECRET_WRAP_KEY }), () => ({ wrapKeyInstalled: true }));
+  const objectTarget = { accountId: options.accountId, bucketName: name };
+  const storageKey = await restoreStorageKey(objectTarget, root, options);
+  if (storageKey !== undefined && !held().storageKeyUsed) confirmed({ storageKeyUsed: true });
 
   let record = makeRecord();
   const staged = stageCloudflareDeploy(record, options.mycoHome);
@@ -211,7 +241,8 @@ export const restoreCloudflareDeployment = cloudflareOperation(async (options: L
     databaseName: name, databasePath, sourceFingerprint: fingerprint, record,
     persist: (next) => confirmed({ schemaUpdates: next.schemaUpdates! }),
   });
-  await copyRecoveryObjects(artifact, cloudflareObjectStore({ ...bare, bucketName: name }), preparedObjectKeys(databasePath), options.report);
+  await copyRecoveryObjects(artifact, cloudflareObjectStore({ ...bare, ...objectTarget }, { storageKey }), preparedObjectKeys(databasePath),
+    options.report, { retry: options.objectRetry });
   if (held().url === undefined) {
     await assertCloudflareWorkerAbsent({ ...bare, workerName: name });
     const bootstrap = stageCloudflareRecoveryBootstrap(record, options.mycoHome);
@@ -236,8 +267,7 @@ export const restoreCloudflareDeployment = cloudflareOperation(async (options: L
   });
   record = makeRecord();
   const credentials = options.newCredentials ? await credentialDetails() : undefined;
-  writeDeploymentRecord(record, options.mycoHome);
-  options.report?.(cloudflareWrappingKeyLine(options.mycoHome));
+  publish(record);
   options.report?.('Replacement deployed. Verify sign-in, persisted artifacts, workers and embedding readiness before cutover.');
   return { record, schemaVersion: restored.schemaVersion, rebuildEmbeddings: true, ...(credentials === undefined ? {} : { credentialsToReenter: credentials }) };
-});
+}

@@ -7,7 +7,7 @@ import { measuredContentEnv, remainingContentBudget } from '../core/content-budg
  */
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import { auditBlobOrphans } from '../db/storage/blob-orphan-audit.js';
-import { storedSettings } from '../core/settings.js';
+import { observedSettingsGuard, storedSettings } from '../core/settings.js';
 import { emit } from '../telemetry.js';
 
 /** The legacy raw age leaf. */
@@ -16,7 +16,7 @@ const TRANSCRIPT_RETENTION_LEAF = 'retention.transcripts';
 /**
  * The effective raw age policy: a canonical leaf wins, a finite legacy leaf is
  * honored, and an explicit legacy zero holds archival. Without either leaf,
- * the 90-day default applies. Unreadable settings hold archival visibly.
+ * the 30-day default applies. Unreadable settings hold archival visibly.
  */
 type RetentionFact =
   | { state: 'forever'; configured: boolean; compatibility: 'legacy-hold' }
@@ -24,11 +24,12 @@ type RetentionFact =
   | { state: 'unavailable'; reason: string };
 
 const RAW_RETENTION_LEAF = 'retention.raw_days';
-const RAW_RETENTION_DEFAULT_DAYS = 90;
+const RETENTION_LEAVES = [RAW_RETENTION_LEAF, TRANSCRIPT_RETENTION_LEAF] as const;
+export const RAW_RETENTION_DEFAULT_DAYS = 30;
 
 /** Canonical raw age policy; an explicit legacy forever choice holds archival until a finite choice is made. */
 export async function transcriptRetentionFact(db: RelationalStore): Promise<RetentionFact> {
-  const held = await storedSettings(db, [RAW_RETENTION_LEAF, TRANSCRIPT_RETENTION_LEAF]);
+  const held = await storedSettings(db, RETENTION_LEAVES);
   const canonical = held.get(RAW_RETENTION_LEAF);
   if (canonical !== undefined) return canonical.violation === null
     ? { state:'days',days:canonical.value as number,configured:true,compatibility:'canonical' }
@@ -40,17 +41,27 @@ export async function transcriptRetentionFact(db: RelationalStore): Promise<Rete
     : { state:'days',days:legacy.value as number,configured:true,compatibility:'legacy-finite' };
 }
 
+/** The effective age policy and the guard for committing a decision made from it. */
+export async function observeTranscriptRetention(db: RelationalStore) {
+  const guard = await observedSettingsGuard(db, RETENTION_LEAVES);
+  return { fact: await transcriptRetentionFact(guard.view), guard };
+}
+
 /**
  * Runs one bounded orphan page and one bounded raw archive page under the
  * effective age policy. Derived rows and unread transcript bytes remain held.
  */
-export async function transcriptRetention(env: ServerEnv, now: number): Promise<number> {
+/** A pass with more to archive is followed this long after, so a draining backlog stays a small share of a day's database reads. */
+export const RAW_RETENTION_CONTINUE_MS = 30_000;
+
+export async function transcriptRetention(env: ServerEnv, now: number): Promise<{ changed: number; more: boolean; continueAfterMs?: number }> {
   const measured = measuredContentEnv(env, remainingContentBudget(env.db));
   const orphans = await freeOrphanedBlobs(measured.env,now);
   const fact = await transcriptRetentionFact(measured.env.db);
-  if(fact.state==='unavailable') { emit({kind:'transcript_retention_refused',reason:'refused'});return orphans; }
-  if(fact.state==='forever') return orphans;
-  return orphans + await archiveRawSources(measured.env,now,fact.days);
+  if (fact.state === 'unavailable') emit({ kind: 'transcript_retention_refused', reason: 'refused' });
+  if (fact.state !== 'days') return { changed: orphans, more: false };
+  const pass = await archiveRawSources(measured.env, now, fact.days);
+  return { changed: orphans + pass.changed, more: pass.more, ...(pass.more ? { continueAfterMs: RAW_RETENTION_CONTINUE_MS } : {}) };
 }
 
 /** Examines one page of registered blobs for what nothing references, and reports what the audit released. */

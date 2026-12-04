@@ -8,6 +8,7 @@ import { plans_pageProjectPlans as pageProjectPlans } from '@myco-server-worker/
 import { reportSessionArtifact } from '@myco-server-worker/core/session-artifacts.js';
 import { PLAN_CURATION_TASK } from '@myco-server-worker/core/task-catalogue.js';
 import { PLAN_CURATION_STALE_MS } from '@myco-server-worker/core/plan-curation.js';
+import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { RUN_CLOSE_ARTIFACT_ERROR } from '@myco-server-worker/core/run-postconditions.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
@@ -16,6 +17,7 @@ import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { legacyWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
+import { changingAtStatement } from './helpers/store-faults.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 
 const ORIGIN = 'https://s';
@@ -81,6 +83,21 @@ async function rig() {
 }
 
 describe('plan curation', () => {
+  it('claims the surviving plans when deletion lands between preparing and claiming the owner run', async () => {
+    const { e, ids } = await rig();
+    const dispatch = await dispatchTask(e.serverEnv, PLAN_CURATION_TASK, scope.projectId, { serverUrl: ORIGIN, actor: 'mem_worker' }, NOW);
+    if (!dispatch.dispatched) throw new Error(dispatch.refusal);
+    const token = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
+    const raced = changingAtStatement(e.db, 'runs.inputSessionAvailable', () => tombstoneSession(e.serverEnv, scope, 'planning', 'mem_worker', NOW + 1));
+    const worker = { principal: legacyWorker(token.tokenId, 'm1'), harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: NOW + 2 };
+    const result = await claimNextRun({ ...e.serverEnv, db: raced.store }, worker);
+    expect(result).toMatchObject({ claimed: true, run: { id: dispatch.runId } });
+    if (!result.claimed) throw new Error(result.reason);
+    expect(result.run.instruction).toContain(ids.idle);
+    expect(result.run.instruction).not.toContain(ids.writer);
+    expect(result.run.instruction).not.toContain('Plan writer revert');
+  });
+
   it('skips a hand-started run when its project has no stale plans at claim', async () => {
     const { e } = await rig();
     const now = STALE + 10;

@@ -1,8 +1,11 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ToolState } from '../../content/tool-rollup.js';
 import { ROLLUP_TOOLS } from '../../content/tool-rollup.js';
+import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
+import type { TurnMycoActivity } from '../../content/turn-myco-activity.js';
+import { TURN_MYCO_ACTIVITY_LIMIT } from '../../constants.js';
 import { jsonPages } from '../json-pages.js';
-import { read, readSet, write, type Bound } from '../index.js';
+import { read, readSet, rows, write, type Bound } from '../index.js';
 
 /** A session's document generation: the key every turn statistic hangs from. */
 export type DocumentKey = readonly [project: string, session: string, generation: number];
@@ -17,7 +20,7 @@ const ensureTotals = write<Keyed>({ name: 'turnStatistics.ensureTotals', sql:
       SELECT ?1,?2,?3,value FROM json_each(?4)` });
 const resetEntries = write<Keyed>({ name: 'turnStatistics.resetEntries', sql:
   `DELETE FROM session_turn_entries WHERE project_id=?1 AND session_id=?2 AND generation=?3
-      AND owner IN (SELECT value FROM json_each(?4))` });
+      AND owner IN (SELECT value FROM json_each(?4)) AND kind<>'myco_activity'` });
 const removeErrors = write<Keyed>({ name: 'turnStatistics.removeErrors', sql:
   `DELETE FROM session_turn_entries WHERE project_id=?1 AND session_id=?2 AND generation=?3
     AND (owner,kind,name) IN (SELECT json_extract(value,'$.owner'),'error',json_extract(value,'$.id') FROM json_each(?4))` });
@@ -87,4 +90,41 @@ export async function heldToolCalls(db: RelationalStore, key: DocumentKey, recor
     for (const row of rows) Object.defineProperty(calls, row.name, { value: (() => { const call = JSON.parse(row.text) as Omit<ToolState['calls'][string], 'files'> & { edited: number[] }; return { ...call, files: call.edited.map(at => call.named[at]!) }; })(), enumerable: true, writable: true, configurable: true });
   }
   return calls;
+}
+
+export interface MycoActivityEntry { owner: string; id: string; activity: MycoActivity }
+
+// The unnamed entry counts every observed call. The named entries keep their first assigned ordinal.
+const appendMycoActivity = write<Keyed>({ name: 'turnStatistics.appendMycoActivity', sql: `
+  WITH incoming AS (
+    SELECT key AS position, json_extract(value,'$.owner') AS owner, json_extract(value,'$.id') AS id,
+      json_extract(value,'$.activity') AS activity FROM json_each(?4)
+  ), numbered AS MATERIALIZED (
+    SELECT i.*, COALESCE(t.n,0) + ROW_NUMBER() OVER (PARTITION BY i.owner ORDER BY i.position) AS ordinal
+    FROM incoming i LEFT JOIN session_turn_entries t
+      ON t.project_id=?1 AND t.session_id=?2 AND t.generation=?3 AND t.owner=i.owner AND t.kind='myco_activity' AND t.name=''
+  )
+  INSERT INTO session_turn_entries(project_id,session_id,generation,owner,kind,name,n,failed,at,text)
+  SELECT ?1,?2,?3,owner,'myco_activity',id,ordinal,0,0,activity FROM numbered WHERE ordinal<=${TURN_MYCO_ACTIVITY_LIMIT}
+  UNION ALL
+  SELECT ?1,?2,?3,owner,'myco_activity','',MAX(ordinal),0,0,NULL FROM numbered GROUP BY owner
+  ON CONFLICT(project_id,session_id,generation,owner,kind,name) DO UPDATE SET n=excluded.n WHERE excluded.name=''` });
+
+export function turnMycoActivityStatements(key: DocumentKey, entries: readonly MycoActivityEntry[]): Bound[] {
+  return jsonPages(entries).map(page => appendMycoActivity.bind(...key, JSON.stringify(page)));
+}
+
+const mycoActivity = read<[...DocumentKey, owner: string], { name: string; n: number; text: string | null }>({ name: 'turnStatistics.mycoActivity', sql: `
+  SELECT name,n,text FROM session_turn_entries
+  WHERE project_id=?1 AND session_id=?2 AND generation=?3 AND owner=?4 AND kind='myco_activity' ORDER BY n` });
+
+export async function readTurnMycoActivity(db: RelationalStore, key: DocumentKey, owner: string): Promise<TurnMycoActivity> {
+  const entries = await rows(db, mycoActivity.bind(...key, owner));
+  const calls: TurnMycoActivity['calls'] = [];
+  let total = 0;
+  for (const entry of entries) {
+    if (entry.name === '') total = entry.n;
+    else calls.push({ ...JSON.parse(entry.text!) as MycoActivity, ordinal: entry.n });
+  }
+  return { calls, overflow: total - calls.length };
 }

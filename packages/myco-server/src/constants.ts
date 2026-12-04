@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_STABLE_RELEASE_OBSERVATION } from './db/schema-vNEXT-release-work-generation.js';
-export const SERVER_SCHEMA_VERSION = NEXT_STABLE_RELEASE_OBSERVATION;
+import { NEXT_SESSION_DELETION_REACH } from './db/schema-vNEXT-session-deletion-reach.js';
+export const SERVER_SCHEMA_VERSION = NEXT_SESSION_DELETION_REACH;
 /** How long a member token lives before it must be refreshed. */
 export { MEMBER_TOKEN_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** How long an unrefreshed credential lineage stays renewable. */
@@ -11,6 +11,10 @@ export const SPORE_READ_STATE_PREFIX = 'spore_reads:';
 
 /** Derived transcript output version recorded with each publication. */
 export const PARSER_VERSION = 8;
+/** Pack format recognized by backup, restore and recovery. */
+export const SESSION_PACK_FORMAT = 1;
+/** The uncompressed byte cap for a session document chunk. */
+export const DOCUMENT_CHUNK_BYTES = 1_048_576;
 
 /** The member identity every dispatched runtime authenticates as; durable so attribution survives across runs. */
 export const HARNESS_MEMBER_ID = 'mem_harness';
@@ -39,6 +43,9 @@ export const TITLING_MAX_ATTEMPTS = 3;
  * sends. It exceeds the longest hook timeout a symbiont template declares.
  */
 export const SESSION_END_SETTLE_MS = 35_000;
+
+/** Successful Myco calls whose search or fetch details a turn keeps. */
+export const TURN_MYCO_ACTIVITY_LIMIT = 16;
 /** Titling: how long a session still open must have sent nothing before it counts as ended for titling, when `agent.titling_idle_close_minutes` holds no value. */
 export const TITLING_IDLE_CLOSE_MINUTES_DEFAULT = 120;
 /** Titling: a session whose latest activity or end falls inside this window is fresh work, ahead of older backlog. */

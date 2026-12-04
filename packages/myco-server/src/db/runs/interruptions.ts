@@ -27,12 +27,12 @@ export function subjectInterruptionSchema(): string[] {
   ];
 }
 
-function subjectInterruptionTriggers(): Trigger[] {
+export function subjectInterruptionTriggers(extra = '1'): Trigger[] {
   return [
     trigger('run_subject_interrupted', 'agent_runs', 'UPDATE OF status', [
       `INSERT INTO run_subject_interruptions(project_id,task,subject,interruptions) VALUES(NEW.project_id,NEW.task,NEW.subject,1)
         ON CONFLICT(project_id,task,subject) DO UPDATE SET interruptions=interruptions+1`,
-    ], `NEW.status IN ('skipped','failed') AND OLD.status='running' AND NEW.origin<>'manual' AND NEW.subject IS NOT NULL AND NEW.task IS NOT NULL AND NEW.error_code IN ('${SUBJECT_INTERRUPTED}','${SUBJECT_INTERRUPTED_REPEATED}')`),
+    ], `NEW.status IN ('skipped','failed') AND OLD.status='running' AND NEW.origin<>'manual' AND NEW.subject IS NOT NULL AND NEW.task IS NOT NULL AND NEW.error_code IN ('${SUBJECT_INTERRUPTED}','${SUBJECT_INTERRUPTED_REPEATED}')${extra === '1' ? '' : ` AND ${extra}`}`),
     trigger('run_subject_settled', 'agent_runs', 'UPDATE OF status', [
       'DELETE FROM run_subject_interruptions WHERE project_id=NEW.project_id AND task=NEW.task AND subject=NEW.subject',
     ], "OLD.status='running' AND NEW.subject IS NOT NULL AND (NEW.status='completed' OR (NEW.status='failed' AND COALESCE(NEW.error_code,'') NOT IN ('run_interrupted','run_interrupted_repeated')))"),

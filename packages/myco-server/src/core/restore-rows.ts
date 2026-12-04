@@ -1,13 +1,17 @@
-import type { RelationalStore } from './adapters.js';
+import { blobObjectKey } from './blob-objects.js';
+import { readVerifiedContentText } from './registered-content.js';
+import { planAssignmentSessions } from '../db/sessions/deletion-plan-assignments.js';
+import type { BlobStore, RelationalStore } from './adapters.js';
 import { guardedStore } from '../db/kernel/guarded-store.js';
 import { readTombstoneFrontier, tombstoneFrontier, tombstonesUnmoved } from '../db/recovery/restore-guards.js';
-import { DERIVED_TABLES } from '../db/sessions/deletion-phases.js';
+import { erasesDedicatedRunPayload, redactSessionReferences, referencedSessions, removesSessionReference } from '../db/sessions/deletion-references.js';
 import { tombstonedAmong } from '../db/sessions/tombstones.js';
 import { referencedBlobsOf } from './object-release.js';
 import { unregisteredAmong } from '../db/storage/release-queue.js';
-import { runsPresentAmong, runsWithoutInstruction } from '../db/runs/body-restore.js';
-import { RUN_CHILD_TABLES } from '../db/runs/retention.js';
+import { hasMaskedInstruction, restoredInstructionGeneration, runsPresentAmong, runsWithoutInstruction } from '../db/runs/body-restore.js';
+import { RUN_RETIREMENT_ORDER, TABLE_DECLARATIONS } from '../db/table-declarations.js';
 import type { BlobRef } from './blob-references.js';
+import { isSessionPackProof } from './session-pack-snapshot.js';
 
 type Row = Record<string, unknown>;
 const identity = (project: unknown, id: unknown) => JSON.stringify([project, id]);
@@ -40,33 +44,73 @@ export async function excludeRetiredRuns(db: RelationalStore, tables: Map<string
   const lostReports = new Set(lost.filter(row => row.body_kind !== 'instruction').map(row => JSON.stringify([row.project_id, row.run_id, row.item_id])));
   tables.set('run_bodies', (tables.get('run_bodies') ?? []).filter(row => !lostRefs.has(row) && !retired.has(identity(row.project_id, row.run_id))));
   tables.set('agent_runs', (tables.get('agent_runs') ?? []).filter(row => !retired.has(identity(row.project_id, row.id))));
-  for (const table of RUN_CHILD_TABLES) if (tables.has(table)) tables.set(table, tables.get(table)!.filter(row => !retired.has(identity(row.project_id, row.run_id))));
+  if (tables.has('run_retirements')) tables.set('run_retirements', tables.get('run_retirements')!.filter(row => !retired.has(identity(row.project_id, row.run_id))));
+  for (const table of RUN_RETIREMENT_ORDER) if (tables.has(table)) tables.set(table, tables.get(table)!.filter(row => !retired.has(identity(row.project_id, row.run_id))));
   if (tables.has('agent_reports')) tables.set('agent_reports', tables.get('agent_reports')!.filter(row => !lostReports.has(JSON.stringify([row.project_id, row.run_id, row.id]))));
   return { excluded: retired.size, unrecoverable };
 }
 
+const REMOVED_SESSION_TABLES = new Set(TABLE_DECLARATIONS.filter(({ export: disposition, scope, sessionDeletion }) =>
+  disposition.kind === 'carry' && scope.kind === 'session' && scope.route.kind === 'column'
+  && sessionDeletion.kind === 'actions' && sessionDeletion.actions.some(action => action.kind === 'phase'),
+).map(({ table }) => table));
+
+const TOMBSTONE_FILTER_EDGES = TABLE_DECLARATIONS.flatMap(({ table, parents }) =>
+  (parents ?? []).filter(edge => edge.tombstoneFilter).map(({ parent, join, where }) => ({
+    table, parent, childColumns: Object.keys(join), parentColumns: Object.values(join), where: Object.entries(where ?? {}),
+  })),
+);
+
 /** Removes every row of the `deleted` sessions from a table map, keeping their sessions and tombstones as the deletion itself does. */
-function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: ReadonlySet<string>): void {
+async function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: ReadonlySet<string>,
+  readInstruction: (row: Row) => Promise<string | null | undefined>): Promise<void> {
   const deletedTranscripts = new Set((tables.get('transcripts') ?? []).filter(row => deleted.has(identity(row.project_id, row.session_id)))
     .map(row => identity(row.project_id, row.transcript_id)));
   const deletedEvents = new Set((tables.get('events') ?? []).filter(row => deleted.has(identity(row.project_id, row.session_id)))
     .map(row => identity(row.project_id, row.event_id)));
   const deletedContent = (row: Row) => deleted.has(identity(row.project_id, row.session_id));
-  const deletedKeys = new Set((tables.get('registered_content_proofs') ?? []).filter(deletedContent).map(row => identity(row.project_id, row.key)));
   const deletedPlans = new Set((tables.get('plans') ?? []).filter(deletedContent).map(row => identity(row.project_id, row.plan_key)));
   const deletedPrompts = new Set([
     ...(tables.get('event_refs') ?? []).filter(row => deletedContent(row) && row.kind === 'prompt').map(row => identity(row.project_id, row.record_id)),
     ...['session_prompts'].flatMap(table => (tables.get(table) ?? []).filter(deletedContent).map(row => identity(row.project_id, row.prompt_id))),
   ]);
   const deletedReceipts = new Set((tables.get('spore_injections') ?? []).filter(deletedContent).map(row => identity(row.project_id,row.id)));
-  const removedTables = new Set<string>([...DERIVED_TABLES, 'run_reads', 'run_served_material']);
+  const erasedDedicatedRuns = new Set((tables.get('agent_runs') ?? []).filter(row =>
+    erasesDedicatedRunPayload(row, session => deleted.has(identity(row.project_id, session)))).map(row => identity(row.project_id, row.id)));
+  const erasedRunInstructions = new Set(erasedDedicatedRuns);
+  const planRuns = new Map((tables.get('agent_runs') ?? []).filter(row =>
+    planAssignmentSessions(row).some(session => deleted.has(identity(row.project_id, session)))).map(row => [identity(row.project_id, row.id), row]));
+  for (const body of tables.get('run_bodies') ?? []) {
+    if (body.body_kind !== 'instruction') continue;
+    const key = identity(body.project_id, body.run_id);
+    const run = planRuns.get(key);
+    if (run === undefined) continue;
+    const text = await readInstruction(body);
+    if (text === undefined) continue;
+    run.instruction = text;
+    erasedRunInstructions.add(key);
+  }
+  // Index the original parents before filtering any tables.
+  const tombstoneFilters = TOMBSTONE_FILTER_EDGES.flatMap(({ table, parent, childColumns, parentColumns, where }) => {
+    if (!tables.get(table)?.length) return [];
+    const keys = new Set((tables.get(parent) ?? []).filter(deletedContent)
+      .map(row => JSON.stringify(parentColumns.map(column => row[column]))));
+    return [{ table, matches: (row: Row) => where.every(([column, value]) => row[column] === value)
+      && keys.has(JSON.stringify(childColumns.map(column => row[column]))) }];
+  });
   for (const [table, rows] of tables) {
     if (table === 'session_tombstones') continue;
+    const filters = tombstoneFilters.filter(filter => filter.table === table);
     tables.set(table, rows.filter(row => {
       const removed = deletedContent(row);
-      if (table === 'prepared_archive_bundles' && deletedKeys.has(identity(row.project_id, row.archive_key))) return false;
+      if (removesSessionReference(table, row, session => deleted.has(identity(row.project_id, session)))) return false;
+      if (table === 'run_bodies' && row.body_kind === 'instruction' && erasedRunInstructions.has(identity(row.project_id, row.run_id))) return false;
+      if (erasedDedicatedRuns.has(identity(row.project_id, row.run_id))) {
+        if (table === 'agent_reports') Object.assign(row, { summary: '', details: null, audit: null });
+        if (table === 'run_bodies' && (row.body_kind === 'report_details' || row.body_kind === 'report_audit')) return false;
+      }
+      if (filters.some(filter => filter.matches(row))) return false;
       if (table === 'tags' && row.entity_kind === 'plan' && deletedPlans.has(identity(row.project_id, row.entity_id))) return false;
-      if (table === 'processed_resources' && deletedEvents.has(identity(row.project_id, row.event_id))) return false;
       if (table === 'storage_cleanup_omissions' && row.resource_kind === 'event' && deletedEvents.has(identity(row.project_id,row.resource_id))) return false;
       if (table === 'injection_served_items') {
         if (deletedReceipts.has(identity(row.project_id,row.receipt_id))) return false;
@@ -75,14 +119,12 @@ function dropDeletedSessionRows(tables: Map<string, Row[]>, deleted: ReadonlySet
       if (table === 'spores' && deletedPrompts.has(identity(row.project_id, row.prompt_id))) row.prompt_id = null;
       if (table === 'sessions') {
         if (removed) for (const column of ['title','summary','titled_at','titled_by','parent_session_id','parent_reason','launch_parent_session_id']) row[column] = null;
-        return true;
       }
-      if ((removedTables.has(table) && removed) || deletedTranscripts.has(identity(row.project_id, row.transcript_id))) return false;
-      if (table === 'raw_resources') {
-        if (row.kind === 'transcript' && deletedTranscripts.has(identity(row.project_id, row.resource_id))) return false;
-        if (row.kind === 'event' && deletedEvents.has(identity(row.project_id, row.resource_id))) return false;
-      }
+      if ((REMOVED_SESSION_TABLES.has(table) && removed) || deletedTranscripts.has(identity(row.project_id, row.transcript_id))) return false;
       return true;
+    }).map(row => {
+      redactSessionReferences(table, row, session => deleted.has(identity(row.project_id, session)));
+      return row;
     }));
   }
 }
@@ -98,29 +140,69 @@ function blobsNamed(tables: Map<string, Row[]>): Set<string> {
  * name, and the blobs only they named. An artifact then carries none of a deleted session's rows, whichever phase its job
  * stands in, and closure judges what remains.
  */
-export function excludeDeletedSnapshotRows(snapshot: ReadonlyMap<string, readonly Row[]>): ReadonlyMap<string, readonly Row[]> {
+export async function excludeDeletedSnapshotRows(snapshot: ReadonlyMap<string, readonly Row[]>, blobs: BlobStore): Promise<ReadonlyMap<string, readonly Row[]>> {
   const deleted = new Set((snapshot.get('session_tombstones') ?? []).map(row => identity(row.project_id, row.session_id)));
   if (deleted.size === 0) return snapshot;
-  const tables = new Map<string, Row[]>([...snapshot].map(([table, rows]) => [table, [...rows]]));
-  const before = blobsNamed(tables);
-  dropDeletedSessionRows(tables, deleted);
-  const after = blobsNamed(tables);
-  tables.set('blobs', (tables.get('blobs') ?? []).filter(row => { const held = identity(row.project_id, row.key); return !before.has(held) || after.has(held); }));
+  const tables = new Map([...snapshot].map(([table, rows]) => [table, rows.map(row => ({ ...row }))]));
+  const holds = new Map((tables.get('blobs') ?? []).map(row => [identity(row.project_id, row.key), row]));
+  await excludeDeletedRows(tables, deleted, async row => {
+    const held = holds.get(identity(row.project_id, row.key));
+    if (held === undefined) throw new Error('The snapshot has no registration for a stored plan instruction');
+    return readPlanInstruction(blobs, row, typeof held.generation === 'string' ? held.generation : null);
+  });
   return tables;
 }
 
+async function readPlanInstruction(blobs: BlobStore, row: Row, generation: string | null): Promise<string> {
+  if (typeof row.project_id !== 'string' || typeof row.key !== 'string' || typeof row.size !== 'number') {
+    throw new Error('The stored plan instruction has no Project, key or size');
+  }
+  return readVerifiedContentText({ blobs }, blobObjectKey(row.project_id, row.key, generation), row.size, row.key);
+}
+
+async function excludeDeletedRows(tables: Map<string, Row[]>, deleted: ReadonlySet<string>,
+  readInstruction: (row: Row) => Promise<string | null | undefined>): Promise<void> {
+  const before = blobsNamed(tables);
+  await dropDeletedSessionRows(tables, deleted, readInstruction);
+  const after = blobsNamed(tables);
+  const discarded = (project: unknown, key: unknown) => {
+    const held = identity(project, key);
+    return before.has(held) && !after.has(held);
+  };
+  tables.set('blobs', (tables.get('blobs') ?? []).filter(row => !discarded(row.project_id, row.key)));
+  if (tables.has('raw_resources')) tables.set('raw_resources', tables.get('raw_resources')!.filter(row =>
+    row.kind !== 'blob' || !discarded(row.project_id, row.resource_id)));
+}
+
 /** Excludes deleted session content before object closure and document planning. */
-export async function excludeDeletedRestoreRows(db: RelationalStore, tables: Map<string, Row[]>): Promise<RelationalStore> {
+export async function excludeDeletedRestoreRows(db: RelationalStore, tables: Map<string, Row[]>, options: { blobs?: BlobStore; foreign: boolean }): Promise<RelationalStore> {
   const guarded = await restoreDeletionGuard(db);
   const sessions = new Map<string, Set<string>>();
-  for (const rows of tables.values()) for (const row of rows) {
-    if (typeof row.project_id === 'string' && typeof row.session_id === 'string') {
-      sessions.set(row.project_id, (sessions.get(row.project_id) ?? new Set()).add(row.session_id));
-    }
+  for (const [table, rows] of tables) for (const row of rows) {
+    const project = row.project_id;
+    if (typeof project !== 'string') continue;
+    const refs = referencedSessions(table, row);
+    if (typeof row.session_id === 'string') refs.push(row.session_id);
+    if (refs.length === 0) continue;
+    const ids = sessions.get(project) ?? new Set<string>();
+    for (const id of refs) ids.add(id);
+    sessions.set(project, ids);
   }
   const deleted = new Set((tables.get('session_tombstones') ?? []).map(row => identity(row.project_id, row.session_id)));
   for (const [project, ids] of sessions) for (const id of await tombstonedAmong(db, project, [...ids])) deleted.add(identity(project, id));
-  dropDeletedSessionRows(tables, deleted);
+  if (deleted.size > 0) await excludeDeletedRows(tables, deleted, async row => {
+    const { blobs, foreign } = options;
+    if (typeof row.project_id !== 'string' || typeof row.run_id !== 'string' || typeof row.key !== 'string') {
+      throw new Error('The stored plan instruction has no Project, run or key');
+    }
+    if (await hasMaskedInstruction(db, row.project_id, row.run_id)) return null;
+    const held = await restoredInstructionGeneration(db, row.project_id, row.key);
+    if (held === undefined && !foreign && !(await runsPresentAmong(db, row.project_id, [row.run_id])).has(row.run_id)) {
+      return undefined; // The run retention filter decides whether this retired run is recoverable.
+    }
+    if (held === undefined || blobs === undefined) throw new Error('Restoring a stored plan instruction requires its registered bytes');
+    return readPlanInstruction(blobs, row, held.generation);
+  });
   const required = new Set([...tables].flatMap(([table, rows]) => table === 'blobs' ? [] : rows.flatMap(row => restoreBlobReferences(table, row)))
     .map(pair => identity(pair.projectId, pair.key)));
   tables.set('blobs', (tables.get('blobs') ?? []).filter(row => required.has(identity(row.project_id, row.key))));
@@ -138,11 +220,17 @@ async function restoreDeletionGuard(source: RelationalStore): Promise<Relational
   });
 }
 
-/** Includes immutable document directories and prepared archive bytes in restore's object closure. */
+const importProofColumns = new Map(TABLE_DECLARATIONS.map(({ table, objects }) => [
+  table, (objects ?? []).flatMap(ref => ref.held === 'proof' && ref.importRequires ? [ref.column] : []),
+]));
+
+/** The Project blobs that an imported row requires at its destination. */
 export function restoreBlobReferences(table: string, row: Readonly<Row>): BlobRef[] {
-  const columns: Readonly<Record<string, readonly string[]>> = {
-    session_chunks: ['blob_key'], prepared_archive_bundles: ['archive_key'],
-  };
-  return [...referencedBlobsOf(table, row, 'required'), ...(columns[table] ?? []).flatMap(column =>
-    typeof row.project_id === 'string' && typeof row[column] === 'string' ? [{ projectId: row.project_id, key: row[column] as string }] : [])];
+  if (table === 'registered_content_proofs' && isSessionPackProof(row)) return [];
+  const projectId = row.project_id;
+  if (typeof projectId !== 'string') return [];
+  return [...referencedBlobsOf(table, row, 'required'), ...(importProofColumns.get(table) ?? []).flatMap(column => {
+    const key = row[column];
+    return typeof key === 'string' ? [{ projectId, key }] : [];
+  })];
 }

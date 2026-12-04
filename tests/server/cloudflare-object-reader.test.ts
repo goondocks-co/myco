@@ -1,6 +1,8 @@
+import { R2_FIXTURE_KEY, signedFixtureR2 } from './helpers/r2.js';
+import { signS3Request } from '@myco/server/s3-signing.js';
 import { withWranglerPrerequisites } from './helpers/wrangler.js';
-import { describe, expect, it, spyOn } from 'bun:test';
-import { cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
+import { BACKUP_GET_SPACING_MS, BACKUP_RATE_LIMIT_MAX_PAUSES, BACKUP_RATE_LIMIT_PAUSE_MS, CloudflareObjectMissing, cloudflareBlobReader as createBlobReader, cloudflareObjectStore as createObjectStore, type CloudflareFetch, OPERATOR_NETWORK_RETRY_BUDGET_MS } from '@myco/server/cloudflare.js';
 const cloudflareBlobReader = (options: Parameters<typeof createBlobReader>[0]) => createBlobReader({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 const cloudflareObjectStore = (options: Parameters<typeof createObjectStore>[0]) => createObjectStore({ ...options, ...(options.runner ? { runner: withWranglerPrerequisites(options.runner) } : {}) });
 import { cloudflareErrorCodes, refusedAccountCode, transientReadFailure } from '@myco/server/object-read.js';
@@ -10,8 +12,137 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { exportD1, D1_EXPORT_DOWNLOAD_ATTEMPTS } from '@myco/server/cloudflare-d1-export.js';
+import { createHash } from 'node:crypto';
 
 const options = { accountId: 'fixture-account', bucketName: 'fixture-bucket', configDir: '/operator' };
+
+it('signs the upload bytes and returns an ambiguous direct write to the object retry', async () => {
+  const body = new Blob(['test payload']);
+  const sha256 = createHash('sha256').update('test payload').digest('hex');
+  let loseReply = true;
+  const stored = new Map<string, Blob>();
+  const store = createObjectStore({ ...options, fetch: signedFixtureR2(async (url, init) => {
+    expect(new URL(url).hostname).toBe('fixture-account.r2.cloudflarestorage.com');
+    if (init.method === 'GET') return new Response(stored.get(url));
+    stored.set(url, init.body as Blob);
+    if (loseReply) throw new Error('Unable to connect');
+    return new Response();
+  }) }, { storageKey: { ...options, ...R2_FIXTURE_KEY } });
+  const upload = { sha256, scope: {} };
+  await expect(store.put('project/bad', () => new Blob(['different']), upload)).rejects.toThrow('HTTP 400');
+  expect(stored.size).toBe(0);
+  const dropped = await store.put('project/key', () => body, upload).catch((error: unknown) => error);
+  expect(transientReadFailure(dropped)).toBe(true);
+  expect(await new Response(await store.get('project/key')).text()).toBe('test payload');
+  loseReply = false;
+  await store.put('project/other', () => body, upload);
+});
+
+it('distinguishes a missing object from a missing recovery source bucket', async () => {
+  let code = 10007;
+  const read = createBlobReader({ ...options, login: {
+    current: async () => new Headers(), headers: async () => new Headers(), refused: () => {},
+  }, fetch: async () => Response.json({ errors: [{ code }] }, { status: 404 }) });
+  await expect(read('fixture/object')).rejects.toBeInstanceOf(CloudflareObjectMissing);
+  code = 10006;
+  const error = await read('fixture/object').catch((failure: unknown) => failure);
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(CloudflareObjectMissing);
+});
+
+it('signs the published AWS GET Object example', () => {
+  // AWS GET Object test vector: https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html#example-signature-calculations
+  const headers = signS3Request({
+    credentials: { accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY' },
+    method: 'GET', url: new URL('https://examplebucket.s3.amazonaws.com/test.txt'), date: new Date('2013-05-24T00:00:00Z'),
+    region: 'us-east-1', headers: new Headers({ range: 'bytes=0-9' }),
+  });
+  expect(headers.get('authorization')).toBe('AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,SignedHeaders=host;range;x-amz-content-sha256;x-amz-date,Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
+});
+
+describe('Cloudflare storage read key route', () => {
+  const key = { ...options, ...R2_FIXTURE_KEY };
+  const trickyKey = "project/n !'()*%+#é";
+  const reader = (answer: CloudflareFetch, credentials = key) => createBlobReader({
+    ...options, fetch: signedFixtureR2(answer), timeouts: { responseMs: 100, stallMs: 15 },
+    networkRetry: { sleep: async () => {} },
+    runner: { run: async () => { throw new Error('Unexpected Wrangler login'); } },
+  }, credentials);
+
+  it('signs the encoded object path and returns the stored bytes', async () => {
+    const read = reader(async url => {
+      expect(url).toBe('https://fixture-account.r2.cloudflarestorage.com/fixture-bucket/project/n%20%21%27%28%29%2A%25%2B%23%C3%A9');
+      return new Response(Uint8Array.of(0, 255));
+    });
+    expect(new Uint8Array(await new Response(await read(trickyKey)).arrayBuffer())).toEqual(Uint8Array.of(0, 255));
+  });
+
+  it('only confirms NoSuchKey and classifies throttles and outages as transient', async () => {
+    const cases = [[404, 'NoSuchKey', false], [404, 'NoSuchBucket', false], [404, 'NotFound', false], [404, 'ConflictingCodes', false],
+      [429, 'SlowDown', true], [503, 'ServiceUnavailable', true]] as const;
+    for (const [status, code, transient] of cases) {
+      const codes = code === 'ConflictingCodes' ? '<Code>NoSuchKey</Code><Code>NoSuchBucket</Code>' : `<Code>${code}</Code>`;
+      const read = reader(async () => new Response(`<?xml version="1.0"?><Error><Message>Fixture error</Message>${codes}</Error>`, { status }));
+      const error = await read('project/object').catch((failure: unknown) => failure);
+      expect(error).toBeInstanceOf(Error);
+      expect(error instanceof CloudflareObjectMissing).toBe(code === 'NoSuchKey');
+      expect(transientReadFailure(error)).toBe(transient);
+    }
+  });
+
+  it('reports a refused signature once without fetching a Wrangler login', async () => {
+    let requests = 0;
+    const verify = signedFixtureR2(async () => { throw new Error('Unexpected valid signature'); });
+    const read = createBlobReader({ ...options, fetch: (url, init) => {
+      requests += 1;
+      return verify(url, init);
+    } }, { ...key, secretAccessKey: 'incorrect-fixture-key' });
+    await expect(read('project/object')).rejects.toThrow('myco server storage-key --target cloudflare');
+    expect(requests).toBe(1);
+  });
+
+  it('reports clock skew on a refused read without asking to replace the key', async () => {
+    const read = reader(async () => new Response('<Error><Code>RequestTimeTooSkewed</Code></Error>', { status: 403 }));
+    const failure = await read('project/object').catch((error: unknown) => error);
+    expect(String(failure)).toContain('Check this machine’s clock');
+    expect(String(failure)).not.toContain('replace it');
+    expect(transientReadFailure(failure)).toBe(false);
+  });
+
+  it('retries a dropped connection and aborts a stalled response body', async () => {
+    let requests = 0;
+    let signal: AbortSignal | undefined;
+    const read = reader(async (_url, init) => {
+      if (++requests === 1) throw Object.assign(new Error('Dropped connection'), { code: 'ECONNRESET' });
+      signal = init.signal!;
+      return new Response(new ReadableStream());
+    });
+    const start = performance.now();
+    await expect(new Response(await read('project/stalled')).text()).rejects.toThrow('stalled');
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(signal?.aborted).toBe(true);
+    expect(requests).toBe(2);
+  });
+});
+
+describe('object reads on loopback', () => {
+  let server: ReturnType<typeof Bun.serve>;
+  let redirected = false;
+  beforeAll(() => {
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      if (new URL(request.url).pathname === '/destination') redirected = true;
+      return new Response(null, { status: 302, headers: { location: '/destination' } });
+    } });
+  });
+  afterAll(() => server.stop(true));
+  const fetchLocal: CloudflareFetch = (url, init) => fetch(new URL(new URL(url).pathname, server.url), init);
+
+  it('refuses a redirect without visiting its destination', async () => {
+    const read = createBlobReader({ ...options, fetch: signedFixtureR2(fetchLocal) }, { ...options, ...R2_FIXTURE_KEY });
+    await expect(read('project/redirect')).rejects.toThrow(/redirect/i);
+    expect(redirected).toBe(false);
+  });
+});
 
 it('shares one operator login across object streams, pins the API origin and disables credential logging', async () => {
   let authentications = 0;
@@ -24,10 +155,13 @@ it('shares one operator login across object streams, pins the API origin and dis
     return { code: 0, stdout: JSON.stringify({ type: 'oauth', token: 'fixture-token' }), stderr: '' };
   } };
   const urls: string[] = [];
-  const read = cloudflareBlobReader({ ...options, runner, fetch: async (input, init) => {
+  let time = 0;
+  const starts: number[] = [];
+  const networkRetry = { now: () => time, sleep: async (ms: number) => { time += ms; } };
+  const read = cloudflareBlobReader({ ...options, runner, networkRetry, fetch: async (input, init) => {
+    starts.push(time);
     urls.push(String(input));
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-token');
-    expect(init?.redirect).toBe('error');
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     // R2 honours this and sends the stored bytes, so no decode stands between the connection and the digest check.
     expect(new Headers(init?.headers).get('accept-encoding')).toBe('identity');
@@ -35,6 +169,7 @@ it('shares one operator login across object streams, pins the API origin and dis
   } });
   const bodies = await Promise.all(['project/a', 'project/b', 'project/key?#'].map(async (key) => new Uint8Array(await new Response(await read(key)).arrayBuffer())));
   expect(authentications).toBe(1);
+  expect(starts).toEqual([0, BACKUP_GET_SPACING_MS, 2 * BACKUP_GET_SPACING_MS]);
   expect(bodies).toEqual(Array.from({ length: 3 }, () => new Uint8Array([0, 127, 255])));
   expect(urls.at(-1)).toBe('https://api.cloudflare.com/client/v4/accounts/fixture-account/r2/buckets/fixture-bucket/objects/project/key%3F%23');
 });
@@ -54,6 +189,85 @@ it('refreshes a rejected login once and keeps an authentication failure explicit
   expect(message).toContain('HTTP 403');
   expect(message).not.toContain('fixture-private');
   expect({ authentications, requests }).toEqual({ authentications: 2, requests: 2 });
+});
+
+it('ends a retry whose paced turn falls past its connection deadline', async () => {
+  let time = 0;
+  const starts: string[] = [];
+  const read = createBlobReader({ ...options, login: {
+    current: async () => new Headers(), headers: async () => new Headers(), refused: () => {},
+  }, networkRetry: { now: () => time, sleep: async ms => {
+    if (ms <= BACKUP_GET_SPACING_MS) { time += ms; return; }
+    time = OPERATOR_NETWORK_RETRY_BUDGET_MS - BACKUP_GET_SPACING_MS / 2;
+    await (await read('fixture/healthy')).cancel();
+  } }, fetch: async url => {
+    const key = url.split('/').at(-1)!;
+    starts.push(key);
+    if (key === 'broken') throw Object.assign(new Error('fixture reset'), { code: 'ECONNRESET' });
+    return new Response('healthy');
+  } });
+  await expect(read('fixture/broken')).rejects.toThrow(/^Cloudflare network unreachable after \d+ minutes for object fixture\/broken; no response headers: fixture reset$/);
+  expect(starts).toEqual(['broken', 'healthy']);
+});
+
+describe('hosted backup rate limits', () => {
+  const login = { current: async () => new Headers(), headers: async () => new Headers(), refused: () => {} };
+  const textOf = async (body: Promise<ReadableStream>) => new Response(await body).text();
+
+  it('coalesces overlapping 429s even with Retry-After zero and resumes waiting reads in order', async () => {
+    let time = 0;
+    const starts: [string, number][] = [];
+    const reports: string[] = [];
+    const firstPairStarted = Promise.withResolvers<void>();
+    const firstPairReplies = Promise.withResolvers<void>();
+    const paused = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const read = createBlobReader({ ...options, login, report: line => reports.push(line),
+      networkRetry: { now: () => time, sleep: async ms => {
+        if (starts.length === 2) { paused.resolve(); await resume.promise; }
+        time += ms;
+      } }, fetch: async url => {
+        const key = url.split('/').at(-1)!;
+        starts.push([key, time]);
+        if (starts.length > 2) return new Response(key);
+        if (starts.length === 2) firstPairStarted.resolve();
+        await firstPairReplies.promise;
+        return new Response(null, { status: 429, headers: { 'retry-after': '0' } });
+      },
+    });
+    const first = [textOf(read('fixture/a')), textOf(read('fixture/b'))];
+    await firstPairStarted.promise;
+    firstPairReplies.resolve();
+    await paused.promise;
+    const waiting = [textOf(read('fixture/c')), textOf(read('fixture/d'))];
+    expect(starts).toEqual([['a', 0], ['b', BACKUP_GET_SPACING_MS]]);
+    resume.resolve();
+    expect(await Promise.all([...first, ...waiting])).toEqual(['a', 'b', 'c', 'd']);
+    const until = 2 * BACKUP_GET_SPACING_MS;
+    expect(starts.slice(2)).toEqual(['a', 'b', 'c', 'd'].map((key, index) => [key, until + index * BACKUP_GET_SPACING_MS]));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain(new Date(until).toISOString());
+  });
+
+  it('honors Retry-After and the five-minute fallback, resets on success, and bounds pauses', async () => {
+    const retrySeconds = 17;
+    let time = 0;
+    let requests = 0;
+    const reports: string[] = [];
+    const read = createBlobReader({ ...options, login, report: line => reports.push(line),
+      networkRetry: { now: () => time, sleep: async ms => { time += ms; } },
+      fetch: async () => {
+        if (++requests === BACKUP_RATE_LIMIT_MAX_PAUSES + 1) return new Response('read completed');
+        const headers = requests === 1 ? { 'retry-after': String(retrySeconds) } : undefined;
+        return new Response(null, { status: 429, headers });
+      },
+    });
+    expect(await textOf(read('fixture/healthy'))).toBe('read completed');
+    expect(time).toBe(retrySeconds * 1_000 + (BACKUP_RATE_LIMIT_MAX_PAUSES - 1) * BACKUP_RATE_LIMIT_PAUSE_MS);
+    expect(reports[1]).toContain(new Date(retrySeconds * 1_000 + BACKUP_RATE_LIMIT_PAUSE_MS).toISOString());
+    await expect(read('fixture/limited')).rejects.toThrow(/Cloudflare's rate limit persisted.*Resume the backup by running the same command/);
+    expect(reports).toHaveLength(2 * BACKUP_RATE_LIMIT_MAX_PAUSES);
+  });
 });
 
 it('uses a refreshed OAuth token for the resumed object request', async () => {
@@ -250,7 +464,7 @@ describe('the windows an object read waits in', () => {
 
   it('classifies a server error as worth retrying, and an absent object or refused credential as final', async () => {
     const answering = (status: number) => settled(reader(async () => new Response(null, { status }))('project/key'));
-    for (const status of [500, 502, 503, 429]) expect(transientReadFailure(await answering(status))).toBe(true);
+    for (const status of [500, 502, 503]) expect(transientReadFailure(await answering(status))).toBe(true);
     for (const status of [404, 403, 400]) expect(transientReadFailure(await answering(status))).toBe(false);
   });
 });
@@ -434,13 +648,14 @@ describe('object retry review contracts', () => {
 
   it('fails a slowly consumed PUT at its upload window after one attempt without network retries', async () => {
     const time = clock();
+    const uploadWindow = 124_000;
     let requests = 0;
     let fireWindow: (() => void) | undefined;
     const set = globalThis.setTimeout;
     const timer = set(() => {}, 0);
     clearTimeout(timer);
     const schedule = Object.assign((handler: Parameters<typeof set>[0], ms?: number, ...args: unknown[]) => {
-      if (ms !== 120_000 || typeof handler !== 'function') return set(handler, ms, ...args);
+      if (ms !== uploadWindow || typeof handler !== 'function') return set(handler, ms, ...args);
       fireWindow = () => handler(...args);
       return timer;
     }, set);
@@ -454,7 +669,7 @@ describe('object retry review contracts', () => {
           expect((await body.read()).value!.byteLength).toBeGreaterThan(0);
           time.advance(60_000);
           expect((await body.read()).value!.byteLength).toBeGreaterThan(0);
-          time.advance(60_001);
+          time.advance(uploadWindow - 60_000 + 1);
           fireWindow!();
           await body.cancel();
           expect(init.signal!.aborted).toBe(true);
@@ -464,11 +679,36 @@ describe('object retry review contracts', () => {
       const failure = await store.put('project/slow-upload', () => new Blob([new Uint8Array(256 * 1024)]))
         .then(() => null, (error: unknown) => error);
       expect(failure).toBeInstanceOf(DOMException);
-      expect(String(failure)).toContain('within 120 s');
+      expect(String(failure)).toContain('within 124 s');
       expect(String(failure)).not.toContain('network unreachable');
       expect(requests).toBe(1);
       expect(time.pauses).toEqual([]);
     } finally { window.mockRestore(); }
+  });
+
+  it('gives direct uploads a window for their size and sixteen-way contention', async () => {
+    const time = clock();
+    const delays: number[] = [];
+    const set = globalThis.setTimeout;
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign(
+      (handler: Parameters<typeof set>[0], ms?: number, ...args: unknown[]) => {
+        delays.push(ms!);
+        return set(handler, ms, ...args);
+      }, set,
+    ));
+    const largeBytes = 64 * 1024 * 1024;
+    const store = createObjectStore({ ...options, networkRetry: time.retry, fetch: async (_url, init) => {
+      if (new Headers(init.headers).get('content-length') === String(largeBytes)) time.advance(121_000);
+      expect(init.signal?.aborted).toBe(false);
+      return new Response();
+    } }, { storageKey: { ...options, ...R2_FIXTURE_KEY } });
+    try {
+      for (const bytes of [1, largeBytes]) {
+        const body = Object.defineProperty(new Blob(), 'size', { value: bytes });
+        await store.put(`project/object-${bytes}`, () => body, { sha256: 'a'.repeat(64), scope: {} });
+      }
+      expect(delays).toEqual([120_001, 120_001, 4_216_000, 4_095_000]);
+    } finally { timer.mockRestore(); }
   });
 
   it('rejects TLS and redirect errors immediately for GET and PUT without sleeping', async () => {

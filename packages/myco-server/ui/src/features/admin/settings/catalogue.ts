@@ -53,7 +53,7 @@ export const ADVANCED_FOLDS = [
   { id: 'sessions-given', label: 'What sessions are given', summary: 'The instructions each session starts with, and how much memory is attached to each prompt.' },
   { id: 'new-and-past', label: 'New repositories and past sessions', summary: 'Whether a new repository gets a project by itself, how much history a new machine brings, and whether that history gets titles.' },
   { id: 'kept', label: 'How long things are kept', summary: 'How long raw transcripts and the record of each task stay before they move or go.' },
-  { id: 'backups', label: 'Backups', summary: 'Make, download and restore backups, how often this server backs itself up, and what it keeps.' },
+  { id: 'backups', label: 'Backups', summary: 'Make, download and import exports, how often this server backs itself up, and what it keeps.' },
   { id: 'upkeep', label: 'Upkeep', summary: 'How search is keeping up, housekeeping and the routine checks on the database; housekeeping and each check can be run now.' },
   { id: 'owner-actions', label: 'Owner actions', summary: 'Transfer ownership of this server. Take ownership of raw data that has no known uploader.' },
 ] as const;
@@ -252,7 +252,7 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     label: 'What Myco keeps',
     note: 'How long this server keeps raw transcripts and its own records.',
     leaves: [
-      { leaf: 'retention.raw_days', label: 'Keep raw transcripts in active storage for', kind: 'number', min: 1, max: 3650, unit: 'days', note: 'Defaults to 90 days. After that, raw transcripts move to archive storage, where they stay, checked. A transcript Myco has not read yet, or one a restore still needs, moves later. A server set to keep them forever keeps them here until a number of days is set. Sessions, prompts, replies, tool calls, plans and spores stay indefinitely.' },
+      { leaf: 'retention.raw_days', label: 'Keep raw transcripts in active storage for', kind: 'number', min: 1, max: 3650, unit: 'days', note: 'Defaults to 30 days. After that, raw transcripts move to archive storage, where they stay, checked. A transcript Myco has not read yet, or one a restore still needs, moves later. A server set to keep them forever keeps them here until a number of days is set. Sessions, prompts, replies, tool calls, plans and spores stay indefinitely.' },
       { leaf: 'agent.run_retention_days', label: 'Keep task records for', kind: 'number', min: 1, max: 365, unit: 'days', note: 'How long the record of each task Myco ran is kept.' },
     ],
   },

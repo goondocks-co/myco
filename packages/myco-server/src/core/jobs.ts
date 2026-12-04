@@ -48,6 +48,9 @@ interface ServerJob {
 /** Which wake a tick is: the target's own clock, or one an owner asked for. */
 export type TickWake = 'clock' | 'request';
 
+export const RAW_RETENTION_JOB = 'transcript-retention';
+export const SESSION_PACK_JOB = 'session-pack';
+
 /**
  * Work a wake continues before it reads storage.
  *
@@ -167,7 +170,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: 'object-release-drain',
     runsThrough: 'sleep',
     wake: 'clock',
-    converges: 'every aged unadopted archive preparation releases its exact proofs and registered objects; a durable cursor revisits every unresolved PUT intent and journals any unregistered late object; a resumable walk over the object store finds what no row, upload or intent owns once its grace has passed, never touching an object older than the claim its database holds on the store, and its store deletes wait out a quarantine; each journal key retries on its own deadline so a failed delete never starves another key; every journaled stored object is deleted by a store delete the store acknowledged, and only then is its journal row removed; no expired upload or backup publication authority survives unjournaled; with no recovery hold open, every candidate a hold deferred is decided again against the rows; a registered object is never journaled',
+    converges: 'every aged unadopted archive preparation releases its exact proofs and registered objects; a durable cursor revisits every unresolved PUT intent and journals any unregistered late object; a resumable walk over the object store finds what no row, upload or intent owns once its grace has passed, never touching an object older than the claim its database holds on the store, and its store deletes wait out a quarantine; each journal key retries on its own deadline so a failed delete never starves another key; every due journaled object outside an open recovery hold is deleted by a store delete the store acknowledged, and only then is its journal row removed; no expired upload or backup publication authority survives unjournaled; with no recovery hold open, every candidate a hold deferred is decided again against the rows; a registered object is never journaled',
   },
   // Store maintenance
   {
@@ -200,9 +203,14 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     converges: 'every accepted reread sends each selected transcript back to its first retained byte, in pages, so the publisher reads it again under its pinned identities',
   },
   {
-    name: 'transcript-retention',
+    name: RAW_RETENTION_JOB,
     runsThrough: 'idle',
     converges: 'no raw transcript segment behind the parse cursor outlives the Deployment window, and no blob any row still references is removed while no blob nothing references is kept; a segment inside the window or ahead of the cursor, and every derived row, is never pruned',
+  },
+  {
+    name: SESSION_PACK_JOB,
+    runsThrough: 'sleep',
+    converges: 'every existing session pack, including one restored from an older artifact, is retired in bounded pages, its parts go through the release queue, and its session returns to hot',
   },
   // Release provenance
   {

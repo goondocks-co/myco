@@ -20,7 +20,7 @@ function finite(bound: Bound): boolean {
     case 'string': return bound.max > 0 && bound.max <= MAX_PAYLOAD_BYTES;
     case 'int': return bound.min >= 0 && bound.max > bound.min && bound.max < Number.MAX_SAFE_INTEGER;
     case 'stringArray': return bound.maxItems > 0 && bound.maxItems <= MAX_ARRAY_ITEMS && bound.maxItem > 0 && bound.maxItem <= MAX_PAYLOAD_BYTES;
-    case 'json': return bound.maxBytes > 0 && bound.maxBytes <= MAX_PAYLOAD_BYTES;
+    case 'mycoResult': case 'json': return bound.maxBytes > 0 && bound.maxBytes <= MAX_PAYLOAD_BYTES;
     // Grammar-shaped bounds are finite by their shape; an enum is finite when it names at least one value.
     case 'sourceKey': case 'id': case 'transcriptId': case 'sessionId': case 'blobKey': case 'bool': return true;
     case 'enum': return bound.values.length > 0;

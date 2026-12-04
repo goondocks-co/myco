@@ -28,6 +28,7 @@ import { resolveSemanticSearch } from '../../core/search.js';
 import { settingsWriter } from '../../core/settings.js';
 import { ContextTimings } from '../../core/context-timing.js';
 import { snake } from '../shape.js';
+import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 
 const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -98,6 +99,13 @@ export const PROMPT_PREVIEW_EXAMPLE = { op: 'prompt_preview', prompt: 'How do we
 
 const round = (n: number): number => Math.round(n * 1000) / 1000;
 
+/** Why matching spores attached nothing: the calibrated spores among the matches, the minimum, and what raises the count. */
+function tooFewCalibrated(calibrated: number): { calibrated: number; minimum: number; detail: string } {
+  return { calibrated, minimum: SPORE_MIN_CALIBRATION,
+    detail: `Nothing attached: ${calibrated} of the ${SPORE_MIN_CALIBRATION} calibrated spores needed matched this prompt. `
+      + `Prompt-time memory attaches spores only once ${SPORE_MIN_CALIBRATION} matching spores are calibrated; spores calibrate as the project saves and indexes more of them.` };
+}
+
 /**
  * What the prompt hook would attach in this Project for `prompt`: the items in order with the score each was chosen by,
  * the scored spores left out nearest the cut and why, the block's text and how long the selection took. Nothing is
@@ -126,6 +134,7 @@ export async function handleCortexPromptPreview(input: ToolInput, ctx: ToolConte
     cut: preview.cut === null ? null : { probability: round(preview.cut.probability), separation: preview.cut.separation === null ? null : round(preview.cut.separation) },
     context: preview.context,
     counts: snake(preview.counts),
+    ...(preview.skipped === 'too_few_calibrated' ? { too_few_calibrated: tooFewCalibrated(preview.counts.sporeCalibrated) } : {}),
     took_ms: tookMs,
     stage_ms: Object.fromEntries(Object.entries(timings.stages()).map(([stage, ms]) => [stage, round(ms)])),
   };

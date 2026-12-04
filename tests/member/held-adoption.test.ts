@@ -60,7 +60,7 @@ describe('held capture adoption', () => {
     const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       expect(flushPending(r.repo.rootKey, r.live, { mycoHome: r.mycoHome, now: at })).toBe(1);
-      expect(stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(`pending session ${sessionId} moved without 1 held context item(s)`))).toHaveLength(1);
+      expect(stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(`session ${sessionId} started before this project joined`))).toHaveLength(1);
     } finally { stderr.mockRestore(); }
     const after = readSessionState(r.live.dir, sessionId);
     expect(r.live.readRecords(sessionId).map((record) => record?.kind)).toEqual(['session.start']);
@@ -136,7 +136,7 @@ describe('held capture adoption', () => {
     const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       expect(flushPending(r.repo.rootKey, r.live, { mycoHome: r.mycoHome, now: 1 })).toBe(1);
-      expect(stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(`pending session ${sessionId} moved without 3 held context item(s)`))).toHaveLength(1);
+      expect(stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(`session ${sessionId} started before this project joined`))).toHaveLength(1);
     } finally { stderr.mockRestore(); }
     const after = readSessionState(r.live.dir, sessionId);
     expect(after.contextAsks).toBeUndefined();

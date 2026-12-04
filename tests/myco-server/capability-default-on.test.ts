@@ -236,6 +236,7 @@ describe('default-on task enforcement', () => {
       expect(skips()).toHaveLength(3);
       await wake(NOW + 86_400_000 + 1_800_000);
       expect(skips()).toHaveLength(5);
+      expect(events.filter((event) => event.kind === 'task_skipped')).toEqual(skips());
     } finally { log.mockRestore(); f.sqlite.close(); }
   });
 

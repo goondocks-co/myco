@@ -52,7 +52,49 @@ export type QuickJobsAnswerer = 'included' | 'address' | 'runner';
 export interface QuickJobs {
   answeredBy: QuickJobsAnswerer;
   offered: readonly QuickJobsAnswerer[];
+  /** The included model and the models it may be, where this target offers the included answerer. */
+  included?: QuickJobsIncluded;
 }
+
+/** The included answerer's model: the one it answers with, the default, and every model an admin may choose. */
+export interface QuickJobsIncluded {
+  model: string;
+  defaultModel: string;
+  models: readonly QuickJobsModelOption[];
+}
+
+/** One model the included answerer may use, with what Cloudflare charges for it. */
+export interface QuickJobsModelOption {
+  id: string;
+  /** US dollars per million input tokens. */
+  usdPerMillionInput: number;
+  /** US dollars per million output tokens. */
+  usdPerMillionOutput: number;
+}
+
+/**
+ * The Workers AI models the included answerer may use, the default first. Each answered the production titling request
+ * with schema-valid JSON in at least nine of ten measured calls (2026-11-30); prices follow `QUICK_JOBS_CATALOGUE_SOURCE`.
+ * Llama 3.3 70B fast leads: every measured call valid and between 2.6 s and 5.1 s across three sittings, the steadiest
+ * by far. Mistral Small led first and was withdrawn the same day: on a live Deployment it timed out at the direct title
+ * budget in five of six runs, and probes took 7 s to 28 s for about 100 tokens. The gpt-oss models write richer titles
+ * and run slower; gpt-oss-20b was the default before and ran past the budget in measured calls.
+ */
+export const QUICK_JOBS_MODELS: readonly QuickJobsModelOption[] = [
+  { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', usdPerMillionInput: 0.293, usdPerMillionOutput: 2.253 },
+  { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', usdPerMillionInput: 0.351, usdPerMillionOutput: 0.555 },
+  { id: '@cf/openai/gpt-oss-120b', usdPerMillionInput: 0.35, usdPerMillionOutput: 0.75 },
+  { id: '@cf/openai/gpt-oss-20b', usdPerMillionInput: 0.2, usdPerMillionOutput: 0.3 },
+];
+
+/** The included answerer's model when an admin has chosen none. */
+export const QUICK_JOBS_DEFAULT_MODEL: string = QUICK_JOBS_MODELS[0]!.id;
+
+/** Where the model list and prices were read, and when. */
+export const QUICK_JOBS_CATALOGUE_SOURCE = {
+  url: 'https://developers.cloudflare.com/workers-ai/models/?tasks=Text+Generation',
+  read: '2026-11-30',
+} as const;
 
 /** The idle-close minutes learning deadlines run on: what is set, what a rebuild is moving to, and what applies now. */
 export interface IdleCloseDeadlines {

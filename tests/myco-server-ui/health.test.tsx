@@ -8,7 +8,7 @@ import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
  * item with a way to finish it and, where there is one, a way to decline it. The parts that left Health are reached
  * from their old addresses; backups, their restore and the store checks are read where they live now.
  */
-import { retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
+import { importNoteWords, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -395,7 +395,7 @@ describe('Health', () => {
 
   it('leads each old address of a part that left to where it lives now, with its content there', async () => {
     for (const [from, to, content] of [
-      ['/status/health#backups', { pathname: '/settings/advanced', search: '', hash: '#backups' }, () => screen.findByRole('heading', { name: 'Backups made here' })],
+      ['/status/health#backups', { pathname: '/settings/advanced', search: '', hash: '#backups' }, () => screen.findByRole('heading', { name: 'Exports' })],
       ['/status/health#upkeep', { pathname: '/settings/advanced', search: '', hash: '#upkeep' }, () => screen.findByRole('button', { name: 'Run housekeeping now' })],
       ['/status/health?window=7#measures', { pathname: '/measures', search: '?window=7', hash: '' }, () => screen.findByRole('heading', { level: 1, name: 'Is Myco helping?' })],
       ['/status', { pathname: '/status/health', search: '', hash: '#status' }, () => screen.findByRole('region', { name: 'Is the server well?' })],
@@ -409,21 +409,24 @@ describe('Health', () => {
     }
   });
 
-  it('restores a backup only through its confirm, and one from another Deployment only once the switch is on', async () => {
+  it('imports an export only through its confirm, one from another server only once the switch is on, and says per session what it did not carry', async () => {
     const { posts } = server(routes({
       '/auth/me': () => Response.json(dashboardMe({ ...ADMIN, owner: true })),
-      '/api/backups/bk_7f3a9c0e21/restore-preview': () => Response.json({ header: { deploymentId: 'dep_other', schemaVersion: 57, createdAt: BACKUP.created_at, producer: 'x', counts: { sessions: 4, spores: 12, members: 1, skill_records: 40, digest_extracts: 2, cortex_instructions: 1, knowledge_release_state: 3 } }, foreignLineage: true, restore: { allowed: true, reason: null }, tables: { skill_records: { rows: 40, inserted: 0, skipped: 'retired' }, digest_extracts: { rows: 2, inserted: 0, skipped: 'retired' }, cortex_instructions: { rows: 1, inserted: 0, skipped: 'retired' }, knowledge_release_state: { rows: 2, inserted: 0, skipped: 'retired' } }, retiredNotice: retiredBackupNotice({ skill_records: 40, digest_extracts: 2, cortex_instructions: 1 }),
+      '/api/backups/bk_7f3a9c0e21/restore-preview': () => Response.json({ header: { deploymentId: 'dep_other', schemaVersion: 57, createdAt: BACKUP.created_at, producer: 'x', counts: { sessions: 4, spores: 12, members: 1, skill_records: 40, digest_extracts: 2, cortex_instructions: 1, knowledge_release_state: 3 } }, foreignLineage: true, restore: { allowed: true, reason: null }, tables: { skill_records: { rows: 40, inserted: 0, skipped: 'retired' }, digest_extracts: { rows: 2, inserted: 0, skipped: 'retired' }, cortex_instructions: { rows: 1, inserted: 0, skipped: 'retired' }, knowledge_release_state: { rows: 2, inserted: 0, skipped: 'retired' } }, retiredNotice: retiredBackupNotice({ skill_records: 40, digest_extracts: 2, cortex_instructions: 1 }, 'export'),
         authorityExcluded: { tables: ['members', 'member_credentials'], notice: 'People from the other server are listed here but cannot sign in until the owner re-admits them.' } }),
       '/api/backups/bk_7f3a9c0e21/restore': () => {
         const tables = { sessions: { rows: 4, inserted: 4 }, spores: { rows: 12, inserted: 1, skipped: 'newer rows are kept' } };
-        return Response.json({ applied: true, tables, job: restoreJob({ state: 'complete', rowsDone: 16, rowsTotal: 16, completedAt: NOW, outcome: { tables } }) });
+        const sessionNotes = [{ projectId: 'p', sessionId: 's-plain', records: 3, mycoCalls: 0, moved: 0, failedEdits: 0 }, { projectId: 'p', sessionId: 's-short', records: 9, mycoCalls: 2, moved: 1, failedEdits: 1 }]
+          .map((note) => ({ ...note, words: importNoteWords(note) }));
+        const publicationNote = 'Queued 2 imported records for publication again. Earlier publication failure and retry history is not carried.';
+        return Response.json({ applied: true, tables, job: restoreJob({ state: 'complete', rowsDone: 16, rowsTotal: 16, completedAt: NOW, outcome: { tables, sessionNotes, publicationNote } }) });
       },
     }));
     mount(BACKUPS);
-    const list = await screen.findByRole('group', { name: 'Backups made here' });
-    fireEvent.click(within(await openMenu(/^More for the backup of /, list)).getByRole('menuitem', { name: 'Restore…' }));
-    const dialog = await screen.findByRole('dialog', { name: /^Restore the backup from / });
-    expect(within(dialog).getByText("This backup includes older data this version no longer keeps (generated skills, digests, old instructions). It won't be restored.")).toBeTruthy();
+    const list = await screen.findByRole('group', { name: 'Exports' });
+    fireEvent.click(within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Import…' }));
+    const dialog = await screen.findByRole('dialog', { name: /^Import the export from / });
+    expect(within(dialog).getByText("This export includes older data this version no longer keeps (generated skills, digests, old instructions). It won't be imported.")).toBeTruthy();
     expect(dialog.querySelectorAll('[data-restore-retired]')).toHaveLength(1);
     for (const internal of ['schema step', '#', 'skill records', 'digest extracts', 'cortex instructions']) expect(dialog.textContent).not.toContain(internal);
     expect(dialog.textContent).toContain('It holds sessions 4 · spores 12');
@@ -438,14 +441,19 @@ describe('Health', () => {
     fireEvent.click(within(dialog).getByRole('switch'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add the missing records' }));
     await waitFor(() => expect(posts.at(-1)).toEqual({ path: '/api/backups/bk_7f3a9c0e21/restore', body: { allowForeignLineage: true } }));
-    expect((await screen.findByText(/^Restored: /)).textContent).toBe('Restored: 5 records added.');
+    expect((await screen.findByText(/^Imported: /)).textContent).toBe('Imported: 5 records added.');
     expect(screen.getByText('spores: newer rows are kept')).toBeTruthy();
+    expect(screen.getByText('Queued 2 imported records for publication again. Earlier publication failure and retry history is not carried.')).toBeTruthy();
+    expect([...document.querySelectorAll('[data-import-note]')].map((note) => note.textContent)).toEqual([
+      'Session s-short: Rebuilt its turns and their counts from 9 records. 2 Myco tool calls have no per-turn record here: an export does not carry the per-turn record of Myco’s own tool calls. 1 tool call or sub-prompt is in a different turn than before: one that sat outside a turn may be placed in a turn. 1 failed large write may no longer count as an edited file.',
+      '1 other session was imported with nothing else left out.',
+    ]);
     // Closing Backups and opening it again keeps the restore it followed.
     const fold = within(document.querySelector<HTMLElement>('[data-fold="backups"]')!).getAllByRole('button')[0]!;
     fireEvent.click(fold);
-    await waitFor(() => expect(screen.queryByText(/^Restored: /)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^Imported: /)).toBeNull());
     fireEvent.click(fold);
-    expect((await screen.findByText(/^Restored: /)).textContent).toBe('Restored: 5 records added.');
+    expect((await screen.findByText(/^Imported: /)).textContent).toBe('Imported: 5 records added.');
   });
 
   it('keeps Backups and Upkeep, with what automatic recovery reports, when the settings cannot be read', async () => {
@@ -485,20 +493,20 @@ describe('Health', () => {
       '/api/backups/restores/rs_1': () => Response.json({ job: progress }),
     }));
     mount(BACKUPS);
-    const list = await screen.findByRole('group', { name: 'Backups made here' });
-    fireEvent.click(within(await openMenu(/^More for the backup of /, list)).getByRole('menuitem', { name: 'Restore…' }));
+    const list = await screen.findByRole('group', { name: 'Exports' });
+    fireEvent.click(within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Import…' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add the missing records' }));
-    expect((await screen.findByText(/^Restoring: /)).textContent).toBe('Restoring: 25% done, 10 records added so far.');
+    expect((await screen.findByText(/^Importing: /)).textContent).toBe('Importing: 25% done, 10 records added so far.');
     expect(screen.getByText(/continues on the server/)).toBeTruthy();
     cleanup();
 
     progress = restoreJob({ state: 'failed', rowsDone: 20, rowsTotal: 40, completedAt: NOW, outcome: { tables: { sessions: { rows: 40, inserted: 20 } } },
-      failure: { code: 'backup_unavailable', message: 'the backup this restore reads is no longer stored; the rows it restored stay' } });
+      failure: { code: 'backup_unavailable', message: 'the export this import reads is no longer stored; the rows it imported stay' } });
     server(routes({ '/api/backups': () => Response.json({ backups: [BACKUP], restore: progress }) }));
     mount(BACKUPS);
     const stopped = await screen.findByText(/stopped\.$/);
-    expect(stopped.textContent).toMatch(/^The restore started .+ stopped\.$/);
-    expect(screen.getByText(/no longer stored/).textContent).toContain('restoring the same backup again picks up from them');
+    expect(stopped.textContent).toMatch(/^The import started .+ stopped\.$/);
+    expect(screen.getByText(/no longer stored/).textContent).toContain('importing the same export again picks up from them');
   });
 
   it('continues a restore waiting at session transcripts only when an admin asks, and shows what it added', async () => {
@@ -513,18 +521,18 @@ describe('Health', () => {
       '/api/backups/restores/rs_1/continue': () => { job = complete; return Response.json({ applied: false, job: { ...waiting, rowsDone: 35 } }, { status: 202 }); },
     }));
     mount(BACKUPS);
-    expect((await screen.findByText(/only while this page continues the restore/)).textContent).toContain('Continue it to finish');
+    expect((await screen.findByText(/only while this page continues the import/)).textContent).toContain('Continue it to finish');
     expect(posts).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue restore' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue import' }));
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(['/api/backups/restores/rs_1/continue']));
-    expect((await screen.findByText(/^Restored: /)).textContent).toBe('Restored: 5 records added.');
-    expect(screen.queryByRole('button', { name: 'Continue restore' })).toBeNull();
+    expect((await screen.findByText(/^Imported: /)).textContent).toBe('Imported: 5 records added.');
+    expect(screen.queryByRole('button', { name: 'Continue import' })).toBeNull();
   });
 
   it('stops a running restore only when an admin asks, and says the rows it restored stay', async () => {
     const running = restoreJob({ state: 'running', rowsDone: 10, rowsTotal: 40, outcome: { tables: { sessions: { rows: 40, inserted: 10 } } } });
     const stopped = restoreJob({ state: 'failed', rowsDone: 10, rowsTotal: 40, completedAt: NOW, outcome: running.outcome,
-      failure: { code: 'stopped', message: 'the restore was stopped by its owner; the rows it restored stay, and restoring the same backup again continues it' } });
+      failure: { code: 'stopped', message: 'the import was stopped by its owner; the rows it imported stay, and importing the same export again continues it' } });
     let job: ReturnType<typeof restoreJob> = running;
     const { posts } = server(routes({
       '/api/backups': () => Response.json({ backups: [BACKUP], restore: job }),
@@ -532,13 +540,13 @@ describe('Health', () => {
       '/api/backups/restores/rs_1/stop': () => { job = stopped; return Response.json({ job: stopped }); },
     }));
     mount(BACKUPS);
-    await screen.findByText(/^Restoring: /);
+    await screen.findByText(/^Importing: /);
     expect(posts).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Stop restore' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop import' }));
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(['/api/backups/restores/rs_1/stop']));
-    expect((await screen.findByText(/stopped\.$/)).textContent).toMatch(/^The restore started .+ stopped\.$/);
-    expect(screen.getByText(/stopped by its owner/).textContent).toContain('restoring the same backup again picks up from them');
-    expect(screen.queryByRole('button', { name: 'Stop restore' })).toBeNull();
+    expect((await screen.findByText(/stopped\.$/)).textContent).toMatch(/^The import started .+ stopped\.$/);
+    expect(screen.getByText(/stopped by its owner/).textContent).toContain('importing the same export again picks up from them');
+    expect(screen.queryByRole('button', { name: 'Stop import' })).toBeNull();
   });
 
   it('tells the owner how to restore a backup in a format this release no longer restores', async () => {
@@ -546,9 +554,9 @@ describe('Health', () => {
       '/api/backups/bk_7f3a9c0e21/restore-preview': () => Response.json({ error: 'artifact_format_retired', message: 'server sentence', retiredRows: { prompt_batches: 2 }, restoresOn: '2.0.0-alpha.23' }, { status: 409 }),
     }));
     mount(BACKUPS);
-    const list = await screen.findByRole('group', { name: 'Backups made here' });
-    fireEvent.click(within(await openMenu(/^More for the backup of /, list)).getByRole('menuitem', { name: 'Restore…' }));
-    const alert = await screen.findByText(/older format this release can’t restore/);
+    const list = await screen.findByRole('group', { name: 'Exports' });
+    fireEvent.click(within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Import…' }));
+    const alert = await screen.findByText(/older format this release can’t import/);
     expect(alert.textContent).toContain('Myco 2.0.0-alpha.23 was the last release that read it');
     expect(alert.textContent).toContain('run myco server restore --target cloudflare --from <recovery copy folder> --secrets-from <recovery secrets file> --account-id <Cloudflare account ID> --source-retired --yes');
     expect(alert.textContent).not.toContain('server sentence');
@@ -560,8 +568,8 @@ describe('Health', () => {
       '/api/backups/bk_7f3a9c0e21/restore-preview': () => Response.json({ header: { deploymentId: 'dep_1', schemaVersion: 57, createdAt: BACKUP.created_at, producer: 'x', counts: { sessions: 4 } }, foreignLineage: false, restore: { allowed: true, reason: null }, authorityExcluded: null }),
     }));
     mount(BACKUPS);
-    const list = await screen.findByRole('group', { name: 'Backups made here' });
-    fireEvent.click(within(await openMenu(/^More for the backup of /, list)).getByRole('menuitem', { name: 'Restore…' }));
+    const list = await screen.findByRole('group', { name: 'Exports' });
+    fireEvent.click(within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Import…' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByRole('switch')).toBeNull();
     expect((within(dialog).getByRole('button', { name: 'Add the missing records' }) as HTMLButtonElement).disabled).toBe(false);
@@ -579,9 +587,9 @@ describe('Health', () => {
       }),
     }));
     mount(BACKUPS);
-    const list = await screen.findByRole('group', { name: 'Backups made here' });
-    fireEvent.click(within(await openMenu(/^More for the backup of /, list)).getByRole('menuitem', { name: 'Restore…' }));
-    const dialog = await screen.findByRole('dialog', { name: /^Restore the backup from / });
+    const list = await screen.findByRole('group', { name: 'Exports' });
+    fireEvent.click(within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Import…' }));
+    const dialog = await screen.findByRole('dialog', { name: /^Import the export from / });
     expect(dialog.textContent).toContain('It holds members 2 · sessions 4');
     expect(within(dialog).getByText('Only the owner can restore a backup that includes members or access authority.')).toBeTruthy();
     expect((within(dialog).getByRole('button', { name: 'Add the missing records' }) as HTMLButtonElement).disabled).toBe(true);
@@ -593,11 +601,11 @@ describe('Health', () => {
       '/api/backups/bk_7f3a9c0e21/restore-preview': () => Response.json({ header: { deploymentId: 'dep_1', schemaVersion: 57, createdAt: BACKUP.created_at, counts: { sessions: 4 } }, foreignLineage: false }),
     }));
     mount(BACKUPS);
-    const list = await screen.findByRole('group', { name: 'Backups made here' });
-    fireEvent.click(within(await openMenu(/^More for the backup of /, list)).getByRole('menuitem', { name: 'Restore…' }));
-    const dialog = await screen.findByRole('dialog', { name: /^Restore the backup from / });
+    const list = await screen.findByRole('group', { name: 'Exports' });
+    fireEvent.click(within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Import…' }));
+    const dialog = await screen.findByRole('dialog', { name: /^Import the export from / });
     expect((within(dialog).getByRole('button', { name: 'Add the missing records' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(dialog).getByText('Restore permission is unavailable. Refresh the preview.')).toBeTruthy();
+    expect(within(dialog).getByText('Import permission is unavailable. Refresh the preview.')).toBeTruthy();
   });
 
 
@@ -711,15 +719,15 @@ it('shows a persisted backup retention failure with a retry action under Backups
       outcome: { state: 'failed', errorClass: 'db' } } }),
   }));
   mount(BACKUPS);
-  expect(await screen.findByText(/Backup retention failed/)).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Create backup' })).toBeTruthy();
+  expect(await screen.findByText(/Export retention failed/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Create export' })).toBeTruthy();
 });
 
 it('names a changed retention decision under Backups',async()=>{
   server(routes({'/api/backups':()=>Response.json({backups:[BACKUP],retention:{at:NOW,
     outcome:{state:'changed',reason:'retention_changed'}}})}));
   mount(BACKUPS);
-  expect(await screen.findByText('Retention changed while pruning; the next backup decides again.')).toBeTruthy();
+  expect(await screen.findByText('Retention changed while pruning; the next export decides again.')).toBeTruthy();
 });
 
 it('shows actual table progress for a running database check', async () => {

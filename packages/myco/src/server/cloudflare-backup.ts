@@ -1,11 +1,12 @@
+import { FAILED_RESTORE_UPLOAD_SQL } from '@myco-server-worker/db/recovery/restore-jobs.js';
 import type { CommandRunner } from './runner.js';
 import fs from 'node:fs';
-import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
-import { D1ExportStartBudget, exportD1, exportResultPath, queryD1, releaseD1Export, releaseKeptD1Export, settleD1Export, type D1ExportOptions } from './cloudflare-d1-export.js';
+import { HOSTED_BACKUP_CONTINUE_NOTICE, HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
+import { D1ExportStartBudget, exportD1, exportResultPath, queryD1, queryD1Answer, releaseD1Export, releaseKeptD1Export, settleD1Export, type D1ExportOptions } from './cloudflare-d1-export.js';
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  assertWranglerReady, deploymentRecordPath, cloudflareBlobReader, D1_STATEMENT_TIMEOUT_MS, ensureCommandDir, operatorLogin, queryCloudflareDatabase, runCloudflareStatement,
+  assertWranglerReady, deploymentRecordPath, cloudflareBlobReader, D1_STATEMENT_TIMEOUT_MS, ensureCommandDir, operatorLogin, queryCloudflareDatabase, runCloudflareStatement, CloudflareObjectMissing,
   missingDeploymentRecordMessage, readDeploymentRecord, type CloudflareOptions, type CloudflareFetch, type DeploymentRecord, type OperatorObjectTimeouts, type OperatorNetworkRetry,
 } from './cloudflare.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
@@ -14,10 +15,11 @@ import { HOSTED_RECOVERY_CREDENTIAL_NAMES } from '@myco-server-worker/core/recov
 import { recoveryHoldOf, recoveryHoldSql } from '@myco-server-worker/db/recovery/holds.js';
 import { recoveryConfigurationOf } from './cloudflare-resources.js';
 import {
-  CaptureRefusedBeforeSnapshot, createRecoveryBundle, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
+  CaptureRefusedBeforeSnapshot, createRecoveryBundle, MissingRecoverySourceObject, recoveryDatabaseHeld, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
 } from './recovery-bundle.js';
 import { assertRecoverableSchema, buildSnapshotDatabase, exportedTables } from './recovery-snapshot.js';
 import { schemaObjects, SCHEMA_QUERY } from './recovery-schema.js';
+import { backupStorageReadKey, type StorageKeyPrompt } from './storage-read-key.js';
 
 /** What a backup records about a Deployment from its record: the recovery configuration it resolves to, and the version it runs. */
 function recordedConfiguration(record: DeploymentRecord) {
@@ -108,6 +110,7 @@ export async function backupCloudflareDeployment(
   options: LifecycleOptions & {
     destination: string; fetch?: CloudflareFetch; timeouts?: OperatorObjectTimeouts; retry?: RecoveryRetryPolicy;
     networkRetry?: OperatorNetworkRetry;
+    storageKeyPrompt?: StorageKeyPrompt;
     /** The export's clock, pause and bound overrides. */
     d1Export?: Pick<D1ExportOptions, 'now' | 'sleep' | 'boundMs' | 'marginMs' | 'pollMs'>;
   },
@@ -115,7 +118,8 @@ export async function backupCloudflareDeployment(
   const record = readDeploymentRecord(options.mycoHome);
   if (record === null) throw new Error(missingDeploymentRecordMessage(options.mycoHome));
   if (record.accountId !== options.accountId) throw new Error('backup account does not match the Cloudflare Deployment record');
-  options.report?.(HOSTED_BACKUP_PAUSE_NOTICE);
+  const storageKey = await backupStorageReadKey(record, options);
+  options.report?.(recoveryDatabaseHeld(options.destination) ? HOSTED_BACKUP_CONTINUE_NOTICE : HOSTED_BACKUP_PAUSE_NOTICE);
   // One capture of the record names the export, renders its config and is what the artifact records.
   const config = renderDeployConfig(record, deploymentRecordPath(options.mycoHome));
   const recorded = recordedConfiguration(record);
@@ -126,9 +130,9 @@ export async function backupCloudflareDeployment(
   const databaseName = bindings[0]!.binding;
   const configDir = ensureCommandDir(options.mycoHome);
   options = { ...options, runner: await assertWranglerReady({ runner: options.runner, cwd: configDir, mycoHome: options.mycoHome, report: options.report }) };
-  // One operator login serves the export and every object read.
+  // One operator login serves the export and any REST object reads.
   const operator = operatorLogin({ ...options, configDir });
-  const readBlob = cloudflareBlobReader({ ...options, configDir, bucketName: record.bucketName, login: operator });
+  const reader = cloudflareBlobReader({ ...options, configDir, bucketName: record.bucketName, login: operator }, storageKey);
   const source = { target: 'cloudflare' as const, locator: `${record.accountId}/${record.databaseId}/${record.bucketName}` };
   // The hold's statements run before any snapshot work directory exists, so its configuration is staged beside this
   // machine's own Cloudflare state, with the same rendered bindings the snapshot uses.
@@ -137,6 +141,8 @@ export async function backupCloudflareDeployment(
   const startBudget = new D1ExportStartBudget();
   return createRecoveryBundle(options.destination, {
     source,
+    progressNow: options.networkRetry?.now,
+    readConcurrency: reader.readConcurrency,
     hold: cloudflareRecoveryHold({ ...options, configDir, configFile: holdConfigFile, databaseName }, record),
     snapshot: async (file, _workDir, holdToken) => {
       // The export's SQL is kept beside its record rather than in the attempt's work directory: once it is downloaded,
@@ -166,6 +172,17 @@ export async function backupCloudflareDeployment(
       releaseD1Export(exportContext);
       return { configuration: { ...recorded }, credentialsRequired: [...HOSTED_RECOVERY_CREDENTIAL_NAMES] };
     },
-    blob: async (blob) => readBlob(blob.source, blob),
+    blob: async (blob) => {
+      try { return await reader(blob.source, blob); }
+      catch (error) {
+        if (error instanceof CloudflareObjectMissing) throw new MissingRecoverySourceObject(error.message, { cause: error });
+        throw error;
+      }
+    },
+    restoreFailed: async (key) => {
+      const { results } = await queryD1Answer({ accountId: record.accountId, databaseId, login: operator, fetch: options.fetch, report: options.report,
+        ...options.d1Export }, FAILED_RESTORE_UPLOAD_SQL, [key]);
+      return z.array(z.object({ failed: z.literal(1) })).parse(results).length > 0;
+    },
   }, options.report, options.retry);
 }

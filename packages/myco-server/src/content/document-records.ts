@@ -13,6 +13,7 @@ import { utf8Preview } from '../hash.js';
 import { assembleToolOutcome, type OutcomeSource, type ToolAssembly } from '../ingest/tool-outcome.js';
 import { TOOL_EVIDENCE_VERSION, DOCUMENT_PREVIEW_BYTES, type DocRecord, type RecordKind } from './document.js';
 import { isPromptNotice } from '../read/turn-lead.js';
+import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
 
 /** Characters a tool's one-line input summary keeps. */
 const TOOL_SUMMARY_CHARS = 200;
@@ -73,12 +74,16 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
   const input = text(p.input);
   const failed = p.success === false || kind === 'tool.failure';
   const myco = mycoToolFields(str(p.toolName) ?? '', p.input);
+  const activity = !failed && p.reportedError !== true
+    ? extractMycoActivity(String(p.toolName), p.input, p.mycoResult === undefined ? { output: p.output } : { captured: p.mycoResult })?.activity
+    : undefined;
   return {
     k, id: String(p.toolCallId), prompt_id: str(p.promptId), ...origin,
     tool_name: str(p.toolName) ?? 'unknown', myco_tool: str(p.mycoTool) ?? myco.mycoTool ?? null, myco_op: str(p.mycoOp) ?? myco.mycoOp ?? null,
     summary: toolSummary(p.input), input, input_bytes: new TextEncoder().encode(input).length,
     files_affected: Array.isArray(p.filesAffected) ? p.filesAffected : filesNamedByToolInput(p.input),
     success: failed ? 0 : 1, output_preview: preview(p.output), error_message: preview(p.errorMessage),
+    ...(activity === undefined ? {} : { captured_myco_activity: activity }),
     nested: p.nested === true, ...(p.reportedError === true ? { reported_error: true } : {}), result_reason: str(p.resultReason), duration_ms: typeof p.durationMs === 'number' ? p.durationMs : null,
     call_source: at.call === undefined ? (str(p.toolName) && p.toolName !== 'unknown' ? { ordinal: 0, offset: 0, origin: 'reported' } : null) : at.call,
     outcome_source: at.outcome ?? { ordinal: 0, offset: 0, origin: 'reported' },
@@ -99,6 +104,7 @@ export function mergeRecord(held: DocRecord, incoming: DocRecord): DocRecord {
   });
   const merged = assembleToolOutcome(assembly(held), assembly(incoming));
   const record: DocRecord = { ...(merged.values as DocRecord), nested: held.nested === true && incoming.nested === true, call_source: merged.call, outcome_source: merged.outcome };
+  if (incoming.myco_activity_counted === true && merged.outcome === incoming.outcome_source && record.success === 1) record.myco_activity_counted = true;
   if (held.call_source == null && incoming.call_source != null) {
     record.summary = incoming.summary;
     const { input: _replaced, ...bodies } = held.bodies ?? {};

@@ -689,7 +689,7 @@ describe('gates', () => {
         );
         const body = res.status === 403 ? await res.json() as { error?: string } : null;
         const label = `${who} ${r.method} ${r.path}`;
-        (body?.error === 'not_admin' ? refused : admitted).push(label);
+        (body?.error === 'not_admin' ? refused : admitted).push(label); e.sqlite.close();
       }
     }
     const adminRoutes = ROUTES.filter((r) => r.auth === 'session' && r.authority === 'admin').map((r) => `member ${r.method} ${r.path}`).sort();
@@ -773,7 +773,7 @@ describe('gates', () => {
         new Request(`https://s${path}`, { method: r.method, headers: { cookie, 'cf-connecting-ip': '1.2.3.4', origin: 'https://s' }, body: r.method === 'POST' ? '{}' : undefined }),
         { ...e.env, ...OWNER_ENV }
       );
-      expect({ path, protocol: res.headers.get('x-myco-protocol') }).toEqual({ path, protocol: null });
+      expect({ path, protocol: res.headers.get('x-myco-protocol') }).toEqual({ path, protocol: null }); e.sqlite.close();
     }
   });
 

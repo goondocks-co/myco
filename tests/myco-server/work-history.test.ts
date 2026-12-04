@@ -8,6 +8,7 @@ import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
 import { WORK_TIMELINE_PAGE } from '@myco-server-worker/db/runs/history.js';
+import { listQueuedAcrossProjects } from '@myco-server-worker/db/runs/queue.js';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root } from './helpers/schema-template.js';
@@ -197,7 +198,7 @@ describe('work history', () => {
     } finally { r.sqlite.close(); }
   });
 
-  it('moves a spend bound by a seek: settling a cost and retiring runs read the same rows whatever the day holds', async () => {
+  it('moves a spend bound by a seek: settling a cost, retiring runs and finding queued work read the same rows whatever the day holds', async () => {
     const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response(null)}}', compatibilityDate: '2026-08-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
     try {
       const d1 = await mf.getD1Database('DB');
@@ -222,6 +223,10 @@ describe('work history', () => {
           .bind(project, SINCE + 1000, SINCE + 61_000, JSON.stringify(Array.from({ length: size }, (_, n) => n))).run();
         expect(await rollup(project)).toMatchObject({ runs: size, tokens_low: 100, tokens_high: 100, cost_low: 1, cost_high: 1, duration_low: 60_000, duration_high: 60_000 });
         reads[project] = [];
+        await d1.prepare('ANALYZE agent_runs').run(); // Live Deployments carry planner statistics for run history (#2433).
+        measured.reset();
+        expect(await listQueuedAcrossProjects(measured.db, 50)).toEqual([]);
+        reads[project]!.push(measured.reads());
         for (const sql of steps) {
           measured.reset();
           await measured.db.prepare(sql).bind(project).run();

@@ -1,10 +1,12 @@
 /**
  * Materialize a `myco-recovery/3` staging into a verified `myco-recovery/2` artifact, locally and with no provider
- * call. Every byte this consumes is pinned into the artifact's own work directory and held to the digest the staging
- * records for it, the snapshot's own rows must match the staging inventory exactly, and the artifact is bound to the
- * staging identity it came from. Nothing here writes to the staging.
+ * call. The SQL and schema are pinned into the artifact's own work directory. Objects are verified as their bytes
+ * stream into the artifact. The snapshot's rows must match the staging inventory exactly, and the artifact is bound
+ * to the identity of its read-only staging.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { recoveryOmissions, type RecoveryOmission } from '@myco-server-worker/core/recovery-objects.js';
 import path from 'node:path';
 import { createRecoveryBundle, fingerprintFile, snapshotObjectFacts, type RecoveryManifest } from './recovery-bundle.js';
 import {
@@ -56,21 +58,37 @@ async function pinStagedFile(file: string, into: string, expected: RecoveryFinge
   return into;
 }
 
+/** The destination only sees a complete stream once the staging's size and digest both hold. */
+function verifiedStagedObject(file: string, object: RecoveryStagingObject): ReadableStream<Uint8Array> {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  return Bun.file(file).stream().pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      hash.update(chunk);
+      controller.enqueue(chunk);
+    },
+    flush() {
+      if (bytes !== object.bytes || hash.digest('hex') !== object.sha256) {
+        throw new Error(`recovery staging object ${object.key} does not match its recorded fingerprint`);
+      }
+    },
+  }));
+}
+
 /** Holds the staging inventory to the snapshot's own object set: every key, no extras, and matching sizes and digests. */
-function assertInventoryCovers(snapshot: string, inventory: Map<string, RecoveryStagingObject>): void {
+function assertInventoryCovers(snapshot: string, inventory: Map<string, RecoveryStagingObject>, declared?: RecoveryOmission[]): RecoveryOmission[] {
   const registered = snapshotObjectFacts(snapshot);
-  const missing = [...registered.keys()].filter((key) => !inventory.has(key));
   const extra = [...inventory.keys()].filter((key) => !registered.has(key));
-  if (missing.length > 0 || extra.length > 0) {
-    throw new Error(`recovery staging inventory does not match its snapshot: ${missing.length} absent, ${extra.length} unregistered`);
-  }
-  for (const [key, expected] of registered) {
-    const staged = inventory.get(key)!;
-    if (staged.bytes !== expected.bytes) throw new Error(`recovery staging lists ${key} with a different size than its snapshot`);
+  if (extra.length > 0) throw new Error(`recovery staging inventory does not match its snapshot: ${extra.length} unregistered`);
+  for (const [key, staged] of inventory) {
+    const expected = registered.get(key)!;
+    if (expected.bytes !== null && staged.bytes !== expected.bytes) throw new Error(`recovery staging lists ${key} with a different size than its snapshot`);
     if (expected.sha256 !== null && expected.sha256 !== staged.sha256) {
       throw new Error(`recovery staging lists ${key} with a different digest than its snapshot`);
     }
   }
+  return recoveryOmissions(registered, new Set(inventory.keys()), declared, true);
 }
 
 export interface MaterializeOptions {
@@ -102,15 +120,14 @@ export async function materializeRecoveryStaging(options: MaterializeOptions): P
         await pinStagedFile(schemaFile, path.join(workDir, 'staged-schema.json'), manifest.schema, 'schema capture'), 'utf8')));
       report('Reconstructing the snapshot from the staged export');
       await buildSnapshotDatabase(file, sql, schema);
-      assertInventoryCovers(file, inventory);
-      return { configuration: manifest.configuration, credentialsRequired: manifest.credentialsRequired };
+      const uncopiedObjects = assertInventoryCovers(file, inventory, manifest.uncopiedObjects);
+      return { configuration: manifest.configuration, credentialsRequired: manifest.credentialsRequired, uncopiedObjects };
     },
-    blob: async (object, workDir) => {
+    blob: async (object) => {
       const staged = inventory.get(object.key);
       if (staged === undefined) throw new Error(`recovery staging inventory does not list ${object.key}`);
       const file = stagedFile(staging, STAGING_OBJECTS_DIRECTORY, ...object.key.split('/'));
-      const pinned = await pinStagedFile(file, path.join(workDir, 'staged-object'), { sha256: staged.sha256, bytes: staged.bytes }, `object ${object.key}`);
-      return Bun.file(pinned).stream();
+      return verifiedStagedObject(file, staged);
     },
   }, report);
 }

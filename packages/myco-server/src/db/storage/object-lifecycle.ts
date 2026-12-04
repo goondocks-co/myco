@@ -1,11 +1,14 @@
+import { orderedRecoveryWrites } from '../table-declarations.js';
 import { retainedReleaseDue } from './rewind-retention.js';
 import { objectJournalSql as journalSql } from './object-journal.js';
 import { clearStorageUsage, restartStorageUsage } from './usage.js';
 import { OBJECT_PUT_IN_FLIGHT_MS } from '../../constants.js';
 import type { ObjectReleaseStore, RelationalStore } from '../../core/adapters.js';
 import { blobObjectKeySql } from '../../core/blob-objects.js';
+import { heldJournalNamespaces } from '../../core/recovery-objects.js';
 import { assertion, commit, read, readSet, write } from '../index.js';
 import { resetObjectStoreWalk } from './object-reconciliation.js';
+import { HOLD_OPEN } from './release-queue.js';
 
 const RELEASE_RETRY_BASE_MS = 30_000;
 const RELEASE_RETRY_MAX_MS = 60 * 60 * 1000;
@@ -30,8 +33,10 @@ export const clearSettledIntent = write<[physical: string]>({ name: 'storage.cle
   'DELETE FROM object_settlement_intents WHERE physical=?' });
 /** When a journal row is due: its rescheduled attempt, or its creation while no delete has failed. The queue index is over exactly this expression. */
 const EFFECTIVE_DUE = 'CASE WHEN retry_at=0 THEN created_at ELSE retry_at END';
+// A snapshot can still own an upload after its restore job ends and journals the object.
+const SNAPSHOT_UPLOAD_HELD = `(${heldJournalNamespaces.map(prefix => `physical GLOB '${prefix}*'`).join(' OR ') || '0'}) AND ${HOLD_OPEN}`;
 const releaseQuery = (expression: string, name: string) => read<[now: number, limit: number], { physical: string; attempts: number }>({ name,
-  sql: `SELECT physical,attempts FROM object_releases WHERE ${expression}<=?1 ORDER BY ${expression},physical LIMIT ?2` });
+  sql: `SELECT physical,attempts FROM object_releases WHERE ${expression}<=?1 AND NOT (${SNAPSHOT_UPLOAD_HELD}) ORDER BY ${expression},physical LIMIT ?2` });
 const due = releaseQuery(EFFECTIVE_DUE, 'storage.dueObjectReleases');
 const retainedDue = releaseQuery(retainedReleaseDue, 'storage.dueRetainedObjectReleases');
 const dueIn = (retention: ObjectReleaseStore['releaseRetention']) => retention === 'd1-time-travel' ? retainedDue : due;
@@ -109,15 +114,12 @@ export async function retryRelease(db: RelationalStore, physical: string, now: n
   await commit(db,retry.bind(physical,now+delay,attempts+1,failure));
 }
 
-const resetHolds = write<[]>({ name: 'storage.resetRecoveryHolds', sql: 'DELETE FROM recovery_holds' });
-const resetJournal = write<[]>({ name: 'storage.resetObjectReleases', sql: 'DELETE FROM object_releases' });
-const resetUploads = write<[]>({ name: 'storage.resetUploadAuthorities', sql: 'DELETE FROM blob_reservations' });
-const resetBackups = write<[]>({ name: 'storage.resetBackupPublications', sql: 'DELETE FROM backup_publications' });
-const resetCandidates = write<[]>({ name: 'storage.resetBackupCandidates', sql: 'DELETE FROM backup_release_candidates' });
-const resetIntents = write<[]>({ name: 'storage.resetObjectIntents', sql: 'DELETE FROM object_settlement_intents' });
+const clearLifecycleRows = orderedRecoveryWrites('objectLifecycle').map(({ table, transform }) =>
+  write<[]>({ name: transform.statement, sql: `DELETE FROM ${table}` }));
+
 export async function resetObjectLifecycle(db: RelationalStore) {
-  await commit(db,resetHolds.bind(),resetJournal.bind(),resetUploads.bind(),resetBackups.bind(),
-    resetCandidates.bind(),resetIntents.bind(),advance.bind(''),resetObjectStoreWalk.bind(Date.now()),clearStorageUsage.bind(),restartStorageUsage.bind());
+  await commit(db,...clearLifecycleRows.map(statement => statement.bind()),
+    advance.bind(''),resetObjectStoreWalk.bind(Date.now()),clearStorageUsage.bind(),restartStorageUsage.bind());
 }
 
 const retainedAuthority = write<[reservation: string, now: number]>({ name: 'storage.retainConsumedUploadIntent', sql:

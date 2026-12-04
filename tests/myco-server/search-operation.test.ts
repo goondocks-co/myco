@@ -117,6 +117,19 @@ describe('a word search', () => {
     expect((await refusal(f.search('cobalt', { mode: 'fts', cursor: 'not-a-cursor' })))?.code).toBe('cursor_foreign');
     expect((await refusal(f.search('cobalt', { order: 'time', type: 'session' })))?.message).toContain('use type spore, plan or card');
   });
+
+  it('names the next call when match-all finds nothing for several searched words', async () => {
+    const f = fixture();
+    f.spore('sp', 'cobalt alone');
+    const empty = await f.search('the cobalt quartz', { mode: 'fts' });
+    const one = await f.search('quartz', { mode: 'fts' });
+    const found = await f.search('cobalt alone', { mode: 'fts' });
+    const any = await f.search('quartz zircon', { mode: 'fts', match: 'any' });
+    const fallback = await f.search('the cobalt quartz', { mode: 'semantic' });
+    expect([empty.hits, empty.note]).toEqual([[], 'No record holds all 2 searched words. Next call: myco_search with the same query and match: "any", or one subject per search.']);
+    expect([one.hits, one.note, found.hits.map((hit) => hit.id), found.note, any.hits, any.note]).toEqual([[], undefined, ['sp'], undefined, [], undefined]);
+    expect([fallback.mode, fallback.hits, fallback.fallback_reason, fallback.note]).toEqual(['fts', [], 'provider_unavailable', empty.note]);
+  });
 });
 
 describe('a search by time', () => {

@@ -24,6 +24,32 @@ async function batch(db: RelationalStore, prepared: PreparedStatement[]): Promis
   }
 }
 
+/** A statement reading at least this many rows makes its batch heavy. */
+export const HEAVY_BATCH_ROWS_READ = 1_000;
+/** A statement taking at least this many milliseconds in the database makes its batch heavy. */
+export const HEAVY_BATCH_DURATION_MS = 100;
+
+/**
+ * Emits `db_batch` for a heavy batch only: one in which a statement read at least
+ * HEAVY_BATCH_ROWS_READ rows or ran at least HEAVY_BATCH_DURATION_MS. The line names every
+ * statement with its numeric adapter metadata. An adapter that reports neither figure never emits.
+ */
+function reportHeavy(results: readonly RunResult[], nameAt: (index: number) => string): void {
+  const figure = (meta: RunResult['meta'], key: string): number => {
+    const value = (meta as Record<string, unknown>)[key];
+    return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  };
+  const heavy = results.some(({ meta }) => figure(meta, 'rows_read') >= HEAVY_BATCH_ROWS_READ || figure(meta, 'duration') >= HEAVY_BATCH_DURATION_MS);
+  if (!heavy) return;
+  emit({
+    kind: 'db_batch',
+    statements: results.map((result, index) => ({
+      statement: nameAt(index),
+      meta: Object.fromEntries(Object.entries(result.meta).filter(([, value]) => typeof value === 'number' && Number.isFinite(value))),
+    })),
+  });
+}
+
 /** One atomic batch, including assertions and positional results; an empty batch performs no store call. */
 export async function commit<const Statements extends readonly Bound[]>(
   db: RelationalStore, ...statements: Statements
@@ -31,20 +57,14 @@ export async function commit<const Statements extends readonly Bound[]>(
   if (statements.length === 0) return [] as CommitResults<Statements>;
   const results = await batch(db, statements.map(statement => prepareBound(db, statement)));
   if (results.length !== statements.length) throw new StorageContractError('batch result count differs from statement count');
-  emit({
-    kind: 'db_batch',
-    statements: results.map((result, index) => ({
-      statement: statements[index]!.name,
-      meta: Object.fromEntries(Object.entries(result.meta).filter(([, value]) => typeof value === 'number' && Number.isFinite(value))),
-    })),
-  });
+  reportHeavy(results, index => statements[index]!.name);
   return results as CommitResults<Statements>;
 }
 
 /** A condition the batch must hold, still rendered as text by the family that owns it. */
 export interface BatchGuard { readonly sql: string; readonly params: readonly unknown[] }
 
-const guardRefused = refusalCode('batch_guard_refused');
+export const batchGuardRefused = refusalCode('batch_guard_refused');
 const GUARD_STATEMENT = 'storage.batchGuard';
 
 /**
@@ -55,16 +75,10 @@ export async function commitAfter<const Statements extends readonly Bound[]>(
   db: RelationalStore, guards: readonly BatchGuard[], ...statements: Statements
 ): Promise<CommitResults<Statements>> {
   if (guards.some(guard => guard.sql.includes(';'))) throw new StorageContractError('a batch guard is one condition and cannot hold a statement separator');
-  const before = guards.map(guard => db.prepare(`SELECT CASE WHEN (${guard.sql}) THEN 1 ELSE ${abortSql(guardRefused)} END`).bind(...guard.params));
+  const before = guards.map(guard => db.prepare(`SELECT CASE WHEN (${guard.sql}) THEN 1 ELSE ${abortSql(batchGuardRefused)} END`).bind(...guard.params));
   const results = await batch(db, [...before, ...statements.map(statement => prepareBound(db, statement))]);
   if (results.length !== before.length + statements.length) throw new StorageContractError('batch result count differs from statement count');
-  emit({
-    kind: 'db_batch',
-    statements: results.map((result, index) => ({
-      statement: index < before.length ? GUARD_STATEMENT : statements[index - before.length]!.name,
-      meta: Object.fromEntries(Object.entries(result.meta).filter(([, value]) => typeof value === 'number' && Number.isFinite(value))),
-    })),
-  });
+  reportHeavy(results, index => index < before.length ? GUARD_STATEMENT : statements[index - before.length]!.name);
   return results.slice(before.length) as CommitResults<Statements>;
 }
 

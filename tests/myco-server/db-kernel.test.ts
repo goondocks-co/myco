@@ -1,6 +1,6 @@
 import { afterEach, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { read, write, assertion, commit, readSet, MAX_SQL_BYTES } from '@myco-server-worker/db/index.js';
+import { read, write, assertion, commit, readSet, MAX_SQL_BYTES, HEAVY_BATCH_DURATION_MS, HEAVY_BATCH_ROWS_READ } from '@myco-server-worker/db/index.js';
 import { bindSlots } from '@myco-server-worker/db/kernel/limits.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { RELATIONAL_CONTEXT, type RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -89,7 +89,7 @@ it('keeps restore frontier assertions and their positional results inside the su
   sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('project','project',1)");
   const context = { marker: 'restore' };
   Object.assign(db, { [RELATIONAL_CONTEXT]: context });
-  const restoring = await excludeDeletedRestoreRows(db, new Map());
+  const restoring = await excludeDeletedRestoreRows(db, new Map(), { foreign: false });
   expect(Reflect.get(restoring, RELATIONAL_CONTEXT)).toBe(context);
   const [inserted, revised] = await commit(restoring, insert.bind('b', 2), update.bind('a', 3));
   expect(inserted.results).toEqual([{ id: 'b', n: 2 }]);
@@ -134,23 +134,25 @@ it('checks escaped wildcard-wrapped LIKE values in UTF-8 bytes without truncatio
   expect(() => pattern.bind(containsPattern('%'.repeat(25)))).toThrow('52 UTF-8 bytes');
 });
 
-it('emits fixed names and available numeric metadata, without SQL, bindings or error text', async () => {
+it('logs a heavy batch only, by fixed names and numeric metadata, without SQL, bindings or error text', async () => {
   const log = spyOn(console, 'log').mockImplementation(() => {});
   try {
     const { db } = fixture();
-    const d1Metadata: RelationalStore = {
+    const reporting = (meta: Record<string, unknown>): RelationalStore => ({
       prepare: text => db.prepare(text),
-      batch: async statements => (await db.batch(statements)).map(result => ({ ...result,
-        meta: { ...result.meta, rows_read: 8, rows_written: 2, duration: 0.5, unsafe: 'private provider text' },
-      })),
-    };
-    await commit(d1Metadata, insert.bind('private-binding', 5));
-    expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({ kind: 'db_batch', statements: [{ statement: 'kernelTest.insert', meta: { changes: 0, rows_read: 8, rows_written: 2, duration: 0.5 } }] });
+      batch: async statements => (await db.batch(statements)).map(result => ({ ...result, meta: { ...result.meta, ...meta, unsafe: 'private provider text' } })),
+    });
+    await commit(reporting({ rows_read: 8, rows_written: 2, duration: 0.5 }), insert.bind('light', 5));
+    expect(log).not.toHaveBeenCalled();
+    await commit(reporting({ rows_read: HEAVY_BATCH_ROWS_READ, rows_written: 2, duration: 0.5 }), insert.bind('private-binding', 5));
+    expect(log.mock.calls.map(([line]) => JSON.parse(line as string))).toEqual([{ kind: 'db_batch', statements: [{ statement: 'kernelTest.insert', meta: { changes: 0, rows_read: HEAVY_BATCH_ROWS_READ, rows_written: 2, duration: 0.5 } }] }]);
+    log.mockClear();
+    await commit(reporting({ rows_read: 1, duration: HEAVY_BATCH_DURATION_MS }), insert.bind('slow', 5));
+    expect(JSON.parse(log.mock.calls[0]![0] as string).statements[0].meta).toEqual({ changes: 0, rows_read: 1, duration: HEAVY_BATCH_DURATION_MS });
     log.mockClear();
     await readSet(db, rows.bind());
-    expect(JSON.parse(log.mock.calls[0]![0] as string).statements[0].meta).toEqual({ changes: 0 });
-    log.mockClear();
-    await expect(commit(db, insert.bind('a', 1))).rejects.toThrow();
+    expect(log).not.toHaveBeenCalled();
+    await expect(commit(reporting({ rows_read: HEAVY_BATCH_ROWS_READ }), insert.bind('a', 1))).rejects.toThrow();
     expect(log).not.toHaveBeenCalled();
   } finally { log.mockRestore(); }
 });

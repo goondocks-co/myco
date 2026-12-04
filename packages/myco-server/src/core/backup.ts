@@ -1,4 +1,8 @@
-import { TELEMETRY_TABLES } from './telemetry-policy.js';
+import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
+import {
+  EXCLUDED_TABLES, EXPORT_ORDER, RETIRED_FORMAT_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES, TABLE_DECLARATIONS,
+} from '../db/table-declarations.js';
+import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
 import { classify, emit } from '../telemetry.js';
 import { pinBackup } from '../db/storage/backup-pin.js';
@@ -18,22 +22,24 @@ import { estimateInvalidationStatements } from '../db/meta/budget-estimates.js';
 import { storedDeploymentId, storedSchemaVersion } from '../db/meta/deployment.js';
 import { restoreAttemptStatement,restoreAgentStateStatement,attemptRestoreComparison,portableAttemptRow } from './attempt-accounting.js';
 import { LAST_RELEASE_RESTORING_RETIRED_FORMAT } from './retired-format-release.js';
-import { DOCUMENT_SESSION_TABLES, DOCUMENT_ARTIFACT_TABLES } from '../db/document-tables.js';
-import { DROPPED_CONTENT_TABLES } from '../db/schema-v265.js';
-import { RETIRED_SEARCH_TABLES } from '../db/schema-steps-search-retirement.js';
-import { RETIRED_BACKUP_TABLES, retiredBackupNotice, retiredBackupTable } from '@goondocks/myco-shared/backup-words';
+import { nextPackHolderTally, restorePackPage, type PackHolderTally } from './session-pack-restore.js';
+import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from './session-pack-snapshot.js';
+import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID } from '../constants.js';
 import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/restored-authority.js';
-import { commit, type Bound } from '../db/index.js';
+import { commit, commitNamed, refused, type BindValue, type Bound } from '../db/index.js';
+import { boundWriteGuardStore } from '../db/kernel/guarded-store.js';
+import { readRestorePublication, recordRestorePublication, restoreJobAt, RESTORE_JOB_MOVED } from '../db/recovery/restore-jobs.js';
 import { restoreOwnership } from '../db/identity/ownership.js';
 import { restoreTableKey } from '../db/recovery/restore-keys.js';
 import { reserveRawRestore } from './raw-claims.js';
 import { heldTables } from '../db/backup/reads.js';
 import { claimRestoreTable, readRestoreProgress, restoredRowsHeld, restoredRowsDiffer, advanceRestoreProgress } from '../db/recovery/restore-progress.js';
-import { restoredRow, restoredOrderedRow, restoredBundle, restoredTranscript, restoredContentProof, referencedEventHeld, type RestoreOwner } from '../db/recovery/restore-inserts.js';
+import { restoredRow, restoredRawResource, restoredOrderedRow, restoredBundle, restoredTranscript, restoredContentProof, referencedEventHeld, type RestoreOwner } from '../db/recovery/restore-inserts.js';
 import { heldByKeyCount, heldBundleByObject, unusedBundleRemoval } from '../db/recovery/restore-held.js';
 import { restoreTranscriptReference } from '../db/recovery/transcript-reference.js';
+import { hasRunRetirementConflict, restoreRunRetirement, RUN_RETIREMENT_CONFLICT } from '../db/runs/retention.js';
 /**
  * Deployment backup and restore.
  *
@@ -69,7 +75,6 @@ import type { PromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 import { authorizeRestore, RestoreAuthorizationError, type RestoreAuthorization } from './restore-authorization.js';
 
 export const BACKUP_FORMAT = 'myco-backup/1';
-export const BACKUP_KEY_PREFIX = 'backups/';
 /** The largest artifact the create path assembles; past this, a backup is refused loudly, never truncated. */
 export const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
 /** The largest request body the upload-restore route admits; sized past the artifact bound so a JSON-escaped artifact still fits. */
@@ -79,39 +84,15 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Rows per applied batch on restore; one statement per row keeps every statement under the bind-count bound. */
 const RESTORE_CHUNK_ROWS = 20;
 
-/**
- * Every data table, in an order that satisfies the schema's foreign keys:
- * parents before children.
- */
-export const BACKUP_TABLES: readonly string[] = [
-  'projects', 'project_remotes', 'members', 'runners', 'device_decision_audit', 'device_requests', 'machine_claims', 'uncaptured_roots', 'enrollment_authorities', 'identity_link_authorities',
-  'member_credentials', 'runner_credentials', 'runner_audit', 'runner_metadata_audit', 'runner_signin_audit', 'runner_key_removals', 'legacy_worker_audit', 'runner_update_audit', 'deployment_ownership', 'deployment_ownership_audit', 'member_role_audit', 'raw_provenance_state', 'raw_provenance_backfill', 'raw_claims', 'raw_credentials', 'agents',
-  'sessions', 'session_tombstones', 'blobs', 'archive_bundles', 'registered_content_proofs', 'prepared_archive_bundles', 'events', 'event_refs', 'processed_resources', 'plans',
-  'attachments', 'transcripts', 'transcript_segments', 'raw_resources', 'raw_archive_refs', 'tags',
-  'spore_curation_work', 'spore_curation_receipts', 'spore_curation_owners',
-  'agent_tasks', 'agent_runs', 'run_served_material', 'run_subject_interruptions', 'extraction_acks', 'agent_run_attempts', 'agent_run_steps', 'run_reads', 'agent_state', 'spores', 'spore_curation_units', 'spore_curation_unit_members', 'spore_curation_considerations', 'spore_curation_answers', 'resolution_events', 'spore_injections', 'session_injections', 'prompt_context_answers', 'prompt_identity_conflicts', 'context_delivery_anchors', 'tool_prompt_links',
-  'injection_served_items', 'canopy_maps', 'knowledge_release_state', 'release_state_unresolved', 'external_grants',
-  'agent_run_events', 'agent_run_write_intents', 'agent_turns', 'agent_reports', 'run_bodies',
-  'knowledge_git_provenance', 'session_artifacts', 'turn_cards', ...DOCUMENT_ARTIFACT_TABLES,
-];
+const EXPORT_APPLY = new Map<string, ExportApply>(TABLE_DECLARATIONS.flatMap(({ table, export: disposition }) =>
+  disposition.kind === 'carry' ? [[table, disposition.apply]] : []));
 
-/** The content tables of the format before session documents; an artifact holding any of their rows is refused as retired. */
-const RETIRED_FORMAT_TABLES: readonly string[] = ['prompt_batches', 'responses', 'tool_calls', 'fact_classes', 'transcript_parser_state_chunks', 'prompt_key_owners'];
-
-/**
- * Artifact names of tables later steps dropped: the content storage tables of steps 265 to 464, and the search structures
- * unified search replaced. A restore admits the names and skips their rows.
- */
-export const RETIRED_INPUT_TABLES: ReadonlySet<string> = new Set([
-  ...DROPPED_CONTENT_TABLES,
-  ...RETIRED_SEARCH_TABLES,
-  ...[...DROPPED_CONTENT_TABLES, ...RETIRED_SEARCH_TABLES].filter(table => table.endsWith('_fts')).flatMap(table => ['_data', '_idx', '_docsize', '_config'].map(suffix => table + suffix)),
-]);
-
-/** Artifact tables whose data class is retired by a numbered schema step. */
-export const RETIRED_TABLES: ReadonlyMap<string, number> = new Map(
-  [...RETIRED_BACKUP_TABLES].map(([table, kind]) => [table, kind.version]),
-);
+function tablesWithApply(matches: (apply: ExportApply) => boolean): string[] {
+  return EXPORT_ORDER.filter((table) => {
+    const apply = EXPORT_APPLY.get(table);
+    return apply !== undefined && matches(apply);
+  });
+}
 
 /**
  * Append-only tables whose integer id IS the insertion order. Their ids are
@@ -119,51 +100,7 @@ export const RETIRED_TABLES: ReadonlyMap<string, number> = new Map(
  * that collide on id while looking idempotent. A restore claims an empty
  * table and resumes only the same artifact; unclaimed history is skipped.
  */
-export const EMPTY_ONLY_TABLES: ReadonlySet<string> = new Set([
-  'agent_run_events', 'agent_run_write_intents', 'agent_turns', 'agent_reports',
-  'knowledge_git_provenance',
-]);
-
-/**
- * Tables an artifact never carries, each for a stated reason: migration-owned
- * state, transient upload-reservation state, the credential-store table nothing else may
- * touch, the backup index itself, the migration guard and holding tables, operator
- * configuration, and current machine and worker reports, which attached machines send again. Settings (the Deployment's and each machine's), capability
- * admissions, repository connections, approved GitHub App accounts, release provenance settings and sealed secrets require their validated writers and a recorded actor.
- * Operators re-enter configuration on the dashboard after a restore. Embedding state is rebuilt from the sources an
- * artifact carries, calibration members and their stored vector pages among it; the sources embedding passes over are found again, and an embedding model switch is not carried, so a restored Deployment
- * spends on another model only once an admin there starts the switch again. The search index, its stored plan-body work and
- * its stored rankings are rebuilt from the records an artifact carries.
- */
-export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
-  ...TELEMETRY_TABLES,
-  'document_rebuild_receipts', 'document_rebuild_totals',
-  'document_transcript_pins', 'document_group_pins', 'document_pin_totals',
-  'document_owners', 'document_continuations', 'document_plan_keys', 'document_metadata_ready','document_metadata_progress',
-  'document_failure_contributions', 'document_failure_totals', 'document_failure_head', 'publication_dependency_totals', 'document_locator_repair',
-  'document_publication_ready', 'document_publication_contributions', 'document_publication_totals',
-  'setting_revisions', 'embedding_passed_over', 'change_marks', 'member_naming_failures', 'embedding_source_state', 'embedding_model_totals', 'embedding_attempt_clock', 'embedding_resets', 'embedding_eligible_sources', 'embedding_work_attention', 'embedding_work_audit',
-  'credential_lineages', 'storage_usage', 'kpi_fact', 'kpi_daily', 'kpi_lineage', 'projection_catchup', 'work_run_contribution', 'work_daily', 'run_output_membership', 'work_window_sessions', 'work_window_totals', 'run_hour', 'run_finished', 'run_wait_hour', 'runner_contact_hour', 'run_head', 'attempt_head', 'run_body_failures', 'run_retirements', 'spore_count_facts', 'spore_counts', 'spore_session_counts', 'spore_daily', 'plan_count_facts', 'plan_counts', 'plan_metadata', 'project_activity', 'session_title_work', 'session_title_work_counts', 'attempt_spend', 'budget_totals', 'admission_contribution', 'run_live', 'task_runtime', 'task_due', 'legacy_contact_exports',
-  'spore_resolution_edges', 'spore_origin_facts', 'spore_origin_counts', 'learning_project_counts', 'learning_ready_projects', 'learning_quiet_policy', 'project_settings', 'spore_curation_coverage', 'spore_curation_candidates', 'spore_curation_changes', 'spore_curation_cursor', 'spore_curation_clock',
-  'learning_sessions',
-  ...DOCUMENT_SESSION_TABLES.filter(table=>!(DOCUMENT_ARTIFACT_TABLES as readonly string[]).includes(table)),
-  'search_documents', 'search_blob_refs', 'search_blobs', 'search_index_status', 'search_result_windows',
-  'session_read_facts', 'session_served_items', 'project_session_counts', 'session_statistics', 'session_attachment_counts', 'project_session_days', 'context_placements', 'context_placement_days', 'machine_capture_heads',
-  'embedding_retirement_queue','embedding_models','embedding_due','embedding_hubness_commits','embedding_hubness_revision','embedding_calibration_state','embedding_calibration_population','embedding_vector_pages','embedding_provider_holds',
-  'document_due','document_status_totals','document_difference_totals','document_publication_facts',
-  'embedding_work_state', 'embedding_versions', 'embedding_receipts', 'embedding_cursors', 'embedding_hubness_members', 'embedding_switches', 'embedding_source_failures', 'local_vectors',
-  ...['', '_data', '_idx', '_docsize', '_config'].map(suffix => `search_documents_fts${suffix}`),
-  'raw_restore_revisions', 'schema_meta', 'member_tokens', 'blob_reservations', 'step_up_authorities', 'identity_link_redemptions', 'active_project_count',
-  'backup_week_heads', 'backup_retention_state', 'deployment_settings', 'deployment_setting_resets', 'retired_deployment_settings', 'machine_settings', 'project_capabilities', 'project_repositories', 'github_app_accounts', 'project_release_provenance', 'deployment_secrets', 'backups',
-  'backup_restore_progress', 'restore_jobs', 'backup_publications', 'recovery_forget_commands', 'session_deletion_jobs', 'transcript_reread_jobs',
-  'storage_cleanup_state', 'storage_cleanup_queue', 'storage_cleanup_omissions', 'content_scan_checkpoints', 'raw_archive_state', 'raw_event_archive_state', 'orphan_sweep_state', 'storage_content_guard',
-  'object_settlement_intents', 'object_reconciliation_cursor', 'object_store_reconciliation', 'object_releases', 'blob_release_candidates', 'backup_release_candidates', 'recovery_holds', 'restore_reference_guard',
-  'worker_contacts', 'worker_model_catalogs', 'runner_contacts', 'runner_observations', 'runner_model_catalogs', 'runner_update_requests', 'runner_update_reports', 'machine_harness_reports', 'machine_settings_snapshots', 'machine_head', 'runner_head', 'release_check_due', 'release_work_due', 'release_propagation_due',
-  '_v2_guard_project_id_grammar', '_v2_guard_session_machine_id',
-  '_v68_guard_retired_settings',
-  '_v5_guard_credential_backfillable', '_v5_guard_backfill_complete',
-  '_v48_credential_rows', '_v48_guard_rows_kept',
-]);
+export const EMPTY_ONLY_TABLES: ReadonlySet<string> = new Set(tablesWithApply(({ write }) => write === 'emptyOnly'));
 
 /**
  * Carried tables whose rows let someone act here: a bearer secret's hash, which presenting the secret proves, or a
@@ -173,7 +110,7 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
  * role; a credential, key or grant so revoked never authenticates again. The Deployment's own runtime member, and
  * every row the destination already holds, are untouched. A same-lineage restore inserts them as they are.
  */
-export const FOREIGN_AUTHORITY_TABLES: readonly string[] = ['members', 'enrollment_authorities', 'identity_link_authorities', 'member_credentials', 'runner_credentials', 'external_grants'];
+export const FOREIGN_AUTHORITY_TABLES: readonly string[] = tablesWithApply(({ foreignAuthority }) => foreignAuthority === true);
 /** What a foreign-lineage preview tells the owner about the people and access the artifact carries. */
 export const FOREIGN_AUTHORITY_NOTICE = 'People from the other server are listed here but cannot sign in until the owner re-admits them on the People page. Its machine sign-ins, runner credentials, enrollment and account-link keys, and external agent grants arrive revoked and cannot be used here: enroll machines, register runners and issue agent grants again on this server. This server keeps its own owner.';
 
@@ -232,13 +169,13 @@ export class BackupFormatRetiredError extends Error {
  */
 export class BackupObjectsMissingError extends Error {
   constructor(readonly missing: number) {
-    super(`the backup needs ${missing} stored blob${missing === 1 ? '' : 's'} this Deployment does not hold; a backup carries no blob bytes, so nothing was restored from it. Recover the Deployment from a complete recovery artifact with \`myco server restore\` instead`);
+    super(`the export needs ${missing} stored file${missing === 1 ? '' : 's'} this server does not hold; an export carries no stored files, so nothing was imported from it. To move a whole server, recover it from a complete recovery copy with \`myco server restore\` instead`);
     this.name = 'BackupObjectsMissingError';
   }
 }
 export class BackupTooLargeError extends Error {
   constructor(bytes: number) {
-    super(`the assembled backup is ${bytes} bytes, past the ${MAX_BACKUP_BYTES}-byte bound this path serves`);
+    super(`${EXPORT_TOO_LARGE_WORDS} This export would take ${bytes} bytes; an export file holds at most ${MAX_BACKUP_BYTES}.`);
     this.name = 'BackupTooLargeError';
   }
 }
@@ -253,19 +190,19 @@ export function assertBackupSize(text: string, previousBytes = 0): number {
 }
 export class BackupIntegrityError extends Error {
   constructor(readonly id: string, evidence: 'size' | 'sha256') {
-    super(`the stored backup artifact ${id} does not match the ${evidence === 'sha256' ? 'SHA-256 digest' : 'size'} recorded when it was created; it was not previewed, restored or downloaded`);
+    super(`the stored export ${id} does not match the ${evidence === 'sha256' ? 'SHA-256 digest' : 'size'} recorded when it was created; it was not previewed, imported or downloaded`);
     this.name = 'BackupIntegrityError';
   }
 }
 export class BackupLineageError extends Error {
   constructor(readonly dumpId: string, readonly liveId: string) {
-    super('the backup names another Deployment; restoring it is a deliberate adoption, asked for explicitly');
+    super('the export comes from another server; importing it must be asked for explicitly');
     this.name = 'BackupLineageError';
   }
 }
 export class BackupSchemaError extends Error {
   constructor(readonly dumpVersion: number, readonly liveVersion: number) {
-    super(`the backup carries schema version ${dumpVersion} and this store is at ${liveVersion}; update the Deployment first`);
+    super(`the export carries schema version ${dumpVersion} and this server is at ${liveVersion}; update this server first`);
     this.name = 'BackupSchemaError';
   }
 }
@@ -285,19 +222,20 @@ function portableRow(table: string, row: Record<string, unknown>): Record<string
   return table === 'machine_claims' ? Object.fromEntries(Object.entries(row).filter(([column]) => !MACHINE_REPORT_COLUMNS.has(column))) : row;
 }
 
-/** Encodes the tables held by one schema snapshot without publishing or changing its store. */
+/** Encodes the tables held by one schema snapshot without publishing an artifact. */
 export async function backupSnapshot(
   db: RelationalStore, blobs: BlobStore, opts: { producer: string; now: number },
 ): Promise<{ header: BackupHeader; bytes: Uint8Array<ArrayBuffer> }> {
   // A store at an older schema carries the tables its schema holds; its header names that schema.
-  const present = await heldTables(db, BACKUP_TABLES);
-  const captured = await relationalSnapshot(db, ['schema_meta', ...BACKUP_TABLES.filter((table) => present.has(table))], MAX_BACKUP_BYTES).catch((error: unknown) => {
+  const present = await heldTables(db, EXPORT_ORDER);
+  const captured = await relationalSnapshot(db, ['schema_meta', ...EXPORT_ORDER.filter((table) => present.has(table))], MAX_BACKUP_BYTES).catch((error: unknown) => {
     if (error instanceof RelationalSnapshotTooLargeError) throw new BackupTooLargeError(error.bytes);
     throw error;
   });
-  const snapshot = excludeDeletedSnapshotRows(captured);
-  assertCaptureClosure(snapshot);
-  await assertBundleObjectClosure({db,blobs},snapshot);
+  const liveRows = await excludeDeletedSnapshotRows(captured, blobs);
+  assertCaptureClosure(liveRows);
+  await assertBundleObjectClosure({db,blobs},liveRows);
+  const snapshot = await portableSnapshotPacks(db, liveRows, opts.now);
   const meta = new Map(snapshot.get('schema_meta')!.map((row) => [row.key, row.value]));
   const lineage = meta.get('deployment_id');
   if (typeof lineage !== 'string') throw new Error('this store carries no deployment_id; its migrations have not run');
@@ -305,7 +243,7 @@ export async function backupSnapshot(
   const counts: Record<string, number> = {};
   const lines: string[] = [];
   let bytes = 0;
-  for (const table of BACKUP_TABLES) {
+  for (const table of EXPORT_ORDER) {
     counts[table] = 0;
     for (const columns of snapshot.get(table) ?? []) {
       const line = JSON.stringify({ t: table, r: portableRow(table, columns) });
@@ -385,7 +323,7 @@ const readArtifact = async (db: RelationalStore, blobs: BlobStore, id: string): 
 
 /** Admit every table named by the artifact before any restore write. */
 function artifactTable(table: string): void {
-  if (!BACKUP_TABLES.includes(table) && !RETIRED_FORMAT_TABLES.includes(table) && !EXCLUDED_TABLES.has(table) && !RETIRED_INPUT_TABLES.has(table) && !RETIRED_TABLES.has(table)) {
+  if (!EXPORT_ORDER.includes(table) && !RETIRED_FORMAT_TABLES.includes(table) && !EXCLUDED_TABLES.has(table) && !RETIRED_INPUT_TABLES.has(table) && !RETIRED_TABLES.has(table)) {
     throw new BackupApplyError(table, 'unknown artifact table');
   }
 }
@@ -416,7 +354,7 @@ function restoreRows(lines: Iterable<string>, header: BackupHeader): {
     } else rows.push(row);
   }
   if (Object.keys(retiredFormat).length > 0) throw new BackupFormatRetiredError(retiredFormat);
-  const notice = retiredBackupNotice(retiredCounts);
+  const notice = retiredBackupNotice(retiredCounts, 'export');
   return { rows, tables, ...(notice === null ? {} : { retiredNotice: notice }) };
 }
 
@@ -478,16 +416,20 @@ export interface RestoreDocuments {
    * walked, and the last, or null once none remain.
    */
   apply(byTable: ReadonlyMap<string, readonly Record<string, unknown>[]>, page: { after: string | null; limit: number; now: number; decisions: readonly [string, string][] }): Promise<{
-    sessions: number; last: string | null;
+    sessions: number; last: string | null; notes: ImportSessionNote[];
   }>;
 }
 
 export interface RestoreOutcome {
+  /** Publication entries created by the import's event inserts. */
+  publicationRequeued?: number;
   danglingEventBlobs?: { table: string; projectId: string; eventId: string; key: string }[];
   retiredNotice?: string;
   /** Runs in the artifact that retention removed here, left out with their evidence. */
   retiredRunsExcluded?: number;
   documents?: DocumentRestoreSummary;
+  /** What the import counted for each session it placed. */
+  sessionNotes?: ImportSessionNote[];
   /** `reused` counts `blobs` rows this Deployment already registers, kept as they stand. */
   tables: Record<string, { rows: number; inserted: number; skipped?: string; reused?: number }>;
 }
@@ -512,18 +454,19 @@ interface RestoreDecisions {
 type OwnedRowRestorer = (row: ArtifactRow, decided: RestoreDecisions) => Bound<unknown, 'write'>;
 
 /** Owned state restores through the capability that admits its writes. */
-const OWNED_ROW_RESTORERS: Readonly<Partial<Record<string, OwnedRowRestorer>>> = {
-  agent_state: restoreAgentStateStatement,
-  run_bodies: restoreRunBodyStatement,
-  agent_run_attempts: restoreAttemptStatement,
-  extraction_acks: restoreExtractionAck,
-  transcript_segments: restoreTranscriptSegmentStatement,
-  session_artifacts: restoreSessionArtifactStatement,
+const OWNED_ROW_RESTORERS = {
+  agentState: restoreAgentStateStatement,
+  runBody: restoreRunBodyStatement,
+  attempt: restoreAttemptStatement,
+  extractionAck: restoreExtractionAck,
+  transcriptSegment: restoreTranscriptSegmentStatement,
+  sessionArtifact: restoreSessionArtifactStatement,
   // A transcript is pinned with its insert, to the scheme its group is admitted to over the whole artifact.
-  transcripts: (row, decided) => restoredTranscript(row, restoredPin(row, decided.schemes)),
-};
+  transcript: (row, decided) => restoredTranscript(row, restoredPin(row, decided.schemes)),
+} satisfies Record<OwnedRestorerName, OwnedRowRestorer>;
 
 const transcriptIdentity = (project: unknown, id: unknown): string => JSON.stringify([project, id]);
+const retirementConflict = () => new BackupApplyError('run_retirements', 'the export marks a run that is still active or resumable on this server');
 
 /** What a restore is asked to apply: the artifact's text and the authority it is applied under. */
 export interface RestoreOptions {
@@ -542,10 +485,13 @@ export type RestorePhase = 'start' | 'tables' | 'documents' | 'bundles' | 'done'
  * How far a restore has counted the artifact rows a table holds by key: `before` its rows are written, then `after`.
  * The rows a restore added to a table are the difference, true however often a pass replayed or raced.
  */
-export interface RestoreTally { table: number; stage: 'before' | 'rows' | 'after'; checked: number; before: number; after: number }
+export interface RestoreTally {
+  table: number; stage: 'before' | 'rows' | 'after'; checked: number; before: number; after: number;
+  marksBefore?: number; marksAfter?: number;
+}
 
 /**
- * Where a restore's next pass begins. `table` is the place in `BACKUP_TABLES` a `tables` pass is at and `row` the
+ * Where a restore's next pass begins. `table` is the place in `EXPORT_ORDER` a `tables` pass is at and `row` the
  * artifact row of that table it starts from; the later phases walk their items in key order after `after`.
  */
 export interface RestoreCursor {
@@ -554,6 +500,7 @@ export interface RestoreCursor {
   row: number;
   after: string | null;
   tally: RestoreTally | null;
+  packHolders?: PackHolderTally | null;
   /** The archive bundles the destination held by key before the restore wrote any, once that table was counted. */
   bundlesBefore: number | null;
   /** The scheme each restored transcript group is admitted to, decided once before the restore resets projection catch-up. */
@@ -572,9 +519,9 @@ const RESTORE_ARCHIVED_UNIT = 2;
 /** Bundles one unit of a restore's start reads and verifies: two objects each. */
 const RESTORE_VERIFY_UNIT = 4;
 /** The tables whose rows each write in a batch of their own. */
-const PER_ROW_TABLES: ReadonlySet<string> = new Set(['archive_bundles', 'raw_resources', 'events', 'event_refs', 'registered_content_proofs']);
+const PER_ROW_TABLES: ReadonlySet<string> = new Set(tablesWithApply(({ paced }) => paced === true));
 /** Tables a restore never inserts into: what it reports of them is decided without writing. */
-const UNCOUNTED_TABLES: ReadonlySet<string> = new Set(['raw_provenance_state', 'raw_provenance_backfill', 'deployment_ownership', 'blobs', ...DOCUMENT_ARTIFACT_TABLES]);
+const UNCOUNTED_TABLES: ReadonlySet<string> = new Set(tablesWithApply(({ uncounted }) => uncounted === true));
 
 type Row = Record<string, unknown>;
 
@@ -586,6 +533,9 @@ interface PreparedRestore {
   foreign: boolean;
   restoredAt: number;
   byTable: Map<string, Row[]>;
+  runRetirements: Map<string, Row>;
+  pack: ReturnType<typeof snapshotPackReader>;
+  packProofs: Row[];
   /** Each row's place in its table as the artifact lists it, before any row is left out here. */
   ordinal: WeakMap<Row, number>;
   /** Rows each table holds in the artifact, before any row is left out here. */
@@ -638,11 +588,24 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   if ((byTable.get('blobs') ?? []).some(row => typeof row.project_id !== 'string' || typeof row.key !== 'string')) {
     throw new BackupApplyError('blobs', 'a row carries no project and key');
   }
-  db = await excludeDeletedRestoreRows(db, byTable);
+  const artifactBlobs = byTable.get('blobs') ?? [];
+  db = await excludeDeletedRestoreRows(db, byTable, { blobs: opts.blobs, foreign });
   const retiredRuns = await excludeRetiredRuns(db, byTable, foreign);
   if (retiredRuns.unrecoverable > 0) throw new BackupObjectsMissingError(retiredRuns.unrecoverable);
+  const runRetirements = new Map<string, Row>();
+  const runs = new Set((byTable.get('agent_runs') ?? []).map(run => transcriptIdentity(run.project_id, run.id)));
+  for (const mark of byTable.get('run_retirements') ?? []) {
+    const key = transcriptIdentity(mark.project_id, mark.run_id);
+    if (!runs.has(key) || runRetirements.has(key) || !Number.isSafeInteger(mark.marked_at)) {
+      throw new BackupApplyError('run_retirements', 'each retirement mark requires a timestamp and a unique run in the export');
+    }
+    runRetirements.set(key, mark);
+  }
+  if (plan && await hasRunRetirementConflict(db, [...runRetirements.values()])) throw retirementConflict();
   try { assertArchivedContentClosure(byTable); }
   catch (error) { throw new BackupApplyError('archive_bundles', error instanceof Error ? error.message : String(error)); }
+  const pack = snapshotPackReader(new Map(byTable).set('blobs', artifactBlobs));
+  const packProofs = (byTable.get('registered_content_proofs') ?? []).filter(isSessionPackProof);
   try { await admitRestoredArtifacts(db, byTable.get('session_artifacts') ?? [], byTable.get('sessions') ?? []); }
   catch (error) {
     if (error instanceof ArtifactRestoreRefused) throw new BackupApplyError('session_artifacts', error.message);
@@ -678,13 +641,14 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   const planned = plan && documents !== undefined ? await documents.plan(byTable) : undefined;
   const summary = planned?.summary;
   const initial: RestoreOutcome = { tables: { ...admitted.tables }, ...(admitted.retiredNotice === undefined ? {} : { retiredNotice: admitted.retiredNotice }),
+    ...(byTable.get('events')?.length ? { publicationRequeued: 0 } : {}),
     ...(retiredRuns.excluded === 0 ? {} : { retiredRunsExcluded: retiredRuns.excluded, retiredNotice: [admitted.retiredNotice, `${retiredRuns.excluded} run${retiredRuns.excluded === 1 ? '' : 's'} this Deployment has removed under retention ${retiredRuns.excluded === 1 ? 'is' : 'are'} left out.`].filter(Boolean).join(' ') }),
     ...(summary === undefined ? {} : { documents: summary }) };
   const provenance = ['raw_provenance_state', 'raw_resources', 'raw_archive_refs', 'raw_claims', 'events', 'blobs', 'transcripts', 'attachments', 'plans'].flatMap((table) => byTable.get(table) ?? []);
   const sourceRevision = provenance.reduce((max, row) => Math.max(max,
     ...['revision','raw_revision','cutoff_revision'].map((key) => typeof row[key] === 'number' ? row[key] as number : 0)), 0);
   if (!Number.isSafeInteger(sourceRevision) || sourceRevision < 0) throw new BackupApplyError('raw_claims', 'invalid raw provenance revision');
-  return { db, header, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, ordinal, artifactRows, admitted, ownership, ownerAudit,
+  return { db, header, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
     documents, documentContent, planned, provenance, sourceRevision, initial };
 }
 
@@ -702,7 +666,7 @@ export async function admitRestore(db: RelationalStore, opts: RestoreOptions): P
 }
 
 function restoreRowsTotal(prepared: PreparedRestore): number {
-  const tables = BACKUP_TABLES.reduce((sum, table) => sum + (prepared.artifactRows.get(table) ?? 0), 0);
+  const tables = EXPORT_ORDER.reduce((sum, table) => sum + (prepared.artifactRows.get(table) ?? 0), 0);
   // A bundle is walked twice: verified before the restore writes, and released at the end if nothing uses it.
   return tables
     + (prepared.documents === undefined ? 0 : prepared.documents.sessions(prepared.byTable).length)
@@ -715,6 +679,7 @@ function restoreRowsTotal(prepared: PreparedRestore): number {
  */
 export interface RestorePace {
   exhausted(): boolean;
+  job(): { id: string; revision: number };
   /** Commits where the restore stands; false when another pass moved the job, and this one stops. */
   checkpoint(progress: { cursor: RestoreCursor; outcome: RestoreOutcome; walked: number }): Promise<boolean>;
 }
@@ -809,12 +774,17 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
     parents: new Map(transcripts.map((row) => [transcriptIdentity(row.project_id, row.transcript_id), row])),
     schemes: new Map(cursor.schemes),
   };
-  const context: TablePassContext = { db, prepared, decided, outcome, hash, verifyBundles,
+  const pace = request.pace;
+  const tableStore = pace === undefined ? db : boundWriteGuardStore(db, () => {
+    const { id, revision } = pace.job();
+    return restoreJobAt.bind(id, revision);
+  }, error => { throw error; });
+  const context: TablePassContext = { db: tableStore, prepared, decided, outcome, hash, verifyBundles, pace,
     transcriptSegments: segmentsByTranscript(byTable), bundles: new Map((byTable.get('archive_bundles') ?? []).map((row) => [transcriptIdentity(row.project_id, row.id), row])),
     restoredBundleIds: new Map(), keys: new Map() };
 
   while (cursor.phase === 'tables' && ready()) {
-    const table = BACKUP_TABLES[cursor.table];
+    const table = EXPORT_ORDER[cursor.table];
     if (table === undefined) {
       for (const [name, skipped] of Object.entries(prepared.admitted.tables)) {
         const applied = outcome.tables[name];
@@ -825,21 +795,33 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
       break;
     }
     const all = byTable.get(table) ?? [];
-    const counted = all.length > 0 && !UNCOUNTED_TABLES.has(table);
+    const packHolders = await nextPackHolderTally({ table, tally: cursor.packHolders, byTable, proofs: prepared.packProofs,
+      pageSize: RESTORE_COUNT_PAGE, heldByKey: (name, rows) => heldByKey(context, name, rows), outcome });
+    if (packHolders !== undefined) {
+      cursor = { ...cursor, packHolders };
+      if (!await unitDone()) return result();
+      continue;
+    }
+    const counted = all.length > 0 && !UNCOUNTED_TABLES.has(table) && EXPORT_APPLY.get(table)?.write !== 'runRetirement';
     const nextTable = { ...cursor, table: cursor.table + 1, row: 0, tally: null };
     if (counted) {
       const tally: RestoreTally = cursor.tally?.table === cursor.table ? cursor.tally : { table: cursor.table, stage: 'before', checked: 0, before: 0, after: 0 };
       if (tally.stage !== 'rows') {
         const page = all.slice(tally.checked, tally.checked + RESTORE_COUNT_PAGE);
         const held = page.length === 0 ? 0 : await heldByKey(context, table, page);
+        const marks = table === 'agent_runs' ? retirementMarks(prepared, page) : [];
+        const heldMarks = marks.length === 0 ? 0 : await heldByKey(context, 'run_retirements', marks);
         const next: RestoreTally = tally.stage === 'before'
-          ? { ...tally, before: tally.before + held, checked: tally.checked + page.length }
-          : { ...tally, after: tally.after + held, checked: tally.checked + page.length };
+          ? { ...tally, before: tally.before + held, marksBefore: (tally.marksBefore ?? 0) + heldMarks, checked: tally.checked + page.length }
+          : { ...tally, after: tally.after + held, marksAfter: (tally.marksAfter ?? 0) + heldMarks, checked: tally.checked + page.length };
         if (next.checked < all.length) cursor = { ...cursor, tally: next };
         else if (next.stage === 'before') cursor = { ...cursor, tally: { ...next, stage: 'rows', checked: 0 } };
         else {
           const entry = outcome.tables[table] ?? { rows: all.length, inserted: 0 };
           outcome.tables[table] = { ...entry, inserted: Math.max(next.after - next.before, 0) };
+          if (table === 'agent_runs' && prepared.runRetirements.size > 0) outcome.tables.run_retirements = {
+            rows: prepared.runRetirements.size, inserted: Math.max((next.marksAfter ?? 0) - (next.marksBefore ?? 0), 0),
+          };
           cursor = { ...nextTable, bundlesBefore: table === 'archive_bundles' ? next.before : cursor.bundlesBefore };
         }
         if (!await unitDone()) return result();
@@ -849,7 +831,8 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
     const pending = all.filter((row) => (prepared.ordinal.get(row) ?? 0) >= cursor.row);
     // An archived event writes its bundle's reads and references with it, so a page holding one is smaller.
     const archived = table === 'events' && pending.slice(0, RESTORE_ROW_UNIT).some((row) => row.payload_format === 'archived');
-    const unit = Math.min(budget, archived ? RESTORE_ARCHIVED_UNIT : PER_ROW_TABLES.has(table) ? RESTORE_ROW_UNIT : RESTORE_CHUNK_ROWS);
+    const unit = Math.min(budget, table === 'session_packs' ? 1
+      : archived ? RESTORE_ARCHIVED_UNIT : PER_ROW_TABLES.has(table) ? RESTORE_ROW_UNIT : RESTORE_CHUNK_ROWS);
     const taken = await restoreTable(context, table, all, pending, unit);
     const nextRow = taken < pending.length ? prepared.ordinal.get(pending[taken]!)! : (prepared.artifactRows.get(table) ?? 0);
     walked += Math.max(nextRow - cursor.row, 0);
@@ -865,6 +848,9 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
     const applied = await prepared.documents.apply(byTable, { after: cursor.after, limit: 1, now: prepared.restoredAt, decisions: cursor.documents });
     walked += applied.sessions;
     budget -= Math.max(applied.sessions, 1);
+    for (const note of applied.notes) {
+      outcome.sessionNotes = [...(outcome.sessionNotes ?? []).filter((held) => held.projectId !== note.projectId || held.sessionId !== note.sessionId), note];
+    }
     cursor = applied.last === null ? { ...cursor, phase: 'bundles', after: null } : { ...cursor, after: applied.last };
     if (!await unitDone()) return result();
   }
@@ -948,7 +934,7 @@ async function heldByKey(context: TablePassContext, table: string, rows: readonl
   let keys = context.keys.get(table);
   if (keys === undefined) {
     keys = table === 'archive_bundles' ? ['project_id', 'archive_key'] : await restoreTableKey(context.db, table);
-    if (!keys.every((key) => IDENTIFIER.test(key)) || !BACKUP_TABLES.includes(table)) throw new BackupApplyError(table, 'the table has no key a restore can count by');
+    if (!keys.every((key) => IDENTIFIER.test(key)) || !EXPORT_ORDER.includes(table)) throw new BackupApplyError(table, 'the table has no key a restore can count by');
     context.keys.set(table, keys);
   }
   if (keys.length === 0) return 0;
@@ -960,6 +946,7 @@ async function heldByKey(context: TablePassContext, table: string, rows: readonl
 /** What a table's pass reads beside its rows. */
 interface TablePassContext {
   db: RelationalStore;
+  pace: RestorePace | undefined;
   prepared: PreparedRestore;
   decided: RestoreDecisions;
   outcome: RestoreOutcome;
@@ -982,6 +969,11 @@ function segmentsByTranscript(byTable: ReadonlyMap<string, Row[]>): Map<string, 
   }
   return segments;
 }
+
+const retirementMarks = (prepared: PreparedRestore, runs: readonly Row[]): Row[] => runs.flatMap(row => {
+  const mark = prepared.runRetirements.get(transcriptIdentity(row.project_id, row.id));
+  return mark === undefined ? [] : [mark];
+});
 
 /** The bundle the destination holds under an artifact bundle's object key, as its own row. */
 const heldBundle = (db: RelationalStore, row: Row): Promise<Row | null> => heldBundleByObject(db, row.project_id as string, row.archive_key as string);
@@ -1022,10 +1014,11 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
     const held = outcome.tables[table];
     outcome.tables[table] = { rows, inserted: (held?.inserted ?? 0) + inserted, ...extra };
   };
-  if ((DOCUMENT_ARTIFACT_TABLES as readonly string[]).includes(table)) {
+  if (EXPORT_APPLY.get(table)?.write === 'document') {
     counted(0, all.length, { skipped: 'document restore owns catalog publication' });
     return pending.length;
   }
+  if (EXPORT_APPLY.get(table)?.write === 'runRetirement') return pending.length;
   if (pending.length === 0) return 0;
   if (table === 'raw_provenance_state' || table === 'raw_provenance_backfill') {
     counted(0, all.length, { skipped: 'destination provenance checkpoint owns the restored revision reservation' });
@@ -1048,7 +1041,16 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
     counted(0, all.length, { reused: all.length });
     return pending.length;
   }
+  if (table === 'session_pack_parts') {
+    outcome.tables[table] ??= { rows: all.length, inserted: 0 };
+    return pending.length;
+  }
   const page = pending.slice(0, Math.max(1, Math.floor(Math.min(budget, pending.length))));
+  if (table === 'session_packs' || table === 'session_temperature') {
+    const applied = await restorePackPage({ db, rows: page, table, read: prepared.pack, now: prepared.restoredAt, outcome: outcome.tables[table] });
+    outcome.tables[table] = { rows: all.length, ...applied };
+    return page.length;
+  }
   if (table === 'archive_bundles') {
     let inserted = 0;
     for (const row of page) {
@@ -1070,13 +1072,14 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
     return page.length;
   }
   for (const row of pending) {
+    if (table === 'registered_content_proofs' && isSessionPackProof(row)) continue;
     if (!Object.keys(row).every((c) => IDENTIFIER.test(c))) throw new BackupApplyError(table, 'a row carries a column name outside the store grammar');
   }
   if (table === 'raw_resources') {
     let inserted = 0;
     for (const row of page) {
       try {
-        const insert = restoredRow(table, row);
+        const insert = restoredRawResource(row);
         const identity = transcriptIdentity(row.project_id, row.resource_id);
         inserted += row.kind === 'transcript'
           ? await restoreTranscriptReference(db, row, decided.parents.get(identity), context.transcriptSegments.get(identity) ?? [], insert)
@@ -1098,20 +1101,28 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
     for (const row of page) {
       try {
         const references = await restoredCaptureReferences(db, table, row, outcome);
+        let insert: Bound;
+        let closure: Bound[] = [];
         if (row.payload_format === 'archived') {
           const bundle = context.bundles.get(transcriptIdentity(row.project_id, row.bundle_id));
           if (bundle === undefined) throw new BackupApplyError(table, 'an archived event lacks its bundle');
           const restoredId = await restoredBundleId(context, transcriptIdentity(row.project_id,row.bundle_id));
           if (restoredId === undefined) throw new BackupApplyError(table, 'an archived event lacks its restored bundle');
-          const restore = archivedEventRestore({...row,bundle_id:restoredId}, {...bundle,id:restoredId});
-          const applied = await commit(db, ...references, ...restore);
-          inserted += applied[references.length]!.results.length;
+          const [stored, checked] = archivedEventRestore({...row,bundle_id:restoredId}, {...bundle,id:restoredId});
+          insert = stored;
+          closure = [checked];
         } else {
-          const applied = await commit(db, ...references, restoredRow(table, row));
-          inserted += applied.at(-1)!.results.length;
+          insert = restoredRow(table, row);
         }
+        const key = [row.project_id, row.session_id, row.created_at, row.event_id] as [BindValue, BindValue, BindValue, BindValue];
+        const job = context.pace?.job();
+        const observation = job === undefined ? readRestorePublication.bind(...key) : recordRestorePublication.bind(...key, job.id);
+        const applied = await commitNamed(db, { references, insert, observation, closure });
+        inserted += applied.insert.results.length;
+        const observed = applied.observation.results[0];
+        if (observed !== undefined) outcome.publicationRequeued = (outcome.publicationRequeued ?? 0) + observed.queued;
       } catch (error) {
-        if (error instanceof RestoreAuthorizationError || error instanceof BackupApplyError) throw error;
+        if (error instanceof RestoreAuthorizationError || error instanceof BackupApplyError || refused(error, RESTORE_JOB_MOVED)) throw error;
         throw restoreRefusal(table, error);
       }
     }
@@ -1131,6 +1142,7 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
   if (table === 'registered_content_proofs') {
     let inserted = 0;
     for (const row of page) {
+      if (isSessionPackProof(row)) continue;
       try {
         const [applied] = await commit(db, ...restoredContentProof(row));
         inserted += applied.results.length;
@@ -1173,6 +1185,8 @@ function refusedByStore(error: unknown): boolean {
  */
 function restoreRefusal(table: string, error: unknown): Error {
   if (error instanceof BackupApplyError || error instanceof RestoreAuthorizationError) return error;
+  if (refused(error, RUN_RETIREMENT_CONFLICT)) return retirementConflict();
+  if (error instanceof Error && refused(error, RESTORE_JOB_MOVED)) return error;
   if (!refusedByStore(error)) return error instanceof Error ? error : new Error(String(error));
   return new BackupApplyError(table, error instanceof Error ? error.message : String(error), error);
 }
@@ -1189,6 +1203,8 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
   const from = eligible.findIndex((row) => waiting.has(row));
   const rows = from === -1 ? [] : eligible;
   const ordered = EMPTY_ONLY_TABLES.has(table);
+  const write = EXPORT_APPLY.get(table)?.write;
+  const restoreOwned = typeof write === 'object' ? OWNED_ROW_RESTORERS[write.owned] : undefined;
   if (ordered && (rows.some((row) => !Number.isSafeInteger(row.id)) || new Set(rows.map((row) => row.id)).size !== rows.length)) {
     throw new BackupApplyError(table, 'insertion-ordered rows require unique safe integer ids');
   }
@@ -1229,10 +1245,10 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
       if (table === 'deployment_ownership_audit') return restoreAuthorityReceipt(table, row, prepared.ownership);
       if (table === 'member_role_audit') return restoreAuthorityReceipt(table, row,
         prepared.byTable.get('members')?.find(member => member.id === row.member_id));
-      const restoreOwned = OWNED_ROW_RESTORERS[table];
       if (restoreOwned !== undefined) return restoreOwned(row, decided);
       return ordered ? restoredOrderedRow(owner, row) : restoredRow(table, row);
     }));
+    if (table === 'agent_runs') statements.push(...retirementMarks(prepared, chunk).flatMap(restoreRunRetirement));
     if (table === 'raw_archive_refs') statements.push(...chunk.filter(row => row.source_kind === 'transcript' && row.disposition === 'archived' && typeof row.transcript_id === 'string')
       .map(row => clearArchivedTranscriptRanges(row.project_id as string, row.transcript_id as string, row.base_offset as number)));
     if (table === 'sessions' || table === 'session_tombstones') statements.push(...deletedParentClears(chunk));
@@ -1244,7 +1260,7 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
         ? (await commit(db, restoreSelectsOwner.bind(), ...statements)).slice(1)
         : await commit(db, ...statements);
     } catch (err) {
-      if (err instanceof RestoreAuthorizationError) throw err;
+      if (err instanceof RestoreAuthorizationError || refused(err, RESTORE_JOB_MOVED)) throw err;
       if (ordered && /backup_restore_rows_match/.test(err instanceof Error ? err.message : String(err))) {
         counted(inserted, { skipped: interleavedWrite(at, rows.length) });
         return pending.length;

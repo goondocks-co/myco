@@ -1,8 +1,8 @@
-import { event, owner } from '../clients/requests.ts';
+import { event, owner, putSetting, untilPublished } from '../clients/requests.ts';
 import { expect } from 'bun:test';
-import { sha256HexOf, uuidv5 } from '@myco-server-worker/hash.js';
+import { sha256Hex, sha256HexOf, uuidv5 } from '@myco-server-worker/hash.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
-import { ageRows, documentsPublished, expectPersisted } from '../harness.ts';
+import { ageRows, documentsPublished, expectPersisted, lit } from '../harness.ts';
 import { pick, type RouteTarget, type SeedTarget } from './requests.ts';
 
 /** The sessions a Deployment's members captured, by the ids the product answered. */
@@ -11,6 +11,7 @@ export interface SessionsSeed {
   sibling: { sessionId: string; promptIds: string[] };
   transcript: { sessionId: string; promptIds: string[] };
   tombstoned: { sessionId: string };
+  rereadJobId: string;
   /** A word only the seeded records hold, for search. */
   word: string;
 }
@@ -73,19 +74,49 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   await ageRows(target, { table: 'blobs', column: 'received_at', byMs: BLOB_RESERVATION_TTL_MS + 1000, match: { project_id: target.projectId, key: retiredBlob } });
 
   for (const sessionId of [captured.sessionId, sibling.sessionId, transcript.sessionId, tombstoned.sessionId]) await documentsPublished(target, sessionId);
-  const removed = await owner(target, `/api/projects/${target.projectId}/sessions/${tombstoned.sessionId}/tombstone`, { method: 'POST', body: JSON.stringify({ reason: 'abandoned' }) });
-  expect(removed.status).toBe(202);
-  for (let wake = 0; wake < 60; wake += 1) {
+  expect((await owner(target, `/api/projects/${target.projectId}/sessions/${tombstoned.sessionId}/tombstone`, { method: 'POST', body: JSON.stringify({ reason: 'abandoned' }) })).status).toBe(202);
+  await untilPublished(target, async () => {
     const progress = await owner(target, `/api/projects/${target.projectId}/sessions/${tombstoned.sessionId}/deletion`);
     expect(progress.status).toBe(200);
-    if (progress.body.deletion.state === 'complete') break;
-    expect((await owner(target, '/api/wake', { method: 'POST' })).status).toBe(200);
-  }
-  expect((await owner(target, `/api/projects/${target.projectId}/sessions/${tombstoned.sessionId}/deletion`)).body.deletion.state).toBe('complete');
+    return progress.body.deletion.state;
+  }, state => state === 'complete', 60);
+
+  expect((await putSetting(target, 'retention.raw_days', 1)).status).toBe(200);
+  await ageRows(target, { table: 'events', column: 'received_at', byMs: 2 * 24 * 60 * 60 * 1000, match: { project_id: target.projectId, session_id: sibling.sessionId, kind: 'response' } });
+  // The upgrade carries an archive bundle created by the retention job.
+  await untilPublished(target, () => target.sql(`SELECT id FROM archive_bundles WHERE project_id=${lit(target.projectId)} AND session_id=${lit(sibling.sessionId)} LIMIT 1`), rows => rows.length > 0);
+
   const turns = await owner(target, `/api/projects/${target.projectId}/sessions/${transcript.sessionId}/turns`);
   transcript.promptIds = (turns.body.rows as Array<{ promptId: string }>).map((row) => row.promptId);
   expect(transcript.promptIds.length).toBe(2);
-  return { captured, sibling, transcript, tombstoned, word };
+  const requested = await owner(target, '/api/transcripts/reread', {
+    method: 'POST', body: JSON.stringify({ projectId: target.projectId, sessionId: captured.sessionId }),
+  });
+  expect(requested.status).toBe(202);
+  const rereadJobId = String(requested.body.job.id);
+  await untilPublished(target, () => owner(target, `/api/transcripts/reread/${rereadJobId}`), response => response.body.job.state === 'complete');
+  return { captured, sibling, transcript, tombstoned, word, rereadJobId };
+}
+
+/** Carries a legacy verified pack through the current Deployment's additive import route. */
+export async function seedSessionPack(target: SeedTarget, sessionId: string, now: number): Promise<void> {
+  const project_id = target.projectId;
+  const pack_id = `legacy-${sessionId}`;
+  const binding = { project_id, session_id: sessionId, generation: 1, transition_revision: 1, format_version: 1 };
+  const manifest_digest = await sha256Hex(JSON.stringify([1, project_id, sessionId, 1, 1, pack_id, 0, 0, []]));
+  const artifact = [
+    { format: 'myco-backup/1', deploymentId: target.deploymentId, schemaVersion: 854,
+      createdAt: now, producer: 'upgrade-fixture', counts: { session_temperature: 1, session_packs: 1 } },
+    { t: 'session_temperature', r: { project_id, session_id: sessionId, revision: 1, changed_at: now } },
+    { t: 'session_packs', r: { ...binding, pack_id, state: 'verified', stale: 0, manifest_digest,
+      parts: 0, entry_rows: 0, total_rows: 0, stored_bytes: 0, decoded_bytes: 0, created_at: now, produced_at: now } },
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  let restore = await owner(target, '/api/backups/restore-upload', { method: 'POST', body: JSON.stringify({ artifact }) });
+  for (let pass = 0; restore.status === 202 && pass < 20; pass++) {
+    restore = await owner(target, `/api/backups/restores/${restore.body.job.id}/continue`, { method: 'POST', body: '{}' });
+  }
+  expect(restore.body).toMatchObject({ tables: { session_packs: { inserted: 1 } } });
 }
 
 /** What members read of the seeded sessions: the Project's home and list, each session, its turns and their bodies, and search. */
@@ -113,6 +144,7 @@ export async function observeSessions(target: RouteTarget, seed: SessionsSeed): 
   const projects = await owner(target, '/api/projects');
   const activity = await owner(target, `${project}/activity`);
   const listed = await owner(target, `${project}/sessions`);
+  const reread = await owner(target, `/api/transcripts/reread/${seed.rereadJobId}`);
   return {
     home: [projects.status, pick((projects.body.projects ?? []).find((row: { projectId: string }) => row.projectId === target.projectId), ['projectId', 'sessionCount'])],
     activity: [activity.status, activity.body.stats],
@@ -120,6 +152,7 @@ export async function observeSessions(target: RouteTarget, seed: SessionsSeed): 
     captured: await session(seed.captured.sessionId, seed.captured.promptIds),
     sibling: await session(seed.sibling.sessionId, seed.sibling.promptIds),
     transcript: await session(seed.transcript.sessionId, seed.transcript.promptIds),
+    reread: [reread.status, pick(reread.body.job, ['id', 'state', 'walked', 'rewound'])],
     tombstoned: (await owner(target, `${project}/sessions/${seed.tombstoned.sessionId}`)).status,
   };
 }

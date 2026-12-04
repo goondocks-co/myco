@@ -236,7 +236,7 @@ describe('a hook in a repository with no connection', () => {
     const prompted = await runHook('user-prompt-submit', { session_id: 'sess-g', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(prompted.stderr).not.toContain('error');
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', moved: 1 });
-    expect(rig.env.sqlite.query(`SELECT kind FROM events WHERE session_id = 'sess-g'`).all()).toEqual([{ kind: 'session.start' }]);
+    expect(rig.env.sqlite.query(`SELECT kind FROM events WHERE session_id = 'sess-g'`).all()).toEqual([{ kind: 'session.start' }, { kind: 'transcript.segment' }]);
   });
 
   it('runs a prompt hook first in a repository with no connection without an error', async () => {
@@ -341,7 +341,7 @@ describe('the member helper\'s join bucket', () => {
     await runHook('session-start', { session_id: 'sess-h', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-h'), cwd: root }, { helpers: 'run', fetch: rig.fetch });
     const entry = readRegistryEntry(root, mycoHome);
     expect(entry?.projectId).toBeString();
-    expect(rig.env.sqlite.query(`SELECT project_id, kind FROM events WHERE session_id = 'sess-h'`).all()).toEqual([{ project_id: entry!.projectId, kind: 'session.start' }]);
+    expect(rig.env.sqlite.query(`SELECT project_id, kind FROM events WHERE session_id = 'sess-h'`).all()).toEqual([{ project_id: entry!.projectId, kind: 'session.start' }, { project_id: entry!.projectId, kind: 'transcript.segment' }]);
     expect(requested()).toEqual([]);
     expect(listPending({ mycoHome, now: Date.now() })).toEqual([]);
   });
@@ -446,7 +446,7 @@ describe('myco member auto-join', () => {
     const projectId = (result as { projectId: string }).projectId;
     expect(readRegistryEntry(root, mycoHome)).toMatchObject({ projectId, serverUrl: SERVER_URL, token: rig.token });
     expect(rig.env.sqlite.query(`SELECT name FROM projects WHERE project_id = ?`).get(projectId)).toEqual({ name: 'widget' });
-    expect(rig.env.sqlite.query(`SELECT project_id, kind FROM events WHERE session_id = 'sess-j'`).all()).toEqual([{ project_id: projectId, kind: 'session.start' }]);
+    expect(rig.env.sqlite.query(`SELECT project_id, kind FROM events WHERE session_id = 'sess-j'`).all()).toEqual([{ project_id: projectId, kind: 'session.start' }, { project_id: projectId, kind: 'transcript.segment' }]);
     expect(fs.existsSync(pendingDir(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL))).toBe(false);
     expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)).toMatchObject({ outcome: 'joined', projectId });
 
@@ -563,7 +563,7 @@ describe('myco member auto-join', () => {
     const [joined] = await join(['--root', root]);
     expect(joined).toMatchObject({ result: 'joined', moved: 1 });
     expect(uncaptured()).toEqual([]);
-    expect(rig.env.sqlite.query(`SELECT kind FROM events WHERE session_id = 'sess-n'`).all()).toEqual([{ kind: 'session.start' }]);
+    expect(rig.env.sqlite.query(`SELECT kind FROM events WHERE session_id = 'sess-n'`).all()).toEqual([{ kind: 'session.start' }, { kind: 'transcript.segment' }]);
   });
 
   it('does not create a project for a member while the Deployment keeps creation with admins, and says so', async () => {
@@ -690,7 +690,7 @@ describe('held capture reaches the project however the repository is connected',
     expect(uncaptured()).toEqual([]);
     expect(listPending({ mycoHome, now: Date.now() })).toEqual([]);
     await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
-    expect(kindsOf('sess-m')).toEqual(['session.start']);
+    expect(kindsOf('sess-m')).toEqual(['session.start', 'transcript.segment']);
   });
 
   it('a join that stopped after writing the connection leaves nothing stranded: a drain moves and delivers it', async () => {
@@ -926,7 +926,7 @@ describe('the pending spool', () => {
       expect(captured.stderr).toContain('held migration failed');
       expect(captured.stderr).not.toContain('session-start error');
       expect(sawLiveAtCleanup).toBe(true);
-      expect(rig.env.sqlite.query(`SELECT kind FROM events WHERE session_id = 'sess-cleanup'`).all()).toEqual([{ kind: 'session.start' }, { kind: 'session.start' }]);
+      expect(rig.env.sqlite.query(`SELECT kind FROM events WHERE session_id = 'sess-cleanup'`).all()).toEqual([{ kind: 'session.start' }, { kind: 'session.start' }, { kind: 'transcript.segment' }]);
       expect(fs.existsSync(path.join(pendingDir(repo.rootKey, mycoHome, SERVER_URL), 'pending.json'))).toBe(true);
     } finally { fault.mockRestore(); }
   });

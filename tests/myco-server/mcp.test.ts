@@ -703,7 +703,7 @@ describe('POST /mcp over an External Agent grant', () => {
     }
   });
 
-  it('names a served tool or the literal unknown in telemetry, never the caller\'s text, counts a refusal by its code, and the member backstop refuses a grant as a tool that does not exist', async () => {
+  it('names a served tool or the literal unknown in telemetry, never the caller\'s text, counts a refusal by its code and writes no line for a success, and the member backstop refuses a grant as a tool that does not exist', async () => {
     const { serverEnv, grant, callAs } = await grantSetup();
     const lines: string[] = [];
     const original = console.log;
@@ -720,7 +720,6 @@ describe('POST /mcp over an External Agent grant', () => {
     expect(tools).toEqual([
       { tool: 'unknown', status: 'unknown_tool', grantId: grant.id },
       { tool: 'myco_spores', status: 'unknown_tool', grantId: grant.id },
-      { tool: 'myco_spores', status: 'ok', grantId: grant.id },
       { tool: 'myco_spores', status: 'tool_failure', grantId: grant.id },
     ]);
     expect(() => memberOf(grantToolContext(serverEnv, { projectId: 'proj_1', grantId: grant.id, body: '', now: 0 }), 'myco_plans')).toThrow('Unknown tool: myco_plans');

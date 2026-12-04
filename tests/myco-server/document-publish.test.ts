@@ -6,7 +6,7 @@ import {
   readDocumentStatus,
 } from '@myco-server-worker/db/documents/status.js';
 import { BACKUP_FORMAT, deploymentId, createBackup, backupArtifact } from '@myco-server-worker/core/backup.js';
-import { restoreThroughJob } from './helpers/restore-through-job.js';
+import { restoreThroughJob, shareBlobs } from './helpers/restore-through-job.js';
 import { PARSER_VERSION, SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { documentTurnCollection } from '@myco-server-worker/content/session-turns.js';
 import { blobHeld } from '@myco-server-worker/db/storage/blob-held.js';
@@ -555,12 +555,7 @@ test('portable backups restore published document bodies and frontiers into dest
   });
   await withDocumentStores(async(db,name)=>{
     const source=artifacts.get(name)!,blobs=memoryBlobStore();
-    for(const row of source.rows){
-      const generation=uuid(99000),columns=Object.keys(row),original=source.blobs.objects.get(blobObjectKey(String(row.project_id),String(row.key),row.generation as string|null))!;
-      await db.prepare(`INSERT INTO blobs(${columns.join(',')}) VALUES(${columns.map(()=>'?').join(',')})`)
-        .bind(...columns.map(column=>column==='generation'?generation:row[column])).run();
-      blobs.seed(blobObjectKey(String(row.project_id),String(row.key),generation),original);
-    }
+    await shareBlobs(db,blobs,source,99000);
     await restoreThroughJob(db,{text:source.text,blobs,allowForeignLineage:true,authorization:{kind:'recovery'}});
     expect(await db.prepare('SELECT event_id,output_blob FROM event_refs WHERE event_id=?').bind(source.reference.event_id).first(),name).toEqual(source.reference);
     const metadataDirectory=(await readDirectory(db,'project','metadata-only'))!;

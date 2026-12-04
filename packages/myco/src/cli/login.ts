@@ -1,7 +1,7 @@
 import { normalizeMemberServerAddress, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
 import { deviceLogin } from './device-login.js';
 import { warmProjectContext } from '../member/prefetch.js';
-import { seedMachineSettings } from '../member/machine-settings.js';
+import { machineAutoJoinLeaves, seedMachineSettings } from '../member/machine-settings.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '../member/default-deployment.js';
 import { MACHINE_IDENTITY_NOTE, REJOIN_HINT } from '@goondocks/myco-shared/member-protocol';
 import { getMachineId } from '../machine-id.js';
@@ -190,7 +190,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   out(`Signed in to ${code.serverUrl} as ${answer.memberLabel ?? answer.memberId} (${answer.owner === true ? 'owner' : answer.role}).`);
   out(`Signed in to the wrong Myco? \`myco logout ${code.serverUrl}\` removes this machine from it.`);
   if (root !== undefined) out(`  Connected ${root} to project ${answer.projectId}. Your agents capture there from now on.`);
-  else if (!deps.setupCapture?.connectsProject) out('  No project yet. A git repository under your capture folders joins the first time an agent works in it, or connect one with `myco member join`.');
+  else if (!deps.setupCapture?.connectsProject) out(`  No project yet. A git repository under the folders this machine captures (${machineAutoJoinLeaves(code.serverUrl, mycoHome).autoJoinRoots.join(', ') || 'none'}) joins the first time an agent works in it, or connect one with \`myco member join\`.`);
   const held = readDefaultDeployment(mycoHome);
   if (!isDefault && held !== null) out(`  New repositories keep joining ${held.serverUrl}; \`myco login --default ${deploymentUrl(code.serverUrl)}\` makes ${deploymentUrl(code.serverUrl)} the one they join.`);
   // Provisioning is separate from sign-in and preserves other installations' settings.

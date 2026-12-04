@@ -10,6 +10,7 @@ import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './hel
 import { memberHeaders } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import worker from '@myco-server-worker/index.js';
+import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 
 const NOW = 1_700_000_000_000;
 const DAY = 86_400_000;
@@ -155,6 +156,10 @@ describe('the spore stream', () => {
     const next = (await h.get(`/api/spores?limit=2&cursor=${encodeURIComponent(first.cursor)}`)).body;
     expect({ ids: [...first.spores, ...next.spores].map((s: any) => s.id), more: [first.hasMore, next.hasMore], facets: next.facets })
       .toEqual({ ids: ['sp_3', 'sp_2', 'sp_1'], more: [true, false], facets: undefined });
+    // One Project's first page says how many of its spores prompts can match, up to the minimum; no other page does.
+    const one = (await h.get('/api/spores?project=proj_1&limit=2')).body;
+    expect([one.promptMemory, first.promptMemory, (await h.get(`/api/spores?project=proj_1&limit=2&cursor=${encodeURIComponent(one.cursor)}`)).body.promptMemory])
+      .toEqual([{ spores: 0, minimum: SPORE_MIN_CALIBRATION }, undefined, undefined]);
     for (const path of ['/api/spores?offset=2', '/api/projects/proj_1/spores?offset=2']) {
       const refused = await h.get(path);
       expect({ path, status: refused.status, error: refused.body.reason }).toEqual({ path, status: 400, error: expect.stringContaining('cursor') });

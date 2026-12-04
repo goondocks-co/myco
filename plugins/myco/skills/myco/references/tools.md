@@ -6,6 +6,8 @@ Eight tools. Every one takes `project` — a project id or the repository's git 
 
 One argument that matters: `query`. Returns ranked hits across spores, sessions and plans, each with an id and a one-line preview.
 
+Search one subject per search, as a plain question or a short phrase; several subjects are several searches.
+
 The preview is for choosing. Fetch the hit in full with the tool that owns it.
 
 ## myco_cortex
@@ -19,7 +21,7 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 
 `instructions` is the one to reach for. It is also how you learn the project id to pass as `project` on a write.
 
-`prompt_preview` takes `prompt` (up to 16,384 characters) and runs the selection the prompt hook runs, with no session and nothing recorded as delivered. It answers the attached items in order, each with the score it was chosen by, the spores left out nearest the cut and the rule that stopped each, the block's text, and `skipped` naming the gate that closed when nothing was attached. Use it to check why a prompt did or did not bring back a spore.
+`prompt_preview` takes `prompt` (up to 16,384 characters) and runs the selection the prompt hook runs, with no session and nothing recorded as delivered. It answers the attached items in order, each with the score it was chosen by, the spores left out nearest the cut and the rule that stopped each, the block's text, and `skipped` naming the gate that closed when nothing was attached. `too_few_calibrated` means spores matched but the project has too few calibrated spores for any to attach yet; `too_few_calibrated` in the answer gives the count and the minimum. Use it to check why a prompt did or did not bring back a spore.
 
 ## myco_spores
 

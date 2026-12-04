@@ -83,7 +83,6 @@ export async function handleBlob(env: ServerEnv, request: Request, ctx: StreamCo
   };
 
   const duplicate = (row: { size: number; media_type: string }): Response => {
-    emit({ kind: 'blob_duplicate', projectId: ctx.projectId, tokenId: ctx.tokenId, sameType: row.media_type === mediaType });
     return Response.json({ stored: true, duplicate: true, key, size: row.size, mediaType: row.media_type } satisfies BlobResult);
   };
 
@@ -121,7 +120,6 @@ export async function handleBlob(env: ServerEnv, request: Request, ctx: StreamCo
     const row = await publishMemberUpload(db, { physical, reservation: reservationId, projectId: ctx.projectId, key, size: storedSize, mediaType, tokenId: ctx.tokenId, at: ctx.clock() });
     settled = true;
     if (row?.generation === reservationId) {
-      emit({ kind: 'blob_stored', projectId: ctx.projectId, tokenId: ctx.tokenId });
       return Response.json({ stored: true, duplicate: false, key, size: storedSize, mediaType } satisfies BlobResult);
     }
     if (row !== null) return duplicate(row);

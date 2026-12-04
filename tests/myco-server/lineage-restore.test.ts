@@ -1,3 +1,4 @@
+import { EXPORT_ORDER } from '@myco-server-worker/db/table-declarations.js';
 /**
  * A backup taken before sessions carried a launch parent, restored into a Deployment that indexes both parent columns:
  * restore writes deleted sessions' state, so it clears their own parents in the same batch, and the parent indexes keep
@@ -7,7 +8,7 @@ import { Database } from 'bun:sqlite';
 import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { BACKUP_FORMAT, BACKUP_TABLES } from '@myco-server-worker/core/backup.js';
+import { BACKUP_FORMAT } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import {
   lineage_LINEAGE_MAX_NODES as LINEAGE_MAX_NODES,
@@ -36,7 +37,7 @@ async function oldBackup(project: string, size: number): Promise<{ text: string;
     old.run("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) SELECT project_id,session_id,1,'owner' FROM sessions WHERE project_id=? AND session_id >= 'child-' AND session_id <= ?",
       [project, `child-${String(size - LIVE_CHILDREN).padStart(5, '0')}`]);
     const tables = new Set((old.query("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(row => row.name));
-    const snapshot = BACKUP_TABLES.filter(table => tables.has(table)).map(table => ({ table, rows: old.query(`SELECT * FROM ${table}`).all() }));
+    const snapshot = EXPORT_ORDER.filter(table => tables.has(table)).map(table => ({ table, rows: old.query(`SELECT * FROM ${table}`).all() }));
     const meta = new Map((old.query('SELECT key,value FROM schema_meta').all() as { key: string; value: string }[]).map(row => [row.key, row.value]));
     const header = { format: BACKUP_FORMAT, deploymentId: meta.get('deployment_id')!, schemaVersion: Number(meta.get('version')),
       producer: 'lineage-restore', createdAt: 1_000, counts: Object.fromEntries(snapshot.map(({ table, rows }) => [table, rows.length])) };

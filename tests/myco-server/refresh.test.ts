@@ -70,8 +70,6 @@ describe('token refresh', () => {
       expires_at: WINDOW_OPENS + MEMBER_TOKEN_TTL_MS, revoked_at: null, bytes_written: 0,
     });
     expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: null, lineage_root: r.root.tokenId, predecessor_id: null });
-    expect(r.emitted('token_refreshed')).toEqual([{ kind: 'token_refreshed', memberId: 'mem_machine_1', tokenId: body.tokenId, predecessorId: r.root.tokenId }]);
-    expect(JSON.stringify(r.emitted('token_refreshed'))).not.toContain(body.token as string);
     expect((await json(await r.post(r.root.token, 1))).persisted).toBe(true);
   });
 
@@ -245,7 +243,6 @@ describe('token refresh', () => {
     expect(raced.landed()).toBe(true);
     expect({ status: res.status, body: await json(res) }).toEqual({ status: 503, body: { refreshed: false, code: 'unavailable', reason: 'unavailable' } });
     expect(r.emitted('refresh_error')).toEqual([{ kind: 'refresh_error', memberId: 'mem_machine_1', tokenId: r.root.tokenId, error_class: 'revoked' }]);
-    expect(r.emitted('token_refreshed')).toEqual([]);
     expect(count(r.e.sqlite, 'member_credentials')).toBe(2);
     expect(r.e.sqlite.query(`SELECT id FROM member_credentials WHERE lineage_root = ? AND revoked_at IS NULL`).all(r.root.tokenId)).toEqual([]);
     expect(r.row(s1.tokenId)).toMatchObject({ revoked_at: revokedAt });
@@ -366,7 +363,6 @@ describe('token refresh', () => {
     const body = await json(res);
     expect({ status: res.status, refreshed: body.refreshed, expiresAt: body.expiresAt }).toEqual({ status: 200, refreshed: true, expiresAt: r.clock.now + MEMBER_TOKEN_TTL_MS });
     expect(r.row(body.tokenId as string)).toMatchObject({ predecessor_id: r.root.tokenId, lineage_root: r.root.tokenId, lineage_started_at: T0, revoked_at: null, first_used_at: null });
-    expect(r.emitted('token_refreshed')).toEqual([{ kind: 'token_refreshed', memberId: 'mem_machine_1', tokenId: body.tokenId, predecessorId: r.root.tokenId }]);
     r.clock.now += 1;
     expect((await json(await r.post(body.token as string, 2))).persisted).toBe(true);
     expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: r.clock.now });

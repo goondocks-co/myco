@@ -1,3 +1,5 @@
+import { PLAN_ASSIGNMENT_CHANGED, planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
+import { DELETED_RUN_CONTEXT_SQL, DELETED_RUN_SKIP, referenceValue, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import { learningClaimAdmission, cardClaimAdmission } from '../learning/admission.js';
 import { storedQueueHold } from './queue.js';
 import { CREDENTIAL_INSERT_SQL } from './claim-companions.js';
@@ -19,7 +21,7 @@ function concurrencyParams(projectId: string, task: string | null, runId: string
   return [value, projectId, runId, value, limits.task_concurrent_runs, task, projectId, runId, task, limits.task_concurrent_runs];
 }
 
-import { assertion, commit, read, readSet, refused, write, type Bound } from '../index.js';
+import { assertion, commit, read, readSet, refusalCode, refused, write, type Bound } from '../index.js';
 import { CLAIM_SELECTION_REFUSED } from './claim-refusals.js';
 import { prepareBound } from '../kernel/statement.js';
 import type { RelationalStore, PreparedStatement } from '../../core/adapters.js';
@@ -46,10 +48,12 @@ const CLAIM_SQL = `INSERT INTO agent_runs
   SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?,'manual'
    WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)`;
 
+// The legacy caller launches with its dispatch-time context, and claim returns no replacement context.
 const CLAIM_DISPATCHED_SQL = `UPDATE agent_runs
    SET status = 'running', harness = ?, instruction = COALESCE(?, instruction), provider = COALESCE(provider, ?), model = COALESCE(model, ?),
        started_at = COALESCE(started_at, ?), held_by = NULL
- WHERE project_id = ? AND id = ? AND ${UNCLAIMED_RUN_STATUSES} AND dispatched_by = ? AND task IS ?`;
+ WHERE project_id = ? AND id = ? AND ${UNCLAIMED_RUN_STATUSES} AND dispatched_by = ? AND task IS ? AND NOT ${runTargetDeletedSql('agent_runs')}
+   AND NOT (${planAssignmentTombstoned('agent_runs')}) AND ${referenceValue({ column: 'dispatch_spec', path: PLAN_ASSIGNMENT_CHANGED })} IS NOT 1`;
 
 const NOT_THE_RUN_ADMITTED = '(? IS NULL OR id != ?)';
 
@@ -79,8 +83,31 @@ const admissionWhereSql = (preview?: string): string => `
 ${projectAdmissionWhereSql(preview)}`;
 const ADMISSION_WHERE = admissionWhereSql();
 
-async function writeDispatchRecord(db: RelationalStore, statement: Bound, admission?: { actor?: MemberWriteActor; setup?: Bound[] }): Promise<boolean> {
-  const statements = [...(admission?.setup ?? []), statement];
+export const RUN_SESSION_TOMBSTONED = refusalCode('run_session_tombstoned');
+const isRefusedSession = (error: unknown) => refused(error, RUN_SESSION_TOMBSTONED);
+
+const inputSessionAvailable = assertion<[project: string, task: string | null, context: string | null, dispatch: string | null]>({
+  name: 'runs.inputSessionAvailable', refusal: RUN_SESSION_TOMBSTONED,
+  when: `NOT EXISTS (SELECT 1 FROM (SELECT ?1 AS project_id, ?2 AS task, ?3 AS run_context, ?4 AS dispatch_spec,
+    NULL AS subject, NULL AS session_ref) target WHERE (${runTargetDeletedSql('target')} OR ${planAssignmentTombstoned('target')}))`,
+});
+export const runInputSessionAvailable = (project: string, task: string | null, context: string | null, dispatch: string | null = null) =>
+  inputSessionAvailable.bind(project, task, context, dispatch);
+
+const queuedSessionAvailable = assertion<[project: string, run: string]>({
+  name: 'runs.queuedSessionAvailable', refusal: RUN_SESSION_TOMBSTONED,
+  when: `NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND ${runTargetDeletedSql('agent_runs')})`,
+});
+const queuedSessionDeleted = read<[project: string, run: string], { id: string }>({
+  name: 'runs.queuedSessionDeleted', sql: `SELECT id FROM agent_runs WHERE project_id=?1 AND id=?2 AND status='queued'
+    AND ${runTargetDeletedSql('agent_runs')}`,
+});
+export async function queuedRunSessionDeleted(db: RelationalStore, project: string, run: string): Promise<boolean> {
+  return (await readSet(db, queuedSessionDeleted.bind(project, run)))[0].length > 0;
+}
+
+async function writeDispatchRecord(db: RelationalStore, statement: Bound, admission?: { actor?: MemberWriteActor; setup?: Bound[] }, guards: Bound[] = []): Promise<boolean> {
+  const statements = [...guards, ...(admission?.setup ?? []), statement];
   const store = admission?.actor === undefined ? db : memberWriteStore(db, admission.actor.memberId, admission.actor.authority);
   const results = await commit(store, ...statements);
   return results[results.length - 1]!.results.length === 1;
@@ -118,7 +145,7 @@ const RUNNING_SQL = `SELECT id, task, started_at AS startedAt, resumed_at AS res
 
 export async function recordDispatch(db: RelationalStore, scope: ReadScope, record: DispatchRecord, admission?: WriteAdmission): Promise<boolean> {
   const statement = recordDispatchWrite.bind(scope.projectId, record.id, record.agentId, record.task, record.instruction ?? null, record.provider, record.model, record.dryRun === true ? 1 : 0, record.startedAt, record.runContext, record.dispatchedBy, record.dispatchSpec ?? null, record.dispatchSpec ?? null, scope.projectId, record.id, ...admissionParams(scope, record.task, record.id, admission));
-  return writeDispatchRecord(db, statement, admission);
+  return writeDispatchRecord(db, statement, admission, [runInputSessionAvailable(scope.projectId, record.task, record.runContext, record.dispatchSpec ?? null)]);
 }
 
 export async function claimRun(
@@ -151,7 +178,12 @@ export async function claimRun(
     if (dispatched.results.length === 1) return { claimed: true };
   }
   if (guard.dispatchedOnly === true) return failedClaim();
-  const result = (await commit(db, directClaimWrite.bind(scope.projectId, row.id, row.agentId, row.task, row.instruction, row.harness, row.provider, row.model, row.dryRun ? 1 : 0, row.startedAt, row.runContext, row.dispatchedBy, scope.projectId, row.id, ...admissionValues)))[0];
+  let result;
+  try { [, result] = await commit(db, runInputSessionAvailable(scope.projectId, row.task, row.runContext), directClaimWrite.bind(scope.projectId, row.id, row.agentId, row.task, row.instruction, row.harness, row.provider, row.model, row.dryRun ? 1 : 0, row.startedAt, row.runContext, row.dispatchedBy, scope.projectId, row.id, ...admissionValues)); }
+  catch (error) {
+    if (!isRefusedSession(error)) throw error;
+    return failedClaim();
+  }
 
   if (result.results.length === 1) return { claimed: true };
   return failedClaim();
@@ -196,7 +228,7 @@ const RECORD_QUEUED_SQL = `INSERT INTO agent_runs
 export async function recordQueued(db: RelationalStore, scope: ReadScope, record: QueuedRecord, options: { singleFlight?: boolean; ceiling?: ActorCeiling; actor?: MemberWriteActor; setup?: Bound[] } = {}): Promise<boolean> {
   const gate = admissionForTask(record.task);
   const statement = queueRecordWrite.bind(scope.projectId, record.id, record.agentId, record.task, record.instruction ?? null, record.provider, record.model, record.dryRun === true ? 1 : 0, record.queuedAt, storedQueueHold(record.heldBy), record.dispatchSpec, record.runContext ?? null, record.dispatchSpec, scope.projectId, record.id, options.singleFlight === true ? record.task : null, scope.projectId, record.task, ...actorCeilingParams(record.id, options.ceiling), ...projectAdmissionParams(scope, gate?.kind === 'capability' && !(isCurationPreview(record.task, { dryRun: record.dryRun }) && options.actor?.authority === 'admin') ? gate.capability : null));
-  return writeDispatchRecord(db, statement, options);
+  return writeDispatchRecord(db, statement, options, [runInputSessionAvailable(scope.projectId, record.task, record.runContext ?? null, record.dispatchSpec)]);
 }
 
 const LAUNCH_QUEUED_SQL = `UPDATE agent_runs
@@ -206,7 +238,7 @@ const LAUNCH_QUEUED_SQL = `UPDATE agent_runs
 
 export async function launchQueued(db: RelationalStore, scope: ReadScope, runId: string, launch: { task: string; dispatchedBy: string; startedAt: number; runContext: string | null; instruction?: string | null; provider: string | null; model: string | null }, admission?: WriteAdmission): Promise<boolean> {
   const statement = launchQueuedWrite.bind(launch.dispatchedBy, launch.startedAt, launch.runContext, launch.instruction ?? null, launch.provider, launch.model, scope.projectId, runId, launch.task, ...admissionParams(scope, launch.task, runId, admission));
-  return writeDispatchRecord(db, statement, admission);
+  return writeDispatchRecord(db, statement, admission, [queuedSessionAvailable.bind(scope.projectId, runId), runInputSessionAvailable(scope.projectId, launch.task, launch.runContext)]);
 }
 
 const RETURN_TO_QUEUE_SQL = `UPDATE agent_runs
@@ -228,7 +260,7 @@ export async function restoreDispatchCredential(db: RelationalStore, scope: Read
 }
 
 export async function skipQueued(db: RelationalStore, scope: ReadScope, runId: string, now: number, reason: string): Promise<QueuedRunEnd> {
-  const row = ((await commit(db, skipQueuedWrite.bind(now, skipContext(reason), scope.projectId, runId)))[0].results[0] ?? null);
+  const row = ((await commit(db, skipQueuedWrite.bind(now, skipContext(reason), scope.projectId, runId, reason === DELETED_RUN_SKIP ? 1 : 0)))[0].results[0] ?? null);
   return { applied: row !== null, displaced: row?.displaced ?? null };
 }
 
@@ -248,7 +280,7 @@ function pulledClaimPredicate(pull: PulledCandidate, admission: WriteAdmission):
 export function workerClaimPredicate(candidate: ClaimCandidate, admission: WriteAdmission): { sql: string; params: unknown[] } {
   const money = admission.budget===undefined ? {sql:'1',params:[]} : budgetClaimPredicate(admission.budget,admission.now);
   return {
-    sql: `EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ? AND status = 'queued' AND task = ? AND dispatched_by IS NULL AND ${QUEUED_CLAIM_HEAD_SQL}${admissionWhereSql(`(task='${CURATION_TASK}' AND dry_run=1)`)} AND ${money.sql} AND (${admission.settingsGuard === undefined ? '1' : observedRevisionPredicate({}, true).sql}))`,
+    sql: `EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ? AND status = 'queued' AND task = ? AND dispatched_by IS NULL AND NOT ${runTargetDeletedSql('agent_runs')} AND ${QUEUED_CLAIM_HEAD_SQL}${admissionWhereSql(`(task='${CURATION_TASK}' AND dry_run=1)`)} AND ${money.sql} AND (${admission.settingsGuard === undefined ? '1' : observedRevisionPredicate({}, true).sql}))`,
     params: [candidate.projectId, candidate.id, candidate.task, ...admissionParams({ projectId: candidate.projectId }, candidate.task, candidate.id, admission), ...money.params, ...(admission.settingsGuard === undefined ? [] : [JSON.stringify(admission.settingsGuard)])],
   };
 }
@@ -378,8 +410,10 @@ const queueRecordWrite = write<readonly unknown[], { id: string }>({ name: 'runs
 const launchQueuedWrite = write<readonly unknown[], { id: string }>({ name: 'runs.launchQueuedWrite', sql: LAUNCH_QUEUED_SQL });
 const returnQueuedWrite = write<readonly unknown[], { id: string }>({ name: 'runs.returnQueuedWrite', sql: RETURN_TO_QUEUE_SQL });
 const dispatchCredentialWrite = write<readonly unknown[], { id: string }>({ name: 'runs.dispatchCredentialWrite', sql: `UPDATE agent_runs SET dispatched_by = ? WHERE project_id = ? AND id = ? AND status = 'pending' RETURNING id` });
-const skipQueuedWrite = write<readonly unknown[], { displaced: string | null }>({ name: 'runs.skipQueuedWrite', sql: `UPDATE agent_runs SET status = 'skipped', completed_at = ?, run_context = ?, held_by = NULL, dispatch_spec = NULL
+const skipQueuedWrite = write<readonly unknown[], { displaced: string | null }>({ name: 'runs.skipQueuedWrite', sql: `UPDATE agent_runs SET status = 'skipped', completed_at = ?, run_context = CASE WHEN ${runTargetDeletedSql('agent_runs')} THEN ${DELETED_RUN_CONTEXT_SQL} ELSE ? END,
+       instruction=CASE WHEN ${runTargetDeletedSql('agent_runs')} THEN NULL ELSE instruction END, held_by = NULL, dispatch_spec = NULL
        WHERE project_id = ? AND id = ? AND status = 'queued'
+         AND (?=0 OR ${runTargetDeletedSql('agent_runs')})
      RETURNING dispatched_by AS displaced` });
 const claimInputWrite = write<readonly unknown[], { id: string }>({ name: 'runs.claimInputWrite', sql: `UPDATE agent_runs SET instruction = ?, run_context = json_patch(COALESCE(run_context, '{}'), ?) WHERE project_id = ? AND id = ? AND status = 'running' AND dispatched_by = ?` });
 const recordLaunchWrite = write<readonly unknown[], { id: string }>({ name: 'runs.recordLaunchWrite', sql: `UPDATE agent_runs SET harness = 'record' WHERE id = ?` });
@@ -418,7 +452,7 @@ export async function commitWorkerClaim(db: RelationalStore, setup: readonly Bou
     const results = await commit(db, ...guards, ...setup, claim, ...companions);
     return (results[setup.length + guards.length]!.results as ClaimedRunRow[])[0];
   } catch (error) {
-    if (refused(error, CLAIM_SELECTION_REFUSED)) return undefined;
+    if (refused(error, CLAIM_SELECTION_REFUSED) || isRefusedSession(error)) return undefined;
     return runnerWriteRefusal(error);
   }
 }
@@ -507,6 +541,7 @@ export function workerClaimAssertions(form: ClaimForm, claim: WorkerClaim, admis
       admitPayerChoice.bind(claim.worker.runnerId, `$."${claim.harness}"`, claim.login.observedChoice),
     ]),
     claim.worker.kind === 'runner' ? claimRunnerAuthority.bind(claim.worker.credentialId, claim.worker.runnerId) : claimMemberAuthority.bind(claim.worker.tokenId, claim.now),
+    runInputSessionAvailable(candidate.projectId, candidate.task, JSON.stringify(claim.input?.context ?? {}), form.kind === 'queued' ? form.candidate.dispatchSpec : null),
     definition.guard.bind(...authority),
     ...(session === null ? [] : [claim.input?.context?.assignment && (claim.input.context.assignment as { kind: string }).kind === 'cards'
       ? cardClaimAdmission.bind(candidate.projectId, session, claim.now) : learningClaimAdmission.bind(candidate.projectId, session, candidate.id, claim.now)]),

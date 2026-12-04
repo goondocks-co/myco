@@ -17,9 +17,6 @@ export const DOCUMENT_SESSION_TABLES = [
   'publication_dependencies', 'session_lifecycle_facts', 'session_user_prompt_firsts', 'document_locator_repair',
 ] as const;
 
-/** Immutable document directories and publisher frontiers carried by portable backups. */
-export const DOCUMENT_ARTIFACT_TABLES = ['session_documents','session_chunks','transcript_publication'] as const;
-
 /** The event kinds a document holds as records; a member event of one is queued for publication. */
 export const DOCUMENT_EVENT_KINDS: readonly string[] = ['prompt', 'response', 'tool.use', 'tool.failure', 'plan'];
 

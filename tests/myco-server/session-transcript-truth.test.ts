@@ -23,6 +23,17 @@ import { documentTurnDetail } from '@myco-server-worker/content/session-turns.js
 const instant = '2026-01-01T00:00:00Z';
 const row = (type: string, payload: Record<string, unknown>) => ({ type, timestamp: instant, payload });
 const message = (role: string, text: string) => row('response_item', { type: 'message', role, content: [{ type: 'text', text }] });
+const searchRequest = { query: 'result', mode: 'semantic' };
+const searchHit = { id: 'spore-result', type: 'spore' };
+const getRequest = { op: 'get', id: searchHit.id };
+const resultText = (result: unknown) => [{ type: 'text', text: JSON.stringify({ result }) }];
+const searchResult = { mode: 'fts', fallback_reason: 'provider_unavailable', hits: [searchHit] };
+const searchAndGet = [['search', 'myco_search', searchRequest, searchResult], ['get', 'myco_spores', getRequest, { id: searchHit.id }]] as const;
+const searchAndGetActivity = { overflow: 0, calls: [
+  expect.objectContaining({ ordinal: 1, tool: 'myco_search', query: 'result', modeAsked: 'semantic',
+    modeAnswered: 'fts', fallbackReason: 'provider_unavailable', hits: [searchHit] }),
+  { ordinal: 2, tool: 'myco_spores', ...getRequest },
+] };
 const codex = [
   row('event_msg', { type: 'task_started', turn_id: 'turn-a' }), message('user', '<environment_context>Initial environment</environment_context>'), message('user', '<relay sender="planner">Read the task</relay>'), message('user', '<environment_context>Injected environment</environment_context>'),
   row('response_item', { type: 'custom_tool_call', call_id: 'wrapper', name: 'exec', input: 'tools.exec_command({cmd:"false"})' }),
@@ -32,7 +43,8 @@ const codex = [
   row('response_item', { type: 'custom_tool_call_output', call_id: 'patch', output: 'Success' }), message('assistant', 'Added the files'),
   row('event_msg', { type: 'task_complete', turn_id: 'turn-a' }), row('compacted', { message: 'compact context' }),
   row('event_msg', { type: 'task_started', turn_id: 'turn-b' }), message('user', '<relay sender="reviewer">Check the result</relay>'),
-  row('event_msg', { type: 'item_completed', turn_id: 'turn-b', item: { type: 'McpToolCall', id: 'search', server: 'myco', tool: 'myco_search', arguments: { query: 'result' }, status: 'completed', result: { content: [] } } }),
+  ...searchAndGet.map(([id, tool, args, result]) => row('event_msg', { type: 'item_completed', turn_id: 'turn-b',
+    item: { type: 'McpToolCall', id, server: 'myco', tool, arguments: args, status: 'completed', result: { content: resultText(result) } } })),
   message('assistant', 'Checked'), row('event_msg', { type: 'task_complete', turn_id: 'turn-b' }),
 ];
 const claude = [
@@ -46,11 +58,15 @@ const claude = [
   { type: 'user', uuid: 'person-b', promptId: 'prompt-b', message: { content: 'Read the memory' } },
   { type: 'assistant', uuid: 'recall', message: { content: [{ type: 'tool_use', id: 'recall', name: 'myco_search', input: { query: 'file' } }] } },
   { type: 'user', uuid: 'recalled', message: { content: [{ type: 'tool_result', tool_use_id: 'recall', is_error: true, content: 'Unavailable' }] } },
-  { type: 'assistant', uuid: 'reply', message: { content: [{ type: 'text', text: 'The search failed' }] } },
+  ...searchAndGet.flatMap(([id, tool, input, result]) => [
+    { type: 'assistant', uuid: id, message: { content: [{ type: 'tool_use', id, name: `mcp__myco__${tool}`, input }] } },
+    { type: 'user', uuid: `result-${id}`, message: { content: [{ type: 'tool_result', tool_use_id: id, content: resultText(result) }] } },
+  ]),
+  { type: 'assistant', uuid: 'reply', message: { content: [{ type: 'text', text: 'Read the spore' }] } },
 ].map(value => ({ ...value, timestamp: instant }));
 
 for (const [agent, records, calls, edits] of [
-  ['codex', codex, [2, 0], 2], ['claude-code', claude, [2, 1], 1],
+  ['codex', codex, [2, 0], 2], ['claude-code', claude, [2, 3], 1],
 ] as const) test(`${agent}: captured transcript publishes truthful session numbers and turn ownership`, async () => {
   const fixture = sqliteEnv();
   const now = Date.now();
@@ -81,8 +97,8 @@ for (const [agent, records, calls, edits] of [
       expect(mcp.result.structuredContent.result.counts).toEqual(header.counts);
       expect([mcp.result.structuredContent.result.turnCount, mcp.result.structuredContent.result.prompt_count]).toEqual([header.turns, header.promptEntries]);
       const turns = (await get(session, '/turns?origins=user,system,agent_dispatch,hook_injected,unknown')).rows;
-      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1], failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 0 : 1, plans: 0, attachments: 0 });
-      expect([header.turns, header.personTurns, header.reportedErrors, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, 1, agent === 'codex' ? 2 : 0]);
+      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1], failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 0 : 3, plans: 0, attachments: 0 });
+      expect([header.turns, header.personTurns, header.reportedErrors, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, 1, agent === 'codex' ? 3 : 0]);
       expect(header.filesEdited).toBe(edits);
       expect(header.observedFilesEdited).toBe(edits);
       expect(header.fileEdits).toEqual({ state: 'unknown', observed: edits });
@@ -96,10 +112,48 @@ for (const [agent, records, calls, edits] of [
       if (agent === 'codex') expect(material.prompt).toBe('<relay sender="planner">Read the task</relay>');
       expect(detail.prompt.originSessionId).toBeNull();
       if (agent === 'codex') expect([detail.prompt.text, detail.prompt.envelope]).toEqual(['Read the task', { name: 'relay', attributes: 'sender="planner"' }]);
+      const inspected = await get(session, `/turns/${turns[1].promptId}`);
+      expect(inspected.tools.mycoActivity).toEqual(searchAndGetActivity);
       expect((await get(session, '/turns?origins=user')).rows.length).toBe(agent === 'codex' ? 0 : parent === undefined ? 2 : 1);
       expect((await get(session, '/files?kind=edited')).files.map((file: any) => file.path)).toEqual(agent === 'codex' ? ['alpha.txt', 'beta.txt'] : ['alpha.txt']);
       const lineage = await get(session, '/lineage');
       expect(lineage.edges.map((edge: any) => [edge.kind, edge.parentId, edge.childId])).toEqual(parent === undefined ? [] : [['launched', parent, session]]);
+    }
+  } finally { fixture.sqlite.close(); }
+});
+
+test('plugin, Copilot, and Pi result shapes publish search and get on their originating turn', async () => {
+  const fixture = sqliteEnv();
+  const now = Date.now();
+  const records = (agent: string) => readFileSync(new URL(`../fixtures/${agent}-parse-basic.jsonl`, import.meta.url), 'utf8')
+    .trimEnd().split('\n').map(line => JSON.parse(line));
+  try {
+    for (const [index, agent] of ['cline', 'opencode', 'copilot', 'pi'].entries()) {
+      const fixtureRows = records(agent);
+      const calls = searchAndGet.map(([id, name, input, result]) => ({ id, name: `myco-${name}`, input, output: resultText(result)[0]!.text }));
+      let replay: unknown[];
+      if (agent === 'copilot') {
+        const [prompt, assistant, , , complete] = fixtureRows;
+        replay = [prompt, { ...assistant, data: { ...assistant.data, toolRequests: calls.map(({ id, name, input }) => ({
+          ...assistant.data.toolRequests[0], toolCallId: id, name, arguments: input,
+        })) } }, ...calls.map(({ id, output }) => ({ ...complete, data: { ...complete.data, toolCallId: id, result: { content: output } } }))];
+      } else if (agent === 'pi') {
+        const [header, prompt, assistant, complete] = fixtureRows;
+        replay = [header, prompt, ...calls.flatMap(({ id, name, input, output }) => [
+          { ...assistant, id: `call-${id}`, message: { ...assistant.message, content: [{ ...assistant.message.content[0], id, name, arguments: input }] } },
+          { ...complete, id: `result-${id}`, message: { ...complete.message, toolCallId: id, toolName: name, content: [{ type: 'text', text: output }] } },
+        ])];
+      } else {
+        const [header, prompt, tool] = fixtureRows;
+        replay = [header, prompt, ...calls.map(({ name, input, output }) => ({ ...tool, name, input, output }))];
+      }
+      const env = await captureDocumentTranscript(fixture.db, fixture.bucket, agent, `tx_${String(index + 1).repeat(32)}`,
+        replay.map(row => JSON.stringify(row)).join('\n') + '\n', now, 0, agent, 'proj_1');
+      await publishDocuments(env, now + 700_000, { calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
+      const scope = { projectId: 'proj_1' };
+      const turns = await listSessionTurns(fixture.db, scope, agent, { origins: ['user'], limit: 1 });
+      const detail = await documentTurnDetail(env, scope, agent, turns.rows[0]!.promptId);
+      expect({ agent, activity: detail?.tools.mycoActivity }).toEqual({ agent, activity: searchAndGetActivity });
     }
   } finally { fixture.sqlite.close(); }
 });

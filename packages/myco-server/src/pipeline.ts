@@ -262,7 +262,6 @@ async function recordRunRoute(
   if (held === null) return;
   // A step route names the step it took in `phase`; that is the call's operation, and the rest of its answer its result.
   const op = typeof answer.phase === 'string' && answer.phase.length > 0 ? answer.phase.slice(0, RUN_CALL_RESULT_CHARS) : null;
-  emit({ kind: 'run_tool', runId: held.id, task: held.task, tool: path, op, tokenId: auth.tokenId });
   await recordRunCall(env.db, { projectId: held.projectId }, { runId: held.id, toolName: path, op, durationMs, recordedAt: now, result: runCallResult(answer, ROUTE_ANSWER_ENVELOPE) });
 }
 

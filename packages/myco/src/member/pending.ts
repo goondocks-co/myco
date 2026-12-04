@@ -838,7 +838,7 @@ function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; 
       for (const key of damagedKeys) recordSessionLoss(target, key, 'record', opts.now);
     }, opts.now);
     if (contextSkipped > 0) {
-      process.stderr.write(`[myco] member: pending session ${sessionId} moved without ${contextSkipped} held context item(s) — its next prompt asks again\n`);
+      process.stderr.write(`[myco] member: session ${sessionId} started before this project joined; Myco’s context reaches it on its next prompt\n`);
     }
     for (const file of [path.join(dir, `${sessionId}.jsonl`), sessionStatePath(dir, sessionId), turnsFileOf(dir, sessionId)]) {
       fs.rmSync(file, { force: true });

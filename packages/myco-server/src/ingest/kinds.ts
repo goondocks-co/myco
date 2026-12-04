@@ -3,6 +3,7 @@ import { utf8 } from '../hash.js';
 import { AHEAD_OF_CLOCK, aheadOfClock, ID_GRAMMAR, MAX_ID_CHARS, MAX_PAYLOAD_BYTES, type ClockSource, type Refused } from './envelope.js';
 import { refusal, type Refusal } from '../telemetry.js';
 import { MAX_FILE_PATH_CHARS, MAX_FILES_AFFECTED, PLAN_SOURCES, PLAN_STATUSES, PROMPT_ORIGINS, TRANSCRIPT_ROLES, TOOL_RESULT_REASONS, TURN_KIND, TURN_PHASES } from '@goondocks/myco-shared/member-protocol';
+import { isCapturedMycoToolResult, MYCO_TOOL_RESULT_MAX_BYTES } from '@goondocks/myco-shared/myco-activity';
 import { NOTICE_JSON_BYTES } from '@goondocks/myco-shared/capture-rules';
 import { CONTEXT_DELIVERED_KIND, DELIVERED_SESSION_RECORDS, HOOK_NAMED_SCHEMES, PROMPT_SCOPE_REASONS } from '@goondocks/myco-shared/prompt-identity';
 
@@ -34,7 +35,7 @@ export type Bound =
   | { type: 'time' }
   | { type: 'bool' }
   | { type: 'stringArray'; maxItems: number; maxItem: number }
-  | { type: 'json'; maxBytes: number };
+  | { type: 'json' | 'mycoResult'; maxBytes: number };
 
 /** What an id-bounded field names: the row the event itself keys, a prompt row it points at, a grouping every member mints for itself, or a context record the Deployment served. Every id field declares one, so a field naming a prompt cannot enter the catalogue unmarked. */
 export type IdRole = 'key' | 'prompt' | 'group' | 'served';
@@ -153,7 +154,7 @@ export const KINDS: readonly KindSpec[] = [
     exactlyOne: ['text', 'blob'],
     projection: 'prompt_batches',
   },
-  { name: 'tool.use', fields: toolCallFields, exactlyOne: ['input', 'blob'], atMostOne: ['output', 'outputBlob'], projection: 'tool_calls' },
+  { name: 'tool.use', fields: { ...toolCallFields, mycoResult: { bound: { type: 'mycoResult', maxBytes: MYCO_TOOL_RESULT_MAX_BYTES } } }, exactlyOne: ['input', 'blob'], atMostOne: ['output', 'outputBlob'], projection: 'tool_calls' },
   {
     name: 'tool.failure',
     fields: { ...toolCallFields, errorMessage: str(4096, 'error_message', true) },
@@ -312,8 +313,11 @@ function boundViolation(field: string, value: unknown, bound: Bound, now: number
       return Array.isArray(value) && value.length <= bound.maxItems && value.every((v) => typeof v === 'string' && v.length <= bound.maxItem)
         ? null
         : refusal(`${field} must be an array of at most ${bound.maxItems} strings of at most ${bound.maxItem} characters`, 'invalid_field');
+    case 'mycoResult':
     case 'json':
-      return utf8(JSON.stringify(value)).byteLength <= bound.maxBytes ? null : refusal(`${field} must serialize to at most ${bound.maxBytes} bytes`, 'invalid_field');
+      if (utf8(JSON.stringify(value)).byteLength > bound.maxBytes) return refusal(`${field} must serialize to at most ${bound.maxBytes} bytes`, 'invalid_field');
+      return bound.type === 'mycoResult' && !isCapturedMycoToolResult(value)
+        ? refused(`${field} must be a compact Myco search or get result`, 'invalid_field') : null;
   }
   return unclassified(bound);
 }

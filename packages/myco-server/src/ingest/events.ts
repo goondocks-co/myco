@@ -329,14 +329,12 @@ export async function planEventWrite(
         return { persisted: true, projected: false, code: 'projection_conflict', reason, ...extra };
       }
       plan.landed?.(priorRows);
-      emit({ kind: 'ingest_ok', projectId: ctx.projectId, tokenId: ctx.tokenId, eventKind: e.kind });
       return plan.projections.length > 0 || DOCUMENT_EVENT_KINDS.includes(e.kind)
         ? { persisted: true, projected: true, ...extra }
         : { persisted: true, ...extra };
     }
     if (storedRow) {
       if (storedRow.envelope_hash === digest) {
-        emit({ kind: 'ingest_duplicate', projectId: ctx.projectId, tokenId: ctx.tokenId });
         return { persisted: true, duplicate: true, ...extra };
       }
       emit({ kind: 'ingest_conflict', projectId: ctx.projectId, tokenId: ctx.tokenId });
@@ -345,7 +343,6 @@ export async function planEventWrite(
     // A body verified and then lost to the release owner or expiry can land on a retry, which this answer asks for.
     if (eventBody !== undefined && (bodyRead[0]?.[0] as { held?: number } | undefined)?.held !== 1) throw new Error('event_body_authority_lost');
     if (plan.heldDuplicate && plan.heldDuplicate(reads)) {
-      emit({ kind: 'ingest_duplicate', projectId: ctx.projectId, tokenId: ctx.tokenId });
       return { persisted: true, duplicate: true, ...extra };
     }
     // A credential revoked after this request authenticated: not the caller's

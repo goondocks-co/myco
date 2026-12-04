@@ -126,6 +126,8 @@ export interface SearchAnswer {
   candidateWords?: { kind: SearchType | 'chunk'; omitted: string[] }[];
   /** Why a requested semantic search used the word path. */
   fallback_reason?: 'no_vectors' | 'history' | 'empty_semantic' | 'provider_unavailable' | 'filtered';
+  /** Set on an empty first page of a match-all word search of more than one word: nothing holds every searched word, and the next call. */
+  note?: string;
   coverage: SearchCoverage;
   /** True when matches remain outside this ranking window; nextCursor continues through them after this window. */
   partial: boolean;
