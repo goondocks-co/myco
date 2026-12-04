@@ -15,9 +15,10 @@ const snapshot = read<[project: string, session: string], TitleSnapshot>({ name:
     (SELECT MAX(ord) FROM session_prompts p WHERE p.project_id=d.project_id AND p.session_id=d.session_id AND p.generation=d.generation AND p.turn_key=p.prompt_id) AS last
   FROM session_documents d JOIN sessions s ON s.project_id=d.project_id AND s.session_id=d.session_id
   WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live'` });
+const origin = turnOriginSql('session_prompts');
 const selection = (direction: 'ASC' | 'DESC', origins: 'instruction' | 'all') => read<[project: string, session: string, generation: number, from: number, to: number, limit: number], { promptId: string; ord: number; preview: string; origin: string }>({
-  name: `titleMaterial.${direction}.${origins}`, sql: `SELECT prompt_id AS promptId,ord,preview,${turnOriginSql('session_prompts')} AS origin FROM session_prompts INDEXED BY idx_session_prompts_turns
-    WHERE project_id=?1 AND session_id=?2 AND generation=?3 AND turn_key=prompt_id AND ord>=?4 AND ord<=?5 ${origins === 'instruction' ? `AND ${instructionOriginSql('session_prompts.origin')}` : ''}
+  name: `titleMaterial.${direction}.${origins}`, sql: `SELECT prompt_id AS promptId,ord,preview,${origin} AS origin FROM session_prompts INDEXED BY idx_session_prompts_turns
+    WHERE project_id=?1 AND session_id=?2 AND generation=?3 AND turn_key=prompt_id AND ord>=?4 AND ord<=?5 ${origins === 'instruction' ? `AND ${instructionOriginSql(`(${origin})`)}` : ''}
     ORDER BY ord ${direction},prompt_id ${direction} LIMIT ?6`,
 });
 const ascending = selection('ASC', 'instruction'), descending = selection('DESC', 'instruction'), latest = selection('DESC', 'all'), middle = selection('ASC', 'all');

@@ -109,8 +109,8 @@ export function classifyNextPromptKind(
 
 /**
  * Classify the origin of a hypothetical next prompt. Returns 'human' when no
- * rule matches — system/agent_dispatch only fire on transcript-synthesized
- * envelopes the manifest rules tag explicitly.
+ * rule matches. Manifest rules and the shared sender-envelope rule assign
+ * nonhuman origins.
  */
 export function classifyNextPromptOrigin(
   agent: string | undefined,
@@ -128,16 +128,15 @@ export function classifyNextPromptOrigin(
  * uses this so a buffered envelope the manifest would DROP (e.g. a
  * `<command-name>` / `<local-command-stdout>` from a pre-rule buffer file) is
  * suppressed rather than collapsed to an origin='human' prompt the user never
- * typed. Returns a pass decision when the agent is unknown (nothing to match).
+ * typed. The shared sender-envelope rule also applies without a known harness.
  */
 export function classifyNextPromptDecision(
   agent: string | undefined,
   prompt: string,
   transcriptPath?: string,
 ): UserPromptDecision {
-  if (!agent) return { action: 'pass', prompt, origin: 'human' };
   return evaluateUserPromptRules(
-    agent,
+    agent ?? '',
     { prompt, transcriptPath: transcriptPath ?? '<transcript-walker>' },
   );
 }

@@ -23,6 +23,7 @@ export const CaptureRuleSchema = z.object({
 
     prompt_envelope_tag_in: z.array(z.string()).optional(),
 
+    prompt_envelope_has_sender: z.boolean().optional(),
     prompt_is_enclosing_envelope: z.boolean().optional(),
   }),
   action: z.enum(['drop', 'rewrite_prompt', 'classify']),

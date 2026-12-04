@@ -151,10 +151,10 @@ export function SessionLineageTab(props: { projectId: string; sessionId: string;
   return <div className="flex flex-col gap-s3"><SessionFamily {...props} /><SessionInvocations {...props} /></div>;
 }
 
-/** The scoped family read decides whether a captured launch parent is linkable. */
+/** The scoped family read decides whether the launch parent is linkable. */
 export function LaunchParent({ projectId, sessionId }: { projectId: string; sessionId: string }) {
   const family = useSessionLineage(projectId, sessionId);
-  const edge = family.data?.edges.find(edge => edge.childId === sessionId && edge.kind === 'launched' && edge.source !== 'telemetry');
+  const edge = family.data?.edges.find(edge => edge.childId === sessionId && (edge.childProjectId ?? projectId) === projectId && edge.kind === 'launched');
   const parent = edge === undefined ? undefined : family.data?.nodes.find(node => node.sessionId === edge.parentId && (node.projectId ?? projectId) === (edge.parentProjectId ?? projectId));
   return <p className="t-small text-muted">Launched by another agent · {family.error
     ? <span>Launch session could not be read.</span>

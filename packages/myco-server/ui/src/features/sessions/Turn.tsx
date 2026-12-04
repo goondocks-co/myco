@@ -1,4 +1,4 @@
-import { promptEnvelope } from '@goondocks/myco-shared/capture-rules';
+import { agentMessagePreview, envelopeSender, promptEnvelope } from '@goondocks/myco-shared/capture-rules';
 import { useState, type ReactNode } from 'react';
 import { Button, CopyButton, Disclosure, ExternalLink, ItemLink, Lightbox, Markdown, ReadState, StatusChip, TypeChip } from '../../design';
 import { processedBodyUrl, RENDERABLE_IMAGE_TYPES, useTurnDetail, type AttachmentRow, type ResponseRow, type TurnChild, type TurnDetail, type TurnInjection, type TurnRow, type TurnCollection, type PromptAnswer, type RecordLocator, type TurnPrompt, type PlanRow } from '../../hooks/use-sessions';
@@ -33,11 +33,13 @@ export function turnOriginLabel(turn: Pick<TurnRow, 'origin'>): string {
 }
 
 /** A prompt's opening on one line, as the list row carries it. */
-export function promptPreview(turn: Pick<TurnRow, 'preview' | 'textChars' | 'blobKey'>, agent: string | null = null): string {
+export function promptPreview(turn: Pick<TurnRow, 'preview' | 'textChars' | 'blobKey'> & Partial<Pick<TurnRow, 'origin'>>, agent: string | null = null): string {
   if (turn.preview === null || turn.preview === '') return turn.blobKey !== null ? 'Stored text' : '(no prompt)';
-  const line = displayPrompt(turn.preview, agent).replace(/\s+/g, ' ').trim();
+  const clipped = turn.textChars !== null && turn.textChars > turn.preview.length;
+  const preview = turn.origin === 'agent_dispatch' ? agentMessagePreview(turn.preview, clipped) : turn.preview;
+  const line = displayPrompt(preview, agent).replace(/\s+/g, ' ').trim();
   const cut = line.length > PROMPT_PREVIEW_CHARS ? `${line.slice(0, PROMPT_PREVIEW_CHARS)}…` : line;
-  return cut.length < line.length || (turn.textChars !== null && turn.textChars > turn.preview.length) ? (cut.endsWith('…') ? cut : `${cut}…`) : cut;
+  return cut.length < line.length || clipped ? (cut.endsWith('…') ? cut : `${cut}…`) : cut;
 }
 
 function TurnPages<T>({ projectId, sessionId, promptId, collection, initial, cursor, rowKey, label, children, unloaded = false, held }: {
@@ -145,28 +147,30 @@ function Injection({ projectId, injection }: { projectId: string; injection: Tur
   );
 }
 
-function EnvelopeLabel({ envelope }: Pick<TurnPrompt, 'envelope'>) {
-  return envelope == null ? null : <p className="t-small text-muted">{envelope.name}{envelope.attributes === '' ? '' : ` · ${envelope.attributes}`}</p>;
+function EnvelopeLabel({ envelope, origin }: Pick<TurnPrompt, 'envelope' | 'origin'>) {
+  if (envelope == null) return null;
+  const sender = origin === 'agent_dispatch' ? envelopeSender(envelope.attributes) : undefined;
+  return <p className="t-small text-muted">{sender !== undefined ? `From ${sender}` : envelope.name + (envelope.attributes === '' ? '' : ` · ${envelope.attributes}`)}</p>;
 }
 
 /** The prompt itself: its whole text once the body is read, its opening before; a long one shows its opening until asked. */
-function PromptText({ projectId, sessionId, turn, text, blobKey, locator, agent, unwrapped = false }: { projectId: string; sessionId: string; turn: Pick<TurnRow, 'promptId' | 'preview' | 'textChars' | 'blobKey'>; text: string | null | undefined; blobKey: string | null | undefined; locator?: RecordLocator; agent: string | null; unwrapped?: boolean }) {
+function PromptText({ projectId, sessionId, turn, text, blobKey, locator, agent, unwrapped = false }: { projectId: string; sessionId: string; turn: Pick<TurnRow, 'promptId' | 'preview' | 'textChars' | 'blobKey' | 'origin'>; text: string | null | undefined; blobKey: string | null | undefined; locator?: RecordLocator; agent: string | null; unwrapped?: boolean }) {
   const [whole, setWhole] = useState(false);
   if (text === undefined) return <p className="whitespace-pre-wrap break-words t-body font-medium text-ink">{promptPreview(turn, agent)}</p>;
   const stored = blobKey != null;
   if (!whole && (stored || (text?.length ?? 0) > LONG_PROMPT_CHARS)) {
     return <div className="flex flex-col items-start gap-s1">
-      {text === null ? <p>{promptPreview(turn, agent)}</p> : <PromptContent text={text} agent={agent} unwrapped={unwrapped} folded />}
+      {text === null ? <p>{promptPreview(turn, agent)}</p> : <PromptContent text={text} agent={agent} origin={turn.origin} unwrapped={unwrapped} folded />}
       <Button variant="ghost" size="sm" className="-ml-s3" onClick={() => setWhole(true)}>Show the whole prompt</Button>
     </div>;
   }
-  return <TextOrBlob projectId={projectId} text={text} blobKey={blobKey ?? null} body={{ kind: 'prompt', id: turn.promptId, at: locator === undefined ? undefined : { ...locator, sessionId } }} render={(value) => <PromptContent text={value} agent={agent} unwrapped={unwrapped} />} />;
+  return <TextOrBlob projectId={projectId} text={text} blobKey={blobKey ?? null} body={{ kind: 'prompt', id: turn.promptId, at: locator === undefined ? undefined : { ...locator, sessionId } }} render={(value) => <PromptContent text={value} agent={agent} origin={turn.origin} unwrapped={unwrapped} />} />;
 }
 
-function PromptContent({ text, agent, folded = false, unwrapped = false }: { text: string; agent: string | null; folded?: boolean; unwrapped?: boolean }) {
+function PromptContent({ text, agent, origin, folded = false, unwrapped = false }: { text: string; agent: string | null; origin: string; folded?: boolean; unwrapped?: boolean }) {
   const shown = unwrapped ? { text, envelopes: [] } : promptDisplay(text, agent);
-  const outer = !unwrapped && shown.envelopes.length === 0 && shown.text === text ? promptEnvelope(text) : null;
-  if (outer !== null) return <div className="flex flex-col gap-s2"><p className="t-small text-muted">{outer.envelope.name}{outer.envelope.attributes === '' ? '' : ` · ${outer.envelope.attributes}`}</p><p className={cn('whitespace-pre-wrap break-words t-body font-medium text-ink', folded && 'line-clamp-6')}>{outer.text}</p></div>;
+  const outer = !unwrapped && (origin === 'agent_dispatch' || (shown.envelopes.length === 0 && shown.text === text)) ? promptEnvelope(text) : null;
+  if (outer !== null) return <div className="flex flex-col gap-s2"><EnvelopeLabel envelope={outer.envelope} origin={origin} /><p className={cn('whitespace-pre-wrap break-words t-body font-medium text-ink', folded && 'line-clamp-6')}>{outer.text}</p></div>;
   return <div className="flex flex-col gap-s2">
     {shown.envelopes.map((envelope, i) => envelope.text === '' ? <StatusChip key={i}>{envelope.label}</StatusChip> : <Disclosure key={i} summary={<StatusChip>{envelope.label}</StatusChip>}>
       <p className="whitespace-pre-wrap break-words t-small text-muted">{envelope.text}</p>
@@ -310,8 +314,8 @@ function ChildTurn({ projectId, sessionId, agent, contexts, child }: { projectId
   return (
     <li data-testid={`turn-${prompt.promptId}`} data-child="true" data-origin={prompt.origin} className="flex flex-col gap-s3">
       <PromptBubble origin={prompt.origin} thread={prompt.threadLabel} at={prompt.createdAt} steering={prompt.origin === 'user' && prompt.claim !== 'context'}>
-        <EnvelopeLabel envelope={prompt.envelope} />
-        <PromptText projectId={projectId} sessionId={sessionId} turn={{ promptId: prompt.promptId, preview: prompt.text, textChars: prompt.text?.length ?? null, blobKey: prompt.blobKey }} text={prompt.text} unwrapped={prompt.envelope != null} blobKey={prompt.blobKey} locator={prompt.locator} agent={agent} />
+        <EnvelopeLabel envelope={prompt.envelope} origin={prompt.origin} />
+        <PromptText projectId={projectId} sessionId={sessionId} turn={{ promptId: prompt.promptId, preview: prompt.text, textChars: prompt.text?.length ?? null, blobKey: prompt.blobKey, origin: prompt.origin }} text={prompt.text} unwrapped={prompt.envelope != null} blobKey={prompt.blobKey} locator={prompt.locator} agent={agent} />
       </PromptBubble>
       <TurnPages projectId={projectId} sessionId={sessionId} promptId={prompt.promptId} collection="attachments" initial={body.attachments} cursor={body.cursors?.attachments} rowKey={(row) => row.attachmentId} label="attachments">
         {(rows) => <Attachments projectId={projectId} attachments={rows} />}
@@ -361,7 +365,7 @@ export function TurnReader({ projectId, sessionId, turn, agent = null, contexts,
         </span>
       </div>
       <PromptBubble origin={turn.origin} thread={turn.threadLabel}>
-        <EnvelopeLabel envelope={body?.prompt.envelope} />
+        <EnvelopeLabel envelope={body?.prompt.envelope} origin={turn.origin} />
         <PromptText key={turn.promptId} projectId={projectId} sessionId={sessionId} turn={turn} text={body === undefined ? undefined : body.prompt.text} unwrapped={body?.prompt.envelope != null} agent={agent} blobKey={body?.prompt.blobKey} locator={body?.prompt.locator} />
       </PromptBubble>
       <ReadState data={body} pending={detail.isPending} error={detail.error} onRetry={() => { void detail.refetch(); }} label="this turn">

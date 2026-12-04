@@ -512,6 +512,9 @@ describe('walker tags origin per capture rule (K3 classify action)', () => {
     expect(classifyNextPromptOrigin('claude-code', 'plain user typing')).toBe('human');
     expect(classifyNextPromptOrigin('codex', '<subagent_notification>x')).toBe('agent_dispatch');
     expect(classifyNextPromptOrigin(undefined, 'anything')).toBe('human');
+    expect(classifyNextPromptOrigin('windsurf', '<relay from="worker-2">text</relay>')).toBe('agent_dispatch');
+    expect(classifyNextPromptOrigin('codex', '<environment_context from="worker-2">text</environment_context>')).toBe('system');
+    expect(classifyNextPromptOrigin('claude-code', '<relay from="worker-2">text</relay> continues')).toBe('human');
   });
 
   // K1 follow-up: agent-team teammate messages, environment context, autonomous

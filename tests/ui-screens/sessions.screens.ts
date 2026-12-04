@@ -427,7 +427,7 @@ test.describe('Sessions', () => {
         await page.goto(new URL('/sessions', page.url()).href);
         await openSession(page, 'Checkout form validation messages rewritten');
         await tabs.getByRole('tab', { name: 'Agent activity' }).click();
-        await expect(page.getByText('No agent activity was recorded in this session.')).toBeVisible();
+        await expect(page.getByText('No child sessions or continuations are listed here. Open a turn in Conversation to see its sub-agent tool calls.')).toBeVisible();
         await capture('session-activity-empty');
         expectQuiet(watch);
       } finally {

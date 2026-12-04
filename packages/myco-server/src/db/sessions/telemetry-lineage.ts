@@ -3,6 +3,7 @@ import { read, readSet, rows } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { firstPromptSql, PRESENTED_ENDED_AT, PRESENTED_STARTED_AT } from './browse.js';
 import { liveReport } from '../telemetry/authority.js';
+import { launchParentSql } from './launch-parent.js';
 
 export interface SessionPair {
   projectId: string;
@@ -18,15 +19,12 @@ export interface TelemetryLineageEdge {
   serviceName: string | null;
   disputed: number;
 }
-const disagreement = `(SELECT COUNT(*) FROM (SELECT DISTINCT other.parent_project_id,other.parent_session_id FROM telemetry_lineage_reports other
- WHERE other.project_id=r.project_id AND other.session_id=r.session_id AND other.parent_session_id IS NOT NULL
- AND ${liveReport('other')} LIMIT 2))>1`;
 const keys = `SELECT json_extract(value,'$.projectId') AS project_id,json_extract(value,'$.sessionId') AS session_id FROM json_each(?1)`;
 const incident = (name: string, on: string) =>
   read<[pairs: string, limit: number], TelemetryLineageEdge>({
     name,
     sql: `SELECT r.parent_project_id AS parentProjectId,r.parent_session_id AS parentId,r.project_id AS childProjectId,r.session_id AS childId,
- r.key_id AS keyId,k.label AS keyLabel,NULLIF(r.service_name,'') AS serviceName,(${disagreement}) AS disputed
+ r.key_id AS keyId,k.label AS keyLabel,NULLIF(r.service_name,'') AS serviceName,(${launchParentSql('child', 'any')} IS NULL) AS disputed
  FROM (${keys}) key CROSS JOIN telemetry_lineage_reports r ON ${on}
  JOIN sessions child ON child.project_id=r.project_id AND child.session_id=r.session_id
  JOIN sessions parent ON parent.project_id=r.parent_project_id AND parent.session_id=r.parent_session_id

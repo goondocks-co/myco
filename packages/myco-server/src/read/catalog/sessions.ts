@@ -127,11 +127,11 @@ const sessions_num = (value: unknown): number | null => (value as number | null)
 /** The lead of an untitled session's opening turn when it is an instruction no person typed; null otherwise. */
 function sessions_openingLead(row: Record<string, unknown>): string | null {
   if (typeof row.opening_turn !== 'string') return null;
-  const turn = JSON.parse(row.opening_turn) as { id: string; origin: string | null; claim: string | null; preview: string | null; facts: string | null };
+  const turn = JSON.parse(row.opening_turn) as { id: string; origin: string | null; claim: string | null; preview: string | null; facts: string | null; launched: number };
   const origin = turn.origin ?? 'user';
   if (turn.claim === 'context' || !isInstructionOrigin(origin)) return null;
   return turnLead({ promptId: turn.id, origin, preview: turn.preview, leadFacts: turn.facts },
-    { agent: sessions_text(row.agent), launched: row.launch_parent_session_id != null, openingTurn: turn.id });
+    { agent: sessions_text(row.agent), launched: turn.launched === 1, openingTurn: turn.id });
 }
 
 function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietBefore?: number): sessions_SessionRow {
