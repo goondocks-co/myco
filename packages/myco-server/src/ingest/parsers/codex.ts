@@ -90,9 +90,8 @@ function argumentsOf(raw: unknown): unknown {
 
 export const codexParser: TranscriptParser = {
   agent: 'codex',
-  // This parser reads function and custom calls with string or content-array outputs.
-  // Other tool-call shapes require the member's PostToolUse capture.
-  fidelity: 'no_tool_results',
+  // Direct calls are response items; the commands, patches and MCP calls run inside one are the completed items the manifest declares.
+  fidelity: 'full',
   schemes: ['offset-v1', 'offset-v2', 'codex-turn-v1'],
   planTags: ['proposed_plan'],
   replyMetadataTags: ['oai-mem-citation'],

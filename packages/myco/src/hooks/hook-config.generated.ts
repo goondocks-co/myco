@@ -519,8 +519,7 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
       "proposed_plan"
     ],
     "capabilities": withHookCapabilities({
-      "subagentStartInjection": true,
-      "transcriptFidelity": "no_tool_results"
+      "subagentStartInjection": true
     }),
     "promptIdentity": {
       "kind": "harness-key",

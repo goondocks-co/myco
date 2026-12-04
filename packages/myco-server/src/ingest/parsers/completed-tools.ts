@@ -1,5 +1,6 @@
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { getAtPath } from '@goondocks/myco-shared/dot-path';
+import { MAX_FILE_PATH_CHARS, MAX_FILES_AFFECTED } from '@goondocks/myco-shared/member-protocol';
 import { lineTime, optionalRecordSource, recordId, str, type DerivedEvent, type ParsedLine, type ParserInput } from './index.js';
 
 /** Completed calls with their own source ids, including tools invoked inside an orchestration call. */
@@ -22,13 +23,15 @@ export async function completedTool(input: ParserInput, agent: string, line: Par
     ? Object.fromEntries(Object.entries(shape.inputFields ?? {}).map(([field, path]) => [field, getAtPath(value, path)]))
     : getAtPath(value, shape.inputAt);
   const text = typeof output === 'string' ? output : JSON.stringify(output) ?? '';
+  const changed = shape.fileKeysAt === undefined ? undefined : getAtPath(value, shape.fileKeysAt);
+  const files = changed !== null && typeof changed === 'object' ? Object.keys(changed).filter(path => path.length <= MAX_FILE_PATH_CHARS).slice(0, MAX_FILES_AFFECTED) : [];
   const sourceTurn = shape.turnAt === undefined ? undefined : str(getAtPath(value, shape.turnAt));
   const promptId = sourceTurn === undefined || sourceTurn === owner.turnId ? owner.promptId : undefined;
   return {
     kind: 'tool.use', source, offset, callOffset: offset, outcomeOffset: offset,
     createdAt: lineTime(value, input.now, undatedAt),
     payload: { nested: !owner.directCalls.has(key), toolCallId: await recordId(input, agent, { kind: 'tool-call', source, offset }), promptId,
-      toolName: server === undefined ? name : `mcp__${server}__${name}`, input: args ?? {}, output: text, success: true, ...(failed ? { reportedError: true } : {}),
+      toolName: server === undefined ? name : `mcp__${server}__${name}`, input: args ?? {}, output: text, success: true, ...(failed ? { reportedError: true } : {}), ...(files.length > 0 ? { filesAffected: files } : {}),
     },
   };
 }

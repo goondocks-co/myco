@@ -18,6 +18,8 @@ export const CompletedToolSchema = z.object({
   serverAt: z.string().optional(),
   inputAt: z.string().optional(),
   inputFields: z.record(z.string(), z.string()).optional(),
+  /** A map the item keys by the path of each file it changed. */
+  fileKeysAt: z.string().optional(),
   outputAt: z.string(),
   exitCodeAt: z.string().optional(),
   statusAt: z.string().optional(),

@@ -112,6 +112,7 @@ const PAIRED: Record<string, (r: IdentityRig) => Promise<void>> = {
       { timestamp: at(1), type: 'event_msg', payload: { type: 'task_started', turn_id: t1 } },
       { timestamp: at(1), type: 'turn_context', payload: { turn_id: t1, cwd: '/repo' } },
       item(1, message('user', FIRST), 0),
+      { timestamp: at(2), type: 'event_msg', payload: { type: 'item_completed', turn_id: t1, item: { type: 'Extension', kind: 'web.search', id: 'call_ws_1', action: { query: 'retention window' }, results: 'thirty days' } } },
       item(2, message('assistant', 'Thirty days.'), 1),
       { timestamp: at(3), type: 'event_msg', payload: { type: 'task_started', turn_id: t2 } },
       { timestamp: at(3), type: 'turn_context', payload: { turn_id: t2, cwd: '/repo' } },

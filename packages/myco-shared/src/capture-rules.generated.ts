@@ -658,6 +658,21 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
         "match": {
           "type": "event_msg",
           "payload.type": "item_completed",
+          "payload.item.type": "FileChange"
+        },
+        "key": "payload.item.id",
+        "turnAt": "payload.turn_id",
+        "name": "apply_patch",
+        "inputAt": "payload.item.changes",
+        "fileKeysAt": "payload.item.changes",
+        "outputAt": "payload.item.stdout",
+        "statusAt": "payload.item.status",
+        "failedStatus": "failed"
+      },
+      {
+        "match": {
+          "type": "event_msg",
+          "payload.type": "item_completed",
           "payload.item.type": "McpToolCall"
         },
         "key": "payload.item.id",
@@ -668,6 +683,19 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
         "outputAt": "payload.item.result",
         "statusAt": "payload.item.status",
         "failedStatus": "failed"
+      },
+      {
+        "match": {
+          "type": "event_msg",
+          "payload.type": "item_completed",
+          "payload.item.type": "Extension",
+          "payload.item.kind": "web.search"
+        },
+        "key": "payload.item.id",
+        "turnAt": "payload.turn_id",
+        "name": "web_search",
+        "inputAt": "payload.item.action",
+        "outputAt": "payload.item.results"
       }
     ],
     "planTags": [

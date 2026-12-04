@@ -689,7 +689,7 @@ describe('member hooks through the worker: retention and plan files', () => {
 });
 
 describe('member hooks through the worker: codex', () => {
-  it('registers, injects, ships its tool calls from the hook and the rollout as the delta; the parse writes the prompt and the reply', async () => {
+  it('registers, injects and ships the rollout as the delta; the parse writes the prompt, the reply and the call the rollout holds', async () => {
     const tx = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-member-codex-')), `rollout-2026-09-01T10-00-00-${session}.jsonl`);
     // A rollout opens each turn with its `turn_context`, which a transcript pinned to Codex's turn key names prompts by.
     const [header, ...rest] = fs.readFileSync(path.join(FIXTURES, 'codex-parse-basic.jsonl'), 'utf8').split('\n');
@@ -697,17 +697,14 @@ describe('member hooks through the worker: codex', () => {
     await run('session-start', { hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/repo' }, undefined, 'codex');
     const ups = await run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', transcript_path: tx, prompt: 'summarise the ingest path', cwd: '/repo' }, undefined, 'codex');
     expect(ups.stdout).toContain(`Session:: \`${session}\``);
-    // Codex 0.153 records tool calls in shapes the parser does not read yet, so the hook ships them.
+    // The rollout holds every call, so the tool hook ships none of its own.
     await run('post-tool-use', { hook_event_name: 'PostToolUse', transcript_path: tx, tool_name: 'shell', tool_input: { command: 'ls' }, tool_response: 'a.ts', cwd: '/repo' }, undefined, 'codex');
-    expect(rig.rows("events WHERE kind IN ('tool.use','tool.failure')")).toBe(1);
     await run('stop', { hook_event_name: 'Stop', transcript_path: tx, last_assistant_message: 'done', cwd: '/repo' }, undefined, 'codex');
-    expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'tool.use']);
+    expect(memberKinds()).toEqual(['session.start', 'transcript.segment']);
     await parseAll();
     expect((await texts('prompt'))).toEqual(['summarise the ingest path']);
     expect(await texts('reply')).toHaveLength(1);
-    // The fixture's `function_call` is the shape the parser reads; it is a second call beside the hook's, not the same row.
-    expect((rig.env.sqlite.query(`SELECT producer_adapter a FROM events WHERE kind = 'tool.use' ORDER BY a`).all() as { a: string }[]).map((r) => r.a)).toEqual(['codex']);
-    expect((await readFixtureRecords(rig.env.serverEnv,'proj_1')).filter(row=>row.k==='tool')).toHaveLength(2);
+    expect((await readFixtureRecords(rig.env.serverEnv,'proj_1')).filter(row=>row.k==='tool')).toHaveLength(1);
     expect((rig.env.sqlite.query('SELECT agent FROM sessions').get() as { agent: string }).agent).toBe('codex');
     assertNoRetired();
   });
