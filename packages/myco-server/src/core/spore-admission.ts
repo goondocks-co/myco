@@ -15,7 +15,7 @@ import {
 } from '../read/catalog/sessions.js';
 import { EXTRACTION_TASK } from './task-catalogue.js';
 import { AGENT_LINE_GUIDANCE } from './injection.js';
-import { nearSpores } from './spore-near-matches.js';
+import { nearSpores, SAVE_NEAR_MATCHES } from './spore-near-matches.js';
 import { USER_AGENT_ID } from '../constants.js';
 import { importPolicy, sporeImportEnabled, SPORE_IMPORT_DISABLED, SPORE_IMPORT_NOT_ADMIN, SPORE_IMPORT_MACHINE_REQUIRED } from './import-policy.js';
 import { authorize, memberSubject } from '../auth/authorization.js';
@@ -215,9 +215,10 @@ async function admitSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext): 
       author: by.author, provenance: cited.provenance, agentLine: lined.agentLine, createdAt: ctx.now,
     });
     if (spore === null) return ctx.saveId === undefined ? failure('Spore was not recorded') : { id: ctx.saveId, duplicate: true };
+    const curating = ctx.principal.kind === 'run' && ctx.principal.task === EXTRACTION_TASK;
     return {
-      id: spore.id, observation_type: spore.observationType, status: spore.status, created_at: spore.createdAt,
-      ...(ctx.principal.kind === 'run' && ctx.principal.task === EXTRACTION_TASK ? { revision: spore.revision, near_matches: await nearSpores(ctx.env, scope, spore.id, lined.agentLine) } : {}),
+      id: spore.id, observation_type: spore.observationType, status: spore.status, created_at: spore.createdAt, revision: spore.revision,
+      near_matches: await nearSpores(ctx.env, scope, spore.id, lined.agentLine, curating ? undefined : SAVE_NEAR_MATCHES),
     };
   }
 
