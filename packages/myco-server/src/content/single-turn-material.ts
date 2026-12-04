@@ -3,6 +3,7 @@ import { titleMaterialSnapshot, titleMaterialTurns } from '../db/documents/titli
 import { SessionDocument } from './session-pages.js';
 import { openingRead } from './prompt-file-read.js';
 import { speaker } from '../read/turn-lead.js';
+import { replyWords } from '../ingest/parsers/registry.js';
 
 import { answerBytes, headThatFits } from '../core/material-pages.js';
 import { SINGLE_TURN_MATERIAL_CHARS, SINGLE_TURN_MATERIAL_JSON_BYTES, TITLE_HEAD_TURNS, TITLE_TAIL_TURNS, TITLE_TAIL_ANY_TURNS, TITLE_MIDDLE_TURNS } from '../core/titling-params.js';
@@ -46,7 +47,7 @@ export async function singleTurnMaterial(env: ContentStore, project: string, ses
     const closing = last === null || last === 0 ? opening : await doc.ownerPages(turn.promptId, last, 1);
     const reply = closing.pages.flatMap(p => p.records).reverse().find(r => r.k === 'reply' && r.prompt_id === turn.promptId);
     const replyText = reply === undefined ? null : await doc.body(reply, 'text');
-    if (replyText !== null) section.push(`[Agent closing reply] ${clip(replyText, REPLY_CHARS)}`);
+    if (replyText !== null) section.push(`[Agent closing reply] ${clip(replyWords(held.agent, replyText), REPLY_CHARS)}`);
     lines.push(...fitLines(section, FULL_TURN_CHARS).split('\n'));
   }
   const text = fitLines(lines, SINGLE_TURN_MATERIAL_CHARS);

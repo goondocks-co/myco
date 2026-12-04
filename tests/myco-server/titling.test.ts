@@ -630,9 +630,11 @@ describe('direct session titles', () => {
       if (i === 7) h.prompt('direct', 'middle-notice', 'Recorded harness notice', NOW - 6997 + i * 10, 'system');
     }
     h.prompt('direct', 'notice', 'Later harness message', NOW - 2, 'system');
-    h.response('direct', 'notice', 'closing-notice', 'Finished after the message', NOW - 1);
+    h.response('direct', 'notice', 'closing-notice', 'Finished after the message\n\n<oai-mem-citation>\n<rollout_ids>\n01a2\n</rollout_ids>\n</oai-mem-citation>', NOW - 1);
+    h.sqlite.run("UPDATE sessions SET agent='codex' WHERE session_id='direct'");
     await h.convert();
     const material = await singleTurnMaterial(h.env, 'proj_1', 'direct');
+    expect(material.text).not.toContain('rollout_ids');
     expect(material.text).toContain('Human requirement 13');
     expect(material.text).toContain('\n[Agent closing reply] Completed requirement 13');
     expect(material.text).toContain('\n[Middle turn; System] Recorded harness notice');
