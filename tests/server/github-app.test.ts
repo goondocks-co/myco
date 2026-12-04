@@ -252,7 +252,7 @@ describe('the whole flow on a loopback listener', () => {
     };
     calls = [];
     const foreign = await drive({ org: 'goondocks-co', app: { owner: { login: 'someone-else' } } });
-    expect({ status: foreign.back.status, refused: foreign.outcome instanceof RegistrationRefused, installs: calls.length }).toEqual({ status: 200, refused: true, installs: 0 });
+    expect({ status: foreign.back.status, refused: foreign.outcome instanceof RegistrationRefused, installs: calls.length, forward: foreign.logs.some((l) => /127\.0\.0\.1:(\d+)\/[^]*ssh -L \1:127\.0\.0\.1:\1 /.test(l)) }).toEqual({ status: 200, refused: true, installs: 0, forward: true });
     expect(existsSync(join(home, 'server', 'cloudflare', 'sign-in-pending.json'))).toBe(false);
     const renamed = await drive({ app: { name: 'Myco sign-in (edited)' } });
     expect({ registered: (renamed.outcome as { app?: { name: string } }).app?.name, said: renamed.logs.some((l) => /edited on GitHub/.test(l)) }).toEqual({ registered: 'Myco sign-in (edited)', said: true });

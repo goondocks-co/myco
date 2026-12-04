@@ -63,7 +63,7 @@ myco server install --target local
 
 `create` prepares storage and generates keys. `github-app` opens GitHub to register one public App for dashboard sign-in and read-only repository access; confirm there and return to the terminal. It requests Contents, Pull requests and Metadata read permissions, with webhook delivery disabled. `setup-owner` prints a private account-link URL. `install` starts the server and runs it whenever you log in. Run `create` before `install`; a home without a created Deployment is refused with `create` as the next step.
 
-If `github-app` cannot open a browser, it prints the registration link for you to open. The registration page works once. Run the command again if you need a fresh page. If the local server is running, stop its service with `myco server uninstall --target local` or press Ctrl-C in the terminal that runs it, then rerun the App command.
+If `github-app` cannot open a browser, it prints the registration link for you to open. The command serves that page on the machine it runs on: from another computer, forward the printed port first (`ssh -L <port>:127.0.0.1:<port> <that machine>`) and open the same link there. The registration page works once. Run the command again if you need a fresh page. If the local server is running, stop its service with `myco server uninstall --target local` or press Ctrl-C in the terminal that runs it, then rerun the App command.
 
 After the server starts, open the private link, sign in with GitHub, check the account and choose **Connect this account**, then **Open Projects**. The link expires after 15 minutes. Keep it private: whoever uses it can become the administrator.
 

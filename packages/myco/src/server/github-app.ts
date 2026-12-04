@@ -594,7 +594,7 @@ async function registerWithInstaller(options: RegisterOptions, install: (app: Si
       const local = `http://${LOOPBACK}:${address.port}`;
       manifest = manifestFor({ url: options.url, name, redirectUrl: `${local}/callback` });
       const page = `${local}${formPath}`;
-      const manual = () => reportOpening(`Open this page in your browser to register the app:\n  ${page}\nThe link is single-use. ${MANIFEST_LOST}`);
+      const manual = () => reportOpening(`Open this page in your browser to register the app:\n  ${page}\nThis command serves the page on this machine. From another computer, forward the port first (ssh -L ${address.port}:${LOOPBACK}:${address.port} <this machine>), then open the same link there.\nThe link is single-use. ${MANIFEST_LOST}`);
       Promise.resolve().then(() => options.openUrl ? options.openUrl(page) : false)
         .then(opened => { if (opened === false) manual(); else reportOpened(); }, manual);
     });
