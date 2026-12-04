@@ -55,14 +55,14 @@ export function storageKeyRefusal(status: number, xml: string, purpose: StorageK
   const skewed = r2StorageErrorCode(xml) === 'RequestTimeTooSkewed';
   if (purpose === 'restore') {
     const check = skewed ? 'Check this machine’s clock and run the command again.'
-      : `Check the ${RESTORE_STORAGE_PERMISSION} permission and that it applies to the ${bucketName} bucket.`;
+      : `Check that the key was made in this Deployment’s Cloudflare account, has the ${RESTORE_STORAGE_PERMISSION} permission and applies to the ${bucketName} bucket.`;
     const retry = saved ? STAGED_RESTORE_KEY_GUIDANCE : 'Run the same restore command again with a working key.';
     return `${install} ${check} ${retry}`;
   }
   if (skewed) return `${install} Check this machine’s clock and run the command again.`;
   return bucketName === undefined
     ? `${refusal} Run \`${STORAGE_KEY_COMMAND}\` to replace it.`
-    : `${install} Check the Object Read only permission and that it applies to the ${bucketName} bucket. Run \`${STORAGE_KEY_COMMAND}\` again.`;
+    : `${install} Check that the key was made in this Deployment’s Cloudflare account, has the Object Read only permission and applies to the ${bucketName} bucket. Run \`${STORAGE_KEY_COMMAND}\` again.`;
 }
 
 export async function r2ErrorText(body: ReadableStream<Uint8Array>): Promise<string> {

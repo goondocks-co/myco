@@ -99,8 +99,9 @@ export const installStorageReadKey = cloudflareOperation(async (options: Install
 
 function storageKeyInstructions(target: R2Target, purpose: StorageKeyPurpose, report: (line: string) => void): void {
   const permission = purpose === 'backup' ? 'Object Read only' : RESTORE_STORAGE_PERMISSION;
-  report('In the Cloudflare dashboard, open R2 → Manage API tokens → Create Account API token.');
+  report(`Sign in to the Cloudflare account that holds this Deployment (${target.accountId}). In its dashboard, open R2 → Manage API tokens → Create Account API token.`);
   report(`Choose ${permission} and apply it only to the ${target.bucketName} bucket. Copy the Access Key ID and Secret Access Key.`);
+  report('Each Deployment needs its own key: one made in another Cloudflare account or for another bucket is refused.');
 }
 
 async function validateStorageKey(
