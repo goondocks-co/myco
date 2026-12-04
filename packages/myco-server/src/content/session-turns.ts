@@ -311,7 +311,6 @@ export async function documentTurnDetail(env: ContentStore, scope: ReadScope, se
     body.card = catalog?.fields ?? catalog?.card ?? null;
     body.tools = rollup === null ? { ...shown, mycoActivity } : { ...shown, mycoActivity, evidenceReady: state?.evidenceReady ?? shown.evidenceReady, nested: state?.nested ?? shown.nested, scripts: state?.scripts ?? shown.scripts, reportedErrors: state?.reportedErrors ?? shown.reportedErrors, total: catalog!.tools, failed: catalog!.failed_tools,
       filesNamed: catalog!.files_named, byTool: rollup.tools.map(row => ({ toolName: row.name, count: row.count })) };
-    body.metrics.tools = body.tools.byTool;
   }
   return body;
 }

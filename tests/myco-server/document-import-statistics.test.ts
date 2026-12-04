@@ -51,7 +51,7 @@ const IMPORT_DIFFERENCES: Record<string, Partial<Record<NoteClass, string[]>>> =
       `session_paths.owners|src/owner.ts.last_turn: null → "${u(503)}"`, `turn_detail.owners|${u(502)}.prompt.locator.owner: "" → "${u(503)}"`,
       ...['metrics.tools: 0 → 1 items', 'tools.total: 0 → 1', 'tools.files: 0 → 1 items', 'tools.filesNamed: 0 → 1', 'tools.byTool: 0 → 1 items',
         'toolCounts.total: 0 → 1', 'toolCounts.shown: 0 → 1', 'children: 0 → 1 items'].map(change => `turn_detail.owners|${u(503)}.${change}`),
-      ...listedTurn('owners', 1, ['toolCallCount: 0 → 1', 'childCount: 0 → 1', 'toolRollup.tools: 0 → 1 items', 'toolRollup.filesEdited: 0 → 1'])],
+      ...listedTurn('owners', 1, ['toolCallCount: 0 → 1', 'childCount: 0 → 1', 'toolRollup.tools: 0 → 1 items', 'toolRollup.filesEdited: 0 → 1']), 'myco_sessions.owners.unplacedToolCalls: 1 → 0'],
   },
   'outcome-first': { rebuilt: [`session_prompts.outcome-first|${u(600)}.tool_rollup.lastRecordAt: 2000 → 1500`, `session_prompts.outcome-first|${u(600)}.tool_state.last: 2000 → 1500`,
     `session_prompts.outcome-first|${u(600)}.tool_revision: 2 → 1`, 'myco_sessions.outcome-first.titleCoverage.lastTurnRevision: 2 → 1',
