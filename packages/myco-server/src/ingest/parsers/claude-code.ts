@@ -31,7 +31,7 @@ import { isInstructionOrigin } from '../../read/extraction-origins.js';
  */
 import { toolResultDeclarationOf, toolResultFailed } from '@goondocks/myco-shared/tool-result';
 import { MAIN_THREAD, type ClaudePromptShape, type PromptClaim } from '@goondocks/myco-shared/prompt-identity';
-import { evaluatePromptRules, notificationEnvelopes, promptEnvelope, promptNotice } from '@goondocks/myco-shared/capture-rules';
+import { envelopeTagAtStart, evaluatePromptRules, notificationEnvelopes, promptEnvelope, promptNotice } from '@goondocks/myco-shared/capture-rules';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import type { WirePromptOrigin } from '@goondocks/myco-shared/member-protocol';
 import {
@@ -48,16 +48,15 @@ const namesPrompt = (v: Record<string, unknown>): boolean =>
   && str(v.promptId) !== undefined
   && blocksOf((v.message as Record<string, unknown> | undefined)?.content).every((b) => b.type !== 'tool_result');
 
-/** The envelope prefixes of the message shapes the manifest keys on a record's own `uuid` (`capture.prompts.shapes`). */
+/** The envelope tags of the message shapes the manifest keys on a record's own `uuid` (`capture.prompts.shapes`). */
 const AGENT_MESSAGE_SHAPES: ReadonlyArray<readonly [ClaudePromptShape, string]> = [
-  ['agent_message', '<agent-message'], ['teammate_message', '<teammate-message'],
+  ['agent_message', 'agent-message'], ['teammate_message', 'teammate-message'],
 ];
 
 /** Which shape a prompt-naming user record is: the person's own prompt, or a line another agent put under its key. */
 function promptShape(v: Record<string, unknown>, text: string): ClaudePromptShape {
   if (v.isSidechain === true) return 'sidechain';
-  const opening = text.trimStart();
-  return AGENT_MESSAGE_SHAPES.find(([, prefix]) => opening.startsWith(prefix))?.[0] ?? 'user_prompt';
+  return envelopeLabel(text) ?? 'user_prompt';
 }
 
 /** The texts Claude Code writes as a user record when a person interrupts a turn (`claude-code.yaml` `interruptMarker`). */
@@ -102,9 +101,9 @@ function openerLabel(v: Record<string, unknown>): { kind: string; origin: WirePr
   return fromSource === undefined ? unrecognized : CLASS_LABEL[fromSource];
 }
 
-/** The label a line carrying another agent's envelope takes. */
+/** The identity shape of a named Claude Code message. */
 function envelopeLabel(text: string): ClaudePromptShape | undefined {
-  return AGENT_MESSAGE_SHAPES.find(([, prefix]) => text.trimStart().startsWith(prefix))?.[0];
+  return AGENT_MESSAGE_SHAPES.find(([, tag]) => envelopeTagAtStart(text, [tag]))?.[0];
 }
 
 /** What a claude-v2 user record is: one disposition for every record. */
@@ -132,8 +131,8 @@ function v2Disposition(v: Record<string, unknown>, text: string, input: ParserIn
     if (!keepsContract) return text.trim() === '' ? { as: 'none' } : { as: 'sibling', thread, kind: 'contract_violation', origin: 'system' };
     if (v.isCompactSummary === true) return { as: 'context', thread };
     if (v.isMeta === true || INTERRUPT_MARKERS.has(text.trim()) || text.trim() === '') return { as: 'none' };
-    const envelope = envelopeLabel(text);
-    if (envelope !== undefined) return { as: 'sibling', thread, kind: envelope, origin: 'agent_dispatch' };
+    const message = recordedPromptLabel({ agent: 'claude-code', input, record: v, text, label: CLASS_LABEL.human });
+    if (message.origin === 'agent_dispatch') return { as: 'sibling', thread, kind: envelopeLabel(text) ?? message.kind, origin: message.origin };
     return v.parentUuid === null
       ? { as: 'sibling', thread, kind: 'sidechain', origin: 'agent_dispatch' }
       : { as: 'sibling', thread, kind: 'unrecognized', origin: 'system' };
@@ -144,15 +143,13 @@ function v2Disposition(v: Record<string, unknown>, text: string, input: ParserIn
   if ((promptEnvelope(text)?.text ?? text).trim() === '') return { as: 'none' };
   if (opener) {
     const label = openerLabel(v);
-    return { as: 'claimant', opener, ...(label.kind === 'user_prompt'
-      ? recordedPromptLabel({ agent: 'claude-code', input, record: v, text, label }) : label) };
+    return { as: 'claimant', opener, ...recordedPromptLabel({ agent: 'claude-code', input, record: v, text, label }) };
   }
   if (v.isMeta === true || INTERRUPT_MARKERS.has(text.trim())) return { as: 'none' };
   const decision = evaluatePromptRules(CAPTURE_RULE_BUNDLES, 'claude-code', { prompt: text, transcriptPath: sessionId, record: v });
   if (decision.action === 'drop') return { as: 'none' };
-  const envelope = envelopeLabel(text);
-  if (envelope !== undefined) return { as: 'sibling', thread: MAIN_THREAD, kind: envelope, origin: 'agent_dispatch' };
   const origin: WirePromptOrigin = decision.origin === undefined || decision.origin === 'human' ? 'user' : decision.origin;
+  if (origin === 'agent_dispatch') return { as: 'sibling', thread: MAIN_THREAD, kind: envelopeLabel(text) ?? 'agent_message', origin };
   if (decision.opensTurn === false) return { as: 'context', thread: MAIN_THREAD, origin, kind: 'context' };
   return { as: 'claimant', opener, kind: 'unmarked', origin };
 }
@@ -246,7 +243,7 @@ export const claudeCodeParser: TranscriptParser = {
         const thread = disposition.as === 'claimant' ? MAIN_THREAD : disposition.thread;
         const claim: PromptClaim = disposition.as === 'context' ? 'context' : disposition.as === 'claimant' && disposition.opener && key !== undefined ? 'reused' : 'sibling';
         const label = disposition.as === 'context' ? { kind: disposition.kind ?? 'compact_summary', origin: disposition.origin ?? 'system' as const }
-          : disposition.as === 'claimant' && !disposition.opener ? { kind: envelopeLabel(text) ?? 'unrecognized', origin: envelopeLabel(text) === undefined ? 'system' as const : 'agent_dispatch' as const }
+          : disposition.as === 'claimant' && !disposition.opener ? { kind: 'unrecognized', origin: 'system' as const }
           : { kind: disposition.kind, origin: disposition.origin };
         await v2Prompt({ id: await claudeRecordIdFor(sessionId, { thread, uuid }, input), text, ...label, claim, key, thread, record: uuid }, createdAt, offset, value);
         continue;
@@ -261,7 +258,7 @@ export const claudeCodeParser: TranscriptParser = {
           if ((promptEnvelope(text)?.text ?? text).trim() === '') continue;
           const decision = evaluatePromptRules(CAPTURE_RULE_BUNDLES, 'claude-code', { prompt: text, transcriptPath: sessionId, record: value });
           if (decision.action === 'drop') continue;
-          const origin = shape === 'user_prompt' ? decision.origin === undefined || decision.origin === 'human' ? 'user' : decision.origin : 'agent_dispatch';
+          const origin = shape === 'sidechain' ? 'agent_dispatch' : decision.origin === undefined || decision.origin === 'human' ? 'user' : decision.origin;
           const capturedPromptId = await promptIdFor(sessionId, shape, key, input);
           const opensTurn = decision.opensTurn !== false;
           if (opensTurn) promptId = capturedPromptId;
@@ -277,8 +274,8 @@ export const claudeCodeParser: TranscriptParser = {
         const key = str(value.uuid);
         // A queued record names who opened it in its own fields, as a turn-opening record does; a person's stays a queued command.
         const named = hasOpener(value.attachment) ? openerLabel(value.attachment) : undefined;
-        const label = named !== undefined && named.kind !== 'user_prompt' ? named
-          : recordedPromptLabel({ agent: this.agent, input, record: value, text, label: { origin: 'user', kind: 'queued_command' } });
+        const label = recordedPromptLabel({ agent: this.agent, input, record: value, text,
+          label: named !== undefined && named.kind !== 'user_prompt' ? named : { origin: 'user', kind: 'queued_command' } });
         if (text.trim() !== '' && key !== undefined && v2) {
           await v2Prompt({ id: await claudeRecordIdFor(sessionId, { queued: key }, input), text, ...label,
             claim: 'owner', key, thread: str(value.agentId) ?? MAIN_THREAD, record: key }, createdAt, offset, value);

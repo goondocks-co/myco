@@ -42,7 +42,7 @@ export function SessionActivity({ projectId, sessionId, now }: { projectId: stri
       read={{ ...activity, rows }}
       noun="agent activity"
       countNoun="activity events"
-      emptyTitle="No agent activity was recorded in this session."
+      emptyTitle="No child sessions or continuations are listed here. Open a turn in Conversation to see its sub-agent tool calls."
       emptyFilteredTitle="No agent activity in this session matches these filters."
       loadingLabel="Loading agent activity"
       wrap

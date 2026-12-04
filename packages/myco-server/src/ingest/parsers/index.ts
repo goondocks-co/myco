@@ -19,7 +19,7 @@
 import { utf8, uuidv5 } from '../../hash.js';
 import { canonicalPromptId, type ClaudePromptShape, type ClaudeRecordKey, type OffsetPromptNamespace, type PromptIdScheme, type PromptIdRequest } from '@goondocks/myco-shared/prompt-identity';
 import { promptPlanKey, canonicalRecordId, deriveLegacyRecordId, extractRecordSource, recordPlanCoordinate, RecordSourceAbsent, LEGACY_RECORD_ID_SCHEME, type RecordIdScheme, type RecordSourceRequest, type ReplySource, type ToolPromptLinks } from '@goondocks/myco-shared/record-identity';
-import { evaluatePromptRules, isUnrecognizedPromptEnvelope } from '@goondocks/myco-shared/capture-rules';
+import { evaluatePromptRules, recordedEnvelopeOrigin } from '@goondocks/myco-shared/capture-rules';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { planEnvelope } from '@goondocks/myco-shared/prompt-text';
 import type { TranscriptRole, ToolResultReason, WirePromptOrigin } from '@goondocks/myco-shared/member-protocol';
@@ -541,13 +541,16 @@ export async function pastedPlansInPrompt(text: string, tags: readonly string[],
   return (await plansInText(decision.prompt, tags, input, agent, record, at, 0, 0, 'prompt')).events;
 }
 
-/** Human-labelled records wholly inside an unrecognized envelope are system input. */
+/** A sender envelope identifies the agent who sent a record. */
 export function recordedPromptLabel(options: {
   agent: string; input: ParserInput; record: Record<string, unknown>; text: string;
   label: { kind: string; origin: WirePromptOrigin };
 }): { kind: string; origin: WirePromptOrigin } {
   const { agent, input, record, text, label } = options;
-  return label.origin === 'user' && isUnrecognizedPromptEnvelope(CAPTURE_RULE_BUNDLES, agent, {
+  if (label.origin === 'agent_dispatch' || !text.trimStart().startsWith('<')) return label;
+  const origin = recordedEnvelopeOrigin(CAPTURE_RULE_BUNDLES, agent, {
     prompt: text, record, transcriptPath: input.sessionId, transcriptMeta: input.transcriptMeta,
-  }) ? { kind: 'unrecognized', origin: 'system' } : label;
+  });
+  if (origin === 'agent_dispatch') return { kind: 'agent_message', origin };
+  return origin === 'system' && label.origin === 'user' ? { kind: 'unrecognized', origin } : label;
 }

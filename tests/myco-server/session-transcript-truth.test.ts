@@ -227,7 +227,7 @@ test('each turn no person typed leads with what it was, from its own file read, 
       await publish(now + 700_000);
       const turns = (await get(`${session}/turns?origins=user,system,agent_dispatch,hook_injected,unknown`)).rows;
       expect(turns.map((turn: any) => turn.lead)).toEqual([parent === undefined ? null : 'Task from the launching agent: Fix the flaky test',
-        expect.stringMatching(/^Background command finished: Run focused tests 測+ \(exit 0\)$/), 'System: Plain note', `${parent === undefined ? 'Message' : 'From the launching agent'}: Stop after the first commit.`]);
+        expect.stringMatching(/^Background command finished: Run focused tests 測+ \(exit 0\)$/), 'Another agent: Plain note', `${parent === undefined ? 'Message' : 'From the launching agent'}: Stop after the first commit.`]);
       expect((await get(`${session}/turns/${turns[0].promptId}`)).prompt.text).toBe(opening);
       const mcp = await worker.fetch(memberPost(issued.token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_sessions', arguments: { project: 'proj_1', op: 'get', id: session } } }, '/mcp'), fixture.env);
       expect((await mcp.json() as any).result.structuredContent.result.turns.rows.map((turn: any) => turn.lead)).toEqual(turns.map((turn: any) => turn.lead));
@@ -239,7 +239,7 @@ test('each turn no person typed leads with what it was, from its own file read, 
       await captureDocumentTranscript(fixture.db, fixture.bucket, session, tx, JSON.stringify({ type: 'user', uuid: 'read-message-failed', timestamp: instant,
         message: { content: [{ type: 'tool_result', tool_use_id: 'read-message', is_error: true, content: 'Permission denied' }] } }) + '\n', now + 800_000, new TextEncoder().encode(lines).byteLength, 'claude-code', 'proj_1');
       await publish(now + 1_500_000);
-      expect((await get(`${session}/turns?origins=system`)).rows.at(-1).lead).toBe('System: Your message is in /work/message.md. Read that whole file now.');
+      expect((await get(`${session}/turns?origins=agent_dispatch`)).rows.at(-1).lead).toBe('Another agent: Your message is in /work/message.md. Read that whole file now.');
     }
     expect(turnLead({ promptId: 'p', origin: 'system', preview: '<task-notification> <task-id>b1</task-id> <tool-use-id>t', leadFacts: null }, { agent: null, launched: false, openingTurn: null })).toBe('System: task notification');
   } finally { fixture.sqlite.close(); }
@@ -326,19 +326,31 @@ test('typed Claude wrappers publish as system turns outside the person filter', 
 test('unrecognized harness wrappers preserve person counts and empty wrappers open no turn', async () => {
   const fixture = sqliteEnv();
   try {
+    const agentMessage = '<relay from="worker-2">Check the result</relay>';
+    const partial = agentMessage + ' then explain the tag';
     for (const [agent, people, turns, personEntries, wrappers] of [
       ['claude-code', 5, 7, 5, ['<bash-input>pwd</bash-input>', '<user-prompt-submit-hook>context</user-prompt-submit-hook>', '<scheduled-task>context</scheduled-task>', '<note/>']],
       ['codex', 2, 3, 2, ['<user_shell_command>pwd</user_shell_command>', '<turn_aborted>interrupted</turn_aborted>', '<note/>']],
-      ['codex', 1, 4, 1, ['<hc from="planner">Follow up</hc>', '<hc from="planner">Check again</hc>', '<hc from="planner">Finish</hc>']],
+      ['codex', 3, 4, 3, [agentMessage, partial]],
+      ['claude-code', 3, 4, 3, [agentMessage, partial]],
     ] as const) {
       const session = `${agent}-${people}`;
-      const texts = [...Array.from({ length: people }, (_, i) => `Person instruction ${i}`), ...wrappers];
+      const hasAgentMessage = wrappers.some(text => text === agentMessage);
+      const texts = [...Array.from({ length: people - Number(hasAgentMessage) }, (_, i) => `Person instruction ${i}`), ...wrappers];
       const records = agent === 'codex' ? texts.flatMap((text, i) => [row('event_msg', { type: 'task_started', turn_id: `task-${i}` }), message('user', text)])
-        : texts.map((text, i) => ({ type: 'user', uuid: `record-${i}`, promptId: `prompt-${i}`, timestamp: instant, message: { content: text } }));
+        : texts.map((text, i) => ({ type: 'user', uuid: `record-${i}`, promptId: `prompt-${i}`, timestamp: instant,
+          ...(hasAgentMessage ? { promptSource: text === agentMessage ? 'system' : 'typed' } : {}), message: { content: text } }));
       const env = await captureDocumentTranscript(fixture.db, fixture.bucket, session, `tx_${crypto.randomUUID().replaceAll('-', '')}`, records.map(record => JSON.stringify(record)).join('\n') + '\n', Date.now(), 0, agent, 'proj_1');
       await publishDocuments(env, Date.now() + HOUR, { calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
       const response = await worker.fetch(await asOwner(fixture.db, `/api/projects/proj_1/sessions/${session}`), { ...fixture.env, ...OWNER_ENV });
       expect(await response.json()).toMatchObject({ personTurns: people, turns, counts: { userPrompts: personEntries } });
+      if (hasAgentMessage) {
+        const get = async (suffix: string) => (await worker.fetch(await asOwner(fixture.db, `/api/projects/proj_1/sessions/${session}${suffix}`), { ...fixture.env, ...OWNER_ENV })).json() as Promise<any>;
+        const [sent] = (await get('/turns?origins=agent_dispatch')).rows;
+        expect((await get(`/turns/${sent.promptId}`)).prompt).toMatchObject({ origin: 'agent_dispatch',
+          text: 'Check the result', envelope: { name: 'relay', attributes: 'from="worker-2"' } });
+        expect((await get('/turns?origins=user')).rows.at(-1)).toMatchObject({ preview: partial, origin: 'user' });
+      }
     }
   } finally { fixture.sqlite.close(); }
 });

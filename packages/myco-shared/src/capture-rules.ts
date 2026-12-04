@@ -126,10 +126,12 @@ export function isEnclosingEnvelope(prompt: string): boolean {
   return ENCLOSING_ENVELOPE.test(prompt.trim());
 }
 
+const ENVELOPE_OPENING = /^<([A-Za-z_][\w.:-]*)(\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/;
+
 /** A complete outer element carries presentation metadata; its name and attributes assign no origin. */
 export function promptEnvelope(prompt: string): { text: string; envelope: { name: string; attributes: string } } | null {
   const body = prompt.trim();
-  const opening = /^<([A-Za-z][\w.-]*)(\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?\s*(\/?)>/.exec(body);
+  const opening = ENVELOPE_OPENING.exec(body);
   if (opening === null) return null;
   const [token, name, attributes = ''] = opening;
   if (token.endsWith('/>')) return token.length === body.length ? { text: '', envelope: { name: name!, attributes: attributes.replace(/\/\s*$/, '').trim() } } : null;
@@ -144,6 +146,26 @@ export function promptEnvelope(prompt: string): { text: string; envelope: { name
       ? { text: body.slice(token.length, next.index).trim(), envelope: { name: name!, attributes: attributes.trim() } } : null;
   }
   return null;
+}
+
+/** The sender named in an envelope's opening attributes. */
+export function envelopeSender(attributes: string): string | undefined {
+  const assignments = /(?:^|\s+)([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const [, name, doubleQuoted, singleQuoted] of attributes.matchAll(assignments)) {
+    if (name === 'from') return doubleQuoted ?? singleQuoted;
+  }
+  return undefined;
+}
+
+/** A clipped prompt preview can still hold its sender envelope's opening. */
+export function agentMessagePreview(preview: string, clipped: boolean): string {
+  const outer = promptEnvelope(preview);
+  if (outer !== null && envelopeSender(outer.envelope.attributes) !== undefined) return outer.text;
+  if (!clipped) return preview;
+  const trimmed = preview.trimStart();
+  const opening = ENVELOPE_OPENING.exec(trimmed);
+  if (opening === null) return trimmed.startsWith('<') ? '' : preview;
+  return envelopeSender(opening[2] ?? '') === undefined ? preview : trimmed.slice(opening[0].length);
 }
 export interface UserPromptRuleContext {
   prompt: string;
@@ -168,6 +190,13 @@ export type SessionStartDecision =
   | { action: 'pass' }
   | { action: 'drop'; reason?: string };
 
+const AGENT_MESSAGE_RULE: CaptureRule = {
+  event: 'user_prompt', scope: 'any_agent', when: { prompt_envelope_has_sender: true },
+  action: 'classify', set_origin: 'agent_dispatch', trim: true,
+};
+const unknownEnvelopeRule = (rule: CaptureRule) => rule.when.prompt_is_enclosing_envelope === true
+  && Object.keys(rule.when).length === 1;
+
 export function evaluatePromptRules(bundles: readonly RuleSource[], detectedAgent: string, ctx: UserPromptRuleContext): UserPromptDecision {
   const rule = matchingPromptRule(bundles, detectedAgent, ctx);
   if (rule === undefined) return { action: 'pass', prompt: ctx.prompt };
@@ -175,19 +204,26 @@ export function evaluatePromptRules(bundles: readonly RuleSource[], detectedAgen
   return decision.action === 'drop' || rule.opens_turn === undefined ? decision : { ...decision, opensTurn: rule.opens_turn };
 }
 
-/** An envelope no harness rule recognizes carries no evidence of human authorship. */
-export function isUnrecognizedPromptEnvelope(bundles: readonly RuleSource[], detectedAgent: string, ctx: UserPromptRuleContext): boolean {
+/** What the envelope itself establishes about the record's origin. */
+export function recordedEnvelopeOrigin(bundles: readonly RuleSource[], detectedAgent: string, ctx: UserPromptRuleContext): 'agent_dispatch' | 'system' | undefined {
   const rule = matchingPromptRule(bundles, detectedAgent, ctx);
-  return rule === undefined ? isEnclosingEnvelope(ctx.prompt)
-    : rule.when.prompt_is_enclosing_envelope === true && rule.action === 'classify' && rule.set_origin === 'system';
+  if (rule?.set_origin === 'agent_dispatch') return 'agent_dispatch';
+  if (rule === undefined ? isEnclosingEnvelope(ctx.prompt)
+    : rule.set_origin === 'system' && (unknownEnvelopeRule(rule)
+      || (rule.when.prompt_envelope_tag_in !== undefined && whenMatches(AGENT_MESSAGE_RULE, ctx)))) return 'system';
+  return undefined;
 }
 
 function matchingPromptRule(bundles: readonly RuleSource[], detectedAgent: string, ctx: UserPromptRuleContext): CaptureRule | undefined {
+  let unknownEnvelope: CaptureRule | undefined;
   for (const bundle of bundles) {
-    const rule = bundle.rules.find(rule => rule.event === 'user_prompt' && scopePermits(rule, bundle.name, detectedAgent) && whenMatches(rule, ctx));
-    if (rule !== undefined) return rule;
+    for (const rule of bundle.rules) {
+      if (rule.event !== 'user_prompt' || !scopePermits(rule, bundle.name, detectedAgent) || !whenMatches(rule, ctx)) continue;
+      if (!unknownEnvelopeRule(rule)) return rule;
+      unknownEnvelope ??= rule;
+    }
   }
-  return undefined;
+  return whenMatches(AGENT_MESSAGE_RULE, ctx) ? AGENT_MESSAGE_RULE : unknownEnvelope;
 }
 
 export function evaluateStartRules(bundles: readonly RuleSource[], detectedAgent: string, ctx: SessionStartRuleContext): SessionStartDecision {
@@ -217,6 +253,7 @@ function whenMatches(rule: CaptureRule, ctx: UserPromptRuleContext): boolean {
     transcript_meta_field_equals,
     record_field_equals,
     prompt_envelope_tag_in,
+    prompt_envelope_has_sender,
     prompt_is_enclosing_envelope,
   } = rule.when;
   const hasAnyCondition =
@@ -227,6 +264,7 @@ function whenMatches(rule: CaptureRule, ctx: UserPromptRuleContext): boolean {
     transcript_meta_field_equals !== undefined ||
     record_field_equals !== undefined ||
     prompt_envelope_tag_in !== undefined ||
+    prompt_envelope_has_sender !== undefined ||
     prompt_is_enclosing_envelope !== undefined;
   if (!hasAnyCondition) return false;
 
@@ -263,6 +301,11 @@ function whenMatches(rule: CaptureRule, ctx: UserPromptRuleContext): boolean {
   }
   if (prompt_is_enclosing_envelope !== undefined) {
     if (prompt_is_enclosing_envelope !== isEnclosingEnvelope(ctx.prompt)) return false;
+  }
+  if (prompt_envelope_has_sender !== undefined) {
+    const outer = ctx.prompt.trimStart().startsWith('<') ? promptEnvelope(ctx.prompt) : null;
+    const hasSender = outer !== null && envelopeSender(outer.envelope.attributes) !== undefined;
+    if (prompt_envelope_has_sender !== hasSender) return false;
   }
 
   return true;

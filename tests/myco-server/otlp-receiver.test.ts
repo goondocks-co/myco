@@ -21,7 +21,8 @@ import {
   TELEMETRY_TEXT_BYTES,
 } from '@myco-server-worker/core/telemetry-policy.js';
 import { lineage_sessionLineage } from '@myco-server-worker/read/catalog/lineage.js';
-import { uuid, publishFixture } from './helpers/fixtures.js';
+import { uuid, publishFixture, memberPost } from './helpers/fixtures.js';
+import { issueMemberToken } from './helpers/member-token.js';
 import { ownerCookie, seedMemberRoleAccount, MEMBER_SUB } from './helpers/owner.js';
 import {
   telemetryAttribute,
@@ -260,6 +261,33 @@ describe('OpenTelemetry receiver', () => {
     expect(turns.rows).toMatchObject([{ origin: 'user' }]);
     expect(detail.prompt.origin).toBe('user');
     f.e.sqlite.close();
+  });
+  it('agrees on the opening speaker across the session page and myco_sessions until two parents are reported', async () => {
+    const f = await fixture();
+    try {
+      for (const id of ['lead', 'other-lead', 'worker']) await f.start(id);
+      await f.capture('worker', 'prompt', { promptId: uuid(221), text: 'Read the task', origin: 'user' });
+      await publishFixture(f.e, NOW);
+      const issued = await issueMemberToken(f.e.db, { memberId: 'mem_machine_1', machineId: 'machine' }, NOW);
+      const base = '/api/projects/proj_1/sessions/worker';
+      const read = async (parent: string | null, personTurns: number, origin: string) => {
+        expect(await (await f.owner(base)).json()).toMatchObject({ personTurns, session: { launchParentSessionId: parent } });
+        expect(await (await f.owner(base + '/turns?origins=user,agent_dispatch')).json()).toMatchObject({ rows: [{ origin }] });
+        const response = await f.server.handleRequest(memberPost(issued.token, { jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'myco_sessions', arguments: { project: 'proj_1', op: 'get', id: 'worker' } } }, '/mcp'), f.env);
+        expect(await response.json()).toMatchObject({ result: { structuredContent: { result: {
+          launch_parent_session_id: parent, personTurns, turns: { rows: [{ origin }] },
+        } } } });
+      };
+      expect((await f.send(telemetryTrace('lead', 'worker'))).status).toBe(200);
+      await reconcileTelemetry(f.e.db, NOW);
+      await read('lead', 0, 'agent_dispatch');
+      const { key } = await (await f.owner('/api/telemetry/keys', { label: 'second sender' })).json() as { key: string };
+      expect((await f.send(telemetryTrace('other-lead', 'worker'), '/v1/traces', { authorization: `Bearer ${key}` })).status).toBe(200);
+      await reconcileTelemetry(f.e.db, NOW);
+      await read(null, 1, 'user');
+      expect(await (await f.owner(base + '/lineage')).json()).toMatchObject({ edges: [], reports: [{ parentId: 'lead' }, { parentId: 'other-lead' }] });
+    } finally { f.e.sqlite.close(); }
   });
   it('upgrades stored inferred facts away while retaining exact reports', async () => {
     const sqlite = schemaSqlite({ through: LAST_TELEMETRY });

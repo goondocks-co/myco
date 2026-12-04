@@ -230,15 +230,15 @@ describe('claude-v2 ownership', () => {
     }
   });
 
-  it('keeps an invented future shape as a counted sibling, with the person\'s prompt and its replies intact', async () => {
+  it('attributes a sender envelope on a reused key to another agent and keeps both replies with their prompts', async () => {
     const events = await parse([
       user('p1', 'P', 'review the window', human), reply('a1', 'looking'),
       user('f1', 'P', '<handoff-note from="x">carry on</handoff-note>'), reply('a2', 'carrying on'),
     ]);
     const prompts = events.filter((e) => e.kind === 'prompt');
-    expect(prompts.map((p) => [p.payload.claim, p.payload.promptKind, p.payload.text])).toEqual([
-      ['owner', 'user_prompt', 'review the window'],
-      ['sibling', 'unrecognized', '<handoff-note from="x">carry on</handoff-note>'],
+    expect(prompts.map((p) => [p.payload.origin, p.payload.text])).toEqual([
+      ['user', 'review the window'],
+      ['agent_dispatch', '<handoff-note from="x">carry on</handoff-note>'],
     ]);
     expect(repliesTo(events)).toEqual([prompts[0]!.payload.promptId, prompts[1]!.payload.promptId]);
   });

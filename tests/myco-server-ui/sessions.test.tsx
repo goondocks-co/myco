@@ -722,10 +722,10 @@ describe('the session reading page', () => {
     server(routes({ '/api/projects/x/sessions/s1/activity': () => fail ? new Response(null, { status: 503 }) : activityPage([]) }));
     mount('/p/x/sessions/s1?tab=activity');
     const alert = await screen.findByRole('alert');
-    expect(screen.queryByText('No agent activity was recorded in this session.')).toBeNull();
+    expect(screen.queryByText(/^No child sessions or continuations/)).toBeNull();
     fail = false;
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('No agent activity was recorded in this session.')).toBeTruthy();
+    expect(await screen.findByText('No child sessions or continuations are listed here. Open a turn in Conversation to see its sub-agent tool calls.')).toBeTruthy();
   });
 
   it('says what came of the session: how many spores, one link from their tab, and each run with whether the Deployment holds a record of its reading', async () => {
@@ -2400,7 +2400,7 @@ it('keeps incomplete evidence invisible and unwraps an invoked turn envelope onc
     '/api/projects/x/sessions/s1': () => Response.json(answer),
     '/api/projects/x/sessions/s1/turns': () => page([turn({ origin: 'agent_dispatch' })]),
     [`/api/projects/x/sessions/s1/turns/${P1}`]: () => Response.json({
-      prompt: { promptId: P1, origin: 'agent_dispatch', text: '<a>nested</a>', envelope: { name: 'a', attributes: '' }, blobKey: null, parentPromptId: null, createdAt: NOW - 3000 },
+      prompt: { promptId: P1, origin: 'agent_dispatch', text: '<a>nested</a>', envelope: { name: 'relay', attributes: 'from="worker-2"' }, blobKey: null, parentPromptId: null, createdAt: NOW - 3000 },
       card: null, responses: [], plans: [], attachments: [], children: [], injection: null, answers: [], metrics: { tools: [], durationMs: null, tokens: null },
       tools: { complete: true, evidenceReady: false, total: 1, nested: 1, reportedErrors: 1, failed: 0, byTool: [{ toolName: 'exec', count: 1 }], failures: [], files: [], filesNamed: 0, myco: [] },
     }),
@@ -2408,8 +2408,9 @@ it('keeps incomplete evidence invisible and unwraps an invoked turn envelope onc
   mount('/p/x/sessions/s1');
   const opened = await screen.findByTestId(`turn-${P1}`);
   expect(await within(opened).findByText('<a>nested</a>', { exact: true })).toBeTruthy();
-  expect(within(opened).getAllByText('a', { exact: true })).toHaveLength(1);
+  expect(within(opened).getByText('From worker-2')).toBeTruthy();
   expect(within(opened).getByText('Another agent')).toBeTruthy();
+  expect(document.querySelector('[data-session-counts]')!.textContent).toContain('0 from you');
   expect(within(opened).getByText('Nested calls and reported errors are not visible for this stored turn.')).toBeTruthy();
   expect(within(opened).queryByText(/calls? reported an error/)).toBeNull();
   expect(document.querySelector('[data-session-counts]')!.textContent).not.toContain('1 nested call');
