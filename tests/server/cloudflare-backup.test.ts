@@ -1,6 +1,6 @@
 import { R2_FIXTURE_KEY, signedFixtureR2 } from './helpers/r2.js';
 import { installStorageReadKey } from '@myco/server/storage-read-key.js';
-import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
+import { BACKUP_COPY_STOPPED_NOTICE, HOSTED_BACKUP_CONTINUE_NOTICE, HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
 import { describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
@@ -231,7 +231,8 @@ it('reconstructs FTS and triggers, preserves sequence high-water and exact value
     f.downloadFails(true);
     const reports: string[] = [];
     await expect(f.backup({ report: line => reports.push(line) })).rejects.toThrow('HTTP 503');
-    expect(reports).toContain('Each hosted backup pauses database requests while it exports the database: the dashboard and tools cannot read or save data, capture waits on members’ machines for later delivery, and larger databases take longer.');
+    expect(reports).toContain(BACKUP_COPY_STOPPED_NOTICE);
+    expect(reports.filter(line => line === HOSTED_BACKUP_PAUSE_NOTICE)).toHaveLength(1);
     expect(JSON.parse(fs.readFileSync(path.join(f.destination, 'recovery.json'), 'utf8')).status).toBe('content');
     f.downloadFails(false);
     expect(reports.filter(line => line.includes('myco server storage-key --target cloudflare'))).toHaveLength(1);
@@ -247,7 +248,9 @@ it('reconstructs FTS and triggers, preserves sequence high-water and exact value
       report: line => reports.push(line), fetch,
       storageKeyPrompt: { isTTY: true, confirm: async () => { reports.push('Confirmed'); return true; }, readKey: async () => R2_FIXTURE_KEY },
     })).rejects.toThrow('myco server storage-key --target cloudflare');
-    expect(reports.indexOf('Confirmed')).toBeLessThan(reports.lastIndexOf(HOSTED_BACKUP_PAUSE_NOTICE));
+    // The database copy is held, so the continued run asks for the key and announces no pause.
+    expect(reports.indexOf('Confirmed')).toBeLessThan(reports.indexOf(HOSTED_BACKUP_CONTINUE_NOTICE));
+    expect(reports.filter(line => line === HOSTED_BACKUP_PAUSE_NOTICE)).toHaveLength(1);
     expect(JSON.parse(fs.readFileSync(path.join(f.destination, 'recovery.json'), 'utf8')).status).toBe('content');
     const result = await f.backup({ fetch });
     expect(signedReads.sort()).toEqual([f.blobSource, f.backupKey].sort());

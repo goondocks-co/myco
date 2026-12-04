@@ -1,5 +1,5 @@
 import { eventPayloadFieldSql, isArchivedEventMetadata } from '@myco-server-worker/db/document-tables.js';
-import { RETIRED_BACKUP_TABLES, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
+import { BACKUP_COPY_STOPPED_NOTICE, RETIRED_BACKUP_TABLES, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -280,6 +280,12 @@ function readManifest(root: string): RecoveryManifest | null {
     throw new Error(`${STAGING_FORMAT} is a staging, not a recovery artifact; materialize it first with \`myco server materialize --from <staging> --to <dir>\``);
   }
   return manifestSchema.parse(held);
+}
+
+/** Whether a backup destination already holds its database copy, so a run into it captures no snapshot. */
+export function recoveryDatabaseHeld(destination: string): boolean {
+  const status = readManifest(path.resolve(destination))?.status;
+  return status === 'content' || status === 'complete';
 }
 
 /** Conservative snapshot acceptance boundary at the edge of the JSON safe-integer range. */
@@ -1109,15 +1115,20 @@ async function writeRecoveryBundle(
       const progressNow = adapter.progressNow ?? (() => performance.now());
       const copyProgress = (label: string, total: number) => complete ? undefined
         : (processed: number) => report(`Copying ${label} ${processed} of ${total}`);
-      await copyRecoveryContent(registeredObjects(db), snapshot.blobCount, copyObject,
-        copyProgress('blob', snapshot.blobCount), progressNow, readConcurrency);
+      /** A copy that stops leaves a destination the same command continues; its operator is told so where it stops. */
+      const continuable = (copy: Promise<void>): Promise<void> => copy.catch((error: unknown) => {
+        if (!complete) report(BACKUP_COPY_STOPPED_NOTICE);
+        throw error;
+      });
+      await continuable(copyRecoveryContent(registeredObjects(db), snapshot.blobCount, copyObject,
+        copyProgress('blob', snapshot.blobCount), progressNow, readConcurrency));
       await verifyCopiedBundleEntries(db,store);
       if (manifest.format === 'myco-recovery/2' && receipts !== null) {
         const catalogued = manifest;
         const omissions = new Map(recoveryOmissions(expected, new Set(receipts.keys()), catalogued.uncopiedObjects, complete)
           .map(omission => [omission.key, omission]));
         const label = backups.length === objects.length ? 'catalogued backup' : 'stored object';
-        await copyRecoveryContent(objects, objects.length, async object => {
+        await continuable(copyRecoveryContent(objects, objects.length, async object => {
           const omitted = omissions.get(object.key);
           if (omitted !== undefined) {
             if (seed === undefined) report(reportRecoveryOmission(omitted));
@@ -1141,7 +1152,7 @@ async function writeRecoveryBundle(
             recordMissingRecoveryObject(omission);
             report(reportRecoveryOmission(omission));
           }
-        }, copyProgress(label, objects.length), progressNow, readConcurrency);
+        }, copyProgress(label, objects.length), progressNow, readConcurrency));
         manifest = { ...catalogued, uncopiedObjects: complete && catalogued.uncopiedObjects === undefined && omissions.size === 0
           ? undefined : [...omissions.values()] };
 

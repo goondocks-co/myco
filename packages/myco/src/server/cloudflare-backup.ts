@@ -1,7 +1,7 @@
 import { FAILED_RESTORE_UPLOAD_SQL } from '@myco-server-worker/db/recovery/restore-jobs.js';
 import type { CommandRunner } from './runner.js';
 import fs from 'node:fs';
-import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
+import { HOSTED_BACKUP_CONTINUE_NOTICE, HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
 import { D1ExportStartBudget, exportD1, exportResultPath, queryD1, queryD1Answer, releaseD1Export, releaseKeptD1Export, settleD1Export, type D1ExportOptions } from './cloudflare-d1-export.js';
 import path from 'node:path';
 import { z } from 'zod';
@@ -15,7 +15,7 @@ import { HOSTED_RECOVERY_CREDENTIAL_NAMES } from '@myco-server-worker/core/recov
 import { recoveryHoldOf, recoveryHoldSql } from '@myco-server-worker/db/recovery/holds.js';
 import { recoveryConfigurationOf } from './cloudflare-resources.js';
 import {
-  CaptureRefusedBeforeSnapshot, createRecoveryBundle, MissingRecoverySourceObject, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
+  CaptureRefusedBeforeSnapshot, createRecoveryBundle, MissingRecoverySourceObject, recoveryDatabaseHeld, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
 } from './recovery-bundle.js';
 import { assertRecoverableSchema, buildSnapshotDatabase, exportedTables } from './recovery-snapshot.js';
 import { schemaObjects, SCHEMA_QUERY } from './recovery-schema.js';
@@ -119,7 +119,7 @@ export async function backupCloudflareDeployment(
   if (record === null) throw new Error(missingDeploymentRecordMessage(options.mycoHome));
   if (record.accountId !== options.accountId) throw new Error('backup account does not match the Cloudflare Deployment record');
   const storageKey = await backupStorageReadKey(record, options);
-  options.report?.(HOSTED_BACKUP_PAUSE_NOTICE);
+  options.report?.(recoveryDatabaseHeld(options.destination) ? HOSTED_BACKUP_CONTINUE_NOTICE : HOSTED_BACKUP_PAUSE_NOTICE);
   // One capture of the record names the export, renders its config and is what the artifact records.
   const config = renderDeployConfig(record, deploymentRecordPath(options.mycoHome));
   const recorded = recordedConfiguration(record);
