@@ -6,14 +6,13 @@ import type { SetupDeps } from '@myco/setup/steps.js';
 import type { CommandRunner, CommandResult } from '@myco/server/runner.js';
 import { createBunHandler, type BunHandler } from '@myco-server-worker/entry/bun.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
 import { OAUTH_STATE_COOKIE } from '@myco-server-worker/auth/owner/github.js';
 import { SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
 import { peekLocalPaths, readLocalSecrets } from '@myco/server/local.js';
 import { defaultSpec } from '@myco/server/service.js';
 import { nativeServicePlatform } from '../../helpers/native-service-platform.js';
 import { sqliteEnv } from '../../myco-server/helpers/fixtures.js';
-import { sqliteD1 } from '../../myco-server/helpers/d1.js';
+import { schemaSqlite } from '../../myco-server/helpers/schema-image.js';
 import { fakeGitHub } from './github.js';
 import { VECTOR_INDEX_DIMENSIONS, VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 
@@ -42,9 +41,7 @@ export function ownerDeployment(root: string, home: string, target: 'cloudflare'
   const buckets = new Set<string>(saved?.buckets ?? []);
   const storeSecrets = new Set<string>(saved?.storeSecrets ?? []);
   const sqlite = new Database(path.join(root, 'fake-cloudflare.sqlite'));
-  const fixture = sqliteEnv();
-  fixture.env.MYCO_DB = sqliteD1(sqlite);
-  fixture.sqlite.close();
+  const fixture = sqliteEnv({ sqlite });
   const server = createServer({ now: Date.now, sourceOf: () => '192.0.2.30', fetchImpl: github.fetchImpl });
   let handler: BunHandler | undefined;
   let cookie: string | undefined;
@@ -78,7 +75,7 @@ export function ownerDeployment(root: string, home: string, target: 'cloudflare'
       const sql = args[args.indexOf('--command') + 1];
       return answer(JSON.stringify([{ success: true, results: sqlite.query(sql).all() }]));
     }
-    if (flat.startsWith('d1 migrations apply ')) { for (const file of renderMigrationFiles()) sqlite.exec(file.sql); return answer(); }
+    if (flat.startsWith('d1 migrations apply ')) { const schema = schemaSqlite(); try { schema.query('VACUUM INTO ?').run(sqlite.filename); } finally { schema.close(); } return answer(); }
     if (flat.startsWith('r2 bucket list')) return answer(JSON.stringify({ buckets: [...buckets].map(name => ({ name })) }));
     if (flat.startsWith('r2 bucket create ')) {
       const name = args[args.indexOf('create') + 1];
