@@ -55,6 +55,7 @@ const ALLOWLIST: readonly string[] = [
   'packages/myco-shared/src/recall.ts',
   'packages/myco-shared/src/capture-rules.ts',
   'packages/myco-shared/src/antigravity-parser.ts',
+  'packages/myco-shared/src/cursor-parser.ts',
   // The harness `any_agent` capture rules also apply to, generated from the manifests: data only.
   'packages/myco-shared/src/any-agent-rules.generated.ts',
   'packages/myco-shared/src/dot-path.ts',

@@ -33,7 +33,7 @@ export async function main(opts: HookMainOptions = {}) {
     // Delivered once the Deployment's block was: a delegation told its Project alone is served the block if it starts again.
     return {
       events: hookShipsSubagentStarts(run.agent) ? [subagentStartEvent(run.ctx, run.input, {
-        parentPromptId: transcriptWritesTurnRows(run.agent) ? hookPromptIdentity(run, 'subagent')?.renderedIn : state.promptId,
+        parentPromptId: transcriptWritesTurnRows(run.agent) ? hookPromptIdentity(run, 'subagent', state)?.renderedIn : state.promptId,
       })] : [],
       response: served === undefined ? undefined : { additionalContext: served.text },
       ask: due ? ask : undefined,

@@ -89,8 +89,8 @@ export interface SymbiontAdapter {
   /** The native tool call key carried by a tool hook. */
   toolCallKeyForHook?(raw: Record<string, unknown>): string | undefined;
 
-  /** Native records newest first, naming the canonical prompt of a hook. */
-  promptForHook?(records: Iterable<{ value: Record<string, unknown>; offset: number }>, input: { sessionId: string; raw: Record<string, unknown>; kind: 'tool' | 'subagent' }): PromptIdRequest | undefined;
+  /** Native records newest first, naming the canonical prompt of a hook; `transcriptId` is the id this machine ships the transcript under. */
+  promptForHook?(records: Iterable<{ value: Record<string, unknown>; offset: number }>, input: { sessionId: string; raw: Record<string, unknown>; kind: 'tool' | 'subagent'; transcriptId?: string }): PromptIdRequest | undefined;
 
 }
 

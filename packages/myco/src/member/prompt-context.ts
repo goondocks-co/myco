@@ -1,6 +1,8 @@
 import { canonicalPromptId, PROMPT_SCHEME_FEATURE, type PromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 import { SymbiontRegistry } from '../symbionts/registry.js';
 import { assertMemberTranscriptDestination } from './transcript-routing.js';
+import { transcriptPointerFor } from './transcript.js';
+import { getMachineId } from '../machine-id.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { terminalText } from '../utils/terminal-text.js';
@@ -9,7 +11,7 @@ import { canStartRequest, subRequestBudget, type HookBudget } from './budget.js'
 import { featureAdvertised, type ContextAskRequest } from './context-cache.js';
 import type { HookRun, HookClaim } from './capture.js';
 import type { HookResponse } from '../hooks/response.js';
-import { readSessionState, updateSessionState, sessionStatePath, type SessionState } from './session-state.js';
+import { pointersOf, readSessionState, updateSessionState, sessionStatePath, type SessionState } from './session-state.js';
 import { ServerClient, withinRequestDeadline } from './transport.js';
 import { requestPromptContext, promptRequestsBackedOff, type PromptAnswer } from './prompt-request.js';
 import { watchingFeatures } from './prefetch.js';
@@ -138,7 +140,7 @@ function consumePromptRecall(run: PromptRenderRun, state: SessionState, options:
     held.stage = 'delivered';
     const answer = held.answer;
     const ask = held.request;
-    const rendered = ask.promptId === undefined && options.delivery === 'tool' ? hookPromptIdentity(run, 'tool') : undefined;
+    const rendered = ask.promptId === undefined && options.delivery === 'tool' ? hookPromptIdentity(run, 'tool', state) : undefined;
     const toolCallKey = rendered === undefined && ask.promptId === undefined && options.delivery === 'tool'
       ? new SymbiontRegistry().getAdapter(run.agent)?.toolCallKeyForHook?.(run.input.raw) : undefined;
     const events = ask.identity !== undefined && answer.context.length > 0
@@ -197,7 +199,7 @@ function* recentRecords(file: string): Generator<{ value: Record<string, unknown
 }
 
 /** Resolve a native source link; a failed lookup leaves capture and memory delivery unscoped. */
-export function hookPromptIdentity(run: PromptRenderRun, kind: 'tool' | 'subagent'): { renderedIn: string; renderedScheme: PromptIdScheme } | undefined {
+export function hookPromptIdentity(run: PromptRenderRun, kind: 'tool' | 'subagent', state: SessionState): { renderedIn: string; renderedScheme: PromptIdScheme } | undefined {
   try {
     if (!featureAdvertised(run.credential, run.spool.mycoHome, PROMPT_SCHEME_FEATURE)) return undefined;
     const adapter = new SymbiontRegistry().getAdapter(run.agent);
@@ -205,7 +207,9 @@ export function hookPromptIdentity(run: PromptRenderRun, kind: 'tool' | 'subagen
     const transcript = run.input.transcriptPath ?? adapter.findTranscript(run.sessionId);
     if (transcript === null || transcript === undefined) return undefined;
     assertMemberTranscriptDestination(transcript, run.credential, run.spool.mycoHome);
-    const request = adapter.promptForHook(recentRecords(transcript), { sessionId: run.sessionId, raw: run.input.raw, kind });
+    // The id this machine ships the transcript under: its held pointer's, or the one its first shipment will mint.
+    const transcriptId = transcriptPointerFor(transcript, getMachineId(), pointersOf(state).find(pointer => pointer.path === transcript))?.transcriptId;
+    const request = adapter.promptForHook(recentRecords(transcript), { sessionId: run.sessionId, raw: run.input.raw, kind, transcriptId });
     return request === undefined ? undefined : { renderedIn: canonicalPromptId(deriveId, request), renderedScheme: request.scheme };
   } catch (error) {
     process.stderr.write(`[myco] prompt link unavailable: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);

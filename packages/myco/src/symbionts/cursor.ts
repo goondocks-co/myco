@@ -3,6 +3,7 @@ import type { TranscriptTurn, TranscriptImage } from './adapter.js';
 import { mimeTypeForExtension, parseJsonlTurns } from './adapter.js';
 import { PROMPT_PREVIEW_CHARS } from '../constants.js';
 import { findTranscriptFor } from './transcript-discovery.js';
+import { cursorLinePrompt } from '@goondocks/myco-shared/cursor-parser';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -46,6 +47,18 @@ export const cursorAdapter: SymbiontAdapter = {
   },
 
   findTranscript: (sessionId) => findTranscriptFor('cursor', sessionId),
+
+  /**
+   * A hook's prompt is the newest line the Deployment's parser reads as one, named as a newly published transcript
+   * names it: by the transcript's id and the line's position.
+   */
+  promptForHook(records, { sessionId, transcriptId }) {
+    if (transcriptId === undefined) return undefined;
+    for (const { value, offset } of records) {
+      if (cursorLinePrompt(value) !== '') return { scheme: 'offset-v2', namespace: 'cursor-prompt', sessionId, transcriptId, offset };
+    }
+    return undefined;
+  },
 
   parseTurns(content: string): TranscriptTurn[] {
     // Detect format: JSONL (starts with '{') or plain text (starts with 'user:')

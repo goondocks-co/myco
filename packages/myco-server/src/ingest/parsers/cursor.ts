@@ -27,7 +27,7 @@ import {
 /** The line that closes a turn. */
 const TURN_ENDED = 'turn_ended';
 
-import { cursorPromptText } from '@goondocks/myco-shared/prompt-text';
+import { cursorLinePrompt } from '@goondocks/myco-shared/cursor-parser';
 export { cursorPromptText as promptTextOf } from '@goondocks/myco-shared/prompt-text';
 
 const REDACTED = /[ \t]*\[REDACTED\][ \t]*/g;
@@ -83,7 +83,7 @@ export const cursorParser: TranscriptParser = {
       if (role !== 'user' && role !== 'assistant') continue;
       const message = isBlock(value.message) ? value.message : undefined;
       const raw = textOf(message?.content);
-      const text = role === 'user' ? cursorPromptText(raw) : responseTextOf(raw);
+      const text = role === 'user' ? cursorLinePrompt(value) : responseTextOf(raw);
       if (text === '') continue;
       const createdAt = lineTime(value, now, undatedAt);
 
