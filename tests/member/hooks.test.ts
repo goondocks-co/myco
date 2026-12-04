@@ -725,15 +725,16 @@ describe('member hooks through the worker: cursor', () => {
     await cursor('post-tool-use', { hook_event_name: 'postToolUse', tool_name: 'Read', tool_input: { file_path: '/repo/a.ts' }, tool_output: 'contents' });
     await cursor('post-tool-use-failure', { hook_event_name: 'postToolUseFailure', tool_name: 'Shell', tool_input: { command: 'false' }, error: 'exit 1' });
     expect(rig.rows("events WHERE kind IN ('tool.use','tool.failure')")).toBe(2);
-    expect(rig.env.sqlite.query("SELECT json_extract(payload,'$.resultReason') AS result_reason,json_extract(payload,'$.promptId') AS prompt_id FROM events WHERE kind='tool.failure'").get()).toEqual({ result_reason: 'reported', prompt_id: null });
-    // No prompt hook ran, and the parse derives its own prompt ids, so the calls name no turn.
-    expect((rig.env.sqlite.query(`SELECT json_extract(payload,'$.promptId') AS prompt_id FROM events WHERE kind IN ('tool.use','tool.failure')`).all() as Array<{ prompt_id: string | null }>).every((r) => r.prompt_id === null)).toBe(true);
+    expect(rig.env.sqlite.query("SELECT json_extract(payload,'$.resultReason') AS result_reason FROM events WHERE kind='tool.failure'").get()).toEqual({ result_reason: 'reported' });
     await cursor('stop', { hook_event_name: 'stop', last_assistant_message: 'Nothing was modified.' });
     expect(rig.rows("events WHERE kind='response'")).toBe(0);
     await parseAll();
     expect((await texts('prompt'))).toEqual(['List the files in this directory and say how many there are. Do not modify anything.']);
     expect((await texts('reply'))).toHaveLength(1);
     expect((await texts('reply')).some((text) => text.endsWith('Nothing was modified.'))).toBe(true);
+    // Each call names the prompt the parse derives from the same transcript line, so it lands on that turn.
+    const records = await readFixtureRecords(rig.env.serverEnv, 'proj_1');
+    expect(records.filter(row => row.k === 'tool').map(row => row.prompt_id)).toEqual(Array(2).fill(records.find(row => row.k === 'prompt')!.id));
     await cursor('session-end', { hook_event_name: 'sessionEnd' });
     expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'tool.use', 'tool.failure', 'session.end', 'session.end']);
     assertNoRetired();

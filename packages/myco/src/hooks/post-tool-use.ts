@@ -43,7 +43,7 @@ export async function main(opts: HookMainOptions = {}) {
     const shipsTools = hookShipsToolCalls(agent);
     // Hook-owned prompts use session state; transcript-owned prompts use a claimed turn or native source keys.
     const promptId = !transcriptWritesTurnRows(agent) ? state.promptId
-      : state.turn !== undefined && state.turn.id === input.promptKey ? state.turn.promptId : (shipsTools || planPaths.length > 0) ? hookPromptIdentity(run, 'tool')?.renderedIn : undefined;
+      : state.turn !== undefined && state.turn.id === input.promptKey ? state.turn.promptId : (shipsTools || planPaths.length > 0) ? hookPromptIdentity(run, 'tool', state)?.renderedIn : undefined;
     // The transcript already holds this call for a symbiont whose transcript carries tool calls.
     const events: OutboundEvent[] = shipsTools ? [toolCompletionEvent(ctx, input, { promptId })] : [];
     const served = HOOK_CONFIG[agent]?.capabilities.postToolUseInjection === true ? sessionBlock(run, state) : {};
