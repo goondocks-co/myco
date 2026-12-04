@@ -47,6 +47,16 @@ capture:
       exitCodeAt: payload.item.exit_code
       statusAt: payload.item.status
       failedStatus: failed
+    # A patch names its files as the keys of `changes`; each holds the change's type and diff.
+    - match: { type: event_msg, payload.type: item_completed, payload.item.type: FileChange }
+      key: payload.item.id
+      turnAt: payload.turn_id
+      name: apply_patch
+      inputAt: payload.item.changes
+      fileKeysAt: payload.item.changes
+      outputAt: payload.item.stdout
+      statusAt: payload.item.status
+      failedStatus: failed
     - match: { type: event_msg, payload.type: item_completed, payload.item.type: McpToolCall }
       key: payload.item.id
       turnAt: payload.turn_id
@@ -56,6 +66,12 @@ capture:
       outputAt: payload.item.result
       statusAt: payload.item.status
       failedStatus: failed
+    - match: { type: event_msg, payload.type: item_completed, payload.item.type: Extension, payload.item.kind: web.search }
+      key: payload.item.id
+      turnAt: payload.turn_id
+      name: web_search
+      inputAt: payload.item.action
+      outputAt: payload.item.results
   planDirs: []
   planTags:
     # Codex Plan Mode emits the approved plan as assistant text wrapped in
@@ -330,9 +346,9 @@ capabilities:
   # register the session, ship the transcript delta and inject, and write no
   # prompt or response row of their own. Tenancy travels as a tool parameter
   # over MCP.
+  # The rollout holds every call: direct calls as response items, and the commands, patches and MCP calls run inside
+  # one as completed items (`capture.completedTools`). PostToolUse ships no call of its own.
   turnRowSource: transcript
-  # PostToolUse supplies tool-call records absent from the parser's output.
-  transcriptFidelity: no_tool_results
   # No PreToolUse hook is wired: the Deployment parses the rollout and the
   # retained set injects at session start, prompt submit and subagent start.
   preToolUseInjection: false

@@ -532,10 +532,9 @@ describe('symbiont turn-row source', () => {
     }
   });
 
-  it('cursor and codex declare a transcript whose tool calls the parse cannot derive, and no manifest declares a tool transport', () => {
-    // Cursor's format carries no tool calls; Codex 0.153 carries them in shapes the parser does not read yet.
-    for (const name of ['antigravity', 'cursor', 'codex']) expect({ name, fidelity: capabilitiesOf(name).transcriptFidelity }).toEqual({ name, fidelity: 'no_tool_results' });
-    for (const name of ['claude-code', 'opencode', 'pi', 'cline', 'copilot', 'windsurf']) {
+  it('cursor and antigravity declare a transcript whose tool calls the parse cannot derive, and no manifest declares a tool transport', () => {
+    for (const name of ['antigravity', 'cursor']) expect({ name, fidelity: capabilitiesOf(name).transcriptFidelity }).toEqual({ name, fidelity: 'no_tool_results' });
+    for (const name of ['claude-code', 'codex', 'opencode', 'pi', 'cline', 'copilot', 'windsurf']) {
       expect({ name, fidelity: capabilitiesOf(name).transcriptFidelity }).toEqual({ name, fidelity: 'full' });
     }
     for (const file of fs.readdirSync(MANIFESTS_DIR)) expect(fs.readFileSync(path.join(MANIFESTS_DIR, file), 'utf-8')).not.toContain('toolTransport');

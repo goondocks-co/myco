@@ -443,7 +443,7 @@ export class DocumentBatch {
           this.counts.tool_calls += Number(placed.record.nested !== true) - Number(placed.held.nested !== true);
           this.counts.failed_tools += Number(placed.record.nested !== true && placed.record.success === 0) - Number(placed.held.nested !== true && placed.held.success === 0);
         }
-        if (record.k === 'tool') this.counts.myco_calls += Number(placed.record.nested !== true && recordMycoFields(placed.record).tool !== null) - Number(placed.held.nested !== true && recordMycoFields(placed.held).tool !== null);
+        if (record.k === 'tool') this.counts.myco_calls += Number(recordMycoFields(placed.record).tool !== null) - Number(recordMycoFields(placed.held).tool !== null);
         continue;
       }
       this.inserted.push([record.k, record.k === 'plan' ? planKeyOf(record) : record.id]);
@@ -473,10 +473,13 @@ export class DocumentBatch {
         if (!this.writer.plans.has(planKeyOf(record))) this.counts.plans += 1;
         this.writer.plans.add(planKeyOf(record));
       }
-      else if (record.nested !== true) {
-        this.counts.tool_calls += 1;
+      else {
+        // A call to Myco, or a file changed, is one wherever it ran; a call run inside another is not one of the model's own.
         if (recordMycoFields(record).tool !== null) this.counts.myco_calls += 1;
-        if (record.success === 0) this.counts.failed_tools += 1;
+        if (record.nested !== true) {
+          this.counts.tool_calls += 1;
+          if (record.success === 0) this.counts.failed_tools += 1;
+        }
       }
     }
     for (const owner of this.writer.touched) if (owner !== SESSION_OWNER) await this.writer.readTurnHead(owner);

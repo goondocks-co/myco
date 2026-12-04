@@ -194,7 +194,7 @@ describe('a Codex prompt, whose harness key names a turn', () => {
   const toolPrompts = (sessionId: string) => (rig.env.sqlite.query(`SELECT payload FROM events WHERE session_id = ? AND kind = 'tool.use' ORDER BY received_at, rowid`)
     .all(sessionId) as { payload: string }[]).map((r) => (JSON.parse(r.payload) as { promptId?: string }).promptId ?? null);
 
-  it('claims the opener for the first prompt of a turn, scopes a steering prompt, and names hook tool calls only until the turn is steered', async () => {
+  it('claims the opener for the first prompt of a turn and scopes a steering prompt; its tool hook ships no call, since the rollout holds them', async () => {
     const sessionId = '01a150c5-6b8f-7f61-acf3-4c7ea2c29481';
     const tx = rollout(sessionId);
     const served = serving('turn,project-name,prompt-identity,prompt-scheme');
@@ -218,7 +218,7 @@ describe('a Codex prompt, whose harness key names a turn', () => {
       { receiptId: '00000000-0000-4000-8000-000000000002', answerId: '00000000-0000-4000-8000-0000000000a2', renderedScopeReason: 'steering' },
       { receiptId: '00000000-0000-4000-8000-000000000003', answerId: '00000000-0000-4000-8000-0000000000a3', renderedIn: opener(sessionId, 't2'), renderedScheme: 'codex-turn-v1' },
     ]);
-    expect(toolPrompts(sessionId)).toEqual([opener(sessionId, 't1'), null]);
+    expect(toolPrompts(sessionId)).toEqual([]);
   });
 
   it('keeps a turn claimed in a joining repository\'s held capture once the repository joins: the same turn\'s next prompt steers it', async () => {
@@ -235,9 +235,7 @@ describe('a Codex prompt, whose harness key names a turn', () => {
     flushPending(held.rootKey, project, { mycoHome, now: Date.now() });
     expect(readSessionState(project.dir, sessionId).turn).toEqual({ id: 't1', promptId: opener(sessionId, 't1') });
     await runHook('user-prompt-submit', { ...common, hook_event_name: 'UserPromptSubmit', turn_id: 't1', prompt: 'steer it' }, hook);
-    await runHook('post-tool-use', { ...common, hook_event_name: 'PostToolUse', turn_id: 't1', tool_name: 'web_search', tool_use_id: 'call_1', tool_input: { q: 1 }, tool_response: 'ok' }, hook);
     expect(served.asked.map(({ promptId, scopeReason }) => ({ promptId, scopeReason }))).toEqual([{ promptId: undefined, scopeReason: 'steering' }]);
-    expect(toolPrompts(sessionId)).toEqual([null]);
   });
 
   it('keeps a held turn claim beside a joined spool\'s own legacy prompt id: the same turn\'s next prompt steers it', async () => {
@@ -288,9 +286,7 @@ describe('a Codex prompt, whose harness key names a turn', () => {
     const common = { session_id: sessionId, transcript_path: tx, cwd: '/repo' };
     await runHook('session-start', { ...common, hook_event_name: 'SessionStart' }, hook);
     await runHook('user-prompt-submit', { ...common, hook_event_name: 'UserPromptSubmit', turn_id: 't1', prompt: 'open the turn' }, hook);
-    await runHook('post-tool-use', { ...common, hook_event_name: 'PostToolUse', turn_id: 't1', tool_name: 'web_search', tool_use_id: 'call_1', tool_input: { q: 1 }, tool_response: 'ok' }, hook);
     expect(served.asked.map(({ promptId, scopeReason }) => ({ promptId, scopeReason }))).toEqual([{ promptId: undefined, scopeReason: 'transcript_only' }]);
-    expect(toolPrompts(sessionId)).toEqual([null]);
   });
 });
 

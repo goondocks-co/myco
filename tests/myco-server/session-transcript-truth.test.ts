@@ -38,6 +38,7 @@ const codex = [
   row('event_msg', { type: 'task_started', turn_id: 'turn-a' }), message('user', '<environment_context>Initial environment</environment_context>'), message('user', '<relay sender="planner">Read the task</relay>'), message('user', '<environment_context>Injected environment</environment_context>'),
   row('response_item', { type: 'custom_tool_call', call_id: 'wrapper', name: 'exec', input: 'tools.exec_command({cmd:"false"})' }),
   row('event_msg', { type: 'item_completed', turn_id: 'turn-a', item: { type: 'CommandExecution', id: 'command', command: 'false', status: 'failed', exit_code: 1, aggregated_output: 'command failed' } }),
+  row('event_msg', { type: 'item_completed', turn_id: 'turn-a', item: { type: 'FileChange', id: 'change', status: 'completed', stdout: 'Success', changes: { 'gamma.txt': { type: 'add', content: 'gamma' } } } }),
   row('response_item', { type: 'custom_tool_call_output', call_id: 'wrapper', output: [{ type: 'text', text: 'Script completed' }] }),
   row('response_item', { type: 'custom_tool_call', call_id: 'patch', name: 'apply_patch', input: '*** Begin Patch\n*** Add File: alpha.txt\n+alpha\n*** Add File: beta.txt\n+beta\n*** End Patch' }),
   row('response_item', { type: 'custom_tool_call_output', call_id: 'patch', output: 'Success' }), message('assistant', 'Added the files'),
@@ -66,7 +67,7 @@ const claude = [
 ].map(value => ({ ...value, timestamp: instant }));
 
 for (const [agent, records, calls, edits] of [
-  ['codex', codex, [2, 0], 2], ['claude-code', claude, [2, 3], 1],
+  ['codex', codex, [2, 0], 3], ['claude-code', claude, [2, 3], 1],
 ] as const) test(`${agent}: captured transcript publishes truthful session numbers and turn ownership`, async () => {
   const fixture = sqliteEnv();
   const now = Date.now();
@@ -97,8 +98,8 @@ for (const [agent, records, calls, edits] of [
       expect(mcp.result.structuredContent.result.counts).toEqual(header.counts);
       expect([mcp.result.structuredContent.result.turnCount, mcp.result.structuredContent.result.prompt_count]).toEqual([header.turns, header.promptEntries]);
       const turns = (await get(session, '/turns?origins=user,system,agent_dispatch,hook_injected,unknown')).rows;
-      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1], failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 0 : 3, plans: 0, attachments: 0 });
-      expect([header.turns, header.personTurns, header.reportedErrors, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, 1, agent === 'codex' ? 3 : 0]);
+      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1], failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 2 : 3, plans: 0, attachments: 0 });
+      expect([header.turns, header.personTurns, header.reportedErrors, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, 1, agent === 'codex' ? 4 : 0]);
       expect(header.filesEdited).toBe(edits);
       expect(header.observedFilesEdited).toBe(edits);
       expect(header.fileEdits).toEqual({ state: 'unknown', observed: edits });
@@ -115,7 +116,7 @@ for (const [agent, records, calls, edits] of [
       const inspected = await get(session, `/turns/${turns[1].promptId}`);
       expect(inspected.tools.mycoActivity).toEqual(searchAndGetActivity);
       expect((await get(session, '/turns?origins=user')).rows.length).toBe(agent === 'codex' ? 0 : parent === undefined ? 2 : 1);
-      expect((await get(session, '/files?kind=edited')).files.map((file: any) => file.path)).toEqual(agent === 'codex' ? ['alpha.txt', 'beta.txt'] : ['alpha.txt']);
+      expect((await get(session, '/files?kind=edited')).files.map((file: any) => file.path)).toEqual(agent === 'codex' ? ['alpha.txt', 'beta.txt', 'gamma.txt'] : ['alpha.txt']);
       const lineage = await get(session, '/lineage');
       expect(lineage.edges.map((edge: any) => [edge.kind, edge.parentId, edge.childId])).toEqual(parent === undefined ? [] : [['launched', parent, session]]);
     }

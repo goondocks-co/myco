@@ -1205,7 +1205,7 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
       "promptRecallToolDelivery": true,
       "promptSubmitInjection": true,
       "turnRowSource": "transcript",
-      "transcriptFidelity": "no_tool_results",
+      "transcriptFidelity": "full",
       "canopyReadTools": [
         {
           "tool": "Bash",

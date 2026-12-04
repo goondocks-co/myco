@@ -9,9 +9,9 @@ const TEMPLATES_DIR = path.join(import.meta.dirname, '../../../packages/myco/src
  * Codex's hook template wires the retained set and nothing beyond it: the
  * Deployment parses the rollout, so the hooks register the session, ship the
  * delta and inject. The one addition is read off the manifest rather than
- * assumed: a transcript the parser cannot derive tool calls from
- * (`transcriptFidelity: no_tool_results`) keeps `PostToolUse`, and a `full`
- * one must not, since the parse already writes the row. A PreToolUse or
+ * assumed: `PostToolUse` stays where a tool call is when late memory is
+ * delivered (`promptRecallToolDelivery`). It ships the rollout's delta and no
+ * call of its own, since the parse writes each call. A PreToolUse or
  * SubagentStop entry would spend a process per event for nothing either way.
  */
 describe('codex hooks.json template', () => {
@@ -19,9 +19,9 @@ describe('codex hooks.json template', () => {
   const tpl = JSON.parse(readFileSync(tplPath, 'utf8')) as Record<string, Array<{ hooks: Array<{ type: string; command: string; timeout?: number }> }>>;
 
   const manifest = loadManifests().find((m) => m.name === 'codex')!;
-  const toolCallHooks = manifest.capabilities?.transcriptFidelity === 'no_tool_results' ? ['PostToolUse'] : [];
+  const toolCallHooks = manifest.capabilities?.promptRecallToolDelivery ? ['PostToolUse'] : [];
 
-  it('registers exactly the retained lifecycle events, plus the tool-call hook where the manifest declares the parse cannot derive tool calls', () => {
+  it('registers exactly the retained lifecycle events, plus the tool-call hook where the manifest declares memory is delivered at a tool call', () => {
     expect(Object.keys(tpl).sort()).toEqual(['SessionStart', 'SessionEnd', 'Stop', 'SubagentStart', 'UserPromptSubmit', ...toolCallHooks].sort());
   });
 
