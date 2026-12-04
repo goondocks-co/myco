@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,19 +31,22 @@ try {
   if (realpathSync(hooksDir) !== path.join(realpathSync(commonDir), 'hooks')) {
     throw new Error('The hooks directory is a symlink. Install the fixture check through your hook manager.');
   }
-  const destination = path.join(hooksDir, 'pre-commit');
-  const source = readFileSync(path.join(root, 'scripts/hooks/pre-commit'), 'utf8').replace(/\r\n/g, '\n');
-  const existing = statIfPresent(destination);
-  if (existing) {
-    if (!existing.isFile() || readFileSync(destination, 'utf8') !== source) {
-      throw new Error('An existing pre-commit hook was preserved. Add `node --import tsx scripts/check-fixture-redaction.ts` to it.');
+  // Each hook this repository ships: the fixture check before a commit, the line gates before a push.
+  for (const name of readdirSync(path.join(root, 'scripts/hooks'))) {
+    const destination = path.join(hooksDir, name);
+    const source = readFileSync(path.join(root, 'scripts/hooks', name), 'utf8').replace(/\r\n/g, '\n');
+    const existing = statIfPresent(destination);
+    if (existing) {
+      if (!existing.isFile() || readFileSync(destination, 'utf8') !== source) {
+        throw new Error(`An existing ${name} hook was preserved. Add the commands of scripts/hooks/${name} to it.`);
+      }
+    } else {
+      writeFileSync(destination, source, { flag: 'wx', mode: 0o755 });
     }
-  } else {
-    writeFileSync(destination, source, { flag: 'wx', mode: 0o755 });
+    chmodSync(destination, 0o755);
+    console.log(`${name} hook installed.`);
   }
-  chmodSync(destination, 0o755);
-  console.log('Fixture redaction pre-commit hook installed.');
 } catch (error) {
-  console.error(`Fixture hook installation failed: ${error.message}`);
+  console.error(`Hook installation failed: ${error.message}`);
   process.exitCode = 1;
 }

@@ -64,6 +64,8 @@ npm run lint
 
 `npm test` is the canonical full test command. `make build` runs lint, the fast test profile and the distributable build; `make build-all` includes the full test sweep. Both also attempt a dogfood refresh in the main checkout. In a worktree that refresh is skipped. Use `make build-only` when you need artifacts without a dogfood refresh.
 
+`npm run hooks:install` installs this repository's git hooks: a fixture check before each commit, and before each push the two line gates CI's build job runs (test size against product size, and test additions), which take a few seconds.
+
 Before finishing a feature, run `make build` and smoke-test the changed behavior through the real command or runtime path. Use isolated homes for smoke tests. Do not install test services or connect test machines to real accounts.
 
 For documentation changes:
