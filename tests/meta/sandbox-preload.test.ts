@@ -11,7 +11,7 @@ import fencedFs, { rmSync, writeFileSync } from '../support/fenced-fs.mjs';
 import * as namespaceFs from '../support/fenced-fs.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { installFilesystemFence } from '../setup/filesystem-fence.js';
 
@@ -125,9 +125,9 @@ describe('sandbox preload', () => {
     expect(() => fs.renameSync(probe('.config'), probe('moved'))).toThrow(/TEST SAFETY/);
   });
 
-  it('cannot resolve an installed Myco through PATH or a child shell', () => {
-    expect(Bun.which('myco')).toBeNull();
-    expect(Bun.which('myco-dev')).toBeNull();
+  it('cannot resolve an installed Myco through PATH or a child shell, and a lookup under system folders answers from the run\'s own', () => {
+    expect([Bun.which('myco'), Bun.which('myco-dev')]).toEqual([null, null]);
+    expect(spawnSync('which', ['echo', 'git'], { encoding: 'utf8', env: { ...process.env, PATH: `/bin:/usr/bin:${process.env.PATH}` } }).stdout.trim().split('\n').map((found) => path.basename(found))).toEqual(['git']);
     for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
       expect(() => assertTestPath(process.env.MYCO_TEST_RUN_ROOT!, dir, 'PATH')).not.toThrow();
     }
