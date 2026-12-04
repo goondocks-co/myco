@@ -349,7 +349,7 @@ describe('direct session titles', () => {
       calls++;
       h.prompt('direct', 'later', 'Also cover a new requirement', NOW + 1);
       await h.convert();
-      return { text: JSON.stringify(answer), usage: { input: 1200, output: 80 } };
+      return { text: JSON.stringify({ ...answer, title: 'shipped bounded session titles' }), usage: { input: 1200, output: 80 } };
     });
     const run = await h.title('direct');
     expect(run.outcome).toBe('dispatched');
@@ -635,6 +635,10 @@ describe('direct session titles', () => {
     await h.convert();
     const material = await singleTurnMaterial(h.env, 'proj_1', 'direct');
     expect(material.text).not.toContain('rollout_ids');
+    h.session('one'); h.prompt('one', 'only', 'Review the change', NOW - 9);
+    h.response('one', 'only', 'report', `Still reviewing. ${'x'.repeat(5000)} VERDICT: done. ${'y'.repeat(900)}`, NOW - 8);
+    await h.convert();
+    expect((await singleTurnMaterial(h.env, 'proj_1', 'one')).text).toContain('VERDICT: done.');
     expect(material.text).toContain('Human requirement 13');
     expect(material.text).toContain('\n[Agent closing reply] Completed requirement 13');
     expect(material.text).toContain('\n[Middle turn; System] Recorded harness notice');
