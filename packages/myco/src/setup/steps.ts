@@ -84,6 +84,7 @@ interface Context {
   ownerLogin?: { accountId: string; login: OperatorLogin };
   legacySummary?: string;
   signInHistory?: SignInHistory;
+  runnerPreview?: { found: Awaited<ReturnType<typeof preflightRunnerService>> };
 }
 interface SetupStep {
   id: string;
@@ -108,6 +109,12 @@ const runnerDeps = (ctx: Context): RunnerServiceDeps => ({
   stdout: ctx.out, stderr: ctx.deps.stderr, now: ctx.deps.now, sleep: ctx.deps.sleep,
 });
 
+/** The coding agents this machine would offer as a runner, probed once per setup run. */
+async function previewRunner(ctx: Context) {
+  const deps = runnerDeps(ctx);
+  return (ctx.runnerPreview ??= { found: await preflightRunnerService(executorServiceTarget(chosen(ctx).url, deps, 'runner'), (deps.harnessDirs ?? harnessDirectories)(), deps) }).found;
+}
+
 /** Changed plans always need a new answer, including a rerun with --yes. */
 export async function consentToPlan(input: {
   home: string; file: SetupFile; id: string; plan: SetupPlan; question: string;
@@ -124,6 +131,13 @@ export async function consentToPlan(input: {
   }
   input.file.consented[input.id] = fingerprint;
   saveSetupFile(input.home, input.file);
+}
+/** One answer chooses an optional step and consents to the plan shown with the question. */
+async function chooseWithPlan(ctx: Context, id: string, plan: SetupPlan, lead: string, question: string, flag: string): Promise<boolean> {
+  ctx.out(`${lead}\n${readablePlan(plan)}`);
+  if (!await confirm(ctx.ask, question, flag, true)) return false;
+  ctx.file.consented[id] = planFingerprint(plan);
+  return true;
 }
 const consent = (ctx: Context, id: string, plan: SetupPlan, question: string, yes = ctx.yes) =>
   consentToPlan({ ...ctx, id, plan, question, yes });
@@ -550,6 +564,12 @@ const STEPS: readonly SetupStep[] = [
     id: 'runner.choice', requires: [], applies: isMember,
     act: async (ctx) => {
       if (ctx.file.answers.runWork !== undefined) return;
+      if (chosen(ctx).url && (await previewRunner(ctx))?.harnesses.every(harness => !harness.installed)) {
+        ctx.out('This machine has no coding agent installed, so it cannot do Myco’s work yet. Install one and sign in to it, then run myco setup --run-work.');
+        ctx.file.answers.runWork = false;
+        saveSetupFile(ctx.home, ctx.file);
+        return;
+      }
       const ask: Ask = async (question) => {
         const answer = await ctx.ask(question);
         if (answer !== null) return answer;
@@ -567,8 +587,7 @@ const STEPS: readonly SetupStep[] = [
   {
     id: 'runner.preview', requires: [], applies: isRunner,
     act: async (ctx) => {
-      const deps = runnerDeps(ctx);
-      const preview = await preflightRunnerService(executorServiceTarget(chosen(ctx).url, deps, 'runner'), (deps.harnessDirs ?? harnessDirectories)(), deps);
+      const preview = await previewRunner(ctx);
       ctx.out('Coding agents this runner would offer (preview; confirmed after it starts):');
       if (preview) for (const harness of preview.harnesses) ctx.out(`  ${harness.id}: ${!harness.installed ? 'not installed' : !harness.authenticated ? 'not signed in' : 'signed in'}`);
       if (preview && !preview.codex.ok) ctx.out(`  Codex: ${preview.codex.directory}: ${preview.codex.rule}`);
@@ -599,15 +618,15 @@ const STEPS: readonly SetupStep[] = [
   {
     id: 'runner.service', requires: ['runner.enrollment', 'runner.service'], applies: isRunner,
     act: async (ctx) => {
-      if (ctx.file.answers.runnerService === undefined) {
-        ctx.file.answers.runnerService = await confirm(ctx.ask, 'Start the runner whenever you log in?', '--runner-service install|skip', true) ? 'install' : 'skip';
-        saveSetupFile(ctx.home, ctx.file);
-      }
-      if (ctx.file.answers.runnerService === 'skip') { ctx.out(`Runner service declined. Start it when ready: myco runner run --server ${chosen(ctx).url}`); return; }
       const deps = runnerDeps(ctx);
       const url = chosen(ctx).url;
       const target = executorServiceTarget(url, deps, 'runner');
       const plan = { unit: workerServiceSpecForConsent(target), binary: target.binaryPath, home: target.mycoHome, url };
+      if (ctx.file.answers.runnerService === undefined) {
+        ctx.file.answers.runnerService = await chooseWithPlan(ctx, 'service', plan, 'The runner service Myco would install:', 'Install it, so the runner starts whenever you log in?', '--runner-service install|skip') ? 'install' : 'skip';
+        saveSetupFile(ctx.home, ctx.file);
+      }
+      if (ctx.file.answers.runnerService === 'skip') { ctx.out(`Runner service declined. Start it when ready: myco runner run --server ${url}`); return; }
       await consent(ctx, 'service', plan, 'Install and start this runner service?');
       const before = workerServiceStatus(target, { runner: deps.runner, lockDir: deps.lockDir });
       const unitFile = servicePaths(workerServiceSpec(target, []), target.platform).unitFile;

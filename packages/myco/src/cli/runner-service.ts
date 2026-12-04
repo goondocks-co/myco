@@ -18,7 +18,7 @@ import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl, type RunnerCl
 import { parseFlags } from './flags.js';
 import { runnerUpdater, type RunnerUpdateCliDeps } from './runner-update.js';
 
-export type RunnerServiceDeps = RunnerCliDeps & WorkerServiceDeps & { silentAbsentUninstall?: boolean; renew?: boolean };
+export type RunnerServiceDeps = RunnerCliDeps & WorkerServiceDeps & { silentAbsentUninstall?: boolean; renew?: boolean; detect?: NonNullable<Parameters<typeof runnerHarnessPreflight>[2]>['detect'] };
 const STALLED_CONTACT_MS = 2 * 60_000;
 const contactStalled = (at: number | undefined, now: number): boolean => at !== undefined
   && now - at > STALLED_CONTACT_MS;

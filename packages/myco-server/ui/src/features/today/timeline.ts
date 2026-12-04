@@ -145,7 +145,7 @@ export interface LedeCounts {
   sessions: number;
   /** The Projects the day's sessions ran in, in the order they first appear. */
   sessionProjects: string[];
-  /** The Projects an agent is working in right now. */
+  /** The Projects an agent is working in right now: a live session that has had a prompt. */
   liveProjects: string[];
   /** Spores Myco's runs wrote: learning from sessions and from the code. */
   spores: number;
@@ -166,7 +166,7 @@ export function ledeCounts(entries: readonly TimelineEntry[]): LedeCounts {
     if (entry.type === 'session') {
       sessions += 1;
       add(sessionProjects, entry.projectId);
-      if (entry.live) add(liveProjects, entry.projectId);
+      if (entry.live && entry.session.promptCount > 0) add(liveProjects, entry.projectId);
       continue;
     }
     work += 1;
