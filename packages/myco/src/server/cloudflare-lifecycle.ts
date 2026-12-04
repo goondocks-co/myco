@@ -235,6 +235,7 @@ export const createCloudflareDeployment = lifecycleOperation('create', async (op
   const createdResources: string[] = [];
   const bare = bareCommand(options);
   if (existing?.databaseId === undefined && options.adoptBucket !== true) await refuseUnclaimedBucket(options, bare, resources);
+  if (existing?.databaseId === undefined) options.report?.('Creating the database…');
   const database = existing?.databaseId !== undefined
     ? { databaseId: existing.databaseId, created: false }
     : await ensureDatabase({ ...bare, databaseName: resources.databaseName });
@@ -255,9 +256,13 @@ export const createCloudflareDeployment = lifecycleOperation('create', async (op
   };
   if (database.created) writeDeploymentRecord(record, options.mycoHome);
   const withConfig = staged(record, options);
+  options.report?.(database.created
+    ? 'Setting up the database. On a new database this takes several minutes; if Cloudflare asks Myco to wait, each wait is reported.'
+    : 'Checking the database…');
   record = await applyCloudflareSchema({ ...withConfig, record, freshDatabase: database.created,
     persist: (next) => writeDeploymentRecord(next, options.mycoHome),
     prepare: async (admitted) => {
+      options.report?.('Setting up storage, the search index and the key store…');
       if ((await ensureVectorIndex({ ...bare, vectorIndexName: resources.vectorIndexName })).created) createdResources.push(`vectorize ${resources.vectorIndexName}`);
       const bucket = await ensureBucket({ ...bare, bucketName: resources.bucketName });
       if (bucket.created) createdResources.push(`r2 ${resources.bucketName}`);
@@ -285,6 +290,7 @@ export const createCloudflareDeployment = lifecycleOperation('create', async (op
       return prepared;
     },
   });
+  options.report?.('Uploading Myco and starting it…');
   let deployment = await uploads.upload(record, () => deployWorker(withConfig));
   record = deployment.record;
   let deployed = deployment.result;
