@@ -95,6 +95,7 @@ export const codexParser: TranscriptParser = {
   fidelity: 'no_tool_results',
   schemes: ['offset-v1', 'offset-v2', 'codex-turn-v1'],
   planTags: ['proposed_plan'],
+  replyMetadataTags: ['oai-mem-citation'],
   headerContext: codexHeaderContext,
 
   async parse(input: ParserInput): Promise<DerivedEvent[]> {

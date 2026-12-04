@@ -46,3 +46,13 @@ export const PARSERS: Readonly<Record<string, TranscriptParser>> = Object.fromEn
 export function parserFor(agent: string | null): TranscriptParser | null {
   return agent === null ? null : PARSERS[agent] ?? null;
 }
+
+/** A reply without the trailing elements its agent's harness appended for its own use. */
+export function replyWords(agent: string | null, text: string): string {
+  let words = text.trimEnd();
+  for (const tag of parserFor(agent)?.replyMetadataTags ?? []) {
+    const open = words.lastIndexOf(`<${tag}>`);
+    if (open !== -1 && words.endsWith(`</${tag}>`)) words = words.slice(0, open).trimEnd();
+  }
+  return words;
+}

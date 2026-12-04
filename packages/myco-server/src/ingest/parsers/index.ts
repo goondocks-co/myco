@@ -276,6 +276,11 @@ export interface TranscriptParser {
    * miss the ones it does.
    */
   planTags: readonly string[];
+  /**
+   * Elements this agent's harness appends to a reply for its own use, such as pointers into its own memory. They are
+   * stored with the reply; a reader that hands a reply to a model drops a trailing one (`replyWords`).
+   */
+  replyMetadataTags?: readonly string[];
   /** The field of a line holding its own time, where it is not `timestamp`. */
   lineTimeField?: string;
   /** The prompt identity schemes this parser derives by; a transcript pinned to another is not read (`parse.ts`). */
