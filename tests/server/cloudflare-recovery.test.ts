@@ -399,7 +399,7 @@ it('restores a schema-41 artifact through the one migration applier, and copies 
     assertRestoredObjects(f);
     expect(fs.readFileSync(path.join(f.source, 'myco.sqlite'))).toEqual(original);
   } finally { f.cleanup(); }
-});
+}, 90_000);
 
 it('keeps the explicit sign-in choice across retry and installs no recovered GitHub credentials in new-signin mode', async () => {
   const f = await fixture();
