@@ -7,7 +7,7 @@ const triggers = captureHeadTriggers();
  * Pending trust seeds only existing heads through the live-start window. Session proof starts empty.
  * Live activity uses each pair's indexed live-receipt maximum.
  * Observed trust survives receipt replacement; removing a pair's final session removes its head and proof.
- * The deployed Worker requires idx_sessions_machine_live; a later step drops it once no deployed Worker names it.
+ * idx_sessions_machine_live stayed for the Worker deployed at the time; the machine-live index retirement step drops it.
  * Member capture and claims require an exact schema version; the deployed Worker refuses them during handoff.
  */
 export const ATTENTION_STEPS: readonly SchemaStep[] = [{
