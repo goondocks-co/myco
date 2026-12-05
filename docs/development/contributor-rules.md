@@ -85,7 +85,8 @@ increase. Replace plan and ceiling assertions with coverage of the reads and wri
 
 Parity scenarios belong in `tests/parity/scenarios/`, registered in `tests/parity/parity.test.ts`; standalone
 parity test files are not the CI entry. Use `ageRows` from the parity harness to age rows past a TTL.
-Run changed parity scenarios on the self-hosted target and also Cloudflare when target behavior differs.
+`npm run check:pr` runs all self-hosted parity shards when its selection reaches parity.
+Run changed scenarios on Cloudflare as well when target behavior differs.
 
 Dashboard screens (`tests/ui-screens/`) run in CI and assert visible text. When changing or removing visible text,
 search both that directory and `tests/myco-server-ui/` for the old text and update every expectation in the same commit.
@@ -105,7 +106,8 @@ In `scripts/test-durations.json`, edit only weights belonging to your changes. C
 is in [CI](ci.md); run `node scripts/check-test-shards.mjs` after test catalogue changes.
 
 Run `npm run check:pr` once on the final commit and paste its whole final line in the report. It includes importing
-tests and generated consumers; do not run whole test directories on top. Name any shard failure that passed alone,
+tests, generated consumers and the selected self-hosted parity shards. The Cloudflare parity target is CI-only
+in this command. Do not run whole test directories on top. Name any shard failure that passed alone,
 whether the change reaches it, checks not run and why, and CI-only coverage. The filesystem-fence-eintr and
 test-temp-fence checks can fail from worktrees under `~/.local/share`; distinguish a confirmed location-dependent
 failure from a change failure. Report the behavior asserted by each changed test and any unmet rule.

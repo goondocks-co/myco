@@ -8,9 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { BUILD_JOB_FILES, HEAVY_AND_SCALE_SUITES } from './ci-scopes.mjs';
-import { nestedRunnerEnvKeys } from './check-test-shards.mjs';
+import { nestedRunnerEnvKeys, parityShardSelectors } from './check-test-shards.mjs';
 import { installRoots, staleReason } from './ensure-deps.mjs';
-import { affectedTests } from './pr-test-selection.mjs';
+import { affectedTests, PARITY_TEST } from './pr-test-selection.mjs';
 import { buildSteps, parseArgs, planConsumers, retryAlone, rowTestFiles, settleLanes, summaryLine, windowsJobTests } from './check-pr-plan.mjs';
 import { imageInputs } from './check-pr-image.mjs';
 import { CHILD_HOME_NAMES } from './test-environment.mjs';
@@ -43,7 +43,6 @@ function cancelAll(reason) {
   signalChildren('SIGTERM');
 }
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
-const PARITY = 'tests/parity/parity.test.ts';
 const CARRIER = 'packages/myco/src/server-ui-assets.generated.ts';
 const BUNDLE_STEP = 'Build the standalone dashboard from source without shared build artifacts';
 const bundleFix = 'npm run build:ui';
@@ -398,7 +397,7 @@ try {
   // What runs: changed tests, the tests that import a changed file, PR-scope meta tests, and the consumer rows.
   const tracked = [...new Set(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'packages', 'tests', 'scripts']).split('\0').filter(Boolean))];
   const affected = affectedTests({ root, files: tracked, changed });
-  const separate = new Set([PARITY, ...BUILD_JOB_FILES, 'tests/myco-server/gates.test.ts']);
+  const separate = new Set([PARITY_TEST, ...BUILD_JOB_FILES, 'tests/myco-server/gates.test.ts']);
   const changedTests = affected.filter(({ tier }) => tier === 0).map(({ file }) => file).filter(file => !separate.has(file));
   const importers = affected.filter(({ tier }) => tier > 0).map(({ file }) => file).filter(file => !separate.has(file)).sort();
   const meta = changed.length ? tracked.filter(file => /^tests\/meta\/.*\.test\.tsx?$/.test(file) && !HEAVY_AND_SCALE_SUITES.includes(file)) : [];
@@ -426,18 +425,6 @@ try {
 
   // Three lanes at once: the test shards, the scratch copy's builds, and the type checks.
   const testsLane = testShards(groups);
-  const parityLane = wants('parity') ? check('parity smoke (self-hosted)', 'parity-smoke: npm run test:parity (MYCO_PARITY_SCOPE=smoke)',
-    'MYCO_PARITY_TARGET=selfhosted MYCO_PARITY_SCOPE=smoke npm run test:parity',
-    async () => {
-      try {
-        await run(process.execPath, ['scripts/run-bun-tests.mjs', PARITY], { env: runnerEnv({ MYCO_PARITY: '1', MYCO_PARITY_SCOPE: 'smoke',
-          MYCO_PARITY_TARGET: 'selfhosted', MYCO_RUNNER_GROUP_BUDGET_MS: '780000', MYCO_RUNNER_REPORT_DIR: path.join(checkRoot, 'parity') }) });
-      } catch (error) {
-        if (error instanceof Stop) throw error;
-        const { lines } = runnerFailures(error.output ?? '');
-        throw new Error(lines.length ? lines.join('\n') : tail(error.message));
-      }
-    }) : null;
   const buildLane = (async () => {
     let built = false;
     await check('scratch checkout', 'actions/checkout', 'Free space in the temp directory, then rerun', () => {
@@ -509,7 +496,7 @@ try {
     await check('dashboard types', 'lint: check:ui', 'Fix the reported dashboard type errors; npm run check:ui -w @goondocks/myco-server',
       () => run(npm, ['run', 'check:ui', '-w', '@goondocks/myco-server']));
   })();
-  lanes.push(testsLane, buildLane, typesLane, parityLane);
+  lanes.push(testsLane, buildLane, typesLane);
   const rejected = await settleLanes(lanes, cancelAll);
   if (rejected.length) throw rejected[0];
 
@@ -548,6 +535,19 @@ try {
           () => againIfFailed('every hook at work', () => run('bun', ['packages/myco/scripts/measure-hook-work.ts', binary, '--scratch-root', scratch])));
       }
     }
+  }
+  // Parity shards run together after the other lanes and the hook measurements.
+  if (wants('parity')) {
+    const env = runnerEnv({ MYCO_PARITY: '1', MYCO_PARITY_TARGET: 'selfhosted', MYCO_RUNNER_GROUP_BUDGET_MS: '780000' });
+    for (const key of ['MYCO_PARITY_SCOPE', 'MYCO_PARITY_ONLY', 'MYCO_PARITY_PLAN', 'MYCO_RUNNER_DRY_RUN', 'MYCO_TEST_SELECTION_FILE']) delete env[key];
+    const shards = parityShardSelectors().map(shard => check(`parity (self-hosted) ${shard}`, `parity (${shard}): npm run test:parity`,
+      `MYCO_PARITY_TARGET=selfhosted MYCO_PARITY_SHARD=${shard} npm run test:parity`,
+      () => run(process.execPath, ['scripts/run-bun-tests.mjs', PARITY_TEST], { env: {
+        ...env, MYCO_PARITY_SHARD: shard, MYCO_RUNNER_REPORT_DIR: path.join(checkRoot, 'parity', shard.replace('/', '-of-')),
+      } })));
+    lanes.push(...shards);
+    const stopped = await settleLanes(shards, cancelAll);
+    if (stopped.length) throw stopped[0];
   }
 } catch (error) {
   failed++;

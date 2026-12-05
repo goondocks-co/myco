@@ -3,7 +3,7 @@ The CI workflow has two scopes, and the `check` job is the one required result o
 **Every pull request and main push:** lint and types, the native build, 17 Node test shards, two DOM test shards,
 a parity smoke (`scripts/ci-scopes.mjs`), a small UI smoke, a Windows smoke, hook startup checks and container checks.
 The smoke includes both populated schema upgrades. Its seed coverage includes tables created by one upgrade step
-and changed by a later one. Database changes also select this consumer in `check:pr`, regardless of import depth.
+and changed by a later one.
 Manual publish dry runs invoke this same CI scope, including the smoke on both stores, before a tag exists.
 Darwin release-recipe build and verification jobs run when build or release inputs change. The build job also runs
 `npm run check:test-budget`. That fails a change whose pull request plan is over the node runner budget in
@@ -13,10 +13,10 @@ charged at least the floor beside that budget. The ratio counts non-blank, non-c
 the runner budget by deleting or demoting tests, and for the ratio by deleting test code. Never raise the budget.
 
 **The full run** (nightly on main through `.github/workflows/nightly.yml`, a `full-ci` pull request label, or a release
-tag through `publish.yml`) adds the full Windows contract list, all seven parity shards, every dashboard screen, and
+tag through `publish.yml`) adds the full Windows contract list, all eight parity shards, every dashboard screen, and
 the heavy and scale suites listed in `scripts/ci-scopes.mjs`: nested `bun test` or binary processes, whole setup
 journeys, SIGKILL and resume, recovery and restore, D1 scale and cost, and native lifecycle suites that spawn a
-server. A pull request keeps one fast critical-flow test for each of those areas. Parity beyond the smoke runs only
+server. A pull request keeps one fast critical-flow test for each of those areas. In CI, parity beyond the smoke runs only
 in the full run.
 
 A nightly failure opens or updates the one issue titled "Nightly full CI is failing" with the failed jobs and commit.
@@ -43,7 +43,7 @@ Run a shard locally:
 ```sh
 MYCO_TEST_KIND=node MYCO_TEST_SHARD=1/17 npm test
 MYCO_TEST_KIND=dom MYCO_TEST_SHARD=1/2 npm test
-MYCO_PARITY_SHARD=1/7 npm run test:parity
+MYCO_PARITY_SHARD=1/8 npm run test:parity
 ```
 
 ## Bun runtime pin
@@ -119,9 +119,14 @@ gate; this is the developer's early look.
   missing, the row runs nothing and the final line names it as not run, with the
   tool. Rows for CI jobs that cannot run on this machine (the Linux and Windows
   hook-startup legs, the Windows ARM64 smoke, the Windows contracts, the installer
-  under Windows PowerShell 5.1, the full parity run and Cloudflare target, the
+  under Windows PowerShell 5.1, the Cloudflare parity target, the
   image's build, boot and persistence, the Darwin release recipe) run nothing and
-  appear on the final line as "CI only" exactly when a change reaches their inputs.
+  appear on the final line as "CI only" exactly when a change reaches their inputs;
+- all CI parity shards on the self-hosted target, in parallel after the other
+  checks. The parity lane runs for changes under `tests/parity/`, database
+  source or migrations, or any dependency reached through the parity entry or
+  scenarios in the test import graph. Other changes skip the lane. A failed
+  shard prints its Bun output, including scenario failures and assertion diffs.
 
 Every command it starts gets a home and agent configuration directories of its
 own under its temp root. It writes to `target/`, its temp root, and two paths
