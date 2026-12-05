@@ -1,3 +1,4 @@
+import { rateLimitOf } from '@goondocks/myco-shared/github-api';
 import type { OutboundFetch } from '../../core/adapters.js';
 import type { OwnerConfig } from './config.js';
 
@@ -36,6 +37,7 @@ export const OAUTH_STATE_TTL_SECONDS = 600;
 const AUTHORIZE = 'https://github.com/login/oauth/authorize';
 const ACCESS_TOKEN = 'https://github.com/login/oauth/access_token';
 const USER = 'https://api.github.com/user';
+const USER_AGENT = 'myco-server';
 
 /** Where the browser is sent to sign in. */
 export function authorizeUrl(config: OwnerConfig, redirectUri: string, state: string): string {
@@ -48,27 +50,55 @@ export function authorizeUrl(config: OwnerConfig, redirectUri: string, state: st
   return url.toString();
 }
 
-/** Why a code exchange gave no token: GitHub's own error name, or the HTTP status it answered with. */
-export type ExchangeRefusal = { refused: string };
+/**
+ * Why sign-in got no token or no identity: GitHub's own error name, or the HTTP status it answered with. `busy` marks
+ * an answer that never took the request (a rate limit or a failure on GitHub's side), with the instant GitHub says to
+ * come back when it names one.
+ */
+export type ExchangeRefusal = { refused: string; busy?: { until: number | null } };
+
+/** How many more times a sign-in request GitHub did not take is asked. */
+const ASKS_AGAIN = 2;
+
+/**
+ * One sign-in request to GitHub. A rate limit or a 5xx means GitHub did not take it, so the same request is asked
+ * again at once, at most twice more; when GitHub names how long to stay away it is not asked again, and the person is
+ * told the wait. A code is spent only by a request GitHub takes, so asking again costs the person nothing.
+ * https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+ */
+async function ask(fetchImpl: OutboundFetch, url: string, init: RequestInit): Promise<Response | { status: number; until: number | null }> {
+  for (let asked = 0; ; asked += 1) {
+    const response = await fetchImpl(url, init);
+    const limited = await rateLimitOf(response);
+    if (limited === null && response.status < 500) return response;
+    const until = limited?.until ?? null;
+    if (asked === ASKS_AGAIN || until !== null) return { status: response.status, until };
+  }
+}
+
+const untaken = (prefix: string, answer: { status: number; until: number | null }): ExchangeRefusal =>
+  ({ refused: `${prefix}http_${answer.status}`, busy: { until: answer.until } });
 
 /** The access token for a callback code, or what GitHub answered instead. */
 export async function exchangeCode(fetchImpl: OutboundFetch, config: OwnerConfig, redirectUri: string, code: string): Promise<string | ExchangeRefusal> {
-  const response = await fetchImpl(ACCESS_TOKEN, {
+  const response = await ask(fetchImpl, ACCESS_TOKEN, {
     method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': USER_AGENT },
     body: JSON.stringify({ client_id: config.clientId, client_secret: config.clientSecret, code, redirect_uri: redirectUri }),
   });
+  if (!(response instanceof Response)) return untaken('', response);
   if (!response.ok) return { refused: `http_${response.status}` };
   const body = (await response.json().catch(() => null)) as { access_token?: unknown; error?: unknown } | null;
   if (typeof body?.access_token === 'string' && body.access_token.length > 0) return body.access_token;
   return { refused: typeof body?.error === 'string' && /^[a-z_]{1,64}$/.test(body.error) ? body.error : 'no_token' };
 }
 
-/** The authenticated GitHub identity, or null. */
-export async function fetchIdentity(fetchImpl: OutboundFetch, accessToken: string): Promise<{ id: string; login: string } | null> {
-  const response = await fetchImpl(USER, {
-    headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${accessToken}`, 'user-agent': 'myco-server' },
+/** The authenticated GitHub identity; null when GitHub names none for the token; a refusal when GitHub did not take the request. */
+export async function fetchIdentity(fetchImpl: OutboundFetch, accessToken: string): Promise<{ id: string; login: string } | ExchangeRefusal | null> {
+  const response = await ask(fetchImpl, USER, {
+    headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${accessToken}`, 'user-agent': USER_AGENT },
   });
+  if (!(response instanceof Response)) return untaken('identity_', response);
   if (!response.ok) return null;
   const body = (await response.json().catch(() => null)) as { id?: unknown; login?: unknown } | null;
   if (typeof body?.id !== 'number' || !Number.isSafeInteger(body.id)) return null;

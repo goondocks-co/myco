@@ -1,21 +1,30 @@
-import { SIGN_IN_REFUSED_BY_GITHUB, SIGN_IN_RESTART } from '@goondocks/myco-shared/setup-guidance';
+import { SIGN_IN_AGAIN, SIGN_IN_GITHUB_BUSY, SIGN_IN_REFUSED_BY_GITHUB, SIGN_IN_RESTART } from '@goondocks/myco-shared/setup-guidance';
 import { emit } from '../../telemetry.js';
 import type { AuthContext } from '../../context.js';
 import { setCookie, signPayload, verifyPayload, signSession, SESSION_TTL_MS } from './cookie.js';
-import { authorizeUrl, exchangeCode, fetchIdentity, OAUTH_STATE_COOKIE, OAUTH_STATE_TTL_SECONDS, OAUTH_STATE_TYP, returnPath, type OAuthState } from './github.js';
+import { authorizeUrl, exchangeCode, fetchIdentity, OAUTH_STATE_COOKIE, OAUTH_STATE_TTL_SECONDS, OAUTH_STATE_TYP, returnPath, type ExchangeRefusal, type OAuthState } from './github.js';
 
 const redirectUriFor = (origin: string): string => `${origin}/auth/callback`;
 
 const stateCookie = (state: string, maxAge: number): string =>
   `${OAUTH_STATE_COOKIE}=${state}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 
-function restartSignIn(refused?: string): Response {
+/** The page a sign-in that did not finish ends on: why, and a link that starts it again for the page it was headed to. */
+function restartSignIn(reason: string = SIGN_IN_RESTART.reason, next: string | null = null): Response {
   const { title } = SIGN_IN_RESTART;
-  const reason = refused === undefined ? SIGN_IN_RESTART.reason : SIGN_IN_REFUSED_BY_GITHUB(refused);
+  const again = next === null ? '/auth/login' : `/auth/login?next=${encodeURIComponent(next)}`;
   return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>:root{color-scheme:light dark}body{font:1.1rem system-ui;max-width:40rem;margin:15vh auto;padding:1.5rem}</style><main><h1>${title}</h1><p>${reason}</p></main></html>`,
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>:root{color-scheme:light dark}body{font:1.1rem system-ui;max-width:40rem;margin:15vh auto;padding:1.5rem}</style><main><h1>${title}</h1><p>${reason}</p><p><a href="${again}">${SIGN_IN_AGAIN}</a></p></main></html>`,
     { status: 400, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': stateCookie('', 0) } },
   );
+}
+
+/** What the person is told when GitHub answered a sign-in request with something other than what was asked for. */
+function refusedByGitHub(refusal: ExchangeRefusal, now: number, next: string | null): Response {
+  emit({ kind: 'sign_in_exchange_refused', github: refusal.refused });
+  if (refusal.busy === undefined) return restartSignIn(SIGN_IN_REFUSED_BY_GITHUB(refusal.refused), next);
+  const { until } = refusal.busy;
+  return restartSignIn(SIGN_IN_GITHUB_BUSY(refusal.refused, until === null ? null : Math.max(1, Math.ceil((until - now) / 1000))), next);
 }
 
 /**
@@ -48,16 +57,15 @@ export async function handleCallback(request: Request, ctx: AuthContext): Promis
   if (code === null || state === null || planted === null || planted !== state || minted === null) {
     return restartSignIn();
   }
+  const next = returnPath(minted.next ?? null, ctx.origin);
   const accessToken = await exchangeCode(ctx.fetchImpl, ctx.config, redirectUriFor(ctx.origin), code);
-  if (typeof accessToken !== 'string') {
-    emit({ kind: 'sign_in_exchange_refused', github: accessToken.refused });
-    return restartSignIn(accessToken.refused);
-  }
+  if (typeof accessToken !== 'string') return refusedByGitHub(accessToken, ctx.now, next);
   const identity = await fetchIdentity(ctx.fetchImpl, accessToken);
   if (identity === null) return new Response(null, { status: 403, headers: { 'set-cookie': stateCookie('', 0) } });
+  if ('refused' in identity) return refusedByGitHub(identity, ctx.now, next);
   // The session names the account; whether that account is a member is decided on every request it makes.
   const session = await signSession(ctx.config.sessionSecret, { aud: ctx.deploymentId, sub: identity.id, login: identity.login, iat: ctx.now, exp: ctx.now + SESSION_TTL_MS });
-  const headers = new Headers({ location: returnPath(minted.next ?? null, ctx.origin) ?? '/' });
+  const headers = new Headers({ location: next ?? '/' });
   headers.append('set-cookie', setCookie(session, Math.floor(SESSION_TTL_MS / 1000)));
   headers.append('set-cookie', stateCookie('', 0));
   return new Response(null, { status: 302, headers });

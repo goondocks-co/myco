@@ -58,7 +58,7 @@ describe('github oauth', () => {
     const failing = async () => Response.json({ error: 'bad_verification_code' }, { status: 200 });
     expect(await exchangeCode(failing as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'bad_verification_code' });
     const http500 = async () => new Response('nope', { status: 500 });
-    expect(await exchangeCode(http500 as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'http_500' });
+    expect(await exchangeCode(http500 as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'http_500', busy: { until: null } });
   });
 
   it('reads the numeric account id, not the login', async () => {
@@ -203,6 +203,32 @@ describe('sign-in', () => {
     };
     expect(await landing('/settings/repositories?installation=41#github-app')).toBe('/settings/repositories?installation=41#github-app');
     for (const elsewhere of ['https://evil.example/settings', '//evil.example/settings', '/\\evil.example', '/auth/logout', 'settings']) expect(await landing(elsewhere)).toBe('/');
+  });
+
+  it('asks GitHub again when it does not take a sign-in request, and when it keeps refusing says so with a way back in', async () => {
+    const e = sqliteEnv();
+    const env = { ...e.env, ...OWNER_ENV };
+    const callback = async (answers: Response[]) => {
+      let asked = 0;
+      const login = await worker.fetch(new Request('https://s/auth/login?next=%2Fsettings%2Frepositories', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env);
+      const state = cookieValue(login.headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
+      const server = createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, fetchImpl: (async (input) => {
+        if (String((input as Request).url ?? input).includes('api.github.com')) return Response.json({ id: 583231, login: 'octocat' });
+        asked += 1;
+        return answers.shift() ?? Response.json({ access_token: 'gho_test' });
+      }) as OutboundFetch });
+      const res = await server.handleRequest(new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }),
+        serverEnvFromBindings(env as never));
+      return { status: res.status, location: res.headers.get('location'), signedIn: cookieValue(res.headers.get('set-cookie')!, SESSION_COOKIE) !== null, text: await res.text(), asked };
+    };
+    const limited = (headers: Record<string, string> = {}) => new Response('Too many requests', { status: 429, headers });
+    expect(await callback([limited()])).toMatchObject({ status: 302, location: '/settings/repositories', signedIn: true, asked: 2 });
+    const refused = await callback([limited(), new Response('', { status: 502 }), limited()]);
+    expect(refused).toMatchObject({ status: 400, signedIn: false, asked: 3 });
+    expect(refused.text).toMatch(/it answered http_429.*your account and this Myco’s sign-in setup are not the cause\. Wait a minute, then sign in again.*href="\/auth\/login\?next=%2Fsettings%2Frepositories">Sign in again</);
+    const told = await callback([limited({ 'retry-after': '60' })]);
+    expect(told).toMatchObject({ status: 400, signedIn: false, asked: 1 });
+    expect(told.text).toMatch(/Wait \d+ seconds, then sign in again/);
   });
 
   it('signs in an account no member is linked to, and that session reaches no member route: membership is decided per request, not at the door', async () => {
