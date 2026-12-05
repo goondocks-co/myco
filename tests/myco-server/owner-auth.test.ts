@@ -33,7 +33,6 @@ describe('owner config', () => {
 import { authorizeUrl, exchangeCode, fetchIdentity } from '@myco-server-worker/auth/owner/github.js';
 
 const CONFIG = { clientId: 'cid', clientSecret: 'csecret', sessionSecret: SESSION_SECRET };
-const noWait = async (): Promise<void> => {};
 
 describe('github oauth', () => {
   it('builds an authorize url carrying the state and redirect', () => {
@@ -51,26 +50,26 @@ describe('github oauth', () => {
       calls.push(input as Request);
       return Response.json({ access_token: 'gho_test', token_type: 'bearer' });
     };
-    expect(await exchangeCode(fetchImpl, noWait, CONFIG, 'https://s/auth/callback', 'the-code')).toBe('gho_test');
+    expect(await exchangeCode(fetchImpl, CONFIG, 'https://s/auth/callback', 'the-code')).toBe('gho_test');
     expect(new URL(String((calls[0] as unknown as Request).url ?? calls[0])).host).toBe('github.com');
   });
 
   it('answers what GitHub said when the exchange fails or answers no token', async () => {
     const failing = async () => Response.json({ error: 'bad_verification_code' }, { status: 200 });
-    expect(await exchangeCode(failing as unknown as typeof fetch, noWait, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'bad_verification_code' });
+    expect(await exchangeCode(failing as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'bad_verification_code' });
     const http500 = async () => new Response('nope', { status: 500 });
-    expect(await exchangeCode(http500 as unknown as typeof fetch, noWait, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'http_500', busy: { until: null } });
+    expect(await exchangeCode(http500 as unknown as typeof fetch, CONFIG, 'https://s/auth/callback', 'x')).toEqual({ refused: 'http_500', busy: { until: null } });
   });
 
   it('reads the numeric account id, not the login', async () => {
     const fetchImpl = async () => Response.json({ id: 583231, login: 'octocat' });
-    expect(await fetchIdentity(fetchImpl as unknown as typeof fetch, noWait, 'gho_test')).toEqual({ id: '583231', login: 'octocat' });
+    expect(await fetchIdentity(fetchImpl as unknown as typeof fetch, 'gho_test')).toEqual({ id: '583231', login: 'octocat' });
   });
 
   it('returns null when the identity response carries no numeric id', async () => {
     for (const body of [{ login: 'octocat' }, { id: 'octocat' }, {}]) {
       const fetchImpl = async () => Response.json(body);
-      expect(await fetchIdentity(fetchImpl as unknown as typeof fetch, noWait, 'gho_test')).toBeNull();
+      expect(await fetchIdentity(fetchImpl as unknown as typeof fetch, 'gho_test')).toBeNull();
     }
   });
 });
@@ -210,26 +209,25 @@ describe('sign-in', () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
     const callback = async (answers: Response[]) => {
-      const waits: number[] = [];
       let asked = 0;
       const login = await worker.fetch(new Request('https://s/auth/login?next=%2Fsettings%2Frepositories', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env);
       const state = cookieValue(login.headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
-      const server = createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, wait: async (ms) => { waits.push(ms); }, fetchImpl: (async (input) => {
+      const server = createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, fetchImpl: (async (input) => {
         if (String((input as Request).url ?? input).includes('api.github.com')) return Response.json({ id: 583231, login: 'octocat' });
         asked += 1;
         return answers.shift() ?? Response.json({ access_token: 'gho_test' });
       }) as OutboundFetch });
       const res = await server.handleRequest(new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }),
         serverEnvFromBindings(env as never));
-      return { status: res.status, location: res.headers.get('location'), signedIn: cookieValue(res.headers.get('set-cookie')!, SESSION_COOKIE) !== null, text: await res.text(), waits, asked };
+      return { status: res.status, location: res.headers.get('location'), signedIn: cookieValue(res.headers.get('set-cookie')!, SESSION_COOKIE) !== null, text: await res.text(), asked };
     };
     const limited = (headers: Record<string, string> = {}) => new Response('Too many requests', { status: 429, headers });
-    expect(await callback([limited()])).toMatchObject({ status: 302, location: '/settings/repositories', signedIn: true, waits: [300], asked: 2 });
+    expect(await callback([limited()])).toMatchObject({ status: 302, location: '/settings/repositories', signedIn: true, asked: 2 });
     const refused = await callback([limited(), new Response('', { status: 502 }), limited()]);
-    expect(refused).toMatchObject({ status: 400, signedIn: false, waits: [300, 900], asked: 3 });
+    expect(refused).toMatchObject({ status: 400, signedIn: false, asked: 3 });
     expect(refused.text).toMatch(/it answered http_429.*your account and this Myco’s sign-in setup are not the cause\. Wait a minute, then sign in again.*href="\/auth\/login\?next=%2Fsettings%2Frepositories">Sign in again</);
     const told = await callback([limited({ 'retry-after': '60' })]);
-    expect(told).toMatchObject({ status: 400, signedIn: false, waits: [], asked: 1 });
+    expect(told).toMatchObject({ status: 400, signedIn: false, asked: 1 });
     expect(told.text).toMatch(/Wait \d+ seconds, then sign in again/);
   });
 

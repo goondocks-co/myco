@@ -57,30 +57,22 @@ export function authorizeUrl(config: OwnerConfig, redirectUri: string, state: st
  */
 export type ExchangeRefusal = { refused: string; busy?: { until: number | null } };
 
-/** A pause between two asks of GitHub; injected so a test waits for nothing. */
-export type Wait = (ms: number) => Promise<void>;
-
-/** The pauses before the second and the third ask of a request GitHub did not take. */
-const ASK_AGAIN_AFTER_MS = [300, 900] as const;
-
-/** The longest pause GitHub may name that is still served inside the request; a longer one is told to the person. */
-const LONGEST_NAMED_PAUSE_MS = 2_000;
+/** How many more times a sign-in request GitHub did not take is asked. */
+const ASKS_AGAIN = 2;
 
 /**
  * One sign-in request to GitHub. A rate limit or a 5xx means GitHub did not take it, so the same request is asked
- * again, at most twice more, after the pause GitHub names when that is short. A code is spent only by a request GitHub
- * takes, so asking again costs the person nothing. https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+ * again at once, at most twice more; when GitHub names how long to stay away it is not asked again, and the person is
+ * told the wait. A code is spent only by a request GitHub takes, so asking again costs the person nothing.
+ * https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
  */
-async function ask(fetchImpl: OutboundFetch, wait: Wait, url: string, init: RequestInit): Promise<Response | { status: number; until: number | null }> {
+async function ask(fetchImpl: OutboundFetch, url: string, init: RequestInit): Promise<Response | { status: number; until: number | null }> {
   for (let asked = 0; ; asked += 1) {
     const response = await fetchImpl(url, init);
     const limited = await rateLimitOf(response);
     if (limited === null && response.status < 500) return response;
     const until = limited?.until ?? null;
-    const named = until === null ? 0 : Math.max(0, until - Date.now());
-    const pause = ASK_AGAIN_AFTER_MS[asked];
-    if (pause === undefined || named > LONGEST_NAMED_PAUSE_MS) return { status: response.status, until };
-    await wait(Math.max(pause, named));
+    if (asked === ASKS_AGAIN || until !== null) return { status: response.status, until };
   }
 }
 
@@ -88,8 +80,8 @@ const untaken = (prefix: string, answer: { status: number; until: number | null 
   ({ refused: `${prefix}http_${answer.status}`, busy: { until: answer.until } });
 
 /** The access token for a callback code, or what GitHub answered instead. */
-export async function exchangeCode(fetchImpl: OutboundFetch, wait: Wait, config: OwnerConfig, redirectUri: string, code: string): Promise<string | ExchangeRefusal> {
-  const response = await ask(fetchImpl, wait, ACCESS_TOKEN, {
+export async function exchangeCode(fetchImpl: OutboundFetch, config: OwnerConfig, redirectUri: string, code: string): Promise<string | ExchangeRefusal> {
+  const response = await ask(fetchImpl, ACCESS_TOKEN, {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': USER_AGENT },
     body: JSON.stringify({ client_id: config.clientId, client_secret: config.clientSecret, code, redirect_uri: redirectUri }),
@@ -102,8 +94,8 @@ export async function exchangeCode(fetchImpl: OutboundFetch, wait: Wait, config:
 }
 
 /** The authenticated GitHub identity; null when GitHub names none for the token; a refusal when GitHub did not take the request. */
-export async function fetchIdentity(fetchImpl: OutboundFetch, wait: Wait, accessToken: string): Promise<{ id: string; login: string } | ExchangeRefusal | null> {
-  const response = await ask(fetchImpl, wait, USER, {
+export async function fetchIdentity(fetchImpl: OutboundFetch, accessToken: string): Promise<{ id: string; login: string } | ExchangeRefusal | null> {
+  const response = await ask(fetchImpl, USER, {
     headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${accessToken}`, 'user-agent': USER_AGENT },
   });
   if (!(response instanceof Response)) return untaken('identity_', response);

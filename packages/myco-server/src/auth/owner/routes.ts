@@ -58,9 +58,9 @@ export async function handleCallback(request: Request, ctx: AuthContext): Promis
     return restartSignIn();
   }
   const next = returnPath(minted.next ?? null, ctx.origin);
-  const accessToken = await exchangeCode(ctx.fetchImpl, ctx.wait, ctx.config, redirectUriFor(ctx.origin), code);
+  const accessToken = await exchangeCode(ctx.fetchImpl, ctx.config, redirectUriFor(ctx.origin), code);
   if (typeof accessToken !== 'string') return refusedByGitHub(accessToken, ctx.now, next);
-  const identity = await fetchIdentity(ctx.fetchImpl, ctx.wait, accessToken);
+  const identity = await fetchIdentity(ctx.fetchImpl, accessToken);
   if (identity === null) return new Response(null, { status: 403, headers: { 'set-cookie': stateCookie('', 0) } });
   if ('refused' in identity) return refusedByGitHub(identity, ctx.now, next);
   // The session names the account; whether that account is a member is decided on every request it makes.

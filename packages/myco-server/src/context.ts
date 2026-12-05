@@ -15,8 +15,6 @@ export interface AuthContext {
   deploymentId: string;
   config: OwnerConfig;
   fetchImpl: OutboundFetch;
-  /** The pause between two asks of a sign-in request GitHub did not take. */
-  wait: (ms: number) => Promise<void>;
   now: number;
   /** The request's own origin, the OAuth redirect URI is built from it so one deployment never redirects to another. */
   origin: string;

@@ -67,11 +67,7 @@ export interface ServerDeps {
   sourceOf: (request: Request) => string | null;
   /** Outbound fetch for the OAuth exchange; injected rather than taken from the global so the dance is testable, matching how `now` and `sourceOf` are supplied. */
   fetchImpl: OutboundFetch;
-  /** The pause between two asks of a sign-in request GitHub did not take; a timer where none is given. */
-  wait?: (ms: number) => Promise<void>;
 }
-
-const pause = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms); });
 
 const SECURITY_HEADERS: Record<string, string> = {
   'cache-control': 'no-store',
@@ -410,7 +406,7 @@ export function createServer(deps: ServerDeps) {
       }
       if (matched.route.auth === 'auth') {
         if (!protocolAdmitted(matched.route, 'public')) return unauthorized();
-        return matched.route.handler(request, { config, fetchImpl: deps.fetchImpl, wait: deps.wait ?? pause, now, origin: url.origin, deploymentId, githubInstallation: githubInstallationReader(env, () => now) });
+        return matched.route.handler(request, { config, fetchImpl: deps.fetchImpl, now, origin: url.origin, deploymentId, githubInstallation: githubInstallationReader(env, () => now) });
       }
       const session = presented === null ? null : await verifySession(config.sessionSecret, presented, now, deploymentId);
       if (session === null) return anonymous();
