@@ -63,13 +63,13 @@ it('falls back to a word search when the provider fails, and still answers a sav
   expect(await nearSpores({ ...env, db: { ...f.db, prepare: () => { throw new Error('storage down'); } } as never }, SCOPE, 'saved', LINE)).toEqual([]);
 });
 
-it('answers a member\'s save with the three closest active spores, an earlier spore of the same lesson first', async () => {
+it('answers a member\'s save with the three closest active spores, an earlier spore of the same lesson first, and beside them one that has no vector yet', async () => {
   const { env, f } = await project(async () => [1, 0]);
   f.sqlite.run(`INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('p','fourth','a','their limit','decision',1)`);
+  expect((await nearSpores(env, SCOPE, 'saved', LINE, 1)).map((match) => match.id)).toEqual(['close', 'fourth']);
   const saved = await writeSpore({ op: 'save', type: 'gotcha', agent_line: 'Their retries limit wants backoff around the claim.', content: 'c' },
     { env, projectId: 'p', now: NOW, principal: { kind: 'member', memberId: 'm', machineId: 'mc' } }) as { revision: number; near_matches: unknown[] };
-  expect(saved.revision).toEqual(expect.any(Number));
-  expect(saved.near_matches).toHaveLength(3);
+  expect([typeof saved.revision, saved.near_matches.length]).toEqual(['number', 3]);
   expect(saved.near_matches[0]).toEqual({ id: 'close', revision: expect.any(Number), observation_type: 'decision', agent_line: 'Back off around the claim.' });
 });
 

@@ -3,7 +3,8 @@
  * supersede and consolidate ask for, so the writer acts in the same pass without a counted full read.
  *
  * Semantic neighbours come first where the Deployment has a provider. A bounded word search over the Project's active
- * spores sharing the line's words fills the rest and can find a newly saved spore before it has a vector.
+ * spores sharing the line's words fills the rest. A spore that shares words and has no vector yet is answered beside
+ * them, since the semantic search cannot have ranked it: a lesson saved a moment ago is still seen.
  */
 import type { ServerEnv } from './adapters.js';
 import { embedding_semanticSearch as semanticSearch } from '../read/catalog/embedding.js';
@@ -20,6 +21,8 @@ export const SAVE_NEAR_MATCHES = 3;
 const NEAR_MATCH_WINDOW = 100;
 /** The longest words of a spore's line a word search reads. */
 const MATCH_WORDS = 8;
+/** The spores with no vector yet answered beside the closest. */
+const UNRANKED_LIMIT = 2;
 /** Words shorter than this name nothing a neighbour would share. */
 const MATCH_WORD_MIN_CHARS = 4;
 
@@ -44,11 +47,10 @@ function matchWords(line: string): string[] {
 export async function nearSpores(env: ServerEnv, scope: ReadScope, savedId: string, line: string, limit = NEAR_MATCH_LIMIT): Promise<NearMatch[]> {
   try {
     const close = (await semanticNeighbours(env, scope, line, limit)).filter((id) => id !== savedId);
-    const words = close.length < limit
-      ? (await sporesSharingWords(env, scope, matchWords(line), { limit: limit + 1, window: NEAR_MATCH_WINDOW })).filter((id) => id !== savedId)
-      : [];
-    const ids = [...new Set([...close, ...words])].slice(0, limit);
-    const rows = new Map((await listSporesByIds(env.db, scope, ids)).map((row) => [row.id, row]));
+    const words = (await sporesSharingWords(env, scope, matchWords(line), { limit: limit + 1, window: NEAR_MATCH_WINDOW })).filter((id) => id !== savedId);
+    const rows = new Map((await listSporesByIds(env.db, scope, [...new Set([...close, ...words])])).map((row) => [row.id, row]));
+    const unranked = words.filter((id) => rows.get(id)?.embedded === 0).slice(0, UNRANKED_LIMIT);
+    const ids = [...new Set([...[...new Set([...close, ...words])].slice(0, limit), ...unranked])];
     return ids.flatMap((id) => {
       const row = rows.get(id);
       if (row === undefined || row.status !== 'active') return [];
