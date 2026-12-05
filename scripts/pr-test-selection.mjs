@@ -2,13 +2,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
+export const PARITY_TEST = 'tests/parity/parity.test.ts';
+const PARITY_SCENARIO = /^tests\/parity\/scenarios\/[^/]+\.ts$/;
+
 export const isTestFile = file => /^tests\/.*\.test\.[cm]?[jt]sx?$/.test(file);
 const MODULE_FILE = /\.[cm]?[jt]sx?$/;
 const INDEX_FILE = /(?:^|\/)index\.[cm]?[jt]sx?$/;
 const require = createRequire(import.meta.url);
 let compiler;
 
-/** Static imports, one re-exporting index, one non-test module under tests/, and a changed JSON file a test imports. */
+/** Whether a changed path is reachable through the parity entry or its dynamically loaded scenarios. */
+function reachesParity(dependencies, changed) {
+  const pending = [PARITY_TEST, ...[...dependencies.keys()].filter(file => PARITY_SCENARIO.test(file))];
+  const visited = new Set();
+  while (pending.length > 0) {
+    const file = pending.pop();
+    if (visited.has(file)) continue;
+    if (changed.has(file)) return true;
+    visited.add(file);
+    pending.push(...(dependencies.get(file) ?? []));
+  }
+  return false;
+}
+
+/** Bounded imports for ordinary tests, transitive imports and populated upgrades for parity. */
 export function affectedTests({ root, files, changed }) {
   const ts = compiler ??= require('typescript-v6');
   const relative = file => path.relative(root, file).split(path.sep).join('/');
@@ -48,10 +65,11 @@ export function affectedTests({ root, files, changed }) {
   const affected = new Set([...direct, ...throughIndex]);
   // Populated upgrades consume schema steps through the migrator, beyond static import depth.
   const schemaChanged = changed.some(file => /^packages\/myco-server\/(?:src\/db\/|migrations\/)/.test(file));
+  const parityAffected = schemaChanged || reachesParity(dependencies, changedSet);
   const helpers = new Set([...dependencies].filter(([file, imports]) => file.startsWith('tests/') && !isTestFile(file) && intersects(imports, affected)).map(([file]) => file));
   return [...dependencies].flatMap(([file, imports]) => {
     if (!isTestFile(file)) return [];
-    const tier = changedSet.has(file) || intersects(imports, data) ? 0 : intersects(imports, direct) || (schemaChanged && file === 'tests/parity/parity.test.ts') ? 1
+    const tier = changedSet.has(file) || intersects(imports, data) ? 0 : intersects(imports, direct) || (parityAffected && file === PARITY_TEST) ? 1
       : intersects(imports, throughIndex) || intersects(imports, helpers) ? 2 : null;
     return tier === null ? [] : [{ file, tier }];
   });

@@ -15,6 +15,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflow = parse(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
 const MAX_TEST_JOB_SHARE = 1 / 2;
 
+export function parityShardSelectors() {
+  const { strategy, env } = workflow.jobs.parity;
+  return strategy.matrix.shard.map(index => env.MYCO_PARITY_SHARD.replace('${{ matrix.shard }}', String(index)));
+}
+
 export function assertJobHeadroom(job, timeoutMinutes, milliseconds, policy) {
   const timeoutMs = timeoutMinutes * 60_000;
   assert.ok(Number.isFinite(timeoutMs) && timeoutMs > 0, `${job}: invalid timeout`);
@@ -188,8 +193,7 @@ function audit() {
     const fullPhases = full.filter((phase) => !phase.label.endsWith('.tsx'));
     const shardPhases = sharded.filter((phase) => !phase.label.endsWith('.tsx'));
     assert.deepEqual(shardPhases.sort((a, b) => a.label.localeCompare(b.label)), fullPhases.sort((a, b) => a.label.localeCompare(b.label)), 'Node phase isolation changed');
-    const parityShards = workflow.jobs.parity.strategy.matrix.shard;
-    const selectors = parityShards.map(index => workflow.jobs.parity.env.MYCO_PARITY_SHARD.replace('${{ matrix.shard }}', String(index)));
+    const selectors = parityShardSelectors();
     const parity = parityPlan({ MYCO_PARITY_PLAN_MATRIX: JSON.stringify(selectors) });
     const parityScenarios = parity.full;
     const parityWeights = JSON.parse(fs.readFileSync(path.join(root, 'scripts/test-durations.json'), 'utf8')).parity;

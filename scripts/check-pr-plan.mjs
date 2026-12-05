@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { requiresDarwinRecipe } from './darwin-release-inputs.mjs';
+import { PARITY_TEST } from './pr-test-selection.mjs';
 
 /** A pattern is an exact path, or a directory prefix ending in `/**`. */
 export function pathMatches(pattern, file) {
   return pattern.endsWith('/**') ? file.startsWith(pattern.slice(0, -2)) : file === pattern;
 }
 
+const PARITY_INPUTS = { tests: [PARITY_TEST], paths: ['tests/parity/**'] };
 const CLI_AND_HOOKS = ['packages/myco/src/cli/**', 'packages/myco/src/hooks/**', 'packages/myco/src/symbionts/**'];
 /** What a compiled hook runs and how CI builds and measures it. */
 const HOOK_BINARY = ['packages/myco/src/**', 'packages/myco-shared/src/**', 'packages/myco/scripts/build-single-target.mjs',
@@ -90,9 +92,9 @@ export const CONSUMERS = [
     check: 'compiled-routing',
   },
   {
-    name: 'parity smoke (self-hosted)',
-    ci: 'parity-smoke: npm run test:parity with MYCO_PARITY_SCOPE=smoke',
-    when: { tests: ['tests/parity/parity.test.ts'], paths: ['tests/parity/**'] },
+    name: 'parity (self-hosted)',
+    ci: 'parity: npm run test:parity on the self-hosted target',
+    when: PARITY_INPUTS,
     check: 'parity',
   },
   {
@@ -139,10 +141,10 @@ export const CONSUMERS = [
     ciOnly: 'it runs on Windows PowerShell 5.1',
   },
   {
-    name: 'parity, full run and Cloudflare target',
-    ci: 'parity (1-8/8): npm run test:parity on both targets',
-    when: { tests: ['tests/parity/parity.test.ts'], paths: ['tests/parity/**'] },
-    ciOnly: 'lanes never boot the Cloudflare target, and the full run is CI\'s',
+    name: 'parity (Cloudflare target)',
+    ci: 'parity: npm run test:parity on the Cloudflare target',
+    when: PARITY_INPUTS,
+    ciOnly: 'it boots the Cloudflare target',
   },
   {
     name: 'self-hosted image build, boot and persistence',

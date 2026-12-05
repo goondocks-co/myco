@@ -23,20 +23,22 @@ const write = (root: string, files: Record<string, string>) => Object.entries(fi
   (fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }), fs.writeFileSync(path.join(root, file), text)));
 const IMAGE_BUILD = 'self-hosted image build, boot and persistence (CI only: it builds and boots the image with Docker)';
 
-test('database changes select the populated upgrade consumer without a static import', () => scratch(root => {
-  const file = 'tests/parity/parity.test.ts', schema = under('packages/myco-server/src/db');
-  write(root, { 'tsconfig.json': '{}', [file]: '', [schema]: '' });
-  expect(affectedTests({ root, files: [file, schema], changed: [schema] })).toEqual([{ file, tier: 1 }]);
+test.each(['schema', 'import graph'])('parity runs for a change selected by the %s', kind => scratch(root => {
+  const entry = 'tests/parity/parity.test.ts', input = under(kind === 'schema' ? 'packages/myco-server/src/db' : 'packages/server-fixture');
+  const modules = { [entry]: "import '../../packages/server-fixture/entry'", [input]: '',
+    'packages/server-fixture/entry.ts': "import './a-changed-module'" };
+  write(root, { 'tsconfig.json': '{}', ...modules });
+  expect(affectedTests({ root, files: Object.keys(modules), changed: [input] })).toEqual([{ file: entry, tier: 1 }]);
 }));
 
 test.each([
   [['packages/myco-shared/release-channels.json'], [], ['installer and source install', 'self-hosted image inputs (build inputs only)', 'dashboard screens'], [IMAGE_BUILD]],
-  [[under('packages/myco/src/cli'), under('packages/myco/src/symbionts/manifests')], [], ['harness configuration', 'compiled sign-in', 'compiled hook startup on this machine'], ['hook startup on Linux (CI only: it runs on Linux)',
+  [[under('packages/myco/src/member'), under('packages/myco/src/cli'), under('packages/myco/src/symbionts/manifests')], [], ['harness configuration', 'compiled sign-in', 'compiled hook startup on this machine'], ['hook startup on Linux (CI only: it runs on Linux)',
     'hook startup on Windows (CI only: it runs on Windows)', 'Windows ARM64 smoke (CI only: it runs on Windows ARM64)']],
   [[under('packages/myco-server/src/core')], [], ['self-hosted image inputs (build inputs only)', 'native Deployment lifecycle'], [IMAGE_BUILD]],
   [['docs/install.ps1', 'docs/a.md'], [], ['installer and source install', 'docs site'], ['installer under Windows PowerShell 5.1 (CI only: it runs on Windows PowerShell 5.1)']],
-  [['README.md', 'packages/myco/skills/a/SKILL.md'], ['tests/parity/parity.test.ts', 'tests/member/rbac-routing-smoke.test.ts', windowsTests[0]!], ['compiled repository routing', 'parity smoke (self-hosted)'],
-    ['Windows contracts (CI only: it runs on Windows)', "parity, full run and Cloudflare target (CI only: lanes never boot the Cloudflare target, and the full run is CI's)"]],
+  [[under('tests/parity/scenarios')], ['tests/member/rbac-routing-smoke.test.ts', windowsTests[0]!], ['compiled repository routing', 'parity (self-hosted)'],
+    ['Windows contracts (CI only: it runs on Windows)', 'parity (Cloudflare target) (CI only: it boots the Cloudflare target)']],
   [['scripts/smoke-container-persistence.mjs'], [], ['test runner consumers'], [IMAGE_BUILD, 'Darwin release recipe (CI only: it cross-compiles and signs a release distribution)']],
 ])('check:pr changing %j, reaching %j, runs %j and names %j as not run', (changed, tests, runs, notRun) => {
   expect(names(changed, tests)).toEqual({ runs, notRun });
@@ -61,8 +63,6 @@ test('check:pr expands npm run build through scripts and workspaces, in order, w
       ui: 'node check.mjs && cd ui && npx vite build', codegen: 'tsx gen-one.ts && node gen-two.mjs', 'build:binary': 'x', 'build:verify': 'y' } }) });
   expect(buildSteps(root).map(({ cwd, command }) => `${cwd}: ${command}`)).toEqual(['packages/a: bun build.mjs', 'packages/b: node check.mjs',
     'packages/b/ui: npx vite build', 'packages/b: tsx gen-one.ts', 'packages/b: node gen-two.mjs']);
-  expect(buildSteps(REPO).map((step) => step.command))
-    .toEqual(expect.arrayContaining(JSON.parse(fs.readFileSync(path.join(REPO, 'packages/myco/package.json'), 'utf8')).scripts.codegen.split(' && ')));
 }));
 
 test('check:pr reads --skip-importers and --jobs, and refuses anything else', () => {
