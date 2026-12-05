@@ -194,6 +194,7 @@ function StepBody({ step }: { step: SetupStep }) {
 /** Installations by accounts this server has not approved, each approved here with one press. */
 function Unapproved({ setup }: { setup: GitHubAppSetup }) {
   const accounts = useGitHubAccountActions();
+  const passes = useRemotePasses();
   const waiting = setup.installations !== null && 'list' in setup.installations
     ? setup.installations.list.filter((installation) => !installation.approved && !installation.suspended) : [];
   const approved = accounts.approve.data;
@@ -202,18 +203,42 @@ function Unapproved({ setup }: { setup: GitHubAppSetup }) {
     {waiting.map((installation) => <div key={installation.installationId} className="flex flex-wrap items-center justify-between gap-s3" data-installation={installation.installationId}>
       <span className="t-small">{`Installed by an account this server has not approved: ${ownerWords(installation.account)}`}</span>
       <Button pending={accounts.approve.isPending && accounts.approve.variables === installation.installationId}
-        onClick={() => accounts.approve.mutate(installation.installationId)}>Approve</Button>
+        onClick={() => accounts.approve.mutate(installation.installationId, { onSuccess: (answer) => { if (answer.next !== null) passes.run(answer.next); } })}>Approve</Button>
     </div>)}
     {accounts.approve.error && <p role="alert" className="t-small text-bad">{settingsRefusalText(accounts.approve.error)}</p>}
+    {passes.error !== null && <p role="alert" className="t-small text-bad">{settingsRefusalText(passes.error)}</p>}
     {approved !== undefined && <p role="status" className="t-small" data-connected="">
-      {`Approved ${approved.account.login}. ${approved.notConnected === undefined ? connectedWords(approved.connected) : `No Project was connected by its remote: ${approved.notConnected}`}${approved.next === null ? '' : ' Myco checks the remaining Projects each time this page opens.'}`}
+      {`Approved ${approved.account.login}. ${approved.notConnected !== undefined ? `No Project was connected by its remote: ${approved.notConnected}`
+        : approved.next !== null && !passes.done ? ASKING_GITHUB : connectedWords([...approved.connected, ...passes.connected])}`}
     </p>}
   </div>;
 }
 
 const connectedWords = (connected: RemoteConnection[]): string => connected.length === 0
   ? 'No Project an administrator joined has a remote naming a repository the App reads now. A Project’s Settings → Repository says why.'
-  : `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}`).join(', ')}.`;
+  : `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}${renamedFrom(entry)}`).join(', ')}.`;
+
+/** The name a Project's remote spells, when GitHub now names the repository otherwise: it was renamed. */
+const renamedFrom = (entry: RemoteConnection): string => {
+  const spelled = entry.remote.replace(/^github\.com\//, '');
+  return spelled.toLowerCase() === entry.fullName.toLowerCase() ? '' : ` (its remote names ${spelled})`;
+};
+
+const ASKING_GITHUB = 'Asking GitHub which repositories the Projects’ remotes name…';
+
+/** One pass after another over the Projects an administrator joined, until none is left, with what each connected. */
+function useRemotePasses() {
+  const connect = useConnectByRemote();
+  const [connected, setConnected] = useState<RemoteConnection[]>([]);
+  const [done, setDone] = useState(false);
+  const run = useCallback((after: string) => connect.mutate(after, {
+    onSuccess: (answer) => {
+      setConnected((before) => [...before, ...answer.connected]);
+      if (typeof answer.next === 'string' && answer.next !== '') run(answer.next); else setDone(true);
+    },
+  }), [connect]);
+  return { run, connected, done, error: connect.isError ? connect.error : null };
+}
 
 /**
  * Connects the Projects an administrator joined to the repository their remotes name, once the App can read it: each
@@ -221,18 +246,10 @@ const connectedWords = (connected: RemoteConnection[]): string => connected.leng
  * left. It runs by itself; nothing here connects a Project another member joined.
  */
 export function ConnectByRemote() {
-  const connect = useConnectByRemote();
+  const { run, connected, done, error } = useRemotePasses();
   const location = useLocation();
   const navigate = useNavigate();
-  const [connected, setConnected] = useState<RemoteConnection[]>([]);
-  const [done, setDone] = useState(false);
   const started = useRef(false);
-  const run = useCallback((after: string) => connect.mutate(after, {
-    onSuccess: (answer) => {
-      setConnected((before) => [...before, ...answer.connected]);
-      if (typeof answer.next === 'string' && answer.next !== '') run(answer.next); else setDone(true);
-    },
-  }), [connect]);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
@@ -244,8 +261,8 @@ export function ConnectByRemote() {
   }, [run, navigate, location.search, location.hash]);
   return <div className="flex flex-col gap-s2" data-connect-by-remote="">
     <p className="t-small text-muted">{INSTALL_WORDS.connects}</p>
-    {connect.isError && <p role="alert" className="t-small text-bad">{settingsRefusalText(connect.error)}</p>}
-    {!connect.isError && !done && <p role="status" className="t-small text-muted">Asking GitHub which repositories the Projects’ remotes name…</p>}
+    {error !== null && <p role="alert" className="t-small text-bad">{settingsRefusalText(error)}</p>}
+    {error === null && !done && <p role="status" className="t-small text-muted">{ASKING_GITHUB}</p>}
     {done && <p role="status" className="t-small" data-connected="">{connectedWords(connected)}</p>}
   </div>;
 }

@@ -4,6 +4,7 @@ import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/e
 import { cloudflareSourceOf } from '@myco-server-worker/platform/cloudflare/source.js';
 import { GitHubAccessRefused, githubAppProjects } from '@myco-server-worker/core/github-app.js';
 import { connectByRemote, GITHUB_REQUESTS_PER_PASS } from '@myco-server-worker/core/github-app-connect.js';
+import { projectRepositories, RepositoryConflictError } from '@myco-server-worker/core/repositories.js';
 import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
@@ -227,6 +228,8 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     const PRIVATE = { id: 4400001, full_name: 'example/private', default_branch: 'trunk', private: true };
     r.github.repositories.get(OPERATOR.installationId)!.push(PRIVATE);
     await r.project('proj_member', 'member-source', 'github.com/example/source', MEMBER_PRINCIPAL.id);
+    // An administrator's remote GitHub cannot read beside it changes neither: the member's remote still connects nothing and is still listed.
+    r.bind('proj_member', 'github.com/example/gone');
     await r.project('proj_unknown', 'unknown-binder', 'github.com/example/private', null);
     // Each trigger: a pass as the page opens or GitHub returns, an approval, and a member's own join.
     expect((await r.passes()).connected).toEqual([]);
@@ -234,11 +237,13 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     const joined = await r.join('member fork', 'https://github.com/operat0r-org/source.git', MEMBER_PRINCIPAL);
     for (const projectId of ['proj_member', 'proj_unknown', joined]) expect(await r.connection(projectId)).toBeNull();
     expect((await r.call('GET', '/api/projects/proj_member/repository/remote')).body.match).toMatchObject({ state: 'readable', fullName: 'example/source', automatic: false });
-    expect((await r.call('GET', '/api/github-app/remote-projects')).body).toEqual({ more: false, remotes: [
-      { projectId: joined, name: 'member fork', remote: 'github.com/operat0r-org/source', boundBy: MEMBER_PRINCIPAL.id },
-      { projectId: 'proj_member', name: 'member-source', remote: 'github.com/example/source', boundBy: MEMBER_PRINCIPAL.id },
+    const listed = [
       { projectId: 'proj_unknown', name: 'unknown-binder', remote: 'github.com/example/private', boundBy: null },
-    ].sort((a, b) => a.projectId.localeCompare(b.projectId)) });
+      { projectId: 'proj_member', name: 'member-source', remote: 'github.com/example/source', boundBy: MEMBER_PRINCIPAL.id },
+      { projectId: joined, name: 'member fork', remote: 'github.com/operat0r-org/source', boundBy: MEMBER_PRINCIPAL.id },
+    ];
+    expect((await r.call('GET', '/api/github-app/remote-projects')).body).toEqual({ next: null, remotes: listed });
+    expect((await r.call('GET', `/api/github-app/remote-projects?after=${encodeURIComponent(listed[0]!.remote)}`)).body).toEqual({ next: null, remotes: listed.slice(1) });
     // An administrator's Connect saves it as that administrator's choice.
     const connected = await r.call('POST', '/api/projects/proj_unknown/repository/remote', {});
     expect(connected.body).toMatchObject({ match: { state: 'readable', fullName: 'example/private' }, repository: { url: 'https://github.com/example/private', branch: 'trunk', updatedBy: PRINCIPAL.id } });
@@ -252,7 +257,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     role('member');
     expect((await r.passes()).connected).toEqual([]);
     role('admin');
-    expect((await r.passes()).connected).toEqual([{ projectId: joined, project: 'member fork', fullName: 'operat0r-org/source' },
+    expect((await r.passes()).connected).toMatchObject([{ projectId: joined, project: 'member fork', fullName: 'operat0r-org/source' },
       { projectId: 'proj_member', project: 'member-source', fullName: 'example/source' }, { projectId: 'proj_promoted', project: 'promoted', fullName: 'example/second' }]);
   });
 
@@ -263,7 +268,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     const remote = (await r.call('GET', '/api/projects/proj_renamed/repository/remote')).body.match;
     expect(remote).toMatchObject({ state: 'readable', remote: 'github.com/example/old-source', fullName: 'example/source', automatic: true });
     expect(remoteMatchWords(remote)).toBe('Its remote names example/old-source, which GitHub now calls example/source, which the App can read.');
-    expect((await r.passes()).connected).toEqual([{ projectId: 'proj_renamed', project: 'renamed', fullName: 'example/source' }]);
+    expect((await r.passes()).connected).toEqual([{ projectId: 'proj_renamed', project: 'renamed', fullName: 'example/source', remote: 'github.com/example/old-source' }]);
     expect(await r.connection('proj_renamed')).toMatchObject({ url: SOURCE_URL });
     // Two remotes naming two readable repositories: neither is chosen.
     await r.call('POST', '/api/github-app/accounts', { installationId: STRANGER.installationId });
@@ -282,12 +287,26 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect(run.connected).toHaveLength(many.length);
     expect(run.requests.length).toBeGreaterThan(2);
     for (const used of run.requests) expect(used).toBeLessThanOrEqual(GITHUB_REQUESTS_PER_PASS);
+    // A repository name a URL parser would rewrite into another path is never asked of GitHub.
+    await r.project('proj_dots', 'dots', 'github.com/example/..');
+    const asked = r.github.state.requests.length;
+    expect((await r.call('GET', '/api/projects/proj_dots/repository/remote')).body.match).toEqual({ state: 'no_github_remote', remotes: ['github.com/example/..'] });
+    expect(r.github.state.requests.length).toBe(asked);
+    // A remote bound while GitHub was being asked: the write decided on the remotes read before it is refused, and the next pass decides again.
+    const RACED = { id: 4400004, full_name: 'example/raced', default_branch: 'main', private: true };
+    r.github.repositories.get(OPERATOR.installationId)!.push(RACED);
+    await r.project('proj_raced', 'raced', 'github.com/example/raced');
+    r.bind('proj_raced', 'github.com/example/later');
+    const write = { installationId: OPERATOR.installationId, repositoryId: RACED.id, branch: 'main', revision: null, fullName: 'example/raced' };
+    await expect(projectRepositories(r.env()).saveByRemote('proj_raced', 'github.com/example/raced', ['github.com/example/raced'], write, Date.now())).rejects.toBeInstanceOf(RepositoryConflictError);
+    expect(await r.connection('proj_raced')).toBeNull();
+    expect((await r.passes()).connected).toMatchObject([{ projectId: 'proj_raced', fullName: 'example/raced' }]);
   });
 
   it('leaves a Project a person disconnected unconnected through every automatic pass, and a backup restore keeps it so, until a person connects it', async () => {
     const r = rig();
     await r.project('proj_source', 'source', 'github.com/example/source');
-    expect((await r.call('POST', '/api/github-app/connect', {})).body.connected).toEqual([{ projectId: 'proj_source', project: 'source', fullName: 'example/source' }]);
+    expect((await r.call('POST', '/api/github-app/connect', {})).body.connected).toMatchObject([{ projectId: 'proj_source', project: 'source', fullName: 'example/source' }]);
     const disconnect = async () => expect((await r.call('DELETE', '/api/projects/proj_source/repository', { revision: (await r.connection('proj_source')).revision })).status).toBe(200);
     await disconnect();
     expect((await r.call('GET', '/api/projects/proj_source/repository')).body).toMatchObject({ repository: null, disconnected: { at: expect.any(Number), by: PRINCIPAL.id } });

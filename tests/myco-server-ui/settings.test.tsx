@@ -161,7 +161,7 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/runners/agents': () => Response.json(ONE_RUNNER),
   '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', keys: [] }),
   '/api/repositories': () => Response.json({ repositories: [], cursor: null }),
-  '/api/github-app/remote-projects': () => Response.json({ remotes: [], more: false }),
+  '/api/github-app/remote-projects': () => Response.json({ remotes: [], next: null }),
   ...extra,
 });
 
@@ -1370,11 +1370,11 @@ describe('GitHub on Repositories', () => {
     let state: unknown = SETUP;
     const { sent } = server(base({ '/api/github-app': () => Response.json(state),
       '/api/github-app/installations': () => Response.json({ installations: [], accounts: [{ accountId: 4200, login: 'second-org', type: 'Organization', approvedBy: ADA, approvedAt: NOW }], page: 1, more: false, app: APP }),
-      '/api/github-app/accounts': () => Response.json({ account: { accountId: 4200, login: 'second-org' }, connected: [{ projectId: P_X, project: 'Project X', fullName: 'second-org/x' }], next: null }),
+      '/api/github-app/accounts': () => Response.json({ account: { accountId: 4200, login: 'second-org' }, connected: [{ projectId: P_X, project: 'Project X', fullName: 'second-org/x', remote: 'github.com/second-org/x-old' }], next: 'proj_m' }),
       '/api/github-app/accounts/4200': () => Response.json({ withdrawn: true }),
       // Two passes: the first answers where the second begins.
       '/api/github-app/connect': (init) => Response.json(JSON.parse(String(init!.body)).after === ''
-        ? { connected: [], next: 'proj_m' } : { connected: [{ projectId: P_X, project: 'Project X', fullName: 'goondocks-co/x' }], next: null }) }));
+        ? { connected: [], next: 'proj_m' } : { connected: [{ projectId: P_X, project: 'Project X', fullName: 'goondocks-co/x', remote: 'github.com/goondocks-co/X' }], next: null }) }));
     mount('/settings/repositories');
     await screen.findByText(/^Repository access is not set up yet: 3 of 3 steps remain\. Next: This server holds sign-in for the App but not its private key\.$/);
     const app = document.querySelector('[data-step="app"]') as HTMLElement;
@@ -1394,8 +1394,10 @@ describe('GitHub on Repositories', () => {
     fireEvent.click(within(connection('GitHub')).getByRole('button', { name: 'Test' }));
     const waiting = await screen.findByText('Installed by an account this server has not approved: second-org (an organization)');
     fireEvent.click(within(waiting.parentElement as HTMLElement).getByRole('button', { name: 'Approve' }));
-    await screen.findByText('Approved second-org. Connected Project X to second-org/x.');
+    // The approval's pass named where the next begins, so the page follows it; a renamed repository shows the name its remote spells.
+    await screen.findByText('Approved second-org. Connected Project X to second-org/x (its remote names second-org/x-old), Project X to goondocks-co/x.');
     expect(sent.filter((request) => request.path === '/api/github-app/accounts').map(({ body }) => body)).toEqual([{ installationId: 42 }]);
+    expect(sent.filter((request) => request.path === '/api/github-app/connect').at(-1)!.body).toEqual({ after: 'proj_m' });
 
     state = { ...KEYED, installations: { list: [INSTALLED, { ...OTHER, approved: true }], more: false }, connectedProjects: 1, repository: { project: 'Project X', fullName: 'second-org/x' } };
     fireEvent.click(within(connection('GitHub')).getByRole('button', { name: 'Test' }));
@@ -1423,9 +1425,10 @@ describe('GitHub on Repositories', () => {
     const { sent } = server(base({ '/api/github-app': () => { reads += 1; return Response.json(state); },
       '/api/github-app/installations': () => Response.json({ installations: [], accounts: [], page: 1, more: false, app: APP }),
       '/api/github-app/connect': () => Response.json({ connected: [], next: null }),
-      '/api/github-app/remote-projects': () => Response.json({ more: false, remotes: [
-        { projectId: P_X, name: 'Project X', remote: 'github.com/goondocks-co/x', boundBy: LIN },
-        { projectId: P_X, name: 'Project X', remote: 'github.com/goondocks-co/x-mirror', boundBy: null }] }),
+      // Two answers: the first names where the second begins.
+      '/api/github-app/remote-projects': (_init, url) => Response.json(url!.searchParams.get('after') === 'github.com/goondocks-co/x'
+        ? { next: null, remotes: [{ projectId: P_X, name: 'Project X', remote: 'github.com/goondocks-co/x-mirror', boundBy: null }] }
+        : { next: 'github.com/goondocks-co/x', remotes: [{ projectId: P_X, name: 'Project X', remote: 'github.com/goondocks-co/x', boundBy: LIN }] }),
       [`/api/projects/${P_X}/repository/remote`]: () => Response.json({ match: { state: 'readable', remote: 'github.com/goondocks-co/x', installationId: 41, repositoryId: 7,
         fullName: 'goondocks-co/x', defaultBranch: 'main', automatic: false }, repository: { url: 'https://github.com/goondocks-co/x', branch: 'main' } }) }));
     mount('/settings/repositories', client);
@@ -1437,7 +1440,9 @@ describe('GitHub on Repositories', () => {
     expect(screen.queryByRole('button', { name: /by their remotes/ })).toBeNull();
     const waiting = await waitFor(() => found(`[data-remote-project="${P_X}"]`));
     expect(waiting.textContent).toContain('goondocks-co/x · joined by');
-    expect(waiting.textContent).toContain('goondocks-co/x-mirror · joined before Myco recorded who joined it');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(waiting.textContent).toContain('goondocks-co/x-mirror · joined before Myco recorded who joined it'));
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
     expect(sent.some((request) => request.path.endsWith('/repository/remote'))).toBe(false);
     fireEvent.click(within(waiting).getByRole('button', { name: 'Connect' }));
     await within(waiting).findByText('Connected to goondocks-co/x.');

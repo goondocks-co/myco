@@ -95,8 +95,8 @@ function ProjectList() {
 }
 
 /**
- * Projects with no repository whose GitHub remotes no administrator joined from: Myco never connects them by itself,
- * since a member's remote is a name anyone can type. Each has one Connect, which an administrator presses.
+ * Projects with no repository and a GitHub remote no administrator joined from: Myco never connects a Project by such
+ * a remote, since a member's remote is a name anyone can type. Each has one Connect, which an administrator presses.
  */
 function RemotesForAdministrator() {
   const remotes = useRemoteProjects(true);
@@ -104,7 +104,7 @@ function RemotesForAdministrator() {
   const nameOf = useMemberNames();
   const projects = useMemo(() => {
     const byProject = new Map<string, { projectId: string; name: string; rows: RemoteForAdministrator[] }>();
-    for (const row of remotes.data?.remotes ?? []) {
+    for (const row of remotes.data?.pages.flatMap((page) => page.remotes) ?? []) {
       const entry = byProject.get(row.projectId) ?? { projectId: row.projectId, name: row.name, rows: [] };
       entry.rows.push(row);
       byProject.set(row.projectId, entry);
@@ -117,7 +117,7 @@ function RemotesForAdministrator() {
   const answer = (projectId: string) => connect.variables === projectId ? connect.data : undefined;
   return (
     <RowCard label="Projects an administrator connects">
-      <p className="px-s4 pt-s4 t-small text-muted">These Projects were joined from a remote by a member who is not an administrator, so Myco does not connect them by itself. Connect each one whose repository code tasks should read.</p>
+      <p className="px-s4 pt-s4 t-small text-muted">These Projects were joined from a remote by a member who is not an administrator, and Myco connects no Project by such a remote. Connect each one whose repository code tasks should read.</p>
       {projects.map((project) => {
         const result = answer(project.projectId);
         return (
@@ -135,7 +135,7 @@ function RemotesForAdministrator() {
           </div>
         );
       })}
-      {remotes.data?.more && <p className="px-s4 pb-s4 t-small text-muted">More Projects wait for an administrator; connect these first.</p>}
+      {remotes.hasNextPage && <div className="px-s4 pb-s4"><Button variant="ghost" pending={remotes.isFetchingNextPage} onClick={() => void remotes.fetchNextPage()}>Show more</Button></div>}
     </RowCard>
   );
 }

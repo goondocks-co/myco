@@ -684,7 +684,6 @@ async function finishRepositoryAccess(options: RegisterOptions, app: RegisteredA
       fetchImpl: options.fetchImpl ?? fetch, install: (privateKey) => install({ clientId: app.clientId, clientSecret: app.clientSecret, privateKey }) });
     if (identity !== null) {
       log('GitHub App key installed.');
-      recordApp(options, identity);
       installStep(log, { slug: identity.slug, owner: identity.owner }, await serverAnswers(options));
       return 'installed';
     }
@@ -706,7 +705,6 @@ async function extendApp(options: RegisterOptions, clientId: string, install: (k
   let observed: 'installed' | 'instructions' = 'instructions';
   if (identity !== null) {
     log('GitHub App key installed. Sign-in credentials were preserved.');
-    recordApp(options, identity);
     installStep(log, { slug: identity.slug, owner: identity.owner }, await serverAnswers(options));
   } else {
     log(`This server already signs in with App client ${clientId}; sign-in was not changed.`);
@@ -717,11 +715,6 @@ async function extendApp(options: RegisterOptions, clientId: string, install: (k
       htmlUrl: identity === null ? 'https://github.com/settings/apps' : `https://github.com/apps/${identity.slug}` },
     callbackUrl: `${origin}/auth/callback`, verified: { ok: false, notChecked: true, reason: 'Sign-in credentials were unchanged; no sign-in installation was performed.' }, repositoryAccess: identity === null ? observed : 'installed',
   };
-}
-
-/** Keeps the App GitHub named for a hosted Deployment, so its install page can be offered again without the key. */
-function recordApp(options: RegisterOptions, identity: GitHubAppIdentity): void {
-  if (options.target.kind === 'cloudflare') updateDeploymentRecord({ githubApp: { slug: identity.slug, owner: identity.owner } }, options.target.mycoHome);
 }
 
 /** Whether the Deployment answers now, so GitHub's return after an installation reaches it; a hosted one always serves. */
@@ -750,7 +743,8 @@ async function ownerInstalled(clientId: string, privateKey: string, owner: GitHu
 /**
  * What repository access still needs once sign-in works, observed apart from sign-in, and the one next step printed:
  * a key import waiting to finish; no key on the server yet; or a key and no installation on the App's owner, with the
- * owner's install link again. Nothing is written.
+ * owner's install link again. A hosted Deployment's key cannot be read back here, so its dashboard is named as the
+ * place that asks GitHub. Nothing is written.
  */
 export async function observeRepositoryAccess(options: Pick<RegisterOptions, 'target' | 'url' | 'fetchImpl' | 'log' | 'runner'>,
   held?: { clientId: string; key: string | null }): Promise<'installed' | 'instructions'> {
@@ -782,13 +776,8 @@ export async function observeRepositoryAccess(options: Pick<RegisterOptions, 'ta
     return 'instructions';
   }
   if (target.kind === 'cloudflare') {
-    const app = readDeploymentRecord(target.mycoHome)?.githubApp;
-    if (app === undefined) {
-      log(`This server holds the App’s key. Settings → Repositories shows whether the App is installed, and links its install page: ${settings}`);
-      return 'instructions';
-    }
-    log(`This server holds the App’s key. Settings → Repositories shows whether the App is installed: ${settings}`);
-    installStep(log, app);
+    // A hosted key cannot be read back, so this machine cannot ask GitHub which App it is or where it is installed; the Deployment can.
+    log(`This server holds the App’s key. Settings → Repositories asks GitHub whether the App is installed, and links its install page: ${settings}`);
     return 'instructions';
   }
   if (id === undefined) return 'instructions';

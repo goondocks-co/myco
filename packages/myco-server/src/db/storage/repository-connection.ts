@@ -58,6 +58,16 @@ const boundByAdministrator = assertion<[project: string, remote: string]>({
   refusal: NOT_BOUND_BY_ADMINISTRATOR,
   when: `EXISTS(SELECT 1 FROM project_remotes r WHERE r.project_id=?1 AND r.remote=?2 AND ${memberWritePredicate('r.bound_by', 'NULL')})`,
 });
+/**
+ * The Project is live and was joined from exactly the remotes Myco's decision read. A remote bound meanwhile could name
+ * a second repository, so the write ends as it does over a moved revision and the next pass decides again.
+ */
+const remotesAsRead = assertion<[project: string, remotes: string]>({
+  name: 'storage.projectRemotesAsRead',
+  refusal: REPOSITORY_REVISION_CONFLICT,
+  when: `EXISTS(SELECT 1 FROM projects p WHERE p.project_id=?1 AND p.archived_at IS NULL)
+    AND NOT EXISTS(SELECT 1 FROM project_remotes r WHERE r.project_id=?1 AND r.remote NOT IN (SELECT value FROM json_each(?2)))`,
+});
 const markDisconnected = write<[project: string, at: number, by: string]>({
   name: 'storage.markRepositoryDisconnected',
   sql: `INSERT INTO project_repository_disconnects(project_id,disconnected_at,disconnected_by) VALUES(?1,?2,?3)
@@ -80,9 +90,10 @@ export async function repositoryDisconnect(db: RelationalStore, projectId: strin
 
 /**
  * Who writes a connection: a person, whose connection clears a disconnect, or Myco by the remote it names, which a
- * disconnect refuses and which only a remote an administrator bound may cause.
+ * disconnect refuses and which only a remote an administrator bound may cause. `remotes` are all the Project's remotes
+ * as the decision read them.
  */
-export type ConnectionAuthor = { kind: 'person' } | { kind: 'remote'; remote: string };
+export type ConnectionAuthor = { kind: 'person' } | { kind: 'remote'; remote: string; remotes: readonly string[] };
 export type ChangeOutcome = 'changed' | 'moved' | 'disconnected' | 'not_administrator';
 
 /**
@@ -107,7 +118,8 @@ export const saveRepository = (db: RelationalStore, projectId: string, previous:
   const saved = put.bind(projectId, next.revision, next.url, next.branch, next.repositoryId, next.installationId, next.updatedAt, next.updatedBy);
   return author.kind === 'person'
     ? change(db, projectId, previous, [], [saved, clearDisconnected.bind(projectId)])
-    : change(db, projectId, previous, [notDisconnected.bind(projectId), boundByAdministrator.bind(projectId, author.remote)], [saved]);
+    : change(db, projectId, previous, [notDisconnected.bind(projectId), boundByAdministrator.bind(projectId, author.remote),
+      remotesAsRead.bind(projectId, JSON.stringify(author.remotes))], [saved]);
 };
 
 /** A person's removal, which Myco then leaves disconnected. */

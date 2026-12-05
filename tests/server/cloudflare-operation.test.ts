@@ -33,7 +33,7 @@ it('holds ownership across asynchronous provisioning and refuses every competing
     release();
     await held;
     expect(readDeploymentRecord(mycoHome)?.fleet).toBe(2);
-    expect(() => updateDeploymentRecord({ ...record, fleet: 9 }, mycoHome)).toThrow('only fleet, url and githubApp');
+    expect(() => updateDeploymentRecord({ ...record, fleet: 9 }, mycoHome)).toThrow('only fleet and url');
     updateDeploymentRecord({ fleet: 3 }, mycoHome);
     expect(readDeploymentRecord(mycoHome)?.fleet).toBe(3);
     expect(readDeploymentRecord(mycoHome)?.versionId).toBe('new-version');

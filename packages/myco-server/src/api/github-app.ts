@@ -38,16 +38,21 @@ export async function handleConnectByRemote(env: ServerEnv, ctx: OwnerContext): 
   catch (error) { return githubRefusal(error); }
 }
 
-/** Up to this many remotes are listed for an administrator at once. */
+/** Up to this many remotes are listed for an administrator in one answer. */
 const REMOTES_FOR_ADMINISTRATOR = 100;
+const REMOTE_MAX = 512;
 
 /**
- * `GET /api/github-app/remote-projects`: live Projects with no repository whose GitHub remotes no administrator bound,
- * so Myco never connects them by itself, with the remote and the member it came from. Read from storage alone.
+ * `GET /api/github-app/remote-projects?after=`: GitHub remotes no administrator bound, of live Projects with no
+ * repository, so Myco never connects a Project by them, each with its Project and the member it came from. In remote
+ * order after `after`; `next` is the `after` of the following answer, null when none is left. Read from storage alone.
  */
-export async function handleRemoteProjects(env: ServerEnv, _ctx: OwnerContext): Promise<Response> {
-  const rows = await remotesForAdministrator(env.db, REMOTES_FOR_ADMINISTRATOR + 1);
-  return Response.json({ remotes: rows.slice(0, REMOTES_FOR_ADMINISTRATOR), more: rows.length > REMOTES_FOR_ADMINISTRATOR }, { headers: NO_STORE });
+export async function handleRemoteProjects(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
+  const after = new URL(ctx.request.url).searchParams.get('after') ?? '';
+  if (after.length > REMOTE_MAX) return badRequest('after is the next value an earlier answer gave.');
+  const rows = await remotesForAdministrator(env.db, after, REMOTES_FOR_ADMINISTRATOR + 1);
+  const remotes = rows.slice(0, REMOTES_FOR_ADMINISTRATOR);
+  return Response.json({ remotes, next: rows.length > REMOTES_FOR_ADMINISTRATOR ? remotes.at(-1)!.remote : null }, { headers: NO_STORE });
 }
 
 /** One page of the App's installations and which accounts this server approved: asked of GitHub on an admin's refresh. */

@@ -72,10 +72,10 @@ export function projectRepositories(env: Pick<ServerEnv, 'db' | 'secrets' | 'out
     save: (projectId: string, input: RepositoryConnectionWrite, actor: string, now: number) => write(projectId, input, actor, now, { kind: 'person' }),
     /**
      * Saves the repository `remote` names with no person choosing: only while an administrator in good standing bound
-     * that remote to the Project, and no person disconnected the Project.
+     * that remote to the Project, no person disconnected the Project, and it is live with the `remotes` the choice read.
      */
-    saveByRemote: (projectId: string, remote: string, input: RepositoryConnectionWrite, now: number) =>
-      write(projectId, input, REMOTE_CONNECTION_ACTOR, now, { kind: 'remote', remote }),
+    saveByRemote: (projectId: string, remote: string, remotes: readonly string[], input: RepositoryConnectionWrite, now: number) =>
+      write(projectId, input, REMOTE_CONNECTION_ACTOR, now, { kind: 'remote', remote, remotes }),
     /** A person's removal: the Project stays disconnected until a person connects it. */
     async remove(projectId: string, revision: string, actor: string, now: number): Promise<void> {
       if (await removeRepository(env.db, projectId, revision, actor, now) !== 'changed') throw new RepositoryConflictError();

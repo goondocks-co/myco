@@ -237,7 +237,6 @@ describe('the whole flow on a loopback listener', () => {
       .toBeGreaterThan(printed.indexOf('GitHub App key installed.'));
     expect(printed).toContain('all of the account’s, or only the ones you select. Either works');
     expect(printed).toContain('Only an owner of the goondocks-co organization can install the App there; if you are not one, send them this link.');
-    expect(JSON.parse(readFileSync(join(home, 'server', 'cloudflare', 'record.json'), 'utf8')).githubApp).toEqual({ slug: 'myco-myco-example-co', owner: { id: 31337, login: 'goondocks-co', type: 'Organization' } });
     expect(logs.join('\n')).not.toContain(pageUrl);
   });
 
@@ -333,11 +332,11 @@ it('extends the configured App with a proven key only, refusing wrong identity o
   expect(installed).toEqual([{ GITHUB_APP_PRIVATE_KEY: APP_KEY }, { GITHUB_APP_PRIVATE_KEY: APP_KEY }]);
   expect(existsSync(journal)).toBe(false);
   expect((await verifySignIn(URL_, 'live-client', { fetchImpl, attempts: 1 })).ok).toBe(true);
-  // A rerun with the key held: the App owner's install link again, never a new key request.
+  // A rerun with the key held names the dashboard page that asks GitHub, never a new key request or a link kept from an earlier run.
   logs.length = 0;
   expect((await registerGitHubApp(options)).repositoryAccess).toBe('instructions');
-  expect(logs.join('\n')).toContain('This server holds the App’s key. Settings → Repositories shows whether the App is installed: https://myco.example.co/settings/repositories#github-app');
-  expect(logs.join('\n')).toContain('Next: install the App on setup-owner (a personal account): https://github.com/apps/setup-fixture/installations/new/permissions?target_id=900000000001');
+  expect(logs.join('\n')).toContain('This server holds the App’s key. Settings → Repositories asks GitHub whether the App is installed, and links its install page: https://myco.example.co/settings/repositories#github-app');
+  expect(logs.join('\n')).not.toContain('installations/new');
   expect(logs.join('\n')).not.toContain('private-key-file');
   for (const secret of [APP_KEY, APP_PEM]) expect(logs.join('\n')).not.toContain(secret);
 });

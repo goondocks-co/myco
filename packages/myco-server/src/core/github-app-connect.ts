@@ -2,17 +2,15 @@ import type { RemoteConnection, RemoteMatch } from '@goondocks/myco-shared/githu
 import { automaticCandidates, remoteBindings, type RemoteBinding } from '../db/github-app/project-repositories.js';
 import { emit } from '../telemetry.js';
 import type { OutboundFetch, ServerEnv } from './adapters.js';
-import { GitHubAccessRefused, githubAppConfigured, githubAppProjects } from './github-app.js';
+import { GitHubAccessRefused, githubAppConfigured, githubAppProjects, OWNER_NAME } from './github-app.js';
 import {
   projectRepositories, RepositoryConflictError, RepositoryDisconnectedError, RepositoryNeedsAdministratorError, type RepositoryConnection,
 } from './repositories.js';
 
 const GITHUB_HOST = 'github.com';
-/** GitHub's owner and repository names; a managed user's login carries an underscore. */
-const FULL_NAME = /^[A-Za-z0-9_-]{1,100}\/[A-Za-z0-9._-]{1,100}$/;
 /** GitHub requests one pass makes at most: well under the 50 outbound requests a Worker request may make on the free plan. */
 export const GITHUB_REQUESTS_PER_PASS = 40;
-/** The App's identity, asked once per pass. */
+/** The App's identity, asked once per pass, at the first lookup that needs it. */
 const REQUESTS_PER_PASS_START = 1;
 /** One remote's lookup: the installation that reads it (and a rename's redirect), that installation again, a token, the repository (and its redirect), the token's revocation. */
 const REQUESTS_PER_REMOTE = 7;
@@ -30,7 +28,7 @@ type Capability = ReturnType<typeof githubAppProjects>;
 export function githubFullName(remote: string): string | null {
   if (!remote.startsWith(`${GITHUB_HOST}/`)) return null;
   const path = remote.slice(GITHUB_HOST.length + 1);
-  return FULL_NAME.test(path) ? path : null;
+  return OWNER_NAME.test(path) ? path : null;
 }
 
 /** The environment with its outbound requests counted. */
@@ -73,7 +71,7 @@ export async function remoteMatch(env: Env, now: number, projectId: string): Pro
 /**
  * Connects Projects to the one repository their remotes name, with no person choosing, only where that grants nothing
  * new: the remote naming it was bound by an administrator in good standing, who could connect it by hand. A Project
- * connected or disconnected by a person meanwhile is left as it is. Either one Project, as its first GitHub remote is
+ * connected or disconnected by a person meanwhile, archived, or joined from another remote meanwhile is left as it is. Either one Project, as its first GitHub remote is
  * bound, or the next Projects in id order after `after`, as many as one request's GitHub requests allow; `next` is
  * where the following pass starts, null once every Project was considered. The repository writer confirms each
  * connection with GitHub, under the name GitHub answered here, before it is saved.
@@ -88,15 +86,15 @@ export async function connectByRemote(env: Env, now: number, scope: { projectId:
   for (const [index, candidate] of candidates.entries()) {
     const bindings = await remoteBindings(env.db, candidate.projectId);
     const remotes = Math.min(bindings.filter((binding) => githubFullName(binding.remote) !== null).length, MAX_GITHUB_REMOTES);
-    if (index > 0 && meter.used() + remotes * REQUESTS_PER_REMOTE + REQUESTS_PER_SAVE > GITHUB_REQUESTS_PER_PASS) {
+    if (index > 0 && meter.used() + REQUESTS_PER_PASS_START + remotes * REQUESTS_PER_REMOTE + REQUESTS_PER_SAVE > GITHUB_REQUESTS_PER_PASS) {
       return { connected, next: candidates[index - 1]!.projectId };
     }
     try {
       const match = await matchOf(capability, bindings);
       if (match.state !== 'readable' || !match.automatic) continue;
-      await writer.saveByRemote(candidate.projectId, match.remote,
+      await writer.saveByRemote(candidate.projectId, match.remote, bindings.map((binding) => binding.remote),
         { installationId: match.installationId, repositoryId: match.repositoryId, branch: match.defaultBranch, revision: null, fullName: match.fullName }, now);
-      connected.push({ projectId: candidate.projectId, project: candidate.name, fullName: match.fullName });
+      connected.push({ projectId: candidate.projectId, project: candidate.name, fullName: match.fullName, remote: match.remote });
     } catch (error) {
       // A rate limit stops the pass. A Project changed meanwhile, or one GitHub refuses now, leaves the others to connect.
       if (error instanceof GitHubAccessRefused && error.failure === 'rate_limited') throw error;

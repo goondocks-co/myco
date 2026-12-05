@@ -1144,8 +1144,6 @@ export interface DeploymentRecord {
   cpuLimitRefusedRelease?: string;
   /** The Deployment's public URL — the custom domain or the workers.dev host — once an operator has named it. */
   url?: string;
-  /** The repository App GitHub named when its key was installed: its install page is offered again from this. */
-  githubApp?: { slug: string; owner: { id: number; login: string; type: 'User' | 'Organization' } | null };
   /** The D1 database UUID; the deploy config carries it where the committed file holds a placeholder. */
   databaseId?: string;
   /** The account's secrets store id; present once the wrapping key is provisioned. */
@@ -1462,10 +1460,10 @@ export function writeDeploymentRecord(record: DeploymentRecord, mycoHome = resol
 }
 
 /** Apply operator configuration to the current record under its publication lease. */
-export function updateDeploymentRecord(patch: Partial<Pick<DeploymentRecord, 'fleet' | 'url' | 'githubApp'>>, mycoHome = resolveMycoHome()): DeploymentRecord {
+export function updateDeploymentRecord(patch: Pick<DeploymentRecord, 'fleet' | 'url'>, mycoHome = resolveMycoHome()): DeploymentRecord {
   return withCloudflareOperation(mycoHome, () => {
-    if (Object.keys(patch).some(key => key !== 'fleet' && key !== 'url' && key !== 'githubApp')) {
-      throw new Error('Cloudflare configuration updates accept only fleet, url and githubApp');
+    if (Object.keys(patch).some(key => key !== 'fleet' && key !== 'url')) {
+      throw new Error('Cloudflare configuration updates accept only fleet and url');
     }
     const record = readDeploymentRecord(mycoHome);
     if (record === null) throw new Error(missingDeploymentRecordMessage(mycoHome));

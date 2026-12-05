@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from '../lib/api';
 import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, HealthPassedOverList } from '@goondocks/myco-shared/settings-contract';
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
@@ -261,13 +261,15 @@ export function useConnectByRemote() {
   });
 }
 
-/** A GitHub remote of an unconnected Project that no administrator bound, so only an administrator connects it. */
+/** A GitHub remote no administrator bound, of an unconnected Project, so only an administrator connects by it. */
 export interface RemoteForAdministrator { projectId: string; name: string; remote: string; boundBy: string | null }
 
-/** The Projects Myco does not connect by itself because no administrator joined them, read from storage. */
+/** The remotes Myco connects no Project by, because no administrator joined from them: one bounded answer at a time, read from storage. */
 export function useRemoteProjects(enabled: boolean) {
-  return useQuery({ queryKey: [GITHUB_APP_KEY, 'remote-projects'], enabled,
-    queryFn: ({ signal }) => fetchJson<{ remotes: RemoteForAdministrator[]; more: boolean }>('/api/github-app/remote-projects', signal), ...live('still') });
+  return useInfiniteQuery({ queryKey: [GITHUB_APP_KEY, 'remote-projects'], enabled, initialPageParam: '',
+    queryFn: ({ pageParam, signal }) => fetchJson<{ remotes: RemoteForAdministrator[]; next: string | null }>(
+      `/api/github-app/remote-projects${pageParam === '' ? '' : `?after=${encodeURIComponent(pageParam)}`}`, signal),
+    getNextPageParam: (last) => last.next ?? undefined, ...live('still') });
 }
 
 /** An administrator connects one Project to the one repository its remotes name, as GitHub answers now. */

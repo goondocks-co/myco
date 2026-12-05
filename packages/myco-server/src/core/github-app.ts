@@ -60,7 +60,8 @@ export class HandedOver<T> {
 const GITHUB_PAGE_SIZE = 100;
 /** The last page of installations or of one installation's repositories an admin can ask for. */
 export const MAX_REPOSITORY_PAGE = 100;
-const OWNER_NAME = /^[A-Za-z0-9_-]{1,100}\/[A-Za-z0-9._-]{1,100}$/;
+/** GitHub's `owner/repo`; a managed user's login carries an underscore. A repository named only with dots is refused: a URL parser rewrites it into another path. */
+export const OWNER_NAME = /^[A-Za-z0-9_-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 
 /** Local readiness: the App key and sign-in client id are configured. GitHub is not asked. */
 export const githubAppConfigured = (env: Pick<ServerEnv, 'secrets'>): boolean =>

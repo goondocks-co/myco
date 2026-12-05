@@ -6,7 +6,7 @@ import { memberWritePredicate } from '../auth/write-predicates.js';
 export interface ConnectedProject { projectId: string; name: string; installationId: number; repositoryId: number }
 /** A live Project with no repository, none a person disconnected, and a GitHub remote an administrator bound. */
 export interface AutomaticCandidate { projectId: string; name: string }
-/** A GitHub remote of a live unconnected Project that no administrator bound, with the member it came from. */
+/** A GitHub remote no administrator bound, of a live unconnected Project, with the member it came from. */
 export interface RemoteForAdministrator { projectId: string; name: string; remote: string; boundBy: string | null }
 /** One remote of a Project, and whether the member who bound it is an administrator in good standing now. */
 export interface RemoteBinding { remote: string; boundBy: string | null; automatic: boolean }
@@ -31,11 +31,10 @@ const automatic = read<[after: string, limit: number, project: string | null], A
    WHERE p.project_id>?1 AND (?3 IS NULL OR p.project_id=?3) AND ${OPEN_PROJECT}
      AND EXISTS (SELECT 1 FROM project_remotes r WHERE r.project_id=p.project_id AND ${GITHUB_REMOTE('r')} AND ${BOUND_BY_ADMINISTRATOR('r')})
    ORDER BY p.project_id LIMIT ?2` });
-const forAdministrator = read<[limit: number], RemoteForAdministrator>({ name: 'githubApp.remotesForAdministrator', sql: `
-  SELECT p.project_id AS projectId,p.name,r.remote,r.bound_by AS boundBy FROM projects p JOIN project_remotes r ON r.project_id=p.project_id
-   WHERE ${GITHUB_REMOTE('r')} AND ${OPEN_PROJECT}
-     AND NOT EXISTS (SELECT 1 FROM project_remotes a WHERE a.project_id=p.project_id AND ${GITHUB_REMOTE('a')} AND ${BOUND_BY_ADMINISTRATOR('a')})
-   ORDER BY p.project_id,r.remote LIMIT ?1` });
+const forAdministrator = read<[after: string, limit: number], RemoteForAdministrator>({ name: 'githubApp.remotesForAdministrator', sql: `
+  SELECT p.project_id AS projectId,p.name,r.remote,r.bound_by AS boundBy FROM project_remotes r JOIN projects p ON p.project_id=r.project_id
+   WHERE r.remote>?1 AND ${GITHUB_REMOTE('r')} AND ${OPEN_PROJECT} AND NOT ${BOUND_BY_ADMINISTRATOR('r')}
+   ORDER BY r.remote LIMIT ?2` });
 const bindings = read<[project: string], { remote: string; boundBy: string | null; automatic: number }>({ name: 'githubApp.remoteBindings', sql: `
   SELECT r.remote,r.bound_by AS boundBy,CASE WHEN ${BOUND_BY_ADMINISTRATOR('r')} THEN 1 ELSE 0 END AS automatic
     FROM project_remotes r WHERE r.project_id=?1 ORDER BY r.remote` });
@@ -52,9 +51,13 @@ export async function automaticCandidates(db: RelationalStore, after: string, li
   return rows;
 }
 
-/** Up to `limit` GitHub remotes of live unconnected Projects that only an administrator connects, by Project, then remote. */
-export async function remotesForAdministrator(db: RelationalStore, limit: number): Promise<RemoteForAdministrator[]> {
-  const [rows] = await readSet(db, forAdministrator.bind(limit));
+/**
+ * Up to `limit` GitHub remotes, in remote order after `after`, that no administrator bound, of live unconnected
+ * Projects. A Project an administrator also joined from another remote is listed by these: when GitHub reads only the
+ * repository one of these names, a person connects it.
+ */
+export async function remotesForAdministrator(db: RelationalStore, after: string, limit: number): Promise<RemoteForAdministrator[]> {
+  const [rows] = await readSet(db, forAdministrator.bind(after, limit));
   return rows;
 }
 

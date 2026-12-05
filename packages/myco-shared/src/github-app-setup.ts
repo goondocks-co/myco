@@ -143,7 +143,7 @@ export type RemoteMatch =
 export const REMOTE_CONNECTION_ACTOR = 'myco:remote';
 
 /** A Project connected by its remote, as an answer reports it. */
-export interface RemoteConnection { projectId: string; project: string; fullName: string }
+export interface RemoteConnection { projectId: string; project: string; fullName: string; remote: string }
 
 const remoteList = (remotes: readonly string[]): string => remotes.join(', ');
 
