@@ -76,7 +76,7 @@ it('dispatches --existing to the sign-in operation and never prints its secret',
   expect(output).toContain(`${URL_}/auth/callback must be listed in the app`);
   expect(output).toContain('sends sign-in to GitHub with client existing-client; sign in once to confirm');
   expect(output).toContain('Next: install the App on fixture-user (a personal account): https://github.com/apps/setup-fixture/installations/new/permissions?target_id=4242');
-  expect(output).toContain('choose Only select repositories');
+  expect(output).toContain('all of the account’s, or only the ones you select. Either works');
   expect(output).not.toContain('and back');
   expect(output).not.toContain(SECRET);
   fs.unlinkSync(keyFile);

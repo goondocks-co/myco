@@ -18,19 +18,23 @@ function page(title: string, paragraphs: string[], next: { words: string; href: 
   );
 }
 
-/** The paragraphs for an installation GitHub confirmed, and the one next step. */
+/**
+ * The paragraphs for an installation GitHub confirmed, and the one next step. Anyone can open this address with any
+ * installation number, so the page names no account: Settings → Repositories, behind sign-in, does.
+ */
 function installedPage(answer: Extract<InstalledAnswer, { state: 'installed' }>, installationId: number): Response {
-  const who = answer.account.login;
-  const reads = answer.selection === 'all' ? `It can read every repository ${who} holds, read-only.` : `It can read the repositories ${who} selected, read-only.`;
+  const reads = answer.selection === 'all'
+    ? 'It can read every repository of the account you installed it on, read-only.'
+    : 'It can read the repositories you selected on the account you installed it on, read-only.';
   if (answer.suspended) {
-    return page(`${answer.app.name} is installed on ${who}, but suspended`, [`${who} suspended the installation in GitHub, so Myco reads none of its repositories until it is unsuspended there.`],
+    return page(`${answer.app.name} is installed, but suspended`, ['The installation is suspended in GitHub, so Myco reads none of its repositories until it is unsuspended there.'],
       { words: 'Open Myco', href: '/' });
   }
   return answer.owner
-    ? page(`${answer.app.name} is installed on ${who}`, [reads, `${who} owns the App, so Myco uses this installation with no approval. ${INSTALL_WORDS.connects}`],
+    ? page(`${answer.app.name} is installed`, [reads, `That account owns the App, so Myco uses this installation with no approval. ${INSTALL_WORDS.connects}`],
       { words: 'Next: open Settings → Repositories in Myco', href: repositoriesLink(installationId) })
-    : page(`${answer.app.name} is installed on ${who}`, [reads, `${who} does not own the App, so Myco reads its repositories only once an administrator approves ${who}.`],
-      { words: `Next: an administrator approves ${who} in Settings → Repositories`, href: repositoriesLink(installationId) });
+    : page(`${answer.app.name} is installed`, [reads, 'That account does not own the App, so Myco reads its repositories only once an administrator approves the account.'],
+      { words: 'Next: an administrator approves the account in Settings → Repositories', href: repositoriesLink(installationId) });
 }
 
 /**

@@ -307,7 +307,7 @@ export function githubInstallationReader(env: Pick<ServerEnv, 'secrets' | 'outbo
       if (response.status !== 200) return { state: 'unavailable', reason: (await refusalOf(response, 'installation_unavailable')).message };
       const installation = installationOf(await bodyOf(response));
       if (installation.installationId !== installationId) return { state: 'unknown' };
-      return { state: 'installed', app: { slug: identity.slug, name: identity.name, owner: identity.owner }, account: installation.account,
+      return { state: 'installed', app: { slug: identity.slug, name: identity.name, owner: identity.owner },
         owner: ownsApp(identity, installation.account), suspended: installation.suspended, selection: installation.selection };
     } catch (error) {
       if (error instanceof GitHubAppError || error instanceof GitHubAccessRefused) return { state: 'unavailable', reason: error.message };

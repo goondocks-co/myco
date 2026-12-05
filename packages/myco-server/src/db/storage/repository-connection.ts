@@ -1,5 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commit, read, readSet, refusalCode, refused, write } from '../index.js';
+import type { Bound } from '../kernel/statement.js';
 import { releaseDueAfterConnectionChange } from '../release/due.js';
 
 /** A Project's repository: one GitHub repository reached through one App installation, both named by GitHub's ids. */
@@ -37,27 +38,66 @@ const remove = write<[project: string], { revision: string }>({
   sql: 'DELETE FROM project_repositories WHERE project_id=?1 RETURNING revision',
 });
 
+/** When and by whom a person disconnected a Project from its repository; Myco does not reconnect it by itself. */
+export interface RepositoryDisconnect { at: number; by: string }
+
+const disconnectRow = read<[project: string], RepositoryDisconnect>({
+  name: 'storage.repositoryDisconnect',
+  sql: 'SELECT disconnected_at AS at,disconnected_by AS by FROM project_repository_disconnects WHERE project_id=?1',
+});
+const DISCONNECTED_BY_PERSON = refusalCode('repository_disconnected_by_person');
+const notDisconnected = assertion<[project: string]>({
+  name: 'storage.repositoryNotDisconnected',
+  refusal: DISCONNECTED_BY_PERSON, when: 'NOT EXISTS(SELECT 1 FROM project_repository_disconnects WHERE project_id=?1)',
+});
+const markDisconnected = write<[project: string, at: number, by: string]>({
+  name: 'storage.markRepositoryDisconnected',
+  sql: `INSERT INTO project_repository_disconnects(project_id,disconnected_at,disconnected_by) VALUES(?1,?2,?3)
+    ON CONFLICT(project_id) DO UPDATE SET disconnected_at=excluded.disconnected_at,disconnected_by=excluded.disconnected_by`,
+});
+const clearDisconnected = write<[project: string]>({
+  name: 'storage.clearRepositoryDisconnected',
+  sql: 'DELETE FROM project_repository_disconnects WHERE project_id=?1',
+});
+
 export async function repositoryConnection(db: RelationalStore, projectId: string): Promise<ConnectionRow | null> {
   const [[current]] = await readSet(db, row.bind(projectId));
   return current ?? null;
 }
 
+export async function repositoryDisconnect(db: RelationalStore, projectId: string): Promise<RepositoryDisconnect | null> {
+  const [[current]] = await readSet(db, disconnectRow.bind(projectId));
+  return current ?? null;
+}
+
+/** Who writes a connection: a person, whose connection clears a disconnect, or Myco by a remote, which a disconnect refuses. */
+export type ConnectionAuthor = 'person' | 'remote';
+export type ChangeOutcome = 'changed' | 'moved' | 'disconnected';
+
 /**
- * Write or remove a connection only over the revision the caller read. A release check in flight for the Project ends
- * in the same commit, so none publishes what it read from the previous repository. Answers false when the revision moved.
+ * Write or remove a connection only over the revision the caller read, with its disconnect fact in the same commit. A
+ * release check in flight for the Project ends in that commit too, so none publishes what it read from the previous
+ * repository. Answers 'moved' when the revision moved and 'disconnected' when a person's disconnect refused Myco's write.
  */
-async function change(db: RelationalStore, projectId: string, previous: string | null, write: ReturnType<typeof put.bind> | ReturnType<typeof remove.bind>): Promise<boolean> {
+async function change(db: RelationalStore, projectId: string, previous: string | null, guard: Bound | null, writes: readonly Bound[]): Promise<ChangeOutcome> {
   try {
-    await commit(db, unchanged.bind(projectId, previous), write, releaseDueAfterConnectionChange(projectId));
-    return true;
+    await commit(db, unchanged.bind(projectId, previous), ...(guard === null ? [] : [guard]), ...writes, releaseDueAfterConnectionChange(projectId));
+    return 'changed';
   } catch (error) {
-    if (refused(error, REPOSITORY_REVISION_CONFLICT)) return false;
+    if (refused(error, REPOSITORY_REVISION_CONFLICT)) return 'moved';
+    if (refused(error, DISCONNECTED_BY_PERSON)) return 'disconnected';
     throw error;
   }
 }
 
-export const saveRepository = (db: RelationalStore, projectId: string, previous: string | null, next: ConnectionRow): Promise<boolean> =>
-  change(db, projectId, previous, put.bind(projectId, next.revision, next.url, next.branch, next.repositoryId, next.installationId, next.updatedAt, next.updatedBy));
+/** A person's connection clears the Project's disconnect; Myco's connection by a remote is refused while one stands. */
+export const saveRepository = (db: RelationalStore, projectId: string, previous: string | null, next: ConnectionRow, author: ConnectionAuthor): Promise<ChangeOutcome> => {
+  const saved = put.bind(projectId, next.revision, next.url, next.branch, next.repositoryId, next.installationId, next.updatedAt, next.updatedBy);
+  return author === 'person'
+    ? change(db, projectId, previous, null, [saved, clearDisconnected.bind(projectId)])
+    : change(db, projectId, previous, notDisconnected.bind(projectId), [saved]);
+};
 
-export const removeRepository = (db: RelationalStore, projectId: string, previous: string): Promise<boolean> =>
-  change(db, projectId, previous, remove.bind(projectId));
+/** A person's removal, which Myco then leaves disconnected. */
+export const removeRepository = (db: RelationalStore, projectId: string, previous: string, by: string, at: number): Promise<ChangeOutcome> =>
+  change(db, projectId, previous, null, [remove.bind(projectId), markDisconnected.bind(projectId, at, by)]);

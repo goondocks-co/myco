@@ -141,6 +141,12 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'none' },
   },
   {
+    table: 'project_repository_disconnects', owner: 'db/storage', key: ['project_id'],
+    nature: 'primary', scope: { kind: 'project' },
+    export: { kind: 'carry', apply: { write: 'insert' } },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
     table: 'projects', owner: 'db/storage', key: ['project_id'],
     nature: 'primary', scope: { kind: 'project' },
     export: { kind: 'carry', apply: { write: 'insert' } },

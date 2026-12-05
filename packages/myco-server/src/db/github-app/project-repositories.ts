@@ -3,7 +3,7 @@ import { read, readSet } from '../index.js';
 
 /** A live Project whose repository is connected, by GitHub's ids. */
 export interface ConnectedProject { projectId: string; name: string; installationId: number; repositoryId: number }
-/** One remote a live Project with no repository connected was joined from. */
+/** One remote a live Project with no repository connected, and none a person disconnected, was joined from. */
 export interface UnconnectedRemote { projectId: string; name: string; remote: string }
 
 const connected = read<[limit: number], ConnectedProject>({ name: 'githubApp.connectedProjects', sql: `
@@ -18,6 +18,7 @@ const unconnectedOnHost = read<[from: string, before: string, limit: number], Un
   SELECT p.project_id AS projectId,p.name,r.remote FROM project_remotes r JOIN projects p ON p.project_id=r.project_id
    WHERE r.remote>=?1 AND r.remote<?2 AND p.archived_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM project_repositories c WHERE c.project_id=p.project_id)
+     AND NOT EXISTS (SELECT 1 FROM project_repository_disconnects d WHERE d.project_id=p.project_id)
    ORDER BY r.remote LIMIT ?3` });
 const remotesOf = read<[project: string], { remote: string }>({ name: 'githubApp.projectRemotes', sql:
   'SELECT remote FROM project_remotes WHERE project_id=?1 ORDER BY remote' });
@@ -28,7 +29,7 @@ export async function connectedProjects(db: RelationalStore, limit: number): Pro
   return { projects, total: count?.count ?? 0, live: live?.count ?? 0 };
 }
 
-/** Up to `limit` remotes on `host` that live Projects with no repository were joined from, in remote order. */
+/** Up to `limit` remotes on `host` that live Projects with no repository, and none a person disconnected, were joined from, in remote order. */
 export async function unconnectedRemotes(db: RelationalStore, host: string, limit: number): Promise<UnconnectedRemote[]> {
   const prefix = `${host}/`;
   const [rows] = await readSet(db, unconnectedOnHost.bind(prefix, `${host}${String.fromCharCode('/'.charCodeAt(0) + 1)}`, limit));

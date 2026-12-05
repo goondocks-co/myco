@@ -33,7 +33,7 @@ for (const [viewport, mode] of [['desktop', 'light'], ['phone', 'dark']] as cons
       await expectFits(page, viewport);
       await expectAxeClean(page, ['[role="dialog"]']);
       await page.screenshot({ path: path.join(evidence, `run-now-repository-refusal-${viewport}-${mode}.png`) });
-      await page.route(`**/api/projects/${project.projectId}/repository`, route => route.fulfill({ json: { repository: null, appConfigured: true } }));
+      await page.route(`**/api/projects/${project.projectId}/repository`, route => route.fulfill({ json: { repository: null, disconnected: null, appConfigured: true } }));
       await page.route(`**/api/projects/${project.projectId}/repository/remote`, route => route.fulfill({ json: { match: { state: 'no_github_remote', remotes: [] } } }));
       await page.route(/\/api\/github-app\/installations(?:\?|$)/, route => route.fulfill({ json: {
         installations: [{ installationId: 666, account: { id: 6660, login: 'someone-else', type: 'User' }, approved: false, owner: false, suspended: false }], accounts: [], page: 1, more: false,

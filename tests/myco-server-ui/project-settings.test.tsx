@@ -79,7 +79,7 @@ const base = (extra: Record<string, (init?: RequestInit) => Response | Promise<R
   '/api/status': () => Response.json({ target: 'bun' }),
   '/api/tasks': () => Response.json({ tasks: TASK_DESCRIPTIONS }),
   [`${api}/capabilities`]: () => Response.json({ revisions: {}, capabilityRevisions: {}, settings: { 'agent.spore_curation.daily_runs': 5 }, capabilities: { cortex: true, canopy: false, skills: false, vault_evolution: true } }),
-  [`${api}/repository`]: () => Response.json({ repository: REPOSITORY, appConfigured: true }),
+  [`${api}/repository`]: () => Response.json({ repository: REPOSITORY, disconnected: null, appConfigured: true }),
   '/api/github-app/installations': () => Response.json(INSTALLATIONS),
   '/api/github-app/installations/41/repositories': () => Response.json(CHOICES),
   [`${api}/grants`]: () => Response.json({ grants: [grant(), grant({ id: 'eg_old', label: 'old bot', revokedAt: NOW - HOUR, revokedBy: ADA, rotatedTo: 'eg_live1' })] }),
@@ -279,7 +279,7 @@ describe('a project\'s settings', () => {
     let canopy = false;
     const { sent } = server(base({
       [`${api}/capabilities`]: () => Response.json({ revisions: {}, capabilityRevisions: {}, settings: { 'agent.spore_curation.daily_runs': 5 }, capabilities: { cortex: true, canopy, vault_evolution: true } }),
-      [`${api}/repository`]: () => Response.json({ repository: null, appConfigured: true }),
+      [`${api}/repository`]: () => Response.json({ repository: null, disconnected: null, appConfigured: true }),
       [`PUT ${api}/capabilities/canopy`]: () => { canopy = true; return Response.json({ applied: true }); },
     }));
     mount(`/p/${P}/settings`);
@@ -312,7 +312,7 @@ describe('a project\'s settings', () => {
   it('keeps session learning conditional when Learning is off without a repository', async () => {
     server(base({
       [`${api}/capabilities`]: () => Response.json({ revisions: {}, capabilityRevisions: {}, settings: { 'agent.spore_curation.daily_runs': 5 }, capabilities: { cortex: true, canopy: false, vault_evolution: false } }),
-      [`${api}/repository`]: () => Response.json({ repository: null, appConfigured: true }),
+      [`${api}/repository`]: () => Response.json({ repository: null, disconnected: null, appConfigured: true }),
     }));
     mount(`/p/${P}/settings`);
     const row = (await screen.findByRole('switch', { name: 'Learning' })).closest('[data-setting="capability.vault_evolution"]') as HTMLElement;
@@ -324,7 +324,7 @@ describe('a project\'s settings', () => {
   it('derives fully blocked copy from the capability’s own task subset', async () => {
     server(base({
       '/api/tasks': () => Response.json({ tasks: TASK_DESCRIPTIONS.map((task) => task.task === 'extract-curate' ? { ...task, capability: null } : task) }),
-      [`${api}/repository`]: () => Response.json({ repository: null, appConfigured: true }),
+      [`${api}/repository`]: () => Response.json({ repository: null, disconnected: null, appConfigured: true }),
     }));
     mount(`/p/${P}/settings`);
     const row = (await screen.findByRole('switch', { name: 'Learning' })).closest('[data-setting="capability.vault_evolution"]') as HTMLElement;
@@ -336,7 +336,7 @@ describe('a project\'s settings', () => {
   it('names the available work and every repository-dependent task for another mixed subset', async () => {
     server(base({
       '/api/tasks': () => Response.json({ tasks: TASK_DESCRIPTIONS.map((task) => task.task === 'canopy-map' ? { ...task, capability: 'vault_evolution' } : task) }),
-      [`${api}/repository`]: () => Response.json({ repository: null, appConfigured: true }),
+      [`${api}/repository`]: () => Response.json({ repository: null, disconnected: null, appConfigured: true }),
     }));
     mount(`/p/${P}/settings`);
     const row = (await screen.findByRole('switch', { name: 'Learning' })).closest('[data-setting="capability.vault_evolution"]') as HTMLElement;
@@ -363,7 +363,7 @@ describe('a project\'s settings', () => {
       '/api/tasks': () => Response.json({ tasks: TASK_DESCRIPTIONS.map((task) => task.task === 'canopy-map'
         ? { ...task, capability: 'cortex' }
         : task.task === 'vault-seed' ? { ...task, capability: null } : task) }),
-      [`${api}/repository`]: () => Response.json({ repository: null, appConfigured: true }),
+      [`${api}/repository`]: () => Response.json({ repository: null, disconnected: null, appConfigured: true }),
     }));
     mount(`/p/${P}/settings`);
     const context = (await screen.findByRole('switch', { name: 'Context for sessions' })).closest('[data-setting="capability.cortex"]') as HTMLElement;
@@ -412,7 +412,7 @@ describe('a project\'s settings', () => {
 describe('the repository', () => {
   it('says repository access needs the operator’s setup when the server holds no App key, and offers no connection', async () => {
     server(base({ [`${api}/capabilities`]: () => Response.json({ revisions: {}, capabilityRevisions: {}, settings: {}, capabilities: { canopy: true } }),
-      [`${api}/repository`]: () => Response.json({ repository: REPOSITORY, appConfigured: false }) }));
+      [`${api}/repository`]: () => Response.json({ repository: REPOSITORY, disconnected: null, appConfigured: false }) }));
     mount(`/p/${P}/settings`);
     const setup = await screen.findByTestId('repository-setup');
     expect(setup.textContent).toContain('Settings → Repositories shows each remaining step.');
@@ -425,7 +425,7 @@ describe('the repository', () => {
 
   it('shows what is connected, offers only approved installations, and approves an account by its installation', async () => {
     const { sent } = server(base({
-      [`PUT ${api}/repository`]: () => Response.json({ repository: REPOSITORY, appConfigured: true }),
+      [`PUT ${api}/repository`]: () => Response.json({ repository: REPOSITORY, disconnected: null, appConfigured: true }),
       'POST /api/github-app/accounts': () => Response.json({ account: { accountId: 6660, login: 'go0ndocks-co' }, connected: [] }),
     }));
     mount(`/p/${P}/settings`);
@@ -450,7 +450,7 @@ describe('the repository', () => {
   });
 
   it('opens the connection form from a repository deep link, links to the install page when the App is installed nowhere, and closes it without leaving the request in the URL', async () => {
-    server(base({ [`${api}/repository`]: () => Response.json({ repository: null, appConfigured: true }),
+    server(base({ [`${api}/repository`]: () => Response.json({ repository: null, disconnected: null, appConfigured: true }),
       '/api/github-app/installations': () => Response.json({ ...INSTALLATIONS, installations: [], accounts: [], more: false }) }));
     mount(`/p/${P}/settings?connect=repository#repository`);
     const dialog = await screen.findByRole('dialog', { name: 'Connect a repository' });
@@ -463,9 +463,9 @@ describe('the repository', () => {
 
   it('says why a Project with no repository did not connect by its remote, connects the one readable repository with one press, and names a remote connection', async () => {
     let match: unknown = { state: 'unreadable', remotes: ['github.com/goondocks-co/other'] };
-    const { sent } = server(base({ [`${api}/repository`]: () => Response.json({ repository: null, appConfigured: true }),
+    const { sent } = server(base({ [`${api}/repository`]: () => Response.json({ repository: null, disconnected: null, appConfigured: true }),
       [`${api}/repository/remote`]: () => Response.json({ match }),
-      [`PUT ${api}/repository`]: () => Response.json({ repository: { ...REPOSITORY, updatedBy: 'myco:remote' }, appConfigured: true }) }));
+      [`PUT ${api}/repository`]: () => Response.json({ repository: { ...REPOSITORY, updatedBy: 'myco:remote' }, disconnected: null, appConfigured: true }) }));
     mount(`/p/${P}/settings`);
     await screen.findByText(/^Its remote names github\.com\/goondocks-co\/other, which no installation of the App this server uses can read\./);
     expect(within(sectionOf('repository')).queryByRole('button', { name: /^Connect goondocks/ })).toBeNull();
@@ -475,9 +475,25 @@ describe('the repository', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Connect goondocks-co/myco' }));
     await waitFor(() => expect(sent).toEqual([{ method: 'PUT', path: `${api}/repository`, body: { installationId: 41, repositoryId: 1296269, branch: 'main', revision: null } }]));
     cleanup();
-    server(base({ [`${api}/repository`]: () => Response.json({ repository: { ...REPOSITORY, updatedBy: 'myco:remote' }, appConfigured: true }) }));
+    server(base({ [`${api}/repository`]: () => Response.json({ repository: { ...REPOSITORY, updatedBy: 'myco:remote' }, disconnected: null, appConfigured: true }) }));
     mount(`/p/${P}/settings`);
     await waitFor(() => expect(sectionOf('repository').textContent).toContain('1 h ago by its remote'));
+  });
+
+  it('says a person disconnected the repository and Myco will not reconnect it, offering only a connection by hand', async () => {
+    let match: unknown = { state: 'readable', remote: 'github.com/goondocks-co/myco', installationId: 41, repositoryId: 1296269, fullName: 'goondocks-co/myco', defaultBranch: 'main' };
+    server(base({ [`${api}/repository`]: () => Response.json({ repository: null, disconnected: { at: NOW - HOUR, by: ADA }, appConfigured: true }),
+      [`${api}/repository/remote`]: () => Response.json({ match }) }));
+    mount(`/p/${P}/settings`);
+    const said = await screen.findByTestId('repository-disconnected');
+    expect(said.textContent).toMatch(/^Ada disconnected this Project’s repository 1 h ago, so Myco will not reconnect it by itself\./);
+    expect(await within(sectionOf('repository')).findByRole('button', { name: 'Connect goondocks-co/myco' })).toBeTruthy();
+    cleanup();
+    match = { state: 'unreadable', remotes: ['github.com/goondocks-co/other'] };
+    mount(`/p/${P}/settings`);
+    await screen.findByTestId('repository-disconnected');
+    expect(within(sectionOf('repository')).getByRole('button', { name: 'Connect repository' })).toBeTruthy();
+    await waitFor(() => expect(sectionOf('repository').textContent).not.toContain('then this Project connects by itself'));
   });
 
   it('disconnects only from its menu, behind a confirm that keeps a refusal in view', async () => {

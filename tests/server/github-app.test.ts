@@ -218,7 +218,7 @@ describe('the whole flow on a loopback listener', () => {
     expect(back.status).toBe(200);
     const installPage = await back.text();
     expect(installPage).toContain('href="https://github.com/apps/myco-myco-example-co/installations/new/permissions?target_id=31337"');
-    expect(installPage).toContain('choose Only select repositories');
+    expect(installPage).toContain('all of the account’s, or only the ones you select. Either works');
     expect(logs.join('\n')).toContain('The link is single-use. Run the command again for a new one.');
     browser.resolve(false);
     const result = await pending;

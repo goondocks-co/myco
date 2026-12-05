@@ -1,8 +1,8 @@
-import { REMOTE_CONNECTION_ACTOR, type RemoteConnection, type RemoteMatch } from '@goondocks/myco-shared/github-app-setup';
+import type { RemoteConnection, RemoteMatch } from '@goondocks/myco-shared/github-app-setup';
 import { projectRemotes, unconnectedRemotes } from '../db/github-app/project-repositories.js';
 import type { ServerEnv } from './adapters.js';
 import { GitHubAccessRefused, githubAppProjects, type RepositoryChoice } from './github-app.js';
-import { projectRepositories, RepositoryConflictError } from './repositories.js';
+import { projectRepositories, RepositoryConflictError, RepositoryDisconnectedError } from './repositories.js';
 
 const GITHUB_HOST = 'github.com';
 /** GitHub's owner and repository names; a managed user's login carries an underscore. */
@@ -70,13 +70,15 @@ export async function remoteMatch(env: Env, now: number, projectId: string): Pro
 /**
  * Connects Projects with no repository to the one repository their recorded remote names, when a usable installation
  * of the App reads exactly that repository: one Project as it first appears, or every such Project when an
- * installation appears or changes. A Project connected meanwhile is left as it is. The connection goes through the
- * repository writer, which confirms it with GitHub before it is saved.
+ * installation appears or changes. A Project connected meanwhile, or one a person disconnected, is left as it is. The
+ * connection goes through the repository writer, which confirms it with GitHub before it is saved.
  */
 export async function connectByRemote(env: Env, now: number, scope: { projectId: string; name: string } | 'all'): Promise<RemoteConnection[]> {
   const candidates = scope === 'all'
     ? groupByProject(await unconnectedRemotes(env.db, GITHUB_HOST, REMOTES_PER_PASS))
-    : [{ projectId: scope.projectId, project: scope.name, remotes: await projectRemotes(env.db, scope.projectId) }];
+    : await projectRepositories(env).disconnected(scope.projectId) === null
+      ? [{ projectId: scope.projectId, project: scope.name, remotes: await projectRemotes(env.db, scope.projectId) }]
+      : [];
   const eligible = candidates.filter((candidate) => candidate.remotes.some((remote) => githubFullName(remote) !== null));
   if (eligible.length === 0) return [];
   const found = await readableRepositories(env, now);
@@ -86,12 +88,13 @@ export async function connectByRemote(env: Env, now: number, scope: { projectId:
     const match = matchOf(candidate.remotes, found);
     if (match.state !== 'readable') continue;
     try {
-      await writer.save(candidate.projectId, { installationId: match.installationId, repositoryId: match.repositoryId, branch: match.defaultBranch, revision: null }, REMOTE_CONNECTION_ACTOR, now);
+      await writer.saveByRemote(candidate.projectId, { installationId: match.installationId, repositoryId: match.repositoryId, branch: match.defaultBranch, revision: null }, now);
       connected.push({ projectId: candidate.projectId, project: candidate.project, fullName: match.fullName });
     } catch (error) {
-      // A Project connected meanwhile, or a repository GitHub refuses now, leaves the others to connect; a rate limit stops the pass.
+      // A Project connected or disconnected meanwhile, or a repository GitHub refuses now, leaves the others to connect;
+      // a rate limit stops the pass.
       if (error instanceof GitHubAccessRefused && error.failure === 'rate_limited') throw error;
-      if (!(error instanceof RepositoryConflictError) && !(error instanceof GitHubAccessRefused)) throw error;
+      if (!(error instanceof RepositoryConflictError) && !(error instanceof RepositoryDisconnectedError) && !(error instanceof GitHubAccessRefused)) throw error;
     }
   }
   return connected;

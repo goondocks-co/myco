@@ -41,6 +41,8 @@ export interface RepositoryRow {
 
 export interface RepositoryAnswer {
   repository: RepositoryRow | null;
+  /** When and by whom a person disconnected the repository; Myco then leaves the Project disconnected until a person connects it. */
+  disconnected: { at: number; by: string } | null;
   /** Whether this server holds its GitHub App key, read from its configuration alone. */
   appConfigured: boolean;
 }

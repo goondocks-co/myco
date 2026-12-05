@@ -145,7 +145,7 @@ describe('the scheduled release check', () => {
     await reconcileReleaseProvenance(env(r, REPO, seen), 100 * MIN);
     expect((await r.store.describe(P)).check).toMatchObject({ status: 'unavailable', failure: 'account_not_approved', lookups: 0 });
     const connection = (await projectRepositories(r.app()).describe(P))!;
-    await projectRepositories(r.app()).remove(P, connection.revision);
+    await projectRepositories(r.app()).remove(P, connection.revision, 'mem_owner', 1);
     await r.store.requestCheck(P, 150 * MIN);
     await reconcileReleaseProvenance(env(r, REPO, seen), 150 * MIN);
     expect((await r.store.describe(P)).check).toMatchObject({ status: 'unavailable', failure: 'repository_not_connected', lookups: 0 });

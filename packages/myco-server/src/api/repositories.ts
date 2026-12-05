@@ -39,7 +39,8 @@ export async function handleRepositoryRemote(env: ServerEnv, ctx: OwnerContext):
 /** The stored connection and whether this server can use it, from storage alone. */
 export async function handleRepository(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
   if (await resolveProjectScope(env.db, ctx.member, ctx.params.projectId) === null) return notFound();
-  return ok({ repository: await projectRepositories(env).describe(ctx.params.projectId), appConfigured: githubAppConfigured(env) });
+  const repositories = projectRepositories(env);
+  return ok({ repository: await repositories.describe(ctx.params.projectId), disconnected: await repositories.disconnected(ctx.params.projectId), appConfigured: githubAppConfigured(env) });
 }
 
 export async function handleSaveRepository(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
@@ -54,7 +55,7 @@ export async function handleSaveRepository(env: ServerEnv, ctx: OwnerContext): P
   try {
     const repository = await projectRepositories(env).save(ctx.params.projectId,
       { installationId: body.installationId, repositoryId: body.repositoryId, branch: body.branch, revision: body.revision }, ctx.member.id, ctx.now);
-    return ok({ repository, appConfigured: true });
+    return ok({ repository, disconnected: null, appConfigured: true });
   } catch (error) {
     if (error instanceof RepositoryInputError) return badRequest(error.message);
     if (error instanceof RepositoryConflictError) return CONFLICT(error.message);
@@ -67,7 +68,7 @@ export async function handleRemoveRepository(env: ServerEnv, ctx: OwnerContext):
   const body = await readJsonObject(ctx.request);
   if (body === null || typeof body.revision !== 'string') return badRequest('Current revision is required.');
   try {
-    await projectRepositories(env).remove(ctx.params.projectId, body.revision);
+    await projectRepositories(env).remove(ctx.params.projectId, body.revision, ctx.member.id, ctx.now);
     return ok({ removed: true });
   } catch (error) {
     if (error instanceof RepositoryConflictError) return CONFLICT(error.message);

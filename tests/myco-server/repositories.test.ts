@@ -3,7 +3,9 @@ import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { cloudflareSourceOf } from '@myco-server-worker/platform/cloudflare/source.js';
 import { GitHubAccessRefused, githubAppProjects } from '@myco-server-worker/core/github-app.js';
-import { READ_PAGES } from '@myco-server-worker/core/github-app-connect.js';
+import { connectByRemote, READ_PAGES } from '@myco-server-worker/core/github-app-connect.js';
+import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
+import { restoreArtifact } from './helpers/restore-artifact.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { asOwner, asOwnerPost, MEMBER_SUB, OWNER_ENV, ownerCookie, PRINCIPAL, seedMemberRoleAccount } from './helpers/owner.js';
@@ -73,7 +75,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect((await r.call('GET', choices)).body).toEqual({ repositories: [{ id: SOURCE.id, fullName: 'example/source', defaultBranch: 'main', private: true }], more: false });
     const saved = await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId));
     expect(saved.body.repository).toMatchObject({ url: SOURCE_URL, branch: 'main', repositoryId: SOURCE.id, installationId: OPERATOR.installationId, updatedBy: 'mem_machine_1' });
-    expect((await r.call('GET', REPOSITORY)).body).toEqual({ repository: saved.body.repository, appConfigured: true });
+    expect((await r.call('GET', REPOSITORY)).body).toEqual({ repository: saved.body.repository, disconnected: null, appConfigured: true });
     const listed1 = { projectId: 'proj_1', url: SOURCE_URL, branch: 'main' };
     expect((await r.call('GET', '/api/repositories?limit=1')).body).toEqual({ repositories: [listed1], cursor: null });
     expect((await r.call('GET', '/api/repositories?cursor=proj_0')).body.repositories).toContainEqual(listed1);
@@ -202,6 +204,29 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect(await r.asMember('GET', '/api/projects/proj_other/repository/remote')).toBe(403);
   });
 
+  it('leaves a Project a person disconnected unconnected through every automatic pass, and a backup restore keeps it so, until a person connects it', async () => {
+    const r = rig();
+    await r.project('proj_source', 'source', 'github.com/example/source');
+    expect((await r.call('POST', '/api/github-app/connect', {})).body.connected).toEqual([{ projectId: 'proj_source', project: 'source', fullName: 'example/source' }]);
+    const disconnect = async () => expect((await r.call('DELETE', '/api/projects/proj_source/repository', { revision: (await r.connection('proj_source')).revision })).status).toBe(200);
+    await disconnect();
+    expect((await r.call('GET', '/api/projects/proj_source/repository')).body).toMatchObject({ repository: null, disconnected: { at: expect.any(Number), by: PRINCIPAL.id } });
+    // Approving another account, the dashboard's pass on a return from GitHub, and the pass for one Project all leave it.
+    expect((await r.call('POST', '/api/github-app/accounts', { installationId: STRANGER.installationId })).body.connected).toEqual([]);
+    expect((await r.call('POST', '/api/github-app/connect', {})).body).toEqual({ connected: [] });
+    expect(await connectByRemote(r.env(), Date.now(), { projectId: 'proj_source', name: 'source' })).toEqual([]);
+    expect(await r.connection('proj_source')).toBeNull();
+    // The readable repository is still offered to a person, whose connection clears the disconnect.
+    expect((await r.call('GET', '/api/projects/proj_source/repository/remote')).body.match).toMatchObject({ state: 'readable', fullName: 'example/source' });
+    expect((await r.call('PUT', '/api/projects/proj_source/repository', choose(OPERATOR.installationId))).status).toBe(200);
+    expect((await r.call('GET', '/api/projects/proj_source/repository')).body).toMatchObject({ repository: { updatedBy: PRINCIPAL.id }, disconnected: null });
+    await disconnect();
+    const saved = await createBackup(r.db, r.bucket, { producer: 'repositories-test', now: Date.now() });
+    const target = sqliteEnv();
+    await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text: (await backupArtifact(r.db, r.bucket, saved.id))!.text, allowForeignLineage: true });
+    expect(target.sqlite.query('SELECT project_id, disconnected_by FROM project_repository_disconnects').all()).toEqual([{ project_id: 'proj_source', disconnected_by: PRINCIPAL.id }]);
+  });
+
   it('says nothing is searched past the repository pages read, rather than calling the remote unreadable', async () => {
     const r = rig();
     await r.project('proj_late', 'late', 'github.com/example/late');
@@ -217,10 +242,11 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     const stored = () => JSON.stringify([r.sqlite.query('SELECT * FROM github_app_accounts').all(), r.sqlite.query('SELECT * FROM project_repositories').all()]);
     const before = stored();
     const owner = await r.returned(`?installation_id=${OPERATOR.installationId}&setup_action=install`);
-    expect(owner).toContain('operator-org owns the App, so Myco uses this installation with no approval.');
+    expect(owner).toContain('That account owns the App, so Myco uses this installation with no approval.');
     expect(owner).toContain(`href="/settings/repositories?installation=${OPERATOR.installationId}#github-app"`);
     const other = await r.returned(`?installation_id=${STRANGER.installationId}&setup_action=install`);
-    expect(other).toContain('operat0r-org does not own the App, so Myco reads its repositories only once an administrator approves operat0r-org.');
+    expect(other).toContain('That account does not own the App, so Myco reads its repositories only once an administrator approves the account.');
+    for (const text of [owner, other]) for (const login of [OPERATOR.account.login, STRANGER.account.login]) expect(text).not.toContain(login);
     expect(await r.returned('?installation_id=999&setup_action=install')).toContain('GitHub shows no installation 999 of this server’s App. Nothing changed.');
     expect(await r.returned('?installation_id=41%3Cscript%3E')).toContain('This address names none.');
     expect(stored()).toBe(before);
@@ -241,7 +267,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect((await r.call('DELETE', REPOSITORY, { revision: saved.revision })).body).toEqual({ removed: true });
     expect((await r.call('GET', REPOSITORY)).body.repository).toBeNull();
     const keyless = rig({ key: false });
-    expect((await keyless.call('GET', REPOSITORY)).body).toEqual({ repository: null, appConfigured: false });
+    expect((await keyless.call('GET', REPOSITORY)).body).toEqual({ repository: null, disconnected: null, appConfigured: false });
     expect((await keyless.call('PUT', REPOSITORY, choose(OPERATOR.installationId))).body).toMatchObject({ failure: 'app_not_configured', reason: expect.stringContaining('myco server github-app') });
     expect(keyless.github.state.requests).toEqual([]);
   });

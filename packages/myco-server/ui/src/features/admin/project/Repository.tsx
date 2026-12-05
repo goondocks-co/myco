@@ -76,7 +76,9 @@ export function Repository({ projectId }: { projectId: string }) {
               {APP_SETUP_WORDS} <ActionLink to={GITHUB_APP_SETUP_PATH}>Open the GitHub App setup →</ActionLink>
             </p>}
             {connection === null ? <Card className="flex flex-col gap-s2"><p className="t-body text-muted">No repository connected. Code tasks here need one before they can run.</p>
-              {appConfigured && <RemoteExplanation projectId={projectId} />}</Card>
+              {query.data.disconnected !== null && <p className="t-small text-muted" data-testid="repository-disconnected">
+                {`${nameOf(query.data.disconnected.by) ?? 'A person'} disconnected this Project’s repository ${agoWords(query.data.disconnected.at, Date.now())}, so Myco will not reconnect it by itself. Connect one when code tasks here should read it again.`}</p>}
+              {appConfigured && <RemoteExplanation projectId={projectId} disconnected={query.data.disconnected !== null} />}</Card>
               : (
                 <Card className="py-s2" data-repository="">
                   <dl className="flex flex-col divide-y divide-line">
@@ -112,14 +114,17 @@ export function Repository({ projectId }: { projectId: string }) {
   );
 }
 
-/** Why this Project did not connect by its remote, asked of GitHub now; the one readable repository is connected with one press. */
-function RemoteExplanation({ projectId }: { projectId: string }) {
+/**
+ * Why this Project did not connect by its remote, asked of GitHub now; the one readable repository is connected with one
+ * press. A Project a person disconnected offers only that press: nothing connects it by itself.
+ */
+function RemoteExplanation({ projectId, disconnected }: { projectId: string; disconnected: boolean }) {
   const remote = useRepositoryRemote(projectId, true);
   const actions = useRepositoryActions(projectId);
   if (remote.isPending) return <p className="t-small text-muted">Asking GitHub about this Project’s remote…</p>;
   if (remote.isError) return <p role="alert" className="t-small text-bad">{settingsRefusalText(remote.error)}</p>;
   const match = remote.data.match;
-  if (match === null) return null;
+  if (match === null || (disconnected && match.state !== 'readable')) return null;
   return <div className="flex flex-col items-start gap-s2" data-remote-match={match.state}>
     <p className="t-small text-muted">{remoteMatchWords(match)}</p>
     {match.state === 'readable' && <Button pending={actions.save.isPending}

@@ -1384,7 +1384,7 @@ describe('GitHub on Repositories', () => {
     fireEvent.click(within(connection('GitHub')).getByRole('button', { name: 'Test' }));
     await screen.findByText('This server’s App is Myco (app), owned by goondocks-co (an organization).');
     const installed = document.querySelector('[data-step="installed"]') as HTMLElement;
-    expect(within(installed).getByText(/choose Only select repositories/)).toBeTruthy();
+    expect(within(installed).getByText(/all of the account’s, or only the ones you select\. Either works/)).toBeTruthy();
     expect(within(installed).getByRole('link', { name: 'Install the App on goondocks-co' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new/permissions?target_id=9001');
 
     state = { ...KEYED, installations: { list: [OTHER], more: false } };

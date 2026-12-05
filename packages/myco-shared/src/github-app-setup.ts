@@ -83,8 +83,8 @@ export const keyImportCommands = (target: OperatorTarget, origin: string): strin
 
 /** What installing the App means, said on Myco's own pages before the person reaches GitHub's. */
 export const INSTALL_WORDS = {
-  reads: 'The App reads the repositories you select, read-only: their contents, pull requests and metadata. It cannot change anything, and it reads nothing else of the account.',
-  choose: 'On GitHub’s install page, choose Only select repositories and pick the repositories your Projects use, then press Install. GitHub then returns you to Myco.',
+  reads: 'The App reads repositories read-only: their contents, pull requests and metadata. It cannot change anything, and it reads nothing else of the account.',
+  choose: 'GitHub’s install page asks which repositories Myco may read: all of the account’s, or only the ones you select. Either works; Myco connects only the repositories your Projects were joined from. Press Install, and GitHub returns you to Myco.',
   connects: 'Each Project connects by itself to the repository its machine joined from, once the App can read that repository.',
 } as const;
 
@@ -239,8 +239,8 @@ export function githubAppHeadline(steps: SetupStep[], setup: GitHubAppSetup): st
   return `Repository access is not set up yet: ${remaining.length} of ${steps.length} steps remain. Next: ${remaining[0]!.title}`;
 }
 
-/** What the page GitHub returns to after an installation shows: GitHub's own answer for that installation of this App, read with the App's key. */
+/** What the page GitHub returns to after an installation shows: GitHub's own answer for that installation of this App, read with the App's key, naming no account. */
 export type InstalledAnswer =
-  | { state: 'installed'; app: KnownApp; account: GitHubAppOwner; owner: boolean; suspended: boolean; selection: 'all' | 'selected' }
+  | { state: 'installed'; app: KnownApp; owner: boolean; suspended: boolean; selection: 'all' | 'selected' }
   | { state: 'unknown' }
   | { state: 'unavailable'; reason: string };
