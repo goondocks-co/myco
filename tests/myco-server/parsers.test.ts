@@ -13,11 +13,10 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { PARSERS, parserFor } from '@myco-server-worker/ingest/parsers/registry.js';
 import { READ_BEFORE_PIN } from '@myco-server-worker/ingest/prompt-scheme.js';
-import { FIDELITIES, REPLY_SEPARATOR, replyChunks, responseBound, truncationMarker, type DerivedEvent, type ParsedLine } from '@myco-server-worker/ingest/parsers/index.js';
+import { FIDELITIES, REPLY_SEPARATOR, replyChunks, truncationMarker, type DerivedEvent, type ParsedLine } from '@myco-server-worker/ingest/parsers/index.js';
 import { MAX_ID_CHARS, MAX_PAYLOAD_BYTES } from '@myco-server-worker/ingest/envelope.js';
-import { utf8 } from '@myco-server-worker/hash.js';
+import { utf8, uuidv5 } from '@myco-server-worker/hash.js';
 import { kindSpec, parsePayload } from '@myco-server-worker/ingest/kinds.js';
-import { uuidv5 } from '@myco-server-worker/hash.js';
 import { promptTextOf, responseTextOf } from '@myco-server-worker/ingest/parsers/cursor.js';
 import toolResultEvidence from '../fixtures/tool-result-evidence.json';
 
@@ -86,7 +85,6 @@ describe('parser registry', () => {
     copilot: { prompt: 1, response: 1, 'tool.use': 1 },
     antigravity: { prompt: 1, response: 1 },
   };
-
 
   it('derives at least one event for every agent that declares a parser', async () => {
     // The floor under every test below: an agent whose parser reads a shape its
@@ -493,15 +491,6 @@ describe('a reply longer than one response holds', () => {
     expect(seen).toEqual(pinned);
   });
 
-  it('reads its bounds from the catalogue and the envelope, and the parsers name no number of their own', () => {
-    expect(responseBound()).toEqual({
-      chars: TEXT_CHARS,
-      bytes: MAX_PAYLOAD_BYTES - utf8(JSON.stringify({ responseId: 'x'.repeat(MAX_ID_CHARS), promptId: 'x'.repeat(MAX_ID_CHARS), text: '' })).byteLength,
-    });
-    const dir = path.join(REPO_ROOT, 'packages', 'myco-server', 'src', 'ingest', 'parsers');
-    for (const file of fs.readdirSync(dir)) expect({ file, cap: /262[_,]?144|256 \* 1024/.test(fs.readFileSync(path.join(dir, file), 'utf8')) }).toEqual({ file, cap: false });
-  });
-
   it('returns a reply that fits as one response named by its first message', () => {
     const parts = [{ text: '  one ', offset: 10, createdAt: 1 }, { text: 'two', offset: 20, createdAt: 2 }, { text: ' three  ', offset: 30, createdAt: 3 }];
     expect(replyChunks(parts)).toEqual([{ text: 'one \n\ntwo\n\n three', offset: 10, createdAt: 1 }]);
@@ -538,7 +527,6 @@ it('plugin source submission links survive interleaved prompts and parser contin
   expect(resumed.filter(row => row.kind === 'prompt')).toHaveLength(0);
   expect(resumed.find(row => row.kind === 'response')?.payload.promptId).toBe(first[0]!.payload.promptId);
 });
-
 
 it('plugin parsers preserve canonical prompt origins and distinguish legacy human prompts from unknown origins', async () => {
   const origins = ['user', 'system', 'agent_dispatch', 'hook_injected', 'unknown', 'human', undefined, 'unrecognized'];

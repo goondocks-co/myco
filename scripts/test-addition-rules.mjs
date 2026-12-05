@@ -7,7 +7,7 @@ import { posix } from 'node:path';
 /** The owner-ratified gates may read product source and name product files; nothing else under tests/ may. */
 export const EXEMPT_DIRECTORY = 'tests/meta/boundaries/';
 /** The database-layer gate: its test and the allowances only it reads. */
-const EXEMPT_FILES = new Set(['tests/myco-server/db-layer.test.ts', 'tests/myco-server/helpers/db-boundary.ts']);
+const EXEMPT_FILES = new Set(['tests/meta/db-layer.test.ts', 'tests/myco-server/helpers/db-boundary.ts']);
 const CODE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 /** Black-box suites reach the server only through its HTTP surface and this fixed set of worker modules. */
 const PARITY_SCENARIOS = 'tests/parity/scenarios/';

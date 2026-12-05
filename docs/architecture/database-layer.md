@@ -66,7 +66,7 @@ for reads and adds no separate `.first()` execution path.
 
 ## Boundary gate
 
-`tests/myco-server/db-layer.test.ts` uses an AST to count prepare calls, store batch/exec
+`tests/meta/db-layer.test.ts` uses an AST to count prepare calls, store batch/exec
 calls, and SQL-producing string/template literals outside `db/`. Comments and RegExp
 exec calls are excluded. Store aliases are recognized through their types. Any file outside
 `db/` with a site fails, naming each site; inside `db/`, any direct store call outside the

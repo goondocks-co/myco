@@ -9,7 +9,6 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { setFixturePermissions } from '../helpers/permission-fixture.js';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { BUFFER_QUARANTINE_DIRNAME } from '@myco/member/buffer.js';
 import { deadlineBudget, longestDeclaredHookTimeoutMs, unboundedBudget } from '@myco/member/budget.js';
 import { MEMBER_PROTOCOL, MEMBER_SESSION_STATE_RETENTION_MS, PROTOCOL_HEADER } from '@myco/member/constants.js';
@@ -39,31 +38,49 @@ afterEach(() => {
 });
 
 const ctxFor = (spool: MemberSpool, sessionId: string): EnvelopeContext => ({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' });
+const SRC = path.resolve(import.meta.dir, '../../packages/myco/src/member');
 const DAY = 86_400_000;
 const OLD_HOLD_WINDOW = 30 * DAY;
 const OLD_PRUNE_WINDOW = 60 * DAY;
-const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../packages/myco/src/member');
+
+function archiveJournal(spool: MemberSpool, sessionId: string): string {
+  const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
+  fs.mkdirSync(archiveDir);
+  const archived = path.join(archiveDir, `${sessionId}.jsonl`);
+  fs.renameSync(path.join(spool.dir, `${sessionId}.jsonl`), archived);
+  return archived;
+}
+
+function archiveJournalAndBlobs(spool: MemberSpool, sessionId: string) {
+  const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
+  const archived = path.join(archiveDir, `${sessionId}.jsonl`);
+  const archivedBlobDir = path.join(archiveDir, 'blobs', sessionId);
+  fs.mkdirSync(path.dirname(archivedBlobDir), { recursive: true });
+  fs.renameSync(path.join(spool.dir, `${sessionId}.jsonl`), archived);
+  fs.renameSync(spool.blobsDirFor(sessionId), archivedBlobDir);
+  return { archiveDir, archived, archivedBlobDir };
+}
+
+async function connectedSpool() {
+  const rig = await memberRig();
+  const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+  const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
+  return { rig, spool, client };
+}
 
 describe('spool retention', () => {
   it('replays an old quarantined journal and blob, then removes the archive only after acknowledgement', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const { rig, spool, client } = await connectedSpool();
     const sessionId = 'sess-archived-replay';
     const ctx = ctxFor(spool, sessionId);
     const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
     const source = ctx.stage(bytes, 'image/png');
     const archivedEvent = attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() });
     spool.append(sessionId, archivedEvent);
-    const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
-    const archived = path.join(archiveDir, `${sessionId}.jsonl`);
-    const archivedBlobDir = path.join(archiveDir, 'blobs', sessionId);
-    fs.mkdirSync(path.dirname(archivedBlobDir), { recursive: true });
-    fs.renameSync(path.join(spool.dir, `${sessionId}.jsonl`), archived);
-    fs.renameSync(spool.blobsDirFor(sessionId), archivedBlobDir);
+    const { archiveDir, archived, archivedBlobDir } = archiveJournalAndBlobs(spool, sessionId);
     const freshEvent = promptEvent(ctx, { promptId: mintId(), text: 'captured after quarantine' });
     spool.append(sessionId, freshEvent);
 
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     let offline = true;
     const heldClient = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, (input, init) => {
       if (offline) throw new Error('offline');
@@ -90,20 +107,15 @@ describe('spool retention', () => {
   });
 
   it('replays an archived journal whose staged bytes still live in pending capture', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const { rig, spool, client } = await connectedSpool();
     const sessionId = 'sess-archived-pending-source';
     const pendingDir = path.join(mycoHome, 'member', 'pending', deploymentKeyFor('https://s'), 'a'.repeat(16));
     const pending = new MemberSpool(null, { mycoHome, dir: pendingDir });
     const bytes = new Uint8Array([137, 80, 78, 71, 4, 5, 6]);
     const source = pending.stagerFor(sessionId)(bytes, 'image/png');
     spool.append(sessionId, attachmentEvent(ctxFor(spool, sessionId), { blobSource: source, attachmentId: mintId() }));
-    const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
-    fs.mkdirSync(archiveDir);
-    const archived = path.join(archiveDir, `${sessionId}.jsonl`);
-    fs.renameSync(path.join(spool.dir, `${sessionId}.jsonl`), archived);
+    const archived = archiveJournal(spool, sessionId);
 
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
     expect(report.sessions[0].events?.acked).toBe(1);
     expect(rig.rows('events')).toBe(1);
@@ -114,20 +126,15 @@ describe('spool retention', () => {
   });
 
   it('leaves archive recovery and live capture untouched after the hook budget expires', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const { rig, spool, client } = await connectedSpool();
     const sessionId = 'sess-budgeted-archive';
     const archivedEvent = promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'older' });
     spool.append(sessionId, archivedEvent);
-    const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
-    fs.mkdirSync(archiveDir);
-    const archived = path.join(archiveDir, `${sessionId}.jsonl`);
-    fs.renameSync(path.join(spool.dir, `${sessionId}.jsonl`), archived);
+    const archived = archiveJournal(spool, sessionId);
     const liveEvent = promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'newer' });
     spool.append(sessionId, liveEvent);
     const before = fs.readFileSync(archived);
     const time = Date.now();
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const report = await drainBacklog(spool, client, deadlineBudget(time - 1), { machineId: 'machine_1', now: () => time });
     expect(report.endedBy).toBe('budget');
     expect(spool.readRecords(sessionId).map((record) => record?.eventId)).toEqual([liveEvent.envelope.eventId]);
@@ -136,15 +143,13 @@ describe('spool retention', () => {
   });
 
   it('delivers a healthy archive and visibly accounts for another entirely damaged journal', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const { rig, spool, client } = await connectedSpool();
     const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
     fs.mkdirSync(archiveDir);
     fs.writeFileSync(path.join(archiveDir, 'a-damaged.jsonl'), '{not-json}\n');
     spool.append('z-healthy', promptEvent(ctxFor(spool, 'z-healthy'), { promptId: mintId(), text: 'recovered' }));
     fs.renameSync(path.join(spool.dir, 'z-healthy.jsonl'), path.join(archiveDir, 'z-healthy.1.jsonl'));
 
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
     expect(report.sessions.find((session) => session.sessionId === 'z-healthy')?.events?.acked).toBe(1);
     expect(rig.rows('events')).toBe(1);
@@ -156,8 +161,7 @@ describe('spool retention', () => {
   });
 
   it('delivers records after a damaged line inside an archived journal', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const { rig, spool, client } = await connectedSpool();
     const sessionId = 'sess-partial-archive';
     const ctx = ctxFor(spool, sessionId);
     spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'before damage' }));
@@ -169,7 +173,6 @@ describe('spool retention', () => {
     fs.writeFileSync(archived, `${lines[0]}\n{damaged}\n${lines[1]}\n`);
     fs.unlinkSync(path.join(spool.dir, `${sessionId}.jsonl`));
 
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const lock = LifecycleLock.acquire(path.join(spool.dir, '.capture-losses.lock'));
     if (!lock.acquired) throw new Error('fixture ledger lock unavailable');
     let report;
@@ -191,24 +194,17 @@ describe('spool retention', () => {
   });
 
   it('accounts for a missing archived payload and cleans the archive after terminal delivery', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const { rig, spool, client } = await connectedSpool();
     const sessionId = 'sess-archived-missing';
     const ctx = ctxFor(spool, sessionId);
     const source = ctx.stage(new Uint8Array([1, 2, 3, 4]), 'application/octet-stream');
     spool.append(sessionId, attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() }));
-    const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
-    const archived = path.join(archiveDir, `${sessionId}.jsonl`);
-    const archivedBlobDir = path.join(archiveDir, 'blobs', sessionId);
-    fs.mkdirSync(path.dirname(archivedBlobDir), { recursive: true });
-    fs.renameSync(path.join(spool.dir, `${sessionId}.jsonl`), archived);
-    fs.renameSync(spool.blobsDirFor(sessionId), archivedBlobDir);
+    const { archived, archivedBlobDir } = archiveJournalAndBlobs(spool, sessionId);
     fs.unlinkSync(path.join(archivedBlobDir, source.sha256));
     spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'later capture' }));
 
     let time = Date.now();
     const now = () => time;
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1', now });
     expect(fs.existsSync(archived)).toBe(true);
     time += MISSING_PAYLOAD_CONFIRM_MS + 1;
@@ -223,18 +219,12 @@ describe('spool retention', () => {
 
   for (const code of ['EACCES', 'EIO'] as const) {
     it(`retries an archived payload that reports ${code} and delivers its later record`, async () => {
-      const rig = await memberRig();
-      const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+      const { rig, spool, client } = await connectedSpool();
       const sessionId = `sess-archived-${code}`;
       const ctx = ctxFor(spool, sessionId);
       const source = ctx.stage(new Uint8Array([7, 8, 9]), 'application/octet-stream');
       spool.append(sessionId, attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() }));
-      const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
-      const archived = path.join(archiveDir, `${sessionId}.jsonl`);
-      const archivedBlobDir = path.join(archiveDir, 'blobs', sessionId);
-      fs.mkdirSync(path.dirname(archivedBlobDir), { recursive: true });
-      fs.renameSync(path.join(spool.dir, `${sessionId}.jsonl`), archived);
-      fs.renameSync(spool.blobsDirFor(sessionId), archivedBlobDir);
+      const { archived, archivedBlobDir } = archiveJournalAndBlobs(spool, sessionId);
       const archivedBlob = path.join(archivedBlobDir, source.sha256);
       spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'later capture' }));
       const realRead = fs.readFileSync.bind(fs);
@@ -242,7 +232,6 @@ describe('spool retention', () => {
         if (String(file) === archivedBlob) throw Object.assign(new Error(code), { code });
         return realRead(file, ...args as []);
       }) as typeof fs.readFileSync);
-      const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
       try {
         const first = await drainBacklog(spool, client, unboundedBudget(), { force: true, rescan: true, machineId: 'machine_1' });
         expect(first.sessions[0].events?.acked).toBe(1);
@@ -376,9 +365,7 @@ describe('spool retention', () => {
   });
 
   it('keeps the state of a session whose transcript bytes are undelivered, and lets it go once its transcript file is gone', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
+    const { spool, client } = await connectedSpool();
     const t0 = Date.now();
     const file = path.join(fs.mkdtempSync(path.join(mycoHome, 'tx-')), 'sess-tx.jsonl');
     fs.writeFileSync(file, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'x' } })}\n`);
@@ -400,9 +387,7 @@ describe('spool retention', () => {
   });
 
   it('never prunes a state whose transcript is behind its file, even once its backlog mark is gone', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
+    const { spool, client } = await connectedSpool();
     const t0 = Date.now();
     const file = path.join(fs.mkdtempSync(path.join(mycoHome, 'tx-')), 'sess-unmarked.jsonl');
     fs.writeFileSync(file, 'x\n');
@@ -431,9 +416,7 @@ describe('spool retention', () => {
   });
 
   it('prunes the state of a session delivered long ago only after a drain that delivered everything, and never one still holding records', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
+    const { spool, client } = await connectedSpool();
     const t0 = Date.now();
     spool.append('sess-done', promptEvent(ctxFor(spool, 'sess-done'), { promptId: mintId(), text: 'done' }));
     await spool.drainSession('sess-done', client, unboundedBudget(), { now: () => t0, force: true });
@@ -482,11 +465,9 @@ describe('spool retention', () => {
   });
 
   it('releases staged blob bytes once no live hook could still name them, and sweeps what a stopped drain left', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const { rig, spool, client } = await connectedSpool();
     const source = spool.stagerFor('sess-blob')(new Uint8Array([137, 80, 78, 71]), 'image/png');
     spool.append('sess-blob', attachmentEvent(ctxFor(spool, 'sess-blob'), { blobSource: source, attachmentId: mintId() }));
-    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
 
     // Freshly staged: the drain acknowledges the record but leaves the bytes,
     // because a hook still running could append another record naming them.
@@ -650,16 +631,4 @@ describe('spool retention', () => {
     expect(fs.readFileSync(blob, 'utf-8')).toBe('payload');
   });
 
-  it('does not reuse cleanStaleBuffers (1.4 age-delete) anywhere under member/', () => {
-    const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) return walk(full);
-      return entry.name.endsWith('.ts') ? [full] : [];
-    });
-    const files = walk(SRC);
-    expect(files.length).toBeGreaterThan(0);
-    for (const file of files) {
-      expect({ file: path.relative(SRC, file), hit: fs.readFileSync(file, 'utf-8').includes('cleanStaleBuffers') }).toEqual({ file: path.relative(SRC, file), hit: false });
-    }
-  });
 });

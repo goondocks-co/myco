@@ -10,7 +10,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run } from '@myco/cli/runner.js';
-import { closureOf, moduleKey, REPO_ROOT } from '../helpers/import-closure.js';
 import { readRunnerRecord, runnerDir, runnerRecordPath, stagePending, withRunnerLock, publishRunnerRecord, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 
 const SERVER = 'https://myco.example.com';
@@ -108,18 +107,6 @@ describe('myco runner register', () => {
     expect(record.pending).toBeUndefined();
     expect(fs.statSync(runnerRecordPath(SERVER, home)).mode & 0o777).toBe(0o600);
     expect(fs.statSync(runnerDir(SERVER, home)).mode & 0o777).toBe(0o700);
-  });
-
-  it('opens no browser and reaches nothing of the member, login or service machinery', () => {
-    const closure = closureOf([path.join(REPO_ROOT, 'packages/myco/src/cli/runner.ts')]);
-    const reached = [...closure.modules.keys()];
-    const forbidden = [/open-browser/, /cli\/open\.ts$/, /symbionts\/installer/, /cli\/login\.ts$/];
-    for (const pattern of forbidden) expect(reached.filter((key) => pattern.test(key))).toEqual([]);
-    for (const key of reached) {
-      const source = fs.readFileSync(closure.modules.get(key)!, 'utf-8');
-      expect(source.includes('openBrowser')).toBe(false);
-    }
-    expect(reached).toContain(moduleKey(path.join(REPO_ROOT, 'packages/myco/src/runner/runner-registry.ts')));
   });
 
   it('writes the candidate to pending storage before /auth/runner/start is called', async () => {
