@@ -29,11 +29,11 @@ const insert = write<Array<string | number | null>, { project_id: string }>({
     SELECT ?,?,? WHERE ?=1 AND ${POLICY} AND ${CAPACITY}
     AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM project_remotes WHERE remote=?)) RETURNING project_id`,
 });
-const remoteBind = write<[string | null, string, number]>({
+const remoteBind = write<[string | null, string, number, string | null]>({
   name: 'storage.bindProjectRemote',
   sql: `
-  INSERT OR IGNORE INTO project_remotes(remote,project_id,first_seen_at)
-    SELECT ?1,?2,?3 WHERE ?1 IS NOT NULL
+  INSERT OR IGNORE INTO project_remotes(remote,project_id,first_seen_at,bound_by)
+    SELECT ?1,?2,?3,?4 WHERE ?1 IS NOT NULL
       AND EXISTS(SELECT 1 FROM projects WHERE project_id=?2 AND created_at=?3)
       AND NOT EXISTS(SELECT 1 FROM project_remotes WHERE project_id=?2)`,
 });
@@ -107,7 +107,7 @@ export async function admitProject(
   const [created, , found, permission] = await commit(
     db,
     insert.bind(projectId, name, now, request.allowCreate === false ? 0 : 1, actorId, actorId, ...autoCreate.params, remote, remote),
-    remoteBind.bind(remote, projectId, now),
+    remoteBind.bind(remote, projectId, now, actorId),
     held.bind(projectId, remote),
     allowed.bind(actorId, actorId, ...autoCreate.params),
   );

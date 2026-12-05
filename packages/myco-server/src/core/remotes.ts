@@ -42,10 +42,10 @@ export async function remoteHolder(db: RelationalStore, remote: string): Promise
  * A remote another Project already holds is left alone and answered false. The
  * caller is not told, and the ignored write is emitted: a member whose
  * repository resolves to someone else's Project is a real misconfiguration, and
- * a silent drop is how it would stay invisible.
+ * a silent drop is how it would stay invisible. `boundBy` is the member the remote came from.
  */
-export async function recordProjectRemote(db: RelationalStore, projectId: string, remote: string, now: number): Promise<boolean> {
-  const bound = await bindRemote(db, remote, projectId, now);
+export async function recordProjectRemote(db: RelationalStore, projectId: string, remote: string, now: number, boundBy: string | null): Promise<boolean> {
+  const bound = await bindRemote(db, remote, projectId, now, boundBy);
   if (!bound) emit({ kind: 'remote_bound', remote, projectId, status: 'held' });
   return bound;
 }

@@ -2,7 +2,7 @@ import { SIGN_IN_REFUSED_BY_GITHUB, SIGN_IN_RESTART } from '@goondocks/myco-shar
 import { emit } from '../../telemetry.js';
 import type { AuthContext } from '../../context.js';
 import { setCookie, signPayload, verifyPayload, signSession, SESSION_TTL_MS } from './cookie.js';
-import { authorizeUrl, exchangeCode, fetchIdentity, OAUTH_STATE_COOKIE, OAUTH_STATE_TTL_SECONDS, OAUTH_STATE_TYP, type OAuthState } from './github.js';
+import { authorizeUrl, exchangeCode, fetchIdentity, OAUTH_STATE_COOKIE, OAUTH_STATE_TTL_SECONDS, OAUTH_STATE_TYP, returnPath, type OAuthState } from './github.js';
 
 const redirectUriFor = (origin: string): string => `${origin}/auth/callback`;
 
@@ -18,11 +18,16 @@ function restartSignIn(refused?: string): Response {
   );
 }
 
-/** Begin sign-in: plant a random state in a short-lived cookie and send the browser to GitHub carrying the same value. */
-export async function handleLogin(_request: Request, ctx: AuthContext): Promise<Response> {
+/**
+ * Begin sign-in: plant a random state in a short-lived cookie and send the browser to GitHub carrying the same value.
+ * `?next=` names the dashboard page to return to; only a path on this Deployment is kept, inside the signed state.
+ */
+export async function handleLogin(request: Request, ctx: AuthContext): Promise<Response> {
+  const next = returnPath(new URL(request.url).searchParams.get('next'), ctx.origin);
   const state = await signPayload<OAuthState>(ctx.config.sessionSecret, OAUTH_STATE_TYP, {
     nonce: crypto.randomUUID(),
     exp: ctx.now + OAUTH_STATE_TTL_SECONDS * 1000,
+    ...(next === null ? {} : { next }),
   });
   return new Response(null, {
     status: 302,
@@ -52,7 +57,7 @@ export async function handleCallback(request: Request, ctx: AuthContext): Promis
   if (identity === null) return new Response(null, { status: 403, headers: { 'set-cookie': stateCookie('', 0) } });
   // The session names the account; whether that account is a member is decided on every request it makes.
   const session = await signSession(ctx.config.sessionSecret, { aud: ctx.deploymentId, sub: identity.id, login: identity.login, iat: ctx.now, exp: ctx.now + SESSION_TTL_MS });
-  const headers = new Headers({ location: '/' });
+  const headers = new Headers({ location: returnPath(minted.next ?? null, ctx.origin) ?? '/' });
   headers.append('set-cookie', setCookie(session, Math.floor(SESSION_TTL_MS / 1000)));
   headers.append('set-cookie', stateCookie('', 0));
   return new Response(null, { status: 302, headers });

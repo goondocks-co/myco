@@ -21,8 +21,8 @@ import { LOCAL_OWNER_NEXT } from '@goondocks/myco-shared/setup-guidance';
  * may sign in.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { GITHUB_APP_PERMISSIONS, ownerOf, type GitHubAppIdentity, type GitHubAppOwner } from '@goondocks/myco-shared/github-app';
-import { APP_NAME_MAX, defaultAppName as appNameFor, GITHUB_APP_INSTALLED_PATH, githubAppPages, INSTALL_WORDS, keyImportCommand, ownerWords } from '@goondocks/myco-shared/github-app-setup';
+import { GITHUB_APP_PERMISSIONS, githubAppAccess, ownerOf, type GitHubAppIdentity, type GitHubAppOwner } from '@goondocks/myco-shared/github-app';
+import { APP_NAME_MAX, defaultAppName as appNameFor, GITHUB_APP_INSTALLED_PATH, GITHUB_APP_SETUP_PATH, githubAppPages, INSTALL_WORDS, keyImportCommand, ownerWords } from '@goondocks/myco-shared/github-app-setup';
 import { installStep, keyImportStep, normalizeAppKey, proveAppKey } from './github-app-key.js';
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -35,7 +35,7 @@ import { PROTOCOL_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { LocalVolume } from '@myco/server/local-volume.js';
 import { withCloudflareOperation } from '@myco/server/cloudflare-operation.js';
-import { operationWranglerRunner, missingDeploymentRecordMessage, deploymentRecordPath, putWorkerSecrets, readDeploymentRecord, updateDeploymentRecord, type DeploymentRecord } from './cloudflare.js';
+import { ensureCommandDir, operationWranglerRunner, missingDeploymentRecordMessage, deploymentRecordPath, putWorkerSecrets, readDeploymentRecord, updateDeploymentRecord, workerSecretNames, type DeploymentRecord } from './cloudflare.js';
 import type { CommandRunner } from './runner.js';
 import { configureLocalSignIn, localDeploymentPresent, readLocalSecrets, resolveLocalPaths, type LocalDeploymentPaths } from './local.js';
 import { composeRetiredMessage, retiredComposeBundle } from './targets.js';
@@ -177,17 +177,17 @@ export function manifestPage(manifest: GitHubAppManifest, action: string): strin
   ].join('\n');
 }
 
-/** The page GitHub's registration returns to: the App exists, and the next page is GitHub's install page for its owner. */
+/**
+ * The page GitHub's registration returns to: the App exists. Its install link waits for the terminal, which prints it
+ * once the server holds the App's key and can answer GitHub's return.
+ */
 export function installPage(app: Pick<RegisteredApp, 'name' | 'slug' | 'owner'>): string {
   const owner = app.owner ?? null;
-  const install = githubAppPages(app.slug, owner).install;
   return [
     `<!doctype html><meta charset="utf-8"><title>${escapeHtml(app.name)} is registered</title>`, PAGE_HEAD,
     `<h1>${escapeHtml(app.name)} is registered</h1>`,
-    `<p>Next, install it${owner === null ? '' : ` on ${escapeHtml(ownerWords(owner))}`} so Myco can read the repositories your Projects use.</p>`,
+    `<p>Return to the terminal. Once this server holds the App’s key, it prints the link that installs the App${owner === null ? '' : ` on ${escapeHtml(ownerWords(owner))}`} so Myco can read the repositories your Projects use.</p>`,
     `<p>${escapeHtml(INSTALL_WORDS.reads)}</p>`,
-    `<p><strong>${escapeHtml(INSTALL_WORDS.choose)}</strong></p>`,
-    `<p><a href="${escapeHtml(install)}">Install ${escapeHtml(app.name)}${owner === null ? '' : ` on ${escapeHtml(owner.login)}`}</a></p>`,
   ].join('\n');
 }
 
@@ -525,7 +525,7 @@ export async function registerGitHubApp(options: RegisterOptions): Promise<Regis
           if (pending === null && clientId && clientSecret && options.existing === undefined) {
             return extendApp(options, clientId, async (key) => {
               install({ clientId, clientSecret, privateKey: key });
-            });
+            }, current.GITHUB_APP_PRIVATE_KEY ?? null);
           }
           return registerWithInstaller(options, async (app) => { install(app); }, pending, async (app) => { install(app); }, proposedName);
         }, options.url);
@@ -684,7 +684,8 @@ async function finishRepositoryAccess(options: RegisterOptions, app: RegisteredA
       fetchImpl: options.fetchImpl ?? fetch, install: (privateKey) => install({ clientId: app.clientId, clientSecret: app.clientSecret, privateKey }) });
     if (identity !== null) {
       log('GitHub App key installed.');
-      installStep(log, { slug: identity.slug, owner: identity.owner });
+      recordApp(options, identity);
+      installStep(log, { slug: identity.slug, owner: identity.owner }, await serverAnswers(options));
       return 'installed';
     }
     log('Sign-in credentials installed. Repository access still needs the App’s private key: GitHub’s registration answer carried none.');
@@ -696,24 +697,114 @@ async function finishRepositoryAccess(options: RegisterOptions, app: RegisteredA
   return 'instructions';
 }
 
-async function extendApp(options: RegisterOptions, clientId: string, install: (key: string) => Promise<void>): Promise<RegistrationResult> {
+async function extendApp(options: RegisterOptions, clientId: string, install: (key: string) => Promise<void>, heldKey?: string | null): Promise<RegistrationResult> {
   const origin = new URL(options.url).origin;
   if (options.org !== undefined || options.name !== undefined) throw new RegistrationRefused(`The configured App was not changed: --org and --app-name apply to a new registration. Omit them to extend repository access: myco server github-app --target ${options.target.kind} --url ${origin}.`);
   const log = options.log ?? (() => undefined);
   const identity = await importAppKey({ file: `${signInPendingPath(options.target)}.key`, target: options.target.kind, clientId, url: origin,
     pem: await readPrivateKey(options), fetchImpl: options.fetchImpl ?? fetch, install });
+  let observed: 'installed' | 'instructions' = 'instructions';
   if (identity !== null) {
     log('GitHub App key installed. Sign-in credentials were preserved.');
-    installStep(log, { slug: identity.slug, owner: identity.owner });
+    recordApp(options, identity);
+    installStep(log, { slug: identity.slug, owner: identity.owner }, await serverAnswers(options));
   } else {
-    log(`This server already signs in with App client ${clientId}; nothing was changed.`);
-    keyImportStep(log, { target: options.target.kind, origin });
+    log(`This server already signs in with App client ${clientId}; sign-in was not changed.`);
+    observed = await observeRepositoryAccess(options, heldKey === undefined ? undefined : { clientId, key: heldKey });
   }
   return {
     app: { clientId, slug: identity?.slug ?? '', name: identity?.name ?? 'Existing GitHub App', ownerLogin: identity?.owner?.login ?? null,
       htmlUrl: identity === null ? 'https://github.com/settings/apps' : `https://github.com/apps/${identity.slug}` },
-    callbackUrl: `${origin}/auth/callback`, verified: { ok: false, notChecked: true, reason: 'Sign-in credentials were unchanged; no sign-in installation was performed.' }, repositoryAccess: identity === null ? 'instructions' : 'installed',
+    callbackUrl: `${origin}/auth/callback`, verified: { ok: false, notChecked: true, reason: 'Sign-in credentials were unchanged; no sign-in installation was performed.' }, repositoryAccess: identity === null ? observed : 'installed',
   };
+}
+
+/** Keeps the App GitHub named for a hosted Deployment, so its install page can be offered again without the key. */
+function recordApp(options: RegisterOptions, identity: GitHubAppIdentity): void {
+  if (options.target.kind === 'cloudflare') updateDeploymentRecord({ githubApp: { slug: identity.slug, owner: identity.owner } }, options.target.mycoHome);
+}
+
+/** Whether the Deployment answers now, so GitHub's return after an installation reaches it; a hosted one always serves. */
+async function serverAnswers(options: Pick<RegisterOptions, 'target' | 'url' | 'fetchImpl'>): Promise<boolean> {
+  if (options.target.kind !== 'local') return true;
+  return (await signInState(options.url, options.fetchImpl ?? fetch)).kind !== 'unavailable';
+}
+
+/** Up to this many of the App's installations are read to find its owner's. */
+const INSTALLATIONS_READ = 100;
+
+/**
+ * Whether the App's owner has an installation that is not suspended, as GitHub answers the App now; null when GitHub
+ * could not say. https://docs.github.com/en/rest/apps/apps#list-installations-for-the-authenticated-app
+ */
+async function ownerInstalled(clientId: string, privateKey: string, owner: GitHubAppOwner, fetchImpl: typeof fetch): Promise<boolean | null> {
+  try {
+    const response = await githubAppAccess({ clientId, privateKey, fetchImpl }).app(`/app/installations?per_page=${INSTALLATIONS_READ}`, { next: 'Run the command again.' });
+    if (response.status !== 200) { await response.body?.cancel(); return null; }
+    const rows: unknown = await response.json();
+    if (!Array.isArray(rows)) return null;
+    return rows.some((row: unknown) => ownerOf((row as { account?: unknown } | null)?.account)?.id === owner.id && (row as { suspended_at?: unknown }).suspended_at == null);
+  } catch { return null; }
+}
+
+/**
+ * What repository access still needs once sign-in works, observed apart from sign-in, and the one next step printed:
+ * a key import waiting to finish; no key on the server yet; or a key and no installation on the App's owner, with the
+ * owner's install link again. Nothing is written.
+ */
+export async function observeRepositoryAccess(options: Pick<RegisterOptions, 'target' | 'url' | 'fetchImpl' | 'log' | 'runner'>,
+  held?: { clientId: string; key: string | null }): Promise<'installed' | 'instructions'> {
+  const log = options.log ?? (() => undefined);
+  const origin = new URL(options.url).origin;
+  const target = options.target;
+  const settings = `${origin}${GITHUB_APP_SETUP_PATH}`;
+  if (existsSync(`${signInPendingPath(target)}.key`)) {
+    log(`A verified App key is waiting to be installed on this server. Finish it: myco server github-app --target ${target.kind} --url ${origin}`);
+    return 'instructions';
+  }
+  let key: string | null;
+  let id = held?.clientId;
+  if (target.kind === 'local') {
+    const secrets = held ?? await new LocalVolume(target.paths).reading(async () => {
+      const read = readLocalSecrets(target.paths);
+      return { clientId: read.GITHUB_CLIENT_ID, key: read.GITHUB_APP_PRIVATE_KEY ?? null };
+    });
+    key = secrets.key;
+    id = secrets.clientId;
+  } else {
+    const configDir = ensureCommandDir(target.mycoHome);
+    const names = await workerSecretNames({ accountId: target.record.accountId, workerName: target.record.workerName, runner: options.runner, configDir, mycoHome: target.mycoHome });
+    key = names.includes('GITHUB_APP_PRIVATE_KEY') ? '' : null;
+  }
+  if (key === null || (target.kind === 'local' && id === undefined)) {
+    log('Sign-in works, but this server does not hold the GitHub App’s private key yet, so Myco cannot read repositories.');
+    keyImportStep(log, { target: target.kind, origin });
+    return 'instructions';
+  }
+  if (target.kind === 'cloudflare') {
+    const app = readDeploymentRecord(target.mycoHome)?.githubApp;
+    if (app === undefined) {
+      log(`This server holds the App’s key. Settings → Repositories shows whether the App is installed, and links its install page: ${settings}`);
+      return 'instructions';
+    }
+    log(`This server holds the App’s key. Settings → Repositories shows whether the App is installed: ${settings}`);
+    installStep(log, app);
+    return 'instructions';
+  }
+  if (id === undefined) return 'instructions';
+  let identity: GitHubAppIdentity;
+  try { identity = await proveAppKey(id, key, options.fetchImpl ?? fetch, keyImportCommand(target.kind, origin)); }
+  catch (error) {
+    log(error instanceof Error ? error.message : 'GitHub did not accept this server’s App key.');
+    keyImportStep(log, { target: target.kind, origin });
+    return 'instructions';
+  }
+  if (identity.owner !== null && await ownerInstalled(id, key, identity.owner, options.fetchImpl ?? fetch) === true) {
+    log(`The App is installed on ${ownerWords(identity.owner)}. Settings → Repositories shows what it reads: ${settings}`);
+    return 'installed';
+  }
+  installStep(log, identity, await serverAnswers(options));
+  return 'instructions';
 }
 
 interface PendingKey { clientId: string; privateKey: string; url: string }

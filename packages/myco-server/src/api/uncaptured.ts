@@ -13,6 +13,7 @@ import type { OwnerContext } from '../context.js';
 import { isAdmin } from '../auth/roles.js';
 import { connectMachineRoot, dismissMachineRoot, restoreMachineRoot } from '../core/machine-settings.js';
 import { recordProjectRemote, remoteHolder } from '../core/remotes.js';
+import { connectAfterBinding } from '../core/github-app-connect.js';
 import { decodeUncapturedCursor, getUncaptured, listUncaptured, UNCAPTURED_CURSOR_REFUSAL } from '../db/sessions/uncaptured-roots.js';
 import { ownMachineNames } from '../read/capture.js';
 import { captureFolderRefusal, HELD_STATES, isUncapturedReason, MACHINE_SETTING_SPECS, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
@@ -120,7 +121,9 @@ export async function handleConnectUncaptured(env: ServerEnv, ctx: OwnerContext)
   const written = await connectMachineRoot(env.db, machineId, rootKey, projectId ?? '', ctx.member.id, ctx.now);
   if (!written.applied && written.reason === 'conflict') return Response.json({ error: 'conflict', reason: 'the connections changed; retry the edit' }, { status: 409 });
   if (!written.applied) return written.reason === 'absent' ? notFound() : badRequest(written.detail ?? 'the connection could not be recorded');
-  if (projectId !== null && holder === null && row.remote !== null) await recordProjectRemote(env.db, projectId, row.remote, ctx.now);
+  if (projectId !== null && holder === null && row.remote !== null && await recordProjectRemote(env.db, projectId, row.remote, ctx.now, row.member.id)) {
+    connectAfterBinding(env, projectId, ctx.now);
+  }
   // Connected: the machine joins at a hook in the repository, and "Needs you" has nothing more to ask.
   await commit(env.db, clearUncaptured(machineId, rootKey));
   await restoreMachineRoot(env.db, machineId, rootKey, ctx.member.id, ctx.now);

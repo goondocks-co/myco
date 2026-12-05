@@ -83,15 +83,15 @@ describe('binding a remote to a Project', () => {
     const { db } = store();
     const remote = normalizeRemote('git@github.com:goondocks/myco.git')!;
     expect(await projectForRemote(db, remote)).toBeNull();
-    expect(await recordProjectRemote(db, A, remote, NOW)).toBe(true);
+    expect(await recordProjectRemote(db, A, remote, NOW, null)).toBe(true);
     expect(await projectForRemote(db, remote)).toBe(A);
   });
 
   it('answers false for the same Project sending the same remote again, and rebinds nothing', async () => {
     const { db, sqlite } = store();
     const remote = normalizeRemote('https://github.com/goondocks/myco')!;
-    expect(await recordProjectRemote(db, A, remote, NOW)).toBe(true);
-    expect(await recordProjectRemote(db, A, remote, NOW + 1000)).toBe(false);
+    expect(await recordProjectRemote(db, A, remote, NOW, null)).toBe(true);
+    expect(await recordProjectRemote(db, A, remote, NOW + 1000, null)).toBe(false);
     expect(sqlite.query(`SELECT project_id AS p, first_seen_at AS t FROM project_remotes`).all())
       .toEqual([{ p: A, t: NOW }]);
   });
@@ -104,13 +104,13 @@ describe('binding a remote to a Project', () => {
   it('leaves a bound remote with the Project that claimed it, and emits the ignored write', async () => {
     const { db, sqlite } = store();
     const remote = normalizeRemote('git@github.com:goondocks/myco.git')!;
-    await recordProjectRemote(db, A, remote, NOW);
+    await recordProjectRemote(db, A, remote, NOW, null);
 
     const emitted: string[] = [];
     const log = console.log;
     console.log = (line: string) => { emitted.push(line); };
     try {
-      expect(await recordProjectRemote(db, B, remote, NOW + 1)).toBe(false);
+      expect(await recordProjectRemote(db, B, remote, NOW + 1, null)).toBe(false);
     } finally {
       console.log = log;
     }
@@ -123,9 +123,9 @@ describe('binding a remote to a Project', () => {
   it('keeps two spellings of one repository on one row, and two repositories apart', async () => {
     const { db, sqlite } = store();
     for (const written of ['git@github.com:goondocks/myco.git', 'https://github.com/goondocks/myco']) {
-      await recordProjectRemote(db, A, normalizeRemote(written)!, NOW);
+      await recordProjectRemote(db, A, normalizeRemote(written)!, NOW, null);
     }
-    await recordProjectRemote(db, B, normalizeRemote('git@gitlab.com:goondocks/myco.git')!, NOW);
+    await recordProjectRemote(db, B, normalizeRemote('git@gitlab.com:goondocks/myco.git')!, NOW, null);
     expect(sqlite.query(`SELECT remote, project_id AS p FROM project_remotes ORDER BY remote`).all())
       .toEqual([{ remote: 'github.com/goondocks/myco', p: A }, { remote: 'gitlab.com/goondocks/myco', p: B }]);
   });

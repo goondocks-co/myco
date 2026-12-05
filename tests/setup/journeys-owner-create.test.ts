@@ -113,7 +113,9 @@ describe('new owner journeys (a) and (b)', () => {
         closers.push(server.close);
         let interrupted = false;
         const interrupt = () => { if (!interrupted) { interrupted = true; throw new DOMException(`interrupted after ${boundary}`, 'AbortError'); } };
+        const observed: string[] = [];
         const deps: SetupDeps = { ...base(), ...server.deps, sleep: async () => {}, ask: affirmative, loginDeps: { machineId: `interrupted-${target}` },
+          observeRepositoryAccess: async options => { observed.push(`${options.target.kind} ${options.url}`); return 'instructions'; },
           createCloudflare: async options => { const result = await createCloudflareDeployment(options); if (boundary === 'create') interrupt(); return result; },
           registerApp: async options => {
             if (boundary === 'create' && target === 'local') interrupt();
@@ -147,7 +149,10 @@ describe('new owner journeys (a) and (b)', () => {
         expect(server.commands.filter(command => command.startsWith('d1 create '))).toHaveLength(target === 'local' ? 0 : 1);
         expect(server.github.calls.filter(call => call.url.includes('/conversions')).length).toBeLessThanOrEqual(1);
         expect(server.calls.filter(route => route === '/auth/device/start')).toHaveLength(1);
+        // A rerun with sign-in working goes on to what repository access still needs, observed apart from sign-in.
+        const before = observed.length;
         expect(await run([], deps)).toBe(0);
+        expect(observed.slice(before)).toEqual([`${target} ${address}`]);
       }, OWNER_JOURNEY_TIMEOUT_MS);
     }
   }

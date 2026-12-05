@@ -1,10 +1,15 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
+import { memberWritePredicate } from '../auth/write-predicates.js';
 
 /** A live Project whose repository is connected, by GitHub's ids. */
 export interface ConnectedProject { projectId: string; name: string; installationId: number; repositoryId: number }
-/** One remote a live Project with no repository connected, and none a person disconnected, was joined from. */
-export interface UnconnectedRemote { projectId: string; name: string; remote: string }
+/** A live Project with no repository, none a person disconnected, and a GitHub remote an administrator bound. */
+export interface AutomaticCandidate { projectId: string; name: string }
+/** A GitHub remote of a live unconnected Project that no administrator bound, with the member it came from. */
+export interface RemoteForAdministrator { projectId: string; name: string; remote: string; boundBy: string | null }
+/** One remote of a Project, and whether the member who bound it is an administrator in good standing now. */
+export interface RemoteBinding { remote: string; boundBy: string | null; automatic: boolean }
 
 const connected = read<[limit: number], ConnectedProject>({ name: 'githubApp.connectedProjects', sql: `
   SELECT p.project_id AS projectId,p.name,r.github_installation_id AS installationId,r.github_repository_id AS repositoryId
@@ -13,15 +18,27 @@ const connected = read<[limit: number], ConnectedProject>({ name: 'githubApp.con
 const connectedCount = read<[], { count: number }>({ name: 'githubApp.connectedProjectCount', sql: `
   SELECT COUNT(*) AS count FROM project_repositories r JOIN projects p ON p.project_id=r.project_id WHERE p.archived_at IS NULL` });
 const liveCount = read<[], { count: number }>({ name: 'githubApp.liveProjectCount', sql: 'SELECT COUNT(*) AS count FROM projects WHERE archived_at IS NULL' });
-/** Remotes on one host sort between `<host>/` and the next string past it, so the primary key bounds the read. */
-const unconnectedOnHost = read<[from: string, before: string, limit: number], UnconnectedRemote>({ name: 'githubApp.unconnectedRemotes', sql: `
-  SELECT p.project_id AS projectId,p.name,r.remote FROM project_remotes r JOIN projects p ON p.project_id=r.project_id
-   WHERE r.remote>=?1 AND r.remote<?2 AND p.archived_at IS NULL
+/** GitHub remotes sort between `github.com/` and `github.com0`, so the primary key bounds the read. */
+const GITHUB_REMOTE = (alias: string) => `${alias}.remote>='github.com/' AND ${alias}.remote<'github.com0'`;
+/** The member who bound the remote may connect a repository by hand now: a live administrator or the Deployment's owner. */
+const BOUND_BY_ADMINISTRATOR = (alias: string) => memberWritePredicate(`${alias}.bound_by`, 'NULL');
+const OPEN_PROJECT = `p.archived_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM project_repositories c WHERE c.project_id=p.project_id)
-     AND NOT EXISTS (SELECT 1 FROM project_repository_disconnects d WHERE d.project_id=p.project_id)
-   ORDER BY r.remote LIMIT ?3` });
-const remotesOf = read<[project: string], { remote: string }>({ name: 'githubApp.projectRemotes', sql:
-  'SELECT remote FROM project_remotes WHERE project_id=?1 ORDER BY remote' });
+     AND NOT EXISTS (SELECT 1 FROM project_repository_disconnects d WHERE d.project_id=p.project_id)`;
+
+const automatic = read<[after: string, limit: number, project: string | null], AutomaticCandidate>({ name: 'githubApp.automaticCandidates', sql: `
+  SELECT p.project_id AS projectId,p.name FROM projects p
+   WHERE p.project_id>?1 AND (?3 IS NULL OR p.project_id=?3) AND ${OPEN_PROJECT}
+     AND EXISTS (SELECT 1 FROM project_remotes r WHERE r.project_id=p.project_id AND ${GITHUB_REMOTE('r')} AND ${BOUND_BY_ADMINISTRATOR('r')})
+   ORDER BY p.project_id LIMIT ?2` });
+const forAdministrator = read<[limit: number], RemoteForAdministrator>({ name: 'githubApp.remotesForAdministrator', sql: `
+  SELECT p.project_id AS projectId,p.name,r.remote,r.bound_by AS boundBy FROM projects p JOIN project_remotes r ON r.project_id=p.project_id
+   WHERE ${GITHUB_REMOTE('r')} AND ${OPEN_PROJECT}
+     AND NOT EXISTS (SELECT 1 FROM project_remotes a WHERE a.project_id=p.project_id AND ${GITHUB_REMOTE('a')} AND ${BOUND_BY_ADMINISTRATOR('a')})
+   ORDER BY p.project_id,r.remote LIMIT ?1` });
+const bindings = read<[project: string], { remote: string; boundBy: string | null; automatic: number }>({ name: 'githubApp.remoteBindings', sql: `
+  SELECT r.remote,r.bound_by AS boundBy,CASE WHEN ${BOUND_BY_ADMINISTRATOR('r')} THEN 1 ELSE 0 END AS automatic
+    FROM project_remotes r WHERE r.project_id=?1 ORDER BY r.remote` });
 
 /** Up to `limit` connected live Projects, most recently connected first, how many there are in all, and how many live Projects there are. */
 export async function connectedProjects(db: RelationalStore, limit: number): Promise<{ projects: ConnectedProject[]; total: number; live: number }> {
@@ -29,18 +46,24 @@ export async function connectedProjects(db: RelationalStore, limit: number): Pro
   return { projects, total: count?.count ?? 0, live: live?.count ?? 0 };
 }
 
-/** Up to `limit` remotes on `host` that live Projects with no repository, and none a person disconnected, were joined from, in remote order. */
-export async function unconnectedRemotes(db: RelationalStore, host: string, limit: number): Promise<UnconnectedRemote[]> {
-  const prefix = `${host}/`;
-  const [rows] = await readSet(db, unconnectedOnHost.bind(prefix, `${host}${String.fromCharCode('/'.charCodeAt(0) + 1)}`, limit));
+/** Up to `limit` Projects, in id order after `after`, that Myco connects by a remote with no person; or only `projectId`. */
+export async function automaticCandidates(db: RelationalStore, after: string, limit: number, projectId: string | null = null): Promise<AutomaticCandidate[]> {
+  const [rows] = await readSet(db, automatic.bind(after, limit, projectId));
   return rows;
 }
 
-/** Every remote a Project was joined from, normalized, in order. */
-export async function projectRemotes(db: RelationalStore, projectId: string): Promise<string[]> {
-  const [rows] = await readSet(db, remotesOf.bind(projectId));
-  return rows.map((row) => row.remote);
+/** Up to `limit` GitHub remotes of live unconnected Projects that only an administrator connects, by Project, then remote. */
+export async function remotesForAdministrator(db: RelationalStore, limit: number): Promise<RemoteForAdministrator[]> {
+  const [rows] = await readSet(db, forAdministrator.bind(limit));
+  return rows;
 }
+
+/** Every remote a Project was joined from, with who bound it and whether that member may cause a connection now. */
+export async function remoteBindings(db: RelationalStore, projectId: string): Promise<RemoteBinding[]> {
+  const [rows] = await readSet(db, bindings.bind(projectId));
+  return rows.map((row) => ({ remote: row.remote, boundBy: row.boundBy, automatic: row.automatic === 1 }));
+}
+
 
 /** A live Project's connected repository, as the projects list shows it. */
 export interface ProjectRepositoryListing { projectId: string; url: string; branch: string }

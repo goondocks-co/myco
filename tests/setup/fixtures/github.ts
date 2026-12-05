@@ -23,12 +23,15 @@ export const SETUP_IDENTITIES = {
 } as const;
 
 /** GitHub's conversion and OAuth endpoints, with no network fallback. */
-export function fakeGitHub() {
+/** `installations`: what GitHub lists as the App's installations; unset, the list is not expected. */
+export function fakeGitHub(options: { installations?: unknown[] } = {}) {
   const calls: ReturnType<Request['clone']>[] = [];
   const fetchImpl: OutboundFetch = async (input, init) => {
     const request = new Request(input, init);
     calls.push(request.clone());
     if (request.url === 'https://api.github.com/app') return Response.json(APP_RESPONSE);
+    // https://docs.github.com/en/rest/apps/apps#list-installations-for-the-authenticated-app
+    if (request.url === 'https://api.github.com/app/installations?per_page=100' && options.installations !== undefined) return Response.json(options.installations);
     // https://docs.github.com/en/rest/apps/apps#create-a-github-app-from-a-manifest
     if (request.url === 'https://api.github.com/app-manifests/setup-conversion/conversions' && request.method === 'POST') {
       return Response.json({

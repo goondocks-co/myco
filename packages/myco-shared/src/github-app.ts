@@ -94,7 +94,7 @@ export function ownerOf(value: unknown): GitHubAppOwner | null {
 }
 
 /**
- * The fields Myco reads from GitHub's answer for an App (`GET /app` or `GET /apps/{slug}`), each of the type and
+ * The fields Myco reads from GitHub's answer for its App (`GET /app`), each of the type and
  * length GitHub gives them; null when any is missing or out of shape. https://docs.github.com/en/rest/apps/apps#get-an-app
  */
 export function appAnswerOf(value: unknown): GitHubAppIdentity | null {

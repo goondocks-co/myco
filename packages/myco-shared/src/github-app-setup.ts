@@ -85,7 +85,7 @@ export const keyImportCommands = (target: OperatorTarget, origin: string): strin
 export const INSTALL_WORDS = {
   reads: 'The App reads repositories read-only: their contents, pull requests and metadata. It cannot change anything, and it reads nothing else of the account.',
   choose: 'GitHub’s install page asks which repositories Myco may read: all of the account’s, or only the ones you select. Either works; Myco connects only the repositories your Projects were joined from. Press Install, and GitHub returns you to Myco.',
-  connects: 'Each Project connects by itself to the repository its machine joined from, once the App can read that repository.',
+  connects: 'A Project an administrator joined connects by itself to the repository its remote names, once the App can read it; an administrator connects the others in Settings → Repositories.',
 } as const;
 
 /** Guidance the checklist and the Project settings share. */
@@ -94,6 +94,7 @@ export const SETUP_WORDS = {
   installElsewhere: 'Repositories of another account or organization are read only once the App is installed there too.',
   approve: 'The App is public, so anyone can install it. Installations by the account that owns the App are used; any other account’s only once approved here.',
   keyRotation: 'To install a new private key, generate one in the App’s settings on GitHub, then run this on the machine that created this server:',
+  organizationInstall: (login: string): string => `Only an owner of the ${login} organization can install the App there; if you are not one, send them this link.`,
 } as const;
 
 /** The App as the Deployment knows it now: from GitHub's answer to its key. */
@@ -127,11 +128,16 @@ export interface GitHubAppSetup {
  * repository its remote names that an approved installation reads, which is connected when it can be.
  */
 export type RemoteMatch =
-  | { state: 'readable'; remote: string; installationId: number; repositoryId: number; fullName: string; defaultBranch: string }
+  /**
+   * Exactly one repository GitHub reads through a usable installation: `remote` is the remote that names it and
+   * `fullName` its name on GitHub now, which differs after a rename. `automatic` is whether the member who bound that
+   * remote is an administrator in good standing, so Myco connects it with no person.
+   */
+  | { state: 'readable'; remote: string; installationId: number; repositoryId: number; fullName: string; defaultBranch: string; automatic: boolean }
   | { state: 'no_github_remote'; remotes: string[] }
   | { state: 'unreadable'; remotes: string[] }
   | { state: 'ambiguous'; fullNames: string[] }
-  | { state: 'unsearched'; remotes: string[] };
+  | { state: 'too_many_remotes'; remotes: string[]; limit: number };
 
 /** Who a connection made by a Project's own remote is recorded as made by. */
 export const REMOTE_CONNECTION_ACTOR = 'myco:remote';
@@ -141,16 +147,23 @@ export interface RemoteConnection { projectId: string; project: string; fullName
 
 const remoteList = (remotes: readonly string[]): string => remotes.join(', ');
 
+/** The `owner/repo` a stored GitHub remote names, as the remote spells it. */
+const remoteName = (remote: string): string => remote.replace(/^github\.com\//, '');
+
 /** What a Project's Settings → Repository says about connecting by its remote. */
 export function remoteMatchWords(match: RemoteMatch): string {
   switch (match.state) {
-    case 'readable': return `Its remote names ${match.fullName}, which the App can read.`;
+    case 'readable': {
+      const named = remoteName(match.remote) === match.fullName ? `Its remote names ${match.fullName}` : `Its remote names ${remoteName(match.remote)}, which GitHub now calls ${match.fullName}`;
+      return match.automatic ? `${named}, which the App can read.`
+        : `${named}, which the App can read. The member who joined it from that remote is not an administrator, so Myco connects it only when an administrator does.`;
+    }
     case 'no_github_remote': return match.remotes.length === 0
       ? 'No machine has joined this Project from a git remote, so it does not connect by itself. Connect a repository by hand.'
       : `Its remote ${remoteList(match.remotes)} is not on GitHub, so it does not connect by itself. Connect a repository by hand.`;
-    case 'unreadable': return `Its remote names ${remoteList(match.remotes)}, which no installation of the App this server uses can read. Install the App on the account that owns it, or add the repository to that account’s installation; then this Project connects by itself.`;
+    case 'unreadable': return `Its remote names ${remoteList(match.remotes)}, which no installation of the App this server uses can read. Install the App on the account that owns it, add the repository to that account’s installation, or approve that account in Settings → Repositories.`;
     case 'ambiguous': return `Its remotes name more than one repository the App can read (${remoteList(match.fullNames)}), so it does not connect by itself. Connect the one code tasks should read by hand.`;
-    case 'unsearched': return `Its remote names ${remoteList(match.remotes)}, but an installation holds more repositories than Myco reads at once, so it was not found. Connect it by hand.`;
+    case 'too_many_remotes': return `It was joined from ${match.remotes.length} GitHub remotes, more than the ${match.limit} Myco checks at once, so it does not connect by itself. Connect a repository by hand.`;
   }
 }
 
@@ -241,6 +254,6 @@ export function githubAppHeadline(steps: SetupStep[], setup: GitHubAppSetup): st
 
 /** What the page GitHub returns to after an installation shows: GitHub's own answer for that installation of this App, read with the App's key, naming no account. */
 export type InstalledAnswer =
-  | { state: 'installed'; app: KnownApp; owner: boolean; suspended: boolean; selection: 'all' | 'selected' }
+  | { state: 'installed'; app: KnownApp; suspended: boolean }
   | { state: 'unknown' }
   | { state: 'unavailable'; reason: string };

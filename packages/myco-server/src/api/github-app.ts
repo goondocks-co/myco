@@ -3,6 +3,7 @@ import type { ServerEnv } from '../core/adapters.js';
 import { GitHubAccessRefused, githubAppProjects, MAX_REPOSITORY_PAGE } from '../core/github-app.js';
 import { connectByRemote } from '../core/github-app-connect.js';
 import { githubAppSetup } from '../core/github-app-setup.js';
+import { remotesForAdministrator } from '../db/github-app/project-repositories.js';
 import { badRequest, ok, readJsonObject } from './scope.js';
 
 const NO_STORE = { 'cache-control': 'no-store' };
@@ -25,12 +26,28 @@ export async function handleGitHubApp(env: ServerEnv, ctx: OwnerContext): Promis
 }
 
 /**
- * Connects every Project with no repository whose recorded remote names exactly one repository a usable installation
- * reads, as GitHub answers now; the dashboard asks this when GitHub returns a person after an installation.
+ * `POST /api/github-app/connect` with `{ after? }`: one pass over the Projects an administrator joined, in id order after
+ * `after`, connecting each to the one repository its remotes name as GitHub answers now. `next` is the `after` of the
+ * following pass, null when none is left. Settings → Repositories runs it on each visit and on a return from GitHub.
  */
 export async function handleConnectByRemote(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  try { return ok({ connected: await connectByRemote(env, ctx.now, 'all') }); }
+  const body = await readJsonObject(ctx.request);
+  const after = body?.after ?? '';
+  if (typeof after !== 'string' || after.length > 64) return badRequest('after is the next value an earlier pass answered.');
+  try { return ok(await connectByRemote(env, ctx.now, { after })); }
   catch (error) { return githubRefusal(error); }
+}
+
+/** Up to this many remotes are listed for an administrator at once. */
+const REMOTES_FOR_ADMINISTRATOR = 100;
+
+/**
+ * `GET /api/github-app/remote-projects`: live Projects with no repository whose GitHub remotes no administrator bound,
+ * so Myco never connects them by itself, with the remote and the member it came from. Read from storage alone.
+ */
+export async function handleRemoteProjects(env: ServerEnv, _ctx: OwnerContext): Promise<Response> {
+  const rows = await remotesForAdministrator(env.db, REMOTES_FOR_ADMINISTRATOR + 1);
+  return Response.json({ remotes: rows.slice(0, REMOTES_FOR_ADMINISTRATOR), more: rows.length > REMOTES_FOR_ADMINISTRATOR }, { headers: NO_STORE });
 }
 
 /** One page of the App's installations and which accounts this server approved: asked of GitHub on an admin's refresh. */
@@ -63,10 +80,10 @@ export async function handleApproveGitHubAccount(env: ServerEnv, ctx: OwnerConte
   let account;
   try { account = await githubAppProjects(env, () => ctx.now).approve(installationId, ctx.member.id, ctx.now); }
   catch (error) { return githubRefusal(error); }
-  try { return ok({ account, connected: await connectByRemote(env, ctx.now, 'all') }); }
+  try { return ok({ account, ...await connectByRemote(env, ctx.now, { after: '' }) }); }
   catch (error) {
     if (!(error instanceof GitHubAccessRefused)) throw error;
-    return ok({ account, connected: [], notConnected: error.message });
+    return ok({ account, connected: [], next: null, notConnected: error.message });
   }
 }
 

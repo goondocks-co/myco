@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { AsyncResource } from 'node:async_hooks';
 import {
-  defaultAppName, manifestFor, registerGitHubApp, signInPendingPath,
+  defaultAppName, manifestFor, observeRepositoryAccess, registerGitHubApp, signInPendingPath,
   signInState, writeSignInPending, discardSignInPending, type RegisterOptions, type SignInTarget,
 } from '@myco/server/github-app.js';
 import { readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
@@ -16,7 +16,7 @@ import { createBunHandler, type BunHandler } from '@myco-server-worker/entry/bun
 import { SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
 import { OAUTH_STATE_COOKIE } from '@myco-server-worker/auth/owner/github.js';
 import type { CommandRunner } from '@myco/server/runner.js';
-import { APP_PEM, fakeGitHub, SETUP_APP } from './fixtures/github.js';
+import { APP_PEM, fakeGitHub, SETUP_APP, SETUP_IDENTITIES } from './fixtures/github.js';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { PROTOCOL_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { APP_NAME_MAX } from '@goondocks/myco-shared/github-app-setup';
@@ -130,6 +130,9 @@ function hosted() {
       if (values.GITHUB_CLIENT_ID !== undefined) liveClient = values.GITHUB_CLIENT_ID;
       installed = true;
       if (interrupt === 'after-install') { interrupt = null; throw new Error('interrupted after install'); }
+    } else if (args.includes('secret') && args.includes('list')) {
+      const names = new Set(installs.flatMap((values) => Object.keys(values)));
+      return { code: 0, stdout: JSON.stringify([...names].map((name) => ({ name, type: 'secret_text' }))), stderr: '' };
     } else expect(args).toEqual(['--no-install', 'wrangler', '--version']);
     return { code: 0, stdout: '', stderr: '' };
   } });
@@ -323,7 +326,8 @@ describe('durable registration recovery', () => {
     expect(result.repositoryAccess).toBe('instructions');
     expect(result.app).toMatchObject({ ownerLogin: null });
     const printed = logs.join('\n');
-    for (const words of [`This server already signs in with App client ${SETUP_APP.clientId}; nothing was changed.`,
+    for (const words of [`This server already signs in with App client ${SETUP_APP.clientId}; sign-in was not changed.`,
+      'Sign-in works, but this server does not hold the GitHub App’s private key yet, so Myco cannot read repositories.',
       'myco server github-app --target cloudflare --url https://setup.invalid --private-key-file <downloaded.pem>',
       'Settings → Repositories shows what remains: https://setup.invalid/settings/repositories#github-app']) expect(printed).toContain(words);
     expect(printed).not.toContain('<local|cloudflare>');
@@ -409,7 +413,7 @@ describe('durable registration recovery', () => {
     expect(fs.existsSync(signInPendingPath(target))).toBe(false);
   });
 
-  it('clears a completed native journal matching the installed credentials even at an old URL', async () => {
+  it('clears a completed native journal matching the installed credentials even at an old URL, and with the key held and no installation names the owner’s install link after starting the server', async () => {
     const paths = resolveLocalPaths(fresh());
     const url = 'http://127.0.0.1:18806';
     createLocalDeployment({ ...DEFAULT_LOCAL_RECORD, port: 18806 }, { library: null, vec0: null }, paths);
@@ -418,9 +422,33 @@ describe('durable registration recovery', () => {
     const record = await writeSignInPending(target, SETUP_APP, 'https://old.invalid');
     atomicWriteFileSync(signInPendingPath(target), JSON.stringify({ ...record, installed: true }), { mode: 0o600, durable: true });
     const github = fakeGitHub();
-    await registerThroughBrowser({ url, target, fetchImpl: github.registrationFetch, timeoutMs: 1000 });
-    expect(github.calls).toEqual([]);
+    const logs: string[] = [];
+    await registerThroughBrowser({ url, target, fetchImpl: github.registrationFetch, timeoutMs: 1000, log: (line) => logs.push(line) });
+    // No registration: only reads of what repository access still needs, and of whether the stopped server answers.
+    expect(github.calls.map((call) => `${call.method} ${call.url}`)).toEqual(['GET https://api.github.com/app', 'GET https://api.github.com/app/installations?per_page=100', `GET ${url}/auth/login`]);
+    expect(logs.join('\n')).toContain(`Next: start the server (myco server install --target local), then open this link to install the App on ${SETUP_APP.ownerLogin} (a personal account): https://github.com/apps/setup-fixture/installations/new/permissions?target_id=`);
     expect(fs.existsSync(signInPendingPath(target))).toBe(false);
+  });
+
+  it('with sign-in working, observes the key and the owner’s installation apart from it: no key names the key import, an installation names nothing to install', async () => {
+    const paths = resolveLocalPaths(fresh());
+    const url = 'http://127.0.0.1:18806';
+    createLocalDeployment({ ...DEFAULT_LOCAL_RECORD, port: 18806 }, { library: null, vec0: null }, paths);
+    const target: SignInTarget = { kind: 'local', paths };
+    const owner = { id: SETUP_IDENTITIES.owner.id, login: SETUP_APP.ownerLogin, type: 'User' };
+    writeLocalSecrets({ GITHUB_CLIENT_ID: SETUP_APP.clientId, GITHUB_CLIENT_SECRET: SETUP_APP.clientSecret }, paths);
+    const logs: string[] = [];
+    expect(await observeRepositoryAccess({ url, target, fetchImpl: fakeGitHub().registrationFetch, log: (line) => logs.push(line) })).toBe('instructions');
+    expect(logs.join('\n')).toContain('Sign-in works, but this server does not hold the GitHub App’s private key yet');
+    expect(logs.join('\n')).toContain(`myco server github-app --target local --url ${url} --private-key-file <downloaded.pem>`);
+    writeLocalSecrets({ GITHUB_APP_PRIVATE_KEY: SETUP_APP.privateKey }, paths);
+    logs.length = 0;
+    const suspended = fakeGitHub({ installations: [{ id: 7, account: owner, suspended_at: '2026-12-01T00:00:00Z' }, { id: 8, account: { ...owner, id: 1, login: 'someone' }, suspended_at: null }] });
+    expect(await observeRepositoryAccess({ url, target, fetchImpl: suspended.registrationFetch, log: (line) => logs.push(line) })).toBe('instructions');
+    expect(logs.join('\n')).toContain('then open this link to install the App on setup-owner (a personal account)');
+    logs.length = 0;
+    expect(await observeRepositoryAccess({ url, target, fetchImpl: fakeGitHub({ installations: [{ id: 9, account: owner, suspended_at: null }] }).registrationFetch, log: (line) => logs.push(line) })).toBe('installed');
+    expect(logs.join('\n')).toBe(`The App is installed on setup-owner (a personal account). Settings → Repositories shows what it reads: ${url}/settings/repositories#github-app`);
   });
 
   it('replays an installed native journal when the actual key is absent', async () => {

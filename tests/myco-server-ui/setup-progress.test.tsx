@@ -81,6 +81,10 @@ describe('Get started checklist', () => {
     let failed = false;
     mount('admin', () => failed ? new Response(null, { status: 503 }) : Response.json(answer));
     await waitFor(() => expect(item('capture').getAttribute('data-state')).toBe('done'));
+    // Done describes what is stored, never a live claim about what GitHub lets Myco read.
+    expect(item('repository-access').getAttribute('data-state')).toBe('done');
+    expect(item('repository-access').textContent).toContain('1 Project is connected to its repository');
+    expect(item('repository-access').textContent).not.toContain('Let Myco read');
     failed = true;
     await client.invalidateQueries({ queryKey: ['setup-progress'] });
     await waitFor(() => expect(item('capture').getAttribute('data-state')).toBe('unchecked'));

@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_REPOSITORY_DISCONNECTS } from './db/schema-vNEXT-repository-disconnects.js';
-export const SERVER_SCHEMA_VERSION = NEXT_REPOSITORY_DISCONNECTS;
+import { NEXT_REMOTE_BINDERS } from './db/schema-vNEXT-remote-binders.js';
+export const SERVER_SCHEMA_VERSION = NEXT_REMOTE_BINDERS;
 /** How long a member token lives before it must be refreshed. */
 export { MEMBER_TOKEN_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** How long an unrefreshed credential lineage stays renewable. */

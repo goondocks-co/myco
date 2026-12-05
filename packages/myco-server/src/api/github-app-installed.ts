@@ -1,4 +1,4 @@
-import { GITHUB_APP_SETUP_PATH, INSTALL_WORDS, RETURNED_INSTALLATION_PARAM, type InstalledAnswer } from '@goondocks/myco-shared/github-app-setup';
+import { GITHUB_APP_SETUP_PATH, RETURNED_INSTALLATION_PARAM, type InstalledAnswer } from '@goondocks/myco-shared/github-app-setup';
 import type { AuthContext } from '../context.js';
 
 const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -19,22 +19,15 @@ function page(title: string, paragraphs: string[], next: { words: string; href: 
 }
 
 /**
- * The paragraphs for an installation GitHub confirmed, and the one next step. Anyone can open this address with any
- * installation number, so the page names no account: Settings → Repositories, behind sign-in, does.
+ * What GitHub confirmed of the installation, and the one next step. Anyone can open this address with any installation
+ * number, so it states only that GitHub holds the installation and whether it is suspended: the account, what Myco may
+ * read and what an administrator does next are on Settings → Repositories, behind sign-in.
  */
 function installedPage(answer: Extract<InstalledAnswer, { state: 'installed' }>, installationId: number): Response {
-  const reads = answer.selection === 'all'
-    ? 'It can read every repository of the account you installed it on, read-only.'
-    : 'It can read the repositories you selected on the account you installed it on, read-only.';
-  if (answer.suspended) {
-    return page(`${answer.app.name} is installed, but suspended`, ['The installation is suspended in GitHub, so Myco reads none of its repositories until it is unsuspended there.'],
-      { words: 'Open Myco', href: '/' });
-  }
-  return answer.owner
-    ? page(`${answer.app.name} is installed`, [reads, `That account owns the App, so Myco uses this installation with no approval. ${INSTALL_WORDS.connects}`],
-      { words: 'Next: open Settings → Repositories in Myco', href: repositoriesLink(installationId) })
-    : page(`${answer.app.name} is installed`, [reads, 'That account does not own the App, so Myco reads its repositories only once an administrator approves the account.'],
-      { words: 'Next: an administrator approves the account in Settings → Repositories', href: repositoriesLink(installationId) });
+  const next = { words: 'Next: open Settings → Repositories in Myco', href: repositoriesLink(installationId) };
+  return answer.suspended
+    ? page(`${answer.app.name} is installed, but suspended`, ['GitHub confirms this installation of this server’s App, and that it is suspended: Myco reads nothing through it until it is unsuspended in GitHub.'], next)
+    : page(`${answer.app.name} is installed`, ['GitHub confirms this installation of this server’s App on the account you installed it on.', 'Settings → Repositories shows that account, what Myco can read through it, and what is left to do.'], next);
 }
 
 /**

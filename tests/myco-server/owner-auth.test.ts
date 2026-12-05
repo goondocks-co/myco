@@ -188,6 +188,23 @@ describe('sign-in', () => {
     expect(await verifySession(SESSION_SECRET, session, Date.now(), await deploymentIdentity(e.db))).toMatchObject({ sub: '583231', login: 'octocat' });
   });
 
+  it('returns a signed-out person to the dashboard page they asked for, and to the start for any other address', async () => {
+    const e = sqliteEnv();
+    const env = { ...e.env, ...OWNER_ENV };
+    const server = createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, fetchImpl: (async (input) => (String((input as Request).url ?? input).includes('api.github.com')
+      ? Response.json({ id: 583231, login: 'octocat' }) : Response.json({ access_token: 'gho_test' }))) as OutboundFetch });
+    const landing = async (next: string) => {
+      const login = await worker.fetch(new Request(`https://s/auth/login?next=${encodeURIComponent(next)}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env);
+      const state = cookieValue(login.headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
+      const res = await server.handleRequest(new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }),
+        serverEnvFromBindings(env as never));
+      expect(res.status).toBe(302);
+      return res.headers.get('location');
+    };
+    expect(await landing('/settings/repositories?installation=41#github-app')).toBe('/settings/repositories?installation=41#github-app');
+    for (const elsewhere of ['https://evil.example/settings', '//evil.example/settings', '/\\evil.example', '/auth/logout', 'settings']) expect(await landing(elsewhere)).toBe('/');
+  });
+
   it('signs in an account no member is linked to, and that session reaches no member route: membership is decided per request, not at the door', async () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };

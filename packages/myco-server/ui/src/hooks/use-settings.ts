@@ -5,7 +5,7 @@ import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import type { GitHubAppSetup, RemoteConnection, RemoteMatch } from '@goondocks/myco-shared/github-app-setup';
 
 import type { SecretRow, SettingsAnswer, SecretsAnswer, TitlingBackfillProgress } from '../features/admin/settings/wire';
-import type { ApprovedAccountRow, CapabilitiesAnswer, InstallationsAnswer, RepositoryAnswer, RepositoryChoicesAnswer } from '../features/admin/project/wire';
+import type { ApprovedAccountRow, CapabilitiesAnswer, InstallationsAnswer, RepositoryAnswer, RepositoryChoicesAnswer, RepositoryRow } from '../features/admin/project/wire';
 import { live } from '../lib/live';
 export type { LeafRow, SecretRow } from '../features/admin/settings/wire';
 export type { RepositoryRow } from '../features/admin/project/wire';
@@ -245,13 +245,37 @@ export function useRepositoryRemote(projectId: string, enabled: boolean) {
     queryFn: ({ signal }) => fetchJson<{ match: RemoteMatch | null }>(`${repositoryPath(projectId)}/remote`, signal), ...live('still') });
 }
 
-/** Connects every Project with no repository whose remote names one repository the App reads, as GitHub answers now. */
+/** Everything a new repository connection changes. */
+const refreshConnections = (client: ReturnType<typeof useQueryClient>) => Promise.all([client.invalidateQueries({ queryKey: [GITHUB_APP_KEY] }), client.invalidateQueries({ queryKey: ['repository'] }),
+  ...['attention', 'setup-progress', 'task-start', 'project-repositories'].map(key => client.invalidateQueries({ queryKey: [key] }))]);
+
+/**
+ * One pass over the Projects an administrator joined, after `after`, connecting each to the one repository its remotes
+ * name as GitHub answers now; `next` starts the following pass.
+ */
 export function useConnectByRemote() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => postJson<{ connected: RemoteConnection[] }>('/api/github-app/connect', {}),
-    onSuccess: () => Promise.all([client.invalidateQueries({ queryKey: [GITHUB_APP_KEY] }), client.invalidateQueries({ queryKey: ['repository'] }),
-      ...['attention', 'setup-progress', 'task-start', 'project-repositories'].map(key => client.invalidateQueries({ queryKey: [key] }))]),
+    mutationFn: (after: string) => postJson<{ connected: RemoteConnection[]; next: string | null }>('/api/github-app/connect', { after }),
+    onSuccess: (answer) => answer.connected.length === 0 ? undefined : refreshConnections(client),
+  });
+}
+
+/** A GitHub remote of an unconnected Project that no administrator bound, so only an administrator connects it. */
+export interface RemoteForAdministrator { projectId: string; name: string; remote: string; boundBy: string | null }
+
+/** The Projects Myco does not connect by itself because no administrator joined them, read from storage. */
+export function useRemoteProjects(enabled: boolean) {
+  return useQuery({ queryKey: [GITHUB_APP_KEY, 'remote-projects'], enabled,
+    queryFn: ({ signal }) => fetchJson<{ remotes: RemoteForAdministrator[]; more: boolean }>('/api/github-app/remote-projects', signal), ...live('still') });
+}
+
+/** An administrator connects one Project to the one repository its remotes name, as GitHub answers now. */
+export function useConnectRemoteProject() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (projectId: string) => postJson<{ match: RemoteMatch; repository: RepositoryRow | null }>(`${repositoryPath(projectId)}/remote`, {}),
+    onSuccess: () => refreshConnections(client),
   });
 }
 
@@ -279,7 +303,7 @@ export function useGitHubAccountActions() {
   const refresh = () => client.invalidateQueries({ queryKey: [GITHUB_APP_KEY] });
   return {
     approve: useMutation({
-      mutationFn: (installationId: number) => postJson<{ account: ApprovedAccountRow; connected: RemoteConnection[]; notConnected?: string }>('/api/github-app/accounts', { installationId }),
+      mutationFn: (installationId: number) => postJson<{ account: ApprovedAccountRow; connected: RemoteConnection[]; next: string | null; notConnected?: string }>('/api/github-app/accounts', { installationId }),
       onSuccess: () => Promise.all([refresh(), client.invalidateQueries({ queryKey: ['repository'] }), client.invalidateQueries({ queryKey: ['project-repositories'] })]),
     }),
     withdraw: useMutation({

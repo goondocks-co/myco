@@ -217,8 +217,9 @@ describe('the whole flow on a loopback listener', () => {
     expect(html).toContain('organizations/goondocks-co/settings/apps/new');
     expect(back.status).toBe(200);
     const installPage = await back.text();
-    expect(installPage).toContain('href="https://github.com/apps/myco-myco-example-co/installations/new/permissions?target_id=31337"');
-    expect(installPage).toContain('all of the account’s, or only the ones you select. Either works');
+    // The browser is not sent to GitHub's install page before the server holds the App's key; the terminal prints it after.
+    expect(installPage).not.toContain('installations/new');
+    expect(installPage).toContain('Return to the terminal. Once this server holds the App’s key, it prints the link');
     expect(logs.join('\n')).toContain('The link is single-use. Run the command again for a new one.');
     browser.resolve(false);
     const result = await pending;
@@ -231,7 +232,12 @@ describe('the whole flow on a loopback listener', () => {
     expect(JSON.parse(readFileSync(join(home, 'server', 'cloudflare', 'record.json'), 'utf8'))).toMatchObject({ versionId: 'new-version', fleet: 3 });
     expect(logs.join('\n')).not.toContain('s3cr3t');
     expect(logs.join('\n')).toContain('owned by goondocks-co');
-    expect(logs.join('\n')).toContain('Next: install the App on goondocks-co (an organization): https://github.com/apps/myco-myco-example-co/installations/new/permissions?target_id=31337');
+    const printed = logs.join('\n');
+    expect(printed.indexOf('Next: install the App on goondocks-co (an organization): https://github.com/apps/myco-myco-example-co/installations/new/permissions?target_id=31337'))
+      .toBeGreaterThan(printed.indexOf('GitHub App key installed.'));
+    expect(printed).toContain('all of the account’s, or only the ones you select. Either works');
+    expect(printed).toContain('Only an owner of the goondocks-co organization can install the App there; if you are not one, send them this link.');
+    expect(JSON.parse(readFileSync(join(home, 'server', 'cloudflare', 'record.json'), 'utf8')).githubApp).toEqual({ slug: 'myco-myco-example-co', owner: { id: 31337, login: 'goondocks-co', type: 'Organization' } });
     expect(logs.join('\n')).not.toContain(pageUrl);
   });
 
@@ -304,10 +310,14 @@ it('extends the configured App with a proven key only, refusing wrong identity o
       installed.push(JSON.parse(options!.input!));
       if (interrupted) { interrupted = false; throw new Error('lost acknowledgment'); }
     }
+    if (args.includes('secret') && args.includes('list')) return { code: 0, stdout: JSON.stringify(installed.length > 1 ? [{ name: 'GITHUB_APP_PRIVATE_KEY', type: 'secret_text' }] : []), stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
   } };
   const options = { url: URL_, target, fetchImpl, runner: commandRunner, log: (line: string) => logs.push(line), openUrl: async () => { throw new Error('must preserve existing registration'); } };
+  // Sign-in works and no key is held: the key import is the next step.
   expect((await registerGitHubApp(options)).repositoryAccess).toBe('instructions');
+  expect(logs.join('\n')).toContain('this server does not hold the GitHub App’s private key yet');
+  expect(logs.join('\n')).toContain('myco server github-app --target cloudflare --url https://myco.example.co --private-key-file <downloaded.pem>');
   response = { ...response, client_id: 'another-app' };
   await expect(registerGitHubApp({ ...options, privateKeyPem: APP_PEM })).rejects.toThrow('client id');
   response = { ...response, client_id: 'live-client', permissions: Object.fromEntries(Object.entries(response.permissions).filter(([name]) => name !== 'metadata')) };
@@ -323,5 +333,11 @@ it('extends the configured App with a proven key only, refusing wrong identity o
   expect(installed).toEqual([{ GITHUB_APP_PRIVATE_KEY: APP_KEY }, { GITHUB_APP_PRIVATE_KEY: APP_KEY }]);
   expect(existsSync(journal)).toBe(false);
   expect((await verifySignIn(URL_, 'live-client', { fetchImpl, attempts: 1 })).ok).toBe(true);
+  // A rerun with the key held: the App owner's install link again, never a new key request.
+  logs.length = 0;
+  expect((await registerGitHubApp(options)).repositoryAccess).toBe('instructions');
+  expect(logs.join('\n')).toContain('This server holds the App’s key. Settings → Repositories shows whether the App is installed: https://myco.example.co/settings/repositories#github-app');
+  expect(logs.join('\n')).toContain('Next: install the App on setup-owner (a personal account): https://github.com/apps/setup-fixture/installations/new/permissions?target_id=900000000001');
+  expect(logs.join('\n')).not.toContain('private-key-file');
   for (const secret of [APP_KEY, APP_PEM]) expect(logs.join('\n')).not.toContain(secret);
 });

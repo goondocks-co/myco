@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   appSettingsLocation, githubAppChecklist, githubAppHeadline, githubAppPages, INSTALL_WORDS, ownerWords, RETURNED_INSTALLATION_PARAM,
@@ -206,37 +206,46 @@ function Unapproved({ setup }: { setup: GitHubAppSetup }) {
     </div>)}
     {accounts.approve.error && <p role="alert" className="t-small text-bad">{settingsRefusalText(accounts.approve.error)}</p>}
     {approved !== undefined && <p role="status" className="t-small" data-connected="">
-      {`Approved ${approved.account.login}. ${approved.notConnected === undefined ? connectedWords(approved.connected) : `No Project was connected by its remote: ${approved.notConnected}`}`}
+      {`Approved ${approved.account.login}. ${approved.notConnected === undefined ? connectedWords(approved.connected) : `No Project was connected by its remote: ${approved.notConnected}`}${approved.next === null ? '' : ' Myco checks the remaining Projects each time this page opens.'}`}
     </p>}
   </div>;
 }
 
 const connectedWords = (connected: RemoteConnection[]): string => connected.length === 0
-  ? 'No Project with no repository has a remote naming a repository the App reads now. A Project’s Settings → Repository says why.'
+  ? 'No Project an administrator joined has a remote naming a repository the App reads now. A Project’s Settings → Repository says why.'
   : `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}`).join(', ')}.`;
 
 /**
- * Connects Projects with no repository to the repository their remote names, once the App can read it: on its own when
- * GitHub has just returned an installation here, and on an admin's press.
+ * Connects the Projects an administrator joined to the repository their remotes name, once the App can read it: each
+ * time this page opens, and when GitHub has just returned an installation here, one pass after another until none is
+ * left. It runs by itself; nothing here connects a Project another member joined.
  */
 export function ConnectByRemote() {
   const connect = useConnectByRemote();
   const location = useLocation();
   const navigate = useNavigate();
-  const returned = new URLSearchParams(location.search).has(RETURNED_INSTALLATION_PARAM);
-  const asked = useRef(false);
+  const [connected, setConnected] = useState<RemoteConnection[]>([]);
+  const [done, setDone] = useState(false);
+  const started = useRef(false);
+  const run = useCallback((after: string) => connect.mutate(after, {
+    onSuccess: (answer) => {
+      setConnected((before) => [...before, ...answer.connected]);
+      if (typeof answer.next === 'string' && answer.next !== '') run(answer.next); else setDone(true);
+    },
+  }), [connect]);
   useEffect(() => {
-    if (!returned || asked.current) return;
-    asked.current = true;
-    connect.mutate();
+    if (started.current) return;
+    started.current = true;
+    run('');
     const search = new URLSearchParams(location.search);
+    if (!search.has(RETURNED_INSTALLATION_PARAM)) return;
     search.delete(RETURNED_INSTALLATION_PARAM);
     navigate({ search: search.size === 0 ? '' : `?${search}`, hash: location.hash }, { replace: true });
-  }, [returned, connect, navigate, location.search, location.hash]);
+  }, [run, navigate, location.search, location.hash]);
   return <div className="flex flex-col gap-s2" data-connect-by-remote="">
     <p className="t-small text-muted">{INSTALL_WORDS.connects}</p>
-    <div><Button variant="ghost" pending={connect.isPending} onClick={() => connect.mutate()}>Connect Projects by their remotes</Button></div>
     {connect.isError && <p role="alert" className="t-small text-bad">{settingsRefusalText(connect.error)}</p>}
-    {connect.isSuccess && <p role="status" className="t-small" data-connected="">{connectedWords(connect.data.connected)}</p>}
+    {!connect.isError && !done && <p role="status" className="t-small text-muted">Asking GitHub which repositories the Projects’ remotes name…</p>}
+    {done && <p role="status" className="t-small" data-connected="">{connectedWords(connected)}</p>}
   </div>;
 }

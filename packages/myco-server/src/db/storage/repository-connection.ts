@@ -1,6 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commit, read, readSet, refusalCode, refused, write } from '../index.js';
 import type { Bound } from '../kernel/statement.js';
+import { memberWritePredicate } from '../auth/write-predicates.js';
 import { releaseDueAfterConnectionChange } from '../release/due.js';
 
 /** A Project's repository: one GitHub repository reached through one App installation, both named by GitHub's ids. */
@@ -50,6 +51,13 @@ const notDisconnected = assertion<[project: string]>({
   name: 'storage.repositoryNotDisconnected',
   refusal: DISCONNECTED_BY_PERSON, when: 'NOT EXISTS(SELECT 1 FROM project_repository_disconnects WHERE project_id=?1)',
 });
+const NOT_BOUND_BY_ADMINISTRATOR = refusalCode('remote_not_bound_by_administrator');
+/** The remote names this Project and the member who bound it may connect a repository by hand now. */
+const boundByAdministrator = assertion<[project: string, remote: string]>({
+  name: 'storage.remoteBoundByAdministrator',
+  refusal: NOT_BOUND_BY_ADMINISTRATOR,
+  when: `EXISTS(SELECT 1 FROM project_remotes r WHERE r.project_id=?1 AND r.remote=?2 AND ${memberWritePredicate('r.bound_by', 'NULL')})`,
+});
 const markDisconnected = write<[project: string, at: number, by: string]>({
   name: 'storage.markRepositoryDisconnected',
   sql: `INSERT INTO project_repository_disconnects(project_id,disconnected_at,disconnected_by) VALUES(?1,?2,?3)
@@ -70,34 +78,38 @@ export async function repositoryDisconnect(db: RelationalStore, projectId: strin
   return current ?? null;
 }
 
-/** Who writes a connection: a person, whose connection clears a disconnect, or Myco by a remote, which a disconnect refuses. */
-export type ConnectionAuthor = 'person' | 'remote';
-export type ChangeOutcome = 'changed' | 'moved' | 'disconnected';
+/**
+ * Who writes a connection: a person, whose connection clears a disconnect, or Myco by the remote it names, which a
+ * disconnect refuses and which only a remote an administrator bound may cause.
+ */
+export type ConnectionAuthor = { kind: 'person' } | { kind: 'remote'; remote: string };
+export type ChangeOutcome = 'changed' | 'moved' | 'disconnected' | 'not_administrator';
 
 /**
  * Write or remove a connection only over the revision the caller read, with its disconnect fact in the same commit. A
  * release check in flight for the Project ends in that commit too, so none publishes what it read from the previous
  * repository. Answers 'moved' when the revision moved and 'disconnected' when a person's disconnect refused Myco's write.
  */
-async function change(db: RelationalStore, projectId: string, previous: string | null, guard: Bound | null, writes: readonly Bound[]): Promise<ChangeOutcome> {
+async function change(db: RelationalStore, projectId: string, previous: string | null, guards: readonly Bound[], writes: readonly Bound[]): Promise<ChangeOutcome> {
   try {
-    await commit(db, unchanged.bind(projectId, previous), ...(guard === null ? [] : [guard]), ...writes, releaseDueAfterConnectionChange(projectId));
+    await commit(db, unchanged.bind(projectId, previous), ...guards, ...writes, releaseDueAfterConnectionChange(projectId));
     return 'changed';
   } catch (error) {
     if (refused(error, REPOSITORY_REVISION_CONFLICT)) return 'moved';
     if (refused(error, DISCONNECTED_BY_PERSON)) return 'disconnected';
+    if (refused(error, NOT_BOUND_BY_ADMINISTRATOR)) return 'not_administrator';
     throw error;
   }
 }
 
-/** A person's connection clears the Project's disconnect; Myco's connection by a remote is refused while one stands. */
+/** A person's connection clears the Project's disconnect; Myco's connection by a remote is refused while one stands, or when no administrator bound that remote. */
 export const saveRepository = (db: RelationalStore, projectId: string, previous: string | null, next: ConnectionRow, author: ConnectionAuthor): Promise<ChangeOutcome> => {
   const saved = put.bind(projectId, next.revision, next.url, next.branch, next.repositoryId, next.installationId, next.updatedAt, next.updatedBy);
-  return author === 'person'
-    ? change(db, projectId, previous, null, [saved, clearDisconnected.bind(projectId)])
-    : change(db, projectId, previous, notDisconnected.bind(projectId), [saved]);
+  return author.kind === 'person'
+    ? change(db, projectId, previous, [], [saved, clearDisconnected.bind(projectId)])
+    : change(db, projectId, previous, [notDisconnected.bind(projectId), boundByAdministrator.bind(projectId, author.remote)], [saved]);
 };
 
 /** A person's removal, which Myco then leaves disconnected. */
 export const removeRepository = (db: RelationalStore, projectId: string, previous: string, by: string, at: number): Promise<ChangeOutcome> =>
-  change(db, projectId, previous, null, [remove.bind(projectId), markDisconnected.bind(projectId, at, by)]);
+  change(db, projectId, previous, [], [remove.bind(projectId), markDisconnected.bind(projectId, at, by)]);

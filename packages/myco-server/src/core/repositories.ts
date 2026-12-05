@@ -24,6 +24,8 @@ export interface RepositoryConnectionWrite {
   repositoryId: number;
   branch: string;
   revision: string | null;
+  /** The repository's full name as GitHub answered when it was found; a repository GitHub now names otherwise is not saved. */
+  fullName?: string;
 }
 
 export class RepositoryConflictError extends Error {
@@ -33,6 +35,11 @@ export class RepositoryConflictError extends Error {
 /** Myco's connection by a remote met a Project a person disconnected; it stays disconnected until a person connects it. */
 export class RepositoryDisconnectedError extends Error {
   constructor() { super('A person disconnected this Project’s repository, so Myco does not reconnect it by itself.'); }
+}
+
+/** Myco's connection by a remote whose binder is not an administrator in good standing now; an administrator connects it. */
+export class RepositoryNeedsAdministratorError extends Error {
+  constructor() { super('The member who joined this Project from its remote is not an administrator, so an administrator connects its repository.'); }
 }
 
 /** The single writer of Project repository connections. */
@@ -46,6 +53,7 @@ export function projectRepositories(env: Pick<ServerEnv, 'db' | 'secrets' | 'out
     const previous = await describe(projectId);
     if ((previous?.revision ?? null) !== input.revision) throw new RepositoryConflictError();
     const repository = await githubAppProjects(env).verify(input.installationId, input.repositoryId);
+    if (input.fullName !== undefined && repository.fullName !== input.fullName) throw new RepositoryConflictError();
     const next: ConnectionRow = {
       revision: crypto.randomUUID(), url: repository.url, branch, repositoryId: repository.id, installationId: input.installationId,
       updatedAt: now, updatedBy: actor,
@@ -53,6 +61,7 @@ export function projectRepositories(env: Pick<ServerEnv, 'db' | 'secrets' | 'out
     const outcome = await saveRepository(env.db, projectId, input.revision, next, author);
     if (outcome === 'moved') throw new RepositoryConflictError();
     if (outcome === 'disconnected') throw new RepositoryDisconnectedError();
+    if (outcome === 'not_administrator') throw new RepositoryNeedsAdministratorError();
     return describe(projectId);
   }
   return {
@@ -60,9 +69,13 @@ export function projectRepositories(env: Pick<ServerEnv, 'db' | 'secrets' | 'out
     /** When a person disconnected the Project, which Myco then leaves disconnected; null when none did or a person connected it since. */
     disconnected: (projectId: string) => repositoryDisconnect(env.db, projectId),
     /** Saves a person's choice once GitHub confirms it through an approved installation; the canonical URL comes from GitHub. */
-    save: (projectId: string, input: RepositoryConnectionWrite, actor: string, now: number) => write(projectId, input, actor, now, 'person'),
-    /** Saves the repository a Project's remote names, unless a person disconnected the Project. */
-    saveByRemote: (projectId: string, input: RepositoryConnectionWrite, now: number) => write(projectId, input, REMOTE_CONNECTION_ACTOR, now, 'remote'),
+    save: (projectId: string, input: RepositoryConnectionWrite, actor: string, now: number) => write(projectId, input, actor, now, { kind: 'person' }),
+    /**
+     * Saves the repository `remote` names with no person choosing: only while an administrator in good standing bound
+     * that remote to the Project, and no person disconnected the Project.
+     */
+    saveByRemote: (projectId: string, remote: string, input: RepositoryConnectionWrite, now: number) =>
+      write(projectId, input, REMOTE_CONNECTION_ACTOR, now, { kind: 'remote', remote }),
     /** A person's removal: the Project stays disconnected until a person connects it. */
     async remove(projectId: string, revision: string, actor: string, now: number): Promise<void> {
       if (await removeRepository(env.db, projectId, revision, actor, now) !== 'changed') throw new RepositoryConflictError();

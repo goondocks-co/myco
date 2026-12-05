@@ -101,11 +101,11 @@ describe('the dashboard shell', () => {
     expect(screen.getAllByText(/^myco setup --(?:join|runner) /).length).toBeGreaterThan(0);
   });
 
-  it('shows the sign-in state when the server answers 401', async () => {
+  it('shows the sign-in state when the server answers 401, returning to the page asked for once signed in', async () => {
     server({ '/auth/me': () => new Response(null, { status: 401 }), '/api/projects': () => new Response(null, { status: 401 }) });
-    mount('/projects');
+    mount('/settings/repositories?installation=41#github-app');
     const link = await screen.findByText('Sign in with GitHub');
-    expect(link.getAttribute('href')).toBe('/auth/login');
+    expect(link.getAttribute('href')).toBe(`/auth/login?next=${encodeURIComponent('/settings/repositories?installation=41#github-app')}`);
   });
 
   it('lists projects and links each to its home', async () => {
