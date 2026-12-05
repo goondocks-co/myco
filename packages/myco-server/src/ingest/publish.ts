@@ -381,6 +381,7 @@ class SessionPublication {
           return documentRecord(admitted.kind, admitted.payload, admitted.createdAt, {
             src: [t.transcript_id, event.offset, event.sourceEnd ?? window.to],
             replySnapshot: event.replySnapshot,
+            toolRole: event.toolRole,
             received_at: receipts.get(event.offset) ?? t.last_received_at,
             call: known ? { ordinal: 0, offset: event.callOffset ?? event.offset, origin: 'reported' } : null,
             outcome: { ordinal: 0, offset: event.outcomeOffset ?? event.offset, origin: event.outcomeOrigin ?? 'reported' },

@@ -37,6 +37,7 @@ capture:
     # Both the timestamp and the id are dash-delimited, so the boundary between
     # `*` and `{sessionId}` is only recoverable from the id's shape.
     sessionIdPattern: "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+  scriptTools: [exec, wait]
   completedTools:
     - match: { type: event_msg, payload.type: item_completed, payload.item.type: CommandExecution }
       key: payload.item.id

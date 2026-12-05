@@ -3,12 +3,24 @@ import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data'
 import { filesNamedByToolInput, mycoToolFields, MAX_FILE_PATH_CHARS, MAX_FILES_AFFECTED } from '@goondocks/myco-shared/member-protocol';
 import { getAtPath } from '@goondocks/myco-shared/dot-path';
 
-export const ROLLUP_TOOLS = 8;
 const ERROR_EXCERPT_CHARS = 240;
 
 /** An absent result is an unknown outcome; only a tool's reported error counts as a failure. */
 export const reportedToolFailure = (record: DocRecord): boolean => record.reported_error === true || record.success === 0
   && (record.result_reason == null || record.result_reason === 'reported');
+
+/** One record's contribution to call counts and technical details. Unmarked records retain their recorded semantics. */
+export function toolContribution(record: DocRecord | null) {
+  const script = record?.tool_role === 'script';
+  const nested = record?.nested === true;
+  // Myco activity and known edits remain visible for calls that a nested agent made.
+  const details = record?.k === 'tool' && !script;
+  const counted = details && (!nested || record.tool_role === 'script-child');
+  return {
+    details, calls: Number(counted), failed: Number(counted && record.success === 0),
+    nested: Number(nested), scripts: Number(script),
+  };
+}
 
 export interface ToolRollup {
   tools: { name: string; count: number }[];
@@ -29,6 +41,7 @@ export interface ToolState {
   removedErrors: string[];
   evidenceReady: boolean;
   nested: number;
+  scripts: number;
   reportedErrors: number;
   total: number;
   failed: number;
@@ -36,7 +49,7 @@ export interface ToolState {
   last: number | null;
 }
 
-export const emptyToolState = (): ToolState => ({ calls: {}, removedErrors: [], tools: [], myco: [], files: [], named: [], errors: [], evidenceReady: true, nested: 0, reportedErrors: 0, total: 0, failed: 0, mycoCalls: 0, last: null });
+export const emptyToolState = (): ToolState => ({ calls: {}, removedErrors: [], tools: [], myco: [], files: [], named: [], errors: [], evidenceReady: true, nested: 0, scripts: 0, reportedErrors: 0, total: 0, failed: 0, mycoCalls: 0, last: null });
 
 export function recordMycoFields(record: DocRecord) {
   let input: unknown = record.input;
@@ -66,7 +79,7 @@ export function toolFiles(record: DocRecord, harness: string | null = null): str
 }
 
 export function editedFiles(record: DocRecord, harness: string | null): string[] {
-  if (record.success === 0) return [];
+  if (record.success === 0 || !toolContribution(record).details) return [];
   harness = typeof record.harness === 'string' ? record.harness : harness;
   const declared = CAPTURE_RULE_BUNDLES.find(bundle => bundle.name === harness)?.fileTools ?? [];
   return declared.some(tool => tool.tool === record.tool_name && tool.mutates) ? toolFiles(record, harness) : [];
@@ -77,6 +90,12 @@ export function adjustToolState(state: ToolState, record: DocRecord, harness: st
   if (sign === 1 && record.tool_evidence_version !== TOOL_EVIDENCE_VERSION) state.evidenceReady = false;
   if (sign === 1) state.last = Math.max(state.last ?? 0, record.created_at);
   if (record.k !== 'tool') return;
+  const contribution = toolContribution(record);
+  state.total += sign * contribution.calls;
+  state.failed += sign * contribution.failed;
+  state.nested += sign * contribution.nested;
+  state.scripts += sign * contribution.scripts;
+  if (!contribution.details) return;
   const held = Object.hasOwn(state.calls, record.id) ? state.calls[record.id] : undefined;
   const myco = recordMycoFields(record);
   const call = held !== undefined && (sign === -1 || held.known) ? held : {
@@ -93,12 +112,7 @@ export function adjustToolState(state: ToolState, record: DocRecord, harness: st
   };
   const failed = Number(record.success === 0);
   state.reportedErrors += sign * Number(reportedToolFailure(record));
-  if (record.nested === true) state.nested += sign;
-  else {
-    state.total += sign;
-    state.failed += sign * Number(record.success === 0);
-    state.tools = counts(state.tools, call.name);
-  }
+  if (contribution.calls > 0) state.tools = counts(state.tools, call.name);
   for (const path of call.named) state.named = counts(state.named, path);
   for (const path of call.files) state.files = counts(state.files, path);
   if (call.tool !== null) {
@@ -126,9 +140,30 @@ export function needsToolInput(record: DocRecord, harness: string | null): boole
 
 /** The persisted accumulator contains scalars; keyed rows retain distinct contributions. */
 export function scalarToolState(state: ToolState): string {
-  return JSON.stringify({ evidenceReady: state.evidenceReady, total: state.total, failed: state.failed, mycoCalls: state.mycoCalls, nested: state.nested, reportedErrors: state.reportedErrors, last: state.last });
+  return JSON.stringify({ evidenceReady: state.evidenceReady, total: state.total, failed: state.failed, mycoCalls: state.mycoCalls, nested: state.nested,
+    ...(state.scripts === 0 ? {} : { scripts: state.scripts }), reportedErrors: state.reportedErrors, last: state.last });
 }
 export function parseToolState(text: string): ToolState {
-  const held = JSON.parse(text) as Pick<ToolState, 'total' | 'failed' | 'mycoCalls' | 'nested' | 'reportedErrors' | 'last'> & { evidenceReady?: boolean };
+  const held = JSON.parse(text) as Pick<ToolState, 'total' | 'failed' | 'mycoCalls' | 'nested' | 'reportedErrors' | 'last'> & { evidenceReady?: boolean; scripts?: number };
   return { ...emptyToolState(), ...held, evidenceReady: held.evidenceReady === true };
+}
+
+/** Session-wide tool breakdown deltas for harnesses that declare script calls. */
+export function scriptSessionStatistics(changes: readonly { record: DocRecord; held: DocRecord | null }[]): ToolState | null {
+  const tools = new Map<string, number>();
+  let scripts = 0;
+  const add = (record: DocRecord | null, sign: 1 | -1) => {
+    if (record?.tool_role === undefined) return;
+    const contribution = toolContribution(record);
+    scripts += sign * contribution.scripts;
+    if (contribution.calls === 0) return;
+    const name = String(record.tool_name ?? 'unknown');
+    tools.set(name, (tools.get(name) ?? 0) + sign * contribution.calls);
+  };
+  for (const { record, held } of changes) {
+    add(held, -1);
+    add(record, 1);
+  }
+  const deltas = [...tools].filter(([, count]) => count !== 0);
+  return scripts === 0 && deltas.length === 0 ? null : { ...emptyToolState(), scripts, tools: deltas };
 }

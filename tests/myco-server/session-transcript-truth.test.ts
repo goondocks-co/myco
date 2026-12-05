@@ -23,6 +23,8 @@ import { documentTurnDetail } from '@myco-server-worker/content/session-turns.js
 const instant = '2026-01-01T00:00:00Z';
 const row = (type: string, payload: Record<string, unknown>) => ({ type, timestamp: instant, payload });
 const message = (role: string, text: string) => row('response_item', { type: 'message', role, content: [{ type: 'text', text }] });
+const call = (id: string, name: string) => row('response_item', { type: 'custom_tool_call', call_id: id, name, input: '' });
+const done = (id: string) => row('response_item', { type: 'custom_tool_call_output', call_id: id, output: 'Success' });
 const searchRequest = { query: 'result', mode: 'semantic' };
 const searchHit = { id: 'spore-result', type: 'spore' };
 const getRequest = { op: 'get', id: searchHit.id };
@@ -35,18 +37,20 @@ const searchAndGetActivity = { overflow: 0, calls: [
   { ordinal: 2, tool: 'myco_spores', ...getRequest },
 ] };
 const codex = [
+  call('launch', 'spawn_agent'), done('launch'),
   row('event_msg', { type: 'task_started', turn_id: 'turn-a' }), message('user', '<environment_context>Initial environment</environment_context>'), message('user', '<relay sender="planner">Read the task</relay>'), message('user', '<environment_context>Injected environment</environment_context>'),
-  row('response_item', { type: 'custom_tool_call', call_id: 'wrapper', name: 'exec', input: 'tools.exec_command({cmd:"false"})' }),
-  row('event_msg', { type: 'item_completed', turn_id: 'turn-a', item: { type: 'CommandExecution', id: 'command', command: 'false', status: 'failed', exit_code: 1, aggregated_output: 'command failed' } }),
-  row('event_msg', { type: 'item_completed', turn_id: 'turn-a', item: { type: 'FileChange', id: 'change', status: 'completed', stdout: 'Success', changes: { 'gamma.txt': { type: 'add', content: 'gamma' } } } }),
-  row('response_item', { type: 'custom_tool_call_output', call_id: 'wrapper', output: [{ type: 'text', text: 'Script completed' }] }),
-  row('response_item', { type: 'custom_tool_call', call_id: 'patch', name: 'apply_patch', input: '*** Begin Patch\n*** Add File: alpha.txt\n+alpha\n*** Add File: beta.txt\n+beta\n*** End Patch' }),
-  row('response_item', { type: 'custom_tool_call_output', call_id: 'patch', output: 'Success' }), message('assistant', 'Added the files'),
+  call('script-a', 'exec'),
+  ...['false', 'pwd', 'ls'].map((command, i) => row('event_msg', { type: 'item_completed', turn_id: 'turn-a',
+    item: { type: 'CommandExecution', id: `command-${i}`, command, exit_code: i === 0 ? 1 : 0, aggregated_output: 'Command output' } })),
+  done('script-a'), call('script-b', 'exec'),
+  row('event_msg', { type: 'item_completed', turn_id: 'turn-a', item: { type: 'FileChange', id: 'change', status: 'completed', stdout: 'Success',
+    changes: Object.fromEntries(['alpha', 'beta', 'gamma'].map(file => [`${file}.txt`, { type: 'add', content: file }])) } }),
+  done('script-b'), message('assistant', 'Added the files'),
   row('event_msg', { type: 'task_complete', turn_id: 'turn-a' }), row('compacted', { message: 'compact context' }),
   row('event_msg', { type: 'task_started', turn_id: 'turn-b' }), message('user', '<relay sender="reviewer">Check the result</relay>'),
-  ...searchAndGet.map(([id, tool, args, result]) => row('event_msg', { type: 'item_completed', turn_id: 'turn-b',
+  call('resume-script', 'wait'), ...searchAndGet.map(([id, tool, args, result]) => row('event_msg', { type: 'item_completed', turn_id: 'turn-b',
     item: { type: 'McpToolCall', id, server: 'myco', tool, arguments: args, status: 'completed', result: { content: resultText(result) } } })),
-  message('assistant', 'Checked'), row('event_msg', { type: 'task_complete', turn_id: 'turn-b' }),
+  done('resume-script'), message('assistant', 'Checked'), row('event_msg', { type: 'task_complete', turn_id: 'turn-b' }),
 ];
 const claude = [
   { type: 'user', uuid: 'person-a', promptId: 'prompt-a', message: { content: 'Write a file' } },
@@ -67,7 +71,7 @@ const claude = [
 ].map(value => ({ ...value, timestamp: instant }));
 
 for (const [agent, records, calls, edits] of [
-  ['codex', codex, [2, 0], 3], ['claude-code', claude, [2, 3], 1],
+  ['codex', codex, [4, 2], 3], ['claude-code', claude, [2, 3], 1],
 ] as const) test(`${agent}: captured transcript publishes truthful session numbers and turn ownership`, async () => {
   const fixture = sqliteEnv();
   const now = Date.now();
@@ -76,6 +80,12 @@ for (const [agent, records, calls, edits] of [
     const response = await worker.fetch(await asOwner(fixture.db, `/api/projects/proj_1/sessions/${session}${path}`), { ...fixture.env, ...OWNER_ENV });
     expect(response.status).toBe(200);
     return response.json() as Promise<any>;
+  };
+  const mcp = async (args: Record<string, unknown>) => {
+    const response = await worker.fetch(memberPost(issued.token, { jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'myco_sessions', arguments: { project: 'proj_1', ...args } } }, '/mcp'), fixture.env);
+    expect(response.status).toBe(200);
+    return (await response.json() as any).result.structuredContent.result;
   };
   try {
     for (const parent of [undefined, 'parent-session']) {
@@ -91,20 +101,27 @@ for (const [agent, records, calls, edits] of [
         if (!result.more) break;
       }
       const header = await get(session);
-      const mcpResponse = await worker.fetch(memberPost(issued.token, { jsonrpc: '2.0', id: 1, method: 'tools/call',
-        params: { name: 'myco_sessions', arguments: { project: 'proj_1', op: 'get', id: session } } }, '/mcp'), fixture.env);
-      expect(mcpResponse.status).toBe(200);
-      const mcp = await mcpResponse.json() as { result: { structuredContent: { result: { counts: unknown; turnCount: number; prompt_count: number } } } };
-      expect(mcp.result.structuredContent.result.counts).toEqual(header.counts);
-      expect([mcp.result.structuredContent.result.turnCount, mcp.result.structuredContent.result.prompt_count]).toEqual([header.turns, header.promptEntries]);
+      const mcpSession = await mcp({ op: 'get', id: session });
+      expect(mcpSession).toMatchObject({ counts: header.counts, turnCount: header.turns, prompt_count: header.promptEntries, toolsByName: header.metrics.tools });
+      expect((await mcp({ op: 'list' })).sessions.find((entry: { id: string }) => entry.id === session)).toMatchObject({ tool_count: header.toolCalls });
       const turns = (await get(session, '/turns?origins=user,system,agent_dispatch,hook_injected,unknown')).rows;
-      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1], failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 2 : 3, plans: 0, attachments: 0 });
-      expect([header.turns, header.personTurns, header.reportedErrors, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, 1, agent === 'codex' ? 4 : 0]);
+      const unplaced = agent === 'codex' ? 1 : 0;
+      expect(header).toMatchObject({ unplacedToolCalls: unplaced, scriptCalls: agent === 'codex' ? 3 : 0 });
+      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1] + unplaced, failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 2 : 3, plans: 0, attachments: 0 });
+      expect([header.turns, header.personTurns, header.reportedErrors, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, 1, agent === 'codex' ? 6 : 0]);
       expect(header.filesEdited).toBe(edits);
       expect(header.observedFilesEdited).toBe(edits);
       expect(header.fileEdits).toEqual({ state: 'unknown', observed: edits });
       expect(turns.map((turn: any) => [turn.origin, turn.toolCallCount])).toEqual(calls.map((count, index) => [parent !== undefined && index === 0 ? 'agent_dispatch' : agent === 'codex' ? 'system' : 'user', count]));
       const detail = await get(session, `/turns/${turns[0].promptId}`);
+      if (agent === 'codex') {
+        const byTool = [{ toolName: 'exec_command', count: 3 }, { toolName: 'apply_patch', count: 1 }];
+        expect(header.metrics.tools).toEqual(expect.arrayContaining([...byTool, { toolName: 'spawn_agent', count: 1 }]));
+        expect(detail.tools).toMatchObject({ total: 4, byTool });
+        expect(await mcp({ op: 'get', id: session, prompt_id: turns[0].promptId })).toMatchObject({ tools: { total: 4, byTool } });
+        const loose = (await get(session, '/unplaced-records')).rows as { kind: string; label: string }[];
+        expect(loose.filter(entry => entry.kind === 'tool').map(entry => entry.label)).toEqual(['spawn_agent']);
+      }
       const material = (await documentTurnInput(env, 'proj_1', session, turns[0].promptId))!;
       expect(material.steering).toEqual([]);
       expect(trimTurn(material).text).not.toContain('Injected environment');

@@ -23,6 +23,7 @@ import { evaluatePromptRules, recordedEnvelopeOrigin } from '@goondocks/myco-sha
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { planEnvelope } from '@goondocks/myco-shared/prompt-text';
 import type { TranscriptRole, ToolResultReason, WirePromptOrigin } from '@goondocks/myco-shared/member-protocol';
+import type { ToolCallRole } from '../../content/document.js';
 import { MAX_ID_CHARS, MAX_PAYLOAD_BYTES } from '../envelope.js';
 import { kindSpec, type Payload } from '../kinds.js';
 
@@ -100,6 +101,7 @@ export function promptOwners(entries: Iterable<readonly [string, PromptOwner]>):
 }
 
 interface PendingCall {
+  toolRole?: ToolCallRole;
   identity?: readonly string[];
   toolCallId: string;
   toolName: string;
@@ -138,6 +140,7 @@ export function withoutPrompts(state: ParserState): void {
 export function unfinishedCalls(pending: Iterable<readonly [string, PendingCall]>, reason: Exclude<ToolResultReason, 'reported'>, errorMessage = 'tool call has no result in the transcript', view=false): DerivedEvent[] {
   return [...pending].map(([key, call]) => ({
     kind: 'tool.failure', ...(view?{outcomeOrigin:'synthetic' as const}:{}), source: { key, block: 0 }, legacyId: call.toolCallId,
+    ...(call.toolRole === undefined ? {} : { toolRole: call.toolRole }),
     payload: { toolCallId: call.toolCallId, promptId: call.promptId, toolName: call.toolName, input: call.input,
       success: false, errorMessage, resultReason: reason },
     createdAt: call.createdAt, offset: call.offset,
@@ -224,6 +227,7 @@ export function parserContinuation(input: ParserInput): {
 /** A kind and a payload the catalogue admits, named by the byte offset that produced it. */
 export interface DerivedEvent {
   replySnapshot?: boolean;
+  toolRole?: ToolCallRole;
   identity?: readonly string[];
   sourceEnd?: number;
   outcomeOffset?: number;

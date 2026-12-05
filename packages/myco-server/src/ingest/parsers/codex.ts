@@ -103,6 +103,7 @@ export const codexParser: TranscriptParser = {
     const held: ParserState = input.state ?? {};
     const continuation = parserContinuation(input);
     const pending = continuation.pending;
+    const capture = CAPTURE_RULE_BUNDLES.find(bundle => bundle.name === this.agent);
     let promptId: string | undefined = openPromptId;
     let reply: { parts: ReplyPart[]; promptId?: string } | null = null;
     let planPosition = continuation.position;
@@ -126,7 +127,7 @@ export const codexParser: TranscriptParser = {
     for (const { value, offset, undatedAt } of lines) {
       const opened = turnOpened(value);
       if (opened !== undefined && held.turn?.id !== opened) held.turn = { id: opened, opened: false };
-      const completed = await completedTool(input, this.agent, { value, offset, undatedAt }, { promptId, turnId: held.turn?.id, directCalls: pending });
+      const completed = await completedTool(input, capture, { value, offset, undatedAt }, { promptId, turnId: held.turn?.id, directCalls: pending });
       if (completed !== null) { events.push(completed); continue; }
       if (str(value.type) !== 'response_item' || !isBlock(value.payload)) continue;
       const payload = value.payload;
@@ -179,6 +180,7 @@ export const codexParser: TranscriptParser = {
         pending.set(callId, {
           toolCallId: await recordId(input, this.agent, { kind: 'tool-call', source, offset }),
           toolName: name.slice(0, TOOL_NAME_CHARS),
+          toolRole: capture?.scriptTools === undefined ? undefined : capture.scriptTools.includes(name) ? 'script' : 'direct',
           input: kind === 'function_call' ? argumentsOf(payload.arguments) : payload.input,
           promptId,
           createdAt,
@@ -195,6 +197,7 @@ export const codexParser: TranscriptParser = {
         const failed = toolResultFailed({ declaration: toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, this.agent), record: value, result: payload, toolName: call.toolName });
         const reportedError = toolResultReportedError({ declaration: toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, this.agent), record: value, result: payload, toolName: call.toolName });
         events.push({
+          toolRole: call.toolRole,
           kind: failed ? 'tool.failure' : 'tool.use', source, ...(input.view?{callOffset:call.toolName==='unknown'?undefined:call.offset,outcomeOffset:offset}:{}), legacyId: call.toolCallId,
           payload: {
             toolCallId: call.toolCallId,

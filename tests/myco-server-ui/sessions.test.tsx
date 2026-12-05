@@ -6,7 +6,8 @@ import { sessionEvidence } from '@myco-server-worker/read/session-evidence.js';
 import { TICK_MS, RUNNING_TICK_MS } from '../../packages/myco-server/ui/src/lib/live';
 import { encodeCard } from '@goondocks/myco-shared/turn-card';
 import { emptyInjectionCounts } from '@myco-server-worker/core/injection.js';
-import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
+import { memberPost, sqliteEnv } from '../myco-server/helpers/fixtures.js';
+import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import {
   lineage_sessionLineage as sessionLineage,
 } from '@myco-server-worker/read/catalog/lineage.js';
@@ -2353,10 +2354,13 @@ for (const agent of ['codex', 'cursor'] as const) it(`renders ${agent} evidence 
       { type: 'event_msg', timestamp: new Date(NOW).toISOString(), payload: { type: 'task_started', turn_id: 'task' } },
       message({ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Check the published evidence' }] }),
       message({ type: 'message', role: 'user', content: [{ type: 'input_text', text: '<user_shell_command>pwd</user_shell_command>' }] }),
-      message({ type: 'custom_tool_call', call_id: 'wrapper', name: 'exec', input: 'tools.exec_command({cmd:"false"})' }),
-      { type: 'event_msg', timestamp: new Date(NOW).toISOString(), payload: { type: 'item_completed', turn_id: 'task', item: { type: 'CommandExecution', id: 'nested-command', command: 'false', exit_code: 1, status: 'failed', aggregated_output: 'Failed' } } },
-      message({ type: 'custom_tool_call_output', call_id: 'wrapper', output: 'Script completed' }),
-      message({ type: 'custom_tool_call', call_id: 'patch', name: 'apply_patch', input: '*** Begin Patch\n*** Add File: evidence.txt\n+evidence\n*** End Patch' }),
+      message({ type: 'custom_tool_call', call_id: 'commands', name: 'exec', input: '' }),
+      ...['false', 'pwd', 'ls'].map((command, i) => ({ type: 'event_msg', timestamp: new Date(NOW).toISOString(),
+        payload: { type: 'item_completed', turn_id: 'task', item: { type: 'CommandExecution', id: `command-${i}`, command, exit_code: i === 0 ? 1 : 0 } } })),
+      message({ type: 'custom_tool_call_output', call_id: 'commands', output: 'Script completed' }),
+      message({ type: 'custom_tool_call', call_id: 'patch', name: 'exec', input: '' }),
+      { type: 'event_msg', timestamp: new Date(NOW).toISOString(), payload: { type: 'item_completed', turn_id: 'task',
+        item: { type: 'FileChange', id: 'change', changes: { 'evidence.txt': { type: 'add', content: 'evidence' } } } } },
       message({ type: 'custom_tool_call_output', call_id: 'patch', output: 'Success' }),
     ] : [{ role: 'user', message: { content: [{ type: 'text', text: '<user_query>Check the published evidence</user_query>' }] } }];
     const env = await captureDocumentTranscript(fixture.db, fixture.bucket, 'published', `tx_${'9'.repeat(32)}`, records.map(row => JSON.stringify(row)).join('\n') + '\n', NOW, 0, agent, 'proj_1');
@@ -2368,6 +2372,12 @@ for (const agent of ['codex', 'cursor'] as const) it(`renders ${agent} evidence 
     const turnPage = await turnResponse.json() as { rows: { promptId: string }[] };
     const first = turnPage.rows[0];
     const body = first === undefined ? null : await (await worker.fetch(await asOwner(fixture.db, `/api/projects/proj_1/sessions/published/turns/${first.promptId}`), { ...fixture.env, ...OWNER_ENV })).json();
+    if (agent === 'codex') {
+      const { token } = await issueMemberToken(fixture.db, { memberId: 'mem_machine_1', machineId: 'machine' }, NOW);
+      const mcp = await worker.fetch(memberPost(token, { jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'myco_sessions', arguments: { op: 'get', project: 'proj_1', id: 'published' } } }, '/mcp'), fixture.env);
+      expect(await mcp.json()).toMatchObject({ result: { structuredContent: { result: { tool_count: 4 } } } });
+    }
     server(base({
       '/api/projects': () => Response.json({ projects: [{ ...PROJECTS.projects[0], projectId: 'proj_1', name: 'Published project' }] }),
       '/api/projects/proj_1/sessions/published': () => Response.json(answer),
@@ -2382,13 +2392,19 @@ for (const agent of ['codex', 'cursor'] as const) it(`renders ${agent} evidence 
     else {
       expect(await screen.findByText('pwd', { exact: true })).toBeTruthy();
       expect(screen.queryByText('Steered while it ran')).toBeNull();
-      expect(header.textContent?.match(/nested calls?/g)).toHaveLength(1);
+      expect(header.textContent).toContain('4 tool calls');
       expect(screen.getByText('1 call reported an error or a non-zero exit')).toBeTruthy();
-      expect(screen.getByRole('button', { name: /2 model calls.*1 nested call/ })).toBeTruthy();
+      expect(screen.getByTestId('tool-counts').textContent).toBe('4 calls · exec_command 3 · apply_patch 1');
     }
     fireEvent.click(screen.getByRole('button', { name: 'About this session' }));
     const about = await screen.findByRole('dialog', { name: 'About this session' });
     expect(about.textContent).toContain(agent === 'codex' ? 'At least 1 file edited' : 'Files edited: not visible');
+    if (agent === 'codex') {
+      expect(about.textContent).toContain('exec_command × 3 · apply_patch × 1');
+      fireEvent.click(within(about).getByRole('button', { name: 'Technical details' }));
+      expect(within(about).getByText('2 script calls ran tool calls in this session')).toBeTruthy();
+      expect(within(about).getByText(/4 tool calls ran inside another call/)).toBeTruthy();
+    }
   } finally { fixture.sqlite.close(); }
 });
 

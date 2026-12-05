@@ -11,7 +11,7 @@
 import { filesNamedByToolInput, mycoToolFields } from '@goondocks/myco-shared/member-protocol';
 import { utf8Preview } from '../hash.js';
 import { assembleToolOutcome, type OutcomeSource, type ToolAssembly } from '../ingest/tool-outcome.js';
-import { TOOL_EVIDENCE_VERSION, DOCUMENT_PREVIEW_BYTES, type DocRecord, type RecordKind } from './document.js';
+import { TOOL_EVIDENCE_VERSION, DOCUMENT_PREVIEW_BYTES, type DocRecord, type RecordKind, type ToolCallRole } from './document.js';
 import { isPromptNotice } from '../read/turn-lead.js';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
 
@@ -22,6 +22,7 @@ interface RecordOrigin {
   src?: readonly [string, number, number];
   ev?: string;
   replySnapshot?: boolean;
+  toolRole?: ToolCallRole;
   received_at: number;
   /** Source order of a parsed tool call and its outcome, for merging later outcomes. */
   call?: OutcomeSource | null;
@@ -85,6 +86,7 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
     success: failed ? 0 : 1, output_preview: preview(p.output), error_message: preview(p.errorMessage),
     ...(activity === undefined ? {} : { captured_myco_activity: activity }),
     nested: p.nested === true, ...(p.reportedError === true ? { reported_error: true } : {}), result_reason: str(p.resultReason), duration_ms: typeof p.durationMs === 'number' ? p.durationMs : null,
+    ...(at.toolRole === undefined ? {} : { tool_role: at.toolRole }),
     call_source: at.call === undefined ? (str(p.toolName) && p.toolName !== 'unknown' ? { ordinal: 0, offset: 0, origin: 'reported' } : null) : at.call,
     outcome_source: at.outcome ?? { ordinal: 0, offset: 0, origin: 'reported' },
   };
@@ -106,6 +108,7 @@ export function mergeRecord(held: DocRecord, incoming: DocRecord): DocRecord {
   const record: DocRecord = { ...(merged.values as DocRecord), nested: held.nested === true && incoming.nested === true, call_source: merged.call, outcome_source: merged.outcome };
   if (incoming.myco_activity_counted === true && merged.outcome === incoming.outcome_source && record.success === 1) record.myco_activity_counted = true;
   if (held.call_source == null && incoming.call_source != null) {
+    if (incoming.tool_role !== undefined) record.tool_role = incoming.tool_role;
     record.summary = incoming.summary;
     const { input: _replaced, ...bodies } = held.bodies ?? {};
     record.bodies = Object.keys(bodies).length === 0 ? undefined : bodies;

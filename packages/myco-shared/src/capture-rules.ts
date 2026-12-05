@@ -22,6 +22,8 @@ export interface CaptureRuleBundle {
   recordIdentity?: RecordIdentityDeclaration;
   toolResult?: ToolResultDeclaration;
   transcriptEvidence?: TranscriptEvidence;
+  /** Script calls with separate completion records for the calls they ran. */
+  scriptTools?: readonly string[];
   completedTools?: readonly CompletedTool[];
   fileTools?: readonly { tool: string; pathField: string; mutates?: boolean; extract?: 'patch' }[];
 }

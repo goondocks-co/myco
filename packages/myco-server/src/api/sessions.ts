@@ -167,7 +167,7 @@ export async function handleSession(env: ServerEnv, ctx: OwnerContext): Promise<
     learningAgedOutAt: await learningAgedOutAt(env.db, scope.projectId, sessionId),
     ...evidence,
     turnContexts: await sessionTurnContexts(env.db, scope, sessionId),
-    metrics: { tools: [], tokens: null, durationMs: await sessionDurationMs(env.db, scope, sessionId) },
+    metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(env.db, scope, sessionId) },
     session, lifecycle: await sessionLifecycleState(env.db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), untitled: await untitledReason(env.db, scope.projectId, sessionId),
     release: await getReleaseStatus(env.db, scope, 'session', sessionId), outcome: await sessionOutcome(env.db, scope, sessionId), projectId: scope.projectId,
   });

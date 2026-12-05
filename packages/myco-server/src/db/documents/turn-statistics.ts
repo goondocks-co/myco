@@ -1,10 +1,10 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ToolState } from '../../content/tool-rollup.js';
-import { ROLLUP_TOOLS } from '../../content/tool-rollup.js';
 import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
 import type { TurnMycoActivity } from '../../content/turn-myco-activity.js';
 import { TURN_MYCO_ACTIVITY_LIMIT } from '../../constants.js';
 import { jsonPages } from '../json-pages.js';
+import { ROLLUP_TOOLS, SESSION_OWNER } from '../document-tables.js';
 import { read, readSet, rows, write, type Bound } from '../index.js';
 
 /** A session's document generation: the key every turn statistic hangs from. */
@@ -62,6 +62,8 @@ export function turnStatisticsStatements(key: DocumentKey, changes: readonly Sta
   const entries: Entry[] = [];
   const removed: { owner: string; id: string }[] = [];
   for (const { id: owner, state } of changes) {
+    if (owner === SESSION_OWNER && state.scripts !== 0)
+      entries.push({ owner, kind: 'script', name: '', n: state.scripts, failed: 0, at: 0, text: null });
     for (const [kind, values] of [['tool', state.tools], ['file', state.files], ['named', state.named]] as const) {
       for (const [name, n] of values) entries.push({ owner, kind, name, n, failed: 0, at: 0, text: null });
     }

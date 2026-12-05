@@ -203,6 +203,7 @@ export type SessionContinuation = z.infer<typeof SessionContinuationSchema>;
 
 const CaptureManifestSchema = z.object({
   transcriptEvidence: TranscriptEvidenceSchema.optional(),
+  scriptTools: z.array(z.string().min(1)).optional(),
   completedTools: z.array(CompletedToolSchema).optional(),
   planDirs: z.array(z.string()).default([]),
   planTags: z.array(z.string()).default([]),
