@@ -1044,6 +1044,9 @@ describe('POST /context/session', () => {
     // A preview names no session; one that does is refused, and the session's own start is served as ever.
     expect((await answer(e, token, { sessionId: 's1', kind: 'start', preview: true })).code).toBe('parse');
     expect((await answer(e, token, { sessionId: 's1', kind: 'start' })).context).toContain('Keep the plan current.');
+    // A session's own start binds the remote it names, recording the member whose machine bound it.
+    await answer(e, token, { sessionId: 's2', kind: 'start', remote: 'https://github.com/acme/bound.git' });
+    expect(e.sqlite.query(`SELECT remote, project_id, bound_by FROM project_remotes`).all()).toEqual([{ remote: 'github.com/acme/bound', project_id: 'proj_1', bound_by: 'mem_machine_1' }]);
   });
 
   it('serves only identity on start, subagent, compact and preview when cortex is explicitly off', async () => {

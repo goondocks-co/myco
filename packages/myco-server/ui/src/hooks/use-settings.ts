@@ -1,11 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from '../lib/api';
 import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, HealthPassedOverList } from '@goondocks/myco-shared/settings-contract';
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
-import type { GitHubAppSetup, RepositorySuggestion, RepositorySuggestions } from '@goondocks/myco-shared/github-app-setup';
+import type { GitHubAppSetup, RemoteConnection, RemoteMatch } from '@goondocks/myco-shared/github-app-setup';
 
 import type { SecretRow, SettingsAnswer, SecretsAnswer, TitlingBackfillProgress } from '../features/admin/settings/wire';
-import type { ApprovedAccountRow, CapabilitiesAnswer, InstallationsAnswer, RepositoryAnswer, RepositoryChoicesAnswer } from '../features/admin/project/wire';
+import type { ApprovedAccountRow, CapabilitiesAnswer, InstallationsAnswer, RepositoryAnswer, RepositoryChoicesAnswer, RepositoryRow } from '../features/admin/project/wire';
 import { live } from '../lib/live';
 export type { LeafRow, SecretRow } from '../features/admin/settings/wire';
 export type { RepositoryRow } from '../features/admin/project/wire';
@@ -239,19 +239,45 @@ export function useGitHubAppSetup() {
   return useQuery({ queryKey: [GITHUB_APP_KEY, 'setup'], retry: false, queryFn: ({ signal }) => fetchJson<GitHubAppSetup>('/api/github-app', signal), ...live('heavy'), refetchOnMount: 'always' });
 }
 
-/** A repository proposed for each Project with none, asked of GitHub only when an admin asks. */
-export function useRepositorySuggestions() {
-  return useQuery({ queryKey: [GITHUB_APP_KEY, 'suggestions'], enabled: false, retry: false,
-    queryFn: ({ signal }) => fetchJson<RepositorySuggestions>('/api/github-app/suggestions', signal), ...live('heavy') });
+/** Why a Project with no repository is or is not connected by its remote, asked of GitHub while its settings are open. */
+export function useRepositoryRemote(projectId: string, enabled: boolean) {
+  return useQuery({ queryKey: [GITHUB_APP_KEY, 'remote', projectId], enabled, retry: false,
+    queryFn: ({ signal }) => fetchJson<{ match: RemoteMatch | null }>(`${repositoryPath(projectId)}/remote`, signal), ...live('still') });
 }
 
-/** Connects a proposed repository to its Project with its default branch, through the Project's own repository connection. */
-export function useConnectSuggestion() {
+/** Everything a new repository connection changes. */
+const refreshConnections = (client: ReturnType<typeof useQueryClient>) => Promise.all([client.invalidateQueries({ queryKey: [GITHUB_APP_KEY] }), client.invalidateQueries({ queryKey: ['repository'] }),
+  ...['attention', 'setup-progress', 'task-start', 'project-repositories'].map(key => client.invalidateQueries({ queryKey: [key] }))]);
+
+/**
+ * One pass over the Projects an administrator joined, after `after`, connecting each to the one repository its remotes
+ * name as GitHub answers now; `next` starts the following pass.
+ */
+export function useConnectByRemote() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (proposal: RepositorySuggestion) => putJson<RepositoryAnswer>(repositoryPath(proposal.projectId),
-      { installationId: proposal.installationId, repositoryId: proposal.repositoryId, branch: proposal.defaultBranch, revision: null }),
-    onSuccess: (_answer, proposal) => Promise.all([refreshRepository(client, proposal.projectId), client.invalidateQueries({ queryKey: [GITHUB_APP_KEY, 'setup'] })]),
+    mutationFn: (after: string) => postJson<{ connected: RemoteConnection[]; next: string | null }>('/api/github-app/connect', { after }),
+    onSuccess: (answer) => answer.connected.length === 0 ? undefined : refreshConnections(client),
+  });
+}
+
+/** A GitHub remote no administrator bound, of an unconnected Project, so only an administrator connects by it. */
+export interface RemoteForAdministrator { projectId: string; name: string; remote: string; boundBy: string | null }
+
+/** The remotes Myco connects no Project by, because no administrator joined from them: one bounded answer at a time, read from storage. */
+export function useRemoteProjects(enabled: boolean) {
+  return useInfiniteQuery({ queryKey: [GITHUB_APP_KEY, 'remote-projects'], enabled, initialPageParam: '',
+    queryFn: ({ pageParam, signal }) => fetchJson<{ remotes: RemoteForAdministrator[]; next: string | null }>(
+      `/api/github-app/remote-projects${pageParam === '' ? '' : `?after=${encodeURIComponent(pageParam)}`}`, signal),
+    getNextPageParam: (last) => last.next ?? undefined, ...live('still') });
+}
+
+/** An administrator connects one Project to the one repository its remotes name, as GitHub answers now. */
+export function useConnectRemoteProject() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (projectId: string) => postJson<{ match: RemoteMatch; repository: RepositoryRow | null }>(`${repositoryPath(projectId)}/remote`, {}),
+    onSuccess: () => refreshConnections(client),
   });
 }
 
@@ -279,8 +305,8 @@ export function useGitHubAccountActions() {
   const refresh = () => client.invalidateQueries({ queryKey: [GITHUB_APP_KEY] });
   return {
     approve: useMutation({
-      mutationFn: (installationId: number) => postJson<{ account: ApprovedAccountRow }>('/api/github-app/accounts', { installationId }),
-      onSuccess: refresh,
+      mutationFn: (installationId: number) => postJson<{ account: ApprovedAccountRow; connected: RemoteConnection[]; next: string | null; notConnected?: string }>('/api/github-app/accounts', { installationId }),
+      onSuccess: () => Promise.all([refresh(), client.invalidateQueries({ queryKey: ['repository'] }), client.invalidateQueries({ queryKey: ['project-repositories'] })]),
     }),
     withdraw: useMutation({
       mutationFn: (accountId: number) => deleteJson(`/api/github-app/accounts/${accountId}`, {}, {}),

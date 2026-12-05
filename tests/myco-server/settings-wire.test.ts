@@ -17,6 +17,7 @@ import type { SecretDescription } from '../../packages/myco-server/src/core/secr
 import type { projectSettingsEditor } from '../../packages/myco-server/src/core/settings.ts';
 import type { TitlingBackfillProgress } from '../../packages/myco-server/src/core/titling.ts';
 import type { RepositoryConnection } from '../../packages/myco-server/src/core/repositories.ts';
+import type { RepositoryDisconnect } from '../../packages/myco-server/src/db/storage/repository-connection.ts';
 import type { ReleaseCheck, ReleaseProvenanceView } from '../../packages/myco-server/src/core/release-provenance.ts';
 import type { SettingsLeafRow, TaskTierRow } from '../../packages/myco-server/src/api/settings.ts';
 import type { EmbeddingChoices, QuickJobs } from '../../packages/myco-shared/src/settings-contract.ts';
@@ -45,7 +46,7 @@ const READS: [
   Reads<TitlingBackfillProgress, Settings.TitlingBackfillProgress>,
   Reads<Awaited<ReturnType<typeof projectSettingsEditor>>, Project.CapabilitiesAnswer>,
   Reads<RepositoryConnection, Project.RepositoryRow>,
-  Reads<{ repository: RepositoryConnection | null; appConfigured: boolean }, Project.RepositoryAnswer>,
+  Reads<{ repository: RepositoryConnection | null; disconnected: RepositoryDisconnect | null; appConfigured: boolean }, Project.RepositoryAnswer>,
   Reads<InstallationsPage, Project.InstallationsAnswer>,
   Reads<{ repositories: RepositoryChoice[]; more: boolean }, Project.RepositoryChoicesAnswer>,
   Reads<ReleaseProvenanceView, Project.ReleaseProvenanceRow>,

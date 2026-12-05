@@ -1,9 +1,7 @@
 import { createPrivateKey } from 'node:crypto';
-import { GITHUB_APP_KEY_MAX_BYTES, githubAppAccess, gitHubAppPermissionIssues, type GitHubAppIdentity } from '@goondocks/myco-shared/github-app';
+import { GITHUB_APP_KEY_MAX_BYTES, githubAppAccess, gitHubAppPermissionIssues, type GitHubAppIdentity, type GitHubAppOwner } from '@goondocks/myco-shared/github-app';
 import { GitHubAppError } from '@goondocks/myco-shared/github-api';
-import {
-  appSettingsLocation, GITHUB_APP_SETUP_PATH, GITHUB_APPS_LISTS, githubAppPages, keyImportCommands, ownerWords, SETUP_WORDS, type KnownApp, type OperatorTarget,
-} from '@goondocks/myco-shared/github-app-setup';
+import { GITHUB_APP_SETUP_PATH, githubAppPages, INSTALL_WORDS, keyImportCommands, ownerWords, SETUP_WORDS, type OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
 
 /** Normalize GitHub's PKCS#1 download to the single-line PKCS#8 infrastructure secret. `next` is the exact import command. */
 export function normalizeAppKey(pem: string, next: string): string {
@@ -24,40 +22,27 @@ export async function proveAppKey(clientId: string, privateKey: string, fetchImp
     throw error;
   }
   const missing = gitHubAppPermissionIssues(app);
-  if (missing.length > 0) throw new Error(`App key was not installed: ${missing.join(', ')}. Set the required repository permissions to Read-only in GitHub and approve the change. Next: ${next}`);
+  if (missing.length > 0) throw new Error(`App key was not installed: ${missing.join(', ')}. Next: ${next}`);
   return app;
 }
 
-/** What the operator knows of the App: identified by GitHub, or only its expected name and why GitHub did not say more. */
-export type AppFinding = { app: KnownApp } | { app: null; expectedName: string; clientId: string; lookupError: string | null };
-
 /**
- * The steps that remain for repository access, with the App's own pages and this Deployment's exact command: the
- * dashboard's checklist, as the operator's terminal prints it. With the key installed, only installing and connecting remain.
+ * The step once the server holds the App's key, as the operator's terminal prints it: install the App on its owner,
+ * and what to choose there. GitHub returns the browser to the server, so a server that is not answering is started
+ * first; an organization's installation is made by one of its owners.
  */
-export function repositoryAccessSteps(log: (line: string) => void, options: { target: OperatorTarget; origin: string; finding: AppFinding; keyInstalled: boolean }): void {
-  const { finding } = options;
-  const pages = finding.app === null ? null : githubAppPages(finding.app.slug, finding.app.owner);
-  const settings = pages?.settings ?? null;
-  if (finding.app === null) {
-    log(SETUP_WORDS.find(finding.expectedName, finding.clientId));
-    log(`  Your Apps: ${GITHUB_APPS_LISTS.personal}  Your organizations: ${GITHUB_APPS_LISTS.organizations}`);
-    if (finding.lookupError !== null) log(`  GitHub’s public page for the App did not answer: ${finding.lookupError}`);
-  } else {
-    log(`This server’s App is ${finding.app.name}${finding.app.owner === null ? '' : `, owned by ${ownerWords(finding.app.owner)}`}: ${settings ?? pages!.app}`);
-    if (finding.app.owner !== null) log(appSettingsLocation(finding.app.owner));
-  }
-  const steps: Array<[string, string | null, string[]]> = [];
-  if (!options.keyInstalled) {
-    log(SETUP_WORDS.confirmAccess);
-    steps.push(['Permissions', pages?.permissions ?? null, [SETUP_WORDS.permissions, SETUP_WORDS.permissionsAccepted]]);
-    steps.push(['Private key', settings, [SETUP_WORDS.key, 'Import it (or pipe the PEM to --private-key-stdin):', ...keyImportCommands(options.target, options.origin).map((line) => `  ${line}`)]]);
-  }
-  steps.push(['Install', pages?.install ?? null, [SETUP_WORDS.install]]);
-  steps.push(['Connect', `${options.origin}${GITHUB_APP_SETUP_PATH}`, ['The dashboard shows what remains, approves the accounts that installed the App and connects Projects to repositories.']]);
-  log(options.keyInstalled ? 'Remaining:' : 'Steps:');
-  steps.forEach(([title, link, lines], index) => {
-    log(`${index + 1}. ${title}${link === null ? '' : `: ${link}`}`);
-    for (const line of lines) log(`   ${line}`);
-  });
+export function installStep(log: (line: string) => void, app: { slug: string; owner: GitHubAppOwner | null }, serverAnswers = true): void {
+  const pages = githubAppPages(app.slug, app.owner);
+  const where = app.owner === null ? '' : ` on ${ownerWords(app.owner)}`;
+  log(serverAnswers ? `Next: install the App${where}: ${pages.install}` : `Next: start the server (myco server install --target local), then open this link to install the App${where}: ${pages.install}`);
+  log(`  ${INSTALL_WORDS.reads}`);
+  log(`  ${INSTALL_WORDS.choose}`);
+  if (app.owner?.type === 'Organization') log(`  ${SETUP_WORDS.organizationInstall(app.owner.login)}`);
+}
+
+/** Where a private key that is missing or refused comes from, and the exact command that installs it. */
+export function keyImportStep(log: (line: string) => void, options: { target: OperatorTarget; origin: string }): void {
+  log(SETUP_WORDS.keyRotation);
+  for (const line of keyImportCommands(options.target, options.origin)) log(`  ${line}`);
+  log(`Settings → Repositories shows what remains: ${options.origin}${GITHUB_APP_SETUP_PATH}`);
 }

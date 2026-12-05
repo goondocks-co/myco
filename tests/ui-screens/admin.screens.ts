@@ -161,8 +161,9 @@ async function expectRepositories(page: Page): Promise<void> {
   await expectSection(page, 'Repositories', 'What can Myco read?');
   await expect(page.getByRole('heading', { name: 'Projects and their repositories' })).toBeVisible();
   await expect(page.locator('[data-project-repository]').first()).toBeVisible();
-  await expect(page.locator('[data-setup-headline]')).toHaveText('Repository access is not set up yet: 5 of 6 steps remain. Next: Set the App’s repository permissions.');
-  await expect(page.locator('[data-step="key"] code')).toHaveText(['myco server uninstall --target local', /^myco server github-app --target local --url http:\/\/127\.0\.0\.1:\d+ --private-key-file <downloaded\.pem>$/, 'myco server install --target local']);
+  await expect(page.locator('[data-setup-headline]')).toHaveText('Repository access is not set up yet: 3 of 3 steps remain. Next: This server holds sign-in for the App but not its private key.');
+  await expect(page.locator('[data-step="installed"]')).toContainText('Possible once this server holds the App’s key.');
+  await expect(page.locator('[data-step="app"] code')).toHaveText(['myco server uninstall --target local', /^myco server github-app --target local --url http:\/\/127\.0\.0\.1:\d+ --private-key-file <downloaded\.pem>$/, 'myco server install --target local']);
 }
 
 /** A section of Settings past the first: its tab is the current one, and its first group is on the page. */

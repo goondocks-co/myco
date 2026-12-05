@@ -88,7 +88,7 @@ describe('the auth gate', () => {
     const { asked } = server({ '/auth/me': () => new Response(null, { status: 401 }), '/api/projects': () => Response.json(dashboardMe({ projects: [] })) });
     mount('/projects');
     const link = await screen.findByText('Sign in with GitHub');
-    expect(link.getAttribute('href')).toBe('/auth/login');
+    expect(link.getAttribute('href')).toBe('/auth/login?next=%2Fprojects');
     expect(screen.queryByRole('navigation')).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(asked).toEqual(['/auth/me']);

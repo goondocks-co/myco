@@ -23,6 +23,7 @@ export function setupChecks(progress: SetupProgress | undefined, admin: boolean)
     'sign-in': progress?.signInWorking === true,
     machine,
     project: (progress?.projects ?? 0) > 0,
+    'repository-access': (progress?.repositoriesConnected ?? 0) > 0,
     capture: progress?.liveCapture === true,
     runner: (progress?.runnersReady ?? 0) > 0,
     work: progress?.workProduced === true,

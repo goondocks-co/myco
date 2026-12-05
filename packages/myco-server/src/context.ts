@@ -8,6 +8,7 @@ import type { OwnerConfig } from './auth/owner/config.js';
 import type { OwnerSession } from './auth/owner/cookie.js';
 import type { DashboardMember } from './auth/identity-link.js';
 import type { ContextTimings } from './core/context-timing.js';
+import type { InstalledAnswer } from '@goondocks/myco-shared/github-app-setup';
 
 /** Context for a credential-free auth route: the owner configuration and outbound fetch, and deliberately no bindings. */
 export interface AuthContext {
@@ -17,6 +18,8 @@ export interface AuthContext {
   now: number;
   /** The request's own origin, the OAuth redirect URI is built from it so one deployment never redirects to another. */
   origin: string;
+  /** GitHub's answer for one installation of this Deployment's App, read with the App's key; it reaches no storage. */
+  githubInstallation: (installationId: number) => Promise<InstalledAnswer>;
 }
 
 /** Context for a dashboard session route: the verified session, the member its account is linked to, and the request. */

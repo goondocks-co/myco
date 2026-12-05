@@ -32,6 +32,7 @@ import type { AskNaming } from '../core/injection.js';
 import { ASK_IDENTITY_MARKER, isPromptIdScheme, isPromptScopeReason, type PromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 import { sharesSessionScheme } from '../ingest/prompt-scheme.js';
 import { recordProjectRemote } from '../core/remotes.js';
+import { connectAfterBinding } from '../core/github-app-connect.js';
 import { MAX_REMOTE_CHARS, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 
 const MAX_SESSION_CHARS = 384;
@@ -195,7 +196,7 @@ export async function handleSessionContext(env: ServerEnv, ctx: RouteContext): P
       return Response.json(refused(ctx, refusal(`remote must be a string of at most ${MAX_REMOTE_CHARS} characters`, 'parse')));
     }
     const remote = normalizeRemote(named);
-    if (remote !== null) await recordProjectRemote(env.db, ctx.projectId, remote, ctx.now);
+    if (remote !== null && await recordProjectRemote(env.db, ctx.projectId, remote, ctx.now, ctx.memberId)) connectAfterBinding(env, ctx.projectId, ctx.now);
   }
 
   const [leaves, capabilityOn] = await Promise.all([

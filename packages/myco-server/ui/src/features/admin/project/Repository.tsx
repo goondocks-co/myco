@@ -3,9 +3,11 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ActionLink, Button, Card, ConfirmDialog, Dialog, DialogContent, DialogFooter, ErrorState, ExternalLink, FactRow, Input, LoadingState, MoreMenu, Select, tapTarget,
 } from '../../../design';
-import { GITHUB_APP_SETUP_PATH, githubAppPages, installationPage as installationSettings, ownerWords } from '@goondocks/myco-shared/github-app-setup';
 import {
-  settingsRefusalText, useGitHubAccountActions, useGitHubInstallations, useInstallationRepositories, useRepository, useRepositoryActions,
+  GITHUB_APP_SETUP_PATH, githubAppPages, installationPage as installationSettings, ownerWords, REMOTE_CONNECTION_ACTOR, remoteMatchWords,
+} from '@goondocks/myco-shared/github-app-setup';
+import {
+  settingsRefusalText, useGitHubAccountActions, useGitHubInstallations, useInstallationRepositories, useRepository, useRepositoryActions, useRepositoryRemote,
 } from '../../../hooks/use-settings';
 import { PROJECT_SETTINGS_ANCHORS } from '../../../routes/nav';
 import { AdminSection } from '../AdminFrame';
@@ -16,11 +18,16 @@ import { agoWords } from '@goondocks/myco-shared/time-words';
 /** What a Project's repository waits for when this server holds no GitHub App key. */
 export const APP_SETUP_WORDS = 'Repository access is not set up on this server yet. Settings → Repositories shows each remaining step.';
 
+/** Who set a connection, in the reader's words: a member's name, or the Project's own remote. */
+const setBy = (updatedBy: string, nameOf: (id: string) => string | null): string =>
+  updatedBy === REMOTE_CONNECTION_ACTOR ? ' by its remote' : nameOf(updatedBy) === null ? '' : ` by ${nameOf(updatedBy)}`;
+
 /**
  * The committed source a project's code tasks read: one repository this
  * server's GitHub App was installed on, its branch, and who connected it.
- * Connecting is a choice among the App's installations; an installation is
- * offered only once an admin approves the account that installed it.
+ * A Project connects by itself to the repository its remote names; otherwise
+ * connecting is a choice among the App's installations, each offered once its
+ * account owns the App or an admin approves it.
  */
 export function Repository({ projectId }: { projectId: string }) {
   const query = useRepository(projectId);
@@ -68,13 +75,16 @@ export function Repository({ projectId }: { projectId: string }) {
             {!appConfigured && <p role="status" className="t-small text-muted" data-testid="repository-setup">
               {APP_SETUP_WORDS} <ActionLink to={GITHUB_APP_SETUP_PATH}>Open the GitHub App setup →</ActionLink>
             </p>}
-            {connection === null ? <Card><p className="t-body text-muted">No repository connected. Code tasks here need one before they can run.</p></Card>
+            {connection === null ? <Card className="flex flex-col gap-s2"><p className="t-body text-muted">No repository connected. Code tasks here need one before they can run.</p>
+              {query.data.disconnected !== null && <p className="t-small text-muted" data-testid="repository-disconnected">
+                {`${nameOf(query.data.disconnected.by) ?? 'A person'} disconnected this Project’s repository ${agoWords(query.data.disconnected.at, Date.now())}, so Myco will not reconnect it by itself. Connect one when code tasks here should read it again.`}</p>}
+              {appConfigured && <RemoteExplanation projectId={projectId} disconnected={query.data.disconnected !== null} />}</Card>
               : (
                 <Card className="py-s2" data-repository="">
                   <dl className="flex flex-col divide-y divide-line">
                     <FactRow term="Repository" mono>{connection.url}</FactRow>
                     <FactRow term="Branch" mono>{connection.branch}</FactRow>
-                    <FactRow term="Set">{`${agoWords(connection.updatedAt, Date.now())}${nameOf(connection.updatedBy) === null ? '' : ` by ${nameOf(connection.updatedBy)}`}`}</FactRow>
+                    <FactRow term="Set">{`${agoWords(connection.updatedAt, Date.now())}${setBy(connection.updatedBy, nameOf)}`}</FactRow>
                   </dl>
                 </Card>
               )}
@@ -104,19 +114,39 @@ export function Repository({ projectId }: { projectId: string }) {
   );
 }
 
-/** One installation as an admin meets it: chosen, approved, or waiting for an approval it can be given here. */
+/**
+ * Why this Project did not connect by its remote, asked of GitHub now; the one readable repository is connected with one
+ * press. A Project a person disconnected offers only that press: nothing connects it by itself.
+ */
+function RemoteExplanation({ projectId, disconnected }: { projectId: string; disconnected: boolean }) {
+  const remote = useRepositoryRemote(projectId, true);
+  const actions = useRepositoryActions(projectId);
+  if (remote.isPending) return <p className="t-small text-muted">Asking GitHub about this Project’s remote…</p>;
+  if (remote.isError) return <p role="alert" className="t-small text-bad">{settingsRefusalText(remote.error)}</p>;
+  const match = remote.data.match;
+  if (match === null || (disconnected && match.state !== 'readable')) return null;
+  return <div className="flex flex-col items-start gap-s2" data-remote-match={match.state}>
+    <p className="t-small text-muted">{remoteMatchWords(match)}</p>
+    {match.state === 'readable' && <Button pending={actions.save.isPending}
+      onClick={() => actions.save.mutate({ installationId: match.installationId, repositoryId: match.repositoryId, branch: match.defaultBranch, revision: null })}>
+      {`Connect ${match.fullName}`}</Button>}
+    {actions.save.error && <p role="alert" className="t-small text-bad">{settingsRefusalText(actions.save.error)}</p>}
+  </div>;
+}
+
+/** One installation as an admin meets it: chosen, trusted, or waiting for an approval it can be given here. */
 function InstallationLine({ installation, onApprove, pending }: { installation: InstallationRow; onApprove: () => void; pending: boolean }) {
   const who = ownerWords(installation.account);
   if (!installation.approved) {
     return (
       <div className="flex items-center justify-between gap-s3" data-installation={installation.installationId}>
-        <p className="t-small">{`Installed by an account this server has not approved: ${who}${installation.permissionsAccepted ? '' : '; has not accepted the new permissions'}`}</p>
+        <p className="t-small">{`Installed by an account this server has not approved: ${who}`}</p>
         <Button onClick={onApprove} pending={pending}>Approve</Button>
       </div>
     );
   }
-  const unaccepted = installation.permissionsAccepted ? '' : '; has not accepted the new permissions';
-  return <p className="t-small text-muted" data-installation={installation.installationId}>{installation.suspended ? `${who}: suspended in GitHub` : `${who}: approved${unaccepted}`}</p>;
+  return <p className="t-small text-muted" data-installation={installation.installationId}>
+    {installation.suspended ? `${who}: suspended in GitHub` : installation.owner ? `${who}: owns the App` : `${who}: approved`}</p>;
 }
 
 function RepositoryForm({ projectId, connection, onClose }: { projectId: string; connection: RepositoryRow | null; onClose: () => void }) {
@@ -165,7 +195,7 @@ function RepositoryForm({ projectId, connection, onClose }: { projectId: string;
       {installations.isSuccess && (
         <div className="flex flex-col items-start t-small text-muted" data-install-hint="">
           {installations.data.installations.length > 0 && <span>Repository not here? Install the App on the account that owns it, or add the repository to that account’s installation, then press Refresh GitHub access.</span>}
-          <ExternalLink className={tapTarget} href={githubAppPages(installations.data.app.slug, installations.data.app.owner).install}>Install the App in GitHub</ExternalLink>
+          <ExternalLink className={tapTarget} href={githubAppPages(installations.data.app.slug, installations.data.app.owner).installAnywhere}>Install the App in GitHub</ExternalLink>
           {chosenAccount !== null && <ExternalLink className={tapTarget} href={installationSettings(chosenAccount.installationId, chosenAccount.account)}>{`Choose ${chosenAccount.account.login}’s repositories in GitHub`}</ExternalLink>}
         </div>
       )}

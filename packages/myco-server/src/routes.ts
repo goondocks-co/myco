@@ -21,8 +21,10 @@ import { handleRawClaimPreview, handleRawClaim, handleMemberRawClaimPreview, han
 import type { RawAction, RawResource } from './core/raw-resources.js';
 import { handleProcessedBody } from './api/processed.js';
 import { handleReleaseProvenance, handleRequestReleaseCheck, handleSaveReleaseProvenance } from './api/release-provenance.js';
-import { handleApproveGitHubAccount, handleGitHubApp, handleGitHubAppInstallations, handleGitHubAppRepositories, handleRepositorySuggestions, handleWithdrawGitHubAccount } from './api/github-app.js';
-import { handleProjectRepositories, handleRepository, handleSaveRepository, handleRemoveRepository } from './api/repositories.js';
+import { handleApproveGitHubAccount, handleConnectByRemote, handleGitHubApp, handleGitHubAppInstallations, handleGitHubAppRepositories, handleRemoteProjects, handleWithdrawGitHubAccount } from './api/github-app.js';
+import { handleGitHubAppInstalled } from './api/github-app-installed.js';
+import { GITHUB_APP_INSTALLED_PATH } from '@goondocks/myco-shared/github-app-setup';
+import { handleConnectRepositoryRemote, handleProjectRepositories, handleRepository, handleRepositoryRemote, handleSaveRepository, handleRemoveRepository } from './api/repositories.js';
 import { handleProjectMap } from './api/canopy.js';
 import { handleMachineSettings, handleSetMachineSetting } from './api/machine-settings.js';
 import { handleMachine, handleMachineActivity, handleMachines, handleRenameMachine, handleStopMachine } from './api/machines.js';
@@ -362,7 +364,8 @@ const ROUTE_DECLARATIONS: readonly Route[] = [
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/github-app', auth: 'session', authority: 'admin', handler: handleGitHubApp },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/github-app/installations', auth: 'session', authority: 'admin', handler: handleGitHubAppInstallations },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/repositories', auth: 'session', authority: 'admin', handler: handleProjectRepositories },
-  { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/github-app/suggestions', auth: 'session', authority: 'admin', handler: handleRepositorySuggestions },
+  { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/github-app/connect', auth: 'session', authority: 'admin', handler: handleConnectByRemote },
+  { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/github-app/remote-projects', auth: 'session', authority: 'admin', handler: handleRemoteProjects },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/github-app/installations/{installationId}/repositories', pattern: /^\/api\/github-app\/installations\/(?<installationId>[A-Za-z0-9._-]{1,64})\/repositories$/, auth: 'session', authority: 'admin', handler: handleGitHubAppRepositories },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/github-app/accounts', auth: 'session', authority: 'admin', handler: handleApproveGitHubAccount },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'DELETE', path: '/api/github-app/accounts/{accountId}', pattern: /^\/api\/github-app\/accounts\/(?<accountId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleWithdrawGitHubAccount },
@@ -384,6 +387,8 @@ const ROUTE_DECLARATIONS: readonly Route[] = [
   { authorization: httpPolicy('secret', 'admin', 'deployment', ['member']), method: 'DELETE', path: '/api/secrets/{name}', pattern: /^\/api\/secrets\/(?<name>[a-z0-9_-]{1,32})$/, auth: 'session', authority: 'admin', handler: handleDeleteSecret },
   { authorization: httpPolicy('processed', 'read', 'project', ['member']), method: 'GET', path: '/api/projects/{projectId}/capabilities', pattern: /^\/api\/projects\/(?<projectId>[A-Za-z0-9._-]{1,64})\/capabilities$/, auth: 'session', authority: 'member', handler: handleProjectCapabilities },
   { authorization: httpPolicy('secret', 'admin', 'project', ['member']), method: 'GET', path: '/api/projects/{projectId}/repository', pattern: /^\/api\/projects\/(?<projectId>[A-Za-z0-9._-]{1,64})\/repository$/, auth: 'session', authority: 'admin', handler: handleRepository },
+  { authorization: httpPolicy('secret', 'admin', 'project', ['member']), method: 'GET', path: '/api/projects/{projectId}/repository/remote', pattern: /^\/api\/projects\/(?<projectId>[A-Za-z0-9._-]{1,64})\/repository\/remote$/, auth: 'session', authority: 'admin', handler: handleRepositoryRemote },
+  { authorization: httpPolicy('secret', 'admin', 'project', ['member']), method: 'POST', path: '/api/projects/{projectId}/repository/remote', pattern: /^\/api\/projects\/(?<projectId>[A-Za-z0-9._-]{1,64})\/repository\/remote$/, auth: 'session', authority: 'admin', handler: handleConnectRepositoryRemote },
   { authorization: httpPolicy('secret', 'admin', 'project', ['member']), method: 'PUT', path: '/api/projects/{projectId}/repository', pattern: /^\/api\/projects\/(?<projectId>[A-Za-z0-9._-]{1,64})\/repository$/, auth: 'session', authority: 'admin', handler: handleSaveRepository },
   { authorization: httpPolicy('secret', 'admin', 'project', ['member']), method: 'DELETE', path: '/api/projects/{projectId}/repository', pattern: /^\/api\/projects\/(?<projectId>[A-Za-z0-9._-]{1,64})\/repository$/, auth: 'session', authority: 'admin', handler: handleRemoveRepository },
   { authorization: httpPolicy('secret', 'admin', 'project', ['member']), method: 'GET', path: '/api/projects/{projectId}/release-provenance', pattern: /^\/api\/projects\/(?<projectId>[A-Za-z0-9._-]{1,64})\/release-provenance$/, auth: 'session', authority: 'admin', handler: handleReleaseProvenance },
@@ -404,6 +409,7 @@ const ROUTE_DECLARATIONS: readonly Route[] = [
   { authorization: httpPolicy('machine-settings', 'claimant.edit', 'machine', ['member']), method: 'PUT', path: '/api/machines/{machineId}/settings/{leaf}', pattern: /^\/api\/machines\/(?<machineId>[A-Za-z0-9._-]{1,64})\/settings\/(?<leaf>[A-Za-z0-9._]{1,96})$/, auth: 'session', authority: 'member', handler: handleSetMachineSetting },
   { authorization: httpPolicy('protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: '/auth/login', auth: 'auth', unconfiguredSignIn: 'browser', handler: handleLogin },
   { authorization: httpPolicy('protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: '/auth/callback', auth: 'auth', handler: handleCallback },
+  { authorization: httpPolicy('protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: GITHUB_APP_INSTALLED_PATH, auth: 'auth', handler: handleGitHubAppInstalled },
   { authorization: httpPolicy('protocol', 'protocol', 'protocol', ['account', 'member']), method: 'POST', path: '/auth/logout', auth: 'session', authority: 'account', handler: async () => new Response(null, { status: 204, headers: { 'set-cookie': clearCookie() } }) },
 ];
 

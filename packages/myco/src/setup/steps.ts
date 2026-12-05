@@ -17,7 +17,7 @@ import { assertWranglerReady, assertWranglerPresent, installWrangler, WranglerAb
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
 import { createCloudflareDeployment, planCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
 import { cloudflareOwnerLinked, setupCloudflareOwner } from '@myco/server/cloudflare-owner.js';
-import { registerGitHubApp, defaultAppName, hasPendingSignIn, type RegisterOptions, type SignInTarget } from '@myco/server/github-app.js';
+import { registerGitHubApp, defaultAppName, hasPendingSignIn, observeRepositoryAccess, type RegisterOptions, type SignInTarget } from '@myco/server/github-app.js';
 import { DEFAULT_LOCAL_PORT, peekLocalPaths, readLocalRecord } from '@myco/server/local.js';
 import { prepareLocal, recoverLocalOwnerLink, localServiceSpec, LOCAL_SCHEMA_BEHIND, type LocalPrepareDeps, type LocalPreparePlan } from '@myco/server/local-lifecycle.js';
 import { localOwnerLinked, waitForOwnerLink, type LocalOwnerLink } from '@myco/server/local-owner.js';
@@ -47,6 +47,7 @@ export interface SetupDeps extends ObserveDeps {
   prepareLocal?: typeof prepareLocal;
   recoverLocal?: typeof recoverLocalOwnerLink;
   registerApp?: typeof registerGitHubApp;
+  observeRepositoryAccess?: typeof observeRepositoryAccess;
   github?: Pick<RegisterOptions, 'fetchImpl' | 'timeoutMs' | 'existing'>;
   openUrl?: RegisterOptions['openUrl'];
   loginAddress?: string;
@@ -262,6 +263,20 @@ const signInTarget = (ctx: Context): SignInTarget => {
   if (!record) throw new Error(`${missingDeploymentRecordMessage(ctx.home)} Run myco setup again to create it.`);
   return { kind: 'cloudflare', record, mycoHome: ctx.home };
 };
+/**
+ * With sign-in already working, what repository access still needs, observed apart from sign-in: the key import to
+ * resume, or the App owner's install link again. It informs; setup goes on either way.
+ */
+async function repositoryAccessNext(ctx: Context): Promise<void> {
+  const answers = chosen(ctx);
+  try {
+    await (ctx.deps.observeRepositoryAccess ?? observeRepositoryAccess)({ url: answers.url, target: signInTarget(ctx), runner: ctx.deps.cloudflare?.runner,
+      fetchImpl: ctx.deps.github?.fetchImpl ?? ctx.deps.fetch, log: ctx.out });
+  } catch (error) {
+    ctx.out(`Could not check repository access: ${error instanceof Error ? error.message : String(error)}. Settings → Repositories shows what remains.`);
+  }
+}
+
 async function signInOptions(ctx: Context): Promise<RegisterOptions> {
   const saved = ctx.file.answers;
   if (saved.org === undefined) {
@@ -269,7 +284,7 @@ async function signInOptions(ctx: Context): Promise<RegisterOptions> {
       saved.org = null;
       ctx.out('The GitHub sign-in app will belong to your personal account. Use --org <name> to choose an organization.');
     } else {
-      ctx.out('The owner can manage the app in GitHub. The choice leaves its read permissions the same, and you can transfer the app later in GitHub.');
+      ctx.out('The owner manages the app in GitHub, and its repositories are read with no approval: after registering, Myco sends you to install the app on that account; you can transfer the app later in GitHub.');
       const answer = await ctx.ask('Who should own the GitHub sign-in app? Press Enter for your personal account or enter a GitHub organization name: ');
       if (answer === null) throw new Error('Use --org <name> for an organization or --yes for your personal account.');
       const org = answer.trim();
@@ -395,7 +410,10 @@ const CREATE_STEPS: readonly SetupStep[] = [
   {
     id: 'cloudflare.signin', requires: ['deployment.create', 'deployment.health', 'deployment.signin'], applies: isCloudflare,
     act: async ctx => {
-      if (fact(ctx, 'deployment.signin')?.state === 'complete' && !hasPendingSignIn(signInTarget(ctx), chosen(ctx).url)) return;
+      if (fact(ctx, 'deployment.signin')?.state === 'complete' && !hasPendingSignIn(signInTarget(ctx), chosen(ctx).url)) {
+        await repositoryAccessNext(ctx);
+        return;
+      }
       const result = await (ctx.deps.registerApp ?? registerGitHubApp)(await signInOptions(ctx));
       if (!result.verified.ok) throw new Error(SETUP_CREATE_GUIDANCE.signInPending);
     },
@@ -443,6 +461,7 @@ const CREATE_STEPS: readonly SetupStep[] = [
       if (fact(ctx, 'deployment.owner')?.detail === 'pending-link') plan.owner = 'skip';
       const result = await (ctx.deps.prepareLocal ?? prepareLocal)(ctx.home, plan, localDeps(ctx));
       ctx.ownerLink = result.ownerLink;
+      if (signin === 'skip') await repositoryAccessNext(ctx);
     },
   },
   {

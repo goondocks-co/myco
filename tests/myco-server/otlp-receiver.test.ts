@@ -235,7 +235,7 @@ describe('OpenTelemetry receiver', () => {
   it('never resolves an unnamed invocation to a nearby session on its repository and ref', async () => {
     const f = await fixture();
     await f.start('lead');
-    await recordProjectRemote(f.e.db, 'proj_1', 'example.test/team/repo', NOW);
+    await recordProjectRemote(f.e.db, 'proj_1', 'example.test/team/repo', NOW, null);
     await f.send(telemetryBatch([
       telemetrySpan(1, { conversation: 'lead' }),
       telemetrySpan(3, { parent: 1, operation: 'invoke_agent', attributes: [

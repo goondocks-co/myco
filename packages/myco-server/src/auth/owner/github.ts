@@ -4,10 +4,27 @@ import type { OwnerConfig } from './config.js';
 /** The payload type an OAuth state carries inside its signature. */
 export const OAUTH_STATE_TYP = 'oauth_state';
 
-/** A state this server minted: a nonce plus the instant it stops being accepted. */
+/** A state this server minted: a nonce, the instant it stops being accepted, and where sign-in returns the browser. */
 export interface OAuthState {
   nonce: string;
   exp: number;
+  /** A path on this Deployment, checked by `returnPath` before it was signed in; absent for the dashboard's start. */
+  next?: string;
+}
+
+const RETURN_PATH_MAX = 512;
+
+/**
+ * The page sign-in returns to, when `value` names one of this Deployment's own dashboard pages: a path with its query
+ * and anchor, resolved against `origin` and required to stay there, never under `/auth/`. Null for anything else.
+ */
+export function returnPath(value: string | null, origin: string): string | null {
+  if (value === null || value.length > RETURN_PATH_MAX || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
+  let resolved: URL;
+  try { resolved = new URL(value, origin); } catch { return null; }
+  if (resolved.origin !== new URL(origin).origin || resolved.pathname.startsWith('/auth/')) return null;
+  const path = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  return path === '/' ? null : path;
 }
 
 /** The short-lived cookie holding the OAuth `state`, so the callback can prove the dance began here. */

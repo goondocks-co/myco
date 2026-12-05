@@ -43,7 +43,7 @@ export const repositories: ParityScenario = {
     expect((await putCapability(target, 'canopy', true)).status).toBe(200);
     expect(await needed()).toEqual([{ kind: 'repository_missing', tone: 'warn', projectId: target.projectId }]);
     expect(await setupNeeded()).toEqual([{ projectId: target.projectId }]);
-    expect(await owner('GET')).toEqual({ status: 200, body: { repository: null, appConfigured: true } });
+    expect(await owner('GET')).toMatchObject({ status: 200, body: { repository: null, appConfigured: true } });
     try {
       // The token-era body is refused by name.
       expect(await owner('PUT', { url: 'https://github.com/example/source', branch: 'main', revision: null }))
@@ -56,7 +56,7 @@ export const repositories: ParityScenario = {
       expect((await owner('GET')).body.repository).toBeNull();
       const connected = await repository(target, 'example/source');
       expect(connected).toMatchObject({ url: 'https://github.com/example/source', branch: 'main', repositoryId: 1296269, installationId: PARITY_OPERATOR.installationId });
-      expect((await owner('GET')).body).toEqual({ repository: connected, appConfigured: true });
+      expect((await owner('GET')).body).toEqual({ repository: connected, disconnected: null, appConfigured: true });
       expect(await needed()).toEqual([]);
       expect(await setupNeeded()).toEqual([]);
       const retired = await fetch(target.url + '/runs/repository', {
@@ -66,6 +66,7 @@ export const repositories: ParityScenario = {
       expect(retired.status).toBe(401);
       expect((await owner('DELETE', { revision: 'stale' })).status).toBe(409);
       expect((await owner('DELETE', { revision: connected.revision })).status).toBe(200);
+      expect((await owner('GET')).body).toMatchObject({ repository: null, disconnected: { at: expect.any(Number), by: expect.any(String) } });
       expect(await needed()).toHaveLength(1);
     } finally {
       const current = await owner('GET');

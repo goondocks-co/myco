@@ -6,10 +6,14 @@ import { setupChecks } from '../../lib/setup-progress';
 import { useProjects } from '../../hooks/use-projects';
 import { repositoryNeededWords } from './words';
 import { PEOPLE_PATH, RUNNERS_PATH, SETTINGS_PATH } from '../../routes/nav';
+import { GITHUB_APP_SETUP_PATH } from '@goondocks/myco-shared/github-app-setup';
 import type { SetupProgress } from './wire';
 
 const SETUP_COMMAND = 'myco setup';
 const STATE_LABELS = { unchecked: 'Unchecked', done: 'Done', next: 'Next', later: 'Later' };
+/** What is stored, once a Project is connected; Repositories checks what GitHub allows now. */
+const connectedTitle = (connected: number): string => connected === 0 ? 'Let Myco read your repositories'
+  : connected === 1 ? '1 Project is connected to its repository' : `${connected} Projects are connected to their repositories`;
 type Item = { id: string; title: string; done: boolean; nextAction?: ReactNode; to?: string; link?: string; warn?: boolean };
 
 export function setupItems(progress: SetupProgress | undefined, admin: boolean, projectName: (id: string) => string | null = () => null): Item[] {
@@ -31,7 +35,11 @@ export function setupItems(progress: SetupProgress | undefined, admin: boolean, 
       nextAction: <>On the computer that created your Myco, run <code>myco server setup-owner --target cloudflare</code>, or <code>myco server setup-owner --target local</code> if Myco runs on that computer.</> },
     { id: 'sign-in', title: 'Sign-in working',
       nextAction: <>Sign in to this dashboard with your connected GitHub account.</> },
-    ...items,
+    ...items.slice(0, 2),
+    { id: 'repository-access', title: connectedTitle(progress?.repositoriesConnected ?? 0),
+      nextAction: <>Install this server’s GitHub App on the account that owns your repositories. Projects an administrator joined then connect to their repositories by themselves; Repositories lists the others for you to connect.</>,
+      to: GITHUB_APP_SETUP_PATH, link: 'Repositories' },
+    ...items.slice(2),
     { id: 'runner', title: 'Add a runner',
       nextAction: <>On an always-on machine, run <code>{runnerCommand}</code>.
         {(progress?.legacyWorkers ?? 0) > 0 && <> A machine runs Myco’s work with an older setup; register a runner to replace it.</>}</>,

@@ -13,7 +13,7 @@ export const SOURCE_URL = 'https://github.com/example/source';
 const STRANGER_SOURCE = { id: 7770001, full_name: 'operat0r-org/source', default_branch: 'main', private: false };
 
 /** The App GitHub answers for, owned by the operator's organization. */
-export const APP = { id: 12345, slug: 'myco-operator', name: 'Myco (operator)', client_id: OWNER_ENV.GITHUB_CLIENT_ID, owner: { login: OPERATOR.account.login, type: 'Organization' } };
+export const APP = { id: 12345, slug: 'myco-operator', name: 'Myco (operator)', client_id: OWNER_ENV.GITHUB_CLIENT_ID, owner: OPERATOR.account };
 
 /** The secrets a Deployment with an App key holds. */
 export const APP_SECRETS = { GITHUB_CLIENT_ID: OWNER_ENV.GITHUB_CLIENT_ID, GITHUB_APP_PRIVATE_KEY: APP_KEY };
@@ -44,6 +44,10 @@ export function githubFixture() {
     installationGranted: null as Record<string, string> | null,
     /** `GET /app` answers GitHub's rate-limit refusal, lifting at this epoch second. */
     appLimitedUntil: null as number | null,
+    /** The account GitHub names as the App's owner. */
+    appOwner: APP.owner as typeof OPERATOR.account,
+    /** Old full names GitHub redirects, as it does for a renamed repository, to the repository's id. */
+    renamed: new Map<string, number>(),
   };
   const repositoryAnswer = (repository: typeof SOURCE) => ({ ...repository, full_name: state.names.get(repository.id) ?? repository.full_name });
   const fetchImpl: OutboundFetch = async (input, init) => {
@@ -60,7 +64,7 @@ export function githubFixture() {
     // https://docs.github.com/en/rest/apps/apps#get-the-authenticated-app
     if (request.method === 'GET' && url.pathname === '/app') {
       if (state.appLimitedUntil !== null) return Response.json({ message: 'API rate limit exceeded' }, { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(state.appLimitedUntil) } });
-      return Response.json({ ...APP, permissions: state.granted });
+      return Response.json({ ...APP, owner: state.appOwner, permissions: state.granted });
     }
     // https://docs.github.com/en/rest/apps/apps#list-installations-for-the-authenticated-app
     if (request.method === 'GET' && url.pathname === '/app/installations') {
@@ -68,7 +72,19 @@ export function githubFixture() {
       return Response.json((later ? state.laterInstallations : installations).map(installationBody),
         { headers: !later && state.laterInstallations.length > 0 ? { link: '<https://api.github.com/app/installations?per_page=100&page=2>; rel="next"' } : {} });
     }
-    let match = /^\/app\/installations\/(\d+)$/.exec(url.pathname);
+    const holding = (repositoryId: number) => [...repositories].find(([, held]) => held.some(repository => repository.id === repositoryId));
+    const named = (fullName: string) => [...repositories].flatMap(([installationId, held]) => held.filter(repository => repositoryAnswer(repository).full_name.toLowerCase() === fullName.toLowerCase()).map(repository => ({ installationId, repository })))[0];
+    // https://docs.github.com/en/rest/apps/apps#get-a-repository-installation-for-the-authenticated-app; a renamed repository's old name answers 301.
+    let match = /^\/repos\/([^/]+\/[^/]+)\/installation$/.exec(url.pathname) ?? /^\/repositories\/(\d+)\/installation$/.exec(url.pathname);
+    if (request.method === 'GET' && match) {
+      const key = match[1]!;
+      const movedTo = state.renamed.get(key.toLowerCase());
+      if (movedTo !== undefined && !/^\d+$/.test(key)) return new Response(null, { status: 301, headers: { location: `https://api.github.com/repositories/${movedTo}/installation` } });
+      const installationId = /^\d+$/.test(key) ? holding(Number(key))?.[0] : named(key)?.installationId;
+      const entry = installationId === undefined ? undefined : installation(installationId);
+      return entry === undefined ? Response.json({ message: 'Not Found' }, { status: 404 }) : Response.json(installationBody(entry));
+    }
+    match = /^\/app\/installations\/(\d+)$/.exec(url.pathname);
     if (request.method === 'GET' && match) {
       const entry = installation(Number(match[1]));
       return entry === undefined ? Response.json({ message: 'Not Found' }, { status: 404 }) : Response.json(installationBody(entry));
@@ -94,6 +110,16 @@ export function githubFixture() {
       if (minted === undefined) return Response.json({ message: 'Bad credentials' }, { status: 401 });
       state.revoked.push(bearer);
       return new Response(null, { status: 204 });
+    }
+    // https://docs.github.com/en/rest/repos/repos#get-a-repository, read with an installation token; an old name answers 301.
+    match = /^\/repos\/([^/]+\/[^/]+)$/.exec(url.pathname) ?? /^\/repositories\/(\d+)$/.exec(url.pathname);
+    if (request.method === 'GET' && match && minted !== undefined) {
+      const key = match[1]!;
+      const movedTo = state.renamed.get(key.toLowerCase());
+      if (movedTo !== undefined && !/^\d+$/.test(key)) return new Response(null, { status: 301, headers: { location: `https://api.github.com/repositories/${movedTo}` } });
+      const held = repositories.get(minted.installationId) ?? [];
+      const found = /^\d+$/.test(key) ? held.find(repository => repository.id === Number(key)) : held.find(repository => repositoryAnswer(repository).full_name.toLowerCase() === key.toLowerCase());
+      return found === undefined ? Response.json({ message: 'Not Found' }, { status: 404 }) : Response.json(repositoryAnswer(found));
     }
     // https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation
     if (request.method === 'GET' && url.pathname === '/installation/repositories' && minted !== undefined) {
@@ -121,7 +147,7 @@ export async function connectRepository(env: Pick<ServerEnv, 'db' | 'secrets' | 
 /** As `withApp`, with repository reads (anything outside GitHub's App and installation endpoints) answered by `reads`. */
 export const withReads = <Env extends Pick<ServerEnv, 'secrets' | 'outbound'>>(env: Env, github: ReturnType<typeof githubFixture>, reads: OutboundFetch): Env => ({
   ...withApp(env, github),
-  outbound: (input, init) => /^\/(app|installation)\//.test(new URL(input instanceof Request ? input.url : String(input)).pathname) ? github.fetchImpl(input, init) : reads(input, init),
+  outbound: (input, init) => /^\/(app|installation)(\/|$)|^\/repos\/[^/]+\/[^/]+\/installation$/.test(new URL(input instanceof Request ? input.url : String(input)).pathname) ? github.fetchImpl(input, init) : reads(input, init),
 });
 
 /** A configured App key that cannot sign: local readiness holds, and no request can reach GitHub. */

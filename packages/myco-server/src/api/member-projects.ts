@@ -28,7 +28,7 @@ import { isUncapturedReason, type UncapturedReason } from '@goondocks/myco-share
 import { commit } from '../db/index.js';
 import { clearUncaptured, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
 import { listVisibleProjects, ok, parseJsonObject } from './scope.js';
-import { emit } from '../telemetry.js';
+import { connectAfterBinding } from '../core/github-app-connect.js';
 
 /** A fresh project id in the `proj_<32 hex>` form every project a machine has named uses. */
 const freshProjectId = (): string => `proj_${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
@@ -137,6 +137,8 @@ export async function handleResolveMemberProject(env: ServerEnv, ctx: Credential
     if (!written.applied) return Response.json({ persisted: false, code: written.reason, reason: written.detail ?? 'the connections changed; retry the edit' }, { status: written.reason === 'conflict' ? 409 : 400 });
   }
   await commit(env.db, clearUncaptured(ctx.machineId, rootKey));
+  // A Project created here bound its remote in the same commit: the first binding connects it when its binder may.
+  if (resolved.created && remote !== null) connectAfterBinding(env, resolved.projectId, ctx.now);
   return ok({ persisted: true, projectId: resolved.projectId, name: resolved.name, created: resolved.created } satisfies RepositoryAnswer);
 }
 

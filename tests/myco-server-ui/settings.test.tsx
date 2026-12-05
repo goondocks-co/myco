@@ -141,12 +141,14 @@ function server(routes: Record<string, (init?: RequestInit, url?: URL) => Respon
   return { sent };
 }
 
-/** `GET /api/github-app` for a hosted Deployment whose App GitHub's public page identified before any key. */
-const APP_OWNER = { login: 'goondocks-co', type: 'Organization' as const };
-const SETUP = { target: 'cloudflare', origin: null, clientId: 'Iv1.app', expectedName: null, lookupError: null, key: { state: 'key_absent' }, installations: null, connectedProjects: 0, repository: null,
-  app: { slug: 'myco-app', name: 'Myco (app)', owner: APP_OWNER, permissions: { contents: 'read', pull_requests: 'read', metadata: 'read' }, source: 'public' } };
-const KEYED = { ...SETUP, key: { state: 'ready', app: { slug: 'myco-app' }, missing: [] } };
-const INSTALLED = { installationId: 41, account: APP_OWNER, approved: false, suspended: false, permissionsAccepted: true };
+/** `GET /api/github-app` for a hosted Deployment that holds sign-in for its App but not yet its key. */
+const APP_OWNER = { id: 9001, login: 'goondocks-co', type: 'Organization' as const };
+const APP = { slug: 'myco-app', name: 'Myco (app)', owner: APP_OWNER };
+const SETUP = { target: 'cloudflare', origin: null, clientId: 'Iv1.app', key: { state: 'key_absent' }, installations: null, projects: 1, connectedProjects: 0, repository: null, app: null };
+const KEYED = { ...SETUP, app: APP, key: { state: 'ready', app: { ...APP, permissions: { contents: 'read', pull_requests: 'read', metadata: 'read' } }, missing: [] } };
+/** The owner's own installation, used with no approval, and another account's, waiting for one. */
+const INSTALLED = { installationId: 41, account: APP_OWNER, approved: true, owner: true, suspended: false };
+const OTHER = { installationId: 42, account: { id: 4200, login: 'second-org', type: 'Organization' as const }, approved: false, owner: false, suspended: false };
 
 const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response | Promise<Response>> = {}) => ({
   '/auth/me': () => Response.json(dashboardMe(ME)),
@@ -159,6 +161,7 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/runners/agents': () => Response.json(ONE_RUNNER),
   '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', keys: [] }),
   '/api/repositories': () => Response.json({ repositories: [], cursor: null }),
+  '/api/github-app/remote-projects': () => Response.json({ remotes: [], next: null }),
   ...extra,
 });
 
@@ -1363,71 +1366,93 @@ describe('Title imported sessions', () => {
 });
 
 describe('GitHub on Repositories', () => {
-  it('carries the App setup as a live checklist with direct links, approves an installation, connects proposed repositories and says set up only once a Project reads one', async () => {
+  it('carries the App setup as a live checklist, approves another account, connects Projects by their remotes as the page opens and on the return from GitHub, and says set up only once a Project reads one', async () => {
     let state: unknown = SETUP;
     const { sent } = server(base({ '/api/github-app': () => Response.json(state),
-      '/api/github-app/installations': () => Response.json({ installations: [], accounts: [{ accountId: 9001, login: 'goondocks-co', type: 'Organization', approvedBy: ADA, approvedAt: NOW }], page: 1, more: false, app: { slug: 'myco-app', owner: APP_OWNER } }),
-      '/api/github-app/accounts': () => Response.json({ account: {} }),
-      '/api/github-app/accounts/9001': () => Response.json({ withdrawn: true }),
-      '/api/github-app/suggestions': () => Response.json({ complete: true, withheld: [], suggestions: ['a', 'b'].map((name, index) => ({ projectId: `proj_${name}`, project: name, installationId: 41, repositoryId: index + 1, fullName: `goondocks-co/${name}`, defaultBranch: 'main' })) }),
-      '/api/projects/proj_a/repository': () => Response.json({ repository: null, appConfigured: true }),
-      '/api/projects/proj_b/repository': () => Response.json({ repository: null, appConfigured: true }) }));
+      '/api/github-app/installations': () => Response.json({ installations: [], accounts: [{ accountId: 4200, login: 'second-org', type: 'Organization', approvedBy: ADA, approvedAt: NOW }], page: 1, more: false, app: APP }),
+      '/api/github-app/accounts': () => Response.json({ account: { accountId: 4200, login: 'second-org' }, connected: [{ projectId: P_X, project: 'Project X', fullName: 'second-org/x', remote: 'github.com/second-org/x-old' }], next: 'proj_m' }),
+      '/api/github-app/accounts/4200': () => Response.json({ withdrawn: true }),
+      // Two passes: the first answers where the second begins.
+      '/api/github-app/connect': (init) => Response.json(JSON.parse(String(init!.body)).after === ''
+        ? { connected: [], next: 'proj_m' } : { connected: [{ projectId: P_X, project: 'Project X', fullName: 'goondocks-co/x', remote: 'github.com/goondocks-co/X' }], next: null }) }));
     mount('/settings/repositories');
+    await screen.findByText(/^Repository access is not set up yet: 3 of 3 steps remain\. Next: This server holds sign-in for the App but not its private key\.$/);
+    const app = document.querySelector('[data-step="app"]') as HTMLElement;
+    expect(within(app).getByText(`myco server github-app --target cloudflare --url ${window.location.origin} --private-key-file <downloaded.pem>`)).toBeTruthy();
+    expect((document.querySelector('[data-step="installed"]') as HTMLElement).textContent).toContain('Possible once this server holds the App’s key.');
+    expect(document.querySelector('[data-step="installed"] a')).toBeNull();
+    expect(document.querySelector('[data-connect-by-remote]')).toBeNull();
+
+    state = { ...KEYED, installations: { list: [], more: false } };
+    fireEvent.click(within(connection('GitHub')).getByRole('button', { name: 'Test' }));
     await screen.findByText('This server’s App is Myco (app), owned by goondocks-co (an organization).');
-    await screen.findByText('In GitHub, open goondocks-co’s organization page → Settings, then Developer settings → GitHub Apps.');
-    expect(within(document.querySelector('[data-app-identity]') as HTMLElement).getByRole('link', { name: 'Open the App’s settings' }).getAttribute('href')).toBe('https://github.com/organizations/goondocks-co/settings/apps/myco-app');
-    const key = document.querySelector('[data-step="key"]') as HTMLElement;
-    expect(within(key).getByText('Import the App’s private key.')).toBeTruthy();
-    expect(within(key).getByText(`myco server github-app --target cloudflare --url ${window.location.origin} --private-key-file <downloaded.pem>`)).toBeTruthy();
-    expect(within(document.querySelector('[data-step="installed"]') as HTMLElement).getByRole('link', { name: 'Install the App in GitHub' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new');
-    expect(screen.getByText(/^Repository access is not set up yet: 4 of 6 steps remain\. Next: Import the App’s private key\.$/)).toBeTruthy();
-    expect(screen.getByText(/confirm access/)).toBeTruthy();
-    state = { ...KEYED, installations: { list: [INSTALLED], more: false } };
+    const installed = document.querySelector('[data-step="installed"]') as HTMLElement;
+    expect(within(installed).getByText(/all of the account’s, or only the ones you select\. Either works/)).toBeTruthy();
+    expect(within(installed).getByRole('link', { name: 'Install the App on goondocks-co' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new/permissions?target_id=9001');
+
+    state = { ...KEYED, installations: { list: [OTHER], more: false } };
     fireEvent.click(within(connection('GitHub')).getByRole('button', { name: 'Test' }));
-    const installed = await screen.findByText('Installed by an account this server has not approved: goondocks-co (an organization)');
-    fireEvent.click(within(installed.parentElement as HTMLElement).getByRole('button', { name: 'Approve' }));
-    await waitFor(() => expect(sent.filter((request) => request.method === 'POST').map(({ path, body }) => ({ path, body }))).toEqual([{ path: '/api/github-app/accounts', body: { installationId: 41 } }]));
-    state = { ...KEYED, installations: { list: [{ ...INSTALLED, approved: true }], more: false } };
-    fireEvent.click(within(connection('GitHub')).getByRole('button', { name: 'Test' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Find repositories for my Projects' }));
-    await screen.findByText('a: goondocks-co/a, branch main');
-    fireEvent.click(screen.getByRole('button', { name: 'Connect all 2' }));
-    await waitFor(() => expect(sent.filter((request) => request.method === 'PUT').map(({ path, body }) => ({ path, body }))).toEqual(['a', 'b'].map((name, index) => ({
-      path: `/api/projects/proj_${name}/repository`, body: { installationId: 41, repositoryId: index + 1, branch: 'main', revision: null } }))));
-    state = { ...KEYED, installations: { list: [{ ...INSTALLED, approved: true }], more: false }, connectedProjects: 2, repository: { project: 'a', fullName: 'goondocks-co/a' } };
+    const waiting = await screen.findByText('Installed by an account this server has not approved: second-org (an organization)');
+    fireEvent.click(within(waiting.parentElement as HTMLElement).getByRole('button', { name: 'Approve' }));
+    // The approval's pass named where the next begins, so the page follows it; a renamed repository shows the name its remote spells.
+    await screen.findByText('Approved second-org. Connected Project X to second-org/x (its remote names second-org/x-old), Project X to goondocks-co/x.');
+    expect(sent.filter((request) => request.path === '/api/github-app/accounts').map(({ body }) => body)).toEqual([{ installationId: 42 }]);
+    expect(sent.filter((request) => request.path === '/api/github-app/connect').at(-1)!.body).toEqual({ after: 'proj_m' });
+
+    state = { ...KEYED, installations: { list: [INSTALLED, { ...OTHER, approved: true }], more: false }, connectedProjects: 1, repository: { project: 'Project X', fullName: 'second-org/x' } };
     fireEvent.click(within(connection('GitHub')).getByRole('button', { name: 'Test' }));
     await waitFor(() => expect(within(connection('GitHub')).getByText('Working')).toBeTruthy());
-    expect(connection('GitHub').textContent).toContain('Myco reads your repositories, read-only, through its own GitHub App: Myco (app), owned by goondocks-co (an organization).');
-    expect(connection('GitHub').textContent).toContain('Installed on goondocks-co.');
-    expect(document.querySelector('[data-setup-headline]')).toBeNull();
+    expect(connection('GitHub').textContent).toContain('Installed on goondocks-co and second-org.');
     expect(document.querySelector('[data-step]')).toBeNull();
-    expect(screen.getAllByRole('link', { name: 'Install on another account' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Accounts it can read for' }));
-    const approved = (await screen.findByText('goondocks-co (an organization)', { selector: '[data-approved-accounts] span' })).parentElement as HTMLElement;
+    const approved = (await screen.findByText('second-org (an organization)', { selector: '[data-approved-accounts] span' })).parentElement as HTMLElement;
     fireEvent.click(within(approved).getByRole('button', { name: 'Remove approval' }));
-    await waitFor(() => expect(sent.filter((request) => request.method === 'DELETE').map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'DELETE', path: '/api/github-app/accounts/9001' }]));
+    await waitFor(() => expect(sent.filter((request) => request.method === 'DELETE').map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'DELETE', path: '/api/github-app/accounts/4200' }]));
+
+    cleanup();
+    mount('/settings/repositories?installation=41#github-app');
+    const before = sent.filter((request) => request.path === '/api/github-app/connect').length;
+    await screen.findByText('Connected Project X to goondocks-co/x.');
+    expect(sent.filter((request) => request.path === '/api/github-app/connect').slice(before).map(({ body }) => body)).toEqual([{ after: '' }, { after: 'proj_m' }]);
+    expect(screen.queryByRole('button', { name: /by their remotes/ })).toBeNull();
+    await waitFor(() => expect(location()).toBe('/settings/repositories#github-app'));
   });
 
-  it('keeps approving and installing open after the first account, withholds proposals from an incomplete search, and reads the facts again on every opening', async () => {
+  it('keeps approving and installing open after the first account, says when no remote connects, lists the Projects only an administrator connects, and reads the facts again on every opening', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let state: unknown = { ...KEYED, installations: { list: [{ ...INSTALLED, approved: true }, { installationId: 42, account: { login: 'second-org', type: 'Organization' }, approved: false, suspended: false, permissionsAccepted: false }], more: false } };
+    let state: unknown = { ...KEYED, installations: { list: [INSTALLED, OTHER], more: false } };
     let reads = 0;
-    server(base({ '/api/github-app': () => { reads += 1; return Response.json(state); },
-      '/api/github-app/installations': () => Response.json({ installations: [], accounts: [], page: 1, more: false, app: { slug: 'myco-app', owner: APP_OWNER } }),
-      '/api/github-app/suggestions': () => Response.json({ complete: false, suggestions: [], withheld: [{ projectId: 'proj_a', project: 'a' }] }) }));
+    const { sent } = server(base({ '/api/github-app': () => { reads += 1; return Response.json(state); },
+      '/api/github-app/installations': () => Response.json({ installations: [], accounts: [], page: 1, more: false, app: APP }),
+      '/api/github-app/connect': () => Response.json({ connected: [], next: null }),
+      // Two answers: the first names where the second begins.
+      '/api/github-app/remote-projects': (_init, url) => Response.json(url!.searchParams.get('after') === 'github.com/goondocks-co/x'
+        ? { next: null, remotes: [{ projectId: P_X, name: 'Project X', remote: 'github.com/goondocks-co/x-mirror', boundBy: null }] }
+        : { next: 'github.com/goondocks-co/x', remotes: [{ projectId: P_X, name: 'Project X', remote: 'github.com/goondocks-co/x', boundBy: LIN }] }),
+      [`/api/projects/${P_X}/repository/remote`]: () => Response.json({ match: { state: 'readable', remote: 'github.com/goondocks-co/x', installationId: 41, repositoryId: 7,
+        fullName: 'goondocks-co/x', defaultBranch: 'main', automatic: false }, repository: { url: 'https://github.com/goondocks-co/x', branch: 'main' } }) }));
     mount('/settings/repositories', client);
-    const approved = await waitFor(() => { const step = document.querySelector('[data-step="approved"]') as HTMLElement; expect(step.dataset.state).toBe('done'); return step; });
-    expect(within(approved).getByText('Installed by an account this server has not approved: second-org (an organization); has not accepted the new permissions')).toBeTruthy();
-    expect(within(approved).getByRole('button', { name: 'Approve' })).toBeTruthy();
-    expect(within(document.querySelector('[data-step="installed"]') as HTMLElement).getByRole('link', { name: 'Install on another account' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new');
-    fireEvent.click(screen.getByRole('button', { name: 'Find repositories for my Projects' }));
-    await screen.findByText('a: Not every repository could be checked; connect this one by hand from its Settings → Repository.');
-    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+    const installed = await waitFor(() => { const step = document.querySelector('[data-step="installed"]') as HTMLElement; expect(step.dataset.state).toBe('done'); return step; });
+    expect(within(installed).getByText('Installed by an account this server has not approved: second-org (an organization)')).toBeTruthy();
+    expect(within(installed).getByRole('button', { name: 'Approve' })).toBeTruthy();
+    expect(within(installed).getByRole('link', { name: 'Install on another account' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new');
+    await screen.findByText('No Project an administrator joined has a remote naming a repository the App reads now. A Project’s Settings → Repository says why.');
+    expect(screen.queryByRole('button', { name: /by their remotes/ })).toBeNull();
+    const waiting = await waitFor(() => found(`[data-remote-project="${P_X}"]`));
+    expect(waiting.textContent).toContain('goondocks-co/x · joined by');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(waiting.textContent).toContain('goondocks-co/x-mirror · joined before Myco recorded who joined it'));
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(sent.some((request) => request.path.endsWith('/repository/remote'))).toBe(false);
+    fireEvent.click(within(waiting).getByRole('button', { name: 'Connect' }));
+    await within(waiting).findByText('Connected to goondocks-co/x.');
+    expect(sent.filter((request) => request.path.endsWith('/repository/remote')).map(({ method, path }) => ({ method, path }))).toEqual([{ method: 'POST', path: `/api/projects/${P_X}/repository/remote` }]);
+    const read = reads;
     cleanup();
     state = { ...SETUP, key: { state: 'unavailable', reason: 'GitHub refused App verification (HTTP 401).' } };
     mount('/settings/repositories', client);
-    await screen.findByText('GitHub did not accept the imported key: GitHub refused App verification (HTTP 401).');
-    expect(reads).toBe(2);
+    await screen.findByText('GitHub did not accept this server’s App key: GitHub refused App verification (HTTP 401).');
+    expect(reads).toBe(read + 1);
   });
 
 });

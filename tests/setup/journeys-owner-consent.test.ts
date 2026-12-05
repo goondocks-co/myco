@@ -98,6 +98,7 @@ describe('new owner journeys (a) and (b)', () => {
     expect(questions.filter(question => question.startsWith('Who should own'))).toHaveLength(1);
     expect(readSetupFile(home).answers).toMatchObject({ accountId: ACCOUNT, org: SETUP_APP.ownerLogin });
     expect(lines.join('\n')).toContain('you can transfer the app later in GitHub');
+    expect(lines.join('\n')).toContain('Next: install the App on setup-owner (a personal account): https://github.com/apps/setup-fixture/installations/new/permissions?target_id=900000000001');
     expect(peekDeploymentRecord(home)?.url).toBe(address);
   });
 

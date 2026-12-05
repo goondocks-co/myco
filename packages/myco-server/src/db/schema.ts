@@ -1,5 +1,7 @@
 import { SESSION_DELETION_REACH_STEPS } from './schema-steps-session-deletion-reach.js';
 import { MACHINE_LIVE_INDEX_RETIREMENT_STEPS } from './schema-steps-machine-live-index-retirement.js';
+import { REPOSITORY_DISCONNECT_STEPS } from './schema-steps-repository-disconnects.js';
+import { REMOTE_BINDER_STEPS } from './schema-steps-remote-binders.js';
 import { UNUSED_INDEX_RETIREMENT_STEPS } from './schema-steps-unused-index-retirement.js';
 import { SESSION_PACK_STEPS } from './schema-steps-session-packs.js';
 import { RELEASE_WORK_GENERATION_STEPS } from './schema-steps-release-work-generation.js';
@@ -2455,6 +2457,8 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   ...SESSION_PACK_STEPS.map(stamp),
   ...SESSION_DELETION_REACH_STEPS.map(stamp),
   ...MACHINE_LIVE_INDEX_RETIREMENT_STEPS.map(stamp),
+  ...REPOSITORY_DISCONNECT_STEPS.map(stamp),
+  ...REMOTE_BINDER_STEPS.map(stamp),
 ];
 
 /** Every statement of every step, in application order. */
