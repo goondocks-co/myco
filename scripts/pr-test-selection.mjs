@@ -3,6 +3,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 export const PARITY_TEST = 'tests/parity/parity.test.ts';
+/** The server's source gates: `check:pr` runs this file on every change, so it may read source text outside `tests/meta`. */
+export const SERVER_GATES_TEST = 'tests/myco-server/gates.test.ts';
 const PARITY_SCENARIO = /^tests\/parity\/scenarios\/[^/]+\.ts$/;
 
 export const isTestFile = file => /^tests\/.*\.test\.[cm]?[jt]sx?$/.test(file);

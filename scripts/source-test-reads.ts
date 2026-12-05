@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep, posix as path } from 'node:path';
 import ts from 'typescript-v6';
 import { PRODUCT_ROOT } from './test-addition-rules.mjs';
+import { SERVER_GATES_TEST } from './pr-test-selection.mjs';
 
 const TEST_FILE = /(?:[._](?:test|spec)|\.(?:screens|browser))\.[cm]?[jt]sx?$/;
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|css|sh|ps1|py|c|h|rs|sql|ts\.snippet)$/;
@@ -143,7 +144,6 @@ export function sourceReads(file: string, text: string): Array<{ call: string; t
 }
 
 const allowances = new Map([
-  ['tests/myco-server/gates.test.ts readFileSync packages/myco-server/src/platform/cloudflare/env.ts', 'check:pr always runs the server gates separately.'],
   ['tests/symbionts/mcp-template-shape.test.ts readdirSync packages/myco/src/symbionts/templates', 'The walk selects mcp.json configuration templates.'],
   ['tests/symbionts/plugin-capture-recovery.test.ts readFileSync packages/myco/src/symbionts/templates/_shared/plugin-helpers.ts.snippet', 'The test transpiles and executes the snippet.'],
   ['tests/symbionts/plugin-capture-recovery.test.ts readFileSync packages/myco/src/symbionts/templates/cline/plugin.ts', 'A child process executes the template with a credential placeholder filled.'],
@@ -171,7 +171,7 @@ export function misplacedSourceReads(root: string): string[] {
   for (const entry of readdirSync(join(root, 'tests'), { recursive: true, withFileTypes: true })) {
     const absolute = join(entry.parentPath, entry.name);
     const file = relative(root, absolute).split(sep).join('/');
-    if (!entry.isFile() || !TEST_FILE.test(file) || file.startsWith('tests/meta/')) continue;
+    if (!entry.isFile() || !TEST_FILE.test(file) || file.startsWith('tests/meta/') || file === SERVER_GATES_TEST) continue;
     for (const { call, target, line } of sourceReads(file, readFileSync(absolute, 'utf8'))) {
       if (!hasSource(target)) continue;
       const key = `${file} ${call} ${target}`;
