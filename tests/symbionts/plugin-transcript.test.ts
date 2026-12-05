@@ -8,8 +8,7 @@ import { describe, it, expect } from 'bun:test';
 import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
 import { expandRoot, manifestTranscriptDiscovery, sessionIdFromTranscriptPath } from '@myco/symbionts/transcript-discovery.js';
 import { memberOwnedTranscriptRoots } from '@myco/member/retention.js';
-import { snippetModule } from '../support/plugin-snippet.js';
-import { TOOL_DEFINITIONS } from '@myco-server-worker/mcp/definitions.js';
+import { pluginTestEnv, snippetModule } from '../support/plugin-snippet.js';
 
 /**
  * The native plugins' transcript contract.
@@ -32,10 +31,6 @@ const ENV = { HOME: '/fixture/myco-fixture-home', MYCO_HOME: '/fixture/myco-fixt
 const ROUTING_KEY = '0123456789abcdef/project';
 
 const NATIVE_PLUGIN_AGENTS = ['cline', 'opencode', 'pi'] as const;
-
-function pluginSource(agent: string): string {
-  return fs.readFileSync(path.join(TEMPLATES, agent, 'plugin.ts'), 'utf-8');
-}
 
 describe('native plugin transcripts', () => {
   it('declares discovery for every agent whose plugin the installer writes', () => {
@@ -148,7 +143,7 @@ describe('native plugin transcripts', () => {
       let file: string;
       if (discovery.retention === 'member') {
         // Run the shipped plugin's session-open path and read what it wrote.
-        const env = sandboxEnv();
+        const env = pluginTestEnv();
         const mod = snippetModule(env);
         expect(mod.initializeTranscriptSession('/repo', agent, 's').status).toBe('committed');
         file = mod.transcriptPathFor('/repo', agent, 's');
@@ -161,43 +156,15 @@ describe('native plugin transcripts', () => {
 
 });
 
-describe('pi tool registration', () => {
-  const source = pluginSource('pi');
-
-  /**
-   * Pi has no MCP, so its tools are registered natively. They are enumerated
-   * from the binary rather than declared here: a schema written in the template
-   * is a third copy the server/member parity gate cannot see, and since #1183
-   * the Deployment refuses an argument its schema does not declare — so a
-   * drifted copy fails at call time, by name.
-   */
-  it('enumerates tools from the binary instead of declaring them', () => {
-    expect(source).toContain('"tool", "list", "--json"');
-    expect(source).toContain('pi.registerTool(');
-  });
-
-  it('spells no served tool name, so no schema can drift from the catalogue', () => {
-    // Names come from the catalogue the Deployment serves, never spelled here.
-    const named = TOOL_DEFINITIONS.map((tool) => tool.name).filter((name) => source.includes(name));
-    expect(named).toEqual([]);
-  });
-});
-
 /**
  * The shipped snippet's own functions, transpiled and run.
  *
  * Every gate below drives real plugin code rather than a restatement of it:
  * a rename or a changed rule inside the snippet moves what these observe.
  */
-/** A member home of its own, so one gate's claims and transcripts never reach another's. */
-function sandboxEnv(): NodeJS.ProcessEnv {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-gate-'));
-  return { HOME: home, MYCO_HOME: path.join(home, '.myco') } as NodeJS.ProcessEnv;
-}
-
 describe('one instance speaks for a session', () => {
   it('keeps the same session id separate across routing keys', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const first = snippetModule(env, [], [], undefined, '0123456789abcdef/project');
     const second = snippetModule(env, [], [], undefined, 'fedcba9876543210/project');
     expect(first.holdsSessionClaim('/repo', 'opencode', 'same')).toBe(true);
@@ -210,7 +177,7 @@ describe('one instance speaks for a session', () => {
   });
 
   it('keeps raw capture on its verified destination through a temporary routing refresh failure', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const noted: string[] = [];
     let available = true;
     const mod = snippetModule(env, [], noted, undefined, () => available ? ROUTING_KEY : null);
@@ -223,7 +190,7 @@ describe('one instance speaks for a session', () => {
   });
 
   it('holds capture when the binary cannot name its route', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const hooks: { args: string[] }[] = [];
     const mod = snippetModule(env, hooks, [], undefined, null);
     mod.appendTranscriptLine('/repo', 'opencode', 'same', { type: 'prompt' });
@@ -233,7 +200,7 @@ describe('one instance speaks for a session', () => {
   });
 
   it('does not invoke a hook with a transcript path from another route', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const hooks: { args: string[] }[] = [];
     const mod = snippetModule(env, hooks);
     mod.runMycoHook('/repo', 'opencode', 'same', 'session-start', {
@@ -243,7 +210,7 @@ describe('one instance speaks for a session', () => {
   });
 
   it('lets only the first live instance write, so two installs do not double every turn', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const first = snippetModule(env);
     const second = snippetModule(env);
     // Asserted before the file is read: a claim that could not be taken would
@@ -261,7 +228,7 @@ describe('one instance speaks for a session', () => {
   });
 
   it('lets a resumed session write, because the claim names a live writer and not a file', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const first = snippetModule(env);
     first.appendTranscriptLine('/repo', 'opencode', 'ses_2', { type: 'prompt', text: 'x' });
 
@@ -280,7 +247,7 @@ describe('one instance speaks for a session', () => {
   it('lets a new instance take a session at once after the instance that held it ends it', () => {
     // A session resumed in a new process right after the last one quit: the
     // claim must not outlive the writer that ended the session.
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const first = snippetModule(env);
     expect(first.holdsSessionClaim('/repo', 'opencode', 'ses_ended')).toBe(true);
     first.appendTranscriptLine('/repo', 'opencode', 'ses_ended', { type: 'prompt', text: 'one' });
@@ -297,7 +264,7 @@ describe('one instance speaks for a session', () => {
   // real processes, because the claim's last chance to go is the process's own
   // exit and a stub `process` cannot register that.
   it('gives up its claim when the host process ends without announcing the session, so the next process captures at once', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     fs.mkdirSync(path.join(env.MYCO_HOME!, 'bin'), { recursive: true });
     fs.writeFileSync(path.join(env.MYCO_HOME!, 'bin', 'myco'), `#!/bin/sh\nprintf '%s\\n' '${ROUTING_KEY}'\n`, { mode: 0o755 });
     const script = path.join(env.HOME!, 'holder.ts');
@@ -334,7 +301,7 @@ describe('one instance speaks for a session', () => {
   });
 
   it('leaves a claim that names another instance when an instance ends a session it did not hold', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const holder = snippetModule(env);
     const other = snippetModule(env);
     expect(holder.holdsSessionClaim('/repo', 'opencode', 'ses_owned')).toBe(true);
@@ -356,7 +323,7 @@ describe('one instance speaks for a session', () => {
     // session nobody is writing, and that session would capture nothing for
     // its whole life. The claim records when it was last written, so liveness
     // is "still writing" rather than "a pid answers".
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const mod = snippetModule(env);
     const claim = path.join(env.MYCO_HOME!, 'member', 'claims', ROUTING_KEY, 'opencode-ses_stale.lock');
     fs.mkdirSync(path.dirname(claim), { recursive: true });
@@ -369,7 +336,7 @@ describe('one instance speaks for a session', () => {
   });
 
   it('leaves a freshly touched claim alone, so a live writer is never displaced', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const mod = snippetModule(env);
     const claim = path.join(env.MYCO_HOME!, 'member', 'claims', ROUTING_KEY, 'opencode-ses_fresh.lock');
     fs.mkdirSync(path.dirname(claim), { recursive: true });
@@ -383,7 +350,7 @@ describe('one instance speaks for a session', () => {
   it('stops writing when another instance has taken the session', () => {
     // The other half of a takeover: the instance that lost the session must
     // not keep appending beside the one that took it.
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const first = snippetModule(env);
     expect(first.holdsSessionClaim('/repo', 'opencode', 'ses_lost')).toBe(true);
     first.appendTranscriptLine('/repo', 'opencode', 'ses_lost', { type: 'prompt', text: 'one' });
@@ -400,7 +367,7 @@ describe('one instance speaks for a session', () => {
     // instance that remembered holding the session would keep injecting after
     // another took it — and an agent that never appends, like Pi, reaches that
     // state on every session once its claim ages.
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const firstSpawns: { args: string[] }[] = [];
     const secondSpawns: { args: string[] }[] = [];
     const first = snippetModule(env, firstSpawns);
@@ -422,7 +389,7 @@ describe('one instance speaks for a session', () => {
 
   it('says once per session when it cannot write, and once when it cannot run the hook', () => {
     // Capture that stops has to be findable on the machine where it stopped.
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const noted: string[] = [];
     const mod = snippetModule(env, [], noted, () => { throw new Error('no binary'); });
 
@@ -442,7 +409,7 @@ describe('one instance speaks for a session', () => {
     // the claim first and this line would never be reached — the earlier
     // version of this test asserted a count that zero satisfied, and zero was
     // what it got.
-    const blocked = sandboxEnv();
+    const blocked = pluginTestEnv();
     fs.mkdirSync(path.join(blocked.MYCO_HOME!, 'member'), { recursive: true });
     fs.writeFileSync(path.join(blocked.MYCO_HOME!, 'member', 'transcripts'), 'not a directory');
     const notedWrite: string[] = [];
@@ -454,7 +421,7 @@ describe('one instance speaks for a session', () => {
   });
 
   it('runs no hook from an instance that does not hold the session, so nothing injects twice', () => {
-    const env = sandboxEnv();
+    const env = pluginTestEnv();
     const firstSpawns: { args: string[] }[] = [];
     const secondSpawns: { args: string[] }[] = [];
     const first = snippetModule(env, firstSpawns);
@@ -468,7 +435,7 @@ describe('one instance speaks for a session', () => {
     // Both sides walk the pin, and the plugin names the home it chose on the
     // spawn anyway: the child then resolves from an environment rather than
     // from a cwd that a harness is free to move.
-    const sandbox = sandboxEnv();
+    const sandbox = pluginTestEnv();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-pinned-'));
     const pinnedHome = path.join(dir, 'dev-home');
     fs.mkdirSync(path.join(dir, '.myco'), { recursive: true });
@@ -491,25 +458,11 @@ describe('one instance speaks for a session', () => {
 });
 
 describe('the hook a plugin runs', () => {
-  it('names the plugin\'s own harness, as its manifest names it', () => {
-    const manifests = new Set(BUNDLED_MANIFESTS.map((m) => m.name));
-    for (const agent of NATIVE_PLUGIN_AGENTS) {
-      // The harness each shipped plugin passes for itself.
-      const named = /^const AGENT = "([^"]+)";$/m.exec(pluginSource(agent))?.[1];
-      expect({ agent, named, manifest: named !== undefined && manifests.has(named) }).toEqual({ agent, named: agent, manifest: true });
-      const spawns: { args: string[] }[] = [];
-      snippetModule(sandboxEnv(), spawns).runMycoHook('/repo', named!, `ses_${agent}`, 'session-start', {});
-      const args = spawns[0]?.args ?? [];
-      const at = args.indexOf('--symbiont');
-      expect({ agent, symbiont: at >= 0 ? args.slice(at, at + 2) : null, credential: args.includes('--credential') })
-        .toEqual({ agent, symbiont: ['--symbiont', agent], credential: true });
-    }
-  });
 
   it('notes what the hook says on stderr, each line once per session, so a hook that refuses to capture is seen', () => {
     const noted: string[] = [];
     const refusal = '[myco] member: hook command must declare --symbiont <harness> — no capture\n';
-    const mod = snippetModule(sandboxEnv(), [], noted, () => ({ status: 0, stdout: '', stderr: refusal }));
+    const mod = snippetModule(pluginTestEnv(), [], noted, () => ({ status: 0, stdout: '', stderr: refusal }));
     mod.runMycoHook('/repo', 'opencode', 'ses_said', 'session-start', {});
     mod.runMycoHook('/repo', 'opencode', 'ses_said', 'user-prompt-submit', {});
     const said = noted.filter((l) => l.includes('must declare --symbiont'));
@@ -518,7 +471,7 @@ describe('the hook a plugin runs', () => {
 
   it('says once that it could not run a hook that exits non-zero', () => {
     const noted: string[] = [];
-    const mod = snippetModule(sandboxEnv(), [], noted, () => ({ status: 3, stdout: '', stderr: '' }));
+    const mod = snippetModule(pluginTestEnv(), [], noted, () => ({ status: 3, stdout: '', stderr: '' }));
     mod.runMycoHook('/repo', 'opencode', 'ses_exit', 'stop', {});
     expect(noted.filter((l) => l.includes('could not run `myco hook stop`: exited 3'))).toHaveLength(1);
   });

@@ -8,10 +8,9 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../support/fenced-fs.mjs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { readTestProcessGroupId } from '../../scripts/test-process-tree.mjs';
 import { testExecHelper } from '../../scripts/test-service-exec.mjs';
 
@@ -28,7 +27,6 @@ import {
   servicePaths,
 } from '@myco/server/service.js';
 
-const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const HOME = '/Users/dev';
 const BINARY = '/Users/dev/.myco/bin/myco';
 const PLATFORMS = ['darwin', 'linux', 'win32'] as const;
@@ -128,74 +126,7 @@ describe('the binary path a unit can name', () => {
   });
 });
 
-/**
- * The absence the issue asks to be asserted, not assumed.
- *
- * A Deployment this machine runs is reached without a container runtime and
- * without a Node runtime. Both are easy to reintroduce by accident — a verb
- * that shells out to one, a unit that runs the binary through one — and neither
- * failure shows up until someone installs on a machine that has neither.
- */
-/**
- * A source reduced to what the process actually executes: help templates and
- * comments blanked, line positions kept so a hit still names its line.
- *
- * Help text is what a reader is shown and comments are what a reader is told;
- * neither is a command, and both legitimately name the tools this asserts are
- * never run.
- */
-function executableText(source: string): string {
-  const blank = (match: string): string => match.replace(/[^\n]/g, ' ');
-  return source
-    .replace(/export const [A-Z_]*HELP[A-Z_]* = `[\s\S]*?`;/g, blank)
-    .replace(/\/\*[\s\S]*?\*\//g, blank)
-    .replace(/\/\/[^\n]*/g, blank);
-}
-
 describe('what a Deployment on this machine never reaches for', () => {
-  /**
-   * Every source the laptop path reaches, walked from its own entry points
-   * rather than listed by hand: a hand-list goes stale the moment a verb gains
-   * a helper.
-   *
-   * `cli/server.ts` is scanned too, since that is where the verbs live, but it
-   * is not walked — it also dispatches the Compose and Cloudflare targets,
-   * which legitimately run a container runtime and `wrangler`.
-   */
-  const SOURCES = ((): string[] => {
-    const root = join(REPO_ROOT, 'packages', 'myco', 'src');
-    const seen = new Set<string>();
-    const walk = (rel: string): void => {
-      if (seen.has(rel)) return;
-      seen.add(rel);
-      for (const m of readFileSync(join(root, rel), 'utf8').matchAll(/from '(\.[^']+)\.js'/g)) {
-        const next = join(rel, '..', `${m[1]!}.ts`).replace(/\\/g, '/');
-        if (existsSync(join(root, next))) walk(next);
-      }
-    };
-    for (const entry of ['server/local.ts', 'server/local-run.ts', 'server/service.ts']) walk(entry);
-    // Generated asset modules are base64 payloads, not code; scanning them
-    // matches any substring by chance and executes nothing.
-    return ['cli/server.ts', ...seen].filter((rel) => !rel.endsWith('.generated.ts'));
-  })();
-
-  it('names neither a container runtime nor a Node runtime as a command it runs', () => {
-    const offenders: string[] = [];
-    for (const rel of SOURCES) {
-      // `myco server` serves three targets from one file, and the Compose
-      // target's help legitimately names `docker compose`. Help text is what a
-      // reader is shown, never what the process runs, so it is not scanned.
-      const source = executableText(readFileSync(join(REPO_ROOT, 'packages', 'myco', 'src', rel), 'utf8'));
-      source.split('\n').forEach((code, i) => {
-        // A quoted argv head or shelled command. `node:fs` and `bun:sqlite` are
-        // builtin module specifiers of the runtime already running, so the
-        // colon form is not a command and is not matched.
-        if (/['"`](docker|node|npm|npx|bun)(?![:\w-])/.test(code)) offenders.push(`${rel}:${i + 1}  ${code.trim()}`);
-      });
-    }
-    expect(offenders).toEqual([]);
-  });
-
   it('runs the binary directly in every unit, never through an interpreter', () => {
     for (const platform of PLATFORMS) {
       const unit = rendered(platform);
@@ -204,6 +135,11 @@ describe('what a Deployment on this machine never reaches for', () => {
     }
   });
 });
+
+function reloadHome(prefix = 'myco-reload-') {
+  const path = mkdtempSync(join(tmpdir(), prefix));
+  return { path, [Symbol.dispose]: () => rmSync(path, { recursive: true, force: true }) };
+}
 
 describe('a unit loaded again from a process of its own', () => {
   const withUnit = (home: string): ReturnType<typeof defaultSpec> => {
@@ -264,138 +200,106 @@ describe('a unit loaded again from a process of its own', () => {
   const loads = (calls: string): number => calls.split('\n').filter((line) => line.startsWith('load|')).length;
 
   it('unloads the unit and loads it again, in a detached shell whose output goes to the unit\'s error log', () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco reload '));
-    try {
-      const { unitFile, errLog } = servicePaths(defaultSpec(BINARY, home), 'darwin');
-      const result = reloadAgainst(home);
-      expect(result.status).toBe(true);
-      expect(result.spawned).toEqual([['/bin/sh', '-c', errLog, SERVER_UNIT.label, unitFile, '100']]);
-      expect(result.calls).toBe(`unload|${unitFile}|\nlist|${SERVER_UNIT.label}|\nload|-w|${unitFile}|\nlist|${SERVER_UNIT.label}|\nlist|${SERVER_UNIT.label}|\n`);
-      expect(result.log).toMatch(/myco reload of co\.goondocks\.myco-server: unloading\n.*: loaded again as process 200\n$/);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
+    using scratch = reloadHome('myco reload ');
+    const { unitFile, errLog } = servicePaths(defaultSpec(BINARY, scratch.path), 'darwin');
+    const result = reloadAgainst(scratch.path);
+    expect(result.status).toBe(true);
+    expect(result.spawned).toEqual([['/bin/sh', '-c', errLog, SERVER_UNIT.label, unitFile, '100']]);
+    expect(result.calls).toBe(`unload|${unitFile}|\nlist|${SERVER_UNIT.label}|\nload|-w|${unitFile}|\nlist|${SERVER_UNIT.label}|\nlist|${SERVER_UNIT.label}|\n`);
+    expect(result.log).toMatch(/myco reload of co\.goondocks\.myco-server: unloading\n.*: loaded again as process 200\n$/);
   });
 
   it('waits for launchd to let go of the unit it unloaded before loading it, so the job being torn down is never taken for the new one', () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco-reload-'));
-    try {
-      const result = reloadAgainst(home, { lingers: 3 });
-      expect(result.status).toBe(true);
-      const calls = result.calls.split('\n');
-      // Four lists after the unload (three still naming process 100), then the load.
-      expect(calls.slice(1, 5).every((line) => line.startsWith('list|'))).toBe(true);
-      expect(calls[5]!.startsWith('load|')).toBe(true);
-      expect(result.log).toContain('loaded again as process 200');
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
+    using scratch = reloadHome();
+    const result = reloadAgainst(scratch.path, { lingers: 3 });
+    expect(result.status).toBe(true);
+    const calls = result.calls.split('\n');
+    // Four lists after the unload (three still naming process 100), then the load.
+    expect(calls.slice(1, 5).every((line) => line.startsWith('list|'))).toBe(true);
+    expect(calls[5]!.startsWith('load|')).toBe(true);
+    expect(result.log).toContain('loaded again as process 200');
   });
 
   it('does not take the process it replaces for the reloaded unit, even when the teardown outlasts its wait', () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco-reload-'));
-    try {
-      // Listed as process 100 through the whole teardown wait and every load, then gone.
-      const result = reloadAgainst(home, { lingers: 1000, loadsFrom: Number.MAX_SAFE_INTEGER });
-      expect(result.status).toBe(false);
-      expect(result.log).toContain('still listed 20 s after unload; loading anyway');
-      expect(result.log).not.toMatch(/: loaded again/);
-      expect(result.log).toMatch(/could not be loaded again/);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
+    using scratch = reloadHome();
+    // Listed as process 100 through the whole teardown wait and every load, then gone.
+    const result = reloadAgainst(scratch.path, { lingers: 1000, loadsFrom: Number.MAX_SAFE_INTEGER });
+    expect(result.status).toBe(false);
+    expect(result.log).toContain('still listed 20 s after unload; loading anyway');
+    expect(result.log).not.toMatch(/: loaded again/);
+    expect(result.log).toMatch(/could not be loaded again/);
   });
 
   it('loads again until launchd holds the unit, whatever the first load answered', () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco-reload-'));
-    try {
-      const result = reloadAgainst(home, { loadsFrom: 2 });
-      expect(result.status).toBe(true);
-      expect(loads(result.calls)).toBe(2);
-      expect(result.log).toContain('Load failed: 5: Input/output error');
-      expect(result.log).toContain('not loaded yet; trying again in 1 s');
-      expect(result.log).toContain('loaded again as process 200');
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
+    using scratch = reloadHome();
+    const result = reloadAgainst(scratch.path, { loadsFrom: 2 });
+    expect(result.status).toBe(true);
+    expect(loads(result.calls)).toBe(2);
+    expect(result.log).toContain('Load failed: 5: Input/output error');
+    expect(result.log).toContain('not loaded yet; trying again in 1 s');
+    expect(result.log).toContain('loaded again as process 200');
   });
 
   it('gives up after its window and says so in the log, rather than trying forever', () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco-reload-'));
-    try {
-      const result = reloadAgainst(home, { loadsFrom: Number.MAX_SAFE_INTEGER });
-      expect(result.status).toBe(false);
-      // Pauses of 1, 2, 4, 8, 8, 8 s reach the 30 s window on the seventh load.
-      expect(loads(result.calls)).toBe(7);
-      expect(result.log).toMatch(/could not be loaded again; it runs again after myco worker install or the next login\n$/);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
+    using scratch = reloadHome();
+    const result = reloadAgainst(scratch.path, { loadsFrom: Number.MAX_SAFE_INTEGER });
+    expect(result.status).toBe(false);
+    // Pauses of 1, 2, 4, 8, 8, 8 s reach the 30 s window on the seventh load.
+    expect(loads(result.calls)).toBe(7);
+    expect(result.log).toMatch(/could not be loaded again; it runs again after myco worker install or the next login\n$/);
   });
 
   it('says so when it is stopped after the unload', () => {
     if (process.platform === 'win32') return;
-    const home = mkdtempSync(join(tmpdir(), 'myco-reload-'));
-    try {
-      const spec = withUnit(home);
-      const bin = join(home, 'bin');
-      mkdirSync(bin);
-      // The unload stops the helper itself, the way a caller's TERM would.
-      writeFileSync(join(bin, 'launchctl'), '#!/bin/sh\n[ "$1" = unload ] && kill -TERM $PPID\nexit 0\n', { mode: 0o755 });
-      writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-      let log = '';
-      let status = null as number | null;
-      reloadServiceDetached(spec, {
-        platform: 'darwin',
-        spawnDetached: (command, args) => {
-          const run = spawnSync(command, [...args], { env: { PATH: `${bin}:/bin:/usr/bin` }, encoding: 'utf8' });
-          log = `${run.stdout}${run.stderr}`;
-          status = run.status;
-          return true;
-        },
-      });
-      expect(status).toBe(1);
-      expect(log).toMatch(/: unloading\n.*: stopped after unload; run myco worker install\n$/);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
+    using scratch = reloadHome();
+    const spec = withUnit(scratch.path);
+    const bin = join(scratch.path, 'bin');
+    mkdirSync(bin);
+    // The unload stops the helper itself, the way a caller's TERM would.
+    writeFileSync(join(bin, 'launchctl'), '#!/bin/sh\n[ "$1" = unload ] && kill -TERM $PPID\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    let log = '';
+    let status = null as number | null;
+    reloadServiceDetached(spec, {
+      platform: 'darwin',
+      spawnDetached: (command, args) => {
+        const run = spawnSync(command, [...args], { env: { PATH: `${bin}:/bin:/usr/bin` }, encoding: 'utf8' });
+        log = `${run.stdout}${run.stderr}`;
+        status = run.status;
+        return true;
+      },
+    });
+    expect(status).toBe(1);
+    expect(log).toMatch(/: unloading\n.*: stopped after unload; run myco worker install\n$/);
   });
 
   it('starts the helper in a session of its own, so the unload of the unit it serves does not stop it', async () => {
     if (process.platform === 'win32') return;
-    const home = mkdtempSync(join(tmpdir(), 'myco-reload-'));
-    try {
-      const log = join(home, 'logs', 'helper.log');
-      const probe = process.platform === 'darwin'
-        ? `'${testExecHelper('process-info', 'test-process-info.c', ['-lproc']).replaceAll("'", "'\\''")}' $$ pgid`
-        : 'ps -o pgid= -p $$';
-      expect(platformDetachedSpawner('/bin/sh', ['-c', `echo "$$ $(${probe})"`], log)).toBe(true);
-      let text = '';
-      for (let i = 0; i < 100 && !/\d+ +\d+/.test(text); i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        text = existsSync(log) ? readFileSync(log, 'utf8') : '';
-      }
-      const [pid, pgid] = text.trim().split(/\s+/).map(Number);
-      expect(pid).toBeGreaterThan(0);
-      expect(pgid).toBeGreaterThan(0);
-      // A session leader leads its own process group; the test runner's group is another.
-      expect(pgid).toBe(pid!);
-      expect(pgid).not.toBe(readTestProcessGroupId(process.pid));
-    } finally {
-      rmSync(home, { recursive: true, force: true });
+    using scratch = reloadHome();
+    const log = join(scratch.path, 'logs', 'helper.log');
+    const probe = process.platform === 'darwin'
+      ? `'${testExecHelper('process-info', 'test-process-info.c', ['-lproc']).replaceAll("'", "'\\''")}' $$ pgid`
+      : 'ps -o pgid= -p $$';
+    expect(platformDetachedSpawner('/bin/sh', ['-c', `echo "$$ $(${probe})"`], log)).toBe(true);
+    let text = '';
+    for (let i = 0; i < 100 && !/\d+ +\d+/.test(text); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      text = existsSync(log) ? readFileSync(log, 'utf8') : '';
     }
+    const [pid, pgid] = text.trim().split(/\s+/).map(Number);
+    expect(pid).toBeGreaterThan(0);
+    expect(pgid).toBeGreaterThan(0);
+    // A session leader leads its own process group; the test runner's group is another.
+    expect(pgid).toBe(pid!);
+    expect(pgid).not.toBe(readTestProcessGroupId(process.pid));
   });
 
   it('does nothing without a unit, or on a platform whose service stops its whole group', () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco-reload-'));
-    try {
-      const never = (): boolean => { throw new Error('nothing should be started'); };
-      expect(reloadServiceDetached(defaultSpec(BINARY, home), { platform: 'darwin', spawnDetached: never })).toBe(false);
-      const spec = withUnit(home);
-      expect(reloadServiceDetached(spec, { platform: 'linux', spawnDetached: never })).toBe(false);
-      expect(reloadServiceDetached(spec, { platform: 'win32', spawnDetached: never })).toBe(false);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
+    using scratch = reloadHome();
+    const never = (): boolean => { throw new Error('nothing should be started'); };
+    expect(reloadServiceDetached(defaultSpec(BINARY, scratch.path), { platform: 'darwin', spawnDetached: never })).toBe(false);
+    const spec = withUnit(scratch.path);
+    expect(reloadServiceDetached(spec, { platform: 'linux', spawnDetached: never })).toBe(false);
+    expect(reloadServiceDetached(spec, { platform: 'win32', spawnDetached: never })).toBe(false);
   });
 });

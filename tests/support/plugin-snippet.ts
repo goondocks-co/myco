@@ -1,9 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 
 const TEMPLATES = path.resolve(import.meta.dirname, '../../packages/myco/src/symbionts/templates');
 const ROUTING_KEY = '0123456789abcdef/project';
+
+export function pluginTestEnv(): NodeJS.ProcessEnv {
+  const home = fs.mkdtempSync(path.join(tmpdir(), 'myco-gate-'));
+  return { HOME: home, MYCO_HOME: path.join(home, '.myco') } as NodeJS.ProcessEnv;
+}
+
+export function pluginSource(agent: string): string {
+  return fs.readFileSync(path.join(TEMPLATES, agent, 'plugin.ts'), 'utf-8');
+}
 
 /** Evaluate the shipped helpers against an isolated home and clock. */
 export function snippetModule(
@@ -19,7 +29,7 @@ export function snippetModule(
   processProbe?: (bin: string, args: string[], opts: { env?: NodeJS.ProcessEnv }) => { status: number | null; stdout: string; stderr: string },
   platform: NodeJS.Platform = process.platform,
 ) {
-  const source = fs.readFileSync(plugin ? path.join(TEMPLATES, plugin, 'plugin.ts') : path.join(TEMPLATES, '_shared', 'plugin-helpers.ts.snippet'), 'utf-8');
+  const source = plugin ? pluginSource(plugin) : fs.readFileSync(path.join(TEMPLATES, '_shared', 'plugin-helpers.ts.snippet'), 'utf-8');
   const snippet = plugin ? source.replace(/^import .*;\n/gm, '').replace(/^const \{.*\} = nodeFs;\n/gm, '').replace(/^export default .*;\n/gm, '').replace(/^export /gm, '') : source;
   const realStart = performance.now();
   const js = new Bun.Transpiler({ loader: 'ts' }).transformSync(snippet.replace(/^import .*;\n/gm, '').split('{{mycoCredentialSource}}').join('registry'));

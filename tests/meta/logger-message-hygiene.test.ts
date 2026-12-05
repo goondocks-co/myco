@@ -25,8 +25,9 @@
 import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { filesUnder } from '../helpers/import-closure.ts';
 
-const SRC = path.join(__dirname, '../../../packages/myco/src');
+const SRC = path.join(__dirname, '../../packages/myco/src');
 
 const CALL_RE = /\blogger\.(debug|info|warn|error)\s*\(/g;
 const RISKY_NAME = /(prompt|content|text|body|message)/i;
@@ -42,14 +43,6 @@ const RISKY_NAME = /(prompt|content|text|body|message)/i;
  *   already-published metadata, not raw prompt/session content.
  */
 const ALLOWLIST = new Set<string>(['daemon/api/context.ts:621']);
-
-function walk(dir: string): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return walk(full);
-    return /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts') ? [full] : [];
-  });
-}
 
 function lineNumberAt(content: string, index: number): number {
   return content.slice(0, index).split('\n').length;
@@ -196,7 +189,7 @@ function findOffenders(content: string, relPath: string): string[] {
 describe('logger message/kind arguments are code-authored, never interpolated content', () => {
   it('no logger.<info|warn|error|debug> call interpolates a prompt/content/text/body/message-named variable into its message or kind argument', () => {
     const offenders: string[] = [];
-    for (const file of walk(SRC)) {
+    for (const file of filesUnder(SRC).filter((file) => !file.endsWith('.d.ts'))) {
       const content = fs.readFileSync(file, 'utf8');
       const relPath = path.relative(SRC, file);
       offenders.push(...findOffenders(content, relPath));

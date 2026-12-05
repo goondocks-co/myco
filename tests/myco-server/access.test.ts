@@ -1,19 +1,15 @@
-import { sourceProgram } from '../helpers/source-program.js';
-import { memberWrites, memberSqlReferences } from './helpers/source-calls.js';
 /**
  * Deployment Access: members, invitations, credentials. Membership is flat and
  * every revocation names who; revoking a member is one transaction that ends
  * everything live that is theirs and never leaves the Deployment empty.
  */
-import type { InvitationRow } from '@myco-server-worker/auth/enrollment.js';
 import { jsonBody } from '../helpers/json-body.js';
 import { describe, expect, it } from 'bun:test';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import worker from '@myco-server-worker/index.js';
-import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
+import { issueEnrollmentAuthority, type InvitationRow } from '@myco-server-worker/auth/enrollment.js';
 import { joinMember } from '@myco-server-worker/auth/join.js';
 import { issueIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { commit } from '@myco-server-worker/db/index.js';
@@ -51,13 +47,17 @@ describe('membership is a boundary at authentication', () => {
   });
 });
 
+async function linkedOwner() {
+  const e = sqliteEnv();
+  await bootstrapOwnership(e.db, PRINCIPAL.id, PRINCIPAL.id, '0', NOW);
+  return { ...e, ownerEnv: { ...e.env, ...OWNER_ENV } };
+}
+
 describe('revoking a member', () => {
   it('ends everything live that is theirs in one attributed transaction, and leaves machine claims alone', async () => {
-    const e = sqliteEnv();
-    await bootstrapOwnership(e.db, PRINCIPAL.id, PRINCIPAL.id, '0', NOW);
+    const e = await linkedOwner();
     e.sqlite.run("UPDATE members SET role = 'admin' WHERE id = 'mem_machine_2'");
     e.sqlite.run("UPDATE members SET role = 'member' WHERE id = 'mem_machine_3'");
-    const env = { ...e.env, ...OWNER_ENV };
     const cred = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, NOW);
     const forThem = await issueEnrollmentAuthority(e.db, NOW, { issuer: { kind: 'operator' }, role: 'member', memberId: 'mem_machine_2' });
     const byThem = await issueEnrollmentAuthority(e.db, NOW, { role: 'member', issuer: { kind: 'member', memberId: 'mem_machine_2' } });
@@ -65,7 +65,7 @@ describe('revoking a member', () => {
     const link = (await issueIdentityLinkAuthority(e.db, 'mem_machine_2', NOW, { issuedBy: PRINCIPAL.id }))!;
     e.sqlite.query(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_2', 'mem_machine_2', ?)`).run(NOW);
 
-    const res = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_2/revoke'), env);
+    const res = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_2/revoke'), e.ownerEnv);
     expect({ status: res.status, body: await res.json() }).toEqual({ status: 200, body: { revoked: true, revokedBy: PRINCIPAL.id } });
 
     expect(e.sqlite.query(`SELECT revoked_by FROM members WHERE id = 'mem_machine_2'`).get()).toEqual({ revoked_by: PRINCIPAL.id });
@@ -78,19 +78,16 @@ describe('revoking a member', () => {
   });
 
   it('refuses to leave the Deployment with no live linked member, changing nothing', async () => {
-    const e = sqliteEnv();
-    await bootstrapOwnership(e.db, PRINCIPAL.id, PRINCIPAL.id, '0', NOW);
-    const env = { ...e.env, ...OWNER_ENV };
+    const e = await linkedOwner();
     const cred = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, NOW);
-    const res = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_1/revoke'), env);
+    const res = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_1/revoke'), e.ownerEnv);
     expect({ status: res.status, body: await res.json() }).toEqual({ status: 409, body: { error: 'active_owner' } });
     expect(e.sqlite.query(`SELECT revoked_at FROM members WHERE id = 'mem_machine_1'`).get()).toEqual({ revoked_at: null });
     expect(e.sqlite.query(`SELECT revoked_at FROM member_credentials WHERE id = ?`).get(cred.tokenId)).toEqual({ revoked_at: null });
   });
 
   it('preserves the owner when two linked administrators revoke concurrently', async () => {
-    const e = sqliteEnv();
-    await bootstrapOwnership(e.db, PRINCIPAL.id, PRINCIPAL.id, '0', NOW);
+    const e = await linkedOwner();
     e.sqlite.query(`UPDATE members SET github_id = '9002' WHERE id = 'mem_machine_2'`).run();
     e.sqlite.run("UPDATE members SET role = 'admin' WHERE id = 'mem_machine_2'");
     const [a, b] = await Promise.all([revokeMember(e.db, 'mem_machine_2', 'mem_machine_1', NOW), revokeMember(e.db, 'mem_machine_1', 'mem_machine_2', NOW)]);
@@ -99,8 +96,7 @@ describe('revoking a member', () => {
   });
 
   it('rolls the whole transaction back when a later statement fails', async () => {
-    const e = sqliteEnv();
-    await bootstrapOwnership(e.db, PRINCIPAL.id, PRINCIPAL.id, '0', NOW);
+    const e = await linkedOwner();
     e.sqlite.query(`UPDATE members SET github_id = '9002' WHERE id = 'mem_machine_2'`).run();
     e.sqlite.run(`DROP TABLE identity_link_authorities`);
     await expect(revokeMember(e.db, 'mem_machine_2', 'mem_machine_1', NOW)).rejects.toThrow();
@@ -108,24 +104,21 @@ describe('revoking a member', () => {
   });
 
   it('refuses to remove the owner while a linked plain member remains and keeps link bootstrap closed', async () => {
-    const e = sqliteEnv();
-    await bootstrapOwnership(e.db, PRINCIPAL.id, PRINCIPAL.id, '0', NOW);
-    const env = { ...e.env, ...OWNER_ENV };
+    const e = await linkedOwner();
     e.sqlite.query(`UPDATE members SET github_id = '9002', role = 'member' WHERE id = 'mem_machine_2'`).run();
-    const res = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_1/revoke'), env);
+    const res = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_1/revoke'), e.ownerEnv);
     expect({ status: res.status, body: await res.json() }).toEqual({ status: 409, body: { error: 'active_owner' } });
     expect(e.sqlite.query(`SELECT revoked_at FROM members WHERE id = 'mem_machine_1'`).get()).toEqual({ revoked_at: null });
     expect(await revokeMember(e.db, 'mem_machine_1', 'mem_machine_2', NOW)).toEqual({ ok: false, reason: 'active_owner' });
 
     const token = (await issueMemberToken(e.db, { memberId: 'mem_machine_3', machineId: 'machine_3' }, Date.now())).token;
-    const link = await worker.fetch(new Request('https://s/members/link-github', { method: 'POST', headers: memberHeaders(token), body: '{}' }), env);
+    const link = await worker.fetch(new Request('https://s/members/link-github', { method: 'POST', headers: memberHeaders(token), body: '{}' }), e.ownerEnv);
     expect(await link.json()).toMatchObject({ persisted: false, code: 'link_requires_admin' });
     expect(e.sqlite.query(`SELECT COUNT(*) AS c FROM identity_link_authorities`).get()).toEqual({ c: 0 });
   });
 
   it('lets the owner remove another linked admin and retains the owner', async () => {
-    const e = sqliteEnv();
-    await bootstrapOwnership(e.db, PRINCIPAL.id, PRINCIPAL.id, '0', NOW);
+    const e = await linkedOwner();
     e.sqlite.query(`UPDATE members SET github_id = '9002' WHERE id = 'mem_machine_2'`).run();
     e.sqlite.query(`UPDATE members SET github_id = '9003', role = 'member' WHERE id = 'mem_machine_3'`).run();
     expect(await revokeMember(e.db, 'mem_machine_2', 'mem_machine_1', NOW)).toEqual({ ok: true });
@@ -134,13 +127,11 @@ describe('revoking a member', () => {
   });
 
   it('answers 404 for an absent member and 409 for one already revoked', async () => {
-    const e = sqliteEnv();
-    await bootstrapOwnership(e.db, PRINCIPAL.id, PRINCIPAL.id, '0', NOW);
-    const env = { ...e.env, ...OWNER_ENV };
-    expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_nobody/revoke'), env)).status).toBe(404);
+    const e = await linkedOwner();
+    expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_nobody/revoke'), e.ownerEnv)).status).toBe(404);
     e.sqlite.query(`UPDATE members SET github_id = '9002' WHERE id = 'mem_machine_2'`).run();
-    expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_2/revoke'), env)).status).toBe(200);
-    const again = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_2/revoke'), env);
+    expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_2/revoke'), e.ownerEnv)).status).toBe(200);
+    const again = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_2/revoke'), e.ownerEnv);
     expect({ status: again.status, body: await again.json() }).toEqual({ status: 409, body: { error: 'already_revoked' } });
   });
 });
@@ -231,10 +222,6 @@ describe('the old project-pathed token surface is gone', () => {
 
 describe('the Deployment keeps a linked admin (#1448)', () => {
   const ROOT = fileURLToPath(new URL('../../packages/myco-server/', import.meta.url));
-  const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
-    const file = join(dir, name);
-    return statSync(file).isDirectory() ? files(file) : file.endsWith('.ts') ? [file] : [];
-  });
 
   it('refuses malformed identity proof without spending the key or changing membership', async () => {
     const e = sqliteEnv();
@@ -268,52 +255,6 @@ describe('the Deployment keeps a linked admin (#1448)', () => {
       expect(e.sqlite.query("SELECT id FROM members WHERE id='mem_machine_1' AND role='admin' AND github_id IS NOT NULL AND revoked_at IS NULL").all())
         .toEqual([{ id: 'mem_machine_1' }]);
     }
-  });
-
-  it('confines membership update columns to their admitted owners', () => {
-    const writes: string[] = [];
-    for (const file of [...files(join(ROOT, 'src')), ...files(join(ROOT, 'scripts'))]) {
-      for (const match of readFileSync(file, 'utf8').matchAll(/UPDATE members SET ([^`]*)`/g)) {
-        writes.push(`${relative(ROOT, file)}: ${match[1]!.split(/\bWHERE\b/)[0]!.replace(/\s+/g, ' ').trim()}`);
-      }
-    }
-    expect(writes.sort()).toEqual([
-      'src/db/identity/link.ts: github_id=?2',
-      'src/db/identity/member-naming.ts: label = ?1',
-      'src/db/identity/member-revocation.ts: revoked_at=?2,revoked_by=?3',
-      'src/db/identity/member-standing.ts: github_id = ?1',
-      'src/db/identity/ownership.ts: role=?1,role_revision=role_revision+1,revoked_at=NULL,revoked_by=NULL',
-    ]);
-  });
-
-  it('confines membership write operations to their admitted owners', () => {
-    const writers: string[] = [];
-    const outsideIdentity: string[] = [];
-    const roots = [join(ROOT, 'src'), join(ROOT, 'scripts'), join(ROOT, '../myco/src/server')].flatMap(dir => [...files(dir)]);
-    const graph = sourceProgram(roots);
-    for (const file of roots) {
-      const source = graph.program.getSourceFile(file)!;
-      if (!file.startsWith(join(ROOT, 'src/db/identity') + sep)) {
-        outsideIdentity.push(...memberSqlReferences(source, graph).map(reference => `${relative(ROOT, file)}: ${reference}`));
-      }
-      for (const { sql, name } of memberWrites(source, graph)) {
-        const op = /\b(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+members\b/i.exec(sql)![1]!.toUpperCase();
-        const conflict = /\bON\s+CONFLICT[\s\S]*\bDO\s+UPDATE\b/i.test(sql) ? ' ON CONFLICT DO UPDATE' : '';
-        writers.push(`${relative(ROOT, file)}: ${name ?? op + conflict}`);
-      }
-    }
-    expect(outsideIdentity.sort(), 'Members-write SQL constants belong to db/identity').toEqual([]);
-    expect(writers.sort()).toEqual([
-      'src/db/identity/enrollment.ts: enrollment.firstOwnerIdentity',
-      'src/db/identity/enrollment.ts: enrollment.memberIdentityInsert',
-      'src/db/identity/join.ts: enrollment.joinMember',
-      'src/db/identity/link.ts: identity.linkBind',
-      'src/db/identity/member-naming.ts: identity.nameFromLogin',
-      'src/db/identity/member-revocation.ts: memberRevocation.member',
-      'src/db/identity/member-standing.ts: memberStanding.bindAccount',
-      'src/db/identity/ownership.ts: ownership.roleChange',
-      'src/db/schema.ts: INSERT OR IGNORE INTO',
-    ]);
   });
 
   it('the operator link script refuses a non-numeric account and binds a numeric account when its output is applied', () => {

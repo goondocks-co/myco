@@ -16,7 +16,6 @@ import { EMBEDDING_SOURCES as HISTORICAL_EMBEDDING_SOURCES, embeddingSourcesView
 const EMBEDDING_SOURCES = HISTORICAL_EMBEDDING_SOURCES.filter((source) => source.type !== 'skill');
 const SOURCES_WITH_PRESENTED_SESSION_DATE = HISTORICAL_PRESENTED_SOURCES.filter((source) => source.type !== 'skill');
 import { RELEASE_REVISION_COLUMNS } from '@myco-server-worker/db/schema-v49.js';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { configureSqliteLibrary } from '../../packages/myco-server/src/platform/bun/sqlite-library.js';
 import { sqliteVectorStore } from '../../packages/myco-server/src/platform/bun/vectors.js';
@@ -29,9 +28,6 @@ import { connectRepository, githubFixture, withReads } from './helpers/github-ap
 
 configureSqliteLibrary();
 const P = 'proj_1';
-const SERVER_SRC = join(import.meta.dir, '..', '..', 'packages', 'myco-server', 'src');
-const writesFirstReceipt = (source: string): boolean =>
-  /(?:\bSET\s+|,\s*)first_received_at\s*=|\bSET\s*\([^)]*\bfirst_received_at\b[^)]*\)\s*=/i.test(source);
 const MIN = 60_000;
 const opened: ReturnType<typeof sqliteEnv>[] = [];
 afterEach(() => { for (const f of opened.splice(0)) f.sqlite.close(); });
@@ -188,32 +184,6 @@ describe('embedding revisions follow the values a vector is built from', () => {
     }
     const release = releaseColumnsTheViewReads().filter((c) => !RELEASE_REVISION_COLUMNS.includes(c) && !(c in RELEASE_VIEW_EXCEPTIONS));
     expect({ table: 'knowledge_release_state', unwatched: release }).toEqual({ table: 'knowledge_release_state', unwatched: [] });
-  });
-
-  it('distinguishes first-receipt assignments from reads in projection updates', () => {
-    for (const sql of [
-      'UPDATE sessions SET first_received_at = ? WHERE session_id = ?',
-      'UPDATE sessions SET agent = ?, first_received_at = ?',
-      'UPDATE sessions SET (agent, first_received_at) = (?, ?)',
-    ]) expect(writesFirstReceipt(sql)).toBe(true);
-    for (const sql of [
-      'UPDATE kpi_fact SET (day,harness)=(excluded.day,excluded.harness) WHERE day IN (SELECT first_received_at FROM sessions)',
-      'UPDATE sessions SET last_received_at = first_received_at WHERE first_received_at = ?',
-    ]) expect(writesFirstReceipt(sql)).toBe(false);
-  });
-
-  it('holds each named exception to the reason it gives', () => {
-    const f = fixture();
-    // The presented session dates are followed by their own trigger.
-    const occurred = (f.sqlite.query(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'sessions_embedding_occurred'`).get() as { sql: string }).sql;
-    for (const column of ['occurred_started_at', 'occurred_ended_at']) {
-      expect(occurred).toContain(`new.${column} IS NOT old.${column}`);
-      expect(occurred).toMatch(new RegExp(`AFTER UPDATE OF [\\w\\s,]*\\b${column}\\b`));
-    }
-    // Nothing under src writes a session's first receipt after inserting the row.
-    const writers = [...new Bun.Glob('**/*.ts').scanSync(SERVER_SRC)]
-      .filter((file) => writesFirstReceipt(readFileSync(join(SERVER_SRC, file), 'utf8')));
-    expect(writers).toEqual([]);
   });
 
   it('keeps the revision when a release state records a new check under the same state and confidence', () => {

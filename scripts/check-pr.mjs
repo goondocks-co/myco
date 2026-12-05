@@ -10,7 +10,7 @@ import { parse as parseYaml } from 'yaml';
 import { BUILD_JOB_FILES, HEAVY_AND_SCALE_SUITES } from './ci-scopes.mjs';
 import { nestedRunnerEnvKeys, parityShardSelectors } from './check-test-shards.mjs';
 import { installRoots, staleReason } from './ensure-deps.mjs';
-import { affectedTests, PARITY_TEST } from './pr-test-selection.mjs';
+import { affectedTests, PARITY_TEST, SERVER_GATES_TEST } from './pr-test-selection.mjs';
 import { buildSteps, parseArgs, planConsumers, retryAlone, rowTestFiles, settleLanes, summaryLine, windowsJobTests } from './check-pr-plan.mjs';
 import { imageInputs } from './check-pr-image.mjs';
 import { CHILD_HOME_NAMES } from './test-environment.mjs';
@@ -385,9 +385,9 @@ try {
     'Replace the reported added test statements with assertions of observable behaviour; npm run check:test-additions');
   await gate('test budget', 'check-test-budget', 'Test runner time and test-to-product ratio stay inside their budget',
     'Delete or demote redundant/heavy tests, commit, then npm run check:test-budget');
-  await check('server gates', 'tests (node): tests/myco-server/gates.test.ts',
-    'Reconcile runtime dependency pins and the server contract; npm test -- tests/myco-server/gates.test.ts',
-    () => command(npm, ['test', '--', 'tests/myco-server/gates.test.ts']));
+  await check('server gates', `tests (node): ${SERVER_GATES_TEST}`,
+    `Reconcile runtime dependency pins and the server contract; npm test -- ${SERVER_GATES_TEST}`,
+    () => command(npm, ['test', '--', SERVER_GATES_TEST]));
   // Before any parallel work: every runner and type check reads the Worker bundle this writes.
   await check('worker bundle preparation', 'lint (prelint)', 'npx tsx packages/myco/scripts/gen-worker-bundle.ts',
     () => command(process.execPath, ['--import', 'tsx', 'packages/myco/scripts/gen-worker-bundle.ts']));
@@ -397,7 +397,7 @@ try {
   // What runs: changed tests, the tests that import a changed file, PR-scope meta tests, and the consumer rows.
   const tracked = [...new Set(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'packages', 'tests', 'scripts']).split('\0').filter(Boolean))];
   const affected = affectedTests({ root, files: tracked, changed });
-  const separate = new Set([PARITY_TEST, ...BUILD_JOB_FILES, 'tests/myco-server/gates.test.ts']);
+  const separate = new Set([PARITY_TEST, ...BUILD_JOB_FILES, SERVER_GATES_TEST]);
   const changedTests = affected.filter(({ tier }) => tier === 0).map(({ file }) => file).filter(file => !separate.has(file));
   const importers = affected.filter(({ tier }) => tier > 0).map(({ file }) => file).filter(file => !separate.has(file)).sort();
   const meta = changed.length ? tracked.filter(file => /^tests\/meta\/.*\.test\.tsx?$/.test(file) && !HEAVY_AND_SCALE_SUITES.includes(file)) : [];

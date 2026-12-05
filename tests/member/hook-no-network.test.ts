@@ -11,8 +11,9 @@ import { REPO_ROOT } from '../helpers/import-closure.ts';
 import { memberRig, tempMycoHome } from './helpers/server.js';
 import { registerTestMember } from './helpers/hooks.js';
 
+import { hookPairs } from '../support/hook-test-pairs.ts';
+
 const HOOK_PROCESS = path.join(REPO_ROOT, 'tests', 'member', 'helpers', 'hook-process.ts');
-const TEMPLATES = path.join(REPO_ROOT, 'packages', 'myco', 'src', 'symbionts', 'templates');
 /** Hooks that end a turn or a session, or start one: each kicks whatever it appended. */
 const ALWAYS_KICKS = ['session-start', 'stop', 'session-end'];
 /** Hooks that end a turn or the session: under the environment's credential they deliver in the hook. */
@@ -20,30 +21,11 @@ const ENDS = ['stop', 'session-end'];
 /** How long any hook here may take: no dial and nothing waited on, under a test runner's own load. */
 const ANSWER_MS = 3_000;
 
-/** Every (harness, hook) pair: the manifest's wired events, and the hooks each plugin template runs. */
-function pairs(): Array<{ symbiont: string; hook: string; event?: string; timeoutMs: number }> {
-  const out: Array<{ symbiont: string; hook: string; event?: string; timeoutMs: number }> = [];
-  for (const [symbiont, config] of Object.entries(HOOK_CONFIG)) {
-    for (const [event, entry] of Object.entries(config.hookEvents)) out.push({ symbiont, hook: entry.hook, event, timeoutMs: (entry.timeout ?? 5) * 1000 });
-    const plugin = path.join(TEMPLATES, symbiont, 'plugin.ts');
-    if (fs.existsSync(plugin)) {
-      const hooks = new Set([...fs.readFileSync(plugin, 'utf-8').matchAll(/runMycoHook\([^)]*?"([a-z][a-z-]*)"/g)].map((m) => m[1]));
-      for (const hook of hooks) out.push({ symbiont, hook, timeoutMs: 5_000 });
-    }
-  }
-  return out;
-}
-
 const scratch: string[] = [];
 afterEach(() => { for (const dir of scratch.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe('only prompt recall waits on the network, within its cap (G1)', () => {
-  const all = pairs();
-
-  it('covers every harness and every hook it runs', () => {
-    expect(new Set(all.map((p) => p.symbiont))).toEqual(new Set(Object.keys(HOOK_CONFIG)));
-    expect(all.length).toBeGreaterThan(40);
-  });
+  const all = hookPairs();
 
   for (const { symbiont, hook, event, timeoutMs } of all) for (const source of ['registry', 'env'] as const) {
     it(`${symbiont} ${hook}${event ? ` (${event})` : ''}, ${source} credential: bounded recall and a kick only where a helper outlives the hook`, async () => {

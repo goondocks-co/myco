@@ -2,7 +2,6 @@ import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { TITLE_MAX_CHARS } from '@myco-server-worker/core/titling-params.js';
 import { MATERIAL_EXCERPT_CHARS, HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
 import { RUN_ANSWER_BYTES } from '@myco-server-worker/core/read-window.js';
-import ts from 'typescript-v6';
 import { recordServedPrompts } from '@myco-server-worker/db/runs/served.js';
 import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
 import { estimateKey } from '@myco-server-worker/core/budget-estimates.js';
@@ -35,8 +34,6 @@ import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { runToolCalls } from '@myco-server-worker/read/runs.js';
 import { MAP_ACTION, MAP_TASK, MAP_UNCHANGED_ACTION } from '@goondocks/myco-shared/canopy';
 import { ROUTES } from '@myco-server-worker/routes.js';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { searchWords } from './helpers/search-fixture.js';
 import { publishFixture, memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
@@ -47,25 +44,23 @@ const TITLING = 'title-summary';
 const SMOKE = 'embedding-reconcile';
 
 it('removes thin prompt discovery and returns named refusals without writing or closing the transport', async () => {
-  const f = await setup();
-  try {
-    await f.dispatch('removed-reader', SWEEP);
-    expect(runDefinitions(runAllowlist(TASK_TOOLS[SWEEP]!, { dryRun: false })).map(definition => definition.name)).not.toContain('myco_run_prompts');
-    expect(RUN_TOOL_REGISTRY).not.toHaveProperty('myco_run_prompts');
-    expect(RUN_TOOL_MAP).not.toHaveProperty('vault_unprocessed');
-    expect(Object.values(TASK_TOOLS).flat()).not.toContain('vault_unprocessed');
-    const before = f.sqlite.query('SELECT * FROM agent_run_events').all();
-    for (const args of [{op:'unprocessed'}, {}, {op:'unprocessed',include_text:true}, {op:'mark_processed',prompt_id:'first'}]) {
-      expect((await f.call(f.harness.token,'myco_run_prompts',args)).error?.data.code).toBe('unknown_tool');
-      expect((await f.call(f.member.token,'myco_run_prompts',args)).error?.data.code).toBe('unknown_tool');
-    }
-    expect(f.sqlite.query('SELECT * FROM agent_run_events').all()).toEqual(before);
-    expect(f.sqlite.query('SELECT * FROM run_served_material').all()).toEqual([]);
-    expect(f.sqlite.query('SELECT * FROM extraction_acks').all()).toEqual([]);
-    expect((await f.call(f.harness.token,'myco_run_spores',{op:'list'})).result).toMatchObject({total:0});
-    expect(await f.list(f.harness.token)).not.toContain('myco_run_prompts');
-    expect(await f.list(f.harness.token)).toContain('myco_run_learning');
-  } finally { f.sqlite.close(); }
+  using f = await setup();
+  await f.dispatch('removed-reader', SWEEP);
+  expect(runDefinitions(runAllowlist(TASK_TOOLS[SWEEP]!, { dryRun: false })).map(definition => definition.name)).not.toContain('myco_run_prompts');
+  expect(RUN_TOOL_REGISTRY).not.toHaveProperty('myco_run_prompts');
+  expect(RUN_TOOL_MAP).not.toHaveProperty('vault_unprocessed');
+  expect(Object.values(TASK_TOOLS).flat()).not.toContain('vault_unprocessed');
+  const before = f.sqlite.query('SELECT * FROM agent_run_events').all();
+  for (const args of [{op:'unprocessed'}, {}, {op:'unprocessed',include_text:true}, {op:'mark_processed',prompt_id:'first'}]) {
+    expect((await f.call(f.harness.token,'myco_run_prompts',args)).error?.data.code).toBe('unknown_tool');
+    expect((await f.call(f.member.token,'myco_run_prompts',args)).error?.data.code).toBe('unknown_tool');
+  }
+  expect(f.sqlite.query('SELECT * FROM agent_run_events').all()).toEqual(before);
+  expect(f.sqlite.query('SELECT * FROM run_served_material').all()).toEqual([]);
+  expect(f.sqlite.query('SELECT * FROM extraction_acks').all()).toEqual([]);
+  expect((await f.call(f.harness.token,'myco_run_spores',{op:'list'})).result).toMatchObject({total:0});
+  expect(await f.list(f.harness.token)).not.toContain('myco_run_prompts');
+  expect(await f.list(f.harness.token)).toContain('myco_run_learning');
 });
 
 const rpc = (method: string, params?: unknown) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params === undefined ? {} : { params }) });
@@ -119,54 +114,48 @@ async function setup() {
     e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,? AS text,? AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`,
       [over.session ?? 'sess_1', id, `e_${id}`, over.text ?? `body of ${id}`, over.origin ?? 'user', `h_${id}`, over.createdAt ?? NOW, over.createdAt ?? NOW, NOW]);
 
-  return { ...e, harness, member, dispatch, call, list, initialize, spore, prompt };
+  return { ...e, harness, member, dispatch, call, list, initialize, spore, prompt, [Symbol.dispose]: () => e.sqlite.close() };
 }
 
 describe('the run surface and the member surface do not overlap', () => {
   for (const change of ['archive', 'learning-off'] as const) it(`stops an active extraction run's MCP work after ${change}`, async () => {
-    const f = await setup();
-    try {
-      await f.dispatch('run_1', SWEEP);
-      if (change === 'archive') f.sqlite.run("UPDATE projects SET archived_at=? WHERE project_id='proj_1'", [NOW]);
-      else await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
-      const response = await worker.fetch(post(f.harness.token, rpc('tools/call', { name: 'myco_spores', arguments: { op: 'save', content: 'must not learn', observation_type: 'gotcha' } })), f.env);
-      expect(await response.json()).toMatchObject({ error: { data: { code: 'unknown_tool' } } });
-      expect(f.sqlite.query('SELECT count(*) AS n FROM spores').get()).toEqual({ n: 0 });
-      const report = await f.call(f.harness.token, 'myco_run', { op: 'report', action: 'extract', summary: 'project work switched off' });
-      expect(report.error).toBeUndefined();
-      expect(report.result).toMatchObject({ recorded: true });
-    } finally { f.sqlite.close(); }
+    using f = await setup();
+    await f.dispatch('run_1', SWEEP);
+    if (change === 'archive') f.sqlite.run("UPDATE projects SET archived_at=? WHERE project_id='proj_1'", [NOW]);
+    else await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
+    const response = await worker.fetch(post(f.harness.token, rpc('tools/call', { name: 'myco_spores', arguments: { op: 'save', content: 'must not learn', observation_type: 'gotcha' } })), f.env);
+    expect(await response.json()).toMatchObject({ error: { data: { code: 'unknown_tool' } } });
+    expect(f.sqlite.query('SELECT count(*) AS n FROM spores').get()).toEqual({ n: 0 });
+    const report = await f.call(f.harness.token, 'myco_run', { op: 'report', action: 'extract', summary: 'project work switched off' });
+    expect(report.error).toBeUndefined();
+    expect(report.result).toMatchObject({ recorded: true });
   });
 
   it('allows a member to save a spore with automatic Learning switched off', async () => {
-    const f = await setup();
-    try {
-      await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
-      const saved = await f.call(f.member.token, 'myco_spores', { project: 'proj_1', op: 'save', content: 'A member records a deliberate observation.', type: 'decision' });
-      expect(saved.error).toBeUndefined();
-      expect(f.sqlite.query('SELECT content FROM spores').all()).toEqual([{ content: 'A member records a deliberate observation.' }]);
-    } finally { f.sqlite.close(); }
+    using f = await setup();
+    await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
+    const saved = await f.call(f.member.token, 'myco_spores', { project: 'proj_1', op: 'save', content: 'A member records a deliberate observation.', type: 'decision' });
+    expect(saved.error).toBeUndefined();
+    expect(f.sqlite.query('SELECT content FROM spores').all()).toEqual([{ content: 'A member records a deliberate observation.' }]);
   });
 
   it('reads capability admission once per discovery and at most once per call, with fresh opt-outs', async () => {
-    const f = await setup();
-    try {
-      await f.dispatch('query-count', SWEEP);
-      const count = () => f.executed.filter((sql) => sql.includes('SELECT EXISTS') && sql.includes('FROM project_capabilities')).length;
-      let before = count();
-      expect(await f.list(f.harness.token)).toContain('myco_run_learning');
-      expect(count() - before).toBe(1);
-      before = count();
-      await f.call(f.harness.token, 'myco_run_spores', { op: 'list' });
-      expect(count() - before).toBe(1);
-      await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
-      before = count();
-      expect(await f.list(f.harness.token)).toEqual(['myco_run']);
-      expect(count() - before).toBe(1);
-      before = count();
-      expect((await f.call(f.harness.token, 'myco_run_spores', { op: 'list' })).error?.data?.code).toBe('unknown_tool');
-      expect(count() - before).toBe(1);
-    } finally { f.sqlite.close(); }
+    using f = await setup();
+    await f.dispatch('query-count', SWEEP);
+    const count = () => f.executed.filter((sql) => sql.includes('SELECT EXISTS') && sql.includes('FROM project_capabilities')).length;
+    let before = count();
+    expect(await f.list(f.harness.token)).toContain('myco_run_learning');
+    expect(count() - before).toBe(1);
+    before = count();
+    await f.call(f.harness.token, 'myco_run_spores', { op: 'list' });
+    expect(count() - before).toBe(1);
+    await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
+    before = count();
+    expect(await f.list(f.harness.token)).toEqual(['myco_run']);
+    expect(count() - before).toBe(1);
+    before = count();
+    expect((await f.call(f.harness.token, 'myco_run_spores', { op: 'list' })).error?.data?.code).toBe('unknown_tool');
+    expect(count() - before).toBe(1);
   });
 
   it('shares no tool name, and lists no run-only tool to a member or a grant', async () => {
@@ -238,33 +227,6 @@ describe('the run surface and the member surface do not overlap', () => {
 });
 
 /** The server source this suite scans, so a structural rule is checked rather than trusted. */
-const SRC = join(import.meta.dir, '..', '..', 'packages', 'myco-server', 'src');
-
-describe('the surface decision stays in one place', () => {
-  it('reads the principal once, in surfaceFor, and nowhere else in the chokepoint', () => {
-    const source = readFileSync(join(SRC, 'mcp', 'server.ts'), 'utf8');
-    expect(source.match(/\bctx\.principal\b/g) ?? []).toHaveLength(1);
-    const parsed = ts.createSourceFile('server.ts', source, ts.ScriptTarget.Latest, true);
-    const decisions = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === 'surfaceFor');
-    expect(decisions).toHaveLength(1);
-    const decision = decisions[0]!;
-    expect(decision.end).toBeGreaterThan(decision.getStart(parsed));
-    for (const text of [source.slice(0, decision.getStart(parsed)), source.slice(decision.end)]) {
-      expect(/\.kind\s*===/.test(text)).toBe(false);
-    }
-  });
-
-  it('names no task in a run tool handler, so a bound lives in the read window alone', () => {
-    const dir = join(SRC, 'mcp', 'tools');
-    const files = readdirSync(dir).filter((f) => f.startsWith('run') && f.endsWith('.ts'));
-    expect(files.length).toBeGreaterThan(0);
-    for (const f of files) {
-      const source = readFileSync(join(dir, f), 'utf8');
-      expect({ file: f, names: /EXTRACTION_TASK|SEEDING_TASK|TITLING_TASK|'(extract-curate|title-summary|embedding-reconcile|vault-seed|canopy-map)'/.test(source) })
-        .toEqual({ file: f, names: false });
-    }
-  });
-});
 
 describe('the handshake is the principal\'s', () => {
   it('answers each principal its own instructions, under the ceiling, naming no tool that principal cannot call', async () => {
@@ -468,15 +430,13 @@ describe('the session page a run reads', () => {
 
 describe('a run\'s state is a compare-and-set', () => {
   it('refuses run writes to server scheduler control state and leaves it unchanged', async () => {
-    const f = await setup();
-    try {
-      await f.dispatch('run_e', SWEEP);
-      for (const key of ['server.schedule.extract-curate.ramp', 'server.schedule.skip.canopy-map', estimateKey('title-summary','codex',{tier:'low',model:'fixture'})]) {
-        const result = await f.call(f.harness.token, 'myco_run', { op: 'state_set', key, value: 'oops' });
-        expectRunRefusal(result.result, 'is read-only', { tool: 'myco_run', op: 'report' });
-        expect(f.sqlite.query('SELECT value FROM agent_state WHERE key=?').get(key)).toBeNull();
-      }
-    } finally { f.sqlite.close(); }
+    using f = await setup();
+    await f.dispatch('run_e', SWEEP);
+    for (const key of ['server.schedule.extract-curate.ramp', 'server.schedule.skip.canopy-map', estimateKey('title-summary','codex',{tier:'low',model:'fixture'})]) {
+      const result = await f.call(f.harness.token, 'myco_run', { op: 'state_set', key, value: 'oops' });
+      expectRunRefusal(result.result, 'is read-only', { tool: 'myco_run', op: 'report' });
+      expect(f.sqlite.query('SELECT value FROM agent_state WHERE key=?').get(key)).toBeNull();
+    }
   });
 
   it('carries a read-modify-write, refuses the write whose version is stale, and lets the loser retry from a fresh read', async () => {
@@ -709,22 +669,20 @@ it('requires an explicit report op and directs the agent to finish after the acc
 });
 
 it('repairs a missing report reasoning and an oversized title through the named next calls', async () => {
-  const f = await setup();
-  try {
-    f.prompt('first');
-    await publishFixture(f);
-    await f.dispatch('report-repair',TITLING,{mode:'owner'});
-    const title = (await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:'x'.repeat(TITLE_MAX_CHARS+1),summary:'A useful session summary.'})).result as {ok:boolean;error:string};
-    expectRunRefusal(title, `title is ${TITLE_MAX_CHARS+1} characters (1–${TITLE_MAX_CHARS})`, { tool: 'myco_run_sessions', op: 'title' });
-    for (const raw of ['...', '  ………  ']) {
-      const refused = (await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:raw,summary:'A useful session summary.'})).result as {error:string};
-      expectRunRefusal(refused, `title is 0 characters (1–${TITLE_MAX_CHARS})`, { tool: 'myco_run_sessions', op: 'title' });
-    }
-    await f.call(f.harness.token,'myco_run_sessions',{op:'material'});
-    expect((await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:'Repairing delivery',summary:'A useful session summary.'})).result).toMatchObject({written:true});
-    const badAudit = {...RUN_AUDIT,reasoning:''};
-    const report = (await f.call(f.harness.token,'myco_run',{op:'report',action:'summary',summary:'Titled the session.',audit:badAudit})).result as {ok:boolean;error:string};
-    expectRunRefusal(report, 'audit is missing reasoning', { tool: 'myco_run', op: 'report' });
-    expect((await f.call(f.harness.token,'myco_run',{op:'report',action:'summary',summary:'Titled the session.',audit:RUN_AUDIT})).result).toMatchObject({recorded:true});
-  } finally {f.sqlite.close();}
+  using f = await setup();
+  f.prompt('first');
+  await publishFixture(f);
+  await f.dispatch('report-repair',TITLING,{mode:'owner'});
+  const title = (await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:'x'.repeat(TITLE_MAX_CHARS+1),summary:'A useful session summary.'})).result as {ok:boolean;error:string};
+  expectRunRefusal(title, `title is ${TITLE_MAX_CHARS+1} characters (1–${TITLE_MAX_CHARS})`, { tool: 'myco_run_sessions', op: 'title' });
+  for (const raw of ['...', '  ………  ']) {
+    const refused = (await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:raw,summary:'A useful session summary.'})).result as {error:string};
+    expectRunRefusal(refused, `title is 0 characters (1–${TITLE_MAX_CHARS})`, { tool: 'myco_run_sessions', op: 'title' });
+  }
+  await f.call(f.harness.token,'myco_run_sessions',{op:'material'});
+  expect((await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:'Repairing delivery',summary:'A useful session summary.'})).result).toMatchObject({written:true});
+  const badAudit = {...RUN_AUDIT,reasoning:''};
+  const report = (await f.call(f.harness.token,'myco_run',{op:'report',action:'summary',summary:'Titled the session.',audit:badAudit})).result as {ok:boolean;error:string};
+  expectRunRefusal(report, 'audit is missing reasoning', { tool: 'myco_run', op: 'report' });
+  expect((await f.call(f.harness.token,'myco_run',{op:'report',action:'summary',summary:'Titled the session.',audit:RUN_AUDIT})).result).toMatchObject({recorded:true});
 });

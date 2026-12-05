@@ -4,7 +4,7 @@
 
 ## Database operations
 
-The SQL and change-count boundary is enforced by `tests/myco-server/db-layer.test.ts`: use the kernel's
+The SQL and change-count boundary is enforced by `tests/meta/db-layer.test.ts`: use the kernel's
 `read`/`write`/`assertion`/`commit`/`readSet` definitions inside `db/`, returning `Bound` from family code.
 Keep existing boundary allowances shrinking; remove one only after its entire file is migrated.
 
@@ -76,6 +76,7 @@ Run `npm test -- tests/meta/table-declarations.test.ts` and `npm run typecheck:t
 ## Tests and dashboard
 
 `AGENTS.md` owns the test-behavior and budget rules; `npm run check:test-additions` enforces common violations.
+A test that reads source text is an architecture gate and belongs in `tests/meta`, which `npm run check:pr` runs on every change.
 Use the real schema through shared helpers, real-client headers and prerequisites, and shared constants when
 testing a limit. Assert caller behavior rather than private helpers or mocked product modules. Replace obsolete
 tests when replacing their contract; delete tests that merely restate implementation.

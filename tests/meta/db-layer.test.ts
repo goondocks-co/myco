@@ -2,18 +2,26 @@ import { write } from '@myco-server-worker/db/index.js';
 import { expect, it } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript-v6';
-import { boundaryInventory, boundarySites, boundaryViolations, changeCountInventory, changeCountSites, changeCountViolations, gatedSites, staleStoreAllowances } from './helpers/db-boundary.js';
+import { boundaryInventory, boundarySites, boundaryViolations, changeCountInventory, changeCountSites, changeCountViolations, gatedSites, staleStoreAllowances } from '../myco-server/helpers/db-boundary.js';
 
+const ROOT = fileURLToPath(new URL('../../packages/myco-server/src', import.meta.url));
 const source = (text: string) => ts.createSourceFile('core/example.ts', text, ts.ScriptTarget.Latest, true);
 const inventory = (text: string) => new Map([['core/example.ts', boundarySites(source(text))]]);
 
+function typedSource(text: string) {
+  const file = source(text);
+  const host = ts.createCompilerHost({ noLib: true });
+  host.getSourceFile = name => name === file.fileName ? file : undefined;
+  const program = ts.createProgram([file.fileName], { noLib: true }, host);
+  return { file, checker: program.getTypeChecker() };
+}
+
 it('keeps SQL producers and store execution inside db, naming every site outside it', () => {
-  const root = fileURLToPath(new URL('../../packages/myco-server/src', import.meta.url));
-  expect(boundaryViolations(boundaryInventory(root))).toEqual([]);
+  expect(boundaryViolations(boundaryInventory(ROOT))).toEqual([]);
 });
 
 it('names only allowances that still reach the store', () => {
-  expect(staleStoreAllowances(fileURLToPath(new URL('../../packages/myco-server/src', import.meta.url)))).toEqual([]);
+  expect(staleStoreAllowances(ROOT)).toEqual([]);
 });
 
 it('counts direct store calls inside db but not SQL text, and leaves allowed and frozen files alone', () => {
@@ -43,16 +51,12 @@ it('counts a call compiling a Bound outside db under a known name or by its sign
     spread(null, held);
     kernel.renamed(null, held);
   `;
-  const file = source(text);
-  const host = ts.createCompilerHost({ noLib: true });
-  host.getSourceFile = name => name === file.fileName ? file : undefined;
-  const program = ts.createProgram([file.fileName], { noLib: true }, host);
-  expect(boundarySites(file, program.getTypeChecker()).map(site => site.line)).toEqual([10, 12, 13, 14]);
+  const { file, checker } = typedSource(text);
+  expect(boundarySites(file, checker).map(site => site.line)).toEqual([10, 12, 13, 14]);
 });
 
 it('keeps change-count reads to the store adapters', () => {
-  const root = fileURLToPath(new URL('../../packages/myco-server/src', import.meta.url));
-  expect(changeCountViolations(changeCountInventory(root))).toEqual([]);
+  expect(changeCountViolations(changeCountInventory(ROOT))).toEqual([]);
 });
 
 it('catches the ordinary spellings of a change-count read, and leaves unrelated changes and written results alone', () => {
@@ -84,11 +88,8 @@ it('catches a change-count read through an alias of the metadata by its type', (
     declare const diff: { changes: number };
     diff.changes;
   `;
-  const file = source(text);
-  const host = ts.createCompilerHost({ noLib: true });
-  host.getSourceFile = name => name === file.fileName ? file : undefined;
-  const program = ts.createProgram([file.fileName], { noLib: true }, host);
-  expect(changeCountSites(file, program.getTypeChecker()).map(site => site.line)).toEqual([5]);
+  const { file, checker } = typedSource(text);
+  expect(changeCountSites(file, checker).map(site => site.line)).toEqual([5]);
 });
 
 it('fails every raw site outside db, naming each, and passes a file with none', () => {
@@ -134,11 +135,8 @@ it('recognizes store aliases by their type and permits unrelated batch and exec 
     declare const unrelated: { batch(): void };
     unrelated.batch();
   `;
-  const file = source(text);
-  const host = ts.createCompilerHost({ noLib: true });
-  host.getSourceFile = name => name === file.fileName ? file : undefined;
-  const program = ts.createProgram([file.fileName], { noLib: true }, host);
-  expect(boundarySites(file, program.getTypeChecker()).map(site => site.kind)).toEqual(['batch']);
+  const { file, checker } = typedSource(text);
+  expect(boundarySites(file, checker).map(site => site.kind)).toEqual(['batch']);
 });
 
 it('refuses SQL supplied by a bind-time composition callback', () => {
