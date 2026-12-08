@@ -39,6 +39,7 @@ for (const [store, boot] of [['native', bootSelfhosted], ['hosted', bootCloudfla
       for (const mode of ['replacement', 'fork'] as const) {
         using copy = Database.deserialize(fs.readFileSync(snapshot));
         seedRecoveryEdges(copy, target.projectId, seed, now);
+        copy.run(`INSERT INTO schema_meta(key, value) VALUES ('maintenance_claim', '{"owner":"source"}'), ('recovery_export_start', '{"attempt":"source"}')`);
         const db = sqliteRelationalStore(copy);
         const tables = copy.query<{ name: string }, []>(
           "SELECT name FROM pragma_table_list WHERE schema='main' AND type IN ('table','virtual','shadow') ORDER BY name",
@@ -56,6 +57,7 @@ for (const [store, boot] of [['native', bootSelfhosted], ['hosted', bootCloudfla
           transform.modes.includes(mode) && (transform.stores?.includes(store) ?? true) && transform.when !== 'rebuildEmbeddings',
         )).map(({ table }) => table).sort();
         expect(changed, mode).toEqual(declared);
+        expect(copy.query("SELECT key FROM schema_meta WHERE key IN ('maintenance_claim', 'recovery_export_start')").all(), mode).toEqual([]);
       }
     } finally {
       await target.stop();
