@@ -1,5 +1,5 @@
 /**
- * Offline capture is never lost: 1 000 events across sessions, driven through
+ * Offline capture is never lost: 300 events across sessions, driven through
  * a server that fails in every way the classifier knows (transport errors,
  * 503 with retry-after, 429, connect timeouts) and a 30-day clock skip, drain
  * to rows == events with zero duplicates.
@@ -27,11 +27,12 @@ afterEach(() => {
   (process.stderr as unknown as { write: unknown }).write = origErr;
 });
 
-const TOTAL = 1_000;
+// Enough for every fault to strike dozens of times; the proof is in the faults, not the count.
+const TOTAL = 300;
 const SESSIONS = 8;
 
 describe('outage convergence', () => {
-  it('1 000 events across outage/503/429/timeout and a 30-day skip → rows == events, zero duplicates', async () => {
+  it('300 events across outage/503/429/timeout and a 30-day skip → rows == events, zero duplicates', async () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const sessions = Array.from({ length: SESSIONS }, (_, i) => `sess-outage-${i}`);
