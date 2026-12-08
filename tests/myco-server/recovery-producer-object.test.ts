@@ -29,6 +29,7 @@ import { recoveryAttemptDue, recoveryScheduleOf } from '@myco-server-worker/core
 import { newInventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
 
 function storage(sql: Database, signed: { delete?: (key: string) => Promise<boolean> } = {}) {
+  const values = new Map<string, unknown>();
   return {
     sql: {
       exec(query: string, ...bindings: unknown[]) {
@@ -38,8 +39,9 @@ function storage(sql: Database, signed: { delete?: (key: string) => Promise<bool
       },
     },
     transactionSync: <T>(work: () => T): T => sql.transaction(work)(),
-    get: async () => undefined,
-    delete: signed.delete ?? (async () => true),
+    get: async (key: string) => values.get(key),
+    put: async (key: string, value: unknown) => { values.set(key, value); },
+    delete: async (key: string) => { values.delete(key); return signed.delete?.(key) ?? true; },
   };
 }
 
@@ -143,17 +145,63 @@ it('fails an attempt admitted by a different inventory and leaves the next attem
   } finally { sql.close(); }
 });
 
-it('advances no stage past the export while a maintenance claim fences the Deployment, and resumes once it is released', async () => {
+it('fences export starts and staging work, and polls a known export through an unreadable D1 database', async () => {
   const sql = new Database(':memory:'), producer = producerOver(sql, []), admitted = await producer.admit(admission('fenced-inventory'));
-  const quiet = Date.now() - 60_000;
-  sql.run("UPDATE attempts SET stage='inventory', inventory_identity='old', last_progress_at=? WHERE id=?", [quiet, admitted.attempt]);
-  const authority = authorityStores.get(producer)!.sqlite;
-  authority.run("INSERT INTO schema_meta(key,value) VALUES('maintenance_claim', ?)", [JSON.stringify({ owner: 'tok_fixture', operation: 'update', claimed_at: 1 })]);
-  expect(await producer.continue()).toMatchObject({ attempt: admitted.attempt, stage: 'inventory', progressed: false });
-  expect(sql.query('SELECT stage, last_progress_at > ? AS waited FROM attempts WHERE id=?').get(quiet, admitted.attempt!)).toEqual({ stage: 'inventory', waited: 1 });
-  authority.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
-  expect(await producer.continue()).toMatchObject({ stage: 'failed', error: 'inventory_changed' });
-  sql.close();
+  const { sqlite: authority, db } = authorityStores.get(producer)!;
+  const reserved = () => authority.query("SELECT value FROM schema_meta WHERE key='recovery_export_start'").get();
+  const claim = () => authority.run("INSERT INTO schema_meta(key,value) VALUES('maintenance_claim', ?)", [JSON.stringify({ owner: 'tok_fixture', operation: 'update', claimed_at: 1 })]);
+  const release = () => authority.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+  const asked: Array<string | null> = [];
+  let seen: unknown;
+  let completed = false, lost = false, readable = true;
+  const prepare = db.prepare.bind(db);
+  const database = spyOn(db, 'prepare').mockImplementation(sql => {
+    if (!readable) throw new Error('D1 exports pause queries');
+    return prepare(sql);
+  });
+  const provider = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (_url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const bookmark = JSON.parse(String(init?.body)).current_bookmark ?? null;
+    asked.push(bookmark);
+    if (lost) return new Response(null, { status: 503 });
+    if (bookmark === null) { seen = reserved(); readable = false; }
+    return Response.json({ success: true, result: {
+      success: true, type: 'export', status: completed ? 'complete' : 'active', at_bookmark: 'bm-1',
+      ...(completed ? { result: { signed_url: 'https://signed.fixture/export.sql' } } : {}),
+    } });
+  }, { preconnect: fetch.preconnect }));
+  const step = () => producer.continue({ ...PRODUCER_LIMITS, maxPollsPerStep: 1 });
+  try {
+    claim();
+    expect(await step()).toMatchObject({ stage: 'export', progressed: false, sourcePaused: false });
+    expect(asked).toEqual([]);
+    expect(reserved()).toBeNull();
+    release();
+    expect(await step()).toMatchObject({ stage: 'export', sourcePaused: true });
+    expect(seen).toEqual(reserved());
+    expect(seen).toMatchObject({ value: expect.any(String) });
+    database.mockClear();
+    expect(await step()).toMatchObject({ stage: 'export', sourcePaused: true });
+    expect(asked).toEqual([null, 'bm-1']);
+    expect(database).not.toHaveBeenCalled();
+    readable = true;
+    completed = true;
+    expect(await step()).toMatchObject({ stage: 'download', progressed: true, sourcePaused: false });
+    expect(reserved()).toBeNull();
+    const quiet = Date.now() - 60_000;
+    sql.run("UPDATE attempts SET stage='inventory', inventory_identity='old', last_progress_at=? WHERE id=?", [quiet, admitted.attempt]);
+    claim();
+    expect(await producer.continue()).toMatchObject({ attempt: admitted.attempt, stage: 'inventory', progressed: false });
+    expect(sql.query('SELECT stage, last_progress_at > ? AS waited FROM attempts WHERE id=?').get(quiet, admitted.attempt!)).toEqual({ stage: 'inventory', waited: 1 });
+    release();
+    expect(await producer.continue()).toMatchObject({ stage: 'failed', error: 'inventory_changed' });
+    await producer.admit(admission('lost-start'));
+    lost = true;
+    expect(await step()).toMatchObject({ stage: 'export', error: 'provider_unavailable' });
+    expect(reserved()).toMatchObject({ value: expect.any(String) });
+    expect(await producer.continue({ ...PRODUCER_LIMITS, exportStaleMs: 0 })).toMatchObject({ stage: 'failed', error: 'export_unanswered' });
+    expect(asked).toEqual([null, 'bm-1', 'bm-1', null]);
+    expect(reserved()).toBeNull();
+  } finally { database.mockRestore(); provider.mockRestore(); sql.close(); }
 });
 
 it('answers an admission replayed with a carried token with its own attempt at every stage and across a restart, staging nothing again', async () => {

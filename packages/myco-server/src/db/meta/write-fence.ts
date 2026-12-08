@@ -14,6 +14,7 @@ import { guardedStore } from '../kernel/guarded-store.js';
 import { assertion, first, read, refusalCode, refusalDetail } from '../index.js';
 
 export const MAINTENANCE_CLAIM_KEY = 'maintenance_claim';
+export const RECOVERY_EXPORT_START_KEY = 'recovery_export_start';
 export const WRITE_FENCED = refusalCode('write_fenced');
 
 /** The claim an operator holds over the Deployment's writes for one operation. */

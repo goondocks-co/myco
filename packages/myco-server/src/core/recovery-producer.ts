@@ -217,6 +217,10 @@ export type CopyAnswer =
   | { status: 'error'; failure: PortFailure };
 
 export interface ProducerPorts {
+  /** Reserve this attempt's next start before recording the provider request. */
+  reserveExportStart?(attempt: AttemptState): Promise<boolean>;
+  /** A start's bookmark is durable. Polls can continue independently of reservation cleanup. */
+  exportBookmarked?(): void;
   /** POST the export, or poll the one `bookmark` names. Reaches the provider's fixed API origin and nowhere else. */
   pollExport(bookmark: string | null): Promise<ExportAnswer>;
   /** Read `length` bytes of the signed export at `offset`. The signed URL carries no credential. */
@@ -562,6 +566,10 @@ async function pollExportStage(
         if (pastBound) return failUnsettled(unsettled!);
         return waiting(unsettled!, quietMs);
       }
+      if (requested !== null) {
+        checkpoint.update(attempt.id, { polls });
+        return failAttempt(attempt, checkpoint, ports, 'export_unanswered', { polls });
+      }
       // An earlier attempt's export past the window that is followed by a bookmark is asked after once before
       // another starts: one still running is waited on, and only an answer that it ended, or none that settles it,
       // lets it go.
@@ -583,6 +591,10 @@ async function pollExportStage(
         continue;
       }
       const now = ports.now();
+      if (ports.reserveExportStart !== undefined && !await ports.reserveExportStart(attempt)) {
+        checkpoint.update(attempt.id, { polls });
+        return { attempt: attempt.id, stage: 'export', progressed: false, nextInMs: UNSETTLED_RECHECK_MS, sourcePaused: false };
+      }
       if (exportStartedAt === null) exportStartedAt = now;
       requested = now;
       checkpoint.update(attempt.id, { exportStartedAt, exportRequestedAt: now, exportAnsweredAt: null, polls });
@@ -621,6 +633,7 @@ async function pollExportStage(
       if (answer.absent === true && bookmark !== null) return restartExport({ ...attempt, bookmark, polls }, checkpoint, ports, limits, 'export_failed');
       return failAttempt(attempt, checkpoint, ports, 'export_failed', { polls });
     }
+    const learnedBookmark = bookmark === null;
     bookmark = answer.bookmark;
     if (answer.status === 'complete') {
       await checkpoint.setSignedUrl(attempt.id, answer.signedUrl);
@@ -631,6 +644,7 @@ async function pollExportStage(
     // taken as settled while it runs.
     if (requested === null) requested = exportStartedAt ?? ports.now();
     checkpoint.update(attempt.id, { bookmark, polls, exportRequestedAt: requested, exportAnsweredAt: ports.now(), exportAbsentAt: null, error: null });
+    if (learnedBookmark) ports.exportBookmarked?.();
     // An export still running past the budget ends the attempt; a completion a poll inside the budget answered
     // stands.
     if (stalled(ports.now())) {

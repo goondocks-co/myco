@@ -141,13 +141,13 @@ function fixture() {
     if (String(input) === queryEndpoint) {
       expect(init?.method).toBe('POST');
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-operator-token');
-      const { sql } = JSON.parse(String(init?.body)) as { sql: string };
+      const { sql, params = [] } = JSON.parse(String(init?.body)) as { sql: string; params?: string[] };
       queries.push(sql);
       const failed = queryFails(sql, queries.length);
       if (failed !== null) return failed;
       // The drift lands between the snapshot's two schema reads.
       if (drift && sql.includes('sqlite_master') && ++metadataReads === 2) source.sqlite.exec('CREATE TABLE changed_schema(id TEXT)');
-      return Response.json({ success: true, errors: [], messages: [], result: [{ success: true, results: source.sqlite.query(sql).all(), meta: {} }] });
+      return Response.json({ success: true, errors: [], messages: [], result: [{ success: true, results: source.sqlite.query(sql).all(...params), meta: {} }] });
     }
     if (String(input) === exportEndpoint) {
       expect(init?.method).toBe('POST');
@@ -299,6 +299,44 @@ it('refuses to export while this Deployment\'s own producer holds the database, 
     // Once the producer's attempt ends, the backup runs.
     f.source.sqlite.run("UPDATE recovery_holds SET released_at = 1790000001000, release_reason = 'complete' WHERE holder = 'producer'");
     expect((await f.backup()).status).toBe('complete');
+  } finally { f.cleanup(); }
+});
+
+it('refuses a D1 export under maintenance and reserves the first start after release', async () => {
+  const f = fixture();
+  try {
+    const entry = () => f.source.sqlite.query("SELECT value FROM schema_meta WHERE key='recovery_export_start'").get();
+    f.source.sqlite.run("INSERT INTO schema_meta VALUES ('maintenance_claim', '{}')");
+    await expect(f.backup()).rejects.toThrow('A maintenance claim is held. No D1 export was started.');
+    expect(f.exportCalls()).toEqual([]);
+    expect(entry()).toBeNull();
+    f.source.sqlite.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+    f.source.sqlite.run("INSERT INTO schema_meta VALUES ('recovery_export_start', '{\"attempt\":\"another-starter\",\"reserved_at\":0}')");
+    const competing = entry();
+    await expect(f.backup()).rejects.toThrow('Another D1 export start is reserved');
+    expect(f.exportCalls()).toEqual([]);
+    expect(entry()).toEqual(competing);
+    f.source.sqlite.run("DELETE FROM schema_meta WHERE key='recovery_export_start'");
+    let observed: unknown;
+    expect((await f.backup({ fetch: async (url, init) => {
+      if (String(url).endsWith('/export') && JSON.parse(String(init?.body)).current_bookmark === undefined) observed = entry();
+      return f.fetchObject(url, init);
+    } })).status).toBe('complete');
+    expect(observed).toMatchObject({ value: expect.any(String) });
+    expect(entry()).toBeNull();
+    const destination = path.join(f.root, 'ambiguous-export');
+    await expect(f.backup({ destination, fetch: async (url, init) => {
+      const answer = await f.fetchObject(url, init);
+      return String(url).endsWith('/export') ? new Response(null, { status: 503 }) : answer;
+    } })).rejects.toThrow('had no answer that says whether it started');
+    const unanswered = entry();
+    expect(unanswered).toMatchObject({ value: expect.any(String) });
+    await expect(f.backup({ destination })).rejects.toThrow('Its reservation stays held');
+    expect(f.exports()).toHaveLength(2);
+    expect(entry()).toEqual(unanswered);
+    const owner = cloudflareRecoveryHoldOf({ accountId: f.record.accountId, mycoHome: f.mycoHome, runner: f.runner });
+    expect((await abandonRecoveryHold(destination, owner)).state).toBe('released');
+    expect(entry()).toBeNull();
   } finally { f.cleanup(); }
 });
 

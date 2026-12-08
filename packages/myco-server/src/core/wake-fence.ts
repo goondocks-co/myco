@@ -1,7 +1,8 @@
 /**
  * A wake reads the write fence before its tick, and does nothing while it holds: no model call, object upload or vector
  * write starts against a Deployment whose writes would be refused. The hosted clock's recovery continuation runs first,
- * as it must while the database exports and cannot be read, and reads the fence itself before any stage that uploads.
+ * as it must while the database exports and cannot be read. It uses a fenced reservation for export starts and
+ * reads the fence before stages that upload.
  */
 import type { RelationalStore } from './adapters.js';
 import { readWriteFence, type WriteFence } from '../db/meta/write-fence.js';

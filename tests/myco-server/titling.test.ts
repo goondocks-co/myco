@@ -343,6 +343,33 @@ describe('direct session titles', () => {
     return { ...h, settle: () => Promise.all(pending) };
   }
 
+  it('settles a direct run interrupted by maintenance and titles the session on a later wake', async () => {
+    const entered = Promise.withResolvers<void>(), answerReady = Promise.withResolvers<void>();
+    const h = direct(async () => {
+      entered.resolve();
+      await answerReady.promise;
+      return { text: JSON.stringify(answer), usage: null };
+    });
+    const work: Promise<void>[] = [];
+    h.env.afterResponse = (run) => { work.push(run()); };
+    try {
+      const interrupted = await h.title('direct');
+      await entered.promise;
+      h.sqlite.run("INSERT INTO schema_meta VALUES ('maintenance_claim', '{}')");
+      answerReady.resolve();
+      await expect(work.shift()).rejects.toThrow('maintenance_claim');
+      expect(h.row('direct').title).toBeNull();
+      expect(h.runRow(interrupted.runId!)?.status).toBe('running');
+      h.sqlite.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+      const recoveredAt = NOW + DIRECT_TITLE_BUDGET_MS + DIRECT_TITLE_SETTLEMENT_MS + 1;
+      await runStaleSweep(h.env, recoveredAt);
+      expect(h.runRow(interrupted.runId!)?.status).toBe('skipped');
+      expect(await backfillTitles(h.env, recoveredAt + OWNER_TITLING_WINDOW_MS, 'active')).toBe(1);
+      await Promise.all(work);
+      expect(h.row('direct')).toMatchObject(answer);
+    } finally { h.sqlite.close(); }
+  });
+
   it('writes a validated title once, records model usage and estimated cost, and leaves later prompts uncovered', async () => {
     let calls = 0;
     const h = direct(async () => {
