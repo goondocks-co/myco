@@ -25,6 +25,8 @@ export function runnerCredentialAuthority(alias: string, instant: string, expiry
 
 export interface RunnerAuthRow {
   schema_version: string;
+  /** 1 while an operator holds the maintenance claim that fences every write. */
+  maintenance_claimed: number;
   id: string | null;
   runner_id: string | null;
   epoch: number | null;
@@ -39,7 +41,8 @@ export interface RunnerAuthRow {
   name: string | null;
 }
 
-const authRead = read<[digest: string], RunnerAuthRow>({ name: 'runners.authenticate', sql: `SELECT s.value AS schema_version, c.id, c.runner_id, c.epoch, c.issued_at, c.expires_at, c.revoked_at,
+const authRead = read<[digest: string], RunnerAuthRow>({ name: 'runners.authenticate', sql: `SELECT s.value AS schema_version,
+    EXISTS (SELECT 1 FROM schema_meta WHERE key = 'maintenance_claim') AS maintenance_claimed, c.id, c.runner_id, c.epoch, c.issued_at, c.expires_at, c.revoked_at,
     c.predecessor_id, c.first_used_at, r.state, r.removed_at, r.credential_epoch, r.name
   FROM schema_meta s
   LEFT JOIN runner_credentials c ON c.token_hash = ?1

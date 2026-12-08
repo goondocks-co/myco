@@ -143,6 +143,19 @@ it('fails an attempt admitted by a different inventory and leaves the next attem
   } finally { sql.close(); }
 });
 
+it('advances no stage past the export while a maintenance claim fences the Deployment, and resumes once it is released', async () => {
+  const sql = new Database(':memory:'), producer = producerOver(sql, []), admitted = await producer.admit(admission('fenced-inventory'));
+  const quiet = Date.now() - 60_000;
+  sql.run("UPDATE attempts SET stage='inventory', inventory_identity='old', last_progress_at=? WHERE id=?", [quiet, admitted.attempt]);
+  const authority = authorityStores.get(producer)!.sqlite;
+  authority.run("INSERT INTO schema_meta(key,value) VALUES('maintenance_claim', ?)", [JSON.stringify({ owner: 'tok_fixture', operation: 'update', claimed_at: 1 })]);
+  expect(await producer.continue()).toMatchObject({ attempt: admitted.attempt, stage: 'inventory', progressed: false });
+  expect(sql.query('SELECT stage, last_progress_at > ? AS waited FROM attempts WHERE id=?').get(quiet, admitted.attempt!)).toEqual({ stage: 'inventory', waited: 1 });
+  authority.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+  expect(await producer.continue()).toMatchObject({ stage: 'failed', error: 'inventory_changed' });
+  sql.close();
+});
+
 it('answers an admission replayed with a carried token with its own attempt at every stage and across a restart, staging nothing again', async () => {
   const sql = new Database(':memory:');
   const writes: string[] = [];

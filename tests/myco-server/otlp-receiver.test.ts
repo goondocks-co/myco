@@ -2,6 +2,7 @@ import { schemaSqlite } from './helpers/schema-template.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { seedCredential, sqliteD1 } from './helpers/d1.js';
 import { LAST_TELEMETRY } from '@myco-server-worker/db/schema-vNEXT-telemetry.js';
+import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { TELEMETRY_EXACT_STEPS } from '@myco-server-worker/db/schema-steps-telemetry-exact.js';
 import { recordProjectRemote } from '@myco-server-worker/core/remotes.js';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
@@ -291,6 +292,9 @@ describe('OpenTelemetry receiver', () => {
   });
   it('upgrades stored inferred facts away while retaining exact reports', async () => {
     const sqlite = schemaSqlite({ through: LAST_TELEMETRY });
+    // The older schema is served by this build only to store what it then held, so it carries this build's stamp
+    // (the write fence refuses any other) until the steps below upgrade it from its own.
+    sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
     seedCredential(sqlite, { id: 'mt_upgrade_owner', expiresAt: NOW + TELEMETRY_RETENTION_MS });
     sqlite.query("UPDATE members SET github_id=? WHERE id=?").run('583231', 'mem_machine_1');
     sqlite.query("INSERT INTO projects(project_id,name,created_at) VALUES(?,?,?)").run('proj_1', 'Upgrade', NOW);
@@ -313,6 +317,7 @@ describe('OpenTelemetry receiver', () => {
     const exact = retained();
     expect(exact.every(rows => rows.length > 0)).toBe(true);
     f.e.sqlite.query("INSERT INTO telemetry_session_changes(project_id,session_id,scope,revision) VALUES(?,'','project',1)").run('proj_1');
+    f.e.sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(LAST_TELEMETRY)]);
     await applySchemaSteps(sqliteD1(f.e.sqlite), TELEMETRY_EXACT_STEPS);
     expect(retained()).toEqual(exact);
     const projectChanges = f.e.sqlite.query("SELECT * FROM telemetry_session_changes WHERE scope='project'").all();

@@ -16,6 +16,7 @@ import { sqliteVectorStore } from './vectors.js';
 import type { NativeSqlite } from './native.js';
 import { configuredEmbeddingProvider, embeddingProviderFor, type EmbeddingPlatform } from '../../core/embedding/configured-provider.js';
 import { sqliteStoreMaintenance } from './store-maintenance.js';
+import { fenceWrites } from '../../db/meta/write-fence.js';
 
 /** The self-hosted embedding platform: no binding of its own, so every provider is reached over HTTP. */
 export const BUN_EMBEDDING_PLATFORM: EmbeddingPlatform = { target: 'bun' };
@@ -94,7 +95,9 @@ export interface BunServerEnv extends ServerEnv {
 
 export function serverEnvFromBunConfig(config: BunServerConfig): BunServerEnv {
   const now = config.now ?? (() => Date.now());
-  const db = sqliteRelationalStore(config.sqlite);
+  // The migrator, which runs before this process serves, keeps the unfenced store; everything served from here writes
+  // only while the stamp is this build's and no maintenance claim is held.
+  const db = fenceWrites(sqliteRelationalStore(config.sqlite));
   const wrappingKey = wrappingKeyFromText(async () => config.SECRET_WRAP_KEY, 'SECRET_WRAP_KEY');
   const pending = new Set<Promise<void>>();
   return {

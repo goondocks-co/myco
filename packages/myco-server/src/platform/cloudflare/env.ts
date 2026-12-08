@@ -21,6 +21,7 @@ import { PRODUCER_NAME, type RecoveryProducer } from './recovery-producer-object
 import { boundRecoveryConfiguration, recoveryAdmissionWire, type StagingBucket } from './recovery-export.js';
 import { classifyR2BlobFailure } from './r2-digest.js';
 import { markRecordedLaunch } from '../../db/runs/claim.js';
+import { deploymentStore } from './deployment-store.js';
 import { wrappingKeyFromText } from '../wrapping-key.js';
 import { cloudflareVectorStore, type VectorIndex } from './vectors.js';
 import { cloudflareEmbeddingProvider, type EmbeddingBinding } from './embedding.js';
@@ -213,8 +214,8 @@ function recoveryPort(bindings: CloudflareBindings): ServerEnv['recovery'] {
 }
 
 /** The recording launch: the run row is stamped as launched by a recorder and nothing starts. Used under a recording runtime, never a Deployment's runtime. */
-function recordingLaunch(bindings: CloudflareBindings): ServerEnv['harnessLaunch'] {
-  return async (spec) => { await markRecordedLaunch(bindings.MYCO_DB, spec.runId); };
+function recordingLaunch(db: RelationalStore): ServerEnv['harnessLaunch'] {
+  return async (spec) => { await markRecordedLaunch(db, spec.runId); };
 }
 
 /** Request dispatch hands long-lived embedding work to the Deployment clock where one is bound. */
@@ -246,15 +247,16 @@ export function serverEnvFromBindings(bindings: CloudflareBindings, deferred?: D
     'SECRET_WRAP_KEY',
   );
   const outbound: ServerEnv['outbound'] = (input, init) => fetch(input, init);
+  const db = deploymentStore(bindings);
   return {
     ...(bindings.VECTORIZE === undefined ? {} : { vectors: cloudflareVectorStore(bindings.VECTORIZE) }),
-    completionProvider: () => configuredCompletionProvider(bindings.MYCO_DB, wrappingKey, outbound, { target: 'cloudflare', ...(bindings.AI === undefined ? {} : { bindingProvider: (model) => cloudflareCompletionProvider(bindings.AI!, model) }) }),
-    embeddingProvider: () => configuredEmbeddingProvider(bindings.MYCO_DB, wrappingKey, outbound, embeddingPlatform(bindings)),
-    embeddingProviderFor: (choice) => embeddingProviderFor(bindings.MYCO_DB, wrappingKey, outbound, embeddingPlatform(bindings), choice),
+    completionProvider: () => configuredCompletionProvider(db, wrappingKey, outbound, { target: 'cloudflare', ...(bindings.AI === undefined ? {} : { bindingProvider: (model) => cloudflareCompletionProvider(bindings.AI!, model) }) }),
+    embeddingProvider: () => configuredEmbeddingProvider(db, wrappingKey, outbound, embeddingPlatform(bindings)),
+    embeddingProviderFor: (choice) => embeddingProviderFor(db, wrappingKey, outbound, embeddingPlatform(bindings), choice),
     embeddingPlatform: embeddingPlatform(bindings),
     ...(recoveryPort(bindings) === undefined ? {} : { recovery: recoveryPort(bindings) }),
-    ...(bindings.MYCO_DB === undefined ? {} : { storeMaintenance: d1StoreMaintenance(bindings.MYCO_DB) }),
-    ...(bindings.HARNESS_LAUNCH_MODE === 'record' ? { harnessLaunch: recordingLaunch(bindings) }
+    ...(db === undefined ? {} : { storeMaintenance: d1StoreMaintenance(db) }),
+    ...(bindings.HARNESS_LAUNCH_MODE === 'record' ? { harnessLaunch: recordingLaunch(db) }
       : embeddingRuntime ? { harnessLaunch: embeddingLaunch(bindings, deferred!), harnessTasks: [EMBEDDING_TASK] } : {}),
     ...(bindings.MYCO_ORIGIN === undefined || bindings.MYCO_ORIGIN === '' ? {} : { origin: bindings.MYCO_ORIGIN }),
     ...(fleetOf(bindings.MYCO_FLEET) === null ? {} : { fleet: fleetOf(bindings.MYCO_FLEET)! }),
@@ -270,7 +272,7 @@ export function serverEnvFromBindings(bindings: CloudflareBindings, deferred?: D
     outbound,
     platform: cloudflarePlatform(bindings, embeddingRuntime),
     releaseRetention: 'd1-time-travel',
-    db: bindings.MYCO_DB,
+    db,
     blobs: guardDeploymentBlobWrites(durableR2Bucket(bindings.BUCKET)),
     sourceLimit: bindings.SOURCE_LIMIT,
     tokenLimit: bindings.TOKEN_LIMIT,

@@ -167,7 +167,7 @@ describe('hot event archive due work', () => {
     f.sqlite.run(`UPDATE raw_archive_state SET phase=2 WHERE id=1`);
     sessionOf(f, 'late');
     eventOf(f, 'late-1', 'late', OLD);
-    const db = f.serverEnv.db;
+    const db = f.db;
     let tombstoned = false;
     const env = { ...f.serverEnv, db: { ...db, batch: async (statements: Parameters<typeof db.batch>[0]) => {
       if (!tombstoned && statements.some(statement => (statement as { sql?: string }).sql?.includes('UPDATE raw_event_archive_state'))) {

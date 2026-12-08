@@ -4,6 +4,8 @@ import { read, readSet, write, type Bound } from '../index.js';
 
 export interface AuthRow {
   schema_version: string;
+  /** 1 while an operator holds the maintenance claim that fences every write. */
+  maintenance_claimed: number;
   machine_settings_revision: number | null;
   machine_settings_order: number | null;
   machine_update_order: number | null;
@@ -28,7 +30,7 @@ export interface AuthRow {
 export interface ReplayRow { id: string; member_id: string; lineage_root: string; machine_id: string | null; issued_at: number; successor_id: string; first_used_at: number }
 
 const authentication = read<[digest: string], AuthRow>({ name: 'credentialAuth.authenticate', sql:
-  `SELECT s.value AS schema_version,
+  `SELECT s.value AS schema_version, EXISTS (SELECT 1 FROM schema_meta WHERE key = 'maintenance_claim') AS maintenance_claimed,
                      t.id, t.member_id, t.machine_id, t.expires_at, t.revoked_at,
                      t.lineage_root, t.lineage_started_at, t.predecessor_id, t.first_used_at,
                      t.runtime_label, t.runtime_kind, t.rotates, m.id AS member_live,

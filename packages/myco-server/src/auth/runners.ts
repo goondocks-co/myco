@@ -34,6 +34,7 @@ import { storedRunnerCredentialChoices, parseRunnerCredentialChoices, type Store
 import { SERVER_SCHEMA_VERSION } from '../constants.js';
 import { sha256Hex } from '../hash.js';
 import { SchemaMismatchError } from '../telemetry.js';
+import { fenceOf, refuseWhenFenced } from '../db/meta/write-fence.js';
 import { deploymentIdentity, type AuthorizationSubject } from './authorization.js';
 import { MEMBER_TOKEN_BYTES, MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS } from './tokens.js';
 
@@ -70,7 +71,8 @@ const newId = (prefix: string): string => `${prefix}${toBase64Url(crypto.getRand
 export const runnerWindowOpensAt = (expiresAt: number): number => expiresAt - RUNNER_TOKEN_REFRESH_WINDOW_MS;
 
 /**
- * One read: the schema version, the credential for the digest and its runner. A revoked credential, one of an older
+ * One read: the schema version and the maintenance claim, the credential for the digest and its runner. A version
+ * other than this build's, or a held claim, refuses before any credential decision. A revoked credential, one of an older
  * epoch, and one whose runner is removed never authenticate. A recognized removed runner carries only its removal
  * time. An expired credential authenticates only under `lapsed`, inside the lineage idle bound measured from issue.
  */
@@ -78,6 +80,7 @@ export async function authenticateRunner(db: RelationalStore, digest: string, no
   const row = await runnerAuthRow(db, digest);
   if (!row) throw new SchemaMismatchError(SERVER_SCHEMA_VERSION, null);
   if (row.schema_version !== String(SERVER_SCHEMA_VERSION)) throw new SchemaMismatchError(SERVER_SCHEMA_VERSION, row.schema_version);
+  refuseWhenFenced(fenceOf(row.schema_version, row.maintenance_claimed === 1));
   if (row.id === null || row.runner_id === null || row.epoch === null || row.expires_at === null || row.issued_at === null) return null;
   if (row.state === 'removed') return { state: 'removed', removedAt: row.removed_at };
   if (row.revoked_at !== null || row.state === null || row.credential_epoch !== row.epoch) return null;

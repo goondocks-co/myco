@@ -102,7 +102,7 @@ it('holds a bundle when a claim changes one entry owner before adoption', async 
         VALUES('proj_1',?,'s-claim-race','token','prompt','import',?,?,?,1,?,?)`)
         .run(`e-race-${index}`,payload,digest(`race-${index}`),index,Buffer.byteLength(payload),index);
     }
-    const db=f.serverEnv.db;
+    const db=f.db;
     const disturbed={...f.serverEnv,db:{...db,batch:async (statements:Parameters<typeof db.batch>[0])=>{
       if(statements.some(statement=>(statement as {sql?:string}).sql?.includes('UPDATE events SET'))) {
         f.sqlite.query(`INSERT INTO raw_claims(id,owner_member_id,cutoff_revision,min_revision,created_at,preview)
@@ -328,7 +328,7 @@ it('holds a parsed transcript source throughout an active recovery hold', async 
 it('keeps a parsed segment hot when its prepared receipt loses proof before clear', async () => {
   const f=await heldSegment(Buffer.byteLength('retained source bytes'));
   try {
-    const db=f.serverEnv.db;
+    const db=f.db;
     const disturbed={...f.serverEnv,db:{...db,batch:async (statements:Parameters<typeof db.batch>[0])=>{
       if(statements.some(statement=>(statement as {sql?:string}).sql?.includes("UPDATE raw_archive_refs SET archive_key="))) {
         f.sqlite.query(`DELETE FROM registered_content_proofs WHERE source_kind='receipt'`).run();
@@ -353,7 +353,7 @@ it('refuses a changed source or a source that crosses the raw age boundary befor
         VALUES('proj_1','e-guard','s-guard','token','prompt','import',?,?,1,1,?,1)`)
         .run(payload,digest('guard envelope'),Buffer.byteLength(payload));
       f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-      const db=f.serverEnv.db;
+      const db=f.db;
       const disturbed={...f.serverEnv,db:{...db,batch:async (statements:Parameters<typeof db.batch>[0])=>{
         if(statements.some(statement=>(statement as {sql?:string}).sql?.includes('UPDATE events SET'))) {
           if(mismatch==='content') f.sqlite.query(`UPDATE events SET payload='{"source":"changed"}' WHERE event_id='e-guard'`).run();
@@ -380,7 +380,7 @@ it('keeps inline event bytes when a prepared receipt loses its registered proof 
       VALUES('proj_1','e-receipt','s-receipt','token','prompt','import',?,?,1,1,?,1)`)
       .run(payload,digest('receipt envelope'),Buffer.byteLength(payload));
     f.sqlite.query(`UPDATE raw_archive_state SET phase=2 WHERE id=1`).run();
-    const db=f.serverEnv.db;
+    const db=f.db;
     const disturbed={...f.serverEnv,db:{...db,batch:async (statements:Parameters<typeof db.batch>[0])=>{
       if(statements.some(statement=>(statement as {sql?:string}).sql?.includes('UPDATE events SET'))) {
         f.sqlite.query(`DELETE FROM registered_content_proofs WHERE source_kind='receipt'`).run();
@@ -402,7 +402,7 @@ it('reasserts the learning hold when the document leaves live after segment sele
     publishTranscript(f.sqlite,'tx-held',Buffer.byteLength('retained source bytes'));
     f.sqlite.run("UPDATE session_documents SET last_record_at=1 WHERE session_id='s-held'");
     let changed=false;
-    const db=f.serverEnv.db;
+    const db=f.db;
     const env={...f.serverEnv,db:{...db,batch:async(statements:Parameters<typeof db.batch>[0])=>{
       if(!changed&&statements.some(statement=>(statement as {sql?:string}).sql?.includes('UPDATE raw_archive_refs SET archive_key='))) {
         changed=true;
