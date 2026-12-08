@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { backupCloudflareDeployment, cloudflareRecoveryHoldOf } from '@myco/server/cloudflare-backup.js';
-import { D1_EXPORT_DOWNLOAD_ATTEMPTS, D1_QUERY_ATTEMPTS } from '@myco/server/cloudflare-d1-export.js';
+import { D1_EXPORT_CANCEL_MARGIN_MS, D1_EXPORT_DOWNLOAD_ATTEMPTS, D1_QUERY_ATTEMPTS, D1ExportRecordUnreadable, exportRecordPath } from '@myco/server/cloudflare-d1-export.js';
 import * as cloudflare from '@myco/server/cloudflare.js';
 import { writeDeploymentRecord, type CloudflareFetch, type OperatorObjectTimeouts } from '@myco/server/cloudflare.js';
 import { abandonRecoveryHold, RECOVERY_RETRY, verifyRecoveryBundle, type RecoveryRetryPolicy } from '@myco/server/recovery-bundle.js';
@@ -311,9 +311,18 @@ it('refuses a D1 export under maintenance and reserves the first start after rel
     expect(f.exportCalls()).toEqual([]);
     expect(entry()).toBeNull();
     f.source.sqlite.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
-    f.source.sqlite.run("INSERT INTO schema_meta VALUES ('recovery_export_start', '{\"attempt\":\"another-starter\",\"reserved_at\":0}')");
+    const token = crypto.randomUUID(), reservedAt = Date.now();
+    f.source.sqlite.run("INSERT INTO recovery_holds(token, acquired_at, holder) VALUES (?, ?, 'operator')", [token, reservedAt]);
+    const otherHome = path.join(f.mycoHome, 'other-machine');
+    writeDeploymentRecord(f.record, otherHome);
+    const other = cloudflareRecoveryHoldOf({ accountId: f.record.accountId, mycoHome: otherHome, runner: f.runner });
+    f.source.sqlite.run("INSERT INTO schema_meta VALUES ('recovery_export_start', ?)", [JSON.stringify({ attempt: `operator:${token}:${crypto.randomUUID()}`, reserved_at: reservedAt })]);
+    expect(await other.release(token, 'abandoned')).toMatchObject({ state: 'released' });
     const competing = entry();
-    await expect(f.backup()).rejects.toThrow('Another D1 export start is reserved');
+    expect(competing).toMatchObject({ value: expect.any(String) });
+    const refused = await f.backup().catch((error: Error) => error.message);
+    expect(refused).toContain(`Another D1 export start is reserved by an operator backup since ${new Date(reservedAt).toISOString()}`);
+    expect(refused).toContain(`--token ${token} --abandon from any machine`);
     expect(f.exportCalls()).toEqual([]);
     expect(entry()).toEqual(competing);
     f.source.sqlite.run("DELETE FROM schema_meta WHERE key='recovery_export_start'");
@@ -334,9 +343,37 @@ it('refuses a D1 export under maintenance and reserves the first start after rel
     await expect(f.backup({ destination })).rejects.toThrow('Its reservation stays held');
     expect(f.exports()).toHaveLength(2);
     expect(entry()).toEqual(unanswered);
+    const held = f.source.sqlite.query<{ token: string }, []>("SELECT token FROM recovery_holds WHERE holder = 'operator' AND released_at IS NULL").get()!;
+    expect(await other.release(held.token, 'abandoned')).toMatchObject({ state: 'released' });
     const owner = cloudflareRecoveryHoldOf({ accountId: f.record.accountId, mycoHome: f.mycoHome, runner: f.runner });
+    expect(await owner.inspect(held.token)).toMatchObject({ state: 'released' });
+    expect(entry()).toEqual(unanswered);
     expect((await abandonRecoveryHold(destination, owner)).state).toBe('released');
     expect(entry()).toBeNull();
+  } finally { f.cleanup(); }
+});
+
+it('resumes an operator backup after the unanswered export margin', async () => {
+  const f = fixture();
+  let now = Date.now();
+  const d1Export = { now: () => now, pollMs: 0 };
+  const first = new Date(now + D1_EXPORT_CANCEL_MARGIN_MS).toISOString();
+  try {
+    await expect(f.backup({ d1Export, fetch: async (url, init) => {
+      const answer = await f.fetchObject(url, init);
+      return String(url).endsWith('/export') ? new Response(null, { status: 503 }) : answer;
+    } })).rejects.toThrow(first);
+    await expect(f.backup({ d1Export })).rejects.toThrow(first);
+    const receipt = exportRecordPath(path.join(f.mycoHome, 'server', 'cloudflare'), f.record.databaseId!);
+    const saved = fs.readFileSync(receipt);
+    fs.writeFileSync(receipt, '{');
+    await expect(f.backup({ d1Export })).rejects.toBeInstanceOf(D1ExportRecordUnreadable);
+    fs.writeFileSync(receipt, saved);
+    expect(f.exportCalls()).toEqual([{ bookmark: null }]);
+    now += D1_EXPORT_CANCEL_MARGIN_MS + 1;
+    expect((await f.backup({ d1Export })).status).toBe('complete');
+    expect(f.exports()).toHaveLength(2);
+    expect(f.source.sqlite.query("SELECT value FROM schema_meta WHERE key='recovery_export_start'").get()).toBeNull();
   } finally { f.cleanup(); }
 });
 

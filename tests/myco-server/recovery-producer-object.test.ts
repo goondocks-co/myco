@@ -12,10 +12,10 @@ import { MemberWriteRefused } from '@myco-server-worker/auth/member-write-store.
 import { afterAll, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { RecoveryProducer } from '@myco-server-worker/platform/cloudflare/recovery-producer-object.js';
-import { PRODUCER_LIMITS, PRODUCER_STALL_MS, type RecoveryAdmission } from '@myco-server-worker/core/recovery-producer.js';
+import { exportWaitBoundMs, PRODUCER_LIMITS, PRODUCER_STALL_MS, type RecoveryAdmission } from '@myco-server-worker/core/recovery-producer.js';
 import { settleOpenHold } from '@myco-server-worker/core/recovery-hold.js';
 import { Stalled } from '@myco-server-worker/core/recovery-inventory.js';
-import { acquireRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
+import { acquireRecoveryHold, readRecoveryHold, releaseOperatorHold } from '@myco-server-worker/db/recovery/holds.js';
 import { HOSTED_RECOVERY_CREDENTIAL_NAMES, STAGING_MANIFEST_FILE } from '@myco-server-worker/core/recovery-staging.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -27,9 +27,14 @@ import { handleStartRecoveryExport, handleRecoveryExportStatus } from '@myco-ser
 import { SCHEDULED_BY } from '@myco-server-worker/core/recovery-admission.js';
 import { recoveryAttemptDue, recoveryScheduleOf } from '@myco-server-worker/core/recovery-schedule.js';
 import { newInventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
+import { CLOSED_OPERATOR_EXPORT_BOUND_MS } from '@myco-server-worker/db/recovery/export-start.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import { schemaD1Root } from './helpers/schema-template.js';
 
+const durableValues = new WeakMap<Database, Map<string, unknown>>();
 function storage(sql: Database, signed: { delete?: (key: string) => Promise<boolean> } = {}) {
-  const values = new Map<string, unknown>();
+  const values = durableValues.get(sql) ?? new Map<string, unknown>();
+  durableValues.set(sql, values);
   return {
     sql: {
       exec(query: string, ...bindings: unknown[]) {
@@ -47,6 +52,8 @@ function storage(sql: Database, signed: { delete?: (key: string) => Promise<bool
 
 /** A producer over `sql`, as a fresh instance of the object sees its storage after a restart. */
 interface Doubles {
+  authority?: ReturnType<typeof sqliteEnv>;
+  db?: RelationalStore;
   abort?: () => Promise<void>;
   deleteSigned?: (key: string) => Promise<boolean>;
   deleteStaged?: (key: string) => Promise<void>;
@@ -60,7 +67,7 @@ const RECORDED_CONFIGURATION = {
 };
 
 const authorityStores = new Map<RecoveryProducer, ReturnType<typeof sqliteEnv>>();
-afterAll(() => { for (const fixture of authorityStores.values()) fixture.sqlite.close(); });
+afterAll(() => { for (const fixture of new Set(authorityStores.values())) fixture.sqlite.close(); });
 
 async function forget(producer: RecoveryProducer) {
   const fixture = authorityStores.get(producer)!;
@@ -72,9 +79,9 @@ function producerOver(
   bindings: Record<string, string | undefined> = {},
 ) {
   const ctx = { storage: storage(sql, { delete: doubles.deleteSigned }), waitUntil: (_work: Promise<unknown>) => undefined };
-  const authority = sqliteEnv();
+  const authority = doubles.authority ?? sqliteEnv();
   const env = {
-    MYCO_DB: authority.db,
+    MYCO_DB: doubles.db ?? authority.db,
     MYCO_RECOVERY_ACCOUNT_ID: 'a'.repeat(32), MYCO_RECOVERY_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
     MYCO_RECOVERY_CONFIGURATION: JSON.stringify(RECORDED_CONFIGURATION),
     ...bindings,
@@ -198,11 +205,82 @@ it('fences export starts and staging work, and polls a known export through an u
     lost = true;
     expect(await step()).toMatchObject({ stage: 'export', error: 'provider_unavailable' });
     expect(reserved()).toMatchObject({ value: expect.any(String) });
-    expect(await producer.continue({ ...PRODUCER_LIMITS, exportStaleMs: 0 })).toMatchObject({ stage: 'failed', error: 'export_unanswered' });
+    const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + PRODUCER_LIMITS.exportPollMs + 1);
+    try {
+      expect(await step()).toMatchObject({ stage: 'failed', error: 'export_unanswered' });
+      expect(reserved()).toMatchObject({ value: expect.any(String) });
+      clock.mockReturnValue(Date.now() + PRODUCER_LIMITS.exportStaleMs);
+      expect(await step()).toMatchObject({ stage: 'idle', nextInMs: null });
+    } finally { clock.mockRestore(); }
     expect(asked).toEqual([null, 'bm-1', 'bm-1', null]);
     expect(reserved()).toBeNull();
   } finally { database.mockRestore(); provider.mockRestore(); sql.close(); }
 });
+
+it('ends a contended export start at its persisted deadline and settles its hold', async () => {
+  const sql = new Database(':memory:'), producer = producerOver(sql, []);
+  const authority = authorityStores.get(producer)!;
+  const limits = { ...PRODUCER_LIMITS, exportPollMs: 50, exportStaleMs: 25 };
+  const bound = exportWaitBoundMs(limits), token = 'contended-export', holder = 'producer:41:other-owner';
+  let now = Date.now();
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  const lines: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
+  try {
+    expect(await acquireRecoveryHold(authority.db, token, now)).toBe(true);
+    await producer.admit(admission(token));
+    authority.sqlite.run("INSERT INTO schema_meta VALUES ('maintenance_claim', '{}')");
+    await producer.continue(limits);
+    now += bound * 2;
+    expect(await producer.continue(limits)).toMatchObject({ stage: 'export', progressed: false });
+    authority.sqlite.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
+    authority.sqlite.run("INSERT INTO schema_meta VALUES ('recovery_export_start', ?)", [JSON.stringify({ attempt: holder, reserved_at: now })]);
+    expect(await producer.continue(limits)).toMatchObject({ stage: 'export', nextInMs: bound });
+    now += bound - 1;
+    const restarted = producerOver(sql, [], undefined, { authority });
+    expect(await restarted.continue(limits)).toMatchObject({ stage: 'export', nextInMs: 1 });
+    now += 2;
+    expect(await restarted.continue(limits)).toMatchObject({ stage: 'failed', error: 'export_start_reserved' });
+    expect(lines.map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({ kind: 'recovery_attempt_failed', refusal: 'export_start_reserved', holder }));
+    expect(await settleOpenHold(envOverProducer(restarted), now)).toMatchObject({ state: 'closed', stage: 'failed' });
+    expect((await readRecoveryHold(authority.db, token)).hold?.releasedAt).toBe(now);
+  } finally { clock.mockRestore(); log.mockRestore(); sql.close(); }
+});
+
+it('reclaims only a lapsed reservation from a closed operator hold before starting', async () => {
+  const sql = new Database(':memory:');
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null) } }',
+    compatibilityDate: '2026-08-01', d1Databases: ['MYCO_DB'], resourcePersistencePath: await schemaD1Root(['MYCO_DB']) }));
+  const d1 = await mf.getD1Database('MYCO_DB');
+  const db = d1 as unknown as RelationalStore;
+  const producer = producerOver(sql, [], undefined, { db });
+  const token = crypto.randomUUID(), owner = `operator:${token}:${crypto.randomUUID()}`;
+  const now = Date.now();
+  const reserve = (at: number) => d1.prepare("INSERT OR REPLACE INTO schema_meta VALUES ('recovery_export_start', ?)").bind(JSON.stringify({ attempt: owner, reserved_at: at })).run();
+  const row = () => d1.prepare("SELECT value FROM schema_meta WHERE key='recovery_export_start'").first<string>('value');
+  const expired = now - CLOSED_OPERATOR_EXPORT_BOUND_MS - 60_000;
+  let seen: unknown;
+  const mock = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async () => {
+    seen = JSON.parse((await row())!).attempt;
+    return Response.json({ success: true, result: { success: true, status: 'complete', at_bookmark: 'fixture', result: { signed_url: 'https://signed.fixture/sql' } } });
+  }, { preconnect: fetch.preconnect }));
+  try {
+    expect(await acquireRecoveryHold(db, token, now, 'operator')).toBe(true);
+    await producer.admit(admission('reclaim-export'));
+    await reserve(expired);
+    expect(await producer.continue()).toMatchObject({ stage: 'export', progressed: false });
+    expect(JSON.parse((await row())!).attempt).toBe(owner);
+    expect(await releaseOperatorHold(db, token, now, 'abandoned')).toBe(true);
+    await reserve(now);
+    expect(await producer.continue()).toMatchObject({ stage: 'export', progressed: false });
+    expect(JSON.parse((await row())!).attempt).toBe(owner);
+    expect(seen).toBeUndefined();
+    await reserve(expired);
+    expect(await producer.continue()).toMatchObject({ stage: 'download', progressed: true });
+    expect(seen).toMatch(/^producer:/);
+    expect(await row()).toBeNull();
+  } finally { mock.mockRestore(); sql.close(); await mf.dispose(); }
+}, 30_000);
 
 it('answers an admission replayed with a carried token with its own attempt at every stage and across a restart, staging nothing again', async () => {
   const sql = new Database(':memory:');

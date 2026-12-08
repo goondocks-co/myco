@@ -14,6 +14,11 @@
  * two.
  */
 
+/** How long the operator polls an export, measured from its first request. */
+export const D1_EXPORT_BOUND_MS = 30 * 60_000;
+/** The operator's quiet window after the last request or answer for an export. */
+export const D1_EXPORT_CANCEL_MARGIN_MS = 2 * D1_EXPORT_BOUND_MS;
+
 /** An HTTP status that answers a request which may be answered when sent again. */
 export const transientExportStatus = (status: number): boolean => status === 408 || status === 429 || status >= 500;
 

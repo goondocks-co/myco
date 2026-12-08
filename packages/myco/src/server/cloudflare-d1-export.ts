@@ -38,22 +38,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { readD1ExportAnswer, type D1ExportReading } from '@goondocks/myco-shared/d1-export';
+import { D1_EXPORT_BOUND_MS, D1_EXPORT_CANCEL_MARGIN_MS, readD1ExportAnswer, type D1ExportReading } from '@goondocks/myco-shared/d1-export';
+export { D1_EXPORT_BOUND_MS, D1_EXPORT_CANCEL_MARGIN_MS } from '@goondocks/myco-shared/d1-export';
 import { ObjectReadError, transientApiCode, transientStatus } from './object-read.js';
 import type { CloudflareFetch, OperatorLogin } from './cloudflare.js';
 import { decodeD1Download, fetchD1Download, injectedD1Download, type D1Download, type D1DownloadFetch } from './d1-download.js';
 
-/**
- * How long one export may run, from its first request to its completion. A backup's export takes minutes; this is
- * several times that, so only an export that is not finishing reaches it.
- */
-export const D1_EXPORT_BOUND_MS = 30 * 60_000;
-/**
- * How long after the last answer about an export (or the request that started it) this machine takes it to be no
- * longer running. Twice the bound: an export ends by completing, or by Cloudflare cancelling it once nothing polls it,
- * and either happens well inside the time a polled export is allowed to run, so a record this old names no live export.
- */
-export const D1_EXPORT_CANCEL_MARGIN_MS = 2 * D1_EXPORT_BOUND_MS;
 /** The least time between two polls of one export, so an answer that arrives at once is not asked for again at once. */
 export const D1_EXPORT_POLL_MS = 2_000;
 /**
@@ -261,7 +251,8 @@ export function exportResultPath(recordDir: string, databaseId: string): string 
   return exportRecordPath(recordDir, databaseId).replace(/\.json$/, '.sql');
 }
 
-function readRecord(file: string, marginMs: number): ExportRecord | null {
+/** Read the exporter receipt with the same validation and recovery guidance as the exporter itself. */
+export function readD1ExportRecord(file: string, marginMs = D1_EXPORT_CANCEL_MARGIN_MS): ExportRecord | null {
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf8');
@@ -336,7 +327,7 @@ export const probeD1Export = d1ExportOperation(async (options: D1ExportProbeOpti
     }
     throw new Error(`The backup access check is still running past its budget. No key was stored. ${PROBE_WAIT}`);
   };
-  const held = readRecord(file, D1_EXPORT_CANCEL_MARGIN_MS);
+  const held = readD1ExportRecord(file);
   if (held !== null) {
     if (held.purpose !== 'credential-probe') throw new Error('An earlier database export is still recorded on this machine. No backup access check was started. Run `myco server backup --target cloudflare --to <dir>` with its original backup directory to resume it before rerunning.');
     if (held.bookmark === null) {
@@ -632,7 +623,7 @@ function exporter(context: D1ExportContext) {
 
   /** Resolve the export this machine has recorded, if any; see `settleD1Export`. */
   const settle = async (): Promise<SettledExport | null> => {
-    let recorded = readRecord(file, marginMs);
+    let recorded = readD1ExportRecord(file, marginMs);
     if (recorded === null) return null;
     if (recorded.downloaded === true) {
       // An export that ended with its SQL downloaded runs no longer: its result is taken again while it is recent enough
@@ -728,7 +719,7 @@ function exporter(context: D1ExportContext) {
 
   /** Give up the result this machine holds: the record and the SQL it names. */
   const release = (): void => {
-    if (readRecord(file, marginMs)?.purpose === 'credential-probe') throw new Error('An unfinished backup access check stays recorded until it is settled.');
+    if (readD1ExportRecord(file, marginMs)?.purpose === 'credential-probe') throw new Error('An unfinished backup access check stays recorded until it is settled.');
     fs.rmSync(file, { force: true });
     fs.rmSync(context.output, { force: true });
   };
@@ -785,7 +776,7 @@ export function releaseKeptD1Export(recordDir: string, databaseId: string, holdT
     D1ExportStartBudget.release(recordDir, databaseId, holdToken);
     const file = exportRecordPath(recordDir, databaseId);
     let recorded: ExportRecord | null;
-    try { recorded = readRecord(file, D1_EXPORT_CANCEL_MARGIN_MS); } catch { return; }
+    try { recorded = readD1ExportRecord(file); } catch { return; }
     if (recorded === null || recorded.downloaded !== true || recorded.holdToken !== holdToken) return;
     fs.rmSync(file, { force: true });
     fs.rmSync(exportResultPath(recordDir, databaseId), { force: true });

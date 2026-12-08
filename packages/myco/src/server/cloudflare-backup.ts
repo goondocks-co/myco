@@ -2,7 +2,7 @@ import { FAILED_RESTORE_UPLOAD_SQL } from '@myco-server-worker/db/recovery/resto
 import type { CommandRunner } from './runner.js';
 import fs from 'node:fs';
 import { HOSTED_BACKUP_CONTINUE_NOTICE, HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
-import { D1ExportStartBudget, D1ExportUnsettled, exportD1, exportRecordPath, exportResultPath, queryD1, queryD1Answer, releaseD1Export, releaseKeptD1Export, settleD1Export, type D1ExportContext, type D1ExportOptions } from './cloudflare-d1-export.js';
+import { D1ExportStartBudget, D1ExportUnsettled, exportD1, exportRecordPath, exportResultPath, queryD1, queryD1Answer, readD1ExportRecord, releaseD1Export, releaseKeptD1Export, settleD1Export, type D1ExportContext, type D1ExportOptions } from './cloudflare-d1-export.js';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -13,7 +13,7 @@ import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { renderDeployConfig } from './deploy-config.js';
 import { HOSTED_RECOVERY_CREDENTIAL_NAMES } from '@myco-server-worker/core/recovery-staging.js';
 import { recoveryHoldOf, recoveryHoldSql } from '@myco-server-worker/db/recovery/holds.js';
-import { exportStartReservation, exportStartSql, operatorExportStart, releaseClosedOperatorExportSql } from '@myco-server-worker/db/recovery/export-start.js';
+import { CLOSED_OPERATOR_EXPORT_BOUND_MS, exportStartSql, operatorExportHold, operatorExportStart, releaseClosedOperatorExportSql } from '@myco-server-worker/db/recovery/export-start.js';
 import { recoveryConfigurationOf } from './cloudflare-resources.js';
 import {
   CaptureRefusedBeforeSnapshot, createRecoveryBundle, MissingRecoverySourceObject, recoveryDatabaseHeld, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
@@ -40,35 +40,60 @@ export class ProducerExporting extends CaptureRefusedBeforeSnapshot {
 
 /** The exporter's fsynced receipt is the local authority for asking about a previously sent start. */
 function readOperatorExport(context: D1ExportContext) {
-  const file = exportRecordPath(context.recordDir, context.databaseId);
-  let raw: string;
-  try { raw = fs.readFileSync(file, 'utf8'); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
-  return z.object({ holdToken: z.string().nullish(), bookmark: z.string().nullable(), downloaded: z.boolean().optional() }).parse(JSON.parse(raw));
+  return readD1ExportRecord(exportRecordPath(context.recordDir, context.databaseId), context.marginMs);
 }
 
 const startReceiptSchema = z.object({ hold: z.string().uuid(), id: z.string().uuid(), settled: z.boolean() });
 type OperatorStartReceipt = z.infer<typeof startReceiptSchema>;
-const UNANSWERED_OPERATOR_START = 'This backup’s D1 export had no answer that says whether it started. Its reservation stays held. '
-  + 'Once the export has ended, run myco server recovery-hold --target cloudflare --to <dir> --abandon to close this attempt.';
+const unansweredStart = (error: D1ExportUnsettled): Error =>
+  new Error(`${error.message}. Its reservation stays held until the export can be settled.`, { cause: error });
+
+async function settleOperatorExport(context: D1ExportContext, pending: OperatorStartReceipt | null) {
+  try {
+    return await settleD1Export(context);
+  } catch (error) {
+    if (error instanceof D1ExportUnsettled && pending?.hold === error.record.holdToken) throw unansweredStart(error);
+    throw error;
+  }
+}
 
 function operatorStartReceipt(recordDir: string, databaseId: string) {
   const file = `${exportRecordPath(recordDir, databaseId)}.reservation`;
+  const save = (receipt: OperatorStartReceipt) => atomicWriteFileSync(file, JSON.stringify(receipt), { mode: 0o600, durable: true });
+  const clear = () => fs.rmSync(file, { force: true });
   return {
     existing: () => fs.existsSync(file) ? startReceiptSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : null,
-    save: (receipt: OperatorStartReceipt) => atomicWriteFileSync(file, JSON.stringify(receipt), { mode: 0o600, durable: true }),
-    clear: () => fs.rmSync(file, { force: true }),
+    save,
+    clear,
+    async release(context: D1ExportContext, receipt: OperatorStartReceipt) {
+      save({ ...receipt, settled: true });
+      await queryD1Answer(context, exportStartSql.release, [operatorExportStart(receipt.hold, receipt.id)]);
+      clear();
+    },
   };
 }
 
 async function reserveOperatorExport(context: D1ExportContext, receipt: OperatorStartReceipt): Promise<void> {
   const attempt = operatorExportStart(receipt.hold, receipt.id);
-  const { results } = await queryD1Answer(context, exportStartSql.reserve, [exportStartReservation(attempt, Date.now()), attempt, receipt.hold]);
+  await queryD1Answer(context, exportStartSql.releaseLapsedOperator);
+  const { results } = await queryD1Answer(context, exportStartSql.reserve, [attempt, receipt.hold]);
   if (results.length > 0) return;
-  const [state] = z.array(z.object({ maintenance: z.number() })).parse(await queryD1(context, exportStartSql.refusal));
-  throw new CaptureRefusedBeforeSnapshot(state?.maintenance === 1
-    ? 'A maintenance claim is held. No D1 export was started. Run the backup again after maintenance finishes.'
-    : 'Another D1 export start is reserved or this backup’s recovery hold is closed. No D1 export was started.');
+  const [state] = z.array(z.object({ maintenance: z.number(), reservation: z.string().nullable(),
+    attempt: z.string().nullable(), reserved_at: z.number().nullable() })).parse(await queryD1(context, exportStartSql.refusal));
+  if (state?.maintenance === 1) {
+    throw new CaptureRefusedBeforeSnapshot('A maintenance claim is held. No D1 export was started. Run the backup again after maintenance finishes.');
+  }
+  if (state === undefined || state.reservation === null) {
+    throw new CaptureRefusedBeforeSnapshot('The export reservation changed or this backup’s recovery hold is closed. No D1 export was started.');
+  }
+  const at = state.reserved_at === null ? null : new Date(state.reserved_at);
+  const since = at !== null && Number.isFinite(at.getTime()) ? ` since ${at.toISOString()}` : '';
+  const hold = state.attempt === null ? null : operatorExportHold(state.attempt);
+  const holder = hold !== null ? 'an operator backup' : state.attempt?.startsWith('producer:') === true ? 'the Deployment’s backup producer' : 'an unknown owner';
+  const next = hold === null
+    ? 'Retry after the Deployment’s backup attempt settles.'
+    : `Resume the backup on the holding machine. If it is gone, run myco server recovery-hold --target cloudflare --token ${hold} --abandon from any machine, then retry once the reservation is ${CLOSED_OPERATOR_EXPORT_BOUND_MS / 60_000} minutes old.`;
+  throw new CaptureRefusedBeforeSnapshot(`Another D1 export start is reserved by ${holder}${since}. No D1 export was started. ${next}`);
 }
 
 /**
@@ -90,16 +115,6 @@ function cloudflareRecoveryHold(provider: CloudflareOptions & { databaseName: st
       release_reason: z.string().nullable(), deployment_id: z.string().nullable(), schema_version: z.string().nullable(),
     })).parse(await queryCloudflareDatabase({ ...provider, sql: recoveryHoldSql.reading(token), timeoutMs: D1_STATEMENT_TIMEOUT_MS }));
     const { hold, source } = recoveryHoldOf(token, rows[0] ?? null);
-    if (hold?.holder === 'operator' && hold.releasedAt !== null) {
-      if (reservation.existing()?.hold === token) await withCloudflareOperation(provider.mycoHome, async () => {
-        const receipt = reservation.existing();
-        if (receipt?.hold !== token) return;
-        reservation.save({ ...receipt, settled: true });
-        await runCloudflareStatement({ ...provider, sql: releaseClosedOperatorExportSql(token, receipt.id), timeoutMs: D1_STATEMENT_TIMEOUT_MS });
-        reservation.clear();
-      });
-      releaseKeptD1Export(provider.configDir, databaseId, token);
-    }
     return {
       state: hold === null ? 'absent' : hold.holder !== 'operator' ? 'other-holder' : hold.releasedAt === null ? 'open' : 'released',
       source,
@@ -120,7 +135,17 @@ function cloudflareRecoveryHold(provider: CloudflareOptions & { databaseName: st
     },
     release: (token, reason) => withCloudflareOperation(provider.mycoHome, async () => {
       await runCloudflareStatement({ ...provider, sql: recoveryHoldSql.releaseOperator(token, Date.now(), reason), timeoutMs: D1_STATEMENT_TIMEOUT_MS });
-      return reading(token);
+      const answer = await reading(token);
+      if (answer.state === 'released') {
+        const receipt = reservation.existing();
+        if (receipt?.hold === token) {
+          reservation.save({ ...receipt, settled: true });
+          await runCloudflareStatement({ ...provider, sql: releaseClosedOperatorExportSql(token, receipt.id), timeoutMs: D1_STATEMENT_TIMEOUT_MS });
+          reservation.clear();
+        }
+        releaseKeptD1Export(provider.configDir, databaseId, token);
+      }
+      return answer;
     }),
   };
 }
@@ -189,7 +214,11 @@ export async function backupCloudflareDeployment(
   // A bookmark already held here can be polled even while D1 cannot answer recovery-hold queries.
   if (!recoveryDatabaseHeld(options.destination)) await withCloudflareOperation(options.mycoHome, async () => {
     const recordedExport = readOperatorExport(exportBase);
-    if (recordedExport?.bookmark != null && recordedExport.downloaded !== true) await settleD1Export(exportBase);
+    if (recordedExport !== null && recordedExport.downloaded !== true) {
+      const pending = reservation.existing();
+      await settleOperatorExport(exportBase, pending);
+      if (pending !== null && pending.hold === recordedExport.holdToken) await reservation.release(exportBase, pending);
+    }
   });
   const hold = cloudflareRecoveryHold({ ...options, configDir, configFile: holdConfigFile, databaseName }, record);
   return createRecoveryBundle(options.destination, {
@@ -207,17 +236,9 @@ export async function backupCloudflareDeployment(
       // An export this machine left running pauses the schema read, so it is settled first.
       const prior = readOperatorExport(exportContext);
       let pending = reservation.existing();
-      if (pending !== null && !pending.settled && prior?.holdToken === pending.hold && prior.bookmark === null && prior.downloaded !== true) {
-        throw new Error(UNANSWERED_OPERATOR_START);
-      }
-      const release = async (receipt: OperatorStartReceipt) => {
-        reservation.save({ ...receipt, settled: true });
-        await queryD1Answer(exportContext, exportStartSql.release, [operatorExportStart(receipt.hold, receipt.id)]);
-        reservation.clear();
-      };
-      const settled = await settleD1Export(exportContext);
+      const settled = await settleOperatorExport(exportContext, pending);
       if (pending !== null && (pending.settled || prior !== null || pending.hold !== holdToken)) {
-        await release(pending);
+        await reservation.release(exportContext, pending);
         pending = null;
       }
       // Read after this backup's own hold is open: a producer that opened its hold first is found here.
@@ -238,12 +259,12 @@ export async function backupCloudflareDeployment(
       try {
         await exportD1({ ...exportContext, tables, schema, settled });
       } catch (error) {
-        if (error instanceof D1ExportUnsettled) throw new Error(UNANSWERED_OPERATOR_START, { cause: error });
+        if (error instanceof D1ExportUnsettled) throw unansweredStart(error);
         // A failed start whose export receipt is gone either started nothing or received a terminal answer.
-        if (start !== null && readOperatorExport(exportContext) === null) await release(start);
+        if (start !== null && readOperatorExport(exportContext) === null) await reservation.release(exportContext, start);
         throw error;
       }
-      if (start !== null) await release(start);
+      if (start !== null) await reservation.release(exportContext, start);
       const after = schemaObjects.parse(await read(SCHEMA_QUERY));
       if (JSON.stringify(before) !== JSON.stringify(after)
         || JSON.stringify(record) !== JSON.stringify(readDeploymentRecord(options.mycoHome))) {
