@@ -261,5 +261,9 @@
   "https://github.com/goondocks-co/myco/actions/runs/45652786736",
   "https://github.com/goondocks-co/myco/actions/runs/45494467310",
   "https://github.com/goondocks-co/myco/actions/runs/45489911657",
-  "ci: node duration refresh from test-reports-node-* artifacts of green main runs 45652786736, 45494467310, 45489911657 (17 node shards each). A file's recorded time is its JUnit file-suite time scaled to the phase FINISHED wall time. Caps old weights at 1.5x the slowest recorded time for files measured in every run."
+  "ci: node duration refresh from test-reports-node-* artifacts of green main runs 45652786736, 45494467310, 45489911657 (17 node shards each). A file's recorded time is its JUnit file-suite time scaled to the phase FINISHED wall time. Caps old weights at 1.5x the slowest recorded time for files measured in every run.",
+  "https://github.com/goondocks-co/myco/actions/runs/48142968833",
+  "https://github.com/goondocks-co/myco/actions/runs/47672603351",
+  "https://github.com/goondocks-co/myco/actions/runs/47541558068",
+  "ci: node duration refresh from test-reports-node-* artifacts of green full runs 48142968833, 47672603351, 47541558068 (17 node shards each). A file's recorded time is its JUnit file-suite time scaled to the phase FINISHED wall time. Caps old weights at 1.5x the slowest recorded time for files measured in every run."
 ]

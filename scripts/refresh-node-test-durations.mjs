@@ -1,5 +1,6 @@
-// Download the last N green main CI runs that ran the current node matrix, replace the recorded
-// runs, and merge those times into scripts/test-durations.json.
+// Download the last N green full runs (the nightly) that ran the current node matrix, replace the recorded
+// runs, and merge those times into scripts/test-durations.json. Only a full run measures every file: a main push
+// leaves out the heavy and scale suites, so their weights would never be measured again.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +18,7 @@ function gh(args) {
   return execFileSync('gh', args, { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
 
-const listed = JSON.parse(gh(['run', 'list', '--branch', 'main', '--workflow', 'CI', '--status', 'success', '--limit', '40', '--json', 'databaseId,url,displayTitle']));
+const listed = JSON.parse(gh(['run', 'list', '--branch', 'main', '--workflow', 'nightly.yml', '--status', 'success', '--limit', '40', '--json', 'databaseId,url,displayTitle']));
 const include = testsMatrixInclude(fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8'));
 const nodeSlots = include.filter(entry => entry.kind === 'node').length;
 const chosen = [];
@@ -28,7 +29,7 @@ for (const run of listed) {
   if (nodeArtifacts.length !== nodeSlots) continue;
   chosen.push(run);
 }
-if (chosen.length < count) throw new Error(`found ${chosen.length} green main runs with ${nodeSlots} node shards; need ${count}`);
+if (chosen.length < count) throw new Error(`found ${chosen.length} green full runs with ${nodeSlots} node shards; need ${count}`);
 
 const downloadRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'node-duration-refresh-'));
 try {
@@ -51,7 +52,7 @@ try {
   const policy = canRebaselineNodeDurations(fixture)
     ? 'Caps old weights at 1.5x the slowest recorded time for files measured in every run.'
     : 'Keeps the max of the recorded time and the previous weight.';
-  const sentence = `ci: node duration refresh from test-reports-node-* artifacts of green main runs ${ids} (${nodeSlots} node shards each). A file's recorded time is its JUnit file-suite time scaled to the phase FINISHED wall time. ${policy}`;
+  const sentence = `ci: node duration refresh from test-reports-node-* artifacts of green full runs ${ids} (${nodeSlots} node shards each). A file's recorded time is its JUnit file-suite time scaled to the phase FINISHED wall time. ${policy}`;
   if (!sources.includes(sentence)) sources.push(sentence);
   fs.writeFileSync(provenancePath, `${JSON.stringify(sources, null, 2)}\n`);
   console.log(sentence);

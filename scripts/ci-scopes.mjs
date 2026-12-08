@@ -75,6 +75,7 @@ export const HEAVY_AND_SCALE_SUITES = [
   'tests/server/local-lifecycle-prepare.test.ts',
   'tests/server/local-lifecycle-preserve.test.ts',
   'tests/server/local-recovery.test.ts',
+  'tests/server/local-recovery-choices.test.ts',
   'tests/server/recovery-bundle.test.ts',
   'tests/server/recovery-hold-destination.test.ts',
   'tests/server/recovery-materialize-boundaries.test.ts',
