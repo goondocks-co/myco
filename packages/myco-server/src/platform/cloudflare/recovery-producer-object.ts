@@ -518,9 +518,9 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     const receipt = await storage.get<ExportStartReceipt>(EXPORT_START_RECEIPT);
     if (receipt === undefined) return true;
     const attempt = this.row('id = ?', receipt.id);
-    // A recorded bookmark, a later generation, or terminalization proves this start has settled.
-    if (attempt === null) return false;
-    if (attempt.re_exports === receipt.generation && attempt.bookmark === null && attempt.stage === 'export') return true;
+    // A recorded bookmark, a later generation, or terminalization proves this start has settled. So does an attempt
+    // that is gone: nothing can follow its start, and a reservation kept for it would refuse every later one.
+    if (attempt !== null && attempt.re_exports === receipt.generation && attempt.bookmark === null && attempt.stage === 'export') return true;
     if (!await this.releaseExportStart(receipt)) return false;
     await storage.delete(EXPORT_START_RECEIPT);
     return true;
