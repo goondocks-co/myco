@@ -86,6 +86,9 @@ export interface SymbiontAdapter {
    */
   parseTurns(content: string): TranscriptTurn[];
 
+  /** Whether a transcript record belongs to the registered conversation. */
+  ownsTranscriptRecord?(record: Record<string, unknown>, sessionId: string): boolean;
+
   /** The native tool call key carried by a tool hook. */
   toolCallKeyForHook?(raw: Record<string, unknown>): string | undefined;
 

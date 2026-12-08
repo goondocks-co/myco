@@ -9,8 +9,8 @@ import { assertMemberTranscriptDestination } from './transcript-routing.js';
  *
  * For an agent whose hooks still write its turn rows, the transcript is also
  * read here at Stop for what hooks never delivered — queued and steering
- * prompts, plan-tag plans from assistant turns, images as attachments, and
- * session lineage. An agent the Deployment parses has none of that derived
+ * prompts, plan-tag plans from assistant turns, and images as attachments.
+ * An agent the Deployment parses has none of that derived
  * here: the parse is the one writer of its turns.
  */
 import { canonicalPromptId } from '@goondocks/myco-shared/prompt-identity';
@@ -18,7 +18,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractUserPromptRecordsWithDrops } from '../member/prompt-kind.js';
-import { eventsOwnedBySession, findSessionContinuation } from '../member/session-continuation.js';
 import { deriveTranscriptId } from '../member/transcript-id.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { readTranscriptMeta } from '../hooks/transcript-meta.js';
@@ -121,20 +120,6 @@ export function siblingTranscripts(agent: string, sessionId: string, transcriptP
   }).sort();
 }
 
-/** The predecessor a continuation transcript names, for agents that declare `sessionContinuation`. */
-export function sessionLineage(agent: string, sessionId: string, transcriptPath: string | undefined): { parentSessionId: string; parentReason: string } | null {
-  const declaration = HOOK_CONFIG[agent]?.sessionContinuation;
-  if (!declaration || !transcriptPath) return null;
-  let content: string;
-  try {
-    content = fs.readFileSync(transcriptPath, 'utf-8');
-  } catch {
-    return null;
-  }
-  const found = findSessionContinuation(declaration, sessionId, parseTranscriptLines(content));
-  return found ? { parentSessionId: found.parentId, parentReason: found.reason } : null;
-}
-
 export interface DerivedCapture {
   events: OutboundEvent[];
   /** The last assistant text the parser saw, for a Stop that carried none. */
@@ -155,7 +140,7 @@ export interface DerivedCapture {
  * record still being written is read whole next time rather than dropped as
  * an unparsable fragment. Nothing when no complete line has been added.
  */
-export function unreadTranscriptLines(transcriptPath: string, pointer: TranscriptPointer | undefined): { lines: Array<Record<string, unknown>>; size: number } | null {
+export function unreadTranscriptLines(transcriptPath: string, pointer: TranscriptPointer | undefined, scope: { agent: string; sessionId: string }): { lines: Array<Record<string, unknown>>; size: number } | null {
   try {
     const size = fs.statSync(transcriptPath).size;
     const from = pointer && pointer.path === transcriptPath ? pointer.parsedSize : 0;
@@ -163,7 +148,9 @@ export function unreadTranscriptLines(transcriptPath: string, pointer: Transcrip
     const bytes = readSlice(transcriptPath, from, size - from);
     const lastNewline = bytes.lastIndexOf(0x0a);
     if (lastNewline < 0) return null;
-    return { lines: parseTranscriptLines(bytes.subarray(0, lastNewline + 1).toString('utf-8')), size: from + lastNewline + 1 };
+    const lines = parseTranscriptLines(bytes.subarray(0, lastNewline + 1).toString('utf-8'));
+    const ownsRecord = adapters().getAdapter(scope.agent)?.ownsTranscriptRecord;
+    return { lines: ownsRecord === undefined ? lines : lines.filter(line => ownsRecord(line, scope.sessionId)), size: from + lastNewline + 1 };
   } catch {
     return null;
   }
@@ -195,12 +182,10 @@ export function deriveTranscriptCapture(ctx: EnvelopeContext, transcriptPath: st
   const { agent, sessionId } = ctx;
   const events: OutboundEvent[] = [];
   const lines = parseTranscriptLines(content);
-  const continuation = HOOK_CONFIG[agent]?.sessionContinuation;
-  const owned = continuation ? eventsOwnedBySession(continuation, sessionId, lines) : lines;
   const meta = readTranscriptMeta(transcriptPath) ?? undefined;
 
   // Prompts the hook path did not capture — queued/steering commands, transcript-only prompts.
-  const { records } = extractUserPromptRecordsWithDrops(agent, owned, transcriptPath, meta);
+  const { records } = extractUserPromptRecordsWithDrops(agent, lines, transcriptPath, meta);
   records.forEach((record, position) => {
     const promptId = canonicalPromptId(deriveId, { scheme: 'member-transcript-v1', sessionId, dedupeKey: record.dedupeKey, position });
     if (knownPrompts.has(promptId)) return;

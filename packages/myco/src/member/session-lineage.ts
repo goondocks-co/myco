@@ -1,5 +1,4 @@
 import { MAX_ID_CHARS } from '@goondocks/myco-shared/member-protocol';
-import { sessionLineage } from './transcript.js';
 
 /** OpenTelemetry's environment-variable carrier for W3C Baggage. */
 export const BAGGAGE_ENV = 'BAGGAGE';
@@ -11,13 +10,6 @@ const BAGGAGE_MEMBER = /^[ \t]*([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]*=[ \t]*([\x21\
 
 /** A session id as a launcher can name one: no whitespace or control characters. */
 const SESSION_ID_SHAPE = /^[^\s\p{Cc}]+$/u;
-
-/** A session's two parents as `session.start` carries them: the predecessor a continuation transcript names, and the session that launched it. */
-export interface SessionLineageFacts {
-  parentSessionId?: string;
-  parentReason?: string;
-  launchParentSessionId?: string;
-}
 
 /**
  * The launching conversation named in valid baggage, within the wire bound and distinct from this session.
@@ -39,14 +31,4 @@ export function launchParentSession(sessionId: string, env: NodeJS.ProcessEnv): 
   }
   if (named === undefined || named.length > MAX_ID_CHARS || !SESSION_ID_SHAPE.test(named) || named === sessionId) return undefined;
   return named;
-}
-
-/** The lineage facts of a starting session, each read once from where it is declared: the transcript and the harness environment. */
-export function sessionLineageFacts(agent: string, sessionId: string, transcriptPath: string | undefined, env: NodeJS.ProcessEnv): SessionLineageFacts {
-  const continuation = sessionLineage(agent, sessionId, transcriptPath);
-  return {
-    parentSessionId: continuation?.parentSessionId,
-    parentReason: continuation?.parentReason,
-    launchParentSessionId: launchParentSession(sessionId, env),
-  };
 }

@@ -223,13 +223,14 @@ export class DocumentBatch {
   }
 
   /**
-   * Reads the turn of every prompt these records name that this batch has not resolved yet. A prompt not placed yet
-   * takes its turn through `ancestry`: the turn of its nearest placed ancestor, or the ancestor with no parent.
+   * Reads the turn of the prompt each record refers to and the stored owner of each context prompt. A prompt not
+   * placed yet takes its turn through `ancestry`: its nearest placed ancestor, or the ancestor with no parent.
    */
   async resolve(records: readonly DocRecord[]): Promise<void> {
     const wanted = [...new Set(records.flatMap((record) => {
       const id = record.k === 'prompt' ? record.parent_prompt_id : record.prompt_id;
-      return typeof id === 'string' && !this.resolved.has(id) && !this.turns.has(id) ? [id] : [];
+      const keys = record.k === 'prompt' && record.claim === 'context' ? [record.id, id] : [id];
+      return keys.filter((key): key is string => typeof key === 'string' && !this.resolved.has(key) && !this.turns.has(key));
     }))];
     if (wanted.length === 0) return;
     await this.held(wanted);
@@ -261,9 +262,9 @@ export class DocumentBatch {
   /** The owner of a record: its prompt's turn, or the session for a record no turn holds. */
   private ownerOf(record: DocRecord): string {
     if (record.k === 'prompt') {
+      if (this.turns.has(record.id)) return this.turns.get(record.id) ?? SESSION_OWNER;
       const parent = typeof record.parent_prompt_id === 'string' ? record.parent_prompt_id : null;
-      if (record.claim === 'context' && parent === null) { this.turns.set(record.id, null); return SESSION_OWNER; }
-      const turn = this.turns.has(record.id) ? this.turns.get(record.id)! : parent === null ? record.id : (this.turns.get(parent) ?? null);
+      const turn = parent !== null ? this.turns.get(parent) ?? null : record.claim === 'context' ? null : record.id;
       this.turns.set(record.id, turn);
       return turn ?? SESSION_OWNER;
     }

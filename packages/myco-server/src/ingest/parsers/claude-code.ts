@@ -31,11 +31,11 @@ import { isInstructionOrigin } from '../../read/extraction-origins.js';
  */
 import { toolResultDeclarationOf, toolResultFailed } from '@goondocks/myco-shared/tool-result';
 import { MAIN_THREAD, type ClaudePromptShape, type PromptClaim } from '@goondocks/myco-shared/prompt-identity';
-import { envelopeTagAtStart, evaluatePromptRules, notificationEnvelopes, promptEnvelope, promptNotice } from '@goondocks/myco-shared/capture-rules';
+import { claudeRecordBelongsToSession, envelopeTagAtStart, evaluatePromptRules, notificationEnvelopes, promptEnvelope, promptNotice } from '@goondocks/myco-shared/capture-rules';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import type { WirePromptOrigin } from '@goondocks/myco-shared/member-protocol';
 import {
-  recordedPromptLabel, callForResult, recordId, recordSource, optionalRecordSource, claudeRecordIdFor, parserContinuation, blocksOf, isBlock, lineTime, ownedLines, plansInText, pastedPlansInPrompt, promptIdFor, str, textOf, TOOL_OUTPUT_PREVIEW_CHARS,
+  recordedPromptLabel, callForResult, recordId, recordSource, optionalRecordSource, claudeRecordIdFor, parserContinuation, blocksOf, isBlock, lineTime, plansInText, pastedPlansInPrompt, promptIdFor, str, textOf, TOOL_OUTPUT_PREVIEW_CHARS,
   type ReplyPart, type DerivedEvent, type ParsedLine, type ParserInput, type TranscriptParser,
 } from './index.js';
 
@@ -158,6 +158,7 @@ function v2Disposition(v: Record<string, unknown>, text: string, input: ParserIn
 async function v2ClaimKeys(lines: readonly ParsedLine[], sessionId: string): Promise<ReadonlyMap<string, string>> {
   const keys = new Map<string, string>();
   for (const { value } of lines) {
+    if (!claudeRecordBelongsToSession(value, sessionId)) continue;
     const key = str(value.promptId);
     if (str(value.type) !== 'user' || key === undefined || keys.has(key) || value.isSidechain === true || str(value.agentId) !== undefined) continue;
     keys.set(key, await claudeRecordIdFor(sessionId, { owner: key }));
@@ -170,15 +171,13 @@ export const claudeCodeParser: TranscriptParser = {
   fidelity: 'full',
   schemes: ['claude-v1', 'claude-v2'],
   planTags: ['ultraplan'],
-  continuation: { parentSessionIdPath: 'session_id', markerPaths: ['isCompactSummary'] },
 
   async claimKeys(lines, scheme, sessionId) {
     return scheme === 'claude-v2' ? v2ClaimKeys(lines, sessionId) : new Map();
   },
 
   async parse(input: ParserInput): Promise<DerivedEvent[]> {
-    const { lines: all, sessionId, now, openPromptId } = input;
-    const lines = ownedLines(all, sessionId, claudeCodeParser.continuation);
+    const { lines, sessionId, now, openPromptId } = input;
     const events: DerivedEvent[] = [];
     const continuation = parserContinuation(input);
     const pending = continuation.pending;
@@ -219,7 +218,12 @@ export const claudeCodeParser: TranscriptParser = {
       }
     };
 
-    for (const { value, offset, undatedAt } of lines) {
+    for (const line of lines) {
+      const { value, offset, undatedAt } = line;
+      if (!claudeRecordBelongsToSession(value, sessionId)) {
+        input.onForeignSessionRecord?.(line);
+        continue;
+      }
       const createdAt = lineTime(value, now, undatedAt);
       const type = str(value.type);
       const message = isBlock(value.message) ? value.message : undefined;

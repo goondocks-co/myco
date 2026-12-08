@@ -1,0 +1,5 @@
+{"type":"user","uuid":"orchard","promptId":"orchard","promptSource":"typed","message":{"content":"Read orchard"},"session_id":"s-parity","sessionId":"s-parity"}
+{"type":"assistant","uuid":"call-orchard","message":{"content":[{"type":"tool_use","id":"tool-orchard","name":"Read","input":{"file_path":"orchard.txt"}}]},"session_id":"s-parity","sessionId":"s-parity"}
+{"type":"user","uuid":"result-orchard","message":{"content":[{"type":"tool_result","tool_use_id":"tool-orchard","content":"orchard"}]},"session_id":"s-parity","sessionId":"s-parity"}
+{"type":"assistant","uuid":"reply-orchard","message":{"content":[{"type":"text","text":"Finished orchard"}]},"session_id":"s-parity","sessionId":"s-parity"}
+{"type":"user","uuid":"compact-orchard","isCompactSummary":true,"message":{"content":"Summary orchard"},"session_id":"s-parity","sessionId":"s-parity"}

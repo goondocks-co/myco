@@ -51,8 +51,8 @@ afterEach(() => { process.env.MYCO_HOME = savedHome; });
 describe('claude-v2 dispositions over every fixture record', () => {
   for (const [file, groups] of Object.entries(EXPECTED)) {
     it(`gives every record of ${file} the disposition the contract names, and none an undefined kind, origin or claim`, async () => {
-      // The samples are not transcripts: a record's predecessor session (`session_id`) is not this one's to judge.
-      const all = records(file).map(({ session_id: _predecessor, ...value }) => value);
+      // Each sample is read under the test session's conversation id.
+      const all = records(file).map(value => ({ ...value, sessionId: SESSION }));
       for (const group of groups) {
         const values = all.slice(group.lines[0] - 1, group.lines[1]);
         const lines = linesOf(values);
@@ -166,7 +166,7 @@ describe('claude-v2 ownership', () => {
     const all = records('unknown-siblings.jsonl');
     const [a, b] = [all[148]!, all[152]!];
     expect([a.uuid === b.uuid, a.agentId !== b.agentId, a.sessionId === b.sessionId]).toEqual([true, true, true]);
-    const ids = async (values: Record<string, unknown>[]) => (await parse(values, { role: 'subagent' }))
+    const ids = async (values: Record<string, unknown>[]) => (await parse(values, { role: 'subagent', sessionId: String(a.sessionId) }))
       .filter((e) => e.kind === 'prompt').map((e) => [e.payload.promptId, e.payload.sourceThread]);
     const one = await ids([a]);
     const two = await ids([b]);

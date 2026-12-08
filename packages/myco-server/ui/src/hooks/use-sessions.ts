@@ -190,6 +190,7 @@ export interface TranscriptRecord {
   fidelity: string | null;
   parseError: string | null;
   parseFailedAt: number | null;
+  parseWarning?: { branch: string; offset: number };
   segments: TranscriptSegment[];
   segmentsCursor: string | null;
 }

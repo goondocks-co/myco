@@ -1,5 +1,4 @@
-import { readFixtureRecords } from '../myco-server/helpers/fixtures.js';
-import { publishFixtureDocuments } from '../myco-server/helpers/fixtures.js';
+import { publishFixtureDocuments, readFixtureRecords } from '../myco-server/helpers/fixtures.js';
 /**
  * The gate #1147 opened and #1155 closes: one transcript, one writer.
  *
@@ -32,6 +31,7 @@ import { canonicalRecordId } from '@goondocks/myco-shared/record-identity';
 import { uuidv5 } from '@myco-server-worker/hash.js';
 import { memberRig, tempMycoHome, type MemberRig } from '../member/helpers/server.js';
 import { registerTestMember, recordingFetch, runHook } from '../member/helpers/hooks.js';
+import { listTranscripts } from '@myco-server-worker/read/transcript.js';
 
 const SESSION = 's-parity';
 
@@ -142,19 +142,24 @@ describe('retained-hook replay reproduces the parity rows', () => {
   });
 });
 
-describe('retained-hook replay under a compaction continuation', () => {
-  it('derives only the continued session\'s own prompts, each once', async () => {
-    const continued = fs.readFileSync(path.join(import.meta.dir, '..', 'fixtures', 'claude-compact-continuation.jsonl'), 'utf8');
-    const lines = continued.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
-    // The fixture names its own session; the hooks are driven against that id.
-    const sessionId = (lines.find((l) => typeof l.sessionId === 'string' && l.type === 'user')?.sessionId as string | undefined)
-      ?? (lines.at(-1)?.sessionId as string);
-    await replay(onDisk(continued, sessionId), sessionId, 'x');
-    const texts = (await readFixtureRecords(rig.env.serverEnv,'proj_1',sessionId)).filter(record=>record.k==='prompt').map(record=>String(record.text)).sort();
-    expect(texts.length).toBeGreaterThan(0);
-    expect(new Set(texts).size).toBe(texts.length);
-    // The continued session is the one registered; the predecessor it names is carried as lineage, not re-derived.
-    expect((rig.env.sqlite.query(`SELECT parent_session_id, parent_reason FROM sessions WHERE session_id = ?`).get(sessionId) as { parent_session_id: string | null; parent_reason: string | null }))
-      .toEqual({ parent_session_id: 'old-session-id', parent_reason: 'compact continuation' });
-  });
+it('publishes the same Claude Code session across compaction and a writer id change on resume', async () => {
+  const first = fs.readFileSync(new URL('../fixtures/claude-resume-before.jsonl', import.meta.url), 'utf8');
+  const resumed = fs.readFileSync(new URL('../fixtures/claude-resume-after.jsonl', import.meta.url), 'utf8');
+  const file = onDisk(first);
+  await replay(file, SESSION, 'Read orchard');
+  fs.appendFileSync(file, resumed);
+  await replay(file, SESSION, 'Read garden');
+  const records = await readFixtureRecords(rig.env.serverEnv, 'proj_1', SESSION);
+  const prompts = records.filter(row => row.k === 'prompt' && row.prompt_kind === 'user_prompt');
+  expect(prompts.map(row => row.text).sort()).toEqual(['Read garden', 'Read meadow', 'Read orchard']);
+  expect(records.filter(row => row.prompt_kind === 'compact_summary').map(row => row.text).sort()).toEqual(['Summary garden', 'Summary meadow', 'Summary orchard']);
+  for (const prompt of prompts) {
+    expect(records.filter(row => row.k === 'tool' && row.prompt_id === prompt.id).map(row => row.output_preview)).toEqual([String(prompt.text).slice(5)]);
+    expect(records.filter(row => row.k === 'reply' && row.prompt_id === prompt.id).map(row => row.text)).toEqual([`Finished ${String(prompt.text).slice(5)}`]);
+  }
+  expect(await listTranscripts(rig.env.db, { projectId: 'proj_1' }, SESSION, { limit: 1 })).toMatchObject([
+    { parsedOffset: fs.statSync(file).size, parseError: null, parseWarning: { branch: 'foreign_session_record', offset: Buffer.byteLength(first) + resumed.indexOf('{"type":"user","uuid":"foreign"') } },
+  ]);
+  expect(await rows('sessions', ['parent_session_id', 'parent_reason'], 'session_id'))
+    .toEqual([{ parent_session_id: null, parent_reason: null }]);
 });

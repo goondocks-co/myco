@@ -2,6 +2,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { readSet, rows } from '../db/index.js';
 import { archivedSegmentsPage, heldByIdentity, heldBySessionPage, hotSegmentsPage, sessionsHoldingTranscript, transcriptsOfRole, type TranscriptPageRow } from '../db/transcripts/reads.js';
 import { binaryOrder,clampLimit,decodeCursor,encodeCursor,page,type Page,type ReadScope } from './scope.js';
+import { parseDiagnostic, type ParseDiagnostic } from '../content/transcript-diagnostic.js';
 
 export interface TranscriptRow {
   transcriptId: string;
@@ -22,6 +23,7 @@ export interface TranscriptRow {
   /** The classifier of the failure that stopped this transcript's parse, or null while it is healthy. */
   parseError: string | null;
   parseFailedAt: number | null;
+  parseWarning?: ParseDiagnostic;
 }
 
 /** What an import needs to know about a transcript this Project holds: where to resume it, and what its head says it is. */
@@ -94,6 +96,7 @@ function toTranscript(row: TranscriptPageRow): TranscriptRow {
     fidelity: row.fidelity,
     parseError: row.parse_error,
     parseFailedAt: row.parse_failed_at,
+    ...(row.parse_warning === null ? {} : { parseWarning: parseDiagnostic(JSON.parse(row.parse_warning)) }),
   };
 }
 

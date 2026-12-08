@@ -490,16 +490,6 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
         "retention": "harness"
       },
       "subagentTranscripts": "{sessionId}/subagents/*.jsonl",
-      "sessionContinuation": {
-        "parentSessionIdPath": "session_id",
-        "defaultReason": "fork",
-        "markers": [
-          {
-            "recordFlagPath": "isCompactSummary",
-            "reason": "compact continuation"
-          }
-        ]
-      },
       "compactionStart": {
         "field": "source",
         "equals": "compact"

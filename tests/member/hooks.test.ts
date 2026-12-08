@@ -325,7 +325,8 @@ describe('member hooks through the worker: claude-code, transcript-first', () =>
     fs.writeFileSync(tx, JSON.stringify({ type: 'user', uuid: 'u1', promptId: 'p1', message: { role: 'user', content: 'delegate' } }) + '\n');
     const sibling = path.join(dir, session, 'subagents', 'agent-abc.jsonl');
     fs.mkdirSync(path.dirname(sibling), { recursive: true });
-    fs.writeFileSync(sibling, fs.readFileSync(path.join(FIXTURES, 'claude-parse-subagent.jsonl')));
+    const fixture = fs.readFileSync(path.join(FIXTURES, 'claude-parse-subagent.jsonl'), 'utf8');
+    fs.writeFileSync(sibling, fixture.replaceAll('"sessionId": "s1"', `"sessionId": ${JSON.stringify(session)}`));
     await run('session-start', { transcript_path: tx, cwd: '/work/repo' });
     await run('stop', { transcript_path: tx, last_assistant_message: '' });
     const transcripts = rig.env.sqlite.query('SELECT role, origin_path, size FROM transcripts ORDER BY role').all() as Array<{ role: string; origin_path: string; size: number }>;
