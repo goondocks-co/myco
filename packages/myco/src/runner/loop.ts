@@ -181,7 +181,7 @@ type Requester = Pick<WorkerOptions, 'serverUrl' | 'token' | 'renew' | 'fetchImp
 export type WorkerAnswer =
   | { kind: 'answered'; body: Record<string, unknown>; accounting: boolean; executionProfile: boolean; profileOutcome: boolean; modelCatalog: boolean; steps: boolean; repositoryFailure?: 1 | 2; harnessStop?: boolean }
   | { kind: 'refused'; code: string; detail: string }
-  | { kind: 'unreachable'; detail: string };
+  | { kind: 'unreachable'; detail: string; retryAfterMs?: number };
 
 /** The credential to present now: the one given, or the one the membership holds at this moment. */
 const credentialOf = (options: Requester): string | null =>
@@ -345,7 +345,7 @@ async function postAs(options: Requester, token: string, path: string, body: unk
       // 5xx, a timeout, a dead socket — is transient and keeps the worker.
       return outcome.status === 200
         ? { kind: 'refused', code: 'malformed_answer', detail: outcome.detail }
-        : { kind: 'unreachable', detail: outcome.detail };
+        : { kind: 'unreachable', detail: outcome.detail, ...(outcome.retryAfterMs === undefined ? {} : { retryAfterMs: outcome.retryAfterMs }) };
     case 'slow':
       return { kind: 'unreachable', detail: outcome.detail };
     default:
@@ -356,6 +356,14 @@ async function postAs(options: Requester, token: string, path: string, body: unk
 /** What the Deployment said, when it said a positive number; the fallback otherwise. */
 function waitOf(told: unknown, fallback: number): number {
   return typeof told === 'number' && Number.isFinite(told) && told > 0 ? Math.min(told, RUNNER_REQUEST_TIMEOUT_MS) : fallback;
+}
+
+/** The longest `Retry-After` a worker keeps; a Deployment asking for longer is asked again after this. */
+const RETRY_AFTER_MAX_MS = 5 * 60_000;
+
+/** The wait before asking again after an unavailable answer: `fallback`, or the Deployment's `Retry-After` where it asks for longer, to `RETRY_AFTER_MAX_MS`. */
+function retryWaitOf(answer: Extract<WorkerAnswer, { kind: 'unreachable' }>, fallback: number): number {
+  return answer.retryAfterMs === undefined ? fallback : Math.max(fallback, Math.min(answer.retryAfterMs, RETRY_AFTER_MAX_MS));
 }
 
 /**
@@ -1090,7 +1098,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
         }
         if (compatibility.kind === 'unreachable') {
           if (!unreachable && !options.signal.aborted) { unreachable = true; options.log(`cannot reach ${options.serverUrl}: ${compatibility.detail}; still polling`); }
-          await pause(options.pollIdleMs);
+          await pause(retryWaitOf(compatibility, options.pollIdleMs));
           continue;
         }
         if (!await admitIdentity(compatibility.body)) {
@@ -1155,7 +1163,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
         // outage would otherwise fill a log with one line per poll, and the
         // recovery — the line that says claiming resumed — would be lost in it.
         if (!unreachable && !options.signal.aborted) { unreachable = true; options.log(`cannot reach ${options.serverUrl}: ${answer.detail}; still polling`); }
-        await pause(options.pollIdleMs);
+        await pause(retryWaitOf(answer, options.pollIdleMs));
         continue;
       }
       const acknowledgedAt = (options.clock ?? Date.now)();
@@ -1220,18 +1228,16 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
           const accounting: WorkerExecutionAccounting | { attemptId?: string; usage?: WorkerUsage | null } = run.attemptId === undefined ? {} : answer.accounting ? {
             attemptId: run.attemptId, usage: outcome.usage ?? null, accountingVersion: WORKER_ACCOUNTING_VERSION, identity: answer.profileOutcome ? outcome.identity : withoutProfileOutcome(outcome.identity),
           } : { attemptId: run.attemptId, usage: outcome.usage == null ? null : legacyUsage as WorkerUsage };
-          const ended = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, '/worker/end', { projectId: run.projectId, runId: run.id, status: outcome.status, error: outcome.error,
+          const ended = await reportEnd(run, lease, new SerializedBody(JSON.stringify({ projectId: run.projectId, runId: run.id, status: outcome.status, error: outcome.error,
             ...accounting,
             ...(answer.harnessStop && outcome.harnessStop !== undefined ? { harnessStop: parseHarnessStop(outcome.harnessStop) } : {}),
             ...(answer.repositoryFailure && outcome.repositoryFailure !== undefined ? { repositoryFailure: repositoryFailureForVersion(parseRepositoryFailure(outcome.repositoryFailure)!, answer.repositoryFailure) } : {}),
             ...(answer.profileOutcome && outcome.refusal !== undefined ? { refusal: outcome.refusal } : {}),
-          }));
+          })));
           if (ended.kind === 'refused') {
             if (ended !== RUNNER_REMOVAL) options.log(`the Deployment refused the outcome of ${run.id}: ${ended.code}`);
             return { driven, refused: ended.code };
           }
-          // The Deployment's sweep settles runs whose terminal request did not arrive.
-          if (ended.kind === 'unreachable') options.log(`could not report the outcome of ${run.id}: ${ended.detail}`);
           // The Deployment records the task's close evidence independently of the harness outcome.
           if (ended.kind === 'answered' && ended.body.ended === false) {
             options.log(`the Deployment did not record the outcome of ${run.id}: ${typeof ended.body.reason === 'string' ? ended.body.reason : 'no reason given'}`);
@@ -1250,6 +1256,34 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       if (options.once === true) return { driven, refused: null };
     }
     return { driven, refused: null };
+  }
+
+  /**
+   * Send one attempt's terminal report, the same bytes each time, until the Deployment answers or refuses it. An
+   * unavailable Deployment is asked again after its `Retry-After`, or after a wait doubling from the idle poll to the
+   * request cadence, for as long as the attempt's lease stands on this machine's clock and is not lost. Past that the
+   * Deployment can no longer accept the report, and its sweep settles the run. A report not answered within the
+   * request cadence is not sent again: the Deployment may hold it already. The loop claims nothing meanwhile.
+   */
+  async function reportEnd(run: ClaimedRun, lease: AttemptLease, report: SerializedBody): Promise<WorkerAnswer> {
+    const firstWait = Math.max(options.pollIdleMs, 1);
+    for (let attempt = 0; ; attempt += 1) {
+      const signal = within(options.signal, requestMs);
+      const ended = await noticing(requestMs, () => post({ ...options, signal }, '/worker/end', report));
+      if (ended.kind !== 'unreachable') return ended;
+      if (signal.aborted) {
+        options.log(`could not report the outcome of ${run.id}: ${ended.detail}; ${options.signal.aborted ? 'the worker is stopping' : `no answer within ${requestMs} ms, and the Deployment may hold it`}; the Deployment settles the run`);
+        return ended;
+      }
+      if (attempt === 0) options.log(`could not report the outcome of ${run.id}: ${ended.detail}; retrying while its lease stands`);
+      const delay = retryWaitOf(ended, Math.min(firstWait * 2 ** Math.min(attempt, 16), Math.max(requestMs, firstWait)));
+      if (!options.signal.aborted && !lease.lost) await pause(Math.max(0, Math.min(delay, lease.deadline - clock())), lease.signal);
+      const stopped = options.signal.aborted ? 'the worker is stopping' : lease.lost ? 'its lease was lost' : clock() >= lease.deadline ? 'its lease lapsed' : null;
+      if (stopped !== null) {
+        options.log(`gave up reporting the outcome of ${run.id}: ${stopped} before the Deployment took the report; the Deployment settles the run`);
+        return ended;
+      }
+    }
   }
 }
 
