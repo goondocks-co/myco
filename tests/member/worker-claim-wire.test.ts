@@ -40,7 +40,7 @@ import { PROFILE_STUB_DETECTED, PROFILE_STUB_HARNESS, STUB_PROFILE, stubProfileH
 import { MODEL_CATALOG_FEATURE } from '@goondocks/myco-shared/execution-profile';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
 import { withRunMcp } from '../helpers/run-mcp-fetch.ts';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { SERVER_SCHEMA_VERSION, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
 
 const NOW = 1_800_000_000_000;
 const PROJECT_ID = 'proj_1';
@@ -56,11 +56,11 @@ async function rig(before: (path: string, n: number) => Response | null = () => 
   // a deployed Worker reads is supplied here instead of stamped on the worker's
   // own requests: nothing a worker sends is invented by this fixture.
   const server = createServer({ now: () => Date.now(), sourceOf: () => '1.2.3.4', fetchImpl: (input, init) => fetch(input, init) });
-  const sent: Array<{ path: string; protocol: string | null }> = [];
+  const sent: Array<{ path: string; protocol: string | null; body: string }> = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(typeof input === 'string' || input instanceof URL ? String(input) : input.url, init);
     const path = new URL(request.url).pathname;
-    sent.push({ path, protocol: request.headers.get('x-myco-protocol') });
+    sent.push({ path, protocol: request.headers.get('x-myco-protocol'), body: await request.clone().text() });
     // A fault standing in front of the Deployment, answered before it: the
     // Deployment itself is still the thing every other request reaches.
     return before(path, sent.filter((s) => s.path === path).length) ?? await server.handleRequest(request, e.serverEnv);
@@ -84,7 +84,7 @@ async function rig(before: (path: string, n: number) => Response | null = () => 
   /** Attach a worker, bounded by this test's own signal, and answer what it did with the lines it logged. */
   const attach = async (
     token: string,
-    opts: { once?: boolean; stopping?: AbortController; only?: string; clock?: () => number } = {},
+    opts: { once?: boolean; stopping?: AbortController; only?: string; clock?: () => number; wait?: (ms: number) => Promise<void> } = {},
   ): Promise<WorkerOutcome & { lines: string[] }> => {
     const lines: string[] = [];
     const stopping = opts.stopping ?? new AbortController();
@@ -104,7 +104,7 @@ async function rig(before: (path: string, n: number) => Response | null = () => 
         log: (line) => { lines.push(line); },
         fetchImpl,
         signal: stopping.signal,
-        clock: opts.clock,
+        clock: opts.clock, wait: opts.wait,
       }));
       return { ...outcome, lines };
     } finally {
@@ -113,6 +113,20 @@ async function rig(before: (path: string, n: number) => Response | null = () => 
     }
   };
   return { e, member, queueRun, runRow, attach, sent };
+}
+
+/** A worker clock that moves only when the worker waits, by exactly what it waits. */
+const fakeTime = (now = Date.now(), waits: number[] = []) => ({ waits, clock: () => now, wait: async (ms: number) => { waits.push(ms); now += ms; } });
+const unavailableFor = (seconds: number) => Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': String(seconds) } });
+
+/** One queued run driven to its end, each `/worker/end` answered by `fault` where it answers, and the end bodies sent. */
+async function endFaulted(id: string, fault: (n: number) => Response | null) {
+  expect(stubProfileHarness()).toEqual(PROFILE_STUB_DETECTED);
+  const time = fakeTime();
+  const r = await rig((path, n) => path === '/worker/end' ? fault(n) : null);
+  r.queueRun(id);
+  const attached = await r.attach(await r.member('mem_admin', 'admin'), time);
+  return { r, time, attached, ends: r.sent.filter((s) => s.path === '/worker/end').map((s) => s.body) };
 }
 
 /** A failure that names what the worker did and said, so a stalled attachment is readable without a rerun. */
@@ -327,13 +341,14 @@ describe('a worker on the real claim wire', () => {
     // shape a restart has, and it must not end an attachment: the worker that
     // treated it as a refusal would detach from a Deployment that was about to
     // serve it. Only the first claim is faulted; the Deployment answers the rest.
-    const r = await rig((path, n) => (path === '/worker/claim' && n === 1
-      ? Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': '0' } })
-      : null));
+    // The worker waits out the retry-after before it asks again: its clock moves only when it waits.
+    const time = fakeTime();
+    const r = await rig((path, n) => path === '/worker/claim' && n === 1 ? unavailableFor(60) : null);
     const admin = await r.member('mem_admin', 'admin');
     r.queueRun('run_after_503');
 
-    const attached = await r.attach(admin);
+    const attached = await r.attach(admin, time);
+    expect(time.waits).toEqual([60_000]);
     const paths = r.sent.map((s) => s.path);
     if (attached.driven !== 1 || attached.refused !== null) throw new Error(reportOf('a 503 ended the attachment', attached, paths));
     expect(r.runRow('run_after_503')).toEqual({ status: 'failed', harness: PROFILE_STUB_HARNESS, error: RUN_CLOSE_ERROR });
@@ -341,6 +356,22 @@ describe('a worker on the real claim wire', () => {
     expect(paths.filter((path) => path !== '/worker/models')).toEqual(['/members/status', '/worker/claim', '/members/status', '/worker/claim', '/worker/end', '/worker/steps']);
     expect(attached.lines.filter((l) => l.includes('cannot reach'))).toHaveLength(1);
     expect(attached.lines.filter((l) => l.includes('again'))).toHaveLength(1);
+  }, 30_000);
+
+  it('keeps a finished run\'s report across 503s and sends the same report until the Deployment takes it', async () => {
+    const { r, time, attached, ends } = await endFaulted('run_kept', (n) => n <= 2 ? unavailableFor(5) : null);
+    expect({ ends: ends.length, bodies: new Set(ends).size, waits: time.waits }).toEqual({ ends: 3, bodies: 1, waits: [5_000, 5_000] });
+    expect({ row: r.runRow('run_kept'), said: attached.lines.filter((l) => l.startsWith('reported run_kept')) }).toEqual({ row: { status: 'failed', harness: PROFILE_STUB_HARNESS, error: RUN_CLOSE_ERROR }, said: ['reported run_kept as completed; the Deployment recorded it failed'] });
+  }, 30_000);
+
+  it('stops retrying a report once the run\'s lease has lapsed, and says so', async () => {
+    const { r, attached, ends } = await endFaulted('run_lapsed', () => unavailableFor(30));
+    expect({ ends: ends.length, gaveUp: attached.lines.some((l) => l.startsWith('gave up reporting the outcome of run_lapsed: its lease lapsed')), row: r.runRow('run_lapsed')?.status }).toEqual({ ends: Math.ceil(WORKER_LEASE_MS / 30_000), gaveUp: true, row: 'running' });
+  }, 30_000);
+
+  it('does not retry a report the Deployment refuses', async () => {
+    const refused = await endFaulted('run_refused_end', () => Response.json({ persisted: false, code: 'parse', reason: 'fixture refusal' }));
+    expect({ ends: refused.ends.length, refused: refused.attached.refused }).toEqual({ ends: 1, refused: 'parse' });
   }, 30_000);
 
   it('says what a claim answered when it answers nothing, so an unrunnable queue is not silence', async () => {
