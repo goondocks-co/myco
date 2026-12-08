@@ -10,10 +10,15 @@ import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js'
 import { startBunWake } from '@myco-server-worker/platform/bun/wake.js';
 import { cloudflareVectorStore } from '@myco-server-worker/platform/cloudflare/vectors.js';
 import { cloudflareEmbeddingProvider, EMBEDDING_MODEL } from '@myco-server-worker/platform/cloudflare/embedding.js';
+import { cloudflareEmbeddingLaunch } from '@myco-server-worker/platform/cloudflare/embedding-runtime.js';
+import { runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
+import { dispatchEmbeddingWork } from '@myco-server-worker/core/embedding/jobs.js';
+import { staleAfter } from '@myco-server-worker/core/run-deadline.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
 import { MAINTENANCE_CLAIM_KEY } from '@myco-server-worker/db/meta/write-fence.js';
 import * as telemetry from '@myco-server-worker/telemetry.js';
 import { seededSqlite } from './helpers/d1.js';
-import { sqliteEnv } from './helpers/fixtures.js';
+import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { indexFixture } from './helpers/vector-index.js';
 
 const CLAIM = JSON.stringify({ owner: 'tok_fixture', operation: 'update', claimed_at: 1 });
@@ -57,4 +62,50 @@ it('the self-hosted wake loop starts nothing while fenced, and launches once rel
   await wakeUntil(() => d.launched.length > 0);
   expect({ runs: d.runs(), launched: d.launched.length }).toEqual({ runs: 1, launched: 1 });
   sqlite.close();
+});
+
+it('settles a hosted embedding run interrupted by maintenance and dispatches the work again', async () => {
+  const f = sqliteEnv(), d = withBacklog(f.serverEnv, f.sqlite);
+  const entered = Promise.withResolvers<void>(), answerReady = Promise.withResolvers<void>();
+  const work: Promise<void>[] = [], closeAnswers: number[] = [];
+  let calls = 0, now = Date.now();
+  const pipeline = createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: fetch });
+  const env: ServerEnv = {
+    ...d.env,
+    embeddingProvider: async () => cloudflareEmbeddingProvider({ run: async () => {
+      if (++calls === 1) { entered.resolve(); await answerReady.promise; }
+      return { data: [[1, 0]] };
+    } }, { model: EMBEDDING_MODEL, modelKey: JSON.stringify(['cloudflare', EMBEDDING_MODEL]) }),
+    harnessLaunch: cloudflareEmbeddingLaunch(d.env.origin!, pending => { work.push(pending); }, {
+      lifetime: 'clock',
+      fetcher: async (url, init) => {
+        const answer = await pipeline.handleRequest(new Request(url, init), env);
+        if (url.endsWith('/runs/update')) closeAnswers.push(answer.status);
+        return answer;
+      },
+    }),
+  };
+  const runs = () => f.sqlite.query<{ status: string; started_at: number; run_context: string; leased_runner_id: string | null }, []>(
+    "SELECT status, started_at, run_context, leased_runner_id FROM agent_runs WHERE task='embedding-reconcile' ORDER BY started_at",
+  ).all();
+  try {
+    turnOnGatedCapabilities(f.sqlite);
+    d.release();
+    expect(await dispatchEmbeddingWork(env, now)).toBe(1);
+    await entered.promise;
+    expect(runs()).toMatchObject([{ status: 'running', leased_runner_id: null }]);
+    f.sqlite.run('INSERT INTO schema_meta(key,value) VALUES(?,?)', [MAINTENANCE_CLAIM_KEY, CLAIM]);
+    answerReady.resolve();
+    await Promise.all(work.splice(0));
+    expect(closeAnswers).toEqual([503]);
+    expect(runs()[0]?.status).toBe('running');
+    d.release();
+    now = staleAfter(runs()[0]!.started_at, runs()[0]!.run_context) + 1;
+    await runStaleSweep(env, now);
+    expect(runs()[0]?.status).toBe('failed');
+    expect(await dispatchEmbeddingWork(env, now)).toBe(1);
+    await Promise.all(work);
+    expect(runs().map(run => run.status)).toEqual(['failed', 'completed']);
+    expect(calls).toBeGreaterThan(1);
+  } finally { answerReady.resolve(); f.sqlite.close(); }
 });

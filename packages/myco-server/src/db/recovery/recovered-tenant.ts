@@ -5,15 +5,27 @@
 import { orderedRecoveryWrites } from '../table-declarations.js';
 import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { write, type Bound } from '../index.js';
+import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY } from '../meta/write-fence.js';
 
 const expireDeviceRequests = write<[now: number]>({ name: 'recovery.expireCarriedDeviceRequests', sql:
   'UPDATE device_requests SET expires_at = ?1 WHERE decision IS NULL AND expires_at > ?1' });
 const dropRunnerReports = orderedRecoveryWrites('carriedState').map(({ table }) => write<[]>({ name: `recovery.dropCarried${table.split('_').map(word => `${word[0]!.toUpperCase()}${word.slice(1)}`).join('')}`,
   sql: `DELETE FROM ${table}` }));
 
-/** A pending sign-in or runner registration no longer admits a decision, and runners report again. */
+/**
+ * The source's holds are not the copy's: a backup's export carries its own start reservation, and a recovery point
+ * taken under a maintenance claim carries the claim. Kept, the first would refuse every later backup and update of the
+ * recovered Deployment and the second every write, with no owner left to release either.
+ */
+const releaseSourceHolds = write<[]>({ name: 'recovery.releaseCarriedMaintenance', sql:
+  `DELETE FROM schema_meta WHERE key IN ('${MAINTENANCE_CLAIM_KEY}', '${RECOVERY_EXPORT_START_KEY}')` });
+
+/**
+ * A pending sign-in or runner registration no longer admits a decision, runners report again, and the source's
+ * maintenance claim and export start reservation are released.
+ */
 export function carriedStateStatements(now: number): Bound<never, 'write'>[] {
-  return [expireDeviceRequests.bind(now), ...dropRunnerReports.map(statement => statement.bind())];
+  return [expireDeviceRequests.bind(now), ...dropRunnerReports.map(statement => statement.bind()), releaseSourceHolds.bind()];
 }
 
 const rotateIdentity = write<[identity: string, original: string]>({ name: 'recovery.rotateDeploymentIdentity', sql:

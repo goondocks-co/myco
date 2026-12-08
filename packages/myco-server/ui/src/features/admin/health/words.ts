@@ -128,6 +128,7 @@ const PRODUCER_FAILURE_WORDS: Readonly<Record<string, string>> = {
   export_stalled: 'the export stopped making progress',
   export_unanswered: 'the export it asked for never answered',
   export_unsettled: 'an earlier export never finished',
+  export_start_reserved: 'another backup held the export start reservation past the wait limit',
   artifact_refused: 'the backup was refused',
   artifact_cancelled: 'the backup was cancelled',
   backup_disabled: 'automatic backups were switched off',

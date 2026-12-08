@@ -217,6 +217,8 @@ export type CopyAnswer =
   | { status: 'error'; failure: PortFailure };
 
 export interface ProducerPorts {
+  /** Reserve this attempt's next start before recording the provider request. */
+  reserveExportStart?(attempt: AttemptState): Promise<ExportStartAdmission>;
   /** POST the export, or poll the one `bookmark` names. Reaches the provider's fixed API origin and nowhere else. */
   pollExport(bookmark: string | null): Promise<ExportAnswer>;
   /** Read `length` bytes of the signed export at `offset`. The signed URL carries no credential. */
@@ -253,6 +255,10 @@ export interface ProducerPorts {
   readStagingFile(prefix: string, name: string, signal?: AbortSignal): Promise<string | null>;
   now(): number;
 }
+
+export type ExportStartAdmission =
+  | { kind: 'reserved' | 'deferred' }
+  | { kind: 'contended'; holder: string; since: number };
 
 export interface ProducerLimits {
   /** Bytes per downloaded part. */
@@ -365,6 +371,8 @@ export type ProducerRefusal =
   | 'export_unanswered'
   /** An earlier attempt's export stayed unsettled past the wait bound (`exportWaitBoundMs`): this attempt starts nothing beside it. */
   | 'export_unsettled'
+  /** Another owner held the start reservation past the wait bound. */
+  | 'export_start_reserved'
   /** A native producer's own child refused the artifact, or its caller withdrew it. */
   | 'artifact_refused' | 'artifact_cancelled'
   | 'backup_disabled'
@@ -412,7 +420,7 @@ const thrownShape = (error: unknown): ThrownShape => {
 
 /** Records what a log may carry: the refusal, and counts. No value here can hold text a provider chose. */
 function refuse(
-  attempt: AttemptState, refusal: ProducerRefusal, facts: Record<string, number | boolean> = {}, shape?: ThrownShape,
+  attempt: AttemptState, refusal: ProducerRefusal, facts: Record<string, number | boolean | string> = {}, shape?: ThrownShape,
 ): ProducerRefusal {
   emit({ kind: 'recovery_attempt_failed', attempt: attempt.id, stage: attempt.stage, refusal, ...facts, ...(attempt.inFlight == null ? {} : { operation: attempt.inFlight.name, operationStartedAt: attempt.inFlight.startedAt }), ...(shape === undefined ? {} : { thrown: shape }) });
   return refusal;
@@ -460,7 +468,7 @@ export async function continueAttempt(
 /** Fails an attempt: the terminal state is durable first, then its upload is aborted and its signed download cleared, and the refusal is announced. */
 export async function failAttempt(
   attempt: AttemptState, checkpoint: AttemptCheckpoint, ports: Pick<ProducerPorts, 'now' | 'abortUpload'>, refusal: ProducerRefusal,
-  facts: Record<string, number | boolean> = {}, shape?: ThrownShape, cleanupMs = FAILURE_CLEANUP_MS,
+  facts: Record<string, number | boolean | string> = {}, shape?: ThrownShape, cleanupMs = FAILURE_CLEANUP_MS,
 ): Promise<ContinuationReport> {
   const upload = attempt.uploadId;
   // The terminal state is durable before it is announced, and the clearing up that follows cannot change it.
@@ -562,6 +570,10 @@ async function pollExportStage(
         if (pastBound) return failUnsettled(unsettled!);
         return waiting(unsettled!, quietMs);
       }
+      if (requested !== null) {
+        checkpoint.update(attempt.id, { polls });
+        return failAttempt(attempt, checkpoint, ports, 'export_unanswered', { polls });
+      }
       // An earlier attempt's export past the window that is followed by a bookmark is asked after once before
       // another starts: one still running is waited on, and only an answer that it ended, or none that settles it,
       // lets it go.
@@ -582,7 +594,16 @@ async function pollExportStage(
         // Another attempt's export may still be recorded behind it: the list is read again before anything starts.
         continue;
       }
+      const admission = await ports.reserveExportStart?.(attempt);
       const now = ports.now();
+      if (admission !== undefined && admission.kind !== 'reserved') {
+        checkpoint.update(attempt.id, { polls });
+        const remaining = admission.kind === 'contended' ? exportWaitBoundMs(limits) - (now - admission.since) : UNSETTLED_RECHECK_MS;
+        if (admission.kind === 'contended' && remaining <= 0) {
+          return failAttempt(attempt, checkpoint, ports, 'export_start_reserved', { holder: admission.holder, waitedMs: now - admission.since, polls });
+        }
+        return { attempt: attempt.id, stage: 'export', progressed: false, nextInMs: Math.min(remaining, UNSETTLED_RECHECK_MS), sourcePaused: false };
+      }
       if (exportStartedAt === null) exportStartedAt = now;
       requested = now;
       checkpoint.update(attempt.id, { exportStartedAt, exportRequestedAt: now, exportAnsweredAt: null, polls });

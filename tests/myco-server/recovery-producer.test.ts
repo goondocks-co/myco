@@ -732,7 +732,7 @@ it('records the request that starts an export before it is sent (#1480)', async 
   expect({ seen, answered: state.state.exportAnsweredAt, started: state.state.exportStartedAt }).toEqual({ seen: [5], answered: 5, started: 5 });
 });
 
-it('sends no second request while one whose answer never settled may have started an export, and one once that window has passed (#1480)', async () => {
+it('closes a bookmarkless attempt without resending its start, then lets a new attempt start (#1480)', async () => {
   for (const [what, first] of [
     ['an answer that never arrived', { status: 'error', bookmark: null, failure: failure('transport', null, true) }],
     ['a 503 after the request landed', { status: 'error', bookmark: null, failure: failure('http', 503, true) }],
@@ -750,8 +750,12 @@ it('sends no second request while one whose answer never settled may have starte
     expect([what, waiting.stage, waiting.progressed, waiting.nextInMs, waiting.sourcePaused, calls.polls]).toEqual([what, 'export', false, 1, false, 1]);
 
     clock = limits.exportStaleMs;
-    const again = await continueAttempt(state, port, limits);
-    expect([what, again.stage, calls.polls, state.state.bookmark, state.state.exportRequestedAt]).toEqual([what, 'export', 2, 'b2', limits.exportStaleMs]);
+    const closed = await continueAttempt(state, port, limits);
+    expect([what, closed.stage, closed.error, calls.polls]).toEqual([what, 'failed', 'export_unanswered', 1]);
+    const next = checkpoint({ id: 2 });
+    next.earlier = state.unsettledExport();
+    const again = await continueAttempt(next, port, limits);
+    expect([what, again.stage, calls.polls, next.state.bookmark, next.state.exportRequestedAt]).toEqual([what, 'export', 2, 'b2', limits.exportStaleMs]);
   }
 });
 

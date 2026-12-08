@@ -1,6 +1,7 @@
 import { recoveryInventoryIdentity, type RecoveryOmission } from '../../core/recovery-objects.js';
 import { restoreUploadFailed } from '../../db/recovery/restore-jobs.js';
 import { readRecoveryForget } from '../../db/recovery/forget-commands.js';
+import { readExportStartRefusal, releaseExportStart, releaseLapsedOperatorExportStart, reserveExportStart } from '../../db/recovery/export-start.js';
 import { deploymentStore } from './deployment-store.js';
 import { FENCED_WAKE_MS, wakeFenced } from '../../core/wake-fence.js';
 import { SCHEDULED_BY } from '../../core/recovery-admission.js';
@@ -20,7 +21,7 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   ADVANCING_STAGES, ADVANCING_STAGES_SQL, continueAttempt, exportWait, failAttempt, forgettableAt, freshScan, PRODUCER_LIMITS, PRODUCER_STALL_MS, publishAttempt, reconcileUnconfirmed, settlementOf, stagedSqlKey,
   type AttemptCheckpoint, type AttemptObject, type AttemptPart, type AttemptStage, type AttemptState, type ContinuationReport, type ExportWait, type HoldSettlement,
-  type ProducerLimits, type RecoveryProducerStatus, type ScanProgress, type StagingPrunePolicy, type StagingPruneReport,
+  type ExportStartAdmission, type ProducerLimits, type RecoveryProducerStatus, type ScanProgress, type StagingPrunePolicy, type StagingPruneReport,
   type StagingPruneRequest, type TableDefinitions, type ForgetUnsettledOutcome,
 } from '../../core/recovery-producer.js';
 import { prunableStagings, type RetainedStaging } from '../../core/staging-retention.js';
@@ -42,11 +43,19 @@ import {
   type RecoveryAdmissionWire, type StagingBucket,
 } from './recovery-export.js';
 import type { CloudflareBindings } from './env.js';
-import { classify, emit, failureTelemetry } from '../../telemetry.js';
+import { classify, emit, failureTelemetry, WriteFencedError } from '../../telemetry.js';
 import type { ErrorClass } from '../../core/adapters.js';
 
 /** The one producer a Deployment keeps. */
 export const PRODUCER_NAME = 'recovery';
+const EXPORT_START_RECEIPT = 'export-start-receipt';
+
+interface ExportStartReceipt {
+  id: number;
+  generation: number;
+  owner: string;
+  refusedAt?: number;
+}
 
 interface AttemptRow {
   id: number; stage: string; prefix: string; started_at: number; error: string | null; attempts: number;
@@ -440,6 +449,7 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
       const open = this.checkpoint().open();
       if (open === null || open.admission?.configuration.startedBy !== SCHEDULED_BY) return;
       await failAttempt(open, this.checkpoint(), cloudflareFailurePorts(this.bucket()), 'backup_disabled');
+      await this.settleExportStart();
     });
   }
 
@@ -450,26 +460,90 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     const bounded: ProducerLimits = { ...asked, partBytes: Math.max(R2_MINIMUM_PART_BYTES, asked.partBytes) };
     await this.settleStoppedAttempts(Date.now(), bounded);
     const open = this.row(`stage IN (${ADVANCING_STAGES_SQL})`);
-    if (open === null) return { attempt: null, stage: 'idle', progressed: false, nextInMs: null, sourcePaused: false };
-    // The stages after the export download and copy the Deployment's data into staging: none starts while its writes
-    // are fenced. The export's own stage runs on: the database cannot answer while it exports. The clock records the
-    // fenced wake. The wait commits a checkpoint, as a wait on an unsettled export does, so a fence is never taken for a
-    // stalled producer; the stage's own deadline still counts the time it was held.
+    if (open === null) {
+      const settled = await this.settleExportStart(bounded);
+      return { attempt: null, stage: 'idle', progressed: false, nextInMs: settled ? null : FENCED_WAKE_MS, sourcePaused: false };
+    }
+    // Export starts commit their own fenced reservation. Every bookmark poll uses the producer checkpoint alone.
+    if (open.stage !== 'export') await this.settleExportStart(bounded);
     if (open.stage !== 'export' && await wakeFenced(() => deploymentStore(this.env))) {
       this.checkpoint().update(open.id, { stage: open.stage as AttemptStage });
       return { attempt: open.id, stage: open.stage as AttemptStage, progressed: false, nextInMs: FENCED_WAKE_MS, sourcePaused: false };
     }
     const checkpoint = this.checkpoint();
     if (open.inventory_identity !== await recoveryInventoryIdentity()) {
-      return failAttempt(stateOf(open), checkpoint, cloudflareFailurePorts(this.bucket()), 'inventory_changed');
+      const report = await failAttempt(stateOf(open), checkpoint, cloudflareFailurePorts(this.bucket()), 'inventory_changed');
+      await this.settleExportStart(bounded);
+      return report;
     }
     const target = this.target(JSON.parse(open.tables) as string[]);
     const ports = cloudflareProducerPorts(target, this.bucket(), this.env.BUCKET, {
       testRoutes: this.env.HARNESS_LAUNCH_MODE === 'record', requestMs: bounded.requestMs,
     });
-    return continueAttempt(checkpoint, {
+    const report = await continueAttempt(checkpoint, {
       ...ports, restoreFailed: key => restoreUploadFailed(deploymentStore(this.env), key),
+      reserveExportStart: attempt => this.reserveExportStart(attempt, bounded),
     }, bounded);
+    if (report.stage === 'download' || report.stage === 'failed') {
+      if (!await this.settleExportStart(bounded) && report.nextInMs === null) return { ...report, nextInMs: FENCED_WAKE_MS };
+    }
+    return report;
+  }
+
+  private async reserveExportStart(attempt: AttemptState, limits: ProducerLimits): Promise<ExportStartAdmission> {
+    if (!await this.settleExportStart(limits)) return { kind: 'deferred' };
+    const storage = this.ctx.storage;
+    let receipt = await storage.get<ExportStartReceipt>(EXPORT_START_RECEIPT);
+    if (receipt === undefined) {
+      receipt = { id: attempt.id, generation: attempt.reExports, owner: `producer:${attempt.id}:${crypto.randomUUID()}` };
+      // The receipt precedes the D1 write whose answer may be lost.
+      await storage.put(EXPORT_START_RECEIPT, receipt);
+    }
+    const db = deploymentStore(this.env);
+    try {
+      await releaseLapsedOperatorExportStart(db);
+      if (await reserveExportStart(db, receipt.owner)) return { kind: 'reserved' };
+      const refusal = await readExportStartRefusal(db);
+      if (refusal?.maintenance === 0 && refusal.reservation !== null) {
+        const since = receipt.refusedAt ?? Date.now();
+        if (receipt.refusedAt === undefined) await storage.put(EXPORT_START_RECEIPT, { ...receipt, refusedAt: since });
+        return { kind: 'contended', holder: refusal.attempt ?? 'unknown', since };
+      }
+    } catch (error) {
+      if (!(error instanceof WriteFencedError)) {
+        emit({ kind: 'recovery_export_reservation_failed', ...failureTelemetry(error) });
+        return { kind: 'deferred' };
+      }
+    }
+    if (receipt.refusedAt !== undefined) {
+      await storage.put(EXPORT_START_RECEIPT, { id: receipt.id, generation: receipt.generation, owner: receipt.owner } satisfies ExportStartReceipt);
+    }
+    return { kind: 'deferred' };
+  }
+
+  private async settleExportStart(limits: ProducerLimits = PRODUCER_LIMITS): Promise<boolean> {
+    const storage = this.ctx.storage;
+    const receipt = await storage.get<ExportStartReceipt>(EXPORT_START_RECEIPT);
+    if (receipt === undefined) return true;
+    const attempt = this.row('id = ?', receipt.id);
+    if (attempt !== null && attempt.re_exports === receipt.generation && attempt.bookmark === null) {
+      if (attempt.stage === 'export') return true;
+      const lastContact = attempt.export_answered_at ?? attempt.export_requested_at;
+      if (attempt.stage === 'failed' && attempt.export_requested_at !== null && lastContact !== null && Date.now() - lastContact < limits.exportStaleMs) return false;
+    }
+    if (!await this.releaseExportStart(receipt)) return false;
+    await storage.delete(EXPORT_START_RECEIPT);
+    return true;
+  }
+
+  private async releaseExportStart(receipt: ExportStartReceipt): Promise<boolean> {
+    try {
+      await releaseExportStart(deploymentStore(this.env), receipt.owner);
+      return true;
+    } catch (error) {
+      if (!(error instanceof WriteFencedError)) emit({ kind: 'recovery_export_reservation_release_failed', ...failureTelemetry(error) });
+      return false;
+    }
   }
 
   /** A preparation left without its publication settles as failed; retention owns every file it may have written. */
