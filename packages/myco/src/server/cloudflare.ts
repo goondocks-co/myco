@@ -11,6 +11,7 @@
 import { OPERATOR_AUTH_TIMEOUT_MS, readCloudflarePropagation } from '@myco/server/cloudflare-read.js';
 import type { WorkerRetry } from '@myco/server/cloudflare-worker-update.js';
 import type { WorkerVersionEvidence } from './cloudflare-version-evidence.js';
+import type { CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 import nodeFs from 'node:fs';
 const { existsSync, readFileSync, mkdirSync } = nodeFs;
 import path from 'node:path';
@@ -680,15 +681,22 @@ export async function runCloudflareStatement(
 export async function queryCloudflareDatabase(
   options: CloudflareOptions & { databaseName: string; sql: string; timeoutMs: number },
 ): Promise<unknown> {
+  return (await queryCloudflareDatabaseBatch(options, 1))[0];
+}
+
+/** Read every result from a single D1 query request. */
+export async function queryCloudflareDatabaseBatch(
+  options: CloudflareOptions & { databaseName: string; sql: string; timeoutMs: number }, count: number,
+): Promise<unknown[][]> {
   const { runner, env } = resolved(options);
   const result = await runOrThrow(runner, 'npx',
     wrangler('d1', 'execute', options.databaseName, '--remote', '--json', '--command', options.sql, ...configArgs(options)),
     { cwd: options.configDir, env, timeoutMs: options.timeoutMs });
-  const answer = wranglerJson<Array<{ success: boolean; results: unknown }>>(result.stdout);
-  if (answer?.length !== 1 || answer[0]?.success !== true || !Array.isArray(answer[0].results)) {
+  const answer = wranglerJson<Array<{ success: boolean; results: unknown[] }>>(result.stdout);
+  if (!Array.isArray(answer) || answer.length !== count || answer.some(row => row?.success !== true || !Array.isArray(row.results))) {
     throw new Error('D1 returned no successful recovery metadata result');
   }
-  return answer[0].results;
+  return answer.map(row => row.results);
 }
 
 /**
@@ -1203,6 +1211,8 @@ export interface DeploymentRecord {
   schemaUpdates?: CloudflareSchemaUpdate[];
   /** Schema and release evidence for Worker versions this machine activated. */
   workerVersions?: Record<string, WorkerVersionEvidence>;
+  /** Closed attempts retain ownership of claims carried by their recovery points. */
+  updateReceipts?: CloudflareUpdateReceipt[];
 }
 
 export const cloudflareSchemaUpdateSchema = z.object({

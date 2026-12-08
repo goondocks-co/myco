@@ -38,6 +38,9 @@ const DB_ID = '11111111-2222-4333-8444-555555555555';
 const STORE = 'f'.repeat(32);
 const EARLIER_VERSION = '99999999-8888-4777-8666-555555555555';
 const d1Rows = (value: unknown): string => JSON.stringify([{ success: true, results: value }]);
+const deploymentAnswer = (version: string | undefined) => JSON.stringify({
+  versions: version === undefined ? [] : [{ version_id: version, percentage: 100 }],
+});
 const versionAnswer = (id: string, schema: number) => JSON.stringify({
   id, annotations: { 'workers/message': `Myco Worker ${JSON.stringify({ schema, release: '2.0.0-alpha.30' })}` },
 });
@@ -78,7 +81,8 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
       const answer = over['d1 execute'];
       if (answer?.code) return { code: answer.code, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '' };
       const value = answer?.stdout === undefined
-        ? String(SERVER_SCHEMA_VERSION - 1) : JSON.parse(answer.stdout)[0].results[0]?.value;
+        ? String(calls.some(call => call.args[3] === 'migrations') ? SERVER_SCHEMA_VERSION : SERVER_SCHEMA_VERSION - 1)
+        : JSON.parse(answer.stdout)[0].results[0]?.value;
       const claim = budgetDb.query('SELECT value FROM schema_meta WHERE key = ?').get(MAINTENANCE_CLAIM_KEY) as { value: string } | null;
       return { code: 0, stdout: d1Rows([{ value, claim: claim?.value ?? null }]), stderr: '' };
     }
@@ -93,6 +97,8 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
     else if (/(^|\s)secret list --name/.test(flat) && !Object.keys(over).some((k) => flat.includes(k))) {
       return { code: 0, stdout: JSON.stringify([...workerSecrets].map((name) => ({ name, type: 'secret_text' }))), stderr: '' };
     } else if (/(^|\s)secret put /.test(flat)) workerSecrets.add(args[args.indexOf('put') + 1]!);
+    const activation = calls.findLast(call => call.args[2] === 'rollback' || call.args[2] === 'versions' && call.args[3] === 'deploy');
+    const active = activation?.args[2] === 'rollback' ? activation.args[3] : activation?.args[4]?.split('@')[0];
     const canned: Record<string, Partial<CommandResult>> = {
       'wrangler --version': { stdout: BUNDLED_WORKER_WRANGLER },
       'vectorize list --json': { stdout: '[{"name":"myco-server-memory"}]' },
@@ -107,9 +113,7 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
       'deploy -c wrangler.deploy.toml': { stdout: 'https://myco-server.example.workers.dev\nCurrent Version ID: 16a2423e-af96-4310-b61b-4e2b5fd1310b\n' },
       'versions upload': { stdout: 'Worker Version ID: 16a2423e-af96-4310-b61b-4e2b5fd1310b\n' },
       'versions view': { stdout: JSON.stringify({ id: args[4] }) },
-      'deployments status': { stdout: JSON.stringify({ versions: [{
-        version_id: calls.findLast(call => call.args[2] === 'rollback')?.args[3], percentage: 100,
-      }] }) },
+      'deployments status': { stdout: deploymentAnswer(active) },
       ...over,
     };
     const match = Object.entries(canned).find(([k]) => flat.includes(k));
@@ -706,6 +710,7 @@ describe('update', () => {
     let time = 0;
     const provider = runner();
     const selected: CommandRunner = { async run(command, args, runOptions) {
+      if (args[2] === 'deployments' && args[3] === 'status') return { code: 0, stdout: deploymentAnswer(remote.worker), stderr: '' };
       if (args[2] === 'versions') {
         const phase = args[3] === 'upload' ? 'upload' : 'deploy';
         if (phase === 'deploy' && failures.stall) {
@@ -896,6 +901,7 @@ describe('rollback', () => {
     });
     const provider: CommandRunner = { async run(command, args, options) {
       if (args[2] === 'deployments' && args[3] === 'list') return { code: 0, stderr: '', stdout: `Created: old\nVersion(s): (50%) ${VERSION}\nCreated: current\nVersion(s): (100%) ${active}` };
+      if (args[2] === 'deployments' && args[3] === 'status') return { code: 0, stdout: deploymentAnswer(active), stderr: '' };
       if (args[2] === 'versions' && args[3] === 'deploy') active = args[4]!.split('@')[0]!;
       if (args[2] === 'rollback') active = args[3]!;
       return fake.run(command, args, options);
@@ -929,6 +935,7 @@ describe('rollback', () => {
     });
     const provider: CommandRunner = { async run(command, args, runOptions) {
       if (args[2] === 'deployments' && args[3] === 'list') return { code: 0, stderr: '', stdout: `Version ID: ${active}` };
+      if (args[2] === 'deployments' && args[3] === 'status') return { code: 0, stdout: deploymentAnswer(active), stderr: '' };
       if (refuseUpload && args[2] === 'versions' && args[3] === 'upload') return { code: 1, stdout: '', stderr: 'Invalid binding [code: 10021]' };
       if (args[2] === 'versions' && args[3] === 'deploy') {
         active = args[4]!.split('@')[0]!;
@@ -1061,10 +1068,11 @@ describe('the flags this target refuses by name', () => {
     expect(refused.said).toContain('travel in this binary');
   });
 
-  it('refuses --no-drain, naming why there is nothing to drain', async () => {
+  it('refuses --no-drain and explains when an update waits for runner leases', async () => {
     const refused = await drive(['update', '--target', 'cloudflare', '--account-id', ACCOUNT, '--no-drain']);
     expect({ exited: refused.exited, names: /--no-drain is not a flag for this target/.test(refused.said) }).toEqual({ exited: true, names: true });
     expect(refused.said).toContain('waits for nothing');
+    expect(refused.said).toContain('A schema update waits for live runner leases.');
   });
 
   it('GATE: a flag this target refuses by name is answered before a flag that is merely absent', async () => {

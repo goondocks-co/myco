@@ -48,6 +48,7 @@ for (const [failure, overrides] of [
     await expect(update()).rejects.toThrow('a current D1 Time Travel bookmark is required');
     expect(fs.readFileSync(deploymentRecordPath(home), 'utf8')).toBe(before);
     expect(calls().every(({ args }) => args[0] === '--version' || args[0] === 'whoami'
+      || (args[0] === 'deployments' && args[1] === 'list')
       || (args[0] === 'd1' && ['execute', 'time-travel'].includes(args[1]!)))).toBe(true);
   });
 });

@@ -247,7 +247,9 @@ For Cloudflare, use `myco server update --target cloudflare` instead. Updating t
 
 **Before a local storage-format change, make and verify a full backup and keep its recovery credentials.** An older binary refuses newer storage. Local storage has no D1 Time Travel; recover into a fresh directory with a compatible backup or apply a forward fix.
 
-A Cloudflare update that advances an existing database's schema obtains a D1 Time Travel bookmark before migration. It saves the bookmark, schema versions, timestamp and previous Worker version in `~/.myco/server/cloudflare/record.json` under `schemaUpdates`. If it cannot obtain a valid bookmark, it refuses before changing remote resources. A code-only update needs no bookmark. Keep a full backup for disaster recovery too.
+A Cloudflare update that advances the schema uploads the candidate Worker, waits for live runner leases to finish, and holds writes while recording a D1 Time Travel bookmark, applying migrations, and confirming the new Worker. The bookmark and update receipt are stored in `~/.myco/server/cloudflare/record.json`. If the update stops, use the same Myco release and machine to run `myco server update --target cloudflare` again. An older Worker that cannot honor the hold gets one update without it. A code-only update needs no bookmark. Keep a full backup for disaster recovery too.
+
+Operate a hosted Deployment from one machine at a time. Overlapping commands can leave a Worker serving an incompatible schema, and the Deployment refuses writes until a matching version serves.
 
 If Wrangler reports a migration error, the update checks the live schema before settling the result. Reaching the target confirms the migration was applied: the update names the provider error and confirmed version, records completion and continues to the Worker. An unchanged schema is reported as failed with nothing applied, and the Worker is not attempted. Any other version, including an intermediate version in a multi-migration update, keeps the outcome unknown and names the version reached. A failed probe also leaves the outcome unknown; check `myco server status --target cloudflare` before retrying.
 
@@ -257,12 +259,12 @@ For a code rollback:
 myco server rollback --target cloudflare
 ```
 
-Bare rollback selects the version observed serving before the latest admitted update attempt, including a code-only update. If that earlier version could not be proved (including older operator records), it refuses and asks for `--version <id>`; `wrangler deployments list` lists the versions. After a failed or unacknowledged update, it uses that attempt's observed prior version. It checks the current deployment and refuses if that prior version is still serving or the current version cannot be proved. Repeating create clears the saved rollback target.
+Bare rollback selects the version observed serving before the latest admitted update attempt, including a code-only update. If that earlier version could not be proved (including older operator records), it refuses and asks for `--version <id>`. Use `wrangler deployments list` to list the versions. For a code-only update it refuses if the predecessor is still serving or the current version cannot be proved. Repeating create clears the saved rollback target.
 
-This rolls back the Worker, **not the database or blobs**. A Worker rolled back past a schema advance serves a database stamped ahead of it, so it refuses every write and answers members, the dashboard and sign-in with a retryable 503 until the database is restored to that update's bookmark or the update is run again. The update also prints a Cloudflare Time Travel command, which restores the database alone. Myco does not yet coordinate it with capture, in-flight work, Durable Object state or the external vector index. Those would remain at their newer state, and a database restored separately also requires a compatible Worker version:
+Rollback requires a Worker version proved to serve the live schema. To rewind a schema change, first run the printed Cloudflare Time Travel command, which restores D1 in place. Then run rollback from the machine that recorded the update. If Time Travel brought back the update's claim, rollback confirms the recorded predecessor and releases the claim. Durable Objects and the external vector index can still contain newer state:
 
 ```bash
-myco server rollback --target cloudflare --account-id <account-id> --version <worker-version-before-update>
+myco server rollback --target cloudflare
 ```
 
 A database restore discards writes after its bookmark and does not restore R2 objects. Hosted object deletion retains released bytes for at least 30 days; this cannot recover objects deleted before the retention policy was installed. The hold is 30 days regardless of the Cloudflare plan. See [hosted stored-data retention and database recovery](architecture/hosted-rewind.md) for what remains inconsistent after a database-only restore. Keep the restore output, including its undo bookmark. A complete recovery artifact is separate and may not exist for a hosted Deployment; verify which artifacts you hold and their coverage before choosing full recovery into fresh resources.
