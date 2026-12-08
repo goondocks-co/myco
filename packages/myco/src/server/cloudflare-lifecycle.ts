@@ -46,11 +46,11 @@ import {
   type CloudflareOptions,
   type DeploymentRecord,
 } from './cloudflare.js';
-import { cloudflareClaimedMigrationLocation, stageCloudflareClaimedMigrations, stageCloudflareDeploy } from './cloudflare-stage.js';
+import { stageCloudflareClaimedMigrations, stageCloudflareDeploy } from './cloudflare-stage.js';
 import { renderDeployConfig } from './deploy-config.js';
 import { cloudflareResources } from './cloudflare-resources.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
-import { applyCloudflareSchema, cloudflareRestoreCommand } from './cloudflare-schema.js';
+import { applyCloudflareSchema } from './cloudflare-schema.js';
 import { schemaStopLines, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type SchemaStop, type WorkerLeft } from './cloudflare-migration-pacing.js';
 import { getPluginVersion } from '../version.js';
 import type { CommandRunner } from './runner.js';
@@ -58,12 +58,13 @@ import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { CloudflareWorkerUpdate, WorkerUpdateStopped, type WorkerRetry } from './cloudflare-worker-update.js';
 import { CloudflareUploads } from './cloudflare-upload.js';
 import {
-  CLOUDFLARE_STATUS_COMMAND, CloudflareMaintenanceHeld, cloudflareMaintenanceLine, observeCloudflareMaintenance,
+  CLOUDFLARE_STATUS_COMMAND, CloudflareMaintenanceRefused, cloudflareMaintenanceLine, observeCloudflareMaintenance,
   readCloudflareMaintenance, refuseCloudflareClaim, releaseCloudflareClaim, requireClearCloudflareMaintenance, requireCloudflareUpdateDatabase,
 } from './cloudflare-maintenance.js';
-import { cloudflareVersionEvidence, cloudflareVersionMessage, confirmCloudflareActivation, recordCloudflareVersion, soleCloudflareVersion, workerVersionId } from './cloudflare-version-evidence.js';
-import { beginCloudflareUpdate, continueClaimedCloudflareUpdate, requireCloudflareUpdateState } from './cloudflare-claimed-update.js';
-import { CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, openCloudflareUpdate, saveCloudflareUpdate } from './cloudflare-update-receipt.js';
+import { cloudflareTraffic, cloudflareVersionEvidence, cloudflareVersionMessage, confirmCloudflareActivation, recordCloudflareVersion, soleCloudflareVersion, workerVersionId } from './cloudflare-version-evidence.js';
+import { beginCloudflareUpdate, cloudflareClaimRestore, continueClaimedCloudflareUpdate, requireCloudflareUpdateState } from './cloudflare-claimed-update.js';
+import { cloudflareClaimExit, closedCloudflareUpdate, CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND,
+  MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, saveCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export { DEPLOY_CONFIG_NAME } from './cloudflare-stage.js';
 
@@ -317,7 +318,8 @@ export const createCloudflareDeployment = lifecycleOperation('create', async (op
   // After the deploy: a secret lands on the live Worker; putting one ahead of a Worker that is not there yet is
   // version-dependent behavior. It is put wherever the Worker lacks it, so a first create that stopped after writing its
   // record gets one on the re-run. One the Worker holds stays: it signs every session.
-  if (!(await workerSecretNames({ ...withConfig, workerName: resources.workerName })).includes('SESSION_SECRET')) {
+  const installsSessionSecret = !(await workerSecretNames({ ...withConfig, workerName: resources.workerName })).includes('SESSION_SECRET');
+  if (installsSessionSecret) {
     await putWorkerSecretValue({ ...withConfig, workerName: resources.workerName, name: 'SESSION_SECRET', value: randomBytes(32).toString('base64url') });
     createdResources.push('worker secret SESSION_SECRET');
   }
@@ -330,6 +332,18 @@ export const createCloudflareDeployment = lifecycleOperation('create', async (op
     deployment = await uploads.upload(record, () => deployWorker({ ...originConfig, versionMessage }));
     record = recordCloudflareVersion(deployment.record, deployment.result.versionId);
     deployed = deployment.result;
+  } else if (installsSessionSecret) {
+    const versionId = await soleCloudflareVersion({ ...bare, workerName: resources.workerName });
+    if (versionId === null) throw new Error(`Cloudflare create could not confirm the Worker after installing its session secret. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
+    record = recordCloudflareVersion(record, versionId);
+    deployed = { ...deployed, versionId };
+  }
+
+  if (existing !== null || !database.created) {
+    const after = await confirmCloudflareActivation({ ...withConfig, databaseName: record.databaseName }, {
+      workerName: record.workerName, schema: SERVER_SCHEMA_VERSION, next: CLOUDFLARE_STATUS_COMMAND,
+    });
+    if (after.claim !== null) refuseCloudflareClaim(after, 'create', record);
   }
 
   record = { ...record, release: getPluginVersion(), versionId: deployed.versionId, deployedAt: new Date().toISOString() };
@@ -354,6 +368,7 @@ export interface CloudflareUpdateSummary {
   schemaReached?: number;
   /** Why the schema stopped short, and the Worker the update left serving. */
   schemaStop?: { stop: SchemaStop; worker: WorkerLeft };
+  claimStop?: string;
   worker: 'not attempted' | 'attempted; outcome unknown' | 'refused: not applied' | 'applied' | WorkerUpdateStopped['outcome'];
   upload: 'not attempted' | 'attempted; outcome unknown' | { versionId: string };
   workerStop?: WorkerUpdateStopped;
@@ -391,23 +406,24 @@ export function cloudflareUpdateLines(summary: CloudflareUpdateSummary): string[
   if (['not attempted', 'refused: not applied'].includes(summary.worker) && ['not attempted', 'unchanged', 'refused: not applied', 'failed: not applied'].includes(summary.schema)
     && summary.upload === 'not attempted' && summary.resources.every((r) => ['already exists', 'refused: not applied'].includes(r.state))) {
     lines.push('Nothing changed in Cloudflare; a rerun is safe. A recorded bookmark is a recovery point, not an applied migration.');
-  } else if (summary.workerStop === undefined && (summary.schema.includes('unknown') || summary.worker.includes('unknown') || summary.resources.some((r) => r.state.includes('unknown')))) {
+  } else if (summary.claimStop === undefined && summary.workerStop === undefined && (summary.schema.includes('unknown') || summary.worker.includes('unknown') || summary.resources.some((r) => r.state.includes('unknown')))) {
     lines.push('An attempted change has an unknown outcome; run myco server status --target cloudflare before retrying.');
   }
   if (summary.servingBefore !== undefined) {
     lines.push(`  Pre-update serving version: ${summary.servingBefore.versionId ?? 'unproved'}${summary.servingBefore.error === undefined ? '' : ` (${summary.servingBefore.error})`}.`);
     if (summary.servingBefore.versionId === null) lines.push('No earlier serving version was proved; rollback requires myco server rollback --target cloudflare --version <id>.');
   }
-  if (summary.schemaStop !== undefined) lines.push(...schemaStopLines(summary.schemaStop.stop, summary.schemaStop.worker));
+  if (summary.claimStop !== undefined) lines.push(summary.claimStop);
+  else if (summary.schemaStop !== undefined) lines.push(...schemaStopLines(summary.schemaStop.stop, summary.schemaStop.worker));
   if (summary.workerStop !== undefined) {
     lines.push(summary.workerStop.message);
   }
-  if (summary.worker !== 'applied' && (typeof summary.upload !== 'string' || summary.upload === 'attempted; outcome unknown')) {
+  if (summary.claimStop === undefined && summary.worker !== 'applied' && (typeof summary.upload !== 'string' || summary.upload === 'attempted; outcome unknown')) {
     lines.push('Finish the update before editing secrets: run: myco server update --target cloudflare. Wrangler refuses secret edits while the newest Worker version is undeployed.');
   }
   const observedSchema = summary.schemaReached ?? summary.schemaBefore;
   const servingSchema = summary.workerSchemaBefore ?? summary.schemaBefore;
-  if (summary.worker !== 'applied' && (summary.schema === 'applied' || (observedSchema !== null && servingSchema !== null && observedSchema > servingSchema))) {
+  if (summary.claimStop === undefined && summary.worker !== 'applied' && (summary.schema === 'applied' || (observedSchema !== null && servingSchema !== null && observedSchema > servingSchema))) {
     lines.push('The schema has advanced. The Deployment refuses requests until the Worker lands; members are spooling capture so nothing is lost.');
     if (summary.workerStop?.activationUnconfirmed) lines.push('Activation was not acknowledged and may still have landed. Check: myco server status --target cloudflare');
   }
@@ -441,8 +457,8 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       return result;
     },
   });
+  let record = held;
   try {
-    let record = held;
     if (record === null) throw new Error(`${missingDeploymentRecordMessage(options.mycoHome)} \`myco server create --target cloudflare --account-id <id>\` provisions one.`);
     summary.releaseBefore = record.release;
     summary.workerSchemaBefore = workerSchemaEvidence(record)?.schema;
@@ -452,12 +468,28 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     const database = { ...bare, databaseName: record.databaseName };
     let receipt = openCloudflareUpdate(record);
     const checked = await observeCloudflareMaintenance(database, 'update');
-    if (checked.claim !== null && checked.claim.owner !== receipt?.owner) refuseCloudflareClaim(checked, 'update', record);
     const persist = (next: DeploymentRecord) => {
       writeDeploymentRecord(next, options.mycoHome);
       if ((next.schemaUpdates?.length ?? 0) > (record!.schemaUpdates?.length ?? 0)) summary.bookmark = next.schemaUpdates!.at(-1)!.bookmark;
       record = next;
     };
+    if (checked.claim !== null && checked.claim.owner !== receipt?.owner) {
+      const restored = record.updateReceipts?.find(entry => entry.owner === checked.claim!.owner && closedCloudflareUpdate(entry));
+      if (restored === undefined) refuseCloudflareClaim(checked, 'update', record);
+      requireCloudflareUpdateDatabase(checked, record, restored);
+      if (checked.schema !== restored.target || restored.candidate === undefined) {
+        const next = cloudflareClaimExit(restored, checked.schema, cloudflareClaimRestore(database, record, restored));
+        throw new CloudflareMaintenanceRefused(`D1 is at schema ${checked.schema} with an earlier update's claim held. ${next}`);
+      }
+      const after = await confirmCloudflareActivation(database, { workerName: record.workerName, versionId: restored.candidate,
+        schema: restored.target, next: CLOUDFLARE_UPDATE_COMMAND, claimed: true });
+      requireCloudflareUpdateDatabase(after, record, restored);
+      await releaseCloudflareClaim(database, restored, { schema: restored.target, next: CLOUDFLARE_UPDATE_COMMAND });
+      persist(recordCloudflareVersion({ ...record, versionId: restored.candidate, release: restored.release,
+        previousVersionId: restored.predecessor }, restored.candidate, { schema: restored.target, release: restored.release, writeFence: true }));
+      options.report?.(`Released the restored claim after confirming Worker ${restored.candidate} at schema ${restored.target}.`);
+      return { versionId: restored.candidate, summary: { ...summary, schemaBefore: checked.schema, schema: 'unchanged', worker: 'applied', record: 'updated' } };
+    }
     const observe: NonNullable<Parameters<typeof applyCloudflareSchema>[0]['observe']> = ({ phase, before, after, reached }) => {
       summary.schemaBefore ??= before;
       if (reached !== undefined) summary.schemaReached = reached;
@@ -465,9 +497,20 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       else if (phase === 'failed') summary.schema = 'failed: not applied';
       else summary.schema = phase === 'applied' ? 'applied' : 'attempted; outcome unknown';
     };
+    let abandoned: CloudflareUpdateReceipt | undefined;
+    if (receipt !== undefined && checked.claim === null && checked.schema === receipt.start && !receipt.unfenced
+      && ['claim-held', 'fenced', 'bookmarked', 'migrating', 'schema-ready', 'activating', 'serving', 'released', 'rollback-serving'].includes(receipt.stage)) {
+      requireCloudflareUpdateDatabase(checked, record, receipt);
+      abandoned = receipt;
+      persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));
+      receipt = undefined;
+    }
     if (receipt !== undefined && (receipt.release !== summary.releaseTarget || receipt.target !== SERVER_SCHEMA_VERSION)) {
       if (checked.claim !== null || !['prepared', 'uploaded'].includes(receipt.stage)) {
-        throw new Error(`This update must finish with Myco ${receipt.release} serving schema ${receipt.target}. With that release, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+        if (checked.claim !== null && checked.schema === receipt.start) {
+          throw new CloudflareMaintenanceRefused(`This update's claim is held at its starting schema ${receipt.start}. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
+        }
+        throw new CloudflareMaintenanceRefused(`This update must finish with Myco ${receipt.release} serving schema ${receipt.target}. With that release, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
       }
       persist(saveCloudflareUpdate(record, { ...receipt, stage: 'abandoned' }));
       receipt = undefined;
@@ -496,6 +539,10 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       await observePredecessor(true);
       if (previousVersionId !== null) {
         receipt = await beginCloudflareUpdate(database, record, checked, previousVersionId, options.report);
+        if (abandoned?.release === receipt.release && abandoned.target === receipt.target
+          && abandoned.predecessor === receipt.predecessor && abandoned.candidate !== undefined) {
+          receipt = { ...receipt, candidate: abandoned.candidate, stage: 'uploaded' };
+        }
         persist(saveCloudflareUpdate(record, receipt));
       }
     }
@@ -540,7 +587,9 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
           persist(prepared);
           const result = await upload(prepared);
           uploadedVersion = result.versionId;
-          return result.record;
+          const uploaded = recordCloudflareVersion(result.record, result.versionId);
+          persist(uploaded);
+          return uploaded;
         },
       });
       if (uploadedVersion === undefined) throw new Error('Worker activation refused: no uploaded version');
@@ -563,7 +612,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     if (backupCheck !== null) options.report?.(backupCheck);
     return { versionId: uploadedVersion, summary };
   } catch (cause) {
-    if (cause instanceof CloudflareMaintenanceHeld) throw cause;
+    if (cause instanceof CloudflareMaintenanceRefused) throw cause;
     if (cause instanceof WorkerUpdateStopped) {
       summary.workerStop = cause;
       if (cause.phase === 'deploy') summary.worker = cause.outcome;
@@ -576,6 +625,18 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       summary.schema = STOPPED_SCHEMA[stop.reason];
       if (stop.reached === null) delete summary.schemaReached; else summary.schemaReached = stop.reached;
       summary.schemaStop = { stop, worker: { release: held.release, versionId: held.versionId, schema: stop.evidence.workerSchema ?? null } };
+    }
+    const stopped = record === null ? undefined : openCloudflareUpdate(record);
+    if (record !== null && stopped?.stage === 'migrating' && !stopped.unfenced) {
+      const database = { ...bareCommand(options), databaseName: record.databaseName };
+      const live = await readCloudflareMaintenance(database).catch(() => undefined);
+      if (live?.claim?.owner === stopped.owner) {
+        const next = live.schema === stopped.target ? `Run ${CLOUDFLARE_UPDATE_COMMAND}.`
+          : cloudflareClaimExit(stopped, live.schema, cloudflareClaimRestore(database, record, stopped));
+        summary.claimStop = `The Deployment refuses writes until the maintenance claim is released. D1 is at schema ${live.schema}. ${next}`;
+      } else if (live === undefined) {
+        summary.claimStop = `The maintenance claim may still hold. Run ${CLOUDFLARE_STATUS_COMMAND} to read the live schema and recovery advice.`;
+      }
     }
     for (const line of cloudflareUpdateLines(summary)) options.report?.(line);
     throw cause;
@@ -596,11 +657,13 @@ export const rollbackCloudflareDeployment = lifecycleOperation('rollback', async
   if (receipt !== undefined) {
     requireCloudflareUpdateDatabase(state, record, receipt);
     if (schema !== receipt.start) {
-      const location = cloudflareClaimedMigrationLocation(receipt, options.mycoHome);
-      const restore = receipt.point === undefined ? '' : ` To roll back, first restore the database with ${cloudflareRestoreCommand({
-        ...database, configDir: location.dir, configFile: location.configFile,
-      }, record, receipt.point.bookmark)}.`;
-      throw new Error(`D1 is at schema ${schema} and this claim belongs to an update from schema ${receipt.start}.${restore} To finish the update, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+      let next = cloudflareClaimExit(receipt, schema, cloudflareClaimRestore(database, record, receipt));
+      if (schema === receipt.target && receipt.candidate !== undefined) {
+        const traffic = await cloudflareTraffic({ ...bare, workerName: record.workerName });
+        next = traffic.versionId === receipt.candidate || (!closedCloudflareUpdate(receipt) && traffic.versionId === receipt.predecessor)
+          ? `Run ${CLOUDFLARE_UPDATE_COMMAND}.` : `Cloudflare reports ${traffic.description}. ${MANUAL_CLAIM_RECOVERY}`;
+      }
+      throw new Error(`D1 is at schema ${schema} and this claim belongs to an update from schema ${receipt.start}. ${next}`);
     }
     if (options.versionId !== undefined && options.versionId.toLowerCase() !== receipt.predecessor) {
       throw new Error(`The held claim requires Worker ${receipt.predecessor}. Run ${CLOUDFLARE_ROLLBACK_COMMAND}.`);
@@ -675,6 +738,7 @@ export interface CloudflareDeploymentStatus {
   deployed: boolean;
   versionId: string | null;
   schema: number | null;
+  workerSchema: number | null;
   workerError: string | null;
   workerPropagation: string | null;
   backupCredentialCheck: string | null;
@@ -693,11 +757,21 @@ export const cloudflareDeploymentStatus = lifecycleOperation('status', async (op
     : backupCredentialNotice(await backupCredentialObservation({ ...bareCommand(options), workerName: record.workerName, readRetry: options.readRetry }), 'status');
   const detail = (error: unknown): string => error instanceof Error ? error.message : String(error);
   const pending = openCloudflareUpdate(record);
+  const liveVersion = worker.status === 'fulfilled' ? worker.value.versionId : null;
+  const owned = schema.status === 'fulfilled' && schema.value.claim !== null
+    ? record.updateReceipts?.find(entry => entry.owner === schema.value.claim!.owner) : undefined;
+  const [liveEvidence, traffic] = await Promise.all([
+    liveVersion === null ? null : cloudflareVersionEvidence(bareCommand(options), record, liveVersion.toLowerCase()).catch(() => null),
+    owned === undefined || schema.status !== 'fulfilled' || schema.value.schema !== owned.target ? undefined
+      : cloudflareTraffic({ ...bareCommand(options), workerName: record.workerName }).catch(() => undefined),
+  ]);
   const { updateReceipts: _receipts, ...visible } = record;
   return { record: visible, deployed: worker.status === 'fulfilled' && worker.value.deployed,
-    versionId: worker.status === 'fulfilled' ? worker.value.versionId : null,
+    versionId: liveVersion, workerSchema: liveEvidence?.schema ?? null,
     schema: schema.status === 'fulfilled' ? schema.value.schema : null,
-    maintenance: schema.status === 'fulfilled' ? cloudflareMaintenanceLine(schema.value, record)
+    maintenance: schema.status === 'fulfilled' ? cloudflareMaintenanceLine(schema.value, record, {
+      traffic, restore: owned === undefined ? undefined : cloudflareClaimRestore(bareCommand(options), record, owned),
+    })
       : `Maintenance claim unknown because the database could not be read.${pending === undefined ? '' : ` Local update stage: ${pending.stage}.`} Run ${CLOUDFLARE_STATUS_COMMAND}.`,
     backupCredentialCheck: backup,
     workerPropagation: worker.status === 'fulfilled' ? worker.value.propagation ?? null : null,

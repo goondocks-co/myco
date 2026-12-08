@@ -247,11 +247,11 @@ For Cloudflare, use `myco server update --target cloudflare` instead. Updating t
 
 **Before a local storage-format change, make and verify a full backup and keep its recovery credentials.** An older binary refuses newer storage. Local storage has no D1 Time Travel; recover into a fresh directory with a compatible backup or apply a forward fix.
 
-A Cloudflare update that advances the schema uploads the candidate Worker, waits for live runner leases to finish, and holds writes while recording a D1 Time Travel bookmark, applying migrations, and confirming the new Worker. The bookmark and update receipt are stored in `~/.myco/server/cloudflare/record.json`. If the update stops, use the same Myco release and machine to run `myco server update --target cloudflare` again. An older Worker that cannot honor the hold gets one update without it. A code-only update needs no bookmark. Keep a full backup for disaster recovery too.
+A Cloudflare update that advances the schema uploads the candidate Worker, waits for live runner leases to finish, and holds writes while recording a D1 Time Travel bookmark, applying migrations, and confirming the new Worker. The bookmark and update receipt are stored in `~/.myco/server/cloudflare/record.json`. Use the recovery command printed by the update or by `myco server status --target cloudflare` if it stops. For a Worker version that predates the fence declaration, the updating machine needs access to the hostname and a working GitHub sign-in redirect. Myco checks that sign-in before taking a claim and checks it twice under the claim. A Worker that continues redirecting under the claim gets one update without the hold. An unreadable or mixed answer ends the attempt and releases any claim it took. A code-only update needs no bookmark. Keep a full backup for disaster recovery too.
 
 Operate a hosted Deployment from one machine at a time. Overlapping commands can leave a Worker serving an incompatible schema, and the Deployment refuses writes until a matching version serves.
 
-If Wrangler reports a migration error, the update checks the live schema before settling the result. Reaching the target confirms the migration was applied: the update names the provider error and confirmed version, records completion and continues to the Worker. An unchanged schema is reported as failed with nothing applied, and the Worker is not attempted. Any other version, including an intermediate version in a multi-migration update, keeps the outcome unknown and names the version reached. A failed probe also leaves the outcome unknown; check `myco server status --target cloudflare` before retrying.
+If Wrangler reports a migration error, the update checks the live schema before settling the result. Reaching the target confirms the migration was applied, so the update records completion and continues to the Worker. If an update stops with a claim and the starting schema is still live, run `myco server rollback --target cloudflare` to release it. At an intermediate schema, run the printed Time Travel restore command first, then rollback. If the live schema is unavailable, check `myco server status --target cloudflare` for recovery advice when D1 answers again.
 
 For a code rollback:
 
@@ -268,6 +268,23 @@ myco server rollback --target cloudflare
 ```
 
 A database restore discards writes after its bookmark and does not restore R2 objects. Hosted object deletion retains released bytes for at least 30 days; this cannot recover objects deleted before the retention policy was installed. The hold is 30 days regardless of the Cloudflare plan. See [hosted stored-data retention and database recovery](architecture/hosted-rewind.md) for what remains inconsistent after a database-only restore. Keep the restore output, including its undo bookmark. A complete recovery artifact is separate and may not exist for a hosted Deployment; verify which artifacts you hold and their coverage before choosing full recovery into fresh resources.
+
+### Release a hosted maintenance claim by hand
+
+Use this procedure if the machine or receipt that owns the claim is gone, or the update directs you here because the live schema or traffic changed unexpectedly.
+
+1. Establish that no Myco update or Wrangler process from this attempt is still running on the machine that took the claim. Stop other operators from making changes while you recover the Deployment.
+2. Run `myco server status --target cloudflare`. Check that a single Worker version serves all traffic and that **Schema (live)** matches **Schema (serving Worker)**. If the Worker schema is unknown, verify the version's schema before proceeding. If traffic is split, first put all traffic on the version compatible with the live schema. If D1 is between releases, first use the update's printed Time Travel command to restore the recovery point, then confirm that the matching predecessor serves all traffic. Check both schema values again after any change.
+
+   If no machine has the operator record, use `wrangler deployments status --name WORKER --json` and `wrangler versions view VERSION --name WORKER --json` with the recorded Worker name and serving version ID. Read `schema` from the serving version's Myco annotation, or establish it from that version's release artifacts. Read D1's stamp directly with `wrangler d1 execute DATABASE --remote --command "SELECT value FROM schema_meta WHERE key = 'version'"`. Continue once you can establish both schemas and confirm they match.
+
+3. In the recorded Cloudflare account, use the Deployment's D1 database name for `DATABASE`. Substitute the matching live schema number for `SCHEMA`.
+
+   ```bash
+   wrangler d1 execute DATABASE --remote --command "DELETE FROM schema_meta WHERE key = 'maintenance_claim' AND (SELECT value FROM schema_meta WHERE key = 'version') = 'SCHEMA' RETURNING key"
+   ```
+
+4. Run status again to confirm the claim is clear and the schemas still match. If the `DELETE` returned no row and the claim remains, recheck the live schema and traffic before trying again.
 
 ## Custom-domain requests blocked before Myco
 

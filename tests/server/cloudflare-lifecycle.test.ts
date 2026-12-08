@@ -97,8 +97,9 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
     else if (/(^|\s)secret list --name/.test(flat) && !Object.keys(over).some((k) => flat.includes(k))) {
       return { code: 0, stdout: JSON.stringify([...workerSecrets].map((name) => ({ name, type: 'secret_text' }))), stderr: '' };
     } else if (/(^|\s)secret put /.test(flat)) workerSecrets.add(args[args.indexOf('put') + 1]!);
-    const activation = calls.findLast(call => call.args[2] === 'rollback' || call.args[2] === 'versions' && call.args[3] === 'deploy');
-    const active = activation?.args[2] === 'rollback' ? activation.args[3] : activation?.args[4]?.split('@')[0];
+    const activation = calls.findLast(call => call.args[2] === 'deploy' || call.args[2] === 'rollback' || call.args[2] === 'versions' && call.args[3] === 'deploy');
+    const active = activation?.args[2] === 'deploy' ? '16a2423e-af96-4310-b61b-4e2b5fd1310b'
+      : activation?.args[2] === 'rollback' ? activation.args[3] : activation?.args[4]?.split('@')[0];
     const canned: Record<string, Partial<CommandResult>> = {
       'wrangler --version': { stdout: BUNDLED_WORKER_WRANGLER },
       'vectorize list --json': { stdout: '[{"name":"myco-server-memory"}]' },
@@ -424,7 +425,7 @@ describe('create', () => {
     const record = readDeploymentRecord(home)!;
     expect({ db: record.databaseId, store: record.storeId, version: record.versionId }).toEqual({ db: DB_ID, store: STORE, version: '16a2423e-af96-4310-b61b-4e2b5fd1310b' });
     const flat = calls.map((c) => c.args.join(' '));
-    expect(record.workerVersions?.[record.versionId!]).toEqual({ schema: SERVER_SCHEMA_VERSION, release: getPluginVersion() });
+    expect(record.workerVersions?.[record.versionId!]).toEqual({ schema: SERVER_SCHEMA_VERSION, release: getPluginVersion(), writeFence: true });
     expect(calls.filter(call => call.args[2] === 'deploy').map(call => call.args[call.args.indexOf('--message') + 1])).toEqual([
       expect.stringContaining(`"schema":${SERVER_SCHEMA_VERSION}`), expect.stringContaining(`"schema":${SERVER_SCHEMA_VERSION}`),
     ]);
@@ -581,6 +582,16 @@ describe('create', () => {
     expect(readDeploymentRecord(home)!.databaseId).toBe(DB_ID);
     expect(calls.some((c) => c.args.join(' ').includes('d1 create'))).toBe(false);
     expect(calls.some((c) => c.args.join(' ').includes('secret put SESSION_SECRET'))).toBe(false);
+
+    const provider = runner();
+    let deployed = false;
+    await expect(createCloudflareDeployment({ ...options, runner: { async run(command, args, runOptions) {
+      if (args[2] === 'deploy') deployed = true;
+      if (deployed && args[2] === 'd1' && args.join(' ').includes('AS claim')) {
+        return { code: 0, stdout: d1Rows([{ value: String(SERVER_SCHEMA_VERSION + 1), claim: null }]), stderr: '' };
+      }
+      return provider.run(command, args, runOptions);
+    } } })).rejects.toThrow(`schema is ${SERVER_SCHEMA_VERSION + 1} while the activated Worker serves schema ${SERVER_SCHEMA_VERSION}`);
   });
 });
 
@@ -910,10 +921,11 @@ describe('rollback', () => {
     expect(updated.summary.schema).toBe('unchanged');
     expect(readDeploymentRecord(home)?.versionId).not.toBe(VERSION);
     expect(readDeploymentRecord(home)?.workerVersions?.[updated.versionId!]).toEqual({
-      schema: SERVER_SCHEMA_VERSION, release: getPluginVersion(),
+      schema: SERVER_SCHEMA_VERSION, release: getPluginVersion(), writeFence: true,
     });
     const upload = calls.find(call => call.args[2] === 'versions' && call.args[3] === 'upload')!.args;
     expect(upload[upload.indexOf('--message') + 1]).toContain(`"schema":${SERVER_SCHEMA_VERSION}`);
+    expect(upload[upload.indexOf('--message') + 1]).toContain('"writeFence":true');
     const rolled = await rollbackCloudflareDeployment({ ...options, runner: provider });
     expect(rolled.versionId).toBe(VERSION);
     expect(readDeploymentRecord(home)?.versionId).toBe(VERSION);
@@ -1153,6 +1165,7 @@ describe('what the CLI prints when this machine is not ready', () => {
     `  *"secrets-store secret list"*) echo 'List request returned no secrets.' >&2; exit 1;;`,
     `  *"d1 create"*) echo 'database_id = "${DB_ID}"';;`,
     `  *"secrets-store store list"*) echo '${STORE}';;`,
+    `  *"deployments status"*) echo '${deploymentAnswer('16a2423e-af96-4310-b61b-4e2b5fd1310b')}';;`,
     '  *" deploy "*) echo "https://myco-server.example.workers.dev"; echo "Current Version ID: 16a2423e-af96-4310-b61b-4e2b5fd1310b";;',
     '  *whoami*) echo "account";;',
     `  *--version*) echo " wrangler ${version}";;`,

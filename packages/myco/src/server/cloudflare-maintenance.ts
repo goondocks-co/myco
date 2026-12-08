@@ -10,7 +10,8 @@ import {
 } from './cloudflare.js';
 import { CommandFailed } from './runner.js';
 import { isD1Overload } from './cloudflare-migration-pacing.js';
-import { CLOUDFLARE_UPDATE_COMMAND, CLOUDFLARE_ROLLBACK_COMMAND, openCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
+import { cloudflareClaimExit, closedCloudflareUpdate, CLOUDFLARE_UPDATE_COMMAND, CLOUDFLARE_ROLLBACK_COMMAND,
+  MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export const CLOUDFLARE_STATUS_COMMAND = 'myco server status --target cloudflare';
 const CLAIM_NO_LONGER_HELD = refusalCode('claim_no_longer_held');
@@ -19,7 +20,7 @@ const OPERATOR_HOLD_SCHEMA = 43;
 const RUNNER_LEASE_SCHEMA = 79;
 const CLAIM_WAIT_MS = 180_000;
 const CLAIM_POLL_MS = 3_000;
-const FENCE_PROBE_TIMEOUT_MS = 20_000;
+const CLAIM_CONFIRM_MIN_MS = 5_000;
 const META_CLAIM = `(SELECT value FROM schema_meta WHERE key = '${MAINTENANCE_CLAIM_KEY}')`;
 const DEPLOYMENT_ID = "(SELECT value FROM schema_meta WHERE key = 'deployment_id')";
 const STAMP = "(SELECT value FROM schema_meta WHERE key = 'version')";
@@ -51,7 +52,7 @@ export interface MaintenanceState {
   claim: { owner: string; operation: string; since: string } | null;
 }
 
-export class CloudflareMaintenanceHeld extends Error {}
+export class CloudflareMaintenanceRefused extends Error {}
 export class CloudflareClaimLost extends Error {
   constructor() {
     super(`D1 migration refused because the claim is no longer held. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
@@ -87,7 +88,15 @@ export async function readCloudflareMaintenance(options: MaintenanceDatabase, ti
   } };
 }
 
-export function cloudflareMaintenanceLine(state: MaintenanceState, record?: DeploymentRecord): string {
+export function claimStampDisagrees(receipt: CloudflareUpdateReceipt, schema: number): boolean {
+  return schema < receipt.start || schema > receipt.target
+    || (!closedCloudflareUpdate(receipt) && !receipt.migrationSent && schema !== receipt.start)
+    || (['schema-ready', 'activating', 'serving'].includes(receipt.stage) && schema !== receipt.target);
+}
+
+export function cloudflareMaintenanceLine(state: MaintenanceState, record?: DeploymentRecord, evidence?: {
+  restore?: string; traffic?: { versionId: string | null; description: string };
+}): string {
   const { claim } = state;
   const pending = record === undefined ? undefined : openCloudflareUpdate(record);
   const stage = pending === undefined ? '' : ` Local update stage: ${pending.stage}.`;
@@ -95,14 +104,25 @@ export function cloudflareMaintenanceLine(state: MaintenanceState, record?: Depl
     : `Maintenance claim is clear.${stage} Run ${pending.stage === 'rollback-serving' ? CLOUDFLARE_ROLLBACK_COMMAND : CLOUDFLARE_UPDATE_COMMAND}.`;
   const local = record?.updateReceipts?.find(receipt => receipt.owner === claim.owner);
   const found = `for ${claim.operation} since ${claim.since}.`;
-  if (local === undefined) return `Maintenance claim held by another machine ${found}${stage} On the machine that started it, run ${CLOUDFLARE_UPDATE_COMMAND}.`;
-  const next = (local.stage === 'rollback-serving' && state.schema === local.start) || local.stage === 'completed' || local.stage === 'abandoned'
-    ? CLOUDFLARE_ROLLBACK_COMMAND : CLOUDFLARE_UPDATE_COMMAND;
-  return `This machine owns the maintenance claim ${found}${stage} Run ${next}.`;
+  if (local === undefined) return `Maintenance claim held by another machine ${found}${stage} On the machine that started it, run ${CLOUDFLARE_UPDATE_COMMAND}. If the machine or receipt is gone, ${MANUAL_CLAIM_RECOVERY}`;
+  const owned = `This machine owns the maintenance claim ${found} Local update stage: ${local.stage}.`;
+  if (state.deploymentId !== local.deploymentId || record?.databaseId !== local.databaseId || claimStampDisagrees(local, state.schema)) {
+    return `${owned} D1 reports schema ${state.schema} and the Deployment or schema differs from the receipt's expected state. ${MANUAL_CLAIM_RECOVERY}`;
+  }
+  const traffic = evidence?.traffic;
+  if (state.schema === local.target && traffic !== undefined && (traffic.versionId === null
+    || (traffic.versionId !== local.candidate && (closedCloudflareUpdate(local) || local.stage === 'serving' || traffic.versionId !== local.predecessor)))) {
+    return `${owned} Cloudflare reports ${traffic.description}. ${MANUAL_CLAIM_RECOVERY}`;
+  }
+  if ((local.stage === 'migrating' && state.schema !== local.target) || (closedCloudflareUpdate(local) && state.schema !== local.target)
+    || (local.stage === 'rollback-serving' && state.schema === local.start)) {
+    return `${owned} The Deployment refuses writes until the claim is released. ${cloudflareClaimExit(local, state.schema, evidence?.restore)}`;
+  }
+  return `${owned} Run ${CLOUDFLARE_UPDATE_COMMAND}.`;
 }
 
 export function refuseCloudflareClaim(state: MaintenanceState, action: string, record?: DeploymentRecord): never {
-  throw new CloudflareMaintenanceHeld(`Cloudflare ${action} refused. ${cloudflareMaintenanceLine(state, record)}`);
+  throw new CloudflareMaintenanceRefused(`Cloudflare ${action} refused. ${cloudflareMaintenanceLine(state, record)}`);
 }
 
 export async function observeCloudflareMaintenance(
@@ -123,7 +143,7 @@ export async function observeCloudflareMaintenance(
 export async function requireClearCloudflareMaintenance(options: MaintenanceDatabase, action: 'create', record: DeploymentRecord): Promise<MaintenanceState> {
   const state = await observeCloudflareMaintenance(options, action);
   if (state.claim !== null) refuseCloudflareClaim(state, action, record);
-  if (openCloudflareUpdate(record) !== undefined) throw new CloudflareMaintenanceHeld(`Cloudflare create refused because an update is pending on this machine. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+  if (openCloudflareUpdate(record) !== undefined) throw new CloudflareMaintenanceRefused(`Cloudflare create refused because an update is pending on this machine. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
   return state;
 }
 
@@ -137,12 +157,13 @@ function liveRunnerLeases(start: number): string {
 
 export function requireCloudflareUpdateDatabase(state: MaintenanceState, record: DeploymentRecord, receipt: CloudflareUpdateReceipt): void {
   if (state.deploymentId !== receipt.deploymentId || record.databaseId !== receipt.databaseId) {
-    throw new Error(`The database does not match this machine's update receipt. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
+    const next = state.claim?.owner === receipt.owner ? MANUAL_CLAIM_RECOVERY : `Run ${CLOUDFLARE_STATUS_COMMAND}.`;
+    throw new CloudflareMaintenanceRefused(`The database at schema ${state.schema} does not match this machine's update receipt. ${next}`);
   }
 }
 
 export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, wait: {
-  now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void;
+  now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void; notTaken?: () => void;
 }): Promise<void> {
   const liveLeases = liveRunnerLeases(receipt.start);
   const insert = `INSERT INTO schema_meta (key,value)
@@ -163,41 +184,52 @@ RETURNING key,value`;
     }
   }
   let lastCount = 0;
-  while (now() < deadline) {
-    let failure: Error | undefined;
-    try {
-      await queryCloudflareDatabase({ ...options, sql: insert, timeoutMs: timeout() });
-    } catch (cause) {
-      failure = cloudflareGuardedError(cause, receipt.owner);
+  let verifiedEmpty = false;
+  try {
+    while (now() < deadline) {
+      let failure: Error | undefined;
+      let empty = false;
+      verifiedEmpty = false;
+      try {
+        empty = z.array(z.unknown()).parse(await queryCloudflareDatabase({ ...options, sql: insert, timeoutMs: timeout() })).length === 0;
+      } catch (cause) {
+        failure = cloudflareGuardedError(cause, receipt.owner);
+      }
+      const state = await readCloudflareMaintenance(options, Math.max(CLAIM_CONFIRM_MIN_MS, timeout())).catch(() => {
+        throw new Error(`D1 could not confirm the maintenance claim. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+      });
+      if (state.deploymentId !== receipt.deploymentId || state.schema !== receipt.start) {
+        if (state.claim?.owner === receipt.owner) {
+          throw new CloudflareMaintenanceRefused(`D1 reports schema ${state.schema} after taking this update's claim. Expected schema ${receipt.start} and the same Deployment. ${MANUAL_CLAIM_RECOVERY}`);
+        }
+        throw new Error(`D1 changed to schema ${state.schema} or a different Deployment before taking the claim. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
+      }
+      if (state.claim?.owner === receipt.owner) return;
+      if (state.claim !== null) refuseCloudflareClaim(state, 'update');
+      verifiedEmpty = empty;
+      if (failure !== undefined) throw new Error(`The claim request failed and D1 currently shows no claim. ${failure.message}. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+      if (now() >= deadline) break;
+      const result = await queryCloudflareDatabase({ ...options,
+        sql: `SELECT (SELECT COUNT(*) FROM (${liveLeases})) AS leases, reservation, attempt, reserved_at FROM (${exportStartSql.refusal})`,
+        timeoutMs: timeout(),
+      });
+      const [blocker] = z.tuple([claimBlocker]).parse(result);
+      if (blocker.reservation !== null) {
+        const attempt = blocker.attempt ?? '';
+        const holder = operatorExportHold(attempt) !== null ? 'an operator backup'
+          : attempt.startsWith('producer:') ? 'the Deployment’s backup producer' : 'an unknown owner';
+        const at = new Date(blocker.reserved_at ?? NaN);
+        const since = Number.isFinite(at.getTime()) ? ` since ${at.toISOString()}` : '';
+        throw new Error(`A backup export start is reserved by ${holder}${since}. After the reservation settles, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+      }
+      lastCount = blocker.leases;
+      if (lastCount > 0) wait.report?.(`Waiting for ${lastCount} live runner leases to finish before taking the update claim.`);
+      await sleep(Math.min(CLAIM_POLL_MS, Math.max(0, deadline - now())));
     }
-    const state = await readCloudflareMaintenance(options, timeout()).catch(() => {
-      throw new Error(`D1 could not confirm the maintenance claim. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
-    });
-    if (state.deploymentId !== receipt.deploymentId || state.schema !== receipt.start) {
-      throw new Error(`D1 changed to schema ${state.schema} or a different Deployment before taking the claim. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
-    }
-    if (state.claim?.owner === receipt.owner) return;
-    if (state.claim !== null) refuseCloudflareClaim(state, 'update');
-    if (failure !== undefined) throw new Error(`The claim request failed and D1 currently shows no claim. ${failure.message}. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
-    if (now() >= deadline) break;
-    const result = await queryCloudflareDatabase({ ...options,
-      sql: `SELECT (SELECT COUNT(*) FROM (${liveLeases})) AS leases, reservation, attempt, reserved_at FROM (${exportStartSql.refusal})`,
-      timeoutMs: timeout(),
-    });
-    const [blocker] = z.tuple([claimBlocker]).parse(result);
-    if (blocker.reservation !== null) {
-      const attempt = blocker.attempt ?? '';
-      const holder = operatorExportHold(attempt) !== null ? 'an operator backup'
-        : attempt.startsWith('producer:') ? 'the Deployment’s backup producer' : 'an unknown owner';
-      const at = new Date(blocker.reserved_at ?? NaN);
-      const since = Number.isFinite(at.getTime()) ? ` since ${at.toISOString()}` : '';
-      throw new Error(`A backup export start is reserved by ${holder}${since}. After the reservation settles, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
-    }
-    lastCount = blocker.leases;
-    if (lastCount > 0) wait.report?.(`Waiting for ${lastCount} live runner leases to finish before taking the update claim.`);
-    await sleep(Math.min(CLAIM_POLL_MS, Math.max(0, deadline - now())));
+    throw new Error(`The claim was not taken. D1 last reported ${lastCount} live runner leases. The uploaded candidate ${receipt.candidate} is inactive. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+  } finally {
+    if (verifiedEmpty) wait.notTaken?.();
   }
-  throw new Error(`The claim was not taken. D1 last reported ${lastCount} live runner leases. The uploaded candidate ${receipt.candidate} is inactive. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
 }
 
 export async function releaseCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, completion: {
@@ -240,26 +272,4 @@ export function cloudflareGuardedError(cause: unknown, owner: string): Error {
   }
   if (cause instanceof Error) return cause.message.includes(owner) ? new Error(redact(cause.message)) : cause;
   return new Error(redact(String(cause)));
-}
-
-export async function cloudflareWorkerFences(url: string | undefined, fetchImpl = fetch): Promise<boolean> {
-  try {
-    if (url !== undefined) {
-      const response = await fetchImpl(new URL('/auth/login', url), {
-        redirect: 'manual', headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(FENCE_PROBE_TIMEOUT_MS),
-      });
-      if (response.status === 503 && response.headers.has('retry-after')) {
-        const body = z.object({ error: z.literal('unavailable') }).safeParse(await response.json());
-        if (body.success) return true;
-      }
-      const redirect = response.headers.get('location');
-      if (response.status === 302 && redirect !== null) {
-        const destination = new URL(redirect);
-        if (destination.origin === 'https://github.com' && destination.pathname === '/login/oauth/authorize') return false;
-      }
-    }
-  } catch {
-    // No usable response leaves the claim in place.
-  }
-  throw new Error(`The serving Worker did not confirm its write fence. The claim is still held. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
 }

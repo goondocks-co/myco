@@ -38,7 +38,10 @@ function rig() {
   let snapshot: Uint8Array | undefined;
   const log: string[] = [];
   const lines: string[] = [];
-  const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, lostOwner: false, oldWorker: false };
+  const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, lostOwner: false,
+    oldWorker: false, undeclared: false, migrationFailed: false, beforeProbe: undefined as Response | undefined,
+    afterProbes: [] as Response[] };
+  let probes = 0;
   const during = { point: undefined as (() => void) | undefined, wait: undefined as (() => void) | undefined,
     serving: undefined as (() => Promise<void>) | undefined, activate: undefined as (() => void) | undefined,
     release: undefined as (() => void) | undefined };
@@ -79,6 +82,7 @@ function rig() {
     if (product === 'd1' && action === 'migrations') {
       log.push('migration sent');
       if (faults.lostOwner) db.run('DELETE FROM schema_meta WHERE key=?', [MAINTENANCE_CLAIM_KEY]);
+      if (faults.migrationFailed) return failed('migration SQL refused');
       const root = path.join(runOptions!.cwd!, 'migrations');
       const remaining = fs.readdirSync(root).sort().filter(file => Number.parseInt(file, 10) > schema());
       try {
@@ -104,7 +108,8 @@ function rig() {
       }
       return json({ versions: [{ version_id: active, percentage: 100 }] });
     }
-    if (product === 'versions' && action === 'view') return json({ id: args[4] });
+    if (product === 'versions' && action === 'view') return json({ id: args[4], ...(!faults.undeclared && args[4] === OLD
+      ? { annotations: { 'workers/message': `Myco Worker ${JSON.stringify({ schema: START, release: 'fixture', writeFence: true })}` } } : {}) });
     if (product === 'versions' && action === 'upload') { log.push('upload'); return okay(`Worker Version ID: ${CANDIDATE}`); }
     if (product === 'versions' && action === 'deploy') {
       log.push('activate');
@@ -128,11 +133,14 @@ function rig() {
   const options = {
     accountId: ACCOUNT, mycoHome: home, runner, report: (line: string) => lines.push(line),
     claimRetry: { now: () => clock, sleep: async (ms: number) => { clock += ms; during.wait?.(); } },
-    fetchImpl: Object.assign(async () => faults.oldWorker
-      ? Response.redirect('https://github.com/login/oauth/authorize')
-      : Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': '30' } }), { preconnect: () => {} }),
+    fetchImpl: Object.assign(async () => {
+      probes++;
+      if (claim() === undefined) return faults.beforeProbe ?? Response.redirect('https://github.com/login/oauth/authorize');
+      return faults.afterProbes.shift() ?? (faults.oldWorker ? Response.redirect('https://github.com/login/oauth/authorize')
+        : Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': '30' } }));
+    }, { preconnect: () => {} }),
   };
-  return { home, options, log, lines, faults, during, schema, claim, eventRows,
+  return { home, options, log, lines, faults, during, schema, claim, eventRows, get probes() { return probes; },
     atPoint: () => Database.deserialize(snapshot!), get db() { return db; },
     restore() { db.close(); db = Database.deserialize(snapshot!); },
     close() { db.close(); } };
@@ -181,6 +189,28 @@ it('waits for a live lease, retains acknowledged capture at the bookmark, and fe
     expect((await capture(3)).status).toBe(200);
     expect(f.log).toEqual(['upload', 'claim blocked', 'claim taken', 'bookmark requested', 'migration sent',
       'activate', `release at ${TARGET} with ${CANDIDATE}`, 'triggers']);
+    expect(f.probes).toBe(0);
+  } finally { f.close(); }
+});
+
+it('keeps the uploaded candidate and holds no claim when an undeclared fence cannot be verified', async () => {
+  const f = rig();
+  try {
+    f.faults.undeclared = true;
+    f.faults.beforeProbe = Response.redirect('https://gate.example.invalid/private');
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('HTTP 302 redirect to https://gate.example.invalid');
+    expect(f.claim()).toBeUndefined();
+    expect(f.log).not.toContain('claim taken');
+
+    f.faults.beforeProbe = undefined;
+    f.faults.afterProbes.push(Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': '30' } }), new Response(null, { status: 401 }));
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('HTTP 503, then HTTP 401');
+    expect(f.claim()).toBeUndefined();
+    expect(f.log).not.toContain('bookmark requested');
+
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect(f.log.filter(entry => entry === 'upload')).toHaveLength(1);
+    expect(f.log.filter(entry => entry === 'bookmark requested')).toHaveLength(1);
   } finally { f.close(); }
 });
 
@@ -225,6 +255,11 @@ it('resumes a lost claim and bookmark answer, a partial migration, and a lost ac
     expect(f.log).toEqual(['upload', 'claim taken', 'bookmark requested', 'bookmark requested', 'migration sent', 'migration sent',
       'activate', `release at ${TARGET} with ${CANDIDATE}`, 'triggers']);
 
+    const point = f.atPoint();
+    try { f.db.run('INSERT INTO schema_meta(key,value) VALUES(?,?)', [MAINTENANCE_CLAIM_KEY, f.claim(point)!]); }
+    finally { point.close(); }
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect(f.claim()).toBeUndefined();
     f.restore();
     expect(f.claim()).toBeDefined();
     await expect(rollbackCloudflareDeployment(f.options)).resolves.toEqual({ versionId: OLD });
@@ -240,6 +275,36 @@ it('leaves D1 unchanged when the migration request meets a released claim', asyn
     await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('claim is no longer held');
     expect(f.schema()).toBe(START);
     expect(f.log).not.toContain('activate');
+    f.faults.lostOwner = false;
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect(readDeploymentRecord(f.home)?.updateReceipts?.map(receipt => receipt.stage)).toEqual(['abandoned', 'completed']);
+    expect(f.log.filter(entry => entry === 'upload')).toHaveLength(1);
+  } finally { f.close(); }
+});
+
+it('names rollback after a guarded migration refusal and lets capture resume when rollback releases the claim', async () => {
+  const f = rig();
+  try {
+    const stamp = (schema: number) => f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
+    f.db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+    f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','fixture',0)");
+    const env = sqliteEnv({ sqlite: f.db }).serverEnv;
+    stamp(TARGET);
+    const { token } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    stamp(START);
+    f.faults.migrationFailed = true;
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('migration SQL refused');
+    const output = f.lines.join('\n');
+    expect(output).toContain('The Deployment refuses writes until the maintenance claim is released.');
+    expect(output).toContain('Run myco server rollback --target cloudflare.');
+    expect(output).not.toContain('keeps serving');
+    expect((await cloudflareDeploymentStatus(f.options))?.maintenance).toContain('Run myco server rollback --target cloudflare.');
+    await expect(rollbackCloudflareDeployment(f.options)).resolves.toEqual({ versionId: OLD });
+    expect(f.claim()).toBeUndefined();
+    stamp(TARGET);
+    const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('network forbidden'); } });
+    const capture = memberPost(token, envelope({ eventId: uuid(99), payload: { promptId: uuid(100), text: 'fixture', origin: 'user' } }));
+    expect((await server.handleRequest(capture, env)).status).toBe(200);
   } finally { f.close(); }
 });
 
@@ -263,7 +328,7 @@ it('keeps the claim if a migration reaches D1 before the rollback release', asyn
 it('releases the claim before recording a bookmark when the old Worker serves sign-in normally', async () => {
   const f = rig();
   try {
-    f.faults.oldWorker = true;
+    Object.assign(f.faults, { oldWorker: true, undeclared: true });
     f.during.point = () => expect(f.claim()).toBeUndefined();
     await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
     expect(f.log).toEqual(['upload', 'claim taken', `release at ${START} with ${OLD}`, 'bookmark requested', 'migration sent', 'activate', 'triggers']);

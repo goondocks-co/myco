@@ -461,6 +461,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       console.log(`  Worker (recorded): ${status.record.versionId ?? 'never'} at ${status.record.deployedAt}`);
       console.log(`  Release (recorded at last deploy): ${status.record.release ?? 'unknown (not recorded)'}`);
       console.log(`  Schema (live): ${status.schema ?? `unavailable — ${status.schemaError}`}`);
+      if (status.deployed) console.log(`  Schema (serving Worker): ${status.workerSchema ?? 'unknown (version evidence unavailable)'}`);
       console.log(`  URL (recorded): ${status.record.url ?? 'unknown'}`);
       console.log(`  ${status.maintenance}`);
       if (status.workerError === null && status.deployed && status.versionId !== null && status.versionId !== status.record.versionId) {

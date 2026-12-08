@@ -30,6 +30,7 @@ import {
 } from './cloudflare.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { CloudflareUploads } from './cloudflare-upload.js';
+import { cloudflareVersionMessage, recordCloudflareVersion } from './cloudflare-version-evidence.js';
 import { STORAGE_KEY_COMMAND } from './cloudflare-r2.js';
 import { removeRestoreStorageKey, reportStagedRestoreKey, restoreStorageKey, type StorageKeyPrompt } from './storage-read-key.js';
 
@@ -267,11 +268,13 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
   }
   const final = stageCloudflareDeploy(record, options.mycoHome);
   const uploads = new CloudflareUploads({ ...options, persist: next => write({ ...held(), cpuLimitRefusedRelease: next.cpuLimitRefusedRelease }) });
-  await resource(`publication of Worker ${name}`, () => uploads.upload(record, () => deployWorker({ ...bare, configDir: final.dir, configFile: final.configFile })), ({ result: deployed }) => {
+  await resource(`publication of Worker ${name}`, () => uploads.upload(record, () => deployWorker({
+    ...bare, configDir: final.dir, configFile: final.configFile, versionMessage: cloudflareVersionMessage(),
+  })), ({ result: deployed }) => {
     if (deployed.versionId === null) throw new Error('recovery deployment returned no Worker version; the operator record was not published');
     return { versionId: deployed.versionId, deployedAt: new Date().toISOString(), schemaVersion: restored.schemaVersion };
   });
-  record = makeRecord();
+  record = recordCloudflareVersion(makeRecord(), held().versionId ?? null);
   const credentials = options.newCredentials ? await credentialDetails() : undefined;
   publish(record);
   options.report?.('Replacement deployed. Verify sign-in, persisted artifacts, workers and embedding readiness before cutover.');
