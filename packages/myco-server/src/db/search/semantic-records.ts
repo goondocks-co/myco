@@ -14,7 +14,7 @@ const presentation = read<[project: string, records: string, agent: string | nul
   sql: `WITH wanted AS (SELECT json_extract(value,'$[0]') AS type, json_extract(value,'$[1]') AS id FROM json_each(?2))
     SELECT w.type,w.id,NULL AS agent_line,${occurredAt('s.')} AS learned_at,${presentedLiveStatus('?5', 's.')} AS status
       FROM wanted w CROSS JOIN sessions s ON s.project_id=?1 AND s.session_id=w.id
-      WHERE w.type='session' AND (?3 IS NULL OR s.agent=?3) AND (?4 IS NULL OR s.branch=?4)
+      WHERE w.type='session' AND s.holds_content=1 AND (?3 IS NULL OR s.agent=?3) AND (?4 IS NULL OR s.branch=?4)
     UNION ALL SELECT w.type,w.id,s.agent_line,${sporeLearnedAtSql('s', 'se')} AS learned_at,NULL AS status
       FROM wanted w CROSS JOIN spores s ON s.project_id=?1 AND s.id=w.id
       LEFT JOIN sessions se ON se.project_id=s.project_id AND se.session_id=s.session_id

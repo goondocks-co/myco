@@ -22,7 +22,7 @@ const openingTurnColumn = (alias: string): string => `CASE WHEN ${alias}.title I
 export const PRESENTED_STARTED_AT = presentedStartedAt('s.');
 export const PRESENTED_ENDED_AT = presentedEndedAt('s.');
 
-/** The instant a session is ordered by, spelled as `idx_sessions_occurred` and `idx_sessions_occurred_project` spell it. */
+/** The instant a session is ordered by, spelled as `idx_sessions_listed` and `idx_sessions_listed_project` spell it. */
 export const SESSION_OCCURRED_AT = occurredAt('s.');
 
 /** All joins land on primary keys, preserving the session row count. */
@@ -42,13 +42,13 @@ export function sessionFrom(indexedBy: string): string {
 }
 
 /** The Deployment-wide order every read of sessions across Projects walks: the instant, the Project, then the id. */
-const SESSIONS_ACROSS_INDEX = 'idx_sessions_occurred_project';
+const SESSIONS_ACROSS_INDEX = 'idx_sessions_listed_project';
 
 /**
  * The index an activity window reads: it leads with clock-corrected activity, so the read seeks the sessions active from
  * the window's start on, however long ago they started, and sorts that set alone.
  */
-const SESSIONS_ACTIVE_INDEX = 'idx_sessions_activity';
+const SESSIONS_ACTIVE_INDEX = 'idx_sessions_listed_activity';
 
 /** The index the sessions working now are read through: it holds the sessions with an open turn alone. */
 const SESSIONS_WORKING_INDEX = 'idx_sessions_working';
@@ -129,6 +129,7 @@ function variantSql(shape: Shape): string {
       : scope === 'all' ? 'EXISTS (SELECT 1 FROM projects p WHERE p.project_id = s.project_id AND p.archived_at IS NULL)'
       : "instr({projects}, ',' || s.project_id || ',') > 0",
     LIVE_SESSION,
+    's.holds_content = 1',
     `({fidelity} = 0 OR (${FULL_FIDELITY}))`,
     '({branch} IS NULL OR s.branch = {branch})',
     '({agent} IS NULL OR s.agent = {agent})',

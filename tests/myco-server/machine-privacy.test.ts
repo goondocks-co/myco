@@ -29,8 +29,8 @@ function rig() {
                 VALUES (?, ?, ?, ?, ?, 'persistent', ?, ?, ?, ?)`, [id, member, `h_${id}`, machine, label, now - 1000, now + 86_400_000, id, now - 1000]);
   }
   for (const [id, machine, token] of [['s_ada', 'ada_box', 'mt_ada'], ['s_lin', 'lin_box', 'mt_lin']] as const) {
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at)
-                VALUES ('proj_1', ?, ?, ?, ?, ?, 'claude-code', ?)`, [id, machine, token, now - 5000, now - 5000, now - 5000]);
+    sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at)
+                VALUES (1, 'proj_1', ?, ?, ?, ?, ?, 'claude-code', ?)`, [id, machine, token, now - 5000, now - 5000, now - 5000]);
   }
   sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, 0)`);
   sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at, completed_at, queued_at, leased_by)

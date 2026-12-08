@@ -22,8 +22,8 @@ async function setup(db: RelationalStore) {
     await recordProvisionedHarnessReport(db, machine, { harnesses: [{ id: 'codex', provisioned: true, state: 'trust_required', action: 'Approve Codex.', ranAt: NOW - MINUTE }] }, NOW - MINUTE);
     await db.prepare(`INSERT INTO uncaptured_roots(machine_id,root_key,member_id,label,reason,misses,held,first_seen_at,last_seen_at) VALUES(?1,'root','mem_a','repo','no_remote',1,'held',1,?2)`).bind(machine, NOW).run();
   }
-  for (const [i, id] of LIVE.entries()) await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at)
-    VALUES('proj_1',?1,'m_live','mt_0',?2,?3,?2)`).bind(id, NOW - (i + 1) * 60 * MINUTE, NOW - (i + 1) * MINUTE).run();
+  for (const [i, id] of LIVE.entries()) await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,holds_content)
+    VALUES('proj_1',?1,'m_live','mt_0',?2,?3,?2,1)`).bind(id, NOW - (i + 1) * 60 * MINUTE, NOW - (i + 1) * MINUTE).run();
 }
 
 /** Each unit is an expired credential of the former machine, and a session that ended long ago in the Project and in another one. */
@@ -36,6 +36,8 @@ async function grow(db: RelationalStore, from: number, to: number) {
     SELECT 'proj_2','older-'||i,'m_live','mt_0',?3-i*?4,?3-i*?4,?3-i*?4,?3-i*?4+1 FROM n`, NOW - 90 * DAY, MINUTE);
   await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,latest_activity_at,ended_at)
     SELECT 'proj_1','late-'||i,'m_live','mt_0',?3,?4,?3,?3,?3 FROM n`, NOW - 2 * DAY, NOW);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
+    SELECT 'proj_1','empty-'||i,'mt_0',?3,?3,?3,?3 FROM n`, NOW);
 }
 
 const ids = (page: { rows: readonly { sessionId: string }[] }) => page.rows.map((row) => row.sessionId);

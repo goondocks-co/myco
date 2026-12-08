@@ -28,8 +28,8 @@ function harness() {
   sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, ?)`, [NOW]);
   const archive = (project: string) => sqlite.run(`UPDATE projects SET archived_at = ?, archived_by = 'mem_machine_1' WHERE project_id = ?`, [NOW, project]);
   const session = (project: string, id: string, title: string) =>
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at, title)
-                VALUES (?, ?, 'm1', 'tok_1', ?, ?, ?, ?)`, [project, id, NOW, NOW, NOW, title]);
+    sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at, title)
+                VALUES (1, ?, ?, 'm1', 'tok_1', ?, ?, ?, ?)`, [project, id, NOW, NOW, NOW, title]);
   const spore = (project: string, id: string, content: string, at = NOW) =>
     sqlite.run(`INSERT INTO spores (project_id, id, agent_id, observation_type, status, content, created_at) VALUES (?, ?, 'agent_1', 'gotcha', 'active', ?, ?)`, [project, id, content, at]);
   const plan = (project: string, key: string, content: string | null, blobKey: string | null = null) =>

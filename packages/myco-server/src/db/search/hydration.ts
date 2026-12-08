@@ -87,7 +87,7 @@ const HYDRATE_SESSIONS = read<SessionSlots, HydratedDocument>({ name: 'searchHyd
     `SELECT d.doc_id, 'session' AS kind, d.project_id, s.session_id AS id, NULL AS plan, s.title, NULL AS line, ${textOf('s.summary')},
       ${presentedLiveStatus('?12', 's.')} AS status, NULL AS observation_type, s.session_id, NULL AS prompt_id, ${occurredAt('s.')} AS created_at, s.agent, ${occurredAt('s.')} AS learned_at, NULL AS successor_id, ${NO_TURN}
     FROM ${IDS} CROSS JOIN sessions s ON s.project_id = d.project_id AND s.session_id = d.source_key
-    WHERE d.kind = 'session' AND ${admitted({ agent: 's.agent', branch: 's.branch', status: presentedLiveStatus('?12', 's.'), session: 's.session_id', created: occurredAt('s.'), liveSession: 's.session_id' })}` });
+    WHERE d.kind = 'session' AND s.holds_content = 1 AND ${admitted({ agent: 's.agent', branch: 's.branch', status: presentedLiveStatus('?12', 's.'), session: 's.session_id', created: occurredAt('s.'), liveSession: 's.session_id' })}` });
 
 const HYDRATE = [
   read<Slots, HydratedDocument>({ name: 'searchHydration.spores', sql:

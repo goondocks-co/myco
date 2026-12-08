@@ -253,7 +253,7 @@ interface sessions_SessionFilters {
  * a column the rows are no longer ordered by, which drops and repeats rows
  * across pages rather than failing.
  */
-/** The instant a session is ordered by: `PRESENTED_STARTED_AT` falling through to the first receipt, spelled flat. `idx_sessions_occurred` indexes this exact expression; a nested form plans as a sort instead, so the two are written the same way and move together. */
+/** The instant a session is ordered by: `PRESENTED_STARTED_AT` falling through to the first receipt, spelled flat to match the list indexes. */
 const sessions_SESSION_OCCURRED_AT = sessions_import_SESSION_OCCURRED_AT;
 
 async function sessions_listSessions(db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, opts: { limit?: number; cursor?: string } & sessions_SessionFilters = {}): Promise<sessions_import_Page<sessions_SessionRow>> {
@@ -263,7 +263,7 @@ async function sessions_listSessions(db: sessions_import_RelationalStore, scope:
 
 /**
  * Sessions of every Project in the set, newest first, one keyset page at a time: the read walks
- * `idx_sessions_occurred_project` and stops at its page. A session is keyed by its Project and its id, so the page orders
+ * `idx_sessions_listed_project` and stops at its page. A session is keyed by its Project and its id, so the page orders
  * by the instant, the Project and then the id, and the cursor carries all three.
  */
 async function sessions_listSessionsAcross(db: sessions_import_RelationalStore, set: sessions_import_ProjectSet, opts: { limit?: number; cursor?: string } & sessions_SessionFilters = {}): Promise<sessions_import_Page<sessions_SessionRow & { projectId: string }>> {
