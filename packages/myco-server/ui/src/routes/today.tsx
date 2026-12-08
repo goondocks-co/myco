@@ -187,7 +187,7 @@ function SessionItem({ entry, scoped, projectName, now }: { entry: SessionEntry;
   const heading = sessionHeading(session);
   return (
     <TimelineItem
-      time={entry.live ? 'now' : entry.earlier ? dayWords(entry.at, now) : clockWords(entry.at)}
+      time={entry.live ? 'now' : entry.onDay ? clockWords(entry.at) : dayWords(entry.at, now)}
       at={entry.live ? session.lastReceivedAt : entry.at}
       tone={entry.live ? 'live' : 'plain'}
       kicker={(
@@ -203,7 +203,7 @@ function SessionItem({ entry, scoped, projectName, now }: { entry: SessionEntry;
           {entry.earlier && (
             <>
               <KickerSep />
-              <span data-started-earlier="">{sinceWords(entry.at, now)}</span>
+              <span data-started-earlier="">{sinceWords(entry.startedAt, now)}</span>
             </>
           )}
           {session.promptCount > 0 && (

@@ -49,7 +49,7 @@ const IMPORT_DIFFERENCES: Record<string, Partial<Record<NoteClass, string[]>>> =
       ].map(change => `session_prompts.owners|${u(503)}.${change}`),
       'session_pages.owners||0: lost', `session_pages.owners|${u(503)}|0.records: 1 → 3`, `session_pages.owners|${u(503)}|0.bytes: 496 → 1682`,
       `session_paths.owners|src/owner.ts.last_turn: null → "${u(503)}"`, `turn_detail.owners|${u(502)}.prompt.locator.owner: "" → "${u(503)}"`,
-      ...['metrics.tools: 0 → 1 items', 'tools.total: 0 → 1', 'tools.files: 0 → 1 items', 'tools.filesNamed: 0 → 1', 'tools.byTool: 0 → 1 items',
+      ...['metrics.durationMs: null → 0', 'metrics.tools: 0 → 1 items', 'tools.total: 0 → 1', 'tools.files: 0 → 1 items', 'tools.filesNamed: 0 → 1', 'tools.byTool: 0 → 1 items',
         'toolCounts.total: 0 → 1', 'toolCounts.shown: 0 → 1', 'children: 0 → 1 items'].map(change => `turn_detail.owners|${u(503)}.${change}`),
       ...listedTurn('owners', 1, ['toolCallCount: 0 → 1', 'childCount: 0 → 1', 'toolRollup.tools: 0 → 1 items', 'toolRollup.filesEdited: 0 → 1']), 'myco_sessions.owners.unplacedToolCalls: 1 → 0'],
   },

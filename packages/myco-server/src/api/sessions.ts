@@ -234,7 +234,7 @@ export async function handleSessionLineage(env: ServerEnv, ctx: OwnerContext): P
   if (scope === null) return notFound();
   const visible = await resolveProjectSet(env.db, ctx.member, []);
   if (visible === null) return notFound();
-  const lineage = await sessionLineage(env.db, scope, sessionId, visible);
+  const lineage = await sessionLineage(env.db, scope, sessionId, visible, await sessionQuietBefore(env, ctx.now));
   return lineage === null ? notFound() : ok(lineage);
 }
 

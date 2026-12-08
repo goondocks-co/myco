@@ -15,11 +15,16 @@ export const TITLE_FOLD_MS = 60 * 60_000;
 export interface SessionEntry {
   type: 'session';
   key: string;
+  /** Where it sits on the day: its start, or for one started earlier, when it was first active on the day. */
   at: number;
+  /** When it started, as `sessionAt` reads it. */
+  startedAt: number;
   projectId: string;
   live: boolean;
   /** Whether it started before the day began: it was still running on it. */
   earlier: boolean;
+  /** Whether `at` falls on the day: false only for a session started earlier with nothing it sent dated on the day. */
+  onDay: boolean;
   session: TodaySession;
 }
 
@@ -78,15 +83,22 @@ export function buildTimeline({ sessions, runs, spores, window, now }: TimelineI
   const inWindow = (at: number) => at >= window.start && at < window.end;
   const sessionEntries: SessionEntry[] = sessions
     .filter((session) => activeIn(session, window))
-    .map((session) => ({
-      type: 'session',
-      key: `session:${session.projectId}:${session.sessionId}`,
-      at: sessionAt(session),
-      projectId: session.projectId,
-      live: isLive(session, now),
-      earlier: sessionAt(session) < window.start,
-      session,
-    }));
+    .map((session) => {
+      const startedAt = sessionAt(session);
+      const earlier = startedAt < window.start;
+      const at = earlier ? session.activeFrom ?? startedAt : startedAt;
+      return {
+        type: 'session' as const,
+        key: `session:${session.projectId}:${session.sessionId}`,
+        at,
+        startedAt,
+        projectId: session.projectId,
+        live: isLive(session, now),
+        earlier,
+        onDay: at >= window.start,
+        session,
+      };
+    });
 
   const byAuthor = new Map<string, TodaySpore[]>();
   for (const spore of spores) {

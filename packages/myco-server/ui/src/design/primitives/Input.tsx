@@ -5,9 +5,9 @@ import { fieldFrame, focusRing } from '../lib/classes';
 
 export type InputProps = InputHTMLAttributes<HTMLInputElement>;
 
-/** A single-line text field at control height. */
+/** A single-line text field at control height; a number field is never narrower than four digits. */
 export const Input = forwardRef<HTMLInputElement, InputProps>(({ className, type = 'text', ...props }, ref) => (
-  <input ref={ref} type={type} className={cn(fieldFrame, focusRing, className)} {...props} />
+  <input ref={ref} type={type} className={cn(fieldFrame, focusRing, type === 'number' && 'min-w-number', className)} {...props} />
 ));
 Input.displayName = 'Input';
 

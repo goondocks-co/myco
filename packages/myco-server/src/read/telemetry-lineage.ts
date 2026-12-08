@@ -14,6 +14,7 @@ export async function extendTelemetryLineage(
   projectId: string,
   visibleProjects: ProjectSet,
   base: lineage_SessionLineage,
+  quietBefore: number | null,
 ): Promise<lineage_SessionLineage> {
   const nodes = new Map(base.nodes.map((node) => [key(node.projectId ?? projectId, node.sessionId), node]));
   const edges: Edge[] = [...base.edges],
@@ -71,6 +72,7 @@ export async function extendTelemetryLineage(
     const found = await telemetryLineageSessions(
       db,
       admitted.filter((pair) => visible(pair.projectId)),
+      quietBefore,
     );
     for (const row of found)
       nodes.set(key(row.projectId, row.sessionId), {

@@ -103,6 +103,11 @@ describe('the session list across Projects', () => {
     expect({ all: await read(), open: await read('open'), ended: await read('ended') }).toEqual({ all: [open[0], ended[0], ended[1], open[1]], open, ended });
     const across = async (filters: { state?: 'open'; since?: number }) => (await listAcross(r.db, { all: true }, { ...filters, window: 'activity', quietBefore }, NOW)).rows.map(row => row.sessionId);
     expect({ liveNow: await across({ state: 'open' }), today: await across({ since: NOW - 60 * MINUTE }) }).toEqual({ liveNow: ['talking', 'resumed'], today: ['talking', 'ended', 'resumed'] });
+    for (const [id, at] of [['e_old', NOW - 2 * DAY], ['e_back', NOW - 40 * MINUTE], ['e_later', NOW - 5 * MINUTE]] as const)
+      r.sqlite.run(`INSERT INTO events (project_id, event_id, session_id, token_id, kind, channel, payload, envelope_hash, created_at, received_at)
+        VALUES ('proj_1', ?, 'resumed', 'tok_1', 'session.start', 'live', '{}', ?, ?, ?)`, [id, id, at, at]);
+    const resumed = (await listAcross(r.db, { all: true }, { since: NOW - 60 * MINUTE, window: 'activity', quietBefore }, NOW)).rows.find(row => row.sessionId === 'resumed');
+    expect(resumed?.activeFrom).toBe(NOW - 40 * MINUTE);
     expect(await getSession(r.db, { projectId: 'proj_1' }, 'quiet', NOW, quietBefore)).toMatchObject({ endedAt: quietBefore, live: false, liveUntil: null });
   });
 });

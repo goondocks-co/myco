@@ -124,7 +124,7 @@ function WorkOnItsOwn({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
               aria-label="Daily budget in dollars"
               type="number"
               inputMode="decimal"
-              className="min-w-0 flex-1"
+              className="flex-1"
               min={1}
               step={0.01}
               value={draft?.value ?? (amount === null ? '' : String(amount))}

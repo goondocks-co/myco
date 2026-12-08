@@ -71,6 +71,7 @@ describe('Runners page', () => {
       { ...RUNNER, id: 'paused', name: 'Paused machine', display: 'Paused', state: 'paused' },
       { ...RUNNER, id: 'stale', name: 'Stale machine', display: 'Offline', connected: false, lastSeenAt: NOW - 1800000 },
       { ...RUNNER, id: 'on_mac', name: 'Joined machine', machineId: 'mac_1' },
+      { ...RUNNER, id: 'skipped', name: 'Skipped machine', lastAttempted: { runId: 'run_map', projectId: 'proj_1', projectName: 'Myco', task: 'canopy-map', status: 'skipped', at: NOW - 7_212_000, endedAt: NOW - 7_200_000 } },
     ];
     const writes = mount('admin', RUNNER, { rows });
     await screen.findByText('Busy machine');
@@ -78,6 +79,7 @@ describe('Runners page', () => {
     expect(card('Hold machine').textContent).toContain('Its agent needs an update');
     expect(card('Paused machine').textContent).toContain('Paused; it takes no new work');
     expect(card('Stale machine').textContent).toContain('last seen 30 min ago');
+    expect(card('Skipped machine').textContent).toContain('Last run, a code map update, was skipped 2 h ago');
     expect(within(card('Busy machine')).getByRole('link', { name: 'Its machine' }).getAttribute('href')).toBe('/settings/people/runners/busy');
     expect(within(card('Joined machine')).getByRole('link', { name: 'Its machine' }).getAttribute('href')).toBe('/settings/people/machines/mac_1#runner-on_mac');
     for (const name of ['Update now', 'Use this machine’s sign-in', 'More actions for Busy machine']) expect(screen.queryByRole('button', { name })).toBeNull();

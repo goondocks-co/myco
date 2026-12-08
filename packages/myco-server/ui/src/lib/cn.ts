@@ -11,7 +11,7 @@ import { extendTailwindMerge } from 'tailwind-merge';
 const twMerge = extendTailwindMerge<'type-scale'>({
   extend: {
     theme: {
-      spacing: ['s1', 's2', 's3', 's4', 's5', 's6', 's8', 's10', 's12', 'gutter', 'control', 'control-sm', 'row', 'row-tight', 'tap', 'measure'],
+      spacing: ['s1', 's2', 's3', 's4', 's5', 's6', 's8', 's10', 's12', 'gutter', 'control', 'control-sm', 'row', 'row-tight', 'tap', 'measure', 'number'],
       radius: ['chip', 'control', 'card', 'pill'],
     },
     classGroups: {

@@ -8,7 +8,7 @@ import { runParentLive } from './run-parent.js';
 import { RUN_COLUMNS } from './run-columns.js';
 import { runDeadlineSql, SQL_NOW_MS } from '../../core/run-deadline.js';
 import { contextValue, DISPATCH_ACTOR_SQL } from '../run-context.js';
-import { LIVE_RUN_STATUSES, IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
+import { LIVE_RUN_STATUSES, IN_FLIGHT_RUN_STATUSES, TERMINAL_RUN_STATUSES } from '../run-statuses.js';
 import { runCallerGuard } from './claim.js';
 import { RUN_CONTEXT_OBJECT_SQL } from './queue.js';
 import { commit, first, read, readSet, write, type BindValue, type Statement } from '../index.js';
@@ -27,8 +27,7 @@ export async function recordMaterialRead(db: RelationalStore, projectId: string,
   await commit(db, materialReadWrite.bind(JSON.stringify(read), projectId, runId, read.tokenId));
 }
 
-/** The statuses after which a run does no further work; the update surface releases run-scoped resources when one lands. */
-export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'skipped'] as const;
+export { TERMINAL_RUN_STATUSES };
 
 /** Whether a run carrying this status has already ended. */
 export function isTerminalRunStatus(status: unknown): boolean {

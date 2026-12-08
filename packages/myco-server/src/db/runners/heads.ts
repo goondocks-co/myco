@@ -58,7 +58,8 @@ const mergeRunner = (column: string, runner: string, value: string, where: strin
   SELECT ${runner},${value} WHERE ${where}
   ON CONFLICT(runner_id) DO UPDATE SET ${column}=excluded.${column} WHERE ${later(column)}`;
 
-const heldTerminal = (run: string, runner: string): string =>
+/** Whether the runner's own attempt is the one that drove the run to its end. */
+export const heldTerminal = (run: string, runner: string): string =>
   `EXISTS(SELECT 1 FROM agent_run_attempts t WHERE t.project_id=${run}.project_id AND t.run_id=${run}.id AND t.attempt_id=${run}.dispatched_by AND t.runner_id=${runner})`;
 
 export function machineHeadTriggers(): Trigger[] {

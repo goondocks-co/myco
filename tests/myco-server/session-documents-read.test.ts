@@ -145,6 +145,11 @@ test('a published session reads its turns, a turn with its tools and their full 
     await place(env, 'session', [...Array.from({ length: 34 }, (_, i): DocRecord => ({ k: 'reply', id: `later-${i}`, prompt_id: first, text: 'x'.repeat(240_000), created_at: 200 + i })),
       { k: 'prompt', id: 'later-child', prompt_id: null, parent_prompt_id: first, text: 'later steering', origin: 'user', created_at: 250 } as DocRecord]);
     expect([afterSix, await openCost('later-child')], name).toEqual([{ ...afterSix, found: true }, afterSix]);
+
+    // A turn lasts from its first record to its last, whatever kind its last record is and whichever page holds it.
+    const promptAt = (await documentTurnDetail(env, scope, 'session', first))!.prompt.createdAt;
+    await place(env, 'session', [{ k: 'tool', id: 'closing-call', prompt_id: first, tool_name: 'shell', success: 1, created_at: promptAt + 34 * MIN } as DocRecord]);
+    expect((await documentTurnDetail(env, scope, 'session', first))!.metrics?.durationMs, name).toBe(34 * MIN);
   })());
 });
 

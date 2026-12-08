@@ -77,9 +77,9 @@ const lineage_byStart = (a: { startedAt: number | null; sessionId: string }, b: 
   (a.startedAt ?? Number.MAX_SAFE_INTEGER) - (b.startedAt ?? Number.MAX_SAFE_INTEGER) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
 
 /** The live sessions this Project holds among `ids`. */
-async function lineage_sessionsNamed(db: lineage_import_RelationalStore, scope: lineage_import_ReadScope, ids: readonly string[]): Promise<lineage_Row[]> {
+async function lineage_sessionsNamed(db: lineage_import_RelationalStore, scope: lineage_import_ReadScope, ids: readonly string[], quietBefore: number | null): Promise<lineage_Row[]> {
   const out: lineage_Row[] = [];
-  for (const run of lineage_import_inListChunks(ids)) out.push(...await lineageSessionRows(db, scope.projectId, run));
+  for (const run of lineage_import_inListChunks(ids)) out.push(...await lineageSessionRows(db, scope.projectId, run, quietBefore));
   return out;
 }
 
@@ -105,8 +105,8 @@ async function lineage_childIdsOf(db: lineage_import_RelationalStore, scope: lin
  */
 const lineage_sessionLineage = lineage_sessionLineageImpl;
 
-async function lineage_sessionLineageImpl(db: lineage_import_RelationalStore, scope: lineage_import_ReadScope, sessionId: string, visibleProjects: ProjectSet = { all: false, projectIds: [scope.projectId] }): Promise<lineage_SessionLineage | null> {
-  const [self] = await lineage_sessionsNamed(db, scope, [sessionId]);
+async function lineage_sessionLineageImpl(db: lineage_import_RelationalStore, scope: lineage_import_ReadScope, sessionId: string, visibleProjects: ProjectSet = { all: false, projectIds: [scope.projectId] }, quietBefore: number | null = null): Promise<lineage_SessionLineage | null> {
+  const [self] = await lineage_sessionsNamed(db, scope, [sessionId], quietBefore);
   if (self === undefined) return null;
   const rows = new Map<string, lineage_Row>([[sessionId, self]]);
   const uncaptured = new Set<string>();
@@ -120,7 +120,7 @@ async function lineage_sessionLineageImpl(db: lineage_import_RelationalStore, sc
       .filter((id) => !rows.has(id) && !uncaptured.has(id));
     if (named.length === 0) break;
     if (depth === lineage_LINEAGE_MAX_DEPTH || size() + named.length > lineage_LINEAGE_MAX_NODES) { truncated = true; break; }
-    const found = await lineage_sessionsNamed(db, scope, named);
+    const found = await lineage_sessionsNamed(db, scope, named, quietBefore);
     for (const row of found) rows.set(row.session_id, row);
     for (const id of named) if (!rows.has(id)) uncaptured.add(id);
     frontier = found;
@@ -141,12 +141,12 @@ async function lineage_sessionLineageImpl(db: lineage_import_RelationalStore, sc
     if (depth === lineage_LINEAGE_MAX_DEPTH) { truncated ||= fresh.length > 0; break; }
     const room = lineage_LINEAGE_MAX_NODES - size();
     if (fresh.length > room) truncated = true;
-    for (const row of await lineage_sessionsNamed(db, scope, fresh.slice(0, room))) rows.set(row.session_id, row);
+    for (const row of await lineage_sessionsNamed(db, scope, fresh.slice(0, room), quietBefore)) rows.set(row.session_id, row);
     parents = [...found].filter((id) => rows.has(id) && !expanded.has(id));
   }
 
   const edges = [...rows.values()].flatMap(lineage_parentEdges).filter((edge) => rows.has(edge.parentId) || uncaptured.has(edge.parentId));
-  return extendTelemetryLineage(db, scope.projectId, visibleProjects, { nodes: lineage_placed(rows, uncaptured, edges, roots, sessionId), edges, truncated });
+  return extendTelemetryLineage(db, scope.projectId, visibleProjects, { nodes: lineage_placed(rows, uncaptured, edges, roots, sessionId), edges, truncated }, quietBefore);
 }
 
 /** The sessions of the lineage no edge within it leads to. A lineage that is all cycle is rooted at the session read. */

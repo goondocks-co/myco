@@ -262,7 +262,7 @@ describe('Today', () => {
 
   it('lists a session started yesterday and live now on today, says since when, and counts it in the lede', async () => {
     const overnight = session({ sessionId: '4fad4d99-ce7a-5142-b05f-af5b4b7d6e55', projectId: P_ATLAS, title: 'Overnight migration', label: 'Overnight migration', startedAt: DAY_START - 2 * HOUR - 20 * MINUTE, firstReceivedAt: DAY_START - 2 * HOUR - 20 * MINUTE, lastReceivedAt: NOW - 2 * MINUTE, endedAt: null });
-    const endedToday = session({ sessionId: '5abe5eaa-df8b-5253-a16a-b06c5c8e7f66', projectId: P_MYCO, title: 'Late-night refactor', label: 'Late-night refactor', startedAt: DAY_START - HOUR, firstReceivedAt: DAY_START - HOUR, lastReceivedAt: DAY_START + HOUR, endedAt: DAY_START + HOUR });
+    const endedToday = session({ sessionId: '5abe5eaa-df8b-5253-a16a-b06c5c8e7f66', projectId: P_MYCO, title: 'Late-night refactor', label: 'Late-night refactor', startedAt: DAY_START - HOUR, firstReceivedAt: DAY_START - HOUR, lastReceivedAt: DAY_START + HOUR, endedAt: DAY_START + HOUR, activeFrom: DAY_START + 30 * MINUTE });
     // An open session last heard from yesterday is not live, and was not active today.
     const idle = session({ sessionId: '6bcf6fbb-e09c-5364-b27d-c17d6d9f8077', projectId: P_MYCO, title: 'Left open last week', label: 'Left open last week', startedAt: DAY_START - 5 * 24 * HOUR, firstReceivedAt: DAY_START - 5 * 24 * HOUR, lastReceivedAt: DAY_START - 3 * HOUR, endedAt: null });
     // Open (no end recorded) and heard from this morning, but not for two hours: open is not live.
@@ -275,7 +275,7 @@ describe('Today', () => {
     expect(live.getAttribute('data-timeline-item')).toBe('live');
     expect(live.querySelector('[data-started-earlier]')!.textContent).toBe('since yesterday 21:40');
     const ended = within(list).getByText('Late-night refactor').closest('li')!;
-    expect(ended.querySelector('time')!.textContent).toBe('Sep 28');
+    expect(ended.querySelector('time')!.textContent).toBe('00:30');
     expect(ended.querySelector('[data-started-earlier]')!.textContent).toBe('since yesterday 23:00');
     expect(within(list).queryByText('Left open last week')).toBeNull();
     expect(within(list).getByText('Open but quiet').closest('li')!.getAttribute('data-timeline-item')).toBe('plain');
