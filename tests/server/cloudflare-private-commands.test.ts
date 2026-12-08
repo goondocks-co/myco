@@ -35,6 +35,21 @@ it('withholds private command output on both process rejection and provider fail
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+it('reports the provider\'s error code, status and phrases from a failed import without any statement or stored value', async () => {
+  const runner: CommandRunner = { async run() {
+    return { code: 1, stdout: '🌀 Executing on remote database fixture (8f1d6a3c-0b2e-4c5d-9e7f-1a2b3c4d5e6f):\n🚣 Executed 812 queries in 1450.5ms (0 rows read, 1624 rows written)',
+      stderr: '\u001b[31m✘ [ERROR]\u001b[0m A request to the Cloudflare API (/accounts/0123abcd/d1/database/8f1d6a3c-0b2e-4c5d-9e7f-1a2b3c4d5e6f/import) failed.\n\n'
+        + "  Statement too long: INSERT INTO spores VALUES('synthetic-private-value') SQLITE_TOOBIG [code: 7500] (HTTP 413)\n"
+        + '  D1 DB exceeded its CPU time limit and was reset.\n  synthetic-private-tail' };
+  } };
+  const failure = await importCloudflareDatabase({ accountId: 'fixture', configDir: os.tmpdir(), runner, databaseName: 'fixture', file: '/fixture/snapshot-0001.sql' }).catch((error: unknown) => error);
+  const said = String(failure);
+  for (const fact of ['exit 1', '/accounts/0123abcd/d1/database/8f1d6a3c-0b2e-4c5d-9e7f-1a2b3c4d5e6f/import', 'code 7500', 'HTTP 413', 'SQLITE_TOOBIG',
+    '"Statement too long"', 'D1 DB exceeded its CPU time limit and was reset.', 'Executed 812 queries']) expect(said).toContain(fact);
+  expect(said).not.toContain('synthetic-private');
+  expect(said).not.toContain('INSERT');
+});
+
 it('keeps 10000 permission guidance without retaining private provider output in the error object', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-private-auth-'));
   try {

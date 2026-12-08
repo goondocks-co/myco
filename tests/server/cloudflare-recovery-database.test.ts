@@ -12,6 +12,7 @@ import type { DeploymentRecord } from '@myco/server/cloudflare.js';
 import type { CommandRunner } from '@myco/server/runner.js';
 import { seedRecoveryBudget, assertRecoveryBudget } from './budget-recovery-fixture.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
+import { runStatements } from './helpers/sql-statements.js';
 
 function fixture(priced=false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hosted-import-'));
@@ -29,6 +30,8 @@ function fixture(priced=false) {
   source.exec("INSERT INTO schema_meta(key,value) VALUES('fixture_note','durable knowledge')");
   source.close();
   let loseImportReply = false;
+  let refusePart: number | undefined;
+  const sentParts: number[] = [];
   let mutations = 0;
   const runner: CommandRunner = { async run(_command, args, options) {
     expect(options?.env?.CLOUDFLARE_ACCOUNT_ID).toBe('fixture-account');
@@ -39,8 +42,12 @@ function fixture(priced=false) {
     if (args.includes('time-travel')) return { code: 0, stdout: JSON.stringify({ bookmark: '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683' }), stderr: '' };
     mutations++;
     if (args.includes('--file')) {
-      const sql = fs.readFileSync(args[args.indexOf('--file') + 1]!, 'utf8');
-      destination.transaction(() => destination.exec(sql))();
+      const file = args[args.indexOf('--file') + 1]!;
+      const part = Number(/snapshot-(\d+)\.sql$/.exec(file)?.[1] ?? 0);
+      if (part > 0) sentParts.push(part);
+      if (part === refusePart) { refusePart = undefined; return { code: 1, stdout: '', stderr: '✘ [ERROR] D1 DB is overloaded. Requests queued for too long. [code: 7429]' }; }
+      const sql = fs.readFileSync(file, 'utf8');
+      destination.transaction(() => runStatements(destination, sql))();
       if (loseImportReply) { loseImportReply = false; throw new Error('private SQL from interrupted provider response'); }
     } else if (args.includes('migrations')) {
       for (const step of SCHEMA_STEPS) {
@@ -60,6 +67,8 @@ function fixture(priced=false) {
     root, destination, now,
     options: { mycoHome: root, record, persist: (next: DeploymentRecord) => atomicWriteFileSync(path.join(root, 'journal.json'), JSON.stringify(next), { durable: true }), accountId: 'fixture-account', databaseName: 'fixture-only', configDir: root, databasePath, sourceFingerprint: 'a'.repeat(64), runner },
     interrupt: () => { loseImportReply = true; },
+    refuse: (part: number) => { refusePart = part; },
+    sentParts,
     mutations: () => mutations,
     cleanup: () => { destination.close(); fs.rmSync(root, { recursive: true, force: true }); },
   };
@@ -79,6 +88,25 @@ it('resumes a persisted import after a lost reply and migrates once while retain
     expect(await restoreCloudflareDatabase(f.options)).toEqual({ schemaVersion: SERVER_SCHEMA_VERSION, imported: false });
     expect(f.destination.query('SELECT count(*) AS count FROM d1_migrations').get()).toEqual({ count: SCHEMA_STEPS.length });
     expect(fs.readFileSync(f.options.databasePath)).toEqual(sourceBytes);
+  } finally { f.cleanup(); }
+});
+
+it('reports the parts before the first upload and, after a refused part, sends only the parts the destination does not record', async () => {
+  const f = fixture(true);
+  try {
+    const reports: string[] = [];
+    const options = { ...f.options, partBytes: 1, report: (line: string) => { reports.push(line); } };
+    f.refuse(3);
+    await expect(restoreCloudflareDatabase(options)).rejects.toThrow('Cloudflare recovery import failed (exit 1)');
+    const count = Number(/in (\d+) parts/.exec(reports[0]!)?.[1]);
+    expect(count).toBeGreaterThan(4);
+    expect(reports[0]).toMatch(/^Importing \d+ tables and \d+ rows into the replacement database: .+ of SQL in \d+ parts, the largest .+ \(Cloudflare accepts up to 5 GB a part\)$/);
+    expect(f.sentParts.splice(0)).toEqual([1, 2, 3]);
+    await restoreCloudflareDatabase(options);
+    expect(f.sentParts).toEqual(Array.from({ length: count - 2 }, (_, index) => index + 3));
+    expect(reports).toContain(`The replacement database already holds parts 1 to 2 of ${count}; sending parts 3 to ${count}`);
+    await assertRecoveryBudget(f.destination, true, f.now);
+    expect(f.destination.query("SELECT name FROM sqlite_master WHERE name GLOB '__myco_recovery_*'").all()).toEqual([]);
   } finally { f.cleanup(); }
 });
 

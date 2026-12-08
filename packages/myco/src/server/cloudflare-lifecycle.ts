@@ -263,7 +263,7 @@ export const createCloudflareDeployment = lifecycleOperation('create', async (op
     persist: (next) => writeDeploymentRecord(next, options.mycoHome),
     prepare: async (admitted) => {
       options.report?.('Setting up storage, the search index and the key store…');
-      if ((await ensureVectorIndex({ ...bare, vectorIndexName: resources.vectorIndexName })).created) createdResources.push(`vectorize ${resources.vectorIndexName}`);
+      if ((await ensureVectorIndex({ ...bare, vectorIndexName: resources.vectorIndexName, report: options.report })).created) createdResources.push(`vectorize ${resources.vectorIndexName}`);
       const bucket = await ensureBucket({ ...bare, bucketName: resources.bucketName });
       if (bucket.created) createdResources.push(`r2 ${resources.bucketName}`);
 
@@ -459,7 +459,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
         }
         let prepared: DeploymentRecord = { ...admitted, previousVersionId };
         writeDeploymentRecord(prepared, options.mycoHome);
-        await ensureVectorIndex({ ...bareCommand(options), vectorIndexName: resources.vectorIndexName });
+        await ensureVectorIndex({ ...bareCommand(options), vectorIndexName: resources.vectorIndexName, report: options.report });
         await ensureBucket({ ...bareCommand(options), bucketName: resources.recoveryBucketName });
         summary.upload = 'attempted; outcome unknown';
         const upload = await uploads.upload(prepared, () => uploader.upload());

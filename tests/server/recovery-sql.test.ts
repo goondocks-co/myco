@@ -4,7 +4,10 @@ import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { writeRecoverySql } from '@myco/server/recovery-sql.js';
+import { writeRecoverySql, type RecoverySql } from '@myco/server/recovery-sql.js';
+import { runStatements as apply } from './helpers/sql-statements.js';
+
+const partText = (written: RecoverySql) => written.parts.map((part) => fs.readFileSync(part.file, 'utf8')).join('');
 
 it('preserves exact typed values, rowids, sequence high-water and FTS through bounded recovery SQL', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-sql-'));
@@ -29,10 +32,10 @@ it('preserves exact typed values, rowids, sequence high-water and FTS through bo
     const output = path.join(root, 'recovery.sql');
     const report = writeRecoverySql(file, output);
     expect(report.rows).toBe(2);
-    const sql = fs.readFileSync(output, 'utf8');
+    const sql = partText(report);
     expect(Math.max(...sql.split(';\n').map((statement) => Buffer.byteLength(statement)))).toBeLessThan(90_000);
     recovered.exec('PRAGMA foreign_keys=ON; BEGIN');
-    recovered.exec(sql);
+    apply(recovered, sql);
     recovered.exec('COMMIT');
     expect(recovered.query('SELECT *,typeof(untyped) AS stored_type FROM children').get())
       .toEqual({ id: 42n, parent_id: 9223372036854775806n, body: text, payload: bytes, untyped: 1, stored_type: 'real' });
@@ -69,10 +72,9 @@ it('bounds a whole wide recovery row and preserves every typed column', async ()
     source.exec('CREATE TABLE wide(a TEXT,b TEXT,c TEXT,d TEXT)');
     source.query('INSERT INTO wide VALUES(?,?,?,?)').run(...values);
     const output = path.join(root, 'recovery.sql');
-    writeRecoverySql(file, output);
-    const sql = fs.readFileSync(output, 'utf8');
+    const sql = partText(writeRecoverySql(file, output));
     expect(Math.max(...sql.split(';\n').map(statement => Buffer.byteLength(statement + ';\n')))).toBeLessThanOrEqual(90_000);
-    recovered.exec(sql);
+    apply(recovered, sql);
     const expected = Object.fromEntries(['a','b','c','d'].map((name,i) => [name,values[i]]));
     expect(recovered.query('SELECT * FROM wide').get()).toEqual(expected);
     mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response(null)}}', compatibilityDate: '2026-08-01', d1Databases: ['DB'] }));
@@ -80,4 +82,42 @@ it('bounds a whole wide recovery row and preserves every typed column', async ()
     await d1.batch(sql.split(';\n').filter(Boolean).map(statement => d1.prepare(statement)));
     expect(await d1.prepare('SELECT * FROM wide').first()).toEqual(expected);
   } finally { await mf?.dispose(); recovered.close(); source.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('converges to the source when a committed part is sent again and when a part that stopped halfway is sent again', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-parts-'));
+  const file = path.join(root, 'source.sqlite');
+  const source = new Database(file);
+  const once = new Database(':memory:'), repeated = new Database(':memory:');
+  const tables = ['parents', 'children', 'nodes', 'sqlite_sequence'];
+  const contents = (db: Database) => Object.fromEntries(tables.map((table) => [table, db.query(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
+  try {
+    source.exec(`CREATE TABLE parents(id INTEGER PRIMARY KEY, name TEXT UNIQUE);
+      CREATE TABLE children(id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE, body TEXT);
+      CREATE TABLE nodes(id INTEGER PRIMARY KEY, prior INTEGER REFERENCES nodes(id));
+      CREATE VIRTUAL TABLE children_fts USING fts5(body,content='children',content_rowid='id');
+      CREATE TRIGGER children_added AFTER INSERT ON children BEGIN INSERT INTO children_fts(rowid,body) VALUES(new.id,new.body); END;`);
+    for (let id = 1; id <= 20; id++) {
+      source.query('INSERT INTO parents VALUES(?,?)').run(id, `parent ${id}`);
+      source.query('INSERT INTO children(parent_id,body) VALUES(?,?)').run(id, `finding ${id} ` + (id === 7 ? 'x'.repeat(40_000) : 'y'.repeat(300)));
+      source.query('INSERT INTO nodes VALUES(?,?)').run(id, id === 1 ? null : id + 1 > 20 ? 1 : id + 1);
+    }
+    const written = writeRecoverySql(file, path.join(root, 'sql'), undefined, 2_000);
+    expect(written.parts.length).toBeGreaterThan(4);
+    const statements = written.parts.map((part) => fs.readFileSync(part.file, 'utf8'));
+    for (const db of [once, repeated]) db.exec('PRAGMA foreign_keys=ON');
+    for (const sql of statements) once.transaction(() => apply(once, sql))();
+    // The part staging the long value stops halfway; the part before it is sent twice, as after a lost reply.
+    const staging = statements.findIndex((sql) => sql.includes('UPDATE __myco_recovery_value'));
+    expect(staging).toBeGreaterThan(0);
+    const halfway = statements[staging]!.split(';\n').slice(0, Math.floor(statements[staging]!.split(';\n').length / 2)).join(';\n') + ';\n';
+    const sends = [...statements.slice(0, staging), statements[staging - 1]!, halfway, ...statements.slice(staging)];
+    // Each send commits as one transaction, as a D1 import does; the halfway send commits only its first statements.
+    for (const sql of sends) repeated.transaction(() => apply(repeated, sql))();
+    expect(contents(repeated)).toEqual(contents(once));
+    expect(contents(once)).toEqual(contents(source));
+    expect(repeated.query("SELECT count(*) AS n FROM children_fts WHERE children_fts MATCH 'finding'").get()).toEqual({ n: 20 });
+    expect(repeated.query("SELECT name FROM sqlite_master WHERE name GLOB '__myco_recovery_*'").all()).toEqual([]);
+    expect(repeated.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally { once.close(); repeated.close(); source.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

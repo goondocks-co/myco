@@ -21,6 +21,7 @@ import {
   readDeploymentRecord,
   writeDeploymentRecord,
   ensureVectorIndex,
+  ensureVectorIndexFilters,
 } from '@myco/server/cloudflare.js';
 import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import type { CommandRunner, CommandResult } from '@myco/server/runner.js';
@@ -63,6 +64,27 @@ describe('memory vector provisioning', () => {
     expect(calls.find((c) => c.args.includes('create'))?.args).toContain('--update-config=false');
     expect(calls.filter((c) => c.args.includes('create-metadata-index'))).toHaveLength(VECTOR_METADATA_FIELDS.length);
     expect(calls.filter((c) => c.args.includes('list-metadata-index'))).toHaveLength(2);
+  });
+  it('waits past the first minutes for filters, reporting, and stops at its bound with nothing lost', async () => {
+    for (const readyAt of [20 * 60_000, Infinity]) {
+      let now = 0;
+      const reports: string[] = [];
+      const runner: CommandRunner = { async run(_command, args) {
+        const line = args.join(' ');
+        if (line.includes('list-metadata-index')) return { code: 0, stdout: JSON.stringify(now >= readyAt ? metadata : []), stderr: '' };
+        if (line.includes('vectorize get')) return { code: 0, stdout: JSON.stringify({ config: { dimensions: 1536, metric: 'cosine' } }), stderr: '' };
+        return { code: 0, stdout: '', stderr: '' };
+      } };
+      const waited = ensureVectorIndexFilters({ ...base(), runner, report: (line) => reports.push(line), filterWait: { now: () => now, sleep: async (ms) => { now += ms; } } });
+      if (readyAt === Infinity) {
+        await expect(waited).rejects.toThrow('still preparing the memory search filters after 30 minutes. Nothing was lost: run the same command again to continue.');
+      } else {
+        await waited;
+        expect(now).toBeLessThan(readyAt + 30_001);
+      }
+      expect(reports[0]).toContain('up to 30 minutes');
+      expect(reports.some((line) => line.startsWith('Cloudflare is still preparing'))).toBe(true);
+    }
   });
   it('refuses an incompatible index without changing it', async () => {
     await expect(ensureVectorIndex({ ...base(), runner: vectorRunner({ wrongDimension: true }) })).rejects.toThrow('incompatible dimensions');

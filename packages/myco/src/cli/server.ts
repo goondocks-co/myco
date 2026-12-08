@@ -120,11 +120,14 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
                                           Recover into a fresh native Deployment directory. Verify
                                           data and independent credentials before publishing it.
                                           Keeps the source; refuses an existing destination.
-  restore --target cloudflare --from <dir> [--secrets-from <file>] [--storage-key-from <file>] --account-id <id> --yes
+  restore --target cloudflare --from <dir> [--secrets-from <file>] [--storage-key-from <file> | --slow-object-copy] --account-id <id> --yes
                                           Recover into fresh hosted resources under a fresh MYCO_HOME.
                                           Keeps the source and requires independent credentials.
                                           A storage key writes directly to the new bucket. The file
                                           holds the Access Key ID and Secret Access Key on two lines.
+                                          Without one the restore stops before copying stored objects
+                                          and states the estimate; --slow-object-copy accepts the
+                                          rate-limited route (about 60 objects a minute).
                                           Verify sign-in and search readiness before cutover.
   restore --target local|cloudflare ... --new-credentials
                                           Generate a new wrapping key; enter stored credentials again.
@@ -576,10 +579,11 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       const storageKeyFile = flags.get('storage-key-from');
       if (storageKeyFile !== undefined && selected !== 'cloudflare') fail('--storage-key-from requires --target cloudflare.');
       if (storageKeyFile === '' || storageKeyFile === 'true') fail('--storage-key-from needs a storage key file.');
+      if (flags.has('slow-object-copy') && selected !== 'cloudflare') fail('--slow-object-copy requires --target cloudflare.');
       if (secretsFile === undefined && !flags.has('new-credentials')) fail(`${selected === 'local' ? 'native' : 'hosted'} recovery needs --secrets-from <file> with independently held recovery credentials, or --new-credentials to enter stored credentials again.`);
       if (selected === 'cloudflare') {
         if (!flags.has('yes')) fail('hosted recovery provisions a new Deployment; re-run with --yes to confirm.');
-        const restored = await restoreCloudflareDeployment({ ...cloudflareOptions(), source: from!, secretsFile, storageKeyFile, fetch: deps.fetchImpl,
+        const restored = await restoreCloudflareDeployment({ ...cloudflareOptions(), source: from!, secretsFile, storageKeyFile, acceptSlowObjectCopy: flags.has('slow-object-copy'), fetch: deps.fetchImpl,
           newCredentials: flags.has('new-credentials'), newSignIn: flags.has('new-signin'), tenantMode: flags.has('fork') ? 'fork' : 'replacement', sourceRetired: flags.has('source-retired'), native: carriedNativeIfAny() });
         console.log(`${flags.has('fork') ? 'Fork' : 'Replacement'} deployed at ${restored.record.url}, schema ${restored.schemaVersion}, Worker ${restored.record.versionId}.`);
         console.log(flags.has('fork') ? `A new tenant was created. Copied credentials, invitations and agent access keys are inactive. To use it from a machine, ${rejoinHint(restored.record.url)}.` : 'The Deployment identity and carried live authority were retained. This is the same tenant.');

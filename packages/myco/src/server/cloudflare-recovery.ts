@@ -63,7 +63,7 @@ async function databaseFingerprint(file: string): Promise<string> {
 
 type RestoreOptions = LifecycleOptions & {
   source: string; secretsFile?: string; newCredentials?: boolean; newSignIn?: boolean; tenantMode?: RecoveryTenantMode; sourceRetired?: boolean; native?: NativeSqlite; fetch?: CloudflareFetch;
-  storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt; objectRetry?: RecoveryRetryPolicy; networkRetry?: OperatorObjectOptions['networkRetry'];
+  storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt; acceptSlowObjectCopy?: boolean; objectRetry?: RecoveryRetryPolicy; networkRetry?: OperatorObjectOptions['networkRetry'];
 };
 
 /** Restore a fresh hosted Deployment; resource receipts survive interruption and no source resources are adopted. */
@@ -232,7 +232,13 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
   if (!held().wrapKeyInstalled) await resource(`wrapping secret ${name}`, () => putStoreSecret({ ...bare,
     storeId: held().storeId!, name, value: secrets.SECRET_WRAP_KEY }), () => ({ wrapKeyInstalled: true }));
   const objectTarget = { accountId: options.accountId, bucketName: name };
-  const storageKey = await restoreStorageKey(objectTarget, root, options);
+  const objectKeys = preparedObjectKeys(databasePath);
+  const backupObjects = manifest.format === 'myco-recovery/2' ? manifest.backupObjects : [];
+  const objects = {
+    count: objectKeys.size + backupObjects.length,
+    bytes: [...objectKeys.values(), ...backupObjects].reduce((total, object) => total + object.bytes, 0),
+  };
+  const storageKey = await restoreStorageKey(objectTarget, root, { ...options, objects, acceptSlowCopy: options.acceptSlowObjectCopy });
   if (storageKey !== undefined && !held().storageKeyUsed) confirmed({ storageKeyUsed: true });
 
   let record = makeRecord();
@@ -241,7 +247,7 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
     databaseName: name, databasePath, sourceFingerprint: fingerprint, record,
     persist: (next) => confirmed({ schemaUpdates: next.schemaUpdates! }),
   });
-  await copyRecoveryObjects(artifact, cloudflareObjectStore({ ...bare, ...objectTarget }, { storageKey }), preparedObjectKeys(databasePath),
+  await copyRecoveryObjects(artifact, cloudflareObjectStore({ ...bare, ...objectTarget }, { storageKey }), objectKeys,
     options.report, { retry: options.objectRetry });
   if (held().url === undefined) {
     await assertCloudflareWorkerAbsent({ ...bare, workerName: name });
