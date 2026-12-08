@@ -25,7 +25,7 @@ function fixture() {
   const insert = (table: string, row: Record<string, unknown>) => f.sqlite.query(`INSERT INTO ${table}(${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).run(...Object.values(row) as never[]);
   insert('projects', { project_id: 'p', name: 'project', created_at: 1 });
   insert('agents', { id: 'a', name: 'agent', source: 'built-in', enabled: 1, created_at: 1 });
-  insert('sessions', { project_id: 'p', session_id: 's', machine_id: 'm', created_by_token_id: 't', first_received_at: 1, last_received_at: 1, title: 'an unsummarized session' });
+  insert('sessions', { project_id: 'p', session_id: 's', machine_id: 'm', created_by_token_id: 't', first_received_at: 1, last_received_at: 1, holds_content: 1, title: 'an unsummarized session' });
   const spore = (id: string, content: string) => insert('spores', { project_id: 'p', id, agent_id: 'a', content, observation_type: 'decision', created_at: 1 });
   const calls: string[] = [];
   const provider: EmbeddingProvider = { modelKey: 'test-model', embed: async (text) => { calls.push(text); return text.includes('unrelated') ? [0, 1] : [1, 0]; } };

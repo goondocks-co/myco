@@ -1,4 +1,4 @@
-import { mcp, mcpRefusal, owner } from '../clients/requests.ts';
+import { event, mcp, mcpRefusal, owner, untilPublished } from '../clients/requests.ts';
 import { seedCuration } from './curation.ts';
 import { observeKnowledge, seedKnowledge, type KnowledgeSeed } from './knowledge.ts';
 import { seedLearning } from './learning.ts';
@@ -38,8 +38,12 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
   await seedTelemetry(target, { lead: sessions.captured.sessionId, child: sessions.sibling.sessionId, at: stamp,
     capture: { launched: `upgrade-launch-${stamp}`, pending: `upgrade-pending-${stamp}` } });
   const seeded = { sessions, knowledge, machines, runs, release };
-  const result = { ...seeded, observed: await observe(target, seeded) };
   await seedSessionPack(target, sessions.sibling.sessionId, stamp);
+  await untilPublished(target, () => target.sql('SELECT projection FROM projection_catchup WHERE done=0 LIMIT 1'),
+    pending => pending.length === 0, 12);
+  // This reply reaches the queue through capture and stays there until the next wake.
+  await event(target, `upgrade-queued-${stamp}`, 'response', { responseId: crypto.randomUUID(), text: 'Still waiting for publication' });
+  const result = { ...seeded, observed: await observe(target, seeded) };
   SEEDED.set(target.deploymentId, result);
   return result;
 }

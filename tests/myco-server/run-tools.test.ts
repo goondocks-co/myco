@@ -396,12 +396,12 @@ describe('the session page a run reads', () => {
     await dispatch('run_s', SWEEP);
     const window = readWindowFor(SWEEP);
     for (let i = 0; i < 4; i += 1) {
-      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at, ended_at, title, summary)
-                  VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, 'claude-code', ?, ?, ?, ?)`,
+      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at, ended_at, title, summary, holds_content)
+                  VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, 'claude-code', ?, ?, ?, ?, 1)`,
         [`s${i}`, NOW - 1_000 + i, NOW, NOW - 1_000 + i, NOW, 'title '.repeat(200), 'summary '.repeat(200)]);
     }
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at)
-                VALUES ('proj_1', 'live', 'm1', 'tok_1', ?, ?, ?)`, [NOW, NOW, NOW]);
+    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at, holds_content)
+                VALUES ('proj_1', 'live', 'm1', 'tok_1', ?, ?, ?, 1)`, [NOW, NOW, NOW]);
 
     const small = (await call(harness.token, 'myco_run_sessions', { op: 'list', limit: 2 }) as any).result.sessions;
     expect(small.length).toBe(2);
@@ -420,8 +420,8 @@ describe('the session page a run reads', () => {
     await dispatch('run_s', SWEEP);
     const cap = readWindowFor(SWEEP).sessionPage;
     for (let i = 0; i < cap + 3; i += 1) {
-      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at, ended_at)
-                  VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, ?, ?)`, [`c${i}`, NOW - 5_000 + i, NOW, NOW - 5_000 + i, NOW]);
+      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at, ended_at, holds_content)
+                  VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, ?, ?, 1)`, [`c${i}`, NOW - 5_000 + i, NOW, NOW - 5_000 + i, NOW]);
     }
     const served = (await call(harness.token, 'myco_run_sessions', { op: 'list', limit: 9999 }) as any).result.sessions;
     expect(served.length).toBe(cap);

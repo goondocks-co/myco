@@ -11,6 +11,7 @@ import { decodeUncapturedCursor, getUncaptured, listUncaptured } from '@myco-ser
 import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { sessionQuietBefore } from '@myco-server-worker/core/session-quiet.js';
 import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import {
   sessions_getSession as getSession,
   sessions_listSessionSummaries as listSessionSummaries,
@@ -63,16 +64,18 @@ describe('the session list across Projects', () => {
     await send(1, 'session.start', { agent: 'claude-code', startedAt: NOW });
     await send(2, 'session.end', { endedAt: NOW });
     expect(await lists()).toEqual([[], [], []]);
+    expect(await projectStatistics(r.db, scope.projectId, NOW)).toMatchObject({ sessions: 0, sessionsLast7d: 0 });
     expect(await getSession(r.db, scope, 'resume', NOW)).toMatchObject({ sessionId: 'resume' });
     await send(3, 'response', { responseId: uuid(4), text: 'a reply without a prompt' });
     expect(await lists()).toEqual([['resume'], ['resume'], ['resume']]);
+    expect(await projectStatistics(r.db, scope.projectId, NOW)).toMatchObject({ sessions: 1, sessionsLast7d: 1 });
     r.sqlite.run(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,size,first_received_at,last_received_at,token_id)
       VALUES ('proj_1','tx_prior','registered-first','m1',10,1,1,'tok_1')`);
     r.session('proj_1', 'registered-first', { content: false });
     expect((await listSessionSummaries(r.db, scope, {}, NOW)).rows.map(row => row.sessionId)).toContain('registered-first');
   });
 
-  it('keeps sessions with existing capture evidence and leaves a conversion placeholder empty on upgrade', () => {
+  it('keeps sessions with existing capture evidence and leaves a conversion placeholder empty on upgrade', async () => {
     const step = SCHEMA_STEPS.at(-1)!;
     const sqlite = schemaSqlite({ through: step.version - 1 });
     try {
@@ -89,6 +92,10 @@ describe('the session list across Projects', () => {
         { session_id: 'empty', holds_content: 0 }, { session_id: 'published', holds_content: 1 },
         { session_id: 'queued', holds_content: 1 }, { session_id: 'transcript', holds_content: 1 },
       ]);
+      const db = sqliteRelationalStore(sqlite);
+      expect(await projectStatistics(db, 'proj_1', 1)).toEqual({ state: 'building' });
+      await catchUp(db);
+      expect(await projectStatistics(db, 'proj_1', 1)).toMatchObject({ state: 'ready', sessions: 3, openSessions: 3, sessionsLast7d: 3 });
     } finally { sqlite.close(); }
   });
 

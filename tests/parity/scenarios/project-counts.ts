@@ -33,6 +33,7 @@ export const projectCounts: ParityScenario = {
     };
     const before = await projectOrEmpty();
     await event(target, session, 'session.start', { agent: 'claude-code', startedAt: stamp }, stamp);
+    await event(target, session, 'prompt', { promptId: crypto.randomUUID(), text: 'count this conversation', origin: 'user' }, stamp);
     const added = await untilPublished(target, async () => ({ row: await project(), stats: await railTotal(), session: await sessionDetail(target, session) }),
       (read) => read.row.sessionCount === before.sessionCount + 1 && read.row.sessionCount === read.stats && read.session.status === 200 && read.row.lastActivityAt === read.session.body.session.lastReceivedAt);
     expect(added.row.sessionCount).toBe(before.sessionCount + 1);

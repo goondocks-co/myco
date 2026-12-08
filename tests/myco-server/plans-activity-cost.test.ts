@@ -36,13 +36,13 @@ async function setup(db: RelationalStore): Promise<void> {
   await db.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
     VALUES('credential','member','machine','hash',1,99999999999999,'credential',1)`).run();
   // The session a member writes plans into, and a session with three plans newer than any history.
-  await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-    VALUES('proj_w','writer','machine','credential',?1,?1),('proj_a','target','machine','credential',?1,?1)`).bind(NOW).run();
+  await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,holds_content)
+    VALUES('proj_w','writer','machine','credential',?1,?1,0),('proj_a','target','machine','credential',?1,?1,1)`).bind(NOW).run();
   // The target session continues another, launched two children and is continued by two sessions.
-  await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,launch_parent_session_id,parent_session_id)
-    VALUES('proj_a','root','machine','credential',?1,?1,NULL,NULL),('proj_a','child-1','machine','credential',?1+1,?1+1,'target',NULL),
-      ('proj_a','child-2','machine','credential',?1+2,?1+2,'target',NULL),('proj_a','cont-1','machine','credential',?1+3,?1+3,NULL,'target'),
-      ('proj_a','cont-2','machine','credential',?1+4,?1+4,NULL,'target')`).bind(NOW).run();
+  await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,launch_parent_session_id,parent_session_id,holds_content)
+    VALUES('proj_a','root','machine','credential',?1,?1,NULL,NULL,1),('proj_a','child-1','machine','credential',?1+1,?1+1,'target',NULL,1),
+      ('proj_a','child-2','machine','credential',?1+2,?1+2,'target',NULL,1),('proj_a','cont-1','machine','credential',?1+3,?1+3,NULL,'target',1),
+      ('proj_a','cont-2','machine','credential',?1+4,?1+4,NULL,'target',1)`).bind(NOW).run();
   await db.prepare("UPDATE sessions SET parent_session_id='root',parent_reason='resume' WHERE project_id='proj_a' AND session_id='target'").run();
   for (const n of [1, 2, 3]) {
     await db.prepare(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at)
@@ -60,11 +60,11 @@ async function grow(db: RelationalStore, from: number, to: number): Promise<void
     SELECT 'proj_w','excluded-'||i,'writer','excluded-'||i,'machine','Excluded','body','h','abandoned',?3,?3,'credential',?3 FROM n`, NOW + 1_000);
   await eachUnit(db, from, to, `INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at)
     SELECT 'proj_a','tied-'||printf('%06d',i),'target','tied-'||i,'machine','Tied','body','h','active',?3,?3,'credential',?3 FROM n`, NOW);
-  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,launch_parent_session_id,parent_session_id)
-    SELECT 'proj_a','family-'||printf('%06d',i),'machine','credential',?3,?3,'target','target' FROM n`, NOW - 1_000);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,launch_parent_session_id,parent_session_id,holds_content)
+    SELECT 'proj_a','family-'||printf('%06d',i),'machine','credential',?3,?3,'target','target',1 FROM n`, NOW - 1_000);
   // History sessions have parents of their own: other sessions' lineage grows, the target's does not.
-  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,launch_parent_session_id,parent_session_id)
-    SELECT 'proj_a','history-'||i,'machine','credential',?3-i,?3-i,'history-'||(i/10),'history-'||(i/7) FROM n`, NOW - 1_000);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,launch_parent_session_id,parent_session_id,holds_content)
+    SELECT 'proj_a','history-'||i,'machine','credential',?3-i,?3-i,'history-'||(i/10),'history-'||(i/7),1 FROM n`, NOW - 1_000);
   await eachUnit(db, from, to, `INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,started_at,completed_at)
     SELECT 'proj_a','run-'||i,'agent','extract-curate','completed',?3-i,?3-i,?3-i FROM n`, NOW - 1_000);
   await eachUnit(db, from, to, `INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,created_at)

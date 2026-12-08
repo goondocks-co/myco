@@ -30,12 +30,12 @@ async function setup(db: RelationalStore) {
 async function grow(db: RelationalStore, from: number, to: number) {
   await eachUnit(db, from, to, `INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
     SELECT 'old-'||i,'mem_a','m_former','hash-'||i,?3-i,?3-i+?4,'old-'||i,?3-i FROM n`, NOW - 30 * DAY, MEMBER_TOKEN_TTL_MS);
-  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
-    SELECT 'proj_1','old-'||i,'m_live','mt_0',?3-i*?4,?3-i*?4,?3-i*?4,?3-i*?4+1 FROM n`, NOW - 30 * DAY, MINUTE);
-  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
-    SELECT 'proj_2','older-'||i,'m_live','mt_0',?3-i*?4,?3-i*?4,?3-i*?4,?3-i*?4+1 FROM n`, NOW - 90 * DAY, MINUTE);
-  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,latest_activity_at,ended_at)
-    SELECT 'proj_1','late-'||i,'m_live','mt_0',?3,?4,?3,?3,?3 FROM n`, NOW - 2 * DAY, NOW);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at,holds_content)
+    SELECT 'proj_1','old-'||i,'m_live','mt_0',?3-i*?4,?3-i*?4,?3-i*?4,?3-i*?4+1,1 FROM n`, NOW - 30 * DAY, MINUTE);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at,holds_content)
+    SELECT 'proj_2','older-'||i,'m_live','mt_0',?3-i*?4,?3-i*?4,?3-i*?4,?3-i*?4+1,1 FROM n`, NOW - 90 * DAY, MINUTE);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,latest_activity_at,ended_at,holds_content)
+    SELECT 'proj_1','late-'||i,'m_live','mt_0',?3,?4,?3,?3,?3,1 FROM n`, NOW - 2 * DAY, NOW);
   await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
     SELECT 'proj_1','empty-'||i,'mt_0',?3,?3,?3,?3 FROM n`, NOW);
 }
