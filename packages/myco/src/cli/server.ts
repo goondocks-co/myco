@@ -461,12 +461,14 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       console.log(`  Release (recorded at last deploy): ${status.record.release ?? 'unknown (not recorded)'}`);
       console.log(`  Schema (live): ${status.schema ?? `unavailable — ${status.schemaError}`}`);
       console.log(`  URL (recorded): ${status.record.url ?? 'unknown'}`);
+      console.log(`  ${status.maintenance}`);
       if (status.workerError === null && status.deployed && status.versionId !== null && status.versionId !== status.record.versionId) {
         console.log(`The live Worker is version ${status.versionId}, not the one recorded; run myco server status --target cloudflare after the deploy settles. The recorded release does not identify the live Worker.`);
       }
       const lastSchema = status.record.schemaUpdates?.at(-1);
       if (lastSchema !== undefined) {
-        console.log(`  Last schema update (${lastSchema.appliedAt !== undefined ? 'applied' : status.schema === lastSchema.schemaAfter ? 'completed; confirmed by live schema' : 'recovery point recorded; migration not confirmed'}): ${lastSchema.schemaBefore} → ${lastSchema.schemaAfter} at ${lastSchema.appliedAt ?? lastSchema.recordedAt}, bookmark ${lastSchema.bookmark}`);
+        const recorded = `bookmark ${lastSchema.bookmark} recorded at ${lastSchema.recordedAt}`;
+        console.log(`  Last schema update (${lastSchema.appliedAt !== undefined ? 'applied' : status.schema === lastSchema.schemaAfter ? 'completed; confirmed by live schema' : 'recovery point recorded; migration not confirmed'}): ${lastSchema.schemaBefore} → ${lastSchema.schemaAfter}, ${recorded}${lastSchema.appliedAt === undefined ? '' : `, applied at ${lastSchema.appliedAt}`}`);
       }
       console.log(await hookPlacementStatusLine(() => cloudflareUnplacedContextRecords({ ...cloudflareOptions(), fetch: deps.fetchImpl })));
       console.log(await operatorBudgetLine(()=>cloudflareBudgetStatus({...cloudflareOptions(),fetch:deps.fetchImpl})));

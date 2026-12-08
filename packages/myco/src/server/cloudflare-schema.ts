@@ -15,6 +15,8 @@ interface SchemaOptions extends CloudflareOptions {
   persist: (record: DeploymentRecord) => void | Promise<void>;
   /** A database created by this operation, verified empty before its first migration. */
   freshDatabase?: boolean;
+  /** The stamp read with the claim before staging an existing Deployment. */
+  checkedSchema?: number;
   report?: (line: string) => void;
   observe?: (event: { phase: 'observed' | 'applying' | 'applied' | 'failed' | 'unconfirmed'; before: number; after: number; reached?: number }) => void;
   /** Resource preparation and recovery-ledger writes run only after admission. */
@@ -30,7 +32,7 @@ export const applyCloudflareSchema = cloudflareOperation(async (options: SchemaO
   const database = { ...options, databaseName: record.databaseName };
   let before: number;
   try {
-    before = await cloudflareSchemaVersion(database);
+    before = options.checkedSchema ?? await cloudflareSchemaVersion(database);
   } catch (error) {
     if (!isD1Overload(error)) throw error;
     throw new Error(`schema update refused: D1 database ${record.databaseName} is overloaded (code 7429) before the update started; nothing was changed. Wait a few minutes for its load to settle, then run: myco server update --target cloudflare`, { cause: error });

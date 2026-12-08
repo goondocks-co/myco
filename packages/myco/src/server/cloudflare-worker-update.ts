@@ -1,6 +1,7 @@
 import { CloudflareAuthenticationError, runCloudflareCommand, type CloudflareOptions } from './cloudflare.js';
 import { connectionFailure, refusedAccountCode, transientProviderOutput } from './object-read.js';
 import { CommandFailed, CommandTimedOut, describeFailure } from './runner.js';
+import { cloudflareVersionMessage } from './cloudflare-version-evidence.js';
 
 export const WORKER_UPDATE_RETRY_MS = 10 * 60_000;
 const ATTEMPT_TIMEOUT_MS = 2 * 60_000;
@@ -60,7 +61,7 @@ export class CloudflareWorkerUpdate {
 
   async upload(): Promise<string> {
     return this.attempt('upload', async timeoutMs => {
-      const result = await runCloudflareCommand(this.options, ['versions', 'upload'], timeoutMs);
+      const result = await runCloudflareCommand(this.options, ['versions', 'upload', '--message', cloudflareVersionMessage()], timeoutMs);
       const version = /Worker Version ID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i.exec(result.stdout)?.[1];
       if (version === undefined) throw new Error('upload returned no valid Worker version id; no migrations or activation were started');
       return version;

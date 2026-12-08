@@ -73,7 +73,7 @@ const runner: CommandRunner = fakeWranglerRunner({
       const budget=budgetD1Reply(budgetDb,sql);
       if(budget!==undefined)return budget;
       const rows = sql.includes('sqlite_master') ? [{ name: 'schema_meta' }]
-        : sql.includes("key = 'version'") ? [{ value: String(schema) }] : [];
+        : sql.includes("key = 'version'") ? [{ value: String(schema), claim: null }] : [];
       stdout = JSON.stringify([{ success: true, results: rows }]);
     } else if (text.startsWith('d1 time-travel info')) stdout = JSON.stringify({ bookmark: BOOKMARK });
     else if (text.startsWith('d1 migrations apply')) schema = SERVER_SCHEMA_VERSION;
@@ -235,11 +235,13 @@ describe('Cloudflare status records and live observations', () => {
     expect(text).toContain(`Worker (recorded): ${RECORDED}`);
     expect(text).toContain('Release (recorded at last deploy): 2.0.0-alpha.1');
     expect(text).toContain(`Schema (live): ${schema}`);
+    expect(text).toContain('Maintenance claim is clear.');
     expect(text).toContain('URL (recorded): https://recorded.example.com');
     expect(text).not.toContain('URL (live)');
     expect(text).toContain('The recorded release does not identify the live Worker');
     expect(text).toContain('Last schema update (completed; confirmed by live schema)');
     expect(text).toContain(BOOKMARK);
+    expect(text).toContain(`bookmark ${BOOKMARK} recorded at ${record.deployedAt}`);
     expect(exitCode).toBeUndefined();
   });
 
@@ -429,7 +431,7 @@ Private debug: ${PRIVATE_TOKEN}`;
       expect(printed.filter((line) => line.includes('live schema confirmed'))).toHaveLength(1);
       expect(text).toContain(`${failureMessage}; live schema confirmed ${SERVER_SCHEMA_VERSION}`);
       expect(text).not.toContain('outcome unknown');
-      expect(calls.filter(({args})=>args.includes('execute')&&/^SELECT (name FROM sqlite_master|value FROM schema_meta WHERE key)/.test(args[args.indexOf('--command')+1]??'')).length).toBe(4);
+      expect(calls.filter(({args})=>args.includes('execute')&&/^SELECT (name FROM sqlite_master|value[, ])/.test(args[args.indexOf('--command')+1]??'')).length).toBe(4);
       expect(count('d1 migrations')).toBe(1);
       expect(readDeploymentRecord()).toMatchObject({ release: getPluginVersion(), versionId: LIVE,
         schemaUpdates: [{ bookmark: BOOKMARK, schemaBefore: before, schemaAfter: SERVER_SCHEMA_VERSION, workerVersionBefore: RECORDED }] });
