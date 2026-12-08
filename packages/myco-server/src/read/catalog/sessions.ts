@@ -85,6 +85,8 @@ interface sessions_SessionRow {
   lead: string | null;
   /** What a list or a header shows: the title, else `lead` as it stands, else the opening line of the first instruction prompt, else the agent, else "Untitled session". */
   label: string;
+  /** On a list over an activity window: when the session first sent anything in the window; null when nothing it sent is dated in it. */
+  activeFrom?: number | null;
 }
 
 /** Counts of a session's child projections, for a detail view that shows what it holds before fetching any of it. */
@@ -171,6 +173,7 @@ function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietB
       current: row.title != null && row.title_through_turn_key != null && row.title_through_turn_key === row.last_turn_key && row.title_through_turn_revision === row.last_turn_revision },
     lead,
     label: lead ?? sessions_sessionLabel(sessions_text(row.title), sessions_text(row.first_prompt), sessions_text(row.agent)),
+    ...('active_from' in row ? { activeFrom: sessions_num(row.active_from) } : {}),
   };
 }
 

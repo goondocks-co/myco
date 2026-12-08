@@ -98,6 +98,8 @@ export type RunnerAvailability = 'ready' | 'settling' | 'user_active' | 'incompa
 export interface FleetRun {
   runId: string; projectId: string; projectName: string | null; task: string | null;
   at: number; status: string;
+  /** When the run ended, on a run the runner started whose own attempt ended it. */
+  endedAt?: number;
 }
 export interface RunnerFleetRecord {
   id: string; name: string; state: 'enabled' | 'paused' | 'removed'; revision: number;

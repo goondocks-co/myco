@@ -61,6 +61,10 @@ export const WORKING_CAP_MS = 3 * 60 * 60 * 1000;
 
 const LIVE_SESSION = notTombstonedSql('s');
 
+/** The first event the session sent at or after the window's start: when it was first active in the window. */
+const ACTIVE_FROM = `(SELECT e.created_at FROM events e WHERE e.project_id = s.project_id AND e.session_id = s.session_id
+    AND e.created_at >= {since} ORDER BY e.created_at LIMIT 1) AS active_from`;
+
 /** Every primary and sibling transcript is fully parsed at full fidelity. */
 const FULL_FIDELITY = `${sessionMaterialReadySql('s')} AND NOT EXISTS (SELECT 1 FROM transcripts t
   WHERE t.project_id = s.project_id AND t.session_id = s.session_id
@@ -149,7 +153,8 @@ function variantSql(shape: Shape): string {
     ? `${O} <= {at} AND (${O} < {at} OR (${O} = {at} AND (s.project_id < {afterProject} OR (s.project_id = {afterProject} AND s.session_id < {afterId}))))`
     : `${O} <= {at} AND (${O} < {at} OR (${O} = {at} AND s.session_id < {afterId}))`);
   const index = window === 'activity' ? SESSIONS_ACTIVE_INDEX : window === 'working' ? SESSIONS_WORKING_INDEX : across ? SESSIONS_ACROSS_INDEX : '';
-  return `SELECT s.project_id, ${sessionColumns('{quiet}')}, ${presentedLive('{quiet}', 's.')} AS live ${sessionFrom(index)} WHERE ${conditions.join(' AND ')}
+  const activeFrom = window === 'start' ? '' : `, ${ACTIVE_FROM}`;
+  return `SELECT s.project_id, ${sessionColumns('{quiet}')}, ${presentedLive('{quiet}', 's.')} AS live${activeFrom} ${sessionFrom(index)} WHERE ${conditions.join(' AND ')}
     ORDER BY ${O} DESC${across ? ', s.project_id DESC' : ''}, s.session_id DESC LIMIT {limit}`;
 }
 

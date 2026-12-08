@@ -1,7 +1,8 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { runParentLive } from '../runs/run-parent.js';
-import { RUNNER_HEADS_READY_SQL, MACHINE_HEADS_READY_SQL, runnerAttemptHistory, runnerTerminalHistory } from './heads.js';
+import { TERMINAL_RUN_STATUSES } from '../run-statuses.js';
+import { heldTerminal, RUNNER_HEADS_READY_SQL, MACHINE_HEADS_READY_SQL, runnerAttemptHistory, runnerTerminalHistory } from './heads.js';
 
 export interface MemberFleetRow {
   credential_id: string;
@@ -93,10 +94,16 @@ export interface RunnerFleetRow {
   credentialed: number;
 }
 
+const named = (value: string): string => `json_set(${value}, '$.projectName', (SELECT name FROM projects WHERE project_id = json_extract(${value}, '$.projectId')))`;
+const ENDED = TERMINAL_RUN_STATUSES.map(status => `'${status}'`).join(',');
+/** An attempt the runner started, carrying the status and end time of its run once the runner's own attempt ended it. */
+const ended = (value: string): string => `COALESCE((SELECT json_set(${value}, '$.status', x.status, '$.endedAt', x.completed_at) FROM agent_runs x
+    WHERE x.project_id = json_extract(${value}, '$.projectId') AND x.id = json_extract(${value}, '$.runId') AND x.status IN (${ENDED})
+      AND x.completed_at IS NOT NULL AND ${heldTerminal('x', 'r.id')}), ${value})`;
+
 /** A head value, naming its Project; before the heads are complete, an unseeded runner's value comes from its history. */
-const headValue = (column: string, history: string): string => `CASE WHEN h.seeded = 1 OR ${RUNNER_HEADS_READY_SQL}
-    THEN json_set(h.${column}, '$.projectName', (SELECT name FROM projects WHERE project_id = json_extract(h.${column}, '$.projectId')))
-    ELSE json_set(${history}, '$.projectName', (SELECT name FROM projects WHERE project_id = json_extract(${history}, '$.projectId'))) END AS ${column}`;
+const headValue = (column: string, history: string, value: (head: string) => string = named): string => `CASE WHEN h.seeded = 1 OR ${RUNNER_HEADS_READY_SQL}
+    THEN ${value(`h.${column}`)} ELSE ${value(history)} END AS ${column}`;
 
 const runnerColumns = `r.id, r.name, r.state, r.revision, r.created_at, r.created_by_member, r.removed_at, r.labels,
     r.last_contact_at, r.replacement_pending, r.credential_choices, r.credential_choice_times, COALESCE((SELECT d.machine_id FROM device_decision_audit d
@@ -108,7 +115,7 @@ const runnerColumns = `r.id, r.name, r.state, r.revision, r.created_at, r.create
     a.task, a.started_at, a.lease_expires_at,
     u.channel, u.latest_version, u.last_check_at, u.last_result,
     q.id AS update_request_id, q.requested_at,
-    ${headValue('last_attempted', runnerAttemptHistory('r.id'))},
+    ${headValue('last_attempted', runnerAttemptHistory('r.id'), head => named(ended(head)))},
     ${headValue('last_completed', runnerTerminalHistory('completed', 'r.id'))},
     ${headValue('last_failed', runnerTerminalHistory('failed', 'r.id'))},
     (SELECT json_group_array(json_object('harness', mc.harness, 'source', mc.source, 'available', mc.available,

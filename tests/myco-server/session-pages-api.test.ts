@@ -217,7 +217,7 @@ describe('a session\'s lineage', () => {
   }
 
   it('reads three generations over both parent columns, places each session once, and keeps each edge\'s kind and times', async () => {
-    const { add, lineage, tree } = await family();
+    const { add, lineage, tree, ...h } = await family();
     add('proj_1', 'root', 0, { endedAt: NOW + 100 });
     add('proj_1', 'worker', 10, { launch: 'root', endedAt: NOW + 50 });
     add('proj_1', 'reviewer', 20, { launch: 'root' });
@@ -230,6 +230,10 @@ describe('a session\'s lineage', () => {
     expect(body.edges).toHaveLength(5);
     expect(body.nodes[0]).toMatchObject({ label: 'Session root', startedAt: NOW, endedAt: NOW + 100, captured: true });
     expect(body.truncated).toBe(false);
+    // A session quiet past the idle close with no end sent ends where its own page says it does.
+    const about = (await h.get('/api/projects/proj_1/sessions/reviewer')).body.session as { endedAt: number | null };
+    expect(about.endedAt).toBe(NOW + 20);
+    expect(body.nodes.find((n) => n.sessionId === 'reviewer')?.endedAt).toBe(about.endedAt);
     expect(tree(await lineage('fixer'))).toEqual(tree(body).map((line) => line.replace('*', '')).map((line) => line.trimStart() === 'fixer <launched' ? line.replace('fixer', 'fixer*') : line));
   });
 

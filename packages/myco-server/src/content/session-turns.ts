@@ -223,6 +223,16 @@ function planRows(appearances: readonly Located[], canonical: Awaited<ReturnType
   });
 }
 
+/**
+ * How long a turn ran: from its prompt to the latest of its records, where its harness records source times. Null when
+ * the harness does not, or when no record follows the prompt.
+ */
+function elapsedMs(timed: boolean, prompt: DocRecord, records: readonly Located[]): number | null {
+  if (!timed) return null;
+  const last = records.reduce<number | null>((at, { record }) => (record.k === 'prompt' && record.id === prompt.id ? at : Math.max(at ?? record.created_at, record.created_at)), null);
+  return last === null ? null : Math.max(0, last - prompt.created_at);
+}
+
 /** A run of a turn's pages as one read opened them: its records, and the page after them when the turn has more. */
 interface TurnWindow { generation: number; records: Located[]; next: number | null }
 
@@ -245,7 +255,6 @@ async function windowBodies(env: ContentStore, scope: ReadScope, sessionId: stri
     const tools = of('tool', id);
     const replies = of('reply', id);
     const summary = toolSummary(tools, window.next === null, agent?.agent ?? null, {}, held.record);
-    const lastReply = replies.reduce<number | null>((at, { record }) => Math.max(at ?? 0, record.created_at), null);
     const children = depth > 8 ? [] : prompts.filter(({ record }) => record.parent_prompt_id === id).map((child) => turnChild(body(child, depth + 1)));
     const attachments = hooks.attachments.get(id) ?? { rows: [], cursor: null };
     const answers = hooks.answers.get(id) ?? { rows: [], cursor: null };
@@ -253,12 +262,12 @@ async function windowBodies(env: ContentStore, scope: ReadScope, sessionId: stri
       card: null,
       prompt: promptRow(held.record, held.at), responses: replies.map(({ record, at }) => responseRow(record, at)),
       attachments: attachments.rows, plans: planRows(of('plan', id), canonical), injection: hooks.injection(id),
-      metrics: { tools: summary.byTool, durationMs: !timed || lastReply === null ? null : Math.max(0, lastReply - held.record.created_at), tokens: null },
+      metrics: { tools: summary.byTool, durationMs: elapsedMs(timed, held.record, [...tools, ...replies, ...of('plan', id)]), tokens: null },
       tools: summary, toolCounts: { total: summary.total, shown: summary.total }, answers: answers.rows, children,
       cursors: { responses: more, plans: more, children: more, attachments: attachments.cursor, answers: answers.cursor },
     };
   };
-  return { prompts, body };
+  return { prompts, body, timed };
 }
 
 const turnChild = (body: DocumentTurnDetail): DocumentTurnChild => ({
@@ -292,8 +301,11 @@ export async function documentTurnDetail(env: ContentStore, scope: ReadScope, se
     if ((place.page === null || place.page < 0) && await locatorRepairPending(env.db, scope.projectId, sessionId)) throw new TurnLocatorBuilding();
     return null;
   }
-  const body = (await windowBodies(env, scope, sessionId, { generation: doc.generation, records, next: whole ? null : after })).body(top, 0);
+  const window = await windowBodies(env, scope, sessionId, { generation: doc.generation, records, next: whole ? null : after });
+  const body = window.body(top, 0);
   if (place.turn === promptId) {
+    // The turn's last record is on its last page, which the read opened whole.
+    body.metrics.durationMs = elapsedMs(window.timed, top.record, [...located(head.pages, doc.generation), ...tail]);
     const [turn] = await turnPageRows(env.db, { project: scope.projectId, session: sessionId, origins: 'all', originView: 'launch', turn: promptId, order: 'ASC', boundary: null, limit: 1 });
     if (turn !== undefined) body.prompt.origin = turn.origin ?? body.prompt.origin;
     const catalog = await promptCatalogRow(env.db, scope.projectId, sessionId, promptId);

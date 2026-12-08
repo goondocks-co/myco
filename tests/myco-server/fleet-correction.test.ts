@@ -48,6 +48,22 @@ describe('fleet corrections', () => {
     } finally { sqlite.close(); }
   });
 
+  it('tells a run the runner started by how it ended, skipped included', async () => {
+    const sqlite = seededSqlite();
+    try {
+      runner(sqlite, 'rn_skip');
+      sqlite.query(`INSERT INTO agents(id,name,created_at) VALUES ('myco-agent','Myco agent',?)`).run(NOW - 300);
+      sqlite.query(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+        VALUES ('at_skip','mem_machine_1','hash_skip',?,?,'at_skip',?)`).run(NOW - 300, NOW + 1000, NOW - 300);
+      sqlite.query(`INSERT INTO agent_runs(id,project_id,agent_id,task,status,queued_at,started_at,completed_at,leased_runner_id,leased_runner_credential_id,dispatched_by)
+        VALUES ('run_skip','proj_1','myco-agent','canopy-map','skipped',?,?,?,'rn_skip','rc_rn_skip','at_skip')`).run(NOW - 300, NOW - 200, NOW - 188);
+      sqlite.query(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,runner_id)
+        VALUES ('proj_1','run_skip','at_skip','rc_rn_skip',?,'runner','rn_skip')`).run(NOW - 200);
+      expect((await readWorkerFleet(sqliteD1(sqlite), NOW))[0]?.runnerDetails).toMatchObject({
+        lastAttempted: { runId: 'run_skip', status: 'skipped', at: NOW - 200, endedAt: NOW - 188 }, lastCompleted: null, lastFailed: null });
+    } finally { sqlite.close(); }
+  });
+
   it('degrades malformed update metadata on one runner and keeps claims on the light read', async () => {
     const sqlite = seededSqlite();
     try {

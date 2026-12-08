@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import {
-  ConfirmDialog, dayLabel, errorWords, FilterBar, HealthDot, IconButton, SearchableSelect, searchableSelectRank, Select, SEARCHABLE_AFTER,
+  ConfirmDialog, dayLabel, errorWords, FilterBar, HealthDot, IconButton, Input, SearchableSelect, searchableSelectRank, Select, SEARCHABLE_AFTER,
   ShowMore, Switch, useFilterParams,
 } from '../../packages/myco-server/ui/src/design';
 import { ApiError } from '../../packages/myco-server/ui/src/lib/api';
@@ -172,6 +172,13 @@ describe('cn', () => {
     expect(cn('gap-s4 p-s6', 'gap-s3 p-s5')).toBe('gap-s3 p-s5');
     // Different properties stay side by side.
     expect(cn('px-s4 py-s2 t-small text-muted')).toBe('px-s4 py-s2 t-small text-muted');
+  });
+
+  it('sizes a number box for four digits whatever width its row leaves it', () => {
+    render(<Input type="number" aria-label="Groups per day" className="flex-1" />);
+    const classes = screen.getByRole('spinbutton', { name: 'Groups per day' }).className.split(' ');
+    expect(classes).toContain('min-w-number');
+    expect(classes).not.toContain('min-w-0');
   });
 
   it('keeps an icon button square, its icon at full size', () => {

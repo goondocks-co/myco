@@ -1,7 +1,8 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, rows } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
-import { firstPromptSql, PRESENTED_ENDED_AT, PRESENTED_STARTED_AT } from './browse.js';
+import { presentedCompletionAt } from '../session-dates.js';
+import { firstPromptSql, PRESENTED_STARTED_AT } from './browse.js';
 import { liveReport } from '../telemetry/authority.js';
 import { launchParentSql } from './launch-parent.js';
 
@@ -74,11 +75,11 @@ export interface TelemetryLineageSession {
   startedAt: number | null;
   endedAt: number | null;
 }
-const named = read<[pairs: string], TelemetryLineageSession>({
+const named = read<[pairs: string, quiet: number | null], TelemetryLineageSession>({
   name: 'telemetryLineage.named',
   sql: `SELECT s.project_id AS projectId,s.session_id AS sessionId,s.title AS label,${firstPromptSql('s')} AS firstPrompt,s.agent,
- ${PRESENTED_STARTED_AT} AS startedAt,${PRESENTED_ENDED_AT} AS endedAt FROM (${keys}) key CROSS JOIN sessions s
+ ${PRESENTED_STARTED_AT} AS startedAt,${presentedCompletionAt('?2', 's.')} AS endedAt FROM (${keys}) key CROSS JOIN sessions s
  ON s.project_id=key.project_id AND s.session_id=key.session_id WHERE ${notTombstonedSql('s')}`,
 });
-export const telemetryLineageSessions = (db: RelationalStore, pairs: readonly SessionPair[]) =>
-  rows(db, named.bind(JSON.stringify(pairs)));
+export const telemetryLineageSessions = (db: RelationalStore, pairs: readonly SessionPair[], quiet: number | null) =>
+  rows(db, named.bind(JSON.stringify(pairs), quiet));

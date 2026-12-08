@@ -235,6 +235,8 @@ export interface TodaySession {
   summary: string | null;
   label: string;
   promptCount: number;
+  /** When the session first sent anything in the day's window; null when nothing it sent is dated in it. */
+  activeFrom?: number | null;
 }
 
 /** A page of `GET /api/sessions`. */
