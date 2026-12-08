@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CloudflareAuthenticationError, putStoreSecret, putWorkerSecretValue, putWorkerSecrets, importCloudflareDatabase } from '@myco/server/cloudflare.js';
-import type { CommandRunner } from '@myco/server/runner.js';
+import { CommandTimedOut, type CommandRunner } from '@myco/server/runner.js';
 
 it('withholds private command output on both process rejection and provider failure for every secret writer and SQL import', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-private-commands-'));
@@ -44,10 +44,33 @@ it('reports the provider\'s error code, status and phrases from a failed import 
   } };
   const failure = await importCloudflareDatabase({ accountId: 'fixture', configDir: os.tmpdir(), runner, databaseName: 'fixture', file: '/fixture/snapshot-0001.sql' }).catch((error: unknown) => error);
   const said = String(failure);
-  for (const fact of ['exit 1', '/accounts/0123abcd/d1/database/8f1d6a3c-0b2e-4c5d-9e7f-1a2b3c4d5e6f/import', 'code 7500', 'HTTP 413', 'SQLITE_TOOBIG',
+  for (const fact of ['exit 1', '(/accounts/<id>/d1/database/<id>/import)', 'code 7500', 'HTTP 413', 'SQLITE_TOOBIG',
     '"Statement too long"', 'D1 DB exceeded its CPU time limit and was reset.', 'Executed 812 queries']) expect(said).toContain(fact);
   expect(said).not.toContain('synthetic-private');
   expect(said).not.toContain('INSERT');
+});
+
+it('lets no character of a provider line shaped like a diagnostic reach a failed private command\'s message', async () => {
+  const marker = 'Zqmarkerzq', lower = marker.toLowerCase(), upper = marker.toUpperCase();
+  const hostile = [
+    `A request to the Cloudflare API (/${lower}) failed.`,
+    `A request to the Cloudflare API (/accounts/${marker}/d1/${marker} ${marker}/import?${marker}) failed.`,
+    `🌀 Processed ${marker} queries.`,
+    `🚣 Executed ${marker} queries in ${marker}ms (${marker} rows read, ${marker} rows written)`,
+    `The API responded with a "Retry-After" header indicating you should wait ${marker} second(s) before retrying.`,
+    `[code: ${marker}] [code: 1${'0'.repeat(9)}] HTTP ${marker} status: 4040 SQLITE_${upper} D1_${upper} UND_ERR_${upper} E${upper} ${marker}Statement too long${marker}`,
+    `${marker} [code: 10000] A request to the Cloudflare API (/accounts/${marker}/${lower}) failed. Are you missing the \`User->${marker}->Read\` permission?`,
+  ];
+  const answers: CommandRunner['run'][] = [
+    ...hostile.map((line): CommandRunner['run'] => async () => ({ code: 1, stdout: line, stderr: `✘ [ERROR] ${line}` })),
+    async () => { throw new Error(marker); },
+    async () => { throw new CommandTimedOut('npx', [marker], 60_000); },
+  ];
+  for (const run of answers) {
+    const failure = await importCloudflareDatabase({ accountId: 'fixture', configDir: os.tmpdir(), runner: { run }, databaseName: 'fixture', file: '/fixture/snapshot-0001.sql' })
+      .catch((error: unknown) => error as Error);
+    expect([String(failure), JSON.stringify(failure), failure!.stack].join('\n').toLowerCase()).not.toContain(lower);
+  }
 });
 
 it('keeps 10000 permission guidance without retaining private provider output in the error object', async () => {

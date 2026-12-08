@@ -88,7 +88,7 @@ it('converges to the source when a committed part is sent again and when a part 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-parts-'));
   const file = path.join(root, 'source.sqlite');
   const source = new Database(file);
-  const once = new Database(':memory:'), repeated = new Database(':memory:');
+  const once = new Database(':memory:'), repeated = new Database(':memory:'), replayed = new Database(':memory:');
   const tables = ['parents', 'children', 'nodes', 'sqlite_sequence'];
   const contents = (db: Database) => Object.fromEntries(tables.map((table) => [table, db.query(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
   try {
@@ -105,7 +105,7 @@ it('converges to the source when a committed part is sent again and when a part 
     const written = writeRecoverySql(file, path.join(root, 'sql'), undefined, 2_000);
     expect(written.parts.length).toBeGreaterThan(4);
     const statements = written.parts.map((part) => fs.readFileSync(part.file, 'utf8'));
-    for (const db of [once, repeated]) db.exec('PRAGMA foreign_keys=ON');
+    for (const db of [once, repeated, replayed]) db.exec('PRAGMA foreign_keys=ON');
     for (const sql of statements) once.transaction(() => apply(once, sql))();
     // The part staging the long value stops halfway; the part before it is sent twice, as after a lost reply.
     const staging = statements.findIndex((sql) => sql.includes('UPDATE __myco_recovery_value'));
@@ -119,5 +119,14 @@ it('converges to the source when a committed part is sent again and when a part 
     expect(repeated.query("SELECT count(*) AS n FROM children_fts WHERE children_fts MATCH 'finding'").get()).toEqual({ n: 20 });
     expect(repeated.query("SELECT name FROM sqlite_master WHERE name GLOB '__myco_recovery_*'").all()).toEqual([]);
     expect(repeated.query('PRAGMA foreign_key_check').all()).toEqual([]);
-  } finally { once.close(); repeated.close(); source.close(); fs.rmSync(root, { recursive: true, force: true }); }
+    // Every data part committed, then the last part holding parent rows is sent again and the run stops: its delete
+    // actions removed child rows later parts wrote, so only the parts up to it may still be recorded.
+    const parent = statements.findLastIndex((sql) => /INTO "?parents"?\(/.test(sql));
+    expect(parent).toBeLessThan(statements.length - 2);
+    for (const sql of [...statements.slice(0, -1), statements[parent]!]) replayed.transaction(() => apply(replayed, sql))();
+    expect(replayed.query('SELECT part FROM __myco_recovery_part ORDER BY part').all())
+      .toEqual(Array.from({ length: parent + 1 }, (_, index) => ({ part: index + 1 })));
+    for (const sql of statements.slice(parent + 1)) replayed.transaction(() => apply(replayed, sql))();
+    expect(contents(replayed)).toEqual(contents(source));
+  } finally { once.close(); repeated.close(); replayed.close(); source.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

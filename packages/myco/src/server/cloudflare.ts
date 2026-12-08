@@ -25,7 +25,7 @@ import { cloudflareResources } from './cloudflare-resources.js';
 import { BUNDLED_WORKER_WRANGLER, BUNDLED_WORKER_NODE } from '../worker-bundle.generated.js';
 import { VECTOR_INDEX_DIMENSIONS, VECTOR_METADATA_FIELDS } from './vector-config.js';
 import { withCloudflareOperation } from './cloudflare-operation.js';
-import { providerDiagnostic } from './provider-diagnostic.js';
+import { providerDiagnostic, providerEndpoint, providerPermissionHints } from './provider-diagnostic.js';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { retryAfterMs } from '@myco/utils/retry-after.js';
 import { sleep as wait } from '@myco/utils/sleep.js';
@@ -123,11 +123,17 @@ export function isCloudflareAuthenticationRefusal(result: CommandResult): boolea
   return result.code !== 0 && AUTHENTICATION_ERROR.test(result.stdout + result.stderr);
 }
 
-/** Only endpoint paths and structured permission hints survive provider diagnostics. */
-function authenticationDiagnostic(result: CommandResult, env: NodeJS.ProcessEnv): string {
+/**
+ * Only endpoint paths and structured permission hints survive provider diagnostics. For a command carrying private
+ * data both are rendered from fixed words, because its output can echo a stored value shaped like either.
+ */
+function authenticationDiagnostic(result: CommandResult, env: NodeJS.ProcessEnv, withheld: boolean): string {
   const output = result.stdout + '\n' + result.stderr;
-  const endpoint = /A request to the Cloudflare API \((\/[^\s)?]+)(?:\?[^)]*)?\) failed/.exec(output)?.[1];
-  const hints = [...output.matchAll(/(?:User|Account|Zone)(?:->[A-Za-z -]+)+->(?:Read|Edit|Write)\b/g)].map((match) => match[0]);
+  const endpoint = withheld
+    ? providerEndpoint(/A request to the Cloudflare API \(([^\s()]+)\) failed/.exec(output)?.[1] ?? '') ?? undefined
+    : /A request to the Cloudflare API \((\/[^\s)?]+)(?:\?[^)]*)?\) failed/.exec(output)?.[1];
+  const hints = withheld ? providerPermissionHints(output)
+    : [...output.matchAll(/(?:User|Account|Zone)(?:->[A-Za-z -]+)+->(?:Read|Edit|Write)\b/g)].map((match) => match[0]);
   let diagnostic = [
     ...(endpoint === undefined ? [] : [`Endpoint: ${endpoint}.`]),
     ...[...new Set(hints)].map((hint) => `Wrangler permission hint: ${hint}.`),
@@ -143,7 +149,7 @@ function authenticationDiagnostic(result: CommandResult, env: NodeJS.ProcessEnv)
 
 /** An authentication refusal retains diagnostic fields without private provider output. */
 export class CloudflareAuthenticationError extends CommandFailed {
-  constructor(command: string, args: readonly string[], result: CommandResult, env: NodeJS.ProcessEnv, accountId?: string, routes = false) {
+  constructor(command: string, args: readonly string[], result: CommandResult, env: NodeJS.ProcessEnv, accountId?: string, routes = false, withheld = false) {
     super(command, args.slice(0, 3), { code: result.code, stdout: '', stderr: 'Authentication error [code: 10000]' });
     this.name = 'CloudflareAuthenticationError';
     const product = args[2];
@@ -160,7 +166,7 @@ export class CloudflareAuthenticationError extends CommandFailed {
       + `Wrangler is using ${cloudflareCredentialSource(env)}. Likely missing permission: ${permission}${routes ? ', plus Zone / Workers Routes Edit for configured routes or custom domains' : ''}, or access to this account/resource. `
       + `For the deployment account OAuth login, ${OAUTH_ENV_FIX} in this shell and retry; `
       + 'for CI, grant the environment credential access to the deployment account and the named resource. '
-      + authenticationDiagnostic(result, env);
+      + authenticationDiagnostic(result, env, withheld);
   }
 }
 
@@ -180,22 +186,25 @@ function credentialRunner(runner: CommandRunner, env: NodeJS.ProcessEnv, account
 
 /**
  * Commands carrying private data withhold raw provider output and debug files on every failure path. A failure
- * reports its exit code and only what `providerDiagnostic` recognises of the provider's answer.
+ * reports its exit code and only what `providerDiagnostic` recognises of the provider's answer; an authentication
+ * refusal renders its endpoint and permission hints from fixed words.
  */
 async function privateCommand(options: CloudflareOptions, args: string[], input: string | undefined, operation: string, timeoutMs = 120_000): Promise<void> {
-  const { runner, env } = resolved(options);
+  const { env } = resolved(options);
+  const runner = options.runner ?? cloudflareRunner();
+  const command = wrangler(...args);
   let result: CommandResult;
   try {
-    result = await runner.run('npx', wrangler(...args), {
+    result = await runner.run('npx', command, {
       cwd: options.configDir,
       env: { ...env, WRANGLER_WRITE_LOGS: 'false', WRANGLER_LOG: 'log', WRANGLER_LOG_SANITIZE: 'true' },
       ...(input === undefined ? {} : { input }), timeoutMs,
     });
   } catch (error) {
-    if (error instanceof CloudflareAuthenticationError) throw error;
     const silent = error instanceof CommandTimedOut ? ` after answering nothing for ${Math.round(error.timeoutMs / 60_000)} minutes` : '';
     throw new Error(`${operation} did not finish${silent}; provider output was withheld because it may contain private data`);
   }
+  if (isCloudflareAuthenticationRefusal(result)) throw new CloudflareAuthenticationError('npx', command, result, env, options.accountId, false, true);
   if (result.code !== 0) {
     throw new Error(`${operation} failed (exit ${result.code}); provider output was withheld because it may contain private data. `
       + `The provider answered, with statements and values withheld: ${providerDiagnostic(result.stdout, result.stderr)}`);

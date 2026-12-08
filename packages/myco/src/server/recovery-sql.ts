@@ -29,13 +29,23 @@ export interface RecoverySql { tables: number; rows: number; statements: number;
 
 type SchemaObject = ReturnType<typeof schemaObjects.parse>[number];
 
-/** Parent tables precede their children; self-references retain the source's row order. */
+/**
+ * Parent tables precede their children; self-references retain the source's row order. Resending a part replaces
+ * parent rows, and a delete action then removes child rows, so every child row must sit at or after its parent: in a
+ * later table, or in a self-referencing table only when that reference takes no delete action.
+ */
 function tableOrder(db: Database, schema: SchemaObject[]): { tables: SchemaObject[]; selfReferencing: Set<string> } {
   const remaining = new Map(schema.filter((row) => row.storage === 'table').map((row) => [row.name, row]));
-  const parents = new Map([...remaining.keys()].map((name) => [name,
-    db.query<{ table: string }, []>(`PRAGMA foreign_key_list(${identifier(name)})`).all().map((row) => row.table),
+  const keys = new Map([...remaining.keys()].map((name) => [name,
+    db.query<{ table: string; on_delete: string }, []>(`PRAGMA foreign_key_list(${identifier(name)})`).all(),
   ]));
+  const parents = new Map([...keys].map(([name, rows]) => [name, rows.map((row) => row.table)]));
   const selfReferencing = new Set([...parents].filter(([name, tables]) => tables.includes(name)).map(([name]) => name));
+  for (const [name, rows] of keys) {
+    if (rows.some((row) => row.table === name && !['NO ACTION', 'RESTRICT'].includes(row.on_delete.toUpperCase()))) {
+      throw new Error('hosted recovery cannot resend a table whose rows delete or change each other on replacement');
+    }
+  }
   const result: SchemaObject[] = [];
   while (remaining.size > 0) {
     const ready = [...remaining.values()].filter((row) => parents.get(row.name)!.every((name) => name === row.name || !remaining.has(name)));
@@ -55,9 +65,12 @@ function ifNotExists(sql: string): string {
 /**
  * Emit a private, bounded D1 import from a closed SQLite recovery snapshot, as numbered part files in `destination`.
  * Every statement converges when its part is sent again, whether or not a failed send left rows behind. Each part
- * but the last ends by recording itself in the part table; the last part creates indexes, views and triggers,
- * rebuilds search indexes, writes the completion fingerprint, and drops the part table. No part but the last holds
- * any trigger, and the last holds no table row, so no row is ever written twice under a trigger.
+ * opens by withdrawing the records of itself and every later part, because replacing a parent row removes the child
+ * rows a later part wrote, and by dropping any trigger, so no trigger sees a resent row. The records therefore always
+ * name a prefix of parts whose rows are all present. Each part but the last ends by recording itself in the part
+ * table; the last part creates indexes, views and triggers,
+ * rebuilds search indexes, writes the completion fingerprint, and drops the part table. No part but the last creates
+ * any trigger, and the last holds no table row.
  */
 export function writeRecoverySql(databasePath: string, destination: string, sourceFingerprint?: string, partBytes = RECOVERY_PART_BYTES): RecoverySql {
   if (sourceFingerprint !== undefined && !/^[a-f0-9]{64}$/.test(sourceFingerprint)) throw new Error('invalid recovery source fingerprint');
@@ -98,6 +111,8 @@ export function writeRecoverySql(databasePath: string, destination: string, sour
       current = { fd: fs.openSync(file, 'wx', 0o600), part, file, bytes: 0, hash: createHash('sha256') };
       emit('PRAGMA defer_foreign_keys=ON');
       emit(`CREATE TABLE IF NOT EXISTS ${RECOVERY_PART_TABLE}(part INTEGER PRIMARY KEY,source TEXT NOT NULL,sha256 TEXT NOT NULL)`);
+      emit(`DELETE FROM ${RECOVERY_PART_TABLE} WHERE part>=${part}`);
+      for (const row of schema) if (row.type === 'trigger') emit(`DROP TRIGGER IF EXISTS ${identifier(row.name)}`);
       emit(`CREATE TABLE IF NOT EXISTS ${VALUE_TABLE}(slot INTEGER PRIMARY KEY,value BLOB)`);
     };
     const close = (last: boolean) => {

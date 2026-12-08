@@ -3,7 +3,8 @@
  * statement or value it was given, so nothing passes on suspicion: a line is kept only when it matches a known
  * provider phrase in full, and any other line is reduced to its length and the provider tokens it carries (error
  * codes, HTTP status, and SQLite, D1 and network error names from fixed lists). Every kept fragment is rendered from this
- * module's own text or from parsed digits, never copied from the output.
+ * module's own text or from parsed digits of bounded length, never copied from the output; a stored value can span
+ * lines, so one of its lines can be shaped like any provider line.
  */
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
@@ -25,16 +26,54 @@ const PROVIDER_LINES: readonly string[] = [
   'fetch failed',
 ];
 
-/** Lines whose only variable parts are numbers or provider identifiers. */
-const PROVIDER_LINE_SHAPES: ReadonlyArray<{ shape: RegExp; render: (match: RegExpExecArray) => string }> = [
-  { shape: /^A request to the Cloudflare API \((\/[a-z0-9/_.-]{1,200})\) failed\.$/,
-    render: (m) => `A request to the Cloudflare API (${m[1]}) failed.` },
-  { shape: /^(?:🌀\s*)?Processed (\d+) queries\.$/u, render: (m) => `Processed ${Number(m[1])} queries.` },
-  { shape: /^(?:🚣\s*)?Executed (\d+) queries in (\d+(?:\.\d+)?)ms \((\d+) rows read, (\d+) rows written\)$/u,
+/** Words of the Cloudflare API paths Wrangler's D1 import and secret writes call; any other segment is an identifier. */
+const API_PATH_WORDS: readonly string[] = [
+  'accounts', 'd1', 'database', 'import', 'query', 'raw', 'export', 'workers', 'scripts', 'secrets', 'secrets-bulk', 'settings',
+  'script-settings', 'versions', 'deployments', 'secrets_store', 'stores', 'storage', 'kv', 'namespaces', 'values', 'r2', 'buckets',
+  'vectorize', 'indexes', 'memberships', 'user',
+];
+const API_PATH_IDENTIFIER = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/**
+ * A Cloudflare API path rendered from fixed words, every other segment shown as `<id>`, or null when a segment is not
+ * shaped like a path segment at all. A query string is dropped.
+ */
+export function providerEndpoint(raw: string): string | null {
+  const segments = raw.split('?')[0]!.split('/');
+  if (segments.length < 2 || segments.length > 16 || segments[0] !== '') return null;
+  const rendered: string[] = [];
+  for (const segment of segments.slice(1)) {
+    const word = API_PATH_WORDS.find((known) => known === segment);
+    if (word !== undefined) rendered.push(word);
+    else if (API_PATH_IDENTIFIER.test(segment)) rendered.push('<id>');
+    else return null;
+  }
+  return '/' + rendered.join('/');
+}
+
+/** Lines whose only variable parts are bounded numbers or an API path rendered by `providerEndpoint`. */
+const PROVIDER_LINE_SHAPES: ReadonlyArray<{ shape: RegExp; render: (match: RegExpExecArray) => string | null }> = [
+  { shape: /^A request to the Cloudflare API \(([^\s()]{1,400})\) failed\.$/, render: (m) => {
+    const endpoint = providerEndpoint(m[1]!);
+    return endpoint === null ? null : `A request to the Cloudflare API (${endpoint}) failed.`;
+  } },
+  { shape: /^(?:🌀\s*)?Processed (\d{1,12}) queries\.$/u, render: (m) => `Processed ${Number(m[1])} queries.` },
+  { shape: /^(?:🚣\s*)?Executed (\d{1,12}) queries in (\d{1,9}(?:\.\d{1,6})?)ms \((\d{1,15}) rows read, (\d{1,15}) rows written\)$/u,
     render: (m) => `Executed ${Number(m[1])} queries in ${Number(m[2])}ms (${Number(m[3])} rows read, ${Number(m[4])} rows written)` },
-  { shape: /^The API responded with a "Retry-After" header indicating you should wait (\d+) second\(s\) before retrying\.$/,
+  { shape: /^The API responded with a "Retry-After" header indicating you should wait (\d{1,6}) second\(s\) before retrying\.$/,
     render: (m) => `The API responded with a "Retry-After" header indicating you should wait ${Number(m[1])} second(s) before retrying.` },
 ];
+
+/** Permission hints Wrangler prints with an authentication refusal, kept only when one of these appears whole. */
+const PERMISSION_HINTS: readonly string[] = [
+  'User->Memberships->Read', 'User->User Details->Read', 'Account->Account Settings->Read', 'Account->D1->Edit',
+  'Account->Workers Scripts->Edit', 'Account->Secrets Store->Edit', 'Account->Workers R2 Storage->Edit', 'Account->Vectorize->Edit',
+];
+
+/** The known permission hints an output names, in this module's own text. */
+export function providerPermissionHints(output: string): string[] {
+  return PERMISSION_HINTS.filter((hint) => output.includes(hint));
+}
 
 /** Provider phrases recognised inside a line that is otherwise withheld. */
 const PROVIDER_PHRASES: readonly string[] = [
@@ -60,8 +99,8 @@ const RESULT_NAMES = [
 /** Tokens recognised inside a withheld line, each rendered from its parsed parts. */
 function tokensOf(line: string): string[] {
   const found: string[] = [];
-  for (const m of line.matchAll(/\[code:\s*(\d{1,9})\]/g)) found.push(`code ${Number(m[1])}`);
-  for (const m of line.matchAll(/\b(?:HTTP(?:\/[\d.]+)?|status(?: code)?)\s*:?\s*([1-5]\d\d)\b/gi)) found.push(`HTTP ${Number(m[1])}`);
+  for (const m of line.matchAll(/\[code:\s*(\d{1,5})\]/g)) found.push(`code ${Number(m[1])}`);
+  for (const m of line.matchAll(/\b(?:HTTP(?:\/[\d.]{1,3})?|status(?: code)?)\s*:?\s*([1-5]\d\d)(?!\d)/gi)) found.push(`HTTP ${Number(m[1])}`);
   for (const name of [...RESULT_NAMES, ...NETWORK_ERRORS]) if (new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`).test(line)) found.push(name);
   const lower = line.toLowerCase();
   for (const phrase of PROVIDER_PHRASES) if (lower.includes(phrase.toLowerCase())) found.push(`"${phrase}"`);
@@ -71,10 +110,12 @@ function tokensOf(line: string): string[] {
 function lineDiagnostic(raw: string): string | null {
   const line = raw.replace(ANSI, '').trim().replace(LEAD, '').trim();
   if (line === '') return null;
-  if (PROVIDER_LINES.includes(line)) return line;
+  const known = PROVIDER_LINES.find((phrase) => phrase === line);
+  if (known !== undefined) return known;
   for (const { shape, render } of PROVIDER_LINE_SHAPES) {
     const match = shape.exec(line);
-    if (match !== null) return render(match);
+    const rendered = match === null ? null : render(match);
+    if (rendered !== null) return rendered;
   }
   const tokens = tokensOf(line);
   return `[${line.length} characters withheld${tokens.length === 0 ? '' : `; recognised: ${tokens.join(', ')}`}]`;

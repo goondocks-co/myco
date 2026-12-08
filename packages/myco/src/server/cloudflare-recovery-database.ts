@@ -68,8 +68,8 @@ export async function restoreCloudflareDatabase(options: CloudflareOptions & {
       }
       options.report?.(`Importing ${generated.tables} tables and ${generated.rows} rows into the replacement database: `
         + `${decimalBytes(generated.bytes)} of SQL in ${count} parts, the largest ${decimalBytes(largest)} (Cloudflare accepts up to ${decimalBytes(D1_IMPORT_FILE_BYTES)} a part)`);
-      // Parts go in order; every part from the first one the destination does not record is sent, so a part whose
-      // rows another part's delete actions touch is always sent again after it.
+      // Parts go in order from the first one the destination does not record. A part withdraws its own record and
+      // every later one before it writes, so the records name only parts whose rows are all present.
       const first = generated.parts.findIndex((part) => committed?.get(part.part) !== part.sha256);
       if (first > 0) options.report?.(`The replacement database already holds parts 1 to ${first} of ${count}; sending parts ${first + 1} to ${count}`);
       for (const part of generated.parts.slice(first)) {
