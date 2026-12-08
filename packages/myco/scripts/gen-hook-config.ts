@@ -90,7 +90,6 @@ interface HookConfigEntry {
   subagentParentPath?: string;
   subagentThreadIdPath?: string;
   subagentLabelPath?: string;
-  sessionContinuation?: unknown;
   promptsFromTranscript?: boolean;
   compactionStart?: { field: string; equals: string };
   settingsFolder?: { path: string; variable: string; carries?: Record<string, string> };
@@ -215,7 +214,6 @@ function hookConfigEntryFor(manifest: SymbiontManifest): HookConfigEntry {
   if (manifest.capture?.subagentParentPath) entry.subagentParentPath = manifest.capture.subagentParentPath;
   if (manifest.capture?.subagentThreadIdPath) entry.subagentThreadIdPath = manifest.capture.subagentThreadIdPath;
   if (manifest.capture?.subagentLabelPath) entry.subagentLabelPath = manifest.capture.subagentLabelPath;
-  if (manifest.capture?.sessionContinuation) entry.sessionContinuation = manifest.capture.sessionContinuation;
   if (manifest.capture?.promptsFromTranscript === true) entry.promptsFromTranscript = true;
   if (manifest.capture?.compactionStart) entry.compactionStart = manifest.capture.compactionStart;
   if (manifest.settingsFolder) {
@@ -382,7 +380,6 @@ import type { PromptIdentityDeclaration } from '@goondocks/myco-shared/prompt-id
 import type {
   CapturePrompts,
   CaptureRule,
-  SessionContinuation,
   SymbiontManifest,
   SymbiontRegistration,
   TranscriptDiscovery,
@@ -431,7 +428,6 @@ export interface HookConfigEntry {
   subagentParentPath?: string;
   subagentThreadIdPath?: string;
   subagentLabelPath?: string;
-  sessionContinuation?: SessionContinuation;
   /** Prompts are read from the transcript by the member helper; the harness has no prompt hook. */
   promptsFromTranscript?: boolean;
   /** A session start whose payload \`field\` equals \`equals\` continues one compacted. */

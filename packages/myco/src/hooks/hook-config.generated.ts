@@ -11,7 +11,6 @@ import type { PromptIdentityDeclaration } from '@goondocks/myco-shared/prompt-id
 import type {
   CapturePrompts,
   CaptureRule,
-  SessionContinuation,
   SymbiontManifest,
   SymbiontRegistration,
   TranscriptDiscovery,
@@ -60,7 +59,6 @@ export interface HookConfigEntry {
   subagentParentPath?: string;
   subagentThreadIdPath?: string;
   subagentLabelPath?: string;
-  sessionContinuation?: SessionContinuation;
   /** Prompts are read from the transcript by the member helper; the harness has no prompt hook. */
   promptsFromTranscript?: boolean;
   /** A session start whose payload `field` equals `equals` continues one compacted. */
@@ -73,7 +71,7 @@ export interface HookConfigEntry {
   promptIdentity: PromptIdentityDeclaration;
 }
 
-const hookPart11 = (): HookConfigEntry["hookResponse"] => ({
+const hookPart10 = (): HookConfigEntry["hookResponse"] => ({
   "format": "json",
   "fieldNames": {
     "additionalContext": "additionalContext",
@@ -399,16 +397,6 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
     "notificationEnvelopes": [
       "task-notification"
     ],
-    "sessionContinuation": {
-      "parentSessionIdPath": "session_id",
-      "defaultReason": "fork",
-      "markers": [
-        {
-          "recordFlagPath": "isCompactSummary",
-          "reason": "compact continuation"
-        }
-      ]
-    },
     "compactionStart": {
       "field": "source",
       "equals": "compact"
@@ -463,7 +451,7 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
       "transcriptCwdPath": "cwd",
       "retention": "member"
     },
-    "hookResponse": hookPart11(),
+    "hookResponse": hookPart10(),
     "captureRules": withCaptureRules([
       {
         "when": {
@@ -913,7 +901,7 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
       "transcriptCwdPath": "cwd",
       "retention": "member"
     },
-    "hookResponse": hookPart11(),
+    "hookResponse": hookPart10(),
     "planWriteTools": [
       {
         "tool": "write",
@@ -960,7 +948,7 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
       "transcriptCwdPath": "cwd",
       "retention": "harness"
     },
-    "hookResponse": hookPart11(),
+    "hookResponse": hookPart10(),
     "settingsFolder": {
       "path": "~/.pi/agent",
       "variable": "PI_CODING_AGENT_DIR"

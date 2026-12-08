@@ -117,7 +117,7 @@ interface Publication {
   /** A fault this pass met that can clear: the transcript waits at its frontier. */
   fault?: string;
   faultError?: unknown;
-  diagnostic?: import('./parse.js').ParseDiagnostic;
+  diagnostic?: import('../content/transcript-diagnostic.js').ParseDiagnostic;
 }
 
 /** Publishes due sessions, locates prompts, settles cards and retires superseded chunks within the wake budget. */
@@ -422,7 +422,7 @@ class SessionPublication {
         });
         Object.assign(publication, {
           offset: window.to, segmentLines: window.segmentLines, openPromptId: window.openPromptId, unfinished,
-          replyUnfinished: state.reply === undefined ? 0 : 1, replyLatestAt, state: 'active', diagnostic: undefined, failure: null, awaitedSize: null,
+          replyUnfinished: state.reply === undefined ? 0 : 1, replyLatestAt, state: 'active', diagnostic: publication.diagnostic ?? window.warning, failure: null, awaitedSize: null,
           placedRecords: null, placedDigest: null, changed: true,
         });
         this.continuationChanged = true;
@@ -453,7 +453,7 @@ class SessionPublication {
           return;
         }
         Object.assign(publication, { state: 'failed', failure, changed: true,
-          ...(subreason === undefined ? {} : { diagnostic: { branch: 'event_refused', offset: publication.offset, lineKind: 'unknown', subreason } }) });
+          diagnostic: subreason === undefined ? undefined : { branch: 'event_refused', offset: publication.offset, lineKind: 'unknown', subreason } });
         emit({ kind: 'document_transcript_failed', projectId: this.projectId, transcriptId: t.transcript_id, failure });
         return;
       }

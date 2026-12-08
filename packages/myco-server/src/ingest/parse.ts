@@ -1,7 +1,7 @@
 import { publicationFailureTotals } from '../db/documents/failure-head.js';
 import { publicationPinsReady } from '../db/documents/pins.js';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
-import type { PublicationRefusal } from './document-admission.js';
+import { diagnosticLineKind, parseDiagnostic, type ParseDiagnostic } from '../content/transcript-diagnostic.js';
 
 import { emit, type Classifier } from '../telemetry.js';
 
@@ -99,6 +99,7 @@ export interface ParsePersistence {
         openPromptId: string | null;
         now: number;
         fidelity: string;
+        warning?: ParseDiagnostic;
     }): Promise<number | null>;
 }
 
@@ -156,35 +157,6 @@ function turnOf(event: DerivedEvent): string | null {
         return null;
     const named = event.payload.promptId;
     return typeof named === 'string' ? named : null;
-}
-
-/** A content-free description of the record where reading stopped. */
-export interface ParseDiagnostic {
-    subreason?: PublicationRefusal;
-    branch: 'malformed_lines' | 'event_not_stored' | 'no_progress' | 'event_refused' | 'blob_absent' | 'record_too_large' | 'scheme_unread' | 'scheme_conflict' | 'record_kind_undeclared' | 'record_source_invalid' | 'record_identity_scheme_unsupported';
-    offset: number;
-    lineKind: string;
-}
-
-const LINE_KINDS = new Set(['user', 'assistant', 'attachment', 'session_meta', 'turn_context', 'event_msg', 'response_item', 'system', 'progress']);
-
-/** Admits only bounded, content-free parser diagnostics. */
-export function parseDiagnostic(value: unknown): ParseDiagnostic | undefined {
-  if (!isBlock(value) || !['malformed_lines','event_not_stored','no_progress','event_refused','blob_absent','record_too_large','scheme_unread','scheme_conflict','record_kind_undeclared','record_source_invalid','record_identity_scheme_unsupported'].includes(String(value.branch))
-    || !Number.isSafeInteger(value.offset) || Number(value.offset)<0) return undefined;
-  return { branch: value.branch as ParseDiagnostic['branch'], offset: Number(value.offset),
-    ...(typeof value.subreason === 'string' && ['kind_unsupported','inline_body_required','unpaired_surrogate','payload_invalid'].includes(value.subreason) ? { subreason: value.subreason as PublicationRefusal } : {}),
-    lineKind: typeof value.lineKind==='string' && (LINE_KINDS.has(value.lineKind)||value.lineKind==='tool_result') ? value.lineKind : 'unknown' };
-}
-
-function lineKind(line: ParsedLine | undefined): string {
-    if (line === undefined)
-        return 'unknown';
-    const value = line.value;
-    if (isBlock(value.message) && Array.isArray(value.message.content)
-        && value.message.content.some((block: unknown) => isBlock(block) && block.type === 'tool_result'))
-        return 'tool_result';
-    return typeof value.type === 'string' && LINE_KINDS.has(value.type) ? value.type : 'unknown';
 }
 
 /** Stop this transcript where it stands and keep its recorded rows. */
@@ -441,6 +413,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     }
     if (split.malformed > 0)
         emit({ kind: 'transcript_lines_unreadable', projectId: target.projectId, transcriptId: target.transcriptId, lines: split.malformed });
+    const malformedOffset = split.malformedOffset;
     // The last record of a file its writer never ended with a newline is still a
     // record: a tail reaching the end of the held bytes that parses whole is
     // read with the rest. A tail that does not parse is a record still being
@@ -502,12 +475,19 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     let keys: ReadonlyMap<string, string> = new Map<string, string>();
   const readOwners = () => target.persistence.owners(keys);
   let owners: PromptOwners | undefined;
-  const derive = async (): Promise<{ state: ParserState; input: ParserInput; parsed: DerivedEvent[] }> => {
+  const derive = async () => {
     const state: ParserState = structuredClone(initialState);
+    let warning: ParseDiagnostic | undefined = malformedOffset !== null && malformedOffset < windowEnd
+      ? { branch: 'malformed_lines', offset: malformedOffset, lineKind: 'unknown' } : undefined;
     const input: ParserInput = { ...({view:true,identities:new Map<string,readonly string[]>(),toolPrompts:new ToolPromptLinks()}), lines: lines!, sessionId: target.sessionId, transcriptId: target.transcriptId, recordScheme, scheme, now, openPromptId: target.openPromptId ?? undefined, transcriptMeta, state, owners,
       ...(target.role === undefined ? {} : { role: target.role }), launchParentSessionId: target.launchParentSessionId,
+      onForeignSessionRecord: line => {
+        if (warning === undefined || line.offset < warning.offset)
+          warning = { branch: 'foreign_session_record', offset: line.offset, lineKind: diagnosticLineKind(line.value) };
+      },
       terminal: terminalOnly || (limits.completeFile && windowEnd === target.size) ? terminalRule(target, now, limits) : undefined };
-    return { state, input, parsed: await parser.parse(input) };
+    const parsed = await parser.parse(input);
+    return { state, input, parsed, warning };
   };
   const admittedDerive = async () => {
     try { return await derive(); }
@@ -550,7 +530,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
       event.sourceEnd??=lines.find(line=>line.offset>event.offset)?.offset??windowEnd;
     }
     const toPrompt=derivation.parsed.reduce((held,event)=>event.kind==='prompt'&&event.opensTurn!==false?turnOf(event):held,target.openPromptId);
-    const used=await target.persistence.publish({events:derivation.parsed,toolPrompts:derivation.input.toolPrompts!,state:derivation.state,metadata:transcriptMeta,to:windowEnd,lines:lines.length,segmentLines:segmentLinesAt(windowEnd,held),openPromptId:toPrompt,now,fidelity:parser.fidelity});
+    const used=await target.persistence.publish({events:derivation.parsed,toolPrompts:derivation.input.toolPrompts!,state:derivation.state,metadata:transcriptMeta,to:windowEnd,lines:lines.length,segmentLines:segmentLinesAt(windowEnd,held),openPromptId:toPrompt,now,fidelity:parser.fidelity,warning:derivation.warning});
     if(used!==null)return {derived:derivation.parsed.length,calls:calls+used,nextOffset:windowEnd,failure:null};
     if(lines.length<2)return {derived:0,calls,nextOffset:null,failure:null};
     const kept=lines.length>>1;

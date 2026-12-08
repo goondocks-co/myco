@@ -1,4 +1,4 @@
-import { ownedLines, unfinishedCalls, recordId, legacyRecordId, replyChunks, responseBound, REPLY_SEPARATOR,
+import { unfinishedCalls, recordId, legacyRecordId, replyChunks, responseBound, REPLY_SEPARATOR,
   type DerivedEvent, type TranscriptParser, type ParserState, type ReplyPart } from './index.js';
 import { LEGACY_RECORD_ID_SCHEME, isReplySource, RecordSourceInvalid } from '@goondocks/myco-shared/record-identity';
 import { MAX_BLOB_BYTES } from '../../constants.js';
@@ -66,7 +66,7 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
         state.reply.chars += kept.text.length;
         state.reply.bytes += textBytes(kept.text);
       };
-      for (const line of ownedLines(input.lines, input.sessionId, parser.continuation)) {
+      for (const line of input.lines) {
         const derived = await parser.parse({ ...input, now:input.view?line.receivedAt??input.now:input.now, terminal: undefined, state, transcriptMeta, lines: [line], openPromptId, claims });
         for (const event of derived) {
           if (event.kind === 'prompt' && event.opensTurn === false) {

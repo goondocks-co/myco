@@ -6,6 +6,11 @@ import type { RecordIdentityDeclaration } from './record-identity.js';
 import type { ToolResultDeclaration } from './tool-result.js';
 import type { CompletedTool, TranscriptEvidence } from './transcript-evidence.js';
 
+/** Claude Code's camelCase id names the conversation that owns the record. */
+export function claudeRecordBelongsToSession(record: Record<string, unknown>, sessionId: string): boolean {
+  return typeof record.sessionId !== 'string' || record.sessionId === '' || record.sessionId === sessionId;
+}
+
 export interface CaptureRuleBundle {
   name: string;
   rules: readonly CaptureRule[];

@@ -1,4 +1,5 @@
 import type { SymbiontAdapter } from './adapter.js';
+import { claudeRecordBelongsToSession } from '@goondocks/myco-shared/capture-rules';
 import { parseJsonlTurns } from './adapter.js';
 import { findTranscriptFor } from './transcript-discovery.js';
 
@@ -17,6 +18,7 @@ export const claudeCodeAdapter: SymbiontAdapter = {
   },
 
   findTranscript: (sessionId) => findTranscriptFor('claude-code', sessionId),
+  ownsTranscriptRecord: claudeRecordBelongsToSession,
 
   parseTurns: (content) => parseJsonlTurns(content, {
     roleField: 'type',

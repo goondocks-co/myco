@@ -126,6 +126,10 @@ function TranscriptFile({ projectId, sessionId, t, now }: { projectId: string; s
         {formatBytes(t.size)} · {count(t.segmentCount, 'piece')}
       </FactRow>
       <FactRow term="State">{readState(t)}</FactRow>
+      {t.parseWarning !== undefined && <FactRow term="Skipped records">
+        {t.parseWarning.branch === 'foreign_session_record' ? 'A record names a different session.' : 'A record could not be read.'}
+        {' '}First seen at byte {t.parseWarning.offset.toLocaleString()}.
+      </FactRow>}
       {t.originPath !== null && (
         <FactRow term="File" mono>
           {t.originPath}

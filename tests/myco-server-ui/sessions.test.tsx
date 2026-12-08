@@ -2199,7 +2199,7 @@ describe('the session reading page', () => {
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ fidelity: 'no_tool_results' }, 'Read; this format may leave out some tool results'],
       [{ fidelity: 'no_tool_results', parseError: 'parse', parseFailedAt: NOW }, 'Could not be read in full'],
-      [{ fidelity: 'no_tool_results', parsedOffset: 1_000_000 }, 'Still being read'],
+      [{ fidelity: 'no_tool_results', parsedOffset: 1_000_000, parseWarning: { branch: 'foreign_session_record', offset: 12 } }, 'Still being read'],
     ];
     for (const [over, words] of cases) {
       const payload = transcriptPayload();
@@ -2207,6 +2207,7 @@ describe('the session reading page', () => {
       server(routes({ '/api/projects/x/sessions/s1/transcript': () => Response.json({ ...payload, transcript: record, transcripts: [record, { ...record, transcriptId: 'tx2', role: 'subagent', segments: [] }] }) }));
       mount('/p/x/sessions/s1?raw=transcript');
       expect((await screen.findAllByText(words)).length).toBe(2);
+      if (over.parseWarning !== undefined) expect(screen.getAllByText('A record names a different session. First seen at byte 12.')).toHaveLength(2);
       expect(screen.getByText('A sub-agent’s transcript')).toBeTruthy();
       cleanup();
     }

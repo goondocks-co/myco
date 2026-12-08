@@ -1,0 +1,16 @@
+{"type":"user","uuid":"garden","promptId":"garden","promptSource":"typed","message":{"content":"Read garden"},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"assistant","uuid":"call-garden","message":{"content":[{"type":"tool_use","id":"tool-garden","name":"Read","input":{"file_path":"garden.txt"}}]},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"user","uuid":"result-garden","message":{"content":[{"type":"tool_result","tool_use_id":"tool-garden","content":"garden"}]},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"assistant","uuid":"reply-garden","message":{"content":[{"type":"text","text":"Finished garden"}]},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"user","uuid":"compact-garden","isCompactSummary":true,"message":{"content":"Summary garden"},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"user","uuid":"foreign","promptId":"foreign","promptSource":"typed","message":{"content":"Read foreign"},"session_id":"s-parity","sessionId":"other-session"}
+{"type":"assistant","uuid":"call-foreign","message":{"content":[{"type":"tool_use","id":"tool-foreign","name":"Read","input":{"file_path":"foreign.txt"}}]},"session_id":"s-parity","sessionId":"other-session"}
+{"type":"user","uuid":"result-foreign","message":{"content":[{"type":"tool_result","tool_use_id":"tool-foreign","content":"foreign"}]},"session_id":"s-parity","sessionId":"other-session"}
+{"type":"assistant","uuid":"reply-foreign","message":{"content":[{"type":"text","text":"Finished foreign"}]},"session_id":"s-parity","sessionId":"other-session"}
+{"type":"user","uuid":"compact-foreign","isCompactSummary":true,"message":{"content":"Summary foreign"},"session_id":"s-parity","sessionId":"other-session"}
+{"type":"user","uuid":"meadow","promptId":"meadow","promptSource":"typed","message":{"content":"Read meadow"},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"assistant","uuid":"call-meadow","message":{"content":[{"type":"tool_use","id":"tool-meadow","name":"Read","input":{"file_path":"meadow.txt"}}]},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"user","uuid":"result-meadow","message":{"content":[{"type":"tool_result","tool_use_id":"tool-meadow","content":"meadow"}]},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"assistant","uuid":"reply-meadow","message":{"content":[{"type":"text","text":"Finished meadow"}]},"session_id":"writer-session"}
+{"type":"user","uuid":"compact-meadow","isCompactSummary":true,"message":{"content":"Summary meadow"},"session_id":"writer-session","sessionId":"s-parity"}
+{"type":"user","uuid":"compact-orchard","isCompactSummary":true,"message":{"content":"Summary orchard"},"session_id":"s-parity","sessionId":"s-parity"}

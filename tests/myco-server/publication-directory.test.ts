@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
-import { parseDiagnostic } from '@myco-server-worker/ingest/parse.js';
+import { parseDiagnostic } from '@myco-server-worker/content/transcript-diagnostic.js';
 import { rereadTranscripts } from './helpers/reread.js';
 import { sessions_getSession as getSession } from '@myco-server-worker/read/catalog/sessions.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';

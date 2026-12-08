@@ -61,7 +61,7 @@ function derivePlanWrites(run: HookRun, transcripts: readonly ReadTranscript[], 
   const advances: Array<[ReadTranscript, number]> = [];
   const machineDirs = run.machinePlanDirs();
   for (const transcript of transcripts) {
-    const unread = unreadTranscriptLines(transcript.path, transcript.pointer);
+    const unread = unreadTranscriptLines(transcript.path, transcript.pointer, run);
     if (unread === null) continue;
     for (const file of planWritesInLines(run.agent, unread.lines, root, machineDirs)) if (!written.includes(file)) written.push(file);
     advances.push([transcript, unread.size]);

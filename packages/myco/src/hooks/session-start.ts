@@ -9,7 +9,7 @@ import { compactionStart, recordCompaction } from '../member/compaction.js';
 import { projectLineOnly, renderedBlock, type ContextAskRequest, type SessionBlockKind } from '../member/context-cache.js';
 import { BLOCK_JOIN } from '@goondocks/myco-shared/recall';
 import { readSessionState } from '../member/session-state.js';
-import { sessionLineageFacts } from '../member/session-lineage.js';
+import { launchParentSession } from '../member/session-lineage.js';
 import { sessionInjectionKind } from '@goondocks/myco-shared/recall';
 import { isCompactionOrdinal } from '@goondocks/myco-shared/recall';
 import { HOOK_CONFIG } from './hook-config.generated.js';
@@ -43,14 +43,13 @@ export async function main(opts: HookMainOptions = {}) {
     const cwd = hookCwd(input);
     const git = gitHead(cwd);
 
-    const lineage = sessionLineageFacts(agent, sessionId, transcriptPath, run.env);
     const events: OutboundEvent[] = [sessionStartEvent(ctx, {
       projectName: sessionRepositoryName(cwd, run.budget, run.now()),
       branch: git.branch === 'HEAD' ? undefined : git.branch,
       headSha: git.headSha,
       startedAt: run.now(),
       originPath: typeof input.raw.cwd === 'string' && input.raw.cwd.length > 0 ? input.raw.cwd : process.cwd(),
-      ...lineage,
+      launchParentSessionId: launchParentSession(sessionId, run.env),
     })];
 
     // A start the harness fires after compacting is the compaction's own record: the ordinal moves here, under the
