@@ -19,6 +19,7 @@ import { serverEnvFromBindings, type CloudflareBindings } from './env.js';
 import type { ServerEnv } from '../../core/adapters.js';
 import { PRODUCER_NAME } from './recovery-producer-object.js';
 import { CLOCK_LOCATION_HINT, CLOCK_NAME } from './clock-name.js';
+import { FENCED_WAKE_MS, wakeAdmitted } from '../../core/wake-fence.js';
 
 export { CLOCK_LOCATION_HINT, CLOCK_NAME, RETIRED_CLOCK_NAMES } from './clock-name.js';
 
@@ -82,7 +83,8 @@ type WakeOutcome =
   | { ticked: true; report: TickReport }
   | { ticked: false; heldBy: 'recovery_export'; attempt: number | null; stage: string }
   | { ticked: false; heldBy: 'tick_backoff'; retryInMs: number }
-  | { ticked: false; heldBy: 'retired_clock' };
+  | { ticked: false; heldBy: 'retired_clock' }
+  | { ticked: false; heldBy: 'write_fenced' };
 
 class ScheduledTickFailure extends Error {
   constructor(cause: unknown) {
@@ -247,6 +249,12 @@ export class DeploymentClock extends DurableObject<CloudflareBindings> {
       emit({ kind: 'tick_held', held_by: 'recovery_export', attempt: continuation.attempt, stage: continuation.stage });
       await this.schedule(soonestWake(CONTINUATION_FLOOR_MS, continuation.nextInMs));
       return { ticked: false, heldBy: 'recovery_export', attempt: continuation.attempt, stage: continuation.stage };
+    }
+    // After a continuation that left the database readable, before the tick and its backoff: a fenced Deployment starts
+    // nothing, and each fenced wake says so once.
+    if (!await wakeAdmitted(() => this.clockEnv().db, maintenance ? 'cron' : 'clock')) {
+      await this.schedule(soonestWake(FENCED_WAKE_MS, continuation.nextInMs));
+      return { ticked: false, heldBy: 'write_fenced' };
     }
     const retryInMs = this.timing.remaining(Date.now());
     if (retryInMs > 0) {

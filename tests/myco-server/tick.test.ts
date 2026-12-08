@@ -405,7 +405,7 @@ describe('a clock\'s chained wakes (#1510)', () => {
       all: <T,>() => { trips += 1; return inner.all<T>(); },
       run: () => { trips += 1; return inner.run(); },
     });
-    const env: ServerEnv = { ...f.env, db: { prepare: (sql) => statement(f.env.db.prepare(sql)), batch: (s) => { trips += 1; return f.env.db.batch(s); } } };
+    const env: ServerEnv = { ...f.env, db: { prepare: (sql) => statement(f.db.prepare(sql)), batch: (s) => { trips += 1; return f.db.batch(s); } } };
     const pacer = tickPacer();
     await runTick(env, NOW, { wake: 'clock', pacer });
     const full = trips;

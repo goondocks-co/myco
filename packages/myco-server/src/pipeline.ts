@@ -43,7 +43,8 @@ import { authenticateGrant, GRANT_KEY_PATTERN, touchGrant } from './auth/grants.
 import { sha256Hex } from './hash.js';
 import { readBoundedBody, blobCapReason, EVENT_BODY_CAP_NEXT_CALL, MAX_BODY_BYTES } from './ingest/body.js';
 import { PROJECT_ARCHIVED, resolveProject } from './ingest/projects.js';
-import { classify, emit, SchemaMismatchError, UNAVAILABLE, type Classifier } from './telemetry.js';
+import { classify, emit, SchemaMismatchError, UNAVAILABLE, WriteFencedError, type Classifier } from './telemetry.js';
+import { readDeploymentFence, refuseWhenFenced } from './db/meta/write-fence.js';
 import { ownerConfig } from './auth/owner/config.js';
 import { readCookie, verifySession } from './auth/owner/cookie.js';
 import { memberByGithubId } from './auth/identity-link.js';
@@ -98,6 +99,9 @@ const unauthorized = (details?: { code: typeof RUNNER_REMOVED_CODE; removedAt: n
 /** A 401 to a credential a replay revocation ended, naming why. Like every 401 before authentication it carries no protocol header, so a member reads it as a refusal of its credential. */
 const replayRevoked = () => Response.json({ error: 'unauthorized', code: LINEAGE_REPLAYED_CODE }, { status: 401, headers: { 'www-authenticate': 'Bearer realm="myco"' } });
 const unavailable = () => Response.json({ error: UNAVAILABLE }, { status: 503, headers: RETRY_AFTER });
+/** The record of a request refused because the stamp differs from this build's or a maintenance claim fences writes. */
+const emitSchemaMismatch = (err: SchemaMismatchError): void =>
+  emit({ kind: 'schema_mismatch', expected: err.expected, found: err.found, ...(err instanceof WriteFencedError ? { fence: err.reason } : {}) });
 type MemberRoute = Extract<Route, { auth: 'member' }>;
 /** A json member route that serves the run principal. */
 type RunRoute = Extract<MemberRoute, { bodyMode: 'json' }> & { run: NonNullable<Extract<MemberRoute, { bodyMode: 'json' }>['run']> };
@@ -398,10 +402,17 @@ export function createServer(deps: ServerDeps) {
       if (matched.route.auth === 'auth' && !(await env.sourceLimit.limit({ key: source })).success) return limited();
       const presented = readCookie(request.headers.get('cookie'));
       if (matched.route.auth === 'session' && presented === null) return anonymous();
+      // One read answers both the Deployment's identity and its write fence: a sign-in or dashboard request while the
+      // stamp differs or an operator holds a claim is refused up front, as a credential is, and retried.
       let deploymentId: string;
-      try { deploymentId = await deploymentIdentity(env.db); }
-      catch (err) {
-        emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
+      try {
+        const held = await readDeploymentFence(env.db);
+        refuseWhenFenced(held.fence);
+        if (held.deploymentId === null) throw new Error('Deployment identity is missing');
+        deploymentId = held.deploymentId;
+      } catch (err) {
+        if (err instanceof SchemaMismatchError) emitSchemaMismatch(err);
+        else emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
         return unavailable();
       }
       if (matched.route.auth === 'auth') {
@@ -489,7 +500,7 @@ export function createServer(deps: ServerDeps) {
       auth = await authenticateServerMemberToken(env.db, await sha256Hex(presented), now, expiryAdmissionOf(matched?.route));
     } catch (err) {
       if (!(err instanceof SchemaMismatchError)) throw err;
-      emit({ kind: 'schema_mismatch', expected: err.expected, found: err.found });
+      emitSchemaMismatch(err);
       return matched?.route.auth === 'member' ? unavailableFor(matched.route) : unavailable();
     }
     if (!auth) {
@@ -553,7 +564,7 @@ export function createServer(deps: ServerDeps) {
       auth = await authenticateGrant(env.db, await sha256Hex(key), now);
     } catch (err) {
       if (!(err instanceof SchemaMismatchError)) throw err;
-      emit({ kind: 'schema_mismatch', expected: err.expected, found: err.found });
+      emitSchemaMismatch(err);
       return matched && admitsGrant(matched.route) ? unavailableFor(matched.route) : unavailable();
     }
     if (!auth) {
@@ -823,7 +834,7 @@ export function createServer(deps: ServerDeps) {
       auth = await authenticateRunner(env.db, digest, now, rotation ? 'lapsed' : 'live');
     } catch (err) {
       if (!(err instanceof SchemaMismatchError)) throw err;
-      emit({ kind: 'schema_mismatch', expected: err.expected, found: err.found });
+      emitSchemaMismatch(err);
       return matched && admitsRunner(matched.route) ? runnerUnavailable() : unavailable();
     }
     if (auth?.state === 'removed') {

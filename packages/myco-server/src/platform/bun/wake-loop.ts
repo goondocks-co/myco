@@ -29,7 +29,10 @@ interface WakeLoopOptions {
 
 export const WAKE_FLOOR_MS = 15 * 60_000;
 
-export function startWakeLoop(tick: (workRequested: boolean) => Promise<{ nextWakeMs: number | null }>, options: WakeLoopOptions): WakeLoop {
+/** A tick's answer: when it next wants to run, and whether it was held without doing its work, so a request for work stands. */
+export interface TickAnswer { nextWakeMs: number | null; held?: boolean }
+
+export function startWakeLoop(tick: (workRequested: boolean) => Promise<TickAnswer>, options: WakeLoopOptions): WakeLoop {
   const soonMs = options.soonMs ?? ENSURE_SOON_MS;
   const timing = wakePolicy();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -61,7 +64,9 @@ export function startWakeLoop(tick: (workRequested: boolean) => Promise<{ nextWa
     const ticking = Promise.resolve().then(() => tick(requested));
     running = ticking;
     try {
-      nextWakeMs = (await ticking).nextWakeMs;
+      const answered = await ticking;
+      nextWakeMs = answered.nextWakeMs;
+      if (answered.held === true) workRequested ||= requested;
       timing.succeeded();
     } catch (error) {
       workRequested ||= requested;

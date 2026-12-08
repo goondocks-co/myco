@@ -1,6 +1,8 @@
 import { recoveryInventoryIdentity, type RecoveryOmission } from '../../core/recovery-objects.js';
 import { restoreUploadFailed } from '../../db/recovery/restore-jobs.js';
 import { readRecoveryForget } from '../../db/recovery/forget-commands.js';
+import { deploymentStore } from './deployment-store.js';
+import { FENCED_WAKE_MS, wakeFenced } from '../../core/wake-fence.js';
 import { SCHEDULED_BY } from '../../core/recovery-admission.js';
 /**
  * The hosted recovery producer's checkpoint authority: one Durable Object holding every durable fact of one attempt
@@ -449,6 +451,14 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
     await this.settleStoppedAttempts(Date.now(), bounded);
     const open = this.row(`stage IN (${ADVANCING_STAGES_SQL})`);
     if (open === null) return { attempt: null, stage: 'idle', progressed: false, nextInMs: null, sourcePaused: false };
+    // The stages after the export download and copy the Deployment's data into staging: none starts while its writes
+    // are fenced. The export's own stage runs on: the database cannot answer while it exports. The clock records the
+    // fenced wake. The wait commits a checkpoint, as a wait on an unsettled export does, so a fence is never taken for a
+    // stalled producer; the stage's own deadline still counts the time it was held.
+    if (open.stage !== 'export' && await wakeFenced(() => deploymentStore(this.env))) {
+      this.checkpoint().update(open.id, { stage: open.stage as AttemptStage });
+      return { attempt: open.id, stage: open.stage as AttemptStage, progressed: false, nextInMs: FENCED_WAKE_MS, sourcePaused: false };
+    }
     const checkpoint = this.checkpoint();
     if (open.inventory_identity !== await recoveryInventoryIdentity()) {
       return failAttempt(stateOf(open), checkpoint, cloudflareFailurePorts(this.bucket()), 'inventory_changed');
@@ -458,7 +468,7 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
       testRoutes: this.env.HARNESS_LAUNCH_MODE === 'record', requestMs: bounded.requestMs,
     });
     return continueAttempt(checkpoint, {
-      ...ports, restoreFailed: key => restoreUploadFailed(this.env.MYCO_DB, key),
+      ...ports, restoreFailed: key => restoreUploadFailed(deploymentStore(this.env), key),
     }, bounded);
   }
 
@@ -519,7 +529,7 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
    */
   async forgetUnsettledExport(commandId: string): Promise<ForgetUnsettledOutcome> {
     return this.gate.exclusive(async () => {
-      const command = typeof commandId === 'string' ? await readRecoveryForget(this.env.MYCO_DB, commandId) : null;
+      const command = typeof commandId === 'string' ? await readRecoveryForget(deploymentStore(this.env), commandId) : null;
       if (command === null) return { refused: 'not_admin' as const };
       const replay = this.ctx.storage.sql.exec('SELECT outcome FROM forgotten_commands WHERE id = ?', commandId).toArray() as unknown as { outcome: string }[];
       if (replay[0]) return JSON.parse(replay[0].outcome) as ForgetUnsettledOutcome;

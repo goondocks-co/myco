@@ -12,6 +12,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { HARNESS_MEMBER_ID, MEMBER_LINEAGE_IDLE_MS, MEMBER_TOKEN_TTL_MS, SERVER_SCHEMA_VERSION, TOKEN_ID_BYTES, TOKEN_ID_PREFIX } from '../constants.js';
 import { sha256Hex } from '../hash.js';
 import { emit, SchemaMismatchError, TokenRevokedError, type Classifier } from '../telemetry.js';
+import { fenceOf, refuseWhenFenced } from '../db/meta/write-fence.js';
 import type { DashboardMember } from './identity-link.js';
 import { authorize, credentialResourceOf, machineResourcesOf, memberSubjectOf } from './authorization.js';
 import { readAuthorization } from '../db/auth/authorization.js';
@@ -215,7 +216,7 @@ export async function activateSuccessor(db: RelationalStore, auth: Pick<MemberAu
 /** Whether a credential past its own expiry authenticates: `live` refuses it, `lapsed` admits it — for credential routes declaring `admitsLapsed`: refresh checks lineage inactivity, and self-revocation ends the lineage. A revoked credential, or one whose member is revoked, never authenticates under either. */
 export type ExpiryAdmission = 'live' | 'lapsed';
 
-/** One read: the database schema version, joined to the credential row for the digest and to its member, kept only while that member is live. The version must equal this build's before any token decision is made; a missing version row is a mismatch. A row without its lineage columns, or whose member is revoked, never authenticates; an expired row authenticates only under `lapsed`. */
+/** One read: the database schema version, joined to the credential row for the digest and to its member, kept only while that member is live. The version must equal this build's, and no maintenance claim may be held, before any token decision is made; a missing version row is a mismatch. A row without its lineage columns, or whose member is revoked, never authenticates; an expired row authenticates only under `lapsed`. */
 export async function authenticateServerMemberToken(
   db: RelationalStore, digest: string, nowMs: number, expiry: ExpiryAdmission = 'live',
 ): Promise<MemberAuth | null> {
@@ -223,6 +224,7 @@ export async function authenticateServerMemberToken(
 
   if (!row) throw new SchemaMismatchError(SERVER_SCHEMA_VERSION, null);
   if (row.schema_version !== String(SERVER_SCHEMA_VERSION)) throw new SchemaMismatchError(SERVER_SCHEMA_VERSION, row.schema_version);
+  refuseWhenFenced(fenceOf(row.schema_version, row.maintenance_claimed === 1));
   if (row.id === null || row.member_id === null || row.expires_at === null) return null;
   if (row.lineage_root === null || row.lineage_started_at === null) return null;
   if (row.revoked_at !== null) return null;

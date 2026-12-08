@@ -45,6 +45,14 @@ describe('the wake loop', () => {
     loop.stop();
   });
 
+  it('keeps a request for work across a tick that was held without doing it', async () => {
+    const requests: boolean[] = [];
+    const loop = startWakeLoop(async requested => ({ nextWakeMs: 5, held: requests.push(requested) === 1 }), { floorMs: 10_000, soonMs: 5, immediate: false });
+    await loop.ensure().then(() => settle(60));
+    expect(requests.slice(0, 3)).toEqual([true, true, false]);
+    loop.stop();
+  });
+
   it('runs nothing after stop', async () => {
     let ticks = 0;
     const loop = startWakeLoop(async () => { ticks += 1; return { nextWakeMs: 5 }; }, { floorMs: 5 });

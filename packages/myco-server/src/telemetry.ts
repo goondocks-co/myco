@@ -10,6 +10,19 @@ export class SchemaMismatchError extends Error {
   }
 }
 
+/** Why the Deployment's writes are fenced: the stamp differs from this build's, an operator holds a maintenance claim, or the database carries no stamp. */
+export type FenceReason = 'schema_version' | 'maintenance_claim' | 'schema_missing';
+
+/** Raised when the write fence stops a batch, or a request meets a maintenance claim; answered as a schema mismatch is, retryable. */
+export class WriteFencedError extends SchemaMismatchError {
+  constructor(expected: number, found: string | null, readonly reason: FenceReason, options?: { cause?: unknown }) {
+    super(expected, found);
+    this.name = 'WriteFencedError';
+    this.message = `writes are fenced: ${reason}`;
+    if (options?.cause !== undefined) this.cause = options.cause;
+  }
+}
+
 /** Raised when a storage adapter breaks its contract, such as a batch answering with a different number of results than the statements handed to it. It classifies as a storage failure on every target. */
 export class StorageContractError extends Error {
   constructor(detail: string) {

@@ -437,7 +437,7 @@ describe('one wake\'s scheduling across many Projects (#1510)', () => {
       all: <T,>() => { trips += 1; return inner.all<T>(); },
       run: () => { trips += 1; return inner.run(); },
     });
-    const db: RelationalStore = { prepare: (sql) => statement(f.env.db.prepare(sql)), batch: (statements) => { trips += 1; return f.env.db.batch(statements); } };
+    const db: RelationalStore = { prepare: (sql) => statement(f.db.prepare(sql)), batch: (statements) => { trips += 1; return f.db.batch(statements); } };
     return { env: { ...f.env, db }, trips: () => trips };
   }
 

@@ -259,7 +259,7 @@ myco server rollback --target cloudflare
 
 Bare rollback selects the version observed serving before the latest admitted update attempt, including a code-only update. If that earlier version could not be proved (including older operator records), it refuses and asks for `--version <id>`; `wrangler deployments list` lists the versions. After a failed or unacknowledged update, it uses that attempt's observed prior version. It checks the current deployment and refuses if that prior version is still serving or the current version cannot be proved. Repeating create clears the saved rollback target.
 
-This rolls back the Worker, **not the database or blobs**. The update also prints a Cloudflare Time Travel command, which restores the database alone. Myco does not yet coordinate it with capture, in-flight work, Durable Object state or the external vector index. Those would remain at their newer state, and a database restored separately also requires a compatible Worker version:
+This rolls back the Worker, **not the database or blobs**. A Worker rolled back past a schema advance serves a database stamped ahead of it, so it refuses every write and answers members, the dashboard and sign-in with a retryable 503 until the database is restored to that update's bookmark or the update is run again. The update also prints a Cloudflare Time Travel command, which restores the database alone. Myco does not yet coordinate it with capture, in-flight work, Durable Object state or the external vector index. Those would remain at their newer state, and a database restored separately also requires a compatible Worker version:
 
 ```bash
 myco server rollback --target cloudflare --account-id <account-id> --version <worker-version-before-update>
