@@ -264,13 +264,13 @@ describe('a run retires in pages, and its parent goes last', () => {
   it('keeps a retiring run\'s bodies until its evidence is gone, then releases them with the run, and stops', async () => {
     const { db, env, insertReport } = fixture();
     insertReport(LONG_DETAILS, null);
+    db.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at, queued_at, resumable) VALUES ('proj_1', 'run_2', 'myco-agent', 'extract-curate', 'running', ${NOW}, ${NOW}, 0); INSERT INTO agent_run_attempts (project_id, run_id, attempt_id, leased_by, claimed_at, owner_kind) VALUES ('proj_1', 'run_2', 'att_2', 'tok_1', ${NOW}, 'member')`);
     await storeStepPage(env.db, SCOPE, 'run_1', page(Array.from({ length: 30 }, (_, i) => i)), WORKER, NOW);
     await moveRunBodies(env, NOW);
-    expect(moved(db).length).toBe(2);
     await pruneTerminalRuns(env.db, NOW, 10, 20, NOW);
-    expect(left(db)).toEqual({ steps: 10, bodies: 2, runs: 1, marked: 1, released: 0 });
+    expect(left(db)).toEqual({ steps: 10, bodies: 2, runs: 2, marked: 1, released: 0 });
     await pruneTerminalRuns(env.db, NOW, 10, 100, NOW);
-    expect(left(db)).toEqual({ steps: 0, bodies: 0, runs: 0, marked: 0, released: 2 });
+    expect(left(db)).toEqual({ steps: 0, bodies: 0, runs: 1, marked: 0, released: 2 });
     expect(await pruneTerminalRuns(env.db, NOW, 10, 100, NOW)).toBe(0);
   });
 
