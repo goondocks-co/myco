@@ -6,7 +6,7 @@ UPDATE sessions SET holds_content=1 WHERE holds_content=0 AND (
   EXISTS (SELECT 1 FROM transcripts t WHERE (t.project_id,t.session_id)=(sessions.project_id,sessions.session_id))
   OR EXISTS (SELECT 1 FROM publish_queue q WHERE (q.project_id,q.session_id)=(sessions.project_id,sessions.session_id))
   OR EXISTS (SELECT 1 FROM session_documents d WHERE (d.project_id,d.session_id)=(sessions.project_id,sessions.session_id)
-    AND (d.prompts>0 OR d.replies>0 OR d.tool_calls>0))
+    AND (d.prompts>0 OR d.replies>0 OR d.tool_calls>0 OR d.plans>0))
 );
 
 CREATE TRIGGER IF NOT EXISTS transcripts_session_content AFTER INSERT ON transcripts BEGIN UPDATE sessions SET holds_content=1
@@ -16,11 +16,11 @@ CREATE TRIGGER IF NOT EXISTS publish_queue_session_content AFTER INSERT ON publi
   WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id) AND holds_content=0; END;
 
 CREATE TRIGGER IF NOT EXISTS session_documents_session_content_insert AFTER INSERT ON session_documents
-      WHEN (NEW.prompts>0 OR NEW.replies>0 OR NEW.tool_calls>0) BEGIN UPDATE sessions SET holds_content=1
+      WHEN (NEW.prompts>0 OR NEW.replies>0 OR NEW.tool_calls>0 OR NEW.plans>0) BEGIN UPDATE sessions SET holds_content=1
   WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id) AND holds_content=0; END;
 
-CREATE TRIGGER IF NOT EXISTS session_documents_session_content_update AFTER UPDATE OF prompts,replies,tool_calls ON session_documents
-      WHEN (NEW.prompts>0 OR NEW.replies>0 OR NEW.tool_calls>0) AND NOT (OLD.prompts>0 OR OLD.replies>0 OR OLD.tool_calls>0) BEGIN UPDATE sessions SET holds_content=1
+CREATE TRIGGER IF NOT EXISTS session_documents_session_content_update AFTER UPDATE OF prompts,replies,tool_calls,plans ON session_documents
+      WHEN (NEW.prompts>0 OR NEW.replies>0 OR NEW.tool_calls>0 OR NEW.plans>0) AND NOT (OLD.prompts>0 OR OLD.replies>0 OR OLD.tool_calls>0 OR OLD.plans>0) BEGIN UPDATE sessions SET holds_content=1
   WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id) AND holds_content=0; END;
 
 CREATE TRIGGER IF NOT EXISTS sessions_prior_content AFTER INSERT ON sessions
@@ -28,7 +28,7 @@ CREATE TRIGGER IF NOT EXISTS sessions_prior_content AFTER INSERT ON sessions
   EXISTS (SELECT 1 FROM transcripts t WHERE (t.project_id,t.session_id)=(NEW.project_id,NEW.session_id))
   OR EXISTS (SELECT 1 FROM publish_queue q WHERE (q.project_id,q.session_id)=(NEW.project_id,NEW.session_id))
   OR EXISTS (SELECT 1 FROM session_documents d WHERE (d.project_id,d.session_id)=(NEW.project_id,NEW.session_id)
-    AND (d.prompts>0 OR d.replies>0 OR d.tool_calls>0))
+    AND (d.prompts>0 OR d.replies>0 OR d.tool_calls>0 OR d.plans>0))
 ) BEGIN UPDATE sessions SET holds_content=1
   WHERE (project_id,session_id)=(NEW.project_id,NEW.session_id) AND holds_content=0; END;
 

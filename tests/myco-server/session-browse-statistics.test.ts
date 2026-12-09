@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
+import { SESSION_CONTENT_STEPS } from '@myco-server-worker/db/schema-steps-session-content.js';
 import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
 import { decodeUncapturedCursor, getUncaptured, listUncaptured } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
 import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
@@ -76,26 +77,27 @@ describe('the session list across Projects', () => {
   });
 
   it('keeps sessions with existing capture evidence and leaves a conversion placeholder empty on upgrade', async () => {
-    const step = SCHEMA_STEPS.at(-1)!;
+    const step = SESSION_CONTENT_STEPS[0]!;
     const sqlite = schemaSqlite({ through: step.version - 1 });
     try {
-      for (const id of ['transcript', 'queued', 'published', 'empty']) sqlite.run(
+      for (const id of ['transcript', 'queued', 'published', 'planned', 'empty']) sqlite.run(
         `INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1',?,'t',1,1)`, [id]);
       sqlite.exec(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,size,first_received_at,last_received_at,token_id)
         VALUES ('proj_1','tx_prior','transcript','m1',10,1,1,'t');
         INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
         VALUES ('proj_1','e','queued','t','response','cli','{}','h',1,1);
         INSERT INTO session_documents(project_id,session_id,state,replies,updated_at)
-        VALUES ('proj_1','published','live',1,1),('proj_1','empty','convert',0,1);`);
+        VALUES ('proj_1','published','live',1,1),('proj_1','empty','convert',0,1);
+        INSERT INTO session_documents(project_id,session_id,state,plans,updated_at) VALUES ('proj_1','planned','live',1,1);`);
       for (const sql of step.statements) sqlite.exec(sql);
       expect(sqlite.query('SELECT session_id, holds_content FROM sessions ORDER BY session_id').all()).toEqual([
-        { session_id: 'empty', holds_content: 0 }, { session_id: 'published', holds_content: 1 },
+        { session_id: 'empty', holds_content: 0 }, { session_id: 'planned', holds_content: 1 }, { session_id: 'published', holds_content: 1 },
         { session_id: 'queued', holds_content: 1 }, { session_id: 'transcript', holds_content: 1 },
       ]);
       const db = sqliteRelationalStore(sqlite);
       expect(await projectStatistics(db, 'proj_1', 1)).toEqual({ state: 'building' });
       await catchUp(db);
-      expect(await projectStatistics(db, 'proj_1', 1)).toMatchObject({ state: 'ready', sessions: 3, openSessions: 3, sessionsLast7d: 3 });
+      expect(await projectStatistics(db, 'proj_1', 1)).toMatchObject({ state: 'ready', sessions: 4, openSessions: 4, sessionsLast7d: 4 });
     } finally { sqlite.close(); }
   });
 

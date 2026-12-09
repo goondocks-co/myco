@@ -3,7 +3,8 @@ import { changing, reaching, retiring, type SchemaStep } from './schema-step.js'
 import { activityAt, occurredAt } from './session-dates.js';
 import { listedProjectStatisticsStatements, RETIRED_SESSION_COUNT_TRIGGERS } from './sessions/statistics-schema.js';
 
-const documentHasContent = (row: string) => `(${row}.prompts>0 OR ${row}.replies>0 OR ${row}.tool_calls>0)`;
+/** Every count the publisher keeps for an event kind that admits a session: a plan-only document counts. */
+const documentHasContent = (row: string) => `(${row}.prompts>0 OR ${row}.replies>0 OR ${row}.tool_calls>0 OR ${row}.plans>0)`;
 const contentExists = (session: string) => `(
   EXISTS (SELECT 1 FROM transcripts t WHERE (t.project_id,t.session_id)=(${session}.project_id,${session}.session_id))
   OR EXISTS (SELECT 1 FROM publish_queue q WHERE (q.project_id,q.session_id)=(${session}.project_id,${session}.session_id))
@@ -24,7 +25,7 @@ export const SESSION_CONTENT_STEPS: readonly SchemaStep[] = [{
     `CREATE TRIGGER IF NOT EXISTS publish_queue_session_content AFTER INSERT ON publish_queue BEGIN ${markContent} END`,
     `CREATE TRIGGER IF NOT EXISTS session_documents_session_content_insert AFTER INSERT ON session_documents
       WHEN ${documentHasContent('NEW')} BEGIN ${markContent} END`,
-    `CREATE TRIGGER IF NOT EXISTS session_documents_session_content_update AFTER UPDATE OF prompts,replies,tool_calls ON session_documents
+    `CREATE TRIGGER IF NOT EXISTS session_documents_session_content_update AFTER UPDATE OF prompts,replies,tool_calls,plans ON session_documents
       WHEN ${documentHasContent('NEW')} AND NOT ${documentHasContent('OLD')} BEGIN ${markContent} END`,
     `CREATE TRIGGER IF NOT EXISTS sessions_prior_content AFTER INSERT ON sessions
       WHEN NEW.holds_content=0 AND ${contentExists('NEW')} BEGIN ${markContent} END`,
