@@ -25,6 +25,7 @@ import { cloudflareResources } from './cloudflare-resources.js';
 import { BUNDLED_WORKER_WRANGLER, BUNDLED_WORKER_NODE } from '../worker-bundle.generated.js';
 import { VECTOR_INDEX_DIMENSIONS, VECTOR_METADATA_FIELDS } from './vector-config.js';
 import { withCloudflareOperation } from './cloudflare-operation.js';
+import { providerDiagnostic, providerEndpoint, providerPermissionHints } from './provider-diagnostic.js';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { retryAfterMs } from '@myco/utils/retry-after.js';
 import { sleep as wait } from '@myco/utils/sleep.js';
@@ -122,11 +123,17 @@ export function isCloudflareAuthenticationRefusal(result: CommandResult): boolea
   return result.code !== 0 && AUTHENTICATION_ERROR.test(result.stdout + result.stderr);
 }
 
-/** Only endpoint paths and structured permission hints survive provider diagnostics. */
-function authenticationDiagnostic(result: CommandResult, env: NodeJS.ProcessEnv): string {
+/**
+ * Only endpoint paths and structured permission hints survive provider diagnostics. For a command carrying private
+ * data both are rendered from fixed words, because its output can echo a stored value shaped like either.
+ */
+function authenticationDiagnostic(result: CommandResult, env: NodeJS.ProcessEnv, withheld: boolean): string {
   const output = result.stdout + '\n' + result.stderr;
-  const endpoint = /A request to the Cloudflare API \((\/[^\s)?]+)(?:\?[^)]*)?\) failed/.exec(output)?.[1];
-  const hints = [...output.matchAll(/(?:User|Account|Zone)(?:->[A-Za-z -]+)+->(?:Read|Edit|Write)\b/g)].map((match) => match[0]);
+  const endpoint = withheld
+    ? providerEndpoint(/A request to the Cloudflare API \(([^\s()]+)\) failed/.exec(output)?.[1] ?? '') ?? undefined
+    : /A request to the Cloudflare API \((\/[^\s)?]+)(?:\?[^)]*)?\) failed/.exec(output)?.[1];
+  const hints = withheld ? providerPermissionHints(output)
+    : [...output.matchAll(/(?:User|Account|Zone)(?:->[A-Za-z -]+)+->(?:Read|Edit|Write)\b/g)].map((match) => match[0]);
   let diagnostic = [
     ...(endpoint === undefined ? [] : [`Endpoint: ${endpoint}.`]),
     ...[...new Set(hints)].map((hint) => `Wrangler permission hint: ${hint}.`),
@@ -142,7 +149,7 @@ function authenticationDiagnostic(result: CommandResult, env: NodeJS.ProcessEnv)
 
 /** An authentication refusal retains diagnostic fields without private provider output. */
 export class CloudflareAuthenticationError extends CommandFailed {
-  constructor(command: string, args: readonly string[], result: CommandResult, env: NodeJS.ProcessEnv, accountId?: string, routes = false) {
+  constructor(command: string, args: readonly string[], result: CommandResult, env: NodeJS.ProcessEnv, accountId?: string, routes = false, withheld = false) {
     super(command, args.slice(0, 3), { code: result.code, stdout: '', stderr: 'Authentication error [code: 10000]' });
     this.name = 'CloudflareAuthenticationError';
     const product = args[2];
@@ -159,7 +166,7 @@ export class CloudflareAuthenticationError extends CommandFailed {
       + `Wrangler is using ${cloudflareCredentialSource(env)}. Likely missing permission: ${permission}${routes ? ', plus Zone / Workers Routes Edit for configured routes or custom domains' : ''}, or access to this account/resource. `
       + `For the deployment account OAuth login, ${OAUTH_ENV_FIX} in this shell and retry; `
       + 'for CI, grant the environment credential access to the deployment account and the named resource. '
-      + authenticationDiagnostic(result, env);
+      + authenticationDiagnostic(result, env, withheld);
   }
 }
 
@@ -177,22 +184,31 @@ function credentialRunner(runner: CommandRunner, env: NodeJS.ProcessEnv, account
   };
 }
 
-/** Commands carrying private data withhold raw provider output and debug files on every failure path. */
+/**
+ * Commands carrying private data withhold raw provider output and debug files on every failure path. A failure
+ * reports its exit code and only what `providerDiagnostic` recognises of the provider's answer; an authentication
+ * refusal renders its endpoint and permission hints from fixed words.
+ */
 async function privateCommand(options: CloudflareOptions, args: string[], input: string | undefined, operation: string, timeoutMs = 120_000): Promise<void> {
-  const { runner, env } = resolved(options);
-  let code: number;
+  const { env } = resolved(options);
+  const runner = options.runner ?? cloudflareRunner();
+  const command = wrangler(...args);
+  let result: CommandResult;
   try {
-    const result = await runner.run('npx', wrangler(...args), {
+    result = await runner.run('npx', command, {
       cwd: options.configDir,
       env: { ...env, WRANGLER_WRITE_LOGS: 'false', WRANGLER_LOG: 'log', WRANGLER_LOG_SANITIZE: 'true' },
       ...(input === undefined ? {} : { input }), timeoutMs,
     });
-    code = result.code;
   } catch (error) {
-    if (error instanceof CloudflareAuthenticationError) throw error;
-    throw new Error(`${operation} did not finish; provider output was withheld because it may contain private data`);
+    const silent = error instanceof CommandTimedOut ? ` after answering nothing for ${Math.round(error.timeoutMs / 60_000)} minutes` : '';
+    throw new Error(`${operation} did not finish${silent}; provider output was withheld because it may contain private data`);
   }
-  if (code !== 0) throw new Error(`${operation} failed (exit ${code}); provider output was withheld because it may contain private data`);
+  if (isCloudflareAuthenticationRefusal(result)) throw new CloudflareAuthenticationError('npx', command, result, env, options.accountId, false, true);
+  if (result.code !== 0) {
+    throw new Error(`${operation} failed (exit ${result.code}); provider output was withheld because it may contain private data. `
+      + `The provider answered, with statements and values withheld: ${providerDiagnostic(result.stdout, result.stderr)}`);
+  }
 }
 
 /**
@@ -362,7 +378,7 @@ export async function ensureBucket(options: CloudflareOptions & { bucketName: st
 }
 
 /** The memory index and its filters must exist before the Worker accepts embedding work. */
-export async function ensureVectorIndex(options: CloudflareOptions & { vectorIndexName?: string; requireNew?: boolean }): Promise<{ created: boolean }> {
+export async function ensureVectorIndex(options: CloudflareOptions & { vectorIndexName?: string; requireNew?: boolean; report?: (line: string) => void }): Promise<{ created: boolean }> {
   const result = await ensureVectorIndexResource(options);
   await ensureVectorIndexFilters(options);
   return result;
@@ -381,8 +397,19 @@ export async function ensureVectorIndexResource(options: CloudflareOptions & { v
   return { created };
 }
 
+/**
+ * Cloudflare documents metadata index creation as asynchronous and typically a few seconds (Vectorize get started,
+ * "Create metadata indexes") and gives no upper bound; a restore has been measured waiting past 3 minutes. The wait
+ * is bounded to fit inside a restore that already takes tens of minutes, and a stop at the bound loses nothing.
+ */
+export const VECTOR_FILTER_WAIT_MS = 30 * 60_000;
+const VECTOR_FILTER_POLL_MIN_MS = 2_000;
+const VECTOR_FILTER_POLL_MAX_MS = 30_000;
+const VECTOR_FILTER_REPORT_INTERVAL_MS = 5 * 60_000;
+export interface VectorFilterWait { now?: () => number; sleep?: (ms: number) => Promise<void> }
+
 /** Prepare filters only on an existing index with compatible dimensions and metric. */
-export async function ensureVectorIndexFilters(options: CloudflareOptions & { vectorIndexName?: string }): Promise<void> {
+export async function ensureVectorIndexFilters(options: CloudflareOptions & { vectorIndexName?: string; report?: (line: string) => void; filterWait?: VectorFilterWait }): Promise<void> {
   const { vectorIndexName } = cloudflareResources(options);
   const { runner, env } = resolved(options);
   const command = (...args: string[]) => runOrThrow(runner, 'npx', wrangler('vectorize', ...args), { cwd: options.configDir, env });
@@ -406,15 +433,25 @@ export async function ensureVectorIndexFilters(options: CloudflareOptions & { ve
     const result = await runner.run('npx', wrangler('vectorize', 'create-metadata-index', vectorIndexName, '--propertyName', field, '--type', type), { cwd: options.configDir, env });
     if (result.code !== 0 && !/metadata index already exists for this name/.test(result.stderr + result.stdout)) throw new Error(`vector metadata creation failed: ${(result.stderr || result.stdout).slice(-500)}`);
   }
-  const attempts = 90;
-  const waitMs = 2000;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    if (VECTOR_METADATA_FIELDS.every(compatible)) return;
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
-    indexed = await metadata();
-  }
   if (VECTOR_METADATA_FIELDS.every(compatible)) return;
-  throw new Error('Cloudflare is still preparing the memory search filters after 3 minutes. Nothing was lost: run the same command again to continue.');
+  const now = options.filterWait?.now ?? Date.now;
+  const sleep = options.filterWait?.sleep ?? wait;
+  const bound = `${VECTOR_FILTER_WAIT_MS / 60_000} minutes`;
+  const started = now();
+  let reported = started;
+  let pollMs = VECTOR_FILTER_POLL_MIN_MS;
+  options.report?.(`Waiting for Cloudflare to prepare the memory search filters; this can take up to ${bound}.`);
+  while (now() - started < VECTOR_FILTER_WAIT_MS) {
+    await sleep(Math.min(pollMs, Math.max(0, started + VECTOR_FILTER_WAIT_MS - now())));
+    pollMs = Math.min(pollMs * 2, VECTOR_FILTER_POLL_MAX_MS);
+    indexed = await metadata();
+    if (VECTOR_METADATA_FIELDS.every(compatible)) return;
+    if (now() - reported >= VECTOR_FILTER_REPORT_INTERVAL_MS && now() - started < VECTOR_FILTER_WAIT_MS) {
+      reported = now();
+      options.report?.(`Cloudflare is still preparing the memory search filters (${Math.floor((reported - started) / 60_000)} of up to ${bound}).`);
+    }
+  }
+  throw new Error(`Cloudflare is still preparing the memory search filters after ${bound}. Nothing was lost: run the same command again to continue.`);
 }
 
 /**

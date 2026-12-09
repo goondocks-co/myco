@@ -28,9 +28,12 @@ import { cloudflareResources, recoveryConfigurationOf } from '@myco/server/cloud
 import { getPluginVersion } from '@myco/version.js';
 import { run as runServer } from '@myco/cli/server.js';
 import { R2_FIXTURE_KEY, signedFixtureR2 } from './helpers/r2.js';
+import { runStatements } from './helpers/sql-statements.js';
 import { restoreStorageKey, storageReadKeyStatus } from '@myco/server/storage-read-key.js';
 
-type RestoreOptions = Pick<Parameters<typeof restoreCloudflareDeployment>[0], 'fetch' | 'storageKeyPrompt' | 'storageKeyFile' | 'objectRetry' | 'networkRetry'>;
+const objects = { count: 1, bytes: 1 };
+
+type RestoreOptions = Pick<Parameters<typeof restoreCloudflareDeployment>[0], 'fetch' | 'storageKeyPrompt' | 'storageKeyFile' | 'acceptSlowObjectCopy' | 'objectRetry' | 'networkRetry'>;
 
 async function fixture(failVectorRead = false, { legacy = false, authority = false, extraBodies = 0 } = {}) {
   const reports: string[] = [];
@@ -121,8 +124,8 @@ async function fixture(failVectorRead = false, { legacy = false, authority = fal
     if (args.includes('--command')) return answer(JSON.stringify([{ success: true, results: destination.query(args[args.indexOf('--command') + 1]!).all() }]));
     if (args.includes('--file')) {
       const file = args[args.indexOf('--file') + 1]!;
-      destination.transaction(() => destination.exec(fs.readFileSync(file, 'utf8')))();
-      if (loseImport && file.endsWith('/snapshot.sql')) { loseImport = false; throw new Error('lost reply'); }
+      destination.transaction(() => runStatements(destination, fs.readFileSync(file, 'utf8')))();
+      if (loseImport && file.endsWith('/snapshot-0001.sql')) { loseImport = false; throw new Error('lost reply'); }
       return answer();
     }
     if (flat.startsWith('d1 migrations apply')) return answer();
@@ -149,7 +152,7 @@ async function fixture(failVectorRead = false, { legacy = false, authority = fal
     reports, freshKeyInstalled: () => freshKeyInstalled,
     restore: (newSignIn = false, tenantMode: 'replacement' | 'fork' = 'replacement', newCredentials = false, options: RestoreOptions = {}) => restoreCloudflareDeployment({
       sourceRetired: true, tenantMode, source, secretsFile: newCredentials && newSignIn ? undefined : secretsFile, mycoHome, accountId: 'fixture-account', runner,
-      newSignIn, newCredentials, fetch: fetchObject, storageKeyPrompt: { isTTY: false, confirm: async () => { throw new Error('unexpected storage key prompt'); } },
+      newSignIn, newCredentials, fetch: fetchObject, acceptSlowObjectCopy: true, storageKeyPrompt: { isTTY: false, confirm: async () => { throw new Error('unexpected storage key prompt'); } },
       report: (line: string) => { reports.push(line); }, ...options,
     }),
     cleanup: () => { destination.close(); fs.rmSync(root, { recursive: true, force: true }); },
@@ -193,7 +196,7 @@ it('stages a direct key after bucket creation, then accepts a replacement file a
     } finally { active--; }
   };
   const restore = () => f.restore(false, 'replacement', false, {
-    fetch: signedFixtureR2(answer(false), readOnly),
+    fetch: signedFixtureR2(answer(false), readOnly), acceptSlowObjectCopy: false,
     storageKeyPrompt: { isTTY: true, confirm: async () => {
       expect(f.provisioned.bucketName[0]).toMatch(/^myco-recovery-/);
       expect(requested).toBe(0);
@@ -233,16 +236,53 @@ it('stages a direct key after bucket creation, then accepts a replacement file a
   }
 });
 
+it('states both copy estimates and stops before importing or copying when --yes alone meets a restore without a storage key', async () => {
+  const f = await fixture(false, { extraBodies: 2 });
+  const priorHome = process.env.MYCO_HOME;
+  const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+  const logs = spyOn(console, 'log').mockImplementation(line => f.reports.push(String(line)));
+  const failures: string[] = [];
+  const errors = spyOn(console, 'error').mockImplementation(line => failures.push(String(line)));
+  const exit = spyOn(process, 'exit').mockImplementation((code) => { throw new Error(`exit:${code}`); });
+  try {
+    process.env.MYCO_HOME = f.mycoHome;
+    const restore = (...flags: string[]) => runServer(['restore', '--target', 'cloudflare', '--from', f.source, '--secrets-from', f.secretsFile,
+      '--account-id', 'fixture-account', '--source-retired', '--yes', ...flags], { runner: f.runner, fetchImpl: Object.assign((url: RequestInfo | URL, init?: RequestInit) => f.fetchObject(String(url), init!), { preconnect: () => {} }) });
+    await expect(restore()).rejects.toThrow('exit:1');
+    const stopped = failures.join('\n');
+    for (const said of ['stopped before copying stored objects', '4 stored objects would take under a minute (estimate)',
+      '--storage-key-from <file>: a file holding an R2 API token’s Access Key ID on its first line and its Secret Access Key on its second',
+      `Object Read & Write, and apply it only to the ${f.provisioned.bucketName[0]} bucket`, '--slow-object-copy: accept the rate-limited route']) expect(stopped).toContain(said);
+    expect(f.reports).toContainEqual(expect.stringMatching(/^Stored objects to copy: 4 \(\d+ bytes\)\. Estimated copy time: under a minute with a storage key, under a minute over Cloudflare’s rate-limited route\.$/));
+    expect(f.destination.query('SELECT count(*) AS n FROM sqlite_master').get()).toEqual({ n: 0 });
+    expect(f.stored.size).toBe(0);
+    await expect(restore('--slow-object-copy')).rejects.toThrow('exit:1');
+    expect(failures.at(-1)).toContain('Cloudflare recovery import did not finish');
+    await restore('--slow-object-copy');
+    assertRestoredObjects(f);
+  } finally {
+    if (priorHome === undefined) delete process.env.MYCO_HOME;
+    else process.env.MYCO_HOME = priorHome;
+    if (tty === undefined) Reflect.deleteProperty(process.stdin, 'isTTY');
+    else Object.defineProperty(process.stdin, 'isTTY', tty);
+    logs.mockRestore();
+    errors.mockRestore();
+    exit.mockRestore();
+    f.cleanup();
+  }
+});
+
 it('refuses missing and malformed storage key inputs before staging or using a key', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-restore-key-'));
   const storageKeyFile = path.join(root, 'input');
   const target = { accountId: 'fixture-account', bucketName: 'new-bucket' };
   const fetch: CloudflareFetch = async () => { throw new Error('unexpected key validation'); };
   try {
-    await expect(restoreStorageKey(target, root, { storageKeyFile, fetch })).rejects.toThrow('could not be read. No key was saved');
+    await expect(restoreStorageKey(target, root, { objects, storageKeyFile, fetch })).rejects.toThrow('could not be read. No key was saved');
     for (const value of ['a'.repeat(10_000), 'id\nsecret\nthird']) {
       fs.writeFileSync(storageKeyFile, value);
-      await expect(restoreStorageKey(target, root, { storageKeyFile, fetch })).rejects.toThrow('No storage key was saved');
+      await expect(restoreStorageKey(target, root, { objects, storageKeyFile, fetch })).rejects.toThrow('No storage key was saved');
     }
     expect(fs.readdirSync(root)).toEqual(['input']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -255,7 +295,7 @@ it('reports the same cancellation from either restore storage key prompt', async
   const message = 'Cancelled. No storage key was saved. The restore stopped before copying stored objects. Run the same command again to be asked for a storage key.';
   try {
     for (const confirm of [cancel, async () => true]) {
-      await expect(restoreStorageKey(target, root, { report: () => {}, storageKeyPrompt: { isTTY: true, confirm, readKey: cancel } })).rejects.toThrow(message);
+      await expect(restoreStorageKey(target, root, { objects, report: () => {}, storageKeyPrompt: { isTTY: true, confirm, readKey: cancel } })).rejects.toThrow(message);
     }
     expect(fs.readdirSync(root)).toEqual([]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -265,7 +305,7 @@ it('refuses a storage key staged for another restore bucket', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-restore-key-'));
   const target = { accountId: 'fixture-account', bucketName: 'old-bucket' };
   try {
-    const options = { report: () => {}, fetch: signedFixtureR2(async () => new Response()),
+    const options = { objects, report: () => {}, fetch: signedFixtureR2(async () => new Response()),
       storageKeyPrompt: { isTTY: true, confirm: async () => true, readKey: async () => R2_FIXTURE_KEY } };
     await restoreStorageKey(target, root, options);
     await expect(restoreStorageKey({ ...target, bucketName: 'new-bucket' }, root, options)).rejects.toThrow(/different Cloudflare account or bucket.*delete the staged key file/);

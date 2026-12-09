@@ -5,17 +5,22 @@ import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { migrationFileName } from '@myco-server-worker/db/migrate.js';
+import { decimalBytes } from '@myco/utils/quantities.js';
 import { D1_STATEMENT_TIMEOUT_MS, importCloudflareDatabase, queryCloudflareDatabase, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
 import { applyCloudflareSchema } from './cloudflare-schema.js';
-import { RECOVERY_FINGERPRINT_KEY, writeRecoverySql } from './recovery-sql.js';
+import { D1_IMPORT_FILE_BYTES, RECOVERY_FINGERPRINT_KEY, RECOVERY_PART_TABLE, writeRecoverySql } from './recovery-sql.js';
 
 const rows = z.array(z.object({ key: z.string(), value: z.string() }));
 const tables = z.array(z.object({ name: z.string() }));
+const committedParts = z.array(z.object({ part: z.number().int().positive(), source: z.string(), sha256: z.string() }));
 
-/** Import into an owned empty database, or resume an import bearing the same completion fingerprint. */
+/**
+ * Import into an owned empty database part by part, or continue an import from the parts the destination records as
+ * committed, or resume after an import bearing the same completion fingerprint.
+ */
 export async function restoreCloudflareDatabase(options: CloudflareOptions & {
   mycoHome?: string; record: DeploymentRecord; persist: (record: DeploymentRecord) => void;
-  databaseName: string; databasePath: string; sourceFingerprint: string; report?: (line: string) => void;
+  databaseName: string; databasePath: string; sourceFingerprint: string; report?: (line: string) => void; partBytes?: number;
 }): Promise<{ schemaVersion: number; imported: boolean }> {
   if (options.databaseName !== options.record.databaseName) throw new Error('recovery database does not match the operation record');
   if (!/^[a-f0-9]{64}$/.test(options.sourceFingerprint)) throw new Error('invalid recovery source fingerprint');
@@ -39,18 +44,38 @@ export async function restoreCloudflareDatabase(options: CloudflareOptions & {
     }
     return version;
   };
-  if (names.length > 0) {
+  // A destination holding the part table is an import in progress; its rows say which parts committed.
+  let committed: Map<number, string> | undefined;
+  if (names.some((row) => row.name === RECOVERY_PART_TABLE)) {
+    const facts = committedParts.parse(await query(`SELECT part,source,sha256 FROM ${RECOVERY_PART_TABLE} ORDER BY part`));
+    if (facts.some((fact) => fact.source !== options.sourceFingerprint)) {
+      throw new Error('destination database holds a partial recovery import of another snapshot; its data was not changed');
+    }
+    committed = new Map(facts.map((fact) => [fact.part, fact.sha256]));
+  } else if (names.length > 0) {
     if (!names.some((row) => row.name === 'schema_meta')) throw new Error('recovery requires an empty destination database; its data was not changed');
     await readIdentity();
   }
   const temporary = fs.mkdtempSync(path.join(options.configDir, '.recovery-import-'));
   fs.chmodSync(temporary, 0o700);
   try {
-    if (names.length === 0) {
-      const file = path.join(temporary, 'snapshot.sql');
-      const generated = writeRecoverySql(options.databasePath, file, options.sourceFingerprint);
-      options.report?.(`Importing ${generated.tables} tables and ${generated.rows} rows into the replacement database`);
-      await importCloudflareDatabase({ ...options, file });
+    if (names.length === 0 || committed !== undefined) {
+      const generated = writeRecoverySql(options.databasePath, path.join(temporary, 'snapshot'), options.sourceFingerprint, options.partBytes);
+      const count = generated.parts.length;
+      const largest = Math.max(...generated.parts.map((part) => part.bytes));
+      if (largest > D1_IMPORT_FILE_BYTES) {
+        throw new Error(`recovery import part of ${decimalBytes(largest)} exceeds Cloudflare's ${decimalBytes(D1_IMPORT_FILE_BYTES)} import file limit; nothing was sent`);
+      }
+      options.report?.(`Importing ${generated.tables} tables and ${generated.rows} rows into the replacement database: `
+        + `${decimalBytes(generated.bytes)} of SQL in ${count} parts, the largest ${decimalBytes(largest)} (Cloudflare accepts up to ${decimalBytes(D1_IMPORT_FILE_BYTES)} a part)`);
+      // Parts go in order from the first one the destination does not record. A part withdraws its own record and
+      // every later one before it writes, so the records name only parts whose rows are all present.
+      const first = generated.parts.findIndex((part) => committed?.get(part.part) !== part.sha256);
+      if (first > 0) options.report?.(`The replacement database already holds parts 1 to ${first} of ${count}; sending parts ${first + 1} to ${count}`);
+      for (const part of generated.parts.slice(first)) {
+        options.report?.(`Importing part ${part.part} of ${count} (${decimalBytes(part.bytes)})`);
+        await importCloudflareDatabase({ ...options, file: part.file });
+      }
       await readIdentity();
     }
     await applyCloudflareSchema({ ...options, prepare: async (admitted) => {

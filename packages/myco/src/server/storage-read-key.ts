@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { z } from 'zod';
 import { atomicWriteFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
+import { approximateDuration, decimalBytes } from '@myco/utils/quantities.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { deploymentRecordPath, missingDeploymentRecordMessage, readDeploymentRecord, type CloudflareFetch } from './cloudflare.js';
 import { r2ErrorText, r2StorageHeaders, r2StorageUrl, sameR2Target, R2_FETCH_OPTIONS, storageKeyRefusal, RESTORE_STORAGE_PERMISSION, STAGED_RESTORE_KEY_GUIDANCE, STORAGE_KEY_COMMAND, type R2Target, type StorageKeyPurpose, type StorageKey } from './cloudflare-r2.js';
@@ -187,14 +188,56 @@ const STAGED_KEY_FILE = 'key.json';
 export function reportStagedRestoreKey(root: string, report: (line: string) => void): void {
   const stagedFile = path.join(restoreKeyDirectory(root), STAGED_KEY_FILE);
   if (fs.existsSync(stagedFile)) {
-    report(`The restore storage key is still staged on this machine at ${stagedFile}. Rerun without --storage-key-from to reuse it without asking. Deleting the file discards the staged key. The next run asks again on a terminal or uses the slower route without a terminal.`);
+    report(`The restore storage key is still staged on this machine at ${stagedFile}. Rerun without --storage-key-from to reuse it without asking. Deleting the file discards the staged key. The next run asks again on a terminal, and without a key it stops before copying unless ${SLOW_OBJECT_COPY_FLAG} is passed.`);
   }
 }
 
+/**
+ * Restore copy rates on each route, for estimates. The management route was measured at about 60 objects a minute on a
+ * hosted restore: each object takes an existence read, an upload and a verifying read, spaced under the account's R2
+ * REST quota. The storage route has been measured only for backups, at about 66 objects a second with 16 reads in
+ * flight and one request per object; a restore makes three requests per object, so it is estimated at a third of that.
+ */
+export const RESTORE_OBJECTS_PER_MINUTE = { management: 60, storage: 1_300 } as const;
+export const SLOW_OBJECT_COPY_FLAG = '--slow-object-copy';
+
+export interface RestoreObjectTotals { count: number; bytes: number }
+
+function copyEstimate(objects: RestoreObjectTotals, route: keyof typeof RESTORE_OBJECTS_PER_MINUTE): string {
+  return approximateDuration(objects.count / RESTORE_OBJECTS_PER_MINUTE[route] * 60_000);
+}
+
+/** Why a restore without a storage key stopped, and the two ways to continue. */
+export class SlowObjectCopyRefused extends Error {
+  constructor(target: R2Target, objects: RestoreObjectTotals) {
+    super([
+      `The restore stopped before copying stored objects: over Cloudflare’s rate-limited route, ${objects.count} stored objects would take ${copyEstimate(objects, 'management')} (estimate). Nothing was lost. Run the same command again with one of:`,
+      `  --storage-key-from <file>: a file holding an R2 API token’s Access Key ID on its first line and its Secret Access Key on its second. `
+        + `Make the token in the Cloudflare dashboard of account ${target.accountId}: R2 → Manage API tokens → Create Account API token, choose ${RESTORE_STORAGE_PERMISSION}, and apply it only to the ${target.bucketName} bucket. `
+        + `Estimated copy time with it: ${copyEstimate(objects, 'storage')}.`,
+      `  ${SLOW_OBJECT_COPY_FLAG}: accept the rate-limited route.`,
+    ].join('\n'));
+    this.name = 'SlowObjectCopyRefused';
+  }
+}
+
+/**
+ * The storage key this restore copies objects with, or undefined for the rate-limited route. The estimate for both
+ * routes is reported first; the rate-limited route is taken only when the caller accepts it explicitly.
+ */
 export async function restoreStorageKey(
-  target: R2Target, root: string, options: Pick<InstallStorageKeyOptions, 'report' | 'fetch'> & { storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt },
+  target: R2Target, root: string, options: Pick<InstallStorageKeyOptions, 'report' | 'fetch'> & {
+    objects: RestoreObjectTotals; acceptSlowCopy?: boolean; storageKeyFile?: string; storageKeyPrompt?: StorageKeyPrompt;
+  },
 ): Promise<StorageKey | undefined> {
   const report = options.report ?? console.log;
+  const { objects } = options;
+  if (objects.count === 0) {
+    report('The backup holds no stored objects to copy.');
+    return undefined;
+  }
+  report(`Stored objects to copy: ${objects.count} (${decimalBytes(objects.bytes)}). Estimated copy time: ${copyEstimate(objects, 'storage')} with a storage key, `
+    + `${copyEstimate(objects, 'management')} over Cloudflare’s rate-limited route.`);
   const directory = restoreKeyDirectory(root);
   const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
   if (entry !== undefined && !entry.isDirectory()) throw new Error('The restore storage key directory must be a directory.');
@@ -224,10 +267,14 @@ export async function restoreStorageKey(
   if (held.state === 'ready') return held.key;
   if (held.state !== 'missing') throw new Error(`${keyIssue[held.state]} ${STAGED_RESTORE_KEY_GUIDANCE}`);
 
+  if (options.acceptSlowCopy) {
+    report('The restore will use Cloudflare’s rate-limited route for stored objects. Pass --storage-key-from <file> to write directly to the new bucket.');
+    return undefined;
+  }
   const prompt = options.storageKeyPrompt ?? storageKeyPrompt('Use a storage key for this restore?');
   if (prompt.isTTY) {
     report('A storage key lets this restore write objects directly to the new bucket.');
-    report('Without the key, this restore writes about 60 stored objects a minute over Cloudflare’s rate-limited route.');
+    report(`Without the key, this restore copies about ${RESTORE_OBJECTS_PER_MINUTE.management} stored objects a minute over Cloudflare’s rate-limited route, and stops unless ${SLOW_OBJECT_COPY_FLAG} is passed.`);
     storageKeyInstructions(target, 'restore', report);
     let accepted: boolean;
     try { accepted = await prompt.confirm(); }
@@ -237,9 +284,7 @@ export async function restoreStorageKey(
     }
     if (accepted) return acquire(prompt.readKey);
   }
-  const direct = prompt.isTTY ? '' : ' Pass --storage-key-from <file> to write directly to the new bucket.';
-  report(`The restore will use Cloudflare’s rate-limited route for stored objects.${direct}`);
-  return undefined;
+  throw new SlowObjectCopyRefused(target, objects);
 }
 
 /** Remove the staged key and any unpublished atomic writes owned by this restore. */
