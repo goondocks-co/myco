@@ -126,7 +126,10 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     const probe = receipt.predecessorFenced ? 'fenced' : receipt.preClaimProbe
       ? await verifyCloudflareFence(record.url, options.fetchImpl, options.claimRetry?.sleep)
       : { issue: 'no pre-claim reading was recorded' };
-    if (probe === 'fenced') checkpoint({ stage: 'fenced' });
+    if (probe === 'fenced') {
+      checkpoint({ stage: 'fenced' });
+      options.report?.('Writes are held from here until the new Worker serves. Members keep capture on their machines and send it afterwards.');
+    }
     else if (probe === 'normal') checkpoint({ stage: 'fallback-releasing' });
     else checkpoint({ stage: 'probe-releasing', probeIssue: probe.issue });
   }
@@ -192,7 +195,10 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     requireCloudflareUpdateDatabase(after, record, receipt);
     if (after.claim !== null && after.claim.owner !== receipt.owner) refuseCloudflareClaim(after, 'update');
     // A database restore to a moment before the release brings this update's claim back; the candidate is proven serving, so it is released again.
-    if (after.claim !== null) await releaseCloudflareClaim(bound, receipt, { schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND });
+    if (after.claim !== null) {
+      await releaseCloudflareClaim(bound, receipt, { schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND });
+      options.report?.('The write hold is released; the Deployment accepts writes again.');
+    }
     if (receipt.stage === 'serving') checkpoint({ stage: 'released' });
   }
   await worker.triggers();

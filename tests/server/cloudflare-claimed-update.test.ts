@@ -1,3 +1,4 @@
+import { endStatements, feedStatements, newStatementScan } from '@myco-server-worker/db/sql-statements.js';
 import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
@@ -8,7 +9,6 @@ import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY } from '@myco-server-w
 import { CLOSED_OPERATOR_EXPORT_BOUND_MS, exportStartSql, operatorExportStart } from '@myco-server-worker/db/recovery/export-start.js';
 import { recoveryHoldSql } from '@myco-server-worker/db/recovery/holds.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { endStatements, feedStatements, newStatementScan } from '@myco-server-worker/db/sql-statements.js';
 import { readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { newRunnerBearer } from '@myco/runner/runner-registry.js';
 import { cloudflareDeploymentStatus, rollbackCloudflareDeployment, updateCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
@@ -88,9 +88,16 @@ function rig() {
       try {
         for (const file of remaining) {
           const sql = fs.readFileSync(path.join(root, file), 'utf8');
+          // One file is one request, applied whole or not at all, as measured on D1. A trigger body holds statements of
+          // its own, so a piece runs once SQLite reads it as a complete statement.
           db.transaction(() => {
             const scan = newStatementScan();
-            const execute = (statement: string) => { db.query(statement).all(); };
+            let held = '';
+            const execute = (piece: string) => {
+              held += piece;
+              try { const statement = db.prepare(held); held = ''; statement.all(); }
+              catch (error) { if (!String(error).includes('incomplete input')) throw error; }
+            };
             feedStatements(scan, sql, 'all', execute);
             endStatements(scan, 'all', execute);
           })();
@@ -192,6 +199,7 @@ it('waits for a live lease, retains acknowledged capture at the bookmark, and fe
     expect((await capture(3)).status).toBe(200);
     expect(f.log).toEqual(['upload', 'claim blocked', 'claim taken', 'bookmark requested', 'migration sent',
       'activate', `release at ${TARGET} with ${CANDIDATE}`, 'triggers']);
+    expect(f.lines.filter(line => /write hold|Writes are held/.test(line)).map(line => line.slice(0, 26))).toEqual(['Writes are held from here ', 'The write hold is released']);
     expect(f.probes).toBe(0);
   } finally { f.close(); }
 });
