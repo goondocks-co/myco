@@ -254,7 +254,7 @@ export interface WorkerLeft {
 }
 
 /** The stop, the live schema, the Worker left serving, and the exact next command. */
-export function schemaStopLines(stop: SchemaStop, worker: WorkerLeft, now = Date.now()): string[] {
+export function schemaStopLines(stop: SchemaStop, worker: WorkerLeft, now = Date.now(), claimHeld = false): string[] {
   const live = stop.reached === null
     ? `The live schema was not read ${stop.stillRunning === true ? 'because the stalled command may still be running' : 'while D1 was overloaded'}; the last read was ${stop.lastRead} of ${stop.target}.`
     : `Live schema ${stop.reached} of ${stop.target} (started at ${stop.before}).`;
@@ -273,6 +273,8 @@ export function schemaStopLines(stop: SchemaStop, worker: WorkerLeft, now = Date
     `The Worker was left on its old release ${release}. ${serves}`,
     `D1 said: ${stop.detail}`,
   ];
+  // Under a held claim the Deployment refuses writes whatever the Worker serves, and the claim's own line names the next command.
+  if (claimHeld) return [lines[0]!, lines[2]!];
   if (stop.reason === 'overloaded') {
     lines.push('Next: wait a few minutes for D1\'s load to settle, then run: myco server update --target cloudflare');
   } else if (stop.reason === 'out_of_time') {

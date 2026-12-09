@@ -27,6 +27,7 @@ import { deployedWorkerSecretNames, ensureSecretsStore, findSecretsStore, readDe
 import { BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
 import { VECTOR_INDEX_DIMENSIONS, VECTOR_INDEX_NAME, VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { MAINTENANCE_CLAIM_KEY } from '@myco-server-worker/db/meta/write-fence.js';
 import type { CommandRunner, CommandResult } from '@myco/server/runner.js';
 import { systemRunner, CommandTimedOut } from '@myco/server/runner.js';
 import { WORKER_UPDATE_RETRY_MS, WorkerUpdateStopped } from '@myco/server/cloudflare-worker-update.js';
@@ -35,6 +36,14 @@ import { getPluginVersion } from '@myco/version.js';
 const ACCOUNT = 'a'.repeat(32);
 const DB_ID = '11111111-2222-4333-8444-555555555555';
 const STORE = 'f'.repeat(32);
+const EARLIER_VERSION = '99999999-8888-4777-8666-555555555555';
+const d1Rows = (value: unknown): string => JSON.stringify([{ success: true, results: value }]);
+const deploymentAnswer = (version: string | undefined) => JSON.stringify({
+  versions: version === undefined ? [] : [{ version_id: version, percentage: 100 }],
+});
+const versionAnswer = (id: string, schema: number) => JSON.stringify({
+  id, annotations: { 'workers/message': `Myco Worker ${JSON.stringify({ schema, release: '2.0.0-alpha.30' })}` },
+});
 
 let calls: { args: string[]; input?: string; cwd?: string; cwdOnDisk: boolean | null }[] = [];
 let budgetDb:ReturnType<typeof budgetD1Database>;
@@ -68,6 +77,15 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
       const fresh = calls.some((call) => call.args.includes('d1') && call.args.includes('create'));
       return { code: 0, stdout: JSON.stringify([{ success: true, results: fresh ? [] : [{ name: 'schema_meta' }] }]), stderr: '' };
     }
+    if (flat.includes('d1 execute') && flat.includes(MAINTENANCE_CLAIM_KEY)) {
+      const answer = over['d1 execute'];
+      if (answer?.code) return { code: answer.code, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '' };
+      const value = answer?.stdout === undefined
+        ? String(calls.some(call => call.args[3] === 'migrations') ? SERVER_SCHEMA_VERSION : SERVER_SCHEMA_VERSION - 1)
+        : JSON.parse(answer.stdout)[0].results[0]?.value;
+      const claim = budgetDb.query('SELECT value FROM schema_meta WHERE key = ?').get(MAINTENANCE_CLAIM_KEY) as { value: string } | null;
+      return { code: 0, stdout: d1Rows([{ value, claim: claim?.value ?? null }]), stderr: '' };
+    }
     if (flat.includes('r2 bucket create')) {
       const name = args[args.indexOf('create') + 1]!;
       if (buckets.has(name)) return { code: 1, stdout: '', stderr: `A bucket with the name ${name} already exists` };
@@ -79,6 +97,9 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
     else if (/(^|\s)secret list --name/.test(flat) && !Object.keys(over).some((k) => flat.includes(k))) {
       return { code: 0, stdout: JSON.stringify([...workerSecrets].map((name) => ({ name, type: 'secret_text' }))), stderr: '' };
     } else if (/(^|\s)secret put /.test(flat)) workerSecrets.add(args[args.indexOf('put') + 1]!);
+    const activation = calls.findLast(call => call.args[2] === 'deploy' || call.args[2] === 'rollback' || call.args[2] === 'versions' && call.args[3] === 'deploy');
+    const active = activation?.args[2] === 'deploy' ? '16a2423e-af96-4310-b61b-4e2b5fd1310b'
+      : activation?.args[2] === 'rollback' ? activation.args[3] : activation?.args[4]?.split('@')[0];
     const canned: Record<string, Partial<CommandResult>> = {
       'wrangler --version': { stdout: BUNDLED_WORKER_WRANGLER },
       'vectorize list --json': { stdout: '[{"name":"myco-server-memory"}]' },
@@ -92,6 +113,8 @@ const runner = (over: Record<string, Partial<CommandResult>> = {}): CommandRunne
       'secrets-store store create': { stdout: `Created store myco (${STORE})` },
       'deploy -c wrangler.deploy.toml': { stdout: 'https://myco-server.example.workers.dev\nCurrent Version ID: 16a2423e-af96-4310-b61b-4e2b5fd1310b\n' },
       'versions upload': { stdout: 'Worker Version ID: 16a2423e-af96-4310-b61b-4e2b5fd1310b\n' },
+      'versions view': { stdout: JSON.stringify({ id: args[4] }) },
+      'deployments status': { stdout: deploymentAnswer(active) },
       ...over,
     };
     const match = Object.entries(canned).find(([k]) => flat.includes(k));
@@ -167,13 +190,15 @@ const EVERY_VERB: ReadonlyArray<{ verb: string; run: (options: { accountId: stri
   { verb: 'create', run: (o, runner) => createCloudflareDeployment({ ...o, runner }) },
   { verb: 'update', run: (o, runner) => updateCloudflareDeployment({ ...o, readRetry, runner }) },
   { verb: 'status', run: (o, runner) => cloudflareDeploymentStatus({ ...o, readRetry, runner }) },
-  { verb: 'rollback', run: (o, runner) => rollbackCloudflareDeployment({ ...o, runner, versionId: 'a'.repeat(8) }) },
+  { verb: 'rollback', run: (o, runner) => rollbackCloudflareDeployment({ ...o, runner, versionId: EARLIER_VERSION }) },
   { verb: 'destroy', run: (o, runner) => destroyCloudflareDeployment({ ...o, runner }) },
 ];
 
 /** The record the verbs that read one need, written into a home. */
 const recordFor = (home: string): void => {
-  writeDeploymentRecord({ accountId: ACCOUNT, workerName: 'myco-server', databaseName: 'myco-server', bucketName: 'myco-server-blobs', versionId: 'old-version', deployedAt: 'then', databaseId: DB_ID, storeId: STORE }, home);
+  writeDeploymentRecord({ accountId: ACCOUNT, workerName: 'myco-server', databaseName: 'myco-server', bucketName: 'myco-server-blobs', versionId: 'old-version', deployedAt: 'then', databaseId: DB_ID, storeId: STORE,
+    workerVersions: { [EARLIER_VERSION]: { release: 'earlier-release', schema: SERVER_SCHEMA_VERSION - 1 } },
+  }, home);
 };
 
 it('resumes create after a CPU refusal and carries the account fact through create, update and rollback', async () => {
@@ -195,7 +220,10 @@ it('resumes create after a CPU refusal and carries the account fact through crea
   await createCloudflareDeployment(selected);
   await createCloudflareDeployment(selected);
   await updateCloudflareDeployment(selected);
-  await rollbackCloudflareDeployment({ ...selected, versionId: 'earlier-version' });
+  writeDeploymentRecord({ ...readDeploymentRecord(home)!, workerVersions: {
+    ...readDeploymentRecord(home)!.workerVersions, [EARLIER_VERSION]: { release: 'earlier-release', schema: SERVER_SCHEMA_VERSION },
+  } }, home);
+  await rollbackCloudflareDeployment({ ...selected, versionId: EARLIER_VERSION });
   expect(readDeploymentRecord(home)?.cpuLimitRefusedRelease).toBe(getPluginVersion());
   writeDeploymentRecord({ ...readDeploymentRecord(home)!, cpuLimitRefusedRelease: 'earlier-release' }, home);
   await updateCloudflareDeployment(selected);
@@ -397,6 +425,10 @@ describe('create', () => {
     const record = readDeploymentRecord(home)!;
     expect({ db: record.databaseId, store: record.storeId, version: record.versionId }).toEqual({ db: DB_ID, store: STORE, version: '16a2423e-af96-4310-b61b-4e2b5fd1310b' });
     const flat = calls.map((c) => c.args.join(' '));
+    expect(record.workerVersions?.[record.versionId!]).toEqual({ schema: SERVER_SCHEMA_VERSION, release: getPluginVersion(), writeFence: true });
+    expect(calls.filter(call => call.args[2] === 'deploy').map(call => call.args[call.args.indexOf('--message') + 1])).toEqual([
+      expect.stringContaining(`"schema":${SERVER_SCHEMA_VERSION}`), expect.stringContaining(`"schema":${SERVER_SCHEMA_VERSION}`),
+    ]);
     // The absence the issue asks for: nothing on this machine builds, and no
     // command reaches a container runtime or a checkout.
     for (const forbidden of ['containers build', 'run build:ui', 'run harness:bundle', 'docker']) {
@@ -445,7 +477,9 @@ describe('create', () => {
     await cloudflareDeploymentStatus({ ...options, runner: runner() });
     ranWhereOwned('status');
 
-    await rollbackCloudflareDeployment({ ...options, runner: runner(), versionId: 'a'.repeat(8) });
+    await rollbackCloudflareDeployment({ ...options, runner: runner({
+      'versions view': { stdout: versionAnswer(EARLIER_VERSION, SERVER_SCHEMA_VERSION - 1) },
+    }), versionId: EARLIER_VERSION });
     ranWhereOwned('rollback');
 
     await destroyCloudflareDeployment({ ...options, runner: runner() });
@@ -548,6 +582,16 @@ describe('create', () => {
     expect(readDeploymentRecord(home)!.databaseId).toBe(DB_ID);
     expect(calls.some((c) => c.args.join(' ').includes('d1 create'))).toBe(false);
     expect(calls.some((c) => c.args.join(' ').includes('secret put SESSION_SECRET'))).toBe(false);
+
+    const provider = runner();
+    let deployed = false;
+    await expect(createCloudflareDeployment({ ...options, runner: { async run(command, args, runOptions) {
+      if (args[2] === 'deploy') deployed = true;
+      if (deployed && args[2] === 'd1' && args.join(' ').includes('AS claim')) {
+        return { code: 0, stdout: d1Rows([{ value: String(SERVER_SCHEMA_VERSION + 1), claim: null }]), stderr: '' };
+      }
+      return provider.run(command, args, runOptions);
+    } } })).rejects.toThrow(`schema is ${SERVER_SCHEMA_VERSION + 1} while the activated Worker serves schema ${SERVER_SCHEMA_VERSION}`);
   });
 });
 
@@ -677,6 +721,7 @@ describe('update', () => {
     let time = 0;
     const provider = runner();
     const selected: CommandRunner = { async run(command, args, runOptions) {
+      if (args[2] === 'deployments' && args[3] === 'status') return { code: 0, stdout: deploymentAnswer(remote.worker), stderr: '' };
       if (args[2] === 'versions') {
         const phase = args[3] === 'upload' ? 'upload' : 'deploy';
         if (phase === 'deploy' && failures.stall) {
@@ -794,16 +839,66 @@ describe('destroy', () => {
 });
 
 describe('rollback', () => {
-  const VERSION = '99999999-8888-4777-8666-555555555555';
+  const VERSION = EARLIER_VERSION;
 
   it('rolls the Worker back to the named version through wrangler and re-stamps the record', async () => {
     const { home, options } = setup();
     writeDeploymentRecord({ accountId: ACCOUNT, workerName: 'myco-server', databaseName: 'myco-server', bucketName: 'myco-server-blobs', versionId: 'old-version', deployedAt: 'then', databaseId: DB_ID }, home);
-    const rolled = await rollbackCloudflareDeployment({ ...options, runner: runner(), versionId: VERSION, message: 'smoke failed' });
+    const version = { 'versions view': { stdout: versionAnswer(VERSION, SERVER_SCHEMA_VERSION - 1) } };
+    const split = JSON.stringify({ versions: [
+      { version_id: VERSION, percentage: 80 }, { version_id: DB_ID, percentage: 20 },
+    ] });
+    await expect(rollbackCloudflareDeployment({ ...options, versionId: VERSION, runner: runner({
+      ...version, 'deployments status': { stdout: split },
+    }) })).rejects.toThrow('could not be confirmed at 100% of traffic');
+    expect(readDeploymentRecord(home)?.versionId).toBe('old-version');
+
+    const rolled = await rollbackCloudflareDeployment({ ...options, runner: runner(version), versionId: VERSION, message: 'smoke failed' });
     expect(rolled.versionId).toBe(VERSION);
     const flat = calls.map((c) => c.args.join(' '));
     expect(flat.some((a) => a.includes(`rollback ${VERSION} --name myco-server -y -m smoke failed`))).toBe(true);
     expect(readDeploymentRecord(home)!.versionId).toBe(VERSION);
+    expect(readDeploymentRecord(home)?.workerVersions?.[VERSION]).toEqual({ release: '2.0.0-alpha.30', schema: SERVER_SCHEMA_VERSION - 1 });
+  });
+
+  it('refuses both unproved and incompatible Worker targets before requesting rollback', async () => {
+    const { home, options } = setup();
+    recordFor(home);
+    const record = readDeploymentRecord(home)!;
+    writeDeploymentRecord({ ...record, workerVersions: undefined }, home);
+    for (const [answer, reason] of [
+      [JSON.stringify({ id: VERSION }), 'an unproved schema'],
+      [versionAnswer(VERSION, SERVER_SCHEMA_VERSION), `schema ${SERVER_SCHEMA_VERSION}`],
+    ] as const) {
+      await expect(rollbackCloudflareDeployment({ ...options, versionId: VERSION, runner: runner({
+        'versions view': { stdout: answer },
+      }) })).rejects.toThrow(`Worker ${VERSION} has ${reason} and D1 is at schema ${SERVER_SCHEMA_VERSION - 1}. Run myco server status --target cloudflare.`);
+    }
+    expect(calls.some(call => call.args[2] === 'rollback')).toBe(false);
+    expect(readDeploymentRecord(home)?.versionId).toBe('old-version');
+  });
+
+  it('leaves a foreign claim intact and distinguishes it from an unreadable database in status', async () => {
+    const { home, options } = setup();
+    recordFor(home);
+    const token = 'synthetic-private-owner';
+    budgetDb.run('INSERT INTO schema_meta (key,value) VALUES (?,?)', [MAINTENANCE_CLAIM_KEY,
+      JSON.stringify({ owner: token, operation: 'update', claimed_at: 1 })]);
+    const selected = { ...options, runner: runner() };
+    const found = 'held by another machine for update since 1970-01-01T00:00:00.001Z';
+    const commands = [createCloudflareDeployment, updateCloudflareDeployment, rollbackCloudflareDeployment];
+    for (const operation of commands) {
+      await expect(operation(selected)).rejects.toThrow(new RegExp(`${found}.*myco server update --target cloudflare`));
+    }
+    expect(calls.filter(call => ['rollback', 'deploy', 'versions', 'r2', 'vectorize'].includes(call.args[2]!)
+      || call.args[3] === 'migrations')).toEqual([]);
+    const status = await cloudflareDeploymentStatus(selected);
+    expect(status?.maintenance).toContain(found);
+    expect(JSON.stringify(status)).not.toContain(token);
+    const unavailable = await cloudflareDeploymentStatus({
+      ...options, runner: runner({ 'd1 execute': { code: 1, stderr: 'D1 unavailable' } }),
+    });
+    expect(unavailable?.maintenance).toContain('the database could not be read');
   });
 
   it('refuses an unproved earlier version, then undoes a successful code-only update', async () => {
@@ -811,9 +906,13 @@ describe('rollback', () => {
     writeDeploymentRecord({ accountId: ACCOUNT, workerName: 'myco-server', databaseName: 'myco-server', bucketName: 'myco-server-blobs', versionId: VERSION, deployedAt: 'then', databaseId: DB_ID, storeId: STORE }, home);
     await expect(rollbackCloudflareDeployment({ ...options, runner: runner() })).rejects.toThrow('myco server rollback --target cloudflare --version <id>');
     let active = VERSION;
-    const fake = runner({ 'd1 execute': { stdout: JSON.stringify([{ results: [{ value: String(SERVER_SCHEMA_VERSION) }], success: true }]) } });
+    const fake = runner({
+      'd1 execute': { stdout: d1Rows([{ value: String(SERVER_SCHEMA_VERSION) }]) },
+      'versions view': { stdout: versionAnswer(VERSION, SERVER_SCHEMA_VERSION) },
+    });
     const provider: CommandRunner = { async run(command, args, options) {
-      if (args[2] === 'deployments') return { code: 0, stderr: '', stdout: `Created: old\nVersion(s): (50%) ${VERSION}\nCreated: current\nVersion(s): (100%) ${active}` };
+      if (args[2] === 'deployments' && args[3] === 'list') return { code: 0, stderr: '', stdout: `Created: old\nVersion(s): (50%) ${VERSION}\nCreated: current\nVersion(s): (100%) ${active}` };
+      if (args[2] === 'deployments' && args[3] === 'status') return { code: 0, stdout: deploymentAnswer(active), stderr: '' };
       if (args[2] === 'versions' && args[3] === 'deploy') active = args[4]!.split('@')[0]!;
       if (args[2] === 'rollback') active = args[3]!;
       return fake.run(command, args, options);
@@ -821,6 +920,12 @@ describe('rollback', () => {
     const updated = await updateCloudflareDeployment({ ...options, runner: provider });
     expect(updated.summary.schema).toBe('unchanged');
     expect(readDeploymentRecord(home)?.versionId).not.toBe(VERSION);
+    expect(readDeploymentRecord(home)?.workerVersions?.[updated.versionId!]).toEqual({
+      schema: SERVER_SCHEMA_VERSION, release: getPluginVersion(), writeFence: true,
+    });
+    const upload = calls.find(call => call.args[2] === 'versions' && call.args[3] === 'upload')!.args;
+    expect(upload[upload.indexOf('--message') + 1]).toContain(`"schema":${SERVER_SCHEMA_VERSION}`);
+    expect(upload[upload.indexOf('--message') + 1]).toContain('"writeFence":true');
     const rolled = await rollbackCloudflareDeployment({ ...options, runner: provider });
     expect(rolled.versionId).toBe(VERSION);
     expect(readDeploymentRecord(home)?.versionId).toBe(VERSION);
@@ -836,9 +941,13 @@ describe('rollback', () => {
       versionId: prior, previousVersionId: VERSION, deployedAt: 'then', databaseId: DB_ID, storeId: STORE }, home);
     let active = prior, time = 0;
     let refuseUpload = false;
-    const fake = runner();
+    const fake = runner({
+      'd1 execute': { stdout: d1Rows([{ value: String(SERVER_SCHEMA_VERSION) }]) },
+      'versions view': { stdout: versionAnswer(prior, SERVER_SCHEMA_VERSION) },
+    });
     const provider: CommandRunner = { async run(command, args, runOptions) {
-      if (args[2] === 'deployments') return { code: 0, stderr: '', stdout: `Version ID: ${active}` };
+      if (args[2] === 'deployments' && args[3] === 'list') return { code: 0, stderr: '', stdout: `Version ID: ${active}` };
+      if (args[2] === 'deployments' && args[3] === 'status') return { code: 0, stdout: deploymentAnswer(active), stderr: '' };
       if (refuseUpload && args[2] === 'versions' && args[3] === 'upload') return { code: 1, stdout: '', stderr: 'Invalid binding [code: 10021]' };
       if (args[2] === 'versions' && args[3] === 'deploy') {
         active = args[4]!.split('@')[0]!;
@@ -971,10 +1080,11 @@ describe('the flags this target refuses by name', () => {
     expect(refused.said).toContain('travel in this binary');
   });
 
-  it('refuses --no-drain, naming why there is nothing to drain', async () => {
+  it('refuses --no-drain and explains when an update waits for runner leases', async () => {
     const refused = await drive(['update', '--target', 'cloudflare', '--account-id', ACCOUNT, '--no-drain']);
     expect({ exited: refused.exited, names: /--no-drain is not a flag for this target/.test(refused.said) }).toEqual({ exited: true, names: true });
     expect(refused.said).toContain('waits for nothing');
+    expect(refused.said).toContain('A schema update waits for live runner leases.');
   });
 
   it('GATE: a flag this target refuses by name is answered before a flag that is merely absent', async () => {
@@ -1055,6 +1165,7 @@ describe('what the CLI prints when this machine is not ready', () => {
     `  *"secrets-store secret list"*) echo 'List request returned no secrets.' >&2; exit 1;;`,
     `  *"d1 create"*) echo 'database_id = "${DB_ID}"';;`,
     `  *"secrets-store store list"*) echo '${STORE}';;`,
+    `  *"deployments status"*) echo '${deploymentAnswer('16a2423e-af96-4310-b61b-4e2b5fd1310b')}';;`,
     '  *" deploy "*) echo "https://myco-server.example.workers.dev"; echo "Current Version ID: 16a2423e-af96-4310-b61b-4e2b5fd1310b";;',
     '  *whoami*) echo "account";;',
     `  *--version*) echo " wrangler ${version}";;`,

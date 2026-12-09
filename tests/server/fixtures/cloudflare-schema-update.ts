@@ -26,6 +26,8 @@ const save = (next) => fs.writeFileSync(process.env.FAKE_STATE, JSON.stringify(n
 const OVERLOADED = 'D1 DB is overloaded. Too many resources consumed within a 10 second window. [code: 7429]';
 if (args[0] === '--version') console.log('4.126.0');
 else if (args[0] === 'whoami') console.log('fixture operator');
+else if (args[0] === 'deployments' && args[1] === 'list') {if (state.active) console.log('Version ID: '+state.active);}
+else if (args[0] === 'deployments' && args[1] === 'status') out({versions: state.active ? [{version_id: state.active, percentage: 100}] : []});
 else if (command === 'd1 list --json') out(state.fresh ? [] : [{name:'myco-server',uuid:'${OLD_WORKER}'}]);
 else if (command === 'd1 create myco-server') console.log('database_id = "${OLD_WORKER}"');
 else if (command === 'd1 execute myco-server') {
@@ -38,7 +40,7 @@ else if (command === 'd1 execute myco-server') {
     if(state.budgetCountFailure==='error') {console.error('fixture count unavailable');process.exit(1);}
     out([{success:true,results:[]}]);process.exit(0);
   }
-  if(!state.destination && !state.liveSchema && /SELECT value FROM schema_meta WHERE key ?= ?'version'/.test(statement)) {out([{success:true,results:[{value:state.schema}]}]);process.exit(0);}
+  if(!state.destination && !state.liveSchema && statement.includes("schema_meta WHERE key = 'version'")) {out([{success:true,results:[{value:state.schema,claim:null}]}]);process.exit(0);}
   if (state.destination || state.schemaDatabase) {
     const {Database} = require('bun:sqlite');
     const db = new Database(state.destination || state.schemaDatabase);
@@ -57,7 +59,7 @@ else if (command === 'd1 execute myco-server') {
       }
       out([{success:true,results:args.includes('--command') ? db.query(args[args.indexOf('--command')+1]).all() : []}]);
     } finally {db.close();}
-  } else out([{success:true,results:args[args.indexOf('--command')+1].includes('sqlite_master') ? ((state.fresh && !state.freshPopulated) || state.empty ? [] : [{name:'schema_meta'}]) : [{value:state.schema}]}]);
+  } else out([{success:true,results:args[args.indexOf('--command')+1].includes('sqlite_master') ? ((state.fresh && !state.freshPopulated) || state.empty ? [] : [{name:'schema_meta'}]) : [{value:state.schema,claim:null}]}]);
 }
 else if (command === 'd1 time-travel info') {
   if (state.bookmarkExit) process.exit(state.bookmarkExit);
@@ -105,7 +107,7 @@ else if (args[0] === 'secrets-store' && args[1] === 'secret' && args[2] === 'cre
 else if (args[0] === 'secret' && args[1] === 'list') out([{name:'SESSION_SECRET',type:'secret_text'}]);
 else if (args[0] === 'deploy') console.log('https://myco-server.example.workers.dev\\nCurrent Version ID: 22222222-2222-4333-8444-555555555555');
 else if (args[0] === 'versions' && args[1] === 'upload') console.log('Worker Version ID: 22222222-2222-4333-8444-555555555555');
-else if (args[0] === 'versions' && args[1] === 'deploy') console.log('Deployed fixture version');
+else if (args[0] === 'versions' && args[1] === 'deploy') {save({...state, active: args[2].split('@')[0]});console.log('Deployed fixture version');}
 else if (args[0] === 'triggers' && args[1] === 'deploy') console.log('Applied fixture triggers');
 else { console.error('unexpected fake command: '+args.join(' ')); process.exit(8); }
 `;

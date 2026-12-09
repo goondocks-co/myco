@@ -88,6 +88,7 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
   update --target cloudflare [--cpu-limit] Move the Worker to the version this binary carries. It
                                           preserves attached workers. Bounded embedding work uses
                                           persisted progress to recover from interruption.
+                                          A schema update waits for live runner leases and holds writes.
                                           --cpu-limit retries the configured CPU allowance now.
   rollback --target cloudflare [--version <id>] [--message <text>]
                                           Return the Worker to an earlier version. Defaults to the
@@ -297,13 +298,13 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
     // missing value tells an operator to supply one, which is the wrong move
     // when the flag beside it does not apply here at all.
     if (flags.has('dir')) fail('--dir is not a flag for this target: the Worker, its dashboard and its migrations all travel in this binary, so a deploy reads no checkout.');
-    if (flags.has('no-drain')) fail('--no-drain is not a flag for this target: a deploy replaces no runtime, so it waits for nothing.');
+    if (flags.has('no-drain')) fail('--no-drain is not a flag for this target. A Worker-only update waits for nothing. A schema update waits for live runner leases.');
     // A plan reads the record where it lies; every other verb reads it through the layout move.
     const record = flags.has('dry-run') ? peekDeploymentRecord() : readDeploymentRecord();
     const accountId = flags.get('account-id') ?? record?.accountId;
     if (accountId === undefined || accountId === '' || accountId === 'true') fail('pass --account-id <id> (`myco setup --create cloudflare` lists accounts and guides selection).');
     for (const line of credentialLines) report(line);
-    return { accountId, readRetry: deps.readRetry, runner: operatorRunner ??= operationWranglerRunner(deps.runner), report,
+    return { accountId, readRetry: deps.readRetry, fetchImpl: deps.fetchImpl, runner: operatorRunner ??= operationWranglerRunner(deps.runner), report,
       ...((command === 'create' || command === 'update') && flags.has('cpu-limit') ? { cpuLimit: true } : {}) };
   };
 
@@ -460,13 +461,16 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
       console.log(`  Worker (recorded): ${status.record.versionId ?? 'never'} at ${status.record.deployedAt}`);
       console.log(`  Release (recorded at last deploy): ${status.record.release ?? 'unknown (not recorded)'}`);
       console.log(`  Schema (live): ${status.schema ?? `unavailable — ${status.schemaError}`}`);
+      if (status.deployed) console.log(`  Schema (serving Worker): ${status.workerSchema ?? 'unknown (version evidence unavailable)'}`);
       console.log(`  URL (recorded): ${status.record.url ?? 'unknown'}`);
+      console.log(`  ${status.maintenance}`);
       if (status.workerError === null && status.deployed && status.versionId !== null && status.versionId !== status.record.versionId) {
         console.log(`The live Worker is version ${status.versionId}, not the one recorded; run myco server status --target cloudflare after the deploy settles. The recorded release does not identify the live Worker.`);
       }
       const lastSchema = status.record.schemaUpdates?.at(-1);
       if (lastSchema !== undefined) {
-        console.log(`  Last schema update (${lastSchema.appliedAt !== undefined ? 'applied' : status.schema === lastSchema.schemaAfter ? 'completed; confirmed by live schema' : 'recovery point recorded; migration not confirmed'}): ${lastSchema.schemaBefore} → ${lastSchema.schemaAfter} at ${lastSchema.appliedAt ?? lastSchema.recordedAt}, bookmark ${lastSchema.bookmark}`);
+        const recorded = `bookmark ${lastSchema.bookmark} recorded at ${lastSchema.recordedAt}`;
+        console.log(`  Last schema update (${lastSchema.appliedAt !== undefined ? 'applied' : status.schema === lastSchema.schemaAfter ? 'completed; confirmed by live schema' : 'recovery point recorded; migration not confirmed'}): ${lastSchema.schemaBefore} → ${lastSchema.schemaAfter}, ${recorded}${lastSchema.appliedAt === undefined ? '' : `, applied at ${lastSchema.appliedAt}`}`);
       }
       console.log(await hookPlacementStatusLine(() => cloudflareUnplacedContextRecords({ ...cloudflareOptions(), fetch: deps.fetchImpl })));
       console.log(await operatorBudgetLine(()=>cloudflareBudgetStatus({...cloudflareOptions(),fetch:deps.fetchImpl})));

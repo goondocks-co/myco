@@ -15,15 +15,19 @@
  * Worker script as modules.
  */
 import nodeFs from 'node:fs';
-const { mkdirSync, rmSync, writeFileSync } = nodeFs;
+const { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } = nodeFs;
+import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
+import { migrationFileName, renderMigrationFile, renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
+import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { BUNDLED_SERVER_UI } from '../server-ui-assets.generated.js';
 import { BUNDLED_WORKER } from '../worker-bundle.generated.js';
 import { renderDeployConfig } from './deploy-config.js';
 import { deploymentRecordPath, type DeploymentRecord } from './cloudflare.js';
 import { withCloudflareOperation } from './cloudflare-operation.js';
 import { WRANGLER_TEMPLATE } from './wrangler-template.js';
+import { cloudflareClaimAssertion } from './cloudflare-maintenance.js';
+import type { CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export const DEPLOY_CONFIG_NAME = 'wrangler.deploy.toml';
 
@@ -75,6 +79,38 @@ function writeFileUnder(root: string, relative: string, bytes: Uint8Array | stri
  */
 export function stageCloudflareDeploy(record: DeploymentRecord, mycoHome?: string): StagedDeploy {
   return withCloudflareOperation(mycoHome, () => stage(record, mycoHome));
+}
+
+export function cloudflareClaimedMigrationLocation(receipt: CloudflareUpdateReceipt, mycoHome?: string): Omit<StagedDeploy, 'migrations'> {
+  const id = createHash('sha256').update(receipt.owner).digest('hex');
+  return { dir: path.join(stagingRoot(mycoHome), 'maintenance', id), configFile: 'wrangler.jsonc' };
+}
+
+/** Each running Wrangler keeps its own guarded files, even across later operator commands. */
+export function stageCloudflareClaimedMigrations(record: DeploymentRecord, receipt: CloudflareUpdateReceipt, mycoHome?: string): Omit<StagedDeploy, 'migrations'> {
+  return withCloudflareOperation(mycoHome, () => {
+    const { dir, configFile } = cloudflareClaimedMigrationLocation(receipt, mycoHome);
+    if (existsSync(path.join(dir, configFile))) return { dir, configFile };
+    const parent = path.dirname(dir);
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    const temporary = mkdtempSync(path.join(parent, 'preparing-'));
+    try {
+      const migrations = path.join(temporary, 'migrations');
+      mkdirSync(migrations, { mode: 0o700 });
+      const assertion = cloudflareClaimAssertion(receipt.owner);
+      for (const step of SCHEMA_STEPS.filter(step => step.version > receipt.start && step.version <= receipt.target)) {
+        writeFileSync(path.join(migrations, migrationFileName(step)), `${assertion};\n${renderMigrationFile(step)}`, { mode: 0o600 });
+      }
+      writeFileSync(path.join(temporary, configFile), JSON.stringify({
+        account_id: record.accountId,
+        d1_databases: [{ binding: 'MYCO_DB', database_name: record.databaseName, database_id: receipt.databaseId, migrations_dir: 'migrations' }],
+      }), { mode: 0o600 });
+      renameSync(temporary, dir);
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
+    return { dir, configFile };
+  });
 }
 
 function stage(record: DeploymentRecord, mycoHome?: string): StagedDeploy {

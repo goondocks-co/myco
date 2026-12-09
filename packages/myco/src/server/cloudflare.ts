@@ -10,6 +10,8 @@
  */
 import { OPERATOR_AUTH_TIMEOUT_MS, readCloudflarePropagation } from '@myco/server/cloudflare-read.js';
 import type { WorkerRetry } from '@myco/server/cloudflare-worker-update.js';
+import type { WorkerVersionEvidence } from './cloudflare-version-evidence.js';
+import type { CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 import nodeFs from 'node:fs';
 const { existsSync, readFileSync, mkdirSync } = nodeFs;
 import path from 'node:path';
@@ -302,11 +304,12 @@ export function wranglerJson<T>(stdout: string): T | null {
  * a request in flight finishes on the version that took it, and a run executes
  * on a worker this command never touches.
  */
-export async function deployWorker(options: CloudflareOptions & { dryRun?: boolean }): Promise<DeployResult> {
+export async function deployWorker(options: CloudflareOptions & { dryRun?: boolean; versionMessage?: string }): Promise<DeployResult> {
   const { runner, env } = resolved(options);
   const args = wrangler(
     'deploy',
     ...configArgs(options),
+    ...(options.versionMessage === undefined ? [] : ['--message', options.versionMessage]),
     ...(options.dryRun === true ? ['--dry-run'] : []),
   );
   const result = await runOrThrow(runner, 'npx', args, { cwd: options.configDir, env });
@@ -336,12 +339,16 @@ export async function currentTimeTravelBookmark(options: CloudflareOptions & { d
   return answer.data.bookmark;
 }
 
-/** Zero names an empty database; populated databases require a positive live schema stamp. */
-export async function cloudflareSchemaVersion(options: CloudflareOptions & { databaseName: string }): Promise<number> {
+export async function cloudflareDatabaseHasTables(options: CloudflareOptions & { databaseName: string }): Promise<boolean> {
   const tables = z.array(z.object({ name: z.string() })).parse(await queryCloudflareDatabase({ ...options,
     sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name != 'd1_migrations'",
     timeoutMs: D1_STATEMENT_TIMEOUT_MS }));
-  if (tables.length === 0) return 0;
+  return tables.length > 0;
+}
+
+/** Zero names an empty database; populated databases require a positive live schema stamp. */
+export async function cloudflareSchemaVersion(options: CloudflareOptions & { databaseName: string }): Promise<number> {
+  if (!await cloudflareDatabaseHasTables(options)) return 0;
   const rows = await queryCloudflareDatabase({ ...options,
     sql: "SELECT value FROM schema_meta WHERE key = 'version'", timeoutMs: D1_STATEMENT_TIMEOUT_MS });
   const answer = z.array(z.object({ value: z.string().regex(/^[1-9][0-9]*$/) })).length(1).safeParse(rows);
@@ -674,15 +681,22 @@ export async function runCloudflareStatement(
 export async function queryCloudflareDatabase(
   options: CloudflareOptions & { databaseName: string; sql: string; timeoutMs: number },
 ): Promise<unknown> {
+  return (await queryCloudflareDatabaseBatch(options, 1))[0];
+}
+
+/** Read every result from a single D1 query request. */
+export async function queryCloudflareDatabaseBatch(
+  options: CloudflareOptions & { databaseName: string; sql: string; timeoutMs: number }, count: number,
+): Promise<unknown[][]> {
   const { runner, env } = resolved(options);
   const result = await runOrThrow(runner, 'npx',
     wrangler('d1', 'execute', options.databaseName, '--remote', '--json', '--command', options.sql, ...configArgs(options)),
     { cwd: options.configDir, env, timeoutMs: options.timeoutMs });
-  const answer = wranglerJson<Array<{ success: boolean; results: unknown }>>(result.stdout);
-  if (answer?.length !== 1 || answer[0]?.success !== true || !Array.isArray(answer[0].results)) {
+  const answer = wranglerJson<Array<{ success: boolean; results: unknown[] }>>(result.stdout);
+  if (!Array.isArray(answer) || answer.length !== count || answer.some(row => row?.success !== true || !Array.isArray(row.results))) {
     throw new Error('D1 returned no successful recovery metadata result');
   }
-  return answer[0].results;
+  return answer.map(row => row.results);
 }
 
 /**
@@ -1195,6 +1209,10 @@ export interface DeploymentRecord {
   fleet?: number;
   /** Recovery points persisted before hosted schema advances, including attempts that did not finish. */
   schemaUpdates?: CloudflareSchemaUpdate[];
+  /** Schema and release evidence for Worker versions this machine activated. */
+  workerVersions?: Record<string, WorkerVersionEvidence>;
+  /** Closed attempts retain ownership of claims carried by their recovery points. */
+  updateReceipts?: CloudflareUpdateReceipt[];
 }
 
 export const cloudflareSchemaUpdateSchema = z.object({

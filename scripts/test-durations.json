@@ -862,6 +862,7 @@
     "tests/server/backup-cli.test.ts": 44000,
     "tests/server/cloudflare-backup-streaming.test.ts": 98213,
     "tests/server/cloudflare-backup.test.ts": 67707,
+    "tests/server/cloudflare-claimed-update.test.ts": 93000,
     "tests/server/cloudflare-command-dir.test.ts": 204,
     "tests/server/cloudflare-d1-export.test.ts": 3461,
     "tests/server/cloudflare-deployment.test.ts": 2959,

@@ -1,0 +1,361 @@
+import { expect, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { SERVER_SCHEMA_VERSION as TARGET } from '@myco-server-worker/constants.js';
+import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY } from '@myco-server-worker/db/meta/write-fence.js';
+import { CLOSED_OPERATOR_EXPORT_BOUND_MS, exportStartSql, operatorExportStart } from '@myco-server-worker/db/recovery/export-start.js';
+import { recoveryHoldSql } from '@myco-server-worker/db/recovery/holds.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
+import { endStatements, feedStatements, newStatementScan } from '@myco-server-worker/db/sql-statements.js';
+import { readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
+import { newRunnerBearer } from '@myco/runner/runner-registry.js';
+import { cloudflareDeploymentStatus, rollbackCloudflareDeployment, updateCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
+import type { CommandResult } from '@myco/server/runner.js';
+import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
+import { allocateOwnedFixture } from '../support/owned-fixtures.js';
+import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
+import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from '../myco-server/helpers/fixtures.js';
+import { issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { fakeWranglerRunner } from './helpers/wrangler.js';
+
+const START = TARGET - 2;
+const OLD = '11111111-2222-4333-8444-555555555555';
+const CANDIDATE = '22222222-3333-4444-8555-666666666666';
+const POINT = '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683';
+const ACCOUNT = 'a'.repeat(32);
+const CALLBACK_AGE_MS = 60_000;
+const okay = (stdout = ''): CommandResult => ({ code: 0, stdout, stderr: '' });
+const failed = (stderr: string): CommandResult => ({ code: 1, stdout: '', stderr });
+const json = (value: unknown) => okay(JSON.stringify(value));
+
+function rig() {
+  const home = allocateOwnedFixture('myco-claim-update-');
+  let db = schemaSqlite({ through: START, foreignKeys: false });
+  let active = OLD;
+  let clock = 0;
+  let snapshot: Uint8Array | undefined;
+  const log: string[] = [];
+  const lines: string[] = [];
+  const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, triggersReply: false, lostOwner: false,
+    oldWorker: false, undeclared: false, migrationFailed: false, beforeProbe: undefined as Response | undefined,
+    afterProbes: [] as Response[] };
+  let probes = 0;
+  const during = { point: undefined as (() => void) | undefined, wait: undefined as (() => void) | undefined,
+    serving: undefined as (() => Promise<void>) | undefined, activate: undefined as (() => void) | undefined,
+    release: undefined as (() => void) | undefined };
+  writeDeploymentRecord({
+    accountId: ACCOUNT, workerName: 'fixture', databaseName: 'fixture', bucketName: 'fixture-blobs',
+    databaseId: OLD, storeId: 'f'.repeat(32), versionId: OLD, url: 'https://fixture.invalid', deployedAt: 'then',
+  }, home);
+  const schema = () => Number(db.query("SELECT value FROM schema_meta WHERE key='version'").values()[0]?.[0]);
+  const claim = (source = db) => source.query('SELECT value FROM schema_meta WHERE key=?').values(MAINTENANCE_CLAIM_KEY)[0]?.[0] as string | undefined;
+  const eventRows = (source = db) => source.query('SELECT event_id FROM events').values().flat();
+  const runner = fakeWranglerRunner({ async run(_command, args, runOptions) {
+    const [product, action] = args.slice(2);
+    if (product === '--version' || product === 'whoami') return okay();
+    if (product === 'd1' && action === 'execute') {
+      const sql = args[args.indexOf('--command') + 1]!;
+      try {
+        if (sql.startsWith('DELETE FROM schema_meta') && sql.includes('maintenance_claim')) during.release?.();
+        // D1 returns one result envelope per statement in a query request.
+        const statements = sql.startsWith('SELECT CASE WHEN') ? sql.split(';\n') : [sql];
+        const rows = db.transaction(() => statements.map(statement => ({ success: true, results: db.query(statement).all() })))();
+        if (sql.startsWith('INSERT INTO schema_meta (key,value)') && sql.includes('json_object')) {
+          log.push(rows[0]!.results.length ? 'claim taken' : 'claim blocked');
+          if (faults.claimReply) { faults.claimReply = false; return failed('claim reply lost'); }
+        }
+        if (sql.startsWith('DELETE FROM schema_meta') && sql.includes('maintenance_claim')) {
+          log.push(`release at ${schema()} with ${active}`);
+        }
+        return json(rows);
+      } catch (error) { return failed(String(error)); }
+    }
+    if (product === 'd1' && action === 'time-travel') {
+      log.push('bookmark requested');
+      if (faults.bookmarkReply) { faults.bookmarkReply = false; return failed('bookmark reply lost'); }
+      during.point?.();
+      snapshot = db.serialize();
+      return json({ bookmark: POINT });
+    }
+    if (product === 'd1' && action === 'migrations') {
+      log.push('migration sent');
+      if (faults.lostOwner) db.run('DELETE FROM schema_meta WHERE key=?', [MAINTENANCE_CLAIM_KEY]);
+      if (faults.migrationFailed) return failed('migration SQL refused');
+      const root = path.join(runOptions!.cwd!, 'migrations');
+      const remaining = fs.readdirSync(root).sort().filter(file => Number.parseInt(file, 10) > schema());
+      try {
+        for (const file of remaining) {
+          const sql = fs.readFileSync(path.join(root, file), 'utf8');
+          db.transaction(() => {
+            const scan = newStatementScan();
+            const execute = (statement: string) => { db.query(statement).all(); };
+            feedStatements(scan, sql, 'all', execute);
+            endStatements(scan, 'all', execute);
+          })();
+          if (faults.partialApply) { faults.partialApply = false; return failed('migration connection lost'); }
+        }
+        return okay();
+      } catch (error) { return failed(String(error)); }
+    }
+    if (product === 'deployments') {
+      if (action === 'list') return okay(`Version ID: ${active}`);
+      if (active === CANDIDATE && during.serving !== undefined) {
+        const observe = during.serving;
+        during.serving = undefined;
+        await observe();
+      }
+      return json({ versions: [{ version_id: active, percentage: 100 }] });
+    }
+    if (product === 'versions' && action === 'view') return json({ id: args[4], ...(!faults.undeclared && args[4] === OLD
+      ? { annotations: { 'workers/message': `Myco Worker ${JSON.stringify({ schema: START, release: 'fixture', writeFence: true })}` } } : {}) });
+    if (product === 'versions' && action === 'upload') { log.push('upload'); return okay(`Worker Version ID: ${CANDIDATE}`); }
+    if (product === 'versions' && action === 'deploy') {
+      log.push('activate');
+      active = args[4]!.split('@')[0]!;
+      during.activate?.();
+      if (faults.activationReply) { faults.activationReply = false; return failed('activation reply lost'); }
+      return okay();
+    }
+    if (product === 'rollback') { active = action!; log.push('rollback'); return okay(); }
+    if (product === 'triggers') {
+      if (faults.triggersReply) { faults.triggersReply = false; return failed('triggers reply lost'); }
+      log.push('triggers'); return okay();
+    }
+    if (product === 'r2') return okay();
+    if (product === 'vectorize' && action === 'get') return json({ config: { dimensions: 1536, metric: 'cosine' } });
+    if (product === 'vectorize' && action === 'list-metadata-index') {
+      return json(VECTOR_METADATA_FIELDS.map(propertyName => ({ propertyName, indexType: propertyName === 'created_at' ? 'number' : 'string' })));
+    }
+    if (product === 'vectorize' && action.startsWith('list')) return json([]);
+    if (product === 'vectorize') return okay();
+    if (product === 'secret') return json([]);
+    return failed(`unexpected fixture call ${product} ${action}`);
+  } });
+  const options = {
+    accountId: ACCOUNT, mycoHome: home, runner, report: (line: string) => lines.push(line),
+    claimRetry: { now: () => clock, sleep: async (ms: number) => { clock += ms; during.wait?.(); } },
+    fetchImpl: Object.assign(async () => {
+      probes++;
+      if (claim() === undefined) return faults.beforeProbe ?? Response.redirect('https://github.com/login/oauth/authorize');
+      return faults.afterProbes.shift() ?? (faults.oldWorker ? Response.redirect('https://github.com/login/oauth/authorize')
+        : Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': '30' } }));
+    }, { preconnect: () => {} }),
+  };
+  return { home, options, log, lines, faults, during, schema, claim, eventRows, get probes() { return probes; },
+    atPoint: () => Database.deserialize(snapshot!), get db() { return db; },
+    restore() { db.close(); db = Database.deserialize(snapshot!); },
+    close() { db.close(); } };
+}
+
+it('waits for a live lease, retains acknowledged capture at the bookmark, and fences requests until the new Worker serves', async () => {
+  const f = rig();
+  try {
+    f.db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+    f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','fixture',0)");
+    f.db.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('fixture','fixture','built-in',1,0)");
+    const env = sqliteEnv({ sqlite: f.db }).serverEnv;
+    const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('network forbidden'); } });
+    const stamp = (schema: number) => f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
+    stamp(TARGET);
+    const { token } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    const capture = (id: number) => server.handleRequest(memberPost(token, envelope({
+      eventId: uuid(id), payload: { promptId: uuid(id + 10), text: 'fixture', origin: 'user' },
+    })), env);
+    expect((await capture(1)).status).toBe(200);
+    stamp(START);
+    const runnerToken = newRunnerBearer();
+    const expiresAt = Date.now() + CALLBACK_AGE_MS;
+    f.db.run("INSERT INTO runners(id,name,created_at) VALUES('rn_fixture','fixture',0)");
+    f.db.run(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
+      VALUES('rc_fixture','rn_fixture',?,1,0,?,'rc_fixture')`, [createHash('sha256').update(runnerToken).digest('hex'), expiresAt]);
+    f.db.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,leased_runner_id,leased_runner_credential_id,lease_expires_at)
+      VALUES('proj_1','runner-work','fixture','title-summary','running',1,'rn_fixture','rc_fixture',?)`, [expiresAt]);
+    f.during.wait = () => {
+      expect(f.claim()).toBeUndefined();
+      f.db.run("UPDATE agent_runs SET lease_expires_at=1 WHERE id='runner-work'");
+    };
+    f.during.serving = async () => {
+      expect(f.schema()).toBe(TARGET);
+      expect(f.claim()).toBeDefined();
+      expect((await capture(2)).status).toBe(503);
+      const runner = await server.handleRequest(new Request('https://fixture.invalid/worker/claim', {
+        method: 'POST', headers: memberHeaders(runnerToken), body: JSON.stringify({ harnesses: [] }),
+      }), env);
+      expect(runner.status).toBe(503);
+    };
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    const point = f.atPoint();
+    try { expect(f.eventRows(point)).toContain(uuid(1)); } finally { point.close(); }
+    expect(f.eventRows()).not.toContain(uuid(2));
+    expect((await capture(3)).status).toBe(200);
+    expect(f.log).toEqual(['upload', 'claim blocked', 'claim taken', 'bookmark requested', 'migration sent',
+      'activate', `release at ${TARGET} with ${CANDIDATE}`, 'triggers']);
+    expect(f.probes).toBe(0);
+  } finally { f.close(); }
+});
+
+it('keeps the uploaded candidate and holds no claim when an undeclared fence cannot be verified', async () => {
+  const f = rig();
+  try {
+    f.faults.undeclared = true;
+    f.faults.beforeProbe = Response.redirect('https://gate.example.invalid/private');
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('HTTP 302 redirect to https://gate.example.invalid');
+    expect(f.claim()).toBeUndefined();
+    expect(f.log).not.toContain('claim taken');
+
+    f.faults.beforeProbe = undefined;
+    f.faults.afterProbes.push(Response.json({ error: 'unavailable' }, { status: 503, headers: { 'retry-after': '30' } }), new Response(null, { status: 401 }));
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('HTTP 503, then HTTP 401');
+    expect(f.claim()).toBeUndefined();
+    expect(f.log).not.toContain('bookmark requested');
+
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect(f.log.filter(entry => entry === 'upload')).toHaveLength(1);
+    expect(f.log.filter(entry => entry === 'bookmark requested')).toHaveLength(1);
+  } finally { f.close(); }
+});
+
+it('reports the active backup export and resumes the same candidate once its closed hold lapses', async () => {
+  const f = rig();
+  try {
+    const hold = uuid(44);
+    const reservedAt = Date.now() - CLOSED_OPERATOR_EXPORT_BOUND_MS - CALLBACK_AGE_MS;
+    f.db.run(recoveryHoldSql.acquire(hold, reservedAt, 'operator'));
+    f.db.query(exportStartSql.reserve).all(operatorExportStart(hold, uuid(45)), hold);
+    f.db.run("UPDATE schema_meta SET value = json_set(value, '$.reserved_at', ?) WHERE key = ?", [reservedAt, RECOVERY_EXPORT_START_KEY]);
+
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow(`an operator backup since ${new Date(reservedAt).toISOString()}`);
+    expect(f.claim()).toBeUndefined();
+    expect(f.log).not.toContain('bookmark requested');
+
+    f.db.run(recoveryHoldSql.releaseOperator(hold, Date.now(), 'abandoned'));
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect(f.log.filter(entry => entry === 'upload')).toHaveLength(1);
+    expect(f.log.filter(entry => entry === 'bookmark requested')).toHaveLength(1);
+  } finally { f.close(); }
+});
+
+it('resumes a lost claim and bookmark answer, a partial migration, and a lost activation response with one candidate and durable point', async () => {
+  const f = rig();
+  try {
+    Object.assign(f.faults, { claimReply: true, bookmarkReply: true, partialApply: true, activationReply: true, triggersReply: true });
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('bookmark is required');
+    const foreignHome = allocateOwnedFixture('myco-foreign-update-');
+    const { updateReceipts: _receipts, ...copied } = readDeploymentRecord(f.home)!;
+    writeDeploymentRecord(copied, foreignHome);
+    await expect(updateCloudflareDeployment({ ...f.options, mycoHome: foreignHome })).rejects.toThrow('held by another machine');
+    const status = await cloudflareDeploymentStatus(f.options);
+    expect(status?.maintenance).toContain('This machine owns the maintenance claim');
+    expect(JSON.stringify(status)).not.toContain(JSON.parse(f.claim()!).owner);
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('migration connection lost');
+    expect(f.schema()).toBe(START + 1);
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('activation reply lost');
+    expect(f.claim()).toBeDefined();
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('triggers reply lost');
+    expect(f.claim()).toBeUndefined();
+
+    // A database restore to a moment before the release brings the claim back at the target schema: once while this
+    // update's last step is still owed, and once after it completed. Update releases it both times.
+    const point = f.atPoint();
+    const held = f.claim(point)!;
+    point.close();
+    for (const ending of ['owed', 'completed']) {
+      f.db.run('INSERT INTO schema_meta(key,value) VALUES(?,?)', [MAINTENANCE_CLAIM_KEY, held]);
+      expect((await cloudflareDeploymentStatus(f.options))?.maintenance, ending).toContain('Run myco server update --target cloudflare.');
+      await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+      expect(f.claim(), ending).toBeUndefined();
+    }
+    expect(readDeploymentRecord(f.home)?.schemaUpdates?.map(point => point.bookmark)).toEqual([POINT]);
+    expect(f.log).toEqual(['upload', 'claim taken', 'bookmark requested', 'bookmark requested', 'migration sent', 'migration sent',
+      'activate', `release at ${TARGET} with ${CANDIDATE}`, `release at ${TARGET} with ${CANDIDATE}`, 'triggers', `release at ${TARGET} with ${CANDIDATE}`]);
+    f.restore();
+    expect(f.claim()).toBeDefined();
+    await expect(rollbackCloudflareDeployment(f.options)).resolves.toEqual({ versionId: OLD });
+    expect(f.claim()).toBeUndefined();
+    expect(f.log.slice(-2)).toEqual(['rollback', `release at ${START} with ${OLD}`]);
+  } finally { f.close(); }
+});
+
+it('leaves D1 unchanged when the migration request meets a released claim', async () => {
+  const f = rig();
+  try {
+    f.faults.lostOwner = true;
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('claim is no longer held');
+    expect(f.schema()).toBe(START);
+    expect(f.log).not.toContain('activate');
+    f.faults.lostOwner = false;
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect(readDeploymentRecord(f.home)?.updateReceipts?.map(receipt => receipt.stage)).toEqual(['abandoned', 'completed']);
+    expect(f.log.filter(entry => entry === 'upload')).toHaveLength(1);
+  } finally { f.close(); }
+});
+
+it('names rollback after a guarded migration refusal and lets capture resume when rollback releases the claim', async () => {
+  const f = rig();
+  try {
+    const stamp = (schema: number) => f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
+    f.db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+    f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','fixture',0)");
+    const env = sqliteEnv({ sqlite: f.db }).serverEnv;
+    stamp(TARGET);
+    const { token } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    stamp(START);
+    f.faults.migrationFailed = true;
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('migration SQL refused');
+    const output = f.lines.join('\n');
+    expect(output).toContain('The Deployment refuses writes until the maintenance claim is released.');
+    expect(output).toContain('Run myco server rollback --target cloudflare.');
+    expect(output).not.toContain('keeps serving');
+    expect((await cloudflareDeploymentStatus(f.options))?.maintenance).toContain('Run myco server rollback --target cloudflare.');
+    await expect(rollbackCloudflareDeployment(f.options)).resolves.toEqual({ versionId: OLD });
+    expect(f.claim()).toBeUndefined();
+    stamp(TARGET);
+    const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('network forbidden'); } });
+    const capture = memberPost(token, envelope({ eventId: uuid(99), payload: { promptId: uuid(100), text: 'fixture', origin: 'user' } }));
+    expect((await server.handleRequest(capture, env)).status).toBe(200);
+  } finally { f.close(); }
+});
+
+it('keeps the claim if a migration reaches D1 before the rollback release', async () => {
+  const f = rig();
+  try {
+    f.faults.partialApply = true;
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('migration connection lost');
+    f.restore();
+    f.during.release = () => {
+      f.during.release = undefined;
+      f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(START + 1)]);
+    };
+    await expect(rollbackCloudflareDeployment(f.options)).rejects.toThrow(`D1 moved from schema ${START} to ${START + 1}`);
+    expect(f.claim()).toBeDefined();
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect(f.claim()).toBeUndefined();
+  } finally { f.close(); }
+});
+
+it('releases the claim before recording a bookmark when the old Worker serves sign-in normally', async () => {
+  const f = rig();
+  try {
+    Object.assign(f.faults, { oldWorker: true, undeclared: true });
+    f.during.point = () => expect(f.claim()).toBeUndefined();
+    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    expect(f.log).toEqual(['upload', 'claim taken', `release at ${START} with ${OLD}`, 'bookmark requested', 'migration sent', 'activate', 'triggers']);
+    expect(f.lines.join('\n')).toContain('This update runs without a hold');
+  } finally { f.close(); }
+});
+
+it('reports a concurrent schema advance after a Worker-only activation without attempting a rollback', async () => {
+  const f = rig();
+  try {
+    const stamp = (schema: number) => f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
+    stamp(TARGET);
+    f.during.activate = () => { stamp(TARGET + 1); };
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow(
+      `schema is ${TARGET + 1} while Worker ${CANDIDATE} serves schema ${TARGET}. The Deployment refuses writes until a matching Worker serves.`,
+    );
+    expect(f.log).toEqual(['upload', 'activate']);
+    expect(readDeploymentRecord(f.home)?.versionId).toBe(OLD);
+  } finally { f.close(); }
+});
