@@ -1,6 +1,7 @@
 import { changed, trigger, type Trigger } from '../ddl.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { occurredAt, presentedEndedAt } from '../session-dates.js';
+import { notTombstonedSql } from '../session-read-model.js';
 
 /**
  * What a Project holds, maintained on write and never recounted. A session contributes one `session_statistics` row and,
@@ -110,5 +111,49 @@ export function projectStatisticsSchemaStatements(): string[] {
     ].map(built => built.sql),
     `INSERT INTO projection_catchup(projection,phase,done) SELECT '${PROJECT_STATISTICS_PROJECTION}','${PROJECT_STATISTICS_SESSION_PHASE}',NOT EXISTS(SELECT 1 FROM sessions) ON CONFLICT DO NOTHING`,
     `INSERT INTO projection_catchup(projection,phase,done) SELECT '${PROJECT_STATISTICS_PROJECTION}','${PROJECT_STATISTICS_ATTACHMENT_PHASE}',NOT EXISTS(SELECT 1 FROM attachments) ON CONFLICT DO NOTHING`,
+  ];
+}
+
+const listed = (row: string) => `${row}.holds_content=1 AND ${notTombstonedSql(row)}`;
+const sessionContentIs = (row: string, content: 0 | 1) => `EXISTS (SELECT 1 FROM sessions s
+  WHERE s.project_id=${row}.project_id AND s.session_id=${row}.session_id AND s.holds_content=${content})`;
+const bumpTotal = (row: 'OLD' | 'NEW', delta: 1 | -1, when: string) => `INSERT INTO project_session_counts(project_id,session_count)
+  SELECT ${row}.project_id,${delta} WHERE ${when}
+  ON CONFLICT(project_id) DO UPDATE SET session_count=session_count+excluded.session_count`;
+
+export const RETIRED_SESSION_COUNT_TRIGGERS = [
+  'session_read_facts_count_insert', 'session_read_facts_count_update', 'session_read_facts_count_delete',
+];
+
+/** Retain a total independent of projection catch-up and admit only listed sessions to the open and daily rollups. */
+export function listedProjectStatisticsStatements(): string[] {
+  const sessionKeys = ['project_id', 'session_id', 'holds_content'];
+  const tombstoneKeys = ['project_id', 'session_id'];
+  const addSession = bumpTotal('NEW', 1, listed('NEW'));
+  const removeSession = bumpTotal('OLD', -1, listed('OLD'));
+  const addAfterTombstone = bumpTotal('OLD', 1, sessionContentIs('OLD', 1));
+  const removeOnTombstone = bumpTotal('NEW', -1, sessionContentIs('NEW', 1));
+  return [
+    ...RETIRED_SESSION_COUNT_TRIGGERS.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+    `UPDATE project_session_counts AS c SET session_count=(
+      SELECT COUNT(*) FROM sessions s WHERE s.project_id=c.project_id AND ${listed('s')}
+    ) WHERE c.session_count>0`,
+    ...[
+      trigger('listed_session_total_insert', 'sessions', 'INSERT', addSession),
+      trigger('listed_session_total_delete', 'sessions', 'DELETE', removeSession),
+      trigger('listed_session_total_update', 'sessions', `UPDATE OF ${sessionKeys.join(',')}`, [removeSession, addSession], changed(sessionKeys)),
+      trigger('listed_session_total_tombstone', 'session_tombstones', 'INSERT', removeOnTombstone),
+      trigger('listed_session_total_reinstate', 'session_tombstones', 'DELETE', addAfterTombstone),
+      trigger('listed_session_total_move_tombstone', 'session_tombstones', `UPDATE OF ${tombstoneKeys.join(',')}`,
+        [addAfterTombstone, removeOnTombstone], changed(tombstoneKeys)),
+      trigger('project_statistics_session_content', 'sessions', 'UPDATE OF holds_content', reconcileSessionStatistics(rowKey('NEW')), changed(['holds_content'])),
+    ].map(built => built.sql),
+    `CREATE TRIGGER IF NOT EXISTS session_statistics_require_content BEFORE INSERT ON session_statistics
+      WHEN ${sessionContentIs('NEW', 0)} BEGIN
+        DELETE FROM session_statistics WHERE project_id=NEW.project_id AND session_id=NEW.session_id;
+        SELECT RAISE(IGNORE);
+      END`,
+    `UPDATE projection_catchup SET done=NOT EXISTS(SELECT 1 FROM sessions),after_key='[]',frontier=NULL,generation=generation+1
+      WHERE projection='${PROJECT_STATISTICS_PROJECTION}' AND phase='${PROJECT_STATISTICS_SESSION_PHASE}'`,
   ];
 }

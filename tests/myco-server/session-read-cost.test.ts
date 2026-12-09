@@ -24,8 +24,8 @@ const WORKING = 5;
 
 async function setup(db: RelationalStore) {
   for (const project of ['proj_0', 'proj_1']) await db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,1)').bind(project, project).run();
-  await eachUnit(db, 0, WORKING, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,started_at,working_since)
-    SELECT 'proj_0','working-'||i,'m_0','mt_0',?3,?3,'codex',?3,?3 FROM n`, NOW - MINUTE);
+  await eachUnit(db, 0, WORKING, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,started_at,working_since,holds_content)
+    SELECT 'proj_0','working-'||i,'m_0','mt_0',?3,?3,'codex',?3,?3,1 FROM n`, NOW - MINUTE);
   await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
     VALUES('proj_0','reported','m_0','mt_0',1,1,1,2)`).run();
 }
@@ -34,8 +34,10 @@ async function setup(db: RelationalStore) {
 async function grow(db: RelationalStore, from: number, to: number) {
   await eachUnit(db, from, to, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,ingest_nonce)
     SELECT 'proj_'||(i%2),'event-'||i,'s-'||i,'mt_0','notification','cli','{}','hash',1,1,'nonce-'||i FROM n`);
-  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,started_at,ended_at,title)
-    SELECT 'proj_'||(i%2),'s-'||i,'m_'||(i%4),'mt_'||(i%8),?3-(i+1)*?4,?3-(i+1)*?4,'claude-code','main',?3-(i+1)*?4,?3-(i+1)*?4+1,'title '||i FROM n`, NOW, MINUTE);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,started_at,ended_at,title,holds_content)
+    SELECT 'proj_'||(i%2),'s-'||i,'m_'||(i%4),'mt_'||(i%8),?3-(i+1)*?4,?3-(i+1)*?4,'claude-code','main',?3-(i+1)*?4,?3-(i+1)*?4+1,'title '||i,1 FROM n`, NOW, MINUTE);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
+    SELECT 'proj_'||(i%2),'empty-'||i,'mt_0',?3,?3,?3,?3 FROM n`, NOW);
   await eachUnit(db, from, to, `INSERT INTO session_artifacts(project_id,id,session_id,kind,artifact_id,url,author,reported_at)
     SELECT 'proj_0','artifact-'||i,CASE WHEN i%2=0 THEN 'reported' ELSE 's-'||i END,'pr','pr-'||i,'https://example.test/pr/'||i,'mem_1',i FROM n`);
 }

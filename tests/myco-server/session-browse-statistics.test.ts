@@ -5,10 +5,14 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
+import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
+import { SESSION_CONTENT_STEPS } from '@myco-server-worker/db/schema-steps-session-content.js';
 import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
 import { decodeUncapturedCursor, getUncaptured, listUncaptured } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
 import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { sessionQuietBefore } from '@myco-server-worker/core/session-quiet.js';
+import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import {
   sessions_getSession as getSession,
   sessions_listSessionSummaries as listSessionSummaries,
@@ -16,7 +20,8 @@ import {
 } from '@myco-server-worker/read/catalog/sessions.js';
 import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/constants.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { sqliteEnv } from './helpers/fixtures.js';
+import { envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { schemaSqlite } from './helpers/schema-image.js';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -24,10 +29,10 @@ const MINUTE = 60_000;
 
 function rig() {
   const e = sqliteEnv();
-  const session = (project: string, id: string, over: { at?: number; endedAt?: number | null; agent?: string; occurredAt?: number } = {}) => {
+  const session = (project: string, id: string, over: { at?: number; endedAt?: number | null; agent?: string; occurredAt?: number; content?: boolean } = {}) => {
     const at = over.at ?? NOW;
-    e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at, ended_at, occurred_started_at)
-      VALUES (?, ?, 'm1', 'tok_1', ?, ?, ?, ?, ?, ?)`, [project, id, at, at, over.agent ?? 'claude-code', at, over.endedAt === undefined ? at : over.endedAt, over.occurredAt ?? null]);
+    e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at, ended_at, occurred_started_at, holds_content)
+      VALUES (?, ?, 'm1', 'tok_1', ?, ?, ?, ?, ?, ?, ?)`, [project, id, at, at, over.agent ?? 'claude-code', at, over.endedAt === undefined ? at : over.endedAt, over.occurredAt ?? null, Number(over.content ?? true)]);
   };
   const document = (project: string, id: string, prompts: number, toolCalls: number, state = 'live') =>
     e.sqlite.run(`INSERT INTO session_documents (project_id, session_id, state, generation, prompts, tool_calls, user_prompts, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, 1)`, [project, id, state, prompts, toolCalls, prompts]);
@@ -45,6 +50,57 @@ async function catchUp(db: Parameters<typeof catchUpProjections>[0]): Promise<vo
 }
 
 describe('the session list across Projects', () => {
+  it('lists a start and end only after content arrives and keeps the direct link readable', async () => {
+    const r = rig();
+    const scope = { projectId: 'proj_1' };
+    const { tokenId } = await issueMemberToken(r.db, { memberId: 'mem_machine_1', machineId: 'm1' }, NOW);
+    const send = (id: number, kind: string, payload: Record<string, unknown>) => ingestEvent(
+      r.db, { ...scope, tokenId, machineId: 'm1', now: NOW, bodyBytes: 100 },
+      envelope({ sessionId: 'resume', eventId: uuid(id), createdAt: NOW, kind, payload }));
+    const lists = async () => Promise.all([
+      listSessionSummaries(r.db, scope, {}, NOW),
+      listAcross(r.db, { all: true }, {}, NOW),
+      listAcross(r.db, { all: true }, { window: 'activity', since: NOW - MINUTE }, NOW),
+    ]).then(pages => pages.map(page => page.rows.map(row => row.sessionId)));
+    await send(1, 'session.start', { agent: 'claude-code', startedAt: NOW });
+    await send(2, 'session.end', { endedAt: NOW });
+    expect(await lists()).toEqual([[], [], []]);
+    expect(await projectStatistics(r.db, scope.projectId, NOW)).toMatchObject({ sessions: 0, sessionsLast7d: 0 });
+    expect(await getSession(r.db, scope, 'resume', NOW)).toMatchObject({ sessionId: 'resume' });
+    await send(3, 'response', { responseId: uuid(4), text: 'a reply without a prompt' });
+    expect(await lists()).toEqual([['resume'], ['resume'], ['resume']]);
+    expect(await projectStatistics(r.db, scope.projectId, NOW)).toMatchObject({ sessions: 1, sessionsLast7d: 1 });
+    r.sqlite.run(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,size,first_received_at,last_received_at,token_id)
+      VALUES ('proj_1','tx_prior','registered-first','m1',10,1,1,'tok_1')`);
+    r.session('proj_1', 'registered-first', { content: false });
+    expect((await listSessionSummaries(r.db, scope, {}, NOW)).rows.map(row => row.sessionId)).toContain('registered-first');
+  });
+
+  it('keeps sessions with existing capture evidence and leaves a conversion placeholder empty on upgrade', async () => {
+    const step = SESSION_CONTENT_STEPS[0]!;
+    const sqlite = schemaSqlite({ through: step.version - 1 });
+    try {
+      for (const id of ['transcript', 'queued', 'published', 'planned', 'empty']) sqlite.run(
+        `INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1',?,'t',1,1)`, [id]);
+      sqlite.exec(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,size,first_received_at,last_received_at,token_id)
+        VALUES ('proj_1','tx_prior','transcript','m1',10,1,1,'t');
+        INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
+        VALUES ('proj_1','e','queued','t','response','cli','{}','h',1,1);
+        INSERT INTO session_documents(project_id,session_id,state,replies,updated_at)
+        VALUES ('proj_1','published','live',1,1),('proj_1','empty','convert',0,1);
+        INSERT INTO session_documents(project_id,session_id,state,plans,updated_at) VALUES ('proj_1','planned','live',1,1);`);
+      for (const sql of step.statements) sqlite.exec(sql);
+      expect(sqlite.query('SELECT session_id, holds_content FROM sessions ORDER BY session_id').all()).toEqual([
+        { session_id: 'empty', holds_content: 0 }, { session_id: 'planned', holds_content: 1 }, { session_id: 'published', holds_content: 1 },
+        { session_id: 'queued', holds_content: 1 }, { session_id: 'transcript', holds_content: 1 },
+      ]);
+      const db = sqliteRelationalStore(sqlite);
+      expect(await projectStatistics(db, 'proj_1', 1)).toEqual({ state: 'building' });
+      await catchUp(db);
+      expect(await projectStatistics(db, 'proj_1', 1)).toMatchObject({ state: 'ready', sessions: 4, openSessions: 4, sessionsLast7d: 4 });
+    } finally { sqlite.close(); }
+  });
+
   it('orders by the instant, the Project and the id, and pages one row at a time without skipping or repeating a tie', async () => {
     const r = rig();
     for (const project of ['proj_1', 'proj_2']) for (const id of ['a', 'b']) r.session(project, id);

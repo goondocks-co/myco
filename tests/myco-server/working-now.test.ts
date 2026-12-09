@@ -268,6 +268,7 @@ describe('a session working now', () => {
     // through its open turn alone.
     for (const [id, started] of [['sess_a', r.now - 300_000], ['sess_b', r.now - 200_000], ['sess_c', r.now - 100_000]] as const) {
       await r.event({ kind: 'session.start', sessionId: id, createdAt: started, payload: { agent: 'claude-code', startedAt: started } });
+      await r.event({ sessionId: id, createdAt: started, payload: { promptId: promptIdAt(started), text: 'earlier prompt', origin: 'user' } });
       await r.prompt(id, promptIdAt(r.now - 5_000));
     }
     r.e.sqlite.run(`UPDATE sessions SET last_received_at = ?1, latest_activity_at = ?1 WHERE session_id IN ('sess_b', 'sess_1')`, [r.now - 60 * 60_000]);

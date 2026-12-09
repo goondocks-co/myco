@@ -18,7 +18,7 @@ export const SESSIONS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'project_session_counts', owner: 'db/read-budget-session-statements.ts', key: ['project_id'],
     nature: 'derived', scope: { kind: 'project' },
-    derivation: { inputs: ['session_attachment_counts', 'session_read_facts', 'session_statistics'], by: { kind: 'trigger' } },
+    derivation: { inputs: ['sessions', 'session_tombstones', 'session_attachment_counts', 'session_statistics'], by: { kind: 'trigger' } },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },

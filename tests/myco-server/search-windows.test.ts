@@ -24,8 +24,8 @@ async function spores(db: RelationalStore, project: string, count: number, prefi
 async function seed(db: RelationalStore) {
   await run(db, "INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, 0)");
   for (const project of ['project', 'other']) await run(db, 'INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES (?, ?, 0)', project, project);
-  await run(db, `INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, title)
-    VALUES ('project', 's1', 'machine', 'token', 1, 1, 'cobalt session')`);
+  await run(db, `INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, title, holds_content)
+    VALUES ('project', 's1', 'machine', 'token', 1, 1, 'cobalt session', 1)`);
 }
 
 /** Every page of one search, followed by its cursor until none follows. */

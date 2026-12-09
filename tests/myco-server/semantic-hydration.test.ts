@@ -40,10 +40,10 @@ function semantic(matches: VectorHit[]): SemanticSearch {
 
 async function seed(db: RelationalStore): Promise<VectorHit[]> {
   await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('agent','a','built-in',1,0)").run();
-  await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,title,summary,started_at,ended_at)
-    VALUES('proj_1','session','machine','token',1,1,'Session title','Summary',10,20),
-    ('proj_1','tombstone','machine','token',1,1,'Deleted','Still summarized',10,20),
-    ('proj_2','session','machine','token',1,1,'Other','Other summary',10,20)`).run();
+  await db.prepare(`INSERT INTO sessions(holds_content, project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,title,summary,started_at,ended_at)
+    VALUES(1, 'proj_1','session','machine','token',1,1,'Session title','Summary',10,20),
+    (1, 'proj_1','tombstone','machine','token',1,1,'Deleted','Still summarized',10,20),
+    (1, 'proj_2','session','machine','token',1,1,'Other','Other summary',10,20)`).run();
   await db.prepare(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<5000)
     INSERT INTO spores(project_id,id,agent_id,session_id,prompt_id,content,context,observation_type,created_at)
     SELECT 'proj_1',printf('spore-%04d',x),'agent','session','prompt',?, 'Context','gotcha',1000+x FROM n`).bind(BODY).run();

@@ -20,9 +20,9 @@ import {
 
 function seedSessions(sqlite: import('bun:sqlite').Database) {
   sqlite.run(`INSERT OR REPLACE INTO projects (project_id, name, created_at) VALUES ('proj_1','One',1), ('proj_2','Two',2)`);
-  sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
-              VALUES ('proj_1','s1','m1','tok_1',1,10), ('proj_1','s2','m1','tok_2',2,30), ('proj_1','s3','m2','tok_1',3,20),
-                     ('proj_2','other','m9','tok_9',5,99)`);
+  sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
+              VALUES (1, 'proj_1','s1','m1','tok_1',1,10), (1, 'proj_1','s2','m1','tok_2',2,30), (1, 'proj_1','s3','m2','tok_1',3,20),
+                     (1, 'proj_2','other','m9','tok_9',5,99)`);
   sqlite.run(`UPDATE sessions SET agent = 'claude-code', branch = 'main', started_at = first_received_at, origin_path = '/repo' WHERE project_id = 'proj_1'`);
 }
 
@@ -114,8 +114,8 @@ describe('read/sessions', () => {
     const { db, sqlite } = sqliteEnv();
     seedSessions(sqlite);
     sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_3','Only deleted',3), ('proj_4','Empty',4)`);
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
-                VALUES ('proj_1','s9','m1','tok_1',9,200), ('proj_3','gone','m1','tok_1',6,300)`);
+    sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
+                VALUES (1, 'proj_1','s9','m1','tok_1',9,200), (1, 'proj_3','gone','m1','tok_1',6,300)`);
     sqlite.run(`INSERT INTO session_tombstones (project_id, session_id, reason, created_at, created_by) VALUES ('proj_1','s9',NULL,400,'mem_1'), ('proj_3','gone',NULL,400,'mem_1')`);
     const rows = await listProjects(db);
     expect(rows.map((p) => [p.projectId, p.sessionCount, p.lastActivityAt])).toEqual([
@@ -264,8 +264,8 @@ describe('paging is stable under live capture', () => {
   it('returns every session even when one receives events between pages', async () => {
     const { db, sqlite } = sqliteEnv();
     for (let i = 1; i <= 6; i++) {
-      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
-                  VALUES ('proj_1','s${i}','m','t',${i},${i})`);
+      sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
+                  VALUES (1, 'proj_1','s${i}','m','t',${i},${i})`);
     }
     const first = await listSessions(db, { projectId: 'proj_1' }, { limit: 3 });
     // The oldest-started session becomes the most recently active mid-page, the way a live

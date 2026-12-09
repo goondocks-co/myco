@@ -18,7 +18,7 @@ export function searchFixture(projects: readonly string[] = ['search-a', 'search
     f.sqlite.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).run(...Object.values(row));
   insert('agents', { id: 'search-agent', name: 'search', source: 'built-in', enabled: 1, created_at: 1 });
   const session = (id: string, over: Row = {}, project = projects[0]!) =>
-    insert('sessions', { project_id: project, session_id: id, machine_id: 'm', created_by_token_id: 't', first_received_at: 1000, last_received_at: 1000, ...over });
+    insert('sessions', { project_id: project, session_id: id, machine_id: 'm', created_by_token_id: 't', first_received_at: 1000, last_received_at: 1000, holds_content: 1, ...over });
   /** Every Project holds an untitled session `ps`, the one a plan belongs to unless it names another. */
   for (const project of projects) {
     insert('projects', { project_id: project, name: project, created_at: 1 });

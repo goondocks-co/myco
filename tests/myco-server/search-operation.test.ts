@@ -15,6 +15,7 @@ describe('a word search', () => {
   it('finds every kind with its retrieve hint, keeps another Project out, and never counts its matches', async () => {
     const f = fixture();
     f.session('s1', { title: 'cobalt session' });
+    f.session('empty', { title: 'cobalt empty session', holds_content: 0 });
     f.spore('sp1', 'cobalt NOT NEAR released in 1.4', { agent_line: 'cobalt cache eviction', created_at: 1000 });
     f.plan('pl1', 'cobalt cache plan body', { created_at: 5000 });
     f.card('s1', 't1', 'cobalt cache card text', { created_at: 9000 });

@@ -130,8 +130,8 @@ test('late session pages seek past the newer prefix including timestamp ties', a
   for (const size of [1000, 4000]) {
     await measured.db
       .prepare(
-        `${seq} INSERT OR IGNORE INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at)
-      SELECT 'sessions',printf('s-%06d',x),'m','token',x/3,x,x/3 FROM n`,
+        `${seq} INSERT OR IGNORE INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,holds_content)
+      SELECT 'sessions',printf('s-%06d',x),'m','token',x/3,x,x/3,1 FROM n`,
       )
       .bind(size)
       .run();

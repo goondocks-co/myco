@@ -12,7 +12,7 @@ export const presentedStartedAt = (prefix = ''): string => `COALESCE(${prefix}oc
 /** The instant a session is shown as having ended; NULL while it is open. */
 export const presentedEndedAt = (prefix = ''): string => `COALESCE(${prefix}occurred_ended_at, ${prefix}ended_at)`;
 
-/** What a session is ordered by. Spelled flat so `idx_sessions_occurred` covers it: a nested COALESCE plans as a sort. */
+/** What a session is ordered by. The expression indexes match the flat COALESCE. */
 export const occurredAt = (prefix = ''): string => `COALESCE(${prefix}occurred_started_at, ${prefix}started_at, ${prefix}first_received_at)`;
 
 /** Whether a session reads as running or finished, from the end it is shown with. Stored search metadata keeps this form; every read that shows a session's state uses `presentedLiveStatus`. */

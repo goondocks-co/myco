@@ -81,9 +81,10 @@ export const sessionActivity: ParityScenario = {
     }
     const rows = await list();
     expect(rows.find((row: any) => row.sessionId === `fast-three-hours-${now}`).liveUntil).toBeLessThanOrEqual(rows.find((row: any) => row.sessionId === `older-member-${now}`).liveUntil);
-    const empty = `empty-${now}`;
-    await event(target, empty, 'session.start', { agent: 'codex' });
-    await event(target, empty, 'session.end', {});
-    expect((await list()).find((row: any) => row.sessionId === empty)).toMatchObject({ live: false });
+    const ended = `ended-${now}`;
+    await event(target, ended, 'session.start', { agent: 'codex' });
+    await event(target, ended, 'response', { responseId: crypto.randomUUID(), text: 'Finished work' });
+    await event(target, ended, 'session.end', {});
+    expect((await list()).find((row: any) => row.sessionId === ended)).toMatchObject({ live: false });
   },
 };

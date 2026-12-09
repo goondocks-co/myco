@@ -48,8 +48,8 @@ async function setup(db: RelationalStore) {
   await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('agent','agent','built-in',1,1)").run();
   for (const project of PROJECTS) {
     await db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,1)').bind(project, project).run();
-    await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,title)
-      VALUES(?,'s1','m','t',1,1,'codex','main','cobalt session')`).bind(project).run();
+    await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,title,holds_content)
+      VALUES(?,'s1','m','t',1,1,'codex','main','cobalt session',1)`).bind(project).run();
     await db.prepare(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at)
       VALUES(?,'rare','s1','e','m','plan','cobalt plan zqxrare','h','active',1000,1000,'t',1)`).bind(project).run();
   }
@@ -61,8 +61,8 @@ async function grow(db: RelationalStore, from: number, to: number) {
     SELECT 'proj_0','sp-'||i,'agent','s1','gotcha','active','cobalt body '||i,CASE WHEN i%3=0 THEN 'cobalt line' END,1000000+i*1000 FROM n`);
   await eachUnit(db, from, to, `INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at)
     SELECT 'proj_0','pl-'||i,'s1','e-'||i,'m','plan','cobalt plan '||i,'h','active',1000000+i*1000,1,'t',1 FROM n`);
-  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,title)
-    SELECT 'proj_0','other-'||i,'m','t',1000000+i*1000,1,'codex','main','cobalt session '||i FROM n`);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,title,holds_content)
+    SELECT 'proj_0','other-'||i,'m','t',1000000+i*1000,1,'codex','main','cobalt session '||i,1 FROM n`);
   await eachUnit(db, from, to, `INSERT INTO turn_cards(project_id,session_id,turn_key,state,card,created_at)
     SELECT 'proj_0','s1','t-'||i,'carded','cobalt turn '||i,1000000+i*1000 FROM n`);
 }

@@ -20,8 +20,8 @@ async function harness() {
   sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_3', 'c', 0)`);
   sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, ?)`, [NOW]);
   const session = (project: string, id: string, at: number, agent: string | null = 'claude-code') =>
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at)
-                VALUES (?, ?, 'm1', 'tok_1', ?, ?, ?, ?)`, [project, id, at, at, agent, at]);
+    sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at)
+                VALUES (1, ?, ?, 'm1', 'tok_1', ?, ?, ?, ?)`, [project, id, at, at, agent, at]);
   const spore = (project: string, id: string, at: number, type = 'gotcha') =>
     sqlite.run(`INSERT INTO spores (project_id, id, agent_id, observation_type, status, content, created_at) VALUES (?, ?, 'agent_1', ?, 'active', ?, ?)`, [project, id, type, `body of ${id}`, at]);
   const plan = (project: string, key: string, at: number, status = 'active') =>
@@ -250,8 +250,8 @@ describe('an activity window: the sessions active in it, however long ago they s
     const h = await harness();
     /** A session that started at `start`, last received an event at `last`, and ended at `end` when it has. */
     const ran = (project: string, id: string, start: number, last: number, end: number | null = null) =>
-      h.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at, ended_at)
-                    VALUES (?, ?, 'm1', 'tok_1', ?, ?, 'claude-code', ?, ?)`, [project, id, start, last, start, end]);
+      h.sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at, ended_at)
+                    VALUES (1, ?, ?, 'm1', 'tok_1', ?, ?, 'claude-code', ?, ?)`, [project, id, start, last, start, end]);
     const ids = async (path: string) => {
       const { status, body } = await h.get(path);
       expect({ path, status }).toEqual({ path, status: 200 });
