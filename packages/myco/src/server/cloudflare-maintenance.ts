@@ -118,6 +118,9 @@ export function cloudflareMaintenanceLine(state: MaintenanceState, record?: Depl
     || (local.stage === 'rollback-serving' && state.schema === local.start)) {
     return `${owned} The Deployment refuses writes until the claim is released. ${cloudflareClaimExit(local, state.schema, evidence?.restore)}`;
   }
+  if (state.schema === local.start && !closedCloudflareUpdate(local)) {
+    return `${owned} Run ${CLOUDFLARE_UPDATE_COMMAND}. To give up this update and release the claim instead, run ${CLOUDFLARE_ROLLBACK_COMMAND}.`;
+  }
   return `${owned} Run ${CLOUDFLARE_UPDATE_COMMAND}.`;
 }
 

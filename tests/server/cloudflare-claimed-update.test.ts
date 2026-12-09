@@ -38,7 +38,7 @@ function rig() {
   let snapshot: Uint8Array | undefined;
   const log: string[] = [];
   const lines: string[] = [];
-  const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, lostOwner: false,
+  const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, triggersReply: false, lostOwner: false,
     oldWorker: false, undeclared: false, migrationFailed: false, beforeProbe: undefined as Response | undefined,
     afterProbes: [] as Response[] };
   let probes = 0;
@@ -119,7 +119,10 @@ function rig() {
       return okay();
     }
     if (product === 'rollback') { active = action!; log.push('rollback'); return okay(); }
-    if (product === 'triggers') { log.push('triggers'); return okay(); }
+    if (product === 'triggers') {
+      if (faults.triggersReply) { faults.triggersReply = false; return failed('triggers reply lost'); }
+      log.push('triggers'); return okay();
+    }
     if (product === 'r2') return okay();
     if (product === 'vectorize' && action === 'get') return json({ config: { dimensions: 1536, metric: 'cosine' } });
     if (product === 'vectorize' && action === 'list-metadata-index') {
@@ -237,7 +240,7 @@ it('reports the active backup export and resumes the same candidate once its clo
 it('resumes a lost claim and bookmark answer, a partial migration, and a lost activation response with one candidate and durable point', async () => {
   const f = rig();
   try {
-    Object.assign(f.faults, { claimReply: true, bookmarkReply: true, partialApply: true, activationReply: true });
+    Object.assign(f.faults, { claimReply: true, bookmarkReply: true, partialApply: true, activationReply: true, triggersReply: true });
     await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('bookmark is required');
     const foreignHome = allocateOwnedFixture('myco-foreign-update-');
     const { updateReceipts: _receipts, ...copied } = readDeploymentRecord(f.home)!;
@@ -250,16 +253,23 @@ it('resumes a lost claim and bookmark answer, a partial migration, and a lost ac
     expect(f.schema()).toBe(START + 1);
     await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('activation reply lost');
     expect(f.claim()).toBeDefined();
-    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('triggers reply lost');
+    expect(f.claim()).toBeUndefined();
+
+    // A database restore to a moment before the release brings the claim back at the target schema: once while this
+    // update's last step is still owed, and once after it completed. Update releases it both times.
+    const point = f.atPoint();
+    const held = f.claim(point)!;
+    point.close();
+    for (const ending of ['owed', 'completed']) {
+      f.db.run('INSERT INTO schema_meta(key,value) VALUES(?,?)', [MAINTENANCE_CLAIM_KEY, held]);
+      expect((await cloudflareDeploymentStatus(f.options))?.maintenance, ending).toContain('Run myco server update --target cloudflare.');
+      await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+      expect(f.claim(), ending).toBeUndefined();
+    }
     expect(readDeploymentRecord(f.home)?.schemaUpdates?.map(point => point.bookmark)).toEqual([POINT]);
     expect(f.log).toEqual(['upload', 'claim taken', 'bookmark requested', 'bookmark requested', 'migration sent', 'migration sent',
-      'activate', `release at ${TARGET} with ${CANDIDATE}`, 'triggers']);
-
-    const point = f.atPoint();
-    try { f.db.run('INSERT INTO schema_meta(key,value) VALUES(?,?)', [MAINTENANCE_CLAIM_KEY, f.claim(point)!]); }
-    finally { point.close(); }
-    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
-    expect(f.claim()).toBeUndefined();
+      'activate', `release at ${TARGET} with ${CANDIDATE}`, `release at ${TARGET} with ${CANDIDATE}`, 'triggers', `release at ${TARGET} with ${CANDIDATE}`]);
     f.restore();
     expect(f.claim()).toBeDefined();
     await expect(rollbackCloudflareDeployment(f.options)).resolves.toEqual({ versionId: OLD });

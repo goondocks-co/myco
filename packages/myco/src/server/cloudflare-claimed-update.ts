@@ -73,7 +73,7 @@ export function requireCloudflareUpdateState(record: DeploymentRecord, receipt: 
   const afterMigration = ['schema-ready', 'activating', 'serving', 'released'].includes(receipt.stage);
   const expectedStamp = afterMigration ? receipt.target : beforeMigration ? receipt.start : null;
   if ((!mayLackClaim && state.claim === null)
-    || ((receipt.stage === 'prepared' || receipt.stage === 'uploaded' || receipt.unfenced || receipt.stage === 'released') && state.claim !== null)
+    || ((receipt.stage === 'prepared' || receipt.stage === 'uploaded' || receipt.unfenced) && state.claim !== null)
     || (expectedStamp !== null && state.schema !== expectedStamp)
     || state.schema < receipt.start || state.schema > receipt.target
     || (receipt.stage !== 'prepared' && receipt.candidate === undefined)) {
@@ -110,7 +110,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   options.reportCandidate(candidate);
   if (receipt.stage === 'uploaded' || receipt.stage === 'claim-sent') {
     if (state.claim === null) {
-      if (receipt.predecessorFenced !== true && receipt.preClaimProbe !== true) {
+      if (receipt.predecessorFenced !== true) {
         const reading = await cloudflareFenceReading(record.url, options.fetchImpl);
         if (reading.kind !== 'normal') throw new CloudflareMaintenanceRefused(cloudflareFenceProbeFailure(reading.description));
         checkpoint({ stage: 'claim-sent', preClaimProbe: true });
@@ -191,10 +191,9 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
     });
     requireCloudflareUpdateDatabase(after, record, receipt);
     if (after.claim !== null && after.claim.owner !== receipt.owner) refuseCloudflareClaim(after, 'update');
-    if (receipt.stage === 'serving') {
-      if (after.claim !== null) await releaseCloudflareClaim(bound, receipt, { schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND });
-      checkpoint({ stage: 'released' });
-    } else if (after.claim !== null) refuseCloudflareClaim(after, 'update', record);
+    // A database restore to a moment before the release brings this update's claim back; the candidate is proven serving, so it is released again.
+    if (after.claim !== null) await releaseCloudflareClaim(bound, receipt, { schema: receipt.target, next: CLOUDFLARE_UPDATE_COMMAND });
+    if (receipt.stage === 'serving') checkpoint({ stage: 'released' });
   }
   await worker.triggers();
   checkpoint({ stage: 'completed' });

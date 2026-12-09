@@ -413,8 +413,8 @@ export function cloudflareUpdateLines(summary: CloudflareUpdateSummary): string[
     lines.push(`  Pre-update serving version: ${summary.servingBefore.versionId ?? 'unproved'}${summary.servingBefore.error === undefined ? '' : ` (${summary.servingBefore.error})`}.`);
     if (summary.servingBefore.versionId === null) lines.push('No earlier serving version was proved; rollback requires myco server rollback --target cloudflare --version <id>.');
   }
+  if (summary.schemaStop !== undefined) lines.push(...schemaStopLines(summary.schemaStop.stop, summary.schemaStop.worker, undefined, summary.claimStop !== undefined));
   if (summary.claimStop !== undefined) lines.push(summary.claimStop);
-  else if (summary.schemaStop !== undefined) lines.push(...schemaStopLines(summary.schemaStop.stop, summary.schemaStop.worker));
   if (summary.workerStop !== undefined) {
     lines.push(summary.workerStop.message);
   }
@@ -552,7 +552,7 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
     const uploads = new CloudflareUploads(options);
     const uploader = new CloudflareWorkerUpdate(workerOptions);
     const upload = async (prepared: DeploymentRecord) => {
-      await ensureVectorIndex({ ...bare, vectorIndexName: resources.vectorIndexName });
+      await ensureVectorIndex({ ...bare, vectorIndexName: resources.vectorIndexName, report: options.report });
       await ensureBucket({ ...bare, bucketName: resources.recoveryBucketName });
       summary.upload = 'attempted; outcome unknown';
       const uploaded = await uploads.upload(prepared, () => uploader.upload());
@@ -631,8 +631,12 @@ export const updateCloudflareDeployment = lifecycleOperation('update', async (op
       const database = { ...bareCommand(options), databaseName: record.databaseName };
       const live = await readCloudflareMaintenance(database).catch(() => undefined);
       if (live?.claim?.owner === stopped.owner) {
+        const exit = cloudflareClaimExit(stopped, live.schema, cloudflareClaimRestore(database, record, stopped));
+        const reason = summary.schemaStop?.stop.reason;
+        const resumes = reason === 'overloaded' || reason === 'out_of_time';
         const next = live.schema === stopped.target ? `Run ${CLOUDFLARE_UPDATE_COMMAND}.`
-          : cloudflareClaimExit(stopped, live.schema, cloudflareClaimRestore(database, record, stopped));
+          : resumes ? `To carry on${reason === 'overloaded' ? ', wait a few minutes for D1\'s load to settle, then' : ','} run ${CLOUDFLARE_UPDATE_COMMAND}. To give up this update instead: ${exit}`
+            : exit;
         summary.claimStop = `The Deployment refuses writes until the maintenance claim is released. D1 is at schema ${live.schema}. ${next}`;
       } else if (live === undefined) {
         summary.claimStop = `The maintenance claim may still hold. Run ${CLOUDFLARE_STATUS_COMMAND} to read the live schema and recovery advice.`;
