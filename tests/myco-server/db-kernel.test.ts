@@ -124,6 +124,7 @@ it('counts numbered slots, ignores quoted/comment tokens and validates bindings 
   expect(() => Reflect.apply(reused.bind, undefined, [NaN])).toThrow('finite numbers');
   expect(() => read({ name: 'kernelTest.overflow', sql: 'SELECT ?101' })).toThrow('maximum is 100');
   expect(() => read({ name: 'kernelTest.zero', sql: 'SELECT ?0' })).toThrow('positive');
+  expect(() => read({ name: 'kernelTest.own', sql: 'SELECT 1 FROM t c WHERE EXISTS (SELECT 1 FROM u c WHERE c.id = c.id)' })).toThrow('c.id with itself');
   expect(() => read({ name: 'kernelTest.bytes', sql: `SELECT '${'é'.repeat(MAX_SQL_BYTES / 2)}'` })).toThrow('UTF-8 bytes');
   expect(() => read({ name: 'kernelTest.rows', sql: 'SELECT 1' })).toThrow('duplicate statement name');
 });
