@@ -25,6 +25,9 @@ export function checkStatement(sql: string): number {
   if (size > MAX_SQL_BYTES) throw new Error(`statement has ${size} UTF-8 bytes; maximum is ${MAX_SQL_BYTES}`);
   const slots = bindSlots(sql);
   if (slots > MAX_BIND_SLOTS) throw new Error(`statement uses slot ${slots}; maximum is ${MAX_BIND_SLOTS}`);
+  // Always true for a present value: it means an inner alias hid the outer row the comparison was written for.
+  const own = /\b(\w+)\.(\w+)\s*=\s*\1\.\2\b/.exec(sql);
+  if (own !== null) throw new Error(`statement compares ${own[1]}.${own[2]} with itself`);
   return slots;
 }
 

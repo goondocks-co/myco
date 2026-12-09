@@ -57,7 +57,8 @@ const statementName = (table: string) => table.replace(/_([a-z])/g, (_, letter: 
 const childDeletes = RUN_RETIREMENT_ORDER.map((table) => write<[project: string, runs: string, limit: number], { gone: number }>({ name: `runs.retire.${statementName(table)}`, sql:
   `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE project_id = ?1 AND run_id IN (${marked}) LIMIT ?3) RETURNING 1 AS gone` }));
 
-const noChild = (run: string) => RUN_RETIREMENT_ORDER.map((table) => `NOT EXISTS (SELECT 1 FROM ${table} c WHERE c.project_id = ?1 AND c.run_id = ${run})`).join(' AND ');
+/** The child's own alias must differ from every alias `run` may name, or the comparison reads the child against itself. */
+const noChild = (run: string) => RUN_RETIREMENT_ORDER.map((table) => `NOT EXISTS (SELECT 1 FROM ${table} child WHERE child.project_id = ?1 AND child.run_id = ${run})`).join(' AND ');
 const evidenceGone = read<[project: string, runs: string], { id: string }>({ name: 'runs.retireEvidenceGone', sql:
   `SELECT m.run_id AS id FROM (${marked}) m WHERE ${noChild('m.run_id')}` });
 
