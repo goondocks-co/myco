@@ -2,7 +2,7 @@ import { binaryOrder } from '../../read/scope.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { occurredAt } from '../session-dates.js';
 import { notTombstonedSql } from '../session-read-model.js';
-import { firstPromptSql } from '../sessions/browse.js';
+import { firstPromptSql, labelFallbackSql } from '../sessions/browse.js';
 import { read, readSet } from '../index.js';
 
 /** The edges a session stands in: a child it launched, a session continuing its conversation, and the one it continues. */
@@ -13,11 +13,13 @@ export type SessionEdgeType = 'child_session' | 'continuation';
 export interface SessionEdgeRow {
   type: SessionEdgeType; edge: SessionEdge; id: string; at: number;
   related: string | null; title: string | null; first_prompt: string | null; agent: string | null; reason: string | null;
+  /** `labelFallbackSql`'s JSON for the related session; null for a titled one. */
+  label_fallback: string | null;
 }
 
 const columns = (type: SessionEdgeType, edge: SessionEdge, related: string, at: string, reason: string) =>
   `'${type}' AS type,'${edge}' AS edge,'${edge}:' || ${related} AS id,${at} AS at,r.session_id AS related,r.title AS title,
-    ${firstPromptSql('r')} AS first_prompt,r.agent AS agent,${reason} AS reason`;
+    ${firstPromptSql('r')} AS first_prompt,r.agent AS agent,${reason} AS reason,${labelFallbackSql('r')} AS label_fallback`;
 
 type EdgeRequest = { projectId: string; sessionId: string; type?: SessionEdgeType; after: { at: number; id: string } | null; limit: number };
 const childPages = (edge: 'child' | 'continued_by') => {

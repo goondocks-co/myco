@@ -37,6 +37,7 @@ import { parseCard } from '../../packages/myco-server/ui/src/features/sessions/c
 import { memberFilter, startedWords, windowBounds } from '../../packages/myco-server/ui/src/features/sessions/words';
 import { rawIdsIn } from '../helpers/raw-ids';
 import { containmentWords } from '../../packages/myco-server/ui/src/features/sessions/Outcomes';
+import { LINEAGE_SIBLINGS_SHOWN } from '../../packages/myco-server/ui/src/features/sessions/Lineage';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -78,7 +79,7 @@ const session = (over: Record<string, unknown> = {}) => withLiveUntil({
   title: null, summary: null, titledAt: null, label: 's1', promptCount: 2, toolCallCount: 3, activityBuckets: [1, 0, 0, 0, 0, 0, 0, 1],
   ...over,
 });
-const withLiveUntil = <T extends { endedAt: unknown; lastReceivedAt: unknown }>(row: T) => ({ liveUntil: row.endedAt === null ? (row.lastReceivedAt as number) + IDLE_CLOSE : null, ...row });
+const withLiveUntil = <T extends { endedAt: unknown; lastReceivedAt: unknown }>(row: T) => ({ liveUntil: row.endedAt === null ? (row.lastReceivedAt as number) + IDLE_CLOSE : null, lastActiveAt: row.lastReceivedAt, ...row });
 const page = (rows: unknown[], cursor: string | null = null) => Response.json({ rows, cursor });
 const counts = { prompts: 1, userPrompts: 1, mycoCalls: 0, toolCalls: 3, failedTools: 0, responses: 1, plans: 0, attachments: 2 };
 const NO_OUTCOME = { runs: [], spores: { total: 0, items: [] } };
@@ -383,15 +384,15 @@ describe('the session reading page', () => {
 
   const edge = (parentId: string, childId: string, kind: 'launched' | 'continuation' = 'launched', reason: string | null = null) => ({ parentId, childId, kind, reason });
   const lineageNode = (sessionId: string, depth: number, over: Record<string, unknown> = {}) => ({
-    sessionId, captured: true, label: `Session ${sessionId}`, agent: 'codex', startedAt: NOW - 2 * HOUR + depth * MINUTE, endedAt: NOW - HOUR, depth, placedUnder: null, current: false, ...over,
+    sessionId, captured: true, label: `Session ${sessionId}`, agent: 'codex', startedAt: NOW - 2 * HOUR + depth * MINUTE, endedAt: NOW - HOUR, lastActiveAt: NOW - HOUR, depth, placedUnder: null, current: false, ...over,
   });
   /** The fixture session launched by a coordinator and launching a reviewer, whose fixer continues in a later session. */
   const LINEAGE = {
     nodes: [
-      lineageNode('coordinator', 0, { label: 'Release checks coordinated', agent: 'claude-code', endedAt: null }),
+      lineageNode('coordinator', 0, { label: 'Release checks coordinated', agent: 'claude-code', endedAt: null, lastActiveAt: NOW - MINUTE }),
       lineageNode('s1', 1, { label: 'Flaky test port collision fixed', current: true, placedUnder: edge('coordinator', 's1') }),
       lineageNode('reviewer', 2, { label: 'Port allocation reviewed', placedUnder: edge('s1', 'reviewer') }),
-      lineageNode('continued', 2, { label: 'Port fix continued', placedUnder: edge('s1', 'continued', 'continuation', 'compact continuation') }),
+      lineageNode('continued', 2, { label: 'Port fix continued', endedAt: null, placedUnder: edge('s1', 'continued', 'continuation', 'compact continuation') }),
     ],
     edges: [edge('coordinator', 's1'), edge('s1', 'reviewer'), edge('s1', 'continued', 'continuation', 'compact continuation')],
     truncated: false,
@@ -545,12 +546,13 @@ describe('the session reading page', () => {
       await waitFor(() => expect(copied).toEqual([line]));
       expect(facts.textContent).not.toContain('claude --resume');
       cleanup();
-      server(routes({ '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', liveUntil: null }, { resume: null }) }));
+      server(routes({ '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', lastActiveAt: NOW - HOUR }, { resume: null }) }));
       mount('/p/x/sessions/s1?about=1');
       await screen.findByRole('button', { name: 'Copy session id' });
       expect(screen.queryByRole('button', { name: 'Copy resume command' })).toBeNull();
-      // No end was sent, and the server says it is not live: it went quiet.
+      // No end was sent and nothing recorded for an hour: it went quiet, and the header says so instead of Live.
       expect(document.querySelector('[data-facts]')!.textContent).toContain('Went quietLast heard');
+      expect(document.querySelector('[data-session-state="quiet"]')!.textContent).toMatch(/^Last active \d\d:\d\d · no end reported$/);
     } finally {
       if (clipboard === undefined) Reflect.deleteProperty(navigator, 'clipboard'); else Object.defineProperty(navigator, 'clipboard', clipboard);
     }
@@ -600,8 +602,11 @@ describe('the session reading page', () => {
       expect.stringContaining('Port allocation reviewed'),
       expect.stringContaining('Port fix continued'),
     ]);
-    expect(lanes[3]!.textContent).toContain('Continues its parent (compact continuation)');
-    expect(lanes[0]!.textContent).toContain('no end recorded');
+    expect(lanes[3]!.textContent).toContain('Continues Flaky test port collision fixed (compact continuation)');
+    expect(lanes[1]!.textContent).toContain('Launched by Release checks coordinated');
+    // Open sessions by the shared Live rule: recent activity reads Live, older reads as the fact Myco has.
+    expect(lanes[0]!.textContent).toContain('– Live');
+    expect(lanes[3]!.textContent).toMatch(/Last active \d\d:\d\d · no end reported/);
     const current = lineage.querySelector('[aria-current="true"]')!;
     expect(current.textContent).toContain('This session');
     expect(within(current as HTMLElement).queryByRole('link')).toBeNull();
@@ -643,6 +648,13 @@ describe('the session reading page', () => {
     const cut = await screen.findByRole('dialog', { name: 'About this session' });
     expect(await within(cut).findByRole('link', { name: 'Not all counted' })).toBeTruthy();
     expect(within(cut).getByRole('link', { name: 'Session r' })).toBeTruthy();
+    // On the Lineage tab the siblings past the first few fold behind Show all; the session itself always shows.
+    cleanup();
+    mount('/p/x/sessions/s1?tab=lineage');
+    const folded = await screen.findByRole('list', { name: 'Lineage' });
+    expect([within(folded).getAllByRole('listitem').length, folded.querySelector('[aria-current="true"]') !== null]).toEqual([LINEAGE_SIBLINGS_SHOWN + 2, true]);
+    fireEvent.click(screen.getByRole('button', { name: `Show all ${boundary.nodes.length} sessions` }));
+    expect(within(folded).getAllByRole('listitem')).toHaveLength(boundary.nodes.length);
   });
 
   it('shows a failed family read with a retry whether or not the session names a parent, and keeps loaded facts through a failed refresh', async () => {

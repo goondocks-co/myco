@@ -11,6 +11,8 @@ export interface SessionRow {
   createdByTokenId: string;
   firstReceivedAt: number;
   lastReceivedAt: number;
+  /** The session's last recorded activity: when its newest event happened, bounded by its receipt. */
+  lastActiveAt: number;
   /** Committed document changes after capture was received; absent on older Deployments. */
   publishedRevision?: number;
   agent: string | null;
@@ -812,6 +814,8 @@ export interface LineageNode {
   agent: string | null;
   startedAt: number | null;
   endedAt: number | null;
+  /** The session's last recorded activity; null for a session not captured here. */
+  lastActiveAt: number | null;
   /** Generations below its root. */
   depth: number;
   /** The edge it is placed under; null for a root. */

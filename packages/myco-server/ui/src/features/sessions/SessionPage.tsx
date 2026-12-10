@@ -19,7 +19,8 @@ import { sessionHeading, UNTITLED_SESSION_LABEL } from '../../lib/session-text';
 import { NotFound } from '../../pages/NotFound';
 import { projectPath } from '../../routes/nav';
 import { PageScope } from '../../routes/scope';
-import { isLive } from '../today/timeline';
+import { isLive, sessionState } from '../../lib/session-state';
+import { SessionStateMark } from './SessionStateMark';
 import { dayHeading } from '../today/words';
 import { SessionAbout } from './About';
 import { Conversation, TURN_FILTER_KEY, TURN_ORDER_KEY } from './Conversation';
@@ -162,12 +163,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
               )}
             </h1>
             <p className="flex flex-wrap items-center gap-x-s2 gap-y-s1 t-small text-muted">
-              {live && (
-                <StatusChip tone="ok">
-                  <span aria-hidden className="size-s2 rounded-pill bg-ok motion-safe:animate-pulse" />
-                  Live
-                </StatusChip>
-              )}
+              <SessionStateMark state={sessionState(session, now)} now={now} />
               <span className="font-medium text-ink-2">{name}</span>
               <Sep />
               <span>{agentName(session.agent)}</span>

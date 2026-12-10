@@ -4,7 +4,7 @@ import type { RelationalStore as lineage_import_RelationalStore } from "../../co
 import { lineageChildIds, lineageSessionRows, type LineageSessionRow } from "../../db/sessions/lineage.js";
 import { inListChunks as lineage_import_inListChunks } from "../scope.js";
 import type { ReadScope as lineage_import_ReadScope } from "../scope.js";
-import { sessions_sessionLabel } from './sessions.js';
+import { sessions_labelFallback, sessions_sessionLabel } from './sessions.js';
 
 /** The most generations the walk climbs above the session, and descends below the root it reached. */
 const lineage_LINEAGE_MAX_DEPTH = 8;
@@ -40,6 +40,8 @@ interface lineage_LineageNode {
   agent: string | null;
   startedAt: number | null;
   endedAt: number | null;
+  /** The session's last recorded activity; null for a session not captured here. */
+  lastActiveAt: number | null;
   /** Generations below the root it is placed under. */
   depth: number;
   /** The edge it is placed under; null for a root. A session with two parents in the lineage is placed under the one nearer a root and keeps both edges. */
@@ -161,10 +163,10 @@ function lineage_placed(rows: ReadonlyMap<string, lineage_Row>, uncaptured: Read
   const node = (id: string, depth: number, placedUnder: lineage_LineageEdge | null): lineage_LineageNode => {
     const row = rows.get(id);
     return row === undefined
-      ? { sessionId: id, captured: false, label: null, agent: null, startedAt: null, endedAt: null, depth, placedUnder, current: false }
+      ? { sessionId: id, captured: false, label: null, agent: null, startedAt: null, endedAt: null, lastActiveAt: null, depth, placedUnder, current: false }
       : {
-        sessionId: id, captured: true, label: sessions_sessionLabel(row.title, row.first_prompt, row.agent), agent: row.agent,
-        startedAt: row.started_at, endedAt: row.ended_at, depth, placedUnder, current: id === sessionId,
+        sessionId: id, captured: true, label: sessions_sessionLabel(row.title, row.first_prompt, row.agent, sessions_labelFallback(row.label_fallback)), agent: row.agent,
+        startedAt: row.started_at, endedAt: row.ended_at, lastActiveAt: row.activity_at, depth, placedUnder, current: id === sessionId,
       };
   };
   const childEdges = new Map<string, lineage_LineageEdge[]>();

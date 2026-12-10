@@ -57,7 +57,9 @@ it('lists disagreeing key reports without presenting either as the selected pare
   ).toBeTruthy();
   expect(screen.getByText(/reported by First key/)).toBeTruthy();
   expect(
-    screen.getByText(/worker: reported parent Other Project lead · reported by Second key/),
+    screen.getByText(/worker: reported parent another agent · reported by Second key/),
   ).toBeTruthy();
+  // A launcher in another Project is never named in a launch, whoever reads.
+  expect(screen.queryByText(/reported parent Other Project lead/)).toBeNull();
   expect(screen.queryByText(/Child of/)).toBeNull();
 });

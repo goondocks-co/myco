@@ -2,7 +2,7 @@ import type { ProjectSet } from './scope.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { telemetryLineageEdges, telemetryLineageSessions } from '../db/sessions/telemetry-lineage.js';
 import type { lineage_SessionLineage } from './catalog/lineage.js';
-import { sessions_sessionLabel } from './catalog/sessions.js';
+import { sessions_labelFallback, sessions_sessionLabel } from './catalog/sessions.js';
 
 type Node = lineage_SessionLineage['nodes'][number];
 type Edge = lineage_SessionLineage['edges'][number];
@@ -64,6 +64,7 @@ export async function extendTelemetryLineage(
         agent: null,
         startedAt: null,
         endedAt: null,
+        lastActiveAt: null,
         depth: 0,
         placedUnder: null,
         current: false,
@@ -79,10 +80,11 @@ export async function extendTelemetryLineage(
         sessionId: row.sessionId,
         ...(row.projectId === projectId ? {} : { projectId: row.projectId }),
         captured: true,
-        label: sessions_sessionLabel(row.label, row.firstPrompt, row.agent),
+        label: sessions_sessionLabel(row.label, row.firstPrompt, row.agent, sessions_labelFallback(row.labelFallback)),
         agent: row.agent,
         startedAt: row.startedAt,
         endedAt: row.endedAt,
+        lastActiveAt: row.lastActiveAt,
         depth: 0,
         placedUnder: null,
         current: false,

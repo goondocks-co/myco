@@ -182,7 +182,8 @@ describe('a project\'s name', () => {
     const { get, session, sqlite } = await harness();
     session('proj_1', 's_t', NOW + 1, { agent: 'claude-code' });
     session('proj_1', 'abcdef12-unnamed', NOW + 3);
-    sqlite.run(`UPDATE sessions SET launch_parent_session_id = 's_t' WHERE session_id = 'abcdef12-unnamed'`);
+    session('proj_1', 's_orphan', NOW + 4);
+    sqlite.run(`UPDATE sessions SET launch_parent_session_id = CASE session_id WHEN 's_orphan' THEN 's_gone' ELSE 's_t' END WHERE session_id IN ('abcdef12-unnamed','s_orphan')`);
     session('proj_1', 's_p', NOW + 2, { agent: 'codex' });
     sqlite.run(`UPDATE sessions SET title = 'Titled by the model' WHERE session_id = 's_t'`);
     sqlite.run(`INSERT INTO session_documents (project_id, session_id, state, generation, first_prompt, updated_at)
@@ -190,11 +191,12 @@ describe('a project\'s name', () => {
     const feed = (await get('/api/projects/proj_1/activity')).body.items as { id: string; summary: string }[];
     const rows = (await get('/api/projects/proj_1/sessions')).body.rows as { sessionId: string; label: string }[];
     const labels = Object.fromEntries(rows.map((r) => [r.sessionId, r.label]));
-    expect(labels).toEqual({ s_t: 'Titled by the model', s_p: 'Fix the flaky test', 'abcdef12-unnamed': 'Untitled session' });
-    expect((await get('/api/projects/proj_1/sessions/abcdef12-unnamed')).body).toMatchObject({ session: { label: 'Untitled session' } });
-    expect((await get('/api/projects/proj_1/sessions/s_t/lineage')).body).toMatchObject({ nodes: [{ label: 'Titled by the model' }, { label: 'Untitled session' }] });
-    expect((await get('/api/projects/proj_1/sessions/s_t/activity')).body).toMatchObject({ rows: [{ title: 'Untitled session', sessionId: 'abcdef12-unnamed' }] });
-    expect(feed.map((i) => [i.id, i.summary])).toEqual([['abcdef12-unnamed', 'Untitled session'], ['s_p', 'Fix the flaky test'], ['s_t', 'Titled by the model']]);
+    // A launched session reads by its launcher, never by the launcher's hand-over; a launcher not held here is another agent.
+    expect(labels).toEqual({ s_t: 'Titled by the model', s_p: 'Fix the flaky test', 'abcdef12-unnamed': 'Launched by Titled by the model', s_orphan: 'Launched by another agent' });
+    expect((await get('/api/projects/proj_1/sessions/abcdef12-unnamed')).body).toMatchObject({ session: { label: 'Launched by Titled by the model' } });
+    expect((await get('/api/projects/proj_1/sessions/s_t/lineage')).body).toMatchObject({ nodes: [{ label: 'Titled by the model' }, { label: 'Launched by Titled by the model' }] });
+    expect((await get('/api/projects/proj_1/sessions/s_t/activity')).body).toMatchObject({ rows: [{ title: 'Launched by Titled by the model', sessionId: 'abcdef12-unnamed' }] });
+    expect(feed.map((i) => [i.id, i.summary])).toEqual([['s_orphan', 'Launched by another agent'], ['abcdef12-unnamed', 'Launched by Titled by the model'], ['s_p', 'Fix the flaky test'], ['s_t', 'Titled by the model']]);
   });
 });
 

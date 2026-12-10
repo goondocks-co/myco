@@ -2,6 +2,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { jsonPages } from '../json-pages.js';
 import { read, readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
+import { presentedOpen } from '../session-dates.js';
 
 const NOT_TOMBSTONED = 'NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id = ?1 AND t.session_id = ?2)';
 
@@ -31,10 +32,12 @@ const importedPrompts = read<[sessions: string, project: string, producer: strin
 export interface DurationRow {
   agent: string | null; started_at: number | null; ended_at: number | null; ended_by: string | null;
   occurred_started_at: number | null; occurred_ended_at: number | null; first_received_at: number; last_received_at: number;
+  /** 1 while the session is shown open (`presentedOpen`), a session resumed after its recorded end included. */
+  open: number;
 }
 const duration = read<Session, DurationRow>({ name: 'sessionReads.duration', sql:
   `SELECT agent, started_at, ended_at, ended_by, occurred_started_at, occurred_ended_at,
-    first_received_at, last_received_at FROM sessions WHERE project_id = ?1 AND session_id = ?2` });
+    first_received_at, last_received_at, ${presentedOpen()} AS open FROM sessions WHERE project_id = ?1 AND session_id = ?2` });
 
 export interface LifecycleRow { machine_id: string | null; created_by_token_id: string; started_at: number | null; ended_at: number | null; first_received_at: number }
 const lifecycle = read<Session, LifecycleRow>({ name: 'sessionReads.lifecycle', sql:

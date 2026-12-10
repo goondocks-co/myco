@@ -1,4 +1,5 @@
-import { ItemLink, EmptyState, ErrorState, LaneTimeline, LoadingState, type Lane } from '../../design';
+import { useState } from 'react';
+import { Button, ItemLink, EmptyState, ErrorState, LaneTimeline, LoadingState, type Lane } from '../../design';
 import {
   useSessionLineage,
   type LineageEdge,
@@ -9,6 +10,7 @@ import { SessionInvocations } from './Invocations';
 import { projectPath } from '../../routes/nav';
 import { agentName } from './words';
 import { clockWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
+import { quietWords, sessionState } from '../../lib/session-state';
 
 /** The name of a session a record names but the Project does not hold. */
 export const NOT_CAPTURED_NAME = 'A session not captured here';
@@ -23,32 +25,46 @@ export function lineageName(node: LineageNode | undefined): string {
   return node === undefined || !node.captured ? NOT_CAPTURED_NAME : (node.label ?? 'Untitled session');
 }
 
-const reportedBy = (edge: LineageEdge) =>
+/** How many sessions under one parent show before the rest fold behind "Show all". */
+export const LINEAGE_SIBLINGS_SHOWN = 5;
+
+/** Who reported a launch: the sender it names itself, else the key it reported with. */
+const reportedBy = (edge: LineageEdge) => `reported by ${edge.serviceName || edge.keyLabel || 'an OpenTelemetry key'}`;
+/** Which key made a disputed report: disagreeing reports are told apart by key. */
+const reportedWith = (edge: LineageEdge) =>
   `reported by ${edge.keyLabel ?? 'an OpenTelemetry key'}${edge.serviceName ? ` (sender claims ${edge.serviceName})` : ''}`;
+/** A launcher in another Project than the session it launched is never named, whoever reads: the edge stays. */
+const ANOTHER_AGENT = 'another agent';
+const crossProject = (edge: LineageEdge, projectId: string) => (edge.parentProjectId ?? projectId) !== (edge.childProjectId ?? projectId);
+
 /** How a child stands to one of its parents, in words. */
 function parentWords(edge: LineageEdge, parent: string): string {
   if (edge.kind === 'launched')
-    return `Child of ${parent}${edge.source === 'telemetry' ? ` · ${reportedBy(edge)}` : ''}`;
+    return `Launched by ${parent}${edge.source === 'telemetry' ? ` · ${reportedBy(edge)}` : ''}`;
   return `Continues ${parent}${edge.reason === null ? '' : ` (${edge.reason})`}`;
 }
 
+/** A node's span in words; an open one by the shared Live rule (`sessionState`), never by an end it no longer has. */
 function spanWords(node: LineageNode, now: number): string {
   if (node.startedAt === null) return 'Times not captured';
-  if (node.endedAt === null) return `${dateTimeWords(node.startedAt, now)} – no end recorded`;
+  const started = dateTimeWords(node.startedAt, now);
+  if (node.endedAt === null) {
+    if (node.lastActiveAt === null) return `${started} – no end recorded`;
+    const state = sessionState({ endedAt: null, lastActiveAt: node.lastActiveAt }, now);
+    return state.kind === 'live' ? `${started} – Live` : `${started} · ${quietWords(node.lastActiveAt, now)}`;
+  }
   const sameDay = new Date(node.startedAt).toDateString() === new Date(node.endedAt).toDateString();
   return `${dateTimeWords(node.startedAt, now)} – ${sameDay ? clockWords(node.endedAt) : dateTimeWords(node.endedAt, now)}`;
 }
 
-const sameEdge = (edge: LineageEdge, other: LineageEdge | null): boolean =>
-  other !== null &&
-  edge.parentId === other.parentId &&
-  edge.parentProjectId === other.parentProjectId &&
-  edge.kind === other.kind;
-
 const sessionKey = (projectId: string, sessionId: string) => JSON.stringify([projectId, sessionId]);
 
-/** The lineage as nested lanes: each node under the one it is placed under, its other parents named in its detail. */
-export function lineageLanes(lineage: SessionLineage, projectId: string, now: number): Lane[] {
+/**
+ * The lineage as nested lanes: each node under the one it is placed under, every parent named in its detail by its
+ * title. Unless `showAll`, a parent shows its first `LINEAGE_SIBLINGS_SHOWN` children and the one leading to the
+ * current session; `hidden` counts the sessions folded away.
+ */
+export function lineageLanes(lineage: SessionLineage, projectId: string, now: number, showAll = true): { lanes: Lane[]; hidden: number } {
   const byId = new Map(
     lineage.nodes.map((node) => [sessionKey(node.projectId ?? projectId, node.sessionId), node]),
   );
@@ -61,16 +77,11 @@ export function lineageLanes(lineage: SessionLineage, projectId: string, now: nu
           edge.childId === node.sessionId &&
           (edge.childProjectId ?? projectId) === (node.projectId ?? projectId),
       )
-      .map((edge) =>
-        sameEdge(edge, node.placedUnder)
-          ? edge.kind === 'launched' && edge.source !== 'telemetry'
-            ? 'Child session'
-            : parentWords(edge, 'its parent')
-          : parentWords(
-              edge,
-              lineageName(byId.get(sessionKey(edge.parentProjectId ?? projectId, edge.parentId))),
-            ),
-      );
+      .map((edge) => {
+        const parent = byId.get(sessionKey(edge.parentProjectId ?? projectId, edge.parentId));
+        // Mid-sentence, a parent with no captured title reads in lower case.
+        return parentWords(edge, crossProject(edge, projectId) ? ANOTHER_AGENT : parent?.captured ? lineageName(parent) : 'a session not captured here');
+      });
     const lane: Lane & { lanes: Lane[] } = {
       key: sessionKey(node.projectId ?? projectId, node.sessionId),
       name: lineageName(node),
@@ -78,11 +89,11 @@ export function lineageLanes(lineage: SessionLineage, projectId: string, now: nu
         ? { to: sessionPagePath(node.projectId ?? projectId, node.sessionId) }
         : {}),
       detail: node.captured
-        ? [agentName(node.agent), ...(node.current ? ['This session'] : []), ...relations].join(' · ')
+        ? [...(node.current ? ['This session'] : []), agentName(node.agent), ...relations].join(' · ')
         : relations.join(' · ') || undefined,
       when: spanWords(node, now),
       start: node.startedAt,
-      end: node.endedAt,
+      end: node.endedAt ?? (node.lastActiveAt !== null && sessionState({ endedAt: null, lastActiveAt: node.lastActiveAt }, now).kind === 'quiet' ? node.lastActiveAt : null),
       current: node.current,
       lanes: [],
     };
@@ -94,7 +105,16 @@ export function lineageLanes(lineage: SessionLineage, projectId: string, now: nu
     if (parent === undefined) roots.push(lane);
     else parent.lanes.push(lane);
   }
-  return roots;
+  if (showAll) return { lanes: roots, hidden: 0 };
+  const holdsCurrent = (lane: Lane): boolean => lane.current === true || (lane.lanes ?? []).some(holdsCurrent);
+  const fold = (list: readonly Lane[]): Lane[] => {
+    const kept = list.filter((lane, at) => at < LINEAGE_SIBLINGS_SHOWN || holdsCurrent(lane));
+    return kept.map((lane) => ({ ...lane, lanes: fold(lane.lanes ?? []) }));
+  };
+  const folded = fold(roots);
+  // Folded lanes hide their own families too.
+  const count = (list: readonly Lane[]): number => list.reduce((sum, lane) => sum + 1 + count(lane.lanes ?? []), 0);
+  return { lanes: folded, hidden: count(roots) - count(folded) };
 }
 
 /** The session's family over its parent and child sessions, the session itself marked. */
@@ -108,6 +128,7 @@ function SessionFamily({
   now: number;
 }) {
   const lineage = useSessionLineage(projectId, sessionId);
+  const [showAll, setShowAll] = useState(false);
   if (lineage.isPending) return <LoadingState label="Loading the lineage" count={3} />;
   if (lineage.error) return <ErrorState error={lineage.error} onRetry={() => void lineage.refetch()} />;
   if (lineage.data.nodes.length <= 1 && !lineage.data.reports?.length)
@@ -130,19 +151,34 @@ function SessionFamily({
               <li key={index}>
                 {labelFor(report.childId, report.childProjectId)}:{' '}
                 reported parent{' '}
-                {labelFor(report.parentId, report.parentProjectId)} · {reportedBy(report)}
+                {crossProject(report, projectId) ? ANOTHER_AGENT : labelFor(report.parentId, report.parentProjectId)} · {reportedWith(report)}
               </li>
             ))}
           </ul>
         </div>
       ) : null}
-      <LaneTimeline lanes={lineageLanes(lineage.data, projectId, now)} label="Lineage" now={now} />
+      <LineageList lineage={lineage.data} projectId={projectId} now={now} showAll={showAll} onShowAll={() => setShowAll(true)} />
       {lineage.data.truncated && (
         <p className="px-s3 t-small text-muted">
           Only part of this family is shown: it reaches past what one page reads.
         </p>
       )}
     </div>
+  );
+}
+
+/** The family's lanes, siblings past the first few folded behind "Show all" until it is pressed. */
+function LineageList({ lineage, projectId, now, showAll, onShowAll }: { lineage: SessionLineage; projectId: string; now: number; showAll: boolean; onShowAll: () => void }) {
+  const { lanes, hidden } = lineageLanes(lineage, projectId, now, showAll);
+  return (
+    <>
+      <LaneTimeline lanes={lanes} label="Lineage" now={now} />
+      {hidden > 0 && (
+        <Button variant="ghost" size="sm" className="self-start" onClick={onShowAll}>
+          {`Show all ${lineage.nodes.length} sessions`}
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -158,7 +194,9 @@ export function LaunchParent({ projectId, sessionId }: { projectId: string; sess
   const parent = edge === undefined ? undefined : family.data?.nodes.find(node => node.sessionId === edge.parentId && (node.projectId ?? projectId) === (edge.parentProjectId ?? projectId));
   return <p className="t-small text-muted">Launched by another agent · {family.error
     ? <span>Launch session could not be read.</span>
-    : parent?.captured
+    : edge !== undefined && crossProject(edge, projectId)
+      ? 'a session in another Project'
+      : parent?.captured
       ? <ItemLink to={sessionPagePath(parent.projectId ?? projectId, parent.sessionId)}>{lineageName(parent)}</ItemLink>
       : family.isPending ? 'Reading launch session…' : NOT_CAPTURED_NAME}</p>;
 }

@@ -11,6 +11,8 @@ import { cleanSessionText, sessionHeading, UNTITLED_SESSION_LABEL } from '../../
 import { projectPath } from '../../routes/nav';
 import { PageScope } from '../../routes/scope';
 import { sessionAt } from '../today/timeline';
+import { isLive, sessionState } from '../../lib/session-state';
+import { SessionStateMark } from './SessionStateMark';
 import type { SessionListRow } from './wire';
 import { SearchMatches } from '../search/SearchMatches';
 import { agentFilter, agentName, count, memberFilter, SESSION_FILTER_KEYS, startedWords, STATE_FILTER, WINDOW_FILTER, windowBounds } from './words';
@@ -63,7 +65,8 @@ export function SessionsPage({ projectId, projectName }: SessionsPageProps) {
   });
   // An ended session is never live, so a list narrowed to ended sessions has no live group.
   const live = useLiveSessions(shared, values.state !== 'ended');
-  const liveRows = values.state === 'ended' ? [] : live.data?.rows ?? [];
+  // The open sessions read as Live only while their last activity is recent; the others sit under their day.
+  const liveRows = values.state === 'ended' ? [] : (live.data?.rows ?? []).filter((row) => isLive(row, now));
   // Search narrows by agent, branch and state; a member or an active period it cannot apply is named, never dropped.
   const unsearchable = [
     ...(shared.member === undefined ? [] : [{ key: 'member', words: 'member', noun: 'member' }]),
@@ -209,7 +212,7 @@ function Table({ count: rows, groups, pending, error, onRetry, scoped, projectNa
   // A live row started before today, and a row that started before the Active period, say since when.
   const started = (row: SessionListRow) => startedWords(sessionAt(row), isLiveRow(row) ? startOfDay(now) : periodStart ?? -Infinity, now);
   const columns: DataTableColumn<SessionListRow>[] = [
-    { key: 'session', header: 'Session', cell: (row) => <SessionHeadline row={row} live={isLiveRow(row)} /> },
+    { key: 'session', header: 'Session', cell: (row) => <SessionHeadline row={row} now={now} /> },
     ...(scoped ? [] : [{ key: 'project', header: 'Project', width: 'lg' as const, cell: project }]),
     { key: 'agent', header: 'Agent', width: 'md', cell: (row) => agentName(row.agent) },
     { key: 'size', header: 'Size', width: 'md', align: 'end', cell: (row) => count(row.promptCount, 'prompt') },
@@ -229,17 +232,12 @@ function Table({ count: rows, groups, pending, error, onRetry, scoped, projectNa
   );
 }
 
-/** A session's headline: Live when it is, then its title, or its first prompt marked Untitled. */
-function SessionHeadline({ row, live }: { row: SessionListRow; live: boolean }) {
+/** A session's headline: its state mark (`sessionState`), then its title, or its fallback label marked Untitled. */
+function SessionHeadline({ row, now }: { row: SessionListRow; now: number }) {
   const heading = sessionHeading(row);
   return (
     <>
-      {live && (
-        <StatusChip tone="ok" className="mr-s2 align-text-bottom">
-          <span aria-hidden className="size-s2 rounded-pill bg-ok motion-safe:animate-pulse" />
-          Live
-        </StatusChip>
-      )}
+      <SessionStateMark state={sessionState(row, now)} now={now} className="mr-s2 align-text-bottom" />
       {heading.titled ? heading.title : heading.firstPrompt === null
         ? <span className="font-normal text-muted">{UNTITLED_SESSION_LABEL}</span>
         : <><StatusChip className="mr-s2 align-text-bottom">Untitled</StatusChip>{heading.firstPrompt}</>}

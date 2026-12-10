@@ -1,8 +1,8 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, rows } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
-import { presentedCompletionAt } from '../session-dates.js';
-import { firstPromptSql, PRESENTED_STARTED_AT } from './browse.js';
+import { activityAt, presentedCompletionAt } from '../session-dates.js';
+import { firstPromptSql, labelFallbackSql, PRESENTED_STARTED_AT } from './browse.js';
 import { liveReport } from '../telemetry/authority.js';
 import { launchParentSql } from './launch-parent.js';
 
@@ -74,11 +74,15 @@ export interface TelemetryLineageSession {
   agent: string | null;
   startedAt: number | null;
   endedAt: number | null;
+  lastActiveAt: number;
+  /** `labelFallbackSql`'s JSON; null for a titled session. */
+  labelFallback: string | null;
 }
 const named = read<[pairs: string, quiet: number | null], TelemetryLineageSession>({
   name: 'telemetryLineage.named',
   sql: `SELECT s.project_id AS projectId,s.session_id AS sessionId,s.title AS label,${firstPromptSql('s')} AS firstPrompt,s.agent,
- ${PRESENTED_STARTED_AT} AS startedAt,${presentedCompletionAt('?2', 's.')} AS endedAt FROM (${keys}) key CROSS JOIN sessions s
+ ${PRESENTED_STARTED_AT} AS startedAt,${presentedCompletionAt('?2', 's.')} AS endedAt,
+ ${activityAt('s.')} AS lastActiveAt,${labelFallbackSql('s')} AS labelFallback FROM (${keys}) key CROSS JOIN sessions s
  ON s.project_id=key.project_id AND s.session_id=key.session_id WHERE ${notTombstonedSql('s')}`,
 });
 export const telemetryLineageSessions = (db: RelationalStore, pairs: readonly SessionPair[], quiet: number | null) =>

@@ -8,6 +8,7 @@
  * sentence and the list can never disagree.
  */
 import type { OutcomeKind, TodaySession, TodaySpore, WorkRun } from './wire';
+import { isLive } from '../../lib/session-state';
 
 /** How close together a project's title runs must land to read as one item. */
 export const TITLE_FOLD_MS = 60 * 60_000;
@@ -20,6 +21,7 @@ export interface SessionEntry {
   /** When it started, as `sessionAt` reads it. */
   startedAt: number;
   projectId: string;
+  /** Whether it reads as Live (`sessionState`): open, with recent activity. */
   live: boolean;
   /** Whether it started before the day began: it was still running on it. */
   earlier: boolean;
@@ -42,14 +44,6 @@ export interface WorkEntry {
 }
 
 export type TimelineEntry = SessionEntry | WorkEntry;
-
-/**
- * Whether a session is live at `now`: the server says until when, from its idle close. A session with no end recorded
- * is not live on its own: a harness that never sends an end, or a runtime that died, leaves its session quiet.
- */
-export function isLive(session: Pick<TodaySession, 'liveUntil'>, now: number): boolean {
-  return session.liveUntil !== null && now < session.liveUntil;
-}
 
 /** When a session happened: its start where it has one, else when it first arrived. */
 export function sessionAt(session: Pick<TodaySession, 'startedAt' | 'firstReceivedAt'>): number {

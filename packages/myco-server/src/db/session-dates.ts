@@ -36,6 +36,10 @@ export const presentedLive = (quiet: string, prefix = ''): string =>
 /** A session's state as browsing, its page, `myco_sessions` and search all show it: `active` while live, else `completed`. */
 export const presentedLiveStatus = (quiet: string, prefix = ''): string => `CASE WHEN ${presentedLive(quiet, prefix)} THEN 'active' ELSE 'completed' END`;
 
-/** A completed presentation carries its recorded end, or its captured last activity when quiet alone completed it. */
+/**
+ * The end a session is shown with: its recorded end while it is closed (`presentedOpen` false); for an open one, NULL
+ * while it is live and its captured last activity once quiet alone completed it. A session resumed after a recorded end
+ * is open, so the earlier end is not shown as its end.
+ */
 export const presentedCompletionAt = (quiet: string, prefix = ''): string =>
-  `COALESCE(${presentedEndedAt(prefix)},CASE WHEN ${quiet} IS NOT NULL AND NOT ${presentedLive(quiet, prefix)} THEN ${activityAt(prefix)} END)`;
+  `CASE WHEN ${presentedOpen(prefix)} THEN CASE WHEN ${quiet} IS NOT NULL AND NOT ${presentedLive(quiet, prefix)} THEN ${activityAt(prefix)} END ELSE ${presentedEndedAt(prefix)} END`;

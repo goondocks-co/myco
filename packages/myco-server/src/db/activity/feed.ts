@@ -1,7 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { retiringPlansSql } from '../plans/retirement.js';
 import { read, readSet } from '../index.js';
-import { firstPromptSql } from '../sessions/browse.js';
+import { firstPromptSql, labelFallbackSql } from '../sessions/browse.js';
 import { everyPhaseDone } from '../projections/family.js';
 import { ACTIVITY_CATCHUP, ACTIVITY_PROJECTION, type ActivityKind } from './schema.js';
 
@@ -12,7 +12,7 @@ export interface ActivityRow { kind: ActivityKind; source_id: string; sort_at: n
 export interface ActivityKey { sortAt: number; kind: string; sourceId: string }
 
 /** What a session's feed line is labelled from, read with the page. */
-export interface ActivitySessionLabel { session_id: string; title: string | null; first_prompt: string | null; agent: string | null }
+export interface ActivitySessionLabel { session_id: string; title: string | null; first_prompt: string | null; agent: string | null; label_fallback: string | null }
 
 const COLUMNS = 'kind,source_id,sort_at,preview,session_id';
 const VISIBLE = `NOT ${retiringPlansSql('j.project_id=a.project_id AND j.session_id=a.session_id')}`;
@@ -26,7 +26,7 @@ const AFTER = read<[project: string, limit: number, sortAt: number, kind: string
 const PHASES = read<[projection: string], { phase: string; done: number }>({ name: 'activityFeed.phases',
   sql: 'SELECT phase,done FROM projection_catchup WHERE projection=?1' });
 const SESSION_LABELS = read<[project: string, sessions: string], ActivitySessionLabel>({ name: 'activityFeed.sessionLabels',
-  sql: `SELECT s.session_id,s.title,${firstPromptSql('s')} AS first_prompt,s.agent FROM json_each(?2) k
+  sql: `SELECT s.session_id,s.title,${firstPromptSql('s')} AS first_prompt,s.agent,${labelFallbackSql('s')} AS label_fallback FROM json_each(?2) k
     CROSS JOIN sessions s ON s.project_id=?1 AND s.session_id=k.value` });
 
 /**

@@ -55,7 +55,7 @@ const session = (over: Partial<TodaySession> & Pick<TodaySession, 'sessionId' | 
   endedBy: null, endedByLabel: null, originPath: null, parentSessionId: null, parentReason: null, runtimeKind: 'cli', titledAt: null,
   ...over,
 });
-const liveAsServed = <T extends { endedAt: number | null; lastReceivedAt: number }>(row: T) => ({ liveUntil: row.endedAt === null ? row.lastReceivedAt + IDLE_CLOSE : null, ...row });
+const liveAsServed = <T extends { endedAt: number | null; lastReceivedAt: number }>(row: T) => ({ liveUntil: row.endedAt === null ? row.lastReceivedAt + IDLE_CLOSE : null, lastActiveAt: row.lastReceivedAt, ...row });
 
 const SESSIONS = [
   session({ sessionId: '0b6f0f55-8a36-5d0e-9c1b-6b1d0d3f2a11', projectId: P_MYCO, label: 'Canopy parity verified', summary: 'Ran the parity suite on both targets.', startedAt: NOW - 42 * MINUTE, firstReceivedAt: NOW - 42 * MINUTE, lastReceivedAt: NOW - MINUTE, endedAt: null, promptCount: 317 }),

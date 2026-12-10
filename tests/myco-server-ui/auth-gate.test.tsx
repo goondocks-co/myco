@@ -116,7 +116,7 @@ describe('the auth gate', () => {
   });
 
   it('a member reaches the application', async () => {
-    server({ '/auth/me': () => Response.json(dashboardMe(ME)), '/api/projects': () => Response.json({ projects: [] }) });
+    server({ '/auth/me': () => Response.json(dashboardMe(ME)), '/api/projects': () => Response.json({ projects: [] }), '/api/setup': () => Response.json({ machines: { signedIn: 0 } }) });
     mount('/projects');
     expect(await within(await screen.findByRole('main')).findByText('Get started')).toBeTruthy();
   });

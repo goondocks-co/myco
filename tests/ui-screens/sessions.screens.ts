@@ -467,7 +467,7 @@ test.describe('Sessions', () => {
         await expect(current).toContainText(OUTCOME_TITLE);
         await expect(current).toContainText('This session');
         await expect(current.getByRole('link')).toHaveCount(0);
-        await expect(lineage.getByText('A session not captured here')).toBeVisible();
+        await expect(lineage.getByText('A session not captured here', { exact: true })).toBeVisible();
         await expect(lineage.getByRole('link')).toHaveText(['Port allocation reviewed', 'Ephemeral port test rewritten', 'Ephemeral port test finished']);
         await expect(lineage.locator('li', { hasText: 'Ephemeral port test finished' }).last()).toContainText('Continues Ephemeral port test rewritten (compact continuation)');
         const track = lineage.locator('[data-lane-track]').first();

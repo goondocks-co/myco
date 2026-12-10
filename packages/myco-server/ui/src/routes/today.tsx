@@ -24,6 +24,8 @@ import { isArchived } from '../lib/api';
 import { cn } from '../lib/cn';
 import { cleanSessionText, sessionHeading, sessionHeadingText, UNTITLED_SESSION_LABEL } from '../lib/session-text';
 import { readPendingLink } from '../lib/pending-link';
+import { sessionState } from '../lib/session-state';
+import { SessionStateMark } from '../features/sessions/SessionStateMark';
 import { useRouteProject } from './route-project';
 import { CODE_MAP_SUFFIX, projectPath, runPath, UPKEEP_ADDRESS } from './nav';
 import { clockWords, dayWords } from '@goondocks/myco-shared/time-words';
@@ -188,16 +190,11 @@ function SessionItem({ entry, scoped, projectName, now }: { entry: SessionEntry;
   return (
     <TimelineItem
       time={entry.live ? 'now' : entry.onDay ? clockWords(entry.at) : dayWords(entry.at, now)}
-      at={entry.live ? session.lastReceivedAt : entry.at}
+      at={entry.live ? session.lastActiveAt : entry.at}
       tone={entry.live ? 'live' : 'plain'}
       kicker={(
         <>
-          {entry.live && (
-            <StatusChip tone="ok">
-              <span aria-hidden className="size-s2 rounded-pill bg-ok motion-safe:animate-pulse" />
-              Live
-            </StatusChip>
-          )}
+          <SessionStateMark state={sessionState(session, now)} now={now} />
           <ProjectKicker scoped={scoped} projectId={entry.projectId} projectName={projectName} />
           <span>{agentName(session.agent)}<span className="hidden sm:inline">{who}</span></span>
           {entry.earlier && (
