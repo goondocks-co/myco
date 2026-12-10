@@ -3,6 +3,7 @@ import { jsonKeys } from '../ddl.js';
 import { read, readSet, write, type Bound } from '../index.js';
 import { planStatusTotals } from '../plans/counts.js';
 import type { CatchupFamily } from '../projections/family.js';
+import { latestListedSessionReceipt } from './last-receipt.js';
 import {
   DAY_MS,
   PROJECT_STATISTICS_ATTACHMENT_PHASE,
@@ -42,7 +43,7 @@ const counters = read<[project: string], ProjectCounters>({ name: 'projectStatis
   sql: 'SELECT session_count,open_sessions,prompts,tool_calls,attachments FROM project_session_counts WHERE project_id=?1' });
 const recentDays = read<[project: string, from: number], { n: number }>({ name: 'projectStatistics.recentDays', sql: 'SELECT n FROM project_session_days WHERE project_id=?1 AND day>=?2' });
 const lastActivity = read<[project: string], { last_received_at: number }>({ name: 'projectStatistics.lastActivity',
-  sql: `SELECT last_received_at FROM session_read_facts WHERE project_id=?1 AND has_session=1 AND tombstoned=0 ORDER BY last_received_at DESC LIMIT 1` });
+  sql: latestListedSessionReceipt('?1') });
 
 /** What a Project holds, counted for its home page. */
 export interface ProjectStatistics {

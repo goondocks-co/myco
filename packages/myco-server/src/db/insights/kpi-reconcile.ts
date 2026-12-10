@@ -1,5 +1,5 @@
 import { write } from '../index.js';
-import { jsonKeys } from '../ddl.js';
+import { changed, jsonKeys, trigger } from '../ddl.js';
 
 export const KPI_DAY_MS = 86_400_000;
 export const KPI_MEASURES = [
@@ -12,6 +12,8 @@ type KpiGrain = 'p' | 'c' | 's' | 'd' | 'i' | 'a' | 't' | 'm';
 
 const sameSession = (a: string, b: string) => `${a}.project_id=${b}.project_id AND ${a}.session_id=${b}.session_id`;
 const live = (a: string, session: string) => `${a}.generation=(SELECT doc.generation FROM session_documents doc WHERE ${sameSession('doc', session)} AND doc.state='live')`;
+const hasContent = (row: string) => `EXISTS (SELECT 1 FROM sessions s WHERE ${sameSession('s', row)} AND s.holds_content=1)`;
+const isPlanRead = (row: string) => `(${row}.myco_tool='myco_plans' AND (${row}.myco_op IS NULL OR ${row}.myco_op IN ('list','get')))`;
 const harnessOf = (a: string) => `COALESCE((SELECT tr.agent FROM transcripts tr INDEXED BY idx_transcripts_session WHERE ${sameSession('tr', a)} AND tr.role='primary' ORDER BY tr.first_received_at,tr.transcript_id LIMIT 1),'unrecorded')`;
 const dayOf = (time: string) => `CAST((${time} - ((${time} % ${KPI_DAY_MS} + ${KPI_DAY_MS}) % ${KPI_DAY_MS})) / ${KPI_DAY_MS} AS INTEGER)`;
 const conflictColumns = ['prompt_id', 'source_key', 'source_thread', 'source_record'];
@@ -38,9 +40,9 @@ const sources: Record<KpiGrain, GrainSource> = {
     reused: `COALESCE(x.claim='reused',0)`,
   } },
   c: { table: 'myco_tool_calls', key: 'x.tool_call_id', match: 'x.tool_call_id=q.k', eligible: `${live('x', 'q')} AND x.myco_tool IS NOT NULL`, time: 'x.created_at', measures: {
-    calls: '1', plan_reads: `(x.myco_tool='myco_plans' AND (x.myco_op IS NULL OR x.myco_op IN ('list','get')))`,
+    calls: '1', plan_reads: `(${isPlanRead('x')} AND ${hasContent('x')})`,
   } },
-  s: { table: 'sessions', key: "''", match: "q.k=''", eligible: '1', time: 'x.first_received_at', measures: {
+  s: { table: 'sessions', key: "''", match: "q.k=''", eligible: 'x.holds_content=1', time: 'x.first_received_at', measures: {
     sessions: '1', started_with_block: `EXISTS (SELECT 1 FROM session_injections r WHERE ${sameSession('r', 'x')} AND r.kind='cortex')`,
   } },
   d: { table: 'spore_injections', key: 'x.id', match: 'x.id=q.k', eligible: 'x.delivered_at IS NOT NULL', time: 'x.delivered_at', measures: {
@@ -169,6 +171,21 @@ export function kpiTriggers(): KpiTrigger[] {
   add('member_credentials', 'DELETE', reconcileLineages('SELECT OLD.lineage_root AS lineage_root'));
   return triggers;
 }
+
+/** Remove plan reads from these sessions' contribution without changing their general call measures. */
+export const withdrawKpiPlanReads = (keys: string) => `UPDATE kpi_fact SET plan_reads=0
+  WHERE (project_id,session_id) IN (${keys}) AND grain='c' AND plan_reads<>0`;
+
+const changedSession = 'SELECT NEW.project_id AS project_id,NEW.session_id AS session_id';
+export const kpiSessionContentTrigger = trigger('kpi_sessions_content', 'sessions', 'UPDATE OF holds_content', [
+  ...reconcileKpi('s', `SELECT q.*, '' AS k FROM (${changedSession}) q`),
+  withdrawKpiPlanReads(`${changedSession} WHERE NEW.holds_content=0`),
+  ...reconcileKpi('c', `SELECT c.project_id,c.session_id,c.tool_call_id AS k FROM myco_tool_calls c
+    WHERE ${sameSession('c', 'NEW')} AND NEW.holds_content=1 AND ${live('c', 'NEW')} AND ${isPlanRead('c')}`),
+], changed(['holds_content']));
+
+export const changedKpiContentTriggers = kpiTriggers().filter(({ table }) =>
+  ['sessions', 'session_injections', 'myco_tool_calls', 'session_documents'].includes(table));
 
 export const KPI_JSON_KEYS = jsonKeys(['project_id', 'session_id', 'k']);
 export const KPI_RECONCILE = Object.fromEntries((Object.keys(sources) as KpiGrain[]).map(grain => [grain,

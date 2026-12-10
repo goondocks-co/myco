@@ -15,7 +15,9 @@ export interface ActivityKey { sortAt: number; kind: string; sourceId: string }
 export interface ActivitySessionLabel { session_id: string; title: string | null; first_prompt: string | null; agent: string | null; label_fallback: string | null }
 
 const COLUMNS = 'kind,source_id,sort_at,preview,session_id';
-const VISIBLE = `NOT ${retiringPlansSql('j.project_id=a.project_id AND j.session_id=a.session_id')}`;
+const VISIBLE = `NOT ${retiringPlansSql('j.project_id=a.project_id AND j.session_id=a.session_id')}
+  AND (a.kind<>'session' OR EXISTS (SELECT 1 FROM sessions s
+    WHERE (s.project_id,s.session_id)=(a.project_id,a.source_id) AND s.holds_content=1))`;
 const ORDER = 'ORDER BY sort_at DESC,kind DESC,source_id DESC';
 
 const FIRST = read<[project: string, limit: number], ActivityRow>({ name: 'activityFeed.first',

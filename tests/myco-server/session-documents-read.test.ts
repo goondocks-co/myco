@@ -19,6 +19,8 @@ import {
 import { searchWords as searchProject } from './helpers/search-fixture.js';
 import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
+import { activity_activityFeed as activityFeed } from '@myco-server-worker/read/catalog/activity.js';
+import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
 
 const MIN = 60_000;
 const scope = { projectId: 'project' };
@@ -30,6 +32,28 @@ const call = (id: string, name: string, args: Record<string, unknown>) =>
   item('response_item', { type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) });
 const output = (id: string, text: string) => item('response_item', { type: 'function_call_output', call_id: id, output: text });
 const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
+
+test('a registered transcript leaves activity after an empty publication and returns when appended bytes contain a turn', async () => {
+  await withDocumentStores(async (db, name) => {
+    const at = Date.now() - 60 * MIN;
+    const transcript = 'tx_' + 'e'.repeat(32);
+    const header = item('session_meta', { id: 'fixture' });
+    const blobs = memoryBlobStore();
+    const env = await captureDocumentTranscript(db, blobs, 'empty', transcript, header, at, 0, 'codex');
+    const activity = async () => (await activityFeed(db, scope))!.items.map(item => item.id);
+    expect(await activity(), name).toEqual(['empty']);
+    await publishDocuments(env, at + 11 * MIN, limits());
+    expect(await activity(), name).toEqual([]);
+    expect(await projectStatistics(db, scope.projectId, at), name).toMatchObject({ sessions: 0, openSessions: 0, sessionsLast7d: 0, lastActivityAt: null });
+    expect(await getSession(db, scope, 'empty', at), name).toMatchObject({ sessionId: 'empty', title: null });
+    expect(await listCatalogTurns(db, scope, 'empty', { origins: ['user'] }), name).toMatchObject({ rows: [] });
+    await captureDocumentTranscript(db, blobs, 'empty', transcript, user('turn', 'a later turn'), at + MIN, header.length, 'codex');
+    await publishDocuments(env, at + 12 * MIN, limits());
+    expect(await activity(), name).toEqual(['empty']);
+    expect(await projectStatistics(db, scope.projectId, at + MIN), name).toMatchObject({ sessions: 1, prompts: 1, lastActivityAt: at + MIN });
+  });
+});
+
 /** Attachments `<session>-001…` on a prompt, all at `from`. */
 const attach = (db: RelationalStore, session: string, prompt: string, n: number, from: number) => db.prepare(`INSERT INTO attachments(project_id,attachment_id,session_id,prompt_id,event_id,blob_key,media_type,byte_size,created_at,token_id,received_at)
   SELECT 'project',?1||printf('-%03d',value),?1,?2,event_id,'key','text/plain',1,?3,token_id,1 FROM json_each(?4) CROSS JOIN (SELECT event_id,token_id FROM events LIMIT 1)`)

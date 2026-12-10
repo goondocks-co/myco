@@ -72,6 +72,8 @@ const WATCHED: Readonly<Record<ActivityKind, readonly string[]>> = {
   plan: ['project_id', 'plan_key', 'updated_at', 'title', 'session_id'],
 };
 
+const listedSession: ActivitySource = { ...SOURCES.session, shown: `s.holds_content=1 AND ${SOURCES.session.shown}` };
+const sessionPhase = SOURCES.session.phase;
 const PAGE_KEYS = jsonKeys(['project_id', 'source_id']);
 
 const phase = (source: ActivitySource): CatchupPhase => ({
@@ -83,22 +85,35 @@ const phase = (source: ActivitySource): CatchupPhase => ({
 export const ACTIVITY_CATCHUP = {
   projection: ACTIVITY_PROJECTION,
   phases: {
-    activitySessions: phase(SOURCES.session), activityRuns: phase(SOURCES.run), activitySpores: phase(SOURCES.spore), activityPlans: phase(SOURCES.plan),
+    activitySessions: phase(listedSession), activityRuns: phase(SOURCES.run), activitySpores: phase(SOURCES.spore), activityPlans: phase(SOURCES.plan),
   },
 } as const satisfies CatchupFamily;
 
+const activityKey = (row: string, id: string) => `SELECT ${row}.project_id AS project_id,${row}.${id} AS source_id`;
+
+function sourceTriggers(source: ActivitySource, watched: readonly string[]) {
+  const name = `project_activity_${source.kind}`;
+  const key = (row: string) => activityKey(row, source.id);
+  return [
+    trigger(`${name}_insert`, source.table, 'INSERT', reconcile(source, key('NEW'))),
+    trigger(`${name}_update`, source.table, `UPDATE OF ${watched.join(',')}`,
+      [...reconcile(source, key('OLD')), ...reconcile(source, key('NEW'))], changed(watched)),
+    trigger(`${name}_delete`, source.table, 'DELETE', reconcile(source, key('OLD'))),
+  ];
+}
+
+export const listedSessionActivityTriggers = [
+  ...sourceTriggers(listedSession, [...WATCHED.session, 'holds_content']),
+  trigger('project_activity_tombstone_delete', 'session_tombstones', 'DELETE', reconcile(listedSession, activityKey('OLD', 'session_id'))),
+];
+
+export const restartSessionActivity = `UPDATE projection_catchup SET
+  done=NOT EXISTS(SELECT 1 FROM sessions),after_key='[]',frontier=NULL,generation=generation+1
+  WHERE projection='${ACTIVITY_PROJECTION}' AND phase='${sessionPhase}'`;
+
 /** The relation, its feed index, the triggers on every source and on session tombstones, and the catch-up seeds. */
 export function projectActivitySchemaStatements(): string[] {
-  const triggers = Object.values(SOURCES).flatMap(source => {
-    const key = (row: string) => `SELECT ${row}.project_id AS project_id,${row}.${source.id} AS source_id`;
-    const name = `project_activity_${source.kind}`;
-    return [
-      trigger(`${name}_insert`, source.table, 'INSERT', reconcile(source, key('NEW'))),
-      trigger(`${name}_update`, source.table, `UPDATE OF ${WATCHED[source.kind].join(',')}`,
-        [...reconcile(source, key('OLD')), ...reconcile(source, key('NEW'))], changed(WATCHED[source.kind])),
-      trigger(`${name}_delete`, source.table, 'DELETE', reconcile(source, key('OLD'))),
-    ];
-  });
+  const triggers = Object.values(SOURCES).flatMap(source => sourceTriggers(source, WATCHED[source.kind]));
   // A session's tombstone hides it and its plans from the feed, and lifting the tombstone shows them again.
   const hidden = (row: string) => [
     ...reconcile(SOURCES.session, `SELECT ${row}.project_id AS project_id,${row}.session_id AS source_id`),

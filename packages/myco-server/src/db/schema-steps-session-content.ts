@@ -2,9 +2,7 @@ import { NEXT_SESSION_CONTENT } from './schema-vNEXT-session-content.js';
 import { changing, reaching, retiring, type SchemaStep } from './schema-step.js';
 import { activityAt, occurredAt } from './session-dates.js';
 import { listedProjectStatisticsStatements, RETIRED_SESSION_COUNT_TRIGGERS } from './sessions/statistics-schema.js';
-
-/** Every count the publisher keeps for an event kind that admits a session: a plan-only document counts. */
-const documentHasContent = (row: string) => `(${row}.prompts>0 OR ${row}.replies>0 OR ${row}.tool_calls>0 OR ${row}.plans>0)`;
+import { documentHasContent } from './sessions/content.js';
 const contentExists = (session: string) => `(
   EXISTS (SELECT 1 FROM transcripts t WHERE (t.project_id,t.session_id)=(${session}.project_id,${session}.session_id))
   OR EXISTS (SELECT 1 FROM publish_queue q WHERE (q.project_id,q.session_id)=(${session}.project_id,${session}.session_id))

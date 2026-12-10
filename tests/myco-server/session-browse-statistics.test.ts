@@ -4,6 +4,8 @@
  * and the live state every list reads. What these reads cost as history grows is `polled-reads-cost.test.ts`.
  */
 import { describe, expect, it } from 'bun:test';
+import { SETTLED_SESSION_CONTENT_STEPS } from '@myco-server-worker/db/schema-steps-settled-session-content.js';
+import { activity_activityFeed as activityFeed } from '@myco-server-worker/read/catalog/activity.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { SESSION_CONTENT_STEPS } from '@myco-server-worker/db/schema-steps-session-content.js';
@@ -76,7 +78,7 @@ describe('the session list across Projects', () => {
     expect((await listSessionSummaries(r.db, scope, {}, NOW)).rows.map(row => row.sessionId)).toContain('registered-first');
   });
 
-  it('keeps sessions with existing capture evidence and leaves a conversion placeholder empty on upgrade', async () => {
+  it('catches up settled empty transcripts and stale activity after the session admission upgrade', async () => {
     const step = SESSION_CONTENT_STEPS[0]!;
     const sqlite = schemaSqlite({ through: step.version - 1 });
     try {
@@ -94,10 +96,15 @@ describe('the session list across Projects', () => {
         { session_id: 'empty', holds_content: 0 }, { session_id: 'planned', holds_content: 1 }, { session_id: 'published', holds_content: 1 },
         { session_id: 'queued', holds_content: 1 }, { session_id: 'transcript', holds_content: 1 },
       ]);
+      sqlite.exec(`INSERT INTO transcript_publication(project_id,session_id,transcript_id,generation,published_offset,record_scheme,parser_version,updated_at)
+        VALUES ('proj_1','transcript','tx_prior',1,10,'legacy',1,1);
+        UPDATE session_documents SET due_at=NULL WHERE session_id='transcript'`);
+      for (const sql of SETTLED_SESSION_CONTENT_STEPS[0]!.statements) sqlite.exec(sql);
       const db = sqliteRelationalStore(sqlite);
       expect(await projectStatistics(db, 'proj_1', 1)).toEqual({ state: 'building' });
       await catchUp(db);
-      expect(await projectStatistics(db, 'proj_1', 1)).toMatchObject({ state: 'ready', sessions: 4, openSessions: 4, sessionsLast7d: 4 });
+      expect(await projectStatistics(db, 'proj_1', 1)).toMatchObject({ state: 'ready', sessions: 3, openSessions: 3, sessionsLast7d: 3 });
+      expect((await activityFeed(db, { projectId: 'proj_1' }))?.items.map(item => item.id).sort()).toEqual(['planned', 'published', 'queued']);
     } finally { sqlite.close(); }
   });
 

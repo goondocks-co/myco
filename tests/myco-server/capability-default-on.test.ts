@@ -154,7 +154,7 @@ describe('default-on task enforcement', () => {
       await recordWorkerContact(db, { credentialId: credential.tokenId, machineId: 'm1', offers: OFFERED, capabilities: [...WORKER_CAPABILITIES], now: NOW });
       const writer = settingsWriter(db);
       await writer.setLeaf('agent.scheduled_tasks_enabled', true, 'test', NOW);
-      sqlite.run("INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', 's_archive', 'm1', ?, ?, ?)", [credential.tokenId, NOW, NOW]);
+      sqlite.run("INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, holds_content) VALUES ('proj_1', 's_archive', 'm1', ?, ?, ?,1)", [credential.tokenId, NOW, NOW]);
       expect(await dispatchTask(serverEnv, MAP_TASK, 'proj_1', { serverUrl: 'https://s', actor: 'test' }, NOW)).toMatchObject({ dispatched: true });
       sqlite.run('UPDATE projects SET archived_at = ?', [NOW]);
       expect(await runScheduledTasks(serverEnv, 'sleep', NOW + 1, 'https://s')).toEqual({ dispatched: 0, skipped: 0 });
@@ -193,7 +193,7 @@ describe('default-on task enforcement', () => {
       await writer.setLeaf('agent.scheduled_tasks_enabled', true, 'test', NOW);
       f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,?)", [NOW]);
       f.sqlite.run("INSERT INTO agent_state(project_id,agent_id,key,value,updated_at) VALUES('proj_1','myco-agent','server.schedule.skip.canopy-map',?,?)", [value, NOW]);
-      for (const project of ['proj_1', 'proj_2']) f.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES(?,'recent','m','t',?,?)", [project, NOW, NOW]);
+      for (const project of ['proj_1', 'proj_2']) f.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,holds_content) VALUES(?,'recent','m','t',?,?,1)", [project, NOW, NOW]);
       expect((await runScheduledTasks(f.serverEnv, 'sleep', NOW, 'https://s')).dispatched).toBe(0);
       expect(events.filter(event => event.kind === 'task_skipped' && event.task === MAP_TASK).map(event => event.projectId)).toEqual(['proj_1', 'proj_2']);
       expect(events.filter(event => event.kind === 'schedule_state_reset')).toEqual([expect.objectContaining({ projectId: 'proj_1' })]);
@@ -211,7 +211,7 @@ describe('default-on task enforcement', () => {
       const writer = settingsWriter(f.db);
       await writer.setLeaf('agent.scheduled_tasks_enabled', true, 'test', NOW);
       for (const project of ['proj_1', 'proj_2']) {
-        f.sqlite.run("INSERT INTO sessions (project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES (?,'recent','m','t',?,?)", [project, NOW, NOW]);
+        f.sqlite.run("INSERT INTO sessions (project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,holds_content) VALUES (?,'recent','m','t',?,?,1)", [project, NOW, NOW]);
       }
       f.sqlite.run(...storedConnection('proj_2'));
       const wake = async (at: number) => {

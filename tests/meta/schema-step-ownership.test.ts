@@ -17,7 +17,8 @@ import { publicationContributionSchema } from '@myco-server-worker/db/documents/
 import { calibrationTriggers } from '@myco-server-worker/db/embeddings/calibration.js';
 import { passedOverTriggers } from '@myco-server-worker/db/embeddings/passed-over.js';
 import { sourceStateTriggers } from '@myco-server-worker/db/embeddings/state.js';
-import { kpiTriggers } from '@myco-server-worker/db/insights/kpi-reconcile.js';
+import { changedKpiContentTriggers, kpiSessionContentTrigger, kpiTriggers } from '@myco-server-worker/db/insights/kpi-reconcile.js';
+import { NEXT_SETTLED_SESSION_CONTENT } from '@myco-server-worker/db/schema-vNEXT-settled-session-content.js';
 import { planCountSchemaStatements } from '@myco-server-worker/db/plans/counts.js';
 import { spendSchemaStatements, spendTriggers } from '@myco-server-worker/db/runs/admission.js';
 import { workSchemaStatements, workSourceTriggers } from '@myco-server-worker/db/runs/history-schema.js';
@@ -264,7 +265,8 @@ const GENERATOR_PINS: readonly (readonly [step: number, generated: () => readonl
   [NEXT_S6, lineageHeadSchemaStatements],
   [NEXT_S6B + 4, authorityRetentionSchemaStatements],
   [NEXT_S1C, headSchemaStatements],
-  [V711, () => triggerSql(kpiTriggers())],
+  [V711, () => triggerSql(kpiTriggers().filter(t => !changedKpiContentTriggers.some(replacement => replacement.name === t.name)))],
+  [NEXT_SETTLED_SESSION_CONTENT, () => triggerSql([...changedKpiContentTriggers, kpiSessionContentTrigger])],
   [V712, () => triggerSql(passedOverTriggers())],
   [V714, spendSchemaStatements],
   [NEXT_PLAN_CURATION, () => triggerSql(spendTriggers())],

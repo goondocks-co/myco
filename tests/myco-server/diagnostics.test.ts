@@ -36,8 +36,8 @@ describe('the Deployment names what it is configured to do', () => {
     const credential = await issueMemberToken(r.db, { memberId: 'mem_dates', machineId: 'build-box' }, NOW);
     r.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at)
       VALUES ('run_bad_date', 'proj_1', 'myco-agent', 'title-summary', 'queued', ?)`, [privateText]);
-    r.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES ('proj_1','session_bad_date','build-box',?,?,?)`, [credential.tokenId, NOW, privateText]);
+    r.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,holds_content)
+      VALUES ('proj_1','session_bad_date','build-box',?,?,?,1)`, [credential.tokenId, NOW, privateText]);
     r.sqlite.run('UPDATE projects SET archived_at = ? WHERE project_id = ?', [privateText, 'proj_1']);
 
     const document = await deploymentDiagnostics(r.serverEnv, NOW);

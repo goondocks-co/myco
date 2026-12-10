@@ -438,7 +438,10 @@ describe('POST /mcp', () => {
       .toEqual({ content: '# Keep the plan current.', project_id: 'proj_2', configured: true });
 
     const activity = (await call(t1.token, 'myco_cortex', { op: 'projects_activity' })).result;
+    await db.prepare(`INSERT INTO sessions(project_id, session_id, created_by_token_id, first_received_at, last_received_at)
+      VALUES('proj_2', 'empty', ?1, ?2, ?2)`).bind(t1.tokenId, Date.now()).run();
     expect(activity.projects.map((p: any) => p.id).sort()).toEqual(['proj_1', 'proj_2']);
+    expect((await call(t1.token, 'myco_cortex', { op: 'projects_activity' })).result.projects).toEqual(activity.projects);
   });
 
   it('serializes every result as JSON, beside the structured result', async () => {
