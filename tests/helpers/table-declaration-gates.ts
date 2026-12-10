@@ -1,4 +1,4 @@
-import type { ExportDisposition, RetiredTableName, StoreShape, TableDeclaration } from '@myco-server-worker/db/table-declaration.js';
+import { hasStoredSessionId, type ExportDisposition, type RetiredTableName, type StoreShape, type TableDeclaration } from '@myco-server-worker/db/table-declaration.js';
 import { TABLE_DECLARATIONS } from '@myco-server-worker/db/table-declarations.js';
 import type { SchemaStep } from '@myco-server-worker/db/schema-step.js';
 import type { RoundTripCase } from '../myco-server/round-trip/cases.js';
@@ -164,9 +164,10 @@ export function assertDeclarationConsistency(
   const exportPositions = assertOrder(orders.exports, carried, { included: 'the export carries', excluded: 'the export omits' });
   assertOrder(orders.deletion, phased, { included: 'has a session deletion phase', excluded: 'has no session deletion phase' });
   const runPositions = assertOrder(orders.retirement, runChildren, { included: 'has child run retirement', excluded: 'has no child run retirement' });
-  for (const { table, parents } of declarations) {
+  for (const { table, parents, scope } of declarations) {
     const foreign = details.get(table)?.foreignParents ?? [];
-    for (const parent of new Set([...foreign, ...(parents ?? []).map(edge => edge.parent)])) {
+    const routed = scope.kind === 'session' && scope.route.kind === 'through' ? [scope.route.parent] : [];
+    for (const parent of new Set([...foreign, ...routed, ...(parents ?? []).map(edge => edge.parent)])) {
       // Self-references order rows inside a table. The table order can only order distinct tables.
       if (parent !== table && carried.has(table) && carried.has(parent) && exportPositions.get(parent)! > exportPositions.get(table)!) {
         throw new Error(`EXPORT_ORDER puts ${table} before its parent ${parent}; a restore applies tables in this order.`);
@@ -206,7 +207,7 @@ function assertSessionColumns(
   for (const column of columns) {
     const direct = column === 'session_id';
     const named = direct || column.endsWith('_session_id') || column === 'session_ref' || column === 'title_session' || references.has(column);
-    const routed = direct && scope.kind === 'session' && scope.route.kind === 'column';
+    const routed = direct && hasStoredSessionId(scope);
     if (named && (sessionDeletion.kind === 'none' || !routed && !references.has(column))) {
       throw new Error(`${table}.${column} names a session, but its declaration says nothing about session deletion; add a phase to SESSION_DELETION_ORDER, or withParent, trigger, redact or keep with a reason. Otherwise a deleted session's rows in ${table} survive and the final-empty check still passes.`);
     }

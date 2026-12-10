@@ -19,6 +19,9 @@ export const DELETION_PAGE = 128;
 export interface RecordedCandidate { project_id: string; key: string }
 
 type KeyRow = Record<string, string | number>;
+type ParentKeyRow = KeyRow & { parent_cursor: string };
+type ParentPage = (db: RelationalStore, project: string, session: string, after: string) =>
+  Promise<{ page: KeyRow[]; afterKey: string }>;
 
 const deletionName = (table: string) => `deletion.${table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())}`;
 const SESSION_OWNED = 'r.session_id=?2';
@@ -72,6 +75,7 @@ export interface DeletionPhase {
   remainingTerm(project: string, session: string): string;
   readonly scan?: Statement<[project: string, after: string, limit: number], KeyRow, 'read'>;
   readonly pages: readonly Statement<[project: string, session: string, limit: number], KeyRow, 'read'>[];
+  readonly parentPage?: ParentPage;
   statements(keys: string, session: string, cutoff: number, now: number): { before: Bound[]; recorded: Array<Bound<RecordedCandidate>>; removed: Bound<{ removed: number }>; beforeRedaction?: Bound[]; after?: Bound };
 }
 
@@ -83,6 +87,37 @@ function throughJoin(route: Extract<SessionRoute, { kind: 'through' }>, child: s
     const right = `t.${parentColumn}`;
     return parentFirst ? `${right}=${left}` : `${left}=${right}`;
   }).join(' AND ');
+}
+
+function parentPage(table: string, key: readonly string[], route: Extract<SessionRoute, { kind: 'through' }>,
+  order: readonly [string, string], name: string): ParentPage {
+  const childKey = declarationsByTable.get(table)?.key;
+  const parentKey = declarationsByTable.get(route.parent)?.key;
+  if (childKey?.length !== key.length || childKey.some((column, at) => column !== key[at])
+    || parentKey?.length !== key.length || parentKey.some((column, at) => route.join[key[at]!] !== column)) {
+    throw new Error(`${table} needs the parent key to page by the parent's order`);
+  }
+  const [column, tie] = [`t.${order[0]}`, `t.${order[1]}`];
+  const from = `FROM ${route.parent} t CROSS JOIN ${table} r ON ${throughJoin(route, 'r')} WHERE (t.project_id,t.session_id)=(?1,?2)`;
+  const keys = `r.${key.join(',r.')}`;
+  const pageCursor = `json_array(${column},${tie}) AS parent_cursor`;
+  const select = `SELECT ${keys},${pageCursor} ${from}`;
+  const first = read<[project: string, session: string, limit: number], ParentKeyRow>({ name, sql:
+    `${select} ORDER BY ${column},${tie} LIMIT ?3` });
+  const afterColumn = "json_extract(?4,'$[0]')";
+  const afterTie = "json_extract(?4,'$[1]')";
+  // A lexicographic suffix starts with the remaining ties, then the later values.
+  const ties = read<[project: string, session: string, limit: number, after: string], ParentKeyRow>({ name: `${name}Ties`, sql:
+    `${select} AND ${column}=${afterColumn} AND ${tie}>${afterTie} ORDER BY ${tie} LIMIT ?3` });
+  const later = read<[project: string, session: string, limit: number, after: string], ParentKeyRow>({ name: `${name}Later`, sql:
+    `${select} AND ${column}>${afterColumn} ORDER BY ${column},${tie} LIMIT ?3` });
+  return async (db, project, session, after) => {
+    const held = await rows(db, after === '' ? first.bind(project, session, DELETION_PAGE) : ties.bind(project, session, DELETION_PAGE, after));
+    if (after !== '' && held.length < DELETION_PAGE) {
+      held.push(...await rows(db, later.bind(project, session, DELETION_PAGE - held.length, after)));
+    }
+    return { page: held.map(({ parent_cursor, ...row }) => row), afterKey: held.at(-1)?.parent_cursor ?? '' };
+  };
 }
 
 function phase(table: string, spec: PhaseAction, route: SessionRoute, index: number): DeletionPhase {
@@ -111,15 +146,17 @@ function phase(table: string, spec: PhaseAction, route: SessionRoute, index: num
     .map(hook => beforeWrites[hook](`${name}Before${hook}`));
   const rawCheck = rawReferencesCleared.get(table);
   const orderBy = spec.pageOrder === undefined ? '' : ` ORDER BY ${spec.pageOrder}`;
-  const page = read<[project: string, session: string, limit: number], KeyRow>({ name: `${name}Page${index}`, sql:
+  const pageName = `${name}Page${index}`;
+  const pagedParent = route.kind === 'through' && route.pageBy !== undefined ? parentPage(table, spec.key, route, route.pageBy, pageName) : undefined;
+  const pages = pagedParent === undefined ? [read<[project: string, session: string, limit: number], KeyRow>({ name: pageName, sql:
     route.kind === 'through'
       ? `SELECT r.${spec.key.join(',r.')} FROM ${route.parent} t CROSS JOIN ${table} r ON ${throughJoin(route, 'r')}
           WHERE t.project_id=?1 AND t.session_id=?2${orderBy} LIMIT ?3`
-      : `SELECT ${keys} FROM ${table} WHERE project_id=?1 AND session_id=?2${orderBy} LIMIT ?3` });
+      : `SELECT ${keys} FROM ${table} WHERE project_id=?1 AND session_id=?2${orderBy} LIMIT ?3` })] : [];
   return {
-    name: table, table, pages: [page],
+    name: table, table, pages, parentPage: pagedParent,
     remainingTerm: (project, session) => route.kind === 'through'
-      ? `EXISTS(SELECT 1 FROM ${route.parent} t JOIN ${table} s ON ${throughJoin(route, 's')} WHERE t.project_id=${project} AND t.session_id=${session} LIMIT 1)`
+      ? `EXISTS(SELECT 1 FROM ${route.parent} t CROSS JOIN ${table} s ON ${throughJoin(route, 's')} WHERE t.project_id=${project} AND t.session_id=${session} LIMIT 1)`
       : `EXISTS(SELECT 1 FROM ${table} WHERE project_id=${project} AND session_id=${session} LIMIT 1)`,
     statements: (keys, session, cutoff, now) => ({
       before: before.map(statement => statement.bind(keys)),

@@ -22,7 +22,15 @@ export type Nature = 'primary' | 'derived' | 'local';
 /** How a row belongs to a session. */
 export type SessionRoute =
   | { kind: 'column' } // r.session_id = the session
-  | { kind: 'through'; parent: string; join: Readonly<Record<string, string>> }; // child column → parent column; the parent is session-owned
+  | {
+    kind: 'through';
+    parent: string;
+    join: Readonly<Record<string, string>>; // child column → parent column; the parent is session-owned
+    /** The child stores the parent's session_id, which also identifies it in portable artifacts. */
+    storedSessionId?: true;
+    /** Two ascending parent index columns for paging a child with the same key as its parent. */
+    pageBy?: readonly [column: string, tie: string];
+  };
 
 export type Scope =
   | { kind: 'deployment' }
@@ -30,6 +38,10 @@ export type Scope =
   | { kind: 'session'; route: SessionRoute; runRetirement?: 'child' }
   /** A run's evidence: `retire: 'child'` rows go when run retention retires the run; 'body' rows release through the body path. */
   | { kind: 'run'; retire: 'child' | 'body' | 'keep' };
+
+export function hasStoredSessionId(scope: Scope): boolean {
+  return scope.kind === 'session' && (scope.route.kind === 'column' || scope.route.storedSessionId === true);
+}
 
 /** An edge SQL does not enforce: a join, a JSON field or a namespace/record id naming another table's row. */
 interface LogicalJoin {

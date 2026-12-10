@@ -10,6 +10,7 @@ import { drainObjectReleases } from '@myco-server-worker/core/object-release.js'
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
+import { DELETION_PAGE } from '@myco-server-worker/db/sessions/deletion-phases.js';
 import { backupSnapshot } from '@myco-server-worker/core/backup.js';
 import { JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
 import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
@@ -138,9 +139,15 @@ describe('a deleted session reads as gone', () => {
 describe('the deletion job', () => {
   it('removes every derived row of the session, keeps the tombstone and spores, and leaves a neighbouring session whole', async () => {
     const e = await rig();
+    const events = DELETION_PAGE * 3;
+    e.sqlite.run(`WITH RECURSIVE batch(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM batch WHERE i<?)
+      INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
+      SELECT ?, 'bulk-e'||i, ?, ?, CASE WHEN i%4=0 THEN 'session.end' ELSE 'prompt' END,
+        'cli', json_object('promptId','bulk-p'||i,'origin','user','text','hello'), 'hash', ?+(i>?), ? FROM batch`,
+      [events, SCOPE.projectId, S, e.ctx.tokenId, NOW, events - DELETION_PAGE / 2, NOW]);
     e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1','neighbour','machine_1','t',0,0)`);
     e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('a', 'a', 'built-in', 1, 0)`);
-    e.sqlite.run(`INSERT INTO spores (project_id, id, agent_id, session_id, prompt_id, observation_type, status, content, agent_line, author, created_at) VALUES ('proj_1','kept','a',?,?,'decision','active','stays','stays','a',?)`, [S, uuid(20), NOW]);
+    e.sqlite.run(`INSERT INTO spores (project_id, id, agent_id, session_id, prompt_id, observation_type, status, content, agent_line, author, created_at) VALUES ('proj_1','kept','a',?,?,'decision','active','stays','stays','a',?)`, [S, `bulk-p${events - 1}`, NOW]);
     e.sqlite.run(`INSERT INTO spores (project_id, id, agent_id, session_id, observation_type, status, content, agent_line, author, created_at) VALUES ('proj_1','other','a','neighbour','decision','active','stays','stays','a',?)`, [NOW]);
     attach(e, 9, key(9), 'neighbour');
     await accept(e);
