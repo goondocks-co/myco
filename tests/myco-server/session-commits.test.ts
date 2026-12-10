@@ -69,7 +69,7 @@ describe('a session\'s commit observations', () => {
         { point: 'session_start', headSha: A, branch: 'feat', changes: 'unreadable', capturedAt: 10 },
         { point: 'session_end', headSha: C, branch: 'feat', changes: 'none', capturedAt: 20 },
       ],
-      release: { state: 'released', basisKind: 'github_pr_squash', basisRef: 'refs/tags/a/v1.2.0', releasePrNumber: 7, checkedAt: 100 * MIN,
+      release: { state: 'released', basisKind: 'github_pr_squash', basisRef: 'refs/tags/a/v1.2.0', releasePrNumber: 7, reason: expect.any(String), checkedAt: 100 * MIN,
         covers: { point: 'session_end', current: true } },
     } });
   });
@@ -115,7 +115,7 @@ describe('a session\'s commit observations', () => {
       VALUES (?, 'rs_legacy', ?, 'sessions', 's_legacy', 's_legacy', 'released', 'high', 'git_ancestry', 'refs/tags/a/v1.0.0', ?, NULL, 'r', '{}', 5, 5)`)
       .run(P, `${P}:sessions:s_legacy`, A);
     expect((await r.commits(P, 's_legacy')).body.release).toEqual({
-      state: 'released', basisKind: 'git_ancestry', basisRef: 'refs/tags/a/v1.0.0', releasePrNumber: null, checkedAt: 5, covers: null,
+      state: 'released', basisKind: 'git_ancestry', basisRef: 'refs/tags/a/v1.0.0', releasePrNumber: null, reason: 'r', checkedAt: 5, covers: null,
     });
   });
 

@@ -13,13 +13,14 @@ const DAY_MS = 24 * HOUR_MS;
 /** How many projects the list shows at once; the rest are a page away, so the menu never needs to scroll. */
 export const SCOPE_PAGE = 6;
 
-/** Recency in one dot: active within the hour, today, or quiet. */
+/** Recency in one dot: active within the hour or today, quiet within the week, or silent longer (a hollow ring). */
 export function recencyOf(lastActivityAt: number | null, now: number): { tone: HealthTone; label: string } {
-  if (lastActivityAt === null) return { tone: 'faint', label: 'No sessions yet' };
+  if (lastActivityAt === null) return { tone: 'idle', label: 'No sessions yet' };
   const age = now - lastActivityAt;
   if (age < HOUR_MS) return { tone: 'ok', label: 'Active in the last hour' };
   if (age < DAY_MS) return { tone: 'ok', label: 'Active today' };
-  return { tone: 'faint', label: 'No activity today' };
+  if (age < 7 * DAY_MS) return { tone: 'faint', label: 'Active in the last week' };
+  return { tone: 'idle', label: 'No activity in the last week' };
 }
 
 export interface ScopeProject {

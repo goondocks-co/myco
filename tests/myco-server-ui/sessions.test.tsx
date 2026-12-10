@@ -758,10 +758,9 @@ describe('the session reading page', () => {
     expect(runs[2]!.textContent).toContain('Myco titled it');
     // A title run dispatched on this session before reads were recorded: no record, never "read nothing".
     expect(runs[3]!.textContent).toContain('Myco was asked to title it');
-    for (const run of [runs[1]!, runs[3]!]) {
-      expect(run.textContent).toContain('No record of what it read');
-      expect(run.textContent).not.toMatch(/read nothing/i);
-    }
+    for (const run of [runs[1]!, runs[3]!]) expect(run.textContent).not.toMatch(/No record|read nothing/i);
+    expect(outcome.textContent!.match(/No record of what/g)).toEqual(['No record of what']);
+    expect(outcome.textContent).toContain('No record of what 2 of these runs read.');
     expect(within(runs[3]!).getByRole('link').getAttribute('href')).toBe('/p/x/work/runs/run_0ld7171e00');
     expect(rawIdsInPage()).toEqual([]);
   });
@@ -1739,7 +1738,7 @@ describe('the session reading page', () => {
       expect(within(list).getAllByRole('link')).toHaveLength(100);
       expect(screen.getByTestId(`row-${newest}`).getAttribute('aria-current')).toBe('true');
       const counted = document.querySelector('[data-session-counts]')!.textContent!;
-      for (const words of ['400 turns', '100 from you', '10,000 tool calls', '40 failed', '100 Myco calls', 'At least 12 files edited']) expect(counted).toContain(words);
+      for (const words of ['400 turns', '100 from you', '10,000 tool calls', '40 tool calls did not succeed', '100 Myco calls', 'At least 12 files edited']) expect(counted).toContain(words);
       await waitFor(() => expect(bodyReads(requested)).toEqual([`/api/projects/x/sessions/s1/turns/${newest}`]));
       expect(requested.some((path) => path.includes('/tool-calls'))).toBe(false);
       // A row and j and k each open one turn, stepping within the list; k stops at its top.
@@ -1772,7 +1771,7 @@ describe('the session reading page', () => {
       expect(screen.getByTestId(`row-${idOf(399)}`).textContent).toContain('Background command finished: run 399 (exit 0) — Headline 399');
       expect(screen.getByTestId(`row-${idOf(397)}`).textContent).toMatch(/^[^]*Task from the launching agent: Task 397Headline 397(?![^]*Another agent)/);
       // A header count opens its filter, and the files count its tab.
-      fireEvent.click(screen.getByRole('button', { name: /40 failed/ }));
+      fireEvent.click(screen.getByRole('button', { name: /40 tool calls did not succeed/ }));
       await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?filter=failed'));
       fireEvent.click(screen.getByRole('button', { name: /At least 12 files edited/ }));
       await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?tab=files'));
@@ -1875,8 +1874,8 @@ describe('the session reading page', () => {
       for (const mark of ['Decision', 'Rejected', 'Corrected', 'Fixed', 'Open question', '41 failed', 'Myco 20', '1,204 calls']) expect(row.textContent).toContain(mark);
       const reader = await screen.findByTestId(`turn-${P1}`);
       const happened = await within(reader).findByTestId('what-happened');
-      expect(within(happened).getByText('Written from part of the turn.')).toBeTruthy();
-      for (const words of ['Implemented the sweep.', 'Off by default.', 'A sweep deletes data', 'Counts rows', 'Sums bytes', 'src/card-file.ts', 'src/other, named.ts', 'npm test -- sweep', 'Pause the whole sweep?']) expect(happened.textContent).toContain(words);
+      expect(within(happened).getByText('Summary written from part of the turn.')).toBeTruthy();
+      for (const words of ['Implemented the sweep.', 'Off by default', 'Why: A sweep deletes data', 'Counts rows', 'Sums bytes', 'src/card-file.ts', 'src/other, named.ts', 'npm test -- sweep', 'Pause the whole sweep?']) expect(happened.textContent).toContain(words);
       expect(within(reader).getByText('Key moment')).toBeTruthy();
       expect(within(reader).getByText('Last word')).toBeTruthy();
       expect(within(reader).queryByText('Earlier word')).toBeNull();
@@ -1921,6 +1920,13 @@ describe('the session reading page', () => {
       expect(location()).toBe('/p/x/sessions/s1?tab=files&kind=read');
       fireEvent.click(screen.getByRole('button', { name: 'All' }));
       await waitFor(() => expect(requested).toContain('/api/projects/x/sessions/s1/files?kind=all'));
+    });
+
+    it('lists the files turn summaries name when the agent reports no file edits', async () => {
+      server(routes({ '/api/projects/x/sessions/s1/files': () => Response.json({ files: [], nextCursor: null, capped: false, shellEditsUnseen: true, namedInSummaries: ['src/a.ts', 'src/b.ts'] }) }));
+      mount('/p/x/sessions/s1?tab=files');
+      const named = await screen.findByRole('region', { name: 'Named in turn summaries' });
+      expect(within(named).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['src/a.ts', 'src/b.ts']);
     });
 
     it('on a narrow screen shows the list with no body read, then the turn alone with a way back', async () => {
@@ -2000,7 +2006,7 @@ describe('the session reading page', () => {
     }))[1]).toContain('Placed by the starting commit');
     cleanup();
     expect(await outcomes({ observations: [observed('session_end', END_SHA, { changes: 'unreadable' })], release: null })).toEqual([
-      'Sep 2915:40CommitEnded at e4f5a6b, couldn’t tell whether files changedCopy commit',
+      'Sep 2915:40CommitEnded at e4f5a6b, whether it had uncommitted changes was not reportedCopy commit',
     ]);
   });
 
@@ -2027,13 +2033,13 @@ describe('the session reading page', () => {
     expect([
       { state: 'merged_unreleased', basisKind: 'git_ancestry', basisRef: 'main' },
       { state: 'not_on_release_line', basisKind: 'git_ancestry', basisRef: null },
-      { state: 'unknown', basisKind: 'missing_git_evidence', basisRef: null },
+      { state: 'unknown', basisKind: 'missing_git_evidence', basisRef: null, reason: 'GitHub could not find the captured commit or establish its release through a pull request' },
       { state: 'unknown', basisKind: 'ref_check_failed', basisRef: null },
       { state: 'unreconciled', basisKind: 'configuration', basisRef: null },
     ].map((r) => containmentWords({ ...at, ...r }, NOW))).toEqual([
       'Merged, not released · main · checked 2 h ago',
       'Not on a release line · checked 2 h ago',
-      'Release unknown: the commit’s own work couldn’t be established · checked 2 h ago',
+      'Release unknown: Myco can’t tell whether this commit shipped · GitHub could not find the captured commit or establish its release through a pull request · checked 2 h ago',
       'Release unknown: not every release could be checked · checked 2 h ago',
       'Not checked: no release refs are set · checked 2 h ago',
     ]);
@@ -2400,18 +2406,19 @@ for (const agent of ['codex', 'cursor'] as const) it(`renders ${agent} evidence 
     mount('/p/proj_1/sessions/published');
     expect(await screen.findByRole('heading', { level: 1, name: /Check the published evidence/ })).toBeTruthy();
     const header = document.querySelector('[data-session-counts]')!;
-    expect(header.textContent).toContain(agent === 'codex' ? 'At least 1 file edited' : 'Files edited: not visible');
-    if (agent === 'cursor') expect(header.textContent).toContain('tool call: not visible');
+    expect(header.textContent).toContain(agent === 'codex' ? 'At least 1 file edited' : 'Cursor does not report file edits');
+    if (agent === 'cursor') expect(header.textContent).toContain('Cursor does not report tool calls');
     else {
       expect(await screen.findByText('pwd', { exact: true })).toBeTruthy();
       expect(screen.queryByText('Steered while it ran')).toBeNull();
       expect(header.textContent).toContain('4 tool calls');
-      expect(screen.getByText('1 call reported an error or a non-zero exit')).toBeTruthy();
+      expect(header.textContent).toContain('1 tool call ended with an error');
+      expect(screen.getByText('1 tool call ended with an error', { selector: 'p' })).toBeTruthy();
       expect(screen.getByTestId('tool-counts').textContent).toBe('4 calls · exec_command 3 · apply_patch 1');
     }
     fireEvent.click(screen.getByRole('button', { name: 'About this session' }));
     const about = await screen.findByRole('dialog', { name: 'About this session' });
-    expect(about.textContent).toContain(agent === 'codex' ? 'At least 1 file edited' : 'Files edited: not visible');
+    expect(about.textContent).toContain(agent === 'codex' ? 'At least 1 file edited' : 'Cursor does not report file edits');
     if (agent === 'codex') {
       expect(about.textContent).toContain('exec_command × 3 · apply_patch × 1');
       fireEvent.click(within(about).getByRole('button', { name: 'Technical details' }));
@@ -2444,5 +2451,5 @@ it('keeps incomplete evidence invisible and unwraps an invoked turn envelope onc
   expect(within(opened).queryByText(/calls? reported an error/)).toBeNull();
   expect(document.querySelector('[data-session-counts]')!.textContent).not.toContain('1 nested call');
   fireEvent.click(screen.getByRole('button', { name: 'About this session' }));
-  expect((await screen.findByRole('dialog', { name: 'About this session' })).textContent).toContain('Not visible');
+  expect((await screen.findByRole('dialog', { name: 'About this session' })).textContent).toContain('Tool errors were not recorded for this session');
 });

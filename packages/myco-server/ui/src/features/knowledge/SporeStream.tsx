@@ -12,7 +12,7 @@ import { cn } from '../../lib/cn';
 import { KNOWLEDGE_SUFFIX, keptFilters, projectPath } from '../../routes/nav';
 import type { SporeFacets, SporeStreamRow } from './wire';
 import { count, DEFAULT_SPORE_STATUS, firstLine, promptMemoryWords, SPORE_STATUS_FILTER, SPORE_WINDOW_FILTER, sporeDate, sporeHeadline, sporeOriginWords, sporeStatusTone, sporeStatusWord, sporeTypePlural, sporeTypeWord, typeFacetRows, typeFilter, windowSince,  } from './words';
-import { agoWords } from '@goondocks/myco-shared/time-words';
+import { clockWords, dayWords } from '@goondocks/myco-shared/time-words';
 
 /** How long the search box waits after the last keystroke before the stream is read again. */
 const FILTER_DEBOUNCE_MS = 250;
@@ -138,7 +138,7 @@ function byDay(rows: readonly SporeStreamRow[], now: number): Array<{ key: strin
 /**
  * One spore in the stream: its one line as a whole-card link, then its type,
  * a status other than current, what it was written from when Myco wrote it from
- * other spores, its project across projects, and when it was saved. A spore without its line reads as its type and day, with the start of
+ * other spores, its project across projects, and the time it was saved on the day its group names, with an earlier observation's day beside it. A spore without its line reads as its type and day, with the start of
  * what it says beneath.
  */
 function SporeCard({ spore, project, now }: { spore: SporeStreamRow; project: string | null; now: number }) {
@@ -172,7 +172,10 @@ function SporeCard({ spore, project, now }: { spore: SporeStreamRow; project: st
         {origin !== null && <span data-spore-origin="">{origin}</span>}
         {project !== null && <span className="font-medium text-ink-2">{project}</span>}
         <span aria-hidden>·</span>
-        <time className="whitespace-nowrap" dateTime={new Date(date.at).toISOString()}>{date.label} {agoWords(date.at, now)}</time>
+        <time className="whitespace-nowrap" dateTime={new Date(spore.createdAt).toISOString()}>Saved at {clockWords(spore.createdAt)}</time>
+        {date.label === 'Observed' && dayLabel(date.at, now) !== dayLabel(spore.createdAt, now) && (
+          <><span aria-hidden>·</span><time className="whitespace-nowrap" dateTime={new Date(date.at).toISOString()} data-spore-observed="">observed {dayWords(date.at, now)}</time></>
+        )}
       </p>
     </li>
   );

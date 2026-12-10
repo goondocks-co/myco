@@ -361,7 +361,7 @@ describe('Today', () => {
     const capture = document.querySelector('[data-capture]')!;
     // Another member's machine reads as that member's, never "A machine" and never its host name or id.
     expect(within(capture as HTMLElement).getByRole('list', { name: 'Agents on Ada’s studio Mac' })).toBeTruthy();
-    expect(within(capture as HTMLElement).getByRole('list', { name: 'Other machines' }).textContent).toBe('Lin · Cursor, 17 h ago');
+    expect(within(capture as HTMLElement).getByRole('list', { name: 'Other machines' }).textContent).toBe('Lin’s machine · Cursor, 17 h ago');
     expect(capture.textContent).not.toMatch(/\b[Aa] machine\b|Machine \d/);
     expect(within(capture as HTMLElement).getByRole('img', { name: 'Received recently' })).toBeTruthy();
   });
@@ -440,7 +440,7 @@ describe('Today', () => {
     expect(screen.getByRole('complementary', { name: 'Navigation' }).textContent).not.toContain('sirkirby_5a2d54af');
   });
 
-  it('names a machine by its name to its own member, by its member to anyone else, and "A machine" only when it has neither', () => {
+  it('names a machine by its name to its own member, by its member to anyone else, and says a missing name is missing', () => {
     const lin = { id: 'mem_Hn5pC0dJfA9sEu', label: 'Lin' };
     const names = machineNames([
       { machineId: 'a', machineName: null, member: lin },
@@ -451,8 +451,8 @@ describe('Today', () => {
       { machineId: 'e', machineName: null, member: { id: 'mem_Qz81', label: 'mem_Qz81' } },
       { machineId: 'f', machineName: null, member: null },
     ]);
-    expect([...names.values()]).toEqual(['Lin', 'Ada’s studio Mac', 'Lin, another machine', 'Myco', 'Machine 1', 'Machine 2']);
-    expect([...machineNames([{ machineId: 'a', machineName: null, member: null }, { machineId: 'b', machineName: 'Box', member: null }]).values()]).toEqual(['A machine', 'Box']);
+    expect([...names.values()]).toEqual(['Lin’s machine', 'Ada’s studio Mac', 'Another of Lin’s machines', 'Myco’s machine', 'A machine with no name (1)', 'A machine with no name (2)']);
+    expect([...machineNames([{ machineId: 'a', machineName: null, member: null }, { machineId: 'b', machineName: 'Box', member: null }]).values()]).toEqual(['A machine with no name', 'Box']);
   });
 
   it('says where work ran by one rule on every page: the viewer\'s machine "on" it, another member\'s "from" them', () => {
@@ -460,7 +460,7 @@ describe('Today', () => {
     const lin = { id: 'mem_Hn5pC0dJfA9sEu', label: 'Lin' };
     // A session's kicker and facts, and a capture row: the viewer is Ada.
     expect(workPlace('sirkirby-mbp', ada, ada.id)).toEqual({ line: 'on sirkirby-mbp', machine: 'sirkirby-mbp', own: true });
-    expect(workPlace(null, ada, ada.id)).toEqual({ line: 'on your machine', machine: 'Your machine', own: true });
+    expect(workPlace(null, ada, ada.id)).toEqual({ line: 'on your machine', machine: 'A machine of yours with no name', own: true });
     expect(workPlace(null, lin, ada.id)).toEqual({ line: 'from Lin', machine: 'Lin’s machine', own: false });
     expect(workPlace(null, { id: 'mem_harness', label: null }, ada.id)).toEqual({ line: 'from Myco', machine: 'Myco’s machine', own: false });
     expect(workPlace(null, null, ada.id)).toBeNull();
@@ -473,13 +473,13 @@ describe('Today', () => {
     ];
     expect(lines).toEqual(['on sirkirby-mbp', 'on your machine', 'from Lin']);
     expect(lines.some((line) => line === 'from you')).toBe(false);
-    // Capture: the viewer's own unnamed machine is "Your machine", never the viewer's name.
+    // Capture: the viewer's own unnamed machine says its name is missing, never the viewer's name.
     const names = machineNames([
       { machineId: 'a', machineName: null, member: ada },
       { machineId: 'b', machineName: null, member: ada },
       { machineId: 'c', machineName: null, member: lin },
     ], ada.id);
-    expect([...names.values()]).toEqual(['Your machine', 'Another of your machines', 'Lin']);
+    expect([...names.values()]).toEqual(['A machine of yours with no name', 'Another machine of yours with no name', 'Lin’s machine']);
   });
 
   it('gives an admin "Needs you", each item with its problem, detail and one action', async () => {

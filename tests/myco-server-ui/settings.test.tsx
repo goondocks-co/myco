@@ -1436,7 +1436,7 @@ describe('GitHub on Repositories', () => {
     expect(within(installed).getByText('Installed by an account this server has not approved: second-org (an organization)')).toBeTruthy();
     expect(within(installed).getByRole('button', { name: 'Approve' })).toBeTruthy();
     expect(within(installed).getByRole('link', { name: 'Install on another account' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new');
-    await screen.findByText('No Project an administrator joined has a remote naming a repository the App reads now. A Project’s Settings → Repository says why.');
+    await screen.findByText('No project an administrator joined has a remote naming a repository the App reads now. Each project’s Settings → Repository says why.');
     expect(screen.queryByRole('button', { name: /by their remotes/ })).toBeNull();
     const waiting = await waitFor(() => found(`[data-remote-project="${P_X}"]`));
     expect(waiting.textContent).toContain('goondocks-co/x · joined by');

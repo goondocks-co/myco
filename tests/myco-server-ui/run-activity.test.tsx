@@ -143,7 +143,7 @@ describe('the code map run from the owner’s example', () => {
     expect(rows[5]!.textContent).not.toContain('tried again');
     expect(rows[6]!.textContent).toContain('Succeeded');
     expect(rows.filter((row) => row.getAttribute('data-activity-seen') === 'both')).toHaveLength(4);
-    expect(did.querySelector('[data-coverage="complete"]')!.textContent).toContain('Every step the worker saw is listed.');
+    expect(did.querySelector('[data-coverage="complete"]')!.textContent).toContain('Every step the runner saw is listed.');
     const files = within(panel).getByRole('region', { name: 'Files it read' });
     expect(files.textContent).toContain('/work/checkout/packages/myco/src/runner/loop.ts');
     expect(files.textContent).toContain('/work/checkout/packages/myco-shared/src/command-shape.ts');
@@ -182,7 +182,7 @@ describe('the code map run from the owner’s example', () => {
     const checks = within(panel).getByRole('region', { name: 'Its account against what was seen' });
     const flags = [...checks.querySelectorAll('[data-audit-check="flag"]')].map((li) => li.textContent);
     expect(flags).toEqual([
-      'The worker saw 1 command run; the agent’s account lists no commands.',
+      'The runner saw 1 command run; the agent’s account lists no commands.',
       '1 step failed; the agent’s account lists no failures.',
     ]);
   });
@@ -232,8 +232,8 @@ describe('checks of the agent’s account', () => {
   it('flags a kind of step the account leaves out: commands, files read, failures', () => {
     const checks = auditChecks(audit(), rows, steps, complete(steps));
     expect(checks).toEqual([
-      { verdict: 'flag', words: 'The worker saw 2 commands run; the agent’s account lists no commands.' },
-      { verdict: 'flag', words: 'The worker saw 1 file read; the agent’s account lists none as examined.' },
+      { verdict: 'flag', words: 'The runner saw 2 commands run; the agent’s account lists no commands.' },
+      { verdict: 'flag', words: 'The runner saw 1 file read; the agent’s account lists none as examined.' },
       { verdict: 'flag', words: '1 step failed; the agent’s account lists no failures.' },
     ]);
   });
@@ -241,15 +241,15 @@ describe('checks of the agent’s account', () => {
   it('flags a command or file the account lists that no step names', () => {
     const checks = auditChecks({ ...matching, commands: [...matching.commands, 'npm run build'], examined: [...matching.examined, 'docs/guide.md'] }, rows, steps, complete(steps));
     expect(checks).toEqual([
-      { verdict: 'flag', words: 'The agent’s account lists the command “npm run build”; the worker saw no such command.' },
-      { verdict: 'flag', words: 'The agent’s account lists docs/guide.md as examined; the worker saw no step on it.' },
+      { verdict: 'flag', words: 'The agent’s account lists the command “npm run build”; the runner saw no such command.' },
+      { verdict: 'flag', words: 'The agent’s account lists docs/guide.md as examined; the runner saw no step on it.' },
     ]);
   });
 
   it('says it can’t compare where a shaped form keeps no word, never flagging it', () => {
     const checks = auditChecks({ ...matching, commands: ['npm …'], examined: [...matching.examined, '…'] }, rows, steps, complete(steps));
     expect(checks.map((check) => check.verdict)).toEqual(['unsettled', 'unsettled']);
-    expect(checks[0]!.words).toBe('Can’t compare the command “npm …” with what the worker saw: part of it isn’t kept.');
+    expect(checks[0]!.words).toBe('Can’t compare the command “npm …” with what the runner saw: part of it isn’t kept.');
     expect(checks[1]!.words).toBe('Can’t compare one entry the agent lists as examined: it isn’t a file path.');
     expect(compareCommand('npm test', 'npm …')).toBe('unsettled');
     expect(compareCommand('git …', 'npm test')).toBe('different');
@@ -298,8 +298,8 @@ describe('evidence that is missing, pending or partial', () => {
     expect(files.textContent).toContain('it may have read files');
     expect(panel.textContent).not.toMatch(noRead);
     const did = within(panel).getByRole('region', { name: 'What it did' });
-    expect(did.textContent).toContain('1 of the 4 steps the worker saw have arrived.');
-    expect(did.textContent).toContain('The worker saw 3 more steps than a step log keeps; they aren’t listed.');
+    expect(did.textContent).toContain('1 of the 4 steps the runner saw have arrived.');
+    expect(did.textContent).toContain('The runner saw 3 more steps than a step log keeps; they aren’t listed.');
   });
 
   it('reads unread records as partial evidence: no "every step" claim, no definite "no file reads", and claims it can’t compare', async () => {
@@ -311,11 +311,11 @@ describe('evidence that is missing, pending or partial', () => {
       reports: [{ action: 'report', summary: 'Mapped.', details: null, audit: audit({ commands: ['ls', 'npm run build'], examined: ['docs/a.md'] }), createdAt: T0 + 9_000 }],
     }));
     const did = within(panel).getByRole('region', { name: 'What it did' });
-    expect(did.querySelector('[data-coverage="partial"]')!.textContent).toContain('The worker couldn’t read 2 records of the agent’s output that might have held a step');
-    expect(did.textContent).not.toContain('Every step the worker saw is listed.');
+    expect(did.querySelector('[data-coverage="partial"]')!.textContent).toContain('The runner couldn’t read 2 records of the agent’s output that might have held a step');
+    expect(did.textContent).not.toContain('Every step the runner saw is listed.');
     const files = within(panel).getByRole('region', { name: 'Files it read' });
     expect(files.getAttribute('data-run-files')).toBe('partial');
-    expect(files.textContent).not.toContain('The worker saw no file reads.');
+    expect(files.textContent).not.toContain('The runner saw no file reads.');
     expect(files.textContent).toContain('it may have read files');
     const checks = [...panel.querySelectorAll('[data-audit-check]')].map((li) => [li.getAttribute('data-audit-check'), li.textContent]);
     expect(checks).toEqual([
@@ -437,7 +437,7 @@ describe('commands compared only where provably different', () => {
     seq = 0;
     const steps = [step({ kind: 'command', tool: 'Bash', target: seen })];
     expect(auditChecks(audit({ commands: ['npm run lint'] }), attemptActivity([], steps), steps, complete(steps))).toEqual([
-      { verdict: 'unsettled', words: 'Can’t compare the command “npm run lint” with what the worker saw: part of it isn’t kept.' },
+      { verdict: 'unsettled', words: 'Can’t compare the command “npm run lint” with what the runner saw: part of it isn’t kept.' },
     ]);
   });
 });
@@ -495,7 +495,7 @@ describe('pairing a step with its Myco call', () => {
     const coverage = complete(unnamed);
     const calls = [call(4, 'myco_run_map', 'write', T0)];
     expect(mycoUnnamed(coverage, unnamed, calls)).toBe(true);
-    expect(coverageWords(coverage, false, true)).toContain('The worker couldn’t tell which of its steps were calls to Myco, so Myco’s own record of those calls is listed apart.');
+    expect(coverageWords(coverage, false, true)).toContain('The runner couldn’t tell which of its steps were calls to Myco, so Myco’s own record of those calls is listed apart.');
     expect(mycoUnnamed(coverage, [acpStep], calls)).toBe(false);
   });
 });

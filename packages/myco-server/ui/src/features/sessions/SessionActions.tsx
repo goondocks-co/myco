@@ -12,7 +12,7 @@ import {
 } from '../../hooks/use-sessions';
 import { sessionHeadingText } from '../../lib/session-text';
 import { runPath } from '../../routes/nav';
-import { count } from './words';
+import { agentName, count } from './words';
 
 /** How often the page asks again while a new title is being written. */
 const TITLING_POLL_MS = 5_000;
@@ -113,7 +113,7 @@ export function SessionActions({ projectId, session, counts, visibility, onDelet
         }}
       >
         <p className="t-small text-ink-2" data-delete-impact="">
-          {[count(counts.prompts, 'prompt'), countEvidence({counts, visibility}, 'toolCalls', 'tool call'), count(counts.plans, 'plan'), count(counts.attachments, 'attachment')].join(' · ')}
+          {[count(counts.prompts, 'prompt'), countEvidence({counts, visibility}, 'toolCalls', 'tool call', undefined, agentName(session.agent)), count(counts.plans, 'plan'), count(counts.attachments, 'attachment')].join(' · ')}
         </p>
       </ConfirmDialog>
     </>

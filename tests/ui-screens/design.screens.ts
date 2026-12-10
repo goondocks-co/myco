@@ -40,7 +40,7 @@ test.describe('design specimen', () => {
         // A wrapping row keeps all its words, and its copy control keeps its name where only the icon shows.
         const wrapped = page.locator('[data-specimen-kicker] > *').last();
         await expect(wrapped.getByText('Released · myco/v2.0.3 · PR #1873 · checked 30 min ago')).toBeVisible();
-        expect(await wrapped.getByText('Ended at 8d41b7e, couldn’t tell whether files changed').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        expect(await wrapped.getByText('Ended at 8d41b7e, whether it had uncommitted changes was not reported').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
         await expect(wrapped.getByRole('button', { name: 'Copy commit' })).toBeVisible();
         // Lanes nest as lists, mark the current lane without a link to itself, and draw their tracks from the md width only.
         const lanes = page.locator('[data-specimen-lanes]').getByRole('list', { name: 'Lineage' });

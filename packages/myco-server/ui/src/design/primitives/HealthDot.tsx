@@ -1,12 +1,14 @@
 import { cn } from '../../lib/cn';
 
-export type HealthTone = 'ok' | 'warn' | 'bad' | 'faint';
+/** `idle` is a hollow ring: nothing for a long while, or nothing ever, unlike `faint`'s filled dot for not recently. */
+export type HealthTone = 'ok' | 'warn' | 'bad' | 'faint' | 'idle';
 
 const TONE: Record<HealthTone, string> = {
   ok: 'bg-ok',
   warn: 'bg-warn',
   bad: 'bg-bad',
   faint: 'bg-faint',
+  idle: 'border border-faint bg-transparent',
 };
 
 export interface HealthDotProps {
@@ -20,7 +22,7 @@ export interface HealthDotProps {
   className?: string;
 }
 
-/** Recency and health in one dot: ok, warn, bad, or faint for nothing recent. */
+/** Recency and health in one dot: ok, warn, bad, faint for nothing recent, or a hollow ring for nothing in a long while. */
 export function HealthDot({ tone, label, showLabel = false, live = false, className }: HealthDotProps) {
   const dot = (
     <span

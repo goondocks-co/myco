@@ -16,7 +16,7 @@ export const SAME_HEAD = 'Start and end HEAD are the same';
 const CHANGES_WORDS: Record<CommitChanges, string | null> = {
   none: null,
   uncommitted: 'uncommitted changes',
-  unreadable: 'couldn’t tell whether files changed',
+  unreadable: 'whether it had uncommitted changes was not reported',
 };
 
 const POINT_WORD: Record<CapturePoint, string> = { session_start: 'start', turn_end: 'turn-end', session_end: 'end' };
@@ -24,7 +24,7 @@ const POINT_WORD: Record<CapturePoint, string> = { session_start: 'start', turn_
 /** Why a release is unknown, by the basis the check recorded. */
 const UNKNOWN_WHY: Record<string, string> = {
   dirty_worktree: 'the session ended with uncommitted changes',
-  missing_git_evidence: 'the commit’s own work couldn’t be established',
+  missing_git_evidence: 'Myco can’t tell whether this commit shipped',
   ref_check_failed: 'not every release could be checked',
 };
 
@@ -49,6 +49,8 @@ export function containmentWords(release: CommitReleaseCheck, now: number): stri
     : why === undefined ? releaseStateLabel(release.state) : `${releaseStateLabel(release.state)}: ${reason}`;
   return [
     state,
+    // The commit's own check, as stored: GitHub not finding it in the repository it checked is said that way, never guessed past.
+    release.state === 'unknown' && release.basisKind === 'missing_git_evidence' ? release.reason ?? null : null,
     CONTAINED.has(release.state) && release.basisRef !== null ? shortRef(release.basisRef) : null,
     release.releasePrNumber === null ? null : `PR #${release.releasePrNumber}`,
     `checked ${agoWords(release.checkedAt, now)}`,

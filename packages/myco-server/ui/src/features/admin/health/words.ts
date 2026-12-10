@@ -50,6 +50,13 @@ export function backlogWords(backlog: StatusResponse['transcriptBacklog']): stri
   return `${backlog.limited ? 'At least ' : ''}${formatCount(backlog.transcripts, 'transcript')} (${formatBytes(backlog.bytes)}) waiting to be read into sessions.`;
 }
 
+/** Sessions closed without being learned, said once as history: they wait for nothing. The verbs agree with the count shown. */
+export function agedOutWords(count: number | undefined, building: boolean): string | null {
+  if (count === undefined || count === 0) return null;
+  const one = count === 1;
+  return `${building ? 'At least ' : ''}${formatCount(count, 'older session')} ${one ? 'is' : 'are'} kept as a record and ${one ? 'was' : 'were'} not learned.`;
+}
+
 /** When learning last completed, in this screen's words: "Last learning completed 2 h ago.", or nothing when it was not read. */
 export function lastLearningWords(last: { at: number; reason: string } | null | undefined, now: number): string | null {
   if (last === undefined) return null;

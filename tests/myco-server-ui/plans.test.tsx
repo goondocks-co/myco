@@ -117,7 +117,7 @@ describe('the plans board', () => {
     mount('/knowledge/plans');
     await waitFor(() => expect(document.querySelectorAll('[data-plan]')).toHaveLength(4));
     const headings = [...document.querySelectorAll('[data-plan-column] h2')].map((h) => h.textContent);
-    expect(headings).toEqual(['In progress', 'Open', 'Done', 'Abandoned']);
+    expect(headings).toEqual(['In progress', 'Open', 'Done', 'Abandoned or replaced']);
     // Each column counts every plan of its status, whatever it has loaded.
     expect([...document.querySelectorAll('[data-plan-total]')].map((n) => n.textContent)).toEqual(['3 plans', '1 plan', '12 plans', '1 plan']);
     for (const status of ['in_progress', 'active', 'completed', 'abandoned']) expect(requested).toContain(`/api/plans?status=${status}&limit=8`);
@@ -255,7 +255,7 @@ describe('a plan’s page', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-plan]')).toHaveLength(1));
     const later = within(column('abandoned')).getByRole('link', { name: 'Export format, second pass' });
     expect(later.getAttribute('href')).toBe(`/p/${MYCO}/plans/${LATER}`);
-    expect(column('abandoned').querySelector('[data-plan-superseded]')!.textContent).toBe('Superseded by Export format, second pass');
+    expect(column('abandoned').querySelector('[data-plan-superseded]')!.textContent).toBe('Replaced by Export format, second pass');
     cleanup();
     mount(planPagePath(MYCO, { planKey: KEY }));
     await screen.findByRole('heading', { level: 1 });

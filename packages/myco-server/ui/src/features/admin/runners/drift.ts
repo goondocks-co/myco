@@ -87,7 +87,7 @@ export function modelDrift(rows: readonly DriftFacts[]): { headline: string | nu
     const used = ran === null ? '' : `${ran.provider === undefined ? '' : `${ran.provider}/`}${ran.model}`;
     const asked = row.requested === null ? 'No model asked'
       : `Asked for ${displayModel(row.requested.model)}${row.requested.resolvesTo === undefined ? '' : ` (resolves to ${row.requested.resolvesTo})`}`;
-    const words = `${row.harness === null ? 'Unknown agent' : harnessLabel(row.harness)}: ${asked}, ${STATE_WORDS[state](used)}`;
+    const words = `${harnessLabel(row.harness ?? 'unrecorded')}: ${asked}, ${STATE_WORDS[state](used)}`;
     const line = lines.get(words) ?? { words, runs: 0, state };
     lines.set(words, { ...line, runs: line.runs + 1 });
   }

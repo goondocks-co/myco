@@ -342,7 +342,7 @@ describe('the scope switcher', () => {
     expect(alpha!.getAttribute('aria-checked')).toBe('true');
     expect(beta!.textContent).toContain('194');
     // Each row reads as its name, its session count and its recency in words: the dot is never the only telling.
-    expect(within(beta!).getByText(', 194 sessions, no activity today').className).toContain('sr-only');
+    expect(within(beta!).getByText(', 194 sessions, active in the last week').className).toContain('sr-only');
     expect(within(alpha!).getByText(', 681 sessions, active in the last hour').className).toContain('sr-only');
     // Nothing in the list is a scroll region Tab would have to reach, which a menu never moves to: arrow keys reach every row.
     expect(menu.querySelector('[data-scope-projects]')).toBeNull();
@@ -453,8 +453,10 @@ describe('the scope switcher', () => {
   });
 
   it('says recency in words', () => {
-    expect([recencyOf(null, NOW).label, recencyOf(NOW - 1000, NOW).label, recencyOf(NOW - 3 * 3_600_000, NOW).label, recencyOf(NOW - 30 * 3_600_000, NOW).label])
-      .toEqual(['No sessions yet', 'Active in the last hour', 'Active today', 'No activity today']);
+    const said = [null, NOW - 1000, NOW - 3 * 3_600_000, NOW - 30 * 3_600_000, NOW - 90 * 86_400_000].map((at) => recencyOf(at, NOW));
+    expect(said.map(({ label }) => label)).toEqual(['No sessions yet', 'Active in the last hour', 'Active today', 'Active in the last week', 'No activity in the last week']);
+    // A project silent for months does not wear the dot of one active this week.
+    expect(said.map(({ tone }) => tone)).toEqual(['idle', 'ok', 'ok', 'faint', 'idle']);
   });
 });
 

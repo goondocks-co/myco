@@ -1,8 +1,10 @@
 import type { SessionEvidence } from './wire';
+import { editToolOnlyWords, unreportedWords } from './evidence';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { EmptyState, ErrorState, FilterPills, Link, LoadingState, ShowMore, StatusChip, focusRing } from '../../design';
 import { useSessionFiles, type FileKind, type SessionFile } from '../../hooks/use-sessions';
 import { cn } from '../../lib/cn';
+import { formatNumber } from '../../lib/format';
 
 /** The URL key of the tab's one filter; switching tabs drops it. */
 export const FILE_KIND_KEY = 'kind';
@@ -48,8 +50,23 @@ function FileRow({ file }: { file: SessionFile }) {
   );
 }
 
+/** Files the turn summaries name, shown when the tools named none: what Myco wrote, not what the agent reported editing. */
+function SummaryFiles({ paths, turnsRead, cut }: { paths: readonly string[]; turnsRead: number | null; cut: boolean }) {
+  const limits = [
+    turnsRead === null ? null : `From ${formatNumber(turnsRead)} of this session’s turn summaries; the rest were not read.`,
+    cut ? `The first ${formatNumber(paths.length)} files by name; the summaries name more.` : null,
+  ].filter((line) => line !== null);
+  return (
+    <section aria-label="Named in turn summaries" className="flex flex-col gap-s2" data-session-summary-files="">
+      <h3 className="t-h3 text-ink">Named in turn summaries</h3>
+      {limits.map((line) => <p key={line} className="t-small text-muted">{line}</p>)}
+      <ul className="flex flex-col gap-s1">{paths.map((path) => <li key={path}><code className="t-mono break-all text-ink-2">{path}</code></li>)}</ul>
+    </section>
+  );
+}
+
 /** The files the session's tools named, edited first by default; each row opens the last turn that named the file. */
-export function SessionFiles({ projectId, sessionId, fileEdits }: { projectId: string; sessionId: string; fileEdits: SessionEvidence['fileEdits'] }) {
+export function SessionFiles({ projectId, sessionId, fileEdits, agent }: { projectId: string; sessionId: string; fileEdits: SessionEvidence['fileEdits']; agent: string }) {
   const [params, setParams] = useSearchParams();
   const kind = KINDS.find((one) => one.value === params.get(FILE_KIND_KEY))?.value ?? 'edited';
   const files = useSessionFiles(projectId, sessionId, kind);
@@ -66,7 +83,13 @@ export function SessionFiles({ projectId, sessionId, fileEdits }: { projectId: s
       </p>
       {files.isPending ? <LoadingState label="Loading the files" count={3} />
         : files.error && files.rows.length === 0 ? <ErrorState error={files.error} onRetry={files.retry} />
-        : files.rows.length === 0 ? <EmptyState title={fileEdits.state === 'not_visible' && kind === 'edited' ? 'File edits are not visible for this agent.' : (files.capped ? EMPTY_CAPPED : EMPTY)[kind]} />
+        : files.rows.length === 0 ? (
+          <>
+            <EmptyState title={kind === 'edited' && fileEdits.state === 'not_visible' ? `${unreportedWords(agent, 'file edits')}.`
+              : kind === 'edited' && fileEdits.state === 'unknown' && !files.capped ? editToolOnlyWords(agent) : (files.capped ? EMPTY_CAPPED : EMPTY)[kind]} />
+            {files.namedInSummaries.length > 0 && <SummaryFiles paths={files.namedInSummaries} turnsRead={files.summaryTurnsRead} cut={files.namedCut} />}
+          </>
+        )
         : (
           <div>
             {files.error && <ErrorState error={files.error} onRetry={files.retry} />}

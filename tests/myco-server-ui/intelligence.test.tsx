@@ -618,7 +618,7 @@ for (const [worker, place] of [
     const open = await panel();
     await waitFor(() => expect(open.querySelector('[data-run-failure]')?.textContent).toContain('The agent isn’t signed in on the machine that ran it.'));
     const full = open.querySelector('[data-run-full-error]')?.textContent ?? null;
-    expect(full).toBe(place === null ? null : `The full error is in the worker log on ${place}: ${WORKER_DIAGNOSTIC_LOG}`);
+    expect(full).toBe(place === null ? null : `The full error is in the runner log on ${place}: ${WORKER_DIAGNOSTIC_LOG}`);
     expect(MECHANISM_WORDS.test(full ?? '')).toBe(false);
     expect(open.textContent).not.toContain('machine_studio');
   });
@@ -626,7 +626,7 @@ for (const [worker, place] of [
 it('names the worker log only for a failure the machine\'s agent explained, and says your machine as a reader would', () => {
   expect(fullErrorWords('run_failed', 'Ada’s studio Mac')).toBeNull();
   expect(fullErrorWords('agent_crashed', null)).toBeNull();
-  expect(fullErrorWords('agent_crashed', 'Your machine')).toBe(`The full error is in the worker log on your machine: ${WORKER_DIAGNOSTIC_LOG}`);
+  expect(fullErrorWords('agent_crashed', 'Your machine')).toBe(`The full error is in the runner log on your machine: ${WORKER_DIAGNOSTIC_LOG}`);
 });
 
 it('words a run whose agent could not use the chosen model from the reason it recorded, and keeps the worker\'s record in details', async () => {

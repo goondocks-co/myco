@@ -83,8 +83,8 @@ function timeWords(at: number): string {
 }
 
 function seenBy(row: ActivityRow): string {
-  if (row.call !== null && row.step !== null) return 'Myco and the worker';
-  return row.call !== null ? 'Myco only' : 'The worker only';
+  if (row.call !== null && row.step !== null) return 'Myco and the runner';
+  return row.call !== null ? 'Myco only' : 'The runner only';
 }
 
 function Row({ row }: { row: ActivityRow }) {
@@ -148,7 +148,7 @@ function AttemptList({ evidence, live, grouped }: { evidence: AttemptEvidence; l
       </div>
       {steps.error != null && <ErrorState error={steps.error} onRetry={steps.refetch} />}
       {evidence.loading ? <LoadingState shape="reading" label="Loading what it did" /> : rows.length === 0 ? (
-        <p className="t-small text-muted" data-activity-none="">{hidden > 0 ? GROUPED_WORDS : stepsKnown(coverage) ? 'Neither Myco nor the worker recorded a step.' : 'Myco recorded no calls.'}</p>
+        <p className="t-small text-muted" data-activity-none="">{hidden > 0 ? GROUPED_WORDS : stepsKnown(coverage) ? 'Neither Myco nor the runner recorded a step.' : 'Myco recorded no calls.'}</p>
       ) : <>
         <Rows rows={rows} noun={stepsKnown(coverage) ? 'steps' : 'calls'} />
         {hidden > 0 && <p className="t-small text-muted" data-activity-grouped="">{GROUPED_WORDS}</p>}
@@ -236,8 +236,8 @@ export function FilesReadPart({ evidence }: { evidence: AttemptEvidence }) {
             ? 'Which files it read isn’t known: its step log couldn’t be loaded.'
             : 'Which files it read isn’t recorded: Myco kept no step log for this run. This doesn’t mean it read none.'}
         </p>
-        : coverage.state === 'pending' ? <p className="t-small text-muted" data-files-unknown="">Which files it read isn’t known yet: the worker’s step log hasn’t arrived.</p>
-        : read === 0 ? <p className="t-small text-muted" data-files-none="">{coverage.state === 'complete' ? 'The worker saw no file reads. Searches and commands are listed under what it did.' : 'The worker saw no file reads in the steps it could list, but its step log is incomplete, so it may have read files.'}</p>
+        : coverage.state === 'pending' ? <p className="t-small text-muted" data-files-unknown="">Which files it read isn’t known yet: the runner’s step log hasn’t arrived.</p>
+        : read === 0 ? <p className="t-small text-muted" data-files-none="">{coverage.state === 'complete' ? 'The runner saw no file reads. Searches and commands are listed under what it did.' : 'The runner saw no file reads in the steps it could list, but its step log is incomplete, so it may have read files.'}</p>
         : <>
           <ul className="flex flex-col gap-s1">
             {files.paths.slice(0, shown).map((path) => <li key={path} className="min-w-0 break-all t-mono text-ink-2">{path}</li>)}
@@ -336,7 +336,7 @@ function PlacedChecks({ projectId, answer, calls, index, audit }: { projectId: s
     <section aria-label={CHECKS_LABEL} className="flex flex-col gap-s2" data-audit-checks={loading ? 'loading' : flags > 0 ? 'flagged' : 'clear'}>
       <PartLabel end={flags > 0 ? count(flags, 'mismatch', 'mismatches') : undefined}>{CHECKS_LABEL}</PartLabel>
       {loading ? <p className="t-small text-muted">Checking…</p> : checks.length === 0 ? (
-        <p className="t-small text-muted">Nothing in its account disagrees with what Myco and the worker saw.</p>
+        <p className="t-small text-muted">Nothing in its account disagrees with what Myco and the runner saw.</p>
       ) : (
         <ul className="flex flex-col gap-s1">
           {checks.map((check) => (

@@ -21,12 +21,32 @@ export function isInstant(at: number | null | undefined): at is number {
 /** Said wherever a missing or zero instant stands in for a time. */
 const NO_INSTANT = 'never';
 
-/** A day as a short date: "Sep 12", with the year when it is not this one; a missing or zero instant reads "never". */
-export function dayWords(at: number | null | undefined, now: number = Date.now()): string {
+/** A day as a short date: "Sep 12", with the year when it is not this one; a missing or zero instant reads "never". `zone` reads it in UTC, for a window counted in UTC days. */
+export function dayWords(at: number | null | undefined, now: number = Date.now(), zone?: 'UTC'): string {
   if (!isInstant(at)) return NO_INSTANT;
   const date = new Date(toMillis(at));
+  const year = (d: Date) => (zone === 'UTC' ? d.getUTCFullYear() : d.getFullYear());
+  const sameYear = year(date) === year(new Date(now));
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }), ...(zone === undefined ? {} : { timeZone: zone }) });
+}
+
+const DAY_MS = 86_400_000;
+
+function startOfDay(at: number): number {
+  const date = new Date(at);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
+/** A day as a list heading names it: "Today", "Yesterday", else "Thursday, September 24", with the year when it is not this one. */
+export function dayHeadingWords(at: number, now: number = Date.now()): string {
+  const millis = toMillis(at);
+  const days = Math.round((startOfDay(now) - startOfDay(millis)) / DAY_MS);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  const date = new Date(millis);
   const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+  return date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
 /**
@@ -49,13 +69,13 @@ export function agoWords(at: number | null | undefined, now: number = Date.now()
 }
 
 /** The time of day on the 24-hour clock: "09:39"; a missing or zero instant reads "never". */
-export function clockWords(at: number | null | undefined): string {
+export function clockWords(at: number | null | undefined, zone?: 'UTC'): string {
   if (!isInstant(at)) return NO_INSTANT;
-  return new Date(toMillis(at)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return new Date(toMillis(at)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(zone === undefined ? {} : { timeZone: zone }) });
 }
 
 /** A date and time as a fact reads: "Sep 29, 14:02", with the year when it is not this one; a missing or zero instant reads "never". */
-export function dateTimeWords(at: number | null | undefined, now: number = Date.now()): string {
+export function dateTimeWords(at: number | null | undefined, now: number = Date.now(), zone?: 'UTC'): string {
   if (!isInstant(at)) return NO_INSTANT;
-  return `${dayWords(at, now)}, ${clockWords(at)}`;
+  return `${dayWords(at, now, zone)}, ${clockWords(at, zone)}${zone === undefined ? '' : ` ${zone}`}`;
 }

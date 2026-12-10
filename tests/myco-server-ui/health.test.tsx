@@ -34,7 +34,7 @@ const BUSY_CREDENTIAL = 'mt_Ws8Yt3Nq6Rc2Hd5E';
 const STRAY_CREDENTIAL = 'mt_Pz1Ga7Ue4Oi9Kj3F';
 const runner = (name: string, display: string, extra: Record<string, unknown> = {}) => ({ runnerDetails: { id: name, name, state: 'enabled', display, lastSeenAt: NOW - 86_400_000, ...extra } });
 const STATUS = {
-  learning: { line: '2 sessions ready to learn (5 summaries to learn from); 3 turns waiting to be summarized; spent $2.00 of $20.00 in the last 24 hours.', lastCompleted: { at: NOW - 2 * 60_000, reason: 'learned' }, dueSessions: 2, turnsAwaitingCards: 3, state: 'ready' },
+  learning: { line: '2 sessions ready to learn (5 summaries to learn from); 3 turns waiting to be summarized; spent $2.00 of $20.00 in the last 24 hours.', lastCompleted: { at: NOW - 2 * 60_000, reason: 'learned' }, dueSessions: 2, turnsAwaitingCards: 3, state: 'ready', agedOutSessions: 1297 },
   budget: { active: true, reason: null, dailyUsd: 20, automaticUsd: 1.5, manualUsd: 0.5, liveUsd: 0, unconfirmed: null, heldHeads: null, pricedExposure: null, state: 'ready' },
   database: { readable: true },
   schema: { expected: 57, found: 57, matches: true }, target: 'bun',
@@ -174,7 +174,7 @@ describe('Health', () => {
     expect(line('learning')).toContain('Last learning completed 2 min ago.');
     expect(line('learning')).toContain(STATUS.learning.line);
     expect(line('learning')).toContain('3 transcripts (4.0 KB) waiting to be read into sessions.');
-    expect(line('learning')).toContain('Running now: learning.');
+    expect(line('learning')).toContain('Running now: learning. 1,297 older sessions are kept as a record and were not learned.');
     expect(line('runners')).toBe('Somewhere to runhomelab-mini can work and is working. studio is offline, last seen yesterday.1 of 2 can work');
     expect(line('budget')).toContain('$2.00 counts against it now');
     expect(line('database')).toBe('Database and storageAnswering, at the version this server expects (57). Its storage is set up; stored files are not read back here.Yes');

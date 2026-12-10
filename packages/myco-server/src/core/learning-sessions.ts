@@ -1,4 +1,3 @@
-import { LEARNING_WINDOW_MS } from '../db/runs/learning-policy.js';
 import { servedRecords } from '../db/runs/served.js';
 import { learningCompleted } from '../db/runs/attributed-writes.js';
 import type { Bound } from '../db/index.js';
@@ -171,17 +170,19 @@ export async function readLearningStatus(db: RelationalStore, now = Date.now(), 
   };
 }
 
-/** The status line: what is due, what waits and why, and spend against the day's budget. The last completion is an instant the reader's own screen words. */
+/**
+ * The status line: what is due, what waits and why, and spend against the day's budget. The last completion is an
+ * instant the reader's own screen words. Sessions closed unlearned (`agedOutSessions`) are history, not waiting work:
+ * Health says them once, as a number it formats.
+ */
 export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: number; automaticUsd: number | null; manualUsd: number | null } | null, waitingForSignIn = false, heldByBudget = false): string {
   const n = (count: number, singular: string, plural = `${singular}s`) => `${status.state === 'building' ? `at least ${count}` : count} ${count === 1 && status.state !== 'building' ? singular : plural}`;
-  const agedOutOne = status.agedOutSessions === 1 && status.state !== 'building';
   const spent = budget?.automaticUsd == null ? null : budget.automaticUsd + (budget.manualUsd ?? 0);
   const ready = status.dueSessions > 0 || status.turnsAwaitingCards > 0 || status.state === 'building';
   const parts = [
     `${n(status.dueSessions, 'session')} ready to learn (${n(status.dueCards, 'summary', 'summaries')} to learn from)`,
     `${n(status.turnsAwaitingCards, 'turn')} waiting to be summarized`,
     ...(status.partialTurns > 0 ? [`${n(status.partialTurns, 'turn')} summarized from only part of the turn`] : []),
-    ...(status.agedOutSessions > 0 ? [`${n(status.agedOutSessions, 'session')} ${agedOutOne ? 'was' : 'were'} not learned because ${agedOutOne ? 'it' : 'they'} went quiet more than ${LEARNING_WINDOW_MS / 86_400_000} days before Myco reached ${agedOutOne ? 'it' : 'them'}`] : []),
     ...(status.awaitingPublication > 0 ? [`${n(status.awaitingPublication, 'session')} waiting to become readable`] : []),
     ...(ready && waitingForSignIn ? ['waiting for a runner that can sign in'] : []),
     ...(ready && (heldByBudget || (spent !== null && budget !== null && spent >= budget.dailyUsd))

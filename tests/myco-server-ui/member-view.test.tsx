@@ -117,7 +117,7 @@ describe('the dashboard for a member who is not an admin', () => {
     server(ROUTES_ANSWERED);
     mount(MACHINE_SETTINGS_CONTROLS.path);
     expect(await screen.findByRole('heading', { level: 2, name: 'Your machines' })).toBeTruthy();
-    expect((await screen.findAllByText('A machine')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('A machine with no name')).length).toBeGreaterThan(0);
     expect(screen.queryByText('Invitations')).toBeNull();
     expect(screen.queryByRole('button', { name: INVITE_CONTROLS.button })).toBeNull();
     expect(screen.queryByRole('button', { name: INVITE_CONTROLS.invite })).toBeNull();

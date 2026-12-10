@@ -186,7 +186,7 @@ describe('What happened', () => {
     expect(line(panel, 'versions-att_new').querySelector('[data-source]')!.textContent).toContain('Runner reports');
     cleanup();
     const older = await open('run_title02', runDetail(run, { attempts: [attempt('att_old', claimed, runner('rn_c04d11e8', 'studio-m4'))], attemptCount: 1 }));
-    expect(line(older, 'versions-att_old').textContent).toContain('Runner version not reported · Unknown agent version not reported');
+    expect(line(older, 'versions-att_old').textContent).toContain('Runner version not reported · Agent and its version not reported');
     expect(line(older, 'versions-att_old').querySelector('[data-source]')!.textContent).toContain('Not recorded');
   });
 

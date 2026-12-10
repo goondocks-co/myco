@@ -81,9 +81,16 @@ describe('Runs page', () => {
     expect(within(all).getByRole('link', { name: 'homelab-mini' }).getAttribute('href')).toBe('/work/runners/rn_mini');
   });
 
-  it('labels a stored preview in the runs list', async () => {
-    mount('/work/history', () => ({ rows: [{ ...RUN, dryRun: true, result: 'unchanged', errorCode: null }], cursor: null }));
+  it('labels a stored preview and gathers runs that changed nothing into one line per task and project', async () => {
+    const quiet = (runId: string, completedAt: number) => ({ ...RUN, runId, result: 'unchanged', errorCode: null, completedAt });
+    mount('/work/history', () => ({ rows: [{ ...RUN, runId: 'run_p', dryRun: true, result: 'unchanged', errorCode: null }, quiet('run_2', UNTIL - HOUR), RUN, quiet('run_3', UNTIL - 2 * HOUR)], cursor: null }));
     expect((await screen.findByText('Preview: nothing was changed', { exact: false })).textContent).toContain('Preview: nothing was changed');
+    const all = screen.getByRole('region', { name: 'All runs' });
+    expect(within(all).getByText('2 search index updates changed nothing · Myco')).toBeTruthy();
+    const quietRows = () => all.querySelectorAll('a[href="/p/proj_1/work/runs/run_2"], a[href="/p/proj_1/work/runs/run_3"]').length;
+    expect(quietRows()).toBe(0);
+    fireEvent.click(within(all).getByRole('button', { name: 'Show them' }));
+    expect(quietRows()).toBe(2);
   });
 
   it('narrows the runs to a failure group and clears the narrowing', async () => {

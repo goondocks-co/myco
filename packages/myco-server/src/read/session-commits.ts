@@ -34,6 +34,8 @@ interface CommitReleaseCheck {
   basisKind: string | null;
   basisRef: string | null;
   releasePrNumber: number | null;
+  /** What the check stored as its reason, such as GitHub not finding the commit in the repository it checked. */
+  reason: string | null;
   checkedAt: number;
   /**
    * The observation the check classified: `current` when the observation at `point` still gives the recorded
@@ -61,7 +63,7 @@ export async function sessionCommits(db: RelationalStore, scope: ReadScope, sess
     const matched = state.source !== null && standing !== undefined && sameReleaseEvidence(standing, state.source) ? standing : undefined;
     const point = matched?.point ?? (state.source === null ? null : sourcePoint(state.source));
     release = {
-      state: state.state, basisKind: state.basisKind, basisRef: state.basisRef, releasePrNumber: state.releasePrNumber, checkedAt: state.checkedAt,
+      state: state.state, basisKind: state.basisKind, basisRef: state.basisRef, releasePrNumber: state.releasePrNumber, reason: state.reason, checkedAt: state.checkedAt,
       covers: point === null ? null : { point, current: matched !== undefined },
     };
   }

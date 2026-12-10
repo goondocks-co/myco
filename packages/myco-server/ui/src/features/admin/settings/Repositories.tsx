@@ -117,7 +117,7 @@ function RemotesForAdministrator() {
   const answer = (projectId: string) => connect.variables === projectId ? connect.data : undefined;
   return (
     <RowCard label="Projects an administrator connects">
-      <p className="px-s4 pt-s4 t-small text-muted">These Projects were joined from a remote by a member who is not an administrator, and Myco connects no Project by such a remote. Connect each one whose repository code tasks should read.</p>
+      <p className="px-s4 pt-s4 t-small text-muted">These projects were joined from a remote by a member who is not an administrator, and Myco connects no project by such a remote. Connect each one whose repository code tasks should read.</p>
       {projects.map((project) => {
         const result = answer(project.projectId);
         return (

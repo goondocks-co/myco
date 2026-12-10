@@ -70,8 +70,9 @@ export const installationPage = (installationId: number, account: Pick<GitHubApp
 
 export const ownerWords = (owner: Pick<GitHubAppOwner, 'login' | 'type'>): string => `${owner.login} (${owner.type === 'Organization' ? 'an organization' : 'a personal account'})`;
 
+/** Where the App's own settings live on GitHub, and what a person goes there for. */
 export const appSettingsLocation = (owner: Pick<GitHubAppOwner, 'login' | 'type'>): string =>
-  `In GitHub, open ${owner.type === 'Organization' ? `${owner.login}’s organization page → Settings` : `${owner.login}’s personal Settings`}, then Developer settings → GitHub Apps.`;
+  `To change the App’s name, permissions or private key, open ${owner.type === 'Organization' ? `${owner.login}’s organization settings` : `${owner.login}’s personal settings`} in GitHub, then Developer settings → GitHub Apps.`;
 
 /** The operator's command that imports a new private key for this Deployment's App, after a key rotation or a restore. */
 export const keyImportCommand = (target: OperatorTarget, origin: string): string =>
@@ -84,8 +85,8 @@ export const keyImportCommands = (target: OperatorTarget, origin: string): strin
 /** What installing the App means, said on Myco's own pages before the person reaches GitHub's. */
 export const INSTALL_WORDS = {
   reads: 'The App reads repositories read-only: their contents, pull requests and metadata. It cannot change anything, and it reads nothing else of the account.',
-  choose: 'GitHub’s install page asks which repositories Myco may read: all of the account’s, or only the ones you select. Either works; Myco connects only the repositories your Projects were joined from. Press Install, and GitHub returns you to Myco.',
-  connects: 'A Project an administrator joined connects by itself to the repository its remote names, once the App can read it; an administrator connects the others in Settings → Repositories.',
+  choose: 'GitHub’s install page asks which repositories Myco may read: all of the account’s, or only the ones you select. Either works; Myco connects only the repositories your projects were joined from. Press Install, and GitHub returns you to Myco.',
+  connects: 'A project an administrator joined connects by itself to the repository its remote names, once the App can read it; an administrator connects any other project one at a time.',
 } as const;
 
 /** Guidance the checklist and the Project settings share. */
@@ -159,7 +160,7 @@ export function remoteMatchWords(match: RemoteMatch): string {
         : `${named}, which the App can read. The member who joined it from that remote is not an administrator, so Myco connects it only when an administrator does.`;
     }
     case 'no_github_remote': return match.remotes.length === 0
-      ? 'No machine has joined this Project from a git remote, so it does not connect by itself. Connect a repository by hand.'
+      ? 'No machine has joined this project from a git remote, so it does not connect by itself. Connect a repository by hand.'
       : `Its remote ${remoteList(match.remotes)} is not on GitHub, so it does not connect by itself. Connect a repository by hand.`;
     case 'unreadable': return `Its remote names ${remoteList(match.remotes)}, which no installation of the App this server uses can read. Install the App on the account that owns it, add the repository to that account’s installation, or approve that account in Settings → Repositories.`;
     case 'ambiguous': return `Its remotes name more than one repository the App can read (${remoteList(match.fullNames)}), so it does not connect by itself. Connect the one code tasks should read by hand.`;
@@ -214,26 +215,26 @@ export function githubAppChecklist(setup: GitHubAppSetup, origin: string): Setup
     : repository !== null
       ? unreadStep(repository)
       : usable.length === 0
-        ? { id: 'connected', state: 'waiting', title: 'Connect a Project to its repository.', detail: ['Possible once the App is installed.'], links: [], commands: [] }
+        ? { id: 'connected', state: 'waiting', title: 'Connect a project to its repository.', detail: ['Possible once the App is installed.'], links: [], commands: [] }
         : setup.projects === 0
-          ? { id: 'connected', state: 'waiting', title: 'Connect a Project to its repository.', detail: [`Possible once a machine joins a repository: on that machine, run myco setup --join ${address}. ${INSTALL_WORDS.connects}`], links: [], commands: [] }
-          : { id: 'connected', state: 'todo', title: 'No Project is connected to its repository yet.', detail: [INSTALL_WORDS.connects, 'A Project’s Settings → Repository says why it is not connected, and connects one by hand.'], links: [], commands: [] };
+          ? { id: 'connected', state: 'waiting', title: 'Connect a project to its repository.', detail: [`Possible once a machine joins a repository: on that machine, run myco setup --join ${address}. ${INSTALL_WORDS.connects}`], links: [], commands: [] }
+          : { id: 'connected', state: 'todo', title: 'No project is connected to its repository yet.', detail: [INSTALL_WORDS.connects, 'A project’s Settings → Repository says why it is not connected, and connects one by hand.'], links: [], commands: [] };
   return [app, installedStep, connected];
 }
 
-const CHECK_ANOTHER = 'To check another, open that Project’s Settings → Repository and save its repository again; saving checks it with GitHub.';
+const CHECK_ANOTHER = 'To check another, open that project’s Settings → Repository and save its repository again; saving checks it with GitHub.';
 
 /** The connected step when no probed Project's repository could be read: a sample, unless every connection was probed. */
 function unreadStep(repository: { failed: Array<{ project: string; error: string }>; unchecked: number }): SetupStep {
   const reasons = repository.failed.map(({ project, error }) => `${project}: ${error}`);
   const [only] = repository.failed;
   if (repository.unchecked > 0) {
-    return { id: 'connected', state: 'failed', title: `Access could not be confirmed for the Projects checked: ${repository.failed.map(({ project }) => project).join(', ')}.`,
-      detail: [...reasons, `${repository.unchecked} other connected ${repository.unchecked === 1 ? 'Project was' : 'Projects were'} not checked. ${CHECK_ANOTHER}`], links: [], commands: [] };
+    return { id: 'connected', state: 'failed', title: `Access could not be confirmed for the projects checked: ${repository.failed.map(({ project }) => project).join(', ')}.`,
+      detail: [...reasons, `${repository.unchecked} other connected ${repository.unchecked === 1 ? 'project was' : 'projects were'} not checked. ${CHECK_ANOTHER}`], links: [], commands: [] };
   }
   return repository.failed.length === 1
     ? { id: 'connected', state: 'failed', title: `${only!.project}’s repository can’t be read: ${only!.error}`, detail: [], links: [], commands: [] }
-    : { id: 'connected', state: 'failed', title: 'No connected Project’s repository can be read.', detail: reasons, links: [], commands: [] };
+    : { id: 'connected', state: 'failed', title: 'No connected project’s repository can be read.', detail: reasons, links: [], commands: [] };
 }
 
 /**
@@ -247,7 +248,7 @@ export function githubAppHeadline(steps: SetupStep[], setup: GitHubAppSetup): st
   if (remaining.length === 0) return `Repository access is set up: ${connected.title}`;
   const repository = setup.repository;
   if (repository !== null && 'failed' in repository && repository.unchecked > 0) {
-    return `Repository access could not be confirmed for the Projects checked: ${repository.failed.map(({ project }) => project).join(', ')}. ${CHECK_ANOTHER}`;
+    return `Repository access could not be confirmed for the projects checked: ${repository.failed.map(({ project }) => project).join(', ')}. ${CHECK_ANOTHER}`;
   }
   return `Repository access is not set up yet: ${remaining.length} of ${steps.length} steps remain. Next: ${remaining[0]!.title}`;
 }
