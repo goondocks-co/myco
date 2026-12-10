@@ -1,8 +1,8 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
-import { presentedCompletionAt } from '../session-dates.js';
-import { firstPromptSql, PRESENTED_STARTED_AT } from './browse.js';
+import { activityAt, presentedCompletionAt } from '../session-dates.js';
+import { firstPromptSql, labelFallbackSql, PRESENTED_STARTED_AT } from './browse.js';
 
 /** The parent column each edge kind reads, and the index its children are read through: it holds the parent and the child's id, so it supplies the order a bounded selection stops in. */
 export type LineageEdgeKind = 'launched' | 'continuation';
@@ -17,12 +17,17 @@ export interface LineageSessionRow {
   parent_session_id: string | null;
   parent_reason: string | null;
   launch_parent_session_id: string | null;
+  /** The session's last recorded activity. */
+  activity_at: number;
+  /** `labelFallbackSql`'s JSON; null for a titled session. */
+  label_fallback: string | null;
 }
 
 const LIVE = notTombstonedSql('s');
 const named = read<[project: string, sessions: string, quiet: number | null], LineageSessionRow>({ name: 'sessionLineage.named', sql:
   `SELECT s.session_id, s.agent, s.title, ${firstPromptSql('s')} AS first_prompt, ${PRESENTED_STARTED_AT} AS started_at,
-  ${presentedCompletionAt('?3', 's.')} AS ended_at, s.parent_session_id, s.parent_reason, s.launch_parent_session_id FROM sessions s
+  ${presentedCompletionAt('?3', 's.')} AS ended_at, s.parent_session_id, s.parent_reason, s.launch_parent_session_id,
+  ${activityAt('s.')} AS activity_at, ${labelFallbackSql('s')} AS label_fallback FROM sessions s
         WHERE s.project_id = ?1 AND s.session_id IN (SELECT value FROM json_each(?2)) AND ${LIVE}` });
 
 type Children = [project: string, parents: string, limit: number];

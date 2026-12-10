@@ -2,7 +2,6 @@ import { RUN_ID_PREFIX } from '../../constants.js';
 import { SETUP_OUTPUT_EVENT_INDEX, SETUP_OUTPUT_EVENT_WHERE } from '../schema-v712.js';
 import { producedSql } from '../runs/run-output.js';
 import { read, readSet } from '../index.js';
-import { repositoriesNeeded } from '../../read/repository-requirements.js';
 import { connectedProjects } from '../github-app/project-repositories.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { deploymentOwnerSql, linkedHumanAdminSql } from './ownership-policy.js';
@@ -18,9 +17,8 @@ const SETUP_CAPTURE_CANDIDATES_PER_HARNESS = 8;
 const RUN_ID_PREFIX_END = RUN_ID_PREFIX.slice(0, -1) + String.fromCharCode(RUN_ID_PREFIX.charCodeAt(RUN_ID_PREFIX.length - 1) + 1);
 const SETUP_CAPTURE_HARNESS_IDS = JSON.stringify(CAPTURE_RULE_BUNDLES.map(bundle => bundle.name));
 
+/** Steps done once for a new Deployment; a Project's repository need is raised under Needs you, not here. */
 export interface SetupObservations {
-  repositoriesOverflow?: boolean;
-  repositoriesNeeded?: Array<{ projectId: string; codeMap?: boolean }>;
   machines: { signedIn: number };
   /** Live Projects connected to a repository; null for a member, who does not set repository access up. */
   repositoriesConnected: number | null;
@@ -46,12 +44,9 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, now
   const runnersReady = scope.all ? fleet.filter(row => row.runner !== null && row.runnerDetails?.readiness.state === 'ready').length : null;
   const produced = outputs?.[0] as { produced: number } | undefined;
   if (scope.all && produced === undefined) throw new Error('Setup work observation unavailable');
-  const repositoryRequirements = scope.all ? await repositoriesNeeded(env, { all: true }) : { projects: [], overflow: false };
   const repositoriesConnected = scope.all ? (await connectedProjects(env.db, 0)).total : null;
   return {
     repositoriesConnected,
-    repositoriesNeeded: repositoryRequirements.projects,
-    ...(repositoryRequirements.overflow ? { repositoriesOverflow: true } : {}),
     machines: { signedIn: row.signed_in }, projects: scope.all ? row.projects : Number(row.live_capture === 1), liveCapture: row.live_capture === 1,
     runnersReady, workProduced: produced?.produced === 1,
     legacyWorkers: scope.all ? fleet.filter(worker => worker.runner === null).length : null,

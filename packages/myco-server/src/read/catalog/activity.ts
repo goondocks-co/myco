@@ -2,7 +2,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import type { ReadScope } from '../scope.js';
 import { readActivityPage, type ActivityKey } from '../../db/activity/feed.js';
 import { ACTIVITY_KINDS, type ActivityKind } from '../../db/activity/schema.js';
-import { sessions_sessionLabel } from './sessions.js';
+import { sessions_labelFallback, sessions_sessionLabel } from './sessions.js';
 
 /** One line of a project's recent activity: a session that started, a run that ran, a spore that landed, a plan edited. */
 interface activity_FeedItem {
@@ -65,7 +65,7 @@ async function activity_activityFeed(db: RelationalStore, scope: ReadScope, opts
     const label = row.kind === 'session' ? page.sessions.get(row.source_id) : undefined;
     return {
       type: row.kind, id: row.source_id, at: row.sort_at, sessionId: row.session_id,
-      summary: row.kind === 'session' ? sessions_sessionLabel(label?.title ?? null, label?.first_prompt ?? null, label?.agent ?? null)
+      summary: row.kind === 'session' ? sessions_sessionLabel(label?.title ?? null, label?.first_prompt ?? null, label?.agent ?? null, sessions_labelFallback(label?.label_fallback))
         : row.preview ?? '',
     };
   });

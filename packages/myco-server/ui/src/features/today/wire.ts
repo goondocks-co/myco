@@ -225,6 +225,8 @@ export interface TodaySession {
   startedAt: number | null;
   firstReceivedAt: number;
   lastReceivedAt: number;
+  /** The session's last recorded activity: when its newest event happened, bounded by its receipt. */
+  lastActiveAt: number;
   endedAt: number | null;
   /** When the session stops being live unless it sends more: the server's idle close past its last receipt. Null when it is not live. */
   liveUntil: number | null;
@@ -267,8 +269,6 @@ export interface TodaySporePage {
 
 /** Observed setup facts; a member's runner counts are redacted. */
 export interface SetupProgress {
-  repositoriesOverflow?: boolean;
-  repositoriesNeeded?: Array<{ projectId: string; codeMap?: boolean }>;
   ownerLinked: boolean;
   viewerIsOwner: boolean;
   signInWorking: boolean;

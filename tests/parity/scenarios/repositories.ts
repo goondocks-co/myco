@@ -33,16 +33,10 @@ export const repositories: ParityScenario = {
       expect(body.unavailable).not.toContain('repository_missing');
       return body.items.filter(item => item.kind === 'repository_missing' && item.projectId === target.projectId);
     };
-    const setupNeeded = async () => {
-      const response = await fetch(target.url + '/api/setup', { headers: target.ownerHeaders() });
-      expect(response.status).toBe(200);
-      return (await response.json() as { repositoriesNeeded: Array<{ projectId: string }> }).repositoriesNeeded.filter(item => item.projectId === target.projectId);
-    };
     for (const capability of ['canopy', 'vault_evolution']) expect((await putCapability(target, capability, false)).status).toBe(200);
     expect(await needed()).toEqual([]);
     expect((await putCapability(target, 'canopy', true)).status).toBe(200);
     expect(await needed()).toEqual([{ kind: 'repository_missing', tone: 'warn', projectId: target.projectId }]);
-    expect(await setupNeeded()).toEqual([{ projectId: target.projectId }]);
     expect(await owner('GET')).toMatchObject({ status: 200, body: { repository: null, appConfigured: true } });
     try {
       // The token-era body is refused by name.
@@ -58,7 +52,6 @@ export const repositories: ParityScenario = {
       expect(connected).toMatchObject({ url: 'https://github.com/example/source', branch: 'main', repositoryId: 1296269, installationId: PARITY_OPERATOR.installationId });
       expect((await owner('GET')).body).toEqual({ repository: connected, disconnected: null, appConfigured: true });
       expect(await needed()).toEqual([]);
-      expect(await setupNeeded()).toEqual([]);
       const retired = await fetch(target.url + '/runs/repository', {
         method: 'POST', headers: memberHeadersFor(target.memberToken, target.projectId, { 'content-type': 'application/json' }),
         body: JSON.stringify({ runId: 'retired-repository-route' }),

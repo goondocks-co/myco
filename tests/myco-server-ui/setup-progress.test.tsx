@@ -68,14 +68,6 @@ describe('Get started checklist', () => {
     expect(item('runner').getAttribute('data-state')).toBe('later');
   });
 
-  it('marks every item unchecked on a failed read, then retries from live state', async () => {
-    let failed = true; mount('admin', () => failed ? new Response(null, { status: 503 }) : Response.json(empty));
-    expect(await screen.findByText('Couldn’t check just now.')).toBeTruthy();
-    expect([...document.querySelectorAll('[data-setup-item]')].every(row => row.getAttribute('data-state') === 'unchecked')).toBe(true);
-    failed = false; fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(item('machine').getAttribute('data-state')).toBe('next'));
-  });
-
   it('does not keep green ticks when a refresh fails or an observation changes', async () => {
     let answer = { ...empty, ownerLinked: false, machines: { signedIn: 1 }, projects: 1, repositoriesConnected: 1, liveCapture: true, runnersReady: 1, workProduced: true };
     let failed = false;
@@ -157,14 +149,17 @@ describe('Get started checklist', () => {
 
 });
 
-it('keeps optional code work visible without gating setup completion', async () => {
-  mount('admin', () => Response.json({ ...empty, machines: { signedIn: 1 }, projects: 1, liveCapture: true,
-    runnersReady: 0, workProduced: true, repositoriesNeeded: [{ projectId: 'proj_code' }] }));
-  await waitFor(() => expect(item('repository:proj_code')).not.toBeNull());
-  expect(item('repository:proj_code').textContent).toContain('Connect this project’s repository so Myco can map its code');
-  expect(item('repository:proj_code').textContent).toContain('Code map is turned on, but it cannot run until a repository is connected.');
-  expect(within(item('repository:proj_code') as HTMLElement).getByRole('link', { name: 'Connect repository' }).getAttribute('href'))
-    .toBe('/p/proj_code/settings?connect=repository#repository');
+it('renders nothing of Get started until a setup read answers: not while it is pending, nor when it fails', async () => {
+  mount('admin', () => new Response('', { status: 503 }));
+  await waitFor(() => expect(client.getQueryCache().getAll().some((query) => query.state.status === 'error')).toBe(true));
+  expect(document.querySelector('[data-get-started]')).toBeNull();
+  cleanup();
+  let answer: (response: Response) => void = () => undefined;
+  const { asked } = mount('admin', () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response);
+  await waitFor(() => expect(asked).toContain('/api/setup'));
+  expect(document.querySelector('[data-get-started]')).toBeNull();
+  answer(Response.json(empty));
+  await waitFor(() => expect(item('machine').getAttribute('data-state')).toBe('next'));
 });
 
 it('asks an admin for repository access next once a project exists and no project reads its repository', async () => {
@@ -172,9 +167,4 @@ it('asks an admin for repository access next once a project exists and no projec
   await waitFor(() => expect(item('repository-access').getAttribute('data-state')).toBe('next'));
   expect(item('repository-access').textContent).toContain('Install this server’s GitHub App on the account that owns your repositories');
   expect(setupComplete({ ...empty, machines: { signedIn: 1 }, projects: 1, liveCapture: true, runnersReady: 1, workProduced: true }, true)).toBe(false);
-});
-
-it('does not reopen completed setup for optional code work or repository overflow', () => {
-  expect(setupComplete({ ...empty, machines: { signedIn: 1 }, projects: 1, liveCapture: true, repositoriesConnected: 1,
-    runnersReady: 1, workProduced: true, repositoriesNeeded: [{ projectId: 'proj_code' }], repositoriesOverflow: true }, true)).toBe(true);
 });

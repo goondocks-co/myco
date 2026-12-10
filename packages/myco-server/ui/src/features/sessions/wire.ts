@@ -18,6 +18,8 @@ export interface SessionListRow {
   startedAt: number | null;
   firstReceivedAt: number;
   lastReceivedAt: number;
+  /** The session's last recorded activity: when its newest event happened, bounded by its receipt. */
+  lastActiveAt: number;
   endedAt: number | null;
   /** When the session stops being live unless it sends more: the server's idle close past its last receipt. Null when it is not live. */
   liveUntil: number | null;
