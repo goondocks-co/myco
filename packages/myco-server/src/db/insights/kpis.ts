@@ -4,7 +4,7 @@ import { recallQuality, caseCount } from '../../evals/recall-baseline.js';
 import { read, readSet } from '../index.js';
 import { projectionPhases } from '../projections/catchup.js';
 import { kpiReadiness } from './kpi-catchup.js';
-import { V711 as KPI_METRIC_VERSION } from '../schema-v711.js';
+import { NEXT_SETTLED_SESSION_CONTENT as KPI_METRIC_VERSION } from '../schema-vNEXT-settled-session-content.js';
 import { KPI_DAY_MS, KPI_MEASURES, type KpiMeasure } from './kpi-reconcile.js';
 
 export { KPI_METRIC_VERSION };
@@ -53,13 +53,13 @@ export interface KpiReport extends KpiMetadata {
   servedShare: Measure;
   /** Live prompts delivered at least one spore as a share of live prompts in the window. */
   sporeServeRate: Measure;
-  /** Sessions with a cortex block, delivered or not, as a share of sessions started in the window. */
+  /** Sessions with content and a cortex block, delivered or not, as a share of sessions with content started in the window. */
   sessionStartPresent: Measure;
   /** Myco tool calls per live prompt across the Deployment. */
   callsPerPrompt: Measure;
   /** Per-harness calls and prompt samples, including harnesses with calls but no prompts. */
   callsPerPromptByHarness: HarnessMeasure[];
-  /** Myco plan reads (list, get or absent op) per session started in the window. */
+  /** Myco plan reads (list, get or absent op) from sessions with content per session with content started in the window. */
   planReadsPerSession: Measure;
   /** Median milliseconds from lineage start to its first context receipt, delivered or not. The window selects lineage starts; negative waits are excluded. */
   firstInjectionMs: Measure;

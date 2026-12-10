@@ -12,7 +12,7 @@ const OTHER = 'proj_two';
 interface Rig {
   db: RelationalStore;
   sqlite: Database;
-  session: (id: string, opts?: { project?: string; tokenId?: string; agent?: string | null; at?: number }) => void;
+  session: (id: string, opts?: { project?: string; tokenId?: string; agent?: string | null; at?: number; content?: boolean }) => void;
   prompt: (id: string, sessionId: string, opts?: { project?: string; at?: number }) => void;
   call: (id: string, sessionId: string, opts?: { project?: string; at?: number; tool?: string | null; op?: string | null }) => void;
   /** A receipt selected with `promptId`'s text and delivered to `deliveredTo` (that same prompt unless named; null for none). */
@@ -42,9 +42,9 @@ function rig(): Rig {
     },
     session: (id, opts = {}) => {
       const at = opts.at ?? NOW;
-      sqlite.query(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
-                    VALUES (?, ?, 'm1', ?, ?, ?)`)
-        .run(opts.project ?? PROJECT, id, opts.tokenId ?? 'cred_1', at, at);
+      sqlite.query(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, holds_content)
+                    VALUES (?, ?, 'm1', ?, ?, ?, ?)`)
+        .run(opts.project ?? PROJECT, id, opts.tokenId ?? 'cred_1', at, at, Number(opts.content ?? true));
       live(opts.project ?? PROJECT, id);
       if (opts.agent !== null) {
         sqlite.query(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, segment_count, first_received_at, last_received_at, token_id, role, prompt_identity_scheme)

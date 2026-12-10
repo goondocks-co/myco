@@ -1,10 +1,10 @@
 import { write } from '../index.js';
 import { everyPhaseDone, type CatchupFamily, type PhaseSource } from '../projections/family.js';
-import { KPI_DOCUMENT_RECONCILE, KPI_JSON_KEYS, KPI_LINEAGE_RECONCILE, KPI_RECONCILE, reconcileKpi } from './kpi-reconcile.js';
+import { KPI_DOCUMENT_RECONCILE, KPI_JSON_KEYS, KPI_LINEAGE_RECONCILE, KPI_RECONCILE, reconcileKpi, withdrawKpiPlanReads } from './kpi-reconcile.js';
 
 const KPI_DOCUMENT_PAGE_SIZE = 5;
 const PHASE_SOURCES = {
-  sessions: { table: 'sessions', columns: ['project_id', 'session_id'] },
+  sessions: { table: 'sessions', columns: ['project_id', 'session_id'], unique: true },
   documents: { table: 'session_documents', columns: ['project_id', 'session_id'], where: "state='live'", pageSize: KPI_DOCUMENT_PAGE_SIZE },
   receipts: { table: 'spore_injections', columns: ['project_id', 'session_id', 'id'] },
   conflicts: { table: 'prompt_identity_conflicts', columns: ['project_id', 'session_id', 'prompt_id', 'source_key', 'source_thread', 'source_record'] },
@@ -13,8 +13,15 @@ const PHASE_SOURCES = {
   lineages: { table: 'member_credentials INDEXED BY idx_member_credentials_lineage', columns: ['lineage_root'] },
 } satisfies Record<string, PhaseSource>;
 
-const sessionReconcile = reconcileKpi('s', `SELECT project_id,session_id,'' AS k FROM (${KPI_JSON_KEYS})`)
-  .map((sql, i) => write<[string]>({ name: `kpi.sessionPage${i}`, sql }));
+const sessionReconcile = [
+  ...reconcileKpi('s', `SELECT project_id,session_id,'' AS k FROM (${KPI_JSON_KEYS})`),
+  withdrawKpiPlanReads(`SELECT s.project_id,s.session_id FROM (${KPI_JSON_KEYS}) k
+    CROSS JOIN sessions s ON (s.project_id,s.session_id)=(k.project_id,k.session_id) WHERE s.holds_content=0`),
+].map((sql, i) => write<[string]>({ name: `kpi.sessionPage${i}`, sql }));
+
+export const restartKpiSessions = `UPDATE projection_catchup SET
+  done=NOT EXISTS(SELECT 1 FROM sessions),after_key='[]',frontier=NULL,generation=generation+1
+  WHERE projection='kpi' AND phase='sessions'`;
 const conflictReconcile = reconcileKpi('i', `SELECT json_extract(value,'$[0]') AS project_id,json_extract(value,'$[1]') AS session_id,
   json_array(${[2, 3, 4, 5].map(i => `json_extract(value,'$[${i}]')`).join(',')}) AS k FROM json_each(?1)`)
   .map((sql, i) => write<[string]>({ name: `kpi.conflictPage${i}`, sql }));

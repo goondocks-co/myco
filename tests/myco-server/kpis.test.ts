@@ -10,6 +10,8 @@
  */
 import { statementRecorder } from '../helpers/statement-recorder.js';
 import { describe, expect, it } from 'bun:test';
+import { commit } from '@myco-server-worker/db/index.js';
+import { settlePublication } from '@myco-server-worker/db/documents/publication.js';
 import {
   kpiWindow,
   median,
@@ -52,7 +54,7 @@ describe('the measures', () => {
     });
   });
 
-  it('counts a session start block over the sessions it reached, and credits it to no prompt', async () => {
+  it('measures the session start block among sessions with content and credits it to no prompt', async () => {
     const r = rig();
     r.session('s1');
     r.prompt('p1', 's1', { at: NOW + 1 });
@@ -62,6 +64,8 @@ describe('the measures', () => {
     // A session start block is the session's: it reaches the session, not a prompt of it.
     r.sessionInjection('s1', 'cortex', { at: NOW });
     r.session('s2');
+    r.session('empty', { content: false, agent: null });
+    r.sessionInjection('empty', 'cortex', { at: NOW });
     const report = await all(r.db);
     expect(report.servedShare).toEqual({ value: 0, sampleSize: 4 });
     expect(report.sessionStartPresent).toEqual({ value: 0.5, sampleSize: 2 });
@@ -192,10 +196,11 @@ describe('the measures', () => {
     expect(week.callsPerPromptByHarness.reduce((n, r) => n + r.calls, 0)).toBe(2);
   });
 
-  it('counts plan reads per session and leaves every plan write out of the count', async () => {
+  it('excludes plan writes and withdraws both measures when a hook-only document settles empty', async () => {
     const r = rig();
-    r.session('s1');
+    r.session('s1', { agent: null });
     r.session('s2');
+    r.sessionInjection('s1', 'cortex');
     r.call('c1', 's1', { tool: 'myco_plans', op: 'list' });
     r.call('c2', 's1', { tool: 'myco_plans', op: 'get' });
     // The absent op is the tool's own default, which is `list`.
@@ -205,8 +210,16 @@ describe('the measures', () => {
     r.call('c5', 's1', { tool: 'myco_plans', op: 'delete' });
     r.call('c6', 's1', { tool: 'myco_plans', op: 'some_op_added_later' });
     r.call('c7', 's2', { tool: 'myco_search', op: 'search' });
+    r.session('empty', { content: false, agent: null });
+    r.call('c8', 'empty', { tool: 'myco_plans', op: 'get' });
     const report = await all(r.db);
     expect(report.planReadsPerSession).toEqual({ value: 1.5, sampleSize: 2 });
+    expect(report.sessionStartPresent).toEqual({ value: 0.5, sampleSize: 2 });
+    await commit(r.db, settlePublication(PROJECT, 's1', null, null, null));
+    expect(await all(r.db)).toMatchObject({
+      planReadsPerSession: { value: 0, sampleSize: 1 },
+      sessionStartPresent: { value: 0, sampleSize: 1 },
+    });
   });
 
   it('measures the wait to a first served context per credential lineage, taking the middle of the samples', async () => {

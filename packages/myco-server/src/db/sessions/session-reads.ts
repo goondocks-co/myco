@@ -3,6 +3,7 @@ import { jsonPages } from '../json-pages.js';
 import { read, readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { presentedOpen } from '../session-dates.js';
+import { latestListedSessionReceipt } from './last-receipt.js';
 
 const NOT_TOMBSTONED = 'NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id = ?1 AND t.session_id = ?2)';
 
@@ -59,9 +60,7 @@ const counts = read<Session, SessionCountsRow>({ name: 'sessionReads.counts', sq
 export interface ProjectListRow { project_id: string; name: string; created_at: number; archived_at: number | null; archived_by: string | null; session_count: number; last_activity_at: number | null }
 const PROJECT_LIST = (where: string) => `SELECT p.project_id, p.name, p.created_at, p.archived_at, p.archived_by,
     COALESCE(c.session_count, 0) AS session_count,
-    (SELECT f.last_received_at FROM session_read_facts f
-      WHERE f.project_id = p.project_id AND f.has_session = 1 AND f.tombstoned = 0
-      ORDER BY f.last_received_at DESC LIMIT 1) AS last_activity_at
+    (${latestListedSessionReceipt('p.project_id')}) AS last_activity_at
     FROM projects p LEFT JOIN project_session_counts c ON c.project_id = p.project_id
     ${where}
     ORDER BY last_activity_at DESC NULLS LAST, p.created_at DESC`;

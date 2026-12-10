@@ -110,12 +110,13 @@ describe('read/sessions', () => {
     ]);
   });
 
-  it('counts and orders projects by live sessions only, keeping a project whose sessions are all deleted and an empty one', async () => {
+  it('counts and orders Projects by sessions with content, keeping Projects with only empty or deleted sessions', async () => {
     const { db, sqlite } = sqliteEnv();
     seedSessions(sqlite);
     sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_3','Only deleted',3), ('proj_4','Empty',4)`);
     sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
-                VALUES (1, 'proj_1','s9','m1','tok_1',9,200), (1, 'proj_3','gone','m1','tok_1',6,300)`);
+                VALUES (1, 'proj_1','s9','m1','tok_1',9,200), (1, 'proj_3','gone','m1','tok_1',6,300),
+                  (0, 'proj_1','new-empty','m1','tok_1',9,500), (0, 'proj_4','only-empty','m1','tok_1',9,600)`);
     sqlite.run(`INSERT INTO session_tombstones (project_id, session_id, reason, created_at, created_by) VALUES ('proj_1','s9',NULL,400,'mem_1'), ('proj_3','gone',NULL,400,'mem_1')`);
     const rows = await listProjects(db);
     expect(rows.map((p) => [p.projectId, p.sessionCount, p.lastActivityAt])).toEqual([
@@ -125,7 +126,7 @@ describe('read/sessions', () => {
       ['proj_3', 0, null],
     ]);
     expect(await projectStats(db, 'proj_1', 1_000)).toMatchObject({ state: 'ready', sessions: 3, lastActivityAt: 30 });
-    expect(await projectStats(db, 'proj_3', 1_000)).toMatchObject({ state: 'ready', sessions: 0 });
+    expect(await projectStats(db, 'proj_4', 1_000)).toMatchObject({ state: 'ready', sessions: 0, lastActivityAt: null });
   });
 
   it('hides an archived project by default, lists it on request with who archived it, and restores it', async () => {

@@ -11,7 +11,7 @@ export const INSIGHTS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'kpi_fact', owner: 'db/insights', key: ['project_id', 'session_id', 'grain', 'key'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
-    derivation: { inputs: ['sessions', 'session_documents', 'spore_injections', 'prompt_identity_conflicts', 'prompt_context_answers', 'transcripts'], by: { kind: 'catchup', projection: 'kpi' } },
+    derivation: { inputs: ['sessions', 'session_documents', 'session_injections', 'myco_tool_calls', 'spore_injections', 'prompt_identity_conflicts', 'prompt_context_answers', 'transcripts'], by: { kind: 'catchup', projection: 'kpi' } },
     export: { kind: 'approximate', loss: 'A deleted session can be counted on a different day when the destination already holds it with a different first-received time.' },
     sessionDeletion: { kind: 'actions', actions: [
       { kind: 'trigger', follows: ['myco_tool_calls', 'prompt_context_answers', 'prompt_identity_conflicts', 'session_documents', 'session_injections', 'session_prompts', 'sessions', 'spore_injections', 'transcripts'] },

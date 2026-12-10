@@ -85,7 +85,8 @@ const kpis_SESSIONS_STARTED_WITH_BLOCK = `EXISTS (SELECT 1 FROM session_injectio
 
 const kpis_MYCO_CALL = `c.myco_tool IS NOT NULL`;
 
-const kpis_PLAN_READ = `c.myco_tool = 'myco_plans' AND (c.myco_op IS NULL OR c.myco_op IN ('list', 'get'))`;
+const kpis_PLAN_READ = `c.myco_tool = 'myco_plans' AND (c.myco_op IS NULL OR c.myco_op IN ('list', 'get'))
+  AND EXISTS (SELECT 1 FROM sessions s WHERE s.project_id=c.project_id AND s.session_id=c.session_id AND s.holds_content=1)`;
 
 async function kpis_promptMeasures(db: kpis_import_RelationalStore, since: number | null, until: number): Promise<{ prompts: number; served: number; withSpores: number }> {
   const w = kpis_windowClause('p.created_at', since, until);
@@ -204,7 +205,7 @@ async function kpis_readKpis(db: kpis_import_RelationalStore, opts: { windowDays
     kpis_promptMeasures(db, since, until),
     kpis_harnessSplit(db, since, until),
     db.prepare(`SELECT COUNT(*) AS sessions, COALESCE(SUM(${kpis_SESSIONS_STARTED_WITH_BLOCK}), 0) AS startedWithBlock
-      FROM projects pr CROSS JOIN sessions ON sessions.project_id = pr.project_id WHERE ${sessionWindow.sql}`)
+      FROM projects pr CROSS JOIN sessions ON sessions.project_id = pr.project_id WHERE sessions.holds_content=1 AND ${sessionWindow.sql}`)
       .bind(...sessionWindow.params).first<{ sessions: number; startedWithBlock: number }>(),
     db.prepare(`SELECT COUNT(*) AS mycoCalls, COALESCE(SUM(${kpis_PLAN_READ}), 0) AS planReads
       FROM ${kpis_MYCO_CALLS} c WHERE ${callWindow.sql} AND ${kpis_MYCO_CALL}`)

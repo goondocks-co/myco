@@ -4,6 +4,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { NOW_WATCHED_TASKS, unresolvedFailureRows } from './outcomes.js';
 import { RUN_TOOL_EVENT } from './evidence.js';
 import { read, readSet } from '../index.js';
+import { latestListedSessionReceipt } from '../sessions/last-receipt.js';
 
 export const NOW_PROJECTS_MAX = 25;
 const NOW_RUNNING_MAX = 20;
@@ -17,8 +18,7 @@ const projectRows = ({ all }: { all: boolean }) => `WITH live AS MATERIALIZED (S
   SELECT p.project_id,CASE WHEN EXISTS(SELECT 1 FROM live WHERE live.project_id=p.project_id)
     OR EXISTS(SELECT 1 FROM json_each('${JSON.stringify(NOW_WATCHED_TASKS)}') t
       WHERE EXISTS(SELECT 1 FROM (${unresolvedFailureRows('p.project_id', 't.value')}))) THEN 1 ELSE 0 END AS priority,
-    COALESCE((SELECT f.last_received_at FROM session_read_facts f
-      WHERE f.project_id=p.project_id AND f.has_session=1 AND f.tombstoned=0 ORDER BY f.last_received_at DESC LIMIT 1),p.created_at) AS activity
+    COALESCE((${latestListedSessionReceipt('p.project_id')}),p.created_at) AS activity
     FROM projects p WHERE ${projectScope({ all })}`;
 const projects = [true, false].map(all => read<[project: string | null, priority: number | null, activity: number | null, after: string | null], { project_id: string; priority: number; activity: number }>({
   name: `runs.todayProjects${all ? 'All' : 'Named'}`, sql: `SELECT * FROM (${projectRows({ all })}) WHERE ?2 IS NULL OR priority<?2

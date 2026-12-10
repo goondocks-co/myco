@@ -149,10 +149,13 @@ describe('the activity feed', () => {
 
   it('pages past an edit: unedited records neither repeat nor drop, and an edited plan moves to the head, where a fresh first page shows it', async () => {
     const r = await rig();
+    r.sqlite.run(`INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at)
+      VALUES('proj_1','empty','t',1,1)`);
     for (const key of ['a', 'b', 'c', 'd', 'e']) await r.save(key);
     const page = feedPage(r);
     const everything = await walk(page);
     expect(everything).toContain('session:sess_a');
+    expect(everything).not.toContain('session:empty');
     const first = await page(null);
     const edited = first.rows.find(row => row.startsWith('plan:'))!;
     await r.setStatus(edited.slice('plan:'.length), 'in_progress');
@@ -221,7 +224,7 @@ describe('a Deployment upgraded with existing plans and records', () => {
 
     for (let round = 0; round < 20 && (await catchUpProjections(db, { clock: () => 0 })).more; round += 1) { /* drain */ }
     const after = (await activityFeed(db, SCOPE))!;
-    expect({ building: after.building, items: after.items.map(item => `${item.type}:${item.id}`) }).toEqual({ building: false, items: ['plan:older-plan', 'session:older'] });
+    expect({ building: after.building, items: after.items.map(item => `${item.type}:${item.id}`) }).toEqual({ building: false, items: ['plan:older-plan'] });
     expect((await pageProjectPlans(db, SCOPE))!.rows.map(row => [row.planKey, row.progress, row.preview])).toEqual([['older-plan', '1/2', '- [x] one - [ ] two']]);
   });
 });

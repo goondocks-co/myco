@@ -135,8 +135,12 @@ it('records the first plan nudge and cortex once with projection triggers on bot
         expect(await recordSessionInjection(db, SCOPE, SESSION, kind, NOW + 1, admit(SCOPE.projectId, SESSION)))
           .toEqual({ outcome: 'repeat' });
       }
-      expect(await db.prepare('SELECT SUM(started_with_block) AS starts FROM kpi_fact WHERE project_id=?')
-        .bind(SCOPE.projectId).first()).toEqual({ starts: 1 });
+      const starts = () => db.prepare('SELECT SUM(started_with_block) AS starts FROM kpi_fact WHERE project_id=?')
+        .bind(SCOPE.projectId).first();
+      expect(await starts()).toEqual({ starts: null });
+      await db.prepare(`INSERT INTO session_documents(project_id,session_id,state,generation,replies,updated_at)
+        VALUES(?,?,'live',1,1,?)`).bind(SCOPE.projectId, SESSION, NOW).run();
+      expect(await starts()).toEqual({ starts: 1 });
     }
   } finally {
     native.sqlite.close();
