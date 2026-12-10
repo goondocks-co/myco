@@ -9,7 +9,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { clampLimit, decodeCursor, page, type Page, type ReadScope } from './scope.js';
 import { documentCountersRow, liveDocumentHasInstruction, turnAnchor } from '../db/documents/catalog-reads.js';
 import { promptLocator } from '../db/documents/prompt-locator.js';
-import { turnPageRows, type OriginScope, type OriginView } from '../db/documents/turn-pages.js';
+import { turnPageRows, type OriginScope, type OriginView, type TurnPageKey } from '../db/documents/turn-pages.js';
 import { turnLeadSession } from '../db/documents/turn-lead-session.js';
 import { turnLead } from './turn-lead.js';
 
@@ -47,6 +47,20 @@ interface TurnOptions {
   filter?: 'key' | 'failed' | 'myco'; around?: string;
 }
 
+const TURN_TIME_CURSOR = 'turn-time:';
+
+export function decodeTurnCursor(cursor: string, filter?: TurnOptions['filter']): TurnPageKey | null {
+  if (filter === 'key') {
+    const key = decodeCursor(cursor);
+    return key === null ? null : { ...key, ord: null };
+  }
+  if (!cursor.startsWith(TURN_TIME_CURSOR)) return null;
+  const time = decodeCursor(cursor.slice(TURN_TIME_CURSOR.length));
+  if (time === null) return null;
+  const ordinal = decodeCursor(time.id);
+  return ordinal === null || ordinal.createdAt < 0 ? null : { createdAt: time.createdAt, ord: ordinal.createdAt, id: ordinal.id };
+}
+
 export async function listCatalogTurns(db: RelationalStore, scope: ReadScope, sessionId: string,
   opts: TurnOptions, originView: OriginView = 'captured'): Promise<Page<CatalogTurnRow>> {
   const limit = clampLimit(opts.limit);
@@ -56,14 +70,14 @@ export async function listCatalogTurns(db: RelationalStore, scope: ReadScope, se
   const userOnly = opts.origins.length === 1 && opts.origins[0] === 'user';
   const allOrigins = PROMPT_ORIGINS.every(origin => opts.origins.includes(origin));
   const origins: OriginScope = userOnly ? 'user' : allOrigins ? 'all' : opts.origins;
-  const cursor = opts.cursor === undefined ? null : decodeCursor(opts.cursor);
+  const cursor = opts.cursor === undefined ? null : decodeTurnCursor(opts.cursor, opts.filter);
   if (opts.cursor !== undefined && cursor === null) return { rows: [], cursor: null };
   const exact = opts.promptId === undefined ? undefined : await promptLocator(db, scope.projectId, sessionId, opts.promptId);
   if (exact === null || (exact !== undefined && exact.turn === null)) return { rows: [], cursor: null };
   const exactTurn = exact?.turn ?? undefined;
   let session: ReturnType<typeof turnLeadSession> | undefined;
   const leadSession = () => (session ??= turnLeadSession(db, scope.projectId, sessionId));
-  const read = async (take: number, order: 'ASC' | 'DESC', boundary: { createdAt: number; id: string } | null, inclusive = false, exact = false) => {
+  const read = async (take: number, order: 'ASC' | 'DESC', boundary: TurnPageKey | null, inclusive = false, exact = false) => {
     const results = await turnPageRows(db, { project: scope.projectId, session: sessionId, filter: opts.filter, origins, originView, turn: exactTurn, order,
       boundary: boundary === null ? null : { ...boundary, inclusive }, limit: take + (exact ? 0 : 1) });
     const context = results.length === 0 ? null : await leadSession();
@@ -72,7 +86,7 @@ export async function listCatalogTurns(db: RelationalStore, scope: ReadScope, se
       threadLabel: (r.thread_label as string | null) ?? null, preview: (r.preview as string | null) ?? null,
       textChars: (r.text_chars as number | null) ?? null, blobKey: null, createdAt: Number(r.created_at),
       toolCallCount: Number(r.tools), responseCount: Number(r.replies), childCount: Number(r.children), planCount: Number(r.plans),
-      attachmentCount: Number(r.attachments), position: Number(r.position), headline: (r.headline as string | null) ?? null,
+      attachmentCount: Number(r.attachments), position: Number(r.position), ord: Number(r.ord), headline: (r.headline as string | null) ?? null,
       cardCoverage: { sourceHash: r.card_input_hash, current: r.card_state === 'carded' && r.card_input_hash !== null && r.card_input_hash === r.live_input_hash, writtenAt: r.carded_at },
       signal: (r.signal as CatalogTurnRow['signal']) ?? null, marks: r.marks == null ? null : JSON.parse(String(r.marks)) as CardMarks,
       failedTools: Number(r.failed_tools), mycoCalls: Number(r.myco_calls),
@@ -85,14 +99,17 @@ export async function listCatalogTurns(db: RelationalStore, scope: ReadScope, se
     const target = (await promptLocator(db, scope.projectId, sessionId, opts.around))?.turn;
     if (target == null) return { rows: [], cursor: null };
     const anchor = await turnAnchor(db, scope.projectId, sessionId, target);
-    if (anchor === null || (key && anchor.created_at === null)) return { rows: [], cursor: null };
-    const at = { createdAt: key ? anchor.created_at! : anchor.ord, id: anchor.prompt_id };
+    if (anchor === null) return { rows: [], cursor: null };
+    const createdAt = key ? anchor.card_created_at : anchor.created_at;
+    if (createdAt === null) return { rows: [], cursor: null };
+    const at = { createdAt, ord: key ? null : anchor.ord, id: anchor.prompt_id };
     const before = await read(Math.floor(limit / 2), direction === 'ASC' ? 'DESC' : 'ASC', at, false, true);
     const after = await read(limit - before.length, direction, at, true);
     rows = [...before.reverse(), ...after];
   } else rows = await read(limit, direction, cursor);
-  const paged = page(rows, limit, r => ({ createdAt: r.position, id: r.promptId }));
-  return { cursor: paged.cursor, rows: paged.rows.map(({ position: _position, ...row }) => row) };
+  const paged = page(rows, limit, r => ({ createdAt: r.position, id: key ? r.promptId : `${r.ord}:${r.promptId}` }));
+  return { cursor: paged.cursor === null || key ? paged.cursor : TURN_TIME_CURSOR + paged.cursor,
+    rows: paged.rows.map(({ position: _position, ord: _ord, ...row }) => row) };
 }
 
 /** Session display turns apply captured launch lineage. */
