@@ -131,7 +131,7 @@ async function expectBoard(page: Page, viewport: ViewportName): Promise<void> {
   await expect(page.getByRole('navigation', { name: 'Knowledge sections' }).getByRole('link', { name: 'Plans' })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('[data-filter-bar]')).toHaveCount(1);
   await expect(page.getByRole('searchbox', { name: 'Search plans' })).toBeInViewport();
-  await expect(page.locator('[data-plan-column] h2')).toHaveText(['In progress', 'Open', 'Done', 'Abandoned']);
+  await expect(page.locator('[data-plan-column] h2')).toHaveText(['In progress', 'Open', 'Done', 'Abandoned or replaced']);
   await expect(column(page, 'in_progress')).toBeInViewport();
   if (viewport === 'desktop') {
     // Every column sits side by side on a desktop.

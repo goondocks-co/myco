@@ -4,6 +4,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { fetchJson, type WorkerRow } from '../../lib/api';
 import type { MachineRow, MachinesAnswer } from './wire';
 import { live } from '../../lib/live';
+import { unnamedMachine } from '../today/words';
 
 /** What a worker says of where it runs. */
 export type WorkerLike = Pick<WorkerRow, 'credentialId' | 'machineId'>;
@@ -15,7 +16,7 @@ export interface Machine {
   /** The claim's id. Never shown. */
   key: string;
   machineId: string | null;
-  /** What the machine is called: the name its runtime took, else "A machine" or "Machine 2". */
+  /** What the machine is called: the name its runtime took, else "A machine with no name", numbered when there are several. */
   name: string;
   /** Whether `name` is the machine's own, not a stand-in. */
   named: boolean;
@@ -77,7 +78,7 @@ export function useMachines(options: { enabled?: boolean } = {}) {
   const rows = useMemo(() => [...new Map((query.data?.pages.flatMap((answer) => answer.machines) ?? []).map((row) => [row.machineId, row])).values()], [query.data]);
   const machines = useMemo(() => {
     const unnamed = rows.filter((row) => row.name === null);
-    return rows.map((row): Machine => toMachine(row, unnamed.length === 1 ? 'A machine' : `Machine ${unnamed.findIndex((item) => item.machineId === row.machineId) + 1}`));
+    return rows.map((row): Machine => toMachine(row, unnamedMachine(unnamed.findIndex((item) => item.machineId === row.machineId), unnamed.length)));
   }, [rows]);
   return {
     machines, isPending: query.isPending, error: query.error, hasMore: query.hasNextPage,

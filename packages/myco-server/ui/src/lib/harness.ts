@@ -7,7 +7,8 @@ const HARNESS_LABEL: Record<string, string> = {
   antigravity: 'Antigravity',
   copilot: 'Copilot',
   windsurf: 'Windsurf',
-  unrecorded: 'Unknown agent',
+  pi: 'Pi',
+  unrecorded: 'Agent not recorded',
 };
 
 export function harnessLabel(id: string): string {

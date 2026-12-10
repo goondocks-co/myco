@@ -14,6 +14,7 @@ import { WorkTabs } from '../work/WorkTabs';
 import { AdminPage, AdminSection } from '../admin/AdminFrame';
 import { taskWords } from '../admin/workers';
 import { runErrorWords, shortTime } from '../work/words';
+import { collapseQuietRuns, quietRunsWords } from './quiet-runs';
 import { gapReading, gapsOf, presenceOf, slicesOf, type Presence, type QuietSpell, type RunsWindow } from './timeline';
 
 type Outcome = 'worked' | 'unchanged' | 'failed' | 'interrupted';
@@ -154,21 +155,41 @@ export function RunsPage() {
           </div>
         )}
         <ul className="flex flex-col">
-          {runs.rows.map((run) => {
-            const outcome = OUTCOME_WORDS[outcomeOf(run.result)];
-            return (
-              <li key={`${run.projectId}\u0000${run.runId}`} className="flex items-center" data-runs-run={outcomeOf(run.result)}>
-                <ListRow className="flex-1" to={runPath(run.projectId, run.runId)} leading={<HealthDot tone={outcome.tone} label={outcome.words} />}
-                  title={`${capital(taskWords(run.task))}${run.projectName === null ? '' : ` · ${run.projectName}`}`}
-                  meta={[run.dryRun ? 'Preview: nothing was changed' : outcome.words, run.errorCode === null || !['failed','interrupted'].includes(outcomeOf(run.result)) ? null : storedRunFailureWords(run.errorCode, run.harness, run.fallbackQueued) ?? runErrorWords(run.errorCode, null, null, run.interruptionMachine ?? run.runner?.name ?? null, run.result === 'interrupted' ? 'skipped' : 'failed'), run.harness === null ? null : harnessLabel(run.harness), run.payment === undefined ? null : paidByWords(run.payment), `finished ${shortTime(run.completedAt, now)}`].filter((part) => part !== null).join(' · ')} wrap />
-                {run.runner !== null && <Link to={runnerPath(run.runner.id)} className="shrink-0 px-s3 t-small">{run.runner.name ?? 'Its runner'}</Link>}
-              </li>
-            );
-          })}
+          {(params.get('outcome') === null ? collapseQuietRuns(runs.rows) : runs.rows.map((run) => ({ kind: 'run' as const, run }))).map((entry) => entry.kind === 'run'
+            ? <RunRow key={`${entry.run.projectId}\u0000${entry.run.runId}`} run={entry.run} now={now} />
+            : <QuietRuns key={entry.key} runs={entry.runs} now={now} />)}
         </ul>
         {runs.rows.length > 0 && <ShowMore shown={runs.rows.length} noun="runs" onMore={runs.more} pending={runs.isFetchingMore} hasMore={runs.hasMore} />}
       </AdminSection>
     </AdminPage>
+  );
+}
+
+/** One finished run: its outcome, why it failed, the agent, who paid and when, opening its panel. */
+function RunRow({ run, now }: { run: FinishedRun; now: number }) {
+  const outcome = OUTCOME_WORDS[outcomeOf(run.result)];
+  return (
+    <li className="flex items-center" data-runs-run={outcomeOf(run.result)}>
+      <ListRow className="flex-1" to={runPath(run.projectId, run.runId)} leading={<HealthDot tone={outcome.tone} label={outcome.words} />}
+        title={`${capital(taskWords(run.task))}${run.projectName === null ? '' : ` · ${run.projectName}`}`}
+        meta={[run.dryRun ? 'Preview: nothing was changed' : outcome.words, run.errorCode === null || !['failed','interrupted'].includes(outcomeOf(run.result)) ? null : storedRunFailureWords(run.errorCode, run.harness, run.fallbackQueued) ?? runErrorWords(run.errorCode, null, null, run.interruptionMachine ?? run.runner?.name ?? null, run.result === 'interrupted' ? 'skipped' : 'failed'), run.harness === null ? null : harnessLabel(run.harness), run.payment === undefined ? null : paidByWords(run.payment), `finished ${shortTime(run.completedAt, now)}`].filter((part) => part !== null).join(' · ')} wrap />
+      {run.runner !== null && <Link to={runnerPath(run.runner.id)} className="shrink-0 px-s3 t-small">{run.runner.name ?? 'Its runner'}</Link>}
+    </li>
+  );
+}
+
+/** Runs of one task and project that changed nothing, as one line with the newest time; opened, each run's row. */
+function QuietRuns({ runs, now }: { runs: FinishedRun[]; now: number }) {
+  const [open, setOpen] = useState(false);
+  const first = runs[0]!;
+  return (
+    <li className="flex flex-col" data-runs-quiet={runs.length}>
+      <ListRow leading={<HealthDot tone="faint" label={OUTCOME_WORDS.unchanged.words} />}
+        title={`${quietRunsWords(first.task, runs.length)}${first.projectName === null ? '' : ` · ${first.projectName}`}`}
+        meta={`latest finished ${shortTime(first.completedAt, now)}`}
+        trailing={<Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide them' : 'Show them'}</Button>} wrap />
+      {open && <ul className="flex flex-col pl-s4">{runs.map((run) => <RunRow key={run.runId} run={run} now={now} />)}</ul>}
+    </li>
   );
 }
 
@@ -192,7 +213,7 @@ function Timeline({ answer, now, span }: { answer: RunHoursAnswer; now: number; 
           const label = `${lane.name ?? 'No runner'}: ${sum('worked')} worked, ${sum('unchanged')} changed nothing, ${sum('failed')} failed${sum('interrupted') ? `, ${sum('interrupted')} interrupted` : ''}; nothing finished in ${empty} of ${slices.length}`;
           return (
             <li key={lane.runnerId ?? ''} className="flex flex-col gap-s1" data-runs-lane={lane.name ?? ''}>
-              {lane.runnerId === null ? <span className="t-small text-ink-2">Runs no runner ran</span>
+              {lane.runnerId === null ? <span className="t-small text-ink-2">Not started by any runner</span>
                 : <Link to={runnerPath(lane.runnerId)} className="t-small">{lane.name ?? 'A runner no longer registered'}</Link>}
               <StackedBars label={label} slots={slices.map((slice) => ({ parts: [{ value: slice.worked, tone: 'ok' }, { value: slice.unchanged, tone: 'faint' }, { value: slice.failed, tone: 'bad' }, { value: slice.interrupted, tone: 'warn' }] }))} />
               {lane.runnerId !== null && <CheckIns name={lane.name ?? 'This runner'} presence={presenceOf(answer, lane)} />}

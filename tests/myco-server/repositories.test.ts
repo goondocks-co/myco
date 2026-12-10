@@ -166,7 +166,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     const installed = await r.setup();
     expect(installed.step.app.state).toBe('done');
     expect(installed.step.installed).toMatchObject({ state: 'done', title: 'Installed on operator-org (an organization).' });
-    expect(installed.headline).toBe('Repository access is not set up yet: 1 of 3 steps remain. Next: No Project is connected to its repository yet.');
+    expect(installed.headline).toBe('Repository access is not set up yet: 1 of 3 steps remain. Next: No project is connected to its repository yet.');
     await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId));
     const done = await r.setup();
     expect(done.headline).toBe('Repository access is set up: a reads example/source.');
@@ -187,8 +187,8 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     for (const id of ['proj_2', 'proj_c', 'proj_d']) await r.call('PUT', `/api/projects/${id}/repository`, { installationId: STRANGER.installationId, repositoryId: 7770001, branch: 'main', revision: null });
     r.github.state.suspended.add(STRANGER.installationId);
     const sampled = await r.setup();
-    expect(sampled.headline).toMatch(/^Repository access could not be confirmed for the Projects checked: (?=.*\bb\b)(?=.*\bc\b)(?=.*\bd\b)[bcd, ]+\. To check another, open that Project’s Settings → Repository and save its repository again; saving checks it with GitHub\.$/);
-    expect(sampled.step.connected.detail).toContain('1 other connected Project was not checked. To check another, open that Project’s Settings → Repository and save its repository again; saving checks it with GitHub.');
+    expect(sampled.headline).toMatch(/^Repository access could not be confirmed for the projects checked: (?=.*\bb\b)(?=.*\bc\b)(?=.*\bd\b)[bcd, ]+\. To check another, open that project’s Settings → Repository and save its repository again; saving checks it with GitHub\.$/);
+    expect(sampled.step.connected.detail).toContain('1 other connected project was not checked. To check another, open that project’s Settings → Repository and save its repository again; saving checks it with GitHub.');
     r.github.state.appLimitedUntil = Date.UTC(2026, 10, 19, 14, 5) / 1000;
     const throttled = await r.setup();
     expect(throttled.body.key).toEqual({ state: 'rate_limited', reason: 'GitHub’s rate limit was reached; try again after 14:05 UTC.' });

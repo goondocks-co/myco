@@ -256,21 +256,21 @@ export function coverageWords(coverage: Coverage, live: boolean, unnamedMyco = f
   switch (coverage.state) {
     case 'unavailable':
       return [coverage.reason === 'unloaded'
-        ? 'The worker’s step log couldn’t be loaded. This list holds only Myco’s own record of the calls it made.'
-        : 'Myco kept no step log for this run: it ran before step logs were kept, or where no worker keeps one. This list holds only Myco’s own record of the calls it made.'];
+        ? 'The runner’s step log couldn’t be loaded. This list holds only Myco’s own record of the calls it made.'
+        : 'Myco kept no step log for this run: it ran before step logs were kept, or where no runner keeps one. This list holds only Myco’s own record of the calls it made.'];
     case 'pending':
       return [live
-        ? 'The worker sends its step log when the run ends. Until then, this list holds only Myco’s own record of the calls it made.'
-        : 'The worker’s step log hasn’t arrived; it may still be on its way. Until it does, this list holds only Myco’s own record of the calls it made.'];
+        ? 'The runner sends its step log when the run ends. Until then, this list holds only Myco’s own record of the calls it made.'
+        : 'The runner’s step log hasn’t arrived; it may still be on its way. Until it does, this list holds only Myco’s own record of the calls it made.'];
     case 'partial':
     case 'complete': {
       const words: string[] = [];
-      if (coverage.received < coverage.total) words.push(`${coverage.received.toLocaleString()} of the ${count(coverage.total, 'step')} the worker saw have arrived.`);
+      if (coverage.received < coverage.total) words.push(`${coverage.received.toLocaleString()} of the ${count(coverage.total, 'step')} the runner saw have arrived.`);
       if (coverage.loaded < coverage.received) words.push(`${coverage.loaded.toLocaleString()} of the ${count(coverage.received, 'step')} that arrived are loaded.`);
-      if (coverage.overflow > 0) words.push(`The worker saw ${count(coverage.overflow, 'more step', 'more steps')} than a step log keeps; ${coverage.overflow === 1 ? 'it isn’t' : 'they aren’t'} listed.`);
-      if (coverage.unrecognized > 0) words.push(`The worker couldn’t read ${count(coverage.unrecognized, 'record')} of the agent’s output that might have held a step; any step in ${coverage.unrecognized === 1 ? 'it' : 'them'} isn’t listed.`);
-      if (coverage.state === 'complete') words.push('Every step the worker saw is listed.');
-      if (unnamedMyco) words.push('The worker couldn’t tell which of its steps were calls to Myco, so Myco’s own record of those calls is listed apart.');
+      if (coverage.overflow > 0) words.push(`The runner saw ${count(coverage.overflow, 'more step', 'more steps')} than a step log keeps; ${coverage.overflow === 1 ? 'it isn’t' : 'they aren’t'} listed.`);
+      if (coverage.unrecognized > 0) words.push(`The runner couldn’t read ${count(coverage.unrecognized, 'record')} of the agent’s output that might have held a step; any step in ${coverage.unrecognized === 1 ? 'it' : 'them'} isn’t listed.`);
+      if (coverage.state === 'complete') words.push('Every step the runner saw is listed.');
+      if (unnamedMyco) words.push('The runner couldn’t tell which of its steps were calls to Myco, so Myco’s own record of those calls is listed apart.');
       return words;
     }
   }
@@ -539,12 +539,12 @@ export function auditChecks(audit: RunAudit, rows: readonly ActivityRow[], steps
     let commands = 0;
     for (const step of steps) if (step.kind === 'command' && step.outcome !== 'refused') commands += 1;
     if (commands > 0 && audit.commands.length === 0) {
-      checks.push({ verdict: 'flag', words: `The worker saw ${count(commands, 'command')} run; the agent’s account lists no commands.` });
+      checks.push({ verdict: 'flag', words: `The runner saw ${count(commands, 'command')} run; the agent’s account lists no commands.` });
     }
     const reads = filesRead(steps);
     const read = reads.paths.length + reads.unnamed;
     if (read > 0 && audit.examined.length === 0) {
-      checks.push({ verdict: 'flag', words: `The worker saw ${count(read, 'file')} read; the agent’s account lists none as examined.` });
+      checks.push({ verdict: 'flag', words: `The runner saw ${count(read, 'file')} read; the agent’s account lists none as examined.` });
     }
   }
   let failed = 0;
@@ -577,9 +577,9 @@ export function auditChecks(audit: RunAudit, rows: readonly ActivityRow[], steps
     for (const claim of audit.commands) {
       const result = compareClaimedCommand(claim, seen);
       if (result === 'same') continue;
-      if (result === 'unsettled') checks.push({ verdict: 'unsettled', words: `Can’t compare the command ${quoted(claim)} with what the worker saw: part of it isn’t kept.` });
+      if (result === 'unsettled') checks.push({ verdict: 'unsettled', words: `Can’t compare the command ${quoted(claim)} with what the runner saw: part of it isn’t kept.` });
       else if (!whole) checks.push({ verdict: 'unsettled', words: `Can’t compare the command ${quoted(claim)}: the step log is incomplete.` });
-      else checks.push({ verdict: 'flag', words: `The agent’s account lists the command ${quoted(claim)}; the worker saw no such command.` });
+      else checks.push({ verdict: 'flag', words: `The agent’s account lists the command ${quoted(claim)}; the runner saw no such command.` });
     }
   }
   if (audit.examined.length > 0) {
@@ -589,9 +589,9 @@ export function auditChecks(audit: RunAudit, rows: readonly ActivityRow[], steps
       if (claim.replaceAll(ELIDED, '').trim() === '') { elided += 1; continue; }
       const result = compareClaimedPath(claim, paths);
       if (result === 'same') continue;
-      if (result === 'unsettled') checks.push({ verdict: 'unsettled', words: `Can’t compare ${claim} with what the worker saw: part of a path isn’t kept.` });
+      if (result === 'unsettled') checks.push({ verdict: 'unsettled', words: `Can’t compare ${claim} with what the runner saw: part of a path isn’t kept.` });
       else if (!whole) checks.push({ verdict: 'unsettled', words: `Can’t compare ${claim}: the step log is incomplete.` });
-      else checks.push({ verdict: 'flag', words: `The agent’s account lists ${claim} as examined; the worker saw no step on it.` });
+      else checks.push({ verdict: 'flag', words: `The agent’s account lists ${claim} as examined; the runner saw no step on it.` });
     }
     if (elided > 0) {
       checks.push({ verdict: 'unsettled', words: `Can’t compare ${elided === 1 ? 'one entry' : `${elided.toLocaleString()} entries`} the agent lists as examined: ${elided === 1 ? 'it isn’t a file path' : 'they aren’t file paths'}.` });

@@ -421,7 +421,7 @@ const DIAGNOSED_RUN_CODES: ReadonlySet<string> = new Set([
  */
 export function fullErrorWords(code: string | null | undefined, machine: string | null): string | null {
   if (code == null || !DIAGNOSED_RUN_CODES.has(code) || machine === null) return null;
-  return `The full error is in the worker log on ${machine === 'Your machine' ? 'your machine' : machine}: ${WORKER_DIAGNOSTIC_LOG}`;
+  return `The full error is in the runner log on ${machine === 'Your machine' ? 'your machine' : machine}: ${WORKER_DIAGNOSTIC_LOG}`;
 }
 
 /** A coded failure uses the dashboard's sentence; an uncoded report retains its own words. */

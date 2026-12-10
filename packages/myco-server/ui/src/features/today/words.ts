@@ -69,14 +69,11 @@ export function whenWithTime(at: number, now: number): string {
   return said.startsWith('on ') ? `${said} at ${clockWords(at)}` : said;
 }
 
-/** An agent as a person reads it; a session that names none reads "An agent". */
+/** An agent as a person reads it, by the one name each harness has everywhere; a session that names none says so. */
 export function agentName(agent: string | null): string {
-  if (agent === null || agent === '') return 'An agent';
-  return AGENT_NAMES[agent] ?? harnessLabel(agent);
+  if (agent === null || agent === '') return harnessLabel('unrecorded');
+  return harnessLabel(agent);
 }
-
-/** Agents the harness table does not name. */
-const AGENT_NAMES: Readonly<Record<string, string>> = { pi: 'Pi' };
 
 /** Who ran a session: Myco for its own runs, else the member's name, else nobody named; never a member's id. */
 export function memberName(session: Pick<TodaySession, 'memberId' | 'memberLabel'>): string | null {
@@ -171,23 +168,30 @@ export function workPlace(
   const named = machineName?.trim() ?? '';
   if (named !== '') return { line: `on ${named}`, machine: named, own: true };
   if (member == null) return null;
-  if (viewerId !== null && member.id === viewerId) return { line: 'on your machine', machine: 'Your machine', own: true };
+  if (viewerId !== null && member.id === viewerId) return { line: 'on your machine', machine: OWN_UNNAMED, own: true };
   const who = member.id === MYCO_MEMBER_ID ? 'Myco' : memberLabel(member);
   return who === null ? null : { line: `from ${who}`, machine: `${who}’s machine`, own: false };
 }
 
+/** A machine of the viewer's that reported no name: said as missing, never as if it were a name. */
+const OWN_UNNAMED = 'A machine of yours with no name';
+
+/** A machine that reported no name and whose member is not known, numbered when there are several: never a made-up name. */
+export const unnamedMachine = (index: number, total: number): string => (total === 1 ? 'A machine with no name' : `A machine with no name (${index + 1})`);
+
 /**
  * A machine as the capture panel names it. The server names a machine only to
  * the member it belongs to; to anyone else a machine reads as its member's
- * name ("Lin", and Myco's own runtime "Myco"). A second unnamed machine of the
- * same member reads "Lin, another machine". The viewer's own machine with no
- * name reads "Your machine", never the viewer's name. Only a machine with neither a name
- * nor a member that has a name reads "A machine" (numbered when there are more).
+ * ("Lin’s machine", and Myco's own runtime "Myco’s machine"). A second of the
+ * same member's reads "Another of Lin’s machines". The viewer's own machine with no
+ * name says so ("A machine of yours with no name"), never the viewer's name. A machine with neither a name
+ * nor a member that has a name reads "A machine with no name" (numbered when there are more).
  * Never the machine's id.
  */
+const YOU = '\u0000you';
 export function machineNames(rows: readonly Pick<CaptureRow, 'machineId' | 'machineName' | 'member'>[], viewerId: string | null = null): Map<string, string> {
   const named = (row: Pick<CaptureRow, 'machineName'>) => row.machineName !== null && row.machineName.trim() !== '';
-  const owner = (row: Pick<CaptureRow, 'member'>) => (row.member === null ? null : row.member.id === viewerId ? 'Your machine' : memberLabel(row.member));
+  const owner = (row: Pick<CaptureRow, 'member'>) => (row.member === null ? null : row.member.id === viewerId ? YOU : memberLabel(row.member));
   const anonymous = [...new Set(rows.filter((row) => !named(row) && owner(row) === null).map((row) => row.machineId))];
   const names = new Map<string, string>();
   const perMember = new Map<string, number>();
@@ -198,8 +202,8 @@ export function machineNames(rows: readonly Pick<CaptureRow, 'machineId' | 'mach
     else if (who !== null) {
       const seen = perMember.get(who) ?? 0;
       perMember.set(who, seen + 1);
-      names.set(row.machineId, seen === 0 ? who : who === 'Your machine' ? 'Another of your machines' : `${who}, another machine`);
-    } else names.set(row.machineId, anonymous.length === 1 ? 'A machine' : `Machine ${anonymous.indexOf(row.machineId) + 1}`);
+      names.set(row.machineId, who === YOU ? (seen === 0 ? OWN_UNNAMED : 'Another machine of yours with no name') : seen === 0 ? `${who}’s machine` : `Another of ${who}’s machines`);
+    } else names.set(row.machineId, unnamedMachine(anonymous.indexOf(row.machineId), anonymous.length));
   }
   return names;
 }

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Button, CommandBlock, ConfirmDialog, DialogFooter, Disclosure, ErrorState, errorWords, Input, type Tone } from '../../../design';
 import { deleteJson, fetchJson, postJson } from '../../../lib/api';
+import { formatCount, formatNumber } from '../../../lib/format';
 import { live } from '../../../lib/live';
 import { ConnectionRow } from './ConnectionRow';
 
@@ -43,7 +44,17 @@ function telemetryStatus(key: TelemetryKey): { words: string; tone: Tone } {
   return key.accepted > 0 ? { words: 'Reporting', tone: 'ok' } : { words: 'Quiet', tone: 'neutral' };
 }
 
-const rejectedWords = (n: number): string => (n === 0 ? 'none rejected' : `${n.toLocaleString()} rejected`);
+/** The gap between when the launcher's last report says it happened and when it arrived, in plain words. */
+export function skewWords(skewMs: number): string {
+  const seconds = Math.round(Math.abs(skewMs) / 1000);
+  if (seconds === 0) return 'The report arrived within a second of its stated time.';
+  const span = formatCount(seconds, 'second');
+  return skewMs > 0
+    ? `Its last report arrived ${span} after the time it carries: delivery was slow, or this launcher’s clock runs behind this server’s.`
+    : `Its last report carries a time ${span} after it arrived: this launcher’s clock runs ahead of this server’s.`;
+}
+
+const rejectedWords = (n: number): string => (n === 0 ? 'none rejected' : `${formatNumber(n)} rejected`);
 
 /**
  * One row per telemetry key: what it is for, when it last reported and how much was accepted, how a launcher uses it,
@@ -67,9 +78,9 @@ export function TelemetryRows({ endpoint, keys }: { endpoint: string; keys: read
           status={telemetryStatus(key)}
           note={<>
             <p>{key.revokedAt !== null ? `Revoked ${agoWords(key.revokedAt, now)}` : key.lastUsedAt === null ? 'No report yet' : `Last report ${agoWords(key.lastUsedAt, now)}`}
-              {` · ${key.accepted.toLocaleString()} accepted, ${rejectedWords(key.rejected)} in the last day`}</p>
-            <p>{`${key.usedSpans.toLocaleString()} of ${key.spanQuota.toLocaleString()} reports kept · about ${key.dailySpans.toLocaleString()} a day`}</p>
-            {key.clockSkewMs !== null && <p>{`This launcher’s clock or delivery is ${Math.round(key.clockSkewMs / 1000)} seconds from this server.`}</p>}
+              {` · ${formatNumber(key.accepted)} accepted, ${rejectedWords(key.rejected)} in the last day`}</p>
+            <p>{`${formatNumber(key.usedSpans)} of ${formatNumber(key.spanQuota)} reports kept · about ${formatNumber(key.dailySpans)} a day. Once ${formatNumber(key.spanQuota)} are kept, new reports are turned away until older ones are removed.`}</p>
+            {key.clockSkewMs !== null && <p>{skewWords(key.clockSkewMs)}</p>}
           </>}
           actions={key.revokedAt === null
             ? <Button size="sm" variant="ghost" onClick={() => { revoke.reset(); setRevoking(key); }}>Remove</Button>

@@ -165,10 +165,10 @@ async function expectReadingPage(page: Page, viewport: ViewportName, role: 'admi
   const runs = outcome.getByRole('list', { name: 'Myco’s work on this session' }).getByRole('listitem');
   await expect(runs).toHaveCount(4);
   await expect(outcome.locator('[data-outcome-run="read"]', { hasText: 'Myco learned 1 spore from it' })).toContainText('Read it at');
-  await expect(outcome.locator('[data-outcome-run="unrecorded"]', { hasText: 'Myco learned 1 spore from it' })).toContainText('No record of what it read');
+  await expect(outcome.locator('[data-outcome-run="unrecorded"]', { hasText: 'Myco learned 1 spore from it' })).toHaveCount(1);
   await expect(runs.filter({ hasText: 'Myco titled it' })).toHaveCount(1);
-  const unrecorded = runs.filter({ hasText: 'Myco was asked to title it' });
-  await expect(unrecorded).toContainText('No record of what it read');
+  await expect(runs.filter({ hasText: 'Myco was asked to title it' })).not.toContainText('No record');
+  await expect(outcome.locator('[data-outcome-unread]')).toHaveText('No record of what 2 of these runs read.');
   await expect(outcome).not.toContainText(/read nothing/i);
   await expect(about.locator('[data-outcome-run="unrecorded"]')).toHaveCount(2);
   const unplacedToggle = about.getByRole('button', { name: 'Not placed on a turn', exact: true });

@@ -138,8 +138,8 @@ describe('Is Myco helping?', () => {
     }));
     mount('/measures');
     expect(await screen.findByText('Measuring history (3 of 7)')).toBeTruthy();
-    expect(screen.getByText('Last 7 days (UTC), through today · 2023-11-07 – 2023-11-14')).toBeTruthy();
-    expect(screen.getByText('11/14/2023, 10:13:20 PM UTC').getAttribute('datetime')).toBe('2023-11-14T22:13:20.000Z');
+    expect(screen.getByText('Last 7 days (UTC), through today · Nov 7 – Nov 14')).toBeTruthy();
+    expect(screen.getByText('Nov 14, 22:13 UTC').getAttribute('datetime')).toBe('2023-11-14T22:13:20.000Z');
     expect(screen.queryAllByTestId('measure-tile')).toHaveLength(0);
     expect(screen.queryByText('Prompts served')).toBeNull();
     expect(screen.queryByText('Deliveries')).toBeNull();
@@ -173,7 +173,7 @@ describe('Is Myco helping?', () => {
     server(base({ '/api/kpis?window=all': () => Response.json(report({ windowDays: null, windowStart: null, since: null })) }));
     mount('/status/health?window=all#measures');
     expect(await screen.findByText('All time (UTC), through today')).toBeTruthy();
-    expect(screen.getByText('11/14/2023, 10:13:20 PM UTC')).toBeTruthy();
+    expect(screen.getByText('Nov 14, 22:13 UTC')).toBeTruthy();
   });
 
   it('renders no measure without its sample, whatever the report holds', async () => {
@@ -274,7 +274,7 @@ describe('Is Myco helping?', () => {
     // follow, and still names the calls it made, so the parts add up to the whole.
     expect(rows).toEqual([
       ['Claude Code', '3', '1.50', 'n = 2 prompts'],
-      ['Unknown agent', '0', '0.00', 'n = 1 prompt'],
+      ['Agent not recorded', '0', '0.00', 'n = 1 prompt'],
       ['Codex', '4', '—', 'n = 0 prompts'],
     ]);
   });

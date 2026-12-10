@@ -208,14 +208,14 @@ function Unapproved({ setup }: { setup: GitHubAppSetup }) {
     {accounts.approve.error && <p role="alert" className="t-small text-bad">{settingsRefusalText(accounts.approve.error)}</p>}
     {passes.error !== null && <p role="alert" className="t-small text-bad">{settingsRefusalText(passes.error)}</p>}
     {approved !== undefined && <p role="status" className="t-small" data-connected="">
-      {`Approved ${approved.account.login}. ${approved.notConnected !== undefined ? `No Project was connected by its remote: ${approved.notConnected}`
+      {`Approved ${approved.account.login}. ${approved.notConnected !== undefined ? `No project was connected by its remote: ${approved.notConnected}`
         : approved.next !== null && !passes.done ? ASKING_GITHUB : connectedWords([...approved.connected, ...passes.connected])}`}
     </p>}
   </div>;
 }
 
 const connectedWords = (connected: RemoteConnection[]): string => connected.length === 0
-  ? 'No Project an administrator joined has a remote naming a repository the App reads now. A Project’s Settings → Repository says why.'
+  ? 'No project an administrator joined has a remote naming a repository the App reads now. Each project’s Settings → Repository says why.'
   : `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}${renamedFrom(entry)}`).join(', ')}.`;
 
 /** The name a Project's remote spells, when GitHub now names the repository otherwise: it was renamed. */
@@ -224,7 +224,7 @@ const renamedFrom = (entry: RemoteConnection): string => {
   return spelled.toLowerCase() === entry.fullName.toLowerCase() ? '' : ` (its remote names ${spelled})`;
 };
 
-const ASKING_GITHUB = 'Asking GitHub which repositories the Projects’ remotes name…';
+const ASKING_GITHUB = 'Asking GitHub which repositories the projects’ remotes name…';
 
 /** One pass after another over the Projects an administrator joined, until none is left, with what each connected. */
 function useRemotePasses() {

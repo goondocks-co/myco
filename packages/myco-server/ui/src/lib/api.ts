@@ -108,6 +108,8 @@ export interface StatusResponse {
     line: string; lastCompleted?: { at: number; reason: string } | null;
     /** Sessions ready to learn from and turns waiting for a summary; `building` while the counts catch up, when each is a lower bound. */
     dueSessions?: number; turnsAwaitingCards?: number; state?: 'ready' | 'building';
+    /** Sessions closed without being learned: a record of the past, not work waiting. */
+    agedOutSessions?: number;
   } | null;
   budget?: BudgetStatus;
   /** How far the move of existing sessions to the current view format has come. */

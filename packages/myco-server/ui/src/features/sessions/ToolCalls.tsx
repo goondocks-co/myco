@@ -154,7 +154,7 @@ export function ToolUse({ projectId, sessionId, promptId, total, failed, rollup,
         )}
         {summary?.evidenceReady === false && <p className="t-small text-muted">Nested calls and reported errors are not visible for this stored turn.</p>}
         {summary?.evidenceReady !== false && nested > 0 && <p className="t-small text-muted">{count(nested, 'nested call')} run inside orchestration calls</p>}
-        {summary?.evidenceReady !== false && reportedErrors > 0 && <p className="t-small text-muted">{count(reportedErrors, 'call')} reported an error or a non-zero exit</p>}
+        {summary?.evidenceReady !== false && reportedErrors > 0 && <p className="t-small text-muted">{count(reportedErrors, 'tool call')} ended with an error</p>}
         {shown !== undefined && shown.shown < shown.total && <p className="t-small text-muted" data-testid="tool-partial">Failures, Myco calls and files below: showing the first {shown.shown.toLocaleString()} of {shown.total.toLocaleString()} calls.</p>}
         {myco.length > 0 && (
           <ul className="flex flex-wrap gap-s2" aria-label="Myco tool calls">

@@ -467,6 +467,12 @@ interface SessionFilesPage {
   nextCursor: string | null;
   /** The session named more files than Myco keeps. */
   capped: boolean;
+  /** For edited files, when the tools named none: the files the turn summaries name. */
+  namedInSummaries?: string[];
+  /** Set when the session has more turns than the summary read looked at: how many it looked at. */
+  summaryTurnsRead?: number | null;
+  /** The summaries named more files than the list carries. */
+  namedCut?: boolean;
 }
 
 /** The files a session's tools named, a page at a time. */
@@ -481,6 +487,9 @@ export function useSessionFiles(projectId: string, sessionId: string, kind: File
   return {
     rows: query.data?.pages.flatMap((one) => one.files) ?? [],
     capped: query.data?.pages.some((one) => one.capped) ?? false,
+    namedInSummaries: query.data?.pages[0]?.namedInSummaries ?? [],
+    summaryTurnsRead: query.data?.pages[0]?.summaryTurnsRead ?? null,
+    namedCut: query.data?.pages[0]?.namedCut ?? false,
     isPending: query.isPending,
     error: query.error,
     hasMore: query.hasNextPage,
@@ -627,6 +636,8 @@ export interface CommitReleaseCheck {
   basisKind: string | null;
   basisRef: string | null;
   releasePrNumber: number | null;
+  /** What the check stored as its reason, such as GitHub not finding the commit in the repository it checked. */
+  reason?: string | null;
   checkedAt: number;
   /** The observation at `point` when `current`; one since replaced there when not; null when the state recorded none. */
   covers: { point: CapturePoint; current: boolean } | null;

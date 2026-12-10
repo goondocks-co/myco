@@ -1,6 +1,6 @@
 import { Link as RouterLink } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
-import { tapTarget, EmptyState, ErrorState, FilterBar, focusRing, Progress, ShowMore, Skeleton, useFilterParams, useQueryDraft } from '../../design';
+import { tapTarget, EmptyState, StatusChip, ErrorState, FilterBar, focusRing, Progress, ShowMore, Skeleton, useFilterParams, useQueryDraft } from '../../design';
 import { planPagePath, usePlanColumn } from '../../hooks/use-knowledge';
 import { SearchMatches } from '../search/SearchMatches';
 import { useNow } from '../../hooks/use-today';
@@ -20,7 +20,7 @@ export interface PlansBoardProps {
 
 /**
  * The plans your agents wrote, as a board by status: in progress, open, done
- * and abandoned, each column newest edit first with "Show more" and its count.
+ * and abandoned or replaced (a replaced plan's card says so), each column newest edit first with "Show more" and its count.
  * Text in the search box searches the plans and lists the best matches, with
  * their status, in place of the board. Every plan opens its own page and links
  * to the session that wrote it.
@@ -64,7 +64,8 @@ interface ColumnProps {
 }
 
 function Column({ status, projectId, projectName, now }: ColumnProps) {
-  const heading = planStatusWord(status);
+  // A replaced plan is stored as abandoned; its card says Replaced, so the column names both.
+  const heading = status === 'abandoned' ? 'Abandoned or replaced' : planStatusWord(status);
   const id = `plans-${status}`;
   const column = usePlanColumn(projectId, status);
   return (
@@ -155,7 +156,7 @@ function PlanCard({ projectId, planKey, sessionId, title, meta, progress, supers
       )}
       {supersededBy !== null && (
         <p className="t-meta text-muted" data-plan-superseded="">
-          Superseded by{' '}
+          <StatusChip>Replaced</StatusChip>{' '}by{' '}
           <RouterLink to={planPagePath(projectId, { planKey: supersededBy.planKey })} className={cn('relative z-10 rounded-chip font-medium text-primary hover:underline', focusRing)}>
             {supersedingTitle(supersededBy)}
           </RouterLink>

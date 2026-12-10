@@ -23,7 +23,7 @@ import { attentionWords, MYCO_MEMBER_ID } from '../../today/words';
 import { SERVER_READS, serverItemWords, type ServerItem, type ServerReadName } from '../../today/server-items';
 import { kindOf } from '../../work/words';
 import { taskWords } from '../workers';
-import { backlogWords, capabilityWords, lastLearningWords } from './words';
+import { agedOutWords, backlogWords, capabilityWords, lastLearningWords } from './words';
 
 /** How one line stands: Yes, a known impairment, a known outage, or not known (unread, counting, or no recent evidence). */
 export type LineState = 'yes' | 'attention' | 'no' | 'unknown' | 'failed' | 'pending';
@@ -177,7 +177,14 @@ const processesSessions = (task: string): boolean => {
  * running now, or due work no machine has taken. Waiting for its schedule is ordinary. Nothing waiting is Yes; counts
  * still being built, and work that could not all be read, are not known.
  */
-function learningFact(status: StatusResponse, { now, work }: HealthFacts): Fact {
+function learningFact(status: StatusResponse, facts: HealthFacts): Fact {
+  const now = learningNowFact(status, facts);
+  const record = status.learning == null ? null : agedOutWords(status.learning.agedOutSessions, status.learning.state !== 'ready');
+  return record === null ? now : { ...now, words: `${now.words} ${record}` };
+}
+
+/** What learning has done and has waiting now; sessions closed unlearned are history, said after it by `learningFact`. */
+function learningNowFact(status: StatusResponse, { now, work }: HealthFacts): Fact {
   const learning = status.learning;
   if (missing(status, 'learning') || learning == null) return fact('failed', 'Couldn’t read', 'Couldn’t read how learning stands just now.');
   if (missing(status, 'transcriptBacklog')) return fact('failed', 'Couldn’t read', 'Couldn’t read the transcripts waiting to be read just now.');

@@ -2,7 +2,8 @@ import { type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Card, ErrorState, LoadingState, Select, Stat } from '../../design';
 import { DEFAULT_MEASURE_WINDOW, isMeasureWindow, MEASURE_WINDOWS, useKpis, type MeasureWindow } from '../../hooks/use-kpis';
-import { formatDateTime, formatElapsed } from '../../lib/format';
+import { formatElapsed, formatNumber } from '../../lib/format';
+import { dateTimeWords, dayWords } from '@goondocks/myco-shared/time-words';
 import { harnessLabel } from '../../lib/harness';
 import { AdminPage } from '../admin/AdminFrame';
 import type { KpiAnswer, KpiReport, Measure, PromptIdentityCounts } from '../admin/health/wire';
@@ -88,14 +89,15 @@ export function MeasuresPage() {
 }
 
 function Measures({ report }: { report: KpiAnswer }) {
-  const date = (stamp: number) => new Date(stamp).toISOString().slice(0, 10);
+  // Every date here is a UTC day, said in the one shared short form: "Dec 1", "Dec 8, 14:02 UTC".
+  const date = (stamp: number) => dayWords(stamp, report.asOf, 'UTC');
   const windowLabel = report.windowStart === null
     ? 'All time (UTC), through today'
     : `Last ${report.windowDays} days (UTC), through today · ${date(report.windowStart)} – ${date(report.windowEnd)}`;
   return (
     <div className="flex flex-col gap-s4">
       <p className="t-small text-muted" data-measure-window="">{windowLabel}</p>
-      <p className="t-meta text-faint">As of <time dateTime={new Date(report.asOf).toISOString()}>{formatDateTime(report.asOf, { timeZone: 'UTC', timeZoneName: 'short' })}</time></p>
+      <p className="t-meta text-faint">As of <time dateTime={new Date(report.asOf).toISOString()}>{dateTimeWords(report.asOf, report.asOf, 'UTC')}</time></p>
       {report.state === 'building'
         ? <p role="status">Measuring history ({report.progress.completed} of {report.progress.total})</p>
         : <ReadyMeasures report={report} />}
@@ -107,10 +109,10 @@ function ReadyMeasures({ report }: { report: KpiReport }) {
   return (
     <div className="flex flex-col gap-s4">
       <div className="grid gap-s3 sm:grid-cols-2">
-        <Stat label="Prompts served" value={report.promptsServed.toLocaleString()}
+        <Stat label="Prompts served" value={formatNumber(report.promptsServed)}
           context="Prompts in this window with spores or a plan reminder shown on their turn." />
-        <Stat label="Deliveries" value={(report.deliveries.placed + report.deliveries.unplaced).toLocaleString()}
-          context={`${report.deliveries.placed.toLocaleString()} shown on a turn · ${report.deliveries.unplaced.toLocaleString()} not on a turn. Context deliveries in this window.`} />
+        <Stat label="Deliveries" value={formatNumber(report.deliveries.placed + report.deliveries.unplaced)}
+          context={`${formatNumber(report.deliveries.placed)} shown on a turn · ${formatNumber(report.deliveries.unplaced)} not on a turn. Context deliveries in this window.`} />
       </div>
       <div className="grid gap-s3 sm:grid-cols-2 lg:grid-cols-3">
         <MeasureStat
@@ -181,7 +183,7 @@ function ReadyMeasures({ report }: { report: KpiReport }) {
                 <li key={row.harness} className="flex flex-wrap items-baseline justify-between gap-x-s4 gap-y-s1 py-s2" data-agent-split="">
                   <span className="t-body font-medium text-ink" data-cell="agent">{harnessLabel(row.harness)}</span>
                   <span className="flex flex-wrap items-baseline gap-x-s4 t-small text-muted">
-                    <span><span className="tabular-nums text-ink-2" data-cell="calls">{row.calls.toLocaleString()}</span> {row.calls === 1 ? 'call' : 'calls'}</span>
+                    <span><span className="tabular-nums text-ink-2" data-cell="calls">{formatNumber(row.calls)}</span> {row.calls === 1 ? 'call' : 'calls'}</span>
                     <span><span className="tabular-nums text-ink-2" data-cell="rate">{row.value === null ? '—' : perUnit(row.value)}</span> per prompt</span>
                     <span className="t-meta text-faint" data-cell="sample">n = {countOf(row.sampleSize, 'prompt')}</span>
                   </span>

@@ -91,6 +91,13 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     expect((await get<{ rows: CatalogTurnRow[] }>('/turns?filter=key')).rows[0], target).toMatchObject({ headline: 'Completed the change', signal: 'high', marks: { decisions: true, errors: false } });
     expect((await get<DocumentTurnDetail>('/turns/' + first)).card, target).toBe(encodeCard(card));
     expect(await db.prepare('SELECT card,fields FROM turn_cards WHERE project_id=? AND session_id=? AND turn_key=?').bind('project', 'long', first).first(), target).toEqual({ card: renderCard(card), fields: encodeCard(card) });
+    // A session that only read a file lists, under edits, the files its turn summaries name.
+    const quietEnv = await captureDocumentTranscript(db, blobs, 'quiet', 'tx_' + 'b'.repeat(32), user('look') + line('response_item', { type: 'function_call', call_id: 'q', name: 'Read', arguments: JSON.stringify({ path: 'seen.ts' }) }) + output('q'), now, 0, 'codex');
+    await publishDocuments(quietEnv, now + 1_800_002, limits());
+    const quietTurn = (await db.prepare(`SELECT turn_key, changes FROM turn_cards WHERE session_id='quiet'`).first<{ turn_key: string; changes: number }>())!;
+    await commit(db, cardWriteStatement('project', 'quiet', { turnKey: quietTurn.turn_key, changes: quietTurn.changes }, { value: { ...card, files: ['src/named.ts'] }, signal: 'high', reason: 'model', sharedWith: null, covered: true, runId: null, model: null }, now));
+    const quiet = await worker.fetch(await asOwner(db, '/api/projects/project/sessions/quiet/files?kind=edited'), bindings);
+    expect(await quiet.json(), target).toMatchObject({ files: [], namedInSummaries: ['src/named.ts'], summaryTurnsRead: null, namedCut: false });
     const next = await get<{ files: unknown[]; nextCursor: string }>('/files?kind=all&limit=1');
     expect((await get<{ files: { path: string }[] }>('/files?kind=all&limit=1&cursor=' + encodeURIComponent(next.nextCursor))).files.map(row => row.path), target).toEqual(['late-read.ts']);
     const pending = (await db.prepare(`SELECT tool_call_id FROM myco_tool_calls WHERE project_id='project' AND session_id='long' AND success=0 LIMIT 1`)

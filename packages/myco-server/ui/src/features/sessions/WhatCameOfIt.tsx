@@ -24,6 +24,9 @@ export function WhatCameOfIt({ projectId, outcome, open, now, sporesHref }: What
   const { runs, spores } = outcome;
   const project = `/p/${encodeURIComponent(projectId)}`;
   const empty = runs.length === 0 && spores.total === 0;
+  // Several runs with no read record share one line, said once beneath them.
+  const unread = runs.filter((run) => run.readAt === null).length;
+  const readOnce = unread > 1;
   return (
     <Card data-outcome="" className="flex flex-col gap-s3">
       <h2 className="t-h3 text-ink">What came of it</h2>
@@ -35,13 +38,14 @@ export function WhatCameOfIt({ projectId, outcome, open, now, sporesHref }: What
       {spores.total > 0 && <ActionLink to={sporesHref}>{count(spores.total, 'spore')} from this session →</ActionLink>}
       {runs.length > 0 && (
         <ul aria-label="Myco’s work on this session" className="flex flex-col gap-s3 border-t border-line pt-s3">
-          {runs.map((run) => <RunLine key={run.runId} run={run} project={project} now={now} />)}
+          {runs.map((run) => <RunLine key={run.runId} run={run} project={project} now={now} readOnce={readOnce} />)}
         </ul>
       )}
+      {readOnce && <p className="t-meta text-muted" data-outcome-unread="">No record of what {unread} of these runs read.</p>}
     </Card>
   );
 }
-function RunLine({ run, project, now }: { run: SessionRun; project: string; now: number }) {
+function RunLine({ run, project, now, readOnce }: { run: SessionRun; project: string; now: number; readOnce: boolean }) {
   const progress = runProgress(run.status);
   const at = run.completedAt ?? run.startedAt;
   const failed = run.status === 'failed';
@@ -53,8 +57,8 @@ function RunLine({ run, project, now }: { run: SessionRun; project: string; now:
         {progress !== null && <StatusChip tone="warn">{progress}</StatusChip>}
       </span>
       <span className="t-meta text-muted">
-        {readWords(run, (readAt) => whenWithTime(readAt, now))}
-        {at !== null && <><span aria-hidden className="mx-s1">·</span>{run.completedAt !== null ? 'finished' : 'started'} {whenWithTime(at, now)}</>}
+        {[run.readAt === null && readOnce ? null : readWords(run, (readAt) => whenWithTime(readAt, now)),
+          at === null ? null : `${run.completedAt !== null ? 'finished' : 'started'} ${whenWithTime(at, now)}`].filter((part) => part !== null).join(' · ')}
       </span>
     </li>
   );

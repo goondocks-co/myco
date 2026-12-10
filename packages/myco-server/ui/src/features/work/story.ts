@@ -111,7 +111,7 @@ function versionRow(attempt: RunAttempt): StoryRow {
   const reported = attempt.runnerVersion !== null || attempt.agentVersion !== null;
   return row({
     key: `versions-${attempt.attemptId}`, at: attempt.claimedAt, source: reported ? 'runner' : 'none',
-    words: `${runner} · ${attempt.agentVersion === null ? `${agent} version not reported` : `${agent} ${attempt.agentVersion}`}`,
+    words: `${runner} · ${attempt.harness === null ? `Agent and its version not reported` : attempt.agentVersion === null ? `${agent} version not reported` : `${agent} ${attempt.agentVersion}`}`,
     note: reported ? null : 'A runner from before Myco recorded versions sends none.',
   });
 }

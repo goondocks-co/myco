@@ -146,7 +146,7 @@ async function expectPeopleSection(page: Page): Promise<void> {
   await expect(page.getByRole('link', { name: 'Advanced › Owner actions' })).toBeVisible();
   if (!onFixture()) return;
   const machines = page.getByRole('group', { name: 'Machines' });
-  for (const name of ['Ada’s studio Mac', 'Lin’s build box', 'A machine', 'homelab-mini and homelab-mini-2', 'closet-pc']) await expect(machines.getByText(name, { exact: true })).toBeVisible();
+  for (const name of ['Ada’s studio Mac', 'Lin’s build box', 'A machine with no name', 'homelab-mini and homelab-mini-2', 'closet-pc']) await expect(machines.getByText(name, { exact: true })).toBeVisible();
   await expect(machines.locator(`#machine-${MACHINE_IDS.buildbox}`)).toContainText('runs Myco’s work as lin-buildbox');
   await expect(machines.locator(`#machine-${MACHINE_IDS.buildbox} a`)).toHaveAttribute('href', machinePage(MACHINE_IDS.buildbox));
   await expect(page.locator('section#invitations li')).toHaveCount(2);

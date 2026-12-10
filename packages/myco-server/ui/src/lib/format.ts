@@ -26,8 +26,13 @@ export function formatDateTime(ts: number | null, options?: Intl.DateTimeFormatO
   return new Date(toMillis(ts)).toLocaleString(undefined, options);
 }
 
+/** A count as the viewer's locale writes it, with its thousands separator: the one number formatter on every page. */
+export function formatNumber(n: number): string {
+  return n.toLocaleString();
+}
+
 export function formatCount(n: number, singular: string, plural = `${singular}s`): string {
-  return `${n.toLocaleString()} ${n === 1 ? singular : plural}`;
+  return `${formatNumber(n)} ${n === 1 ? singular : plural}`;
 }
 
 /** A duration already measured in milliseconds, as a tool call reports one. */

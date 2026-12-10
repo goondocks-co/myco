@@ -130,8 +130,8 @@ describe('the spore stream', () => {
     expect(first!.textContent).toContain('Myco');
     expect(second!.textContent).toContain('Atlas web');
     expect(second!.textContent).toContain('Decision');
-    expect([second!.closest('section')?.querySelector('h2')?.textContent, second!.querySelector('[data-spore-origin]')?.textContent, second!.textContent?.includes('Observed')])
-      .toEqual(['Today', 'Merged from 2 spores', true]);
+    expect([second!.closest('section')?.querySelector('h2')?.textContent, second!.querySelector('[data-spore-origin]')?.textContent, second!.textContent?.includes('Saved at'), second!.querySelector('[data-spore-observed]') !== null])
+      .toEqual(['Today', 'Merged from 2 spores', true, true]);
     // No one line: the type and the day head it, and the start of what it says follows.
     expect(within(third!).getByRole('link').textContent).toBe('Fix saved Sep 28');
     expect(third!.textContent).toContain('Port race');

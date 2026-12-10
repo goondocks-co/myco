@@ -317,7 +317,7 @@ for (const viewport of ['desktop', 'phone'] as const) for (const mode of ['light
       await expect(calls.getByRole('listitem').nth(5)).toContainText('a later call to the same operation succeeded');
       await expect(calls.getByRole('button', { name: 'Show more' })).toHaveCount(0);
       await expect(calls.getByRole('listitem').nth(6)).toContainText('117 ms · Succeeded');
-      await expect(calls.locator('[data-coverage="complete"]')).toContainText('Every step the worker saw is listed.');
+      await expect(calls.locator('[data-coverage="complete"]')).toContainText('Every step the runner saw is listed.');
       const account = panel.locator('[data-run-account]');
       await expect(account).toContainText('Recovered: Shortened the entry and saved the map again');
       await expect(panel.locator('[data-audit-checks]')).toHaveAttribute('data-audit-checks', 'clear');

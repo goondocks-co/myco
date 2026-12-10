@@ -183,7 +183,11 @@ function Pairs({ items, render }: { items: readonly CardPair[]; render: (item: C
   return <ul className="flex flex-col gap-s1">{items.map((item, i) => <li key={i} className="break-words">{render(item)}</li>)}</ul>;
 }
 
-const reasoned = (item: CardPair) => <><span className="font-medium text-ink">{item.text}.</span>{item.detail !== '' && <span className="text-muted"> {item.detail}</span>}</>;
+/** A decision or a rejected approach, its reason on its own line under "Why". */
+const reasoned = (item: CardPair) => <>
+  <span className="font-medium text-ink">{item.text}</span>
+  {item.detail !== '' && <span className="block text-muted"><span className="font-medium text-ink-2">Why:</span> {item.detail}</span>}
+</>;
 
 function CardRow({ term, children }: { term: string; children: ReactNode }) {
   return (
@@ -201,12 +205,13 @@ function CodeLines({ lines }: { lines: readonly string[] }) {
 /** What the turn's card says happened: laid out by part, or as written when it reads as no card. */
 function WhatHappened({ card, learningAgedOut, partial }: { partial?: boolean; card: string | null | undefined; learningAgedOut: boolean }) {
   const parsed = card == null ? null : parseCard(card);
-  if (isMechanical(parsed?.done ?? card)) return partial ? <p>Written from part of the turn.</p> : null;
+  if (isMechanical(parsed?.done ?? card)) return partial ? <p>Summary written from part of the turn.</p> : null;
   let body: ReactNode;
   if (parsed !== null) {
     body = (
+      <>
+      {partial && <p className="t-small text-muted">Summary written from part of the turn.</p>}
       <dl className="flex flex-col gap-s2">
-        {partial && <CardRow term="Read">Written from part of the turn.</CardRow>}
         <CardRow term="Done"><span className="whitespace-pre-wrap break-words">{parsed.done}</span></CardRow>
         {parsed.outcome !== '' && <CardRow term="Outcome"><span className="whitespace-pre-wrap break-words">{parsed.outcome}</span></CardRow>}
         {parsed.decisions.length > 0 && <CardRow term="Decided"><Pairs items={parsed.decisions} render={reasoned} /></CardRow>}
@@ -217,6 +222,7 @@ function WhatHappened({ card, learningAgedOut, partial }: { partial?: boolean; c
         {parsed.commands.length > 0 && <CardRow term="Commands"><CodeLines lines={parsed.commands} /></CardRow>}
         {parsed.openQuestions.length > 0 && <CardRow term="Still open"><ul className="flex flex-col gap-s1">{parsed.openQuestions.map((question, i) => <li key={i} className="break-words">{question}</li>)}</ul></CardRow>}
       </dl>
+      </>
     );
   } else if (card != null && card !== '') {
     body = <p className="whitespace-pre-wrap break-words t-small text-ink-2">{card}</p>;

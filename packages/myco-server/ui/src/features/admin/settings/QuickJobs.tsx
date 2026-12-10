@@ -39,6 +39,12 @@ const modelOption = (option: QuickJobsModelOption, defaultModel: string) => ({
   short: shortModel(option.id),
 });
 
+/** The chosen model's price, as the note under the choice says it: ", at $0.27 in and $0.85 out per million tokens". */
+const priceOf = (included: { model: string; models: readonly QuickJobsModelOption[] }): string | null => {
+  const chosen = included.models.find((option) => option.id === included.model);
+  return chosen === undefined ? null : `, at $${chosen.usdPerMillionInput} in and $${chosen.usdPerMillionOutput} out per million tokens`;
+};
+
 /**
  * Quick jobs: who answers session titles and summaries. One choice among the answerers this server offers; the words
  * under it say what that choice costs and needs, and the fields only an address uses appear only for it. The server
@@ -109,7 +115,7 @@ export function QuickJobs({ group, rows, fact }: { group: LeafGroup; rows: Reado
             setting="quick-jobs-model"
             label="Cloudflare model"
             htmlFor="quick-jobs-model"
-            note="Titles and summaries use this Cloudflare model, billed to your Cloudflare account at the price shown."
+            note={`Titles and summaries use this Cloudflare model, billed to your Cloudflare account${priceOf(included) ?? ''}.`}
             control={(
               <Select
                 id="quick-jobs-model"
