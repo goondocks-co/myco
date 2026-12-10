@@ -50,6 +50,7 @@ import * as memberRepair from '@myco/cli/member-repair.js';
 const SERVER_URL = 'https://member-test.invalid';
 const savedHome = process.env.MYCO_HOME;
 const savedTemporary = process.env.MYCO_TEMPORARY_FOLDERS;
+const savedCache = process.env.XDG_CACHE_HOME;
 /** The one folder these tests treat as temporary, wherever the checkout lives. */
 let temporary: string;
 let mycoHome: string;
@@ -115,18 +116,23 @@ beforeEach(async () => {
 afterEach(() => {
   process.env.MYCO_HOME = savedHome;
   if (savedTemporary === undefined) delete process.env.MYCO_TEMPORARY_FOLDERS; else process.env.MYCO_TEMPORARY_FOLDERS = savedTemporary;
+  if (savedCache === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = savedCache;
   fs.rmSync(base, { recursive: true, force: true });
   fs.rmSync(temporary, { recursive: true, force: true });
 });
 
 describe('where a repository stands', () => {
-  it('never captures a temporary folder, an agent home, a Myco home, the home folder, or a folder no git work tree holds', () => {
+  it('never captures temporary or cache folders, agent or Myco homes, the home folder, or a folder with no git work tree', () => {
     const tmpRepo = repository(fs.mkdtempSync(path.join(temporary, 'scratch-')), 'scratch', 'https://github.com/acme/scratch.git');
     expect(silentRepository(tmpRepo, { mycoHome })).toBe(true);
     expect(silentRepository(fs.realpathSync(os.homedir()), { mycoHome })).toBe(true);
     // The rest under a home folder outside every temporary folder: the checkout's own `target/`.
     const home = base;
     const away = path.join(base, 'away-home');
+    if (process.platform !== 'win32') {
+      const cached = repository(path.join(home, '.cache'), 'scratch', null);
+      expect(silentRepository(cached, { mycoHome: away, home, env: { ...process.env, XDG_CACHE_HOME: 'relative' } })).toBe(true);
+    }
     // Every agent's own home, as the agents' manifests name them.
     for (const agent of ['.claude', '.codex', '.cursor', '.copilot', '.gemini', '.windsurf']) expect(silentRepository(repository(path.join(home, agent, 'projects'), 'x', null), { mycoHome: away, home })).toBe(true);
     expect(silentRepository(repository(path.join(home, '.myco-dev'), 'run', null), { mycoHome: away, home })).toBe(true);
@@ -463,15 +469,16 @@ describe('myco member auto-join', () => {
     expect(readRegistryEntry(root, mycoHome)).toBeNull();
   });
 
-  it('withdraws a gone repository from Needs you once and keeps its held capture', async () => {
-    const root = repository(base, 'gone', null);
+  it.each(process.platform === 'win32' ? ['gone'] : ['gone', 'cache'])('withdraws a report for a %s folder once and keeps its held capture', async (cause) => {
+    const root = repository(path.join(base, cause), 'scratch', null);
     const active = repository(path.join(base, 'Repos'), 'active', 'https://github.com/acme/active.git');
     await join(['--root', active]);
     await runHook('session-start', { session_id: 'sess-gone', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-gone'), cwd: root }, { fetch: rig.fetch });
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'outside_folders' });
     const listed = async () => (await worker.fetch(await asOwner(rig.env.db, '/api/uncaptured'), { ...rig.env.env, ...OWNER_ENV })).json();
-    expect(await listed()).toMatchObject({ items: [{ label: 'gone' }] });
-    fs.rmSync(root, { recursive: true });
+    expect(await listed()).toMatchObject({ items: [{ label: 'scratch' }] });
+    if (cause === 'cache') process.env.XDG_CACHE_HOME = path.dirname(root);
+    else fs.rmSync(root, { recursive: true });
     const { fetch, requests } = recordingFetch(rig.fetch);
     await runHook('session-start', { session_id: 'sess-active', hook_event_name: 'SessionStart', transcript_path: transcript(active, 'sess-active'), cwd: active }, { helpers: 'run', fetch });
     await joinPass(mycoHome, { fetch })(Date.now() + 60_000, { force: false });
