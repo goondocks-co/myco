@@ -1,0 +1,5 @@
+name: grok-build
+capture: false
+environment:
+  GROK_AGENT: "1"
+sessionIdEnv: GROK_SESSION_ID

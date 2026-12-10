@@ -11,6 +11,7 @@ import type { PromptIdentityDeclaration } from '@goondocks/myco-shared/prompt-id
 import type {
   CapturePrompts,
   CaptureRule,
+  HookHostManifest,
   SymbiontManifest,
   SymbiontRegistration,
   TranscriptDiscovery,
@@ -1008,3 +1009,15 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
     ]
   }
 } as const;
+
+/** Hosts that can launch a hook for a different harness and have no capture adapter. */
+export const HOOK_HOSTS: readonly HookHostManifest[] = [
+  {
+    "name": "grok-build",
+    "capture": false,
+    "environment": {
+      "GROK_AGENT": "1"
+    },
+    "sessionIdEnv": "GROK_SESSION_ID"
+  }
+] as const;

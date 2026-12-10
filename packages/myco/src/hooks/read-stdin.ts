@@ -43,10 +43,10 @@ export function readStdin(readFd0: () => Buffer = () => fs.readFileSync(0)): Pro
   if (injectedStdin !== null) {
     const buf = injectedStdin;
     injectedStdin = null;
-    return Promise.resolve(textOf(buf));
+    return Promise.resolve(hookStdinText(buf));
   }
   try {
-    return Promise.resolve(textOf(readFd0()));
+    return Promise.resolve(hookStdinText(readFd0()));
   } catch {
     return Promise.resolve('{}');
   }
@@ -56,7 +56,7 @@ export function readStdin(readFd0: () => Buffer = () => fs.readFileSync(0)): Pro
  * The payload's text, without the byte-order mark a Windows writer may put first (a .NET or PowerShell host writing
  * UTF-8 with its preamble): no JSON document starts with one, and the parse would refuse it.
  */
-function textOf(buf: Buffer): string {
+export function hookStdinText(buf: Buffer): string {
   const text = buf.length > 0 ? buf.toString('utf-8').replace(/^\uFEFF/, '') : '';
   return text.length > 0 ? text : '{}';
 }
