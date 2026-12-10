@@ -26,7 +26,7 @@ import path from 'node:path';
 import { HELD_CAPTURE_TTL_DAYS, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import { resolveRepositoryProjectRoot, isSafeProjectRoot } from '../project-root.js';
 import { canonicalPath, canonicalRootIdentity, rootIdentityMayMatch } from '../utils/git-files.js';
-import { temporaryFolders, isAgentScratchDirectory } from '../utils/temporary-folders.js';
+import { cacheFolders, temporaryFolders, isAgentScratchDirectory } from '../utils/temporary-folders.js';
 export { temporaryFolders } from '../utils/temporary-folders.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { movedSettingsFolders } from './settings-folder-paths.js';
@@ -370,7 +370,7 @@ function within(child: string, parent: string): boolean {
 
 /**
  * Whether the machine never captures the repository at `root` and never mentions it: no git work tree, the home
- * folder or the filesystem root, a temporary folder, an agent's own home or a settings folder a person moved it to,
+ * folder or the filesystem root, a temporary or cache folder, an agent's own home or a settings folder a person moved it to,
  * or a Myco home (where the worker's runs live).
  */
 export function silentRepository(root: string, opts: { mycoHome: string; env?: NodeJS.ProcessEnv; home?: string }): boolean {
@@ -378,7 +378,7 @@ export function silentRepository(root: string, opts: { mycoHome: string; env?: N
   if (isAgentScratchDirectory(root, env) || !isSafeProjectRoot(root, env)) return true;
   const home = real(opts.home ?? os.homedir());
   const at = real(root);
-  if (temporaryFolders(env).some((dir) => within(at, real(dir)))) return true;
+  if ([...temporaryFolders(env), ...cacheFolders(home, env)].some((dir) => within(at, real(dir)))) return true;
   if (AGENT_HOMES.some((dir) => within(at, path.join(home, dir)))) return true;
   if (movedSettingsFolders(opts.mycoHome, env).some((dir) => within(at, real(dir)))) return true;
   if (within(at, real(opts.mycoHome))) return true;
@@ -505,10 +505,11 @@ export function reportMaintenance(mycoHome: string): { states: AutoJoinState[]; 
 export const needsReportMaintenance = (state: AutoJoinState): boolean =>
   state.outcome !== 'joined' || state.originReportPending === true;
 
-/** A gone folder, a joined local clone, or a quiet placement can withdraw an outstanding report. */
+/** A gone or silent folder, a joined local clone, or a quiet placement can withdraw an outstanding report. */
 export function uncapturedWithdrawal(state: AutoJoinState, mycoHome: string): 'withdrawn' | 'quiet' | null {
   if (!needsReportMaintenance(state)) return null;
   if (pathIsAbsent(state.root)) return 'withdrawn';
+  if (fs.existsSync(state.root) && silentRepository(state.root, { mycoHome })) return 'withdrawn';
   if (state.originReportPending && readRegistryEntryResult(state.root, mycoHome).status === 'present') return 'withdrawn';
   if (state.outcome === 'joined') return null;
   return state.quietAt === undefined && (state.reportedAt !== undefined || state.placement === 'quiet')
