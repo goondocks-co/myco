@@ -93,6 +93,11 @@ function getFirstAtPath(input: Record<string, unknown>, field: HookFieldPath): u
   return undefined;
 }
 
+/** The session named in the payload itself. Environment and transcript fallbacks are separate evidence. */
+export function hookPayloadSessionId(input: Record<string, unknown>, fields: HookConfigEntry['hookFields']): unknown {
+  return getFirstAtPath(input, fields.sessionId);
+}
+
 export function normalizeHookInput(input: Record<string, unknown>): NormalizedHookInput {
   const manifest = detectManifest();
   if (manifest === null) return { agent: NO_AGENT, raw: input };
@@ -102,7 +107,7 @@ export function normalizeHookInput(input: Record<string, unknown>): NormalizedHo
   // Resolve session ID: try the mapped field, then explicit transcript-path parsing
   // for known symbionts, then env var fallback, then MYCO_SESSION_ID.
   // Do NOT fabricate synthetic session IDs for symbiont hooks with missing payloads.
-  const sessionIdFromInput = getFirstAtPath(input, fields.sessionId) as string | undefined;
+  const sessionIdFromInput = hookPayloadSessionId(input, fields) as string | undefined;
   const sessionIdFromTranscriptPath = deriveSessionIdFromTranscriptPath(manifest, transcriptPath);
   const sessionIdFromEnv = fields.sessionIdEnv ? process.env[fields.sessionIdEnv] : undefined;
   const sessionId = sessionIdFromInput

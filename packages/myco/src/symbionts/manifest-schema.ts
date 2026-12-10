@@ -1009,6 +1009,16 @@ const SettingsFolderSchema = z.object({
 
 export type SettingsFolderDeclaration = z.infer<typeof SettingsFolderSchema>;
 
+/** A harness that can run another harness's hook commands but has no capture adapter. */
+export const HookHostManifestSchema = z.strictObject({
+  name: z.string().min(1),
+  capture: z.literal(false),
+  environment: z.record(z.string().min(1), z.string().min(1)).refine((markers) => Object.keys(markers).length > 0),
+  sessionIdEnv: z.string().min(1),
+});
+
+export type HookHostManifest = z.infer<typeof HookHostManifestSchema>;
+
 export const SymbiontManifestSchema = z.object({
   name: z.string(),
   displayName: z.string(),

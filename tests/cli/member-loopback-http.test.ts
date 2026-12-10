@@ -197,14 +197,32 @@ describe('a member of a loopback http native Deployment', () => {
     expect(refresh.stdout).toContain(`${PROJECT}: the server is not ready to rotate yet`);
   }, 90_000);
 
-  it('env triplet: captures a session and answers search and stats', async () => {
-    const m = machine({ [ENV_SERVER_URL]: loopback, [ENV_MEMBER_TOKEN]: orchestratorToken, [ENV_PROJECT]: PROJECT });
+  it('env triplet: a Claude Code session inside a Grok Build terminal still captures and answers search and stats', async () => {
+    const m = machine({
+      [ENV_SERVER_URL]: loopback, [ENV_MEMBER_TOKEN]: orchestratorToken, [ENV_PROJECT]: PROJECT,
+      GROK_AGENT: '1', GROK_SESSION_ID: 'outer-grok', CLAUDECODE: '1',
+    });
     const hook = await sessionStart(m, 'sess-loopback-env', 'env');
     expect(hook.stderr).not.toContain('no capture');
     // A credential from the environment delivers at the turn's end, in the hook.
     expect((await inlineStop(m, 'sess-loopback-env')).status).toBe(0);
     expect(landed('sess-loopback-env')).toBe(true);
     await expectReads(m, 'env');
+  }, 90_000);
+
+  it('Claude Code and Cursor compatibility hooks run inside Grok Build without writing or sending', async () => {
+    const sessionId = 'sess-grok-build';
+    const m = machine({
+      [ENV_SERVER_URL]: proxyUrl, [ENV_MEMBER_TOKEN]: orchestratorToken, [ENV_PROJECT]: PROJECT,
+      GROK_AGENT: '1', GROK_SESSION_ID: sessionId, CURSOR_AGENT: '1', CURSOR_CONVERSATION_ID: sessionId, CLAUDECODE: '1',
+    });
+    for (const [symbiont, sessionField] of [['claude-code', 'session_id'], ['cursor', 'conversation_id']]) {
+      const input = { [sessionField]: sessionId, cwd: m.checkout, hook_event_name: 'SessionEnd' };
+      const hook = await cli(m, ['hook', 'session-end', '--symbiont', symbiont, '--credential', 'env', '--ship', 'inline'], JSON.stringify(input));
+      expect(hook).toEqual({ status: 0, stdout: '', stderr: '' });
+    }
+    expect(fs.readdirSync(m.home)).toEqual(['machine_id']);
+    expect(proxied).toEqual([]);
   }, 90_000);
 
   it('env join code: the first hook redeems the code and captures, the second captures on the same credential, and the reads answer', async () => {

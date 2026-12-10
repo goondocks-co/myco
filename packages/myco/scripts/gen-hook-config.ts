@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
-import { resolvePromptIdentity, SymbiontManifestSchema, type SymbiontManifest } from '../src/symbionts/manifest-schema.js';
+import { HookHostManifestSchema, resolvePromptIdentity, SymbiontManifestSchema, type SymbiontManifest } from '../src/symbionts/manifest-schema.js';
 import type { PromptIdentityDeclaration } from '@goondocks/myco-shared/prompt-identity';
 import { hookNameInCommand } from '../src/member/constants.js';
 
@@ -44,6 +44,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = path.resolve(__dirname, '..');
 const SHARED_HOOK_PART_MIN_CHARS = 80;
 const MANIFESTS_DIR = path.resolve(PACKAGE_ROOT, 'src/symbionts/manifests');
+const HOSTS_DIR = path.resolve(PACKAGE_ROOT, 'src/symbionts/hosts');
 const TEMPLATES_DIR = path.resolve(PACKAGE_ROOT, 'src/symbionts/templates');
 const OUTPUT_PATH = path.resolve(PACKAGE_ROOT, 'src/hooks/hook-config.generated.ts');
 const FULL_MANIFESTS_OUTPUT_PATH = path.resolve(PACKAGE_ROOT, 'src/symbionts/manifests.generated.ts');
@@ -322,6 +323,8 @@ export interface HookConfigSources {
 /** Render both generated sources from the manifests and hook templates on disk. */
 export function renderHookConfigSources(): HookConfigSources {
   const manifests = loadManifestsSorted();
+  const hosts = fs.readdirSync(HOSTS_DIR).filter((file) => file.endsWith('.yaml')).sort().map((file) =>
+    HookHostManifestSchema.parse(YAML.parse(fs.readFileSync(path.join(HOSTS_DIR, file), 'utf-8'))));
 
   const entries: Record<string, HookConfigEntry> = {};
   for (const manifest of manifests) {
@@ -380,6 +383,7 @@ import type { PromptIdentityDeclaration } from '@goondocks/myco-shared/prompt-id
 import type {
   CapturePrompts,
   CaptureRule,
+  HookHostManifest,
   SymbiontManifest,
   SymbiontRegistration,
   TranscriptDiscovery,
@@ -452,6 +456,9 @@ const withCaptureRules = (rules: RuleOverrides[]): CaptureRule[] => rules.map(ru
 const hookEvent = (hook: string, timeout?: number): HookEventEntry => timeout === undefined ? { hook } : { hook, timeout };
 
 export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = ${body} as const;
+
+/** Hosts that can launch a hook for a different harness and have no capture adapter. */
+export const HOOK_HOSTS: readonly HookHostManifest[] = ${JSON.stringify(hosts, null, 2)} as const;
 `;
 
   // Also emit the full parsed manifests so `loadManifests()` can fall back to

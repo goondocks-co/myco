@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { resolveRuntimePinForCwd } from '../runtime/runtime-pin.js';
-import { setBufferedStdin } from '../hooks/read-stdin.js';
+import { hookStdinText, setBufferedStdin } from '../hooks/read-stdin.js';
+import { isUnsupportedHookHost } from '../hooks/host.js';
 import { startingJobEnv } from '../runtime/spawn-detached.js';
 import { PROJECT_DIR_ENV_VARS, STDIN_WORKSPACE_FIELDS } from './launch-preamble.generated.js';
 import { readSymbiontFlag } from '../hooks/symbiont-flag.js';
@@ -81,10 +82,9 @@ function defaultDeps(): LaunchPreambleDeps {
 /**
  * Pre-processing that lets the binary be a hook/MCP/tool entry point directly.
  *
- * For `hook` it guards against recursion, anchors cwd to the spawning agent's
- * project dir, and buffers the stdin of a harness that names its workspace only
- * there (its manifest's `hookInput.workspaceFromStdin`), so it must be read here
- * and re-fed in-process. These guards are
+ * For `hook` it guards against recursion and unsupported hosts before anchoring cwd to
+ * the spawning agent's project dir. It re-feeds stdin if it read the payload to
+ * confirm the host or to find the harness's workspace (`hookInput.workspaceFromStdin`). These guards are
  * hook-only: an agent firing a hook may run from its own dir and provides the
  * project via env or stdin, whereas MCP/tool are invoked by the harness from a
  * known cwd.
@@ -112,6 +112,21 @@ export function runLaunchPreamble(
     }
 
     const harness = readSymbiontFlag(argv);
+    let payload: Record<string, unknown> | undefined;
+    const readHookPayload = (): Record<string, unknown> => {
+      if (payload !== undefined) return payload;
+      try {
+        bufferedStdin = deps.readFd0();
+        payload = (JSON.parse(hookStdinText(bufferedStdin)) as Record<string, unknown> | null) ?? {};
+      } catch {
+        payload = {};
+      }
+      return payload;
+    };
+    if (isUnsupportedHookHost(harness, process.env, readHookPayload)) {
+      deps.exit(0);
+      return;
+    }
     for (const name of projectDirEnvVars(harness)) {
       const value = process.env[name];
       if (value && value !== '.') {
@@ -121,17 +136,11 @@ export function runLaunchPreamble(
 
     const workspaceField = harness === undefined ? undefined : STDIN_WORKSPACE_FIELDS[harness];
     if (workspaceField !== undefined) {
-      try {
-        bufferedStdin = deps.readFd0();
-        if (bufferedStdin.length > 0) {
-          const payload = JSON.parse(bufferedStdin.toString('utf-8')) as Record<string, unknown> | null;
-          const named = payload?.[workspaceField];
-          const workspace = Array.isArray(named) ? named[0] : named;
-          if (typeof workspace === 'string' && workspace.length > 0) {
-            try { deps.chdir(workspace); } catch { /* fall through with original cwd */ }
-          }
-        }
-      } catch { /* unreadable stdin or non-JSON; fall through */ }
+      const named = readHookPayload()[workspaceField];
+      const workspace = Array.isArray(named) ? named[0] : named;
+      if (typeof workspace === 'string' && workspace.length > 0) {
+        try { deps.chdir(workspace); } catch { /* fall through with original cwd */ }
+      }
     }
   }
 
