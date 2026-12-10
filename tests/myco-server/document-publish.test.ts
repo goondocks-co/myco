@@ -716,7 +716,6 @@ test('ranged event references survive archive, deletion and a failed range trans
 
     for(const [sql,indexes] of [
       [`SELECT 1 FROM ${DOCUMENT_IDENTITIES_SQL} WHERE project_id='project' AND record_id='tool-1' AND session_id<>'other'`,['idx_event_refs_identity']],
-      ["SELECT record_id FROM event_refs WHERE project_id='project' AND session_id='ranged' AND kind='prompt'",['idx_event_refs_session']],
       [`SELECT ${blobHeld("'project'",`'${output}'`)} held`,['idx_event_refs_blob','idx_event_refs_output_blob']],
     ] as const){
       const plan=(await db.prepare('EXPLAIN QUERY PLAN '+sql).all<{detail:string}>()).results.map(row=>row.detail).join('\n');

@@ -10,6 +10,7 @@ import { referencedBlobsOf } from './object-release.js';
 import { unregisteredAmong } from '../db/storage/release-queue.js';
 import { hasMaskedInstruction, restoredInstructionGeneration, runsPresentAmong, runsWithoutInstruction } from '../db/runs/body-restore.js';
 import { RUN_RETIREMENT_ORDER, TABLE_DECLARATIONS } from '../db/table-declarations.js';
+import { hasStoredSessionId } from '../db/table-declaration.js';
 import type { BlobRef } from './blob-references.js';
 import { isSessionPackProof } from './session-pack-snapshot.js';
 
@@ -51,7 +52,7 @@ export async function excludeRetiredRuns(db: RelationalStore, tables: Map<string
 }
 
 const REMOVED_SESSION_TABLES = new Set(TABLE_DECLARATIONS.filter(({ export: disposition, scope, sessionDeletion }) =>
-  disposition.kind === 'carry' && scope.kind === 'session' && scope.route.kind === 'column'
+  disposition.kind === 'carry' && hasStoredSessionId(scope)
   && sessionDeletion.kind === 'actions' && sessionDeletion.actions.some(action => action.kind === 'phase'),
 ).map(({ table }) => table));
 

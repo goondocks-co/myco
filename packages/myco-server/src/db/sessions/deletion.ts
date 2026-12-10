@@ -195,18 +195,28 @@ async function stepDeletion(db: RelationalStore, job: HeldJob, now: number, blob
   let cursor = phaseIndex(phaseName);
   let phase = DELETION_PHASES[cursor];
   let page: readonly Record<string, string | number>[] = [];
+  let pageAfterKey = '';
   let scannedPlans = false;
   let finishedPlanScan = false;
   for (let scanned = 0; phase !== undefined && scanned < EMPTY_PHASES_PER_STEP; scanned += 1) {
-    const matches = await readSet(db, ...phase.pages.map(query => query.bind(project, session, DELETION_PAGE)));
-    page = matches.length === 1 ? matches[0]! :
-      [...new Map(matches.flat().map(row => [JSON.stringify(Object.values(row)), row])).values()].slice(0, DELETION_PAGE);
+    const after = phase.name === phaseName ? job.after_key : '';
+    pageAfterKey = phase.scan === undefined ? '' : after;
+    if (phase.parentPage === undefined) {
+      const matches = await readSet(db, ...phase.pages.map(query => query.bind(project, session, DELETION_PAGE)));
+      page = matches.length === 1 ? matches[0]! :
+        [...new Map(matches.flat().map(row => [JSON.stringify(Object.values(row)), row])).values()].slice(0, DELETION_PAGE);
+    } else {
+      ({ page, afterKey: pageAfterKey } = await phase.parentPage(db, project, session, after));
+    }
     if (page.length > 0) break;
     if (phase.scan !== undefined) {
-      [page] = await readSet(db, phase.scan.bind(project, phase.name === phaseName ? job.after_key : '', PLAN_INSTRUCTION_PAGE));
+      [page] = await readSet(db, phase.scan.bind(project, after, PLAN_INSTRUCTION_PAGE));
       scannedPlans = page.length > 0;
       finishedPlanScan = page.length < PLAN_INSTRUCTION_PAGE;
-      if (scannedPlans) break;
+      if (scannedPlans) {
+        pageAfterKey = String(page.at(-1)!.id);
+        break;
+      }
     }
     cursor += 1;
     phase = DELETION_PHASES[cursor];
@@ -214,9 +224,7 @@ async function stepDeletion(db: RelationalStore, job: HeldJob, now: number, blob
   const next = phase === undefined ? FINAL_PHASE
     : page.length === 0 ? phase.name
     : page.length === DELETION_PAGE || (phase.scan !== undefined && !finishedPlanScan) ? phase.name : DELETION_PHASES[cursor + 1]?.name ?? FINAL_PHASE;
-  const afterKey = next === phase?.name && phase.scan !== undefined
-    ? scannedPlans ? String(page.at(-1)!.id) : phase.name === phaseName ? job.after_key : ''
-    : '';
+  const afterKey = next === phase?.name ? pageAfterKey : '';
   const statements = page.length === 0 || phase === undefined ? null : await pageStatements(db, phase, page, session, now, blobs);
   const removed = phase?.redacts ? 0 : page.length;
   try {

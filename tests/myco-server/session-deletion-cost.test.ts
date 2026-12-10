@@ -14,7 +14,8 @@ async function seed(db: D1Database, session: string, events: number): Promise<vo
     db.prepare(`INSERT INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES('proj_1',?,'live',1,1)`).bind(session),
   ]);
   await db.prepare(`${seq(1, events)} INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
-    SELECT 'proj_1',?||'-e'||i,?,'t','prompt','cli',json_object('promptId','p'||i,'text','x','origin','user'),'h',i,i FROM n`).bind(session, session).run();
+    SELECT 'proj_1',?||'-e'||i,?,'t',CASE WHEN i%4=0 THEN 'session.end' ELSE 'prompt' END,
+      'cli',json_object('promptId','p'||i,'text','x','origin','user'),'h',1,1 FROM n`).bind(session, session).run();
   await db.prepare(`${seq(1, events)} INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,first_received_at,last_received_at,token_id,prompt_identity_scheme)
     SELECT 'proj_1',?||'-t'||i,?,'m','codex',1,0,0,'t','offset-v1' FROM n WHERE i<=64`).bind(session, session).run();
 }
@@ -23,18 +24,21 @@ async function seed(db: D1Database, session: string, events: number): Promise<vo
 async function measure(db: D1Database, session: string, events: number) {
   await seed(db, session, events);
   await acceptSessionDeletion(db as never, { projectId: 'proj_1', sessionId: session, by: 'owner', now: NOW });
+  const measured = measuredStore(db);
+  let referenceReads = 0;
   for (let walk = 0; walk < 500; walk += 1) { // Reach the events phase.
     const phase = await db.prepare(`SELECT phase FROM session_deletion_jobs WHERE session_id=?`).bind(session).first<{ phase: string }>();
     if (phase?.phase === 'events') break;
-    await advanceSessionDeletions(db as never, NOW, 1);
+    await advanceSessionDeletions(measured.db, NOW, 1);
+    if (phase?.phase === 'event_refs') referenceReads = Math.max(referenceReads, measured.reads());
+    measured.reset();
   }
-  const measured = measuredStore(db);
   await advanceSessionDeletions(measured.db as never, NOW, 1);
   const stepReads = measured.reads();
   measured.reset();
   await deletionProgress(measured.db as never, 'proj_1', session, NOW);
   const progressReads = measured.reads();
-  return { stepReads, progressReads };
+  return { stepReads, progressReads, referenceReads };
 }
 
 it('a deletion step and a progress read cost the same whatever the session holds, on D1', async () => {
@@ -47,6 +51,8 @@ it('a deletion step and a progress read cost the same whatever the session holds
     expect(large.progressReads).toBe(small.progressReads);
     expect(large.stepReads).toBeLessThanOrEqual(small.stepReads + 16);
     expect(small.stepReads).toBeGreaterThan(0);
+    expect(large.referenceReads).toBeLessThanOrEqual(small.referenceReads + 16);
+    expect(small.referenceReads).toBeGreaterThan(0);
 
     await requestReread(db as never, { agent: 'codex' }, 'owner', NOW);
     const reread = measuredStore(db);
