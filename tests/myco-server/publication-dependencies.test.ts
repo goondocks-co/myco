@@ -98,7 +98,7 @@ test('a session with untranslated held causes waits for its translation, other s
     expect((await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='building'`).all()).results, target).toEqual([]);
     offline = false;
     for (let pass = 0; pass < 4; pass++) await publishDocuments(env, now + (3 + pass) * PUBLISH_BACKOFF_MAX_MS, limits());
-    expect((await db.prepare(`SELECT prompt_id,ord FROM session_prompts WHERE session_id='building' ORDER BY ord`).all()).results, target)
+    expect((await db.prepare(`SELECT prompt_id,ord FROM session_prompts WHERE session_id='building' ORDER BY prompt_id`).all()).results, target)
       .toEqual([{ prompt_id: uuid(120), ord: 0 }, { prompt_id: uuid(121), ord: 1 }]);
     expect(await db.prepare(`SELECT COUNT(*) n FROM publish_queue WHERE session_id='building'`).first(), target).toEqual({ n: 0 });
   });

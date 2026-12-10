@@ -205,7 +205,7 @@ test('a publication whose cursor no held segment covers waits for those bytes, a
     // The transcript goes idle, and the unanswered call from before the gap closes with its outcome.
     await publishDocuments(env, t0 + 30 * MIN, limits());
     expect(await counters(db, 'gap'), name).toMatchObject({ prompts: 2, tool_calls: 3, due_at: null });
-    const turn = (await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='gap' ORDER BY ord LIMIT 1`).first<{ prompt_id: string }>())!.prompt_id;
+    const turn = (await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='gap' AND preview='first'`).first<{ prompt_id: string }>())!.prompt_id;
     expect((await readPage({ db, blobs }, 'project', 'gap', turn, 0))!.map((record) => record.summary).filter(Boolean), name).toContain('must survive');
   });
 }, 60_000);

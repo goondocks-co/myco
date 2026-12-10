@@ -4,6 +4,7 @@ import { TRANSCRIPT_PARSE_ADAPTER } from '../../constants.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { read, readSet, write, type Bound } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
+import { openingTurnSql } from './turn-origin.js';
 
 /**
  * A session's lifecycle facts, kept as one keyed row beside its session.
@@ -124,7 +125,7 @@ const presentedEvent = write<[string, string, string, string, string]>({ name: '
 const presentedSegment = write<[string, string, string, string, string, string, number]>({ name: 'lifecycle.presentedDatesSegment', sql: presented(MIN_DERIVED, MAX_DERIVED,
   ` AND ${RAW_ROW_GATE} AND EXISTS (SELECT 1 FROM transcript_segments WHERE project_id=?1 AND transcript_id=?6 AND base_offset=?7 AND event_id=?4)`) });
 const presentedPublished = write<[string, string, number, number | null]>({ name: 'lifecycle.presentedDatesPublished', sql: presented(
-  `(SELECT sp.created_at FROM session_prompts sp WHERE sp.project_id=?1 AND sp.session_id=?2 AND sp.generation=?3 AND sp.turn_key=sp.prompt_id ORDER BY sp.ord LIMIT 1)`,
+  `(SELECT sp.created_at ${openingTurnSql('sp', '?1', '?2', '?3')})`,
   `MAX(COALESCE((SELECT d.last_record_at FROM session_documents d WHERE d.project_id=?1 AND d.session_id=?2),0),COALESCE(?4,0))`, '') });
 
 /** The page of lifecycle events a catch-up step applies; each key is [project,session,created_at,event]. */

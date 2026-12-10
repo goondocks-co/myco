@@ -22,17 +22,18 @@ import { captureDocumentTranscript, withDocumentStores } from './helpers/documen
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 import type { CatalogTurnRow } from '@myco-server-worker/read/document-catalog.js';
 import { documentTurnDetail, type DocumentTurnDetail } from '@myco-server-worker/content/session-turns.js';
+import { singleTurnMaterial } from '@myco-server-worker/content/single-turn-material.js';
 
-const line = (type: string, payload: Record<string, unknown>) => JSON.stringify({ type, payload }) + '\n';
-const user = (turn: string) => line('turn_context', { turn_id: turn })
-  + line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: turn }] });
+const line = (type: string, payload: Record<string, unknown>, timestamp?: string) => JSON.stringify({ type, payload, timestamp }) + '\n';
+const user = (turn: string, timestamp?: string) => line('turn_context', { turn_id: turn })
+  + line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: turn }] }, timestamp);
 const output = (id: string) => line('response_item', { type: 'function_call_output', call_id: id, output: 'ok' });
 const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
 
 test('long-session routes keep exact rollups across sealed pages, late outcomes and file filters on native and D1', async () => {
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
-    let text = user('wide');
+    let text = user('wide', new Date(now - 30_000).toISOString());
     for (let i = 0; i < 160; i += 1) {
       const name = i === 0 ? 'apply_patch' : i === 1 ? 'Read' : i < 4 ? 'mcp__myco__myco_spores' : `tool${i % 10}`;
       text += line('response_item', i === 0
@@ -41,12 +42,12 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
       if (i !== 3 && i !== 159) text += output(`c${i}`);
     }
     text += line('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'closing reply past the head pages' }] });
-    text += user('middle') + user('last');
+    text += user('last', new Date(now - 10_000).toISOString());
     const transcript = 'tx_' + 'a'.repeat(32);
     const env = await captureDocumentTranscript(db, blobs, 'long', transcript, text, now, 0, 'codex');
     for (let pass = 0; pass < 30; pass += 1) if (!(await publishDocuments(env, now + 1_800_000, limits())).more) break;
-    const prompts = (await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='long' ORDER BY ord`).all<{ prompt_id: string }>()).results;
-    const first = prompts[0]!.prompt_id;
+    const first = (await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='long' AND preview='wide'`).first<{ prompt_id: string }>())!.prompt_id;
+    await captureDocumentTranscript(db, blobs, 'long', transcript, user('middle', new Date(now - 20_000).toISOString()), now + 30_000, Buffer.byteLength(text), 'codex');
     const token = await db.prepare(`SELECT created_by_token_id AS id FROM sessions WHERE session_id='long'`).first<{ id: string }>();
     expect((await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
       envelope({ eventId: uuid(901), sessionId: 'long', kind: 'tool.failure', createdAt: now + 1,
@@ -54,9 +55,10 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     await publishDocuments(env, now + 1_800_001, limits());
     await db.prepare(`UPDATE members SET role='admin',github_id=? WHERE id='member'`).bind(LINKED_SUB).run();
     const bindings = { MYCO_DB: db, BUCKET: blobs, ...OWNER_ENV, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() };
-    const base = '/api/projects/project/sessions/long';
-    const get = async <T,>(path: string) => {
-      const response = await worker.fetch(await asOwner(db, base + path), bindings);
+    const sessionsPath = '/api/projects/project/sessions';
+    const base = sessionsPath + '/long';
+    const get = async <T,>(path: string, session = 'long') => {
+      const response = await worker.fetch(await asOwner(db, `${sessionsPath}/${session}${path}`), bindings);
       expect(response.status, target + path).toBe(200);
       return response.json() as Promise<T>;
     };
@@ -74,10 +76,30 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     expect(detail.tools, target).toMatchObject({ total: 161, failed: 3, complete: false, files: ['edited.ts'], filesNamed: 3 });
     expect(detail.responses.map(reply => reply.text), target).toEqual(['closing reply past the head pages']);
     for (const filter of ['failed', 'myco']) expect((await get<{ rows: CatalogTurnRow[] }>('/turns?filter=' + filter)).rows.map(r => r.promptId), target).toEqual([first]);
-    expect((await get<{ rows: CatalogTurnRow[] }>('/turns?around=' + prompts[1]!.prompt_id + '&limit=3')).rows.map(r => r.promptId), target).toEqual(prompts.map(r => r.prompt_id));
-    const around = await get<{ rows: CatalogTurnRow[]; cursor: string }>('/turns?around=' + prompts[1]!.prompt_id + '&limit=2&order=desc');
-    const rest = await get<{ rows: CatalogTurnRow[] }>('/turns?around=' + prompts[1]!.prompt_id + '&limit=2&order=desc&cursor=' + encodeURIComponent(around.cursor));
-    expect([...around.rows, ...rest.rows].map(row => row.promptId), target).toEqual(prompts.map(row => row.prompt_id).reverse());
+    const middle = (await list()).rows.find(row => row.preview === 'middle')!;
+    for (const [order, starts, ends] of [['asc', 'wide', 'last'], ['desc', 'last', 'wide']]) {
+      const query = '/turns?limit=2&order=' + order;
+      const page = await get<{ rows: CatalogTurnRow[]; cursor: string }>(query + (order === 'desc' ? '&around=' + middle.promptId : ''));
+      const rest = await get<{ rows: CatalogTurnRow[] }>(query + '&cursor=' + encodeURIComponent(page.cursor));
+      expect([page.rows.map(row => row.preview), rest.rows.map(row => row.preview)], target).toEqual([[starts, 'middle'], [ends]]);
+    }
+    const prompts = ['one', 'two', 'three'];
+    for (const [agent, digit] of [['cursor', '0'], ['codex', '1']] as const) {
+      const session = `undated-${agent}`;
+      const records = prompts.map(prompt => agent === 'codex' ? user(prompt) : JSON.stringify({
+        role: 'user', message: { content: [{ type: 'text', text: `<user_query>\n${prompt}\n</user_query>` }] },
+      }) + '\n').join('');
+      const undated = await captureDocumentTranscript(db, blobs, session, 'tx_' + digit.repeat(32), records, now, 0, agent);
+      await publishDocuments(undated, now + 1_800_002, limits());
+      const query = '/turns?limit=2&order=asc';
+      const page = await get<{ rows: CatalogTurnRow[]; cursor: string }>(query, session);
+      const rest = await get<{ rows: CatalogTurnRow[] }>(query + '&cursor=' + encodeURIComponent(page.cursor), session);
+      expect([...page.rows, ...rest.rows].map(row => [row.preview, row.createdAt]), `${target} ${agent}`).toEqual(prompts.map(prompt => [prompt, now]));
+    }
+    const oldCursor = await worker.fetch(await asOwner(db, base + '/turns?cursor=0:' + first), bindings);
+    expect(oldCursor.status, target).toBe(400);
+    expect(await oldCursor.json(), target).toMatchObject({ reason: expect.stringContaining('Request the first page again') });
+    expect((await singleTurnMaterial(env, 'project', 'long')).text.split('\n').at(-1), target).toBe('[Person] last');
     const edited = await get<{ files: unknown[]; shellEditsUnseen: boolean }>('/files?kind=edited');
     expect(edited, target).toMatchObject({ files: [{ path: 'edited.ts', calls: 1, edits: 1, lastTurn: first }], shellEditsUnseen: true });
     expect(await get('/files?kind=read'), target).toMatchObject({ files: [{ path: 'late-read.ts', calls: 1, edits: 0, lastTurn: first }, { path: 'read.ts', calls: 1, edits: 0, lastTurn: first }] });
@@ -171,7 +193,7 @@ test('summary catch-up resumes on the publisher budget and preserves cards in ba
     text += user('end');
     const env = await captureDocumentTranscript(db, blobs, 'old', 'tx_' + 'b'.repeat(32), text, now, 0, 'codex');
     for (let pass = 0; pass < 10; pass += 1) if (!(await publishDocuments(env, now + 1_800_000, limits())).more) break;
-    const turn = (await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='old' ORDER BY ord LIMIT 1`).first<{ prompt_id: string }>())!.prompt_id;
+    const turn = (await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='old' AND preview='old'`).first<{ prompt_id: string }>())!.prompt_id;
     const chunk = (await db.prepare(`SELECT c.*,${blobObjectKeySql('c.project_id','c.blob_key',"(SELECT generation FROM blobs WHERE project_id=c.project_id AND key=c.blob_key)")} AS object_key
       FROM session_chunks c WHERE project_id='project' AND session_id='old' AND kind='page' ORDER BY chunk_no LIMIT 1`).first<ChunkRow>())!;
     const decoded = await readPageChunk(env, chunk);

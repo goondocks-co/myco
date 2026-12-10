@@ -43,7 +43,7 @@ it('the publisher settles cards, keeps transcript plans canonical and reopens a 
 
     const turns = await db.prepare(`SELECT p.prompt_id, c.state, c.signal_reason, c.due_at IS NOT NULL AS due FROM session_prompts p
       JOIN turn_cards c ON c.project_id = p.project_id AND c.session_id = p.session_id AND c.turn_key = p.prompt_id
-      WHERE p.session_id = 'session' AND p.turn_key = p.prompt_id ORDER BY p.ord`).all<{ prompt_id: string; state: string; signal_reason: string | null; due: number }>();
+      WHERE p.session_id = 'session' AND p.turn_key = p.prompt_id ORDER BY p.preview`).all<{ prompt_id: string; state: string; signal_reason: string | null; due: number }>();
     // A turn holding a plan waits for a model; a mechanical one is carded by rule.
     expect(turns.results.map((row) => [row.state, row.signal_reason, row.due]), name).toEqual([['pending', null, 1], ['carded', 'no_human_text', 0]]);
     expect(await buildCardInput({ db }, 'project', 'session', t0 + 11 * MIN), name).toBeNull();
@@ -128,7 +128,7 @@ it('a turn past the page budget is never carded by rule, and falls due with its 
       expect(await db.prepare(`SELECT failed_tools FROM session_documents WHERE session_id = ?`).bind(session).first(), name).toEqual({ failed_tools: 1 });
       const [first] = (await db.prepare(`SELECT p.prompt_id, c.state, c.due_at IS NOT NULL AS due FROM session_prompts p
         JOIN turn_cards c ON c.project_id = p.project_id AND c.session_id = p.session_id AND c.turn_key = p.prompt_id
-        WHERE p.session_id = ? AND p.turn_key = p.prompt_id ORDER BY p.ord LIMIT 1`).bind(session)
+        WHERE p.session_id = ? AND p.turn_key = p.prompt_id AND p.preview='continue'`).bind(session)
         .all<{ prompt_id: string; state: string; due: number }>()).results;
       expect({ where, state: first!.state, due: first!.due }, name).toEqual({ where, state: 'pending', due: 1 });
       const read = (await documentTurn(env, 'project', session, first!.prompt_id))!;

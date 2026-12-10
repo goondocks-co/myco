@@ -31,7 +31,7 @@ import {
   turns_parseOrigins as parseOrigins,
   turns_sessionTurnContexts as sessionTurnContexts,
 } from '../read/catalog/turns.js';
-import { documentCounters, listSessionTurns } from '../read/document-catalog.js';
+import { decodeTurnCursor, documentCounters, listSessionTurns } from '../read/document-catalog.js';
 import { TurnLocatorBuilding } from '../db/documents/locators.js';
 import { documentPromptTools, documentTurnCollection, documentTurnDetail, documentUnplacedRecords, TURN_COLLECTIONS, type TurnCollection } from '../content/session-turns.js';
 import { documentSessionActivity } from '../content/session-activity.js';
@@ -262,10 +262,11 @@ export async function handleSessionTurns(env: ServerEnv, ctx: OwnerContext): Pro
   const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
   if (scope === null) return notFound();
   if (!(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  const page = paging(ctx.url);
-  if (page instanceof Response) return page;
   const filter = ctx.url.searchParams.get('filter');
   if (filter !== null && filter !== 'key' && filter !== 'failed' && filter !== 'myco') return badRequest('filter must be key, failed or myco');
+  const page = paging(ctx.url, { decode: cursor => decodeTurnCursor(cursor, filter ?? undefined),
+    refusal: 'The turn cursor is invalid. Request the first page again without a cursor.' });
+  if (page instanceof Response) return page;
   const origins = parseOrigins(ctx.url.searchParams.get('origins') ?? (filter === null ? null : PROMPT_ORIGINS.join(',')));
   if (origins === null) return badRequest('origins must name prompt origins');
   const order = ctx.url.searchParams.get('order');

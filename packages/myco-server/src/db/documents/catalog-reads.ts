@@ -30,8 +30,9 @@ const counters = read<[project: string, session: string], DocumentCountersRow>({
     WHERE d.project_id = ?1 AND d.session_id = ?2 AND d.state = 'live'` });
 const instruction = read<[project: string, session: string], { held: number }>({ name: 'documentCatalog.hasInstruction', sql:
   `SELECT 1 AS held FROM session_documents WHERE project_id = ?1 AND session_id = ?2 AND state = 'live' AND user_prompts > 0` });
-const anchor = read<[project: string, session: string, prompt: string], { ord: number; created_at: number | null; prompt_id: string }>({ name: 'documentCatalog.turnAnchor', sql:
-  `SELECT p.ord,c.created_at,p.prompt_id FROM session_prompts p
+interface TurnAnchor { created_at: number; ord: number; card_created_at: number | null; prompt_id: string }
+const anchor = read<[project: string, session: string, prompt: string], TurnAnchor>({ name: 'documentCatalog.turnAnchor', sql:
+  `SELECT p.created_at,p.ord,c.created_at AS card_created_at,p.prompt_id FROM session_prompts p
       LEFT JOIN turn_cards c ON c.project_id=p.project_id AND c.session_id=p.session_id AND c.turn_key=p.turn_key
       WHERE p.project_id=?1 AND p.session_id=?2 AND p.generation=${liveGenerationSql('?1', '?2')}
         AND p.prompt_id=?3` });
@@ -49,7 +50,7 @@ export async function liveDocumentHasInstruction(db: RelationalStore, project: s
 }
 
 /** Where a prompt of the live document sits in order and in card time, or null when the document holds no such prompt. */
-export async function turnAnchor(db: RelationalStore, project: string, session: string, prompt: string): Promise<{ ord: number; created_at: number | null; prompt_id: string } | null> {
+export async function turnAnchor(db: RelationalStore, project: string, session: string, prompt: string): Promise<TurnAnchor | null> {
   const [[row]] = await readSet(db, anchor.bind(project, session, prompt));
   return row ?? null;
 }

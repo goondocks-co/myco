@@ -153,7 +153,7 @@ test('queued prompts retain their turn order, first prompt and open turn across 
     const retry = (await db.prepare(`SELECT retry_at FROM publish_queue WHERE event_id=?`).bind(uuid(2)).first<{ retry_at: number }>())!.retry_at;
     expect((await prompt(10, 24, 'fourth prompt', retry)).persisted, target).toBe(true);
     await publishDocuments(env, retry, limits());
-    expect((await db.prepare(`SELECT prompt_id,ord FROM session_prompts WHERE session_id='session' ORDER BY ord`).all()).results, target)
+    expect((await db.prepare(`SELECT prompt_id,ord FROM session_prompts WHERE session_id='session' ORDER BY prompt_id`).all()).results, target)
       .toEqual([20, 21, 23, 24].map((id, ord) => ({ prompt_id: uuid(id), ord })));
     expect(await db.prepare(`SELECT prompts,first_prompt,open_turn_key FROM session_documents WHERE session_id='session'`).first(), target)
       .toEqual({ prompts: 4, first_prompt: 'retained prompt', open_turn_key: uuid(24) });
