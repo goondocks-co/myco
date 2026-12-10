@@ -22,6 +22,7 @@ describe('the Deployment keeps a linked admin (#1448)', () => {
       'src/db/identity/member-revocation.ts: revoked_at=?2,revoked_by=?3',
       'src/db/identity/member-standing.ts: github_id = ?1',
       'src/db/identity/ownership.ts: role=?1,role_revision=role_revision+1,revoked_at=NULL,revoked_by=NULL',
+      'src/db/identity/setup.ts: setup_completed_at = COALESCE(setup_completed_at, ?2)',
     ]);
   });
 
@@ -51,6 +52,7 @@ describe('the Deployment keeps a linked admin (#1448)', () => {
       'src/db/identity/member-revocation.ts: memberRevocation.member',
       'src/db/identity/member-standing.ts: memberStanding.bindAccount',
       'src/db/identity/ownership.ts: ownership.roleChange',
+      'src/db/identity/setup.ts: identity.setupMemberComplete',
       'src/db/schema.ts: INSERT OR IGNORE INTO',
     ]);
   });

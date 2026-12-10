@@ -37,8 +37,12 @@ const failCopiedRuns = write<[now: number]>({ name: 'recovery.failCopiedRuns', s
   `UPDATE agent_runs SET status = 'failed', completed_at = ?1, error = 'Deployment fork ended the copied run',
       lease_expires_at = NULL, resumable = 0 WHERE ${IN_FLIGHT_RUN_STATUSES}` });
 
+/** A different Deployment has not completed Get started: the source's completion stays with the source. */
+const clearSetupCompletion = write<[]>({ name: 'recovery.clearCopiedSetupCompletion', sql:
+  'UPDATE deployment_ownership SET setup_completed_at = NULL WHERE id = 1' });
+
 /** A fork takes a new identity, sheds the carried state, retires every copied live authority and ends every copied run. */
 export function forkTenantStatements(identity: string, original: string, now: number): Bound<never, 'write'>[] {
   return [rotateIdentity.bind(identity, original), ...carriedStateStatements(now),
-    ...revokeAuthorities.map(statement => statement.bind(now)), failCopiedRuns.bind(now)];
+    ...revokeAuthorities.map(statement => statement.bind(now)), failCopiedRuns.bind(now), clearSetupCompletion.bind()];
 }

@@ -27,6 +27,7 @@ import {
   children_listContextInjections as listContextInjections,
 } from '../read/catalog/children.js';
 import { untitledReason } from '../db/sessions/title-work.js';
+import { sessionLaunch } from '../db/sessions/launch-parent.js';
 import {
   turns_parseOrigins as parseOrigins,
   turns_sessionTurnContexts as sessionTurnContexts,
@@ -169,6 +170,7 @@ export async function handleSession(env: ServerEnv, ctx: OwnerContext): Promise<
     turnContexts: await sessionTurnContexts(env.db, scope, sessionId),
     metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(env.db, scope, sessionId) },
     session, lifecycle: await sessionLifecycleState(env.db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), untitled: await untitledReason(env.db, scope.projectId, sessionId),
+    launch: await sessionLaunch(env.db, scope.projectId, sessionId),
     release: await getReleaseStatus(env.db, scope, 'session', sessionId), outcome: await sessionOutcome(env.db, scope, sessionId), projectId: scope.projectId,
   });
 }

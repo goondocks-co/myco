@@ -37,6 +37,8 @@ interface lineage_LineageNode {
   /** False for a parent this Project holds no session for: it is named by a child's record alone. */
   captured: boolean;
   label: string | null;
+  /** The session's own title; null when untitled or not captured, whatever its label falls back to. */
+  title: string | null;
   agent: string | null;
   startedAt: number | null;
   endedAt: number | null;
@@ -158,19 +160,32 @@ function lineage_rootsOf(rows: ReadonlyMap<string, lineage_Row>, uncaptured: Rea
   return roots.length === 0 ? [sessionId] : roots;
 }
 
-/** Each session placed once, under the first edge a breadth-first walk from the roots reaches it by, in tree order. */
+/**
+ * Each session placed once, under the first edge a breadth-first walk from the roots reaches it by, in tree order; the
+ * session read is placed under its launcher when it has one.
+ */
 function lineage_placed(rows: ReadonlyMap<string, lineage_Row>, uncaptured: ReadonlySet<string>, edges: readonly lineage_LineageEdge[], roots: readonly string[], sessionId: string): lineage_LineageNode[] {
   const node = (id: string, depth: number, placedUnder: lineage_LineageEdge | null): lineage_LineageNode => {
     const row = rows.get(id);
     return row === undefined
-      ? { sessionId: id, captured: false, label: null, agent: null, startedAt: null, endedAt: null, lastActiveAt: null, depth, placedUnder, current: false }
+      ? { sessionId: id, captured: false, label: null, title: null, agent: null, startedAt: null, endedAt: null, lastActiveAt: null, depth, placedUnder, current: false }
       : {
-        sessionId: id, captured: true, label: sessions_sessionLabel(row.title, row.first_prompt, row.agent, sessions_labelFallback(row.label_fallback)), agent: row.agent,
+        sessionId: id, captured: true, label: sessions_sessionLabel(row.title, row.first_prompt, row.agent, sessions_labelFallback(row.label_fallback)),
+        title: row.title?.trim() || null, agent: row.agent,
         startedAt: row.started_at, endedAt: row.ended_at, lastActiveAt: row.activity_at, depth, placedUnder, current: id === sessionId,
       };
   };
+  // The session read leads its launcher's list: with a launch edge it is placed under that, and its continuation stays an
+  // edge. Should its launcher be reachable only through it, it is placed as before.
+  const launched = edges.some((edge) => edge.childId === sessionId && edge.kind === 'launched');
+  const placing = edges.filter((edge) => !(launched && edge.childId === sessionId && edge.kind === 'continuation'));
+  const placed = lineage_placedBy(node, placing, roots);
+  return placed.some((n) => n.current) || placing.length === edges.length ? placed : lineage_placedBy(node, edges, roots);
+}
+
+function lineage_placedBy(node: (id: string, depth: number, placedUnder: lineage_LineageEdge | null) => lineage_LineageNode, placing: readonly lineage_LineageEdge[], roots: readonly string[]): lineage_LineageNode[] {
   const childEdges = new Map<string, lineage_LineageEdge[]>();
-  for (const edge of edges) childEdges.set(edge.parentId, [...childEdges.get(edge.parentId) ?? [], edge]);
+  for (const edge of placing) childEdges.set(edge.parentId, [...childEdges.get(edge.parentId) ?? [], edge]);
   const under = new Map<string, lineage_LineageNode[]>();
   const seen = new Set<string>();
   const top = roots.map((id) => node(id, 0, null)).sort(lineage_byStart);

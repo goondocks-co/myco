@@ -35,6 +35,9 @@ const reportedWith = (edge: LineageEdge) =>
   `reported by ${edge.keyLabel ?? 'an OpenTelemetry key'}${edge.serviceName ? ` (sender claims ${edge.serviceName})` : ''}`;
 /** A launcher in another Project than the session it launched is never named, whoever reads: the edge stays. */
 const ANOTHER_AGENT = 'another agent';
+const ANOTHER_PROJECT_LAUNCH = 'Launched by a session in another Project';
+/** A session in another Project is never named in this one's lineage. */
+const ANOTHER_PROJECT_SESSION = 'A session in another Project';
 const crossProject = (edge: LineageEdge, projectId: string) => (edge.parentProjectId ?? projectId) !== (edge.childProjectId ?? projectId);
 
 /** How a child stands to one of its parents, in words. */
@@ -82,10 +85,11 @@ export function lineageLanes(lineage: SessionLineage, projectId: string, now: nu
         // Mid-sentence, a parent with no captured title reads in lower case.
         return parentWords(edge, crossProject(edge, projectId) ? ANOTHER_AGENT : parent?.captured ? lineageName(parent) : 'a session not captured here');
       });
+    const elsewhere = (node.projectId ?? projectId) !== projectId;
     const lane: Lane & { lanes: Lane[] } = {
       key: sessionKey(node.projectId ?? projectId, node.sessionId),
-      name: lineageName(node),
-      ...(node.captured && !node.current
+      name: elsewhere ? ANOTHER_PROJECT_SESSION : lineageName(node),
+      ...(node.captured && !node.current && !elsewhere
         ? { to: sessionPagePath(node.projectId ?? projectId, node.sessionId) }
         : {}),
       detail: node.captured
@@ -105,13 +109,18 @@ export function lineageLanes(lineage: SessionLineage, projectId: string, now: nu
     if (parent === undefined) roots.push(lane);
     else parent.lanes.push(lane);
   }
-  if (showAll) return { lanes: roots, hidden: 0 };
+  // This session leads the sessions launched beside it, whatever its time.
+  const currentFirst = (list: readonly Lane[]): Lane[] => [...list.filter((lane) => lane.current), ...list.filter((lane) => !lane.current)]
+    .map((lane) => ({ ...lane, lanes: currentFirst(lane.lanes ?? []) }));
+  const ordered = currentFirst(roots);
+  if (showAll) return { lanes: ordered, hidden: 0 };
   const holdsCurrent = (lane: Lane): boolean => lane.current === true || (lane.lanes ?? []).some(holdsCurrent);
   const fold = (list: readonly Lane[]): Lane[] => {
-    const kept = list.filter((lane, at) => at < LINEAGE_SIBLINGS_SHOWN || holdsCurrent(lane));
+    const lead = list[0]?.current === true ? 1 : 0;
+    const kept = list.filter((lane, at) => at < LINEAGE_SIBLINGS_SHOWN + lead || holdsCurrent(lane));
     return kept.map((lane) => ({ ...lane, lanes: fold(lane.lanes ?? []) }));
   };
-  const folded = fold(roots);
+  const folded = fold(ordered);
   // Folded lanes hide their own families too.
   const count = (list: readonly Lane[]): number => list.reduce((sum, lane) => sum + 1 + count(lane.lanes ?? []), 0);
   return { lanes: folded, hidden: count(roots) - count(folded) };
@@ -187,16 +196,19 @@ export function SessionLineageTab(props: { projectId: string; sessionId: string;
   return <div className="flex flex-col gap-s3"><SessionFamily {...props} /><SessionInvocations {...props} /></div>;
 }
 
-/** The scoped family read decides whether the launch parent is linkable. */
-export function LaunchParent({ projectId, sessionId }: { projectId: string; sessionId: string }) {
+/**
+ * The launch line under a titled session's heading: "Launched by <launcher's title>", the title its link, when this
+ * Project holds the launcher and it has a title; otherwise who launched it, as far as Myco knows.
+ */
+export function LaunchParent({ projectId, sessionId, anotherProject = false }: { projectId: string; sessionId: string; anotherProject?: boolean }) {
   const family = useSessionLineage(projectId, sessionId);
   const edge = family.data?.edges.find(edge => edge.childId === sessionId && (edge.childProjectId ?? projectId) === projectId && edge.kind === 'launched');
   const parent = edge === undefined ? undefined : family.data?.nodes.find(node => node.sessionId === edge.parentId && (node.projectId ?? projectId) === (edge.parentProjectId ?? projectId));
-  return <p className="t-small text-muted">Launched by another agent · {family.error
-    ? <span>Launch session could not be read.</span>
-    : edge !== undefined && crossProject(edge, projectId)
-      ? 'a session in another Project'
-      : parent?.captured
-      ? <ItemLink to={sessionPagePath(parent.projectId ?? projectId, parent.sessionId)}>{lineageName(parent)}</ItemLink>
-      : family.isPending ? 'Reading launch session…' : NOT_CAPTURED_NAME}</p>;
+  return <p className="t-small text-muted">{anotherProject ? ANOTHER_PROJECT_LAUNCH : family.error
+    ? <>Launched by another agent · <span>Launch session could not be read.</span></>
+    : family.isPending ? 'Reading launch session…'
+    : edge !== undefined && crossProject(edge, projectId) ? ANOTHER_PROJECT_LAUNCH
+    : parent?.captured && parent.title !== null
+      ? <>Launched by <ItemLink to={sessionPagePath(parent.projectId ?? projectId, parent.sessionId)}>{lineageName(parent)}</ItemLink></>
+      : `Launched by ${ANOTHER_AGENT}`}</p>;
 }

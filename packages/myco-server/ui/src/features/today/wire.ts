@@ -267,18 +267,12 @@ export interface TodaySporePage {
   readonly hasMore: boolean;
 }
 
-/** Observed setup facts; a member's runner counts are redacted. */
-export interface SetupProgress {
-  ownerLinked: boolean;
-  viewerIsOwner: boolean;
-  signInWorking: boolean;
-  machines: { signedIn: number };
-  /** Live Projects connected to a repository; null for a member. */
-  repositoriesConnected: number | null;
-  projects: number;
-  liveCapture: boolean;
-  runnersReady: number | null;
-  workProduced: boolean;
-  legacyWorkers: number | null;
-  queuedWithoutRunner: boolean;
-}
+export type SetupStepId = 'owner' | 'sign-in' | 'machine' | 'project' | 'repository-access' | 'capture' | 'runner' | 'work' | 'project-capture';
+export interface SetupStep { id: SetupStepId; done: boolean }
+
+/** Get started: complete once and for good, or the viewer's steps in order; a member's runner counts are redacted. */
+export type SetupAnswer = { scope: SetupScope } & (
+  | { complete: true; completedAt: number }
+  | { complete: false; steps: SetupStep[]; viewerIsOwner: boolean; repositoriesConnected: number | null; legacyWorkers: number | null; queuedWithoutRunner: boolean });
+/** Whose Get started the answer speaks for: the Deployment's, shared by every administrator, or this member's own. */
+export type SetupScope = 'deployment' | 'member';

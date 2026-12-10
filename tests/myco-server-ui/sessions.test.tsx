@@ -383,9 +383,10 @@ describe('the session reading page', () => {
   };
 
   const edge = (parentId: string, childId: string, kind: 'launched' | 'continuation' = 'launched', reason: string | null = null) => ({ parentId, childId, kind, reason });
-  const lineageNode = (sessionId: string, depth: number, over: Record<string, unknown> = {}) => ({
-    sessionId, captured: true, label: `Session ${sessionId}`, agent: 'codex', startedAt: NOW - 2 * HOUR + depth * MINUTE, endedAt: NOW - HOUR, lastActiveAt: NOW - HOUR, depth, placedUnder: null, current: false, ...over,
-  });
+  const lineageNode = (sessionId: string, depth: number, over: Record<string, unknown> = {}) => {
+    const node = { sessionId, captured: true, label: `Session ${sessionId}`, agent: 'codex', startedAt: NOW - 2 * HOUR + depth * MINUTE, endedAt: NOW - HOUR, lastActiveAt: NOW - HOUR, depth, placedUnder: null, current: false, ...over };
+    return { title: node.label, ...node };
+  };
   /** The fixture session launched by a coordinator and launching a reviewer, whose fixer continues in a later session. */
   const LINEAGE = {
     nodes: [
@@ -587,7 +588,7 @@ describe('the session reading page', () => {
       '/api/projects/x/sessions/s1/invocations': () => Response.json({ rows: [{ keyId: 'sender', traceId: 'trace', spanId: 'span', keyLabel: 'Planner', serviceName: 'Dispatch service', agentName: 'Reviewer', startAt: NOW - MINUTE, endAt: NOW }], nextCursor: null }),
     }));
     mount('/p/x/sessions/s1?about=1');
-    await waitFor(() => expect(screen.getAllByText(/Launched by another agent/).some(node => node.textContent?.includes('Release checks coordinated'))).toBe(true));
+    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Launched by Release checks coordinated')).toBeTruthy();
     const facts = await screen.findByRole('dialog', { name: 'About this session' });
     const parent = await within(facts).findByRole('link', { name: 'Release checks coordinated' });
     expect(parent.getAttribute('href')).toBe('/p/x/sessions/coordinator');
@@ -652,9 +653,24 @@ describe('the session reading page', () => {
     cleanup();
     mount('/p/x/sessions/s1?tab=lineage');
     const folded = await screen.findByRole('list', { name: 'Lineage' });
-    expect([within(folded).getAllByRole('listitem').length, folded.querySelector('[aria-current="true"]') !== null]).toEqual([LINEAGE_SIBLINGS_SHOWN + 2, true]);
+    // This session leads its launcher's sessions, ahead of earlier siblings.
+    expect([within(folded).getAllByRole('listitem').length, within(folded).getAllByRole('listitem')[1]!.textContent]).toEqual([LINEAGE_SIBLINGS_SHOWN + 2, expect.stringContaining('This session')]);
     fireEvent.click(screen.getByRole('button', { name: `Show all ${boundary.nodes.length} sessions` }));
     expect(within(folded).getAllByRole('listitem')).toHaveLength(boundary.nodes.length);
+    // A session that continues one session and was launched by another is placed under its launcher, and still says what it continues.
+    cleanup();
+    const { db, sqlite } = sqliteEnv();
+    for (const [id, at, launcher, continues] of [['prev', 1, null, null], ['r', 2, null, null], ['s1', 3, 'r', 'prev']] as const) {
+      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, title, launch_parent_session_id, parent_session_id, parent_reason)
+        VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, ?, ?, ?, ?)`, [id, at, at, `Session ${id}`, launcher, continues, continues && 'resume']);
+    }
+    const both = (await sessionLineage(db, { projectId: 'proj_1' }, 's1'))!;
+    expect(both.nodes.find((node) => node.current)?.placedUnder).toMatchObject({ parentId: 'r', kind: 'launched' });
+    server(routes({ '/api/projects/x/sessions/s1/lineage': () => Response.json(both) }));
+    mount('/p/x/sessions/s1?tab=lineage');
+    const placed = (await screen.findByRole('list', { name: 'Lineage' })).querySelector('[aria-current="true"]')!;
+    expect(placed.closest('li')!.parentElement!.closest('li')!.textContent).toContain('Session r');
+    expect(placed.textContent).toContain('Continues Session prev');
   });
 
   it('shows a failed family read with a retry whether or not the session names a parent, and keeps loaded facts through a failed refresh', async () => {
@@ -696,6 +712,18 @@ describe('the session reading page', () => {
     server(routes({ '/api/projects/x/sessions/s1/lineage': () => Response.json({ nodes: [lineageNode('s1', 0, { current: true })], edges: [], truncated: false }) }));
     mount('/p/x/sessions/s1?tab=lineage');
     expect(await screen.findByText('No parent or child sessions were recorded for this session.')).toBeTruthy();
+    // A launcher in another Project is never named: not in the lineage, and not on the page, whose heading is an ordinary prompt.
+    cleanup();
+    const elsewhere = { ...edge('lead', 's1'), parentProjectId: 'proj_2' };
+    server(routes({
+      '/api/projects/x/sessions/s1': () => detail({ title: null, label: 'Fix the flaky port test', launchParentSessionId: null }, { launch: { anotherProject: true, inHeading: false } }),
+      '/api/projects/x/sessions/s1/lineage': () => Response.json({ nodes: [lineageNode('lead', 0, { projectId: 'proj_2', label: 'Secret launcher' }),
+        lineageNode('s1', 1, { current: true, placedUnder: elsewhere })], edges: [elsewhere], truncated: false }),
+    }));
+    mount('/p/x/sessions/s1?tab=lineage');
+    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Launched by a session in another Project')).toBeTruthy();
+    expect((await screen.findByRole('list', { name: 'Lineage' })).textContent).toContain('A session in another Project');
+    expect(document.body.textContent).not.toContain('Secret launcher');
     expect(screen.queryByText('Children')).toBeNull();
   });
 

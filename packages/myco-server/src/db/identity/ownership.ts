@@ -4,7 +4,7 @@ import { memberWriteOutcome } from '../../auth/member-write-refusal.js';
 import type { MemberRole } from '../../auth/roles.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { FOREIGN_LINEAGE_REVOKER } from '../../constants.js';
-import { assertion, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
+import { assertion, commit, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
 import { deploymentOwnerSql, linkedHumanAdminSql, removableAdministratorSql } from './ownership-policy.js';
 
 export class OwnershipRefusal extends Error {
@@ -175,4 +175,12 @@ export async function restoreOwnership(db: RelationalStore, row: { member_id: st
   });
   const restored = await ownershipPreview(db);
   if (restored.ownerMemberId === null) throw new Error('Restored owner is not a live linked administrator');
+}
+
+const restoredSetup = write<[completedAt: number]>({ name: 'ownership.restoreSetupCompleted',
+  sql: 'UPDATE deployment_ownership SET setup_completed_at=?1 WHERE id=1 AND setup_completed_at IS NULL' });
+
+/** A restored Deployment keeps the Get started completion its own backup carries; one already recorded here stands. */
+export async function restoreSetupCompletion(db: RelationalStore, completedAt: number): Promise<void> {
+  await commit(db, restoredSetup.bind(completedAt));
 }

@@ -9,7 +9,7 @@
  * and the one runtime expectation keeps the file a test Bun collects.
  */
 import { describe, expect, it } from 'bun:test';
-import type { SetupProgress } from '../../packages/myco-server/src/api/setup.ts';
+import type { SetupAnswer } from '../../packages/myco-server/src/api/setup.ts';
 import type * as Ui from '../../packages/myco-server/ui/src/features/today/wire.ts';
 import type {
   WorkAnswer,
@@ -35,7 +35,7 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Reads<Server, Dashboard> = [Server] extends [Dashboard] ? true : false;
 
 const SAME: [
-  Same<Ui.SetupProgress, SetupProgress>,
+  Same<Ui.SetupAnswer, SetupAnswer>,
   Same<Ui.OutcomeKind, OutcomeKind>,
   Same<Ui.RunResult, RunResult>,
   Same<Ui.WorkOutcome, WorkOutcome>,

@@ -12,6 +12,8 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'deployment_ownership', owner: 'db/identity', key: ['id'],
     nature: 'primary', scope: { kind: 'deployment' },
+    // A fork is a different Deployment: it has not completed Get started.
+    recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
     export: { kind: 'carry', apply: { write: 'ownership', uncounted: true } },
     sessionDeletion: { kind: 'none' },
   },

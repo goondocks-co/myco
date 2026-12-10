@@ -83,9 +83,12 @@ it('holds authority restore pending explicit owner selection while preserving ad
 it('an owner restores authority and a non-owner admin restores ordinary data', async () => {
   const f = await fixture();
   try {
-    const authority = await post(f, '/api/backups/restore-upload', { artifact: artifact(f, [{ t: 'members', r: { id: 'mem_restored_admin', role: 'admin', github_id: '9004', created_at: 1 } }]) }, '583231');
+    // Get started completion travels with the Deployment's own row and with each member's.
+    const authority = await post(f, '/api/backups/restore-upload', { artifact: artifact(f, [{ t: 'members', r: { id: 'mem_restored_admin', role: 'admin', github_id: '9004', created_at: 1, setup_completed_at: 7 } },
+      { t: 'deployment_ownership', r: { id: 1, member_id: null, revision: 0, bootstrap_mode: 'selection', setup_completed_at: 8 } }]) }, '583231');
     expect(authority.status).toBe(200);
-    expect(f.sqlite.query("SELECT role,github_id FROM members WHERE id='mem_restored_admin'").get()).toEqual({ role: 'admin', github_id: '9004' });
+    expect(f.sqlite.query("SELECT role,github_id,setup_completed_at FROM members WHERE id='mem_restored_admin'").get()).toEqual({ role: 'admin', github_id: '9004', setup_completed_at: 7 });
+    expect(f.sqlite.query('SELECT member_id,setup_completed_at FROM deployment_ownership').get()).toEqual({ member_id: OWNER, setup_completed_at: 8 });
     const ordinary = await post(f, '/api/backups/restore-upload', { artifact: artifact(f, [{ t: 'projects', r: { project_id: 'proj_restore_allowed', name: 'Allowed', created_at: 1 } }]) });
     expect(ordinary.status).toBe(200);
     expect(f.sqlite.query("SELECT name FROM projects WHERE project_id='proj_restore_allowed'").get()).toEqual({ name: 'Allowed' });

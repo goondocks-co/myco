@@ -1,7 +1,7 @@
 import { RUN_ID_PREFIX } from '../../constants.js';
 import { SETUP_OUTPUT_EVENT_INDEX, SETUP_OUTPUT_EVENT_WHERE } from '../schema-v712.js';
 import { producedSql } from '../runs/run-output.js';
-import { read, readSet } from '../index.js';
+import { first, read, readSet, write } from '../index.js';
 import { connectedProjects } from '../github-app/project-repositories.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { deploymentOwnerSql, linkedHumanAdminSql } from './ownership-policy.js';
@@ -105,3 +105,30 @@ const setupIdentityRead = read<[string], { owner_linked: number; viewer_is_owner
     EXISTS (SELECT 1 FROM members m INDEXED BY idx_members_github_id
       WHERE m.github_id > '' AND ${linkedHumanAdminSql('m')}) AS owner_linked,
     ${deploymentOwnerSql('?')} AS viewer_is_owner` });
+
+/** Get started is complete once: an administrator's steps belong to the Deployment's own row, a member's to the member's row. */
+const deploymentCompleted = read<[], { at: number | null }>({ name: 'identity.setupDeploymentCompleted',
+  sql: 'SELECT setup_completed_at AS at FROM deployment_ownership WHERE id = 1' });
+const memberCompleted = read<[string], { at: number | null }>({ name: 'identity.setupMemberCompleted',
+  sql: 'SELECT setup_completed_at AS at FROM members WHERE id = ?1' });
+// Recorded only while the viewer still holds the role the steps were observed under.
+const completeDeployment = write<[viewer: string, now: number], { at: number }>({ name: 'identity.setupDeploymentComplete',
+  sql: `UPDATE deployment_ownership SET setup_completed_at = COALESCE(setup_completed_at, ?2) WHERE id = 1
+    AND EXISTS (SELECT 1 FROM members WHERE id = ?1 AND role = 'admin' AND revoked_at IS NULL) RETURNING setup_completed_at AS at` });
+const completeMember = write<[viewer: string, now: number], { at: number }>({ name: 'identity.setupMemberComplete',
+  sql: `UPDATE members SET setup_completed_at = COALESCE(setup_completed_at, ?2) WHERE id = ?1 AND role = 'member' AND revoked_at IS NULL RETURNING setup_completed_at AS at` });
+
+/** When the viewer's Get started was first complete, or null while it never has been. */
+export async function readSetupCompletion(db: RelationalStore, scope: MachineScope): Promise<number | null> {
+  const row = await first(db, scope.all ? deploymentCompleted.bind() : memberCompleted.bind(scope.memberId));
+  return row?.at ?? null;
+}
+
+/**
+ * Records the first completion for the scope the steps were observed in; a completion already stored stands, and its time
+ * is the answer. Null when the viewer no longer holds that scope's role: nothing is recorded.
+ */
+export async function recordSetupCompletion(db: RelationalStore, viewer: string, scope: MachineScope, now: number): Promise<number | null> {
+  const row = await first(db, (scope.all ? completeDeployment : completeMember).bind(viewer, now));
+  return row?.at ?? null;
+}

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import type { Database } from 'bun:sqlite';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { seedCredential } from './helpers/d1.js';
@@ -11,32 +12,32 @@ const NOW = 1_790_000_000_000;
 const DAY = 86_400_000;
 const fixtures: ReturnType<typeof sqliteEnv>[] = [];
 afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.sqlite.close(); });
-function rig() {
-  const f = sqliteEnv(); fixtures.push(f);
+function rig(at = NOW, onSql?: (sql: string, sqlite: Database) => void) {
+  const f = sqliteEnv({ onSql }); fixtures.push(f);
   const sql = (text: string, ...args: (string | number | null)[]) => f.sqlite.run(text, args);
   const read = (memberId?: string) => readSetupProgress(f.serverEnv,
-    memberId ? { all: false, memberId } : { all: true }, NOW);
+    memberId ? { all: false, memberId } : { all: true }, at);
   const claim = (machine = 'machine_1', member = 'mem_machine_1') => {
-    sql('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,?)', machine, member, NOW - DAY);
-    seedCredential(f.sqlite, { id: `mt_${machine}`, machineId: machine, memberId: member, expiresAt: NOW + DAY });
+    sql('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,?)', machine, member, at - DAY);
+    seedCredential(f.sqlite, { id: `mt_${machine}`, machineId: machine, memberId: member, expiresAt: at + DAY });
   };
-  const capture = (machine = 'machine_1', project = 'proj_1', live: number | null = NOW) => {
+  const capture = (machine = 'machine_1', project = 'proj_1', live: number | null = at) => {
     sql(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,last_live_received_at,agent)
-      VALUES (?,?,?,?,?,?,?,'claude-code')`, project, `session_${machine}_${project}`, machine, `mt_${machine}`, NOW, NOW, live);
+      VALUES (?,?,?,?,?,?,?,'claude-code')`, project, `session_${machine}_${project}`, machine, `mt_${machine}`, at, at, live);
   };
   const runner = () => {
-    sql("INSERT INTO runners(id,name,created_at) VALUES ('rn_setup','Secret runner label',?)", NOW);
+    sql("INSERT INTO runners(id,name,created_at) VALUES ('rn_setup','Secret runner label',?)", at);
     sql(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
-      VALUES ('rc_setup','rn_setup','secret-hash',1,?,?,'rc_setup')`, NOW, NOW + DAY);
+      VALUES ('rc_setup','rn_setup','secret-hash',1,?,?,'rc_setup')`, at, at + DAY);
     sql(`INSERT INTO runner_contacts(runner_id,machine_id,offers,last_seen_at,updated_at)
-      VALUES ('rn_setup','secret-machine',?, ?, ?)`, JSON.stringify([{ id: 'claude-code', authenticated: true }]), NOW, NOW);
+      VALUES ('rn_setup','secret-machine',?, ?, ?)`, JSON.stringify([{ id: 'claude-code', authenticated: true }]), at, at);
   };
-  const output = (at = NOW, status = 'completed', dryRun = 0) => {
-    sql("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('agent_setup','a','built-in',1,?)", NOW);
+  const output = (when = at, status = 'completed', dryRun = 0) => {
+    sql("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('agent_setup','a','built-in',1,?)", at);
     sql(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,dry_run)
-      VALUES ('proj_1','run_setup','agent_setup','extract-curate',?,?,?,?)`, status, at, at + 1, dryRun);
+      VALUES ('proj_1','run_setup','agent_setup','extract-curate',?,?,?,?)`, status, when, when + 1, dryRun);
     sql(`INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,author,created_at)
-      VALUES ('proj_1','sp_setup','agent_setup','gotcha','active','private output','run_setup',?)`, at);
+      VALUES ('proj_1','sp_setup','agent_setup','gotcha','active','private output','run_setup',?)`, when);
   };
   return { f, sql, read, claim, capture, runner, output };
 }
@@ -223,14 +224,44 @@ describe('observed setup progress', () => {
     const owner = await get(); expect(owner.status).toBe(200); expect(owner.body.viewerIsOwner).toBe(true);
     const admin = await get('770003'); expect(admin.status).toBe(200); expect(admin.body.viewerIsOwner).toBe(false);
     const member = await get(MEMBER_SUB); expect(member).toMatchObject({ status: 200, body: {
-      signInWorking: true, machines: { signedIn: 0 }, projects: 0, liveCapture: false, runnersReady: null, legacyWorkers: null, workProduced: false,
+      complete: false, steps: [{ id: 'machine', done: false }, { id: 'project-capture', done: false }], repositoriesConnected: null, legacyWorkers: null,
     } });
     for (const result of [owner, admin, member]) {
-      expect(Object.keys(result.body).sort()).toEqual(['repositoriesConnected','ownerLinked','viewerIsOwner','signInWorking','machines','projects','liveCapture','runnersReady','workProduced','legacyWorkers','queuedWithoutRunner'].sort());
+      expect(Object.keys(result.body).sort()).toEqual(['scope','complete','steps','viewerIsOwner','repositoriesConnected','legacyWorkers','queuedWithoutRunner'].sort());
       expect(JSON.stringify(result.body)).not.toMatch(/secret|token|hash|email|583231|private output|machine_1|runner label/i);
     }
     expect((await get('770004')).status).toBe(401);
     expect((await worker.fetch(new Request('https://s/api/setup', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), { ...f.env, ...OWNER_ENV })).status).toBe(401);
+  });
+
+  it('records Get started complete once, the Deployment\'s for every administrator and each member\'s own, and answers from it after', async () => {
+    const now = Date.now();
+    let demote = false;
+    // The administrator is demoted after the steps are read and before the completion commits.
+    const { f, sql, claim, capture, runner, output } = rig(now, (text, db) => {
+      if (demote && text.includes('setup_completed_at = COALESCE')) { demote = false; db.run("UPDATE members SET role = 'member' WHERE id = 'mem_machine_3'"); }
+    });
+    seedMemberRoleAccount(f.sqlite); sql("UPDATE members SET github_id = '770003' WHERE id = 'mem_machine_3'");
+    const ask = async (sub?: string) => worker.fetch(new Request('https://s/api/setup', { headers: {
+      cookie: await ownerCookie(f.db, now, sub), 'cf-connecting-ip': '1.2.3.4' } }), { ...f.env, ...OWNER_ENV });
+    const get = async (sub?: string) => (await ask(sub)).json() as Promise<Record<string, unknown>>;
+    const stored = () => f.sqlite.query(`SELECT (SELECT setup_completed_at FROM deployment_ownership) AS deployment,
+      (SELECT json_group_object(id, setup_completed_at) FROM members WHERE setup_completed_at IS NOT NULL) AS members`).get() as { deployment: number | null; members: string };
+    claim('machine_2', 'mem_machine_2'); capture('machine_2');
+    // The member's own steps hold; the Deployment's do not yet.
+    const member = await get(MEMBER_SUB);
+    expect([member, (await get()).complete]).toEqual([{ scope: 'member', complete: true, completedAt: expect.any(Number) }, false]);
+    runner(); output(now - 1);
+    sql("INSERT INTO project_repositories(project_id,revision,url,branch,github_repository_id,github_installation_id,updated_at,updated_by) VALUES ('proj_1','r','https://github.com/o/r','main',1,1,?,'mem_machine_1')", now);
+    demote = true;
+    expect([(await ask('770003')).status, stored().deployment]).toEqual([409, null]);
+    sql("UPDATE members SET role = 'admin' WHERE id = 'mem_machine_3'");
+    const deployment = await get('770003');
+    expect(deployment).toEqual({ scope: 'deployment', complete: true, completedAt: expect.any(Number) });
+    // The facts stop holding: no machine, no runner, no connected repository. The stored completion stands for everyone.
+    sql("DELETE FROM machine_claims"); sql("UPDATE runners SET state = 'paused'"); sql('DELETE FROM project_repositories');
+    expect([await get(), await get('770003'), await get(MEMBER_SUB)]).toEqual([deployment, deployment, member]);
+    expect(stored()).toEqual({ deployment: deployment.completedAt as number, members: JSON.stringify({ mem_machine_2: member.completedAt }) });
   });
 
   it('surfaces failed observations instead of answering absent progress', async () => {
