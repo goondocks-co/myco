@@ -13,10 +13,10 @@ function homePaths(value: unknown): string[] {
   return [];
 }
 
-/** Shared config containers are protected at the declared application subtree. */
-function agentRoot(homePath: string): string {
-  const parts = homePath.slice(2).split('/');
-  if (parts[0] === '.config' || parts[0] === '.codeium') return parts.slice(0, 2).join('/');
+/** Shared containers are protected at the declared application subtree; a declaration of the bare container names none. */
+function agentRoot(homePath: string): string | null {
+  const parts = homePath.slice(2).split('/'), depth = ({ '.local': 3, '.config': 2, '.codeium': 2 } as Record<string, number>)[parts[0]!];
+  if (depth !== undefined) return parts.length < depth ? null : parts.slice(0, depth).join('/');
   if (parts[0] === 'Library') return path.posix.dirname(homePath.slice(2));
   return parts[0]!;
 }
@@ -24,6 +24,6 @@ function agentRoot(homePath: string): string {
 export function protectedAgentPaths(home: string): string[] {
   const roots = fs.readdirSync(manifests).filter((name) => name.endsWith('.yaml'))
     .flatMap((name) => homePaths(parse(fs.readFileSync(path.join(manifests, name), 'utf8'))))
-    .map(agentRoot);
+    .map(agentRoot).filter((root) => root !== null);
   return [...new Set([...roots, '.agents'])].map((root) => path.join(home, root));
 }
