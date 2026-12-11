@@ -77,7 +77,8 @@ export const TITLING_RULES = [
     'Every session is written in the same voice, whoever or whatever did the work.',
     '',
     '- Past tense with no grammatical subject: each sentence starts with its verb. "Reviewed the restore change and found two defects." "Fixed the paging query."',
-    '- NEVER write "The agent", "The codex agent", "The agent claude-code", "We", "It", "I", "The developer" or "The team", and never make a harness name the one doing the work.',
+    '- Work that was not finished is written the same way, with no subject: "Had not yet run the second migration step." "Unfinished at the end: collecting the sample."',
+    '- NEVER write "The agent", "The codex agent", "The agent claude-code", "We", "It", "I", "The developer" or "The team", anywhere in a sentence, and never make a harness name the one doing the work.',
     '- Instruction labels identify who asked: Person, Another agent, System, Myco, or Unknown origin. Say who asked only when the meaning needs it, as "at a person\'s request" or "for a task handed over by another agent". Do not invent a person. When recorded person turns is zero, mention no person.',
     '- Product names keep their own spelling: Claude Code, Codex, Cursor, GitHub, SQLite, Cloudflare. Name a harness only when the work was about that harness.',
     '- NEVER write an absolute path, a home, temp or worktree folder. Name a file by its file name or its path inside the repository.',
@@ -86,4 +87,5 @@ export const TITLING_RULES = [
     '- Good summary opening: "Reviewed pull request 214 against its issue and reported three defects in the paging query."',
     '- Bad summary opening: "The agent codex reviewed pull request 214." (subject and harness)',
     '- Bad summary opening: "We consolidated the settings." (subject)',
+    '- Bad summary sentence: "The agent was gathering turns and had not finished." (subject; write "Had not finished gathering turns.")',
 ].join('\n');
