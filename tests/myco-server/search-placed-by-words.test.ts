@@ -35,16 +35,18 @@ async function byMeaning(f: ReturnType<typeof searchFixture>, scores: Record<str
   return { env, meaningAlone, search: (query: string) => searchDeployment(env, SCOPE, { query }, 'member:test', NOW) };
 }
 
-it('lists a record holding every searched word first, marked as placed by words, then the rest in meaning order, to an agent through the tool', async () => {
+it('lists records holding every searched word first, marked as placed by words: meaning\'s own in meaning order, then the rest by words, then meaning, to an agent through the tool', async () => {
   const f = searchFixture();
-  f.spore('exact', 'Delivery stalls when the outbox lease expires');
+  // Words rank `exact` above `renewal` (its line holds both words); meaning ranks them the other way, and meaning decides.
+  f.spore('exact', 'Delivery stalls when the outbox lease expires', { agent_line: 'An outbox lease that expires stalls delivery' });
+  f.spore('renewal', 'Renewal of an outbox lease fails at midnight');
   f.spore('half', 'The outbox drains on every deploy');
   f.spore('near', 'Retry queues back up under load');
   f.card('ps', 'turn-1', 'Renewed the outbox lease by hand');
-  const { env } = await byMeaning(f, { half: 0.9, near: 0.8, exact: 0.31 });
+  const { env } = await byMeaning(f, { half: 0.9, renewal: 0.85, near: 0.8, exact: 0.31 });
   const answer = await handleSearch({ query: 'outbox lease' }, { env, projectId: SCOPE.projectId, principal: { kind: 'run', runId: 'run-1' }, now: NOW } as never) as { mode: string; hits: { id: string; placed_by?: string }[] };
   expect(answer.mode).toBe('semantic');
-  expect(answer.hits.map((hit) => [hit.id, hit.placed_by ?? 'meaning'])).toEqual([['turn-1', 'words'], ['exact', 'words'], ['half', 'meaning'], ['near', 'meaning']]);
+  expect(answer.hits.map((hit) => [hit.id, hit.placed_by ?? 'meaning'])).toEqual([['renewal', 'words'], ['exact', 'words'], ['turn-1', 'words'], ['half', 'meaning'], ['near', 'meaning']]);
 });
 
 it('places nothing when every searched word is very common, or when no record holds every word of a long question', async () => {

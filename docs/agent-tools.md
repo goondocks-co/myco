@@ -24,9 +24,12 @@ These tools read and edit project intelligence. Administration belongs in the da
 ### Word search
 
 `myco_search` searches sessions, spores, plans and conversation cards. Use `mode: "fts"` to search
-words. Search by meaning falls back to words when it cannot answer. Its first page lists first the
-records holding every searched word that one of the question's less common words reached, each marked
-`placed_by: "words"` with its word score, then the rest by meaning. `match: "all"` requires every
+words. Search by meaning falls back to words when it cannot answer. On a first page by meaning with
+`match: "all"`, records holding every searched word come first when a searched word found in at most 128
+records of their kind reached them: those meaning also found in meaning order, then the others in word
+order. Each is marked `placed_by: "words"` and carries its word score; the rest follow by meaning.
+Searched words leave out common words and words past the 16-word cap. Plan body passages are not
+consulted for placement: a plan is placed only when its own title and text hold every searched word. `match: "all"` requires every
 searched word, including words held across a plan's title and stored body. `match: "any"` accepts
 any searched word.
 
