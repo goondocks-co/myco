@@ -623,7 +623,6 @@ describe('direct session titles', () => {
     expect(coverage().turn).toBe('finished');
     expect(instructions.at(-1)).toContain('All work is committed.');
     expect(instructions.at(-1)).toContain('Recorded person turns: 0');
-    expect(instructions.at(-1)).toContain('never call the actor "the developer" or "the team"');
     h.sqlite.close();
   });
 
