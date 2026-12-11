@@ -27,7 +27,8 @@ import { OUTCOME_TASKS, TASK_TIERS, TASK_WORDS, type RetainedTask } from '../../
 const taskName = (task: string): string => TASK_WORDS[task as RetainedTask].name;
 import { rawIdsIn } from '../helpers/raw-ids';
 import { settingsMoving } from '../../packages/myco-server/ui/src/hooks/use-settings';
-import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS, type EmbeddingSwitchStatus, type QuickJobsModelOption } from '../../packages/myco-shared/src/settings-contract';
+import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS, type EmbeddingSwitchStatus, type QuickJobsModelOption } from '../../packages/myco-shared/src/settings-contract';
+import { formatUsd } from '../../packages/myco-server/ui/src/lib/format';
 
 const ADA = 'mem_q3Vb8xRk2LmT7wYz';
 const LIN = 'mem_Hn5-pC0dJfA9sE_u';
@@ -96,8 +97,10 @@ const UNBUILT_CHOICES = {
 /** The settings the page offers, and those it keeps under Older settings, as the server's flags decide. */
 const LIVE_FIELDS = LEAF_FIELDS.filter((f) => !isRetired(f, rowFor(f.leaf)));
 const RETIRED_FIELDS = [...RETIRED_LEAVES].map((leaf) => ({ leaf }));
+/** Every provider Myco bundles for quick jobs, as the settings answer offers it, with its key in `key`. */
+const providerChoices = (key = 'none') => QUICK_JOBS_PROVIDERS.map(({ id, label, family, slot, models }) => ({ id, label, family, slot, defaultModel: models[0]!.id, models, key }));
 /** Who answers quick jobs on a hosted server that stores no address. */
-const HOSTED_QUICK_JOBS = { answeredBy: 'included', offered: ['included', 'address'] };
+const HOSTED_QUICK_JOBS = { answeredBy: 'included', offered: ['included', 'provider', 'address'], providers: providerChoices() };
 const leaves = (over: Record<string, Partial<{ value: unknown; revision: string; updatedBy: string; updatedAt: number; retired: boolean; editableValue: unknown; retiredValue: Record<string, unknown> }>> = {}) => ({
   embedding: HOSTED_CHOICES,
   quickJobs: HOSTED_QUICK_JOBS,
@@ -982,12 +985,12 @@ describe('older links to a Settings tab', () => {
 });
 
 describe('Models', () => {
-  it('says what each quick-jobs answerer costs and needs, shows an address’s fields only for it, and returns to the included model by clearing them', async () => {
+  it('says what each quick-jobs answerer costs and needs, returns to the included model by clearing an address, and saves a new address with its model in one write', async () => {
     let answeredBy = 'address';
     const address = { 'single_turn.base_url': { value: 'http://localhost:1234/v1' }, 'single_turn.model': { value: 'qwen3' } };
     const { sent } = server(base({
       '/api/settings': () => Response.json({ ...leaves(answeredBy === 'address' ? address : {}), quickJobs: { ...HOSTED_QUICK_JOBS, answeredBy } }),
-      '/api/quick-jobs/address': () => { answeredBy = 'included'; return Response.json({ applied: true }); },
+      '/api/quick-jobs/answerer': () => { answeredBy = 'included'; return Response.json({ applied: true }); },
     }));
     mount('/settings/models');
     const help = () => document.querySelector('[data-quick-jobs-help]')?.textContent ?? '';
@@ -995,20 +998,57 @@ describe('Models', () => {
     expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe('http://localhost:1234/v1');
     expect(screen.getByRole('button', { name: 'Add key' })).toBeTruthy();
     await pick('Answered by', 'Cloudflare (included)');
-    await waitFor(() => expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/quick-jobs/address']));
-    expect(JSON.parse(sent[0]!.headers['if-match']!)).toEqual({ 'single_turn.base_url': 0, 'single_turn.model': 0 });
+    await waitFor(() => expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual(['PUT /api/quick-jobs/answerer']));
+    expect(sent[0]!.body).toEqual({ provider: null });
+    expect(JSON.parse(sent[0]!.headers['if-match']!)).toEqual({ 'single_turn.provider': 0, 'single_turn.base_url': 0, 'single_turn.model': 0 });
     await waitFor(() => expect(help()).toContain('Included with your Cloudflare account'));
     expect(screen.queryByLabelText('Address')).toBeNull();
     await pick('Answered by', 'My own model address');
     expect(await screen.findByLabelText('Address')).toBeTruthy();
     expect(statusOf('quick-jobs')).toBe('Cloudflare (included) still answers until the address and model are saved.');
     expect(sent).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'http://localhost:1234/v1' } });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'qwen3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save address and model' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ method: 'PUT', path: '/api/quick-jobs/answerer', body: { address: { base_url: 'http://localhost:1234/v1', model: 'qwen3' } } });
+    expect(JSON.parse(sent[1]!.headers['if-match']!)).toEqual({ 'single_turn.provider': 0, 'single_turn.base_url': 0, 'single_turn.model': 0 });
+  });
+
+  it('lists each bundled provider by name, chooses one in one write, and shows its model and whether its key can answer', async () => {
+    const anthropic = QUICK_JOBS_PROVIDERS.find((provider) => provider.id === 'anthropic')!;
+    const answering = (key: string) => ({ ...HOSTED_QUICK_JOBS, answeredBy: 'provider', providers: providerChoices(key),
+      provider: { id: anthropic.id, model: anthropic.models[0]!.id, defaultModel: anthropic.models[0]!.id, models: anthropic.models } });
+    let quickJobs: Record<string, unknown> = { ...HOSTED_QUICK_JOBS, answeredBy: 'address' };
+    const { sent } = server(base({
+      '/api/settings': () => Response.json({ ...leaves(), quickJobs }),
+      '/api/quick-jobs/answerer': () => { quickJobs = answering('none'); return Response.json({ applied: true }); },
+    }));
+    mount('/settings/models');
+    fireEvent.click(await screen.findByLabelText(/^Answered by(?::|$)/));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent))
+      .toEqual(['Cloudflare (included)', ...QUICK_JOBS_PROVIDERS.map((provider) => provider.label), 'My own model address']);
+    fireEvent.click(screen.getByRole('option', { name: anthropic.label }));
+    await waitFor(() => expect(sent.map(({ method, path, body }) => ({ call: `${method} ${path}`, body }))).toEqual([{ call: 'PUT /api/quick-jobs/answerer', body: { provider: anthropic.id } }]));
+    expect(Object.keys(JSON.parse(sent[0]!.headers['if-match']!)).sort()).toEqual(['single_turn.base_url', 'single_turn.model', 'single_turn.provider']);
+    await waitFor(() => expect(document.querySelector('[data-quick-jobs-help]')?.textContent)
+      .toBe('Anthropic’s Claude answers. Billed to your Anthropic API key. It needs that key, stored under Provider keys.'));
+    expect(screen.getByLabelText(/^Anthropic model(?::|$)/).textContent).toContain(anthropic.models[0]!.id);
+    expect(screen.queryByLabelText('Address')).toBeNull();
+    expect(statusOf('quick-jobs-provider-key')).toBe('None stored. Quick jobs need an Anthropic API key.');
+    expect(screen.getByRole('button', { name: 'Add key' })).toBeTruthy();
+
+    cleanup();
+    server(base({ '/api/settings': () => Response.json({ ...leaves({ 'single_turn.provider': { value: anthropic.id } }), quickJobs: answering('subscription') }) }));
+    mount('/settings/models');
+    await waitFor(() => expect(statusOf('quick-jobs-provider-key')).toBe('Quick jobs need an Anthropic API key. The stored key is a subscription token.'));
+    expect(screen.getByRole('button', { name: 'Replace key' })).toBeTruthy();
   });
 
   it('lists each Cloudflare model with its price under the included answerer, stores a chosen one, and removes it when the default is chosen again', async () => {
     let model: string | null = null;
     const other = QUICK_JOBS_MODELS.find((option) => option.id !== QUICK_JOBS_DEFAULT_MODEL)!;
-    const words = (option: QuickJobsModelOption) => `${option.id.split('/').at(-1)}${option.id === QUICK_JOBS_DEFAULT_MODEL ? ' (default)' : ''} · $${option.usdPerMillionInput} in, $${option.usdPerMillionOutput} out per million tokens`;
+    const words = (option: QuickJobsModelOption) => `${option.id.split('/').at(-1)}${option.id === QUICK_JOBS_DEFAULT_MODEL ? ' (default)' : ''} · ${formatUsd(option.usdPerMillionInput)} in, ${formatUsd(option.usdPerMillionOutput)} out per million tokens`;
     const { sent } = server(base({
       '/api/settings': () => Response.json({ ...leaves(model === null ? {} : { 'single_turn.model': { value: model } }),
         quickJobs: { ...HOSTED_QUICK_JOBS, included: { model: model ?? QUICK_JOBS_DEFAULT_MODEL, defaultModel: QUICK_JOBS_DEFAULT_MODEL, models: QUICK_JOBS_MODELS } } }),
@@ -1171,7 +1211,7 @@ describe('Connections', () => {
     }));
     mount('/settings/connections');
     const key = await waitFor(() => { const row = connection('Anthropic key'); expect(row.textContent).toContain('Used by homelab-mini (Claude Code).'); return row; });
-    expect(key.textContent).toContain('Claude Code and OpenCode use it for Myco’s work when you choose a stored key instead of each runner’s own sign-in.');
+    expect(key.textContent).toContain('Claude Code and OpenCode use it for Myco’s work when you choose a stored key instead of each runner’s own sign-in; also used for quick jobs when Anthropic answers them.');
     expect(key.textContent).toContain('Subscription token: draws on that subscription.');
     expect(key.textContent).toContain('saved by Ada');
     expect(within(key).getByText('In use')).toBeTruthy();

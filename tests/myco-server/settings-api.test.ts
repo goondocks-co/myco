@@ -12,7 +12,7 @@ import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
  * a caller handed it to store.
  */
 import { describe, expect, it } from 'bun:test';
-import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS } from '@goondocks/myco-shared/settings-contract';
+import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
 import worker from '@myco-server-worker/index.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
@@ -46,41 +46,94 @@ const patch = asOwnerPatch;
 
 const json = async (r: Response) => (await r.json()) as Record<string, unknown>;
 
+/** What a hosted server offers to answer quick jobs, in the order the choice lists them. */
+const CLOUDFLARE_ANSWERERS = ['included', 'provider', 'address'];
+/** Every bundled provider as the settings answer offers it, with no key stored. */
+const providerChoices = () => QUICK_JOBS_PROVIDERS.map(({ id, label, family, slot, models }) => ({ id, label, family, slot, defaultModel: models[0]!.id, models, key: 'none' }));
+/** One choice of who answers quick jobs, against the revisions the page read. */
+const choose = async (e: ReturnType<typeof env>, choice: string | null | { address: { base_url: string; model: string } }, revisions: Record<string, number>) =>
+  worker.fetch(await put(e.db, '/api/quick-jobs/answerer', typeof choice === 'object' && choice !== null ? choice : { provider: choice }, { 'if-match': JSON.stringify(revisions) }), e.all);
+
 describe('settings API', () => {
   it('answers quick jobs with a listed Cloudflare model an admin chose, and returns to the default once it is reset', async () => {
     const e = env();
     const quickJobs = async () => (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).quickJobs as Record<string, unknown>;
     const chosen = QUICK_JOBS_MODELS.find((option) => option.id !== QUICK_JOBS_DEFAULT_MODEL)!.id;
     expect((await worker.fetch(await put(e.db, '/api/settings/single_turn.model', { value: chosen }, { 'if-match': '0' }), e.all)).status).toBe(200);
-    expect(await quickJobs()).toEqual({ answeredBy: 'included', offered: ['included', 'address'], included: { model: chosen, defaultModel: QUICK_JOBS_DEFAULT_MODEL, models: QUICK_JOBS_MODELS } });
+    expect(await quickJobs()).toEqual({ answeredBy: 'included', offered: CLOUDFLARE_ANSWERERS, included: { model: chosen, defaultModel: QUICK_JOBS_DEFAULT_MODEL, models: QUICK_JOBS_MODELS }, providers: providerChoices() });
     expect((await worker.fetch(await remove(e.db, '/api/settings/single_turn.model'), e.all)).status).toBe(200);
     expect((await quickJobs()).included).toMatchObject({ model: QUICK_JOBS_DEFAULT_MODEL });
   });
 
-  it('says who answers quick jobs: the included model until an address and its model are saved', async () => {
+  it('says who answers quick jobs: the included model until an address and its model are saved, and again once they are removed in one write', async () => {
     const e = env();
     const quickJobs = async () => (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).quickJobs;
     const included = (model: string) => ({ model, defaultModel: QUICK_JOBS_DEFAULT_MODEL, models: QUICK_JOBS_MODELS });
-    expect(await quickJobs()).toEqual({ answeredBy: 'included', offered: ['included', 'address'], included: included(QUICK_JOBS_DEFAULT_MODEL) });
+    expect(await quickJobs()).toEqual({ answeredBy: 'included', offered: CLOUDFLARE_ANSWERERS, included: included(QUICK_JOBS_DEFAULT_MODEL), providers: providerChoices() });
     for (const [leaf, value] of [['single_turn.base_url', 'https://openrouter.ai/api/v1'], ['single_turn.model', 'qwen/qwen3']] as const) {
       expect((await worker.fetch(await put(e.db, `/api/settings/${leaf}`, { value }, { 'if-match': '0' }), e.all)).status).toBe(200);
     }
-    expect(await quickJobs()).toEqual({ answeredBy: 'address', offered: ['included', 'address'], included: included(QUICK_JOBS_DEFAULT_MODEL) });
-    const clear = async (revisions: Record<string, number>) => worker.fetch(new Request('https://s/api/quick-jobs/address', {
-      method: 'DELETE', headers: { ...Object.fromEntries((await asOwnerPost(e.db, '/api/quick-jobs/address')).headers), 'if-match': JSON.stringify(revisions) },
-    }), e.all);
-    const stale = await clear({ 'single_turn.base_url': 0, 'single_turn.model': 0 });
+    expect(await quickJobs()).toMatchObject({ answeredBy: 'address' });
+    const stale = await choose(e, null, { 'single_turn.provider': 0, 'single_turn.base_url': 0, 'single_turn.model': 0 });
     expect({ status: stale.status, reason: (await json(stale)).reason }).toEqual({ status: 409, reason: 'conflict' });
     expect(await quickJobs()).toMatchObject({ answeredBy: 'address' });
-    expect((await clear({ 'single_turn.base_url': 1, 'single_turn.model': 1 })).status).toBe(200);
+    expect((await choose(e, null, { 'single_turn.provider': 0, 'single_turn.base_url': 1, 'single_turn.model': 1 })).status).toBe(200);
     expect(await quickJobs()).toMatchObject({ answeredBy: 'included' });
     expect(e.sqlite.query("SELECT COUNT(*) AS n FROM deployment_settings WHERE leaf LIKE 'single_turn.%'").get()).toEqual({ n: 0 });
-    expect(e.sqlite.query("SELECT leaf, reset_by FROM deployment_setting_resets WHERE leaf LIKE 'single_turn.%' ORDER BY leaf").all())
-      .toEqual([{ leaf: 'single_turn.base_url', reset_by: 'mem_machine_1' }, { leaf: 'single_turn.model', reset_by: 'mem_machine_1' }]);
     // A model name left without its address is never handed to the included model.
     e.sqlite.run("INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('single_turn.model','\"qwen/qwen3\"',1,'historic')");
     const leaves = (await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>;
     expect(leaves.find((row) => row.leaf === 'single_turn.model')?.effective).toBe(QUICK_JOBS_DEFAULT_MODEL);
+  });
+
+  it('stores a bundled provider in one write that removes the address and its model, refuses one Myco does not bundle, keeps it through a refused address save, and removes it when another answerer is chosen', async () => {
+    const e = env();
+    const [provider] = QUICK_JOBS_PROVIDERS;
+    const stored = () => e.sqlite.query("SELECT leaf, value FROM deployment_settings WHERE leaf LIKE 'single_turn.%' ORDER BY leaf").all();
+    for (const [leaf, value] of [['single_turn.base_url', 'https://openrouter.ai/api/v1'], ['single_turn.model', 'qwen/qwen3']] as const) {
+      expect((await worker.fetch(await put(e.db, `/api/settings/${leaf}`, { value }, { 'if-match': '0' }), e.all)).status).toBe(200);
+    }
+    expect((await choose(e, provider!.id, { 'single_turn.provider': 0, 'single_turn.base_url': 1, 'single_turn.model': 1 })).status).toBe(200);
+    expect(stored()).toEqual([{ leaf: 'single_turn.provider', value: JSON.stringify(provider!.id) }]);
+    const settings = await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all));
+    expect(settings.quickJobs).toMatchObject({ answeredBy: 'provider', provider: { id: provider!.id, model: provider!.models[0]!.id, defaultModel: provider!.models[0]!.id, models: provider!.models },
+      hold: { reason: 'none', provider: { id: provider!.id, label: provider!.label } } });
+    const revisionsOf = async () => Object.fromEntries(((await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<{ leaf: string; revision: string }>)
+      .filter((row) => row.leaf.startsWith('single_turn.')).map((row) => [row.leaf, Number(row.revision)]));
+    const revisions = await revisionsOf();
+
+    const unknown = await choose(e, 'not-bundled', revisions);
+    expect({ status: unknown.status, reason: (await json(unknown)).reason }).toEqual({ status: 400, reason: 'invalid_value' });
+    expect(stored()).toEqual([{ leaf: 'single_turn.provider', value: JSON.stringify(provider!.id) }]);
+
+    // An address and its model are saved together, or not at all: a refused save leaves the provider answering.
+    const address = { base_url: 'http://localhost:1234/v1', model: 'local-model' };
+    const refusedAddress = await choose(e, { address: { ...address, base_url: 'not a url' } }, revisions);
+    expect({ status: refusedAddress.status, reason: (await json(refusedAddress)).reason }).toEqual({ status: 400, reason: 'invalid_value' });
+    const staleAddress = await choose(e, { address }, { ...revisions, 'single_turn.provider': 0 });
+    expect({ status: staleAddress.status, reason: (await json(staleAddress)).reason }).toEqual({ status: 409, reason: 'conflict' });
+    expect(stored()).toEqual([{ leaf: 'single_turn.provider', value: JSON.stringify(provider!.id) }]);
+    expect((await choose(e, { address }, revisions)).status).toBe(200);
+    expect(stored()).toEqual([{ leaf: 'single_turn.base_url', value: JSON.stringify(address.base_url) }, { leaf: 'single_turn.model', value: JSON.stringify(address.model) }]);
+    expect((await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).quickJobs).toMatchObject({ answeredBy: 'address' });
+
+    expect((await choose(e, null, await revisionsOf())).status).toBe(200);
+    expect(stored()).toEqual([]);
+    expect((await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).quickJobs).toMatchObject({ answeredBy: 'included' });
+  });
+
+  it('says whether each bundled provider’s key can answer quick jobs: none stored, a subscription token, a value that is not an API key, or an API key', async () => {
+    const e = env();
+    const keyOf = async (id: string) => ((await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).quickJobs as { providers: Array<{ id: string; key: string }> })
+      .providers.find((provider) => provider.id === id)?.key;
+    expect(await keyOf('anthropic')).toBe('none');
+    expect((await worker.fetch(await put(e.db, '/api/secrets/anthropic', { value: `sk-ant-oat01-${'A'.repeat(40)}` }), e.all)).status).toBe(200);
+    expect(await keyOf('anthropic')).toBe('subscription');
+    expect((await worker.fetch(await put(e.db, '/api/secrets/anthropic', { value: ANTHROPIC }), e.all)).status).toBe(200);
+    expect(await keyOf('anthropic')).toBe('ready');
+    // A subscription token is judged by its kind in any slot: where no agent reading the slot takes one, it is not an API key.
+    expect((await worker.fetch(await put(e.db, '/api/secrets/openai', { value: `sk-ant-oat01-${'A'.repeat(40)}` }), e.all)).status).toBe(200);
+    expect(await keyOf('openai')).toBe('not_api_key');
   });
 
   it('converges finite legacy raw retention writes on the canonical leaf and records the alias reset', async () => {
@@ -483,6 +536,7 @@ function sampleFor(leaf: string): unknown {
   const spec = DEPLOYMENT_LEAF_SPECS[leaf];
   if (spec !== undefined && 'type' in spec) {
     if (spec.type === 'completion') return spec.endpoint ? 'https://provider.example/v1' : 'title-model';
+    if (spec.type === 'quick-jobs-provider') return QUICK_JOBS_PROVIDERS[0]!.id;
     if (spec.type === 'integer') return spec.min;
     if (spec.type === 'number') return spec.min;
     if (spec.type === 'task-overrides') return { 'title-summary': { harness: 'claude-code', model: 'sonnet', schedule: { maxRunsPerDay: 0 } } };
@@ -507,6 +561,8 @@ function sampleFor(leaf: string): unknown {
 
 /** Leaves a hosted Deployment does not offer under its default embedding provider, whose writes it refuses. */
 const NOT_HOSTED: ReadonlySet<string> = new Set(['embedding.base_url']);
+/** Leaves a later write of the same choice removes: storing the quick-jobs address removes the provider. */
+const REMOVED_LATER: ReadonlySet<string> = new Set(['single_turn.provider']);
 
 describe('every Deployment leaf, the way the dashboard writes it', () => {
   it('round-trips a kind-shaped value for every leaf on the member session alone, attributed to who wrote it', async () => {
@@ -521,7 +577,7 @@ describe('every Deployment leaf, the way the dashboard writes it', () => {
     for (const leaf of DEPLOYMENT_LEAVES) {
       const row = leaves.find((l) => l.leaf === leaf)!;
       if (RETIRED_LEAVES.has(leaf)) { expect(row).toMatchObject({ configured: false, retired: true }); continue; }
-      if (NOT_HOSTED.has(leaf)) { expect(row).toMatchObject({ configured: false }); continue; }
+      if (NOT_HOSTED.has(leaf) || REMOVED_LATER.has(leaf)) { expect({ leaf, configured: row.configured }).toEqual({ leaf, configured: false }); continue; }
       if (leaf === 'retention.transcripts') { expect(row).toMatchObject({ configured: false, effective: sampleFor('retention.raw_days') }); continue; }
       expect({ leaf, value: row.value, updatedBy: row.updatedBy, updatedAt: typeof row.updatedAt }).toEqual({ leaf, value: sampleFor(leaf), updatedBy: 'mem_machine_1', updatedAt: 'number' });
     }

@@ -6,6 +6,8 @@
  * the words and shapes, never to compute a default of its own.
  */
 
+import type { ProviderSlotName } from './provider-slots.js';
+
 /** Where a Deployment runs: a Cloudflare Worker, or the self-hosted Bun server. */
 export const DEPLOYMENT_TARGETS = ['cloudflare', 'bun'] as const;
 export type DeploymentTarget = typeof DEPLOYMENT_TARGETS[number];
@@ -45,8 +47,11 @@ export interface EffectiveSetting {
   storedApplies?: boolean | null;
 }
 
-/** Who answers quick jobs (session titles and summaries): the platform's included model, an address of the owner's, or an agent on a runner. */
-export type QuickJobsAnswerer = 'included' | 'address' | 'runner';
+/**
+ * Who answers quick jobs (session titles and summaries): the platform's included model, a provider Myco bundles
+ * (`QUICK_JOBS_PROVIDERS`), an address of the owner's, or an agent on a runner.
+ */
+export type QuickJobsAnswerer = 'included' | 'provider' | 'address' | 'runner';
 
 /** Who answers quick jobs under the stored settings, and the answerers this server's target can use. */
 export interface QuickJobs {
@@ -54,6 +59,57 @@ export interface QuickJobs {
   offered: readonly QuickJobsAnswerer[];
   /** The included model and the models it may be, where this target offers the included answerer. */
   included?: QuickJobsIncluded;
+  /**
+   * The bundled provider chosen, its model and the models it may be, where `answeredBy` is `provider` and the stored
+   * provider is one Myco offers.
+   */
+  provider?: QuickJobsProviderAnswer;
+  /** Why the chosen provider answers nothing now, where `answeredBy` is `provider` and it cannot answer. */
+  hold?: QuickJobsHold;
+  /** Every bundled provider this target offers, in catalogue order, with whether its key can answer. */
+  providers: readonly QuickJobsProviderChoice[];
+}
+
+/**
+ * A chosen bundled provider that cannot answer, and why. A held choice does nothing: no call leaves, no other answerer
+ * takes its work, and the work stays due until the key can answer or an admin chooses again. `not_offered`: the stored
+ * provider is not one Myco offers; every other reason is the provider's key, as `QuickJobsProviderKey` says.
+ */
+export type QuickJobsHold =
+  | { reason: 'not_offered' }
+  | { reason: Exclude<QuickJobsProviderKey, 'ready'>; provider: { id: string; label: string } };
+
+/**
+ * What one choice of who answers quick jobs stores, in one guarded write of every quick-jobs leaf: a bundled provider
+ * by id; an address of the owner's with its model; or `null`, this server's own answerer. Each removes what the others
+ * store, so a provider and an address are never stored together.
+ */
+export type QuickJobsChoiceBody = { provider: string } | { address: { base_url: string; model: string } } | { provider: null };
+
+/** The bundled provider that answers quick jobs, in the shape the included answerer's model takes. */
+export interface QuickJobsProviderAnswer extends QuickJobsIncluded {
+  id: string;
+}
+
+/**
+ * Whether a bundled provider's key slot can answer quick jobs, judged by the stored value's kind whatever the slot:
+ * `ready` holds an API key; `none` holds nothing; a subscription token, which no provider's API takes, is
+ * `subscription` where the slot's agents take one and `not_api_key` where they do not; `unreadable` holds a key this
+ * server can no longer open; and `unknown` means the key store could not be read.
+ */
+export type QuickJobsProviderKey = 'ready' | 'none' | 'subscription' | 'not_api_key' | 'unreadable' | 'unknown';
+
+/** One bundled provider as the quick-jobs choice offers it. */
+export interface QuickJobsProviderChoice {
+  id: string;
+  label: string;
+  /** What answers, as the choice's help names it after the provider: "Anthropic’s Claude", "OpenAI’s model". */
+  family: string;
+  /** The Provider keys slot its key is read from. */
+  slot: ProviderSlotName;
+  defaultModel: string;
+  models: readonly QuickJobsModelOption[];
+  key: QuickJobsProviderKey;
 }
 
 /** The included answerer's model: the one it answers with, the default, and every model an admin may choose. */
@@ -95,6 +151,68 @@ export const QUICK_JOBS_CATALOGUE_SOURCE = {
   url: 'https://developers.cloudflare.com/workers-ai/models/?tasks=Text+Generation',
   read: '2026-11-30',
 } as const;
+
+/** The name a chat-completions request gives its output limit: `max_tokens`, or `max_completion_tokens` where a provider refuses the older name. */
+export type CompletionOutputLimit = 'max_tokens' | 'max_completion_tokens';
+
+/** A provider Myco bundles for quick jobs: called at its own fixed address, with the key in its own Provider keys slot. */
+export interface QuickJobsProviderSpec {
+  id: string;
+  label: string;
+  /** What answers, as the choice's help names it after the provider: "Anthropic’s Claude", "OpenAI’s model". */
+  family: string;
+  /** The fixed OpenAI-compatible base address; quick jobs go to `<base>/chat/completions` and nowhere else. */
+  base: string;
+  /** The Provider keys slot its key is read from; a key travels only to this provider's own address. */
+  slot: ProviderSlotName;
+  /** The name its requests give the output limit. */
+  outputLimit: CompletionOutputLimit;
+  /** The models offered, the default first, with what the provider charges. */
+  models: readonly QuickJobsModelOption[];
+  /** Where the model list and prices were read, and when. */
+  source: { url: string; read: string };
+}
+
+/**
+ * The providers Myco bundles for quick jobs, in the order the choice lists them. Adding a provider is one entry here;
+ * nothing else names one. Every model listed answered the production titling request (ten real sessions, the product's
+ * system line, one-voice rules and strict JSON schema, 25-second budget) before it was added, as `QUICK_JOBS_MODELS`
+ * requires:
+ * - Claude Haiku 5.5 was measured on 2026-12-10. Anthropic prices it by prompt length; the price listed is for prompts
+ *   up to 100,000 tokens, which every quick job is.
+ * - gpt-6-luna answered ten of ten inside every rule in 2.3 s to 5.1 s (2026-12-11). gpt-5.6-luna and gpt-6.2-astra were
+ *   also clean but slower and dearer (astra $8 in, $40 out), so they are not listed. gpt-5.4-mini and gpt-5.4-nano are
+ *   not listed: they wrote absolute paths, and nano wrote titles past 80 characters in four of ten. Prices are standard
+ *   rates for short context.
+ * Both name the output limit `max_completion_tokens`: every current OpenAI model refuses `max_tokens` (HTTP 400
+ * unsupported_parameter), and Anthropic's compatible endpoint documents both as supported.
+ */
+export const QUICK_JOBS_PROVIDERS: readonly QuickJobsProviderSpec[] = [
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    family: 'Claude',
+    base: 'https://api.anthropic.com/v1',
+    slot: 'anthropic',
+    outputLimit: 'max_completion_tokens',
+    models: [{ id: 'claude-haiku-5-5', usdPerMillionInput: 0.1, usdPerMillionOutput: 0.5 }],
+    source: { url: 'https://platform.claude.com/docs/en/about-claude/pricing', read: '2026-12-11' },
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    family: 'model',
+    base: 'https://api.openai.com/v1',
+    slot: 'openai',
+    outputLimit: 'max_completion_tokens',
+    models: [{ id: 'gpt-6-luna', usdPerMillionInput: 0.1, usdPerMillionOutput: 0.5 }],
+    source: { url: 'https://developers.openai.com/api/docs/pricing', read: '2026-12-11' },
+  },
+];
+
+/** The bundled provider named `id`, or null when Myco bundles none by that name. */
+export const quickJobsProvider = (id: unknown): QuickJobsProviderSpec | null =>
+  QUICK_JOBS_PROVIDERS.find((provider) => provider.id === id) ?? null;
 
 /** The idle-close minutes learning deadlines run on: what is set, what a rebuild is moving to, and what applies now. */
 export interface IdleCloseDeadlines {

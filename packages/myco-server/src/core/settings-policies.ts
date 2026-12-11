@@ -1,5 +1,5 @@
 import { DIRECT_CALLS_PER_MINUTE } from './completion/provider.js';
-import { quickJobsRoute } from './completion/configured-provider.js';
+import { QUICK_JOBS_ROUTE_LEAVES, quickJobsRoute, storedQuickJobs } from './completion/configured-provider.js';
 import { BUDGET_LEAF } from './budget-policy.js';
 import { dailyBudget } from './settings.js';
 /**
@@ -258,14 +258,21 @@ const capture: SettingPolicy = {
 const singleTurn: SettingPolicy = {
   id: 'single-turn',
   owners: ['core/completion/configured-provider.ts'],
-  leaves: ['single_turn.model', 'single_turn.base_url'],
+  leaves: [...QUICK_JOBS_ROUTE_LEAVES],
   async resolve(env) {
-    const held = await storedSettings(env.db, ['single_turn.model', 'single_turn.base_url']);
-    const value = (leaf: string) => { const row = held.get(leaf); return row !== undefined && row.violation === null && typeof row.value === 'string' ? row.value : undefined; };
-    const route = quickJobsRoute(env.platform.name, { model: value('single_turn.model'), base: value('single_turn.base_url') });
+    const stored = storedQuickJobs(await storedSettings(env.db, QUICK_JOBS_ROUTE_LEAVES));
+    const route = quickJobsRoute(env.platform.name, stored);
+    const chosen = route.answeredBy === 'provider' ? route.provider : undefined;
+    const notOffered = 'The stored provider is not one Myco offers. Choose who answers.';
     return {
-      'single_turn.model': { effective: route.answeredBy === 'runner' ? value('single_turn.model') ?? null : route.model, reason: 'Quick jobs use at most ' + DIRECT_CALLS_PER_MINUTE + ' model calls per minute, including validation retries.' },
-      'single_turn.base_url': { effective: value('single_turn.base_url') ?? null, reason: 'An OpenAI-compatible address, including /v1 when required. Its optional key is under Connections, Own model address.' },
+      'single_turn.provider': chosen === null
+        ? { effective: null, reason: notOffered }
+        : { effective: chosen?.id ?? null, reason: 'A provider Myco bundles answers at its own address, with its key under Provider keys.' },
+      'single_turn.model': { effective: route.answeredBy === 'runner' ? stored.model ?? null : route.model, reason: 'Quick jobs use at most ' + DIRECT_CALLS_PER_MINUTE + ' model calls per minute, including validation retries.' },
+      // While a provider is stored the address is dormant whatever it holds: none is in effect, and the stored one stays.
+      'single_turn.base_url': chosen !== undefined
+        ? { effective: null, state: 'inactive', reason: chosen === null ? notOffered : `${chosen.label} answers quick jobs, so this address is not used.` }
+        : { effective: stored.base ?? null, reason: 'An OpenAI-compatible address, including /v1 when required. Its optional key is under Connections, Own model address.' },
     };
   },
 };

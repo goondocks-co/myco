@@ -17,6 +17,7 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - an access key expires within `ACCESS_KEY_NOTICE_MS`;
  * - the schema the store holds is not the one this server expects.
  * - session reads were refused for inconsistent saved sources within the outcome window.
+ * - quick jobs are held: the chosen bundled provider is not one Myco offers, or its key cannot answer.
  *
  * A failure Myco tries again by itself says so in `retrying`, decided from recorded state by the admission the work
  * itself passes (`failuresRetrying`), or a repository failure that is not a settings one.
@@ -51,6 +52,8 @@ import { EXTRACTION_TASK } from './task-catalogue.js';
 import { provisionedHarnessAttention, type HarnessAttentionFact } from './harness-health.js';
 import { stuckRunBodies, type StuckRunBody } from '../db/runs/body-failures.js';
 import { failuresRetrying, repositoryFailuresRetrying } from './outcome-retry.js';
+import { quickJobsHold } from './completion/configured-provider.js';
+import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -85,6 +88,7 @@ export type AttentionItem =
   | { kind: 'member_naming_failed'; tone: 'warn'; members: MemberNamingFailure[]; hasMore: boolean }
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: StuckRunBody[]; hasMore: boolean }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
+  | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
   | { kind: 'harness_needs_repair'; tone: 'bad'; machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number }
   | { kind: 'harness_capture_silent'; tone: 'warn'; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
 
@@ -119,6 +123,13 @@ const RULES: readonly Rule[] = [
       const result = await repositoriesNeeded(env, { all: true });
       if (result.overflow) throw new Error('Repository notices exceed the dashboard read limit');
       return result.projects.map(requirement => ({ kind: 'repository_missing' as const, tone: 'warn' as const, ...requirement }));
+    },
+  },
+  {
+    kind: 'quick_jobs_held',
+    read: async (env) => {
+      const hold = await quickJobsHold(env.db, env.wrappingKey, env.platform.name);
+      return hold === null ? [] : [{ kind: 'quick_jobs_held', tone: 'warn', hold }];
     },
   },
   {

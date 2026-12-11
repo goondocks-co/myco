@@ -1,70 +1,163 @@
-import { QUICK_JOBS_MODELS, type QuickJobs, type QuickJobsAnswerer } from '@goondocks/myco-shared/settings-contract';
+import { credentialKind } from '@goondocks/myco-shared/harness-providers';
+import {
+  QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS, quickJobsProvider,
+  type CompletionOutputLimit, type QuickJobs, type QuickJobsAnswerer, type QuickJobsHold, type QuickJobsProviderChoice, type QuickJobsProviderKey, type QuickJobsProviderSpec,
+} from '@goondocks/myco-shared/settings-contract';
 import type { OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
-import { storedSettings } from '../settings.js';
-import { openCompletionCredential } from '../provider-credentials.js';
+import { storedSettings, type StoredSetting } from '../settings.js';
+import { openCompletionCredential, openProviderCredential, providerApiKeyState, providerKeyVerdict } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
-import { boundedCompletion, completionInput, CompletionUnavailable, DEFAULT_COMPLETION_MODEL, type CompletionProvider } from './provider.js';
+import { boundedCompletion, catalogPrice, completionInput, CompletionUnavailable, DEFAULT_COMPLETION_MODEL, type CompletionProvider, type QuickJobsCompletion, type QuickJobsHeld } from './provider.js';
 
 export interface CompletionPlatform {
   target: 'bun' | 'cloudflare';
   bindingProvider?: (model: string) => CompletionProvider;
 }
 
-/** The answerers each target can use: only Cloudflare includes a model, and only there is no model left to a runner. */
+/** The leaves the quick-jobs route reads: the bundled provider, the model, and an address of the owner's. */
+export const QUICK_JOBS_ROUTE_LEAVES = ['single_turn.provider', 'single_turn.model', 'single_turn.base_url'] as const;
+
+/** Bundled providers are offered wherever Myco bundles one. */
+const PROVIDER: readonly QuickJobsAnswerer[] = QUICK_JOBS_PROVIDERS.length === 0 ? [] : ['provider'];
+
+/**
+ * The answerers each target can use, in the order the choice lists them: only Cloudflare includes a model, and only
+ * there is no model left to a runner.
+ */
 const QUICK_JOBS_OFFERED: Readonly<Record<CompletionPlatform['target'], readonly QuickJobsAnswerer[]>> = {
-  cloudflare: ['included', 'address'],
-  bun: ['address', 'runner'],
+  cloudflare: ['included', ...PROVIDER, 'address'],
+  bun: [...PROVIDER, 'address', 'runner'],
 };
 
 export type QuickJobsRoute =
   | { answeredBy: 'runner' }
   | { answeredBy: 'included'; model: string }
+  /** A stored provider: one Myco offers, with its model, or `null` where the stored one is not, a held choice. */
+  | { answeredBy: 'provider'; provider: QuickJobsProviderSpec | null; model: string | null }
   | { answeredBy: 'address'; model: string; base: string };
+
+/** The stored quick-jobs leaves as the route reads them; `provider` is present whenever a provider row is stored. */
+export interface StoredQuickJobs { provider?: unknown; model?: string; base?: string }
 
 /** The included answerer uses a stored model only when it is one Myco lists; any other stored name leaves the default. */
 const includedModel = (model: string | undefined): string => QUICK_JOBS_MODELS.find((option) => option.id === model)?.id ?? DEFAULT_COMPLETION_MODEL;
 
+/** A bundled provider uses a stored model only when its catalogue lists it; any other stored name leaves its default. */
+const providerModel = (provider: QuickJobsProviderSpec, model: string | undefined): string =>
+  provider.models.find((option) => option.id === model)?.id ?? provider.models[0]!.id;
+
 /**
- * Who answers quick jobs on `target` given the stored model and address: an address needs both, the included model
- * never takes a model name meant for an address, and a runner takes what no model answers.
+ * Who answers quick jobs on `target` given the stored provider, model and address. A stored provider row always
+ * decides, whatever an address beside it says: one Myco offers answers at its own fixed address, and any other value
+ * is a held choice, never a reason to use the address. Otherwise an address needs both it and a model, the included
+ * model never takes a model name meant for an address, and a runner takes what no model answers.
  */
-export function quickJobsRoute(target: CompletionPlatform['target'], stored: { model?: string; base?: string }): QuickJobsRoute {
+export function quickJobsRoute(target: CompletionPlatform['target'], stored: StoredQuickJobs): QuickJobsRoute {
+  if (stored.provider !== undefined) {
+    const provider = quickJobsProvider(stored.provider);
+    return { answeredBy: 'provider', provider, model: provider === null ? null : providerModel(provider, stored.model) };
+  }
   if (stored.base !== undefined && stored.model !== undefined) return { answeredBy: 'address', model: stored.model, base: stored.base };
   return target === 'cloudflare' && stored.base === undefined ? { answeredBy: 'included', model: includedModel(stored.model) } : { answeredBy: 'runner' };
 }
 
-/** The stored model and address, each only where its stored value applies. */
-async function storedRoute(db: RelationalStore, target: CompletionPlatform['target']): Promise<QuickJobsRoute> {
-  const settings = await storedSettings(db, ['single_turn.model', 'single_turn.base_url']);
+/**
+ * The quick-jobs leaves as stored: the provider row whenever one is stored, whatever it holds, and the model and
+ * address only where their stored values apply.
+ */
+export function storedQuickJobs(settings: ReadonlyMap<string, StoredSetting>): StoredQuickJobs {
   const value = (leaf: string): string | undefined => {
     const row = settings.get(leaf);
     return row?.violation === null && typeof row.value === 'string' ? row.value : undefined;
   };
-  return quickJobsRoute(target, { model: value('single_turn.model'), base: value('single_turn.base_url') });
+  const provider = settings.get('single_turn.provider');
+  return {
+    ...(provider === undefined ? {} : { provider: provider.value ?? null }),
+    ...(value('single_turn.model') === undefined ? {} : { model: value('single_turn.model') }),
+    ...(value('single_turn.base_url') === undefined ? {} : { base: value('single_turn.base_url') }),
+  };
 }
 
-/** Who answers quick jobs now, and which answerers this target offers. */
-export async function readQuickJobs(db: RelationalStore, target: CompletionPlatform['target']): Promise<QuickJobs> {
+async function storedRoute(db: RelationalStore, target: CompletionPlatform['target']): Promise<QuickJobsRoute> {
+  return quickJobsRoute(target, storedQuickJobs(await storedSettings(db, QUICK_JOBS_ROUTE_LEAVES)));
+}
+
+/** The words of a key read that failed: the key store could not be read, which holds the choice like any other reason. */
+const unreadableStore = (): QuickJobsProviderKey => 'unknown';
+
+/** Why a chosen bundled provider answers nothing now, or null where its key can answer. */
+async function providerHold(db: RelationalStore, key: SecretWrappingKey, provider: QuickJobsProviderSpec | null): Promise<QuickJobsHold | null> {
+  if (provider === null) return { reason: 'not_offered' };
+  const state = await providerApiKeyState(db, key, provider.slot).catch(unreadableStore);
+  return state === 'ready' ? null : { reason: state, provider: { id: provider.id, label: provider.label } };
+}
+
+/** Who answers quick jobs now, which answerers this target offers, and whether each bundled provider's key can answer. */
+export async function readQuickJobs(db: RelationalStore, key: SecretWrappingKey, target: CompletionPlatform['target']): Promise<QuickJobs> {
   const route = await storedRoute(db, target);
   const offered = QUICK_JOBS_OFFERED[target];
-  if (!offered.includes('included')) return { answeredBy: route.answeredBy, offered };
-  const model = route.answeredBy === 'included' ? route.model : DEFAULT_COMPLETION_MODEL;
-  return { answeredBy: route.answeredBy, offered, included: { model, defaultModel: DEFAULT_COMPLETION_MODEL, models: QUICK_JOBS_MODELS } };
+  const providers = await Promise.all(QUICK_JOBS_PROVIDERS.map(async (spec): Promise<QuickJobsProviderChoice> => ({
+    id: spec.id, label: spec.label, family: spec.family, slot: spec.slot, defaultModel: spec.models[0]!.id, models: spec.models,
+    // A key store that cannot be read costs only this word, never the answer of who answers.
+    key: await providerApiKeyState(db, key, spec.slot).catch(unreadableStore),
+  })));
+  const chosen = route.answeredBy === 'provider' ? route.provider : null;
+  const provider = route.answeredBy === 'provider' && chosen !== null
+    ? { provider: { id: chosen.id, model: route.model!, defaultModel: chosen.models[0]!.id, models: chosen.models } } : {};
+  const hold = route.answeredBy === 'provider' ? await providerHold(db, key, route.provider) : null;
+  const included = offered.includes('included')
+    ? { included: { model: route.answeredBy === 'included' ? route.model : DEFAULT_COMPLETION_MODEL, defaultModel: DEFAULT_COMPLETION_MODEL, models: QUICK_JOBS_MODELS } } : {};
+  return { answeredBy: route.answeredBy, offered, ...included, ...provider, ...(hold === null ? {} : { hold }), providers };
 }
 
-/** The model and optional HTTP endpoint selected by Deployment settings. */
-export async function configuredCompletionProvider(db: RelationalStore, key: SecretWrappingKey, outbound: OutboundFetch, platform: CompletionPlatform): Promise<CompletionProvider | null> {
-  const route = await storedRoute(db, platform.target);
-  if (route.answeredBy === 'runner') return null;
-  if (route.answeredBy === 'included') return platform.bindingProvider?.(route.model) ?? null;
-  const { model, base } = route;
-  const credential = await openCompletionCredential(db, key);
+/** Why quick jobs are held now, or null where they are not; Health's attention list reads it. */
+export async function quickJobsHold(db: RelationalStore, key: SecretWrappingKey, target: CompletionPlatform['target']): Promise<QuickJobsHold | null> {
+  const route = await storedRoute(db, target);
+  return route.answeredBy === 'provider' ? providerHold(db, key, route.provider) : null;
+}
+
+/**
+ * One OpenAI-shaped completion at `<base>/chat/completions`, carrying `credential` to that address and nowhere else, its
+ * output limit named as the answerer takes it.
+ */
+function chatCompletions(outbound: OutboundFetch, base: string, model: string, credential: string | null, outputLimit: CompletionOutputLimit = 'max_tokens'): CompletionProvider {
   const post = providerHttp(outbound, (response, kind) => new CompletionUnavailable(kind, response.status));
   return {
     model,
     complete: (request) => boundedCompletion(async signal => {
-      const response = await post({ url: `${base.replace(/\/$/, '')}/chat/completions`, credential, signal, body: { model, ...completionInput(request) } });
+      const response = await post({ url: `${base.replace(/\/$/, '')}/chat/completions`, credential, signal, body: { model, ...completionInput(request, outputLimit) } });
       try { return await response.json(); } catch { throw new CompletionUnavailable('invalid_response'); }
     }, request.timeoutMs),
   };
+}
+
+/**
+ * The model and endpoint selected by Deployment settings, or `null` where a runner's agent answers. A bundled provider
+ * reads only its own Provider keys slot, and an address only the single-turn slot. A chosen provider that cannot
+ * answer — a provider Myco does not offer, or no API key it takes — is held: decided here, before any call is reserved
+ * or any title claimed, so no request leaves and no runner takes its work. The stored value's kind is judged again at
+ * this boundary, so a subscription token is never sent to a provider's API whatever slot holds it. The answerer
+ * supplies the price; an address's is unknown.
+ */
+export async function configuredCompletionProvider(db: RelationalStore, key: SecretWrappingKey, outbound: OutboundFetch, platform: CompletionPlatform): Promise<QuickJobsCompletion> {
+  const route = await storedRoute(db, platform.target);
+  if (route.answeredBy === 'runner') return null;
+  if (route.answeredBy === 'included') {
+    const included = platform.bindingProvider?.(route.model);
+    return included === undefined ? null : { ...included, price: catalogPrice(QUICK_JOBS_MODELS.find((option) => option.id === route.model)) };
+  }
+  if (route.answeredBy === 'provider') {
+    const held = await providerHold(db, key, route.provider);
+    if (held !== null) return { held };
+    const provider = route.provider!;
+    const model = route.model!;
+    const hold = (reason: QuickJobsProviderKey): QuickJobsHeld => ({ held: { reason: reason as Exclude<QuickJobsProviderKey, 'ready'>, provider: { id: provider.id, label: provider.label } } });
+    let credential: string | null;
+    try { credential = await openProviderCredential(db, key, provider.slot); } catch { return hold('unreadable'); }
+    if (credential === null) return hold('none');
+    const verdict = providerKeyVerdict(provider.slot, credentialKind(credential));
+    if (verdict !== 'ready') return hold(verdict);
+    return { ...chatCompletions(outbound, provider.base, model, credential, provider.outputLimit), price: catalogPrice(provider.models.find((option) => option.id === model)) };
+  }
+  return chatCompletions(outbound, route.base, route.model, await openCompletionCredential(db, key));
 }

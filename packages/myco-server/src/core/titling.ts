@@ -2,7 +2,8 @@ import { isTombstoned } from '../db/sessions/tombstones.js';
 import { projectWorkEnabled } from '../db/settings/admission.js';
 import { beginDirectTitle } from '../db/runs/direct-titles.js';
 import { executeDirectTitle } from './direct-titling.js';
-import { DIRECT_CALLS_PER_MINUTE } from './completion/provider.js';
+import { DIRECT_CALLS_PER_MINUTE, isHeld } from './completion/provider.js';
+import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 /** Session titling admission shared by direct model work and runner work. */
 import {
   TITLING_FRESH_RESERVE_DIVISOR, TITLING_FRESH_WINDOW_MS,
@@ -52,7 +53,9 @@ import { SUMMARY_MAX_CHARS, TITLE_MAX_CHARS, type TitlingMode, type TitlingParam
  */
 type TitlingOutcome =
   | 'already' | 'no_material' | 'harness_unavailable'
-  | 'error' | 'completed' | 'dispatched' | 'queued' | 'capture_pending' | 'ceiling';
+  | 'error' | 'completed' | 'dispatched' | 'queued' | 'capture_pending' | 'ceiling'
+  /** The chosen quick-jobs provider cannot answer now; nothing was claimed or reserved, and the work stays due. */
+  | 'held';
 
 /** A title normalized to one line with no trailing period or ellipsis. */
 export const normalizeTitle = (title:string):string => title.replace(/\s+/g, ' ').trim().replace(/[.…]+$/, '').trim();
@@ -86,6 +89,8 @@ interface TitlingResult {
   runId?: string;
   title?: string;
   summary?: string;
+  /** Why the chosen quick-jobs provider cannot answer, on `held`. */
+  hold?: QuickJobsHold;
 }
 
 const REFUSAL_OUTCOME: Readonly<Record<DispatchRefusal, TitlingOutcome>> = {
@@ -118,7 +123,13 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
   try {
     if (!(await projectWorkEnabled(env.db, projectId))) return skipped('error');
     await assertSessionMaterialReady(env.db, projectId, sessionId);
-    const provider = await env.completionProvider?.() ?? null;
+    const answer = await env.completionProvider?.() ?? null;
+    // A held choice is decided before any call is reserved or any title claimed: nothing leaves, and no runner takes it.
+    if (isHeld(answer)) {
+      emit({ kind: 'session_title_skipped', projectId, sessionId, outcome: 'held', mode });
+      return { outcome: 'held', hold: answer.held };
+    }
+    const provider = answer;
     const prepared = provider === null ? await prepareDispatch(env, TITLING_TASK, projectId) : null;
     if (prepared !== null && !prepared.ok) return skipped(REFUSAL_OUTCOME[prepared.refusal]);
 
@@ -200,6 +211,8 @@ const SESSION_TITLE_BATCH = 20;
  */
 export async function titleReadySessions(env: ServerEnv, now: number): Promise<number> {
   const idleBefore = await sessionQuietBefore(env, now);
+  // A held quick-jobs choice takes nothing: the requests stay due until it can answer.
+  if (isHeld(await env.completionProvider?.() ?? null)) return 0;
   const requests = await takeTitleRequests(env.db, { now, idleBefore }, SESSION_TITLE_BATCH);
   if (requests.length === 0) return 0;
   if (env.origin === undefined && (await env.completionProvider?.() ?? null) === null) throw new Error('Deferred titling requires the Deployment origin to be configured.');
@@ -318,6 +331,8 @@ export async function backfillTitles(env: ServerEnv, now: number, state: PowerSt
     reportWait(env.db, { reason: 'state', until: null }, { state });
     return 0;
   }
+  // A held quick-jobs choice takes nothing: the sessions stay due until it can answer.
+  if (isHeld(direct)) return 0;
   if (direct !== null) return backfillDirectTitles(env, now, policy);
   const interval = intervalWait(policy, await deploymentLastTaskEntryAt(env.db, TITLING_TASK, TITLING_BACKFILL_ACTOR), now);
   if (interval !== null) {

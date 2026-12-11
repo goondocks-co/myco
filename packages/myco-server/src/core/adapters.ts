@@ -275,7 +275,8 @@ export interface JobBudget {
  * one target's binding shape.
  */
 export interface ServerEnv extends ObjectReleaseStore {
-  completionProvider?: () => Promise<import('./completion/provider.js').CompletionProvider | null>;
+  /** Who answers quick jobs now: a model, a held choice, or null where a runner's agent answers. */
+  completionProvider?: () => Promise<import('./completion/provider.js').QuickJobsCompletion>;
   vectors?: VectorStore;
   embeddingProvider?: () => Promise<EmbeddingProvider | null>;
   /** The provider a named embedding choice resolves to on this Deployment, or why it cannot compute vectors here now. */

@@ -1,5 +1,6 @@
 import type { ReleaseStatus } from './use-release-provenance';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 import { ApiError, fetchJson, postJson, SignedOutError } from '../lib/api';
 import { usePaged } from './use-paged';
 import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, SessionOutcome } from '../features/sessions/wire';
@@ -519,7 +520,7 @@ export function useTurnToolCalls(projectId: string, sessionId: string, promptId:
 
 /** What the server answers when asked to title a session now: a run was started, or why none was; each names an outcome in the reader's words. */
 export type TitlingOutcome =
-  | 'completed' | 'ceiling' | 'dispatched' | 'already' | 'no_material' | 'harness_unavailable' | 'error' | 'queued' | 'capture_pending';
+  | 'completed' | 'ceiling' | 'dispatched' | 'already' | 'no_material' | 'harness_unavailable' | 'error' | 'queued' | 'capture_pending' | 'held';
 
 export const TITLING_OUTCOME_TEXT: Record<TitlingOutcome, string> = {
   completed: 'The new title and summary are in',
@@ -531,6 +532,7 @@ export const TITLING_OUTCOME_TEXT: Record<TitlingOutcome, string> = {
   capture_pending: 'Capture is incomplete. Check the session transcript before retrying.',
   harness_unavailable: 'Myco has no way to write titles here yet',
   error: 'The title and summary couldn’t be written. Wait a minute and ask again.',
+  held: 'Quick jobs are held. See Settings › Models.',
 };
 
 /** How long the page keeps watching for a dispatched summary to land: the run's own bound plus the margin its container is held for. */
@@ -542,6 +544,8 @@ export interface TitlingAnswer {
   summary?: string;
   /** The run that will write the title, on `dispatched`. */
   runId?: string;
+  /** Why the chosen quick-jobs provider cannot answer, on `held`. */
+  hold?: QuickJobsHold;
 }
 
 /** Asks the server to title the session now; on an answer, the session's facts are read again. */

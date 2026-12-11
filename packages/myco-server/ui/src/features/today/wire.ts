@@ -2,6 +2,7 @@ import type { RunPayer } from '@goondocks/myco-shared/runner-fleet';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
 import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
+import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 
 /** A machine's reported harness wiring on Health. */
 export interface MachineHarnessHealth {
@@ -125,6 +126,7 @@ export type AttentionItem =
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: Array<{ projectId: string; runId: string; kind: string; item: number; failures: number; error: string; since: number }>; hasMore: boolean }
   | { kind: 'member_naming_failed'; tone: 'warn'; members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
+  | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
   | { kind: 'harness_needs_repair'; tone: 'bad'; machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number }
   | { kind: 'harness_capture_silent'; tone: 'warn'; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
 

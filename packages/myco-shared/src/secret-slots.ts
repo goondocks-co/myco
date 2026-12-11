@@ -10,6 +10,7 @@
  */
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import type { ProviderSlotName } from './provider-slots.js';
+import { QUICK_JOBS_PROVIDERS } from './settings-contract.js';
 import { RUNNER_OWN_SLOTS } from './runner-harnesses.generated.js';
 
 /** A slot a harness's manifest declares as its own (`runner.credential.slot: own`), named after the harness. */
@@ -24,12 +25,19 @@ export interface SecretSlot {
   alsoUsedFor: string | null;
 }
 
+/** A provider slot's uses besides harness runs: search by meaning where `search` says so, and quick jobs by each bundled provider reading it. */
+const providerSlotUses = (name: ProviderSlotName, search: string | null): string | null => {
+  const uses = [search, ...QUICK_JOBS_PROVIDERS.filter((provider) => provider.slot === name).map((provider) => `quick jobs when ${provider.label} answers them`)]
+    .filter((use): use is string => use !== null);
+  return uses.length === 0 ? null : uses.join(', and for ');
+};
+
 /** Every slot, in the order the settings page lists them: the harnesses' own slots follow Anthropic's. */
 export const SECRET_SLOTS: readonly SecretSlot[] = [
-  { name: 'anthropic', label: 'Anthropic', alsoUsedFor: null },
+  { name: 'anthropic', label: 'Anthropic', alsoUsedFor: providerSlotUses('anthropic', null) },
   ...RUNNER_OWN_SLOTS.map((slot): SecretSlot => ({ name: slot.name, label: slot.label, alsoUsedFor: null })),
-  { name: 'openai', label: 'OpenAI', alsoUsedFor: 'search by meaning, when search uses OpenAI' },
-  { name: 'openrouter', label: 'OpenRouter', alsoUsedFor: 'search by meaning, when search uses OpenRouter' },
+  { name: 'openai', label: 'OpenAI', alsoUsedFor: providerSlotUses('openai', 'search by meaning when search uses OpenAI') },
+  { name: 'openrouter', label: 'OpenRouter', alsoUsedFor: providerSlotUses('openrouter', 'search by meaning when search uses OpenRouter') },
   { name: 'single-turn', label: 'Own model address', alsoUsedFor: 'quick jobs sent to your own model address' },
 ];
 
@@ -37,6 +45,10 @@ export const SECRET_SLOT_NAMES: readonly SecretSlotName[] = SECRET_SLOTS.map((sl
 export const secretSlotLabel = (name: SecretSlotName): string => SECRET_SLOTS.find(slot => slot.name === name)!.label;
 
 export const isSecretSlotName = (value: string): value is SecretSlotName => (SECRET_SLOT_NAMES as readonly string[]).includes(value);
+
+/** Whether any agent reading `slot` takes a subscription token there; only then can a stored key be one. */
+export const slotTakesSubscription = (slot: SecretSlotName): boolean =>
+  harnessesReading(slot).some((harness) => HARNESS_CREDENTIALS[harness]?.accepts?.includes('subscription') === true);
 
 /** The harnesses whose Deployment-dispatched runs read `slot`, by id. */
 export function harnessesReading(slot: SecretSlotName): string[] {

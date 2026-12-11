@@ -20,12 +20,12 @@ import {
   taskOverridesMetadata,
   type SettingsRefusal,
   RETIRED_LEAVES,
-  QUICK_JOBS_ADDRESS_LEAVES,
+  QUICK_JOBS_CHOICE_LEAVES,
 } from '../core/settings.js';
 import { effectiveSettings, embeddingChoices, retiredAnswer } from '../core/settings-policies.js';
 import { readQuietPolicy } from '../db/learning/quiet-policy.js';
 import { EMBEDDING_SELECTION_LEAVES } from '../core/embedding/policy.js';
-import { DEPLOYMENT_TARGETS, type EffectiveSetting, type EmbeddingChoices, type IdleCloseDeadlines, type QuickJobs } from '@goondocks/myco-shared/settings-contract';
+import { DEPLOYMENT_TARGETS, type EffectiveSetting, type EmbeddingChoices, type IdleCloseDeadlines, type QuickJobs, type QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import { readQuickJobs } from '../core/completion/configured-provider.js';
 import { isReasoningTier, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { OUTCOME_TASKS, TASK_TIERS, TASK_WORDS, type RetainedTask } from '../core/task-catalogue.js';
@@ -189,7 +189,7 @@ async function deploymentSettings(env: ServerEnv, redacted: boolean): Promise<{ 
     emit({ kind: 'embedding_choices_unreadable', error_class: classify(error) });
     return null;
   });
-  const quickJobs = await readQuickJobs(read.db, env.platform.name);
+  const quickJobs = await readQuickJobs(read.db, env.wrappingKey, env.platform.name);
   if (!redacted) return { leaves, taskTiers, embedding, quickJobs };
   const redact = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_key, v: unknown) => (typeof v === 'string' ? withoutUrlSecrets(v) : v)) as T;
   return redact({ leaves, taskTiers, embedding, quickJobs });
@@ -403,19 +403,38 @@ export const handleResetSetting = settingRevisionRoute(ctx => ctx.params.leaf, a
   return result.applied ? ok({ applied: true }) : refused(result.refusal);
 });
 
-const QUICK_JOBS_REVISIONS = `an object of both quick-jobs address revisions, such as {${QUICK_JOBS_ADDRESS_LEAVES.map(leaf => `"${leaf}":0`).join(',')}}`;
+const QUICK_JOBS_REVISIONS = `an object of every quick-jobs revision, such as {${QUICK_JOBS_CHOICE_LEAVES.map(leaf => `"${leaf}":0`).join(',')}}`;
 
 function expectedQuickJobsRevisions(text: string): Record<string, number> | null {
   let revisions: unknown;
   try { revisions = JSON.parse(text); } catch { return null; }
   const expected = record(revisions);
-  return expected === null || QUICK_JOBS_ADDRESS_LEAVES.some(leaf => !Number.isSafeInteger(expected[leaf]) || Number(expected[leaf]) < 0)
+  return expected === null || QUICK_JOBS_CHOICE_LEAVES.some(leaf => !Number.isSafeInteger(expected[leaf]) || Number(expected[leaf]) < 0)
     ? null : expected as Record<string, number>;
 }
 
-/** `DELETE /api/quick-jobs/address`: remove the quick-jobs address and its model in one write; this server's own answerer takes quick jobs. */
-export const handleClearQuickJobsAddress = withRevision(QUICK_JOBS_ADDRESS_LEAVES[0], expectedQuickJobsRevisions, async (env, ctx, revisions) => {
-  const result = await writerFor(env).clearQuickJobsAddress(ctx.member.id, ctx.now, revisions);
+/** A quick-jobs choice as its body names it, or null where the body names none. */
+function quickJobsChoice(body: Record<string, unknown>): QuickJobsChoiceBody | null {
+  const keys = Object.keys(body);
+  if (keys.length !== 1) return null;
+  if ('provider' in body) return body.provider === null || typeof body.provider === 'string' ? { provider: body.provider } as QuickJobsChoiceBody : null;
+  const address = record(body.address);
+  return address !== null && typeof address.base_url === 'string' && typeof address.model === 'string'
+    ? { address: { base_url: address.base_url, model: address.model } } : null;
+}
+
+/**
+ * `PUT /api/quick-jobs/answerer`: choose who answers quick jobs in one write, checked against every quick-jobs leaf's
+ * revision. `{ provider: "<id>" }` stores a bundled provider; `{ address: { base_url, model } }` stores an address and
+ * its model; `{ provider: null }` returns quick jobs to this server's own answerer. Each removes what the others store.
+ */
+export const handleChooseQuickJobs = withRevision(QUICK_JOBS_CHOICE_LEAVES[0], expectedQuickJobsRevisions, async (env, ctx, revisions) => {
+  const body = await readJsonObject(ctx.request);
+  const choice = body === null ? null : quickJobsChoice(body);
+  if (choice === null) {
+    return malformed(QUICK_JOBS_CHOICE_LEAVES[0], 'body must carry a provider id, an address with its model, or a provider of null for this server\'s own answerer');
+  }
+  const result = await writerFor(env).chooseQuickJobs(choice, ctx.member.id, ctx.now, revisions);
   return result.applied ? ok({ applied: true }) : refused(result.refusal);
 }, QUICK_JOBS_REVISIONS);
 

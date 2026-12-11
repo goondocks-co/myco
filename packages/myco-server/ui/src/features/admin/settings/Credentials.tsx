@@ -9,6 +9,7 @@ import { permissionOf, useMe } from '../../../hooks/use-me';
 import { settingsRefusalText, useSettingsActions } from '../../../hooks/use-settings';
 import type { AgentPayersAnswer } from '../../../hooks/use-fleet';
 import { harnessLabel } from '../../../lib/harness';
+import { quickJobsHoldWords } from '../../../lib/quick-jobs-hold';
 import { useMemberNames } from '../members';
 import { ConnectionRow } from './ConnectionRow';
 import { KeyDialog, keyLabel } from './KeyDialog';
@@ -50,15 +51,26 @@ export function keyUsedBy(name: string, uses: KeyUses): string[] {
     : uses.embedding.providers.find((provider) => provider.id === uses.embedding!.selection!.provider) ?? null;
   return [
     ...runners,
-    ...(name === 'single-turn' && uses.quickJobs?.answeredBy === 'address' ? ['quick jobs'] : []),
+    ...((name === 'single-turn' && uses.quickJobs?.answeredBy === 'address')
+      || (uses.quickJobs?.answeredBy === 'provider' && uses.quickJobs.hold === undefined
+        && uses.quickJobs.providers.find((provider) => provider.id === uses.quickJobs!.provider?.id)?.slot === name)
+      ? ['quick jobs'] : []),
     ...(searchProvider?.credential === name ? ['search by meaning'] : []),
   ];
 }
 
+/** Why quick jobs, which chose this key's provider, cannot use the key stored here; null where they can or chose none. */
+export function quickJobsHeldOn(name: string, quickJobs: QuickJobs | null): string | null {
+  const hold = quickJobs?.answeredBy === 'provider' ? quickJobs.hold : undefined;
+  if (hold === undefined || hold.reason === 'not_offered') return null;
+  return quickJobs!.providers.find((provider) => provider.id === hold.provider.id)?.slot === name ? quickJobsHoldWords(hold).reason : null;
+}
+
 /** Where a stored key stands: its masked form, who saved it when, and whether anything uses it now. */
-function keyStatus(secret: SecretRow, usedBy: readonly string[]): { words: string; tone: 'ok' | 'bad' | 'neutral' } {
+function keyStatus(secret: SecretRow, usedBy: readonly string[], held: string | null): { words: string; tone: 'ok' | 'bad' | 'neutral' } {
   if (!secret.readable) return { words: 'Enter it again', tone: 'bad' };
-  return usedBy.length > 0 ? { words: 'In use', tone: 'ok' } : { words: 'Not in use', tone: 'neutral' };
+  if (usedBy.length > 0) return { words: 'In use', tone: 'ok' };
+  return held === null ? { words: 'Not in use', tone: 'neutral' } : { words: 'Can’t be used', tone: 'bad' };
 }
 
 /**
@@ -78,11 +90,12 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
     <>
       {stored.map((secret) => {
         const usedBy = keyUsedBy(secret.name, uses);
+        const held = quickJobsHeldOn(secret.name, uses.quickJobs);
         const agents = harnessesReading(secret.name as SecretSlotName);
         const failure = uses.payers.find(entry => agents.includes(entry.agent) && entry.storedFailure !== undefined)?.storedFailure;
         const fallback = uses.payers.flatMap(entry => entry.fallbacks ?? []).find(notice => notice.slot === secret.name);
         const status = failure === 'out_of_credit' ? { words: 'Out of credit', tone: 'neutral' as const }
-          : failure === 'invalid_key' ? { words: 'Rejected', tone: 'bad' as const } : keyStatus(secret, usedBy);
+          : failure === 'invalid_key' ? { words: 'Rejected', tone: 'bad' as const } : keyStatus(secret, usedBy, held);
         const who = nameOf(secret.updatedBy);
         const saved = secret.updatedAt === null ? 'saved' : `saved ${who === null ? '' : `by ${who} `}${agoWords(secret.updatedAt, now)}`;
         const kind = keyKindWords(secret.name, secret.kind);
@@ -98,6 +111,7 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
               {kind !== null && <p data-key-kind={secret.kind}>{kind}</p>}
               {fallback !== undefined && <p>Since {runnerFallbackSince(fallback.since)}. {runnerFallbackWords(fallback.reason, fallback.slot)}</p>}
               {usedBy.length > 0 && <p>{`${fallback === undefined ? 'Used' : 'Chosen'} by ${usedBy.join(', ')}.`}</p>}
+              {held !== null && <p data-quick-jobs-held="">{`Chosen by quick jobs, which can’t use it. ${held}`}</p>}
             </>}
             actions={allowed && <>
               <Button size="sm" onClick={() => setReplacing(secret.name)}>Replace</Button>

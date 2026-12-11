@@ -14,6 +14,7 @@ import { singleTurnMaterial } from '@myco-server-worker/content/single-turn-mate
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
+import { configuredCompletionProvider } from '@myco-server-worker/core/completion/configured-provider.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import {
   cleanSummary,
@@ -331,12 +332,43 @@ describe('titleSession on an owner\'s ask', () => {
 });
 
 
+describe('a held quick-jobs choice', () => {
+  it('sends nothing, reserves and claims nothing, tells an owner why, and titles the session once the key can answer', async () => {
+    const h = harness({ bound: false });
+    const sent: string[] = [];
+    const pending: Promise<void>[] = [];
+    h.env.completionProvider = () => configuredCompletionProvider(h.env.db, h.env.wrappingKey, async (url) => {
+      sent.push(String(url));
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ title: 'Held then titled', summary: 'Titled once the key could answer.' }) } }], usage: null });
+    }, { target: 'cloudflare' });
+    h.env.afterResponse = (work) => { pending.push(work()); };
+    h.setting('single_turn.provider', 'anthropic');
+    h.session('held');
+    h.prompt('held', 'opening', 'Read docs/task.md and do it.', NOW - 8000);
+    const anthropic = { id: 'anthropic', label: 'Anthropic' };
+    try {
+      expect(await h.ask('held')).toEqual({ outcome: 'held', hold: { reason: 'none', provider: anthropic } });
+      await seedAnthropic(h, OAT);
+      expect(await h.ask('held')).toEqual({ outcome: 'held', hold: { reason: 'subscription', provider: anthropic } });
+      expect((await h.title('held')).outcome).toBe('held');
+      expect(await backfillTitles(h.env, NOW + OWNER_TITLING_WINDOW_MS, 'active')).toBe(0);
+      expect({ sent, runs: h.runRows(), session: h.row('held') }).toEqual({ sent: [], runs: [], session: untouched });
+
+      await seedAnthropic(h);
+      expect((await h.title('held', NOW + 1)).outcome).toBe('dispatched');
+      await Promise.all(pending);
+      expect(sent).toEqual(['https://api.anthropic.com/v1/chat/completions']);
+      expect(h.row('held')).toMatchObject({ title: 'Held then titled' });
+    } finally { h.sqlite.close(); }
+  });
+});
+
 describe('direct session titles', () => {
   const answer = { title: 'Shipped bounded session titles', summary: 'Built direct session titling. Verified title and summary persistence.' };
   function direct(complete: CompletionProvider['complete'], opening = 'Read docs/task.md and do it.') {
     const h = harness({ bound: false });
     const pending: Promise<void>[] = [];
-    h.env.completionProvider = async () => ({ model: '@cf/openai/gpt-oss-20b', complete });
+    h.env.completionProvider = async () => ({ model: '@cf/openai/gpt-oss-20b', price: { input: 0.2, output: 0.3 }, complete });
     h.env.afterResponse = work => { pending.push(work()); };
     h.session('direct');
     h.prompt('direct', 'opening', opening, NOW - 8000);

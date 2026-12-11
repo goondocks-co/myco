@@ -14,6 +14,7 @@ import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
+import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import type { MachineHarnessHealth, AttentionItem, AttentionKind, CaptureRow, HeldState, OutcomeKind, TodaySession, TodaySpore, UncapturedReason, UncapturedRootItem, WorkRun } from './wire';
 import { agoWords, clockWords, dayWords } from '@goondocks/myco-shared/time-words';
 
@@ -319,6 +320,14 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action: null,
       };
     }
+    case 'quick_jobs_held': {
+      const words = quickJobsHoldWords(item.hold);
+      return {
+        title: 'Quick jobs are held',
+        detail: `${words.reason} Until it’s fixed, session titles and summaries wait and nothing is sent. ${words.fix}`,
+        action: { label: words.action, to: words.to },
+      };
+    }
     case 'schema_mismatch':
       return {
         title: 'The server and its database disagree',
@@ -409,6 +418,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   member_naming_failed: 'member names',
   run_body_stuck: 'saved run text',
   schema_mismatch: 'the database',
+  quick_jobs_held: 'quick jobs',
   harness_needs_repair: 'installed agents',
   harness_capture_silent: 'agent capture',
 };

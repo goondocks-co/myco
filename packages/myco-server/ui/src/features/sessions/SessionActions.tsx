@@ -11,6 +11,7 @@ import {
   type SessionCounts, type SessionRow,
 } from '../../hooks/use-sessions';
 import { sessionHeadingText } from '../../lib/session-text';
+import { quickJobsHoldText } from '../../lib/quick-jobs-hold';
 import { runPath } from '../../routes/nav';
 import { agentName, count } from './words';
 
@@ -75,7 +76,7 @@ export function SessionActions({ projectId, session, counts, visibility, onDelet
         confirmLabel="Write a new title and summary"
         tone="primary"
         pending={retitle.pending}
-        error={retitle.failed ? TITLING_OUTCOME_TEXT.error : null}
+        error={retitle.failure}
         onConfirm={() => retitle.ask(() => setConfirming(null))}
       />
 
@@ -147,13 +148,17 @@ function useRetitle(projectId: string, session: SessionRow) {
   const note = landed ? 'The new title and summary are in'
     : asked !== null && runStatus === 'failed' ? TITLING_OUTCOME_TEXT.error
     : asked !== null && (expired || (runStatus !== null && isTerminal(runStatus))) ? TITLING_OUTCOME_TEXT.error
+    : outcome === 'held' && titling.data?.hold !== undefined ? quickJobsHoldText(titling.data.hold)
     : outcome !== undefined ? TITLING_OUTCOME_TEXT[outcome] : null;
+  // A held choice says why and where to fix it; asking again changes nothing until then.
+  const failure = titling.data?.outcome === 'held' ? note
+    : titling.isError || titling.data?.outcome === 'error' || titling.data?.outcome === 'ceiling' ? TITLING_OUTCOME_TEXT.error : null;
   return {
     note,
     runHref: asked !== null && !landed ? runPath(projectId, asked.runId) : null,
     busy: titling.isPending || watching,
     pending: titling.isPending,
-    failed: titling.isError || titling.data?.outcome === 'error' || titling.data?.outcome === 'ceiling',
+    failure,
     reset: () => titling.reset(),
     ask: (done: () => void) => {
       if (titling.isPending) return;
@@ -163,7 +168,7 @@ function useRetitle(projectId: string, session: SessionRow) {
           if ((answer.outcome === 'dispatched' || answer.outcome === 'queued') && answer.runId !== undefined) {
             setAsked({ runId: answer.runId, title: session.title, summary: session.summary, at: Date.now() });
           }
-          if (answer.outcome !== 'error' && answer.outcome !== 'ceiling') done();
+          if (answer.outcome !== 'error' && answer.outcome !== 'ceiling' && answer.outcome !== 'held') done();
         },
       });
     },

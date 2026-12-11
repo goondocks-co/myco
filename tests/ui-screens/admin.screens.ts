@@ -15,8 +15,11 @@
  * id reaches the page's text, that axe-core finds nothing serious or critical,
  * and that the page made no failed request.
  */
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import type { SettingsAnswer } from '../../packages/myco-server/ui/src/features/admin/settings/wire.ts';
+import type { SecretsAnswer, SettingsAnswer } from '../../packages/myco-server/ui/src/features/admin/settings/wire.ts';
+import { SECRET_SLOTS } from '../../packages/myco-shared/src/secret-slots.ts';
+import { QUICK_JOBS_PROVIDERS } from '../../packages/myco-shared/src/settings-contract.ts';
 import { INVITE_CONTROLS } from '../../packages/myco-shared/src/member-protocol.ts';
 import {
   expectAxeClean, expectFits, expectNoRawIds, expectQuiet, openPage, shoot, SHOT_MATRIX, type ViewportName,
@@ -299,6 +302,40 @@ test.describe('admin pages, as the owner', () => {
         }
         expectQuiet(watch);
         await shoot(page, `admin-${name}`, viewport, mode);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test.describe('quick jobs answered by a bundled provider, as the owner', () => {
+  const anthropic = QUICK_JOBS_PROVIDERS.find((provider) => provider.id === 'anthropic')!;
+  /** A self-hosted server's settings with Anthropic chosen to answer quick jobs and its API key stored. */
+  const SETTINGS = JSON.parse(readFileSync(new URL('../fixtures/ui-screens/settings-quick-jobs-anthropic.json', import.meta.url), 'utf8')) as SettingsAnswer;
+  /** The keys this server stores: an Anthropic API key only. */
+  const SECRETS: SecretsAnswer = { secrets: SECRET_SLOTS.map(({ name }) => ({ name, configured: name === anthropic.slot, readable: true,
+    maskedValue: name === anthropic.slot ? 'sk-ant-a…7Qx2' : null, kind: name === anthropic.slot ? 'api-key' : null, updatedAt: null, updatedBy: null })) };
+
+  for (const { viewport, mode } of SHOT_MATRIX.filter((shot) => shot.viewport === 'desktop')) {
+    test(`quick jobs by Anthropic admin ${viewport} ${mode}`, async ({ browser }) => {
+      const { context, page, watch } = await openPage(browser, { path: '/settings/models', viewport, mode, cookie: screensEnv('ownerCookie'), routes: async (stubbed) => {
+        await stubbed.route('**/api/settings', (route) => route.fulfill({ json: SETTINGS }));
+        await stubbed.route('**/api/secrets', (route) => route.fulfill({ json: SECRETS }));
+      } });
+      try {
+        const section = page.locator('section#single-turn');
+        await expect(section.locator('#quick-jobs-answerer')).toContainText(anthropic.label);
+        await expect(section.locator('[data-quick-jobs-help]')).toHaveText('Anthropic’s Claude answers. Billed to your Anthropic API key. It needs that key, stored under Provider keys.');
+        await expect(section.locator('#quick-jobs-model')).toContainText(anthropic.models[0]!.id);
+        await expect(section.locator('[data-setting-status="quick-jobs-provider-key"]')).toHaveText('Stored · sk-ant-a…7Qx2');
+        await expect(section.getByRole('button', { name: 'Replace key' })).toBeVisible();
+        await page.waitForLoadState('networkidle');
+        await expectFits(page, viewport);
+        await expectNoRawIds(page);
+        await expectAxeClean(page);
+        expectQuiet(watch);
+        await shoot(page, 'admin-quick-jobs-anthropic', viewport, mode);
       } finally {
         await context.close();
       }

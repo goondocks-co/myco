@@ -60,3 +60,9 @@ export function formatBytes(bytes: number): string {
   while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
   return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
+
+/** A price in US dollars, with at least two decimals and every further one it was published with: $0.10, $0.293. */
+export function formatUsd(amount: number): string {
+  const published = (String(amount).split('.')[1] ?? '').length;
+  return `$${amount.toFixed(Math.max(2, published))}`;
+}
