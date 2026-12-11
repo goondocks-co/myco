@@ -16,7 +16,7 @@
  * A view over the registry: nothing here resolves an op or dispatches a call.
  * Fails closed: a (tool, op) not listed does not exist on this surface.
  */
-import { NO_OP, PROJECT_PIVOT, type ServedTool } from '../core/tool-catalogue.js';
+import { isWriteOp, NO_OP, PROJECT_PIVOT, type AnyTool, type ServedTool } from '../core/tool-catalogue.js';
 import { TOOL_DEFINITIONS, type ToolDefinition } from './definitions.js';
 
 /** The op key of a tool without an op concept; the registry resolves such a tool to the same key. */
@@ -53,7 +53,9 @@ export const EXTERNAL_PROJECT_DESCRIPTION = 'The Project this access key reads a
  * could have avoided. The narrowing is presentation: `callTool` judges every
  * call by the allowlist whatever schema the caller read. One narrowing serves
  * the external surface and the run surface (`run-surface.ts`), which passes the
- * run-only definitions beside the catalogued ones.
+ * run-only definitions beside the catalogued ones. The read-only and destructive
+ * hints are narrowed with the ops: a client that calls only read-only tools
+ * would otherwise skip a tool whose writes this surface never offered.
  */
 export function narrowDefinitions(
   definitions: readonly ToolDefinition[],
@@ -66,7 +68,9 @@ export function narrowDefinitions(
     const op = properties.op;
     if (!ops.has(ANY_OP) && op !== undefined && Array.isArray(op.enum)) properties.op = { ...op, enum: op.enum.filter((v) => typeof v === 'string' && ops.has(v)) };
     if (properties[PROJECT_PIVOT] !== undefined) properties[PROJECT_PIVOT] = { ...properties[PROJECT_PIVOT], description: projectIdDescription };
-    return { ...d, inputSchema: { ...d.inputSchema, properties } };
+    // The hints describe the ops this surface answers: a tool left with reads only says it is read-only.
+    const readsOnly = d.annotations !== undefined && ![...ops].some((name) => isWriteOp(d.name as AnyTool, name));
+    return { ...d, ...(readsOnly ? { annotations: { ...d.annotations!, readOnlyHint: true, destructiveHint: false } } : {}), inputSchema: { ...d.inputSchema, properties } };
   });
 }
 
