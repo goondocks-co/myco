@@ -786,7 +786,8 @@ async function runSetup(options: Parameters<typeof sqliteEnv>[0] = {}) {
  * as a tool that does not exist rather than as a Project it may not see.
  */
 describe('POST /mcp addressed by git remote', () => {
-  const REMOTE = 'git@github.com:goondocks/myco.git';
+  const REMOTE = 'git@github.com:Goondocks/Myco.git';
+  const SSH_ON_443 = 'ssh://git@ssh.github.com:443/goondocks/myco.git';
   const NAME = 'github.com/goondocks/myco';
 
   it('binds the remote at session start and then resolves a member read by it', async () => {
@@ -798,8 +799,8 @@ describe('POST /mcp addressed by git remote', () => {
     expect(bind.status).toBe(200);
     expect(sqlite.query(`SELECT remote, project_id AS p FROM project_remotes`).all()).toEqual([{ remote: NAME, p: 'proj_1' }]);
 
-    // The same Project, named the way a checkout knows it.
-    expect((await call(t1.token, 'myco_sessions', { project: REMOTE })).result).toEqual({ sessions: [], cursor: null });
+    for (const project of [REMOTE, SSH_ON_443])
+      expect((await call(t1.token, 'myco_sessions', { project })).result).toEqual({ sessions: [], cursor: null });
     // A remote no Project has claimed is absent, never someone else's Project.
     expect((await call(t1.token, 'myco_sessions', { project: 'git@github.com:someone/else.git' })).result)
       .toEqual({ ok: false, error: 'Project not found' });
@@ -835,7 +836,7 @@ describe('POST /mcp addressed by git remote', () => {
     sqlite.query(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_other', 'proj_other', 0)`).run();
     sqlite.query(`INSERT INTO project_remotes (remote, project_id, first_seen_at) VALUES ('github.com/goondocks/other', 'proj_other', 0)`).run();
 
-    expect((await callAs(grant.key, 'myco_spores', { op: 'list', project: REMOTE })).error).toBeUndefined();
+    expect((await callAs(grant.key, 'myco_spores', { op: 'list', project: SSH_ON_443 })).error).toBeUndefined();
     expect((await callAs(grant.key, 'myco_spores', { op: 'list', project: 'git@github.com:goondocks/other.git' })).error.data.code).toBe('unknown_tool');
   });
 

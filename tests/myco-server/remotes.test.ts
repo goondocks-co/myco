@@ -4,6 +4,11 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { projectForRemote, recordProjectRemote } from '@myco-server-worker/core/remotes.js';
 import { MAX_REMOTE_CHARS, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
+import { backupSnapshot } from '@myco-server-worker/core/backup.js';
+import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
+import { NEXT_PROJECT_REMOTE_NAMES } from '@myco-server-worker/db/schema-vNEXT-project-remote-names.js';
+import { memoryBlobStore } from './helpers/fixtures.js';
+import { restoreArtifact } from './helpers/restore-artifact.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 
 describe('normalizeRemote', () => {
@@ -24,7 +29,7 @@ describe('normalizeRemote', () => {
     expect(forms.map(normalizeRemote)).toEqual(forms.map(() => 'github.com/goondocks/myco'));
   });
 
-  it('keeps path case, so two repositories differing only in case stay two', () => {
+  it('keeps path case in the member protocol', () => {
     expect(normalizeRemote('git@github.com:goondocks/Myco.git')).toBe('github.com/goondocks/Myco');
     expect(normalizeRemote('git@github.com:goondocks/myco.git')).toBe('github.com/goondocks/myco');
   });
@@ -129,4 +134,41 @@ describe('binding a remote to a Project', () => {
     expect(sqlite.query(`SELECT remote, project_id AS p FROM project_remotes ORDER BY remote`).all())
       .toEqual([{ remote: 'github.com/goondocks/myco', p: A }, { remote: 'gitlab.com/goondocks/myco', p: B }]);
   });
+});
+
+it('carries existing remote bindings through schema upgrade and portable restore', async () => {
+  using before = schemaSqlite({ through: NEXT_PROJECT_REMOTE_NAMES - 1 });
+  using restored = schemaSqlite();
+  const db = sqliteRelationalStore(before);
+  const destination = sqliteRelationalStore(restored);
+  before.run(`INSERT INTO projects(project_id,name,created_at) VALUES ('engine','Engine',1),('duplicate','Duplicate',2)`);
+  before.run(`INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at)
+    VALUES ('duplicate','retained','token',1,2)`);
+  for (const [remote, project] of [
+    ['ssh.github.com/Acme/Engine', 'engine'],
+    ['github.com/Acme/Tools', 'duplicate'],
+    ['github.com/acme/tools', 'engine'],
+    ['gitlab.example/Acme/Tools', 'duplicate'],
+  ] as const) before.run('INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES (?,?,12,?)', [remote, project, 'binder']);
+
+  const blobs = memoryBlobStore();
+  const snapshot = await backupSnapshot(db, blobs, { producer: 'test', now: 12 });
+  for (const step of SCHEMA_STEPS.filter(step => step.version >= NEXT_PROJECT_REMOTE_NAMES))
+    await db.batch(step.statements.map(sql => db.prepare(sql)));
+  const bindings = (sqlite: Database) => sqlite.query('SELECT remote,project_id,first_seen_at,bound_by FROM project_remotes ORDER BY remote').all();
+  const expected = [
+    ['github.com/Acme/Tools', 'duplicate'], ['github.com/acme/engine', 'engine'],
+    ['github.com/acme/tools', 'engine'], ['gitlab.example/Acme/Tools', 'duplicate'],
+  ].map(([remote, project_id]) => ({ remote, project_id, first_seen_at: 12, bound_by: 'binder' }));
+  expect(bindings(before)).toEqual(expected);
+  expect(before.query('SELECT project_id FROM projects ORDER BY project_id').all()).toEqual([{ project_id: 'duplicate' }, { project_id: 'engine' }]);
+  expect(before.query('SELECT project_id,session_id FROM sessions').all()).toEqual([{ project_id: 'duplicate', session_id: 'retained' }]);
+  for (const remote of ['github.com/Acme/Engine', 'ssh.github.com/acme/engine', 'github.com/Acme/Tools'])
+    expect(await projectForRemote(db, remote)).toBe('engine');
+  expect(await projectForRemote(db, 'gitlab.example/acme/tools')).toBeNull();
+
+  const restore = () => restoreArtifact(destination, { authorization: { kind: 'recovery' }, text: new TextDecoder().decode(snapshot.bytes), allowForeignLineage: true, blobs });
+  expect((await restore()).tables.project_remotes).toEqual({ rows: 4, inserted: 4 });
+  expect(bindings(restored)).toEqual(expected);
+  expect((await restore()).tables.project_remotes).toEqual({ rows: 4, inserted: 0 });
 });

@@ -11,7 +11,7 @@ export const uncaptured: ParityScenario = {
   name: 'auto-join: a repository joins one project for every clone, and a member reads and connects only their own',
   async run(target: ParityTarget) {
     const now = Date.now();
-    const remote = `https://github.com/parity/auto-join-${now}`;
+    const remote = `https://github.com/Parity/Auto-Join-${now}`;
     const keyOf = (n: number) => `${now.toString(16)}${n}`.padEnd(16, '0').slice(0, 16);
     const owner = { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' };
     const machine = async (headers: Record<string, string>, path: string, body: unknown) => {
@@ -30,7 +30,7 @@ export const uncaptured: ParityScenario = {
       const first = await machine(mineHeaders, '/members/projects/resolve', { rootKey: keyOf(1), label: `auto-join-${now}`, remote });
       expect(first).toMatchObject({ persisted: true, created: true });
       created = String(first.projectId);
-      expect(await machine(mineHeaders, '/members/projects/resolve', { rootKey: keyOf(2), label: 'clone', remote: `git@github.com:parity/auto-join-${now}.git` }))
+      expect(await machine(mineHeaders, '/members/projects/resolve', { rootKey: keyOf(2), label: 'clone', remote: `ssh://git@ssh.github.com:443/parity/auto-join-${now}.git` }))
         .toEqual({ persisted: true, projectId: created, name: `auto-join-${now}`, created: false });
 
       // Another member, whose machine reports a repository of its own.

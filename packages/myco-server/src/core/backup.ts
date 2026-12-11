@@ -1,3 +1,5 @@
+import { carriedProjectRemoteNames, heldProjectRemoteCount, restoreProjectRemote } from '../db/storage/project-remote-restore.js';
+import { NEXT_PROJECT_REMOTE_NAMES } from '../db/schema-vNEXT-project-remote-names.js';
 import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
 import {
   EXCLUDED_TABLES, EXPORT_ORDER, RETIRED_FORMAT_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES, TABLE_DECLARATIONS,
@@ -540,6 +542,7 @@ interface PreparedRestore {
   ordinal: WeakMap<Row, number>;
   /** Rows each table holds in the artifact, before any row is left out here. */
   artifactRows: Map<string, number>;
+  projectRemoteNames: ReadonlyMap<string, string>;
   admitted: ReturnType<typeof restoreRows>;
   ownership: Row | undefined;
   ownerAudit: Row | undefined;
@@ -648,7 +651,9 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   const sourceRevision = provenance.reduce((max, row) => Math.max(max,
     ...['revision','raw_revision','cutoff_revision'].map((key) => typeof row[key] === 'number' ? row[key] as number : 0)), 0);
   if (!Number.isSafeInteger(sourceRevision) || sourceRevision < 0) throw new BackupApplyError('raw_claims', 'invalid raw provenance revision');
-  return { db, header, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
+  const projectRemoteNames = carriedProjectRemoteNames(header.schemaVersion < NEXT_PROJECT_REMOTE_NAMES
+    ? byTable.get('project_remotes') ?? [] : []);
+  return { db, header, projectRemoteNames, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
     documents, documentContent, planned, provenance, sourceRevision, initial };
 }
 
@@ -931,6 +936,8 @@ async function heldByKeyAll(context: TablePassContext, table: string, rows: read
  * agrees, since another writer may take the id the artifact's row carries.
  */
 async function heldByKey(context: TablePassContext, table: string, rows: readonly Row[]): Promise<number> {
+  if (table === 'project_remotes' && context.prepared.projectRemoteNames.size > 0)
+    return heldProjectRemoteCount(context.db, rows, context.prepared.projectRemoteNames);
   let keys = context.keys.get(table);
   if (keys === undefined) {
     keys = table === 'archive_bundles' ? ['project_id', 'archive_key'] : await restoreTableKey(context.db, table);
@@ -1247,6 +1254,10 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
       if (table === 'member_role_audit') return restoreAuthorityReceipt(table, row,
         prepared.byTable.get('members')?.find(member => member.id === row.member_id));
       if (restoreOwned !== undefined) return restoreOwned(row, decided);
+      if (table === 'project_remotes' && typeof row.remote === 'string') {
+        const canonical = prepared.projectRemoteNames.get(row.remote);
+        if (canonical !== undefined) return restoreProjectRemote(row, row.remote, canonical);
+      }
       return ordered ? restoredOrderedRow(owner, row) : restoredRow(table, row);
     }));
     if (table === 'agent_runs') statements.push(...retirementMarks(prepared, chunk).flatMap(restoreRunRetirement));

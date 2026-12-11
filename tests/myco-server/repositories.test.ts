@@ -216,7 +216,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect((await r.passes()).connected).toEqual([]);
     for (const projectId of ['proj_other', 'proj_elsewhere']) expect(await r.connection(projectId)).toBeNull();
     // An administrator's machine joining from a readable repository's remote creates its Project connected.
-    const joined = await r.join('fork', 'https://github.com/operat0r-org/source.git');
+    const joined = await r.join('fork', 'ssh://git@ssh.github.com:443/Operat0r-Org/Source.git');
     expect(await r.connection(joined)).toMatchObject({ url: 'https://github.com/operat0r-org/source', updatedBy: 'myco:remote' });
     for (const [method, path] of [['POST', '/api/github-app/connect'], ['GET', '/api/projects/proj_other/repository/remote'], ['POST', '/api/projects/proj_other/repository/remote'], ['GET', '/api/github-app/remote-projects']]) {
       expect(await r.asMember(method!, path!)).toBe(403);
@@ -225,7 +225,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
 
   it('never connects by itself a Project a member who is not an administrator joined, lists it for an administrator to connect, and stops connecting for a demoted administrator', async () => {
     const r = rig();
-    const PRIVATE = { id: 4400001, full_name: 'example/private', default_branch: 'trunk', private: true };
+    const PRIVATE = { id: 4400001, full_name: 'Example/Private', default_branch: 'trunk', private: true };
     r.github.repositories.get(OPERATOR.installationId)!.push(PRIVATE);
     await r.project('proj_member', 'member-source', 'github.com/example/source', MEMBER_PRINCIPAL.id);
     // An administrator's remote GitHub cannot read beside it changes neither: the member's remote still connects nothing and is still listed.
@@ -246,7 +246,8 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect((await r.call('GET', `/api/github-app/remote-projects?after=${encodeURIComponent(listed[0]!.remote)}`)).body).toEqual({ next: null, remotes: listed.slice(1) });
     // An administrator's Connect saves it as that administrator's choice.
     const connected = await r.call('POST', '/api/projects/proj_unknown/repository/remote', {});
-    expect(connected.body).toMatchObject({ match: { state: 'readable', fullName: 'example/private' }, repository: { url: 'https://github.com/example/private', branch: 'trunk', updatedBy: PRINCIPAL.id } });
+    expect(connected.body).toMatchObject({ match: { state: 'readable', fullName: PRIVATE.full_name }, repository: { url: 'https://github.com/Example/Private', branch: 'trunk', updatedBy: PRINCIPAL.id } });
+    expect(remoteMatchWords(connected.body.match)).toStartWith('Its remote names Example/Private, which the App can read.');
     expect((await r.call('GET', '/api/github-app/remote-projects')).body.remotes.map((row: { projectId: string }) => row.projectId)).not.toContain('proj_unknown');
     // A member promoted to administrator causes a connection; demoted before the pass, the same remote causes none.
     const SECOND = { id: 4400002, full_name: 'example/second', default_branch: 'main', private: true };

@@ -9,16 +9,14 @@ import { admitProject, type ProjectCreator } from '../db/storage/projects.js';
  * **Normalization is what makes one repository one name.** The same repository
  * is written five ways — `git@host:owner/repo.git`, `ssh://git@host/owner/repo`,
  * `https://host/owner/repo.git`, with a port, with credentials — and all five
- * name one Project. Host case is folded and path case is kept: hosts are
- * case-insensitive, repository paths are not on every forge, so folding the
- * path would merge two repositories that differ only in case.
+ * name one Project. GitHub's two hosts and ASCII path case share one name in
+ * Project storage. On other hosts, the repository path retains its case.
  *
  * **Different remotes never merge.** `remote` is the primary key, so one remote
  * names at most one Project by the shape of the table rather than by a rule a
  * writer has to keep. A remote already bound stays bound: a second Project
  * claiming it is dropped, and the ignored write is emitted so the collision is
- * visible to an owner rather than silent. Correcting a genuine duplicate is
- * Project Reassignment, an owner-side operation, not a rebind here.
+ * visible in Deployment telemetry.
  */
 import type { RelationalStore } from './adapters.js';
 import { emit } from '../telemetry.js';
