@@ -7,6 +7,7 @@ import { fleetExecution } from '@myco-server-worker/core/fleet-execution.js';
 import { claimSettings } from '@myco-server-worker/core/worker-selection.js';
 import { readTaskStartPreview } from '@myco-server-worker/read/task-start.js';
 import { readFleetProjection } from '@myco-server-worker/db/runs/fleet.js';
+import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
 /**
  * Runners: a Deployment-owned execution identity, registered through the device flow, that claims and drives the
  * Deployment's queued work on its own credential and nothing else.
@@ -585,11 +586,15 @@ describe('the lease lifecycle of a runner', () => {
       const { token } = await r.register();
       await r.json(r.asRunner(token, '/runners/contact', { machineId: 'mini-1' }));
       const pending = await r.start('next');
+      r.e.sqlite.run('UPDATE deployment_ownership SET setup_completed_at = 7');
       await prepareRecoveredTenant(r.e.db, 'replacement', r.now());
+      // The same Deployment keeps its completed Get started; a fork is a different Deployment and has not completed it.
+      expect(r.row('SELECT setup_completed_at AS at FROM deployment_ownership')).toEqual({ at: 7 });
       expect(r.row('SELECT COUNT(*) AS n FROM runner_contacts')).toEqual({ n: 0 });
       expect((await r.asSession('/api/device/approve-runner', { user_code: pending.user_code })).status).toBe(409);
       expect((await r.asRunner(token, '/runners/contact', {})).status).toBe(200);
       await prepareRecoveredTenant(r.e.db, 'fork', r.now());
+      expect(r.row('SELECT setup_completed_at AS at FROM deployment_ownership')).toEqual({ at: null });
       expect(r.row('SELECT COUNT(*) AS n FROM runner_credentials WHERE revoked_at IS NULL')).toEqual({ n: 0 });
       expect((await r.asRunner(token, '/runners/contact', {})).status).toBe(401);
     } finally { r.e.sqlite.close(); }
@@ -1727,8 +1732,9 @@ describe('runner agent sign-in choice', () => {
         await r.asSession(`/api/runners/${runner.runnerId}/sign-in`, { agent: 'claude-code', choice: 'stored' });
         await r.json(r.asRunner(runner.token, '/worker/claim', { harnesses: OFFERED.map(offer => ({ ...offer, authenticated: false })), capabilities: WORKER_CAPABILITIES }));
       }
-      expect(await r.json(r.asSession('/api/setup', {}, OWNER_SUB, 'GET'))).toHaveProperty('runnersReady', 2);
-      expect(await r.json(r.asSession('/api/setup', {}, MEMBER_SUB, 'GET'))).toHaveProperty('runnersReady', null);
+      expect((await readSetupProgress(r.e.serverEnv, { all: true }, r.now())).runnersReady).toBe(2);
+      // A member's Get started holds only their own steps: nothing about the Deployment's runners.
+      expect((await r.json(r.asSession('/api/setup', {}, MEMBER_SUB, 'GET'))).steps.map((step: { id: string }) => step.id)).toEqual(['machine', 'project-capture']);
       const own = await r.register('own-mini');
       const decrypt = spyOn(crypto.subtle, 'decrypt');
       try {
@@ -1745,7 +1751,7 @@ describe('runner agent sign-in choice', () => {
         expect(decrypt).not.toHaveBeenCalled();
       } finally { decrypt.mockRestore(); }
       await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).delete('anthropic', OWNER, r.now());
-      expect(await r.json(r.asSession('/api/setup', {}, OWNER_SUB, 'GET'))).toHaveProperty('runnersReady', 1);
+      expect((await readSetupProgress(r.e.serverEnv, { all: true }, r.now())).runnersReady).toBe(1);
     } finally { r.e.sqlite.close(); }
   });
 

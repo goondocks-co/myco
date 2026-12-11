@@ -174,7 +174,9 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
               {session.endedAt !== null && session.startedAt !== null && <><Sep /><span>{spanWords(session.endedAt - session.startedAt)}</span></>}
               {session.branch !== null && <><Sep /><span className="t-mono">{session.branch}</span></>}
             </p>
-            {session.launchParentSessionId !== null && <LaunchParent projectId={projectId} sessionId={session.sessionId} />}
+            {/* Said once: not again under a heading that already reads "Launched by …". */}
+            {(session.launchParentSessionId !== null || answer.launch?.anotherProject === true) && answer.launch?.inHeading !== true
+              && <LaunchParent projectId={projectId} sessionId={session.sessionId} anotherProject={answer.launch?.anotherProject === true} />}
             <Summary session={session} untitled={answer.untitled ?? null} live={live} />
             <div className="flex flex-wrap gap-s2" data-session-counts="">
               <CountButton value={answer.turns} onClick={() => openFilter('all')}>{answer.turns === 1 ? 'turn' : 'turns'}</CountButton>

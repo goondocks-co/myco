@@ -42,7 +42,9 @@ for (const mode of ['light', 'dark'] as const) {
           if (url.pathname === '/api/device/preview') return route.fulfill({ json: {
             subject: 'member', machineName: 'Laptop', os: 'macOS', ip: '192.0.2.10', approverIp: '192.0.2.10', ageSeconds: 12, scope: 'membership', expiresAt: Date.now() + 600_000,
           } });
-          if (url.pathname === '/api/setup') return route.fulfill({ json: { ownerLinked: true, viewerIsOwner: true, signInWorking: true, machines: { signedIn: 0 }, projects: 0, liveCapture: false, runnersReady: 0, workProduced: false, legacyWorkers: 0, queuedWithoutRunner: false } });
+          if (url.pathname === '/api/setup') return route.fulfill({ json: { scope: 'deployment', complete: false,
+            steps: ['owner', 'sign-in', 'machine', 'project', 'repository-access', 'capture', 'runner', 'work'].map(id => ({ id, done: id === 'owner' || id === 'sign-in' })),
+            viewerIsOwner: true, repositoriesConnected: 0, legacyWorkers: 0, queuedWithoutRunner: false } });
           if (url.pathname === '/api/projects') return route.fulfill({ json: { projects: [] } });
           return route.continue();
         });

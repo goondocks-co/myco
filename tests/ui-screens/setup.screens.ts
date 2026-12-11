@@ -7,11 +7,15 @@ for (const { viewport, mode } of SHOT_MATRIX) for (const role of ['admin', 'memb
     const { context, page, watch } = await openPage(browser, { path: '/', viewport, mode,
       cookie: screensEnv(role === 'admin' ? 'ownerCookie' : 'memberCookie') });
     try {
-      // The fixture holds ready runners and live capture; each role's checklist is shown part-way, before a runner or a first session.
-      const partWay = role === 'admin' ? { runnersReady: 0 } : { liveCapture: false, projects: 0 };
+      // The real answer, shown part-way: before a runner, its first work or a first session. A fixture whose setup is
+      // already complete answers with no steps (and records that), so its checklist is drawn from the server's step ids.
+      const ids = role === 'admin' ? ['owner', 'sign-in', 'machine', 'project', 'repository-access', 'capture', 'runner', 'work'] : ['machine', 'project-capture'];
+      const open = (id: string) => id === 'runner' || id === 'work' || id === 'project-capture';
       await page.route('**/api/setup', async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({ json: { ...await response.json(), ...partWay } });
+        const real = await (await route.fetch()).json();
+        const steps = (real.complete ? ids.map(id => ({ id, done: true })) : real.steps).map((step: { id: string; done: boolean }) => ({ ...step, done: step.done && !open(step.id) }));
+        await route.fulfill({ json: real.complete ? { scope: real.scope, complete: false, steps, viewerIsOwner: role === 'admin',
+          repositoriesConnected: role === 'admin' ? 1 : null, legacyWorkers: role === 'admin' ? 0 : null, queuedWithoutRunner: false } : { ...real, steps } });
       });
       await page.reload();
       const card = page.locator('[data-get-started]');

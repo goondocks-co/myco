@@ -15,6 +15,7 @@ export function seedRecoveryEdges(copy: Database, project: string, seed: SeededD
   copy.run("INSERT INTO runner_update_requests(runner_id,id,requested_at) VALUES (?,'recovery-update',?)", [runner, now]);
   copy.run("INSERT INTO runner_update_reports(runner_id,channel,current_version) VALUES (?,'stable','2.0.0')", [runner]);
   copy.run("INSERT INTO backup_publications(key,expires_at) VALUES ('backups/recovery-pending.json',?)", [expires]);
+  copy.run('UPDATE deployment_ownership SET setup_completed_at=? WHERE id=1', [now]);
   copy.run("INSERT INTO object_settlement_intents(physical,kind,expires_at) VALUES ('backups/recovery-pending.json','backup',?)", [expires]);
   copy.run("INSERT INTO backup_release_candidates(id,created_at) VALUES (?,?)", [seed.runs.backup, now]);
   copy.run(`INSERT INTO blob_release_candidates(project_id,key,generation,created_at) SELECT project_id,key,generation,? FROM blobs WHERE project_id=? ORDER BY key LIMIT 1

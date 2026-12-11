@@ -64,6 +64,8 @@ export interface SessionResponse extends SessionEvidence {
   session: SessionRow;
   /** Why the ended session has no title; null when it has one or is still open. */
   untitled?: UntitledReason | null;
+  /** Its launch as its page states it: a launcher in another Project, which is never named, and whether its heading already reads "Launched by …". */
+  launch?: { anotherProject: boolean; inHeading: boolean };
   counts: SessionCounts;
   /** How many files the agent's editing tools changed. */
   metrics?: { tools: ToolUsage[]; tokens: number | null; durationMs?: number | null };
@@ -822,6 +824,8 @@ export interface LineageNode {
   sessionId: string;
   captured: boolean;
   label: string | null;
+  /** The session's own title; null when untitled, whatever its label falls back to. */
+  title: string | null;
   agent: string | null;
   startedAt: number | null;
   endedAt: number | null;

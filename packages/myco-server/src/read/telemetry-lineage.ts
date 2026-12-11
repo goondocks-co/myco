@@ -61,6 +61,7 @@ export async function extendTelemetryLineage(
         sessionId: shown.session,
         captured: false,
         label: null,
+        title: null,
         agent: null,
         startedAt: null,
         endedAt: null,
@@ -80,7 +81,9 @@ export async function extendTelemetryLineage(
         sessionId: row.sessionId,
         ...(row.projectId === projectId ? {} : { projectId: row.projectId }),
         captured: true,
-        label: sessions_sessionLabel(row.label, row.firstPrompt, row.agent, sessions_labelFallback(row.labelFallback)),
+        // A session in another Project is never named here.
+        label: row.projectId === projectId ? sessions_sessionLabel(row.label, row.firstPrompt, row.agent, sessions_labelFallback(row.labelFallback)) : null,
+        title: row.projectId === projectId ? row.label?.trim() || null : null,
         agent: row.agent,
         startedAt: row.startedAt,
         endedAt: row.endedAt,

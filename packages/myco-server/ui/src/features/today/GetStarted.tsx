@@ -2,10 +2,9 @@ import { type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ActionLink, Button, Card, EmptyState, HealthDot } from '../../design';
 import { useSetupProgress } from '../../hooks/use-setup-progress';
-import { setupChecks } from '../../lib/setup-progress';
 import { PEOPLE_PATH, RUNNERS_PATH, SETTINGS_PATH } from '../../routes/nav';
 import { GITHUB_APP_SETUP_PATH } from '@goondocks/myco-shared/github-app-setup';
-import type { SetupProgress } from './wire';
+import type { SetupAnswer, SetupStepId } from './wire';
 
 const SETUP_COMMAND = 'myco setup';
 const STATE_LABELS = { unchecked: 'Unchecked', done: 'Done', next: 'Next', later: 'Later' };
@@ -14,44 +13,40 @@ const connectedTitle = (connected: number): string => connected === 0 ? 'Let Myc
   : connected === 1 ? '1 Project is connected to its repository' : `${connected} Projects are connected to their repositories`;
 type Item = { id: string; title: string; done: boolean; nextAction?: ReactNode; to?: string; link?: string; warn?: boolean };
 
+type Incomplete = Extract<SetupAnswer, { complete: false }>;
+
 /**
- * Get started holds only the steps done once for a new Deployment. A need that can come back (a Project's repository,
- * a failing run, an expiring key) is raised where it is handled, under Needs you and on its own page, never here:
- * Get started is hidden for good once its steps are done.
+ * Get started holds only the steps done once for a new Deployment or member, in the order and with the state the server
+ * sends. A need that can come back (a Project's repository, a failing run, an expiring key) is raised where it is
+ * handled, under Needs you and on its own page, never here: once the server records completion, Get started is gone.
  */
-export function setupItems(progress: SetupProgress | undefined, admin: boolean): Item[] {
-  const checks = setupChecks(progress, admin);
+function setupItems(answer: Incomplete): Item[] {
   const origin = window.location.origin;
-  const joinCommand = `${SETUP_COMMAND} --join ${origin}`;
-  const runnerCommand = `${SETUP_COMMAND} --runner ${origin}`;
-  const items: Omit<Item, 'done'>[] = [
-    { id: 'machine', title: 'Sign a machine in',
-      nextAction: <>On your computer, run <code>{joinCommand}</code>.</>, to: PEOPLE_PATH, link: 'Add a machine' },
-    { id: 'project', title: 'Connect a project',
+  const words: Record<SetupStepId, Omit<Item, 'id' | 'done'>> = {
+    owner: { title: answer.viewerIsOwner ? 'You’re the owner' : 'Owner linked',
+      nextAction: <>On the computer that created your Myco, run <code>myco server setup-owner --target cloudflare</code>, or <code>myco server setup-owner --target local</code> if Myco runs on that computer.</> },
+    'sign-in': { title: 'Sign-in working',
+      nextAction: <>Sign in to this dashboard with your connected GitHub account.</> },
+    machine: { title: 'Sign a machine in',
+      nextAction: <>On your computer, run <code>{`${SETUP_COMMAND} --join ${origin}`}</code>.</>, to: PEOPLE_PATH, link: 'Add a machine' },
+    project: { title: 'Connect a project',
       nextAction: <>Start your agent in a repository on a signed-in machine; it joins on its own, or run <code>myco member join</code>.</>,
       to: '/projects', link: 'Projects' },
-    { id: 'capture', title: 'Capture a live session',
-      nextAction: <>Start a session in your agent in that repository. Imported history doesn’t count here.</>, to: '/sessions', link: 'Sessions' },
-  ];
-  const definitions: Omit<Item, 'done'>[] = admin ? [
-    { id: 'owner', title: progress?.viewerIsOwner ? 'You’re the owner' : 'Owner linked',
-      nextAction: <>On the computer that created your Myco, run <code>myco server setup-owner --target cloudflare</code>, or <code>myco server setup-owner --target local</code> if Myco runs on that computer.</> },
-    { id: 'sign-in', title: 'Sign-in working',
-      nextAction: <>Sign in to this dashboard with your connected GitHub account.</> },
-    ...items.slice(0, 2),
-    { id: 'repository-access', title: connectedTitle(progress?.repositoriesConnected ?? 0),
+    'repository-access': { title: connectedTitle(answer.repositoriesConnected ?? 0),
       nextAction: <>Install this server’s GitHub App on the account that owns your repositories. Projects an administrator joined then connect to their repositories by themselves; Repositories lists the others for you to connect.</>,
       to: GITHUB_APP_SETUP_PATH, link: 'Repositories' },
-    ...items.slice(2),
-    { id: 'runner', title: 'Add a runner',
-      nextAction: <>On an always-on machine, run <code>{runnerCommand}</code>.
-        {(progress?.legacyWorkers ?? 0) > 0 && <> A machine runs Myco’s work with an older setup; register a runner to replace it.</>}</>,
-      to: RUNNERS_PATH, link: 'Runners', warn: progress?.queuedWithoutRunner },
-    { id: 'work', title: 'See Myco’s work in the last 31 days',
+    capture: { title: 'Capture a live session',
+      nextAction: <>Start a session in your agent in that repository. Imported history doesn’t count here.</>, to: '/sessions', link: 'Sessions' },
+    runner: { title: 'Add a runner',
+      nextAction: <>On an always-on machine, run <code>{`${SETUP_COMMAND} --runner ${origin}`}</code>.
+        {(answer.legacyWorkers ?? 0) > 0 && <> A machine runs Myco’s work with an older setup; register a runner to replace it.</>}</>,
+      to: RUNNERS_PATH, link: 'Runners', warn: answer.queuedWithoutRunner },
+    work: { title: 'See Myco’s work in the last 31 days',
       nextAction: <>Myco’s work starts a few minutes after a live session, with a ready runner and <strong>Work on its own</strong> turned on in Settings.</>, to: SETTINGS_PATH, link: 'Settings' },
-  ] : [items[0]!, { id: 'project-capture', title: 'Connect a project and capture a session',
-    nextAction: <>Start a session in your agent in that repository. It connects the project and captures the session.</>, to: '/sessions', link: 'Sessions' }];
-  return definitions.map(item => ({ ...item, done: checks[item.id] === true }));
+    'project-capture': { title: 'Connect a project and capture a session',
+      nextAction: <>Start a session in your agent in that repository. It connects the project and captures the session.</>, to: '/sessions', link: 'Sessions' },
+  };
+  return answer.steps.map(step => ({ ...words[step.id], id: step.id, done: step.done }));
 }
 
 /** One observed checklist, shared by Today and the Projects empty state. */
@@ -59,16 +54,18 @@ export function GetStarted({ emptyState = false }: { emptyState?: boolean }) {
   const progress = useSetupProgress();
   const { admin } = progress;
   const location = useLocation();
-  if (progress.hidden) return emptyState
-    ? <EmptyState title="No projects yet." action={<Button size="sm" variant="ghost" onClick={progress.show}>Show Get started</Button>} />
+  const answer = progress.data;
+  // Get started is offered again only once a read says steps remain: a finished setup offers nothing.
+  if (progress.hidden || answer?.complete) return emptyState
+    ? <EmptyState title="No projects yet." action={progress.hidden && answer?.complete === false
+      ? <Button size="sm" variant="ghost" onClick={progress.show}>Show Get started</Button> : undefined} />
     : null;
-  // Nothing renders until a read says whether setup is complete, pending or failed: a finished Deployment never sees it flash.
-  if (progress.complete || progress.data === undefined) return null;
-  const facts = progress.error ? undefined : progress.data;
-  const items = setupItems(facts, admin);
+  // Nothing renders until a read says whether setup is complete or which steps remain: a finished Deployment never sees it flash.
+  if (answer === undefined) return null;
+  const items = setupItems(answer);
   const next = items.find(item => !item.done)?.id;
   // A later failed read leaves every step unchecked rather than showing old ticks.
-  const unchecked = facts === undefined;
+  const unchecked = progress.error !== null;
   const rows = items.map(item => {
     const state = unchecked ? 'unchecked' : item.done ? 'done' : item.id === next ? 'next' : 'later';
     return { ...item, to: item.to === location.pathname ? undefined : item.to, state, stateLabel: STATE_LABELS[state] };
@@ -95,7 +92,7 @@ export function GetStarted({ emptyState = false }: { emptyState?: boolean }) {
           </li>)}
       </ol>
       {!admin && <p className="t-small text-muted">Myco’s work runs on machines an admin chooses.
-        {facts?.queuedWithoutRunner && <> Work is waiting for an admin to add a runner.</>}</p>}
+        {!unchecked && answer.queuedWithoutRunner && <> Work is waiting for an admin to add a runner.</>}</p>}
     </Card>
   );
 }

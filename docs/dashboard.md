@@ -12,7 +12,7 @@ You sign in with GitHub. Your GitHub account reaches the dashboard through your 
 
 On **Today**, **Get started** shows the next action for your setup, with links or commands to continue. It checks what has actually happened; an imported session does not count as live capture. Administrators see server and runner progress as well as capture; members see their own machine and session steps.
 
-The checklist also appears when **Projects** is empty. **Hide for now** dismisses it in this browser; **Show Get started** brings it back on the empty Projects page. It disappears when the checks are complete. If it cannot check progress, it says so and offers **Retry**.
+The checklist also appears when **Projects** is empty. **Hide for now** dismisses it in this browser; **Show Get started** brings it back on the empty Projects page while steps remain. Once every step is done, Myco records that and Get started does not come back, even if a step later stops holding (a runner goes offline, for example): for administrators, once for the whole server; for each member, once for their own steps. A recovery into a new server starts its server steps again. Needs that can return are raised under **Needs you** instead. If it cannot check progress, it says so and offers **Retry**.
 
 ## Your projects
 

@@ -159,7 +159,7 @@ function server(routes: Routes): URL[] {
 
 const day = (over: Partial<Record<'sessions' | 'spores' | 'work' | 'attention' | 'status' | 'uncaptured', unknown>> = {}, who: unknown = ADMIN): Routes => ({
   '/auth/me': () => Response.json(dashboardMe(who)),
-  '/api/setup': () => Response.json({ ownerLinked: true, viewerIsOwner: true, signInWorking: true, machines: { signedIn: 1 }, projects: 2, liveCapture: true, runnersReady: 1, workProduced: true, legacyWorkers: 0, queuedWithoutRunner: false }),
+  '/api/setup': () => Response.json({ scope: 'deployment', complete: true, completedAt: 1 }),
   '/api/projects': () => Response.json({ projects: PROJECTS }),
   '/api/sessions': () => Response.json(over.sessions ?? { rows: SESSIONS, cursor: null }),
   '/api/spores': () => Response.json(over.spores ?? { spores: SPORES, total: SPORES.length, maxPage: 200 }),
@@ -216,9 +216,7 @@ describe('Today', () => {
   it('keeps a fresh dashboard on Today with Get started first in the rail', async () => {
     server({ ...day({ sessions: { rows: [], cursor: null }, spores: { spores: [], total: 0 }, work: { ...WORK, timeline: [], summary: [] } }),
       '/api/projects': () => Response.json({ projects: [] }),
-      '/api/setup': () => Response.json({ ownerLinked: true, viewerIsOwner: true, signInWorking: true,
-        machines: { signedIn: 0 }, projects: 0, liveCapture: false, runnersReady: 0, workProduced: false,
-        legacyWorkers: 0, queuedWithoutRunner: false }),
+      '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, legacyWorkers: 0, queuedWithoutRunner: false }),
     });
     mount('/');
     const card = await present('[data-get-started]');

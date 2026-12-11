@@ -166,6 +166,8 @@ describe('OpenTelemetry receiver', () => {
         serviceName: 'dispatch-service',
       }),
     );
+    // A launcher in another Project is never named, even to a viewer who may read that Project.
+    expect(lineage?.nodes.find((node) => node.sessionId === 'lead')).toMatchObject({ label: null, title: null });
     const hidden = await lineage_sessionLineage(f.e.db, { projectId: 'proj_2' }, 'worker /β');
     expect(JSON.stringify(hidden)).not.toContain('lead');
     expect(hidden?.nodes.find((node) => !node.captured)?.label).toBeNull();

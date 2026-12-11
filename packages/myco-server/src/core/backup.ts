@@ -31,7 +31,7 @@ import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/res
 import { commit, commitNamed, refused, type BindValue, type Bound } from '../db/index.js';
 import { boundWriteGuardStore } from '../db/kernel/guarded-store.js';
 import { readRestorePublication, recordRestorePublication, restoreJobAt, RESTORE_JOB_MOVED } from '../db/recovery/restore-jobs.js';
-import { restoreOwnership } from '../db/identity/ownership.js';
+import { restoreOwnership, restoreSetupCompletion } from '../db/identity/ownership.js';
 import { restoreTableKey } from '../db/recovery/restore-keys.js';
 import { reserveRawRestore } from './raw-claims.js';
 import { heldTables } from '../db/backup/reads.js';
@@ -1034,6 +1034,7 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
     if (typeof row.member_id === 'string') await restoreOwnership(db, { member_id: row.member_id, revision: Number(row.revision) },
       { actor_id: audit!.actor_id as string, created_at: audit!.created_at as number,
         previous_member_id: audit!.previous_member_id as string | null | undefined, operation: audit!.operation as string | undefined });
+    if (Number.isSafeInteger(row.setup_completed_at)) await restoreSetupCompletion(db, row.setup_completed_at as number);
     counted(0);
     return pending.length;
   }
