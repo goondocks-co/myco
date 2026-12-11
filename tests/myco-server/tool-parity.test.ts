@@ -195,16 +195,17 @@ describe('tool parity', () => {
     for (const d of externalDefinitions()) {
       const op = d.inputSchema.properties.op as { enum?: readonly unknown[] } | undefined;
       const offered = op?.enum === undefined ? null : [...op.enum].sort();
-      expect({ tool: d.name, offered }).toEqual({ tool: d.name, offered: op?.enum === undefined ? null : [...EXTERNAL_TOOL_ALLOWLIST[d.name]].sort() });
+      expect({ tool: d.name, offered, readOnly: d.annotations?.readOnlyHint })
+        .toEqual({ tool: d.name, offered: op?.enum === undefined ? null : [...EXTERNAL_TOOL_ALLOWLIST[d.name]].sort(), readOnly: ![...EXTERNAL_TOOL_ALLOWLIST[d.name]!].some((name) => isWriteOp(d.name as AnyTool, name)) });
       // Read through the shared key: spelling it here would pass vacuously the
       // moment the key moved, which is the direction this narrowing fails in.
       const pivot = d.inputSchema.properties[EXCEPTED] as { description?: string } | undefined;
       expect({ tool: d.name, declared: pivot !== undefined, pivot: pivot?.description ?? null })
         .toEqual({ tool: d.name, declared: true, pivot: EXTERNAL_PROJECT_DESCRIPTION });
       // Every definition, served or member-side, carries the schema this reads.
-      const rest = (def: { inputSchema: { properties: Record<string, unknown> } }): object => {
+      const rest = (def: { annotations?: object; inputSchema: { properties: Record<string, unknown> } }): object => {
         const { op: _op, [EXCEPTED]: _pivot, ...properties } = def.inputSchema.properties;
-        return { ...def, inputSchema: { ...def.inputSchema, properties } };
+        return { ...def, annotations: { ...def.annotations, readOnlyHint: null, destructiveHint: null }, inputSchema: { ...def.inputSchema, properties } };
       };
       expect({ tool: String(d.name), rest: rest(d) }).toEqual({ tool: String(d.name), rest: rest(served.get(d.name)!) });
     }
