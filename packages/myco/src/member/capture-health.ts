@@ -48,7 +48,8 @@ export function captureQueue(spool: ObservedSpool) {
         waiting.set(sessionId, pending);
         dates.push(spool.transcriptBacklogSince(sessionId) ?? stat.mtimeMs);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') readable = false;
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT'
+          || (pointer.parsedSize > pointer.nextOffset && pointer.unavailableAt === undefined)) readable = false;
       }
     }
   }

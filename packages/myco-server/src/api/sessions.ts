@@ -164,15 +164,17 @@ export async function handleSession(env: ServerEnv, ctx: OwnerContext): Promise<
   const [session] = nameOwnMachines([read], await ownMachineNames(env.db, ctx.member.id, ctx.now));
   const counters = await documentCounters(env.db, scope, sessionId);
   const evidence = sessionEvidence(session.agent, counters);
-  return ok({
+  const raw = new RawResourceReader(env, scope, { kind: 'member', memberId: ctx.member.id });
+  return Response.json({
     learningAgedOutAt: await learningAgedOutAt(env.db, scope.projectId, sessionId),
     ...evidence,
     turnContexts: await sessionTurnContexts(env.db, scope, sessionId),
+    setAside: await raw.setAsideCounts(sessionId),
     metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(env.db, scope, sessionId) },
     session, lifecycle: await sessionLifecycleState(env.db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), untitled: await untitledReason(env.db, scope.projectId, sessionId),
     launch: await sessionLaunch(env.db, scope.projectId, sessionId),
     release: await getReleaseStatus(env.db, scope, 'session', sessionId), outcome: await sessionOutcome(env.db, scope, sessionId), projectId: scope.projectId,
-  });
+  }, { headers: RAW_CACHE_HEADERS });
 }
 
 export async function handleSessionChildren(env: ServerEnv, ctx: OwnerContext): Promise<Response> {

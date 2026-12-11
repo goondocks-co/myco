@@ -22,6 +22,7 @@ import type { ParsedLine } from './parsers/index.js';
 /** What one read of a transcript's bytes yielded, and where the next read starts. */
 interface SplitResult {
   lines: ParsedLine[];
+  malformedOffsets: number[];
   /** The absolute byte offset just past the last complete line; the cursor's next value. */
   nextOffset: number;
   /** Bytes held back as an incomplete trailing line. */
@@ -38,10 +39,9 @@ const decoder = new TextDecoder('utf-8');
  * A line that is not JSON at all is reported through `malformed` so the caller
  * can stop the transcript loudly rather than silently dropping rows.
  */
-export function splitCompleteLines(bytes: Uint8Array, baseOffset: number): SplitResult & { malformed: number; malformedOffset: number | null } {
+export function splitCompleteLines(bytes: Uint8Array, baseOffset: number): SplitResult {
   const lines: ParsedLine[] = [];
-  let malformed = 0;
-  let malformedOffset: number | null = null;
+  const malformedOffsets: number[] = [];
   let offset = baseOffset;
   let start = 0;
 
@@ -54,15 +54,14 @@ export function splitCompleteLines(bytes: Uint8Array, baseOffset: number): Split
         const value: unknown = JSON.parse(text);
         if (value !== null && typeof value === 'object' && !Array.isArray(value)) lines.push({ value: value as Record<string, unknown>, offset });
       } catch {
-        malformed += 1;
-        malformedOffset ??= offset;
+        malformedOffsets.push(offset);
       }
     }
     offset += raw.length + 1;
     start = i + 1;
   }
 
-  return { lines, nextOffset: offset, pending: bytes.length - start, malformed, malformedOffset };
+  return { lines, nextOffset: offset, pending: bytes.length - start, malformedOffsets };
 }
 
 /**

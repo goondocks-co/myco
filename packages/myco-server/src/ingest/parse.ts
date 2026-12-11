@@ -62,9 +62,7 @@ export const TRANSCRIPT_PARSE_MALFORMED_LIMIT = 8;
  * What a transcript records when everything past its cursor is one record
  * still being written. It is not a fault: the transcript leaves the queue, so
  * it neither holds back the transcripts behind it nor keeps the Deployment
- * awake, and the next segment to arrive puts it back (`PENDING_TRANSCRIPTS`).
- * `parse_awaited_size` holds the size that pass read, so the wait is keyed on
- * bytes rather than on a clock.
+ * awake. The next segment or a recorded session end puts it back.
  */
 const AWAITING_BYTES = 'awaiting_bytes';
 
@@ -285,11 +283,15 @@ export interface PassLimits {
     statementBudget?: number;
 }
 
+export function transcriptEndDue(sessionEndedAt: number | null | undefined, lastReceivedAt: number): number | null {
+    return sessionEndedAt == null ? null : Math.max(sessionEndedAt, lastReceivedAt) + SESSION_END_SETTLE_MS;
+}
+
 export function terminalRule(target: ParseTarget, now: number, limits: PassLimits): ParserInput['terminal'] {
     if (limits.completeFile || target.imported)
         return 'complete_file';
-    if (target.sessionEndedAt != null && target.sessionEndedAt <= now - SESSION_END_SETTLE_MS
-        && (target.lastReceivedAt ?? now) <= now - SESSION_END_SETTLE_MS)
+    const endDue = transcriptEndDue(target.sessionEndedAt, target.lastReceivedAt ?? now);
+    if (endDue !== null && endDue <= now)
         return 'session_end';
     if ((target.lastReceivedAt ?? now) <= now - TRANSCRIPT_IDLE_MS)
         return 'idle';
@@ -409,25 +411,24 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     const readChunks = chunks.length;
     chunks = [];
     let split: ReturnType<typeof splitCompleteLines> | null = splitCompleteLines(joined, readOffset);
-    if (split.malformed > TRANSCRIPT_PARSE_MALFORMED_LIMIT) {
-        await stop(env.db, target, 'parse', now, undefined, { branch: 'malformed_lines', offset: split.malformedOffset ?? readOffset, lineKind: 'unknown' });
+    const { malformedOffsets } = split;
+    if (malformedOffsets.length > TRANSCRIPT_PARSE_MALFORMED_LIMIT) {
+        await stop(env.db, target, 'parse', now, undefined, { branch: 'malformed_lines', offset: malformedOffsets[0]!, lineKind: 'unknown' });
         return { derived: 0, calls: calls + 1, nextOffset: null, failure: 'parse' };
     }
-    if (split.malformed > 0)
-        emit({ kind: 'transcript_lines_unreadable', projectId: target.projectId, transcriptId: target.transcriptId, lines: split.malformed });
-    const malformedOffset = split.malformedOffset;
-    // The last record of a file its writer never ended with a newline is still a
-    // record: a tail reaching the end of the held bytes that parses whole is
-    // read with the rest. A tail that does not parse is a record still being
-    // written, and waits for the bytes that finish it.
+    if (malformedOffsets.length > 0)
+        emit({ kind: 'transcript_lines_unreadable', projectId: target.projectId, transcriptId: target.transcriptId, lines: malformedOffsets.length });
+    // A valid last record needs no newline. An incomplete tail stays at the frontier until it grows or the session ends.
     const heldEnd = readOffset + joined.length;
     const tail = heldEnd === target.size ? finalRecord(joined.subarray(split.nextOffset - readOffset), split.nextOffset) : null;
+    const endDue = transcriptEndDue(target.sessionEndedAt, target.lastReceivedAt ?? now);
+    const truncatedAt = heldEnd === target.size && tail === null && endDue !== null && endDue <= now ? split.nextOffset : null;
     let windowLines: ParsedLine[] | null = tail?.line === undefined || tail.line === null ? split.lines : [...split.lines, tail.line];
     let windowEnd = tail === null ? split.nextOffset : heldEnd;
     // The window is lines from here on: its bytes are not read again.
     joined = new Uint8Array(0);
     split = null;
-    if (windowEnd === readOffset && !terminalOnly) {
+    if (windowEnd === readOffset && !terminalOnly && truncatedAt === null) {
         if (readChunks === TRANSCRIPT_PARSE_SEGMENTS_PER_READ && heldEnd < target.size) {
             await stop(env.db, target, 'record_too_large', now);
             return { derived: 0, calls: calls + 1, nextOffset: null, failure: 'record_too_large' };
@@ -479,10 +480,12 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
   let owners: PromptOwners | undefined;
   const derive = async () => {
     const state: ParserState = structuredClone(initialState);
-    let warning: ParseDiagnostic | undefined = malformedOffset !== null && malformedOffset < windowEnd
+    const malformedOffset = malformedOffsets[0];
+    let warning: ParseDiagnostic | undefined = malformedOffset !== undefined && malformedOffset < windowEnd
       ? { branch: 'malformed_lines', offset: malformedOffset, lineKind: 'unknown' } : undefined;
     // One source record counts once, under the first reason reported for it, however many of its parts were set aside.
     const setAside = new Map<number, SetAsideReason>();
+    for (const offset of malformedOffsets) if (offset < windowEnd) setAside.set(offset, 'invalid_json');
     const input: ParserInput = { ...({view:true,identities:new Map<string,readonly string[]>(),toolPrompts:new ToolPromptLinks()}), lines: lines!, sessionId: target.sessionId, transcriptId: target.transcriptId, recordScheme, scheme, now, openPromptId: target.openPromptId ?? undefined, transcriptMeta, state, owners,
       ...(target.role === undefined ? {} : { role: target.role }), launchParentSessionId: target.launchParentSessionId,
       onSetAside: (line, reason) => {
@@ -491,7 +494,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
         if (reason === 'other_session' && (warning === undefined || line.offset < warning.offset))
           warning = { branch: 'foreign_session_record', offset: line.offset, lineKind: diagnosticLineKind(line.value) };
       },
-      terminal: terminalOnly || (limits.completeFile && windowEnd === target.size) ? terminalRule(target, now, limits) : undefined };
+      terminal: terminalOnly || windowEnd === truncatedAt || (limits.completeFile && windowEnd === target.size) ? terminalRule(target, now, limits) : undefined };
     const parsed = await parser.parse(input);
     const counts: SetAsideCounts = {};
     for (const reason of setAside.values()) counts[reason] = (counts[reason] ?? 0) + 1;
@@ -539,7 +542,15 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     }
     const toPrompt=derivation.parsed.reduce((held,event)=>event.kind==='prompt'&&event.opensTurn!==false?turnOf(event):held,target.openPromptId);
     const used=await target.persistence.publish({events:derivation.parsed,toolPrompts:derivation.input.toolPrompts!,state:derivation.state,metadata:transcriptMeta,to:windowEnd,lines:lines.length,segmentLines:segmentLinesAt(windowEnd,held),openPromptId:toPrompt,now,fidelity:parser.fidelity,warning:derivation.warning,setAside:derivation.setAside});
-    if(used!==null)return {derived:derivation.parsed.length,calls:calls+used,nextOffset:windowEnd,failure:null};
+    if (used !== null) {
+      if (windowEnd === truncatedAt) {
+        await stop(env.db, target, 'parse', now, undefined, {
+          branch: 'malformed_lines', subreason: 'incomplete_tail', offset: truncatedAt, lineKind: 'unknown',
+        });
+        return { derived: derivation.parsed.length, calls: calls + used + 1, nextOffset: windowEnd, failure: 'parse' };
+      }
+      return { derived: derivation.parsed.length, calls: calls + used, nextOffset: windowEnd, failure: null };
+    }
     if(lines.length<2)return {derived:0,calls,nextOffset:null,failure:null};
     const kept=lines.length>>1;
     windowEnd=lines[kept]!.offset;

@@ -1,4 +1,5 @@
 import { blobOnlyInDeletedSessions, memberAdmitted, membersAdmittedAmong, type RawKind } from '../db/raw/resources.js';
+import { sessionSetAsideCounts } from '../db/documents/set-aside.js';
 import type { ServerEnv } from './adapters.js';
 import { getBlob, type BlobRow } from '../read/blobs.js';
 import { clampLimit, inListChunks, type ReadScope } from '../read/scope.js';
@@ -56,25 +57,33 @@ export class RawResourceReader {
     return eventContent(this.contentEnv, this.scope.projectId, eventId);
   }
 
+  private async enumeratingMember(): Promise<string | undefined> {
+    if (this.subject.kind !== 'member') return undefined;
+    const subject = await (this.identity ??= memberSubject(this.env.db, this.subject.memberId, 'http'));
+    return authorize(subject, 'enumerate', {
+      kind: 'raw',
+      exists: true,
+      deploymentId: subject.deploymentId,
+      projectId: this.scope.projectId,
+      uploader: true,
+    }) ? this.subject.memberId : undefined;
+  }
+
   /** One batch retains the same item proof as individual reads and the request's resolved membership. */
   private async admitted(kind: RawResource['kind'], ids: readonly string[]): Promise<Set<string>> {
     const found = new Set<string>();
-    if (this.subject.kind !== 'member') return found;
-    const subject = await (this.identity ??= memberSubject(this.env.db, this.subject.memberId, 'http'));
-    if (
-      !authorize(subject, 'enumerate', {
-        kind: 'raw',
-        exists: true,
-        deploymentId: subject.deploymentId,
-        projectId: this.scope.projectId,
-        uploader: true,
-      })
-    )
-      return found;
+    const member = await this.enumeratingMember();
+    if (member === undefined) return found;
     for (const keys of inListChunks(ids)) {
-      for (const id of await membersAdmittedAmong(this.env.db, this.scope.projectId, kind, keys, this.subject.memberId)) found.add(id);
+      for (const id of await membersAdmittedAmong(this.env.db, this.scope.projectId, kind, keys, member)) found.add(id);
     }
     return found;
+  }
+
+  async setAsideCounts(sessionId: string) {
+    const member = await this.enumeratingMember();
+    if (member === undefined) return undefined;
+    return sessionSetAsideCounts(this.env.db, this.scope.projectId, sessionId, member);
   }
 
   async transcripts(

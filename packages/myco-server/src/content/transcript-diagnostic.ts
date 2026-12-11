@@ -4,7 +4,7 @@ const isBlock = (value: unknown): value is Record<string, unknown> => value !== 
 
 /** A content-free description of a record that was skipped or stopped the reader. */
 export interface ParseDiagnostic {
-    subreason?: PublicationRefusal;
+    subreason?: PublicationRefusal | 'incomplete_tail';
     branch: 'foreign_session_record' | 'malformed_lines' | 'event_not_stored' | 'no_progress' | 'event_refused' | 'blob_absent' | 'record_too_large' | 'scheme_unread' | 'scheme_conflict' | 'record_kind_undeclared' | 'record_source_invalid' | 'record_identity_scheme_unsupported';
     offset: number;
     lineKind: string;
@@ -17,16 +17,16 @@ export function parseDiagnostic(value: unknown): ParseDiagnostic | undefined {
   if (!isBlock(value) || !['foreign_session_record','malformed_lines','event_not_stored','no_progress','event_refused','blob_absent','record_too_large','scheme_unread','scheme_conflict','record_kind_undeclared','record_source_invalid','record_identity_scheme_unsupported'].includes(String(value.branch))
     || !Number.isSafeInteger(value.offset) || Number(value.offset)<0) return undefined;
   return { branch: value.branch as ParseDiagnostic['branch'], offset: Number(value.offset),
-    ...(typeof value.subreason === 'string' && ['kind_unsupported','inline_body_required','unpaired_surrogate','payload_invalid'].includes(value.subreason) ? { subreason: value.subreason as PublicationRefusal } : {}),
+    ...(value.branch === 'malformed_lines' && value.subreason === 'incomplete_tail' ? { subreason: 'incomplete_tail' as const }
+      : typeof value.subreason === 'string' && ['kind_unsupported','inline_body_required','unpaired_surrogate','payload_invalid'].includes(value.subreason) ? { subreason: value.subreason as PublicationRefusal } : {}),
     lineKind: typeof value.lineKind==='string' && (LINE_KINDS.has(value.lineKind)||value.lineKind==='tool_result') ? value.lineKind : 'unknown' };
 }
 
 /**
- * Why a parser read a conversation record (a person's prompt, an agent's reply, a tool call or its result) and placed
- * none of it: it names another session, it carries no id the record is named by, it names no tool, or it falls outside
- * any turn the read holds. A line the harness declares is not conversation is none of these and is not counted.
+ * Why a reader skipped a malformed line or could not place a conversation record in full.
+ * Lines known to be non-conversation are excluded.
  */
-export const SET_ASIDE_REASONS = ['other_session', 'no_record_id', 'unnamed_tool', 'outside_turn'] as const;
+export const SET_ASIDE_REASONS = ['other_session', 'no_record_id', 'unnamed_tool', 'outside_turn', 'invalid_json'] as const;
 export type SetAsideReason = (typeof SET_ASIDE_REASONS)[number];
 /** How many conversation records a transcript's reads set aside, by reason; a reason with none is absent. */
 export type SetAsideCounts = Partial<Record<SetAsideReason, number>>;

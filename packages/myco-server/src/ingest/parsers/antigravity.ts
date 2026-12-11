@@ -23,7 +23,7 @@ export const antigravityParser: TranscriptParser = {
         promptId = await promptIdentity(input, { scheme: 'member-transcript-v1', sessionId: input.sessionId, dedupeKey: String(key), position: offset });
         const label = recordedPromptLabel({ agent: this.agent, input, record: value, text, label: { origin: 'user', kind: 'user_prompt' } });
         events.push({ kind: 'prompt', offset, createdAt, payload: { promptId, text, origin: label.origin, promptKind: label.kind } });
-      } else if (value.type === 'PLANNER_RESPONSE' && !(Array.isArray(value.tool_calls) && value.tool_calls.length > 0)) {
+      } else if (value.type === 'PLANNER_RESPONSE') {
         const text = str(value.content);
         if (text?.trim()) events.push({ kind: 'response', offset, createdAt,
           source: recordSource(input, this.agent, { kind: 'response', record: value, block: 0 }), payload: { promptId, text } });
