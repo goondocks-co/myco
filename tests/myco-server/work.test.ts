@@ -120,7 +120,7 @@ describe('Myco\'s work', () => {
     expect(body.window).toEqual({ since: SINCE, until: END });
     expect(body.state).toBe('ready');
     expect(body.summary).toEqual([{
-      projectId: 'proj_1', kind: 'learn', task: 'extract-curate',
+      projectId: 'proj_1', kind: 'learn', task: 'extract-curate', produced: 2,
       runs: { completed: 2, failed: 2 },
       outcome: { spores: 3, sessions: 3, maps: 0 },
       failedWithOutput: 1, failed: 1,
@@ -370,18 +370,31 @@ describe('Myco\'s work', () => {
   });
 });
 
-it('keeps a failure visible when a week contains more than the cap of newer unchanged passes', async () => {
-  const { sqlite, run, get } = await harness();
+it('keeps a week of learning failures visible beside 350 successful routine runs and unchanged passes', async () => {
+  const { sqlite, run, wrote, get } = await harness();
   try {
     const week = SINCE - 6 * DAY;
     run('proj_1', 'needs_attention', { task: 'canopy-map', status: 'failed', at: week + HOUR, error: 'the runtime went away' });
     for (let i = 0; i < MAX_WORK_RUNS + 1; i++) {
       run('proj_1', `unchanged_${i}`, { task: 'canopy-map', status: 'completed', at: NOW - HOUR - i * 1_000 });
     }
+    const days = Array.from({ length: 7 }, (_, i) => week + i * DAY);
+    for (const [i, day] of days.entries()) {
+      run('proj_1', `learning_${i}`, { task: 'extract-curate', status: 'failed', at: day + HOUR });
+      for (let j = 0; j < 50; j++) {
+        const id = `card_${i}_${j}`;
+        run('proj_1', id, { task: 'turn-cards', status: 'completed', at: day + 2 * HOUR + 1_000 * j, cost: 0.25 });
+        wrote('proj_1', id, 'myco_run_cards', { written: 1 });
+      }
+    }
     const { status, body } = await get(`/api/work?since=${week}&until=${END}`);
     expect(status).toBe(200);
-    expect(body.timeline.map((row: { id: string }) => row.id)).toEqual(['needs_attention']);
+    expect(body.timeline.map((row: { id: string }) => row.id).sort()).toEqual([...days.map((_, i) => `learning_${i}`), 'needs_attention']);
     expect(body.hasMore).toBe(false);
-    expect(body.summary[0]).toMatchObject({ runs: { completed: MAX_WORK_RUNS + 1, failed: 1 }, failed: 1, failedWithOutput: 0, outcome: { maps: 0 } });
+    expect(body.summary).toEqual(expect.arrayContaining([
+      expect.objectContaining({ task: 'turn-cards', runs: { completed: 350 }, produced: 350, costUsd: 87.5 }),
+      expect.objectContaining({ task: 'canopy-map', runs: { completed: MAX_WORK_RUNS + 1, failed: 1 }, failed: 1, produced: 0 }),
+    ]));
+    expect((await get(`/api/work?since=${SINCE}&until=${END}&timeline=today`)).body.timeline.filter((row: { task: string }) => row.task === 'turn-cards')).toHaveLength(50);
   } finally { sqlite.close(); }
 });

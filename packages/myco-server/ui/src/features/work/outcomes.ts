@@ -8,6 +8,7 @@ import { KIND_ORDER, type OutcomeCounts } from './words';
 /** One kind of work over the window, across the projects the answer covers. */
 export interface KindSummary extends OutcomeCounts {
   kind: OutcomeKind;
+  routine?: true;
   /** The projects this kind of work ran in, newest work first. */
   projects: string[];
   /** Runs by status, with map carry decisions counted separately. */
@@ -70,13 +71,14 @@ export function summarize(answer: WorkAnswer): KindSummary[] {
     let entry = byKind.get(outcome.kind);
     if (entry === undefined) {
       entry = {
-        kind: outcome.kind, projects: [], runs: {}, started: 0, alreadyCurrent: 0, spores: 0, sessions: 0, maps: 0, produced: 0, failed: 0, finished: 0,
+        kind: outcome.kind, routine: outcome.routine, projects: [], runs: {}, started: 0, alreadyCurrent: 0, spores: 0, sessions: 0, maps: 0, produced: 0, failed: 0, finished: 0,
         failedWithOutput: 0, handedOn: 0, latestAt: null, tokens: 0, costUsd: 0, runsWithoutCost: 0,
         spend: { tokens: null, costUsd: null, durationMs: null }, currentMaps: [], listed: [], failures: [], failureGroups: [], kept: [],
       };
       byKind.set(outcome.kind, entry);
     }
     entry.projects.push(outcome.projectId);
+    entry.produced += outcome.produced;
     entry.alreadyCurrent += outcome.alreadyCurrent ?? 0;
     for (const [status, n] of Object.entries(outcome.runs)) entry.runs[status] = (entry.runs[status] ?? 0) + n;
     entry.spores += outcome.outcome.spores;
@@ -110,7 +112,6 @@ export function summarize(answer: WorkAnswer): KindSummary[] {
   for (const entry of byKind.values()) {
     entry.finished = sum(entry.runs, ['completed', 'failed']) - entry.handedOn;
     entry.started = sum(entry.runs, ['completed', 'failed', 'running', 'claimed']);
-    entry.produced = entry.finished - entry.failed;
     entry.listed = answer.timeline.filter((run) => run.kind === entry.kind);
     if (entry.kind === 'map') entry.currentMaps = answer.maps.filter((map) => entry.projects.includes(map.projectId));
     entry.failures = entry.listed.filter((run) => run.result === 'failed' && !run.failure?.fallbackQueued);

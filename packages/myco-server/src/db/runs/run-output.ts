@@ -14,24 +14,35 @@ export type RunResult = 'produced' | 'unchanged' | 'failed' | 'failed_with_outpu
  * positive count in that write's record, where the write records one), spore lineage it authored, or a positive count
  * in the report its runtime files.
  */
-type RunOutput =
+type RunOutput = (
   | { kind: 'spores' }
   | { kind: 'write'; tool: string; count?: string }
   | { kind: 'lineage' }
-  | { kind: 'reported'; action: string; count: string };
+  | { kind: 'reported'; action: string; count: string; upkeep?: true }
+) & { routine?: true };
 
 /** What each retained task's run leaves when it changed something. Every retained task declares one, so none reads as "changed nothing" by omission. */
-const TASK_OUTPUT: Readonly<Record<RetainedTask, RunOutput>> = {
+const TASK_OUTPUT = {
   [EXTRACTION_TASK]: { kind: 'spores' },
   [SEEDING_TASK]: { kind: 'spores' },
   [TITLING_TASK]: { kind: 'write', tool: TITLE_WRITE_TOOL },
   [MAP_TASK]: { kind: 'write', tool: MAP_WRITE_TOOL },
   // A card write on an already-complete assignment lands with nothing written; only cards it wrote count.
-  [CARD_TASK]: { kind: 'write', tool: CARD_TOOL, count: '$.written' },
+  [CARD_TASK]: { kind: 'write', tool: CARD_TOOL, count: '$.written', routine: true },
   [CURATION_TASK]: { kind: 'lineage' },
   [PLAN_CURATION_TASK]: { kind: 'write', tool: PLAN_CURATION_TOOL },
-  [EMBEDDING_TASK]: { kind: 'reported', action: EMBEDDING_REPORT_ACTION, count: '$.processed' },
-};
+  [EMBEDDING_TASK]: { kind: 'reported', action: EMBEDDING_REPORT_ACTION, count: '$.processed', upkeep: true },
+} as const satisfies Record<RetainedTask, RunOutput>;
+
+export type WorkTask = { [Task in RetainedTask]: 'upkeep' extends keyof typeof TASK_OUTPUT[Task] ? never : Task }[RetainedTask];
+export const WORK_TASKS = RETAINED_TASKS.filter((task): task is WorkTask => !('upkeep' in TASK_OUTPUT[task]));
+export const ROUTINE_WORK_TASKS: readonly string[] = WORK_TASKS.filter(task => 'routine' in TASK_OUTPUT[task]);
+export const isRoutineWorkTask = (task: string): boolean => ROUTINE_WORK_TASKS.includes(task);
+export const hasLineageOutput = (tasks: readonly RetainedTask[]) => tasks.some(task => TASK_OUTPUT[task].kind === 'lineage');
+export const outputWriteTools = (tasks: readonly RetainedTask[]): string[] => tasks.flatMap(task => {
+  const output = TASK_OUTPUT[task];
+  return output.kind === 'write' ? [output.tool] : [];
+});
 
 const wroteSpores = (a: string): string => `EXISTS (SELECT 1 FROM spores sp WHERE sp.project_id = ${a}.project_id AND sp.author = ${a}.id)`;
 const recordedWrite = (a: string, tool: string, count?: string): string => `EXISTS (SELECT 1 FROM agent_run_events e

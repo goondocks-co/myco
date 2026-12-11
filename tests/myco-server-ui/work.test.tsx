@@ -149,11 +149,14 @@ describe('what Myco’s work came to', () => {
         ...WEEK_WORK.summary!.map((entry) => entry.kind === 'map'
           ? { ...entry, failure: { ...entry.failure!, unresolved: false } }
           : entry),
-        outcome({ projectId: P2, kind: 'learn', task: 'extract-curate', runs: { completed: 1, queued: 1 }, outcome: { spores: 3, sessions: 2, maps: 0 }, latestAt: NOW - MINUTE, tokens: 10_000, costUsd: 0.25, runsWithoutCost: 1, spend: { tokens: [10_000, 12_000], costUsd: [0.2, 1.4], durationMs: [MINUTE, 20 * MINUTE] } }),
+        outcome({ projectId: P2, kind: 'learn', task: 'extract-curate', runs: { completed: 1, queued: 1 }, produced: 1, outcome: { spores: 3, sessions: 2, maps: 0 }, latestAt: NOW - MINUTE, tokens: 10_000, costUsd: 0.25, runsWithoutCost: 1, spend: { tokens: [10_000, 12_000], costUsd: [0.2, 1.4], durationMs: [MINUTE, 20 * MINUTE] } }),
+        ...([['card', 'turn-cards'], ['spore-curation', 'curate-spores'], ['plan-curation', 'curate-plans']] as const)
+          .map(([kind, task]) => outcome({ projectId: P, kind, task, runs: { completed: 1 }, costUsd: 0.5, tokens: 100 })),
       ],
       timeline: [...WEEK_WORK.timeline, workRun({ id: 'run_map0000new', kind: 'map', task: 'canopy-map', at: NOW - HOUR, outcome: { spores: 0, sessions: 0, maps: 1 } })],
     };
-    const [learn, title, map] = summarize(answer);
+    const kinds = summarize(answer);
+    const [learn, title, map] = kinds;
     expect([learn!.kind, title!.kind, map!.kind]).toEqual(['learn', 'title', 'map']);
     expect({ spores: learn!.spores, sessions: learn!.sessions, finished: learn!.finished, produced: learn!.produced, projects: learn!.projects, latestAt: learn!.latestAt })
       .toEqual({ spores: 9, sessions: 6, finished: 4, produced: 4, projects: [P, P2], latestAt: NOW - MINUTE });
@@ -163,7 +166,7 @@ describe('what Myco’s work came to', () => {
     // A map update that failed and was followed by one that worked has recovered.
     expect(map!.failures.map((run) => run.id)).toEqual(['run_5e0b1c2d3f']);
     expect(map!.failureGroups).toMatchObject([{ projectId: P, count: 1, failures: [map!.failures[0]!], unresolved: false }]);
-    expect(costOf([learn!, title!, map!])).toEqual({ costUsd: 1.75 + 0 + 2.1, tokens: 70_000 + 4_000 + 1_600_000, runs: 4 + 2 + 2, runsWithoutCost: 3 });
+    expect(costOf(kinds)).toEqual({ costUsd: 1.75 + 2.1 + 1.5, tokens: 70_000 + 4_000 + 1_600_000 + 300, runs: 4 + 2 + 2 + 3, runsWithoutCost: 3 });
     // The headline is the outcome, never the status: a failed run that kept spores still learned them.
     expect(outcomeHeadline('learn', learn!)).toBe('Learned 9 spores from 6 sessions');
     expect(outcomeHeadline('map', { ...map!, maps: 0, produced: 0, finished: 2, failed: 2 })).toBe('Couldn’t update the code map');
@@ -471,10 +474,19 @@ describe('Myco’s work', () => {
     expect(pages.map((url) => [url.searchParams.get('task'), url.searchParams.get('cursor')])).toEqual([['extract-curate', null], ['extract-curate', 'c1']]);
     cleanup();
     client.clear();
-    server(week());
+    const cardRun = runRow({ id: 'run_recentcard', task: 'turn-cards' });
+    const work = { ...WEEK_WORK, summary: [...WEEK_WORK.summary!,
+      outcome({ kind: 'card', task: 'turn-cards', routine: true, produced: 1 }),
+      outcome({ kind: 'spore-curation', task: 'curate-spores', runs: { failed: 1 }, failed: 1 }),
+    ] };
+    server(week({ work, taskRuns: { ...TASK_RUNS, 'turn-cards': [cardRun] } }));
     mount('/work');
     const links = await waitFor(() => { const found = card('learn')?.querySelector('[data-all-runs]'); if (found == null) throw new Error('not yet'); return found as HTMLElement; });
     expect(within(links).getByRole('link', { name: 'All runs in Myco · all time →' }).getAttribute('href')).toBe(`/p/${P}/work?outcome=learn&runs=all`);
+    const cardList = within(await findCard('card'));
+    expect(cardList.getByRole('heading', { level: 2 }).textContent).toBe('Wrote session turn cards');
+    expect(await cardList.findByRole('link', { name: /Wrote session turn cards/ })).toBeTruthy();
+    expect(within(await findCard('spore-curation')).getByRole('heading', { level: 2 }).textContent).toBe('Couldn’t curate overlapping spores');
   });
 
   it('says why a queued run waits from its own queue fields, never the fleet’s reason, and invents no count while the queue builds', async () => {

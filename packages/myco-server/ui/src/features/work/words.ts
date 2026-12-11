@@ -16,14 +16,7 @@ import { causeSentence, count, sinceWords, when } from '../today/words';
 import { memberLabel } from '../../lib/member-name';
 import type { CapabilityOffRefusal, DailyLimitRefusal, FreshNeedsAdminRefusal, RunFields, RunOutcomeCounts, RunWorker } from './wire';
 import { clockWords } from '@goondocks/myco-shared/time-words';
-
-/** The tasks whose outcomes the page groups by, and the kind of work each is. */
-export const TASK_KINDS: Readonly<Record<string, OutcomeKind>> = {
-  'extract-curate': 'learn',
-  'title-summary': 'title',
-  'canopy-map': 'map',
-  'vault-seed': 'seed',
-};
+import { ADDITIONAL_WORK_COPY } from './task-copy';
 
 /** The task behind each kind of work. */
 export const KIND_TASKS: Readonly<Record<OutcomeKind, string>> = {
@@ -31,14 +24,18 @@ export const KIND_TASKS: Readonly<Record<OutcomeKind, string>> = {
   title: 'title-summary',
   map: 'canopy-map',
   seed: 'vault-seed',
+  card: 'turn-cards',
+  'spore-curation': 'curate-spores',
+  'plan-curation': 'curate-plans',
 };
 
 /** The kinds in the order the page lays them out. */
-export const KIND_ORDER: readonly OutcomeKind[] = ['learn', 'title', 'map', 'seed'];
+export const KIND_ORDER = Object.keys(KIND_TASKS) as OutcomeKind[];
+const TASK_KINDS = new Map(KIND_ORDER.map(kind => [KIND_TASKS[kind], kind]));
 
 /** The kind a task is, or null for a task the page does not group. */
 export function kindOf(task: string | null): OutcomeKind | null {
-  return task === null ? null : TASK_KINDS[task] ?? null;
+  return task === null ? null : TASK_KINDS.get(task) ?? null;
 }
 
 /** A kind as the outcome filter names it. */
@@ -47,6 +44,9 @@ export const KIND_WORDS: Readonly<Record<OutcomeKind, string>> = {
   title: 'Titles',
   map: 'Code map',
   seed: 'Learning from the code',
+  card: ADDITIONAL_WORK_COPY.card.name,
+  'spore-curation': ADDITIONAL_WORK_COPY['spore-curation'].name,
+  'plan-curation': ADDITIONAL_WORK_COPY['plan-curation'].name,
 };
 
 /** What one run of a kind is called, and more than one: "learning run", "learning runs". */
@@ -55,6 +55,9 @@ const RUN_NOUN: Readonly<Record<OutcomeKind, readonly [string, string]>> = {
   title: ['titling run', 'titling runs'],
   map: ['code map update', 'code map updates'],
   seed: ['run over the code', 'runs over the code'],
+  card: ['turn-card run', 'turn-card runs'],
+  'spore-curation': ['spore curation run', 'spore curation runs'],
+  'plan-curation': ['plan curation run', 'plan curation runs'],
 };
 
 export function runNoun(kind: OutcomeKind | null, n = 1): string {
@@ -120,6 +123,16 @@ export function outcomeHeadline(kind: OutcomeKind, c: OutcomeCounts): string {
       if (completed > 0) return 'Checked the code map; nothing to change';
       if (skipped > 0) return 'The code map update was held off';
       return (c.alreadyCurrent ?? 0) > 0 ? 'The code map was already current' : 'The code map hasn’t been updated yet';
+    case 'card':
+    case 'spore-curation':
+    case 'plan-curation': {
+      const copy = ADDITIONAL_WORK_COPY[kind];
+      if (c.produced > 0) return copy.output;
+      if (running > 0 || queued > 0) return copy.name;
+      if (c.failed > 0 && c.failed === c.finished) return copy.failure.charAt(0).toUpperCase() + copy.failure.slice(1);
+      if (completed > 0) return 'Checked and changed nothing';
+      return copy.name;
+    }
   }
 }
 
@@ -130,6 +143,10 @@ export function ledeClause(kind: OutcomeKind, c: OutcomeCounts): string | null {
     case 'seed': return c.spores > 0 ? `learned ${count(c.spores, 'spore')} from the project’s code` : null;
     case 'title': return c.sessions > 0 ? `titled ${count(c.sessions, 'session')}` : null;
     case 'map': return c.maps > 0 ? `updated the code map ${times(c.maps)}` : null;
+    case 'card':
+    case 'spore-curation':
+    case 'plan-curation':
+      return null;
   }
 }
 
@@ -192,6 +209,10 @@ export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'sta
       if (run.result === 'produced') return 'Updated the map';
       if (failed) return 'Couldn’t update the map';
       return outcome.maps === 0 ? 'Nothing to change' : 'Updated the map';
+    case 'card':
+    case 'spore-curation':
+    case 'plan-curation':
+      return ADDITIONAL_WORK_COPY[kind].output;
     default:
       return failed ? 'Failed' : 'Finished';
   }

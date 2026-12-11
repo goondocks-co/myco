@@ -6,10 +6,10 @@ import { reportSessionContentIndex, reportSessionRedactionTriggers } from './run
 import { PLAN_RETIREMENT_INDEX, planRetirementPredicate } from './plans/retirement.js';
 import { changing, reaching, retiring, type SchemaStep } from './schema-step.js';
 import { NEXT_SESSION_DELETION_REACH } from './schema-vNEXT-session-deletion-reach.js';
-import { workSourceTriggers } from './runs/history-schema.js';
+import { legacyWorkSourceTriggers } from './runs/history-schema.js';
 import { runSessionRedactionTriggers, runSubjectTombstonedSql, runTargetDeletedSql, sessionReferenceIndexes } from './sessions/deletion-references.js';
 
-const work = workSourceTriggers();
+const work = legacyWorkSourceTriggers();
 
 const targetLives = `NOT ${runTargetDeletedSql('NEW')}`;
 const interrupted = subjectInterruptionTriggers(`NOT (${runSubjectTombstonedSql('NEW')})`)[0]!;

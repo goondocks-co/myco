@@ -1,4 +1,5 @@
 import { SESSION_DELETION_REACH_STEPS } from './schema-steps-session-deletion-reach.js';
+import { WORK_HISTORY_STEP } from './schema-steps-work-history.js';
 import { EVENT_REFS_SESSION_INDEX_RETIREMENT_STEPS } from './schema-steps-event-refs-session-index-retirement.js';
 import { SETTLED_SESSION_CONTENT_STEPS } from './schema-steps-settled-session-content.js';
 import { TURN_ORDER_STEPS } from './schema-steps-turn-order.js';
@@ -2473,6 +2474,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(SETUP_COMPLETION_STEP),
   stamp(INSTRUCTION_TURN_INDEX_STEP),
   stamp(SET_ASIDE_STEP),
+  stamp(WORK_HISTORY_STEP),
 ];
 
 /** Every statement of every step, in application order. */

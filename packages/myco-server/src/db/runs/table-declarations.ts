@@ -213,7 +213,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'work_daily', owner: 'db/runs/history-schema.ts', key: ['project_id', 'task', 'day', 'status', 'origin'],
     nature: 'derived', scope: { kind: 'project' },
-    derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores'], by: { kind: 'catchup', projection: 'work_history' } },
+    derivation: { inputs: ['work_run_contribution'], by: { kind: 'catchup', projection: 'work_history' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
@@ -223,7 +223,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'run', retire: 'keep' },
     sessionReferences: [{ column: 'title_session', handled: { kind: 'redactReferences', reference: { column: 'title_session' } } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', title_session: 'session_id' } }],
-    derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores', 'session_tombstones'], by: { kind: 'catchup', projection: 'work_history' } },
+    derivation: { inputs: ['agent_runs', 'agent_run_events', 'resolution_events', 'spores', 'session_tombstones'], by: { kind: 'catchup', projection: 'work_history' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
     export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The run’s work contribution retains historical counts.' }] },

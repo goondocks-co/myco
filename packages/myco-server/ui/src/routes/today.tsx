@@ -14,6 +14,7 @@ import { hasRunOutput, sporesWritten, type SessionEntry, type TimelineEntry, typ
 import { FailureNote, KickerProject, KickerSep, NestedLines, TimelineItem, TitleLink, type TimelineTone } from '../features/today/TimelineItem';
 import type { WorkAnswer } from '../features/today/wire';
 import { agentName, count, dayHeading, failureNextStep, sinceWords, sporeLine, sporeTypeWord, workHeadline, workPlace } from '../features/today/words';
+import { WORK_HISTORY_BUILDING } from '../features/work/task-copy';
 import { useNeedsYou } from '../hooks/use-needs-you';
 import { useIsAdmin, useMe } from '../hooks/use-me';
 import { useMediaQuery } from '../hooks/use-media-query';
@@ -106,6 +107,7 @@ function TodayPage({ projectId, waiting }: { projectId: string | null; waiting: 
         </div>
         <section aria-label="Timeline" className="order-1 flex min-w-0 flex-col gap-s4 lg:col-start-1 lg:row-start-1">
           {compact && !phone && <NeedsYouPanel {...needsYou} />}
+          {today.work?.state === 'building' && <p className="t-small text-muted">{WORK_HISTORY_BUILDING}</p>}
           <Timeline
             entries={today.entries}
             pending={today.isPending}
@@ -157,6 +159,7 @@ function Timeline({ entries, pending, error, onRetry, work, scoped, projectName,
   }
   if (error) return <ReadState data={entries} pending={pending} error={error} onRetry={onRetry} label="the day">{(retained) => <Timeline entries={retained} pending={false} error={null} onRetry={onRetry} work={work} scoped={scoped} projectName={projectName} truncated={truncated} quiet="No entries in the last successful read" earlier={earlier} now={now} />}</ReadState>;
   if (entries.length === 0) {
+    if (work?.state === 'building') return earlier;
     return truncated ? <p className="t-small text-muted" data-truncated="">{TRUNCATED}</p> : <EmptyState title={quiet} action={earlier} />;
   }
   return (
@@ -287,6 +290,17 @@ function WorkItem({ entry, scoped, projectName, work }: { entry: WorkEntry; scop
             key: session.sessionId,
             text: sessionHeadingText(session),
             to: `${projectPath(session.projectId)}/sessions/${encodeURIComponent(session.sessionId)}`,
+          }))}
+        />
+      )}
+      {entry.kind === 'card' && single === null && (
+        <NestedLines
+          label="Turn-card runs"
+          total={entry.runs.length}
+          lines={entry.runs.slice(0, NESTED_SHOWN).map((run) => ({
+            key: run.id,
+            text: clockWords(run.at ?? entry.at),
+            to: runAt(run.id),
           }))}
         />
       )}

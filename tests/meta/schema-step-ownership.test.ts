@@ -21,7 +21,8 @@ import { changedKpiContentTriggers, kpiSessionContentTrigger, kpiTriggers } from
 import { NEXT_SETTLED_SESSION_CONTENT } from '@myco-server-worker/db/schema-vNEXT-settled-session-content.js';
 import { planCountSchemaStatements } from '@myco-server-worker/db/plans/counts.js';
 import { spendSchemaStatements, spendTriggers } from '@myco-server-worker/db/runs/admission.js';
-import { workSchemaStatements, workSourceTriggers } from '@myco-server-worker/db/runs/history-schema.js';
+import { legacyWorkSourceTriggers, workSchemaStatements, workSourceTriggers } from '@myco-server-worker/db/runs/history-schema.js';
+import { NEXT_WORK_HISTORY } from '@myco-server-worker/db/schema-vNEXT-work-history.js';
 import { liveTriggers } from '@myco-server-worker/db/runs/live.js';
 import { sporeCountSchemaStatements } from '@myco-server-worker/db/spores/counts.js';
 import { V711 } from '@myco-server-worker/db/schema-v711.js';
@@ -279,8 +280,9 @@ const GENERATOR_PINS: readonly (readonly [step: number, generated: () => readonl
   [V723, publicationPinSchema],
   [V723, publicationFailureSchema],
   [V723, publicationRebuildSchema],
-  [V724, () => workSchemaStatements().filter(sql => !triggerSql(workSourceTriggers()).includes(sql))],
-  [NEXT_SESSION_DELETION_REACH, () => triggerSql(workSourceTriggers())],
+  [V724, () => workSchemaStatements().filter(sql => !triggerSql(legacyWorkSourceTriggers()).includes(sql))],
+  [NEXT_SESSION_DELETION_REACH, () => triggerSql(legacyWorkSourceTriggers())],
+  [NEXT_WORK_HISTORY, () => triggerSql(workSourceTriggers())],
   [V727, storageUsageSchemaStatements],
   [SESSION_LIFECYCLE_STEPS[0]!.version, () => [SESSION_LIFECYCLE_EVENTS_INDEX]],
   [V730, sessionLifecycleSchema],

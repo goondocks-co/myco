@@ -31,7 +31,7 @@ export interface MachineHarnessHealth {
  */
 
 /** What an outcome task produces. */
-export type OutcomeKind = 'learn' | 'title' | 'map' | 'seed';
+export type OutcomeKind = 'learn' | 'title' | 'map' | 'seed' | 'card' | 'spore-curation' | 'plan-curation';
 
 export type Range = readonly [number, number] | null;
 
@@ -40,6 +40,8 @@ export interface WorkOutcome {
   projectId: string;
   kind: OutcomeKind;
   task: string;
+  routine?: true;
+  produced: number;
   runs: Record<string, number>;
   alreadyCurrent?: number;
   outcome: { spores: number; sessions: number; maps: number };

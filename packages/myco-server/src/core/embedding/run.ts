@@ -67,6 +67,7 @@ export async function executeEmbeddingRun(
   const control = (path: string, payload: unknown) => request(path, payload,
     AbortSignal.any([options.signal, AbortSignal.timeout(CONTROL_TIMEOUT_MS)]));
   const close = async (status: 'completed' | 'failed', error?: string, refusalId?: string) => {
+    // Search upkeep records no tokens or cost and contributes no work fact.
     const result = await request('/runs/update', {
       runId: spec.runId, ...(refusalId === undefined ? {} : { refusalId }), update: { status, completed_at: Date.now(), tokens_used: 0, ...(error === undefined ? {} : { error }) },
     }, AbortSignal.timeout(CLOSE_TIMEOUT_MS));

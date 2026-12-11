@@ -299,6 +299,7 @@ export function recordedOutputWords({ run, reports }: RunDetailAnswer): string |
     return summary === null ? 'An update to the search index.' : `An update to the search index. Its report: ${summary}`;
   }
   if (run.task === 'turn-cards') return 'Turn cards for its session’s turns.';
+  if (run.task === 'curate-plans') return 'Decisions about what happened to stale plans.';
   if (run.task === 'curate-spores') {
     const lines = reports.filter((report) => report.action === 'curated').at(-1)?.summary.split('\n') ?? [];
     const tally = lines.length > 1 ? lines.at(-1)!.trim() : null;

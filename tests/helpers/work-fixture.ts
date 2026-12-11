@@ -33,7 +33,7 @@ export const S2 = '1c7a1a66-9b47-5e1f-8d2c-7c2e1e4a3b22';
 const RANGE_NONE = { tokens: null, costUsd: null, durationMs: null };
 
 export const outcome = (over: Partial<WorkOutcome> & Pick<WorkOutcome, 'kind' | 'task'>): WorkOutcome => ({
-  projectId: P, runs: { completed: 1 }, outcome: { spores: 0, sessions: 0, maps: 0 }, failedWithOutput: 0, failed: 0, failure: null, latestAt: NOW - HOUR,
+  projectId: P, runs: { completed: 1 }, produced: 0, outcome: { spores: 0, sessions: 0, maps: 0 }, failedWithOutput: 0, failed: 0, failure: null, latestAt: NOW - HOUR,
   tokens: 0, costUsd: 0, runsWithoutCost: 0, spend: RANGE_NONE, ...over,
 });
 
@@ -50,15 +50,15 @@ export const WEEK_WORK: WorkAnswer = {
   state: 'ready',
   summary: [
     outcome({
-      kind: 'learn', task: 'extract-curate', runs: { completed: 2, failed: 1, skipped: 1 }, outcome: { spores: 6, sessions: 4, maps: 0 }, failedWithOutput: 1,
+      kind: 'learn', task: 'extract-curate', runs: { completed: 2, failed: 1, skipped: 1 }, produced: 3, outcome: { spores: 6, sessions: 4, maps: 0 }, failedWithOutput: 1,
       latestAt: NOW - 2 * HOUR, tokens: 60_000, costUsd: 1.5, spend: { tokens: [18_000, 30_000], costUsd: [0.5, 0.96], durationMs: [5 * MINUTE, 8 * MINUTE] },
     }),
     outcome({
-      kind: 'title', task: 'title-summary', runs: { completed: 2, skipped: 1 }, outcome: { spores: 0, sessions: 2, maps: 0 },
+      kind: 'title', task: 'title-summary', runs: { completed: 2, skipped: 1 }, produced: 2, outcome: { spores: 0, sessions: 2, maps: 0 },
       latestAt: NOW - 3 * HOUR, tokens: 4_000, costUsd: 0, runsWithoutCost: 2,
     }),
     outcome({
-      kind: 'map', task: 'canopy-map', runs: { completed: 1, failed: 1 }, outcome: { spores: 0, sessions: 0, maps: 1 }, failed: 1,
+      kind: 'map', task: 'canopy-map', runs: { completed: 1, failed: 1 }, produced: 1, outcome: { spores: 0, sessions: 0, maps: 1 }, failed: 1,
       failure: { runs: 1, latestAt: NOW - 3.5 * HOUR, latestRunId: 'run_5e0b1c2d3f', unresolved: true },
       latestAt: NOW - 3.5 * HOUR, tokens: 1_600_000, costUsd: 2.1,
       spend: { tokens: [500_000, 2_000_000], costUsd: [1, 2.3], durationMs: [4 * MINUTE, 10 * MINUTE] },

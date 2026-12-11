@@ -4,22 +4,23 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
-import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
+import { LINKED_SUB, OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
 import { WORK_TIMELINE_PAGE } from '@myco-server-worker/db/runs/history.js';
 import { listQueuedAcrossProjects } from '@myco-server-worker/db/runs/queue.js';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { measuredStore } from './helpers/read-budget.js';
-import { schemaD1Root } from './helpers/schema-template.js';
+import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
+import { applySchemaSteps } from './helpers/migrate.js';
+import { NEXT_WORK_HISTORY } from '@myco-server-worker/db/schema-vNEXT-work-history.js';
 
 const DAY = 86_400_000;
 const NOW = 1_700_000_000_000;
 const SINCE = Math.floor(NOW / DAY) * DAY;
 const window = `since=${SINCE}&until=${SINCE + DAY}`;
 
-async function rig() {
-  const fixture = sqliteEnv();
+async function rig(fixture = sqliteEnv()) {
   const env = { ...fixture.env, ...OWNER_ENV };
   const { sqlite, db } = fixture;
   sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, ?)`, [NOW]);
@@ -40,41 +41,55 @@ async function rig() {
 
 const drain = async (db: Parameters<typeof catchUpProjections>[0]) => { while ((await catchUpProjections(db)).more) { /* drains every page */ } };
 
-/** Clears the projection, as a deployment over history finds it before catch-up has read it. */
-function clearProjection(sqlite: { run: (sql: string) => unknown }) {
-  sqlite.run('DELETE FROM work_run_contribution');
-  sqlite.run('DELETE FROM run_output_membership');
-  sqlite.run(`UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL WHERE projection='work_history'`);
-}
-
 describe('work history', () => {
-  it('answers building until catch-up finishes, then the same totals as live maintenance, and a replay changes nothing', async () => {
-    const r = await rig();
+  it('catches up every agent task and its spend on a populated upgrade, and keeps the same totals on replay', async () => {
+    const sqlite = schemaSqlite({ through: NEXT_WORK_HISTORY - 1 });
+    sqlite.run("INSERT INTO projects (project_id,name,created_at) VALUES ('proj_1','a',0)");
+    sqlite.run("INSERT INTO members (id,label,created_at,github_id,role) VALUES ('owner','Owner',0,?,'admin')", [LINKED_SUB]);
+    const r = await rig(sqliteEnv({ sqlite }));
     try {
-      r.run('proj_1', 'run_1', 'extract-curate', 'completed', SINCE + 1000, { tokens: 100, cost: 0.1 });
-      r.spore('proj_1', 'sp_1', 'run_1', 's_1');
-      r.run('proj_1', 'run_2', 'extract-curate', 'failed', SINCE + 2000);
-      r.run('proj_1', 'run_3', 'title-summary', 'completed', SINCE + 3000);
-      r.sqlite.run(`INSERT INTO agent_run_events (project_id, run_id, event_type, tool_name, outcome, payload, recorded_at) VALUES ('proj_1', 'run_3', 'run_write', 'myco_run_sessions', 'written', ?, ?)`, [JSON.stringify({ op: 'title', session_id: 's_2' }), NOW]);
-      const live = (await r.get(`/api/work?${window}`)).body;
-      expect(live.state).toBe('ready');
-      expect(live.summary).toHaveLength(2);
-      const facts = r.rows('work_run_contribution', '*');
-      const totals = r.rows('work_window_totals', '*');
+      const tasks = ['extract-curate', 'title-summary', 'canopy-map', 'vault-seed', 'turn-cards', 'curate-spores', 'curate-plans'];
+      tasks.forEach((task, i) => r.run('proj_1', task, task, 'completed', SINCE + (i + 1) * 1000, { cost: i + 1 }));
+      r.run('proj_1', 'no-cards', 'turn-cards', 'completed', SINCE + 8000, { cost: 0.5 });
+      r.run('proj_1', 'upkeep', 'embedding-reconcile', 'completed', SINCE + 9000);
+      r.spore('proj_1', 'sp_1', 'extract-curate', 's_1');
+      r.spore('proj_1', 'sp_2', 'vault-seed', 's_2');
+      r.sqlite.run(`INSERT INTO resolution_events (project_id,id,agent_id,spore_id,action,created_at,author)
+        VALUES ('proj_1','decision','agent_1','sp_1','obsolete',?,'curate-spores')`, [NOW]);
+      const wrote = (run: string, tool: string, payload: object) => r.sqlite.run(`INSERT INTO agent_run_events
+        (project_id,run_id,event_type,tool_name,outcome,payload,recorded_at) VALUES ('proj_1',?,'run_write',?,'written',?,?)`,
+        [run, tool, JSON.stringify(payload), NOW]);
+      wrote('title-summary', 'myco_run_sessions', { session_id: 's_2' });
+      wrote('canopy-map', 'myco_run_map', {});
+      wrote('turn-cards', 'myco_run_cards', { written: 1 });
+      wrote('no-cards', 'myco_run_cards', { written: 0 });
+      wrote('curate-plans', 'myco_run_plans', {});
 
-      clearProjection(r.sqlite);
+      await applySchemaSteps(r.db);
       const building = (await r.get(`/api/work?${window}`)).body;
       expect({ state: building.state, summary: building.summary, timeline: building.timeline }).toEqual({ state: 'building', summary: null, timeline: [] });
+      const runsMark = async () => (await r.get('/api/work/now')).body.marks.runs;
+      const buildingMark = await runsMark();
 
       await drain(r.db);
-      const ready = (await r.get(`/api/work?${window}`)).body;
-      expect(ready).toEqual(live);
-      expect(r.rows('work_run_contribution', '*')).toEqual(facts);
-      expect(r.rows('work_window_totals', '*')).toEqual(totals);
+      const today = `/api/work?${window}&timeline=today`;
+      const ready = (await r.get(today)).body;
+      expect(ready.state).toBe('ready');
+      expect(await runsMark()).not.toBe(buildingMark);
+      expect(ready.upkeep.lastSuccessAt).toBe(SINCE + 8000);
+      expect(ready.timeline.toReversed().map((run: any) => [run.task, run.result, run.costUsd]))
+        .toEqual(tasks.map((task, i) => [task, 'produced', i + 1]));
+      const counts = new Map(ready.summary.map((run: any) => [run.task, [run.runs.completed, run.costUsd]]));
+      expect(counts).toEqual(new Map(tasks.map((task, i) => [task, task === 'turn-cards' ? [2, 5.5] : [1, i + 1]])));
+      expect(ready.summary.reduce((cost: number, row: any) => cost + row.costUsd, 0)).toBe(28.5);
 
       await resetProjectionCatchup(r.db);
       await drain(r.db);
-      expect((await r.get(`/api/work?${window}`)).body).toEqual(live);
+      expect((await r.get(today)).body).toEqual(ready);
+      r.sqlite.run("DELETE FROM resolution_events WHERE project_id='proj_1' AND id='decision'");
+      r.sqlite.run("UPDATE agent_run_events SET payload='{\"written\":1}' WHERE project_id='proj_1' AND run_id='no-cards'");
+      expect((await r.get(today)).body.timeline.map((run: any) => run.id))
+        .toEqual(['no-cards', ...tasks.filter(task => task !== 'curate-spores').toReversed()]);
     } finally { r.sqlite.close(); }
   });
 
@@ -143,12 +158,12 @@ describe('work history', () => {
     const r = await rig();
     try {
       const size = WORK_TIMELINE_PAGE + 5;
-      for (let i = 0; i < size; i += 1) r.run('proj_1', `f_${String(i).padStart(3, '0')}`, 'canopy-map', 'failed', NOW - i * 1000);
+      for (let i = 0; i < size; i += 1) r.run('proj_1', `f_${String(i).padStart(3, '0')}`, 'turn-cards', 'failed', NOW - i * 1000);
       const page = async (cursor?: string) => (await r.get(`/api/work?since=${NOW - 3_600_000}&until=${NOW + 60_000}${cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`}`)).body;
       const first = await page();
       expect({ summary: first.summary, rows: first.timeline.length, hasMore: first.hasMore }).toEqual({ summary: null, rows: WORK_TIMELINE_PAGE, hasMore: true });
 
-      r.run('proj_1', 'f_newer', 'canopy-map', 'failed', NOW + 1000);
+      r.run('proj_1', 'f_newer', 'turn-cards', 'failed', NOW + 1000);
 
       const second = await page(first.cursor);
       expect({ summary: second.summary, rows: second.timeline.length, hasMore: second.hasMore }).toEqual({ summary: null, rows: 5, hasMore: false });
