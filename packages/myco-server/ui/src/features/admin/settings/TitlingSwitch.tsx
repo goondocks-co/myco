@@ -44,7 +44,7 @@ export function TitlingSwitch({ nested = false }: { nested?: boolean }) {
           setting="titling-backfill"
           label="Title imported sessions"
           htmlFor={p !== undefined ? 'title-imported-sessions' : undefined}
-          note="Sessions brought in from a machine’s history arrive without a title. This titles them a few at a time, newest first, within the same daily limit as every other title."
+          note={`Sessions brought in from a machine’s history arrive without a title. This titles them a few at a time, newest first${p === undefined || p.runsPerDay === null ? '' : ', within the same daily limit as every other title'}.`}
           status={p === undefined && progress.isError ? 'Couldn’t read where titling stands just now.' : undefined}
           control={control}
         />

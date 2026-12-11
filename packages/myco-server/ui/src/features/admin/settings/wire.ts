@@ -76,6 +76,8 @@ export interface TitlingBackfillProgress {
   backfillEnabled: boolean;
   runsPerDay: number | null;
   intervalSeconds: number;
+  /** The provider's rate when a model answers titles directly; null when a runner writes them. */
+  directCallsPerMinute: number | null;
   runIn: readonly string[];
   overlap: 'skip' | 'queue';
   enabled: boolean;

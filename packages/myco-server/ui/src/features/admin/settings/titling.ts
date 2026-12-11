@@ -1,8 +1,9 @@
 /**
  * Where titling stands, in the reader's words: sessions that ended here are
- * titled on their own within the daily limit, and sessions imported from a
- * machine's history are titled while "Title imported sessions" and work on a
- * schedule are both on.
+ * titled on their own, and sessions imported from a machine's history are
+ * titled while "Title imported sessions" and work on a schedule are both on.
+ * A daily limit and an interval hold runner work only; a model answering
+ * directly is held by its rate alone.
  */
 import { formatUntil } from '../../../lib/format';
 import type { TitlingBackfillProgress } from './wire';
@@ -11,12 +12,13 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLoca
 
 const STATE_WORDS: Readonly<Record<string, string>> = { active: 'in use', idle: 'idle', sleep: 'asleep' };
 
-/** When titles may start and how often, as the schedule sets it. */
-export function policyWords(p: Pick<TitlingBackfillProgress, 'runIn' | 'intervalSeconds'>): string {
+/** When titles may start and how often: the schedule's interval for a runner, the provider's rate for a model answering directly. */
+export function policyWords(p: Pick<TitlingBackfillProgress, 'runIn' | 'intervalSeconds' | 'directCallsPerMinute'>): string {
   const states = p.runIn.map((s) => STATE_WORDS[s] ?? s);
   const when = states.length === 0
     ? 'in no state of the server'
     : `while the server is ${states.length === 1 ? states[0] : `${states.slice(0, -1).join(', ')} or ${states[states.length - 1]}`}`;
+  if (p.directCallsPerMinute !== null) return `Titles start ${when}, at most ${p.directCallsPerMinute} a minute.`;
   const minutes = Math.max(1, Math.round(p.intervalSeconds / 60));
   return `Titles start ${when}, at most once every ${minutes} min.`;
 }
@@ -48,7 +50,7 @@ export function progressWords(p: TitlingBackfillProgress, now: number = Date.now
   const owed = p.owed === null ? building
     : p.owed === 0
       ? 'No session that ended here is waiting for a title.'
-      : `${plural(p.owed, 'session that ended here is', 'sessions that ended here are')} waiting for a title; they are titled on their own within the daily limit.`;
+      : `${plural(p.owed, 'session that ended here is', 'sessions that ended here are')} waiting for a title; they are titled on their own${p.runsPerDay === null ? '' : ' within the daily limit'}.`;
   const left = p.remaining === null ? (p.owed === null ? '' : building)
     : p.remaining === 0
       ? 'No imported session is waiting for a title.'
