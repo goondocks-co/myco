@@ -463,14 +463,13 @@ try {
         });
     }
     if (wants('screens')) {
-      const workflow = parseYaml(fs.readFileSync('.github/workflows/ci.yml', 'utf8'));
-      const screens = workflow.jobs['ui-screens'].steps.map(step => step.run ?? '').find(text => text.startsWith('npm run test:screens --'));
-      const runner = screens.slice(0, screens.indexOf(' -- ') + 4);
-      await check('dashboard screens', 'ui-screens: shell, setup and auth-setup screens', `npm run build:specimen --prefix packages/myco-server/ui && ${screens}`, async () => {
+      const screens = files => ['npm run test:screens --', ...files, '--workers=2'].join(' ');
+      const scope = plan.screenFiles.length ? 'shell, setup and auth-setup screens' : 'every screen';
+      await check('dashboard screens', `ui-screens: ${scope}`, `npm run build:specimen --prefix packages/myco-server/ui && ${screens(plan.screenFiles)}`, async () => {
         const env = { ...sandbox, PLAYWRIGHT_BROWSERS_PATH: browsers };
         await run(npm, ['run', 'build:specimen', '--prefix', 'packages/myco-server/ui'], { cwd: copy, env });
         // CI's two workers. A screens file that fails runs again by itself, one file at a time, as test files do.
-        const first = await run(`${screens} --workers=2`, [], { cwd: copy, env, shell: true }).then(() => null, error => {
+        const first = await run(screens(plan.screenFiles), [], { cwd: copy, env, shell: true }).then(() => null, error => {
           if (error instanceof Stop) throw error;
           return error.message;
         });
@@ -478,7 +477,7 @@ try {
         const failing = [...new Set([...first.matchAll(/✘.*?([\w.-]+\.screens\.ts)/g)].map(match => match[1]))];
         if (!failing.length) throw new Error(tail(first, 80));
         const { confirmed, passedOnRerun: passedAlone } = await retryAlone({ failing, runAlone: file =>
-          run(`${runner}${file} --workers=2`, [], { cwd: copy, env, shell: true }).then(() => true, error => { if (error instanceof Stop) throw error; return false; }) });
+          run(screens([file]), [], { cwd: copy, env, shell: true }).then(() => true, error => { if (error instanceof Stop) throw error; return false; }) });
         passedOnRerun.push(...passedAlone.map(file => `tests/ui-screens/${file}`));
         if (confirmed.length) throw new Error(`Failing again by itself: ${confirmed.join(', ')}\n${tail(first, 80)}`);
       });

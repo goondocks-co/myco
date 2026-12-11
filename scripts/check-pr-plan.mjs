@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { requiresDarwinRecipe } from './darwin-release-inputs.mjs';
 import { PARITY_TEST } from './pr-test-selection.mjs';
+import { DASHBOARD_SCREEN_DIRS, DASHBOARD_SCREEN_SMOKE_FILES, requiresAllDashboardScreens } from './select-ui-screens.mjs';
 
 /** A pattern is an exact path, or a directory prefix ending in `/**`. */
 export function pathMatches(pattern, file) {
@@ -99,8 +100,8 @@ export const CONSUMERS = [
   },
   {
     name: 'dashboard screens',
-    ci: 'ui-screens: shell, setup and auth-setup screens',
-    when: { paths: ['packages/myco-server/ui/**', 'packages/myco-shared/**', 'tests/ui-screens/**'] },
+    ci: 'ui-screens: Playwright dashboard checks',
+    when: { paths: [...DASHBOARD_SCREEN_DIRS.map(dir => `${dir}**`), 'packages/myco-shared/**'] },
     check: 'screens',
     requires: ['chromium'],
   },
@@ -199,7 +200,9 @@ export function planConsumers({ hasTool, ...input }) {
     else if (missing.length) notRun.push({ what: `${row.name} [${row.ci}]`, why: `${missing.join(', ')} not installed` });
     else runnable.push(row);
   }
-  return { rows: runnable, notRun };
+  // Playwright runs every screen when no filename filters are supplied.
+  const screenFiles = requiresAllDashboardScreens(input.changed) ? [] : DASHBOARD_SCREEN_SMOKE_FILES;
+  return { rows: runnable, notRun, screenFiles };
 }
 
 /** The test files a row's `tests` patterns name, among the files present. */

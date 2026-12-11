@@ -12,7 +12,11 @@ export const CONSUMERS: ConsumerRow[];
 export function pathMatches(pattern: string, file: string): boolean;
 export function windowsJobTests(root: string): string[];
 export function selectConsumers(input: { changed: string[]; tests: string[]; windowsTests: string[] }): Array<ConsumerRow & { reasons: string[] }>;
-export function planConsumers(input: { changed: string[]; tests: string[]; windowsTests: string[]; hasTool: (name: string) => boolean }): { rows: Array<ConsumerRow & { reasons: string[] }>; notRun: Array<{ what: string; why: string }> };
+export function planConsumers(input: { changed: string[]; tests: string[]; windowsTests: string[]; hasTool: (name: string) => boolean }): {
+  rows: Array<ConsumerRow & { reasons: string[] }>;
+  notRun: Array<{ what: string; why: string }>;
+  screenFiles: string[];
+};
 export function retryAlone(input: { failing: Iterable<string>; runAlone: (item: string) => Promise<boolean> }): Promise<{ confirmed: string[]; passedOnRerun: string[] }>;
 export function settleLanes(lanes: Array<Promise<unknown> | unknown>, cancel: (reason: unknown) => void): Promise<unknown[]>;
 export function rowTestFiles(row: ConsumerRow, files: string[]): string[];

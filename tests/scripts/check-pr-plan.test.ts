@@ -14,8 +14,8 @@ const windowsTests = windowsJobTests(REPO);
 const under = (directory: string) => `${directory}/a-changed-module.ts`;
 /** What runs here and what the final line names as not run, for a change on a machine with every tool but `missing`. */
 const names = (changed: string[], tests: string[] = [], missing: string[] = []) => {
-  const { rows, notRun } = planConsumers({ changed, tests, windowsTests, hasTool: (tool) => !missing.includes(tool) });
-  return { runs: rows.map((row) => row.name), notRun: notRun.map(({ what, why }) => `${what.split(' [')[0]} (${why})`) };
+  const { rows, notRun, screenFiles } = planConsumers({ changed, tests, windowsTests, hasTool: (tool) => !missing.includes(tool) });
+  return { runs: rows.map(row => row.check === 'screens' ? `${row.name} (${screenFiles.length ? 'smoke' : 'all'})` : row.name), notRun: notRun.map(({ what, why }) => `${what.split(' [')[0]} (${why})`) };
 };
 const scratch = <T>(fn: (dir: string) => T | Promise<T>, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-check-pr-plan-'))) =>
   Promise.resolve(fn(dir)).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -32,14 +32,14 @@ test.each(['schema', 'import graph'])('parity runs for a change selected by the 
 }));
 
 test.each([
-  [['packages/myco-shared/release-channels.json'], [], ['installer and source install', 'self-hosted image inputs (build inputs only)', 'dashboard screens'], [IMAGE_BUILD]],
+  [['packages/myco-shared/release-channels.json'], [], ['installer and source install', 'self-hosted image inputs (build inputs only)', 'dashboard screens (smoke)'], [IMAGE_BUILD]],
   [[under('packages/myco/src/member'), under('packages/myco/src/cli'), under('packages/myco/src/symbionts/manifests')], [], ['harness configuration', 'compiled sign-in', 'compiled hook startup on this machine'], ['hook startup on Linux (CI only: it runs on Linux)',
     'hook startup on Windows (CI only: it runs on Windows)', 'Windows ARM64 smoke (CI only: it runs on Windows ARM64)']],
-  [[under('packages/myco-server/src/core')], [], ['self-hosted image inputs (build inputs only)', 'native Deployment lifecycle'], [IMAGE_BUILD]],
+  [[under('packages/myco-server/src/core'), under('packages/myco-server/ui')], [], ['self-hosted image inputs (build inputs only)', 'native Deployment lifecycle', 'dashboard screens (all)'], [IMAGE_BUILD]],
   [['docs/install.ps1', 'docs/a.md'], [], ['installer and source install', 'docs site'], ['installer under Windows PowerShell 5.1 (CI only: it runs on Windows PowerShell 5.1)']],
   [[under('tests/parity/scenarios')], ['tests/member/rbac-routing-smoke.test.ts', windowsTests[0]!], ['compiled repository routing', 'parity (self-hosted)'],
     ['Windows contracts (CI only: it runs on Windows)', 'parity (Cloudflare target) (CI only: it boots the Cloudflare target)']],
-  [['scripts/smoke-container-persistence.mjs'], [], ['test runner consumers'], [IMAGE_BUILD, 'Darwin release recipe (CI only: it cross-compiles and signs a release distribution)']],
+  [['scripts/smoke-container-persistence.mjs', under('tests/ui-screens')], [], ['test runner consumers', 'dashboard screens (all)'], [IMAGE_BUILD, 'Darwin release recipe (CI only: it cross-compiles and signs a release distribution)']],
 ])('check:pr changing %j, reaching %j, runs %j and names %j as not run', (changed, tests, runs, notRun) => {
   expect(names(changed, tests)).toEqual({ runs, notRun });
 });
