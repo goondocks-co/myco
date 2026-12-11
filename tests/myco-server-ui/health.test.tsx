@@ -388,7 +388,7 @@ describe('Health', () => {
     expect(tail.textContent).toContain('The session ended while its last transcript record was still incomplete. The earlier records Myco could read are shown. Reading continues automatically if the rest arrives.');
     expect(tail.textContent).toContain('run myco member drain on the machine that captured the session.');
     expect(tail.textContent).not.toMatch(/Update Myco|missing what the transcript held|67890/);
-    expect(needsYou.textContent).toContain('Members who uploaded transcripts can see their counts and reasons on the session pages.');
+    expect(needsYou.textContent).toContain('sees how many records and why on its page.');
   });
 
   it('asks for its own reads at once, without waiting on the projects list', async () => {

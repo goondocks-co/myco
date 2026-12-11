@@ -294,7 +294,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       const one = item.sessions === 1;
       return {
         title: setAsideTitle(item.sessions),
-        detail: `${setAsideMalformedWords(item.invalidJsonRecords)}Members who uploaded transcripts can see their counts and reasons on the session pages.`,
+        detail: `${setAsideMalformedWords(item.invalidJsonRecords)}${one ? 'It' : 'They'} may be missing turns. The member who captured ${one ? 'it' : 'each one'} sees how many records and why on its page.`,
         action: newest === undefined ? null : { label: one ? 'Open the session' : 'Open the latest', to: setAsideSessionPath(newest) },
       };
     }
