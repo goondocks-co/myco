@@ -124,7 +124,8 @@ export const codexParser: TranscriptParser = {
       }
     };
 
-    for (const { value, offset, undatedAt } of lines) {
+    for (const line of lines) {
+      const { value, offset, undatedAt } = line;
       const opened = turnOpened(value);
       if (opened !== undefined && held.turn?.id !== opened) held.turn = { id: opened, opened: false };
       const completed = await completedTool(input, capture, { value, offset, undatedAt }, { promptId, turnId: held.turn?.id, directCalls: pending });
@@ -139,14 +140,15 @@ export const codexParser: TranscriptParser = {
         if (text.trim() === '') continue;
         if (str(payload.role) === 'user') {
           await flushReply();
+          // A capture rule's drop is declared not conversation, wherever it sits, so it is applied first.
+          const decision = evaluatePromptRules(CAPTURE_RULE_BUNDLES, 'codex', { prompt: text, transcriptPath: sessionId, transcriptMeta: metadata, record: value });
+          if (decision.action === 'drop') continue;
           // A turn-keyed message outside any turn the window has read names no prompt: only a reread starting past a
           // pruned prefix reads one, and the rows the first read named stand.
           if (scheme === 'codex-turn-v1' && held.turn === undefined) {
-            if(input.view)(held.unattributed??=[]).push({offset,kind:'prompt'});
+            input.onSetAside?.(line, 'outside_turn');
             continue;
           }
-          const decision = evaluatePromptRules(CAPTURE_RULE_BUNDLES, 'codex', { prompt: text, transcriptPath: sessionId, transcriptMeta: metadata, record: value });
-          if (decision.action === 'drop') continue;
           const origin = decision.origin === undefined || decision.origin === 'human' ? 'user' : decision.origin;
           const display = promptEnvelope(decision.prompt);
           const opensTurn = decision.opensTurn !== false && (display?.text ?? decision.prompt).trim() !== '' && (isInstructionOrigin(origin) || (held.turn !== undefined && !held.turn.opened && decision.opensTurn === true));
@@ -173,9 +175,15 @@ export const codexParser: TranscriptParser = {
 
       if (kind === 'function_call' || kind === 'custom_tool_call') {
         const name = str(payload.name);
-        if (name === undefined) continue;
+        if (name === undefined) {
+          input.onSetAside?.(line, 'unnamed_tool');
+          continue;
+        }
         const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record: value, role: 'call' });
-        if (source === undefined || !('key' in source)) continue;
+        if (source === undefined || !('key' in source)) {
+          input.onSetAside?.(line, 'no_record_id');
+          continue;
+        }
         const callId = source.key;
         pending.set(callId, {
           toolCallId: await recordId(input, this.agent, { kind: 'tool-call', source, offset }),
@@ -191,7 +199,10 @@ export const codexParser: TranscriptParser = {
 
       if (kind === 'function_call_output' || kind === 'custom_tool_call_output') {
         const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record: value, role: 'result' });
-        if (source === undefined) continue;
+        if (source === undefined) {
+          input.onSetAside?.(line, 'no_record_id');
+          continue;
+        }
         const call = await callForResult(input, this.agent, source, pending, { promptId, createdAt, offset });
         const output = (typeof payload.output === 'string' ? payload.output : codexText(payload.output)).slice(0, input.view ? undefined : TOOL_OUTPUT_PREVIEW_CHARS);
         const failed = toolResultFailed({ declaration: toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, this.agent), record: value, result: payload, toolName: call.toolName });

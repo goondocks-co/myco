@@ -26,6 +26,7 @@ import type { TranscriptRole, ToolResultReason, WirePromptOrigin } from '@goondo
 import type { ToolCallRole } from '../../content/document.js';
 import { MAX_ID_CHARS, MAX_PAYLOAD_BYTES } from '../envelope.js';
 import { kindSpec, type Payload } from '../kinds.js';
+import type { SetAsideReason } from '../../content/transcript-diagnostic.js';
 
 /**
  * What a parser can see in its agent's transcript.
@@ -53,8 +54,14 @@ export interface ParserInput {
   /** Canonical tool ids whose owning prompt this window proves. */
   toolPrompts?: ToolPromptLinks;
   lines: readonly ParsedLine[];
-  /** Reports a record whose conversation id excludes it from this session. */
-  onForeignSessionRecord?(line: ParsedLine): void;
+  /**
+   * Reports a conversation record the parser read and did not place in full, with why. Every place a parser sets a
+   * conversation part of a record aside goes through it, so the read accounts for what it did not show; the read counts
+   * each record once, under the first reason, however often it is reported. A parser classifies a line first: one the
+   * harness declares is not conversation (metadata, queue operations, request records, injected context, a capture
+   * rule's drop) is never reported.
+   */
+  onSetAside?(line: ParsedLine, reason: SetAsideReason): void;
   sessionId: string;
   transcriptId: string;
   recordScheme: RecordIdScheme;
@@ -116,7 +123,6 @@ interface PendingCall {
 export interface ParserState {
   /** Native plugin submission keys already assigned canonical prompt ids. */
   pluginPrompts?: Record<string, string>;
-  unattributed?:{offset:number;kind:'prompt'}[];
   pending?: Record<string, PendingCall>;
   findings?: {kind:'key_reuse';recordId:string;offset:number}[];
   reply?: { parts: ReplyPart[]; promptId?: string; chars: number; bytes: number };

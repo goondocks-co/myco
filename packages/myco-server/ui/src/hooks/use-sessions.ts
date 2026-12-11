@@ -197,6 +197,8 @@ export interface TranscriptRecord {
   parseError: string | null;
   parseFailedAt: number | null;
   parseWarning?: { branch: string; offset: number };
+  /** The conversation records the server's reads of it set aside, by reason (`other_session`, `no_record_id`, `unnamed_tool`, `outside_turn`). */
+  setAside?: Record<string, number>;
   segments: TranscriptSegment[];
   segmentsCursor: string | null;
 }

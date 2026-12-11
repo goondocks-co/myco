@@ -1,7 +1,7 @@
 import { publicationFailureTotals } from '../db/documents/failure-head.js';
 import { publicationPinsReady } from '../db/documents/pins.js';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
-import { diagnosticLineKind, parseDiagnostic, type ParseDiagnostic } from '../content/transcript-diagnostic.js';
+import { diagnosticLineKind, parseDiagnostic, setAsideCounts, type ParseDiagnostic, type SetAsideCounts, type SetAsideReason } from '../content/transcript-diagnostic.js';
 
 import { emit, type Classifier } from '../telemetry.js';
 
@@ -100,6 +100,8 @@ export interface ParsePersistence {
         now: number;
         fidelity: string;
         warning?: ParseDiagnostic;
+        /** The conversation records this window read and did not place in full, each once, by reason; absent when it set none aside. */
+        setAside?: SetAsideCounts;
     }): Promise<number | null>;
 }
 
@@ -479,15 +481,21 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     const state: ParserState = structuredClone(initialState);
     let warning: ParseDiagnostic | undefined = malformedOffset !== null && malformedOffset < windowEnd
       ? { branch: 'malformed_lines', offset: malformedOffset, lineKind: 'unknown' } : undefined;
+    // One source record counts once, under the first reason reported for it, however many of its parts were set aside.
+    const setAside = new Map<number, SetAsideReason>();
     const input: ParserInput = { ...({view:true,identities:new Map<string,readonly string[]>(),toolPrompts:new ToolPromptLinks()}), lines: lines!, sessionId: target.sessionId, transcriptId: target.transcriptId, recordScheme, scheme, now, openPromptId: target.openPromptId ?? undefined, transcriptMeta, state, owners,
       ...(target.role === undefined ? {} : { role: target.role }), launchParentSessionId: target.launchParentSessionId,
-      onForeignSessionRecord: line => {
-        if (warning === undefined || line.offset < warning.offset)
+      onSetAside: (line, reason) => {
+        if (setAside.has(line.offset)) return;
+        setAside.set(line.offset, reason);
+        if (reason === 'other_session' && (warning === undefined || line.offset < warning.offset))
           warning = { branch: 'foreign_session_record', offset: line.offset, lineKind: diagnosticLineKind(line.value) };
       },
       terminal: terminalOnly || (limits.completeFile && windowEnd === target.size) ? terminalRule(target, now, limits) : undefined };
     const parsed = await parser.parse(input);
-    return { state, input, parsed, warning };
+    const counts: SetAsideCounts = {};
+    for (const reason of setAside.values()) counts[reason] = (counts[reason] ?? 0) + 1;
+    return { state, input, parsed, warning, setAside: setAsideCounts(counts) };
   };
   const admittedDerive = async () => {
     try { return await derive(); }
@@ -530,7 +538,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
       event.sourceEnd??=lines.find(line=>line.offset>event.offset)?.offset??windowEnd;
     }
     const toPrompt=derivation.parsed.reduce((held,event)=>event.kind==='prompt'&&event.opensTurn!==false?turnOf(event):held,target.openPromptId);
-    const used=await target.persistence.publish({events:derivation.parsed,toolPrompts:derivation.input.toolPrompts!,state:derivation.state,metadata:transcriptMeta,to:windowEnd,lines:lines.length,segmentLines:segmentLinesAt(windowEnd,held),openPromptId:toPrompt,now,fidelity:parser.fidelity,warning:derivation.warning});
+    const used=await target.persistence.publish({events:derivation.parsed,toolPrompts:derivation.input.toolPrompts!,state:derivation.state,metadata:transcriptMeta,to:windowEnd,lines:lines.length,segmentLines:segmentLinesAt(windowEnd,held),openPromptId:toPrompt,now,fidelity:parser.fidelity,warning:derivation.warning,setAside:derivation.setAside});
     if(used!==null)return {derived:derivation.parsed.length,calls:calls+used,nextOffset:windowEnd,failure:null};
     if(lines.length<2)return {derived:0,calls,nextOffset:null,failure:null};
     const kept=lines.length>>1;

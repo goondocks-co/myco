@@ -19,7 +19,8 @@ import type { StatusResponse } from '../../../lib/api';
 import type { AgentPayersAnswer } from '../../../hooks/use-fleet';
 import type { WorkNowAnswer } from '../../now/wire';
 import type { AttentionAnswer, AttentionItem, AttentionKind } from '../../today/wire';
-import { attentionWords, MYCO_MEMBER_ID } from '../../today/words';
+import { attentionWords, MYCO_MEMBER_ID, setAsideSessionPath } from '../../today/words';
+import { cleanSessionText, UNTITLED_SESSION_LABEL } from '../../../lib/session-text';
 import { SERVER_READS, serverItemWords, type ServerItem, type ServerReadName } from '../../today/server-items';
 import { kindOf } from '../../work/words';
 import { taskWords } from '../workers';
@@ -42,6 +43,8 @@ export interface WellLine {
   rows?: ReadonlyArray<{ label: string; ready: boolean }>;
   /** For Somewhere to run: how many runners can do Myco's work now, of how many. */
   runners?: { working: number; total: number };
+  /** Pages a fact on the line names, each a link beneath its words. */
+  links?: ReadonlyArray<{ label: string; to: string }>;
 }
 
 export type Verdict = 'Yes' | 'Needs attention' | 'No' | 'Checking';
@@ -60,8 +63,8 @@ export const CAPTURE_RECENT_MS = 24 * 3_600_000;
 /** The answer a line gives for an item that needs you; the verdict's sentence names the line alone for it. */
 const NEEDS_A_LOOK = 'Needs a look';
 
-/** One fact on a line: how it stands, its short answer, and its words. */
-interface Fact { state: LineState; answer: string; words: string }
+/** One fact on a line: how it stands, its short answer, its words, and the pages it names. */
+interface Fact { state: LineState; answer: string; words: string; links?: WellLine['links'] }
 
 const RANK: Readonly<Record<LineState, number>> = { yes: 0, pending: 1, unknown: 2, failed: 2, attention: 3, no: 4 };
 const fact = (state: LineState, answer: string, words: string): Fact => ({ state, answer, words });
@@ -69,7 +72,8 @@ const fact = (state: LineState, answer: string, words: string): Fact => ({ state
 /** A line from its facts: the worst of them gives its state and answer, and every fact's words are said. */
 function lineOf(key: LineKey, facts: readonly Fact[], extra: Partial<WellLine> = {}): WellLine {
   const worst = facts.reduce((a, b) => (RANK[b.state] > RANK[a.state] ? b : a));
-  return { key, label: LABELS[key], state: worst.state, answer: worst.answer, detail: facts.map((f) => f.words).filter(Boolean).join(' '), ...extra };
+  const links = facts.flatMap((f) => f.links ?? []);
+  return { key, label: LABELS[key], state: worst.state, answer: worst.answer, detail: facts.map((f) => f.words).filter(Boolean).join(' '), ...(links.length === 0 ? {} : { links }), ...extra };
 }
 
 /** A read as the lines weigh it: its answer, or undefined while it has none; whether its last read failed; whether it has yet to answer at all. */
@@ -101,7 +105,7 @@ export interface HealthFacts {
 
 /** The line each attention kind lowers; a kind not named here stays in "What needs you" alone. */
 const KIND_LINE: Readonly<Partial<Record<AttentionKind, LineKey>>> = {
-  transcripts_stopped: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
+  transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
   outcome_failed: 'learning', runs_without_audit: 'learning', repository_preparation_failed: 'learning',
   no_worker: 'runners', runs_held_for_capability: 'runners',
   run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database',
@@ -116,11 +120,18 @@ function attentionFacts(key: LineKey, { attention, server, now, projectName }: H
   return [
     ...items.map((item: AttentionItem) => {
       const words = attentionWords(item, now, projectName);
-      return item.kind === 'no_worker' ? fact('no', 'Nothing running work', `${words.title}.`) : fact('attention', NEEDS_A_LOOK, `${words.title}.`);
+      if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
+      if (item.kind === 'records_set_aside') return { ...fact('attention', NEEDS_A_LOOK, `${words.title}.`), links: setAsideLinks(item) };
+      return fact('attention', NEEDS_A_LOOK, `${words.title}.`);
     }),
     ...(unread.length === 0 ? [] : [fact('unknown', 'Couldn’t check', 'Not every check on it could be read.')]),
     ...readFacts(attention, 'what needs you'),
   ];
+}
+
+/** The sessions a set-aside item names, newest first, each by its title and opened at its transcript's facts. */
+function setAsideLinks(item: Extract<AttentionItem, { kind: 'records_set_aside' }>): WellLine['links'] {
+  return item.newest.map((session) => ({ label: cleanSessionText(session.title, null) ?? UNTITLED_SESSION_LABEL, to: setAsideSessionPath(session) }));
 }
 
 /** The reads of store checks and automatic backups bear on the database line; stored keys come with the status read. */

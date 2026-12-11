@@ -13,7 +13,7 @@ export const retainedStart = (t:string) => `COALESCE((SELECT MIN(base_offset) FR
     AND source_kind='transcript' AND disposition='archived')),0)`;
 /** A publication frontier back at its start, keeping its pinned schemes. */
 export const reset = (t:string,offset=retainedStart(t)) => `published_offset=${offset},segment_lines=0,open_prompt_id=NULL,unfinished=0,reply_unfinished=0,
-  reply_latest_at=NULL,state='active',failure=NULL,diagnostic=NULL,awaited_size=NULL,placed_records=NULL,placed_digest=NULL,parser_version=0`;
+  reply_latest_at=NULL,state='active',failure=NULL,diagnostic=NULL,set_aside=NULL,awaited_size=NULL,placed_records=NULL,placed_digest=NULL,parser_version=0`;
 const publicKeys = `SELECT json_extract(value,'$[1]') project_id,json_extract(value,'$[2]') transcript_id,json_extract(value,'$[3]') generation FROM json_each(?1)`;
 const active = (version:number) => `SELECT DISTINCT d.project_id,d.session_id,d.generation FROM (${publicKeys}) k
   JOIN transcript_publication p ON (p.project_id,p.transcript_id,p.generation)=(k.project_id,k.transcript_id,k.generation)

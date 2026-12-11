@@ -65,7 +65,8 @@ export const piParser: TranscriptParser = {
     let promptId = input.openPromptId;
     let planPosition = continuation.position;
 
-    for (const { value, offset, undatedAt } of input.lines as readonly ParsedLine[]) {
+    for (const line of input.lines as readonly ParsedLine[]) {
+      const { value, offset, undatedAt } = line;
       const createdAt = lineTime({ timestamp: value.timestamp }, input.now, undatedAt);
       const type = str(value.type);
 
@@ -107,9 +108,15 @@ export const piParser: TranscriptParser = {
         for (const block of blocksOf(message.content)) {
           if (block.type !== 'toolCall') continue;
           const name = str(block.name);
-          if (name === undefined) continue;
+          if (name === undefined) {
+            input.onSetAside?.(line, 'unnamed_tool');
+            continue;
+          }
           const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record: value, call: block, role: 'call' });
-          if (source === undefined || !('key' in source)) continue;
+          if (source === undefined || !('key' in source)) {
+            input.onSetAside?.(line, 'no_record_id');
+            continue;
+          }
           const callId = source.key;
           pending.set(callId, {
             toolCallId: await recordId(input, this.agent, { kind: 'tool-call', source, offset }),
@@ -127,7 +134,10 @@ export const piParser: TranscriptParser = {
         const source = recordSource(input, this.agent, { kind: 'tool-call', record: value, result: value.message, role: 'result' });
         const call = 'key' in source ? await callForResult(input, this.agent, source, pending, { promptId, createdAt, offset }) : undefined;
         const name = str(message.toolName) ?? call?.toolName;
-        if (name === undefined) continue;
+        if (name === undefined) {
+          input.onSetAside?.(line, 'unnamed_tool');
+          continue;
+        }
         const failed = toolResultFailed({ declaration: toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, this.agent), record: value, result: message });
         const output = textOf(message.content).slice(0, input.view ? undefined : TOOL_OUTPUT_PREVIEW_CHARS);
         events.push({

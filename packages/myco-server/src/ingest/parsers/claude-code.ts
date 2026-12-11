@@ -154,6 +154,29 @@ function v2Disposition(v: Record<string, unknown>, text: string, input: ParserIn
   return { as: 'claimant', opener, kind: 'unmarked', origin };
 }
 
+/**
+ * Whether a record holds conversation this parser would place were it the session's own: a reply's text or tool call, a
+ * tool result, a queued command, or a user record's prompt once the declared exclusions are applied (a meta or
+ * interrupt record, envelope-only text, a capture rule's drop). Any other record type is not conversation.
+ */
+function carriesConversation(v: Record<string, unknown>, sessionId: string): boolean {
+  const type = str(v.type);
+  const blocks = blocksOf((isBlock(v.message) ? v.message : undefined)?.content);
+  if (type === 'assistant') return blocks.some((b) => (b.type === 'text' && typeof b.text === 'string' && b.text.trim() !== '') || b.type === 'tool_use');
+  if (type === 'attachment') return isBlock(v.attachment) && str(v.attachment.type) === 'queued_command' && textOf(v.attachment.prompt).trim() !== '';
+  if (type !== 'user') return false;
+  if (blocks.some((b) => b.type === 'tool_result')) return true;
+  return userPromptText(v, sessionId);
+}
+
+/** Whether a user record's text is a prompt the declared exclusions keep. */
+function userPromptText(v: Record<string, unknown>, sessionId: string): boolean {
+  if (v.isMeta === true) return false;
+  const text = textOf((isBlock(v.message) ? v.message : undefined)?.content);
+  if (INTERRUPT_MARKERS.has(text.trim()) || (promptEnvelope(text)?.text ?? text).trim() === '') return false;
+  return evaluatePromptRules(CAPTURE_RULE_BUNDLES, 'claude-code', { prompt: text, transcriptPath: sessionId, record: v }).action !== 'drop';
+}
+
 /** The keys a claude-v2 window's records could claim: the session's own records' `promptId`s, each with its owner's prompt id. */
 async function v2ClaimKeys(lines: readonly ParsedLine[], sessionId: string): Promise<ReadonlyMap<string, string>> {
   const keys = new Map<string, string>();
@@ -221,7 +244,7 @@ export const claudeCodeParser: TranscriptParser = {
     for (const line of lines) {
       const { value, offset, undatedAt } = line;
       if (!claudeRecordBelongsToSession(value, sessionId)) {
-        input.onForeignSessionRecord?.(line);
+        if (carriesConversation(value, sessionId)) input.onSetAside?.(line, 'other_session');
         continue;
       }
       const createdAt = lineTime(value, now, undatedAt);
@@ -243,7 +266,10 @@ export const claudeCodeParser: TranscriptParser = {
             continue;
           }
         }
-        if (uuid === undefined) continue;
+        if (uuid === undefined) {
+          input.onSetAside?.(line, 'no_record_id');
+          continue;
+        }
         const thread = disposition.as === 'claimant' ? MAIN_THREAD : disposition.thread;
         const claim: PromptClaim = disposition.as === 'context' ? 'context' : disposition.as === 'claimant' && disposition.opener && key !== undefined ? 'reused' : 'sibling';
         const label = disposition.as === 'context' ? { kind: disposition.kind ?? 'compact_summary', origin: disposition.origin ?? 'system' as const }
@@ -268,7 +294,7 @@ export const claudeCodeParser: TranscriptParser = {
           if (opensTurn) promptId = capturedPromptId;
           events.push({ kind: 'prompt', payload: { promptId: capturedPromptId, text, origin, promptKind: shape }, createdAt, offset, opensTurn });
           if (opensTurn && isInstructionOrigin(origin)) events.push(...await pastedPlansInPrompt(text, this.planTags, input, this.agent, value, { promptId: capturedPromptId, offset, createdAt }));
-        }
+        } else if (userPromptText(value, sessionId)) input.onSetAside?.(line, 'no_record_id');
         continue;
       }
 
@@ -287,16 +313,24 @@ export const claudeCodeParser: TranscriptParser = {
           promptId = await promptIdFor(sessionId, 'queued_command', key, input);
           events.push({ kind: 'prompt', payload: { promptId, text, origin: label.origin, promptKind: label.kind }, createdAt, offset });
           events.push(...await pastedPlansInPrompt(text, this.planTags, input, this.agent, value, { promptId, offset, createdAt }));
-        }
+        } else if (text.trim() !== '') input.onSetAside?.(line, 'no_record_id');
         continue;
       }
 
       if (type === 'user') {
+        // A prompt-shaped record no prompt key names (claude-v1 keys a prompt by its promptId) is shown nowhere.
+        if (!blocksOf(message?.content).some((b) => b.type === 'tool_result')) {
+          if (str(value.uuid) !== undefined && userPromptText(value, sessionId)) input.onSetAside?.(line, 'no_record_id');
+          continue;
+        }
         // A tool result closes the call it names and is not a turn boundary.
         for (const block of blocksOf(message?.content)) {
           if (block.type !== 'tool_result') continue;
           const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record: value, result: block, role: 'result' });
-          if (source === undefined) continue;
+          if (source === undefined) {
+            input.onSetAside?.(line, 'no_record_id');
+            continue;
+          }
           const call = await callForResult(input, this.agent, source, pending, { promptId, createdAt, offset });
           const failed = toolResultFailed({ declaration: toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, this.agent), record: value, result: block });
           const output = textOf(block.content).slice(0, input.view ? undefined : TOOL_OUTPUT_PREVIEW_CHARS);
@@ -332,9 +366,15 @@ export const claudeCodeParser: TranscriptParser = {
         }
         if (block.type === 'tool_use') {
           const name = str(block.name);
-          if (name === undefined) continue;
+          if (name === undefined) {
+            input.onSetAside?.(line, 'unnamed_tool');
+            continue;
+          }
           const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record: value, call: block, role: 'call' });
-          if (source === undefined || !('key' in source)) continue;
+          if (source === undefined || !('key' in source)) {
+            input.onSetAside?.(line, 'no_record_id');
+            continue;
+          }
           const id = source.key;
           pending.set(id, {
             toolCallId: await recordId(input, this.agent, { kind: 'tool-call', source, offset }),
