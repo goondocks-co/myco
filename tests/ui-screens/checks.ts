@@ -246,7 +246,7 @@ export interface OpenedPage {
 const onFixture = (): boolean => process.env[SCREENS_ENV.fixture] === '1';
 
 /** A fresh context at one viewport and mode, signed in when a cookie is given, with the page watched from its first request. */
-export async function openPage(browser: Browser, options: { path: string; viewport: ViewportName; mode: Mode; cookie?: string; destination?: RegExp }): Promise<OpenedPage> {
+export async function openPage(browser: Browser, options: { path: string; viewport: ViewportName; mode: Mode; cookie?: string; destination?: RegExp; routes?: (context: BrowserContext) => Promise<void> }): Promise<OpenedPage> {
   const context = await browser.newContext({
     viewport: VIEWPORTS[options.viewport],
     colorScheme: options.mode,
@@ -255,6 +255,8 @@ export async function openPage(browser: Browser, options: { path: string; viewpo
   const origin = new URL(baseUrl()).origin;
   await context.route((url) => url.protocol !== 'data:' && url.protocol !== 'blob:' && url.origin !== origin, (route) => route.abort('blockedbyclient'));
   if (options.cookie) await signIn(context, options.cookie);
+  // Fixed answers are installed before the first navigation, so the page never reads the live ones.
+  await options.routes?.(context);
   await setAppearance(context, options.mode);
   const page = await context.newPage();
   if (onFixture()) await page.clock.setFixedTime(fixtureNow());

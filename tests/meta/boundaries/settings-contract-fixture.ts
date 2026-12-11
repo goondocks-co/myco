@@ -358,6 +358,10 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
   'import.enabled': { consumer: at('api/import.ts', handleImportPlan), value: () => false, invalid: () => 0, observe: importPlan },
   'import.window_days': { consumer: at('api/import.ts', handleImportPlan), value: () => 7, invalid: () => 2.5, observe: importPlan },
   'import.max_sessions_per_harness': { consumer: at('api/import.ts', handleImportPlan), value: () => 1, invalid: () => 1.5, observe: importPlan },
+  'single_turn.provider': {
+    // A stored provider Myco does not offer is a held choice: nothing answers, and no other answerer takes its work.
+    value: () => 'anthropic', invalid: () => 'not-bundled', invalidMeans: { observed: 'held: not_offered' }, observe: (r) => completionObservation(r, 'url'),
+  },
   'single_turn.model': {
     setup: () => [['single_turn.base_url', 'https://models.internal/v1']],
     value: () => 'local-title-model', invalid: () => '', observe: (r) => completionObservation(r, 'model'),
@@ -439,6 +443,7 @@ async function completionObservation(r: Rig, field: 'model' | 'url'): Promise<un
     return Response.json({ choices: [{ message: { content: JSON.parse(String(init?.body)).model } }] });
   }, { target: r.target, bindingProvider: model => ({ model, complete: async () => ({ text: model, usage: null }) }) });
   if (provider === null) return null;
+  if ('held' in provider) return `held: ${provider.held.reason}`;
   const answer = await provider.complete({ messages: [{ role: 'user', content: 'Title this session' }] });
   return field === 'model' ? answer.text : url;
 }

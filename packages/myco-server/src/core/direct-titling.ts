@@ -41,7 +41,7 @@ export async function executeDirectTitle(env: ServerEnv, provider: CompletionPro
   const settled = (): DirectTitleSettlement => {
     const known = unknownAttempts > 0 && usage.input + usage.output === 0 ? null : usage;
     return { project: ask.project, run: ask.run, now: now(), tokens: known === null ? null : known.input + known.output,
-      cost: completionCost(provider.model, known), usage: completionAccounting(provider.model, known, unknownAttempts), partial: unknownAttempts > 0 };
+      cost: completionCost(provider.price, known), usage: completionAccounting(provider.model, provider.price, known, unknownAttempts), partial: unknownAttempts > 0 };
   };
   try {
     const material = await singleTurnMaterial(env, ask.project, ask.session);

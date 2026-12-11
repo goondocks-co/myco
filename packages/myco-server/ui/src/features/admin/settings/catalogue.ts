@@ -1,4 +1,5 @@
 import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
+import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
 
 /**
  * Every Deployment setting the dashboard edits, grouped for the page and placed
@@ -176,6 +177,8 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     label: 'Quick jobs',
     note: 'Session titles and summaries: one question, one answer, no tools.',
     leaves: [
+      { leaf: 'single_turn.provider', label: 'Provider', kind: 'select', options: QUICK_JOBS_PROVIDERS.map((provider) => provider.id),
+        optionLabels: Object.fromEntries(QUICK_JOBS_PROVIDERS.map((provider) => [provider.id, provider.label])), resettable: true },
       { leaf: 'single_turn.base_url', label: 'Address', kind: 'text', resettable: true, note: 'An OpenAI-compatible address, such as http://localhost:1234/v1 for LM Studio or https://openrouter.ai/api/v1. Session prompts, agent replies and short file excerpts are sent there. Plain http is allowed only on this machine or a private network.' },
       { leaf: 'single_turn.model', label: 'Model', kind: 'text', resettable: true, note: 'The model name that address answers to.' },
     ],

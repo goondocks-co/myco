@@ -1,0 +1,1653 @@
+{
+  "persisted": true,
+  "leaves": [
+    {
+      "leaf": "agent.budget.daily_usd",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 20,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 20
+    },
+    {
+      "leaf": "agent.cold_project_threshold_days",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 14,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "inactive",
+      "reason": "Work on its own is off, so this waits until it is turned on.",
+      "storedApplies": null,
+      "effectiveValue": 14
+    },
+    {
+      "leaf": "agent.limits.concurrent_runs",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "active",
+      "reason": "No limit applies.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.limits.task_concurrent_runs",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 2,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 2
+    },
+    {
+      "leaf": "agent.limits.task_runs_per_hour",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "active",
+      "reason": "No limit applies.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.reasoning_map.claude-code.low",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "haiku",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "haiku"
+    },
+    {
+      "leaf": "agent.reasoning_map.claude-code.default",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "sonnet",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "sonnet"
+    },
+    {
+      "leaf": "agent.reasoning_map.claude-code.high",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "opus",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "opus"
+    },
+    {
+      "leaf": "agent.effort_map.claude-code.low",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "low",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "low"
+    },
+    {
+      "leaf": "agent.effort_map.claude-code.default",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "medium",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "medium"
+    },
+    {
+      "leaf": "agent.effort_map.claude-code.high",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "high",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "high"
+    },
+    {
+      "leaf": "agent.harnesses.claude-code.credential",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "worker-login",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "worker-login"
+    },
+    {
+      "leaf": "agent.reasoning_map.codex.low",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "Runs at this tier wait until a model is set. Use a Codex model ID. With no model set, work of this size waits.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.reasoning_map.codex.default",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "Runs at this tier wait until a model is set. Use a Codex model ID. With no model set, work of this size waits.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.reasoning_map.codex.high",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "Runs at this tier wait until a model is set. Use a Codex model ID. With no model set, work of this size waits.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.effort_map.codex.low",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "low",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "low"
+    },
+    {
+      "leaf": "agent.effort_map.codex.default",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "medium",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "medium"
+    },
+    {
+      "leaf": "agent.effort_map.codex.high",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "high",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "high"
+    },
+    {
+      "leaf": "agent.harnesses.codex.credential",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "worker-login",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "worker-login"
+    },
+    {
+      "leaf": "agent.reasoning_map.opencode.low",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "Runs at this tier wait until a model is set. Name the provider and the model, as openrouter/qwen/qwen3. With no model set, work of this size waits.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.reasoning_map.opencode.default",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "Runs at this tier wait until a model is set. Name the provider and the model, as openrouter/qwen/qwen3. With no model set, work of this size waits.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.reasoning_map.opencode.high",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "Runs at this tier wait until a model is set. Name the provider and the model, as openrouter/qwen/qwen3. With no model set, work of this size waits.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.effort_map.opencode.low",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "low",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "low"
+    },
+    {
+      "leaf": "agent.effort_map.opencode.default",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "medium",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "medium"
+    },
+    {
+      "leaf": "agent.effort_map.opencode.high",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "high",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "high"
+    },
+    {
+      "leaf": "agent.harnesses.opencode.credential",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "worker-login",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "worker-login"
+    },
+    {
+      "leaf": "agent.run_retention_days",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 30,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 30
+    },
+    {
+      "leaf": "agent.scheduled_tasks_active_window_days",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 14,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "inactive",
+      "reason": "Work on its own is off, so this waits until it is turned on.",
+      "storedApplies": null,
+      "effectiveValue": 14
+    },
+    {
+      "leaf": "agent.scheduled_tasks_enabled",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": false,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": false
+    },
+    {
+      "leaf": "agent.tasks",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": {},
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": "No task overrides are stored.",
+      "storedApplies": null,
+      "effectiveValue": {}
+    },
+    {
+      "leaf": "single_turn.provider",
+      "configured": true,
+      "value": "anthropic",
+      "updatedAt": 1797000000000,
+      "updatedBy": null,
+      "retired": false,
+      "stored": "anthropic",
+      "effective": "anthropic",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "1",
+      "source": "configured",
+      "state": "active",
+      "reason": "A provider Myco bundles answers at its own address, with its key under Provider keys.",
+      "storedApplies": true,
+      "effectiveValue": "anthropic"
+    },
+    {
+      "leaf": "single_turn.model",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "claude-haiku-5-5",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "1",
+      "source": "default",
+      "state": "active",
+      "reason": "Quick jobs use at most 10 model calls per minute, including validation retries.",
+      "storedApplies": null,
+      "effectiveValue": "claude-haiku-5-5"
+    },
+    {
+      "leaf": "single_turn.base_url",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "1",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "Anthropic answers quick jobs, so this address is not used.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "agent.titling_idle_close_minutes",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 120,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 120,
+      "learningDeadlines": {
+        "configured": 120,
+        "pending": null,
+        "effective": 120,
+        "rebuilding": false
+      }
+    },
+    {
+      "leaf": "backup.auto_interval_hours",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "This server makes no recovery copies.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "capture.auto_create_projects",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": true,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": true
+    },
+    {
+      "leaf": "backup.recovery.keep_stagings",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 2,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "inactive",
+      "reason": "This server makes no recovery copies.",
+      "storedApplies": null,
+      "effectiveValue": 2
+    },
+    {
+      "leaf": "backup.retention.keep_daily",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 14,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 14
+    },
+    {
+      "leaf": "backup.retention.keep_weekly",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 8,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 8
+    },
+    {
+      "leaf": "cortex.canopy.exclude.patterns",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": [],
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": []
+    },
+    {
+      "leaf": "cortex.canopy.refresh.background_period_minutes",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 360,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "inactive",
+      "reason": "Work on its own is off, so this waits until it is turned on.",
+      "storedApplies": null,
+      "effectiveValue": 360
+    },
+    {
+      "leaf": "cortex.instructions.inject_on_session_start",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": true,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": true
+    },
+    {
+      "leaf": "cortex.instructions.inject_on_subagent_start",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": true,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": true
+    },
+    {
+      "leaf": "cortex.plans.inject_intent_nudge_on_prompt_submit",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": true,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": true
+    },
+    {
+      "leaf": "cortex.spores.inject_on_prompt_submit",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": true,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": true
+    },
+    {
+      "leaf": "cortex.spores.max_per_prompt",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 7,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 7
+    },
+    {
+      "leaf": "embedding.base_url",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "No embedding provider is chosen.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "embedding.model",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "No embedding provider is chosen.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "embedding.prevent_deep_sleep",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": true,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "inactive",
+      "reason": "No embedding provider is chosen, so search matches words only.",
+      "storedApplies": null,
+      "effectiveValue": true
+    },
+    {
+      "leaf": "embedding.provider",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "No embedding provider is chosen, so search matches words only.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "import.enabled",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": true,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": true
+    },
+    {
+      "leaf": "import.spores_enabled",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": false,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": false
+    },
+    {
+      "leaf": "import.max_sessions_per_harness",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 50,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 50
+    },
+    {
+      "leaf": "import.window_days",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 30,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 30
+    },
+    {
+      "leaf": "instructions.template",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": "## Myco-enabled project\n\nThis project is connected to Myco, its shared memory: the decisions and reasoning behind the code, how earlier work was done, and the gotchas the code itself can't show, captured from past sessions and retrievable through the Myco tools. The `myco` skill is the fuller reference; this is the always-on summary.\n\n**Name the project on every call.** Pass the id from the `Project::` line above as `project` on every Myco tool call. Reads may fall back to it; writes are refused without it. When you save, pass the id from the `Session::` line as `session_id`.\n\n**Look before you decide.** Before a design decision, when debugging something non-obvious, when a structure looks arbitrary, or when picking up work someone else started, call `myco_search` with one subject, a plain question or a short phrase. Several subjects are several searches. Each result has a stable id and names the tool that fetches it in full (`myco_spores`, `myco_plans` or `myco_sessions`). To orient in unfamiliar code, call `myco_cortex` with op `\"canopy_map\"` for the repository map. Myco may also attach relevant memory to your prompts; treat it like a search result.\n\n**Plans.** Before writing a new plan or spec, call `myco_plans` with op `\"list\"` to see whether one already covers the work. Keep plans current with op `\"save\"`, moving status from `in_progress` to `completed` or `abandoned` as the work moves. Work still to do (a bug to fix, a deferred step) belongs in a plan, not a spore. When the work drifts out of scope, or context is heavy, and the work will continue in another session, use the `myco-handoff` skill.\n\n**Delegation.** When you write a prompt for a subagent, teammate or other spawned agent and Myco hasn't already given it session-start context, call `myco_cortex` with op `\"instructions\"` and include the result verbatim in its prompt, beside the task.\n\n**Save what you learn, when you learn it.** When you fix a non-obvious bug, make a decision whose reasoning the code won't show, or discover a gotcha or surprising behavior, call `myco_spores` with op `\"save\"` right then, not at the end. Write it as knowledge, not a pointer to code: say what you learned and why, and name the component or concept it concerns. Add an `agent_line`: one actionable line naming the situation and the guidance. Search first so you don't save a duplicate. Keep memory healthy: when a spore you relied on is stale or wrong, `\"supersede\"` it with the newer one, `\"consolidate\"` several into one, or `\"obsolete\"` it with a reason.",
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": "## Myco-enabled project\n\nThis project is connected to Myco, its shared memory: the decisions and reasoning behind the code, how earlier work was done, and the gotchas the code itself can't show, captured from past sessions and retrievable through the Myco tools. The `myco` skill is the fuller reference; this is the always-on summary.\n\n**Name the project on every call.** Pass the id from the `Project::` line above as `project` on every Myco tool call. Reads may fall back to it; writes are refused without it. When you save, pass the id from the `Session::` line as `session_id`.\n\n**Look before you decide.** Before a design decision, when debugging something non-obvious, when a structure looks arbitrary, or when picking up work someone else started, call `myco_search` with one subject, a plain question or a short phrase. Several subjects are several searches. Each result has a stable id and names the tool that fetches it in full (`myco_spores`, `myco_plans` or `myco_sessions`). To orient in unfamiliar code, call `myco_cortex` with op `\"canopy_map\"` for the repository map. Myco may also attach relevant memory to your prompts; treat it like a search result.\n\n**Plans.** Before writing a new plan or spec, call `myco_plans` with op `\"list\"` to see whether one already covers the work. Keep plans current with op `\"save\"`, moving status from `in_progress` to `completed` or `abandoned` as the work moves. Work still to do (a bug to fix, a deferred step) belongs in a plan, not a spore. When the work drifts out of scope, or context is heavy, and the work will continue in another session, use the `myco-handoff` skill.\n\n**Delegation.** When you write a prompt for a subagent, teammate or other spawned agent and Myco hasn't already given it session-start context, call `myco_cortex` with op `\"instructions\"` and include the result verbatim in its prompt, beside the task.\n\n**Save what you learn, when you learn it.** When you fix a non-obvious bug, make a decision whose reasoning the code won't show, or discover a gotcha or surprising behavior, call `myco_spores` with op `\"save\"` right then, not at the end. Write it as knowledge, not a pointer to code: say what you learned and why, and name the component or concept it concerns. Add an `agent_line`: one actionable line naming the situation and the guidance. Search first so you don't save a duplicate. Keep memory healthy: when a spore you relied on is stale or wrong, `\"supersede\"` it with the newer one, `\"consolidate\"` several into one, or `\"obsolete\"` it with a reason."
+    },
+    {
+      "leaf": "maintenance.auto_integrity_check",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": false,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": false
+    },
+    {
+      "leaf": "maintenance.auto_integrity_check_interval_hours",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "The check is off.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "maintenance.auto_optimize",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": false,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": false
+    },
+    {
+      "leaf": "maintenance.auto_optimize_interval_hours",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "inactive",
+      "reason": "The check is off.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "release_provenance.reconcile_interval_minutes",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 15,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 15
+    },
+    {
+      "leaf": "retention.transcripts",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 30,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": 30
+    },
+    {
+      "leaf": "retention.raw_days",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": 30,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": "The default raw window is 30 days.",
+      "storedApplies": null,
+      "effectiveValue": 30
+    },
+    {
+      "leaf": "worker.harness",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": null,
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "unset",
+      "state": "active",
+      "reason": "Myco uses the first agent this machine is signed in to.",
+      "storedApplies": null,
+      "effectiveValue": null
+    },
+    {
+      "leaf": "worker.harness_fallback",
+      "configured": false,
+      "value": null,
+      "updatedAt": null,
+      "updatedBy": null,
+      "retired": false,
+      "stored": null,
+      "effective": [],
+      "appliesTo": [
+        "cloudflare",
+        "bun"
+      ],
+      "revision": "0",
+      "source": "default",
+      "state": "active",
+      "reason": null,
+      "storedApplies": null,
+      "effectiveValue": []
+    }
+  ],
+  "taskTiers": [
+    {
+      "task": "extract-curate",
+      "name": "Learn from sessions",
+      "tier": "default",
+      "source": "task"
+    },
+    {
+      "task": "turn-cards",
+      "name": "Card session turns",
+      "tier": "low",
+      "source": "task"
+    },
+    {
+      "task": "vault-seed",
+      "name": "Seed project memory",
+      "tier": "default",
+      "source": "task"
+    },
+    {
+      "task": "title-summary",
+      "name": "Title and summarize sessions",
+      "tier": "low",
+      "source": "task"
+    },
+    {
+      "task": "canopy-map",
+      "name": "Keep the code map",
+      "tier": "default",
+      "source": "task"
+    },
+    {
+      "task": "curate-spores",
+      "name": "Curate overlapping spores",
+      "tier": "low",
+      "source": "task"
+    },
+    {
+      "task": "curate-plans",
+      "name": "Curate stale plans",
+      "tier": "low",
+      "source": "task"
+    }
+  ],
+  "embedding": {
+    "target": "bun",
+    "providers": [
+      {
+        "id": "openrouter",
+        "label": "OpenRouter",
+        "defaultModel": "openai/text-embedding-3-small",
+        "customModels": false,
+        "credential": "openrouter",
+        "endpoint": {
+          "editable": false,
+          "url": "https://openrouter.ai/api/v1"
+        },
+        "models": [
+          {
+            "id": "openai/text-embedding-3-small",
+            "dimensions": 1536,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "baai/bge-m3",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "baai/bge-large-en-v1.5",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "baai/bge-base-en-v1.5",
+            "dimensions": 768,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "openai/text-embedding-3-large",
+            "dimensions": 3072,
+            "refusal": "openai/text-embedding-3-large is too large for search: it has 3072 dimensions and search stores at most 1536",
+            "rebuilds": false
+          },
+          {
+            "id": "openai/text-embedding-ada-002",
+            "dimensions": 1536,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "mistralai/mistral-embed-2312",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "mistralai/codestral-embed-2505",
+            "dimensions": 1536,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "google/gemini-embedding-001",
+            "dimensions": 3072,
+            "refusal": "google/gemini-embedding-001 is too large for search: it has 3072 dimensions and search stores at most 1536",
+            "rebuilds": false
+          },
+          {
+            "id": "qwen/qwen3-embedding-4b",
+            "dimensions": 2560,
+            "refusal": "qwen/qwen3-embedding-4b is too large for search: it has 2560 dimensions and search stores at most 1536",
+            "rebuilds": false
+          },
+          {
+            "id": "qwen/qwen3-embedding-8b",
+            "dimensions": 4096,
+            "refusal": "qwen/qwen3-embedding-8b is too large for search: it has 4096 dimensions and search stores at most 1536",
+            "rebuilds": false
+          },
+          {
+            "id": "intfloat/multilingual-e5-large",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "intfloat/e5-large-v2",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "intfloat/e5-base-v2",
+            "dimensions": 768,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "thenlper/gte-large",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "thenlper/gte-base",
+            "dimensions": 768,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "sentence-transformers/all-mpnet-base-v2",
+            "dimensions": 768,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "sentence-transformers/multi-qa-mpnet-base-dot-v1",
+            "dimensions": 768,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "sentence-transformers/all-minilm-l12-v2",
+            "dimensions": 384,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "sentence-transformers/all-minilm-l6-v2",
+            "dimensions": 384,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "sentence-transformers/paraphrase-minilm-l6-v2",
+            "dimensions": 384,
+            "refusal": null,
+            "rebuilds": false
+          }
+        ]
+      },
+      {
+        "id": "ollama",
+        "label": "Ollama",
+        "defaultModel": "bge-m3",
+        "customModels": true,
+        "credential": null,
+        "endpoint": {
+          "editable": true,
+          "url": "http://localhost:11434"
+        },
+        "models": [
+          {
+            "id": "bge-m3",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "nomic-embed-text",
+            "dimensions": 768,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "mxbai-embed-large",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "snowflake-arctic-embed2",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "qwen3-embedding:0.6b",
+            "dimensions": 1024,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "embeddinggemma",
+            "dimensions": 768,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "all-minilm",
+            "dimensions": 384,
+            "refusal": null,
+            "rebuilds": false
+          }
+        ]
+      },
+      {
+        "id": "lmstudio",
+        "label": "LM Studio",
+        "defaultModel": "text-embedding-nomic-embed-text-v1.5",
+        "customModels": true,
+        "credential": null,
+        "endpoint": {
+          "editable": true,
+          "url": "http://localhost:1234/v1"
+        },
+        "models": [
+          {
+            "id": "text-embedding-nomic-embed-text-v1.5",
+            "dimensions": 768,
+            "refusal": null,
+            "rebuilds": false
+          }
+        ]
+      },
+      {
+        "id": "openai-compatible",
+        "label": "OpenAI-compatible server",
+        "defaultModel": "bge-m3",
+        "customModels": true,
+        "credential": null,
+        "endpoint": {
+          "editable": true,
+          "url": null
+        },
+        "models": []
+      },
+      {
+        "id": "openai",
+        "label": "OpenAI",
+        "defaultModel": "text-embedding-3-small",
+        "customModels": false,
+        "credential": "openai",
+        "endpoint": {
+          "editable": false,
+          "url": "https://api.openai.com/v1"
+        },
+        "models": [
+          {
+            "id": "text-embedding-3-small",
+            "dimensions": 1536,
+            "refusal": null,
+            "rebuilds": false
+          },
+          {
+            "id": "text-embedding-3-large",
+            "dimensions": 3072,
+            "refusal": "text-embedding-3-large is too large for search: it has 3072 dimensions and search stores at most 1536",
+            "rebuilds": false
+          },
+          {
+            "id": "text-embedding-ada-002",
+            "dimensions": 1536,
+            "refusal": null,
+            "rebuilds": false
+          }
+        ]
+      }
+    ],
+    "selection": null,
+    "reason": "No embedding provider is chosen, so search matches words only.",
+    "held": [],
+    "capacity": 1536,
+    "switchable": true,
+    "switch": null
+  },
+  "quickJobs": {
+    "answeredBy": "provider",
+    "offered": [
+      "provider",
+      "address",
+      "runner"
+    ],
+    "provider": {
+      "id": "anthropic",
+      "model": "claude-haiku-5-5",
+      "defaultModel": "claude-haiku-5-5",
+      "models": [
+        {
+          "id": "claude-haiku-5-5",
+          "usdPerMillionInput": 0.1,
+          "usdPerMillionOutput": 0.5
+        }
+      ]
+    },
+    "providers": [
+      {
+        "id": "anthropic",
+        "label": "Anthropic",
+        "family": "Claude",
+        "slot": "anthropic",
+        "defaultModel": "claude-haiku-5-5",
+        "models": [
+          {
+            "id": "claude-haiku-5-5",
+            "usdPerMillionInput": 0.1,
+            "usdPerMillionOutput": 0.5
+          }
+        ],
+        "key": "ready"
+      },
+      {
+        "id": "openai",
+        "label": "OpenAI",
+        "family": "model",
+        "slot": "openai",
+        "defaultModel": "gpt-6-luna",
+        "models": [
+          {
+            "id": "gpt-6-luna",
+            "usdPerMillionInput": 0.1,
+            "usdPerMillionOutput": 0.5
+          }
+        ],
+        "key": "none"
+      }
+    ]
+  }
+}

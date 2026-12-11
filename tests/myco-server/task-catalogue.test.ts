@@ -4,7 +4,6 @@
  * are held to a close rule and an input builder each — no outcome without a
  * rule, no rule without an outcome.
  */
-import { SECRET_SLOTS } from '@goondocks/myco-shared/secret-slots';
 import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -183,7 +182,6 @@ it('keeps the retained probe manual-only even when an archived override asks for
   expect(TASK_SCHEDULE['container-smoke']).toBeUndefined();
   expect(scheduledTasks({ 'container-smoke': { schedule: { enabled: true, intervalSeconds: 1 } } }).map(({ task }) => task)).not.toContain('container-smoke');
 });
-it('names request-driven titling admission, and no retired use of the Anthropic key on the page', () => {
+it('names request-driven titling admission', () => {
   expect(admissionForTask(TITLING_TASK)).toEqual({ kind: 'capture' });
-  expect(SECRET_SLOTS.find(({ name }) => name === 'anthropic')?.alsoUsedFor).toBeNull();
 });

@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from '../lib/api';
-import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, HealthPassedOverList } from '@goondocks/myco-shared/settings-contract';
+import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, HealthPassedOverList, QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import type { GitHubAppSetup, RemoteConnection, RemoteMatch } from '@goondocks/myco-shared/github-app-setup';
 
@@ -121,11 +121,15 @@ export function useSettingsActions() {
       onError: onConflict,
       onSuccess: () => refresh('settings', 'titling-backfill', 'tasks'),
     }),
-    /** Removes the quick-jobs address and its model in one write, against both revisions the page read. */
-    clearQuickJobsAddress: useMutation({
+    /**
+     * Chooses who answers quick jobs in one write, against every revision the page read: a bundled provider by its id,
+     * or null for this server's own answerer. The address and its model are removed either way.
+     */
+    chooseQuickJobs: useMutation({
       gcTime: 0,
-      mutationFn: (v: { leaves: readonly string[] }) => deleteJson<{ applied: true }>('/api/quick-jobs/address',
-        { 'if-match': JSON.stringify(Object.fromEntries(v.leaves.map((leaf) => [leaf, Number(revisionFor(leaf)['if-match'])]))) }),
+      // The revisions are the ones the choice was made against, captured with the click, never read again here.
+      mutationFn: ({ revisions, ...choice }: QuickJobsChoiceBody & { revisions: Readonly<Record<string, number>> }) =>
+        putJson<{ applied: true }>('/api/quick-jobs/answerer', choice, { 'if-match': JSON.stringify(revisions) }),
       onError: onConflict,
       onSuccess: () => refresh('settings', 'titling-backfill', 'tasks'),
     }),
@@ -174,14 +178,15 @@ export function useSettingsActions() {
       gcTime: 0,
       mutationFn: (v: { name: string; value: string }) => putJson<SecretRow>(`/api/secrets/${encodeURIComponent(v.name)}`, { value: v.value }),
       onError: onConflict,
-      // Whether each agent has a usable stored key is read with the runners.
-      onSuccess: () => refresh('secrets', 'runners'),
+      // Whether each agent has a usable stored key is read with the runners, and whether a bundled quick-jobs provider
+      // has one with the settings.
+      onSuccess: () => refresh('secrets', 'runners', 'settings'),
     }),
     deleteSecret: useMutation({
       gcTime: 0,
       mutationFn: (v: { name: string }) => deleteJson<{ deleted: boolean }>(`/api/secrets/${encodeURIComponent(v.name)}`),
       onError: onConflict,
-      onSuccess: () => refresh('secrets', 'runners'),
+      onSuccess: () => refresh('secrets', 'runners', 'settings'),
     }),
     setProjectSetting: useMutation({
       mutationFn: (v: { projectId: string; leaf: string; value: number; revision: number }) =>

@@ -29,7 +29,7 @@ export async function beginDirectTitle(db: RelationalStore, ask: { project: stri
   const context = JSON.stringify({ session_id: session, mode, execution: 'direct', timeoutSeconds: (DIRECT_TITLE_BUDGET_MS + DIRECT_TITLE_SETTLEMENT_MS) / 1000, actor: by ?? 'deployment' });
   try {
     const result = await commit(db, runInputSessionAvailable(project, 'title-summary', context), ensureAgentWrite(db, { id: AGENT, name: AGENT, provider: null, model: null, enabled: true }, now),
-    insert.bind(project, run, model, now, context, mode === 'owner' ? 'manual' : 'automatic', completionAccounting(model, null), JSON.stringify({ actor: by ?? 'deployment', execution: 'direct' })), countAttempt.bind(project, session, run));
+    insert.bind(project, run, model, now, context, mode === 'owner' ? 'manual' : 'automatic', completionAccounting(model, undefined, null), JSON.stringify({ actor: by ?? 'deployment', execution: 'direct' })), countAttempt.bind(project, session, run));
     return result[2]!.results.length > 0;
   } catch (error) {
     if (refused(error, RUN_SESSION_TOMBSTONED)) return false;

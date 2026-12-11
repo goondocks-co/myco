@@ -1,4 +1,4 @@
-import { QUICK_JOBS_DEFAULT_MODEL, QUICK_JOBS_MODELS } from '@goondocks/myco-shared/settings-contract';
+import { QUICK_JOBS_DEFAULT_MODEL, type CompletionOutputLimit, type QuickJobsHold, type QuickJobsModelOption } from '@goondocks/myco-shared/settings-contract';
 
 /** One bounded, non-streaming OpenAI-shaped completion. */
 export const COMPLETION_MODEL_CHARS = 256;
@@ -21,10 +21,22 @@ export interface CompletionAnswer {
   text: string;
   usage: { input: number; output: number } | null;
 }
+/** USD per million tokens, as the answerer that serves the model publishes it. */
+export interface CompletionPrice { input: number; output: number }
 export interface CompletionProvider {
   model: string;
+  /** What this answerer charges for `model`, where Myco knows it; absent, a call's cost is unknown. */
+  price?: CompletionPrice;
   complete(request: CompletionRequest): Promise<CompletionAnswer>;
 }
+/** A chosen provider that answers nothing now: no call leaves, and no other answerer takes its work. */
+export interface QuickJobsHeld { held: QuickJobsHold }
+/** Who answers quick jobs now: a model, a held choice, or `null` where a runner's agent answers. */
+export type QuickJobsCompletion = CompletionProvider | QuickJobsHeld | null;
+export const isHeld = (answer: QuickJobsCompletion): answer is QuickJobsHeld => answer !== null && 'held' in answer;
+/** A catalogue model's published price. */
+export const catalogPrice = (option: QuickJobsModelOption | undefined): CompletionPrice | undefined =>
+  option === undefined ? undefined : { input: option.usdPerMillionInput, output: option.usdPerMillionOutput };
 export type CompletionFailure = 'rate_limited' | 'timeout' | 'unreachable' | 'redirect' | 'http' | 'invalid_response' | 'invalid_answer';
 /** Failures that say nothing about what was asked: a passed deadline, no answer, an HTTP error, or a body that is not a completion. */
 export const PROVIDER_FAULTS: readonly CompletionFailure[] = ['timeout', 'unreachable', 'redirect', 'http', 'invalid_response'];
@@ -34,9 +46,13 @@ export class CompletionUnavailable extends Error {
   }
 }
 
-/** The schema format served by OpenAI-compatible endpoints. */
-export const completionInput = (request: CompletionRequest) => ({
-  messages: request.messages, max_tokens: COMPLETION_OUTPUT_TOKENS, stream: false,
+/**
+ * The schema format served by OpenAI-compatible endpoints. The output limit goes under `outputLimit`: `max_tokens`
+ * unless a bundled provider's catalogue entry names `max_completion_tokens`.
+ */
+export const completionInput = (request: CompletionRequest, outputLimit: CompletionOutputLimit = 'max_tokens') => ({
+  messages: request.messages, stream: false,
+  ...(outputLimit === 'max_tokens' ? { max_tokens: COMPLETION_OUTPUT_TOKENS } : { max_completion_tokens: COMPLETION_OUTPUT_TOKENS }),
   ...(request.schema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: { name: 'response', strict: true, schema: request.schema } } }),
 });
 
@@ -66,21 +82,16 @@ export async function boundedCompletion(work: (signal: AbortSignal) => Promise<u
   }
 }
 
-/** Published USD per million tokens for every model the included answerer may use; any other model has unknown cost. */
-export const COMPLETION_PRICES: Readonly<Record<string, { input: number; output: number }>> = Object.fromEntries(
-  QUICK_JOBS_MODELS.map((option) => [option.id, { input: option.usdPerMillionInput, output: option.usdPerMillionOutput }]),
-);
-export function completionCost(model: string, usage: CompletionAnswer['usage']): number | null {
-  const price = COMPLETION_PRICES[model];
+/** A call's cost from the price its answerer publishes; unknown without one, or without usage. */
+export function completionCost(price: CompletionPrice | undefined, usage: CompletionAnswer['usage']): number | null {
   return price === undefined || usage === null ? null : (usage.input * price.input + usage.output * price.output) / 1_000_000;
 }
 
-
 /** Direct-call evidence uses the shared identity shape without a runner attempt. */
-export function completionAccounting(model: string, usage: CompletionAnswer['usage'], unknownAttempts = 0) {
+export function completionAccounting(model: string, price: CompletionPrice | undefined, usage: CompletionAnswer['usage'], unknownAttempts = 0) {
   return JSON.stringify({
     identity: { status: 'reported', source: 'deployment_direct_call', primary: { model, provider: 'direct' },
       models: [{ model, provider: 'direct', source: 'deployment_direct_call', usage: null }] },
-    usage, usageComplete: unknownAttempts === 0, unknownAttempts, costProvenance: completionCost(model, usage) === null ? 'unavailable' : 'model_pricing',
+    usage, usageComplete: unknownAttempts === 0, unknownAttempts, costProvenance: completionCost(price, usage) === null ? 'unavailable' : 'model_pricing',
   });
 }

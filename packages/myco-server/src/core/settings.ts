@@ -2,7 +2,7 @@ import { completionEndpointRefusal } from './completion/endpoint.js';
 import { COMPLETION_MODEL_CHARS, COMPLETION_BASE_URL_CHARS } from './completion/provider.js';
 import { observedSettingsAssertion } from '../db/meta/settings-observation.js';
 import { rows, type Bound } from '../db/index.js';
-import { CURATION_DAILY_LIMIT_SETTING } from '@goondocks/myco-shared/settings-contract';
+import { CURATION_DAILY_LIMIT_SETTING, type QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import { BUDGET_LEAF, BUDGET_DEFAULT_USD, BUDGET_MINIMUM_USD } from './budget-policy.js';
 import { persistSettings, readEveryLeaf, readLeafValues, readSettingStates, readProjectEditor, projectCurationLimitSql, readCurationLimit, settingRevisions, observedRevisionPredicate, type SettingState } from '../db/settings/leaves.js';
 import { DEFAULT_OFF_CAPABILITIES, enabledCapabilitiesRead, projectWorkEnabled, readCapabilities, readCapabilityOn, readRetiredCapabilities, type EnabledCapability } from '../db/settings/admission.js';
@@ -14,7 +14,7 @@ import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS, isR
 import { TASK_EXECUTION_PROFILES, admissionForTask, isCurationPreview, OUTCOME_TASKS, RETAINED_TASKS, TITLING_TASK, EXTRACTION_TASK } from './task-catalogue.js';
 import { TASK_SCHEDULE } from './jobs.js';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
-import { EMBEDDING_CATALOGUE, isEmbeddingProvider, type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
+import { EMBEDDING_CATALOGUE, QUICK_JOBS_PROVIDERS, isEmbeddingProvider, quickJobsProvider, type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import {
   EMBEDDING_SELECTION_LEAVES, embeddingEndpointRefusal, heldPartition, resolveEmbedding, selectionChangeRefusal,
   type EmbeddingSelection, type EmbeddingSelectionLeaf, type StoredEmbedding,
@@ -69,6 +69,8 @@ export type ProjectCapability = (typeof PROJECT_CAPABILITIES)[number];
 export type LeafSpec =
   | Record<string, never>
   | { readonly type: 'completion'; readonly endpoint?: true }
+  /** The id of a provider Myco bundles for quick jobs (`QUICK_JOBS_PROVIDERS`). */
+  | { readonly type: 'quick-jobs-provider' }
   | { readonly type: 'boolean' }
   | { readonly type: 'number'; readonly min: number; readonly default: number }
   | { readonly type: 'integer'; readonly min: number; readonly max: number; readonly nullable?: true; readonly default?: number | null }
@@ -118,6 +120,7 @@ export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   'agent.scheduled_tasks_active_window_days': { type: 'integer', min: 0, max: 365 },
   'agent.scheduled_tasks_enabled': BOOLEAN_SPEC,
   'agent.tasks': { type: 'task-overrides' },
+  'single_turn.provider': { type: 'quick-jobs-provider' },
   'single_turn.model': { type: 'completion' },
   'single_turn.base_url': { type: 'completion', endpoint: true },
   'agent.titling_idle_close_minutes': { type: 'integer', min: 5, max: 10_080 },
@@ -166,8 +169,13 @@ export const RETIRED_LEAVES: ReadonlySet<string> = new Set();
 /** The leaves this tier owns. Derived from the specs, so a leaf cannot be named in one and missing from the other. */
 export const DEPLOYMENT_LEAVES: readonly string[] = Object.keys(DEPLOYMENT_LEAF_SPECS);
 
-/** The leaves that send quick jobs to an address of the owner's: the address, then the model it answers to. */
-export const QUICK_JOBS_ADDRESS_LEAVES = ['single_turn.base_url', 'single_turn.model'] as const;
+/**
+ * The leaves one choice of who answers quick jobs writes together: the bundled provider, then the address and the model
+ * it answers to.
+ */
+export const QUICK_JOBS_CHOICE_LEAVES = ['single_turn.provider', 'single_turn.base_url', 'single_turn.model'] as const;
+const QUICK_JOBS_PROVIDER_LEAF = 'single_turn.provider';
+const QUICK_JOBS_ADDRESS_LEAF = 'single_turn.base_url';
 
 /** The built-in value of one execution profile leaf on this Deployment. */
 export function executionProfileLeafDefault(leaf: string): { present: boolean; value: string | null } | null {
@@ -421,6 +429,9 @@ export function leafRuleViolation(spec: LeafSpec, value: unknown, previous?: unk
       return completionEndpointRefusal(url);
     } catch { return 'expected an HTTP base URL'; }
   }
+  if (spec.type === 'quick-jobs-provider') {
+    return quickJobsProvider(value) !== null ? null : `expected a provider Myco bundles for quick jobs: ${QUICK_JOBS_PROVIDERS.map((provider) => provider.id).join(', ')}`;
+  }
   if (spec.type === 'boolean') return typeof value === 'boolean' ? null : 'expected on or off';
   if (spec.type === 'number') return typeof value === 'number' && Number.isFinite(value) && value>=spec.min ? null : `expected a finite number of at least ${spec.min}`;
   if (spec.type === 'integer') {
@@ -542,10 +553,12 @@ export interface SettingsWriter {
   /** Set the whole embedding selection at once, so a provider never meets a model or endpoint it does not offer. */
   setEmbedding(choice: EmbeddingChoice, actor: string, nowMs: number, expectedRevisions?: Readonly<Record<string, number>>): Promise<SettingsResult>;
   /**
-   * Remove the quick-jobs address and its model together, so quick jobs return to this server's own answerer and no
-   * model named for an address outlives it. Both leaves' revisions are checked in the one write.
+   * Choose who answers quick jobs in one write: a bundled provider by id, an address with its model, or this server's
+   * own answerer (`provider` null). Each removes what the others store, so a provider and an address are never stored
+   * together and no model named for another answerer outlives it. Every quick-jobs leaf's revision is checked in the
+   * one write; a refusal writes nothing, so whoever answered keeps answering.
    */
-  clearQuickJobsAddress(actor: string, nowMs: number, expectedRevisions?: Readonly<Record<string, number>>): Promise<SettingsResult>;
+  chooseQuickJobs(choice: QuickJobsChoiceBody, actor: string, nowMs: number, expectedRevisions?: Readonly<Record<string, number>>): Promise<SettingsResult>;
   /** Remove one configured leaf so its built-in value applies. */
   resetLeaf(leaf: string, actor: string, nowMs?: number, expectedRevision?: number): Promise<SettingsResult>;
   /** Clear task entries and fields that have no consumer, while preserving the current live document. */
@@ -611,7 +624,7 @@ export async function observedSettingsGuard(db:RelationalStore,leaves:readonly s
 }
 
 /** One stored leaf as a policy that judges its own stored values reads it: the value, and what its rule says of it. */
-interface StoredSetting { value: unknown; violation: string | null }
+export interface StoredSetting { value: unknown; violation: string | null }
 
 /**
  * Each named leaf's stored value with its rule's verdict, for a policy that does not fall back to the default when the
@@ -865,6 +878,22 @@ export function settingsWriter(
     });
   };
 
+  const chooseQuickJobs: SettingsWriter['chooseQuickJobs'] = async (choice, actor, nowMs, expectedRevisions) => {
+    const leaf = QUICK_JOBS_PROVIDER_LEAF;
+    return withLeafWrite({ leaf, value: choice, actor }, async () => {
+      const values: Record<string, unknown> = 'address' in choice
+        ? { [leaf]: undefined, [QUICK_JOBS_ADDRESS_LEAF]: choice.address.base_url, 'single_turn.model': choice.address.model }
+        : { [leaf]: choice.provider ?? undefined, [QUICK_JOBS_ADDRESS_LEAF]: undefined, 'single_turn.model': undefined };
+      for (const [part, value] of Object.entries(values)) {
+        const violation = value === undefined ? null : leafRuleViolation(DEPLOYMENT_LEAF_SPECS[part]!, value);
+        if (violation !== null) return { applied: false, refusal: { reason: 'invalid_value', leaf: part, detail: violation } };
+      }
+      const { expected } = await observed(QUICK_JOBS_CHOICE_LEAVES);
+      const parts = QUICK_JOBS_CHOICE_LEAVES.map((part) => ({ leaf: part, value: values[part] }));
+      return apply(leaf, { parts, expected: { ...expected, ...expectedRevisions }, actor, now: nowMs });
+    });
+  };
+
   return {
     async setProjectLeaf(projectId, leaf, value, actor, nowMs, expectedRevision) {
       const spec = PROJECT_LEAF_SPECS[leaf];
@@ -876,6 +905,8 @@ export function settingsWriter(
       return apply(leaf, { project: projectId, parts: [{ leaf, value }], expected, actor, now: nowMs });
     },
     async setLeaf(leaf, value, actor, nowMs, expectedRevision) {
+      // The provider is written only by the guarded choice, so a generic set removes the address as the choice does.
+      if (leaf === QUICK_JOBS_PROVIDER_LEAF) return chooseQuickJobs({ provider: value as string }, actor, nowMs, expectedRevision === undefined ? undefined : { [leaf]: expectedRevision });
       return withLeafWrite({ leaf, value, actor }, async () => {
         const spec = DEPLOYMENT_LEAF_SPECS[leaf]!;
         if ('type' in spec && spec.type === 'embedding') {
@@ -896,6 +927,12 @@ export function settingsWriter(
         }
         const detail = leafRuleViolation(spec, value, previous);
         if (detail !== null) return { applied: false, refusal: { reason: 'invalid_value', leaf, detail } };
+        if (leaf === QUICK_JOBS_ADDRESS_LEAF) {
+          // An address and a provider are never stored together: storing an address removes the provider.
+          const { states, expected: provider } = await observed([QUICK_JOBS_PROVIDER_LEAF]);
+          const removing = states.get(QUICK_JOBS_PROVIDER_LEAF)?.value != null ? [{ leaf: QUICK_JOBS_PROVIDER_LEAF, value: undefined }] : [];
+          return apply(leaf, { parts: [{ leaf, value }, ...removing], expected: { ...provider, ...expected }, actor, now: nowMs });
+        }
         if (retention) {
           const target = leaf === 'retention.transcripts' && value === 0 ? leaf : 'retention.raw_days';
           const other = target === 'retention.raw_days' ? 'retention.transcripts' : 'retention.raw_days';
@@ -920,6 +957,8 @@ export function settingsWriter(
     },
 
     async resetLeaf(leaf, actor, nowMs = Date.now(), expectedRevision) {
+      // Removing the provider is the guarded choice of this server's own answerer, which clears every quick-jobs leaf.
+      if (leaf === QUICK_JOBS_PROVIDER_LEAF) return chooseQuickJobs({ provider: null }, actor, nowMs, expectedRevision === undefined ? undefined : { [leaf]: expectedRevision });
       return withLeafWrite({ leaf, actor }, async () => {
         const spec = DEPLOYMENT_LEAF_SPECS[leaf]!;
         if ('type' in spec && spec.type === 'embedding') {
@@ -935,13 +974,7 @@ export function settingsWriter(
       });
     },
 
-    async clearQuickJobsAddress(actor, nowMs, expectedRevisions) {
-      const [leaf] = QUICK_JOBS_ADDRESS_LEAVES;
-      return withLeafWrite({ leaf, actor }, async () => {
-        const { expected } = await observed(QUICK_JOBS_ADDRESS_LEAVES);
-        return apply(leaf, { parts: QUICK_JOBS_ADDRESS_LEAVES.map((part) => ({ leaf: part, value: undefined })), expected: { ...expected, ...expectedRevisions }, actor, now: nowMs });
-      });
-    },
+    chooseQuickJobs,
 
     async repairTaskDocument(actor, nowMs, expectedRevision) {
       const leaf = 'agent.tasks';

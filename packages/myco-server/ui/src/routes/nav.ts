@@ -119,6 +119,8 @@ export const CHECK_SCHEDULE_ADDRESS = `${ADVANCED_PATH}#maintenance`;
 const STORED_KEYS_ANCHOR = 'credentials';
 /** The stored keys, under Settings › Connections. */
 export const STORED_KEYS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'connections')!.to}#${STORED_KEYS_ANCHOR}`;
+/** Who answers quick jobs, under Settings › Models. */
+export const QUICK_JOBS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#single-turn`;
 /** Which agent runners use and who pays for it, under Settings › Models. */
 export const AGENT_PAYER_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#workers`;
 /** Every project, listed with its session count. */
