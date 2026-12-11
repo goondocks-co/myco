@@ -58,10 +58,14 @@ export async function searchDeployment(env: ServerEnv, scope: ReadScope, options
           fallback = 'provider_unavailable';
         } else if (!meaning.value.filtered && meaning.value.hits.length > 0) {
           const answer: SearchAnswer = { hits: meaning.value.hits, mode: 'semantic', provider_unavailable: false, coverage, partial: false, asOf: now, nextCursor: null };
-          // The word window only places hits: when it fails, meaning answers as it would alone.
-          if (words.status === 'fulfilled') return placedByWords(search, words.value, answer);
-          emit({ kind: 'search_placement_failed', projectId: scope.projectId, error_class: classify(words.reason) });
-          return answer;
+          // The word window only places hits: when it or the read of its hits fails, meaning answers as it would alone.
+          try {
+            if (words.status === 'rejected') throw words.reason;
+            return await placedByWords(search, words.value, answer);
+          } catch (error) {
+            emit({ kind: 'search_placement_failed', projectId: scope.projectId, error_class: classify(error) });
+            return answer;
+          }
         } else fallback = meaning.value.filtered ? 'filtered' : 'empty_semantic';
       } else fallback = 'provider_unavailable';
     }
