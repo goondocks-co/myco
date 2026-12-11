@@ -6,6 +6,8 @@ import { contentContribution, contentFingerprint, sourceBytes } from '../content
 import { publishedDocument } from '../db/documents/publication.js';
 import { PublicationDirectory } from '../db/documents/directory.js';
 import { jsonPages, STATEMENT_JSON_BYTES } from '../db/json-pages.js';
+import type { DocumentTurnEdges } from '../db/documents/turn-edges.js';
+import { compareTurnOrder, type TurnOrderKey } from '../db/documents/turn-origin.js';
 /**
  * One write to a session document: records placed by owner in memory, the turns they changed settled from their
  * pages, every new chunk version registered, and the catalog statements that describe them. The publisher and the
@@ -78,7 +80,7 @@ export async function releaseHolders(db: RelationalStore, rows: readonly Holder[
 }
 
 /** The catalog row a batch starts from. */
-export interface BatchDocument {
+export interface BatchDocument extends DocumentTurnEdges {
   generation: number;
   next_chunk: number;
   prompts: number;
@@ -132,6 +134,7 @@ function sessionRowStatements(projectId: string, sessionId: string, generation: 
 }
 
 interface TurnAdded { tools: number; replies: number; children: number; plans: number }
+interface InstructionTurn extends TurnOrderKey { preview: string | null }
 
 export class DocumentBatch {
   readonly writer: DocumentWriter;
@@ -140,8 +143,8 @@ export class DocumentBatch {
   records = 0;
   calls = 0;
   lastRecordAt: number | null = null;
-  openTurn: string | null;
-  firstPrompt: string | null;
+  private latestTurn: TurnOrderKey | null;
+  private firstInstruction: InstructionTurn | null;
   /** Records placed on the session's own pages, and those among them that name a prompt no turn holds. */
   unplaced = 0;
   unresolved = 0;
@@ -158,7 +161,7 @@ export class DocumentBatch {
   /** Each prompt's turn key, null for a prompt no turn holds; absent when unknown. */
   private readonly turns = new Map<string, string | null>();
   private readonly resolved = new Set<string>();
-  private readonly newPrompts: { record: DocRecord; turnKey: string | null }[] = [];
+  private readonly newPrompts: { record: DocRecord; turnKey: string | null; ord: number; preview: string | null }[] = [];
   private readonly paths = new Map<string, { n: number; edits: number; at: number; turn: string | null }>();
   private readonly toolChanges: { owner: string; record: DocRecord; held: DocRecord | null; harness: string | null }[] = [];
   private readonly mycoActivity: MycoActivityEntry[] = [];
@@ -185,8 +188,8 @@ export class DocumentBatch {
   ) {
     this.db = env.db;
     this.key = [projectId, sessionId, doc.generation];
-    this.openTurn = doc.open_turn_key;
-    this.firstPrompt = doc.first_prompt;
+    this.latestTurn = doc.latest_turn === null ? null : JSON.parse(doc.latest_turn) as TurnOrderKey;
+    this.firstInstruction = doc.first_instruction_turn === null ? null : JSON.parse(doc.first_instruction_turn) as InstructionTurn;
     this.writer = new DocumentWriter(new PublicationDirectory(this.db, projectId, sessionId, doc.generation, (statements) => {
       if (this.admitted && !commitAdmitted(this.db, Math.max(this.floor, this.writer.versions), this.commitStatements + statements)) throw new DocumentPassFull();
       this.calls += statements;
@@ -313,15 +316,15 @@ export class DocumentBatch {
     return toolPromptLinkStatements(this.projectId, this.sessionId, this.toolPrompts).length + DOCUMENT_COMMIT_FIXED_STATEMENTS + this.writer.metadataStatementCount + Math.ceil(bytes / STATEMENT_JSON_BYTES) * 5 + jsonPages(transcriptPlanRows(this.transcriptPlans)).length * PLAN_STATEMENTS_PER_PAGE + jsonPages(this.mycoActivity).length;
   }
 
-  private mark(): { writer: WriterMark; counts: DocumentBatch['counts']; records: number; lastRecordAt: number | null; openTurn: string | null;
-    firstPrompt: string | null; unplaced: number; unresolved: number; inserted: number; newPrompts: number; turns: Map<string, string | null>;
+  private mark(): { writer: WriterMark; counts: DocumentBatch['counts']; records: number; lastRecordAt: number | null; latestTurn: TurnOrderKey | null;
+    firstInstruction: InstructionTurn | null; unplaced: number; unresolved: number; inserted: number; newPrompts: number; turns: Map<string, string | null>;
     added: Map<string, TurnAdded>; toolPrompts: ToolPromptLinks;
     resolved: Set<string>; paths: Map<string, { n: number; edits: number; at: number; turn: string | null }>; toolChanges: number; mycoCalls: Map<string, DocRecord & { harness: string | null }>;
     transcriptPlans: Map<string, TranscriptPlan>; latestUserPrompt: number | null; mycoActivity: number } {
     this.floor = this.writer.versions;
     return {
-      writer: this.writer.mark(), toolPrompts: new ToolPromptLinks(this.toolPrompts), counts: { ...this.counts }, records: this.records, lastRecordAt: this.lastRecordAt, openTurn: this.openTurn,
-      firstPrompt: this.firstPrompt, unplaced: this.unplaced, unresolved: this.unresolved, inserted: this.inserted.length,
+      writer: this.writer.mark(), toolPrompts: new ToolPromptLinks(this.toolPrompts), counts: { ...this.counts }, records: this.records, lastRecordAt: this.lastRecordAt, latestTurn: this.latestTurn,
+      firstInstruction: this.firstInstruction, unplaced: this.unplaced, unresolved: this.unresolved, inserted: this.inserted.length,
       newPrompts: this.newPrompts.length, turns: new Map(this.turns), added: new Map([...this.added].map(([owner, held]) => [owner, { ...held }])), resolved: new Set(this.resolved), paths: new Map(this.paths),
       toolChanges: this.toolChanges.length, mycoCalls: new Map(this.mycoCalls), transcriptPlans: new Map(this.transcriptPlans), latestUserPrompt: this.latestUserPrompt, mycoActivity: this.mycoActivity.length,
     };
@@ -330,7 +333,7 @@ export class DocumentBatch {
   private undo(mark: ReturnType<DocumentBatch['mark']>): void {
     this.writer.undo(mark.writer);
     Object.assign(this.counts, mark.counts);
-    Object.assign(this, { records: mark.records, lastRecordAt: mark.lastRecordAt, openTurn: mark.openTurn, firstPrompt: mark.firstPrompt,
+    Object.assign(this, { records: mark.records, lastRecordAt: mark.lastRecordAt, latestTurn: mark.latestTurn, firstInstruction: mark.firstInstruction,
       unplaced: mark.unplaced, unresolved: mark.unresolved, latestUserPrompt: mark.latestUserPrompt });
     this.inserted.splice(mark.inserted);
     this.newPrompts.splice(mark.newPrompts);
@@ -463,11 +466,16 @@ export class DocumentBatch {
         const instruction = record.claim !== 'context' && isInstructionOrigin(record.origin);
         if (instruction) this.counts.instruction_prompts += 1;
         const turnKey = owner === SESSION_OWNER ? null : owner;
-        this.newPrompts.push({ record, turnKey });
+        const ord = this.doc.prompts + this.newPrompts.length;
+        const textPreview = preview(turnKey === record.id ? placed.record.text : record.text);
+        this.newPrompts.push({ record, turnKey, ord, preview: textPreview });
         if (turnKey === record.id) {
-          this.openTurn = record.id;
+          const turn = { createdAt: record.created_at, ord, promptId: record.id };
+          if (this.latestTurn === null || compareTurnOrder(turn, this.latestTurn) > 0) this.latestTurn = turn;
           if (instruction) this.latestUserPrompt = Math.max(this.latestUserPrompt ?? 0, record.created_at);
-          if (this.firstPrompt === null && instruction) this.firstPrompt = preview(record.text);
+          if (instruction && (this.firstInstruction === null || compareTurnOrder(turn, this.firstInstruction) < 0)) {
+            this.firstInstruction = { ...turn, preview: textPreview };
+          }
         }
       } else if (record.k === 'reply') this.counts.replies += 1;
       else if (record.k === 'plan') {
@@ -627,10 +635,10 @@ export class DocumentBatch {
     for (const page of jsonPages(settled)) statements.push(...turnRevisionsHeld(key, JSON.stringify(page)));
     if (registered.length > 0) statements.push(...adoptVersionWrites(key, registered.map((row) => ({ projectId: p, key: row.key })), rows, chunkState, now));
     if (layout !== null && layout.pages.length > 0) statements.push(savePagesWrite(key, JSON.stringify(layout.pages)));
-    const prompts = this.newPrompts.map(({ record, turnKey }, index) => ({
-      id: record.id, turn: turnKey, parent: record.parent_prompt_id ?? null, ord: this.doc.prompts + index, origin: record.origin ?? null, kind: record.prompt_kind ?? null,
+    const prompts = this.newPrompts.map(({ record, turnKey, ord, preview }) => ({
+      id: record.id, turn: turnKey, parent: record.parent_prompt_id ?? null, ord, origin: record.origin ?? null, kind: record.prompt_kind ?? null,
       label: record.thread_label ?? null, at: record.created_at, claim: record.claim ?? null, source: record.source_key ?? null,
-      hash: record.prompt_key_hash ?? null, preview: preview(record.text), chars: typeof record.text === 'string' ? record.text.length : 0,
+      hash: record.prompt_key_hash ?? null, preview, chars: typeof record.text === 'string' ? record.text.length : 0,
     }));
     for (const page of jsonPages(prompts)) statements.push(insertPromptsWrite(key, JSON.stringify(page)));
     const placed = layout === null ? [] : layout.pageChunks.flatMap((write) => write.chunk.pages.flatMap((page) =>
@@ -665,17 +673,23 @@ export class DocumentBatch {
    * of the pages read has no hash, and its card stands. A building generation adds only the cards missing, so the cards of a converted session carry over by key.
    */
   private cardStatements(settled: readonly Record<string, unknown>[], building: boolean, now: number): Bound[] {
+    const openTurn = this.latestTurn?.promptId ?? null;
     const turns = JSON.stringify(settled.filter((turn) => turn.input_hash !== undefined).map((turn) => ({
-      id: turn.id, hash: turn.input_hash, at: turn.at, activity: turn.last, settle: turn.id === this.openTurn ? Number(turn.last) + TURN_QUIET_MS : now,
+      id: turn.id, hash: turn.input_hash, at: turn.at, activity: turn.last, settle: turn.id === openTurn ? Number(turn.last) + TURN_QUIET_MS : now,
     })));
-    return cardWrites(this.key, turns, { building, openTurnMoved: this.openTurn !== this.doc.open_turn_key, openTurn: this.openTurn, now });
+    return cardWrites(this.key, turns, { building, openTurnMoved: openTurn !== this.doc.open_turn_key, openTurn, now });
   }
 
   /** What this batch adds to the session's catalog row: its counters, chunk numbering and turn fields. */
   private catalogDelta(now: number): CatalogDelta {
     const c = this.counts;
+    const firstPrompt = this.firstInstruction?.preview ?? null;
+    const openTurn = this.latestTurn?.promptId ?? null;
     return { prompts: c.prompts, instructionPrompts: c.instruction_prompts, replies: c.replies, toolCalls: c.tool_calls, failedTools: c.failed_tools, plans: c.plans,
-      mycoCalls: c.myco_calls, firstPrompt: this.firstPrompt, openTurn: this.openTurn, lastRecordAt: this.lastRecordAt, nextChunk: this.writer.nextChunk,
+      mycoCalls: c.myco_calls,
+      firstPrompt: firstPrompt === this.doc.first_prompt ? undefined : firstPrompt,
+      openTurn: openTurn === this.doc.open_turn_key ? undefined : openTurn,
+      lastRecordAt: this.lastRecordAt, nextChunk: this.writer.nextChunk,
       now, rewrittenBefore: this.rewrittenBefore };
   }
 

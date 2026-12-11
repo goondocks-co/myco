@@ -1,3 +1,4 @@
+import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import { expect, test } from 'bun:test';
 import { catchUpPhase, catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
 import { sharesSessionScheme, restoreSchemeDecisions } from '@myco-server-worker/db/documents/pins.js';
@@ -174,8 +175,8 @@ test('a continuation locator whose chunk no longer holds the state reads as no c
     const env=await captureDocumentTranscript(db,blobs,'stale',id,user('turn','retained'),at,0,'codex');
     await publishDocuments(env,at+20*MIN,limits());
     await db.prepare("UPDATE document_continuations SET chunk_no=(SELECT chunk_no FROM session_chunks WHERE kind='page' LIMIT 1)").run();
-    const doc=await db.prepare("SELECT d.*,s.created_by_token_id token_id FROM session_documents d JOIN sessions s USING(project_id,session_id) WHERE d.session_id='stale'").first();
-    const batch=new DocumentBatch(env,'project','stale',doc as never);
+    const { docs: [doc] } = await openPublication(db, 'project', 'stale', at);
+    const batch=new DocumentBatch(env,'project','stale',doc!);
     await batch.open();
     await batch.writer.readState(id);
     expect(batch.writer.states.get(id),target).toBeUndefined();

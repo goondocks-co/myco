@@ -184,9 +184,10 @@ async function mergeSession(env: Pick<ServerEnv, 'db' | 'blobs'>, session: HeldD
   if (plannedConversion && !converting && (held.next_chunk !== 0 || await generationHasChunks(db, session.projectId, session.sessionId, held.generation ?? 1))) throw new RestorePlanStale();
   const generation = held.generation;
   const selection: RestoreSelection = absent ? { project: session.projectId, session: session.sessionId, absent: true }
-    : { project: session.projectId, session: session.sessionId, absent: false, state: held.state!, hold: held.restore_hold, now, generation, nextChunk: held.next_chunk };
+    : { project: session.projectId, session: session.sessionId, absent: false, state: held.state!, hold: held.restore_hold, now, generation,
+      nextChunk: held.next_chunk, publishedRevision: held.published_revision };
   const doc = { ...held, generation: converting ? (generation ?? 0) + 1 : generation!,
-    ...(converting ? { next_chunk: 0, prompts: 0, first_prompt: null, open_turn_key: null, build: null } : {}) };
+    ...(converting ? { next_chunk: 0, prompts: 0, first_prompt: null, open_turn_key: null, first_instruction_turn: null, latest_turn: null, build: null } : {}) };
   const batch = new DocumentBatch(env, session.projectId, session.sessionId, doc);
   try { await batch.open(); }
   catch(error) { if(error instanceof PublicationOwnershipBuilding)throw new PublicationRestoreBuilding('ownership',error.failure); throw error; }

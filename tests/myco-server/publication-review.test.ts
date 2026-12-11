@@ -14,6 +14,8 @@ import { assertSessionMaterialReady } from '@myco-server-worker/db/sessions/mate
 import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
+import { asOwner, LINKED_SUB, OWNER_ENV } from './helpers/owner.js';
+import worker from '@myco-server-worker/index.js';
 
 const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
 const tx = 'tx_' + 'e'.repeat(32);
@@ -130,7 +132,7 @@ test('a transient queued prompt holds its descendants, then preserves turn owner
   });
 });
 
-test('queued prompts retain their turn order, first prompt and open turn across a transient read and new input', async () => {
+test('queued prompts recover from a transient read and a late instruction corrects the session label without closing the latest turn', async () => {
   await withDocumentStores(async (db, target) => {
     const { now, env, blobs, key, ctx } = await queuedTurn(db);
     const prompt = (event: number, id: number, text: string, at: number) => ingestEvent(db, { ...ctx, now: at },
@@ -157,6 +159,24 @@ test('queued prompts retain their turn order, first prompt and open turn across 
       .toEqual([20, 21, 23, 24].map((id, ord) => ({ prompt_id: uuid(id), ord })));
     expect(await db.prepare(`SELECT prompts,first_prompt,open_turn_key FROM session_documents WHERE session_id='session'`).first(), target)
       .toEqual({ prompts: 4, first_prompt: 'retained prompt', open_turn_key: uuid(24) });
+    expect((await ingestEvent(db, { ...ctx, now: retry + 1 },
+      envelope({ eventId: uuid(11), sessionId: 'session', kind: 'prompt', createdAt: 0,
+        payload: { promptId: uuid(25), text: 'Earlier instruction', origin: 'user' } }), env)).persisted, target).toBe(true);
+    await publishDocuments(env, retry + 1, limits());
+    const document = () => db.prepare("SELECT first_prompt,open_turn_key FROM session_documents WHERE session_id='session'").first();
+    const edges = { first_prompt: 'Earlier instruction', open_turn_key: uuid(24) };
+    expect(await document(), target).toEqual(edges);
+    await db.prepare("UPDATE session_documents SET first_prompt='retained prompt',open_turn_key=? WHERE session_id='session'").bind(uuid(25)).run();
+    expect((await ingestEvent(db, { ...ctx, now: retry + 2 },
+      envelope({ eventId: uuid(12), sessionId: 'session', kind: 'response',
+        payload: { responseId: uuid(31), promptId: uuid(24), text: 'Completed' } }), env)).persisted, target).toBe(true);
+    await publishDocuments(env, retry + 2, limits());
+    expect(await document(), target).toEqual(edges);
+    await db.prepare("UPDATE members SET role='admin',github_id=? WHERE id='member'").bind(LINKED_SUB).run();
+    const detail = await worker.fetch(await asOwner(db, '/api/projects/project/sessions/session'),
+      { ...OWNER_ENV, MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() });
+    expect(detail.status, target).toBe(200);
+    expect(await detail.json(), target).toMatchObject({ session: { label: edges.first_prompt, titleCoverage: { lastTurnKey: edges.open_turn_key } } });
     expect(await db.prepare(`SELECT COUNT(*) n FROM publish_queue`).first(), target).toEqual({ n: 0 });
   });
 });

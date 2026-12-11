@@ -1,3 +1,4 @@
+import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import { expect, it } from 'bun:test';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
@@ -81,9 +82,8 @@ it('a refused placement leaves no transcript plan and no reopened session in the
     await publishDocuments({ db, blobs }, t0, { calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
     await db.prepare(`UPDATE sessions SET ended_at = ? WHERE project_id = 'project' AND session_id = 'undone'`).bind(t0 + 1).run();
     const measured = measuredContentEnv({ db, blobs }, { statements: WAKE_JOB_STATEMENT_LIMIT, blobCalls: CONTENT_BLOB_LIMIT });
-    const [docs] = await db.batch([db.prepare(`SELECT d.generation, d.next_chunk, d.prompts, d.first_prompt, d.open_turn_key,
-        s.created_by_token_id AS token_id FROM session_documents d JOIN sessions s USING (project_id, session_id) WHERE d.session_id = 'undone'`),]);
-    const batch = new DocumentBatch(measured.env, 'project', 'undone', docs!.results[0] as never);
+    const { docs: [doc] } = await openPublication(db, 'project', 'undone', t0);
+    const batch = new DocumentBatch(measured.env, 'project', 'undone', doc!);
     await batch.open();
     batch.admitted = true;
     // A transcript's plan and a user prompt after the end, placed when the pass can pay its closing but no chunk version.
@@ -160,10 +160,8 @@ it('a turn past the page budget is never carded by rule, and falls due with its 
 /** Places records into a live session's document through the shared batch, as the publisher commits them. */
 async function placeRecords(env: { db: RelationalStore; blobs: ReturnType<typeof memoryBlobStore> }, sessionId: string, records: DocRecord[]): Promise<void> {
   const { db } = env;
-  const [docs] = await db.batch([db.prepare(`SELECT d.generation, d.next_chunk, d.prompts, d.first_prompt, d.open_turn_key,
-      s.created_by_token_id AS token_id FROM session_documents d JOIN sessions s USING (project_id, session_id) WHERE d.project_id = 'project' AND d.session_id = ?`)
-    .bind(sessionId),]);
-  const batch = new DocumentBatch(env, 'project', sessionId, docs!.results[0] as never);
+  const { docs: [doc] } = await openPublication(db, 'project', sessionId, Date.now());
+  const batch = new DocumentBatch(env, 'project', sessionId, doc!);
   await batch.open();
   await batch.place(records, null);
   await batch.commit(batch.writer.changed, 'live', Date.now(), () => ({ sql: '1', params: [] }), () => ({ before: [], after: [batch.catalogStatement(Date.now())] }));

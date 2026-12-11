@@ -624,7 +624,7 @@ class SessionPublication {
     const expectedOffsets = publications.map((publication) => ({ t: publication.transcript.transcript_id, o: publication.held }));
     const consumed = JSON.stringify(this.consumed);
     const settled = JSON.stringify([...this.consumed, ...this.failedQueued].map(({ r, c, e, t, w }) => ({ r, c, e, t, w })));
-    const before = publicationGuard({ project: p, session: s, generation: g, nextChunk: this.doc.next_chunk,
+    const before = publicationGuard({ project: p, session: s, generation: g, nextChunk: this.doc.next_chunk, publishedRevision: this.doc.published_revision,
       revision: this.doc.publication_input_revision, after: this.doc.publication_after, chunks: this.batch.expectedChunks(versions),
       offsets: JSON.stringify(expectedOffsets), queue: settled, queued: this.consumed.length + this.failedQueued.length });
     const after: Bound[] = [];
