@@ -1,6 +1,7 @@
+import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import { expect, test } from 'bun:test';
 import type { ContentStore } from '@myco-server-worker/core/adapters.js';
-import { DocumentBatch, type BatchDocument } from '@myco-server-worker/ingest/document-batch.js';
+import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
 import { publishDocuments, PUBLISH_BACKOFF_MIN_MS } from '@myco-server-worker/ingest/publish.js';
 import { rereadTranscripts } from './helpers/reread.js';
 import { ingestEvent } from '@myco-server-worker/ingest/events.js';
@@ -27,12 +28,8 @@ const codex = JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn' 
 
 async function place(env: ContentStore, records: DocRecord[]) {
   const { db } = env;
-  const [docs] = await db.batch([
-    db.prepare(`SELECT d.generation,d.next_chunk,d.prompts,d.first_prompt,d.open_turn_key,s.created_by_token_id token_id
-      FROM session_documents d JOIN sessions s ON s.project_id=d.project_id AND s.session_id=d.session_id
-      WHERE d.project_id='project' AND d.session_id='session'`),
-  ]);
-  const batch = new DocumentBatch(env, 'project', 'session', docs!.results[0] as BatchDocument);
+  const { docs: [doc] } = await openPublication(db, 'project', 'session', Date.now());
+  const batch = new DocumentBatch(env, 'project', 'session', doc!);
   await batch.open();
   await batch.place(records, null);
   await batch.commit(true, 'live', Date.now(), () => ({ sql: '1', params: [] }), () => ({ before: [], after: [batch.catalogStatement(Date.now())] }));

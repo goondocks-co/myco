@@ -9,23 +9,24 @@ import { first, write, read, type Bound } from '../index.js';
 import { namedContentGuard } from '../storage/content-guard.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import { CONVERSION_CLEAR_TABLES } from '../table-declarations.js';
+import { documentTurnEdgesSql, type DocumentTurnEdges } from './turn-edges.js';
 
 /** The target's document as a restore found it: none, or its state, hold and generation. */
 export type RestoreSelection = { project: string; session: string } & (
   | { absent: true }
-  | { absent: false; state: string; hold: string | null; now: number; generation: number | null; nextChunk: number }
+  | { absent: false; state: string; hold: string | null; now: number; generation: number | null; nextChunk: number; publishedRevision: number }
 );
 
 /** The target session and its document as a restore reads them before it writes. */
-export interface RestoreTarget {
-  state: string | null; restore_hold: string | null; due_at: number | null; generation: number | null; next_chunk: number; prompts: number;
+export interface RestoreTarget extends DocumentTurnEdges {
+  state: string | null; restore_hold: string | null; due_at: number | null; generation: number | null; next_chunk: number; prompts: number; published_revision: number;
   first_prompt: string | null; open_turn_key: string | null; build: string | null; token_id: string; agent: string | null;
 }
 
 const objectOf = read<[project: string, key: string], { physical: string }>({ name: 'documentRestore.registeredObject', sql:
   `SELECT ${registeredObjectKeySql('b.project_id', 'b.key')} physical FROM blobs b WHERE b.project_id=?1 AND b.key=?2` });
 const target = read<[project: string, session: string], RestoreTarget>({ name: 'documentRestore.target', sql: `SELECT d.state,d.restore_hold,d.due_at,d.generation,
-    d.next_chunk,d.prompts,d.first_prompt,d.open_turn_key,d.build,s.created_by_token_id token_id,s.agent
+    d.next_chunk,d.prompts,d.published_revision,d.first_prompt,d.open_turn_key,d.build,s.created_by_token_id token_id,s.agent,${documentTurnEdgesSql('d')}
   FROM sessions s LEFT JOIN session_documents d ON s.project_id = d.project_id AND s.session_id = d.session_id
   WHERE s.project_id = ?1 AND s.session_id = ?2
     AND NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id=s.project_id AND t.session_id=s.session_id)` });
@@ -59,9 +60,9 @@ const UNTOMBSTONED = 'NOT EXISTS(SELECT 1 FROM session_tombstones WHERE project_
 const absentHeld = namedContentGuard<[project: string, session: string, chunks: string, generation: number]>('documentRestore.absentDocumentHeld',
   `NOT EXISTS(SELECT 1 FROM session_documents WHERE project_id=?1 AND session_id=?2) AND ${UNTOMBSTONED} AND ${CHUNKS_UNCHANGED}`);
 const presentHeld = namedContentGuard<[project: string, session: string, chunks: string, generation: number,
-  state: string, hold: string | null, now: number, readGeneration: number | null, nextChunk: number]>('documentRestore.documentHeld',
+  state: string, hold: string | null, now: number, readGeneration: number | null, nextChunk: number, publishedRevision: number]>('documentRestore.documentHeld',
   `EXISTS(SELECT 1 FROM session_documents WHERE project_id=?1 AND session_id=?2 AND state=?5 AND restore_hold IS ?6 AND (restore_hold IS NULL OR due_at<=?7) AND generation IS ?8)
-    AND ${UNTOMBSTONED} AND EXISTS(SELECT 1 FROM session_documents WHERE project_id=?1 AND session_id=?2 AND next_chunk=?9) AND ${CHUNKS_UNCHANGED}`);
+    AND ${UNTOMBSTONED} AND EXISTS(SELECT 1 FROM session_documents WHERE project_id=?1 AND session_id=?2 AND next_chunk=?9 AND published_revision=?10) AND ${CHUNKS_UNCHANGED}`);
 const unpublished = namedContentGuard<[project: string, session: string]>('documentRestore.nothingPublished',
   'NOT EXISTS(SELECT 1 FROM transcript_publication WHERE project_id=?1 AND session_id=?2 AND published_offset>0)');
 
@@ -69,7 +70,7 @@ const unpublished = namedContentGuard<[project: string, session: string]>('docum
 export function restoredDocumentHeld(selection: RestoreSelection, chunks: string, generation: number): Bound[] {
   const { project, session } = selection;
   return selection.absent ? absentHeld(project, session, chunks, generation)
-    : presentHeld(project, session, chunks, generation, selection.state, selection.hold, selection.now, selection.generation, selection.nextChunk);
+    : presentHeld(project, session, chunks, generation, selection.state, selection.hold, selection.now, selection.generation, selection.nextChunk, selection.publishedRevision);
 }
 /** A conversion the plan decided fails once a live document has published anything. */
 export const nothingPublishedGuard = (project: string, session: string): Bound[] => unpublished(project, session);

@@ -2,8 +2,7 @@ import { instructionOriginSql } from '../document-tables.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, readSet } from '../index.js';
 import { titleTurnRevisionSql } from '../sessions/title-coverage.js';
-import { turnOrderColumns, turnOriginSql } from './turn-origin.js';
-import { binaryOrder } from '../../read/scope.js';
+import { compareTurnOrder, turnOrderColumns, turnOriginSql, type TurnOrderKey } from './turn-origin.js';
 
 import { TITLE_HEAD_TURNS, TITLE_TAIL_TURNS, TITLE_TAIL_ANY_TURNS, TITLE_MIDDLE_TURNS } from '../../core/titling-params.js';
 
@@ -17,7 +16,7 @@ const snapshot = read<[project: string, session: string], TitleSnapshot>({ name:
 const origin = turnOriginSql('session_prompts');
 const columns = turnOrderColumns('session_prompts');
 const turnKeySql = `(${columns.join(',')})`;
-interface TitleTurn { promptId: string; createdAt: number; ord: number; preview: string; origin: string }
+interface TitleTurn extends TurnOrderKey { preview: string; origin: string }
 type Generation = [project: string, session: string, generation: number];
 const turnSelection = `SELECT prompt_id AS promptId,created_at AS createdAt,ord,preview,${origin} AS origin FROM session_prompts INDEXED BY idx_session_prompts_turns
   WHERE project_id=?1 AND session_id=?2 AND generation=?3 AND turn_key=prompt_id`;
@@ -32,7 +31,6 @@ const middle = read<[...Generation, afterAt: number, afterOrd: number, afterId: 
     AND ${turnKeySql}>(?4,?5,?6) AND ${turnKeySql}<(?7,?8,?9)
     ORDER BY ${columns.join(',')} LIMIT 1`,
 });
-const turnOrder = (a: TitleTurn, b: TitleTurn) => a.createdAt - b.createdAt || a.ord - b.ord || binaryOrder(a.promptId, b.promptId);
 export const titleMaterialSnapshot = (db: RelationalStore, project: string, session: string) => first(db, snapshot.bind(project, session));
 
 /** Head, tail and evenly spaced middle seeks are bounded independently of session length. The tail holds the session's last turns whoever opened them, then its last instruction turns, then more of its last turns when instruction turns run short. */
@@ -45,11 +43,11 @@ export async function titleMaterialTurns(db: RelationalStore, project: string, s
     ...instructions,
     ...recent,
   ];
-  const tail = [...new Map(closing.map(r => [r.promptId, r])).values()].slice(0, TITLE_TAIL_TURNS).sort((a, b) => turnOrder(b, a));
+  const tail = [...new Map(closing.map(r => [r.promptId, r])).values()].slice(0, TITLE_TAIL_TURNS).sort((a, b) => compareTurnOrder(b, a));
   const full = new Set([...head, ...tail].map(r => r.promptId));
   const selected = new Map([...head, ...tail].map(r => [r.promptId, r]));
   const from = head.at(-1), to = tail.at(-1);
-  if (from !== undefined && to !== undefined && turnOrder(from, to) < 0) {
+  if (from !== undefined && to !== undefined && compareTurnOrder(from, to) < 0) {
     for (let i = 1; i <= TITLE_MIDDLE_TURNS; i++) {
       const at = Math.ceil(from.createdAt + (to.createdAt - from.createdAt) * i / (TITLE_MIDDLE_TURNS + 1));
       const [ord, id] = at === from.createdAt ? [from.ord, from.promptId] as const : [0, ''] as const;
@@ -57,5 +55,5 @@ export async function titleMaterialTurns(db: RelationalStore, project: string, s
       if (row !== null) selected.set(row.promptId, row);
     }
   }
-  return [...selected.values()].sort(turnOrder).map(r => ({ ...r, full: full.has(r.promptId) }));
+  return [...selected.values()].sort(compareTurnOrder).map(r => ({ ...r, full: full.has(r.promptId) }));
 }

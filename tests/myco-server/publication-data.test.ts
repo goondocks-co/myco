@@ -1,3 +1,4 @@
+import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { expect, test } from 'bun:test';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -56,7 +57,7 @@ test('plan publication byte-pages bindings and retains inline and externalized b
       return observe(sql, statement.bind(...values));
     } });
     const db: RelationalStore = { prepare: sql => observe(sql, f.db.prepare(sql)), batch: statements => f.db.batch(statements) };
-    const doc = await f.db.prepare(`SELECT generation,next_chunk,prompts,first_prompt,open_turn_key,? token_id FROM session_documents WHERE project_id='proj_1' AND session_id='session'`).bind(f.ctx.tokenId).first<BatchDocument>();
+    const { docs: [doc] } = await openPublication(f.db, 'proj_1', 'session', NOW);
     const batch = new DocumentBatch({ db, blobs: f.bucket }, 'proj_1', 'session', doc!);
     const bodies = [...Array.from({ length: 12 }, (_, i) => `${i}:` + '計画'.repeat(30_000)), 'large:' + 'full body'.repeat(100_000)];
     await batch.open();
@@ -117,7 +118,7 @@ test('plan projection pages participate in placement admission before any commit
   const f = await fixture();
   try {
     const records = Array.from({ length: 12 }, (_, i) => ({ k: 'plan' as const, id: uuid(100 + i), prompt_id: null, created_at: NOW, content: `${i}:` + '計画'.repeat(30_000) }));
-    const doc: BatchDocument = { generation: 1, next_chunk: 0, prompts: 0, first_prompt: null, open_turn_key: null, token_id: f.ctx.tokenId };
+    const doc: BatchDocument = { generation: 1, next_chunk: 0, prompts: 0, first_prompt: null, open_turn_key: null, first_instruction_turn: null, latest_turn: null, token_id: f.ctx.tokenId };
     const probe = new DocumentBatch(f.serverEnv, 'proj_1', 'session', doc);
     await probe.open();
     await probe.place(records, null);

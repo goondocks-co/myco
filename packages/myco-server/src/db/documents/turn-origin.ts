@@ -1,6 +1,11 @@
 import { launchParentSql } from '../sessions/launch-parent.js';
+import { binaryOrder } from '../../read/scope.js';
 
 export const turnOrderColumns = (alias: string) => [`${alias}.created_at`, `${alias}.ord`, `${alias}.prompt_id`] as const;
+
+export interface TurnOrderKey { createdAt: number; ord: number; promptId: string }
+export const compareTurnOrder = (a: TurnOrderKey, b: TurnOrderKey): number =>
+  a.createdAt - b.createdAt || a.ord - b.ord || binaryOrder(a.promptId, b.promptId);
 
 /** A session's opening turn, read as `alias`: the first prompt of the given generation that opens a turn. */
 export const openingTurnSql = (alias: string, project: string, session: string, generation: string): string =>

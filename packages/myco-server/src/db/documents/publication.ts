@@ -39,12 +39,14 @@ export function settlePublication(project: string, session: string, after: strin
 
 interface PublicationObservation {
   project: string; session: string; generation: number; nextChunk: number; revision: number; after: string | null;
+  publishedRevision: number;
   chunks: string; offsets: string; queue: string; queued: number;
 }
-const unchanged = assertion<[string, string, number, number, number, string | null, string, string, string, number]>({
+const unchanged = assertion<[project: string, session: string, generation: number, nextChunk: number, revision: number,
+  after: string | null, chunks: string, offsets: string, queue: string, queued: number, publishedRevision: number]>({
   name: 'publication.directoryUnchanged', sql: `SELECT CASE WHEN
     EXISTS (SELECT 1 FROM session_documents WHERE project_id=?1 AND session_id=?2 AND state='live' AND generation=?3
-      AND next_chunk=?4 AND (publication_after IS ?6 OR publication_input_revision<>?5))
+      AND next_chunk=?4 AND published_revision=?11 AND (publication_after IS ?6 OR publication_input_revision<>?5))
     AND NOT EXISTS (SELECT 1 FROM session_tombstones WHERE project_id=?1 AND session_id=?2)
     AND NOT EXISTS (SELECT 1 FROM json_each(?7) j LEFT JOIN session_chunks c ON c.project_id=?1 AND c.session_id=?2 AND c.generation=?3
       AND c.chunk_no=json_extract(j.value,'$.n') WHERE c.blob_key IS NOT json_extract(j.value,'$.k'))
@@ -60,7 +62,7 @@ const observeInput = write<[string, string, number]>({ name: 'publication.observ
 
 export function publicationGuard(held: PublicationObservation): Bound[] {
   return [unchanged.bind(held.project, held.session, held.generation, held.nextChunk, held.revision,
-    held.after, held.chunks, held.offsets, held.queue, held.queued), observeInput.bind(held.project, held.session, held.revision)];
+    held.after, held.chunks, held.offsets, held.queue, held.queued, held.publishedRevision), observeInput.bind(held.project, held.session, held.revision)];
 }
 
 const published = write<[string, string, number]>({ name: 'publication.advancePublishedRevision', sql: `UPDATE session_documents

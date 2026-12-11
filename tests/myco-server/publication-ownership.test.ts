@@ -1,3 +1,4 @@
+import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import { expect, test } from 'bun:test';
 import { readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
 import { encodePageChunk, type DecodedChunk } from '@myco-server-worker/content/document.js';
@@ -41,8 +42,8 @@ test('advancing one continuation preserves every owner and other continuation in
       db.prepare("UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL WHERE projection='publication_ownership'"),
     ]);
     const prompts=(await db.prepare('SELECT prompt_id,preview FROM session_prompts ORDER BY prompt_id').all()).results;
-    const pending=await db.prepare("SELECT d.*,s.created_by_token_id token_id FROM session_documents d JOIN sessions s USING(project_id,session_id) WHERE d.session_id='s'").first();
-    await expect(new DocumentBatch(env,'project','s',pending as never).open()).rejects.toThrow('publication_ownership_building');
+    const { docs: [pending] } = await openPublication(db, 'project', 's', at);
+    await expect(new DocumentBatch(env,'project','s',pending!).open()).rejects.toThrow('publication_ownership_building');
     for(let pass=0;;pass++){
       expect(pass,target).toBeLessThan(10);
       let calls=0;
@@ -82,9 +83,9 @@ test('a keyed ownership claim costs D1 the same with 100 and 1500 saved turns',a
     }
     const pages=(await db.prepare("SELECT chunk_no,blob_key FROM session_chunks WHERE kind='page' ORDER BY chunk_no").all()).results;
     const prompts=(await db.prepare('SELECT prompt_id,preview FROM session_prompts ORDER BY prompt_id').all()).results;
-    const doc=await db.prepare("SELECT d.*,s.created_by_token_id token_id FROM session_documents d JOIN sessions s USING(project_id,session_id) WHERE d.session_id='s'").first();
+    const { docs: [doc] } = await openPublication(db, 'project', 's', at);
     const meter=measuredStore(db as never);
-    const batch=new DocumentBatch({...env,db:meter.db},'project','s',doc as never);
+    const batch=new DocumentBatch({...env,db:meter.db},'project','s',doc!);
     await batch.open();
     await batch.writer.readOwners(['new-key']);
     batch.writer.owners.set('new-key',{thread:'thread',record:'record'});

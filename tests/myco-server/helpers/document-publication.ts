@@ -1,3 +1,4 @@
+import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
 import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
@@ -30,8 +31,8 @@ export const ran = (id: string) => item('response_item', { type: 'function_call'
 /** Places records on a live document without a wake budget. */
 export async function seedRecords(env: Pick<ServerEnv, 'db' | 'blobs'>, session: string, records: readonly DocRecord[], at: number) {
   const db = env.db;
-  const doc = await one(db, `SELECT d.*,s.created_by_token_id token_id FROM session_documents d JOIN sessions s USING(project_id,session_id) WHERE d.session_id=?`, session);
-  const seed = new DocumentBatch(env, 'project', session, doc as never);
+  const { docs: [doc] } = await openPublication(db, 'project', session, at);
+  const seed = new DocumentBatch(env, 'project', session, doc!);
   await seed.open();
   await seed.place(records, null);
   await seed.commit(true, 'live', at, () => ({ sql: '1', params: [] }), () => ({ before: [], after: [seed.catalogStatement(at)] }));
