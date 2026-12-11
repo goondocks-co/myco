@@ -13,7 +13,9 @@ export interface ParseSegment {
 
 /**
  * The ranges a parse reads past `after`, hot or archived alike: each arm starts at the range holding `after` (or `after`
- * itself), and both arms together are ordered by offset and held to `limit`.
+ * itself), and both arms together are ordered by offset and held to `limit`. The archived arm names the index that
+ * holds archived transcript ranges only: left to choose, the planner walked every hot reference from `after` to the
+ * transcript's end to return none (4,145 rows read against 11, measured on a 302 MB transcript, 2026-12-11).
  */
 const segments = read<[project: string, transcript: string, after: number, limit: number], ParseSegment>({ name: 'transcripts.parseSegments', sql:
   `SELECT * FROM (
@@ -27,10 +29,10 @@ const segments = read<[project: string, transcript: string, after: number, limit
   UNION ALL
   SELECT r.base_offset,r.length,r.archive_key AS blob_key,r.created_at,
     ${registeredObjectKeySql('r.project_id', 'r.archive_key')} AS object_key
-    FROM raw_archive_refs r WHERE r.project_id=?1 AND r.transcript_id=?2
+    FROM raw_archive_refs r INDEXED BY idx_raw_archive_transcript_page WHERE r.project_id=?1 AND r.transcript_id=?2
       AND r.source_kind='transcript' AND r.disposition='archived'
-      AND r.base_offset>=COALESCE((SELECT MAX(k.base_offset) FROM raw_archive_refs k
-        WHERE k.project_id=?1 AND k.transcript_id=?2 AND k.base_offset<=?3),?3)
+      AND r.base_offset>=COALESCE((SELECT MAX(k.base_offset) FROM raw_archive_refs k INDEXED BY idx_raw_archive_transcript_page
+        WHERE k.project_id=?1 AND k.transcript_id=?2 AND k.source_kind='transcript' AND k.disposition='archived' AND k.base_offset<=?3),?3)
       AND r.base_offset+r.length>?3) ORDER BY base_offset LIMIT ?4` });
 
 /** The first `limit` ranges a parse of `transcript` reads from `after`. */
