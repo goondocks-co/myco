@@ -10,7 +10,7 @@ export const WORK_HISTORY_STEP: SchemaStep = {
     ...replaced.map(name => `DROP TRIGGER IF EXISTS ${name}`),
     ...workSourceTriggers().map(({ sql }) => sql),
     WORK_HISTORY_READY_TRIGGER.sql,
-    WORK_HISTORY_EMPTY_SEED_SQL,
+    ...WORK_HISTORY_EMPTY_SEED_SQL,
   ],
   retires: retiring('trigger', replaced, 'Work history includes the retained agent tasks and their recorded output.'),
   reaches: [

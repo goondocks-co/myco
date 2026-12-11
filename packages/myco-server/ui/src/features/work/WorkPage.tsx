@@ -8,7 +8,7 @@ import {
 } from '../../design';
 import { useIsAdmin } from '../../hooks/use-me';
 import { useNow } from '../../hooks/use-today';
-import { useAllTaskRuns, useSessionsById, useTaskRuns, useWindowSpores, useWorkEvidence, useLiveWork, workHasLiveRun } from '../../hooks/use-work';
+import { useAllTaskRuns, useSessionsById, useTaskRuns, useTaskRunsByProject, useWindowSpores, useWorkEvidence, useLiveWork, workHasLiveRun } from '../../hooks/use-work';
 import { sessionHeadingText } from '../../lib/session-text';
 import {
   CODE_MAP_SUFFIX, KNOWLEDGE_SUFFIX, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, runPath, TASKS_SUFFIX, UPKEEP_ADDRESS, WORK_SUFFIX,
@@ -26,6 +26,7 @@ import { RunPanel } from './RunPanel';
 import { RunTaskConfirm, RunTaskMenu, StartedLine, type StartedRun } from './RunTask';
 import type { RunPageRow } from './wire';
 import { workBounds } from './window';
+import { WORK_HISTORY_BUILDING } from './task-copy';
 import { PageScope } from '../../routes/scope';
 import { LiveMark, WorkNow } from '../now/WorkNow';
 import { useWorkNow } from '../../hooks/use-live';
@@ -134,7 +135,7 @@ export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
           {KIND_ORDER.map((kind) => <TaskHistory key={kind} kind={kind} projectId={projectId} now={now} defaultOpen={historyParams.get('runs') === 'all' && picked === kind} />)}
         </div>
       </Disclosure>}
-      {work.data?.state === 'building' && <p className="t-small text-muted" data-work-building="">Myco is still measuring its past work. The totals appear when that finishes; new runs show as they end.</p>}
+      {work.data?.state === 'building' && <p className="t-small text-muted" data-work-building="">{WORK_HISTORY_BUILDING}</p>}
       {work.data !== undefined && kinds.length > 0 && <WorkLede kinds={kinds} window={window} name={name} projectCount={new Set(kinds.flatMap((kind) => kind.projects)).size} />}
       <div className="grid items-start gap-s6 lg:grid-rail">
         <section aria-label="What Myco did" className="flex min-w-0 flex-col gap-s4">
@@ -253,6 +254,8 @@ function KindCard({ summary, answer, projectId, projectName, window, bounds, liv
   const [all, setAll] = useState(projectId !== null && params.get('runs') === 'all' && params.get('outcome') === kind);
   const runs = useTaskRuns(projectId ?? '', KIND_TASKS[kind], live, projectId !== null, bounds);
   const every = useAllTaskRuns(projectId ?? '', KIND_TASKS[kind], projectId !== null && all);
+  const recentProjects = projectId === null && summary.routine ? summary.projects.slice(0, RUNS_SHOWN) : [];
+  const recentRuns = useTaskRunsByProject(recentProjects, KIND_TASKS[kind], true, bounds);
   const scopedRows = all ? every.rows : runs.data?.rows ?? [];
   const from = { from: `${location.pathname}${location.search}` };
   const headline = outcomeHeadline(kind, summary);
@@ -260,7 +263,11 @@ function KindCard({ summary, answer, projectId, projectName, window, bounds, liv
     const row = [...every.rows, ...(runs.data?.rows ?? [])].find((candidate) => candidate.id === id);
     return row === undefined ? null : ranOn(row.worker, name)?.machine ?? null;
   };
-  const lineItems: RunLineItem[] = expanded && !all
+  const lineItems: RunLineItem[] = projectId === null && summary.routine
+    ? recentRuns.flatMap((result, i) => (result.data?.rows ?? []).map(row => ({ row, project: recentProjects[i]! })))
+      .sort((a, b) => (b.row.completedAt ?? b.row.queuedAt ?? b.row.startedAt ?? 0) - (a.row.completedAt ?? a.row.queuedAt ?? a.row.startedAt ?? 0))
+      .slice(0, RUNS_SHOWN).map(({ row, project }) => ({ ...pageRowLine(row, kind, project, now, name), where: projectName(project) }))
+    : expanded && !all && !summary.routine
     ? summary.listed.map((run) => workRunLine(run, now, projectName))
     : projectId === null
       ? summary.listed.slice(0, RUNS_SHOWN).map((run) => workRunLine(run, now, projectName))
@@ -280,18 +287,20 @@ function KindCard({ summary, answer, projectId, projectName, window, bounds, liv
       meta={metaOf(summary, projectId === null, now)}
     >
       <Evidence summary={summary} answer={answer} projectId={projectId} bounds={bounds} window={window} now={now} matches={whole ? () => true : matches} />
-      {(lines.length > 0 || projectId !== null) && (
+      {(lines.length > 0 || projectId !== null || summary.routine) && (
         <div className="flex flex-col gap-s2">
           <PartLabel end={more ? <Button variant="ghost" size="sm" onClick={() => setAll(true)}>Show all · all time</Button> : undefined}>
             {all ? `Every ${runNoun(kind)} · all time` : window === 'today' ? 'Today’s runs' : 'This week’s runs'}
           </PartLabel>
-          {projectId === null
+          {projectId === null && !summary.routine
             ? <RunLines items={lines} label={`Latest ${runNoun(kind, 2)}`} state={from} />
             : <ReadState
-                data={all ? (every.error !== null && every.rows.length === 0 ? undefined : every.rows) : runs.data?.rows}
-                pending={all ? every.isPending : runs.isPending}
-                error={all ? every.error : runs.error}
-                onRetry={all ? every.retry : () => { void runs.refetch(); }}
+                data={projectId === null ? (recentRuns.some(result => result.data !== undefined) ? lines : undefined)
+                  : all ? (every.error !== null && every.rows.length === 0 ? undefined : every.rows) : runs.data?.rows}
+                pending={projectId === null ? recentRuns.some(result => result.isPending) : all ? every.isPending : runs.isPending}
+                error={projectId === null ? recentRuns.find(result => result.error !== null)?.error : all ? every.error : runs.error}
+                onRetry={projectId === null ? () => { recentRuns.forEach(result => void result.refetch()); }
+                  : all ? every.retry : () => { void runs.refetch(); }}
                 label={`${runNoun(kind, 2)}`}
               >{() => <RunLines items={lines} label={`Latest ${runNoun(kind, 2)}`} state={from} />}</ReadState>}
           {all && every.hasMore && <ShowMore shown={every.rows.length} noun={runNoun(kind, 2)} onMore={every.more} pending={every.isFetchingMore} hasMore />}

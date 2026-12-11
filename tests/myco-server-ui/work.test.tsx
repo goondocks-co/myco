@@ -149,7 +149,7 @@ describe('what Myco’s work came to', () => {
         ...WEEK_WORK.summary!.map((entry) => entry.kind === 'map'
           ? { ...entry, failure: { ...entry.failure!, unresolved: false } }
           : entry),
-        outcome({ projectId: P2, kind: 'learn', task: 'extract-curate', runs: { completed: 1, queued: 1 }, outcome: { spores: 3, sessions: 2, maps: 0 }, latestAt: NOW - MINUTE, tokens: 10_000, costUsd: 0.25, runsWithoutCost: 1, spend: { tokens: [10_000, 12_000], costUsd: [0.2, 1.4], durationMs: [MINUTE, 20 * MINUTE] } }),
+        outcome({ projectId: P2, kind: 'learn', task: 'extract-curate', runs: { completed: 1, queued: 1 }, produced: 1, outcome: { spores: 3, sessions: 2, maps: 0 }, latestAt: NOW - MINUTE, tokens: 10_000, costUsd: 0.25, runsWithoutCost: 1, spend: { tokens: [10_000, 12_000], costUsd: [0.2, 1.4], durationMs: [MINUTE, 20 * MINUTE] } }),
         ...([['card', 'turn-cards'], ['spore-curation', 'curate-spores'], ['plan-curation', 'curate-plans']] as const)
           .map(([kind, task]) => outcome({ projectId: P, kind, task, runs: { completed: 1 }, costUsd: 0.5, tokens: 100 })),
       ],
@@ -474,10 +474,19 @@ describe('Myco’s work', () => {
     expect(pages.map((url) => [url.searchParams.get('task'), url.searchParams.get('cursor')])).toEqual([['extract-curate', null], ['extract-curate', 'c1']]);
     cleanup();
     client.clear();
-    server(week());
+    const cardRun = runRow({ id: 'run_recentcard', task: 'turn-cards' });
+    const work = { ...WEEK_WORK, summary: [...WEEK_WORK.summary!,
+      outcome({ kind: 'card', task: 'turn-cards', routine: true, produced: 1 }),
+      outcome({ kind: 'spore-curation', task: 'curate-spores', runs: { failed: 1 }, failed: 1 }),
+    ] };
+    server(week({ work, taskRuns: { ...TASK_RUNS, 'turn-cards': [cardRun] } }));
     mount('/work');
     const links = await waitFor(() => { const found = card('learn')?.querySelector('[data-all-runs]'); if (found == null) throw new Error('not yet'); return found as HTMLElement; });
     expect(within(links).getByRole('link', { name: 'All runs in Myco · all time →' }).getAttribute('href')).toBe(`/p/${P}/work?outcome=learn&runs=all`);
+    const cardList = within(await findCard('card'));
+    expect(cardList.getByRole('heading', { level: 2 }).textContent).toBe('Wrote session turn cards');
+    expect(await cardList.findByRole('link', { name: /Wrote session turn cards/ })).toBeTruthy();
+    expect(within(await findCard('spore-curation')).getByRole('heading', { level: 2 }).textContent).toBe('Couldn’t curate overlapping spores');
   });
 
   it('says why a queued run waits from its own queue fields, never the fleet’s reason, and invents no count while the queue builds', async () => {

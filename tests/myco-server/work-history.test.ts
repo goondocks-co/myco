@@ -72,7 +72,8 @@ describe('work history', () => {
       const buildingMark = await runsMark();
 
       await drain(r.db);
-      const ready = (await r.get(`/api/work?${window}`)).body;
+      const today = `/api/work?${window}&timeline=today`;
+      const ready = (await r.get(today)).body;
       expect(ready.state).toBe('ready');
       expect(await runsMark()).not.toBe(buildingMark);
       expect(ready.upkeep.lastSuccessAt).toBe(SINCE + 8000);
@@ -84,10 +85,10 @@ describe('work history', () => {
 
       await resetProjectionCatchup(r.db);
       await drain(r.db);
-      expect((await r.get(`/api/work?${window}`)).body).toEqual(ready);
+      expect((await r.get(today)).body).toEqual(ready);
       r.sqlite.run("DELETE FROM resolution_events WHERE project_id='proj_1' AND id='decision'");
       r.sqlite.run("UPDATE agent_run_events SET payload='{\"written\":1}' WHERE project_id='proj_1' AND run_id='no-cards'");
-      expect((await r.get(`/api/work?${window}`)).body.timeline.map((run: any) => run.id))
+      expect((await r.get(today)).body.timeline.map((run: any) => run.id))
         .toEqual(['no-cards', ...tasks.filter(task => task !== 'curate-spores').toReversed()]);
     } finally { r.sqlite.close(); }
   });

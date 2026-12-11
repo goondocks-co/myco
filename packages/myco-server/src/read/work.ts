@@ -4,7 +4,7 @@ import { parseRepositoryFailure } from '@goondocks/myco-shared/run-text';
 import { type RepositoryFailure } from '@goondocks/myco-shared/repository';
 import { heldPartition } from '../core/embedding/policy.js';
 import { requestedProfile, type ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
-import { type RunResult, type WorkTask } from '../db/runs/run-output.js';
+import { isRoutineWorkTask, type RunResult, type WorkTask } from '../db/runs/run-output.js';
 import { recordedRunPayer, runAccounting } from './accounting.js';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
 /**
@@ -59,6 +59,9 @@ export interface WorkOutcome {
   projectId: string;
   kind: OutcomeKind;
   task: string;
+  routine?: true;
+  /** Runs with recorded output, including failures that kept their output. */
+  produced: number;
   /** Runs by status, with map carry decisions counted separately. */
   runs: Record<string, number>;
   alreadyCurrent?: number;
@@ -191,7 +194,7 @@ async function summaryOf(db: RelationalStore, set: ProjectSet, window: UtcWindow
     let outcome = outcomes.get(id);
     if (outcome === undefined) {
       const kind = kindOf(task);
-      outcome = { projectId, kind, task, runs: {}, outcome: { spores: 0, sessions: kind === 'map' ? 0 : sessionsBy.get(id) ?? 0, maps: 0 }, failedWithOutput: 0, failed: 0, failure: null,
+      outcome = { projectId, kind, task, ...(isRoutineWorkTask(task) ? { routine: true } : {}), produced: 0, runs: {}, outcome: { spores: 0, sessions: kind === 'map' ? 0 : sessionsBy.get(id) ?? 0, maps: 0 }, failedWithOutput: 0, failed: 0, failure: null,
         latestAt: orNull(headsBy.get(id)?.latest_at), tokens: 0, costUsd: 0, runsWithoutCost: 0, spend: { tokens: null, costUsd: null, durationMs: null } };
       outcomes.set(id, outcome);
     }
@@ -206,6 +209,7 @@ async function summaryOf(db: RelationalStore, set: ProjectSet, window: UtcWindow
     outcome.runs[status] = runs - carried;
     if (carried > 0) outcome.alreadyCurrent = carried;
     outcome.outcome.spores += num(row.spores);
+    outcome.produced += produced;
     if (outcome.kind === 'map') outcome.outcome.maps += produced;
     if (status === 'failed') { outcome.failedWithOutput += produced; outcome.failed += runs - produced; }
     outcome.tokens += num(row.tokens);
@@ -276,11 +280,11 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
 }
 
 /** What the Deployment's runs produced in the set's Projects over the window, its end excluded. */
-export async function readWork(db: RelationalStore, set: ProjectSet, since: number, until: number, cursor?: TimelineCursor, now = Date.now(), includeSignIn = false): Promise<WorkAnswer> {
+export async function readWork(db: RelationalStore, set: ProjectSet, since: number, until: number, cursor?: TimelineCursor, now = Date.now(), { includeSignIn = false, includeRoutine = false } = {}): Promise<WorkAnswer> {
   const window = supportedUtcWindow(since, until);
   const [summary, timeline, maps, upkeep, ready] = await Promise.all([
     window === null || cursor !== undefined ? Promise.resolve(null) : summaryOf(db, set, window, now),
-    workTimeline(db, set, since, until, cursor),
+    workTimeline(db, set, since, until, cursor, includeRoutine),
     currentMaps(db, set),
     readUpkeep(db, set, since, until),
     window === null || cursor !== undefined ? workHistoryReady(db) : Promise.resolve(true),

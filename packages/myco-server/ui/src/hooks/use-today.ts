@@ -110,7 +110,7 @@ export function useToday({ projectId, day, now }: TodayQuery) {
     select: (page: TodaySporePage) => ({ ...page, spores: page.spores.filter((spore) => spore.createdAt >= window.start && spore.createdAt < window.end) }),
     ...fresh,
   });
-  const work = useWork({ projectId, since: window.start, until: window.end, live: window.isToday });
+  const work = useWork({ projectId, since: window.start, until: window.end, timeline: 'today', live: window.isToday });
 
   const entries = useMemo<TimelineEntry[] | undefined>(() => {
     if (sessions.data === undefined || work.data === undefined || spores.data === undefined) return undefined;

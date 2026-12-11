@@ -40,6 +40,8 @@ export interface WorkOutcome {
   projectId: string;
   kind: OutcomeKind;
   task: string;
+  routine?: true;
+  produced: number;
   runs: Record<string, number>;
   alreadyCurrent?: number;
   outcome: { spores: number; sessions: number; maps: number };

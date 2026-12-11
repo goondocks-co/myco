@@ -11,7 +11,7 @@ import { INPUT_UNCHANGED } from '../schedule-entry.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ReadScope, ProjectSet } from '../../read/scope.js';
 import { EMBEDDING_TASK } from '../../core/embedding/task.js';
-import { producedSql, runResultSql, WORK_TASKS } from './run-output.js';
+import { producedSql, ROUTINE_WORK_TASKS, runResultSql, WORK_TASKS } from './run-output.js';
 import { costProvenanceValue } from '../run-accounting.js';
 import { requestedProfileValue } from '../run-profile.js';
 import { contextValue, DISPATCH_ACTOR_SQL, ENDED_NOTE_KEY, FAILURE_REASON_KEY, HARNESS_STOP_KEY, REPOSITORY_FAILURE_CODE_KEY, REPOSITORY_FAILURE_SUMMARY_KEY } from '../run-context.js';
@@ -105,9 +105,11 @@ const timelineRow = `c.project_id,c.run_id AS id,c.task,c.status,c.at,c.tokens A
   CASE WHEN c.status='failed' THEN ${contextValue(FAILURE_REASON_KEY)} END AS error_reason,
   CASE WHEN c.status='failed' THEN ${contextValue(REPOSITORY_FAILURE_CODE_KEY)} END AS repository_failure_code,
   CASE WHEN c.status='failed' THEN ${contextValue(REPOSITORY_FAILURE_SUMMARY_KEY)} END AS repository_failure_summary`;
+const routineTasks = ROUTINE_WORK_TASKS.map(task => `'${task}'`).join(',');
 const timeline = (name: string, indexed: string, match: string, keyed: boolean) => read<BindValue[], Row>({ name,
   sql: `SELECT ${timelineRow} FROM work_run_contribution c INDEXED BY ${indexed} CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
     WHERE ${match} AND c.listed=1 AND c.at>=?2 AND c.at<?3 ${keyed ? 'AND (c.at,c.project_id,c.run_id)<(?4,?5,?6)' : ''}
+      AND (?${keyed ? 7 : 4}=1 OR c.status='failed' OR c.task NOT IN (${routineTasks}))
     ORDER BY c.at DESC,c.project_id DESC,c.run_id DESC LIMIT ${SCOPE_PAGE}` });
 const timelines = {
   project: [false, true].map(keyed => timeline(`runs.workTimelineProject${Number(keyed)}`, 'idx_work_timeline_project', 'c.project_id=?1', keyed)),
@@ -118,11 +120,11 @@ export interface TimelineCursor { at: number; projectId: string; id: string }
 export const WORK_TIMELINE_PAGE = SCOPE_PAGE - 1;
 
 /** One keyset page of the runs that published output or failed, newest first. Bounded by the page however wide the range. */
-export async function workTimeline(db: RelationalStore, set: ProjectSet, since: number, until: number, cursor?: TimelineCursor): Promise<{ rows: Row[]; hasMore: boolean }> {
+export async function workTimeline(db: RelationalStore, set: ProjectSet, since: number, until: number, cursor: TimelineCursor | undefined, includeRoutine: boolean): Promise<{ rows: Row[]; hasMore: boolean }> {
   const single = !set.all && set.projectIds.length === 1;
   const statement = (single ? timelines.project : set.all ? timelines.all : timelines.named)[Number(cursor !== undefined)]!;
   const arg = single ? set.projectIds[0]! : setValue(set);
-  const [rows] = await readSet(db, statement.bind(arg, since, until, ...(cursor === undefined ? [] : [cursor.at, cursor.projectId, cursor.id])));
+  const [rows] = await readSet(db, statement.bind(arg, since, until, ...(cursor === undefined ? [] : [cursor.at, cursor.projectId, cursor.id]), includeRoutine ? 1 : 0));
   return { rows: rows.slice(0, WORK_TIMELINE_PAGE), hasMore: rows.length > WORK_TIMELINE_PAGE };
 }
 

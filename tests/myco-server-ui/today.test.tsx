@@ -213,6 +213,14 @@ const items = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(':sc
 const lede = () => document.querySelector('[data-lede]')!.textContent!;
 
 describe('Today', () => {
+  it('explains why work is missing while history builds', async () => {
+    server(day({ sessions: { rows: [], cursor: null }, work: { ...WORK, state: 'building', summary: null, timeline: [] } }));
+    mount('/');
+    const timeline = await screen.findByRole('region', { name: 'Timeline' });
+    expect(await within(timeline).findByText(/Myco is still measuring its past work/)).toBeTruthy();
+    expect(within(timeline).queryByText('Nothing today')).toBeNull();
+  });
+
   it('keeps a fresh dashboard on Today with Get started first in the rail', async () => {
     server({ ...day({ sessions: { rows: [], cursor: null }, spores: { spores: [], total: 0 }, work: { ...WORK, timeline: [], summary: [] } }),
       '/api/projects': () => Response.json({ projects: [] }),

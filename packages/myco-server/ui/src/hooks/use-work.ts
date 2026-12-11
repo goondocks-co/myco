@@ -15,21 +15,23 @@ export interface WorkQuery {
   projectId: string | null;
   since: number;
   until: number;
+  timeline?: 'today';
   /** Whether the window reaches now, so the answer can still change: then it is read again whenever runs move. */
   live: boolean;
 }
 
 /** `/api/work` path for a window, over one Project or all of them. */
-export function workPath({ projectId, since, until }: Pick<WorkQuery, 'projectId' | 'since' | 'until'>): string {
+export function workPath({ projectId, since, until, timeline }: Pick<WorkQuery, 'projectId' | 'since' | 'until' | 'timeline'>): string {
   const params = new URLSearchParams({ since: String(since), until: String(until) });
   if (projectId !== null) params.set('project', projectId);
+  if (timeline !== undefined) params.set('timeline', timeline);
   return `/api/work?${params}`;
 }
 
 /** Myco's work over a window: what its runs produced, the runs that produced it or failed, and the search index's upkeep. */
 export function useWork(query: WorkQuery) {
   return useQuery({
-    queryKey: ['work', query.projectId ?? 'all', query.since, query.until],
+    queryKey: ['work', query.projectId ?? 'all', query.since, query.until, ...(query.timeline === undefined ? [] : [query.timeline])],
     queryFn: ({ signal }) => fetchJson<WorkAnswer>(workPath(query), signal),
     ...live<WorkAnswer>(query.live ? { follows: ['runs'] } : 'still'),
   });
@@ -45,18 +47,29 @@ export function runIsLive(status: string): boolean {
 /** How many of a task's latest runs an outcome lists under it. */
 export const TASK_RUNS_SHOWN = 6;
 
-/** A project's latest runs of one task, newest first, read again whenever runs move while `live`. */
-export function useTaskRuns(projectId: string, task: string, isLive: boolean, enabled = true, bounds?: { since: number; until: number; oldestFirst?: boolean; subject?: string | null }) {
-  return useQuery({
+type TaskRunBounds = { since: number; until: number; oldestFirst?: boolean; subject?: string | null };
+
+function taskRunQuery(projectId: string, task: string, isLive: boolean, enabled: boolean, bounds?: TaskRunBounds) {
+  return {
     enabled,
     queryKey: ['runs', projectId, 'task', task, bounds?.since, bounds?.until, bounds?.oldestFirst === true, bounds?.subject],
-    queryFn: ({ signal }) => fetchJson<RunPage>(`/api/projects/${seg(projectId)}/runs?${new URLSearchParams({
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchJson<RunPage>(`/api/projects/${seg(projectId)}/runs?${new URLSearchParams({
       task, limit: String(TASK_RUNS_SHOWN),
       ...(bounds === undefined ? {} : { since: String(bounds.since), until: String(bounds.until), ...(bounds.oldestFirst === true ? { order: 'oldest' } : {}),
         ...(bounds.subject === undefined ? {} : bounds.subject === null ? { noSubject: '1' } : { subject: bounds.subject }) }),
     })}`, signal),
     ...live<RunPage>(isLive ? { follows: ['runs'] } : 'still'),
-  });
+  };
+}
+
+/** A project's latest runs of one task, newest first, read again whenever runs move while `live`. */
+export function useTaskRuns(projectId: string, task: string, isLive: boolean, enabled = true, bounds?: TaskRunBounds) {
+  return useQuery(taskRunQuery(projectId, task, isLive, enabled, bounds));
+}
+
+/** Reads one task's latest runs from each supplied Project. */
+export function useTaskRunsByProject(projects: readonly string[], task: string, isLive: boolean, bounds: TaskRunBounds) {
+  return useQueries({ queries: projects.map(project => taskRunQuery(project, task, isLive, true, bounds)) });
 }
 
 /**

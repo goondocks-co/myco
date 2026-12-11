@@ -30,7 +30,7 @@ export const KIND_TASKS: Readonly<Record<OutcomeKind, string>> = {
 };
 
 /** The kinds in the order the page lays them out. */
-export const KIND_ORDER: readonly OutcomeKind[] = ['learn', 'title', 'map', 'seed', 'card', 'spore-curation', 'plan-curation'];
+export const KIND_ORDER = Object.keys(KIND_TASKS) as OutcomeKind[];
 const TASK_KINDS = new Map(KIND_ORDER.map(kind => [KIND_TASKS[kind], kind]));
 
 /** The kind a task is, or null for a task the page does not group. */
@@ -125,8 +125,14 @@ export function outcomeHeadline(kind: OutcomeKind, c: OutcomeCounts): string {
       return (c.alreadyCurrent ?? 0) > 0 ? 'The code map was already current' : 'The code map hasn’t been updated yet';
     case 'card':
     case 'spore-curation':
-    case 'plan-curation':
-      return KIND_WORDS[kind];
+    case 'plan-curation': {
+      const copy = ADDITIONAL_WORK_COPY[kind];
+      if (c.produced > 0) return copy.output;
+      if (running > 0 || queued > 0) return copy.name;
+      if (c.failed > 0 && c.failed === c.finished) return copy.failure.charAt(0).toUpperCase() + copy.failure.slice(1);
+      if (completed > 0) return 'Checked and changed nothing';
+      return copy.name;
+    }
   }
 }
 

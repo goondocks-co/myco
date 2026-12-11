@@ -445,7 +445,7 @@ const OUTCOME_NOUN: Readonly<Record<OutcomeKind, string>> = {
   seed: 'Learning from the code',
   title: 'Titling a session',
   map: 'A code map update',
-  card: 'Carding session turns',
+  card: 'Writing turn cards',
   'spore-curation': 'Curating overlapping spores',
   'plan-curation': 'Curating stale plans',
 };

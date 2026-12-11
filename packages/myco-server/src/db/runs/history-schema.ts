@@ -1,8 +1,8 @@
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
-import { CURATION_TASK, EXTRACTION_TASK, SEEDING_TASK, TITLING_TASK, type RetainedTask } from '../../core/task-catalogue.js';
+import { EXTRACTION_TASK, SEEDING_TASK, TITLING_TASK, type RetainedTask } from '../../core/task-catalogue.js';
 import { TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
 import { RUN_WRITE_EVENT } from './evidence.js';
-import { outputWriteTools, producedSql, WORK_TASKS } from './run-output.js';
+import { hasLineageOutput, outputWriteTools, producedSql, WORK_TASKS } from './run-output.js';
 import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { runOriginSql } from '../run-context.js';
@@ -96,16 +96,21 @@ export const WORK_HISTORY_CATCHUP = {
   },
 } as const satisfies CatchupFamily;
 
-const startRetainedPhase = (done: 0 | 1) => `UPDATE projection_catchup
-  SET phase='${WORK_HISTORY_RETAINED_PHASE}',done=${done},after_key='[]',frontier=NULL,generation=generation+1
-  WHERE projection='${WORK_HISTORY_PROJECTION}' AND phase='${LEGACY_WORK_PHASE}'`;
-export const WORK_HISTORY_EMPTY_SEED_SQL = `${startRetainedPhase(1)} AND NOT EXISTS(SELECT 1 FROM agent_runs)`;
+const insertRetainedPhase = 'INSERT INTO projection_catchup(projection,phase,done)';
+const retainedKey = `'${WORK_HISTORY_PROJECTION}','${WORK_HISTORY_RETAINED_PHASE}'`;
+const deleteLegacyPhase = `DELETE FROM projection_catchup WHERE projection='${WORK_HISTORY_PROJECTION}' AND phase='${LEGACY_WORK_PHASE}'
+  AND EXISTS(SELECT 1 FROM projection_catchup WHERE (projection,phase)=(${retainedKey}))`;
+export const WORK_HISTORY_EMPTY_SEED_SQL = [
+  `${insertRetainedPhase} SELECT ${retainedKey},1 WHERE NOT EXISTS(SELECT 1 FROM agent_runs) ON CONFLICT DO NOTHING`,
+  deleteLegacyPhase,
+];
 export const WORK_HISTORY_READY_TRIGGER = trigger('work_history_ready_mark', 'projection_catchup', 'UPDATE OF done',
   ["UPDATE change_marks SET revision=revision+1 WHERE kind='runs'"],
   `NEW.projection='${WORK_HISTORY_PROJECTION}' AND NEW.phase='${WORK_HISTORY_RETAINED_PHASE}' AND OLD.done IS NOT NEW.done`);
 /** The runtime that replays a populated store owns the transition of its cursor. */
-const seed = write<[]>({ name: 'runs.seedWorkRetained', sql: startRetainedPhase(0) });
-export const seedWorkRetained = () => seed.bind();
+const seed = write<[]>({ name: 'runs.seedWorkRetained', sql: `${insertRetainedPhase} VALUES(${retainedKey},0) ON CONFLICT DO NOTHING` });
+const retire = write<[]>({ name: 'runs.retireLegacyWorkPhase', sql: deleteLegacyPhase });
+export const seedWorkRetained = () => [seed.bind(), retire.bind()];
 
 const key = (row: string, run = 'id') => `SELECT ${row}.project_id AS project_id,${row}.${run} AS run_id`;
 const hasFact = (row: string, run: string) => `EXISTS(SELECT 1 FROM work_run_contribution c WHERE c.project_id=${row}.project_id AND c.run_id=${row}.${run})`;
@@ -173,9 +178,11 @@ export function workSourceTriggers(tasks: readonly RetainedTask[] = WORK_TASKS):
       const row = action === 'INSERT' ? 'NEW' : 'OLD';
       return trigger(`work_event_${action.toLowerCase()}`, 'agent_run_events', action, reconcile(key(row, 'run_id')), isWrite(row));
     }),
-    ...(tasks.includes(CURATION_TASK) ? [
+    ...(tasks !== LEGACY_TASKS ? [
       trigger('work_event_update', 'agent_run_events', 'UPDATE OF project_id,run_id,event_type,tool_name,payload',
         reconcile(`${key('OLD', 'run_id')} UNION ${key('NEW', 'run_id')}`), `(${isWrite('OLD')}) OR (${isWrite('NEW')})`),
+    ] : []),
+    ...(hasLineageOutput(tasks) ? [
       trigger('work_resolution_insert', 'resolution_events', 'INSERT', reconcile(key('NEW', 'author')), hasFact('NEW', 'author')),
       trigger('work_resolution_delete', 'resolution_events', 'DELETE', reconcile(key('OLD', 'author')), hasFact('OLD', 'author')),
       trigger('work_resolution_update', 'resolution_events', 'UPDATE OF project_id,author',

@@ -74,9 +74,9 @@ for (const family of FAMILIES) {
   }
 }
 const registered = (phase: string) => REGISTERED.get(phase)!;
-const runtimeSeeds: Readonly<Partial<Record<ProjectionPhase, () => Bound>>> = {
-  [PARSER_REOPEN_PHASE]: seedParserReopen,
-  [SESSION_FAILURE_TOTALS_PHASE]: seedSessionFailureTotals,
+const runtimeSeeds: Readonly<Partial<Record<ProjectionPhase, () => Bound[]>>> = {
+  [PARSER_REOPEN_PHASE]: () => [seedParserReopen()],
+  [SESSION_FAILURE_TOTALS_PHASE]: () => [seedSessionFailureTotals()],
   [WORK_HISTORY_RETAINED_PHASE]: seedWorkRetained,
 };
 const unseeded = Object.keys(runtimeSeeds).map(phase => {
@@ -169,7 +169,7 @@ export async function catchUpProjections(
   let [rows] = await readSet(db, pending.bind());
   let changed = 0;
   let calls = 1;
-  const seeds = rows.filter(row => row.initialize === 1).map(row => runtimeSeeds[row.phase as ProjectionPhase]!());
+  const seeds = rows.filter(row => row.initialize === 1).flatMap(row => runtimeSeeds[row.phase as ProjectionPhase]!());
   if (seeds.length > 0) {
     const initializationCalls = seeds.length + 1;
     if (calls + initializationCalls > budget.calls || clock() >= deadline) return { changed: 0, more: true };
