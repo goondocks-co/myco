@@ -1114,7 +1114,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   }
   if (!args.includes('--purge')) {
     const depth = new MemberSpool(entry, { mycoHome }).sessionIds().length;
-    out(`spool kept: ${depth} session file(s) — \`myco member drain\` after re-joining, or \`myco member leave --purge\` to discard`);
+    out(`spool kept: ${depth} session file(s). Join this Project again to send them (\`myco member drain\`) or to discard them (\`myco member leave --purge\`)`);
     return true;
   }
   fs.rmSync(new MemberSpool(entry, { mycoHome }).dir, { recursive: true, force: true });
