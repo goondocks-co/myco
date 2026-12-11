@@ -286,7 +286,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     case 'transcripts_stopped':
       return {
         title: `${count(item.transcripts, 'transcript')} couldn’t be read`,
-        detail: `${inProject(item.projectId)} ${transcriptStopWords(item)} Their sessions are missing what the transcript held.`,
+        detail: `${inProject(item.projectId)} ${transcriptStopWords(item)}`,
         action: null,
       };
     case 'records_set_aside': {
@@ -294,7 +294,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       const one = item.sessions === 1;
       return {
         title: setAsideTitle(item.sessions),
-        detail: `${setAsideMalformedWords(item.invalidJsonRecords)}Open ${one ? 'the session' : 'a session'} to see how many records were set aside and why.`,
+        detail: `${setAsideMalformedWords(item.invalidJsonRecords)}Members who uploaded transcripts can see their counts and reasons on the session pages.`,
         action: newest === undefined ? null : { label: one ? 'Open the session' : 'Open the latest', to: setAsideSessionPath(newest) },
       };
     }
@@ -490,7 +490,7 @@ export function setAsideMalformedWords(records: number): string {
   return records > 0 ? `Myco skipped ${count(records, 'malformed record')}. ` : '';
 }
 
-/** The session page that shows the publication counts. */
+/** Administrators can open the session. Its transcript counts are visible only to the members who uploaded those transcripts. */
 export function setAsideSessionPath(session: { projectId: string; sessionId: string }): string {
   return projectPath(session.projectId, `/sessions/${encodeURIComponent(session.sessionId)}`);
 }
@@ -498,7 +498,8 @@ export function setAsideSessionPath(session: { projectId: string; sessionId: str
 /** A stopped recording's latest known cause, with no transcript content. */
 export function transcriptStopWords(item: Extract<AttentionItem, { kind: 'transcripts_stopped' }>): string {
   const diagnostic = item.latestDiagnostic;
-  const nextStep = 'Update Myco to get the latest transcript fixes. If reading stays stopped, report this problem.';
+  if (diagnostic?.subreason === 'incomplete_tail') return 'The session ended while its last transcript record was still incomplete. The earlier records Myco could read are shown. Reading continues automatically if the rest arrives. To send any remaining capture, run myco member drain on the machine that captured the session.';
+  const followUp = 'Update Myco to get the latest transcript fixes. If reading stays stopped, report this problem. Their sessions are missing what the transcript held.';
   const causes: Record<string, string> = {
     malformed_lines: 'Several records could not be read',
     event_not_stored: 'A record could not be saved',
@@ -509,7 +510,7 @@ export function transcriptStopWords(item: Extract<AttentionItem, { kind: 'transc
   };
   if (diagnostic === undefined) {
     const reason = ['blob_absent', 'record_too_large', 'event_refused'].find((key) => item.reasons[key]);
-    return `${reason === undefined ? 'The reason was not recorded' : causes[reason]}. ${nextStep}`;
+    return `${reason === undefined ? 'The reason was not recorded' : causes[reason]}. ${followUp}`;
   }
   const kinds: Record<string, string> = {
     user: 'user message', assistant: 'assistant message', attachment: 'attachment', tool_result: 'tool result',
@@ -518,9 +519,8 @@ export function transcriptStopWords(item: Extract<AttentionItem, { kind: 'transc
     prompt: 'prompt', response: 'reply', 'tool.use': 'tool call', 'tool.failure': 'failed tool call', 'plan.snapshot': 'plan',
   };
   const kind = kinds[diagnostic.lineKind];
-  const cause = diagnostic.subreason === 'incomplete_tail' ? 'The session ended with an incomplete transcript record'
-    : causes[diagnostic.branch] ?? 'The transcript could not be read';
-  return `${cause}${kind === undefined ? '' : ` (${kind})`}. The stored transcript is kept. ${nextStep}`;
+  const cause = causes[diagnostic.branch] ?? 'The transcript could not be read';
+  return `${cause}${kind === undefined ? '' : ` (${kind})`}. The stored transcript is kept. ${followUp}`;
 }
 
 /** The same repository requirement in Needs you and Get started. */

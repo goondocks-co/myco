@@ -1,5 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, rows } from '../index.js';
+import { rawMemberResourceSql } from '../raw/resources.js';
+import { notTombstonedSql } from '../session-read-model.js';
 import { setAsideCounts } from '../../content/transcript-diagnostic.js';
 
 /**
@@ -45,18 +47,19 @@ export async function setAsideSessions(db: RelationalStore, since: number): Prom
   };
 }
 
-const countsForSession = read<[project: string, session: string], { reason: string; n: number }>({
+const countsForSession = read<[project: string, session: string, member: string], { reason: string; n: number }>({
   name: 'publication.setAsideCountsForSession',
   sql: `SELECT j.key AS reason,SUM(j.value) AS n
     FROM session_documents d CROSS JOIN transcript_publication p INDEXED BY idx_transcript_publication_session
       ON p.project_id=d.project_id AND p.session_id=d.session_id AND p.generation=d.generation
     CROSS JOIN json_each(p.set_aside) j
     WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live' AND p.set_aside IS NOT NULL
+      AND ${notTombstonedSql('d')} AND ${rawMemberResourceSql('?1', 'transcript', 'p.transcript_id', '?3')}
     GROUP BY j.key`,
 });
 
-/** Content-free totals for the session's current publications. */
-export async function sessionSetAsideCounts(db: RelationalStore, project: string, session: string) {
-  const held = await rows(db, countsForSession.bind(project, session));
+/** Totals from the session's current publications for transcripts this member uploaded. */
+export async function sessionSetAsideCounts(db: RelationalStore, project: string, session: string, member: string) {
+  const held = await rows(db, countsForSession.bind(project, session, member));
   return setAsideCounts(Object.fromEntries(held.map(({ reason, n }) => [reason, n])));
 }

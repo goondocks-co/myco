@@ -371,17 +371,24 @@ describe('Health', () => {
   it('words a transcript that stopped being read with its next step, and no raw id', async () => {
     server(routes({
       '/api/attention': () => Response.json({ items: [{ kind: 'transcripts_stopped', tone: 'warn', projectId: MYCO, transcripts: 2, latestAt: NOW,
-        reasons: { parse: 2 }, latestDiagnostic: { branch: 'malformed_lines', subreason: 'incomplete_tail', offset: 12345, lineKind: 'unknown' } },
+        reasons: { parse: 2 }, latestDiagnostic: { branch: 'no_progress', offset: 12345, lineKind: 'tool_result' } },
+      { kind: 'transcripts_stopped', tone: 'warn', projectId: ATLAS, transcripts: 1, latestAt: NOW,
+        reasons: { parse: 1 }, latestDiagnostic: { branch: 'malformed_lines', subreason: 'incomplete_tail', offset: 67890, lineKind: 'unknown' } },
       { kind: 'records_set_aside', tone: 'warn', sessions: 1, invalidJsonRecords: 2, newest: [{ projectId: MYCO, sessionId: 'fixture', title: 'Repair the shelf' }] }], unavailable: [] }),
     }));
     mount();
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });
     const item = (await within(needsYou).findByText('2 transcripts couldn’t be read')).closest('li')!;
-    expect(item.textContent).toContain('The session ended with an incomplete transcript record.');
+    expect(item.textContent).toContain('Reading could not move past a record (tool result).');
     expect(needsYou.textContent).toContain('Myco skipped 2 malformed records.');
     expect(item.textContent).toContain('Update Myco');
     expect(item.textContent).not.toContain('12345');
     expect(rawIdsIn(item)).toEqual([]);
+    const tail = (await within(needsYou).findByText('1 transcript couldn’t be read')).closest('li')!;
+    expect(tail.textContent).toContain('The session ended while its last transcript record was still incomplete. The earlier records Myco could read are shown. Reading continues automatically if the rest arrives.');
+    expect(tail.textContent).toContain('run myco member drain on the machine that captured the session.');
+    expect(tail.textContent).not.toMatch(/Update Myco|missing what the transcript held|67890/);
+    expect(needsYou.textContent).toContain('Members who uploaded transcripts can see their counts and reasons on the session pages.');
   });
 
   it('asks for its own reads at once, without waiting on the projects list', async () => {

@@ -12,7 +12,7 @@ import { listTranscripts } from '@myco-server-worker/read/transcript.js';
 import { readAttention } from '@myco-server-worker/core/attention.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { registerBlob } from './helpers/d1.js';
-import { asOwner, OWNER_ENV } from './helpers/owner.js';
+import { asOwner, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import { envelope, publishFixtureDocuments, readFixtureRecords, sqliteEnv, uuid } from './helpers/fixtures.js';
 import worker from '@myco-server-worker/index.js';
 
@@ -25,6 +25,7 @@ const at = (s: number) => new Date(NOW - 60_000 + s * 1000).toISOString();
 async function shipped(text: string, agent = 'claude-code') {
   const e = sqliteEnv();
   const issued = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, NOW);
+  e.sqlite.run("INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_1', 'mem_machine_1', ?)", [NOW]);
   e.sqlite.run(`INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES ('proj_1', 'proj_1', ?)`, [NOW]);
   const capture = (now: number, event: Record<string, unknown>) =>
     ingestEvent(e.db, { projectId: 'proj_1', machineId: 'machine_1', tokenId: issued.tokenId, bodyBytes: 10, now },
@@ -63,8 +64,16 @@ describe('records read and not shown', () => {
     expect(await listTranscripts(e.db, { projectId: 'proj_1' }, SESSION, { limit: 1 })).toMatchObject([
       { transcriptId: TX, parseError: null, setAside },
     ]);
-    const session = await worker.fetch(await asOwner(e.db, `/api/projects/proj_1/sessions/${SESSION}`), { ...e.env, ...OWNER_ENV });
+    const path = `/api/projects/proj_1/sessions/${SESSION}`;
+    const env = { ...e.env, ...OWNER_ENV };
+    const session = await worker.fetch(await asOwner(e.db, path), env);
     expect(await session.json()).toMatchObject({ setAside });
+    seedMemberRoleAccount(e.sqlite);
+    const viewer = await worker.fetch(new Request(`https://s${path}`, {
+      headers: { cookie: await ownerCookie(e.db, Date.now(), MEMBER_SUB), 'cf-connecting-ip': '1.2.3.4' },
+    }), env);
+    expect(viewer.status).toBe(200);
+    expect(await viewer.json()).not.toHaveProperty('setAside');
     const answer = await readAttention(e.serverEnv as never, NOW);
     expect(answer.items.filter(item => item.kind === 'records_set_aside')).toEqual([
       { kind: 'records_set_aside', tone: 'warn', sessions: 1, invalidJsonRecords: 2, newest: [{ projectId: 'proj_1', sessionId: SESSION, title: null }] },
