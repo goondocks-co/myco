@@ -33,6 +33,12 @@ export interface RankedWindow {
   fences: Partial<Record<DocumentKind, number>>;
   /** Each id's score in [0, 1]. */
   scores: Map<number, number>;
+  /**
+   * The documents of a first window that a selective word admitted: one held by at most `SEARCH_WORD_CEILING` records
+   * of its kind, whose every match the window reads. A document admitted only through the newest matches, because every
+   * searched word is more common, is not among them. Empty for an older window.
+   */
+  selective: Set<number>;
 }
 
 /** Each kind's share of a window of `size` matches. */
@@ -70,6 +76,8 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   const perWord = planKinds.length > 0 && request.match === 'all' && request.terms.length > 1;
   const wordShare = Math.max(1, Math.floor(share / request.terms.length));
   if (perWord) for (const term of request.terms) for (const kind of planKinds) selections.push(selection(kind, [term], wordShare + 1, 'newest'));
+  /** Each first-window kind's documents its selective words' matches admitted. */
+  const admitted: Set<number>[] = [];
   const newest = older ? [] : (await readWindows(db, kinds.map((kind) => ({ match: windowExpression(kind, projects, request), low, high: highs[kind]!, limit: share + 1, direction: 'newest' as const })))).windows;
   const raw = older ? (await readWindows(db, selections.map((s) => s.read))).windows : selections.map((s, i) => {
     if (i < kinds.length && !s.relevant) return newest[i]!;
@@ -78,6 +86,7 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
     const ids = [...new Set(lists.flat())].sort((a, b) => b - a);
     const matches = request.match === 'all' && !s.relevant && i < kinds.length
       ? ids.filter((id) => id >= s.cutoff && lists.every((list) => list.includes(id))) : ids;
+    if (i < kinds.length && s.relevant) admitted[i] = new Set(matches);
     if (i < kinds.length) return [...new Set([...matches, ...newest[i]!.slice(0, share)])].sort((a, b) => b - a).slice(0, s.capacity + 1);
     return matches.slice(0, s.capacity + 1);
   });
@@ -85,13 +94,14 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   const full = request.match === 'all' && !older ? await windowMatches(db, { scope: projectExpression(projects),
     windows: kinds.map((kind, i) => ({ expression: `${kindExpression(kind, request)} AND {headline body}:(${request.terms.join(' AND ')})`, ids: selections[i]!.relevant ? raw[i]! : [] })) }) : [];
   const found = raw.map((rows, i) => rows.slice(0, selections[i]!.capacity).filter((id) => i >= kinds.length || older || !selections[i]!.relevant || request.match !== 'all' || full[i]!.has(id)));
-  const window: RankedWindow = { entries: [], kinds: {}, fences: {}, scores: new Map<number, number>() };
+  const window: RankedWindow = { entries: [], kinds: {}, fences: {}, scores: new Map<number, number>(), selective: new Set<number>() };
   const byKind = new Map<DocumentKind, number[]>();
   kinds.forEach((kind, i) => {
     const selected = selections[i]!;
     const candidates = found[i]!;
     const listed = [...held].filter(([, doc]) => doc.kind === kind).map(([id]) => id);
     byKind.set(kind, [...new Set([...candidates, ...listed])]);
+    for (const id of candidates) if (admitted[i]?.has(id)) window.selective.add(id);
     window.kinds[kind] = { low: selected.relevant ? low : raw[i]!.slice(0, selected.capacity).at(-1) ?? low,
       partial: found[i]!.length > share || raw[i]!.length > selected.capacity || selected.omitted || (!older && newest[i]!.length > share),
       anchor: selected.anchor, omitted: older ? previous[kind]?.omitted : request.candidateWords?.find((entry) => entry.kind === kind)?.omitted, excluded: [...new Set([...(previous[kind]?.excluded ?? []), ...listed])],
@@ -99,17 +109,23 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
     window.fences[kind] = selected.relevant ? highs[kind]! : raw[i]![0] ?? selected.head ?? highs[kind]!;
   });
   if (perWord) {
-    const words = request.terms.map((_, t) => planKinds.map((kind, k) => ({ kind, ids: found[kinds.length + t * planKinds.length + k]!, partial: raw[kinds.length + t * planKinds.length + k]!.length > selections[kinds.length + t * planKinds.length + k]!.capacity })));
+    const words = request.terms.map((term, t) => planKinds.map((kind, k) => ({ kind, term, ids: found[kinds.length + t * planKinds.length + k]!, partial: raw[kinds.length + t * planKinds.length + k]!.length > selections[kinds.length + t * planKinds.length + k]!.capacity })));
     const reached = words.flat().flatMap((w) => w.ids.slice(0, wordShare));
     const plans = await plansOfDocuments(db, reached);
     const perTerm = words.map((w) => new Set(w.flatMap(({ ids }) => ids.slice(0, wordShare)).flatMap((id) => plans.get(id) ?? [])));
     const listed = new Set([...(byKind.get('plan') ?? []), ...(byKind.get('chunk') ?? [])].flatMap((id) => plans.get(id) ?? []));
     const newest = new Map<string, { id: number; kind: DocumentKind }>();
+    // A plan a selective word reached, through one of its documents, joins as a document that word admitted.
+    const reachedSelectively = new Set<string>();
     for (const w of words.flat()) for (const id of w.ids.slice(0, wordShare)) for (const plan of plans.get(id) ?? []) {
       if (listed.has(plan) || !perTerm.every((set) => set.has(plan))) continue;
+      if ((request.frequencies?.[w.kind]?.get(w.term) ?? 0) <= SEARCH_WORD_CEILING) reachedSelectively.add(plan);
       if ((newest.get(plan)?.id ?? -1) < id) newest.set(plan, { id, kind: w.kind });
     }
-    for (const { id, kind } of newest.values()) byKind.set(kind, [...byKind.get(kind)!, id]);
+    for (const [plan, { id, kind }] of newest) {
+      byKind.set(kind, [...byKind.get(kind)!, id]);
+      if (!older && reachedSelectively.has(plan)) window.selective.add(id);
+    }
     for (const w of words.flat()) {
       const held = window.kinds[w.kind]!;
       window.kinds[w.kind] = { ...held, low: held.resume === undefined ? older ? Math.min(held.low, w.ids.slice(0, wordShare).at(-1) ?? held.low) : held.low : low, partial: held.partial || w.ids.length > wordShare || w.partial };

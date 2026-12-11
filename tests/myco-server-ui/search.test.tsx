@@ -98,9 +98,9 @@ it('searches every project on request: grouped by kind, each result naming its p
   fireEvent.click(screen.getByRole('button', { name: /Search/ }));
   const scope = screen.getByRole('group', { name: 'Search in' });
   expect(within(scope).getByRole('button', { name: 'Project one' }).getAttribute('aria-pressed')).toBe('true');
-  // The scope says on its face that every project is searched by words only.
-  fireEvent.click(within(scope).getByRole('button', { name: 'Every project · words only' }));
-  expect(within(scope).getByRole('button', { name: /^Every project/ }).getAttribute('aria-pressed')).toBe('true');
+  // The selected scope says on its face how it searches: every project by words only.
+  fireEvent.click(within(scope).getByRole('button', { name: 'Every project' }));
+  expect(within(scope).getByRole('button', { name: 'Every project · words only' }).getAttribute('aria-pressed')).toBe('true');
   const input = screen.getByRole('searchbox', { name: 'Search every project' });
   expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: 'form' } });

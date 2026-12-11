@@ -95,6 +95,12 @@ export interface SearchResult {
   retrieve?: { tool: string; input: { op: string; id: string; prompt_id?: string } };
   /** Whether the record's source work is released, as the latest release check left it; absent when it has no release state. */
   release?: ReleaseAnnotation;
+  /**
+   * `words` on a hit an answer by meaning lists first because it holds every searched word and a word found in at most
+   * `SEARCH_WORD_CEILING` records of its kind reached it; its `score` is then the word score, not a similarity. Absent on
+   * every other hit.
+   */
+  placed_by?: 'words';
 }
 
 export interface ReleaseAnnotation {
