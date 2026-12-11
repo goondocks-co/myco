@@ -84,7 +84,7 @@ const page = (rows: unknown[], cursor: string | null = null) => Response.json({ 
 const counts = { prompts: 1, userPrompts: 1, mycoCalls: 0, toolCalls: 3, failedTools: 0, responses: 1, plans: 0, attachments: 2 };
 const NO_OUTCOME = { runs: [], spores: { total: 0, items: [] } };
 const detail = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
-  Response.json({ ...sessionEvidence(String(over.agent ?? 'claude-code'), { turns: Number((extra.counts as typeof counts | undefined)?.prompts ?? counts.prompts), userTurns: Number((extra.counts as typeof counts | undefined)?.userPrompts ?? counts.userPrompts), prompts: counts.prompts, instructionPrompts: counts.userPrompts, userPrompts: counts.userPrompts, replies: counts.responses, toolCalls: counts.toolCalls, failedTools: counts.failedTools, mycoCalls: counts.mycoCalls, filesEdited: 0, toolEvidenceReady: true, nestedToolCalls: 0, reportedErrors: 0, plans: counts.plans, attachments: counts.attachments, firstPrompt: null, lastRecordAt: null }), session: session(over), untitled: null, counts: { ...counts, promptEntries: counts.prompts }, release: null, outcome: NO_OUTCOME, projectId: 'x', ...extra });
+  Response.json({ ...sessionEvidence(String(over.agent ?? 'claude-code'), { turns: Number((extra.counts as typeof counts | undefined)?.prompts ?? counts.prompts), userTurns: Number((extra.counts as typeof counts | undefined)?.userPrompts ?? counts.userPrompts), prompts: counts.prompts, instructionPrompts: counts.userPrompts, userPrompts: counts.userPrompts, replies: counts.responses, toolCalls: counts.toolCalls, failedTools: counts.failedTools, mycoCalls: counts.mycoCalls, filesEdited: 0, toolEvidenceReady: true, nestedToolCalls: 0, plans: counts.plans, attachments: counts.attachments, firstPrompt: null, lastRecordAt: null }), session: session(over), untitled: null, counts: { ...counts, promptEntries: counts.prompts }, release: null, outcome: NO_OUTCOME, projectId: 'x', ...extra });
 
 const turn = (over: Record<string, unknown> = {}) => ({
   promptId: P1, origin: 'user', promptKind: null, threadLabel: null, preview: 'Please rename the project card', textChars: 30, blobKey: null,
@@ -431,7 +431,7 @@ describe('the session reading page', () => {
       children: [{ prompt: { promptId: P4, origin: 'user', promptKind: null, parentPromptId: P3, threadLabel: 'reviewer', text: 'steer it left', blobKey: null, createdAt: NOW - 900 }, responses: [{ responseId: 'r2', promptId: P4, text: 'steered', blobKey: null, createdAt: NOW - 800, orderedAt: NOW - 800 }], toolCallCount: 0 }],
     }),
     [`/api/projects/x/sessions/s1/turns/${P1}/tool-calls?limit=200`]: () => page([
-      { toolCallId: 't1', promptId: P1, toolName: 'Write', mycoTool: null, mycoOp: null, inputPreview: 'x'.repeat(20), inputBytes: 190_000, inputTruncated: true, inputBlobKey: null, outputPreview: 'wrote it', outputBlobKey: null, success: false, errorMessage: 'disk full', durationMs: 42, filesAffected: '["/repo/a.ts"]', createdAt: NOW - 2000, orderedAt: NOW - 2000 },
+      { toolCallId: 't1', promptId: P1, toolName: 'Write', mycoTool: null, mycoOp: null, inputPreview: 'x'.repeat(20), inputBytes: 190_000, inputTruncated: true, inputBlobKey: null, outputPreview: 'wrote it', outputBlobKey: null, success: false, outcome: 'failed', errorMessage: 'disk full', durationMs: 42, filesAffected: '["/repo/a.ts"]', createdAt: NOW - 2000, orderedAt: NOW - 2000 },
     ]),
     '/api/projects/x/sessions/s1/plans': () => page([]),
     '/api/projects/x/sessions/s1/lineage': () => Response.json(LINEAGE),
@@ -955,8 +955,8 @@ describe('the session reading page', () => {
       '/api/projects/x/processed/response/reply-spill': () => new Response('A complete processed reply'),
       [`/api/projects/x/processed/prompt/${P2}`]: () => new Response('A complete steering prompt'),
       [`/api/projects/x/sessions/s1/turns/${P1}/tool-calls?limit=200`]: () => page([
-        { toolCallId: 't-spill', promptId: P1, toolName: 'Read', mycoTool: null, mycoOp: null, inputPreview: 'é'.repeat(1023), inputBytes: 2054, inputTruncated: true, inputBlobKey: null, outputPreview: 'preview', outputBlobKey: KEY_TEXT, success: true, errorMessage: null, durationMs: 1, filesAffected: null, createdAt: NOW, orderedAt: NOW },
-        { toolCallId: 't-legacy', promptId: P1, toolName: 'Read', mycoTool: null, mycoOp: null, inputPreview: 'legacy', inputBytes: 2054, inputTruncated: true, inputBlobKey: KEY_TEXT, outputPreview: null, outputBlobKey: null, success: true, errorMessage: null, durationMs: 1, filesAffected: null, createdAt: NOW+1, orderedAt: NOW+1 },
+        { toolCallId: 't-spill', promptId: P1, toolName: 'Read', mycoTool: null, mycoOp: null, inputPreview: 'é'.repeat(1023), inputBytes: 2054, inputTruncated: true, inputBlobKey: null, outputPreview: 'preview', outputBlobKey: KEY_TEXT, success: true, outcome: 'succeeded', errorMessage: null, durationMs: 1, filesAffected: null, createdAt: NOW, orderedAt: NOW },
+        { toolCallId: 't-legacy', promptId: P1, toolName: 'Read', mycoTool: null, mycoOp: null, inputPreview: 'legacy', inputBytes: 2054, inputTruncated: true, inputBlobKey: KEY_TEXT, outputPreview: null, outputBlobKey: null, success: true, outcome: 'succeeded', errorMessage: null, durationMs: 1, filesAffected: null, createdAt: NOW+1, orderedAt: NOW+1 },
       ]),
     }, MEMBER));
     mount('/p/x/sessions/s1');
@@ -1314,7 +1314,7 @@ describe('the session reading page', () => {
         tools: { complete: true, total: 3, failed: 1, byTool: [{ toolName: 'Read', count: 2 }, { toolName: 'Bash', count: 1 }], files: ['src/read.ts'], filesNamed: 3,
           myco: [{ tool: 'myco_search', op: null, count: 1, failed: 0 }],
           failures: [{ toolCallId: 'failed-call', promptId: P1, toolName: 'Bash', mycoTool: null, mycoOp: null, inputPreview: 'npm test', inputBytes: 8,
-            inputTruncated: false, inputBlobKey: null, outputPreview: null, outputBlobKey: null, success: false, errorMessage: 'exit 1',
+            inputTruncated: false, inputBlobKey: null, outputPreview: null, outputBlobKey: null, success: false, outcome: 'failed', errorMessage: 'exit 1',
             durationMs: null, filesAffected: null, createdAt: NOW, orderedAt: NOW }] },
         injection: { sporeIds: ['sp1'], spores: [{ id: 'sp1', observationType: 'decision', preview: 'Shared read path' }], planIds: ['plan1'], plans: [{ planKey: 'plan1', title: 'Session audit plan' }], createdAt: NOW },
         answers: [{ id: 'empty-answer', outcome: 'empty', contextChars: 0, parts: [], skipped: ['spores:empty'], failures: [], selection: { ...emptyInjectionCounts(), sporeRawMatches: 12 }, createdAt: NOW }, { id: 'answer', outcome: 'empty', contextChars: 0, parts: [], skipped: ['spores', 'plan-nudge:no_intent'], failures: [{ contributor: 'spores', error: 'store_quota', operation: 'hydrate_spores' }], selection: emptyInjectionCounts(), createdAt: NOW }],
@@ -1766,7 +1766,7 @@ describe('the session reading page', () => {
       expect(within(list).getAllByRole('link')).toHaveLength(100);
       expect(screen.getByTestId(`row-${newest}`).getAttribute('aria-current')).toBe('true');
       const counted = document.querySelector('[data-session-counts]')!.textContent!;
-      for (const words of ['400 turns', '100 from you', '10,000 tool calls', '40 tool calls did not succeed', '100 Myco calls', 'At least 12 files edited']) expect(counted).toContain(words);
+      for (const words of ['400 turns', '100 from you', '10,000 tool calls', '40 tool calls failed', '100 Myco calls', 'At least 12 files edited']) expect(counted).toContain(words);
       await waitFor(() => expect(bodyReads(requested)).toEqual([`/api/projects/x/sessions/s1/turns/${newest}`]));
       expect(requested.some((path) => path.includes('/tool-calls'))).toBe(false);
       // A row and j and k each open one turn, stepping within the list; k stops at its top.
@@ -1799,7 +1799,7 @@ describe('the session reading page', () => {
       expect(screen.getByTestId(`row-${idOf(399)}`).textContent).toContain('Background command finished: run 399 (exit 0) — Headline 399');
       expect(screen.getByTestId(`row-${idOf(397)}`).textContent).toMatch(/^[^]*Task from the launching agent: Task 397Headline 397(?![^]*Another agent)/);
       // A header count opens its filter, and the files count its tab.
-      fireEvent.click(screen.getByRole('button', { name: /40 tool calls did not succeed/ }));
+      fireEvent.click(screen.getByRole('button', { name: /40 tool calls failed/ }));
       await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?filter=failed'));
       fireEvent.click(screen.getByRole('button', { name: /At least 12 files edited/ }));
       await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?tab=files'));
@@ -1884,7 +1884,7 @@ describe('the session reading page', () => {
         files: ['src/card-file.ts', 'src/other, named.ts'], commands: ['npm test -- sweep'], openQuestions: ['Pause the whole sweep?'],
       });
       expect(parseCard('Not a card')).toBeNull();
-      const failure = { toolCallId: 'f1', promptId: P1, toolName: 'Bash', mycoTool: null, mycoOp: null, inputPreview: 'npm test', inputBytes: 8, inputTruncated: false, inputBlobKey: null, outputPreview: null, outputBlobKey: null, success: false, errorMessage: 'FAIL sweep-batch', durationMs: null, filesAffected: null, createdAt: NOW, orderedAt: NOW };
+      const failure = { toolCallId: 'f1', promptId: P1, toolName: 'Bash', mycoTool: null, mycoOp: null, inputPreview: 'npm test', inputBytes: 8, inputTruncated: false, inputBlobKey: null, outputPreview: null, outputBlobKey: null, success: false, outcome: 'failed', errorMessage: 'FAIL sweep-batch', durationMs: null, filesAffected: null, createdAt: NOW, orderedAt: NOW };
       const { requested } = server(routes({
         ...listRoutes(() => page([turn({
           headline: 'Built the sweep', signal: 'high', marks: { decisions: true, rejected: true, errors: true, corrections: true, openQuestions: true },
@@ -2440,9 +2440,8 @@ for (const agent of ['codex', 'cursor'] as const) it(`renders ${agent} evidence 
       expect(await screen.findByText('pwd', { exact: true })).toBeTruthy();
       expect(screen.queryByText('Steered while it ran')).toBeNull();
       expect(header.textContent).toContain('4 tool calls');
-      expect(header.textContent).toContain('1 tool call ended with an error');
-      expect(screen.getByText('1 tool call ended with an error', { selector: 'p' })).toBeTruthy();
-      expect(screen.getByTestId('tool-counts').textContent).toBe('4 calls · exec_command 3 · apply_patch 1');
+      expect(within(header).getByRole('button', { name: '1 tool call failed' })).toBeTruthy();
+      expect(screen.getByTestId('tool-counts').textContent).toBe('4 calls · 1 failed · exec_command 3 · apply_patch 1');
     }
     fireEvent.click(screen.getByRole('button', { name: 'About this session' }));
     const about = await screen.findByRole('dialog', { name: 'About this session' });
@@ -2457,16 +2456,15 @@ for (const agent of ['codex', 'cursor'] as const) it(`renders ${agent} evidence 
 });
 
 it('keeps incomplete evidence invisible and unwraps an invoked turn envelope once', async () => {
-  const answer = await detail({}, { personTurns: 0, nestedToolCalls: 1, reportedErrors: 1 }).json();
+  const answer = await detail({}, { personTurns: 0, nestedToolCalls: 1, toolEvidenceReady: false }).json();
   answer.visibility.nestedToolCalls = 'not_visible';
-  answer.visibility.reportedErrors = 'not_visible';
   server(base({
     '/api/projects/x/sessions/s1': () => Response.json(answer),
     '/api/projects/x/sessions/s1/turns': () => page([turn({ origin: 'agent_dispatch' })]),
     [`/api/projects/x/sessions/s1/turns/${P1}`]: () => Response.json({
       prompt: { promptId: P1, origin: 'agent_dispatch', text: '<a>nested</a>', envelope: { name: 'relay', attributes: 'from="worker-2"' }, blobKey: null, parentPromptId: null, createdAt: NOW - 3000 },
       card: null, responses: [], plans: [], attachments: [], children: [], injection: null, answers: [], metrics: { tools: [], durationMs: null, tokens: null },
-      tools: { complete: true, evidenceReady: false, total: 1, nested: 1, reportedErrors: 1, failed: 0, byTool: [{ toolName: 'exec', count: 1 }], failures: [], files: [], filesNamed: 0, myco: [] },
+      tools: { complete: true, evidenceReady: false, total: 1, nested: 1, failed: 0, byTool: [{ toolName: 'exec', count: 1 }], failures: [], files: [], filesNamed: 0, myco: [] },
     }),
   }));
   mount('/p/x/sessions/s1');
@@ -2475,9 +2473,7 @@ it('keeps incomplete evidence invisible and unwraps an invoked turn envelope onc
   expect(within(opened).getByText('From worker-2')).toBeTruthy();
   expect(within(opened).getByText('Another agent')).toBeTruthy();
   expect(document.querySelector('[data-session-counts]')!.textContent).toContain('0 from you');
-  expect(within(opened).getByText('Nested calls and reported errors are not visible for this stored turn.')).toBeTruthy();
-  expect(within(opened).queryByText(/calls? reported an error/)).toBeNull();
+  expect(within(opened).getByText('Nested calls were not recorded for this stored turn.')).toBeTruthy();
   expect(document.querySelector('[data-session-counts]')!.textContent).not.toContain('1 nested call');
-  fireEvent.click(screen.getByRole('button', { name: 'About this session' }));
-  expect((await screen.findByRole('dialog', { name: 'About this session' })).textContent).toContain('Tool errors were not recorded for this session');
+  expect(screen.getByRole('button', { name: /tool calls did not succeed/ })).toBeTruthy();
 });

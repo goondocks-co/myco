@@ -17,8 +17,9 @@ const sealedRecords = read<[...DocumentKey, wanted: string], { owner: string; k:
       AND r.record_id=json_extract(j.value,'$.i')` });
 const sessionAgent = read<[project: string, session: string], { agent: string | null }>({ name: 'documentPrompts.sessionAgent', sql:
   'SELECT agent FROM sessions WHERE project_id=?1 AND session_id=?2' });
-const priorStates = read<[...DocumentKey, owners: string], { prompt_id: string; tool_state: string | null; tool_revision: number }>({ name: 'documentPrompts.priorToolStates', sql:
-  `SELECT p.prompt_id,p.tool_state,p.tool_revision FROM json_each(?4) j CROSS JOIN session_prompts p
+interface PriorToolState { prompt_id: string; tool_state: string | null; tool_revision: number; failed_tools: number }
+const priorStates = read<[...DocumentKey, owners: string], PriorToolState>({ name: 'documentPrompts.priorToolStates', sql:
+  `SELECT p.prompt_id,p.tool_state,p.tool_revision,p.failed_tools FROM json_each(?4) j CROSS JOIN session_prompts p
     ON p.project_id=?1 AND p.session_id=?2 AND p.generation=?3 AND p.prompt_id=j.value` });
 
 /** The turn key each of these prompts holds, for those already placed. */

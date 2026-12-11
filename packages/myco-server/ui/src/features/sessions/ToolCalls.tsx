@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CheckCircle2, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleHelp, XCircle } from 'lucide-react';
 import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
 import { Button, Disclosure, ExternalLink, Skeleton } from '../../design';
 import { processedBodyUrl, useTurnToolCalls, type ToolCallRow, type ToolRollup, type ToolSummary as ToolSummaryRow } from '../../hooks/use-sessions';
@@ -56,6 +56,7 @@ function ToolCallDetail({ projectId, sessionId, row }: { projectId: string; sess
 
 function ToolCallItem({ projectId, sessionId, row }: { projectId: string; sessionId: string; row: ToolCallRow }) {
   const file = firstFile(row);
+  const { outcome } = row;
   return (
     <li data-testid={`tool-call-${row.toolCallId}`}>
       <Disclosure
@@ -66,7 +67,7 @@ function ToolCallItem({ projectId, sessionId, row }: { projectId: string; sessio
             <span className="shrink-0 t-mono text-ink">{callName(row)}</span>{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
             {file !== null && <span className="min-w-0 flex-1 truncate text-muted">{file}</span>}
             <span className="ml-auto shrink-0 tabular-nums text-muted">{formatMillis(row.durationMs)}</span>
-            {row.success
+            {outcome === 'no_result' ? <CircleHelp className="size-s4 shrink-0 text-muted" role="img" aria-label="no result recorded" /> : outcome === 'succeeded'
               ? <CheckCircle2 className="size-s4 shrink-0 text-ok" role="img" aria-label="succeeded" />
               : <XCircle className="size-s4 shrink-0 text-bad" role="img" aria-label="failed" />}
           </span>
@@ -81,7 +82,7 @@ function ToolCallItem({ projectId, sessionId, row }: { projectId: string; sessio
 /** One failed call with its error in view, and the rest of the call a click away. */
 function FailedCall({ projectId, sessionId, row }: { projectId: string; sessionId: string; row: ToolCallRow }) {
   const file = firstFile(row);
-  const said = row.errorMessage ?? (row.outputPreview === null ? 'No result was captured.' : null);
+  const said = row.errorMessage ?? (row.outputPreview === null ? 'The tool reported a failure.' : null);
   return (
     <li data-testid={`failed-call-${row.toolCallId}`} className="flex flex-col gap-s1 rounded-control bg-bad-bg px-s3 py-s2">
       <span className="t-small font-medium text-ink">{callName(row)}</span>{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
@@ -114,7 +115,7 @@ export interface ToolUseProps {
   promptId: string;
   /** All the turn's calls. */
   total: number;
-  /** All its failed calls, once `rollup` is known. */
+  /** All its failed calls. */
   failed: number;
   rollup: ToolRollup | null;
   summary: ToolSummaryRow | undefined;
@@ -134,11 +135,9 @@ export function ToolUse({ projectId, sessionId, promptId, total, failed, rollup,
   const myco = rollup !== null
     ? rollup.myco.map((call) => ({ key: call.name, name: call.name, count: call.count, failed: call.failed }))
     : (summary?.myco ?? []).map((call) => ({ key: `${call.tool}:${call.op ?? ''}`, name: `${call.tool}${call.op !== null ? ` · ${call.op}` : ''}`, count: call.count, failed: call.failed }));
-  const failuresTotal = rollup !== null ? failed : summary?.failed ?? 0;
   const partial = summary?.complete === false || summary?.evidenceReady === false;
   const nested = summary?.evidenceReady === false ? 0 : summary?.nested ?? 0;
   const scripts = summary?.scripts ?? 0;
-  const reportedErrors = summary?.reportedErrors ?? 0;
   const calls = total > 0 || nested > 0 || scripts > 0 || partial;
   const byTool = rollup === null ? '' : countsLine(rollup);
   return (
@@ -148,13 +147,12 @@ export function ToolUse({ projectId, sessionId, promptId, total, failed, rollup,
         {total > 0 && (
           <p className="t-small text-ink-2" data-testid="tool-counts">
             {count(total, 'call')}
-            {rollup !== null && failed > 0 && <> · <span className="font-medium text-bad">{failed.toLocaleString()} failed</span></>}
+            {failed > 0 && <> · <span className="font-medium text-bad">{failed.toLocaleString()} failed</span></>}
             {byTool !== '' && <span className="text-muted"> · {byTool}</span>}
           </p>
         )}
-        {summary?.evidenceReady === false && <p className="t-small text-muted">Nested calls and reported errors are not visible for this stored turn.</p>}
+        {summary?.evidenceReady === false && <p className="t-small text-muted">Nested calls were not recorded for this stored turn.</p>}
         {summary?.evidenceReady !== false && nested > 0 && <p className="t-small text-muted">{count(nested, 'nested call')} run inside orchestration calls</p>}
-        {summary?.evidenceReady !== false && reportedErrors > 0 && <p className="t-small text-muted">{count(reportedErrors, 'tool call')} ended with an error</p>}
         {shown !== undefined && shown.shown < shown.total && <p className="t-small text-muted" data-testid="tool-partial">Failures, Myco calls and files below: showing the first {shown.shown.toLocaleString()} of {shown.total.toLocaleString()} calls.</p>}
         {myco.length > 0 && (
           <ul className="flex flex-wrap gap-s2" aria-label="Myco tool calls">
@@ -169,7 +167,7 @@ export function ToolUse({ projectId, sessionId, promptId, total, failed, rollup,
         {failures.length > 0 && (
           <ul className="flex flex-col gap-s2" aria-label="Failed tool calls">
             {failures.map((row) => <FailedCall key={row.toolCallId} projectId={projectId} sessionId={sessionId} row={row} />)}
-            {failuresTotal > failures.length && <li className="t-small text-muted">Showing the first {failures.length.toLocaleString()} of {failuresTotal.toLocaleString()} failures. All tool calls has the rest.</li>}
+            {failed > failures.length && <li className="t-small text-muted">Showing the first {failures.length.toLocaleString()} of {failed.toLocaleString()} failures. All tool calls has the rest.</li>}
           </ul>
         )}
         {files.length > 0 ? (

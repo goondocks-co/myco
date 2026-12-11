@@ -107,7 +107,7 @@ test('a published session reads its turns, a turn with its tools and their full 
     const tools = await documentPromptTools(env, scope, 'session', first, undefined);
     if (tools === null || tools === 'stale') throw new Error('tool page missing');
     const shell = tools.rows[0]!;
-    expect(shell, name).toMatchObject({ toolName: 'shell', inputTruncated: true, outputPreview: 'ok', success: true });
+    expect(shell, name).toMatchObject({ toolName: 'shell', inputTruncated: true, outputPreview: 'ok', success: true, outcome: 'succeeded' });
     expect(shell.inputBlobKey, name).not.toBeNull();
     const input = await documentBody(env, 'project', 'session', 'tool-input', shell.toolCallId, shell.locator);
     expect(typeof input === 'string' && input.length > 300_000 && JSON.parse(input).command === 'npm test', name).toBe(true);
@@ -117,7 +117,7 @@ test('a published session reads its turns, a turn with its tools and their full 
     expect(activity.rows, name).toEqual([]);
     const unplaced = await documentUnplacedRecords(env, scope, 'session', undefined);
     if (unplaced === null || unplaced === 'stale') throw new Error('unplaced records missing');
-    expect(unplaced.rows.map((row) => [row.kind, row.label, row.failed]), name).toEqual([['tool', 'shell', true]]);
+    expect(unplaced.rows.map((row) => [row.kind, row.label, row.failed]), name).toEqual([['tool', 'shell', false]]);
 
     // Hook records are placed by the prompts the document holds.
     for (const [id, prompt] of [['placed', first], ['unplaced', 'absent']] as const) {

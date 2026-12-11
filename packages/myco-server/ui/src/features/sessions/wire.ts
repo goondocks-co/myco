@@ -92,10 +92,10 @@ export interface SessionEvidence {
   scriptCalls: number;
   unplacedToolCalls: number;
   toolsByName: { toolName: string; count: number }[];
-  reportedErrors: number;
+  toolEvidenceReady: boolean;
   filesEdited: number;
   observedFilesEdited: number;
   fileEdits: { state: 'count'; count: number } | { state: 'unknown'; observed: number } | { state: 'not_visible' };
-  visibility: { reportedErrors: 'recorded' | 'not_visible'; nestedToolCalls: 'recorded' | 'not_visible'; toolCalls: 'recorded' | 'not_visible'; failedTools: 'recorded' | 'not_visible'; mycoCalls: 'recorded' | 'not_visible'; filesEdited: 'recorded' | 'observed' | 'not_visible'; commits: 'not_visible' };
+  visibility: { nestedToolCalls: 'recorded' | 'not_visible'; toolCalls: 'recorded' | 'not_visible'; failedTools: 'recorded' | 'not_visible'; mycoCalls: 'recorded' | 'not_visible'; filesEdited: 'recorded' | 'observed' | 'not_visible'; commits: 'not_visible' };
   counts: { prompts: number; userPrompts: number; promptEntries: number; toolCalls: number; failedTools: number; mycoCalls: number; responses: number; plans: number; attachments: number };
 }

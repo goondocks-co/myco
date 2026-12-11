@@ -18,7 +18,7 @@ export interface RollupDocument {
 /** A path's counts while a rollup builds them. */
 export interface PathBuild { path: string; calls: number; edits: number; at: number; turn: string | null }
 /** A page the rollup reads, with its turn's stored tool state. */
-export interface RollupPage { owner: string; page: number; tool_state: string | null; rollup_build: string | null; tool_revision: number | null; last_page: number }
+export interface RollupPage { owner: string; page: number; tool_state: string | null; rollup_build: string | null; tool_revision: number | null; failed_tools: number | null; last_page: number }
 
 const DUE = `FROM session_documents d INDEXED BY idx_session_documents_rollup`;
 const DUE_WHERE = `d.rollup_after IS NOT NULL AND d.state='live' AND d.rollup_due<=?1 ORDER BY d.rollup_due,d.rollup_checked,d.project_id,d.session_id LIMIT 1`;
@@ -38,12 +38,12 @@ const storedPaths = read<[...DocumentKey, limit: number], { path: string }>({ na
   'SELECT path FROM session_paths WHERE project_id=?1 AND session_id=?2 AND generation=?3 ORDER BY path LIMIT ?4' });
 const buildingPaths = read<[...DocumentKey, limit: number], PathBuild>({ name: 'documentRollup.buildingPaths', sql: `SELECT path,calls,edits,at,turn FROM session_path_build
   WHERE project_id=?1 AND session_id=?2 AND generation=?3 ORDER BY path LIMIT ?4` });
-const heldPages = read<[...DocumentKey, pages: string, chunk: number], RollupPage>({ name: 'documentRollup.heldPages', sql: `SELECT p.owner,p.page,sp.tool_state,sp.rollup_build,sp.tool_revision,
+const heldPages = read<[...DocumentKey, pages: string, chunk: number], RollupPage>({ name: 'documentRollup.heldPages', sql: `SELECT p.owner,p.page,sp.tool_state,sp.rollup_build,sp.tool_revision,sp.failed_tools,
     (SELECT tail.page FROM session_pages tail WHERE tail.project_id=?1 AND tail.session_id=?2 AND tail.generation=?3
       AND tail.owner=p.owner ORDER BY tail.page DESC LIMIT 1) AS last_page
   FROM json_each(?4) j CROSS JOIN session_pages p
     ON p.project_id=?1 AND p.session_id=?2 AND p.generation=?3 AND p.owner=json_extract(j.value,'$.owner') AND p.page=json_extract(j.value,'$.page')
-  LEFT JOIN session_prompts sp ON sp.project_id=p.project_id AND sp.session_id=p.session_id AND sp.generation=p.generation AND sp.prompt_id=p.owner
+  LEFT JOIN session_prompts sp ON sp.project_id=p.project_id AND sp.session_id=p.session_id AND sp.generation=p.generation AND sp.prompt_id=p.owner AND sp.turn_key=sp.prompt_id
   WHERE p.chunk_no=?5` });
 const transcriptAgent = read<[project: string, transcript: string], { agent: string | null }>({ name: 'documentRollup.transcriptAgent', sql:
   'SELECT agent FROM transcripts WHERE project_id=?1 AND transcript_id=?2' });
@@ -98,8 +98,8 @@ const finishPaths = write<DocumentKey>({ name: 'documentRollup.finishPaths', sql
   SELECT project_id,session_id,generation,path,calls,edits,at,turn FROM session_path_build WHERE project_id=?1 AND session_id=?2 AND generation=?3 AND true
   ON CONFLICT(project_id,session_id,generation,path) DO UPDATE SET tool_calls=excluded.tool_calls,edits=excluded.edits,last_at=excluded.last_at,last_turn=excluded.last_turn` });
 const advance = write<[after: number | null, page: number, record: number, pathsBuild: string | null, mycoBuild: number, finished: number, mycoCalls: number,
-  capped: number, now: number, ...DocumentKey]>({ name: 'documentRollup.advanceCursor', sql: `UPDATE session_documents SET rollup_after=?1,rollup_page=?2,rollup_record=?3,
-    paths_build=?4,myco_build=?5,myco_calls=CASE WHEN ?6 THEN ?7 ELSE myco_calls END,
+  capped: number, now: number, ...DocumentKey, failedDelta: number]>({ name: 'documentRollup.advanceCursor', sql: `UPDATE session_documents SET rollup_after=?1,rollup_page=?2,rollup_record=?3,
+    paths_build=?4,myco_build=?5,myco_calls=CASE WHEN ?6 THEN ?7 ELSE myco_calls END,failed_tools=failed_tools+?13,
     paths_capped=MAX(paths_capped,?8),rollup_failure=NULL,rollup_due=0,rollup_checked=MAX(rollup_checked+1,?9)
   WHERE project_id=?10 AND session_id=?11 AND generation=?12` });
 
@@ -111,7 +111,7 @@ export const finishPathsWrites = (key: DocumentKey): Bound[] => [finishPaths.bin
 
 /** Where the rollup stands after this commit, and what it found. */
 export interface RollupCursor {
-  after: number | null; page: number; record: number; pathsBuild: string | null; mycoBuild: number; finished: boolean; mycoCalls: number; capped: boolean; now: number;
+  after: number | null; page: number; record: number; pathsBuild: string | null; mycoBuild: number; finished: boolean; mycoCalls: number; failedDelta: number; capped: boolean; now: number;
 }
 export const advanceRollupWrite = (key: DocumentKey, cursor: RollupCursor): Bound =>
-  advance.bind(cursor.after, cursor.page, cursor.record, cursor.pathsBuild, cursor.mycoBuild, cursor.finished ? 1 : 0, cursor.mycoCalls, cursor.capped ? 1 : 0, cursor.now, ...key);
+  advance.bind(cursor.after, cursor.page, cursor.record, cursor.pathsBuild, cursor.mycoBuild, cursor.finished ? 1 : 0, cursor.mycoCalls, cursor.capped ? 1 : 0, cursor.now, ...key, cursor.failedDelta);

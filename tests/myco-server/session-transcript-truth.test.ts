@@ -17,7 +17,8 @@ import { envelope, memberPost, sqliteEnv, memoryBlobStore } from './helpers/fixt
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { launchParentSession } from '@myco/member/session-lineage.js';
-import { documentCounters, listSessionTurns } from '@myco-server-worker/read/document-catalog.js';
+import { listSessionTurns } from '@myco-server-worker/read/document-catalog.js';
+import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { documentTurnDetail } from '@myco-server-worker/content/session-turns.js';
 
 const instant = '2026-01-01T00:00:00Z';
@@ -107,8 +108,8 @@ for (const [agent, records, calls, edits] of [
       const turns = (await get(session, '/turns?origins=user,system,agent_dispatch,hook_injected,unknown')).rows;
       const unplaced = agent === 'codex' ? 1 : 0;
       expect(header).toMatchObject({ unplacedToolCalls: unplaced, scriptCalls: agent === 'codex' ? 3 : 0 });
-      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1] + unplaced, failedTools: agent === 'codex' ? 0 : 1, mycoCalls: agent === 'codex' ? 2 : 3, plans: 0, attachments: 0 });
-      expect([header.turns, header.personTurns, header.reportedErrors, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, 1, agent === 'codex' ? 6 : 0]);
+      expect(header.counts).toMatchObject({ userPrompts: agent === 'codex' ? 0 : 2, toolCalls: calls[0] + calls[1] + unplaced, failedTools: 1, mycoCalls: agent === 'codex' ? 2 : 3, plans: 0, attachments: 0 });
+      expect([header.turns, header.personTurns, header.nestedToolCalls]).toEqual([2, agent === 'codex' ? 0 : parent === undefined ? 2 : 1, agent === 'codex' ? 6 : 0]);
       expect(header.filesEdited).toBe(edits);
       expect(header.observedFilesEdited).toBe(edits);
       expect(header.fileEdits).toEqual({ state: 'unknown', observed: edits });
@@ -389,9 +390,8 @@ test('transcript agent instructions reopen an ended session and a self launch pa
   } finally { fixture.sqlite.close(); }
 });
 
-test('direct Codex command errors stay separate from legacy failures, including a same-id completion', async () => {
+test('reported Codex errors reach the failure count and filter, and a drifted session total returns to its turns', async () => {
   const fixture = sqliteEnv();
-  const scope = { projectId: 'proj_1', memberId: 'owner', role: 'owner' as const };
   try {
     for (const sameCall of [false, true]) {
       const records = [row('event_msg', { type: 'task_started', turn_id: 'task' }), message('user', 'Find the requested string'),
@@ -400,19 +400,46 @@ test('direct Codex command errors stay separate from legacy failures, including 
         row('response_item', { type: 'function_call_output', call_id: 'command', output: 'Process exited with code 1\nOutput:\nNo match' }),
         ...(!sameCall ? [row('response_item', { type: 'function_call', call_id: 'shell', name: 'shell', arguments: '{"command":"grep missing file"}' }),
           row('response_item', { type: 'function_call_output', call_id: 'shell', output: JSON.stringify({ output: 'No match', metadata: { exit_code: 1 } }) })] : []),
+        row('event_msg', { type: 'task_started', turn_id: 'unanswered' }), message('user', 'Check the directory'), call('missing', 'Read'),
       ];
       const session = sameCall ? 'same-call' : 'noisy';
       const env = await captureDocumentTranscript(fixture.db, fixture.bucket, session, `tx_${crypto.randomUUID().replaceAll('-', '')}`, records.map(record => JSON.stringify(record)).join('\n') + '\n', Date.now(), 0, 'codex', 'proj_1');
       await publishDocuments(env, Date.now() + HOUR, { calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
-      const counts = await documentCounters(fixture.db, scope, session);
-      expect(counts).toMatchObject({ failedTools: 0, toolCalls: sameCall ? 1 : 2, reportedErrors: sameCall ? 1 : 2, nestedToolCalls: 0 });
-      const header = await worker.fetch(await asOwner(fixture.db, `/api/projects/proj_1/sessions/${session}`), { ...fixture.env, ...OWNER_ENV });
-      expect(await header.json()).toMatchObject({ failedTools: 0, counts: { failedTools: 0 }, reportedErrors: sameCall ? 1 : 2 });
-      const turns = await listSessionTurns(fixture.db, scope, session, { origins: ['user'] });
-      expect(turns.rows.map(turn => turn.failedTools)).toEqual([0]);
-      expect((await listSessionTurns(fixture.db, scope, session, { origins: ['user'], filter: 'failed' })).rows).toEqual([]);
-      const detail = await documentTurnDetail(env, scope, session, turns.rows[0]!.promptId);
-      expect(detail!.tools).toMatchObject({ failed: 0, reportedErrors: sameCall ? 1 : 2, failures: [] });
+      const get = async (suffix: string) => (await worker.fetch(await asOwner(fixture.db, `/api/projects/proj_1/sessions/${session}${suffix}`),
+        { ...fixture.env, ...OWNER_ENV })).json() as Promise<any>;
+      const failures = sameCall ? 1 : 2;
+      const [failed, missing] = (await get('/turns?origins=user&order=asc')).rows;
+      expect([failed.failedTools, missing.failedTools]).toEqual([failures, 0]);
+      expect((await get(`/turns/${missing.promptId}`)).tools).toMatchObject({ total: 1, failed: 0, failures: [] });
+      const checkTotal = async () => {
+        const { rows } = await get('/turns?origins=user');
+        expect(await get('')).toMatchObject({ failedTools: failures, counts: { failedTools: rows.reduce((sum: number, turn: { failedTools: number }) => sum + turn.failedTools, 0) } });
+      };
+      if (sameCall) {
+        await fixture.db.prepare('UPDATE session_documents SET failed_tools=failed_tools+3 WHERE session_id=?1').bind(session).run();
+        for (let pass = 0; pass < 2; pass++) {
+          await catchUpProjections(fixture.db);
+          await checkTotal();
+        }
+      } else {
+        const now = Date.now();
+        const { token } = await issueMemberToken(fixture.db, { memberId: 'member', machineId: 'machine' }, now);
+        for (const [toolName, result] of [['Read', { promptId: failed.promptId, success: true }], ['Reported', { success: true, reportedError: true }],
+          ['Unanswered', { success: false, resultReason: 'no_result' }]] as const) {
+          const response = await worker.fetch(memberPost(token, envelope({ eventId: crypto.randomUUID(), sessionId: session, kind: 'tool.use', createdAt: now,
+            payload: { toolCallId: crypto.randomUUID(), toolName, input: {}, ...result } })), fixture.env);
+          expect(await response.json()).toMatchObject({ persisted: true });
+        }
+        await publishDocuments(env, now + HOUR, { calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
+        await checkTotal();
+        expect((await get('/unplaced-records')).rows).toEqual(expect.arrayContaining([
+          expect.objectContaining({ label: 'Reported', failed: true }), expect.objectContaining({ label: 'Unanswered', failed: false }),
+        ]));
+      }
+      expect((await get('/turns?origins=user&filter=failed')).rows).toMatchObject([{ promptId: failed.promptId, failedTools: failures }]);
+      const detail = await get(`/turns/${failed.promptId}`);
+      expect(detail.tools.failed).toBe(failures);
+      expect(detail.tools.failures).toHaveLength(failures);
     }
   } finally { fixture.sqlite.close(); }
 });

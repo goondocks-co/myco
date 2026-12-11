@@ -1,4 +1,4 @@
-import { countEvidence, fileEditWords, reportedErrorWords } from './evidence';
+import { countEvidence, failedToolWords, fileEditWords } from './evidence';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -129,7 +129,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
   const started = session.startedAt ?? session.firstReceivedAt;
   const name = projectName ?? 'A project';
   const agent = agentName(session.agent);
-  const errors = reportedErrorWords(answer, agent);
+  const failures = failedToolWords(answer, agent);
   useFollowLive(projectId, session);
   const content: Record<Tab, ReactNode> = {
     conversation: <Conversation learningAgedOut={answer.learningAgedOutAt != null} projectId={projectId} sessionId={session.sessionId} agent={session.agent} contexts={answer.turnContexts} turnsTotal={answer.turns} typedTotal={answer.personTurns} now={now} />,
@@ -182,8 +182,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
               <CountButton value={answer.turns} onClick={() => openFilter('all')}>{answer.turns === 1 ? 'turn' : 'turns'}</CountButton>
               <CountButton value={answer.personTurns} onClick={() => openFilter('you')}>from you</CountButton>
               <CountButton>{countEvidence(answer, 'toolCalls', 'tool call', undefined, agent)}</CountButton>
-              <CountButton tone={counts.failedTools > 0 ? 'bad' : undefined} value={answer.visibility.failedTools === 'recorded' ? counts.failedTools : undefined} onClick={() => openFilter('failed')}>{answer.visibility.failedTools === 'recorded' ? `${counts.failedTools === 1 ? 'tool call' : 'tool calls'} did not succeed` : countEvidence(answer, 'failedTools', 'failed', 'failed', agent)}</CountButton>
-              {errors !== null && <CountButton>{errors}</CountButton>}
+              <CountButton tone={counts.failedTools > 0 ? 'bad' : undefined} value={failures.value} onClick={() => openFilter('failed')}>{failures.label}</CountButton>
               <CountButton tone={counts.mycoCalls > 0 ? 'primary' : undefined} value={answer.visibility.mycoCalls === 'recorded' ? counts.mycoCalls : undefined} onClick={() => openFilter('myco')}>{answer.visibility.mycoCalls === 'recorded' ? (counts.mycoCalls === 1 ? 'Myco call' : 'Myco calls') : countEvidence(answer, 'mycoCalls', 'Myco call', undefined, agent)}</CountButton>
               <CountButton onClick={() => setTab('files')}>{fileEditWords(answer.fileEdits, agent)}</CountButton>
               <CountButton onClick={() => setAbout(true)}>About this session</CountButton>

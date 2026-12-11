@@ -12,6 +12,7 @@ import { DEPENDENCY_CATCHUP } from '../documents/dependencies.js';
 import { LOCATOR_CATCHUP } from '../documents/locators.js';
 import { TITLE_WORK_CATCHUP } from '../sessions/title-work.js';
 import { SESSION_CONTENT_CATCHUP } from '../sessions/content.js';
+import { REPORTED_FAILURES_CATCHUP, SESSION_FAILURE_TOTALS_PHASE, seedSessionFailureTotals } from '../documents/reported-failures.js';
 import { PROJECT_STATISTICS_CATCHUP } from '../sessions/statistics.js';
 import { CONTEXT_PLACEMENT_CATCHUP } from '../sessions/placement.js';
 import { PUBLICATION_CATCHUP } from '../documents/contributions.js';
@@ -49,7 +50,7 @@ const PROJECTION_CATCHUP_BUDGET: Readonly<JobBudget> = { calls: 120, wallMs: 2_0
 const FAMILIES = [
   KPI_CATCHUP, PUBLICATION_VERSION_CATCHUP, PUBLICATION_REOPEN_CATCHUP, PUBLICATION_PIN_CATCHUP, PUBLICATION_OWNERSHIP_CATCHUP, PUBLICATION_FAILURE_CATCHUP,
   LIFECYCLE_CATCHUP, DEPENDENCY_CATCHUP, PUBLICATION_CATCHUP, RUN_ADMISSION_CATCHUP, BUDGET_CATCHUP, WORK_HISTORY_CATCHUP, RUN_EVIDENCE_CATCHUP,
-  CALIBRATION_CATCHUP, PASSED_OVER_CATCHUP, SOURCE_STATE_CATCHUP, EMBEDDING_RESET_CATCHUP, SPORE_COUNT_CATCHUP, SPORE_EDGE_CATCHUP, SPORE_ORIGIN_CATCHUP, SPORE_WRITTEN_AT_CATCHUP, PLAN_COUNT_CATCHUP, STORAGE_USAGE_CATCHUP, BACKUP_WEEK_HEADS_CATCHUP, LINEAGE_HEAD_CATCHUP, LOCATOR_CATCHUP, TITLE_WORK_CATCHUP, AUTHORITY_RETENTION_CATCHUP, LEARNING_COUNT_CATCHUP, LEARNING_QUIET_POLICY_CATCHUP, MACHINE_HEAD_CATCHUP, RUNNER_HEAD_CATCHUP, PROJECT_STATISTICS_CATCHUP, CONTEXT_PLACEMENT_CATCHUP, RELEASE_PROVENANCE_CATCHUP, SERVED_ITEMS_CATCHUP, SEARCH_DOCUMENTS_CATCHUP, PLAN_METADATA_CATCHUP, ACTIVITY_CATCHUP, RUN_HOUR_CATCHUP, SESSION_CONTENT_CATCHUP,
+  CALIBRATION_CATCHUP, PASSED_OVER_CATCHUP, SOURCE_STATE_CATCHUP, EMBEDDING_RESET_CATCHUP, SPORE_COUNT_CATCHUP, SPORE_EDGE_CATCHUP, SPORE_ORIGIN_CATCHUP, SPORE_WRITTEN_AT_CATCHUP, PLAN_COUNT_CATCHUP, STORAGE_USAGE_CATCHUP, BACKUP_WEEK_HEADS_CATCHUP, LINEAGE_HEAD_CATCHUP, LOCATOR_CATCHUP, TITLE_WORK_CATCHUP, AUTHORITY_RETENTION_CATCHUP, LEARNING_COUNT_CATCHUP, LEARNING_QUIET_POLICY_CATCHUP, MACHINE_HEAD_CATCHUP, RUNNER_HEAD_CATCHUP, PROJECT_STATISTICS_CATCHUP, CONTEXT_PLACEMENT_CATCHUP, RELEASE_PROVENANCE_CATCHUP, SERVED_ITEMS_CATCHUP, SEARCH_DOCUMENTS_CATCHUP, PLAN_METADATA_CATCHUP, ACTIVITY_CATCHUP, RUN_HOUR_CATCHUP, SESSION_CONTENT_CATCHUP, REPORTED_FAILURES_CATCHUP,
 ] as const satisfies readonly CatchupFamily[];
 
 type PhaseNames<Family> = Family extends { phases: infer Phases } ? keyof Phases & string : never;
@@ -73,14 +74,21 @@ for (const family of FAMILIES) {
   }
 }
 const registered = (phase: string) => REGISTERED.get(phase)!;
+const runtimeSeeds: Readonly<Partial<Record<ProjectionPhase, () => Bound>>> = {
+  [PARSER_REOPEN_PHASE]: seedParserReopen,
+  [SESSION_FAILURE_TOTALS_PHASE]: seedSessionFailureTotals,
+};
+const unseeded = Object.keys(runtimeSeeds).map(phase => {
+  const { projection } = registered(phase);
+  return `SELECT '${projection}','${phase}','[]',NULL,0,1
+    WHERE NOT EXISTS(SELECT 1 FROM projection_catchup WHERE projection='${projection}' AND phase='${phase}')`;
+}).join(' UNION ALL ');
 
 export const projectionPhases = read<[string], Phase>({ name: 'projection.phases', sql: 'SELECT projection,phase,after_key,frontier,done FROM projection_catchup WHERE projection=? ORDER BY phase' });
 const pending = read<[], Phase>({ name: 'projection.pending', sql: `SELECT * FROM (
   SELECT projection,phase,after_key,frontier,done,0 AS initialize FROM projection_catchup WHERE done=0
-  UNION ALL SELECT 'publication_reopen','${PARSER_REOPEN_PHASE}','[]',NULL,0,1
-    WHERE NOT EXISTS(SELECT 1 FROM projection_catchup WHERE projection='publication_reopen' AND phase='${PARSER_REOPEN_PHASE}')
+  UNION ALL ${unseeded}
   ) ORDER BY CASE projection WHEN 'run_admission' THEN 0 WHEN 'publication_pins' THEN 1 ELSE 2 END,projection,phase` });
-const PHASE_INITIALIZATION_CALLS = 2;
 /**
  * Restart every phase. Only a phase that has progressed takes a new generation: a page sets its frontier in the same
  * commit as its state read, so a phase still at its start has no page in flight, and restarting it twice is a no-op.
@@ -160,11 +168,13 @@ export async function catchUpProjections(
   let [rows] = await readSet(db, pending.bind());
   let changed = 0;
   let calls = 1;
-  if (rows.some(row => row.initialize === 1)) {
-    if (calls + PHASE_INITIALIZATION_CALLS > budget.calls || clock() >= deadline) return { changed: 0, more: true };
-    await commit(db, seedParserReopen());
+  const seeds = rows.filter(row => row.initialize === 1).map(row => runtimeSeeds[row.phase as ProjectionPhase]!());
+  if (seeds.length > 0) {
+    const initializationCalls = seeds.length + 1;
+    if (calls + initializationCalls > budget.calls || clock() >= deadline) return { changed: 0, more: true };
+    await commit(db, ...seeds);
     [rows] = await readSet(db, pending.bind());
-    calls += PHASE_INITIALIZATION_CALLS;
+    calls += initializationCalls;
   }
   let longestPageMs = 0;
   const deferred = Symbol('projection_page_deferred');
