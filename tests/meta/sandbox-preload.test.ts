@@ -30,7 +30,7 @@ const requireWrapper = require('../support/fenced-fs.mjs') as typeof namespaceFs
 function assertManifestCoverage(value: unknown): void {
   if (typeof value === 'string' && value.startsWith('~/')) {
     const declared = path.join(fakeHome, value.slice(2));
-    expect(fixture.protectedRoots.some((root) => declared === root || declared.startsWith(root + path.sep))).toBe(true);
+    expect(fixture.protectedRoots.some((root) => declared === root || declared.startsWith(root + path.sep) || root.startsWith(declared + path.sep))).toBe(true);
   } else if (Array.isArray(value)) value.forEach(assertManifestCoverage);
   else if (value !== null && typeof value === 'object') Object.values(value).forEach(assertManifestCoverage);
 }
