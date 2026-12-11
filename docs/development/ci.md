@@ -2,6 +2,8 @@ The CI workflow has two scopes, and the `check` job is the one required result o
 
 **Every pull request and main push:** lint and types, the native build, 17 Node test shards, two DOM test shards,
 a parity smoke (`scripts/ci-scopes.mjs`), a small UI smoke, a Windows smoke, hook startup checks and container checks.
+Pull requests that change `packages/myco-server/ui/` or `tests/ui-screens/` run every dashboard screen in two
+Playwright shards, as the full run does. The local `check:pr` uses the same path rule when it runs dashboard screens.
 The smoke includes both populated schema upgrades. Its seed coverage includes tables created by one upgrade step
 and changed by a later one.
 Manual publish dry runs invoke this same CI scope, including the smoke on both stores, before a tag exists.
