@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, ItemLink, EmptyState, ErrorState, LaneTimeline, LoadingState, type Lane } from '../../design';
+import { Button, Link, EmptyState, ErrorState, LaneTimeline, LoadingState, type Lane } from '../../design';
 import {
   useSessionLineage,
   type LineageEdge,
@@ -209,6 +209,6 @@ export function LaunchParent({ projectId, sessionId, anotherProject = false }: {
     : family.isPending ? 'Reading launch session…'
     : edge !== undefined && crossProject(edge, projectId) ? ANOTHER_PROJECT_LAUNCH
     : parent?.captured && parent.title !== null
-      ? <>Launched by <ItemLink to={sessionPagePath(parent.projectId ?? projectId, parent.sessionId)}>{lineageName(parent)}</ItemLink></>
+      ? <>Launched by <Link to={sessionPagePath(parent.projectId ?? projectId, parent.sessionId)}>{lineageName(parent)}</Link></>
       : `Launched by ${ANOTHER_AGENT}`}</p>;
 }
