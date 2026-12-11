@@ -221,7 +221,7 @@ export const claudeCodeParser: TranscriptParser = {
     for (const line of lines) {
       const { value, offset, undatedAt } = line;
       if (!claudeRecordBelongsToSession(value, sessionId)) {
-        input.onForeignSessionRecord?.(line);
+        input.onSetAside?.(line, 'other_session');
         continue;
       }
       const createdAt = lineTime(value, now, undatedAt);
@@ -243,7 +243,10 @@ export const claudeCodeParser: TranscriptParser = {
             continue;
           }
         }
-        if (uuid === undefined) continue;
+        if (uuid === undefined) {
+          input.onSetAside?.(line, 'no_record_id');
+          continue;
+        }
         const thread = disposition.as === 'claimant' ? MAIN_THREAD : disposition.thread;
         const claim: PromptClaim = disposition.as === 'context' ? 'context' : disposition.as === 'claimant' && disposition.opener && key !== undefined ? 'reused' : 'sibling';
         const label = disposition.as === 'context' ? { kind: disposition.kind ?? 'compact_summary', origin: disposition.origin ?? 'system' as const }
@@ -268,7 +271,7 @@ export const claudeCodeParser: TranscriptParser = {
           if (opensTurn) promptId = capturedPromptId;
           events.push({ kind: 'prompt', payload: { promptId: capturedPromptId, text, origin, promptKind: shape }, createdAt, offset, opensTurn });
           if (opensTurn && isInstructionOrigin(origin)) events.push(...await pastedPlansInPrompt(text, this.planTags, input, this.agent, value, { promptId: capturedPromptId, offset, createdAt }));
-        }
+        } else if (text.trim() !== '') input.onSetAside?.(line, 'no_record_id');
         continue;
       }
 
@@ -287,7 +290,7 @@ export const claudeCodeParser: TranscriptParser = {
           promptId = await promptIdFor(sessionId, 'queued_command', key, input);
           events.push({ kind: 'prompt', payload: { promptId, text, origin: label.origin, promptKind: label.kind }, createdAt, offset });
           events.push(...await pastedPlansInPrompt(text, this.planTags, input, this.agent, value, { promptId, offset, createdAt }));
-        }
+        } else if (text.trim() !== '') input.onSetAside?.(line, 'no_record_id');
         continue;
       }
 
@@ -296,7 +299,10 @@ export const claudeCodeParser: TranscriptParser = {
         for (const block of blocksOf(message?.content)) {
           if (block.type !== 'tool_result') continue;
           const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record: value, result: block, role: 'result' });
-          if (source === undefined) continue;
+          if (source === undefined) {
+            input.onSetAside?.(line, 'no_record_id');
+            continue;
+          }
           const call = await callForResult(input, this.agent, source, pending, { promptId, createdAt, offset });
           const failed = toolResultFailed({ declaration: toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, this.agent), record: value, result: block });
           const output = textOf(block.content).slice(0, input.view ? undefined : TOOL_OUTPUT_PREVIEW_CHARS);
@@ -332,9 +338,15 @@ export const claudeCodeParser: TranscriptParser = {
         }
         if (block.type === 'tool_use') {
           const name = str(block.name);
-          if (name === undefined) continue;
+          if (name === undefined) {
+            input.onSetAside?.(line, 'unnamed_tool');
+            continue;
+          }
           const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record: value, call: block, role: 'call' });
-          if (source === undefined || !('key' in source)) continue;
+          if (source === undefined || !('key' in source)) {
+            input.onSetAside?.(line, 'no_record_id');
+            continue;
+          }
           const id = source.key;
           pending.set(id, {
             toolCallId: await recordId(input, this.agent, { kind: 'tool-call', source, offset }),

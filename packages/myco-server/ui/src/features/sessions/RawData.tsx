@@ -8,7 +8,7 @@ import { formatBytes } from '../../lib/format';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../hooks/use-me';
 import { promptPreview } from './Turn';
-import { count } from './words';
+import { count, setAsideSentence } from './words';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 
 /** The parts of the raw data a link can open to, by the `raw` parameter. */
@@ -91,6 +91,7 @@ function Transcripts({ projectId, sessionId, now }: { projectId: string; session
 
 function TranscriptFile({ projectId, sessionId, t, now }: { projectId: string; sessionId: string; t: TranscriptRecord; now: number }) {
   const pieces = useTranscriptPieces(projectId, sessionId, t);
+  const notShown = setAsideSentence(t.setAside, t.role === 'subagent');
   return (
     <FactsPanel
       key={t.transcriptId}
@@ -126,6 +127,7 @@ function TranscriptFile({ projectId, sessionId, t, now }: { projectId: string; s
         {formatBytes(t.size)} · {count(t.segmentCount, 'piece')}
       </FactRow>
       <FactRow term="State">{readState(t)}</FactRow>
+      {notShown !== null && <FactRow term="Not shown">{notShown}</FactRow>}
       {t.parseWarning !== undefined && <FactRow term="Skipped records">
         {t.parseWarning.branch === 'foreign_session_record' ? 'A record names a different session.' : 'A record could not be read.'}
         {' '}First seen at byte {t.parseWarning.offset.toLocaleString()}.

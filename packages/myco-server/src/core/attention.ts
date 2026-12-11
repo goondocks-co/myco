@@ -12,6 +12,7 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - the search index is behind: text has waited for it longer than `SEARCH_BEHIND_MS`, or its updates have failed
  *   for that long with no success after them;
  * - transcripts the current parser stopped on a fault;
+ * - sessions received within `SET_ASIDE_LOOKBACK_MS` whose transcript reads set conversation records aside, any number;
  * - runs held longer than `CAPABILITY_HOLD_MS` for a capability no worker reports;
  * - runs are queued for a worker and no worker has been heard from lately;
  * - an access key expires within `ACCESS_KEY_NOTICE_MS`;
@@ -41,6 +42,7 @@ import { OUTCOME_LOOKBACK_MS } from './attention-state.js';
 import { auditFailures, capabilityHolds, failingOutcomes, readUpkeep, runsAwaitingWorker, type OutcomeKind } from '../read/work.js';
 import { RUN_CLOSE_RULES } from './run-postconditions.js';
 import { stoppedTranscripts } from '../ingest/parse.js';
+import { setAsideSessions } from '../db/documents/set-aside.js';
 import { searchBacklog } from '../db/search/blob-index.js';
 import { latestBackupAt } from '../db/backup/reads.js';
 import { lastWorkerContactAt, CONTACT_RECENT_MS } from './worker-contacts.js';
@@ -61,6 +63,8 @@ const DAY_MS = 24 * HOUR_MS;
 
 /** How long text may wait for the search index, or its updates keep failing, before the index counts as behind. */
 export const SEARCH_BEHIND_MS = 30 * MINUTE_MS;
+/** How far back a session's last receipt may lie and still be named for records its reads set aside. */
+export const SET_ASIDE_LOOKBACK_MS = 7 * DAY_MS;
 /** How long a run may wait for a worker capability no worker reports before it needs someone. */
 export const CAPABILITY_HOLD_MS = 30 * MINUTE_MS;
 /** How far ahead an access key's expiry is announced. */
@@ -82,6 +86,7 @@ export type AttentionItem =
   | { kind: 'runs_without_audit'; tone: 'warn'; projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string }
   | { kind: 'search_index_behind'; tone: 'warn'; pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null }
   | { kind: 'transcripts_stopped'; tone: 'warn'; projectId: string; transcripts: number; latestAt: number | null; reasons: Record<string, number>; latestDiagnostic?: import('../content/transcript-diagnostic.js').ParseDiagnostic }
+  | { kind: 'records_set_aside'; tone: 'warn'; sessions: number; newest: { projectId: string; sessionId: string; title: string | null }[] }
   | { kind: 'runs_held_for_capability'; tone: 'warn'; capability: string; runs: number; since: number }
   | { kind: 'no_worker'; tone: 'bad'; runs: number; since: number | null; lastContactAt: number | null }
   | { kind: 'access_key_expiring'; tone: 'warn'; grantId: string; projectId: string; label: string | null; expiresAt: number }
@@ -196,6 +201,13 @@ const RULES: readonly Rule[] = [
     read: async (env) => (await stoppedTranscripts(env.db)).map((s) => ({
       kind: 'transcripts_stopped', tone: 'warn', projectId: s.projectId, transcripts: s.transcripts, latestAt: s.latestAt, reasons: s.reasons, ...(s.latestDiagnostic === undefined ? {} : { latestDiagnostic: s.latestDiagnostic }),
     })),
+  },
+  {
+    kind: 'records_set_aside',
+    read: async (env, now) => {
+      const held = await setAsideSessions(env.db, now - SET_ASIDE_LOOKBACK_MS);
+      return held.sessions === 0 ? [] : [{ kind: 'records_set_aside', tone: 'warn', ...held }];
+    },
   },
   {
     kind: 'runs_held_for_capability',

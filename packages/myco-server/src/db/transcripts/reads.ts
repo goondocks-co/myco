@@ -21,12 +21,12 @@ const TRANSCRIPT_COLUMNS = `t.transcript_id,t.session_id,t.machine_id,t.agent,t.
   t.first_received_at,t.last_received_at,t.role,COALESCE(p.published_offset,0) AS parsed_offset,p.updated_at AS parsed_at,t.fidelity,
   CASE WHEN p.state='awaiting' THEN 'awaiting_bytes' WHEN p.state='failed' THEN p.failure END AS parse_error,
   CASE WHEN p.state='failed' THEN p.updated_at END AS parse_failed_at,
-  CASE WHEN p.state<>'failed' THEN p.diagnostic END AS parse_warning`;
+  CASE WHEN p.state<>'failed' THEN p.diagnostic END AS parse_warning,p.set_aside`;
 
 export interface TranscriptPageRow {
   transcript_id: string; session_id: string; machine_id: string; agent: string | null; origin_path: string | null; size: number; segment_count: number;
   first_received_at: number; last_received_at: number; role: string | null; parsed_offset: number | null; parsed_at: number | null;
-  fidelity: string | null; parse_error: string | null; parse_failed_at: number | null; parse_warning: string | null;
+  fidelity: string | null; parse_error: string | null; parse_failed_at: number | null; parse_warning: string | null; set_aside: string | null;
 }
 
 /** One role's page of a session's transcripts, seeking from the id `after` (`''` from the start); `only` narrows to one transcript. */

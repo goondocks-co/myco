@@ -16,7 +16,7 @@ export interface TranscriptRow {
   publication_parser_version: number | null; diagnostic: string | null; published_offset: number | null; segment_lines: number | null; open_prompt_id: string | null; unfinished: number | null;
   reply_unfinished: number | null; reply_latest_at: number | null; prompt_scheme: string | null; record_scheme: string | null;
   state: string | null; failure: string | null; awaited_size: number | null; updated_at: number | null;
-  placed_records: number | null; placed_digest: string | null;
+  placed_records: number | null; placed_digest: string | null; set_aside: string | null;
 }
 export interface QueuedRow {
   event_id: string; rank: number; retry_at: number; retry_cause: string | null; queued_created_at: number; kind: string; payload: string; payload_format: string; created_at: number;
@@ -39,7 +39,7 @@ const transcripts = read<[string, string, number, number, number, string], Trans
   p.parser_version AS publication_parser_version,p.diagnostic,p.published_offset,p.segment_lines,p.open_prompt_id,p.unfinished,p.reply_unfinished,p.reply_latest_at,
   CASE WHEN p.published_offset IS NULL THEN ${policy.prompt} ELSE p.prompt_scheme END prompt_scheme,
   CASE WHEN p.published_offset IS NULL THEN ${policy.record} ELSE p.record_scheme END record_scheme,
-  p.state,p.failure,p.awaited_size,p.updated_at,p.placed_records,p.placed_digest
+  p.state,p.failure,p.awaited_size,p.updated_at,p.placed_records,p.placed_digest,p.set_aside
   FROM transcripts t INDEXED BY idx_publication_transcripts LEFT JOIN transcript_publication p ON p.project_id=t.project_id AND p.transcript_id=t.transcript_id AND p.generation=?3
   WHERE t.project_id=?1 AND t.session_id=?2
     AND ${TRANSCRIPT_PRIORITY}=?4 AND (t.first_received_at,t.transcript_id)>(?5,?6)

@@ -35,6 +35,7 @@ import { emit } from '../telemetry.js';
 import { sha256Hex } from '../hash.js';
 import { BACKLOG_CHAINED_WAKE_MS } from '../core/tick.js';
 import { type DocRecord } from '../content/document.js';
+import { addSetAside, setAsideCounts, type SetAsideCounts } from '../content/transcript-diagnostic.js';
 import { documentRecord } from '../content/document-records.js';
 import { openPublication, publicationTranscripts, PUBLICATION_QUEUE_PAGE as PUBLISH_QUEUE_PER_PASS, type DocumentRow, type TranscriptRow, type QueuedRow } from '../db/documents/open.js';
 import {
@@ -118,6 +119,8 @@ interface Publication {
   fault?: string;
   faultError?: unknown;
   diagnostic?: import('../content/transcript-diagnostic.js').ParseDiagnostic;
+  /** The conversation records this transcript's reads set aside, by reason, since its frontier last started over. */
+  setAside?: SetAsideCounts;
 }
 
 /** Publishes due sessions, locates prompts, settles cards and retires superseded chunks within the wake budget. */
@@ -303,7 +306,8 @@ class SessionPublication {
           openPromptId: t.open_prompt_id, unfinished: t.unfinished ?? 0, replyUnfinished: t.reply_unfinished ?? 0,
           replyLatestAt: t.reply_latest_at, promptScheme: t.prompt_scheme,
           recordScheme: t.record_scheme!, state: (cleared ? 'active' : t.state ?? 'active') as Publication['state'],
-          diagnostic: cleared || t.diagnostic===null ? undefined : JSON.parse(t.diagnostic), failure: cleared ? null : t.failure, awaitedSize: t.awaited_size, placedRecords: t.placed_records, placedDigest: t.placed_digest,
+          diagnostic: cleared || t.diagnostic===null ? undefined : JSON.parse(t.diagnostic),
+          setAside: t.set_aside === null ? undefined : setAsideCounts(JSON.parse(t.set_aside)), failure: cleared ? null : t.failure, awaitedSize: t.awaited_size, placedRecords: t.placed_records, placedDigest: t.placed_digest,
           changed: cleared || t.published_offset === null,
         };
         this.publications.push(publication);
@@ -412,7 +416,6 @@ class SessionPublication {
         adoptClaims();
         const state: ParserState = window.state;
         delete state.findings;
-        delete state.unattributed;
         const unfinished = Object.keys(state.pending ?? {}).length > 0 || state.reply !== undefined ? 1 : 0;
         const replyLatestAt = state.reply?.parts.reduce((latest, part) => Math.max(latest, part.createdAt), 0) ?? null;
         this.batch.writer.states.set(t.transcript_id, {
@@ -422,7 +425,8 @@ class SessionPublication {
         });
         Object.assign(publication, {
           offset: window.to, segmentLines: window.segmentLines, openPromptId: window.openPromptId, unfinished,
-          replyUnfinished: state.reply === undefined ? 0 : 1, replyLatestAt, state: 'active', diagnostic: publication.diagnostic ?? window.warning, failure: null, awaitedSize: null,
+          replyUnfinished: state.reply === undefined ? 0 : 1, replyLatestAt, state: 'active', diagnostic: publication.diagnostic ?? window.warning,
+          setAside: addSetAside(publication.setAside, window.setAside), failure: null, awaitedSize: null,
           placedRecords: null, placedDigest: null, changed: true,
         });
         this.continuationChanged = true;
@@ -632,6 +636,7 @@ class SessionPublication {
       t: pub.transcript.transcript_id, o: pub.offset, l: pub.segmentLines, p: pub.openPromptId, u: pub.unfinished, r: pub.replyUnfinished,
       a: pub.replyLatestAt, ps: pub.promptScheme, rs: pub.recordScheme, s: pub.state, f: pub.failure, w: pub.awaitedSize,
       n: pub.placedRecords, d: pub.placedDigest, diag: pub.diagnostic===undefined?null:JSON.stringify(pub.diagnostic),
+      sa: pub.setAside===undefined?null:JSON.stringify(pub.setAside),
     }))));
     if (this.consumed.length > 0) after.push(consumeQueuedStatement(p, s, consumed));
     const heldChildren = [...this.consumed, ...this.failedQueued].map(({ e }) => e);

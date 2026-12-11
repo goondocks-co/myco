@@ -1,4 +1,4 @@
-import { Button, Card, HealthDot, Skeleton, StatusChip, type HealthTone, type Tone } from '../../../design';
+import { Button, Card, HealthDot, Link, Skeleton, StatusChip, type HealthTone, type Tone } from '../../../design';
 import { HEALTH_ANCHORS } from '../../../routes/nav';
 import { AdminSection } from '../AdminFrame';
 import { unreadLines, verdictOf, wellLines, type HealthFacts, type LineState, type Verdict, type WellLine } from './verdict';
@@ -13,6 +13,11 @@ function Line({ line }: { line: WellLine }) {
       <div className="flex min-w-0 flex-[1_1_18rem] flex-col gap-s1">
         <span className="t-body font-medium text-ink">{line.label}</span>
         <span className="t-small text-muted">{line.detail}</span>
+        {line.links !== undefined && (
+          <ul className="flex flex-col gap-s1 pt-s1 t-small" aria-label="Sessions to look at">
+            {line.links.map((link) => <li key={link.to} className="min-w-0 truncate"><Link to={link.to}>{link.label}</Link></li>)}
+          </ul>
+        )}
         {line.rows !== undefined && (
           <ul className="flex flex-col gap-s1 pt-s1" aria-label="What this server runs itself">
             {line.rows.map((row) => (

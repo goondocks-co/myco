@@ -2,7 +2,7 @@ import { RecordSourceAbsent, RecordSourceInvalid } from '@goondocks/myco-shared/
 /** Copilot CLI's persisted session events: https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/streaming-events */
 import {
   recordedPromptLabel, callForResult, isBlock, lineTime, optionalRecordSource, parserContinuation, promptIdentity, recordId, recordSource, str,
-  TOOL_OUTPUT_PREVIEW_CHARS, type DerivedEvent, type TranscriptParser,
+  TOOL_OUTPUT_PREVIEW_CHARS, type DerivedEvent, type ParsedLine, type TranscriptParser,
 } from './index.js';
 
 export const copilotParser: TranscriptParser = {
@@ -17,10 +17,11 @@ export const copilotParser: TranscriptParser = {
     const promptFor = (key: string, position: number) => promptIdentity(input, {
       scheme: 'member-transcript-v1', sessionId: input.sessionId, dedupeKey: key, position,
     });
-    const retainCall = async (call: Record<string, unknown>, record: Record<string, unknown>, at: { offset: number; createdAt: number; promptId?: string }) => {
-      const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record, call, role: 'call' });
+    const retainCall = async (line: ParsedLine, call: Record<string, unknown>, at: { offset: number; createdAt: number; promptId?: string }) => {
+      const source = optionalRecordSource(input, this.agent, { kind: 'tool-call', record: line.value, call, role: 'call' });
       const name = str(call.name);
-      if (source === undefined || !('key' in source) || name === undefined) return;
+      if (name === undefined) return input.onSetAside?.(line, 'unnamed_tool');
+      if (source === undefined || !('key' in source)) return input.onSetAside?.(line, 'no_record_id');
       const toolCallId = await recordId(input, this.agent, { kind: 'tool-call', source, offset: at.offset });
       if (at.promptId !== undefined) input.toolPrompts?.set(toolCallId, at.promptId);
       const prior = pending.get(source.key);
@@ -32,7 +33,8 @@ export const copilotParser: TranscriptParser = {
       pending.set(source.key, { toolCallId,
         toolName: name.slice(0, 64), input: call.arguments ?? {}, ...at });
     };
-    for (const { value, offset, undatedAt } of input.lines) {
+    for (const line of input.lines) {
+      const { value, offset, undatedAt } = line;
       if (!isBlock(value.data)) continue;
       const data = value.data;
       const createdAt = lineTime(value, input.now, undatedAt);
@@ -52,10 +54,10 @@ export const copilotParser: TranscriptParser = {
           source: recordSource(input, this.agent, { kind: 'response', record: value, block: 0 }), payload: { promptId, text } });
         for (const call of Array.isArray(data.toolRequests) ? data.toolRequests : []) {
           if (!isBlock(call)) continue;
-          await retainCall(call, value, { promptId, offset, createdAt });
+          await retainCall(line, call, { promptId, offset, createdAt });
         }
       } else if (value.type === 'tool.execution_start') {
-        await retainCall({ toolCallId: data.toolCallId, name: data.toolName, arguments: data.arguments }, value, { offset, createdAt });
+        await retainCall(line, { toolCallId: data.toolCallId, name: data.toolName, arguments: data.arguments }, { offset, createdAt });
       } else if (value.type === 'tool.execution_complete') {
         const source = recordSource(input, this.agent, { kind: 'tool-call', record: value, result: data, role: 'result' });
         const call = await callForResult(input, this.agent, source, pending, { offset, createdAt });

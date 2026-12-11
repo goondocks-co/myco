@@ -282,6 +282,15 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         detail: `${inProject(item.projectId)} ${transcriptStopWords(item)} Their sessions are missing what the transcript held.`,
         action: null,
       };
+    case 'records_set_aside': {
+      const [newest] = item.newest;
+      const one = item.sessions === 1;
+      return {
+        title: setAsideTitle(item.sessions),
+        detail: `Myco read ${one ? 'its transcript' : 'their transcripts'} and set some conversation records aside, so ${one ? 'it' : 'they'} may be missing turns. ${one ? 'Its' : 'Each one’s'} raw data says how many and why.`,
+        action: newest === undefined ? null : { label: one ? 'Open the session' : 'Open the latest', to: setAsideSessionPath(newest) },
+      };
+    }
     case 'runs_held_for_capability':
       return {
         title: `${count(item.runs, 'task')} ${item.runs === 1 ? 'is' : 'are'} waiting for a machine`,
@@ -412,6 +421,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   runs_without_audit: 'agents’ accounts of their work',
   search_index_behind: 'search',
   transcripts_stopped: 'transcripts',
+  records_set_aside: 'records set aside',
   runs_held_for_capability: 'waiting tasks',
   no_worker: 'machines',
   access_key_expiring: 'access keys',
@@ -456,6 +466,16 @@ function inDays(at: number, now: number): string {
   if (days <= 0) return 'today';
   if (days === 1) return 'tomorrow';
   return `in ${days} days`;
+}
+
+/** Sessions received lately whose transcript reads set conversation records aside, said as one sentence's subject and verb. */
+export function setAsideTitle(sessions: number): string {
+  return `${count(sessions, 'session')} received in the last 7 days ${sessions === 1 ? 'has' : 'have'} records read and not shown`;
+}
+
+/** A session's page, opened at its transcript's facts, where the records read and not shown are counted. */
+export function setAsideSessionPath(session: { projectId: string; sessionId: string }): string {
+  return projectPath(session.projectId, `/sessions/${encodeURIComponent(session.sessionId)}?raw=transcript`);
 }
 
 /** A stopped recording's latest known cause, with no transcript content. */

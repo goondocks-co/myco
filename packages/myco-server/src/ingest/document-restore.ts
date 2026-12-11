@@ -141,7 +141,7 @@ function artifactFrontiers(batch: DocumentBatch, snapshot: ArtifactDocument): Ro
   for (const [key, state] of snapshot.states) batch.writer.states.set(key, state);
   for (const [key, owner] of snapshot.owners ?? []) batch.writer.owners.set(key, owner);
   return snapshot.frontiers.map(row=>({t:row.transcript_id,o:row.published_offset,l:row.segment_lines,p:row.open_prompt_id,
-    u:row.unfinished,r:row.reply_unfinished,a:row.reply_latest_at,ps:row.prompt_scheme,rs:row.record_scheme,v:row.parser_version,s:row.state,f:row.failure,w:row.awaited_size,n:row.placed_records??null,d:row.placed_digest??null,diag:row.diagnostic??null}));
+    u:row.unfinished,r:row.reply_unfinished,a:row.reply_latest_at,ps:row.prompt_scheme,rs:row.record_scheme,v:row.parser_version,s:row.state,f:row.failure,w:row.awaited_size,n:row.placed_records??null,d:row.placed_digest??null,diag:row.diagnostic??null,sa:row.set_aside??null}));
 }
 
 /** Publishes each restored document atomically against its current catalog and frontier; what each session's import counted. */

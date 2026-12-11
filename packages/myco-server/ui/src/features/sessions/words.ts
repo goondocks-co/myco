@@ -158,3 +158,25 @@ export function runProgress(status: string): string | null {
 export function readWords(run: Pick<SessionRun, 'readAt'>, when: (at: number) => string): string {
   return run.readAt === null ? 'No record of what it read' : `Read it ${when(run.readAt)}`;
 }
+
+/** What the records a transcript's reads set aside each say, by the reason the server names, one record and several. */
+const SET_ASIDE_WORDS: Readonly<Record<string, readonly [one: string, many: string]>> = {
+  other_session: ['names another session', 'name another session'],
+  no_record_id: ['carries no id Myco names records by', 'carry no id Myco names records by'],
+  unnamed_tool: ['names no tool', 'name no tool'],
+  outside_turn: ['falls outside any turn Myco read', 'fall outside any turn Myco read'],
+};
+
+/**
+ * One sentence saying how many conversation records of a transcript were read and not shown, and why: "214 records in
+ * this session’s transcript were read and not shown (they name another session)". Null when none were.
+ */
+export function setAsideSentence(counts: Readonly<Record<string, number>> | undefined, subagent: boolean): string | null {
+  const held = Object.entries(counts ?? {}).filter(([reason, n]) => n > 0 && SET_ASIDE_WORDS[reason] !== undefined);
+  if (held.length === 0) return null;
+  const total = held.reduce((sum, [, n]) => sum + n, 0);
+  const says = (reason: string, n: number) => SET_ASIDE_WORDS[reason]![n === 1 ? 0 : 1];
+  const why = held.length === 1 ? `${total === 1 ? 'it' : 'they'} ${says(held[0]![0], total)}`
+    : held.map(([reason, n]) => `${n.toLocaleString()} ${says(reason, n)}`).join('; ');
+  return `${count(total, 'record')} in this ${subagent ? 'sub-agent’s' : 'session’s'} transcript ${total === 1 ? 'was' : 'were'} read and not shown (${why}).`;
+}

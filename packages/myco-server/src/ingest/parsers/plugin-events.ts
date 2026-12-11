@@ -102,7 +102,8 @@ export function pluginEventsParser(options: {
         return str(line.promptId) ?? (submission === undefined ? promptId : submissions[submission]);
       };
 
-      for (const { value, offset, undatedAt } of input.lines as readonly ParsedLine[]) {
+      for (const parsed of input.lines as readonly ParsedLine[]) {
+        const { value, offset, undatedAt } = parsed;
         const line = value as PluginLine;
         if (line.v !== undefined && line.v !== PLUGIN_TRANSCRIPT_FORMAT) {
           throw new UnknownPluginFormat(`${agent} transcript line at ${offset} declares format ${String(line.v)}`);
@@ -157,7 +158,10 @@ export function pluginEventsParser(options: {
 
         if (type === 'tool') {
           const name = str(line.name);
-          if (name === undefined) continue;
+          if (name === undefined) {
+            input.onSetAside?.(parsed, 'unnamed_tool');
+            continue;
+          }
           const source = recordSource(input, agent, { kind: 'tool-call', record: value, role: 'call' });
           const failed = toolResultFailed({ declaration: toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, agent), record: value, result: line });
           const output = typeof line.output === 'string' ? line.output.slice(0, input.view ? undefined : TOOL_OUTPUT_PREVIEW_CHARS) : undefined;
