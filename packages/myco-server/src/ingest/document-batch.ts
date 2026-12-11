@@ -432,7 +432,6 @@ export class DocumentBatch {
         const afterContribution = toolContribution(placed.record);
         const calls = afterContribution.calls - beforeContribution.calls;
         this.counts.tool_calls += calls;
-        this.counts.failed_tools += afterContribution.failed - beforeContribution.failed;
         this.counts.myco_calls += Number(afterContribution.details && recordMycoFields(placed.record).tool !== null)
           - Number(beforeContribution.details && prior !== null && recordMycoFields(prior).tool !== null);
         if (afterContribution.details && typeof placed.record.myco_tool === 'string') this.mycoCalls.set(record.id, { ...placed.record, harness });
@@ -496,7 +495,7 @@ export class DocumentBatch {
   async settledTurns(): Promise<Record<string, unknown>[]> {
     const settled: Record<string, unknown>[] = [];
     const owners = [...this.writer.touched].filter(owner => owner !== SESSION_OWNER);
-    const priors = new Map<string, { tool_state: string | null; tool_revision: number }>();
+    const priors = new Map<string, Awaited<ReturnType<typeof priorToolStates>>[number]>();
     for (const page of jsonPages(owners)) {
       const rows = await priorToolStates(this.db, this.key, JSON.stringify(page));
       for (const row of rows) priors.set(row.prompt_id, row);
@@ -511,18 +510,23 @@ export class DocumentBatch {
       const { pages, complete } = await this.writer.turnPages(owner);
       const records = pages.flatMap((page) => page.records);
       const prior = priors.get(owner);
+      const toolChanges = this.toolChanges.filter(change => change.owner === owner);
       let state: ToolState | null = prior?.tool_state ? parseToolState(prior.tool_state) : null;
       const reset = state === null;
       if (state !== null) {
-        for (const change of this.toolChanges.filter(change => change.owner === owner)) {
+        state.failed = prior!.failed_tools;
+        for (const change of toolChanges) {
           const held = calls[change.record.id];
           if (held !== undefined) Object.defineProperty(state.calls, change.record.id, { value: held, enumerable: true, configurable: true, writable: true });
           if (change.held !== null) adjustToolState(state, change.held, change.harness, -1);
           adjustToolState(state, change.record, change.harness, 1);
         }
+        // A record stored before failures followed the tool's own report can be replaced without a held failure to
+        // remove. The count stops at zero; capture never fails over it, and the session moves by what the turn stored.
+        if (state.failed < 0) state.failed = 0;
       } else if (complete && records.every(record => record.k !== 'tool' || record.bodies?.input === undefined || Object.hasOwn(record, 'harness'))) {
         state = emptyToolState();
-        const harness = this.toolChanges.find(change => change.owner === owner)?.harness ?? null;
+        const harness = toolChanges[0]?.harness ?? null;
         for (const record of records) adjustToolState(state, record, harness, 1);
       }
       const statistics = { expected_revision: prior?.tool_revision ?? 0, ...(state === null ? {} : {
@@ -538,7 +542,7 @@ export class DocumentBatch {
       let bytes = records.reduce((sum, record) => sum + sourceBytes(record), 0);
       const changes: [string | null, string][] = [];
       let deltaBytes = 0;
-      for (const change of this.toolChanges.filter(change => change.owner === owner)) {
+      for (const change of toolChanges) {
         const before = change.held === null ? null : await contentContribution(change.held);
         const after = await contentContribution(change.record);
         if (before !== after) changes.push([before, after]);
@@ -550,7 +554,7 @@ export class DocumentBatch {
       else if (fingerprint?.hash && fingerprint.bytes !== null) hash = await contentFingerprint({ previous: fingerprint.hash, changes });
       else {
         const seen = new Set(records.map(record => record.id));
-        const material = [...records, ...this.toolChanges.filter(change => change.owner === owner && !seen.has(change.record.id)).map(change => change.record)];
+        const material = [...records, ...toolChanges.filter(change => !seen.has(change.record.id)).map(change => change.record)];
         hash = await contentFingerprint(await Promise.all(material.map(contentContribution)));
       }
       if (!complete && fingerprint?.bytes != null) bytes = fingerprint.bytes + deltaBytes;
@@ -563,6 +567,8 @@ export class DocumentBatch {
         input_hash: hash, source_bytes: complete || fingerprint?.bytes != null ? bytes : null, input_chars: trimmed.text.length,
       });
     }
+    this.counts.failed_tools = settled.reduce((delta, turn) => typeof turn.failed_tools === 'number'
+      ? delta + turn.failed_tools - (priors.get(String(turn.id))?.failed_tools ?? 0) : delta, 0);
     return settled;
   }
 

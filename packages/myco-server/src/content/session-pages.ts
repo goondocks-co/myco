@@ -1,4 +1,4 @@
-import { recordMycoFields } from './tool-rollup.js';
+import { recordMycoFields, reportedToolFailure } from './tool-rollup.js';
 import { promptEnvelope } from '@goondocks/myco-shared/capture-rules';
 /**
  * Request-time reads of a session's live document. Every read names the pages or chunks it wants through bounded
@@ -164,6 +164,7 @@ export function toolCallRow(record: DocRecord, at: PageLocator) {
     inputTruncated: (input?.truncated ?? false) || record.bodies?.input !== undefined, inputBlobKey: record.bodies?.input?.digest ?? null,
     outputPreview: str(record.output_preview), outputBlobKey: null, success: record.success !== 0, errorMessage: str(record.error_message),
     resultReason: str(record.result_reason),
+    outcome: reportedToolFailure(record) ? 'failed' as const : record.success === 0 ? 'no_result' as const : 'succeeded' as const,
     durationMs: typeof record.duration_ms === 'number' ? record.duration_ms : null,
     filesAffected: files.length === 0 ? null : JSON.stringify(files), createdAt: record.created_at, orderedAt: record.created_at,
     locator: locatorOf(at),

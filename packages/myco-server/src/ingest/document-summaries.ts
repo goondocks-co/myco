@@ -41,7 +41,7 @@ export async function catchUpSummaries(env: Pick<ServerEnv, 'db' | 'blobs'>, lim
 
     const pages = decoded.slice(doc.rollup_page, doc.rollup_page + SUMMARY_PAGES);
     const held = pages.length === 0 ? [] : await rollupHeldPages(db, key, JSON.stringify(pages.map(page => ({ owner: page.owner, page: page.page }))), row!.chunk_no);
-    const builds = new Map<string, Build & { lastPage: number }>();
+    const builds = new Map<string, Build & { lastPage: number; heldFailures: number }>();
     const edited: string[] = [];
     const statistics = new Map<string, StatisticsChange>();
     let capped = false;
@@ -53,10 +53,10 @@ export async function catchUpSummaries(env: Pick<ServerEnv, 'db' | 'blobs'>, lim
       const prior = held.find(held => held.owner === page.owner && held.page === page.page);
       if (prior === undefined) { pageAt += 1; recordAt = 0; continue; }
       let build = builds.get(page.owner);
-      if (page.owner !== SESSION_OWNER && prior.tool_state === null && build === undefined) {
+      if (page.owner !== SESSION_OWNER && prior.failed_tools !== null && prior.tool_state === null && build === undefined) {
         const saved = prior.rollup_build === null ? null : JSON.parse(prior.rollup_build) as Build;
         const state = Object.assign(emptyToolState(), saved?.epoch === doc.rollup_epoch ? saved.state : {});
-        build = { epoch: doc.rollup_epoch, pages: saved?.epoch === doc.rollup_epoch ? saved.pages : 0, state, lastPage: prior.last_page };
+        build = { epoch: doc.rollup_epoch, pages: saved?.epoch === doc.rollup_epoch ? saved.pages : 0, state, lastPage: prior.last_page, heldFailures: prior.failed_tools };
         builds.set(page.owner, build);
         const reset = saved?.epoch !== doc.rollup_epoch;
         statistics.set(page.owner, { id: page.owner, state: build.state, reset });
@@ -104,8 +104,10 @@ export async function catchUpSummaries(env: Pick<ServerEnv, 'db' | 'blobs'>, lim
       if (build !== undefined) build.pages += 1;
       pageAt += 1; recordAt = 0;
     }
+    let failedDelta = 0;
     const updates = [...builds].map(([id, build]) => {
       const complete = build.pages === build.lastPage + 1;
+      if (complete) failedDelta += build.state.failed - build.heldFailures;
       const scalar = scalarToolState(build.state);
       return { id, build: complete ? null : JSON.stringify({ epoch: build.epoch, pages: build.pages, state: parseToolState(scalar) }),
         ...(complete ? { state: scalar, failed: build.state.failed, myco: build.state.mycoCalls } : {}) };
@@ -123,7 +125,7 @@ export async function catchUpSummaries(env: Pick<ServerEnv, 'db' | 'blobs'>, lim
       ...jsonPages(paths.filter(path => changedPaths.has(path.path))).map(page => savePathBuildWrite(key, JSON.stringify(page))),
       ...(finished ? finishPathsWrites(key) : []),
       advanceRollupWrite(key, { after: finished ? null : completeChunk ? row!.chunk_no : doc.rollup_after, page: completeChunk ? 0 : pageAt,
-        record: completeChunk ? 0 : recordAt, pathsBuild: finished ? null : '1', mycoBuild: finished ? 0 : mycoCalls, finished, mycoCalls, capped, now }),
+        record: completeChunk ? 0 : recordAt, pathsBuild: finished ? null : '1', mycoBuild: finished ? 0 : mycoCalls, finished, mycoCalls, failedDelta, capped, now }),
     );
     changed += updates.length;
     } catch (error) { await deferDocumentReadFailure(env.db, doc, error, now); }

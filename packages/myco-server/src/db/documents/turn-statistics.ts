@@ -30,7 +30,7 @@ const upsertEntries = write<Keyed>({ name: 'turnStatistics.upsertEntries', sql:
         json_extract(value,'$.n'),json_extract(value,'$.failed'),json_extract(value,'$.at'),json_extract(value,'$.text') FROM json_each(?4) WHERE true
       ON CONFLICT(project_id,session_id,generation,owner,kind,name) DO UPDATE SET
         n=CASE WHEN excluded.kind IN ('call','error') THEN excluded.n ELSE n+excluded.n END,
-        failed=failed+excluded.failed,at=excluded.at,text=excluded.text` });
+        failed=MAX(0,failed+excluded.failed),at=excluded.at,text=excluded.text` });
 const dropEmptyEntries = write<Keyed>({ name: 'turnStatistics.dropEmptyEntries', sql:
   `DELETE FROM session_turn_entries WHERE project_id=?1 AND session_id=?2 AND generation=?3 AND (owner,kind,name) IN
       (SELECT json_extract(value,'$.owner'),json_extract(value,'$.kind'),json_extract(value,'$.name') FROM json_each(?4)) AND n<=0` });

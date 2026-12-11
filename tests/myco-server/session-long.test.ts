@@ -64,8 +64,8 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     };
     const list = () => get<{ rows: CatalogTurnRow[] }>('/turns');
     const wide = (await list()).rows[0]!;
-    expect(wide, target).toMatchObject({ toolCallCount: 161, failedTools: 3, mycoCalls: 2, headline: null,
-      toolRollup: { filesEdited: 1, firstError: 'tool call has no result in the transcript', myco: [{ name: 'myco_spores:save', count: 2, failed: 1 }] } });
+    expect(wide, target).toMatchObject({ toolCallCount: 161, failedTools: 1, mycoCalls: 2, headline: null,
+      toolRollup: { filesEdited: 1, firstError: 'command failed', myco: [{ name: 'myco_spores:save', count: 2, failed: 0 }] } });
     expect(wide.toolRollup!.tools.length, target).toBe(9);
     expect(wide.toolRollup!.tools.reduce((n, row) => n + row.count, 0), target).toBe(161);
     expect((await db.prepare(`SELECT page FROM session_pages WHERE owner=? ORDER BY page DESC LIMIT 1`).bind(first).first<{ page: number }>())!.page, target).toBeGreaterThan(4);
@@ -73,7 +73,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     const detail = await get<DocumentTurnDetail>('/turns/' + first);
     expect(detail.toolCounts.total, target).toBe(161);
     expect(detail.toolCounts.shown, target).toBeLessThan(161);
-    expect(detail.tools, target).toMatchObject({ total: 161, failed: 3, complete: false, files: ['edited.ts'], filesNamed: 3 });
+    expect(detail.tools, target).toMatchObject({ total: 161, failed: 1, complete: false, files: ['edited.ts'], filesNamed: 3 });
     expect(detail.responses.map(reply => reply.text), target).toEqual(['closing reply past the head pages']);
     for (const filter of ['failed', 'myco']) expect((await get<{ rows: CatalogTurnRow[] }>('/turns?filter=' + filter)).rows.map(r => r.promptId), target).toEqual([first]);
     const middle = (await list()).rows.find(row => row.preview === 'middle')!;
@@ -103,7 +103,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     const edited = await get<{ files: unknown[]; shellEditsUnseen: boolean }>('/files?kind=edited');
     expect(edited, target).toMatchObject({ files: [{ path: 'edited.ts', calls: 1, edits: 1, lastTurn: first }], shellEditsUnseen: true });
     expect(await get('/files?kind=read'), target).toMatchObject({ files: [{ path: 'late-read.ts', calls: 1, edits: 0, lastTurn: first }, { path: 'read.ts', calls: 1, edits: 0, lastTurn: first }] });
-    expect(await get(''), target).toMatchObject({ filesEdited: 1, observedFilesEdited: 1, fileEdits: { state: 'unknown', observed: 1 }, reportedErrors: 1, counts: { failedTools: 3, userPrompts: 3, mycoCalls: 2 } });
+    expect(await get(''), target).toMatchObject({ filesEdited: 1, observedFilesEdited: 1, fileEdits: { state: 'unknown', observed: 1 }, counts: { failedTools: 1, userPrompts: 3, mycoCalls: 2 } });
     expect(await get('/activity'), target).toEqual({ rows: [], cursor: null });
     const card = { ...NONE_CARD('mechanical'), done: 'Ran the build.\nOutcome: quoted inside Done', files: ['src/a, b.ts'], outcome: 'Completed the change', decisions: [{ decision: 'ship', reason: 'ready' }] };
     const current = await db.prepare(`SELECT changes FROM turn_cards WHERE turn_key=?`).bind(first).first<{ changes: number }>();
@@ -128,17 +128,17 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
       envelope({ eventId: uuid(903), sessionId: 'long', kind: 'tool.use', createdAt: now + 2,
         payload: { toolCallId: pending, promptId: first, toolName: 'mcp__myco__myco_spores', input: { op: 'save' }, success: true } }), env)).persisted, target).toBe(true);
     await publishDocuments(env, now + 1_800_002, limits());
-    expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 161, failedTools: 2, mycoCalls: 2,
+    expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 161, failedTools: 1, mycoCalls: 2,
       toolRollup: { myco: [{ name: 'myco_spores:save', count: 2, failed: 0 }] } });
     const rollup = (await list()).rows[0]!.toolRollup;
     await db.prepare('UPDATE turn_cards SET headline=NULL,marks=NULL WHERE project_id=? AND session_id=? AND turn_key=?').bind('project', 'long', first).run();
     await db.prepare(`DELETE FROM session_edit_paths WHERE session_id='long'`).run();
     await db.prepare(`UPDATE session_prompts SET tool_state=NULL,tool_rollup=NULL,rollup_build=NULL,failed_tools=0,myco_calls=0 WHERE session_id='long'`).run();
-    await db.prepare(`UPDATE session_documents SET rollup_after=-1,rollup_page=0,myco_build=0,myco_calls=0 WHERE session_id='long'`).run();
-    expect(await get(''), target).toMatchObject({ visibility: { reportedErrors: 'not_visible', nestedToolCalls: 'not_visible' } });
+    await db.prepare(`UPDATE session_documents SET rollup_after=-1,rollup_page=0,myco_build=0,myco_calls=0,failed_tools=0 WHERE session_id='long'`).run();
+    expect(await get(''), target).toMatchObject({ toolEvidenceReady: false, visibility: { nestedToolCalls: 'not_visible' } });
     for (let pass = 0; pass < 10; pass += 1) if (!(await locatePrompts(env, limits())).more) break;
-    expect((await list()).rows[0], target).toMatchObject({ toolRollup: rollup, failedTools: 2, mycoCalls: 2, headline: 'Completed the change' });
-    expect(await get(''), target).toMatchObject({ counts: { mycoCalls: 2 } });
+    expect((await list()).rows[0], target).toMatchObject({ toolRollup: rollup, failedTools: 1, mycoCalls: 2, headline: 'Completed the change' });
+    expect(await get(''), target).toMatchObject({ counts: { mycoCalls: 2, failedTools: 1 } });
     for (const path of ['/turns?filter=bad', '/files?kind=bad', '/activity?type=failure', '/activity?tool=Bash']) {
       expect((await worker.fetch(await asOwner(db, base + path), bindings)).status, target).toBe(400);
     }
@@ -154,7 +154,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
         envelope({ eventId: uuid(8550 + index), sessionId: 'long', kind: 'tool.use', createdAt: now + 3,
           payload: { toolCallId: uuid(8560 + index), promptId: first, toolName: 'Read', input: {}, success: true } }), env);
       await publishDocuments(env, now + 1_800_020, limits());
-      expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 162 + index, failedTools: 2, mycoCalls: 2 });
+      expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 162 + index, failedTools: 1, mycoCalls: 2 });
     }
     await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
       envelope({ eventId: uuid(8600), sessionId: 'long', kind: 'tool.failure', createdAt: now + 4,
@@ -198,7 +198,7 @@ test('summary catch-up resumes on the publisher budget and preserves cards in ba
       FROM session_chunks c WHERE project_id='project' AND session_id='old' AND kind='page' ORDER BY chunk_no LIMIT 1`).first<ChunkRow>())!;
     const decoded = await readPageChunk(env, chunk);
     for (const page of decoded.pages) for (const record of page.records) if (record.k === 'tool') {
-      delete record.files_affected; delete record.harness; record.myco_tool = null; record.myco_op = null;
+      delete record.files_affected; delete record.harness; delete record.result_reason; record.myco_tool = null; record.myco_op = null;
     }
     const bytes = new Uint8Array(await encodePageChunk(decoded)), key = await sha256HexOf(bytes);
     const token = (await db.prepare(`SELECT created_by_token_id FROM sessions WHERE session_id='old'`).first<{created_by_token_id:string}>())!.created_by_token_id;
@@ -279,7 +279,7 @@ test('a growing 9000-call turn keeps bounded values', async () => {
     for (let wake = 0; wake < 30; wake += 1) if (!(await publishDocuments(huge, now + 2_000_000 + wake * 3_600_000, limits())).more) break;
     const turn = (await db.prepare("SELECT prompt_id,tools,failed_tools,length(tool_state) bytes FROM session_prompts WHERE session_id='huge' ORDER BY tools DESC LIMIT 1")
       .first<{ prompt_id: string; tools: number; failed_tools: number; bytes: number }>())!;
-    expect(turn, target).toMatchObject({ tools: 9000, failed_tools: 9000 });
+    expect(turn, target).toMatchObject({ tools: 9000, failed_tools: 0 });
     expect(turn.bytes, target).toBeLessThan(256);
     const token = (await db.prepare("SELECT created_by_token_id id FROM sessions WHERE session_id='huge'").first<{ id: string }>())!.id;
     await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token, bodyBytes: 1, now },
@@ -287,7 +287,7 @@ test('a growing 9000-call turn keeps bounded values', async () => {
         payload: { toolCallId: uuid(8101), promptId: turn.prompt_id, toolName: 'Bash', input: {}, success: true } }), huge);
     await publishDocuments(huge, now + 9_000_000_000, limits());
     expect(await db.prepare('SELECT tools,failed_tools,files_named FROM session_prompts WHERE prompt_id=?').bind(turn.prompt_id).first(), target)
-      .toEqual({ tools: 9001, failed_tools: 9000, files_named: 9000 });
+      .toEqual({ tools: 9001, failed_tools: 0, files_named: 9000 });
   });
 }, 180_000);
 

@@ -107,6 +107,7 @@ export interface ToolCallRow {
   outputPreview: string | null;
   outputBlobKey: string | null;
   success: boolean;
+  outcome: 'failed' | 'no_result' | 'succeeded';
   errorMessage: string | null;
   durationMs: number | null;
   filesAffected: string | null;
@@ -757,7 +758,6 @@ export interface ToolSummary {
   evidenceReady?: boolean;
   nested?: number;
   scripts?: number;
-  reportedErrors?: number;
   /** False when the turn has pages the summary did not read: its counts then cover only the start of the turn. */
   complete: boolean;
   total: number;

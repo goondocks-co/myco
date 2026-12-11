@@ -5,7 +5,7 @@ import { liveGenerationSql } from './live-generation.js';
 import { ROLLUP_TOOLS, SESSION_OWNER } from '../document-tables.js';
 
 export interface DocumentCountersRow {
-  turns: number; user_turns: number; person_entries: number; nested_tools: number; reported_errors: number; tool_evidence_ready: number;
+  turns: number; user_turns: number; person_entries: number; nested_tools: number; tool_evidence_ready: number;
   prompts: number; instruction_prompts: number; replies: number; tool_calls: number; failed_tools: number; files_edited: number; myco_calls: number; plans: number;
   last_record_at: number | null; first_prompt: string | null; attachments: number;
   script_calls: number; unplaced_tool_calls: number; tools_by_name: string;
@@ -13,10 +13,10 @@ export interface DocumentCountersRow {
 
 const counters = read<[project: string, session: string], DocumentCountersRow>({ name: 'documentCatalog.counters', sql:
   `WITH totals AS (SELECT COUNT(*) AS turns,COALESCE(SUM(${turnOriginSql('p')}='user'),0) AS user_turns, COALESCE(SUM(tools),0) AS placed_tools,
-      COALESCE(SUM(json_extract(tool_state,'$.nested')),0) AS nested_tools,COALESCE(SUM(json_extract(tool_state,'$.reportedErrors')),0) AS reported_errors,
+      COALESCE(SUM(json_extract(tool_state,'$.nested')),0) AS nested_tools,
       COALESCE(MIN(json_extract(tool_state,'$.evidenceReady') IS 1),1) AS tool_evidence_ready FROM session_prompts p
       WHERE project_id=?1 AND session_id=?2 AND generation=${liveGenerationSql('?1', '?2')} AND turn_key=prompt_id)
-    SELECT prompts, user_prompts AS instruction_prompts, replies, tool_calls, failed_tools, files_edited, myco_calls, plans, last_record_at, first_prompt,totals.turns,totals.user_turns,totals.nested_tools,totals.reported_errors,totals.tool_evidence_ready,
+    SELECT prompts, user_prompts AS instruction_prompts, replies, tool_calls, failed_tools, files_edited, myco_calls, plans, last_record_at, first_prompt,totals.turns,totals.user_turns,totals.nested_tools,totals.tool_evidence_ready,
       tool_calls-totals.placed_tools AS unplaced_tool_calls, COALESCE(script.n,0) AS script_calls,
       CASE WHEN script.n>0 THEN (SELECT json_group_array(json_object('toolName',name,'count',n)) FROM (
         SELECT name,n FROM session_turn_entries e INDEXED BY idx_session_turn_entries_count

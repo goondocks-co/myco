@@ -17,7 +17,7 @@ export function toolContribution(record: DocRecord | null) {
   const details = record?.k === 'tool' && !script;
   const counted = details && (!nested || record.tool_role === 'script-child');
   return {
-    details, calls: Number(counted), failed: Number(counted && record.success === 0),
+    details, calls: Number(counted), failed: Number(counted && reportedToolFailure(record)),
     nested: Number(nested), scripts: Number(script),
   };
 }
@@ -42,14 +42,13 @@ export interface ToolState {
   evidenceReady: boolean;
   nested: number;
   scripts: number;
-  reportedErrors: number;
   total: number;
   failed: number;
   mycoCalls: number;
   last: number | null;
 }
 
-export const emptyToolState = (): ToolState => ({ calls: {}, removedErrors: [], tools: [], myco: [], files: [], named: [], errors: [], evidenceReady: true, nested: 0, scripts: 0, reportedErrors: 0, total: 0, failed: 0, mycoCalls: 0, last: null });
+export const emptyToolState = (): ToolState => ({ calls: {}, removedErrors: [], tools: [], myco: [], files: [], named: [], errors: [], evidenceReady: true, nested: 0, scripts: 0, total: 0, failed: 0, mycoCalls: 0, last: null });
 
 export function recordMycoFields(record: DocRecord) {
   let input: unknown = record.input;
@@ -110,8 +109,6 @@ export function adjustToolState(state: ToolState, record: DocRecord, harness: st
     if (count === 0) map.delete(name); else map.set(name, count);
     return [...map];
   };
-  const failed = Number(record.success === 0);
-  state.reportedErrors += sign * Number(reportedToolFailure(record));
   if (contribution.calls > 0) state.tools = counts(state.tools, call.name);
   for (const path of call.named) state.named = counts(state.named, path);
   for (const path of call.files) state.files = counts(state.files, path);
@@ -120,14 +117,14 @@ export function adjustToolState(state: ToolState, record: DocRecord, harness: st
     const map = new Map(state.myco.map(([key, count, errors]) => [key, [count, errors]] as const));
     const held = map.get(name) ?? [0, 0];
     const count = held[0]! + sign;
-    const failures = held[1]! + sign * failed;
+    const failures = held[1]! + sign * contribution.failed;
     if (count === 0 && failures === 0) map.delete(name); else map.set(name, [count, failures]);
     state.myco = [...map].map(([key, [calls, errors]]) => [key, calls!, errors!]);
     state.mycoCalls += sign;
   }
   state.removedErrors.push(record.id);
   state.errors = state.errors.filter(([id]) => id !== record.id);
-  if (failed && sign === 1) state.errors.push([record.id, record.created_at, String(record.error_message ?? record.result_reason ?? 'Tool call did not succeed').slice(0, ERROR_EXCERPT_CHARS)]);
+  if (contribution.failed && sign === 1) state.errors.push([record.id, record.created_at, String(record.error_message ?? 'Tool call failed').slice(0, ERROR_EXCERPT_CHARS)]);
 }
 
 /** Only declared paths and missing Myco operations can gain information from a spilled input. */
@@ -141,11 +138,12 @@ export function needsToolInput(record: DocRecord, harness: string | null): boole
 /** The persisted accumulator contains scalars; keyed rows retain distinct contributions. */
 export function scalarToolState(state: ToolState): string {
   return JSON.stringify({ evidenceReady: state.evidenceReady, total: state.total, failed: state.failed, mycoCalls: state.mycoCalls, nested: state.nested,
-    ...(state.scripts === 0 ? {} : { scripts: state.scripts }), reportedErrors: state.reportedErrors, last: state.last });
+    ...(state.scripts === 0 ? {} : { scripts: state.scripts }), last: state.last });
 }
 export function parseToolState(text: string): ToolState {
-  const held = JSON.parse(text) as Pick<ToolState, 'total' | 'failed' | 'mycoCalls' | 'nested' | 'reportedErrors' | 'last'> & { evidenceReady?: boolean; scripts?: number };
-  return { ...emptyToolState(), ...held, evidenceReady: held.evidenceReady === true };
+  const { total, failed, mycoCalls, nested, last, evidenceReady, scripts = 0 } = JSON.parse(text) as Partial<ToolState>;
+  return { ...emptyToolState(), total: total ?? 0, failed: failed ?? 0, mycoCalls: mycoCalls ?? 0, nested: nested ?? 0,
+    last: last ?? null, evidenceReady: evidenceReady === true, scripts };
 }
 
 /** Session-wide tool breakdown deltas for harnesses that declare script calls. */

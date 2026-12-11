@@ -25,11 +25,10 @@ export function fileEditWords(edits: SessionEvidence['fileEdits'] | null | undef
   return unreportedWords(agent, 'file edits');
 }
 
-/** Tool calls that ran and reported an error or a non-zero exit, as the header and About both say it. */
-export function reportedErrorWords(answer: Pick<SessionEvidence, 'visibility'> & { reportedErrors?: number | null }, agent: string): string | null {
-  if (answer.reportedErrors == null || answer.visibility.reportedErrors === 'not_visible') {
-    // The agent reports them, but this session's turns were stored before Myco recorded them.
-    return answer.visibility.failedTools === 'recorded' ? 'Tool errors were not recorded for this session' : unreportedWords(agent, 'tool errors');
-  }
-  return answer.reportedErrors === 0 ? null : `${count(answer.reportedErrors, 'tool call')} ended with an error`;
+/** The failure count's label names the outcome evidence the stored turns carry. */
+export function failedToolWords(answer: SessionEvidence, agent: string) {
+  if (answer.visibility.failedTools !== 'recorded') return { label: unreportedWords(agent, UNREPORTED.failedTools) };
+  const value = answer.counts.failedTools;
+  const subject = value === 1 ? 'tool call' : 'tool calls';
+  return { value, label: `${subject} ${answer.toolEvidenceReady ? 'failed' : 'did not succeed'}` };
 }

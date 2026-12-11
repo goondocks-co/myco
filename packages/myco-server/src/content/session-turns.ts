@@ -24,7 +24,7 @@ import { promptLocator } from '../db/documents/prompt-locator.js';
 import { locatorRepairPending, TurnLocatorBuilding } from '../db/documents/locators.js';
 import { TOOL_EVIDENCE_VERSION, type DocRecord } from './document.js';
 import { SESSION_OWNER } from '../db/document-tables.js';
-import { editedFiles, toolFiles, reportedToolFailure, parseToolState, toolContribution, type ToolRollup, type ToolState } from './tool-rollup.js';
+import { editedFiles, toolFiles, parseToolState, toolContribution, type ToolRollup, type ToolState } from './tool-rollup.js';
 import { hookCollectionRows, hookRecordPages, HOOK_ROWS } from '../db/documents/turn-hooks.js';
 import { promptCatalogRow, sessionAgent } from '../db/documents/turn-catalog.js';
 import {
@@ -52,7 +52,6 @@ interface ToolSummary {
   total: number;
   nested: number;
   scripts: number;
-  reportedErrors: number;
   failed: number;
   byTool: ToolUsage[];
   failures: ToolCallWireRow[];
@@ -109,7 +108,6 @@ function toolSummary(tools: readonly Located[], complete: boolean, harness: stri
   let nested = 0;
   let scripts = 0;
   let total = 0;
-  let reportedErrors = 0;
   for (const { record, at } of tools) {
     const contribution = toolContribution(record);
     total += contribution.calls;
@@ -120,14 +118,13 @@ function toolSummary(tools: readonly Located[], complete: boolean, harness: stri
     const facts = Object.hasOwn(calls, record.id) ? calls[record.id] : undefined;
     for (const path of facts?.named ?? toolFiles(record, harness)) named.add(path);
     const row = toolCallRow(facts === undefined ? record : { ...record, tool_name: facts.name, myco_tool: facts.tool, myco_op: facts.op }, at);
-    reportedErrors += Number(reportedToolFailure(record));
     if (contribution.calls > 0) byTool.set(row.toolName, (byTool.get(row.toolName) ?? 0) + contribution.calls);
     if (contribution.failed > 0 && failures.length < SUMMARY_FAILURES) failures.push(row);
     if (row.mycoTool !== null) {
       const key = `${row.mycoTool}\u0000${row.mycoOp ?? ''}`;
       const held = myco.get(key) ?? { tool: row.mycoTool, op: row.mycoOp, count: 0, failed: 0 };
       held.count += 1;
-      if (record.success === 0) held.failed += 1;
+      held.failed += contribution.failed;
       myco.set(key, held);
     }
     for (const path of facts?.files ?? editedFiles(record, harness)) {
@@ -135,7 +132,7 @@ function toolSummary(tools: readonly Located[], complete: boolean, harness: stri
     }
   }
   return {
-    evidenceReady: prompt?.tool_evidence_version === TOOL_EVIDENCE_VERSION && tools.every(({ record }) => record.tool_evidence_version === TOOL_EVIDENCE_VERSION), complete, total, nested, scripts, reportedErrors, failed, failures, files: [...files], filesNamed: named.size, myco: [...myco.values()],
+    evidenceReady: prompt?.tool_evidence_version === TOOL_EVIDENCE_VERSION && tools.every(({ record }) => record.tool_evidence_version === TOOL_EVIDENCE_VERSION), complete, total, nested, scripts, failed, failures, files: [...files], filesNamed: named.size, myco: [...myco.values()],
     byTool: [...byTool].map(([toolName, count]) => ({ toolName, count })).sort((a, b) => b.count - a.count || (a.toolName < b.toolName ? -1 : 1)),
   };
 }
@@ -321,7 +318,9 @@ export async function documentTurnDetail(env: ContentStore, scope: ReadScope, se
     if (catalog !== null) body.cardCoverage = { sourceHash: catalog.card_input_hash, current: catalog.card_state === 'carded' && catalog.card_input_hash !== null && catalog.card_input_hash === catalog.live_input_hash, writtenAt: catalog.carded_at };
     if (catalog?.partial_reason != null) body.cardPartial = true;
     body.card = catalog?.fields ?? catalog?.card ?? null;
-    body.tools = rollup === null ? { ...shown, mycoActivity } : { ...shown, mycoActivity, evidenceReady: state?.evidenceReady ?? shown.evidenceReady, nested: state?.nested ?? shown.nested, scripts: state?.scripts ?? shown.scripts, reportedErrors: state?.reportedErrors ?? shown.reportedErrors, total: catalog!.tools, failed: catalog!.failed_tools,
+    const summary = { ...shown, mycoActivity, failed: catalog?.failed_tools ?? shown.failed };
+    body.tools = rollup === null ? summary : { ...summary, evidenceReady: state?.evidenceReady ?? shown.evidenceReady,
+      nested: state?.nested ?? shown.nested, scripts: state?.scripts ?? shown.scripts, total: catalog!.tools,
       filesNamed: catalog!.files_named, byTool: rollup.tools.map(row => ({ toolName: row.name, count: row.count })) };
   }
   return body;
@@ -403,7 +402,7 @@ export async function documentUnplacedRecords(env: ContentStore, scope: ReadScop
     const hint = record.k === 'prompt' ? (typeof record.parent_prompt_id === 'string' ? record.parent_prompt_id : null) : record.prompt_id;
     const label = record.k === 'tool' ? String(record.tool_name ?? 'Tool call') : record.k === 'reply' ? 'Reply'
       : record.k === 'plan' ? (typeof record.title === 'string' ? record.title : 'Plan') : 'Prompt';
-    return { key: `${record.k}:${record.id}`, kind: record.k, id: record.id, promptHint: hint, label, createdAt: record.created_at, failed: record.k === 'tool' && record.success === 0 };
+    return { key: `${record.k}:${record.id}`, kind: record.k, id: record.id, promptHint: hint, label, createdAt: record.created_at, failed: toolContribution(record).failed > 0 };
   });
   return { rows, cursor: read.more ? pageCursor(doc.generation, from + read.pages.length) : null };
 }

@@ -1,5 +1,5 @@
 import { ToolUsageLine } from './Usage';
-import { countEvidence, fileEditWords, reportedErrorWords } from './evidence';
+import { countEvidence, fileEditWords } from './evidence';
 import { Button, CopyButton, Disclosure, ErrorState, FactRow, FactsPanel, Link, LoadingState, ShowMore, SlideOver } from '../../design';
 import { releaseStateLabel, shortRef } from '../../components/release/release-labels';
 import { useMe } from '../../hooks/use-me';
@@ -97,7 +97,6 @@ function Facts({ answer, projectId, projectName, now, live }: { answer: SessionR
       <FactRow term={session.endedAt === null ? 'Time observed' : 'Wall time'}>{answer.metrics?.durationMs === null ? 'Not recorded' : formatElapsed(answer.metrics?.durationMs ?? Math.max(0, (session.endedAt ?? session.lastReceivedAt) - (session.startedAt ?? session.firstReceivedAt)))}</FactRow>
       <FactRow term="Tools">{answer.visibility.toolCalls === 'recorded' && (answer.metrics?.tools.length ?? 0) > 0 ? <ToolUsageLine tools={answer.metrics!.tools} /> : countEvidence(answer, 'toolCalls', 'tool call', undefined, agentName(session.agent))}</FactRow>
       <FactRow term="Files">{fileEditWords(answer.fileEdits, agentName(session.agent))}</FactRow>
-      <FactRow term="Errors">{reportedErrorWords(answer, agentName(session.agent)) ?? 'No tool call ended with an error'}</FactRow>
       {session.launchParentSessionId !== null && <FactRow term="Launch">Launched by another agent</FactRow>}
       {answer.metrics?.tokens != null && <FactRow term="Tokens">{answer.metrics.tokens.toLocaleString()}, its sub-agents included</FactRow>}
       <FactRow term="Size">{[count(answer.turns, 'turn'), count(answer.promptEntries, 'prompt entry', 'prompt entries'), countEvidence(answer, 'toolCalls', 'tool call', undefined, agentName(session.agent)), count(counts.responses, 'reply', 'replies')].join(' · ')}</FactRow>
