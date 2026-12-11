@@ -259,7 +259,7 @@ const sessionEnd = ({ ctx, e, p, spec }: Inputs): KindPlan => {
   return {
     identities: [],
     projections: [
-      settleSessionEnd({ project: ctx.projectId, session: e.sessionId, requestedAt, endedAt, actor: ctx.actor, gate: lifecycleGate(ctx, e) }),
+      ...settleSessionEnd({ project: ctx.projectId, session: e.sessionId, requestedAt, endedAt, actor: ctx.actor, gate: lifecycleGate(ctx, e) }),
       ...importedTitle(ctx, e, p),
       ...sessionCommit(ctx, e, p, 'session_end', endedAt),
     ],

@@ -63,6 +63,7 @@ export const UNTITLED_REASON_TEXT: Record<UntitledReason, string> = {
 export interface SessionResponse extends SessionEvidence {
   learningAgedOutAt?: number | null;
   session: SessionRow;
+  setAside?: Record<string, number>;
   /** Why the ended session has no title; null when it has one or is still open. */
   untitled?: UntitledReason | null;
   /** Its launch as its page states it: a launcher in another Project, which is never named, and whether its heading already reads "Launched by …". */
@@ -197,7 +198,7 @@ export interface TranscriptRecord {
   parseError: string | null;
   parseFailedAt: number | null;
   parseWarning?: { branch: string; offset: number };
-  /** The conversation records the server's reads of it set aside, by reason (`other_session`, `no_record_id`, `unnamed_tool`, `outside_turn`). */
+  /** The records this transcript's reads set aside, by reason. */
   setAside?: Record<string, number>;
   segments: TranscriptSegment[];
   segmentsCursor: string | null;

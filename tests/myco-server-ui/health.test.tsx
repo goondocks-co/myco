@@ -371,12 +371,14 @@ describe('Health', () => {
   it('words a transcript that stopped being read with its next step, and no raw id', async () => {
     server(routes({
       '/api/attention': () => Response.json({ items: [{ kind: 'transcripts_stopped', tone: 'warn', projectId: MYCO, transcripts: 2, latestAt: NOW,
-        reasons: { parse: 2 }, latestDiagnostic: { branch: 'no_progress', offset: 12345, lineKind: 'tool_result' } }], unavailable: [] }),
+        reasons: { parse: 2 }, latestDiagnostic: { branch: 'malformed_lines', subreason: 'incomplete_tail', offset: 12345, lineKind: 'unknown' } },
+      { kind: 'records_set_aside', tone: 'warn', sessions: 1, invalidJsonRecords: 2, newest: [{ projectId: MYCO, sessionId: 'fixture', title: 'Repair the shelf' }] }], unavailable: [] }),
     }));
     mount();
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });
     const item = (await within(needsYou).findByText('2 transcripts couldn’t be read')).closest('li')!;
-    expect(item.textContent).toContain('Reading could not move past a record (tool result).');
+    expect(item.textContent).toContain('The session ended with an incomplete transcript record.');
+    expect(needsYou.textContent).toContain('Myco skipped 2 malformed records.');
     expect(item.textContent).toContain('Update Myco');
     expect(item.textContent).not.toContain('12345');
     expect(rawIdsIn(item)).toEqual([]);

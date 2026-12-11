@@ -60,12 +60,12 @@ describe('splitCompleteLines', () => {
   it('skips a blank line and a JSON scalar without counting either as malformed', () => {
     const result = splitCompleteLines(bytes('\n' + line({ a: 1 }) + '3\n' + '"x"\n'), 0);
     expect(result.lines.map((l) => l.value)).toEqual([{ a: 1 }]);
-    expect(result.malformed).toBe(0);
+    expect(result.malformedOffsets).toEqual([]);
   });
 
   it('reports a line that is not JSON so the caller can stop the transcript loudly', () => {
     const result = splitCompleteLines(bytes(line({ a: 1 }) + 'not json at all\n' + line({ b: 2 })), 0);
-    expect(result.malformed).toBe(1);
+    expect(result.malformedOffsets).toEqual([bytes(line({ a: 1 })).length]);
     expect(result.lines.map((l) => l.value)).toEqual([{ a: 1 }, { b: 2 }]);
   });
 

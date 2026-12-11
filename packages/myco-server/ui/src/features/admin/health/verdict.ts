@@ -19,7 +19,7 @@ import type { StatusResponse } from '../../../lib/api';
 import type { AgentPayersAnswer } from '../../../hooks/use-fleet';
 import type { WorkNowAnswer } from '../../now/wire';
 import type { AttentionAnswer, AttentionItem, AttentionKind } from '../../today/wire';
-import { attentionWords, MYCO_MEMBER_ID, setAsideSessionPath } from '../../today/words';
+import { attentionWords, MYCO_MEMBER_ID, setAsideMalformedWords, setAsideSessionPath } from '../../today/words';
 import { cleanSessionText, UNTITLED_SESSION_LABEL } from '../../../lib/session-text';
 import { SERVER_READS, serverItemWords, type ServerItem, type ServerReadName } from '../../today/server-items';
 import { kindOf } from '../../work/words';
@@ -121,7 +121,10 @@ function attentionFacts(key: LineKey, { attention, server, now, projectName }: H
     ...items.map((item: AttentionItem) => {
       const words = attentionWords(item, now, projectName);
       if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
-      if (item.kind === 'records_set_aside') return { ...fact('attention', NEEDS_A_LOOK, `${words.title}.`), links: setAsideLinks(item) };
+      if (item.kind === 'records_set_aside') return {
+        ...fact('attention', NEEDS_A_LOOK, `${words.title}. ${setAsideMalformedWords(item.invalidJsonRecords)}`.trimEnd()),
+        links: setAsideLinks(item),
+      };
       return fact('attention', NEEDS_A_LOOK, `${words.title}.`);
     }),
     ...(unread.length === 0 ? [] : [fact('unknown', 'Couldn’t check', 'Not every check on it could be read.')]),

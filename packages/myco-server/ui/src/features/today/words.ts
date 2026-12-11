@@ -294,7 +294,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       const one = item.sessions === 1;
       return {
         title: setAsideTitle(item.sessions),
-        detail: `Myco read ${one ? 'its transcript' : 'their transcripts'} and did not show some conversation records in full, so ${one ? 'it' : 'they'} may be missing turns. The member who captured ${one ? 'it' : 'each one'} sees how many and why in its raw data.`,
+        detail: `${setAsideMalformedWords(item.invalidJsonRecords)}Open ${one ? 'the session' : 'a session'} to see how many records were set aside and why.`,
         action: newest === undefined ? null : { label: one ? 'Open the session' : 'Open the latest', to: setAsideSessionPath(newest) },
       };
     }
@@ -486,7 +486,11 @@ export function setAsideTitle(sessions: number): string {
   return `${count(sessions, 'session')} with a transcript read in the last 7 days ${sessions === 1 ? 'has' : 'have'} records read and not shown in full`;
 }
 
-/** A session's page: any administrator can open it, while its raw data, which counts the records, is the uploader's. */
+export function setAsideMalformedWords(records: number): string {
+  return records > 0 ? `Myco skipped ${count(records, 'malformed record')}. ` : '';
+}
+
+/** The session page that shows the publication counts. */
 export function setAsideSessionPath(session: { projectId: string; sessionId: string }): string {
   return projectPath(session.projectId, `/sessions/${encodeURIComponent(session.sessionId)}`);
 }
@@ -514,7 +518,9 @@ export function transcriptStopWords(item: Extract<AttentionItem, { kind: 'transc
     prompt: 'prompt', response: 'reply', 'tool.use': 'tool call', 'tool.failure': 'failed tool call', 'plan.snapshot': 'plan',
   };
   const kind = kinds[diagnostic.lineKind];
-  return `${causes[diagnostic.branch] ?? 'The transcript could not be read'}${kind === undefined ? '' : ` (${kind})`}. The stored transcript is kept. ${nextStep}`;
+  const cause = diagnostic.subreason === 'incomplete_tail' ? 'The session ended with an incomplete transcript record'
+    : causes[diagnostic.branch] ?? 'The transcript could not be read';
+  return `${cause}${kind === undefined ? '' : ` (${kind})`}. The stored transcript is kept. ${nextStep}`;
 }
 
 /** The same repository requirement in Needs you and Get started. */

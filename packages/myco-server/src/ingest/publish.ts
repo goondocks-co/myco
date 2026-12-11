@@ -53,7 +53,7 @@ import { recordDocumentPublishFailure } from '../core/attention-state.js';
 import { settleCards } from './card-settle.js';
 import { locatePrompts } from './document-locators.js';
 import {
-  parseOnce, terminalRule, TRANSCRIPT_IDLE_MS, TRANSCRIPT_PARSE_SEGMENTS_PER_READ, type ParsePersistence, type ParseTarget, type PassLimits,
+  parseOnce, terminalRule, transcriptEndDue, TRANSCRIPT_IDLE_MS, TRANSCRIPT_PARSE_SEGMENTS_PER_READ, type ParsePersistence, type ParseTarget, type PassLimits,
 } from './parse.js';
 import { promptOwners, type ParserState } from './parsers/index.js';
 import { admittedDocumentEvent, sourceReceipts, RecordRefused, type PublicationRefusal } from './document-admission.js';
@@ -356,7 +356,20 @@ class SessionPublication {
 
   private async publishTranscript(publication: Publication): Promise<void> {
     const t = publication.transcript;
-    if (publication.state === 'failed' || (publication.state === 'awaiting' && t.size <= (publication.awaitedSize ?? -1))) return;
+    const endDue = transcriptEndDue(this.doc.ended_at, t.last_received_at);
+    if (publication.state === 'failed') {
+      if (publication.diagnostic?.subreason !== 'incomplete_tail'
+        || (endDue !== null && t.size <= (publication.awaitedSize ?? t.size))) return;
+      Object.assign(publication, { state: 'active', diagnostic: undefined, failure: null, awaitedSize: null, changed: true });
+    }
+    if (publication.state === 'awaiting' && t.size <= (publication.awaitedSize ?? -1)) {
+      if (endDue === null) return;
+      if (endDue > this.now) {
+        this.scanDue = Math.min(this.scanDue ?? endDue, endDue);
+        return;
+      }
+      publication.state = 'active';
+    }
     await this.batch.writer.readState(t.transcript_id);
     if (publication.offset === 0 || t.publication_parser_version === 0) this.batch.writer.states.delete(t.transcript_id);
     const receipts = new Map<number, number>();
@@ -371,9 +384,13 @@ class SessionPublication {
       claim: async (incoming) => { for (const claim of incoming) claims.set(claim.key, { thread: claim.thread, record: claim.record }); },
       stop: async (failure, _now, diagnostic) => {
         if (CLEARABLE_FAILURES.has(failure)) this.recordFault(publication, failure);
-        else Object.assign(publication, { diagnostic, state: 'failed', failure, changed: true });
+        else Object.assign(publication, { diagnostic, state: 'failed', failure, changed: true,
+          awaitedSize: diagnostic?.subreason === 'incomplete_tail' ? t.size : null });
       },
-      awaitBytes: async () => { Object.assign(publication, { state: 'awaiting', awaitedSize: t.size, changed: true }); },
+      awaitBytes: async () => {
+        Object.assign(publication, { state: 'awaiting', awaitedSize: t.size, changed: true });
+        if (endDue !== null && endDue > this.now) this.scanDue = Math.min(this.scanDue ?? endDue, endDue);
+      },
       header: async (metadata) => {
         this.batch.writer.states.set(t.transcript_id, metadata);
         this.continuationChanged = true;

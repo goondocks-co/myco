@@ -31,7 +31,7 @@ import { EVENT_TYPE_KEY, SessionEventList, useSessionEventFilters, type SessionE
 import { SessionOutcomes } from './Outcomes';
 import { ACTIVITY_FILTER_KEYS, SessionActivity } from './Activity';
 import { LaunchParent, SessionLineageTab } from './Lineage';
-import { agentName, sporeLine, sporeTypeWord, spanWords } from './words';
+import { agentName, setAsideSentence, sporeLine, sporeTypeWord, spanWords } from './words';
 
 const TABS = ['conversation', 'activity', 'outcomes', 'spores', 'plans', 'files', 'lineage'] as const;
 type Tab = (typeof TABS)[number];
@@ -130,6 +130,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
   const name = projectName ?? 'A project';
   const agent = agentName(session.agent);
   const failures = failedToolWords(answer, agent);
+  const setAside = setAsideSentence(answer.setAside);
   useFollowLive(projectId, session);
   const content: Record<Tab, ReactNode> = {
     conversation: <Conversation learningAgedOut={answer.learningAgedOutAt != null} projectId={projectId} sessionId={session.sessionId} agent={session.agent} contexts={answer.turnContexts} turnsTotal={answer.turns} typedTotal={answer.personTurns} now={now} />,
@@ -178,6 +179,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
             {(session.launchParentSessionId !== null || answer.launch?.anotherProject === true) && answer.launch?.inHeading !== true
               && <LaunchParent projectId={projectId} sessionId={session.sessionId} anotherProject={answer.launch?.anotherProject === true} />}
             <Summary session={session} untitled={answer.untitled ?? null} live={live} />
+            {setAside !== null && <p className="t-small text-muted">{setAside}</p>}
             <div className="flex flex-wrap gap-s2" data-session-counts="">
               <CountButton value={answer.turns} onClick={() => openFilter('all')}>{answer.turns === 1 ? 'turn' : 'turns'}</CountButton>
               <CountButton value={answer.personTurns} onClick={() => openFilter('you')}>from you</CountButton>

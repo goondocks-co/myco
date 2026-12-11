@@ -400,7 +400,7 @@ describe('the session reading page', () => {
   };
 
   const routes = (over: Routes = {}, me: unknown = ADMIN): Routes => base({
-    '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', summary: 'The test reserved a fixed port.\nIt now asks the kernel for one.', endedAt: NOW - 20 * MINUTE }, { outcome: OUTCOME, release: { state: 'released', confidence: 'high', ref: 'refs/tags/v1.2.0', reason: null, checkedAt: NOW, latestCheck: null } }),
+    '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', summary: 'The test reserved a fixed port.\nIt now asks the kernel for one.', endedAt: NOW - 20 * MINUTE }, { outcome: OUTCOME, setAside: { invalid_json: 2 }, release: { state: 'released', confidence: 'high', ref: 'refs/tags/v1.2.0', reason: null, checkedAt: NOW, latestCheck: null } }),
     '/api/projects/x/sessions/s1/turns?origins=user&limit=200&order=desc': () => page([
       turn({ promptId: P1, preview: `Please rename the project card ${'x'.repeat(130)}`, textChars: 30_000, toolCallCount: 1, responseCount: 1 }),
       turn({ promptId: P3, preview: null, textChars: null, blobKey: KEY_TEXT, toolCallCount: 2, responseCount: 0, childCount: 1, createdAt: NOW - 1000 }),
@@ -495,6 +495,7 @@ describe('the session reading page', () => {
     mount('/p/x/sessions/s1');
     const title = await screen.findByRole('heading', { level: 1 });
     expect(title.textContent).toBe('Flaky test port collision fixed');
+    expect(screen.getByText('2 records from this session’s transcripts were read and not shown in full (they are malformed).')).toBeTruthy();
     // The page names its project in the scope switcher beside its breadcrumbs.
     const scope = screen.getByRole('button', { name: 'Showing: Project X' });
     fireEvent.keyDown(scope, { key: 'Enter' });

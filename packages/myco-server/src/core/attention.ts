@@ -86,7 +86,7 @@ export type AttentionItem =
   | { kind: 'runs_without_audit'; tone: 'warn'; projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string }
   | { kind: 'search_index_behind'; tone: 'warn'; pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null }
   | { kind: 'transcripts_stopped'; tone: 'warn'; projectId: string; transcripts: number; latestAt: number | null; reasons: Record<string, number>; latestDiagnostic?: import('../content/transcript-diagnostic.js').ParseDiagnostic }
-  | { kind: 'records_set_aside'; tone: 'warn'; sessions: number; newest: { projectId: string; sessionId: string; title: string | null }[] }
+  | ({ kind: 'records_set_aside'; tone: 'warn' } & import('../db/documents/set-aside.js').SetAsideSessions)
   | { kind: 'runs_held_for_capability'; tone: 'warn'; capability: string; runs: number; since: number }
   | { kind: 'no_worker'; tone: 'bad'; runs: number; since: number | null; lastContactAt: number | null }
   | { kind: 'access_key_expiring'; tone: 'warn'; grantId: string; projectId: string; label: string | null; expiresAt: number }

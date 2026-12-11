@@ -8,6 +8,7 @@ import { nameOwnMachines, ownMachineNames } from '../read/capture.js';
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
 import { sessionLifecycleState } from '../db/documents/lifecycle.js';
+import { sessionSetAsideCounts } from '../db/documents/set-aside.js';
 import {
   sessions_getSession as getSession,
   sessions_listSessionSummaries as listSessionSummaries,
@@ -168,6 +169,7 @@ export async function handleSession(env: ServerEnv, ctx: OwnerContext): Promise<
     learningAgedOutAt: await learningAgedOutAt(env.db, scope.projectId, sessionId),
     ...evidence,
     turnContexts: await sessionTurnContexts(env.db, scope, sessionId),
+    setAside: await sessionSetAsideCounts(env.db, scope.projectId, sessionId),
     metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(env.db, scope, sessionId) },
     session, lifecycle: await sessionLifecycleState(env.db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), untitled: await untitledReason(env.db, scope.projectId, sessionId),
     launch: await sessionLaunch(env.db, scope.projectId, sessionId),

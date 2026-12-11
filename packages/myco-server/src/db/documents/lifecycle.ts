@@ -106,6 +106,15 @@ const settleEnd = write<[string, string, number | null, string, number, string |
   titling_requested_at=CASE WHEN ?3 IS NULL THEN titling_requested_at
     WHEN CASE WHEN ${READY} THEN f.end_event_id IS ?4 AND ${END_STANDS} ELSE ${buildingEndApplies('?5')} END THEN MIN(COALESCE(titling_requested_at,?3),?3) ELSE titling_requested_at END
   FROM ${FACTS} AND ${RAW_ROW_GATE} RETURNING 1 AS applied` });
+const recheckEndedTranscript = write<[project: string, session: string, eventProject: string, event: string, nonce: string]>({
+  name: 'lifecycle.recheckEndedTranscript',
+  sql: `UPDATE session_documents AS d SET due_at=0
+    WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live' AND d.due_at IS NOT 0
+      AND EXISTS(SELECT 1 FROM sessions s WHERE s.project_id=?1 AND s.session_id=?2 AND s.ended_at IS NOT NULL)
+      AND EXISTS(SELECT 1 FROM transcript_publication p INDEXED BY idx_transcript_publication_session
+        WHERE p.project_id=?1 AND p.session_id=?2 AND p.generation=d.generation AND p.state='awaiting')
+      AND ${RAW_ROW_GATE}`,
+});
 const REOPENED_END_AT = `CASE WHEN ${READY} THEN ${SETTLED_END_AT} WHEN sessions.ended_at<${TURN} THEN NULL ELSE sessions.ended_at END`;
 const REOPENED_END_BY = `CASE WHEN ${READY} THEN ${SETTLED_END_BY} WHEN sessions.ended_at<${TURN} THEN NULL ELSE sessions.ended_by END`;
 const settleTurnSql = (extraSql: string) => `UPDATE sessions SET ended_at=${REOPENED_END_AT},ended_by=${REOPENED_END_BY}
@@ -189,8 +198,10 @@ export const ensureSessionLifecycle = (project: string, session: string): Bound 
 
 /** Settles the session's end from its facts, or, while it builds, from its standing end and known turns. */
 interface SessionEnd { project: string; session: string; requestedAt: number | null; endedAt: number; actor: string | null; gate: LifecycleGate }
-export const settleSessionEnd = ({ project, session, requestedAt, endedAt, actor, gate }: SessionEnd): Bound =>
-  settleEnd.bind(project, session, requestedAt, gate.eventId, endedAt, actor, project, gate.eventId, gate.nonce);
+export const settleSessionEnd = ({ project, session, requestedAt, endedAt, actor, gate }: SessionEnd): Bound[] => [
+  settleEnd.bind(project, session, requestedAt, gate.eventId, endedAt, actor, project, gate.eventId, gate.nonce),
+  recheckEndedTranscript.bind(project, session, project, gate.eventId, gate.nonce),
+];
 
 /** A user prompt's admission settles the end from the latest turn the facts name, so a late copy of a prompt changes nothing. */
 export const settleSessionTurn = (project: string, session: string, gate: LifecycleGate): Bound =>

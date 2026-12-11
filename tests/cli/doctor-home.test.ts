@@ -270,6 +270,9 @@ describe('home doctor', () => {
     const { root, spool } = connectedCapture();
     fs.unlinkSync(transcript(spool, 'missing-transcript', now));
     spool.markTranscriptBacklog('missing-transcript');
+    const unchecked = await output();
+    expect(unchecked.text).toContain('some capture could not be checked');
+    expect(unchecked.text).not.toContain('unavailable transcript');
     await runDrain([], { ...deps, cwd: root, stdout: () => {} });
     await runDrain([], { ...deps, cwd: root, stdout: () => {} });
     new CaptureLossLedger(spool.dir, () => now).record([{ kind: 'payload', key: 'future-clock', at: now + 400 * 86400_000 }]);
@@ -279,6 +282,7 @@ describe('home doctor', () => {
     ]);
     const result = await output();
     expect(result.ok).toBe(true);
+    expect(result.text).not.toContain('some capture could not be checked');
     expect(result.text).toContain('1 lost payload, 1 damaged record, 1 unavailable transcript');
     expect((await setupOutput()).text).toContain('1 lost payload, 1 damaged record, 1 unavailable transcript');
     expect(result.text).toContain('last 7 UTC days (including today)');
