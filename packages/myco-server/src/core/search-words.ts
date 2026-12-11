@@ -4,13 +4,14 @@ import { wordFrequencies, wordPostings } from '../db/search/relevance.js';
 import { docIdRange, documentKinds, SearchRefused, projectExpression, kindExpression, type DocumentKind, type SearchRequest } from './search-query.js';
 
 /** Select distinct words, rarer first, and admit candidate selection against capped per-kind frequencies. */
-export async function selectSearchWords(db: RelationalStore, projects: readonly string[], request: SearchRequest, options: { held?: readonly string[]; probe: boolean; highs?: Partial<Record<DocumentKind, number>> }): Promise<void> {
+export async function selectSearchWords(db: RelationalStore, projects: readonly string[], request: SearchRequest,
+  options: { held?: readonly string[]; probe: boolean; highs?: Partial<Record<DocumentKind, number>>; kinds?: readonly DocumentKind[] }): Promise<void> {
   const { held } = options;
   if (held !== undefined && (held.length > SEARCH_MAX_TERMS || new Set(held).size !== held.length || held.some((term) => !request.sourceTerms.includes(term)))) {
     throw new SearchRefused('cursor_foreign', 'cursor words do not belong to this search: request the first page again without a cursor');
   }
   const terms = held ?? request.sourceTerms;
-  const kinds = documentKinds(request);
+  const kinds = options.kinds ?? documentKinds(request);
   const counts = held === undefined && request.wordTruncation !== undefined
     ? await wordFrequencies(db, { scope: projectExpression(projects), prefixes: kinds.map((kind) => kindExpression(kind, request)), terms, ...docIdRange(request.filters), limit: SEARCH_WORD_CEILING + 1 })
     : [];

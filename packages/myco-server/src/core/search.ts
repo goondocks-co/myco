@@ -1,6 +1,8 @@
 import {
   isCurrentSearchStatus, SEARCH_STOPWORDS, SEARCH_WINDOW, SEARCH_WINDOW_TTL_MS, type SearchAcrossAnswer, type SearchAcrossResult, type SearchAnswer, type SearchCoverage, type SearchOptions,
+  type SearchResult,
 } from '@goondocks/myco-shared/search-types';
+import { classify, emit } from '../telemetry.js';
 import type { ServerEnv } from './adapters.js';
 import type { ProjectSet, ReadScope } from '../read/scope.js';
 import { embedding_semanticSearch as semanticSearch, type embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
@@ -32,7 +34,10 @@ export async function resolveSemanticSearch(env: ServerEnv): Promise<SemanticSea
 /** Who continues a search: a stored ranking answers only the reader that stored it. */
 type SearchReader = string;
 
-/** One Project's search: words, or meaning where the Deployment has a provider and the request allows it. */
+/**
+ * One Project's search: words, or meaning where the Deployment has a provider and the request allows it. A first page by
+ * meaning also reads a word window beside it, and lists first the records it finds holding every searched word.
+ */
 export async function searchDeployment(env: ServerEnv, scope: ReadScope, options: SearchOptions, reader: SearchReader, now = Date.now()): Promise<SearchAnswer> {
   const request = searchRequest(options);
   const coverage = await coverageOf(env, scope.projectId);
@@ -44,13 +49,24 @@ export async function searchDeployment(env: ServerEnv, scope: ReadScope, options
     else {
       const semantic = await resolveSemanticSearch(env);
       if (semantic !== null) {
-        try {
-          const semanticAnswer = await semanticSearch(env.db, scope, semantic, documentKinds(request).filter(kind => kind !== 'chunk'),
-            { ...request.filters, query: options.query }, request.limit, await sessionQuietBefore(env, now));
-          const { hits } = semanticAnswer;
-          if (!semanticAnswer.filtered && hits.length > 0) return { hits, mode: 'semantic', provider_unavailable: false, coverage, partial: false, asOf: now, nextCursor: null };
-          fallback = semanticAnswer.filtered ? 'filtered' : 'empty_semantic';
-        } catch (error) { if (!(error instanceof EmbeddingUnavailable)) throw error; fallback = 'provider_unavailable'; }
+        const quietBefore = await sessionQuietBefore(env, now);
+        const search: WordSearch = { env, projects: [scope.projectId], reach: `project:${scope.projectId}`, request: { ...request }, reader, now, coverage };
+        const [meaning, words] = await Promise.allSettled([semanticSearch(env.db, scope, semantic, documentKinds(request).filter(kind => kind !== 'chunk'),
+          { ...request.filters, query: options.query }, request.limit, quietBefore), placementWindow(search, quietBefore)]);
+        if (meaning.status === 'rejected') {
+          if (!(meaning.reason instanceof EmbeddingUnavailable)) throw meaning.reason;
+          fallback = 'provider_unavailable';
+        } else if (!meaning.value.filtered && meaning.value.hits.length > 0) {
+          const answer: SearchAnswer = { hits: meaning.value.hits, mode: 'semantic', provider_unavailable: false, coverage, partial: false, asOf: now, nextCursor: null };
+          // The word window only places hits: when it or the read of its hits fails, meaning answers as it would alone.
+          try {
+            if (words.status === 'rejected') throw words.reason;
+            return await placedByWords(search, words.value, answer);
+          } catch (error) {
+            emit({ kind: 'search_placement_failed', projectId: scope.projectId, error_class: classify(error) });
+            return answer;
+          }
+        } else fallback = meaning.value.filtered ? 'filtered' : 'empty_semantic';
       } else fallback = 'provider_unavailable';
     }
   }
@@ -58,6 +74,48 @@ export async function searchDeployment(env: ServerEnv, scope: ReadScope, options
   return {
     ...answer, hits: answer.hits.map(({ projectId: _projectId, ...hit }) => hit), mode: 'fts',
     provider_unavailable: fallback === 'provider_unavailable', ...(fallback === undefined ? {} : { fallback_reason: fallback }),
+  };
+}
+
+/** The word window a first page by meaning places hits from: ranked as page one of a word search, plan body passages left out. Writes nothing. */
+interface PlacementWindow { window: RankedWindow | null; input: (scores: ReadonlyMap<number, number>) => PageInput }
+
+async function placementWindow(search: WordSearch, quietBefore: number): Promise<PlacementWindow> {
+  const { env, projects, request } = search;
+  // A passage of a stored body is shared by every plan holding it: placement reads a plan's own document alone, as meaning does.
+  const kinds = documentKinds(request).filter((kind) => kind !== 'chunk');
+  const input = (scores: ReadonlyMap<number, number>): PageInput => ({ db: env.db, projects, request, scores, quietBefore });
+  if (kinds.length === 0) return { window: null, input };
+  await selectSearchWords(env.db, projects, request, { probe: true, kinds });
+  const { high } = docIdRange(request.filters);
+  return { window: await rankWindow(env.db, projects, request, { highs: Object.fromEntries(kinds.map((kind) => [kind, high])) }), input };
+}
+
+/** A hit's identity across the two orders: a card's turn key names a turn only within its session. */
+const placedKey = (hit: SearchResult) => JSON.stringify([hit.type, hit.type === 'card' ? hit.session_id ?? null : null, hit.id]);
+
+/**
+ * The meaning answer with the word window's hits a selective word admitted placed first, each holding every searched
+ * word and marked `placed_by: "words"` with its word score: those meaning also found, in meaning order, then the rest in
+ * word order, then the meaning hits not placed. With none to place, the meaning answer as it came.
+ */
+async function placedByWords(search: WordSearch, placement: PlacementWindow, answer: SearchAnswer): Promise<SearchAnswer> {
+  const { window } = placement;
+  if (window === null) return answer;
+  // A meaning hit's record is the source a word document names: meaning lists sessions, spores and plans by their ids.
+  const meaningRank = new Map(answer.hits.map((hit, rank) => [JSON.stringify([hit.type, hit.id]), rank]));
+  const rankOf = (entry: RankedEntry) => meaningRank.get(window.sources.get(entry.id) ?? '') ?? Infinity;
+  const selective = window.entries.filter((entry) => window.selective.has(entry.id));
+  const entries = [...selective.filter((entry) => rankOf(entry) !== Infinity).sort((a, b) => rankOf(a) - rankOf(b)),
+    ...selective.filter((entry) => rankOf(entry) === Infinity)];
+  if (entries.length === 0) return answer;
+  const page = await pageOfHits(placement.input(window.scores), entries, 0);
+  if (page.hits.length === 0) return answer;
+  const placed = page.hits.map(({ projectId: _projectId, ...hit }): SearchResult => ({ ...hit, placed_by: 'words' }));
+  const listed = new Set(placed.map(placedKey));
+  return {
+    ...answer, hits: [...placed, ...answer.hits.filter((hit) => !listed.has(placedKey(hit)))].slice(0, search.request.limit),
+    ...(search.request.wordTruncation === undefined ? {} : { wordTruncation: search.request.wordTruncation }),
   };
 }
 

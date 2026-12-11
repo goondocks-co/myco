@@ -98,9 +98,9 @@ it('searches every project on request: grouped by kind, each result naming its p
   fireEvent.click(screen.getByRole('button', { name: /Search/ }));
   const scope = screen.getByRole('group', { name: 'Search in' });
   expect(within(scope).getByRole('button', { name: 'Project one' }).getAttribute('aria-pressed')).toBe('true');
-  // The scope says on its face that every project is searched by words only.
-  fireEvent.click(within(scope).getByRole('button', { name: 'Every project · words only' }));
-  expect(within(scope).getByRole('button', { name: /^Every project/ }).getAttribute('aria-pressed')).toBe('true');
+  // The selected scope says on its face how it searches: every project by words only.
+  fireEvent.click(within(scope).getByRole('button', { name: 'Every project' }));
+  expect(within(scope).getByRole('button', { name: 'Every project · words only' }).getAttribute('aria-pressed')).toBe('true');
   const input = screen.getByRole('searchbox', { name: 'Search every project' });
   expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: 'form' } });
@@ -188,7 +188,7 @@ it('never says nothing matches while older matches follow: Show more reads them'
 it('keeps the results, and the keyboard’s place in them, while the search is read again in the background', async () => {
   let reads = 0;
   let release: (() => void) | undefined;
-  const results = () => answer([hit(), hit({ id: 'sp2', preview: 'Evict the oldest entry first.' })], 3);
+  const results = () => answer([hit({ placed_by: 'words' }), hit({ id: 'sp2', preview: 'Evict the oldest entry first.' })], 3);
   globalThis.fetch = (async () => {
     reads += 1;
     if (reads === 1) return results();
@@ -200,6 +200,8 @@ it('keeps the results, and the keyboard’s place in them, while the search is r
   const input = screen.getByRole('searchbox');
   fireEvent.change(input, { target: { value: 'cache' } });
   await screen.findByRole('link', { name: /Use a bounded cache/ });
+  // The hit placed by its words leads its group, as the status line says; the keyboard reaches the meaning hit after it.
+  expect(screen.getByRole('status').textContent).toContain('In each group, results holding every searched word come first, then the closest by meaning.');
   fireEvent.keyDown(input, { key: 'ArrowDown' });
   fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
   const focused = document.activeElement;

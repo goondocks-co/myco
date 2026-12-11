@@ -693,6 +693,7 @@
     "tests/myco-server/search-blob-index.test.ts": 5612,
     "tests/myco-server/search-documents.test.ts": 10942,
     "tests/myco-server/search-operation.test.ts": 1172,
+    "tests/myco-server/search-placed-by-words.test.ts": 5931,
     "tests/myco-server/search-read-cost.test.ts": 68323,
     "tests/myco-server/search-repair.test.ts": 261,
     "tests/myco-server/search-windows.test.ts": 18593,

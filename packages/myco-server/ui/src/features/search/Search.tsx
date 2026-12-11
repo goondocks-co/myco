@@ -149,7 +149,8 @@ function SearchBody({ scope, projectLabel, onScope, inputRef, onPicked, projectN
               {projectLabel}
             </Button>
             <Button size="sm" variant={all ? 'secondary' : 'ghost'} aria-pressed={all} onClick={() => onScope(true)} className="shrink-0 max-sm:flex-1">
-              Every project <span className="font-normal text-muted">· words only</span>
+              {/* The selected scope says how it searches: every project matches words alone. */}
+              {all ? <>Every project <span className="font-normal text-muted">· words only</span></> : 'Every project'}
             </Button>
           </div>
         )}
@@ -184,6 +185,7 @@ function SearchBody({ scope, projectLabel, onScope, inputRef, onPicked, projectN
                 {shown.length > 0 ? `${shown.length} ${shown.length === 1 ? 'result' : 'results'}`
                   : search.data.nextCursor ? 'None of the newest matches fit these filters; older ones follow.' : 'No results match this search.'}
                 {!all && search.data.provider_unavailable && ' · Search by meaning is unavailable, so this matched words.'}
+                {!all && shown.some((hit) => hit.placed_by === 'words') && ' · In each group, results holding every searched word come first, then the closest by meaning.'}
               </p>
               {groups.map((group) => (
                 <section key={group.type} aria-labelledby={`search-group-${group.type}`} className="flex flex-col gap-s1">
