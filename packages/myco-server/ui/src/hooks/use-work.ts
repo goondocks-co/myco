@@ -49,7 +49,8 @@ export const TASK_RUNS_SHOWN = 6;
 
 type TaskRunBounds = { since: number; until: number; oldestFirst?: boolean; subject?: string | null };
 
-function taskRunQuery(projectId: string, task: string, isLive: boolean, enabled: boolean, bounds?: TaskRunBounds) {
+/** One task's run read, without its freshness: each caller declares that where it queries. */
+function taskRunQuery(projectId: string, task: string, enabled: boolean, bounds?: TaskRunBounds) {
   return {
     enabled,
     queryKey: ['runs', projectId, 'task', task, bounds?.since, bounds?.until, bounds?.oldestFirst === true, bounds?.subject],
@@ -58,18 +59,17 @@ function taskRunQuery(projectId: string, task: string, isLive: boolean, enabled:
       ...(bounds === undefined ? {} : { since: String(bounds.since), until: String(bounds.until), ...(bounds.oldestFirst === true ? { order: 'oldest' } : {}),
         ...(bounds.subject === undefined ? {} : bounds.subject === null ? { noSubject: '1' } : { subject: bounds.subject }) }),
     })}`, signal),
-    ...live<RunPage>(isLive ? { follows: ['runs'] } : 'still'),
   };
 }
 
 /** A project's latest runs of one task, newest first, read again whenever runs move while `live`. */
 export function useTaskRuns(projectId: string, task: string, isLive: boolean, enabled = true, bounds?: TaskRunBounds) {
-  return useQuery(taskRunQuery(projectId, task, isLive, enabled, bounds));
+  return useQuery({ ...taskRunQuery(projectId, task, enabled, bounds), ...live<RunPage>(isLive ? { follows: ['runs'] } : 'still') });
 }
 
 /** Reads one task's latest runs from each supplied Project. */
 export function useTaskRunsByProject(projects: readonly string[], task: string, isLive: boolean, bounds: TaskRunBounds) {
-  return useQueries({ queries: projects.map(project => taskRunQuery(project, task, isLive, true, bounds)) });
+  return useQueries({ queries: projects.map(project => ({ ...taskRunQuery(project, task, true, bounds), ...live<RunPage>(isLive ? { follows: ['runs'] } : 'still') })) });
 }
 
 /**
