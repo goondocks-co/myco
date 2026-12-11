@@ -7,6 +7,7 @@ import { interruptionWords } from '@goondocks/myco-shared/run-control';
  * signs in as reads "Myco".
  */
 import { runErrorWords } from '../work/words';
+import { ADDITIONAL_WORK_COPY } from '../work/task-copy';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
 import { HELD_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
 import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@goondocks/myco-shared/repository';
@@ -121,6 +122,10 @@ export function workHeadline(kind: OutcomeKind, runs: readonly WorkRun[]): strin
     case 'seed': return `Myco learned ${count(spores, 'spore')} from the project’s code and history`;
     case 'title': return `Myco titled ${count(Math.max(sessions, produced.length), 'session')}`;
     case 'map': return 'Myco updated the code map';
+    case 'card': return `Myco ${ADDITIONAL_WORK_COPY.card.output.toLowerCase()}${produced.length > 1 ? ` in ${count(produced.length, 'run')}` : ''}`;
+    case 'spore-curation':
+    case 'plan-curation':
+      return `Myco ${ADDITIONAL_WORK_COPY[kind].output.toLowerCase()}`;
   }
 }
 
@@ -129,19 +134,21 @@ const FAILED_HEADLINE: Readonly<Record<OutcomeKind, (runs: number) => string>> =
   seed: () => 'Myco couldn’t learn from the project’s code',
   title: (runs) => (runs === 1 ? 'Myco couldn’t title a session' : `Myco couldn’t title ${count(runs, 'session')}`),
   map: () => 'Myco couldn’t update the code map',
+  card: () => `Myco ${ADDITIONAL_WORK_COPY.card.failure}`,
+  'spore-curation': () => `Myco ${ADDITIONAL_WORK_COPY['spore-curation'].failure}`,
+  'plan-curation': () => `Myco ${ADDITIONAL_WORK_COPY['plan-curation'].failure}`,
 };
 
 /** What to do about a run that failed, by what it was for and whether it kept anything. */
 export function failureNextStep(kind: OutcomeKind, keptOutput: boolean): string {
   if (keptOutput) return 'What it saved is kept, so there’s nothing to do.';
-  return NEXT_STEP[kind];
+  return NEXT_STEP[kind] ?? 'Open the run to see where it stopped.';
 }
 
-const NEXT_STEP: Readonly<Record<OutcomeKind, string>> = {
+const NEXT_STEP: Readonly<Partial<Record<OutcomeKind, string>>> = {
   learn: 'Myco tries again with the next sessions. If this keeps happening, open the run to see where it stopped.',
   seed: 'Nothing was saved. Open the run to see where it stopped, then run it again.',
   title: 'The session keeps its first prompt as its name, and Myco tries again later.',
-  map: 'Open the run to see where it stopped.',
 };
 
 /** The cause of a failure as the rest of a sentence after "Why:", ending in a full stop. */
@@ -438,6 +445,9 @@ const OUTCOME_NOUN: Readonly<Record<OutcomeKind, string>> = {
   seed: 'Learning from the code',
   title: 'Titling a session',
   map: 'A code map update',
+  card: 'Carding session turns',
+  'spore-curation': 'Curating overlapping spores',
+  'plan-curation': 'Curating stale plans',
 };
 
 const OUTCOME_UPDATE: Readonly<Record<OutcomeKind, string>> = {
@@ -445,6 +455,9 @@ const OUTCOME_UPDATE: Readonly<Record<OutcomeKind, string>> = {
   seed: 'attempt to learn from the code',
   title: 'titling attempt',
   map: 'code map update',
+  card: 'turn-card run',
+  'spore-curation': 'spore curation run',
+  'plan-curation': 'plan curation run',
 };
 
 const HOLD_WORDS: Readonly<Record<string, string>> = {

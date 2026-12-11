@@ -31,7 +31,7 @@ export interface MachineHarnessHealth {
  */
 
 /** What an outcome task produces. */
-export type OutcomeKind = 'learn' | 'title' | 'map' | 'seed';
+export type OutcomeKind = 'learn' | 'title' | 'map' | 'seed' | 'card' | 'spore-curation' | 'plan-curation';
 
 export type Range = readonly [number, number] | null;
 

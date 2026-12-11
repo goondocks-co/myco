@@ -609,16 +609,24 @@ describe('Today', () => {
     }
   });
 
-  it('does not fold unchanged title checks into a produced group or its nested total', async () => {
+  it('folds card runs and names both curation outcomes while keeping unchanged title checks out of their group', async () => {
     const titled = Array.from({ length: 4 }, (_, i) => run({ id: `titled-${i}`, kind: 'title', task: 'title-summary', at: NOW - HOUR - i * MINUTE, outcome: { spores: 0, sessions: 1, maps: 0 } }));
     const unchanged = Array.from({ length: 4 }, (_, i) => run({ id: `unchanged-${i}`, kind: 'title', task: 'title-summary', result: 'unchanged', at: NOW - HOUR - (i + 4) * MINUTE }));
     expect(workHeadline('title', [...titled, ...unchanged])).toBe('Myco titled 4 sessions');
-    server(day({ work: { ...WORK, timeline: [...titled, ...unchanged] }, spores: { spores: [], total: 0 } }));
+    const cards = [0, 1].map(i => run({ id: `card-${i}`, kind: 'card', task: 'turn-cards', at: NOW - i * MINUTE }));
+    const curated = [
+      run({ id: 'spore-decision', kind: 'spore-curation', task: 'curate-spores' }),
+      run({ id: 'plan-decision', kind: 'plan-curation', task: 'curate-plans' }),
+    ];
+    server(day({ work: { ...WORK, timeline: [...titled, ...unchanged, ...cards, ...curated] }, spores: { spores: [], total: 0 } }));
     mount('/');
     const list = await timeline();
     const group = within(list).getByText('Myco titled 4 sessions').closest('li')!;
     expect(group.textContent).toContain('and 4 more');
     expect(group.textContent).not.toContain('and 8 more');
+    expect(within(list).getAllByText('Myco wrote session turn cards in 2 runs')).toHaveLength(1);
+    expect(within(list).getByRole('link', { name: 'Myco curated overlapping spores' })).toBeTruthy();
+    expect(within(list).getByRole('link', { name: 'Myco curated stale plans' })).toBeTruthy();
   });
 
   it('counts only published spores in mixed work entries', () => {

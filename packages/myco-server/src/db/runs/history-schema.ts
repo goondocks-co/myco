@@ -1,8 +1,8 @@
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
-import { EXTRACTION_TASK, SEEDING_TASK, TITLING_TASK } from '../../core/task-catalogue.js';
-import { MAP_WRITE_TOOL, TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
+import { CURATION_TASK, EXTRACTION_TASK, SEEDING_TASK, TITLING_TASK, type RetainedTask } from '../../core/task-catalogue.js';
+import { TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
 import { RUN_WRITE_EVENT } from './evidence.js';
-import { producedSql } from './run-output.js';
+import { outputWriteTools, producedSql, WORK_TASKS } from './run-output.js';
 import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { runOriginSql } from '../run-context.js';
@@ -18,29 +18,28 @@ import type { CatchupFamily } from '../projections/family.js';
  * In-flight runs have no fact: live state answers for them.
  */
 const WORK_HISTORY_PROJECTION = 'work_history';
-export const WORK_HISTORY_READY_SQL = `EXISTS (SELECT 1 FROM projection_catchup WHERE projection='${WORK_HISTORY_PROJECTION}' AND phase='workRuns' AND done=1)`;
-export const WORK_TASKS = [EXTRACTION_TASK, TITLING_TASK, MAP_TASK, SEEDING_TASK] as const;
+const LEGACY_WORK_PHASE = 'workRuns';
+export const WORK_HISTORY_RETAINED_PHASE = 'workRetainedRuns';
+export const WORK_HISTORY_READY_SQL = `EXISTS (SELECT 1 FROM projection_catchup WHERE projection='${WORK_HISTORY_PROJECTION}' AND phase='${WORK_HISTORY_RETAINED_PHASE}' AND done=1)`;
+const LEGACY_TASKS = [EXTRACTION_TASK, TITLING_TASK, MAP_TASK, SEEDING_TASK] as const;
 /** The tasks whose output is the spores a run wrote. */
 const SPORE_TASKS = [EXTRACTION_TASK, SEEDING_TASK] as const;
 const DAY_MS = 86_400_000;
 /** A window is `span` UTC days ending on `end_day`; every run contributes to each one its day falls in. */
 export const WORK_WINDOW_SPANS = [1, 7] as const;
 const quoted = (values: readonly string[]) => `(${values.map(value => `'${value}'`).join(',')})`;
-const TASKS = quoted(WORK_TASKS);
 const SPORE_TASK_SET = quoted(SPORE_TASKS);
-const OUTPUT_TOOLS = quoted([TITLE_WRITE_TOOL, MAP_WRITE_TOOL]);
-const WORK_RUN_ELIGIBLE = `task IN ${TASKS} AND NOT ${IN_FLIGHT_RUN_STATUSES}`;
 
 const at = (row: string) => `COALESCE(${row}.completed_at,${row}.queued_at,${row}.started_at)`;
 const day = (row: string) => `CAST(${at(row)}/${DAY_MS} AS INTEGER)`;
-const eligible = (row: string) => `${row}.task IN ${TASKS} AND NOT ${row}.${IN_FLIGHT_RUN_STATUSES} AND ${at(row)} IS NOT NULL`;
+const eligible = (row: string, tasks: string) => `${row}.task IN ${tasks} AND NOT ${row}.${IN_FLIGHT_RUN_STATUSES} AND ${at(row)} IS NOT NULL`;
 const titled = (row: string) => `(SELECT CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.session_id') END FROM agent_run_events e
   WHERE e.project_id=${row}.project_id AND e.run_id=${row}.id AND e.event_type='${RUN_WRITE_EVENT}' AND e.tool_name='${TITLE_WRITE_TOOL}' ORDER BY e.id DESC LIMIT 1)`;
 const sporeCount = (row: string, value: string) => `(SELECT ${value} FROM spores sp WHERE sp.project_id=${row}.project_id AND sp.author=${row}.id)`;
 
 const FACT_FIELDS = ['task', 'status', 'origin', 'day', 'at', 'tokens', 'cost', 'duration_ms', 'no_cost', 'produced', 'spores', 'sessions', 'title_session', 'listed'] as const;
-const fact = (r: string) => {
-  const produced = producedSql(r, WORK_TASKS);
+const fact = (r: string, tasks: readonly RetainedTask[]) => {
+  const produced = producedSql(r, tasks);
   const title = `CASE WHEN ${r}.task='${TITLING_TASK}' THEN ${titled(r)} END`;
   return [
     `COALESCE(${r}.task,'')`, `${r}.status`, runOriginSql(r), day(r), at(r), `${r}.tokens_used`, `${r}.cost_usd`,
@@ -54,25 +53,26 @@ const fact = (r: string) => {
   ];
 };
 /** The sessions a run's output came from, for each supplied run, without repeats. */
-const wantedOutputs = (keys: string) => `SELECT r.project_id,r.task,sp.session_id,r.id AS run_id,${day('r')} AS day
+const wantedOutputs = (keys: string, tasks: string) => `SELECT r.project_id,r.task,sp.session_id,r.id AS run_id,${day('r')} AS day
     FROM (${keys}) k JOIN agent_runs r ON r.project_id=k.project_id AND r.id=k.run_id
     JOIN spores sp ON sp.project_id=r.project_id AND sp.author=r.id
-    WHERE ${eligible('r')} AND r.task IN ${SPORE_TASK_SET} AND sp.session_id IS NOT NULL
+    WHERE ${eligible('r', tasks)} AND r.task IN ${SPORE_TASK_SET} AND sp.session_id IS NOT NULL
   UNION
   SELECT r.project_id,r.task,json_extract(e.payload,'$.session_id') AS session_id,r.id AS run_id,${day('r')} AS day
     FROM (${keys}) k JOIN agent_runs r ON r.project_id=k.project_id AND r.id=k.run_id
     JOIN agent_run_events e ON e.project_id=r.project_id AND e.run_id=r.id AND e.event_type='${RUN_WRITE_EVENT}' AND e.tool_name='${TITLE_WRITE_TOOL}'
-    WHERE ${eligible('r')} AND r.task='${TITLING_TASK}' AND json_valid(e.payload) AND json_extract(e.payload,'$.session_id') IS NOT NULL`;
+    WHERE ${eligible('r', tasks)} AND r.task='${TITLING_TASK}' AND json_valid(e.payload) AND json_extract(e.payload,'$.session_id') IS NOT NULL`;
 
 /** Re-derive the supplied runs' facts and output memberships from current sources, including during catch-up replay. */
-function reconcileWork(keys: string): string[] {
-  const outputs = wantedOutputs(keys);
+function reconcileWork(keys: string, tasks: readonly RetainedTask[] = WORK_TASKS): string[] {
+  const taskSet = quoted(tasks);
+  const outputs = wantedOutputs(keys, taskSet);
   return [
     `DELETE FROM work_run_contribution WHERE (project_id,run_id) IN (SELECT project_id,run_id FROM (${keys}))
-      AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id=work_run_contribution.project_id AND r.id=work_run_contribution.run_id AND ${eligible('r')})`,
+      AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id=work_run_contribution.project_id AND r.id=work_run_contribution.run_id AND ${eligible('r', taskSet)})`,
     `INSERT INTO work_run_contribution(project_id,run_id,${FACT_FIELDS.join(',')})
-      SELECT r.project_id,r.id,${fact('r').join(',')}
-      FROM (${keys}) k JOIN agent_runs r ON r.project_id=k.project_id AND r.id=k.run_id WHERE ${eligible('r')}
+      SELECT r.project_id,r.id,${fact('r', tasks).join(',')}
+      FROM (${keys}) k JOIN agent_runs r ON r.project_id=k.project_id AND r.id=k.run_id WHERE ${eligible('r', taskSet)}
       ON CONFLICT(project_id,run_id) DO UPDATE SET ${FACT_FIELDS.map(column => `${column}=excluded.${column}`).join(',')}
       WHERE (${FACT_FIELDS.map(column => `work_run_contribution.${column}`).join(',')}) IS NOT (${FACT_FIELDS.map(column => `excluded.${column}`).join(',')})`,
     `DELETE FROM run_output_membership WHERE (project_id,run_id) IN (SELECT project_id,run_id FROM (${keys}))
@@ -88,8 +88,24 @@ const PAGE_KEYS = jsonKeys(['project_id', 'run_id']);
 const WORK_RECONCILE = reconcileWork(PAGE_KEYS).map((sql, i) => write<[string]>({ name: `runs.workPage${i}`, sql }));
 export const WORK_HISTORY_CATCHUP = {
   projection: WORK_HISTORY_PROJECTION,
-  phases: { workRuns: { source: { table: 'agent_runs', columns: ['project_id', 'id'], where: WORK_RUN_ELIGIBLE }, reconcile: WORK_RECONCILE } },
+  phases: {
+    [WORK_HISTORY_RETAINED_PHASE]: {
+      source: { table: 'agent_runs', columns: ['project_id', 'id'], unique: true },
+      reconcile: WORK_RECONCILE,
+    },
+  },
 } as const satisfies CatchupFamily;
+
+const startRetainedPhase = (done: 0 | 1) => `UPDATE projection_catchup
+  SET phase='${WORK_HISTORY_RETAINED_PHASE}',done=${done},after_key='[]',frontier=NULL,generation=generation+1
+  WHERE projection='${WORK_HISTORY_PROJECTION}' AND phase='${LEGACY_WORK_PHASE}'`;
+export const WORK_HISTORY_EMPTY_SEED_SQL = `${startRetainedPhase(1)} AND NOT EXISTS(SELECT 1 FROM agent_runs)`;
+export const WORK_HISTORY_READY_TRIGGER = trigger('work_history_ready_mark', 'projection_catchup', 'UPDATE OF done',
+  ["UPDATE change_marks SET revision=revision+1 WHERE kind='runs'"],
+  `NEW.projection='${WORK_HISTORY_PROJECTION}' AND NEW.phase='${WORK_HISTORY_RETAINED_PHASE}' AND OLD.done IS NOT NEW.done`);
+/** The runtime that replays a populated store owns the transition of its cursor. */
+const seed = write<[]>({ name: 'runs.seedWorkRetained', sql: startRetainedPhase(0) });
+export const seedWorkRetained = () => seed.bind();
 
 const key = (row: string, run = 'id') => `SELECT ${row}.project_id AS project_id,${row}.${run} AS run_id`;
 const hasFact = (row: string, run: string) => `EXISTS(SELECT 1 FROM work_run_contribution c WHERE c.project_id=${row}.project_id AND c.run_id=${row}.${run})`;
@@ -133,30 +149,44 @@ const countWindow = (r: string, by: number) => `INSERT INTO work_window_totals(p
 const windowKey = (r: string) => `project_id=${r}.project_id AND task=${r}.task AND span_days=${r}.span_days AND end_day=${r}.end_day`;
 
 const RUN_COLUMNS = ['project_id', 'id', 'task', 'status', 'origin', 'queued_at', 'started_at', 'completed_at', 'tokens_used', 'cost_usd', 'dry_run'];
-const taskIn = (row: string) => `${row}.task IN ${TASKS}`;
+
+/** The session-deletion step installs the work triggers for its schema version. */
+export const legacyWorkSourceTriggers = () => workSourceTriggers(LEGACY_TASKS);
 
 /** Source writes and catch-up apply the same projection rules to the work facts. */
-export function workSourceTriggers(): Trigger[] {
+export function workSourceTriggers(tasks: readonly RetainedTask[] = WORK_TASKS): Trigger[] {
+  const taskSet = quoted(tasks);
+  const taskIn = (row: string) => `${row}.task IN ${taskSet}`;
+  const reconcile = (keys: string) => reconcileWork(keys, tasks);
+  const outputTools = quoted(outputWriteTools(tasks));
+  const isWrite = (row: string) => `${row}.event_type='${RUN_WRITE_EVENT}' AND ${row}.tool_name IN ${outputTools} AND ${hasFact(row, 'run_id')}`;
   return [
-    trigger('work_run_insert', 'agent_runs', 'INSERT', reconcileWork(key('NEW')), `${taskIn('NEW')} AND NOT NEW.${IN_FLIGHT_RUN_STATUSES}`),
-    trigger('work_run_update', 'agent_runs', `UPDATE OF ${RUN_COLUMNS.join(',')},dispatch_spec`, reconcileWork(`${key('OLD')} UNION ${key('NEW')}`),
+    trigger('work_run_insert', 'agent_runs', 'INSERT', reconcile(key('NEW')), `${taskIn('NEW')} AND NOT NEW.${IN_FLIGHT_RUN_STATUSES}`),
+    trigger('work_run_update', 'agent_runs', `UPDATE OF ${RUN_COLUMNS.join(',')},dispatch_spec`, reconcile(`${key('OLD')} UNION ${key('NEW')}`),
       `(${changed(RUN_COLUMNS)} OR ${runOriginSql('OLD')} IS NOT ${runOriginSql('NEW')}) AND (${taskIn('OLD')} OR ${taskIn('NEW')}) AND (NOT OLD.${IN_FLIGHT_RUN_STATUSES} OR NOT NEW.${IN_FLIGHT_RUN_STATUSES})`),
-    trigger('work_run_delete', 'agent_runs', 'DELETE', reconcileWork(key('OLD')), taskIn('OLD')),
-    trigger('work_spore_insert', 'spores', 'INSERT', reconcileWork(key('NEW', 'author')), `NEW.author IS NOT NULL AND ${hasFact('NEW', 'author')}`),
-    trigger('work_spore_update', 'spores', 'UPDATE OF project_id,author,session_id', reconcileWork(`${key('OLD', 'author')} UNION ${key('NEW', 'author')}`),
+    trigger('work_run_delete', 'agent_runs', 'DELETE', reconcile(key('OLD')), taskIn('OLD')),
+    trigger('work_spore_insert', 'spores', 'INSERT', reconcile(key('NEW', 'author')), `NEW.author IS NOT NULL AND ${hasFact('NEW', 'author')}`),
+    trigger('work_spore_update', 'spores', 'UPDATE OF project_id,author,session_id', reconcile(`${key('OLD', 'author')} UNION ${key('NEW', 'author')}`),
       `(${changed(['project_id', 'author', 'session_id'])}) AND (${hasFact('OLD', 'author')} OR ${hasFact('NEW', 'author')})`),
-    trigger('work_spore_delete', 'spores', 'DELETE', reconcileWork(key('OLD', 'author')), `OLD.author IS NOT NULL AND ${hasFact('OLD', 'author')}`),
+    trigger('work_spore_delete', 'spores', 'DELETE', reconcile(key('OLD', 'author')), `OLD.author IS NOT NULL AND ${hasFact('OLD', 'author')}`),
     ...['INSERT', 'DELETE'].map(action => {
       const row = action === 'INSERT' ? 'NEW' : 'OLD';
-      return trigger(`work_event_${action.toLowerCase()}`, 'agent_run_events', action, reconcileWork(key(row, 'run_id')),
-        `${row}.event_type='${RUN_WRITE_EVENT}' AND ${row}.tool_name IN ${OUTPUT_TOOLS} AND ${hasFact(row, 'run_id')}`);
+      return trigger(`work_event_${action.toLowerCase()}`, 'agent_run_events', action, reconcile(key(row, 'run_id')), isWrite(row));
     }),
+    ...(tasks.includes(CURATION_TASK) ? [
+      trigger('work_event_update', 'agent_run_events', 'UPDATE OF project_id,run_id,event_type,tool_name,payload',
+        reconcile(`${key('OLD', 'run_id')} UNION ${key('NEW', 'run_id')}`), `(${isWrite('OLD')}) OR (${isWrite('NEW')})`),
+      trigger('work_resolution_insert', 'resolution_events', 'INSERT', reconcile(key('NEW', 'author')), hasFact('NEW', 'author')),
+      trigger('work_resolution_delete', 'resolution_events', 'DELETE', reconcile(key('OLD', 'author')), hasFact('OLD', 'author')),
+      trigger('work_resolution_update', 'resolution_events', 'UPDATE OF project_id,author',
+        reconcile(`${key('OLD', 'author')} UNION ${key('NEW', 'author')}`), `${hasFact('OLD', 'author')} OR ${hasFact('NEW', 'author')}`),
+    ] : []),
   ];
 }
 
-export function workTriggers(): Trigger[] {
+function workTriggers(): Trigger[] {
   return [
-    ...workSourceTriggers(),
+    ...legacyWorkSourceTriggers(),
     trigger('work_fact_add', 'work_run_contribution', 'INSERT', [addFact('NEW')]),
     trigger('work_fact_remove', 'work_run_contribution', 'DELETE', removeFact('OLD')),
     trigger('work_fact_move', 'work_run_contribution', 'UPDATE', [...removeFact('OLD'), addFact('NEW')]),
@@ -194,6 +224,6 @@ export function workSchemaStatements(): string[] {
     'CREATE INDEX IF NOT EXISTS idx_agent_runs_list_task ON agent_runs(project_id,task,COALESCE(queued_at,started_at),id)',
     'CREATE INDEX IF NOT EXISTS idx_agent_runs_list_window ON agent_runs(project_id,task,COALESCE(completed_at,queued_at,started_at),id)',
     ...workTriggers().map(({ sql }) => sql),
-    `INSERT INTO projection_catchup(projection,phase,done) SELECT '${WORK_HISTORY_PROJECTION}','workRuns',NOT EXISTS(SELECT 1 FROM agent_runs WHERE ${WORK_RUN_ELIGIBLE}) ON CONFLICT DO NOTHING`,
+    `INSERT INTO projection_catchup(projection,phase,done) SELECT '${WORK_HISTORY_PROJECTION}','${LEGACY_WORK_PHASE}',NOT EXISTS(SELECT 1 FROM agent_runs WHERE task IN ${quoted(LEGACY_TASKS)} AND NOT ${IN_FLIGHT_RUN_STATUSES}) ON CONFLICT DO NOTHING`,
   ];
 }

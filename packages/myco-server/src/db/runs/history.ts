@@ -11,14 +11,14 @@ import { INPUT_UNCHANGED } from '../schedule-entry.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ReadScope, ProjectSet } from '../../read/scope.js';
 import { EMBEDDING_TASK } from '../../core/embedding/task.js';
-import { producedSql, runResultSql } from './run-output.js';
+import { producedSql, runResultSql, WORK_TASKS } from './run-output.js';
 import { costProvenanceValue } from '../run-accounting.js';
 import { requestedProfileValue } from '../run-profile.js';
 import { contextValue, DISPATCH_ACTOR_SQL, ENDED_NOTE_KEY, FAILURE_REASON_KEY, HARNESS_STOP_KEY, REPOSITORY_FAILURE_CODE_KEY, REPOSITORY_FAILURE_SUMMARY_KEY } from '../run-context.js';
 import { read, readSet, type BindValue } from '../index.js';
 import { RUN_ADMISSION_READY_SQL } from './live.js';
 import { LIVE_RUN_STATUSES } from '../run-statuses.js';
-import { WORK_HISTORY_READY_SQL, WORK_TASKS, WORK_WINDOW_SPANS } from './history-schema.js';
+import { WORK_HISTORY_READY_SQL, WORK_WINDOW_SPANS } from './history-schema.js';
 import { failureHandedOn, failureThreshold, unresolvedFailure } from './outcomes.js';
 import { runNotRetiring } from './evidence-schema.js';
 

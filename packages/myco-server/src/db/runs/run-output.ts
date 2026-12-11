@@ -18,10 +18,10 @@ type RunOutput =
   | { kind: 'spores' }
   | { kind: 'write'; tool: string; count?: string }
   | { kind: 'lineage' }
-  | { kind: 'reported'; action: string; count: string };
+  | { kind: 'reported'; action: string; count: string; upkeep?: true };
 
 /** What each retained task's run leaves when it changed something. Every retained task declares one, so none reads as "changed nothing" by omission. */
-const TASK_OUTPUT: Readonly<Record<RetainedTask, RunOutput>> = {
+const TASK_OUTPUT = {
   [EXTRACTION_TASK]: { kind: 'spores' },
   [SEEDING_TASK]: { kind: 'spores' },
   [TITLING_TASK]: { kind: 'write', tool: TITLE_WRITE_TOOL },
@@ -30,8 +30,15 @@ const TASK_OUTPUT: Readonly<Record<RetainedTask, RunOutput>> = {
   [CARD_TASK]: { kind: 'write', tool: CARD_TOOL, count: '$.written' },
   [CURATION_TASK]: { kind: 'lineage' },
   [PLAN_CURATION_TASK]: { kind: 'write', tool: PLAN_CURATION_TOOL },
-  [EMBEDDING_TASK]: { kind: 'reported', action: EMBEDDING_REPORT_ACTION, count: '$.processed' },
-};
+  [EMBEDDING_TASK]: { kind: 'reported', action: EMBEDDING_REPORT_ACTION, count: '$.processed', upkeep: true },
+} as const satisfies Record<RetainedTask, RunOutput>;
+
+export type WorkTask = { [Task in RetainedTask]: 'upkeep' extends keyof typeof TASK_OUTPUT[Task] ? never : Task }[RetainedTask];
+export const WORK_TASKS = RETAINED_TASKS.filter((task): task is WorkTask => !('upkeep' in TASK_OUTPUT[task]));
+export const outputWriteTools = (tasks: readonly RetainedTask[]): string[] => tasks.flatMap(task => {
+  const output = TASK_OUTPUT[task];
+  return output.kind === 'write' ? [output.tool] : [];
+});
 
 const wroteSpores = (a: string): string => `EXISTS (SELECT 1 FROM spores sp WHERE sp.project_id = ${a}.project_id AND sp.author = ${a}.id)`;
 const recordedWrite = (a: string, tool: string, count?: string): string => `EXISTS (SELECT 1 FROM agent_run_events e

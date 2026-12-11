@@ -18,7 +18,7 @@ import { CONTEXT_PLACEMENT_CATCHUP } from '../sessions/placement.js';
 import { PUBLICATION_CATCHUP } from '../documents/contributions.js';
 import { RUN_ADMISSION_CATCHUP } from '../runs/live.js';
 import { BUDGET_CATCHUP } from '../runs/admission.js';
-import { WORK_HISTORY_CATCHUP } from '../runs/history-schema.js';
+import { seedWorkRetained, WORK_HISTORY_CATCHUP, WORK_HISTORY_RETAINED_PHASE } from '../runs/history-schema.js';
 import { RUN_EVIDENCE_CATCHUP } from '../runs/evidence-schema.js';
 import { CALIBRATION_CATCHUP } from '../embeddings/calibration.js';
 import { PASSED_OVER_CATCHUP } from '../embeddings/passed-over.js';
@@ -77,6 +77,7 @@ const registered = (phase: string) => REGISTERED.get(phase)!;
 const runtimeSeeds: Readonly<Partial<Record<ProjectionPhase, () => Bound>>> = {
   [PARSER_REOPEN_PHASE]: seedParserReopen,
   [SESSION_FAILURE_TOTALS_PHASE]: seedSessionFailureTotals,
+  [WORK_HISTORY_RETAINED_PHASE]: seedWorkRetained,
 };
 const unseeded = Object.keys(runtimeSeeds).map(phase => {
   const { projection } = registered(phase);

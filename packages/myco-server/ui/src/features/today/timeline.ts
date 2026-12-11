@@ -3,15 +3,15 @@
  *
  * A session sits at its start, a live one at the top. Each of Myco's runs sits
  * at the instant its outcome landed; a learning run carries the spores it wrote,
- * and a project's title runs within an hour of each other fold into one item. The
+ * and a project's title or turn-card runs within an hour of each other fold into one item. The
  * lede's counts are read off the same entries the list renders, so the
  * sentence and the list can never disagree.
  */
 import type { OutcomeKind, TodaySession, TodaySpore, WorkRun } from './wire';
 import { isLive } from '../../lib/session-state';
 
-/** How close together a project's title runs must land to read as one item. */
-export const TITLE_FOLD_MS = 60 * 60_000;
+/** How close together a project's title or turn-card runs must land to read as one item. */
+export const WORK_FOLD_MS = 60 * 60_000;
 
 export interface SessionEntry {
   type: 'session';
@@ -122,13 +122,13 @@ export function buildTimeline({ sessions, runs, spores, window, now }: TimelineI
     return b.at - a.at || a.key.localeCompare(b.key);
   });
 
-  // Title runs of one project within `TITLE_FOLD_MS` of each other fold into the newest of them.
+  // Runs of the same kind, Project and failure state fold into the newest of them.
   const merged: TimelineEntry[] = [];
-  const failedTitle = (e: WorkEntry) => e.runs[0]!.result === 'failed';
+  const failed = (e: WorkEntry) => e.runs[0]!.result === 'failed';
   for (const entry of ordered) {
-    if (entry.type === 'work' && entry.kind === 'title') {
-      const group = merged.find((m): m is WorkEntry => m.type === 'work' && m.kind === 'title' && m.projectId === entry.projectId
-        && failedTitle(m) === failedTitle(entry) && m.runs[m.runs.length - 1]!.at! - entry.at <= TITLE_FOLD_MS);
+    if (entry.type === 'work' && (entry.kind === 'title' || entry.kind === 'card')) {
+      const group = merged.find((m): m is WorkEntry => m.type === 'work' && m.kind === entry.kind && m.projectId === entry.projectId
+        && failed(m) === failed(entry) && m.runs[m.runs.length - 1]!.at! - entry.at <= WORK_FOLD_MS);
       if (group !== undefined) {
         group.runs.push(...entry.runs);
         continue;

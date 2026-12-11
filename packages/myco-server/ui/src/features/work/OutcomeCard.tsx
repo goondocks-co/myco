@@ -223,6 +223,9 @@ export function KeptNote({ summary }: { summary: Pick<KindSummary, 'kind' | 'fai
     title: 'session titles and summaries written',
     map: 'code map updates written',
     seed: 'spores saved from the project’s code',
+    card: 'turn cards written',
+    'spore-curation': 'changes to overlapping spores',
+    'plan-curation': 'decisions recorded for stale plans',
   }[kind];
   return (
     <p className="rounded-control border border-line bg-surface-2 px-s3 py-s2 t-small text-ink-2" data-kept="">

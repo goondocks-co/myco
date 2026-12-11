@@ -290,6 +290,17 @@ function WorkItem({ entry, scoped, projectName, work }: { entry: WorkEntry; scop
           }))}
         />
       )}
+      {entry.kind === 'card' && single === null && (
+        <NestedLines
+          label="Turn-card runs"
+          total={entry.runs.length}
+          lines={entry.runs.slice(0, NESTED_SHOWN).map((run) => ({
+            key: run.id,
+            text: clockWords(run.at ?? entry.at),
+            to: runAt(run.id),
+          }))}
+        />
+      )}
       {noted !== undefined && (
         <FailureNote
           tone={failed.length > 0 ? 'bad' : 'quiet'}
