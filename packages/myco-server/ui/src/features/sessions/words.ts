@@ -168,8 +168,8 @@ const SET_ASIDE_WORDS: Readonly<Record<string, readonly [one: string, many: stri
 };
 
 /**
- * One sentence saying how many conversation records of a transcript were read and not shown, and why: "214 records in
- * this session’s transcript were read and not shown (they name another session)". Null when none were.
+ * One sentence saying how many conversation records of a transcript were read and not shown in full, and why: "214 records
+ * in this session’s transcript were read and not shown in full (they name another session)". Null when none were.
  */
 export function setAsideSentence(counts: Readonly<Record<string, number>> | undefined, subagent: boolean): string | null {
   const held = Object.entries(counts ?? {}).filter(([reason, n]) => n > 0 && SET_ASIDE_WORDS[reason] !== undefined);
@@ -178,5 +178,5 @@ export function setAsideSentence(counts: Readonly<Record<string, number>> | unde
   const says = (reason: string, n: number) => SET_ASIDE_WORDS[reason]![n === 1 ? 0 : 1];
   const why = held.length === 1 ? `${total === 1 ? 'it' : 'they'} ${says(held[0]![0], total)}`
     : held.map(([reason, n]) => `${n.toLocaleString()} ${says(reason, n)}`).join('; ');
-  return `${count(total, 'record')} in this ${subagent ? 'sub-agent’s' : 'session’s'} transcript ${total === 1 ? 'was' : 'were'} read and not shown (${why}).`;
+  return `${count(total, 'record')} in this ${subagent ? 'sub-agent’s' : 'session’s'} transcript ${total === 1 ? 'was' : 'were'} read and not shown in full (${why}).`;
 }

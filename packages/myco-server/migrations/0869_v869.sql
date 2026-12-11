@@ -2,6 +2,6 @@
 
 ALTER TABLE transcript_publication ADD COLUMN set_aside TEXT;
 
-CREATE INDEX IF NOT EXISTS idx_transcript_publication_set_aside ON transcript_publication (project_id,session_id,generation) WHERE set_aside IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_transcript_publication_set_aside ON transcript_publication (updated_at,project_id,session_id,generation) WHERE set_aside IS NOT NULL;
 
 INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', '869');

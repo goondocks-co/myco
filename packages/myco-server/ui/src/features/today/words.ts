@@ -287,7 +287,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       const one = item.sessions === 1;
       return {
         title: setAsideTitle(item.sessions),
-        detail: `Myco read ${one ? 'its transcript' : 'their transcripts'} and set some conversation records aside, so ${one ? 'it' : 'they'} may be missing turns. ${one ? 'Its' : 'Each one’s'} raw data says how many and why.`,
+        detail: `Myco read ${one ? 'its transcript' : 'their transcripts'} and did not show some conversation records in full, so ${one ? 'it' : 'they'} may be missing turns. The member who captured ${one ? 'it' : 'each one'} sees how many and why in its raw data.`,
         action: newest === undefined ? null : { label: one ? 'Open the session' : 'Open the latest', to: setAsideSessionPath(newest) },
       };
     }
@@ -468,14 +468,14 @@ function inDays(at: number, now: number): string {
   return `in ${days} days`;
 }
 
-/** Sessions received lately whose transcript reads set conversation records aside, said as one sentence's subject and verb. */
+/** Sessions whose transcripts were read lately and set conversation records aside, said as one sentence's subject and verb. */
 export function setAsideTitle(sessions: number): string {
-  return `${count(sessions, 'session')} received in the last 7 days ${sessions === 1 ? 'has' : 'have'} records read and not shown`;
+  return `${count(sessions, 'session')} with a transcript read in the last 7 days ${sessions === 1 ? 'has' : 'have'} records read and not shown in full`;
 }
 
-/** A session's page, opened at its transcript's facts, where the records read and not shown are counted. */
+/** A session's page: any administrator can open it, while its raw data, which counts the records, is the uploader's. */
 export function setAsideSessionPath(session: { projectId: string; sessionId: string }): string {
-  return projectPath(session.projectId, `/sessions/${encodeURIComponent(session.sessionId)}?raw=transcript`);
+  return projectPath(session.projectId, `/sessions/${encodeURIComponent(session.sessionId)}`);
 }
 
 /** A stopped recording's latest known cause, with no transcript content. */

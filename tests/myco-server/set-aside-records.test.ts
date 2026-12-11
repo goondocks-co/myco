@@ -1,6 +1,7 @@
 /**
- * A conversation record a parse reads and places none of is counted with its reason (#2524 item 4): the transcript's
- * publication stores the count, the session's transcript answer carries it, and Health names the session.
+ * A conversation record a parse reads and does not show in full is counted once, with its first reason (#2524 item 4):
+ * the transcript's publication stores the count, the session's transcript answer carries it, and Health names the
+ * session. A line the harness declares is not conversation is never counted, whatever session it names.
  */
 import { describe, expect, it } from 'bun:test';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -41,10 +42,13 @@ describe('records read and not shown', () => {
       line({ type: 'user', promptId: 'p1', uuid: 'u1', message: { content: 'sort the shelf' }, timestamp: at(1), ...own }),
       line({ type: 'user', promptId: 'p2', uuid: 'u2', message: { content: 'a prompt from elsewhere' }, timestamp: at(2), ...other }),
       line({ type: 'assistant', uuid: 'a2', message: { content: [{ type: 'text', text: 'a reply from elsewhere' }] }, timestamp: at(3), ...other }),
-      line({ type: 'assistant', uuid: 'a1', message: { content: [{ type: 'text', text: 'Sorted.' }, { type: 'tool_use', id: 'toolu_x', input: {} }] }, timestamp: at(4), ...own }),
+      line({ type: 'queue-operation', operation: 'enqueue', timestamp: at(3), ...other }),
+      line({ type: 'assistant', uuid: 'a1', message: { content: [{ type: 'text', text: 'Sorted.' },
+        { type: 'tool_use', id: 'toolu_x', input: {} }, { type: 'tool_use', id: 'toolu_y', input: {} }] }, timestamp: at(4), ...own }),
     ].join(''));
 
-    expect(e.sqlite.query('SELECT set_aside FROM transcript_publication').all()).toEqual([{ set_aside: JSON.stringify({ other_session: 2, unnamed_tool: 1 }) }]);
+    const stored = e.sqlite.query('SELECT set_aside FROM transcript_publication').all() as { set_aside: string }[];
+    expect(stored.map(row => JSON.parse(row.set_aside))).toEqual([{ other_session: 2, unnamed_tool: 1 }]);
     expect(await listTranscripts(e.db, { projectId: 'proj_1' }, SESSION, { limit: 1 })).toMatchObject([
       { transcriptId: TX, parseError: null, setAside: { other_session: 2, unnamed_tool: 1 } },
     ]);

@@ -55,9 +55,11 @@ export interface ParserInput {
   toolPrompts?: ToolPromptLinks;
   lines: readonly ParsedLine[];
   /**
-   * Reports a conversation record the parser read and placed none of, with why. Every place a parser sets such a
-   * record aside goes through it, so the read accounts for what it did not show. A line the harness declares is not
-   * conversation (metadata, queue operations, request records, injected context, a capture rule's drop) is not reported.
+   * Reports a conversation record the parser read and did not place in full, with why. Every place a parser sets a
+   * conversation part of a record aside goes through it, so the read accounts for what it did not show; the read counts
+   * each record once, under the first reason, however often it is reported. A parser classifies a line first: one the
+   * harness declares is not conversation (metadata, queue operations, request records, injected context, a capture
+   * rule's drop) is never reported.
    */
   onSetAside?(line: ParsedLine, reason: SetAsideReason): void;
   sessionId: string;

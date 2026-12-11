@@ -140,14 +140,15 @@ export const codexParser: TranscriptParser = {
         if (text.trim() === '') continue;
         if (str(payload.role) === 'user') {
           await flushReply();
+          // A capture rule's drop is declared not conversation, wherever it sits, so it is applied first.
+          const decision = evaluatePromptRules(CAPTURE_RULE_BUNDLES, 'codex', { prompt: text, transcriptPath: sessionId, transcriptMeta: metadata, record: value });
+          if (decision.action === 'drop') continue;
           // A turn-keyed message outside any turn the window has read names no prompt: only a reread starting past a
           // pruned prefix reads one, and the rows the first read named stand.
           if (scheme === 'codex-turn-v1' && held.turn === undefined) {
             input.onSetAside?.(line, 'outside_turn');
             continue;
           }
-          const decision = evaluatePromptRules(CAPTURE_RULE_BUNDLES, 'codex', { prompt: text, transcriptPath: sessionId, transcriptMeta: metadata, record: value });
-          if (decision.action === 'drop') continue;
           const origin = decision.origin === undefined || decision.origin === 'human' ? 'user' : decision.origin;
           const display = promptEnvelope(decision.prompt);
           const opensTurn = decision.opensTurn !== false && (display?.text ?? decision.prompt).trim() !== '' && (isInstructionOrigin(origin) || (held.turn !== undefined && !held.turn.opened && decision.opensTurn === true));

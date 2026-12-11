@@ -12,7 +12,7 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - the search index is behind: text has waited for it longer than `SEARCH_BEHIND_MS`, or its updates have failed
  *   for that long with no success after them;
  * - transcripts the current parser stopped on a fault;
- * - sessions received within `SET_ASIDE_LOOKBACK_MS` whose transcript reads set conversation records aside, any number;
+ * - sessions whose transcript was read within `SET_ASIDE_LOOKBACK_MS` and whose reads set conversation records aside, any number;
  * - runs held longer than `CAPABILITY_HOLD_MS` for a capability no worker reports;
  * - runs are queued for a worker and no worker has been heard from lately;
  * - an access key expires within `ACCESS_KEY_NOTICE_MS`;
@@ -63,7 +63,7 @@ const DAY_MS = 24 * HOUR_MS;
 
 /** How long text may wait for the search index, or its updates keep failing, before the index counts as behind. */
 export const SEARCH_BEHIND_MS = 30 * MINUTE_MS;
-/** How far back a session's last receipt may lie and still be named for records its reads set aside. */
+/** How far back a transcript read may lie and still name its session for records it set aside. */
 export const SET_ASIDE_LOOKBACK_MS = 7 * DAY_MS;
 /** How long a run may wait for a worker capability no worker reports before it needs someone. */
 export const CAPABILITY_HOLD_MS = 30 * MINUTE_MS;
