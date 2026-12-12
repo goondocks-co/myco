@@ -26,7 +26,6 @@ import { isForeignKeyChildIndex } from './helpers/foreign-key-indexes.js';
 import { OWNER_ENV as OWNER_ENV2, ownerCookie as ownerCookie2 } from './helpers/owner.js';
 import { memberRouteFixtures } from './helpers/member-route-fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
-import { legacyWorker } from './helpers/worker-principal.js';
 import { claimNextRun } from '@myco-server-worker/core/harness.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { connectRepository, githubFixture, withApp } from './helpers/github-app.js';
@@ -503,7 +502,8 @@ describe('gates', () => {
       const f = FIXTURES[route];
       const run = route.startsWith('POST /runs/');
       return { route: route.slice(route.indexOf(' ') + 1), status: SHAPES[f.shape].refusedStatus, refused: true,
-        code: run ? 'run_scope' : 'no_machine_identity', reason: run ? "a run credential reaches only its run's surface" : 'token has no machine identity' };
+        code: run ? 'run_scope' : route.startsWith('POST /worker/') ? 'not_admin' : 'no_machine_identity',
+        reason: run ? "a run credential reaches only its run's surface" : route.startsWith('POST /worker/') ? expect.stringContaining('Register a runner') : 'token has no machine identity' };
     }));
     expect({ events: (sqlite.query(`SELECT COUNT(*) c FROM events`).get() as any).c, blobs: (sqlite.query(`SELECT COUNT(*) c FROM blobs`).get() as any).c, puts: bucket.puts }).toEqual({ events: 0, blobs: 0, puts: [] });
     expect((sqlite.query(`SELECT bytes_written b FROM member_credentials WHERE id = ?`).get(anonymous.tokenId) as any).b).toBe(0);
@@ -518,6 +518,7 @@ describe('gates', () => {
       const token = route === 'POST /members/credential/revoke' ? revokeOnly.token : t1.token;
       const stored = await (await worker.fetch(fixture.wellFormed(token), e)).json() as Record<string, unknown>;
       if (route.startsWith('POST /runs/')) expect({ route, code: stored.code, persisted: stored.persisted }).toEqual({ route, code: 'run_scope', persisted: false });
+      else if (route.startsWith('POST /worker/')) expect(stored).toMatchObject({ persisted: false, code: 'not_admin' });
       else expect({ route, accepted: SHAPES[fixture.shape].accepted(stored) }).toEqual({ route, accepted: true });
     }
   });
@@ -535,7 +536,6 @@ describe('gates', () => {
     const PROVIDER_KEY = 'sk-ant-api03-bm9uLXJvdGF0aW5nLWRvb3ItZml4dHVyZQ';
     const secrets = deploymentSecretStore(serverEnv.db, serverEnv.wrappingKey);
     await secrets.put('anthropic', PROVIDER_KEY, 'mem_machine_1', issuedAt);
-    await settingsWriter(db).setLeaf('agent.harnesses.claude-code.credential', 'deployment', 'mem_machine_1', Date.now());
     await connectRepository(withApp(serverEnv, githubFixture()), 'proj_1', { now: issuedAt });
     sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'myco-agent', 'built-in', 1, ?)`, [issuedAt]);
     sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context)
@@ -560,12 +560,6 @@ describe('gates', () => {
       const nonRotating = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, issuedAt, null, NO_RUNTIME_CLAIMS, { rotates: false });
       let request = fixture.wellFormed(nonRotating.token);
       if (route === 'POST /worker/claim') request = new Request('https://s/worker/claim', { method: 'POST', headers: memberHeaders(nonRotating.token), body: JSON.stringify(offer) });
-      if (route === 'POST /worker/repository') {
-        // The lease a repository door answers under, taken as a worker would hold it.
-        const leased = await claimNextRun(serverEnv, { principal: legacyWorker(nonRotating.tokenId, 'machine_1'), now: Date.now(), ...offer });
-        expect({ route, leased: leased.claimed }).toEqual({ route, leased: true });
-        request = new Request('https://s/worker/repository', { method: 'POST', headers: memberHeaders(nonRotating.token), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_door' }) });
-      }
       const before = authority();
       const answered = await worker.fetch(request, e);
       const text = await answered.text();

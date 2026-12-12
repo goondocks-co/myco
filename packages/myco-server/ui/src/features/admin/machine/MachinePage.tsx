@@ -55,7 +55,7 @@ function MachineView({ claim: claimRead, runners: runnersRead }: { claim: ClaimR
   if (!ready && claimRead?.error == null && runnersRead.error == null) {
     return <AdminPage name="machine" title="A machine">{crumbs}<LoadingState label="Reading this machine" count={3} /></AdminPage>;
   }
-  if (claim === null && runners.length === 0 && runnersRead.legacy.length === 0 && (claimRead === null || claimRead.error == null) && runnersRead.settled && runnersRead.error == null) {
+  if (claim === null && runners.length === 0 && (claimRead === null || claimRead.error == null) && runnersRead.settled && runnersRead.error == null) {
     return (
       <AdminPage name="machine" title="No machine here">
         {crumbs}
@@ -66,13 +66,13 @@ function MachineView({ claim: claimRead, runners: runnersRead }: { claim: ClaimR
 
   const named = live.length > 0 ? live : runners;
   const name = claim?.name ?? (named.length === 0 ? 'A machine' : named.map((runner) => runner.name).join(' and '));
-  const verdict = machineVerdict(claim, runners, Date.now(), nameOf, runnersRead.legacy);
+  const verdict = machineVerdict(claim, runners, Date.now(), nameOf);
   const first = named[0];
   const owner = claim !== null
     ? ownerWords({ memberId: claim.memberId, viewerId, name: nameOf(claim.memberId) }, { at: claim.firstSeenAt, registered: false })
     : first !== undefined ? ownerWords({ memberId: first.createdBy, viewerId, name: nameOf(first.createdBy) }, { at: first.createdAt, registered: true }) : null;
-  const working = live.length > 0 || runnersRead.legacy.length > 0;
-  const work = <WorkPart runners={runners} legacy={runnersRead.legacy} storedUsable={runnersRead.storedUsable} read={runnersRead} captureContinues={claim !== null && claim.standing === 'allowed'} />;
+  const working = live.length > 0;
+  const work = <WorkPart runners={runners} storedUsable={runnersRead.storedUsable} read={runnersRead} captureContinues={claim !== null && claim.standing === 'allowed'} />;
   const capture = claimRead !== null && claimRead.error != null
     ? <ErrorState error={claimRead.error} onRetry={() => void claimRead.refetch()}><p>What it captures couldn’t be read.</p></ErrorState>
     : <CapturePart claim={claim} viewerId={viewerId} />;

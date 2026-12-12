@@ -1,39 +1,13 @@
-/** What one contact and one fleet read cost must not depend on how many contacts a machine has accumulated. */
 import { afterAll, expect, test } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
-import { readWorkerFleet, recordWorkerContact } from '@myco-server-worker/core/worker-contacts.js';
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root } from './helpers/schema-template.js';
 
 const NOW = 1_800_000_000_000;
-const OFFER = [{ id: 'codex', authenticated: true }];
 const started: Miniflare[] = [];
 afterAll(async () => { await Promise.all(started.map(mf => mf.dispose())); });
-
-async function costsAt(contacts: number) {
-  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
-  started.push(mf);
-  const d1 = await mf.getD1Database('DB');
-  const measured = measuredStore(d1);
-  await d1.prepare("INSERT INTO members(id,created_at,role) VALUES('owner',1,'admin')").run();
-  const rows = `WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM s WHERE x<${contacts})`;
-  await d1.prepare(`${rows} INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) SELECT 'c'||x,'owner','big','h'||x,x,${NOW + 1_000_000},'root',1 FROM s`).run();
-  await d1.prepare(`${rows} INSERT INTO worker_contacts(credential_id,machine_id,offers,capabilities,last_seen_at,updated_at) SELECT 'c'||x,'big','[]','[]',${NOW - 5_000_000}+x,${NOW - 5_000_000}+x FROM s`).run();
-  const newest = `c${contacts}`;
-  await recordWorkerContact(measured.db, { credentialId: newest, machineId: 'big', offers: OFFER, capabilities: [], reason: 'no_work', now: NOW });
-  const reads = async (operation: () => Promise<unknown>) => { measured.reset(); await operation(); return measured.reads(); };
-  return {
-    poll: await reads(() => recordWorkerContact(measured.db, { credentialId: newest, machineId: 'big', offers: OFFER, capabilities: [], reason: 'no_work', now: NOW + 1 })),
-    report: await reads(() => recordWorkerContact(measured.db, { credentialId: newest, machineId: 'big', offers: [], capabilities: [], reason: 'no_work', now: NOW + 2 })),
-    fleet: await reads(() => readWorkerFleet(measured.db, NOW + 3)),
-  };
-}
-
-test('a contact and a fleet read cost the same at ten and at five hundred contacts per machine', async () => {
-  expect(await costsAt(500)).toEqual(await costsAt(10));
-}, 60_000);
 
 async function retirementCost(runs: number, headTriggers: boolean) {
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));

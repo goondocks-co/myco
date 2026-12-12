@@ -5,7 +5,6 @@ import { CAPABILITY_ON_SQL } from '@myco-server-worker/db/settings/admission.js'
 import { sqliteEnv } from './helpers/fixtures.js';
 
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { claimNextRun, dispatchTask, prepareDispatch } from '@myco-server-worker/core/harness.js';
 import { decideTask, readScheduleFacts, runScheduledTasks } from '@myco-server-worker/core/scheduled-tasks.js';
 import type { TaskSchedule } from '@myco-server-worker/core/jobs.js';
@@ -15,10 +14,10 @@ import {
   TITLING_TASK,
 } from '@myco-server-worker/core/task-catalogue.js';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
-import { CONTACT_RECENT_MS, recordWorkerContact } from '@myco-server-worker/core/worker-contacts.js';
+import { CONTACT_RECENT_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from './helpers/offered-harness.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 
 /** A Deployment whose App key is configured, so code tasks are ready wherever a connection is stored. */
 const appEnv = () => { const f = sqliteEnv({ workerLogin: true }); Object.assign(f.env, UNSIGNED_APP); return f; };
@@ -85,7 +84,7 @@ describe('default-on task enforcement', () => {
     try {
       sqlite.run(...storedConnection('proj_1'));
       await ensureMember(db, 'mem_worker', NOW, 'admin', 'test');
-      const credential = await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
+      const credential = await runnerCredential(db, 'm1', NOW);
       for (const task of [EXTRACTION_TASK, SEEDING_TASK]) {
         expect(await prepareDispatch(serverEnv, task, 'proj_1')).toMatchObject({ ok: true });
         expect(await dispatchTask(serverEnv, task, 'proj_1', { serverUrl: 'https://s', actor: 'test' }, NOW))
@@ -94,7 +93,7 @@ describe('default-on task enforcement', () => {
       await settingsWriter(db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
       for (const task of [EXTRACTION_TASK, SEEDING_TASK]) {
         expect(await prepareDispatch(serverEnv, task, 'proj_1')).toEqual({ ok: false, refusal: 'capability_off', capability: 'vault_evolution' });
-        expect(await claimNextRun(serverEnv, { principal: legacyWorker(credential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 }))
+        expect(await claimNextRun(serverEnv, { principal: runnerWorker(credential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 }))
           .toMatchObject({ claimed: false });
       }
       expect(sqlite.query('SELECT task, status, run_context AS context FROM agent_runs ORDER BY task').all())
@@ -108,10 +107,10 @@ describe('default-on task enforcement', () => {
     try {
       sqlite.run(...storedConnection('proj_1'));
       await ensureMember(db, 'mem_worker', NOW, 'admin', 'test');
-      const credential = await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
+      const credential = await runnerCredential(db, 'm1', NOW);
       expect(await dispatchTask(serverEnv, MAP_TASK, 'proj_1', { serverUrl: 'https://s', actor: 'test' }, NOW))
         .toMatchObject({ dispatched: true, queued: true });
-      expect(await claimNextRun(serverEnv, { principal: legacyWorker(credential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 }))
+      expect(await claimNextRun(serverEnv, { principal: runnerWorker(credential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 }))
         .toMatchObject({ claimed: true, run: { task: MAP_TASK } });
       expect(sqlite.query('SELECT COUNT(*) AS n FROM project_capabilities').get()).toEqual({ n: 0 });
     } finally { sqlite.close(); }
@@ -150,15 +149,15 @@ describe('default-on task enforcement', () => {
     try {
       sqlite.run(...storedConnection('proj_1'));
       await ensureMember(db, 'mem_worker', NOW, 'admin', 'test');
-      const credential = await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
-      await recordWorkerContact(db, { credentialId: credential.tokenId, machineId: 'm1', offers: OFFERED, capabilities: [...WORKER_CAPABILITIES], now: NOW });
+      const credential = await runnerCredential(db, 'm1', NOW);
+      await reportRunnerContact(db, { credentialId: credential.tokenId, machineId: 'm1', offers: OFFERED, capabilities: [...WORKER_CAPABILITIES], now: NOW });
       const writer = settingsWriter(db);
       await writer.setLeaf('agent.scheduled_tasks_enabled', true, 'test', NOW);
       sqlite.run("INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, holds_content) VALUES ('proj_1', 's_archive', 'm1', ?, ?, ?,1)", [credential.tokenId, NOW, NOW]);
       expect(await dispatchTask(serverEnv, MAP_TASK, 'proj_1', { serverUrl: 'https://s', actor: 'test' }, NOW)).toMatchObject({ dispatched: true });
       sqlite.run('UPDATE projects SET archived_at = ?', [NOW]);
       expect(await runScheduledTasks(serverEnv, 'sleep', NOW + 1, 'https://s')).toEqual({ dispatched: 0, skipped: 0 });
-      expect(await claimNextRun(serverEnv, { principal: legacyWorker(credential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 })).toMatchObject({ claimed: false });
+      expect(await claimNextRun(serverEnv, { principal: runnerWorker(credential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 })).toMatchObject({ claimed: false });
       expect(sqlite.query('SELECT status FROM agent_runs').all()).toEqual([{ status: 'skipped' }]);
       for (const task of [EXTRACTION_TASK, SEEDING_TASK, MAP_TASK, TITLING_TASK]) {
         expect(await prepareDispatch(serverEnv, task, 'proj_1')).toMatchObject({ ok: false, refusal: 'unknown_project' });
@@ -170,14 +169,14 @@ describe('default-on task enforcement', () => {
     const { db, sqlite, serverEnv } = appEnv();
     try {
       await ensureMember(db, 'mem_worker', NOW, 'admin', 'test');
-      const credential = await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
+      const credential = await runnerCredential(db, 'm1', NOW);
       for (const [index, projectId] of ['proj_1', 'proj_2'].entries()) {
         sqlite.run("INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES (?, ?, 'm1', ?, ?, ?)", [projectId, 's_' + projectId, credential.tokenId, NOW, NOW]);
         expect(await dispatchTask(serverEnv, TITLING_TASK, projectId, { serverUrl: 'https://s', actor: 'test', params: { session_id: 's_' + projectId, mode: 'claim' } }, NOW + index))
           .toMatchObject({ dispatched: true, queued: true });
       }
       sqlite.run("UPDATE projects SET archived_at=? WHERE project_id='proj_1'", [NOW]);
-      expect(await claimNextRun(serverEnv, { principal: legacyWorker(credential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 }))
+      expect(await claimNextRun(serverEnv, { principal: runnerWorker(credential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 }))
         .toMatchObject({ claimed: true, run: { projectId: 'proj_2' } });
       expect(sqlite.query("SELECT status FROM agent_runs WHERE project_id='proj_1'").get()).toEqual({ status: 'skipped' });
     } finally { sqlite.close(); }
@@ -217,9 +216,7 @@ describe('default-on task enforcement', () => {
       const wake = async (at: number) => {
         f.executed.length = 0;
         expect((await runScheduledTasks(f.serverEnv, 'sleep', at, 'https://s')).dispatched).toBe(0);
-        for (const table of ['worker_contacts', 'runner_contacts']) {
-          expect(f.executed.filter((sql) => sql.includes(`FROM ${table} w INDEXED BY`))).toHaveLength(1);
-        }
+        expect(f.executed.filter((sql) => sql.includes('FROM runner_contacts w INDEXED BY'))).toHaveLength(1);
       };
       const skips = () => events.filter((event) => event.kind === 'task_skipped' && event.task === MAP_TASK);
       await wake(NOW);
@@ -252,8 +249,8 @@ describe('default-on task enforcement', () => {
       expect(await decide()).toBe('worker_unavailable');
       expect(await decideTask({ ...serverEnv, secrets: {} }, 'proj_1', NOW, MAP_TASK, schedule, 'sleep', leaves, NOW)).toBe('repository_unavailable');
       await ensureMember(db, 'mem_worker', NOW, 'admin', 'test');
-      const credential = await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
-      const report = (capabilities: string[], authenticated = true, now = NOW) => recordWorkerContact(db, {
+      const credential = await runnerCredential(db, 'm1', NOW);
+      const report = (capabilities: string[], authenticated = true, now = NOW) => reportRunnerContact(db, {
         credentialId: credential.tokenId, machineId: 'm1', offers: OFFERED.map((offer) => ({ ...offer, authenticated })), capabilities, now,
       });
       await report([]);

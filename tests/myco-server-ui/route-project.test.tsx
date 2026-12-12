@@ -51,7 +51,7 @@ function server(projects: unknown[]): { asked: string[]; release: () => void } {
     const url = new URL(href, 'https://s');
     asked.push(`${url.pathname}${url.search}`);
     if (url.pathname === '/auth/me') return Response.json(dashboardMe(ADMIN));
-    if (url.pathname === '/api/setup') return Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, legacyWorkers: 0, queuedWithoutRunner: false });
+    if (url.pathname === '/api/setup') return Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false });
     if (url.pathname === '/api/projects') { await listed; return Response.json({ projects }); }
     return new Response(null, { status: 404 });
   }) as typeof fetch;

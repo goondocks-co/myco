@@ -305,7 +305,6 @@ const executionProfiles: SettingPolicy = {
   owners: ['core/worker-selection.ts'],
   leaves: CONFIGURABLE_PROFILE_HARNESSES.flatMap((harness) => [
     ...REASONING_TIERS.flatMap((tier) => [`agent.reasoning_map.${harness}.${tier}`, `agent.effort_map.${harness}.${tier}`]),
-    `agent.harnesses.${harness}.credential`,
   ]),
   selfJudged: true,
   async resolve(env) {

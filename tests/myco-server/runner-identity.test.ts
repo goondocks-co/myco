@@ -33,7 +33,7 @@ import { QUEUE_MAX_AGE_MS, runStaleSweep } from '@myco-server-worker/core/jobs-r
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
 import { commit } from '@myco-server-worker/db/index.js';
-import { runnerObservation, readWorkerFleet, pruneWorkerContacts, recordWorkerContact, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
+import { runnerObservation, readWorkerFleet, pruneWorkerContacts, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { TASK_TIERS } from '@myco-server-worker/core/task-catalogue.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
@@ -70,7 +70,7 @@ const bearer = (): string => `mycorun_${toBase64Url(crypto.getRandomValues(new U
 
 function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } = {}) {
   let hook: ((sql: string) => void) | undefined;
-  const e = sqliteEnv({ workerLogin: true, onSql: (sql) => { options.onSql?.(sql); hook?.(sql); } });
+  const e = sqliteEnv({ onSql: (sql) => { options.onSql?.(sql); hook?.(sql); } });
   if (options.deploymentId !== undefined) e.sqlite.run(`UPDATE schema_meta SET value = ? WHERE key = 'deployment_id'`, [options.deploymentId]);
   turnOnGatedCapabilities(e.sqlite);
   e.sqlite.run(`UPDATE deployment_ownership SET member_id = ?, revision = 1 WHERE id = 1`, [OWNER]);
@@ -133,29 +133,6 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
     },
   };
 }
-
-describe('legacy execution inventory', () => {
-  it('owner and admin see member executors with contact and live leases, separate from runners', async () => {
-    const r = rig();
-    try {
-      await r.register();
-      const legacy = await issueMemberToken(r.e.db, { memberId: ADMIN, machineId: 'legacy-mini' }, r.now());
-      await r.queueTitling();
-      const claimed = await r.json(r.asRunner(legacy.token, '/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES }));
-      expect(claimed.claimed).toBe(true);
-      r.e.sqlite.run('UPDATE worker_contacts SET last_seen_at = ? WHERE credential_id = ?', [r.now() - 300000, legacy.tokenId]);
-      for (const role of [OWNER_SUB, ADMIN_SUB]) {
-        const response = await r.asSession('/api/workers/legacy', {}, role, 'GET');
-        expect(response.status).toBe(200);
-        const inventory = await r.json(response);
-        expect(inventory.workers).toHaveLength(1);
-        expect(inventory.workers[0]).toMatchObject({ credentialId: legacy.tokenId, machineId: 'legacy-mini', runner: null, recent: false, busy: { runId: claimed.run.id } });
-        expect(JSON.stringify(inventory)).not.toContain(legacy.token);
-      }
-      expect((await r.asSession('/api/workers/legacy', {}, MEMBER_SUB, 'GET')).status).toBe(404);
-    } finally { r.e.sqlite.close(); }
-  });
-});
 
 describe('runner registration through the device flow', () => {
   it('names the runner on the approval, binds the client\'s candidate at the approval, and mints nothing at the poll', async () => {
@@ -282,8 +259,7 @@ describe('a runner-only machine', () => {
       let contacts = 0;
       let claims = 0;
       const held = await runWorker({
-        serverUrl: 'https://s', token, lockDir: null, compatibilityPath: RUNNER_CONTACT_PATH,
-        runRoot: removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-runner-skew-'))),
+        serverUrl: 'https://s', token, lockDir: null, runRoot: removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-runner-skew-'))),
         pollIdleMs: 1, only: ['claude-code'], log: line => { lines.push(line); },
         signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(2_000)]),
         fetchImpl: (async (input, init) => {
@@ -309,8 +285,12 @@ describe('a runner-only machine', () => {
   it('claims, runs and closes a title-summary run with no membership: its run is handed no stored login, and history names the runner', async () => {
     const r = rig();
     try {
-      // A stored login would be what a legacy worker's run is handed; a runner's run is handed none.
-      r.e.sqlite.run(`UPDATE deployment_settings SET value = '"deployment"' WHERE leaf = 'agent.harnesses.claude-code.credential'`);
+      const retiredLeaf = 'agent.harnesses.claude-code.credential';
+      r.e.sqlite.run('INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?,?,?,?)',
+        [retiredLeaf, JSON.stringify('deployment'), r.now(), OWNER]);
+      const settings = await r.asSession('/api/settings', null, OWNER_SUB, 'GET');
+      expect(settings.status).toBe(200);
+      expect((await r.json(settings)).leaves.some((entry: { leaf: string }) => entry.leaf === retiredLeaf)).toBe(false);
       const { token, runnerId } = await r.register('mini');
       await r.queueTitling();
       const opened: string[] = [];
@@ -463,7 +443,7 @@ describe('capacity, pause and removal', () => {
     try {
       const { token, runnerId } = await r.register();
       await r.queueTitling();
-      r.arm((sql) => { if (/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = \?, leased_runner_id/.test(sql)) r.e.sqlite.run(`UPDATE runners SET state = 'removed', removed_at = ?, credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?`, [r.now(), runnerId]); });
+      r.arm((sql) => { if (/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/.test(sql)) r.e.sqlite.run(`UPDATE runners SET state = 'removed', removed_at = ?, credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?`, [r.now(), runnerId]); });
       const refused = await r.asRunner(token, '/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES });
       r.arm(undefined);
       expect(refused.status).toBe(401);
@@ -564,7 +544,7 @@ describe('the lease lifecycle of a runner', () => {
       const member = await issueMemberToken(r.e.db, { memberId: ADMIN, machineId: 'mini-1' }, r.now());
       r.e.sqlite.run(`UPDATE agent_run_attempts SET machine_id = 'mini-1' WHERE run_id = ?`, [first.id]);
       const page = { projectId: 'proj_1', runId: first.id, attemptId: first.attemptId, page: 0, pages: 1, total: 0, overflow: 0, unrecognized: { total: 0, shapes: {} }, steps: [] };
-      expect(await r.json(r.post('/worker/steps', page, memberHeaders(member.token)))).toMatchObject({ persisted: true, stored: false });
+      expect(await r.json(r.post('/worker/steps', page, memberHeaders(member.token)))).toMatchObject({ persisted: false, code: 'not_admin' });
       expect(await r.json(r.asRunner(token, '/worker/steps', page))).toMatchObject({ persisted: true, stored: true });
 
       r.advance(WORKER_LEASE_MS + 1);
@@ -687,7 +667,7 @@ describe('the guards that decide a runner\'s authority', () => {
         const contacts = r.e.sqlite.query('SELECT * FROM runner_contacts ORDER BY runner_id').all();
         let busyRun: string | null = null;
         r.arm((sql) => {
-          if (!/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = \?, leased_runner_id/.test(sql)) return;
+          if (!/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/.test(sql)) return;
           r.arm(undefined);
           if (late === 'removed') r.e.sqlite.run(`UPDATE runners SET state = 'removed', removed_at = ?, credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?`, [r.now(), runnerId]);
           if (late === 'revoked') r.e.sqlite.run(`UPDATE runner_credentials SET revoked_at = ?, revoked_by = 'test' WHERE runner_id = ?`, [r.now(), runnerId]);
@@ -826,7 +806,9 @@ describe('the review corrections', () => {
       r.advance(WORKER_LEASE_MS + 1);
       expect(await expireLeases(r.e.serverEnv, r.now())).toBe(1);
       const member = await issueMemberToken(r.e.db, { memberId: ADMIN, machineId: 'm_admin' }, r.now());
-      expect(await r.json(r.post('/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES }, memberHeaders(member.token)))).toMatchObject({ claimed: true });
+      const past = await issueMemberToken(r.e.db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, r.now());
+      r.e.sqlite.run("INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,machine_id,claimed_at,owner_kind) VALUES('proj_1',?,?,?,?,?,'member')",
+        [first.id, past.tokenId, member.tokenId, 'm_admin', r.now()]);
       const detail = (await getRunDetail(r.e.db, { projectId: 'proj_1' }, first.id, r.now(), OWNER))!;
       expect(detail.attempts.map((attempt) => attempt.executor)).toEqual([
         { kind: 'runner', runnerId: a.runnerId, name: 'first-runner' },
@@ -1106,7 +1088,7 @@ describe('shared runner fleet projection', () => {
       expect(await r.poll(candidate.device_code)).toMatchObject({ registered: true, runnerId: runner.runnerId, name: 'mini' });
       expect((await r.asRunner(runner.token, '/runners/contact')).status).toBe(401);
       r.advance(WORKER_CONTACT_RETENTION_MS + 1);
-      await pruneWorkerContacts(r.e.serverEnv, r.now(), WORKER_CONTACT_RETENTION_MS, 100);
+      await pruneWorkerContacts(r.e.db, r.now(), WORKER_CONTACT_RETENTION_MS, 100);
       const projection = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
       expect(projection.runners).toHaveLength(1);
       expect(projection.runners[0]).toMatchObject({ display: 'Offline', awaitingReplacement: true, lastCompleted: { runId: completed.id }, lastFailed: { runId: failed.id }, lastAttempted: { runId: failed.id } });
@@ -1503,7 +1485,6 @@ describe('runner agent sign-in choice', () => {
       const models = await claimSettings(r.e.serverEnv);
       models.set('worker.harness', '"opencode"');
       models.set('agent.reasoning_map.opencode.low', '"openrouter/~anthropic/claude-haiku-latest"');
-      models.set('agent.harnesses.opencode.credential', '"deployment"');
       const openrouter = await fleetExecution(r.e.serverEnv, 'title-summary', [{ offers: [offeredHarness('opencode')],
         capabilities: WORKER_CAPABILITIES, runner: true, credentialChoices: { opencode: 'stored' } }], models);
       expect(openrouter.selected).toMatchObject({ harness: 'opencode', profile: { model: 'openrouter/~anthropic/claude-haiku-latest' } });
@@ -1553,14 +1534,13 @@ describe('runner agent sign-in choice', () => {
     } finally { r.e.sqlite.close(); }
   });
 
-  it('uses stored credentials for a signed-out agent and keeps an own runner on its machine despite server Settings', async () => {
+  it('uses stored credentials for a signed-out agent once the runner chooses them', async () => {
     const r = rig();
     try {
       r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
       const key = 'sk-ant-api-fixture-runner-only';
       await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', key, OWNER, r.now());
       const { runnerId, token } = await r.register();
-      await settingsWriter(r.e.db).setLeaf('agent.harnesses.claude-code.credential', 'deployment', OWNER, r.now());
       expect(r.row('SELECT credential_choices FROM runners WHERE id = ?', runnerId)).toEqual({ credential_choices: '{}' });
       await r.queueTitling();
       const own = await r.claim(token);

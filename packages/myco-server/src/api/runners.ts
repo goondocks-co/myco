@@ -1,7 +1,6 @@
 import { setAgentCredentialChoice, setRunnerCredentialChoice } from '../auth/runners.js';
 import { readAgentPayers, runnersOffering } from '../read/agent-payers.js';
 import { isAdmin } from '../auth/roles.js';
-import { machinesOf } from '../read/machines.js';
 /**
  * The runner protocol a runner credential speaks beside the worker control plane — its contact and its rotation —
  * and the dashboard's runner list and owner controls. Every decision is `auth/runners.ts`'s.
@@ -87,9 +86,8 @@ export async function handleListRunners(env: ServerEnv, ctx: OwnerContext): Prom
   if (page === 'invalid_limit' || page === 'invalid_cursor') return Response.json({ error: page }, { status: 400 });
   const projection = await readFleetProjection(env, ctx.now, isAdmin(ctx.member.role));
   const window = pageRunners(projection.runners, page.limit, page.cursor);
-  const legacyWorkers = isAdmin(ctx.member.role) ? projection.legacyWorkers : await ownLegacyWorkers(env, ctx.member.id, projection.legacyWorkers);
   return ok({ observedAt: projection.observedAt, queue: projection.queue, ...('storedCredentials' in projection ? { storedCredentials: projection.storedCredentials } : {}),
-    runners: window.rows, cursor: window.cursor, totals: fleetTotals(projection.runners), legacyWorkers });
+    runners: window.rows, cursor: window.cursor, totals: fleetTotals(projection.runners) });
 }
 
 /** Every agent a registered runner offers, who pays for it on each runner, and whether a stored key would work. */
@@ -115,11 +113,6 @@ export async function handleAgentWorkCheck(env: ServerEnv, ctx: OwnerContext): P
   return ok(await readAgentWorkCheck(env, ctx.now));
 }
 
-const ownLegacyWorkers = async <Row extends { machineId: string | null }>(env: ServerEnv, memberId: string, workers: readonly Row[]): Promise<Row[]> => {
-  const own = await machinesOf(env.db, memberId);
-  return workers.filter(row => row.machineId !== null && own.has(row.machineId));
-};
-
 /** One keyset page of removed runners: the view the active fleet leaves out. */
 export async function handleRemovedRunners(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
   const url = new URL(ctx.request.url);
@@ -136,12 +129,6 @@ function parseRemovedCursor(raw: string): { removedAt: number; id: string } | nu
   const split = raw.indexOf(':');
   const removedAt = Number(raw.slice(0, split));
   return split > 0 && Number.isSafeInteger(removedAt) ? { removedAt, id: raw.slice(split + 1) } : null;
-}
-
-/** Member-credential executors and their valid leases, from the shared fleet projection. */
-export async function handleLegacyWorkers(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const fleet = await readWorkerFleet(env.db, ctx.now);
-  return ok({ workers: fleet.filter((worker) => worker.runner === null) });
 }
 
 /** An owner or administrator's pause, resume or removal of one runner. */

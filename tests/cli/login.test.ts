@@ -44,7 +44,7 @@ describe('myco login', () => {
   const workerDeps = (platform = recordingPlatform()) => ({
     home, platform: 'darwin' as const, binaryPath: path.join(home, '.myco', 'bin', 'myco'),
     detect: () => [{ id: 'codex', installed: true, authenticated: true }], harnessDirs: () => [],
-    ownDeploymentUrls: async () => [], admission: async () => 'admitted' as const, lockDir: path.join(home, 'locks'),
+    ownDeploymentUrls: async () => [], lockDir: path.join(home, 'locks'),
     runner: platform.runner,
   });
   const deps = (rig: ReturnType<typeof unjoinedRig>, worker = workerDeps()) => ({

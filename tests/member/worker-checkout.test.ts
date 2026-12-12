@@ -13,7 +13,7 @@ import { runWorker } from '@myco/runner/loop.js';
 import { detectHarnesses } from '@myco/runner/detect.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { runnerCredential } from '../myco-server/helpers/worker-principal.js';
 import { connectRepository, githubFixture, SOURCE_URL, withApp } from '../myco-server/helpers/github-app.js';
 import { SEEDING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { MAP_ACTION, MAP_TASK } from '@goondocks/myco-shared/canopy';
@@ -106,7 +106,7 @@ describe('worker repository checkout over the Deployment wire', () => {
       try {
         const now = Date.now();
         await ensureMember(e.db, 'mem_worker', now, 'admin', 'worker');
-        const owner = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
+        const runner = await runnerCredential(e.db, 'm1', now);
         await connectRepository(env(), 'proj_1', { actor: 'mem_worker', now });
         e.sqlite.run(`INSERT OR IGNORE INTO project_capabilities (project_id,capability,enabled,updated_at,updated_by) VALUES ('proj_1','vault_evolution',1,?,'test')`, [now]);
         e.sqlite.run(`INSERT OR IGNORE INTO agents (id,name,source,enabled,created_at) VALUES ('myco-agent','myco-agent','built-in',1,?)`, [now]);
@@ -122,7 +122,7 @@ describe('worker repository checkout over the Deployment wire', () => {
         if (access === 'invalid-app-permissions') github.state.granted.contents = 'none';
         const issuedBefore = github.state.issued.length;
         const lines: string[] = [];
-        const outcome = await runWorker({ serverUrl: origin, token: owner.token, lockDir: null, runRoot, only: ['claude-code'], once: true,
+        const outcome = await runWorker({ serverUrl: origin, token: runner.token, lockDir: null, runRoot, only: ['claude-code'], once: true,
           repositoryGitPath: source.gitPath, githubApi: github.fetchImpl, pollIdleMs: 10, signal: AbortSignal.timeout(20_000), log: (line) => { lines.push(line); } });
         expect(outcome).toEqual({ driven: 1, refused: null });
         const checkoutToken = github.state.issued.at(-1)!;
@@ -179,7 +179,7 @@ describe('worker repository checkout over the Deployment wire', () => {
         expect(flagValue(args, '--allowedTools')!.split(',')).toContain('Bash(git -C repo log:*)');
         expect([flagValue(args, '--model'), flagValue(args, '--effort')]).toEqual(['sonnet', 'medium']);
         expect(JSON.stringify(observed)).not.toContain(checkoutToken.token);
-        expect(JSON.stringify(lines)).not.toContain(owner.token);
+        expect(JSON.stringify(lines)).not.toContain(runner.token);
         expect(await readdir(runRoot)).toEqual([]);
       } finally {
         process.env.PATH = previousPath;
@@ -207,7 +207,7 @@ describe('worker repository checkout over the Deployment wire', () => {
     try {
       const now = Date.now();
       await ensureMember(e.db, 'mem_worker', now, 'admin', 'worker');
-      const owner = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
+      const runner = await runnerCredential(e.db, 'm1', now);
       await connectRepository(env(), 'proj_1', { actor: 'mem_worker', now });
       e.sqlite.run(`INSERT OR IGNORE INTO project_capabilities (project_id,capability,enabled,updated_at,updated_by) VALUES ('proj_1','canopy',1,?,'test')`, [now]);
       e.sqlite.run(`INSERT OR IGNORE INTO agents (id,name,source,enabled,created_at) VALUES ('myco-agent','myco-agent','built-in',1,?)`, [now]);
@@ -219,7 +219,7 @@ describe('worker repository checkout over the Deployment wire', () => {
       await writeFile(join(binaries, 'claude'), sourceReader(evidence, 'map'), { mode: 0o700 });
       process.env.PATH = `${binaries}:${previousPath ?? ''}`;
       const lines: string[] = [];
-      const outcome = await runWorker({ serverUrl: origin, token: owner.token, lockDir: null, runRoot: join(source.home, 'runs'), only: ['claude-code'], once: true,
+      const outcome = await runWorker({ serverUrl: origin, token: runner.token, lockDir: null, runRoot: join(source.home, 'runs'), only: ['claude-code'], once: true,
         repositoryGitPath: source.gitPath, githubApi: github.fetchImpl, pollIdleMs: 10, signal: AbortSignal.timeout(20_000), log: (line) => { lines.push(line); } });
       expect(outcome).toEqual({ driven: 1, refused: null });
       const row = e.sqlite.query(`SELECT status,error FROM agent_runs WHERE id='run_map'`).get() as { status: string; error: string | null };
@@ -240,7 +240,7 @@ describe('worker repository checkout over the Deployment wire', () => {
       const automatic = await dispatchTask(env(), MAP_TASK, 'proj_1', { serverUrl: origin, actor: 'clock' }, Date.now());
       if (!automatic.dispatched) throw new Error('automatic map was not dispatched');
       await writeFile(evidence, 'harness has not started');
-      const carried = await runWorker({ serverUrl: origin, token: owner.token, lockDir: null, runRoot: join(source.home, 'runs'),
+      const carried = await runWorker({ serverUrl: origin, token: runner.token, lockDir: null, runRoot: join(source.home, 'runs'),
         only: ['claude-code'], once: true, repositoryGitPath: source.gitPath, githubApi: github.fetchImpl, pollIdleMs: 10,
         signal: AbortSignal.timeout(20_000), log: line => { lines.push(line); } });
       expect(carried).toEqual({ driven: 1, refused: null });
@@ -275,7 +275,7 @@ it('curates preassembled knowledge without preparing the connected repository', 
     const members=['a','b','c'].map(id=>({id,revision:0,closeness:6}));
     for(const member of members)e.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,agent_line,created_at) VALUES('proj_1',?,'myco-agent','Distinct guidance','decision','Keep the guidance.',?)",[member.id,e.now]);
     e.sqlite.run("INSERT INTO spore_curation_work(project_id,cluster_key,members,due_at) VALUES('proj_1','fixture',?,?)",[JSON.stringify(members),e.now]);
-    const owner=await issueMemberToken(e.db,{memberId:'mem_worker',machineId:'m1'},e.now);
+    const runner=await runnerCredential(e.db,'m1',e.now);
     const bin=join(source.home,'bin'),evidence=join(source.home,'knowledge.json');
     await mkdir(bin);
     await writeFile(join(bin,'claude'),`#!/usr/bin/env node
@@ -299,7 +299,7 @@ if(process.argv.includes('status'))process.exit(0);
 `,{mode:0o700});
     process.env.PATH=`${bin}:${previousPath}`;
     const lines:string[]=[];
-    expect(await runWorker({serverUrl:origin,token:owner.token,lockDir:null,runRoot:join(source.home,'runs'),only:['claude-code'],once:true,
+    expect(await runWorker({serverUrl:origin,token:runner.token,lockDir:null,runRoot:join(source.home,'runs'),only:['claude-code'],once:true,
       repositoryGitPath:source.gitPath,githubApi:github.fetchImpl,pollIdleMs:10,signal:AbortSignal.timeout(20_000),log:line=>lines.push(line)})).toEqual({driven:1,refused:null});
     const run=e.sqlite.query("SELECT id,status,error,instruction,run_context FROM agent_runs WHERE task='curate-spores'").get() as {id:string;status:string;error:string|null;instruction:string;run_context:string};
     if(run.status!=='completed')throw new Error(JSON.stringify({run,lines}));
@@ -330,7 +330,7 @@ for (const [arrival, words] of Object.entries(LATE_ANSWERS)) it(`revokes a check
     await writeFile(failingGit, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     const now = Date.now(), origin = 'https://fixture.invalid';
     await ensureMember(e.db, 'mem_worker', now, 'admin', 'worker');
-    const owner = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
+    const runner = await runnerCredential(e.db, 'm1', now);
     const env = withApp(e.serverEnv, github);
     await connectRepository(env, 'proj_1', { actor: 'mem_worker', now });
     e.sqlite.run("INSERT OR IGNORE INTO project_capabilities(project_id,capability,enabled,updated_at,updated_by) VALUES('proj_1','vault_evolution',1,?,'test')", [now]);
@@ -365,7 +365,7 @@ for (const [arrival, words] of Object.entries(LATE_ANSWERS)) it(`revokes a check
       return delivered;
     };
     const lines: string[] = [];
-    await runWorker({ serverUrl: origin, token: owner.token, lockDir: null, runRoot: root, only: ['claude-code'], once: true, pollIdleMs: 1,
+    await runWorker({ serverUrl: origin, token: runner.token, lockDir: null, runRoot: root, only: ['claude-code'], once: true, pollIdleMs: 1,
       signal: stopping.signal, fetchImpl: transport as typeof fetch, githubApi: github.fetchImpl, repositoryGitPath: failingGit, log: line => lines.push(line) });
     const checkout = github.state.issued.at(-1)!;
     expect(checkout.body).toEqual({ permissions: { contents: 'read', metadata: 'read' }, repository_ids: [1296269] });

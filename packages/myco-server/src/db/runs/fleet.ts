@@ -155,7 +155,7 @@ export async function applyFleetSignInAvailability(fleet: readonly WorkerFleetRo
   }
 }
 
-/** One fleet read supplies every active runner, the compatibility inventory and queue readiness. */
+/** One fleet read supplies every active runner, and queue readiness. */
 export async function readFleetProjection(env: ServerEnv, now: number, includeStoredCredentials = false) {
   const selection = fleetSelectionContext(env, includeStoredCredentials, now);
   const fleet = await fleetAvailability(env, now, selection.includeSignIn);
@@ -164,8 +164,7 @@ export async function readFleetProjection(env: ServerEnv, now: number, includeSt
   if (includeStoredCredentials) await applyFleetSignInAvailability(fleet, now, selection.keyState);
   const queue = await queueProjection(env, fleet, now, selection);
   return { observedAt: now, fleet, queue, ...(includeStoredCredentials ? { storedCredentials } : {}),
-    runners: fleet.flatMap(row => row.runnerDetails === undefined ? [] : [row.runnerDetails]),
-    legacyWorkers: fleet.filter(row => row.runner === null) };
+    runners: fleet.flatMap(row => row.runnerDetails === undefined ? [] : [row.runnerDetails]) };
 }
 
 /** Runner availability owner seam shared by the fleet and task waiting readers. */

@@ -19,7 +19,6 @@ import { workerHolder, workerLockDir } from '../runner/instance.js';
 import { isLiveRunner, listRunnerRecords, readRunnerRecord, recordRunnerContact, rememberRunnerRemoval, runnerDir } from '../runner/runner-registry.js';
 import { rotateRunnerCredential, runnerRenewer } from '../runner/runner-rotation.js';
 import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
-import { RUNNER_CONTACT_PATH } from '../runner/runner-routes.js';
 import { harnessesNamed, parseFlags } from './flags.js';
 import { RUNNER_ADDRESS_RULE, runnerRemovalWords, runnerServerUrl } from './runner-deps.js';
 import { registerRunner } from './runner-register.js';
@@ -136,7 +135,6 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     clock: deps.now,
     token: tokenReader(serverUrl, mycoHome, record.runnerId, log),
     renew: runnerRenewer(serverUrl, { mycoHome, fetch: deps.fetch, now: deps.now, notify: log }),
-    compatibilityPath: RUNNER_CONTACT_PATH,
     detection: { credentialBytes: false },
     lockDir: instanceLockDir,
     reportHome: mycoHome,
@@ -193,7 +191,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     if (!await rememberRunnerRemoval(serverUrl, record.runnerId, mycoHome)) log('The runner registration is busy. A later start will check with the server again.');
     return true;
   }
-  if (outcome.refused === 'unauthorized' || outcome.refused === 'no_membership') {
+  if (outcome.refused === 'unauthorized' || outcome.refused === 'no_runner') {
     return fail(`${serverUrl} does not accept this runner's credential; register it afresh with \`myco runner register ${serverUrl} --replace\``);
   }
   return fail(`${serverUrl} refused this runner (${outcome.refused})`);

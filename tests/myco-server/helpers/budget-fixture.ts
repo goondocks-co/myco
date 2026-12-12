@@ -1,7 +1,6 @@
 import { sqliteEnv } from './fixtures.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './member-token.js';
-import { legacyWorker } from './worker-principal.js';
+import { runnerCredential, runnerWorker } from './worker-principal.js';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { type ClaimCandidate } from '@myco-server-worker/core/runs.js';
@@ -15,8 +14,8 @@ export async function budgetFixture(active=true) {
   const now=Date.now();
   await ensureMember(f.db,'mem_harness',now,'member');
   await ensureMember(f.db,'mem_worker',now,'admin');
-  const worker=await issueMemberToken(f.db,{memberId:'mem_worker',machineId:'budget-machine'},now);
-  const principal=legacyWorker(worker.tokenId,'budget-machine');
+  const worker=await runnerCredential(f.db, 'budget-machine', now);
+  const principal=runnerWorker(worker.tokenId,'budget-machine');
   f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','Agent','built-in',1,?)",[now]);
   if(active) await completeBudgetMigration(f.db,now);
   const setting=async(value:number)=>expectApplied(await settingsWriter(f.db).setLeaf('agent.budget.daily_usd',value,'mem_worker',now));
@@ -34,8 +33,8 @@ export async function budgetFixture(active=true) {
     f.sqlite.run(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,estimate_usd,cost_usd,cost_source,profile_json)
       VALUES(?,?,?,?,?,?,?,?,?)`,[projectId,id,id,worker.tokenId,claimedAt,legacy?null:estimate,legacy?null:amount,legacy?null:amount===null?'unavailable':'actual',legacy?null:JSON.stringify({harness:'codex',profile})]);
   };
-  const claim=async(candidate:ClaimCandidate,at=now)=>{
-    const result=await claimQueuedRun(f.serverEnv,candidate,{worker:principal,leaseExpiresAt:at+60_000,harness:'codex',profile:PROFILE,now:at});
+  const claim=async(candidate:ClaimCandidate,at=now,worker=principal)=>{
+    const result=await claimQueuedRun(f.serverEnv,candidate,{worker,leaseExpiresAt:at+60_000,harness:'codex',profile:PROFILE,now:at});
     return result?.row ?? null;
   };
   return {...f,now,principal,workerTokenId:worker.tokenId,setting,credential,queue,history,claim};

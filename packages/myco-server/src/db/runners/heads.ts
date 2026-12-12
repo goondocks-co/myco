@@ -13,8 +13,8 @@ const RUNNER_PHASE = 'runnerHeads';
 const everyPhase = (projection: string, phases: readonly string[]) =>
   `(SELECT COUNT(*) FROM projection_catchup WHERE projection='${projection}' AND done=1)=${phases.length}`;
 
-/** Whether the machine heads hold every contact and capture that existed when they were built. */
-export const MACHINE_HEADS_READY_SQL = everyPhase(MACHINE_HEAD_PROJECTION, [CONTACT_PHASE, CAPTURE_PHASE]);
+/** Whether the machine heads have caught up with capture. */
+export const MACHINE_HEADS_READY_SQL = `EXISTS(SELECT 1 FROM projection_catchup WHERE projection='${MACHINE_HEAD_PROJECTION}' AND phase='${CAPTURE_PHASE}' AND done=1)`;
 export const RUNNER_HEADS_READY_SQL = everyPhase(RUNNER_HEAD_PROJECTION, [RUNNER_PHASE]);
 
 const headValues = ['machine_id', 'revision', 'offers', 'offers_revision', 'offers_credential_id', 'latest_contact_at', 'latest_contact_credential_id', 'latest_run_at'].join(',');
@@ -102,10 +102,6 @@ export const runnerTerminalHistory = (status: 'completed' | 'failed', runner: st
 export const runnerAttemptHistory = (runner: string): string => `(SELECT ${attemptJson('h')} FROM agent_run_attempts h WHERE h.runner_id=${runner}
     ORDER BY h.claimed_at DESC,h.attempt_id DESC LIMIT 1)`;
 
-const reconcileContacts = write<[keys: string]>({ name: 'runnerHeads.reconcileContacts', sql:
-  mergeContact(`${contactSelect('w', `NULLIF(MAX(COALESCE(w.last_claim_at,0),COALESCE((SELECT MAX(r.started_at) FROM agent_runs r INDEXED BY idx_agent_runs_worker_started WHERE r.leased_by=w.credential_id),0)),0)`)}
-    FROM (SELECT json_extract(value,'$[0]') AS credential_id FROM json_each(?1)) k CROSS JOIN worker_contacts w ON w.credential_id=k.credential_id
-    WHERE ${contactMachine('w')} IS NOT NULL`) });
 const reconcileCaptures = write<[keys: string]>({ name: 'runnerHeads.reconcileCaptures', sql:
   mergeCapture(`SELECT h.machine_id,0,h.last_received_at FROM (SELECT json_extract(value,'$[0]') AS machine_id,json_extract(value,'$[1]') AS agent_json FROM json_each(?1)) k
     CROSS JOIN machine_capture_heads h ON h.machine_id=k.machine_id AND h.agent_json=k.agent_json WHERE 1`) });
@@ -116,14 +112,13 @@ const reconcileRunners = write<[keys: string]>({ name: 'runnerHeads.reconcileRun
     FROM (SELECT json_extract(value,'$[0]') AS id FROM json_each(?1)) k CROSS JOIN runners r ON r.id=k.id WHERE 1
   ON CONFLICT(runner_id) DO UPDATE SET ${seededColumns.map(column => `${column}=${pick(column)}`).join(',')},seeded=1` });
 
-const clearMachineHeads = write<[]>({ name: 'runnerHeads.clearMachines', sql: 'DELETE FROM machine_head' });
+const clearMachineCaptureHeads = write<[]>({ name: 'runnerHeads.clearMachineCaptures', sql: 'UPDATE machine_head SET latest_capture_at=NULL WHERE latest_capture_at IS NOT NULL' });
 const clearRunnerHeads = write<[]>({ name: 'runnerHeads.clearRunners', sql: 'DELETE FROM runner_head' });
 
 export const MACHINE_HEAD_CATCHUP = {
   projection: MACHINE_HEAD_PROJECTION,
-  reset: () => [clearMachineHeads.bind()],
+  reset: () => [clearMachineCaptureHeads.bind()],
   phases: {
-    [CONTACT_PHASE]: { source: { table: 'worker_contacts', columns: ['credential_id'], unique: true }, reconcile: [reconcileContacts] },
     [CAPTURE_PHASE]: { source: { table: 'machine_capture_heads', columns: ['machine_id', 'agent_json'], unique: true }, reconcile: [reconcileCaptures] },
   },
 } as const satisfies CatchupFamily;
@@ -164,7 +159,6 @@ const HEAD_COLUMNS = 'machine_id,revision,offers,latest_contact_at,latest_run_at
 
 const oneHead = read<[machine: string], MachineHeadRow>({ name: 'runnerHeads.machine', sql: `SELECT ${HEAD_COLUMNS} FROM machine_head WHERE machine_id=?1` });
 const pageHeads = read<[machines: string], MachineHeadRow>({ name: 'runnerHeads.machines', sql: `SELECT ${HEAD_COLUMNS} FROM machine_head WHERE machine_id IN (SELECT value FROM json_each(?1))` });
-const contactedHeads = read<[], MachineHeadRow>({ name: 'runnerHeads.contacted', sql: `SELECT ${HEAD_COLUMNS} FROM machine_head WHERE latest_contact_at IS NOT NULL` });
 const machineReady = read<[], { ready: number }>({ name: 'runnerHeads.machineReady', sql: `SELECT ${MACHINE_HEADS_READY_SQL} AS ready` });
 
 export const machineHead = (db: RelationalStore, machineId: string): Promise<MachineHeadRow | null> => first(db, oneHead.bind(machineId));
@@ -174,6 +168,3 @@ export async function machineHeadPage(db: RelationalStore, machineIds: readonly 
   const [heads, [ready]] = await readSet(db, pageHeads.bind(JSON.stringify(machineIds)), machineReady.bind());
   return { heads, building: ready?.ready !== 1 };
 }
-
-/** Every machine that has been heard from, newest report included. */
-export const contactedMachineHeads = async (db: RelationalStore): Promise<MachineHeadRow[]> => (await readSet(db, contactedHeads.bind()))[0];

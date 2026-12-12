@@ -2,47 +2,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { runParentLive } from '../runs/run-parent.js';
 import { TERMINAL_RUN_STATUSES } from '../run-statuses.js';
-import { heldTerminal, RUNNER_HEADS_READY_SQL, MACHINE_HEADS_READY_SQL, runnerAttemptHistory, runnerTerminalHistory } from './heads.js';
-
-export interface MemberFleetRow {
-  credential_id: string;
-  credential_machine_id: string | null;
-  revoked_at: number | null;
-  expires_at: number | null;
-  member_role: string | null;
-  member_revoked_at: number | null;
-  contact_machine_id: string | null;
-  offers: string | null;
-  capabilities: string | null;
-  last_reason: string | null;
-  last_seen_at: number | null;
-  run_id: string | null;
-  project_id: string | null;
-  task: string | null;
-  lease_expires_at: number | null;
-}
-
-/**
- * The legacy workers worth listing: each machine's latest contact, anyone heard from recently, and anyone holding a live
- * lease, so a machine's rotated credentials never add rows. While the heads build, every contact is listed instead.
- */
-const memberRead = read<[now: number, recentSince: number], MemberFleetRow>({ name: 'runners.memberFleet', sql: `WITH inventory AS (
-    SELECT h.latest_contact_credential_id AS credential_id FROM machine_head h
-      WHERE EXISTS (SELECT 1 FROM worker_contacts w WHERE w.credential_id = h.latest_contact_credential_id)
-    UNION SELECT credential_id FROM worker_contacts INDEXED BY idx_worker_contacts_seen WHERE last_seen_at >= ?2
-    UNION SELECT w.credential_id FROM (SELECT 1 WHERE NOT (${MACHINE_HEADS_READY_SQL})) building CROSS JOIN worker_contacts w
-    UNION SELECT leased_by AS credential_id FROM agent_runs INDEXED BY idx_fleet_legacy_leases
-      WHERE status = 'running' AND lease_expires_at > ?1 AND leased_by IS NOT NULL
-  )
-  SELECT c.id AS credential_id, c.machine_id AS credential_machine_id, c.revoked_at, c.expires_at,
-         m.role AS member_role, m.revoked_at AS member_revoked_at,
-         w.machine_id AS contact_machine_id, w.offers, w.capabilities, w.last_reason, w.last_seen_at,
-         r.id AS run_id, r.project_id, r.task, r.lease_expires_at
-    FROM inventory i
-    CROSS JOIN member_credentials c ON c.id = i.credential_id
-    LEFT JOIN members m ON m.id = c.member_id
-    LEFT JOIN worker_contacts w ON w.credential_id = c.id
-    LEFT JOIN agent_runs r INDEXED BY idx_agent_runs_lease ON r.leased_by = c.id AND r.status = 'running' AND r.lease_expires_at > ?1` });
+import { heldTerminal, RUNNER_HEADS_READY_SQL, runnerAttemptHistory, runnerTerminalHistory } from './heads.js';
 
 export interface RunnerFleetRow {
   id: string;
@@ -139,6 +99,6 @@ const removedAfter = read<[now: number, limit: number, removedAt: number, id: st
     FROM runners r ${runnerJoins} WHERE r.state = 'removed' AND (r.removed_at < ?3 OR (r.removed_at = ?3 AND r.id > ?4)) ORDER BY r.removed_at DESC, r.id LIMIT ?2` });
 
 /** The fleet's legacy contacts and active runners, in one snapshot. */
-export const fleetRows = (db: RelationalStore, now: number, recentSince: number) => readSet(db, memberRead.bind(now, recentSince), activeRead.bind(now));
+export const fleetRows = (db: RelationalStore, now: number) => readSet(db, activeRead.bind(now));
 export const removedRunnerRows = async (db: RelationalStore, now: number, limit: number, after: { removedAt: number; id: string } | null) =>
   (await readSet(db, after === null ? removedRead.bind(now, limit) : removedAfter.bind(now, limit, after.removedAt, after.id)))[0];

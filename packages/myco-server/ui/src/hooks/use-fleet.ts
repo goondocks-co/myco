@@ -2,14 +2,14 @@ import { useEffect, useMemo } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import type { FleetQueue, RunnerCredentialChoice, RunnerFallbackNotice, StoredKeyFailureNotice } from '@goondocks/myco-shared/runner-fleet';
-import { fetchJson, type RunnerRow, type WorkerRow } from '../lib/api';
+import { fetchJson, type RunnerRow } from '../lib/api';
 import { live } from '../lib/live';
 
-/** `GET /api/runners`: the active runners, legacy workers, the queue, and for an admin which agents have a usable stored key. */
+/** `GET /api/runners`: active runners, the queue, and stored-key availability for administrators. */
 export interface FleetAnswer {
   observedAt: number;
   runners: RunnerRow[];
-  legacyWorkers: WorkerRow[];
+
   queue: FleetQueue;
   storedCredentials?: Record<string, boolean>;
   cursor?: string | null;

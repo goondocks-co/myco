@@ -24,10 +24,10 @@ type StepPageOutcome = { stored: true; landed: number } | { stored: false; reaso
 /** What a page naming an attempt this Deployment does not hold, or holds for another worker, is answered. */
 export const STEP_ATTEMPT_UNHELD = 'no attempt of that run belongs to this worker';
 
-interface AttemptOwner { leasedBy: string; machineId: string | null; ownerKind: 'member' | 'runner'; runnerId: string | null }
+interface AttemptOwner { runnerId: string | null }
 const attemptOwnerRead = read<[string, string, string], AttemptOwner>({ name: 'runs.attemptOwner', sql:
-  `SELECT leased_by AS leasedBy, machine_id AS machineId, owner_kind AS ownerKind, runner_id AS runnerId
-     FROM agent_run_attempts WHERE project_id = ? AND run_id = ? AND attempt_id = ?` });
+  `SELECT runner_id AS runnerId
+     FROM agent_run_attempts WHERE project_id = ? AND run_id = ? AND attempt_id = ? AND owner_kind = 'runner'` });
 const attemptTotals = write<[number, number, string, string, string, string]>({ name: 'runs.attemptStepTotals', sql:
   `UPDATE agent_run_attempts SET steps_total = COALESCE(steps_total, ?), steps_overflow = COALESCE(steps_overflow, ?), unrecognized = COALESCE(unrecognized, ?)
     WHERE project_id = ? AND run_id = ? AND attempt_id = ?` });
@@ -53,7 +53,7 @@ export async function storeStepPage(
   db: RelationalStore, scope: ReadScope, runId: string, page: StepPage, worker: WorkerPrincipal, now: number,
 ): Promise<StepPageOutcome> {
   const attempt = (await commit(db, attemptOwnerRead.bind(scope.projectId, runId, page.attemptId)))[0].results[0] ?? null;
-  if (attempt === null || !attemptOwnedBy(attempt, worker)) return { stored: false, reason: STEP_ATTEMPT_UNHELD };
+  if (attempt?.runnerId !== worker.runnerId) return { stored: false, reason: STEP_ATTEMPT_UNHELD };
   // One statement for the page's steps, its rows read from one bound value: a page holds up to `STEPS_PER_PAGE`
   // steps, and the hosted store counts each statement of a batch against its per-invocation query limit and allows a
   // hundred bound values in one.
@@ -63,12 +63,6 @@ export async function storeStepPage(
     attemptReceived.bind(scope.projectId, runId, page.attemptId, rows),
     stepInsert.bind(scope.projectId, runId, page.attemptId, rows, now));
   return { stored: true, landed: stored.results.length };
-}
-
-/** Whether `worker` owns a recorded attempt: the same runner for a runner's attempt; for a legacy worker's, its claiming credential or its machine. */
-function attemptOwnedBy(attempt: AttemptOwner, worker: WorkerPrincipal): boolean {
-  if (attempt.ownerKind === 'runner') return worker.kind === 'runner' && attempt.runnerId === worker.runnerId;
-  return worker.kind === 'member' && (attempt.leasedBy === worker.tokenId || (attempt.machineId !== null && attempt.machineId === worker.machineId));
 }
 
 /** Whether a worker's claim of this run recorded its attempt: the cutoff at which a run's report owes its audit. */

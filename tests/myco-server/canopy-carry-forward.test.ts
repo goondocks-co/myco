@@ -13,9 +13,8 @@ import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-acti
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { readCanopyMap } from '@myco-server-worker/read/canopy.js';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { offeredHarness } from './helpers/offered-harness.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 
 const SOURCE = { url: SOURCE_URL, branch: 'main' };
 const OLD = 'a'.repeat(40), HEAD = 'b'.repeat(40);
@@ -35,8 +34,8 @@ async function fixture({ contentAgeMs = 0 }: { contentAgeMs?: number } = {}) {
   const now = Date.now();
   await completeBudgetMigration(e.db, now);
   await ensureMember(e.db, 'mem_worker', now, 'admin', 'worker');
-  const credential = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
-  const principal = legacyWorker(credential.tokenId, 'm1');
+  const credential = await runnerCredential(e.db, 'm1', now);
+  const principal = runnerWorker(credential.tokenId, 'm1');
   const github = githubFixture();
   const app = () => withApp(e.serverEnv, github);
   await connectRepository(app(), SCOPE.projectId, { actor: 'mem_worker', now });
@@ -46,7 +45,7 @@ async function fixture({ contentAgeMs = 0 }: { contentAgeMs?: number } = {}) {
     const claim = await claimNextRun(app(), { principal, now, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES });
     if (!claim.claimed) throw new Error('map not claimed');
     const prepare = (body: Record<string, unknown>) => prepareWorkerRepository(app(),
-      { worker: principal, clock: () => now }, { ...SCOPE, runId: claim.run.id, body });
+      { worker: principal, clock: () => now }, { ...SCOPE, runId: claim.run.id, attemptId: claim.run.attemptId, body });
     const access = await prepare({});
     await prepare({ ...SOURCE, commit });
     return { id: claim.run.id, prepare, access };

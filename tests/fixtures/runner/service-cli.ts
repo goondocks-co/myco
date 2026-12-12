@@ -34,7 +34,7 @@ if (args[0] === 'prepare') {
     mycoHome, home: process.env.HOME!, platform: 'darwin' as const, runner: platform.runner,
     binaryPath: path.join(mycoHome, 'bin', 'myco'), harnessDirs: () => [], lockDir: path.join(mycoHome, 'locks'),
     now: () => 1000, detect: () => [{ id: 'codex', installed: true, authenticated: true }],
-    admission: async () => 'admitted' as const, ownDeploymentUrls: async () => [],
+    ownDeploymentUrls: async () => [],
     fetch: (async () => Response.json({ persisted: true, runner: { id: 'fixture-runner', name: 'mini', deploymentId: 'fixture-deployment', state: 'enabled' }, credential: { id: 'fixture-credential', expiresAt: 99999999, refreshAfter: 99999999 } })) as unknown as typeof fetch,
   };
   const command = args.shift();

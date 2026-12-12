@@ -1,5 +1,5 @@
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 /**
@@ -14,7 +14,6 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { describe, expect, it } from 'bun:test';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { claimNextRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
@@ -36,7 +35,7 @@ async function fixture() {
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
   e.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', ?, 'member')`, [HARNESS_MEMBER_ID, NOW]);
   await ensureMember(e.db, 'mem_w', NOW, 'admin', 'a worker');
-  const token = (await issueMemberToken(e.db, { memberId: 'mem_w', machineId: 'm1' }, NOW)).tokenId;
+  const token = (await runnerCredential(e.db, 'm1', NOW)).tokenId;
   const secrets = deploymentSecretStore(env.db, env.wrappingKey);
   const settings = settingsWriter(e.db);
   await settings.setLeaf('agent.tasks', { 'title-summary': { reasoningLevel: 'default' } }, 'mem_w', NOW);
@@ -50,28 +49,26 @@ async function fixture() {
   );
   /** What a claim hands the worker for this harness, against whatever secrets the Deployment holds. */
   const claimUnder = async (harness: string, at: number, source: 'deployment' | 'worker-login' = 'deployment') => {
-    await settings.setLeaf(`agent.harnesses.${harness}.credential`, source, 'mem_w', at);
+    e.sqlite.run('UPDATE runners SET credential_choices=? WHERE id=?', [JSON.stringify(source === 'deployment' && HARNESS_CREDENTIALS[harness]?.slot != null ? { [harness]: 'stored' } : {}), runnerWorker(token, 'm1').runnerId]);
     queue(`run_${harness}_${at}`);
-    const outcome = await claimNextRun(env, { principal: legacyWorker(token, 'm1'), harnesses: [offeredHarness(harness)], now: at });
+    const outcome = await claimNextRun(env, { principal: runnerWorker(token, 'm1'), harnesses: [offeredHarness(harness)], now: at });
     expect(outcome.claimed).toBe(true);
     if (!outcome.claimed) throw new Error('unreachable');
     e.sqlite.run(`UPDATE agent_runs SET status = 'completed' WHERE id = ?`, [outcome.run.id]);
     return outcome.run.credentialEnv;
   };
-  return { e, env, secrets, claimUnder };
+  return { e, env, secrets, claimUnder, principal: runnerWorker(token, 'm1') };
 }
 
 describe('the run credential a claim mints (#1420)', () => {
   it('does not rotate: the worker hands it to the harness child through its environment', async () => {
     const f = await fixture();
-    await settingsWriter(f.e.db).setLeaf('agent.harnesses.claude-code.credential', 'worker-login', 'mem_w', NOW);
     f.e.sqlite.run(
       `INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context, instruction)
        VALUES ('proj_1', 'run_rot', 'myco-agent', 'title-summary', 'queued', ?, 'worker', ?, ?, 'do it')`,
       [NOW, JSON.stringify({ serverUrl: 'https://s', params: { session_id: 'session', mode: 'claim' }, actor: 'deployment', timeoutSeconds: 300 }), JSON.stringify({ timeoutSeconds: 300 })],
     );
-    const worker = (f.e.sqlite.query(`SELECT id FROM member_credentials WHERE member_id = 'mem_w'`).get() as { id: string }).id;
-    const outcome = await claimNextRun(f.env, { principal: legacyWorker(worker, 'm1'), harnesses: [offeredHarness('claude-code')], now: NOW + 1 });
+    const outcome = await claimNextRun(f.env, { principal: f.principal, harnesses: [offeredHarness('claude-code')], now: NOW + 1 });
     expect(outcome.claimed).toBe(true);
     const dispatchedBy = (f.e.sqlite.query(`SELECT dispatched_by FROM agent_runs WHERE id = 'run_rot'`).get() as { dispatched_by: string }).dispatched_by;
     expect(f.e.sqlite.query(`SELECT member_id, rotates FROM member_credentials WHERE id = ?`).get(dispatchedBy)).toEqual({ member_id: HARNESS_MEMBER_ID, rotates: 0 });

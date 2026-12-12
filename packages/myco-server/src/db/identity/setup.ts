@@ -27,7 +27,7 @@ export interface SetupObservations {
   liveCapture: boolean;
   runnersReady: number | null;
   workProduced: boolean;
-  legacyWorkers: number | null;
+
   queuedWithoutRunner: boolean;
 }
 
@@ -49,7 +49,7 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, now
     repositoriesConnected,
     machines: { signedIn: row.signed_in }, projects: scope.all ? row.projects : Number(row.live_capture === 1), liveCapture: row.live_capture === 1,
     runnersReady, workProduced: produced?.produced === 1,
-    legacyWorkers: scope.all ? fleet.filter(worker => worker.runner === null).length : null,
+
     queuedWithoutRunner: row.queued === 1 && row.enabled_runner === 0,
   };
 }

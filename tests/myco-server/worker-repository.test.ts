@@ -1,10 +1,10 @@
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
+import { issueMemberToken } from './helpers/member-token.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { REPOSITORY_CHECKOUT_CAPABILITY, MAX_REPOSITORY_HISTORY_DEPTH, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import worker from '@myco-server-worker/entry/cloudflare.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { claimNextRun, expireLeases } from '@myco-server-worker/core/harness.js';
 import { projectRepositories } from '@myco-server-worker/core/repositories.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
@@ -33,8 +33,8 @@ async function rig() {
   const now = Date.now();
   await ensureMember(e.db, 'mem_worker', now, 'admin', 'worker');
   await ensureMember(e.db, 'mem_other', now, 'admin', 'other worker');
-  const owner = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
-  const other = await issueMemberToken(e.db, { memberId: 'mem_other', machineId: 'm2' }, now);
+  const owner = await runnerCredential(e.db, 'm1', now);
+  const other = await runnerCredential(e.db, 'm2', now);
   const github = githubFixture();
   let outbound: OutboundFetch = github.fetchImpl;
   const env = () => ({ ...withApp(e.serverEnv, github), outbound: (input: RequestInfo | URL, init?: RequestInit) => outbound(input, init) });
@@ -43,15 +43,19 @@ async function rig() {
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id,name,source,enabled,created_at) VALUES ('myco-agent','myco-agent','built-in',1,?)`, [now]);
   e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,held_by,dispatch_spec,run_context)
     VALUES ('proj_1','run_seed','myco-agent','vault-seed','queued',?,'worker',?,'{}')`, [now, JSON.stringify({ serverUrl: 'https://s', actor: 'mem_worker' })]);
-  const claim = (tokenId = owner.tokenId, at = now, capabilities: readonly string[] = CAPABILITIES) =>
-    claimNextRun(e.serverEnv, { principal: legacyWorker(tokenId, 'm1'), now: at, harnesses: OFFERED, capabilities });
+  let attemptId: string | undefined;
+  const claim = async (tokenId = owner.tokenId, at = now, capabilities: readonly string[] = CAPABILITIES) => {
+    const response = await claimNextRun(e.serverEnv, { principal: runnerWorker(tokenId, 'm1'), now: at, harnesses: OFFERED, capabilities });
+    if (response.claimed) attemptId = response.run.attemptId;
+    return response;
+  };
   const prepare = (body: Record<string, unknown> = {}, tokenId = owner.tokenId, at = now) =>
-    prepareWorkerRepository(env(), { worker: legacyWorker(tokenId, 'm1'), clock: () => at }, { projectId: 'proj_1', runId: 'run_seed', body });
+    prepareWorkerRepository(env(), { worker: runnerWorker(tokenId, 'm1'), clock: () => at }, { projectId: 'proj_1', runId: 'run_seed', attemptId, body });
   const server = createServer({ now: Date.now, sourceOf: cloudflareSourceOf, fetchImpl: github.fetchImpl });
   const serve = (request: Request) => server.handleRequest(request, { ...serverEnvFromBindings({ ...e.env, ...APP_SECRETS } as never), outbound: github.fetchImpl });
   /** Runs every GitHub request through `after`, once it has its answer. */
   const intercept = (after: (path: string) => void) => { outbound = async (input, init) => { const answer = await github.fetchImpl(input, init); after(new URL(new Request(input).url).pathname); return answer; }; };
-  return { e, env, now, owner, other, repositories, claim, prepare, github, serve, intercept };
+  return { e, env, now, owner, other, repositories, claim, prepare, attempt: () => attemptId, github, serve, intercept };
 }
 
 describe('a worker preparing its claimed source', () => {
@@ -60,12 +64,13 @@ describe('a worker preparing its claimed source', () => {
       const r = await rig();
       await r.claim();
       let now = r.now;
+      const replacement = await issueMemberToken(r.e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
       const prepare = withLeasedRun(async () => {
         if (fault === 'expired') now += WORKER_LEASE_MS + 1;
-        else r.e.sqlite.run(`UPDATE agent_runs SET dispatched_by=? WHERE id='run_seed'`, [r.other.tokenId]);
+        else r.e.sqlite.run(`UPDATE agent_runs SET dispatched_by=? WHERE id='run_seed'`, [replacement.tokenId]);
         return { credential: { username: 'x-access-token', token: 'never-delivered' } };
       });
-      expect(await prepare(r.e.serverEnv, { worker: legacyWorker(r.owner.tokenId, 'm1'), clock: () => now }, { projectId: 'proj_1', runId: 'run_seed' }))
+      expect(await prepare(r.e.serverEnv, { worker: runnerWorker(r.owner.tokenId, 'm1'), clock: () => now }, { projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt() }))
         .toEqual({ held: false, reason: 'the lease is no longer held' });
     }
   });
@@ -81,7 +86,7 @@ describe('a worker preparing its claimed source', () => {
     const context = r.e.sqlite.query(`SELECT run_context AS context FROM agent_runs WHERE id='run_seed'`).get() as { context: string };
     expect(JSON.parse(context.context).checkout).toEqual(result.run.repository);
     const response = await r.serve(new Request('https://s/worker/repository', {
-      method: 'POST', headers: memberHeaders(r.owner.token), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed' }),
+      method: 'POST', headers: memberHeaders(r.owner.token), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt() }),
     }));
     expect(response.headers.get('cache-control')).toBe('no-store');
     const issued = r.github.state.issued.at(-1)!;
@@ -91,11 +96,11 @@ describe('a worker preparing its claimed source', () => {
       credential: { username: 'x-access-token', token: issued.token } } });
     expect(JSON.stringify(r.e.sqlite.query('SELECT * FROM agent_runs').all())).not.toContain(issued.token);
     const denied = await worker.fetch(new Request('https://s/worker/repository', {
-      method: 'POST', headers: memberHeaders(result.run.runToken), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed' }),
+      method: 'POST', headers: memberHeaders(result.run.runToken), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt() }),
     }), r.e.env);
     expect(await jsonBody(denied)).toMatchObject({ persisted: false, code: 'run_scope' });
     const legacy = await worker.fetch(new Request('https://s/runs/repository', {
-      method: 'POST', headers: memberHeaders(result.run.runToken), body: JSON.stringify({ runId: 'run_seed' }),
+      method: 'POST', headers: memberHeaders(result.run.runToken), body: JSON.stringify({ runId: 'run_seed', attemptId: r.attempt() }),
     }), r.e.env);
     expect(legacy.status).toBe(401);
     expect(await jsonBody(legacy)).toEqual({ error: 'unauthorized' });
@@ -118,7 +123,7 @@ describe('a worker preparing its claimed source', () => {
     await r.claim();
     let at = r.now;
     r.intercept(path => { if (path.endsWith('/access_tokens')) at += WORKER_LEASE_MS + 1; });
-    expect(await prepareWorkerRepository(r.env(), { worker: legacyWorker(r.owner.tokenId, 'm1'), clock: () => at }, { projectId: 'proj_1', runId: 'run_seed', body: {} }))
+    expect(await prepareWorkerRepository(r.env(), { worker: runnerWorker(r.owner.tokenId, 'm1'), clock: () => at }, { projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt(), body: {} }))
       .toEqual({ held: false, reason: 'the lease is no longer held' });
     const fresh = await rig();
     await fresh.claim();
@@ -143,7 +148,7 @@ describe('a worker preparing its claimed source', () => {
     const r = await rig();
     await r.claim();
     expect(await r.prepare({}, r.other.tokenId)).toEqual({ held: false, reason: 'the lease is no longer held' });
-    expect(await prepareWorkerRepository(r.e.serverEnv, { worker: legacyWorker(r.owner.tokenId, 'm1'), clock: () => r.now }, { projectId: 'proj_other', runId: 'run_seed', body: {} }))
+    expect(await prepareWorkerRepository(r.e.serverEnv, { worker: runnerWorker(r.owner.tokenId, 'm1'), clock: () => r.now }, { projectId: 'proj_other', runId: 'run_seed', attemptId: r.attempt(), body: {} }))
       .toEqual({ held: false, reason: 'no run of that id' });
     r.e.sqlite.run(`UPDATE agent_runs SET lease_expires_at=? WHERE id='run_seed'`, [r.now - 1]);
     expect(await r.prepare()).toEqual({ held: false, reason: 'the lease is no longer held' });
@@ -158,7 +163,7 @@ describe('a worker preparing its claimed source', () => {
 describe('a worker reporting repository preparation failure', () => {
   const end = async (r: Awaited<ReturnType<typeof rig>>, body: Record<string, unknown>, token = r.owner.token) =>
     jsonBody(await worker.fetch(new Request('https://s/worker/end', {
-      method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed', status: 'failed', error: 'the worker failed while driving the run (repository_unprepared)', ...body }),
+      method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt(), status: 'failed', error: 'the worker failed while driving the run (repository_unprepared)', ...body }),
     }), r.e.env));
 
   it('persists a closed reason with sanitized summary under the lease and projects it to runs and work', async () => {
@@ -206,7 +211,7 @@ describe('a worker reporting repository preparation failure', () => {
 
   it('accepts an App setup refusal without opening a per-Project secret', async () => {
     const r = await rig(); await r.claim();
-    const unavailable = await prepareWorkerRepository(r.e.serverEnv, { worker: legacyWorker(r.owner.tokenId, 'm1'), clock: () => r.now }, { projectId: 'proj_1', runId: 'run_seed', body: {} });
+    const unavailable = await prepareWorkerRepository(r.e.serverEnv, { worker: runnerWorker(r.owner.tokenId, 'm1'), clock: () => r.now }, { projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt(), body: {} });
     expect(unavailable).toMatchObject({ repositoryFailure: { code: 'app_not_configured' } });
     r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('s'.repeat(32)) };
     expect(await end(r, { repositoryFailure: { code: 'app_not_configured', summary: 'error: cannot create /Users/Jane Smith/private: Permission denied' } })).toMatchObject({ ended: true });

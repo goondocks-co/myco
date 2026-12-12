@@ -3,8 +3,7 @@ import { REPOSITORY_FAILURE_FEATURE, WORKER_CAPABILITIES } from '@goondocks/myco
 import { FEATURES_HEADER, featureAdvertised } from '@goondocks/myco-shared/member-protocol';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.js';
 import { type ParityScenario } from '../harness.ts';
-import { revisionHeaders } from '../settings-revision.ts';
-import { putCapability } from '../clients/requests.ts';
+import { putCapability, runnerHeaders } from '../clients/requests.ts';
 import { dispatch, repository } from '../clients/runs.ts';
 
 export const repositoryFailure: ParityScenario = {
@@ -14,7 +13,7 @@ export const repositoryFailure: ParityScenario = {
     const now = Date.now();
     const post = async (path: string, body: unknown) => {
       const response = await fetch(`${target.url}${path}`, {
-        method: 'POST', headers: target.memberHeaders({ 'content-type': 'application/json' }), body: JSON.stringify(body),
+        method: 'POST', headers: { ...await runnerHeaders(target), 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       expect(response.status).toBe(200);
       expect(featureAdvertised(response.headers.get(FEATURES_HEADER), REPOSITORY_FAILURE_FEATURE)).toBe(true);
@@ -25,11 +24,6 @@ export const repositoryFailure: ParityScenario = {
       expect(response.status).toBe(200);
       return response.json() as Promise<Record<string, any>>;
     };
-    const configured = await fetch(`${target.url}/api/settings/agent.harnesses.claude-code.credential`, {
-      method: 'PUT', headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json', ...await revisionHeaders(target, '/api/settings/agent.harnesses.claude-code.credential') },
-      body: JSON.stringify({ value: 'worker-login' }),
-    });
-    expect(configured.status).toBe(200);
     expect((await putCapability(target, 'vault_evolution', true)).status).toBe(200);
     await repository(target, 'example/source');
 

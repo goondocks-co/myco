@@ -84,9 +84,9 @@ import { type ProjectCapability, observedSettingsGuard } from './settings.js';
 import { projectWorkEnabled } from '../db/settings/admission.js';
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS, MAX_RUN_ERROR_CHARS, RUN_ID_PREFIX } from '../constants.js';
 import { pruneUncaptured } from '../db/sessions/uncaptured-reports.js';
-import { runnerContactWrite, workerContactWrite, pruneWorkerContacts, recentWorkerCapabilities, recentWorkerReports, WORKER_CONTACT_RETENTION_MS } from './worker-contacts.js';
+import { runnerContactWrite, pruneWorkerContacts, recentWorkerCapabilities, recentWorkerReports, WORKER_CONTACT_RETENTION_MS } from './worker-contacts.js';
 import { catalogResolution, pruneModelCatalogs, type CatalogOwner } from './model-catalogs.js';
-import { workerKey, type WorkerPrincipal } from './worker-lease.js';
+import type { WorkerPrincipal } from './worker-lease.js';
 import { runnerAcceptsWork } from '../auth/runners.js';
 import { emit } from '../telemetry.js';
 import { type ActorCeiling, type ClaimedRunRow } from './runs.js';
@@ -801,9 +801,9 @@ const claimLogin = (env: ServerEnv, now: number): LoginStep<ClaimLogin> => {
   };
 };
 
-/** The executor a telemetry event names: a legacy worker's member credential, or a runner. */
-const workerTelemetry = (worker: WorkerPrincipal): { tokenId: string } | { runnerId: string } =>
-  worker.kind === 'member' ? { tokenId: worker.tokenId } : { runnerId: worker.runnerId };
+/** The runner a worker telemetry event names. */
+const workerTelemetry = (worker: WorkerPrincipal): { runnerId: string } =>
+  ({ runnerId: worker.runnerId });
 
 /**
  * Name on each queued repository run the worker capability it waits for, while no worker heard from lately
@@ -846,7 +846,7 @@ function workerSelector(env: ServerEnv, offers: readonly OfferedHarness[], now: 
   let choices: Promise<Awaited<ReturnType<typeof runnerCredentialChoices>> | undefined> | undefined;
   const login = claimLogin(env, now);
   return async (task: string, settings: ReadonlyMap<string, string>, retry?: FallbackRetry): Promise<{ selected: SelectedExecution | null; reason: string | null }> => {
-    choices ??= worker?.kind === 'runner' ? runnerCredentialChoices(env.db, worker.runnerId) : Promise.resolve(undefined);
+    choices ??= worker !== undefined ? runnerCredentialChoices(env.db, worker.runnerId) : Promise.resolve(undefined);
     const { selected, reason } = await selectExecution(task, offers, settings, login, await choices, retry);
     if (selected === null) return { selected: null, reason };
     const { login: material, ...execution } = selected;
@@ -857,9 +857,9 @@ function workerSelector(env: ServerEnv, offers: readonly OfferedHarness[], now: 
 /** Keep profile holders based on the recent fleet's offers and current Settings. */
 async function recordProfileHolds(env: ServerEnv, worker: { principal: WorkerPrincipal; harnesses: readonly OfferedHarness[]; capabilities?: readonly string[]; now: number }, settings: ReadonlyMap<string, string>): Promise<void> {
   const reports = (await recentWorkerReports(env.db, worker.now))
-    .filter((report) => report.credentialId !== workerKey(worker.principal))
+    .filter((report) => report.credentialId !== worker.principal.runnerId)
     .map((report) => ({ offers: report.offers, capabilities: report.capabilities, runner: report.runner, credentialChoices: report.credentialChoices }));
-  reports.push({ offers: [...worker.harnesses], capabilities: [...(worker.capabilities ?? [])], runner: worker.principal.kind === 'runner', credentialChoices: worker.principal.kind === 'runner' ? await runnerCredentialChoices(env.db, worker.principal.runnerId) : undefined });
+  reports.push({ offers: [...worker.harnesses], capabilities: [...(worker.capabilities ?? [])], runner: true, credentialChoices: await runnerCredentialChoices(env.db, worker.principal.runnerId) });
   const login = availableLogin(harnessCredentialAvailability(env.db, env.wrappingKey));
   for (const task of OUTCOME_TASKS) {
     const tierRefusal = taskTierRefusal(task, settings);
@@ -892,7 +892,7 @@ export async function claimNextRun(
   worker: { principal: WorkerPrincipal; harnesses: readonly OfferedHarness[]; capabilities?: readonly string[]; now: number },
   retries = 0,
 ): Promise<ClaimOutcome> {
-  if (worker.principal.kind === 'runner' && !(await runnerAcceptsWork(env.db, worker.principal.runnerId))) return { claimed: false, reason: 'paused' };
+  if (!(await runnerAcceptsWork(env.db, worker.principal.runnerId))) return { claimed: false, reason: 'paused' };
   // A task is offered only to a worker that reports everything it needs.
   const reported = worker.capabilities ?? [];
   const unmet = REPOSITORY_TASKS.filter((task) => !capabilitiesRequiredBy(task).every((c) => reported.includes(c)));
@@ -990,7 +990,7 @@ export async function claimNextRun(
   if (candidate === null || chosen === null) return { claimed: false, reason: held ? 'no_harness' : limitHeld&&refusedHeads.size===0?'at_limit':'no_work' };
   const { harness, credentialEnv } = chosen;
   // What the claiming machine's harness listed the requested model as resolving to, so the run's model is judged against it.
-  const catalogOwner: CatalogOwner = worker.principal.kind === 'member' ? { kind: 'machine', machineId: worker.principal.machineId } : { kind: 'runner', runnerId: worker.principal.runnerId };
+  const catalogOwner: CatalogOwner = { kind: 'runner', runnerId: worker.principal.runnerId };
   const resolvesTo = await catalogResolution(env.db, catalogOwner, harness, chosen.profile.model, worker.now);
   const profile = resolvesTo === undefined ? chosen.profile : { ...chosen.profile, resolvesTo };
 
@@ -1050,7 +1050,7 @@ export async function claimNextRun(
   const row=claimed?.row ?? null;
   const minted=claimed?.issued;
   if (row === null) {
-    if (worker.principal.kind === 'runner' && !(await runnerAcceptsWork(env.db, worker.principal.runnerId))) return { claimed: false, reason: 'paused' };
+    if (!(await runnerAcceptsWork(env.db, worker.principal.runnerId))) return { claimed: false, reason: 'paused' };
     const refusal = await candidateRefusal(candidate);
     if (refusal !== null) return skipRefused(refusal);
     if (candidate.task === PLAN_CURATION_TASK && built !== null && !built.unchanged && retries < 2) {
@@ -1132,7 +1132,7 @@ async function pullAtClaim(
       await recordPulledBudgetHold(env.db, { level: stage.level, task: stage.task, requiredUsd: budget.requiredUsd, at: worker.now });
       return null;
     }
-    const catalogOwner: CatalogOwner = worker.principal.kind === 'member' ? { kind: 'machine', machineId: worker.principal.machineId } : { kind: 'runner', runnerId: worker.principal.runnerId };
+    const catalogOwner: CatalogOwner = { kind: 'runner', runnerId: worker.principal.runnerId };
     const resolvesTo = await catalogResolution(env.db, catalogOwner, chosen.harness, chosen.profile.model, worker.now);
     const profile = resolvesTo === undefined ? chosen.profile : { ...chosen.profile, resolvesTo };
     const input = await stage.build(env, item, worker.now);
@@ -1149,7 +1149,7 @@ async function pullAtClaim(
       settingsGuard:policy.revisions, storedKey: chosen.storedKey, login: chosen,
     });
     if (claimed === null) {
-      if (worker.principal.kind === 'runner' && !(await runnerAcceptsWork(env.db, worker.principal.runnerId))) return { claimed: false, reason: 'paused' };
+      if (!(await runnerAcceptsWork(env.db, worker.principal.runnerId))) return { claimed: false, reason: 'paused' };
       if (await queuedAdmissible(env.db, queues, limits, worker.now)) return 'queued';
       continue;
     }
@@ -1170,10 +1170,8 @@ async function pullAtClaim(
 export async function renewLease(env: ServerEnv, worker: { principal: WorkerPrincipal; now: number }, run: { projectId: string; runId: string; attemptId?: string }): Promise<{ held: boolean; expiresAt: number }> {
   const expiresAt = worker.now + WORKER_LEASE_MS;
   const { principal } = worker;
-  if (principal.kind === 'runner' && run.attemptId === undefined) return { held: false, expiresAt };
-  const contact = principal.kind === 'member'
-    ? await workerContactWrite(env.db, { credentialId: principal.tokenId, machineId: principal.machineId, now: worker.now }, run)
-    : runnerContactWrite(env.db, { runnerId: principal.runnerId, now: worker.now }, run, principal);
+  if (run.attemptId === undefined) return { held: false, expiresAt };
+  const contact = runnerContactWrite(env.db, { runnerId: principal.runnerId, now: worker.now }, run, principal);
   const stored = await renewRunLeaseExpiry(env.db, { projectId: run.projectId }, run.runId, principal, expiresAt, worker.now, run.attemptId, contact);
   return { held: stored !== null, expiresAt: stored ?? expiresAt };
 }
@@ -1238,7 +1236,7 @@ export async function expireLeases(env: ServerEnv, now: number): Promise<number>
   // The same sweep retires a worker unheard from past the contact horizon, bounded
   // like the lease batch above, and only after its row is stored in an export. A
   // worker holding a live lease keeps its row whatever its age.
-  await pruneWorkerContacts(env, now, WORKER_CONTACT_RETENTION_MS, DRAIN_BATCH);
+  await pruneWorkerContacts(env.db, now, WORKER_CONTACT_RETENTION_MS, DRAIN_BATCH);
   // And the model lists no machine has renewed within their freshness window, bounded the same way.
   await pruneModelCatalogs(env.db, now, DRAIN_BATCH);
   // And forgets a repository no machine has reported for a month, bounded the same way.

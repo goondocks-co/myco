@@ -5,42 +5,13 @@
  * provider, and one machine's check is not a verdict on the queue).
  */
 import { describe, expect, it } from 'bun:test';
-import { agentsWords, lastClaimWords, taskWords } from '../../packages/myco-server/ui/src/features/admin/workers';
+import { taskWords } from '../../packages/myco-server/ui/src/features/admin/workers';
 import { machineVerdict } from '../../packages/myco-server/ui/src/features/admin/machine/words';
-import type { WorkerRow } from '../../packages/myco-server/ui/src/lib/api';
 import { RETAINED_TASKS } from '../../packages/myco-server/src/core/task-catalogue';
 
 const NOW = 1_800_000_000_000;
 
-const worker = (over: Partial<WorkerRow> = {}): WorkerRow => ({
-  credentialId: 'mt_4Kp9Qs2Vx7Lm0Zb1',
-  machineId: 'ada_5a2d54af',
-  offers: [{ id: 'codex', authenticated: true }, { id: 'claude-code', authenticated: true }],
-  capabilities: ['repository-checkout'],
-  lastReason: 'no_work',
-  lastSeenAt: NOW - 3_000,
-  busy: null,
-  eligible: true,
-  recent: true,
-  ...over,
-});
-
-
-describe('a legacy worker, in words', () => {
-  it('says the agents it reported and what that does not prove, unknown rather than none without a readable report', () => {
-    expect(agentsWords(worker())).toBe('Reports Codex and Claude Code signed in; their providers aren’t tested here.');
-    expect(agentsWords(worker({ offers: [{ id: 'codex', authenticated: false }] }))).toBe('Reported no agent signed in.');
-    expect(agentsWords(worker({ offers: [] }))).toBe('Reported no agents.');
-    expect(agentsWords(worker({ offers: null, capabilities: null }))).toBe('Which agents it can run is unknown.');
-  });
-
-  it('reports the last check for work as that machine’s, never the queue’s verdict, with no age it does not have', () => {
-    expect(lastClaimWords(worker({ lastReason: 'no_harness' }))).toBe('Last check for work: the work waiting needs an agent it doesn’t have.');
-    expect(lastClaimWords(worker({ lastReason: null }))).toBeNull();
-    expect(lastClaimWords(worker({ lastSeenAt: 0 }))).toBeNull();
-    expect(lastClaimWords(worker({ busy: { runId: 'run_1', projectId: 'proj_1', task: null, leaseExpiresAt: NOW + 30_000 } }))).toBeNull();
-  });
-
+describe('the task names', () => {
   it('names every task the catalogue serves, each differently', () => {
     const words = RETAINED_TASKS.map((task) => taskWords(task));
     expect(words.filter((word) => word === 'a task')).toEqual([]);

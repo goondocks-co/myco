@@ -1,6 +1,6 @@
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { UNSIGNED_APP } from './helpers/github-app.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import {
   MAX_REPOSITORY_HISTORY_DEPTH,
@@ -23,7 +23,6 @@ import {
  * ended at the claim, named, and never handed out.
  */
 import { describe, expect, it } from 'bun:test';
-import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import {
   claimNextRun,
@@ -61,7 +60,7 @@ async function rig(options: { curation?: boolean } = {}) {
   e.sqlite.run(`INSERT INTO plans (project_id, plan_key, session_id, event_id, machine_id, title, content, content_hash, status, created_at, updated_at, token_id, received_at)
     VALUES ('proj_1', 'stale-plan', 's-plan', 'e-plan', 'm1', 'Stale plan', '- [ ] pending', 'h', 'active', ?1, ?1, 'tok_1', ?1)`, [NOW - 30 * 86_400_000]);
   await ensureMember(e.db, 'mem_worker', NOW, 'admin', 'a worker');
-  const workerToken = (await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW)).tokenId;
+  const workerToken = (await runnerCredential(e.db, 'm1', NOW)).tokenId;
   const queued = (id: string, task: string, instruction: string | null, context: Record<string, unknown> = {}) => {
     e.sqlite.run(
       `INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context, instruction)
@@ -71,7 +70,7 @@ async function rig(options: { curation?: boolean } = {}) {
   };
   const row = (id: string) => e.sqlite.query(`SELECT status, error, instruction FROM agent_runs WHERE id = ?`).get(id) as { status: string; error: string | null; instruction: string | null };
   const credentials = () => (e.sqlite.query(`SELECT COUNT(*) AS n FROM member_credentials`).get() as { n: number }).n;
-  const claim = (now: number) => claimNextRun(e.serverEnv, { principal: legacyWorker(workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now });
+  const claim = (now: number) => claimNextRun(e.serverEnv, { principal: runnerWorker(workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now });
   const endedSession = (sessionId: string) => {
     e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, branch, started_at, ended_at) VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, 'claude-code', 'main', ?, ?)`, [sessionId, NOW - 10_000, NOW, NOW - 10_000, NOW]);
     e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,'add a retry to the runner' AS text,'user' AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`, [sessionId, `p_${sessionId}`, `e_${sessionId}`, `h_${sessionId}`, NOW - 5000, NOW - 5000, NOW - 5000]);

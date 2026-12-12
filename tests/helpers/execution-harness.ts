@@ -87,7 +87,7 @@ done`;
     let report: Record<string, unknown> | undefined;
     const features = [EXECUTION_PROFILE_FEATURE, ...(options.features === null ? [] : (options.features ?? 'turn,worker-accounting-v1').split(','))].join(',');
     const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
-      if (String(_url).endsWith('/members/status')) return Response.json({ persisted: true }, { headers: { 'x-myco-features': features } });
+      if (String(_url).endsWith('/runners/contact')) return Response.json({ persisted: true }, { headers: { 'x-myco-features': features } });
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       if (String(_url).endsWith('/worker/end')) { report = body; return end(body); }
       return Response.json({ persisted: true, claimed: true, heartbeatMs: 30000, leaseMs: 60000,

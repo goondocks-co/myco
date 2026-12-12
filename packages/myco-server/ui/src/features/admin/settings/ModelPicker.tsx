@@ -47,24 +47,13 @@ export function modelWords(model: CatalogModel, harness: string): string {
   return model.isDefault === true ? `${named}, ${harnessLabel(harness)}’s default` : named;
 }
 
-/** The agent's sign-in runs use, as Settings holds it: the server's login, or the worker machine's own. */
-function runSignIn(rows: readonly LeafRow[] | undefined, harness: string): unknown {
-  return rows?.find((row) => row.leaf === `agent.harnesses.${harness}.credential`)?.effective;
-}
-
-/**
- * When the machines last listed an agent's models, and whose login they listed them with, said once for the agent's
- * section. Where runs sign in with the server's login instead, it says that list may differ from what runs are offered.
- */
 export function ModelListingNote({ harness }: { harness: string }) {
   const settings = useSettings();
   const listed = listedModels(settings.data?.models, harness);
   if (listed === null) return null;
-  const serverLogin = runSignIn(settings.data?.leaves, harness) === 'deployment';
   return (
     <p className="px-s4 pt-s4 t-small text-muted" data-model-listing={harness}>
       {`Models listed by your machines ${agoWords(listed.listedAt, Date.now())}, each with its own sign-in to ${harnessLabel(harness)}.`}
-      {serverLogin && ' Legacy workers use the server’s stored key, which may offer different models. Registered runners use their own choices, set on Models or on each runner’s machine page.'}
     </p>
   );
 }

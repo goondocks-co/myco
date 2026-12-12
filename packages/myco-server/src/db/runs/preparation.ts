@@ -55,7 +55,7 @@ export async function pinMapRepositoryForRun(
 ): Promise<{ committed: true } | { committed: false; row: RunRow } | null> {
   if (run.dispatchedBy === null) return null;
   const authority = renewingLeaseAuthority(lease.worker, lease.now, run.dispatchedBy, true);
-  const pin = mapRepositoryPin(leaseShape(lease.worker, run.dispatchedBy), shape => write<BindValue[], { id: string }>({ name: `runs.pinMapRepository${shape}`, sql: `UPDATE agent_runs SET run_context = json_set(COALESCE(run_context, '{}'),
+  const pin = mapRepositoryPin(leaseShape(run.dispatchedBy), shape => write<BindValue[], { id: string }>({ name: `runs.pinMapRepository${shape}`, sql: `UPDATE agent_runs SET run_context = json_set(COALESCE(run_context, '{}'),
       '$.repository', json(?), '$.canopy', json(?))
     WHERE project_id = ? AND id = ? AND ${authority.sql}
       AND json_type(COALESCE(run_context, '{}'), '$.canopy') IS NULL
@@ -91,7 +91,7 @@ async function pinRunPreparation(db: RelationalStore, scope: ReadScope, run: Run
   const authority = lease === undefined
     ? { sql: "status = 'running' AND dispatched_by = ?", params: [run.dispatchedBy] }
     : renewingLeaseAuthority(lease.worker, lease.now, run.dispatchedBy ?? undefined, true);
-  const pin = preparationPin(lease === undefined ? 'Held' : leaseShape(lease.worker, run.dispatchedBy ?? undefined), shape => write<BindValue[], { id: string }>({ name: `runs.pinPreparation${shape}`, sql: `UPDATE agent_runs SET run_context = json_set(COALESCE(run_context, '{}'), ?, json(?))
+  const pin = preparationPin(lease === undefined ? 'Held' : leaseShape(run.dispatchedBy ?? undefined), shape => write<BindValue[], { id: string }>({ name: `runs.pinPreparation${shape}`, sql: `UPDATE agent_runs SET run_context = json_set(COALESCE(run_context, '{}'), ?, json(?))
     WHERE project_id = ? AND id = ? AND ${authority.sql}
       AND json_type(COALESCE(run_context, '{}'), ?) IS NULL RETURNING id` }));
   const [pinned] = await commit(db, pin.bind(path, JSON.stringify(value), scope.projectId, run.id, ...authority.params as BindValue[], path));
@@ -107,7 +107,7 @@ export async function recordKnowledgeRepositoryUnavailable(db: RelationalStore, 
   failure: RepositoryFailure, lease: RunLease): Promise<boolean> {
   if (run.dispatchedBy === null || !KNOWLEDGE_REPOSITORY_TASKS.includes(run.task ?? '')) return false;
   const authority = renewingLeaseAuthority(lease.worker, lease.now, run.dispatchedBy, true);
-  const heldCheckout = knowledgeCheckoutHeld(leaseShape(lease.worker, run.dispatchedBy), shape => read<BindValue[], { checkout: string | null; instruction: string | null }>({ name: `runs.knowledgeCheckoutHeld${shape}`, sql:
+  const heldCheckout = knowledgeCheckoutHeld(leaseShape(run.dispatchedBy), shape => read<BindValue[], { checkout: string | null; instruction: string | null }>({ name: `runs.knowledgeCheckoutHeld${shape}`, sql:
     `SELECT json_type(run_context,'$.checkout') AS checkout,instruction FROM agent_runs WHERE project_id=? AND id=? AND ${authority.sql}` }));
   for (let attempt = 0; attempt < MUTATE_ATTEMPTS; attempt += 1) {
     const [[prompt]] = await readSet(db, instructionRead.bind(scope.projectId, run.id));

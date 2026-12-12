@@ -67,8 +67,7 @@ describe('runner update idle admission', () => {
       try {
         const outcome = await runWorker({
           serverUrl: 'https://update-idle.invalid', token: 'fixture', lockDir: null,
-          deploymentId: 'dep_fixture', compatibilityPath: RUNNER_CONTACT_PATH,
-          runRoot: path.join(root, 'runs'), only: ['claude-code'], detection: { credentialBytes: false },
+          deploymentId: 'dep_fixture', runRoot: path.join(root, 'runs'), only: ['claude-code'], detection: { credentialBytes: false },
           signal: stopping.signal, pollIdleMs: 1, log: () => {},
           contactBody: () => ({ update: { currentVersion: '2.0.0-alpha.2', channel: 'alpha' } }),
           onClaim: () => { expect(active).toBe(true); lifecycle.push('claim-started'); },
@@ -148,8 +147,7 @@ describe('runner update idle admission', () => {
     try {
       const outcome = await runWorker({
         serverUrl: 'https://paused.invalid', token: 'fixture', lockDir: null,
-        deploymentId: 'dep_fixture', compatibilityPath: RUNNER_CONTACT_PATH,
-        runRoot: path.join(root, 'runs'), only: [], signal: stopping.signal, pollIdleMs: 1, log: () => {},
+        deploymentId: 'dep_fixture', runRoot: path.join(root, 'runs'), only: [], signal: stopping.signal, pollIdleMs: 1, log: () => {},
         contactBody: () => ({}),
         fetchImpl: (async (input, init) => {
           if (new URL(String(input)).pathname === '/worker/claim') claims++;

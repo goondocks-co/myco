@@ -6,7 +6,7 @@ import { run } from '@myco/cli/runner.js';
 import { run as updateMachine } from '@myco/cli/update.js';
 import { run as worker } from '@myco/cli/worker.js';
 import { legacyExecutors, legacyWorkerInventory, preflightRunnerService, runnerServiceContact, LEGACY_WORKER_WORDS } from '@myco/cli/runner-service.js';
-import { publishRunnerRecord, readRunnerRecord, recordRunnerContact, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
+import { publishRunnerRecord, readRunnerRecord, recordRunnerContact, runnerRecordPath, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { deploymentKeyFor } from '@myco/member/registry.js';
@@ -508,22 +508,6 @@ describe('explicit runner service opt-in', () => {
     expect(output.join('\n')).toContain(`owning MYCO_HOME='${otherHome}'`);
   });
 
-  it('unnamed compatibility install inventories stopped legacy units without restarting them', async () => {
-    for (const url of [SERVER, 'https://second.example']) {
-      installWorkerService({ ...deps(), serverUrl: url }, [], { runner: platform.runner });
-    }
-    platform.loaded.clear(); platform.running.clear(); platform.commands.length = 0;
-    expect(await worker(['install'], deps())).toBe(true);
-    expect(platform.running.size).toBe(0);
-    expect(platform.commands).toEqual([]);
-    expect(output.join('\n')).toContain('No service changed');
-    expect(await worker(['install', '--server', SERVER], deps())).toBe(true);
-    expect(platform.running.size).toBe(1);
-    output.length = 0;
-    expect(await worker(['uninstall', '--server', SERVER], deps())).toBe(true);
-    expect(output.join('\n')).toContain('Membership and capture are unchanged; nothing else to remove.');
-    expect(output.join('\n')).not.toContain('dashboard');
-  });
 
   for (const mode of ['member only', 'runner only', 'both']) {
     for (const os_ of ['darwin', 'linux'] as const) {
@@ -624,7 +608,9 @@ describe('explicit runner service opt-in', () => {
     expect(errors.join('\n')).toContain(LEGACY_WORKER_WORDS);
     expect(platform.commands.every((line) => line.startsWith('launchctl list'))).toBe(true);
     expect(fs.readFileSync(installed.unitFile, 'utf8')).toBe(before);
-    expect(await worker(['install', '--server', SERVER], deps())).toBe(true);
+    expect(await worker(['install', '--server', SERVER], deps())).toBe(false);
+    expect(await worker(['--server', SERVER], deps())).toBe(true);
+    expect(output.at(-1)).toBe(`This legacy worker is retired. Remove it with myco worker uninstall --server ${SERVER} and register a runner with myco runner register ${SERVER}.`);
     expect(fs.readFileSync(installed.unitFile, 'utf8')).toBe(before);
     expect(await worker(['uninstall', '--server', SERVER], deps())).toBe(true);
     expect(await run(['install', '--server', SERVER], deps())).toBe(true);
@@ -697,6 +683,16 @@ describe('explicit runner service opt-in', () => {
     expect(output.join('\n')).not.toContain(MEMBER_TOKEN);
   });
 
+  it('tells a running runner to register again when its credential disappears', async () => {
+    await enroll();
+    const fetch = (async () => {
+      fs.unlinkSync(runnerRecordPath(SERVER, mycoHome));
+      return Response.json({ error: 'unauthorized' }, { status: 401 });
+    }) as typeof globalThis.fetch;
+    expect(await run(['run', '--server', SERVER], { ...deps(), fetch, signal: AbortSignal.timeout(2000) })).toBe(false);
+    expect(errors).toEqual([`myco runner run: ${SERVER} does not accept this runner's credential; register it afresh with \`myco runner register ${SERVER} --replace\``]);
+  });
+
   it('global removal sweeps this home’s runners and retains another home’s runner', async () => {
     await enroll();
     await run(['install', '--server', SERVER], deps());
@@ -729,31 +725,7 @@ describe('explicit runner service opt-in', () => {
     expect(platform.running.has(unit.label)).toBe(true);
   });
 
-  it('worker aliases inventory and remove both classes in a mixed home', async () => {
-    await enroll();
-    await run(['install', '--server', SERVER], deps());
-    const legacyUrl = 'https://legacy.example';
-    installWorkerService({ ...deps(), serverUrl: legacyUrl }, [], { runner: platform.runner });
-    output.length = 0;
-    await worker(['status'], deps());
-    expect(output.join('\n')).toContain('registered runner mini');
-    expect(output.join('\n')).toContain(LEGACY_WORKER_WORDS);
-    expect(await worker(['uninstall'], deps())).toBe(true);
-    expect(platform.loaded.size).toBe(0);
-    expect(readRunnerRecord(SERVER, mycoHome)).not.toBeNull();
-  });
 
-  it('legacy aliases show a prepared runner on the same Deployment without interrupting active work', async () => {
-    await enroll();
-    installWorkerService({ ...deps(), serverUrl: SERVER }, [], { runner: platform.runner });
-    platform.commands.length = 0;
-    expect(await worker(['install', '--server', SERVER], deps())).toBe(true);
-    expect(platform.commands.some((line) => /launchctl (load|unload|remove)/.test(line))).toBe(false);
-    output.length = 0;
-    await worker(['status', '--server', SERVER], deps());
-    expect(output.join('\n')).toContain('registered runner mini');
-    expect(output.join('\n')).toContain('execution refused: legacy worker');
-  });
 
   it('verifies stopping a live executor even when its unit file is missing', async () => {
     await enroll();
@@ -766,14 +738,6 @@ describe('explicit runner service opt-in', () => {
     expect(platform.running.has(unit.label)).toBe(true);
   });
 
-  it('worker install restarts a retained legacy service without changing its unit', async () => {
-    const installed = installWorkerService({ ...deps(), serverUrl: SERVER }, [], { runner: platform.runner });
-    const before = fs.readFileSync(installed.unitFile, 'utf8');
-    platform.loaded.clear(); platform.running.clear();
-    expect(await worker(['install', '--server', SERVER], deps())).toBe(true);
-    expect(fs.readFileSync(installed.unitFile, 'utf8')).toBe(before);
-    expect(platform.running.size).toBe(1);
-  });
 
   it('reads only the selected home and refuses a membership in another home', async () => {
     await enroll();
@@ -813,4 +777,17 @@ it('legacy uninstall prints only its removal even when this Deployment also has 
   expect(output.join('\n')).toContain('legacy worker service stopped and removed');
   expect(output.join('\n')).not.toContain('no runner service');
   expect(output.join('\n')).not.toContain('The runner is still registered');
+});
+
+it('legacy uninstall preserves a registered runner service when there is no legacy unit', async () => {
+  await enroll();
+  expect(await run(['install', '--server', SERVER], deps())).toBe(true);
+  const unit = listWorkerUnits(home, 'darwin', true)[0]!;
+  const registration = readRunnerRecord(SERVER, mycoHome);
+  output.length = 0;
+  expect(await worker(['uninstall', '--server', SERVER], deps())).toBe(true);
+  expect(output).toEqual([`No legacy worker service is installed for ${SERVER}.`]);
+  expect(fs.existsSync(unit.unitFile)).toBe(true);
+  expect(platform.running.has(unit.spec.unit.label)).toBe(true);
+  expect(readRunnerRecord(SERVER, mycoHome)).toEqual(registration);
 });

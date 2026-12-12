@@ -1,14 +1,11 @@
 /** Shared executor service targets, lifecycle operations and diagnostics. */
 import { listRunnerRecords } from '../runner/runner-registry.js';
-import { rejoinHint } from '../member/delivery-notice.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir, resolveMycoHome } from '../paths/home.js';
 import { isDefaultMycoHome } from '@myco/paths/home.js';
 import { deploymentUrl, listDeploymentMemberships, readDeploymentMembership, readDeploymentMembershipResult } from '../member/registry.js';
 import { type DetectedHarness, type locate } from '../runner/detect.js';
-import { type WorkerAdmission } from '../runner/loop.js';
-import { type TerminalRefusal } from '../runner/refusal.js';
 import {
   listWorkerUnits,
   uninstallWorkerService,
@@ -41,8 +38,6 @@ export interface WorkerServiceDeps {
   harnessDirs?: () => readonly string[];
   /** The addresses this machine's own native Deployment answers at. */
   ownDeploymentUrls?: (mycoHome: string) => Promise<readonly string[]>;
-  /** Whether the Deployment admits this home's credential as a worker. */
-  admission?: (serverUrl: string, token: string) => Promise<WorkerAdmission>;
   lockDir?: string;
   now?: () => number;
 }
@@ -166,13 +161,6 @@ export function describeWorkerService(serverUrl: string, deps: WorkerServiceDeps
   }
 }
 
-/** What a recorded refusal means for a person, and whether anything is theirs to fix. */
-const REFUSAL_WORDS: Readonly<Record<TerminalRefusal, { status: 'ok' | 'warn'; line: string }>> = {
-  not_admin: { status: 'ok', line: 'no worker: this membership is not an administrator\'s, so it cannot run work for this Deployment' },
-  unauthorized: { status: 'warn', line: `no worker: the Deployment does not accept this machine's credential: ${rejoinHint()}` },
-  no_membership: { status: 'warn', line: 'no worker: the last one stopped because this home held no membership of the Deployment. Sign in with `myco login`' },
-};
-
 /** One line naming a worker service's state, for `worker status`, `member status` and `myco doctor`. `warn` is something to act on. */
 export function workerServiceWords(status: WorkerServiceStatus | null): { status: 'ok' | 'warn'; line: string } {
   if (status === null) return { status: 'ok', line: 'no executor on this machine (member only); this platform has no per-user executor service' };
@@ -183,10 +171,9 @@ export function workerServiceWords(status: WorkerServiceStatus | null): { status
       : { status: 'ok', line: `not installed; ${serving} (started outside the login service)` };
   }
   if (!status.installed) return { status: 'ok', line: 'no executor on this machine (member only)' };
-  if (status.refusal !== null) return REFUSAL_WORDS[status.refusal.code];
   if (!status.loaded) {
     const why = status.detail === undefined || status.detail === UNIT_NOT_HELD ? '' : ` (${status.detail})`;
-    return { status: 'warn', line: `installed, and the platform is not holding it${why} — inspect it with \`myco worker doctor --server <url>\`` };
+    return { status: 'warn', line: `installed, and the platform is not holding it${why} — remove the retired service with \`myco worker uninstall --server <url>\`` };
   }
   if (!status.running) return { status: 'warn', line: `installed, and its process is not running — see ${status.errLog}` };
   return { status: 'warn', line: `running at login, and not yet serving this Deployment — see ${status.outLog}` };

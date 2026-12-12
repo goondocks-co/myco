@@ -10,6 +10,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { claimNextRun } from '@myco-server-worker/core/harness.js';
 import { offeredHarness } from './helpers/offered-harness.js';
+import { runnerCredential } from './helpers/worker-principal.js';
 import { refreshEstimates,estimateForClaim,estimateKey } from '@myco-server-worker/core/budget-estimates.js';
 import { budgetStatusLine, budgetSummaryLine } from '@goondocks/myco-shared/budget-status';
 import { claimSettings } from '@myco-server-worker/core/worker-selection.js';
@@ -42,7 +43,8 @@ it('holds automatic work through activation refusal and resumes under the preser
     expect(await completeBudgetMigration(f.db, f.now + 1)).toEqual({ active: true, reason: null });
     expect((await readBudgetStatus(f.db, f.now + 1)).dailyUsd).toBe(1);
     expect(await automaticFits(f.db, 1_000_000, f.now + 1)).toBe(false);
-    expect(await f.claim(automatic, f.now + 1)).not.toBeNull();
+    const runner = await runnerCredential(f.db, 'automatic-runner', f.now);
+    expect(await f.claim(automatic, f.now + 1, runner.principal)).not.toBeNull();
   } finally { f.sqlite.close(); }
 });
 
@@ -72,17 +74,19 @@ it('governs across Projects atomically and lets manual work spend past the budge
     await f.setting(1);
     f.history('spent',0);
     const a=f.queue('a','automatic','proj_1','canopy-map'),b=f.queue('b','automatic','proj_2','canopy-map');
+    const other = await runnerCredential(f.db, 'other-project', f.now);
+    const manualRunner = await runnerCredential(f.db, 'manual-runner', f.now);
     const batch=f.db.batch.bind(f.db);
     let prepared=0,release!:()=>void;
     const ready=new Promise<void>(resolve=>{release=resolve;});
     f.db.batch=async statements=>{if(++prepared<=2){if(prepared===2)release();await ready;}return batch(statements);};
-    const outcomes=await Promise.all([f.claim(a),f.claim(b)]);
+    const outcomes=await Promise.all([f.claim(a),f.claim(b,f.now,other.principal)]);
     f.db.batch=batch;
     expect(outcomes.filter(Boolean)).toHaveLength(1);
     const rows=await readSpendRows(f.db,f.now);
     expect(rows.reduce((total,row)=>total+row.value,0)).toBeCloseTo(1);
     const manual=f.queue('manual','manual');
-    expect(await f.claim(manual)).not.toBeNull();
+    expect(await f.claim(manual,f.now,manualRunner.principal)).not.toBeNull();
     expect((await readSpendRows(f.db,f.now)).filter(row=>row.origin==='manual')).toHaveLength(1);
   } finally {f.sqlite.close();}
 });
@@ -137,9 +141,11 @@ it('samples each immutable stage and model separately and bounds the last-fifty 
     expect(await estimateForClaim(f.db,'proj_1','canopy-map','codex',PROFILE)).toMatchObject({estimate:4});
     expect(await estimateForClaim(f.db,'proj_1','title-summary','codex',{...PROFILE,model:'other'})).toMatchObject({estimate:7});
     await f.setting(10_000);
+    const mapRunner = await runnerCredential(f.db, 'map-runner', f.now);
+    const highRunner = await runnerCredential(f.db, 'high-runner', f.now);
     await f.claim(f.queue('live-title'));
-    await f.claim(f.queue('live-map','automatic','proj_1','canopy-map'));
-    expect(await claimQueuedRun(f.serverEnv,f.queue('second-title'),{worker:f.principal,leaseExpiresAt:f.now+60_000,harness:'codex',profile:{...PROFILE,effort:'high'},now:f.now})).not.toBeNull();
+    await f.claim(f.queue('live-map','automatic','proj_1','canopy-map'),f.now,mapRunner.principal);
+    expect(await claimQueuedRun(f.serverEnv,f.queue('second-title'),{worker:highRunner.principal,leaseExpiresAt:f.now+60_000,harness:'codex',profile:{...PROFILE,effort:'high'},now:f.now})).not.toBeNull();
     const exposure=(await readBudgetStatus(f.db,f.now)).pricedExposure!;
     expect(exposure.usd).toBeCloseTo(12.4);
     expect(exposure).toMatchObject({sampleSize:51,missingSamples:0});
@@ -290,7 +296,7 @@ it('keeps lapsed/requeued attempts and reports unconfirmed spend instead of zero
     expect(await f.claim(candidate)).not.toBeNull();
     const row=f.sqlite.query<{dispatched_by:string},[]>("SELECT dispatched_by FROM agent_runs WHERE id='map'").get()!;
     const lapse=f.now+60_001;
-    expect(await settleLapsedLease(f.db,{projectId:'proj_1'},'map',{kind:'member',leasedBy:f.workerTokenId},row.dispatched_by,lapse)).toBe(true);
+    expect(await settleLapsedLease(f.db,{projectId:'proj_1'},'map',f.principal,row.dispatched_by,lapse)).toBe(true);
     expect((await readSpendRows(f.db,lapse)).map(row=>row.value)).toEqual([1]);
     expect(await f.claim(candidate,lapse)).not.toBeNull();
     const status=await readBudgetStatus(f.db,lapse);
@@ -386,7 +392,7 @@ it('returns no admitted head for an unaffordable forecast while affordable and m
     if(selected===null)throw new Error('No fixture map profile');
     await seedAgentEstimate(f.db,'proj_1',estimateKey('canopy-map',selected.harness,selected.profile),JSON.stringify({estimate:2}),f.now);
     f.queue('unaffordable','automatic','proj_1','canopy-map',f.now);
-    const poll=(now:number)=>claimNextRun(f.serverEnv,{principal:f.principal,harnesses,capabilities:[...capabilitiesRequiredBy('canopy-map')],now});
+    const poll=(now:number,principal=f.principal)=>claimNextRun(f.serverEnv,{principal,harnesses,capabilities:[...capabilitiesRequiredBy('canopy-map')],now});
     expect(await poll(f.now)).toEqual({claimed:false,reason:'no_work'});
     expect(f.sqlite.query("SELECT status,held_by FROM agent_runs WHERE id='unaffordable'").get()).toEqual({status:'queued',held_by:'budget'});
     const waiting=await readBudgetStatus(f.db,f.now);
@@ -396,7 +402,8 @@ it('returns no admitted head for an unaffordable forecast while affordable and m
     f.queue('affordable','automatic','proj_1','title-summary',f.now+1);
     expect(await poll(f.now+2)).toMatchObject({claimed:true,run:{id:'affordable'}});
     f.queue('manual','manual','proj_1','title-summary',f.now+3);
-    expect(await poll(f.now+4)).toMatchObject({claimed:true,run:{id:'manual'}});
+    const manualRunner = await runnerCredential(f.db, 'manual-runner', f.now);
+    expect(await poll(f.now+4,manualRunner.principal)).toMatchObject({claimed:true,run:{id:'manual'}});
   }finally{f.sqlite.close();}
 });
 
@@ -416,8 +423,8 @@ it('pulls nothing in production while learning is off and claims queued rows exa
 async function pulledFixture() {
   const f = await budgetFixture();
   const harnesses = [offeredHarness('claude-code')];
-  const poll = (now = f.now, h = harnesses) =>
-    claimNextRun(f.serverEnv, { principal: f.principal, harnesses: h, capabilities: WORKER_CAPABILITIES, now });
+  const poll = (now = f.now, h = harnesses, principal = f.principal) =>
+    claimNextRun(f.serverEnv, { principal, harnesses: h, capabilities: WORKER_CAPABILITIES, now });
 
   const seedCards = async (projectId = 'proj_1', sessionId = 'sess-1', turns = GOTCHAS) => {
     await capture(f.db, sessionId, turns.map(turn => ({ ...turn, at: turn.at + f.now - CAPTURE_NOW })), projectId, f.now);
@@ -449,7 +456,8 @@ it('claims higher-priority learning stage before lower-priority curation when bo
     await f.seedCuration('proj_1', 'cur-1', at);
     const first = await f.poll(at);
     expect(first).toMatchObject({ claimed: true, run: { task: 'turn-cards', projectId: 'proj_1' } });
-    const second = await f.poll(at + 1);
+    const runner = await runnerCredential(f.db, 'second-runner', f.now);
+    const second = await f.poll(at + 1, f.harnesses, runner.principal);
     expect(second).toMatchObject({ claimed: true, run: { task: 'curate-spores', projectId: 'proj_1' } });
   } finally { f.sqlite.close(); }
 });
@@ -461,7 +469,8 @@ it('claims an admitted queued run before due pulled work', async () => {
     f.queue('queued-title', 'automatic', 'proj_1', 'title-summary', at);
     const first = await f.poll(at);
     expect(first).toMatchObject({ claimed: true, run: { id: 'queued-title' } });
-    const second = await f.poll(at + 1);
+    const runner = await runnerCredential(f.db, 'second-runner', f.now);
+    const second = await f.poll(at + 1, f.harnesses, runner.principal);
     expect(second).toMatchObject({ claimed: true, run: { task: 'turn-cards' } });
   } finally { f.sqlite.close(); }
 });

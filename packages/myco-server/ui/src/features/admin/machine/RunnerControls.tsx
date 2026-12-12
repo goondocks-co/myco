@@ -5,7 +5,7 @@ import { Button, ConfirmDialog, errorWords, Input, MoreMenu } from '../../../des
 import { postJson, type RunnerRow } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
 import { SettingRow } from '../AdminFrame';
-import { refreshFleet } from '../runners/LegacyWorker';
+import { refreshFleet } from '../runners/refresh-fleet';
 
 const RUNNER_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 

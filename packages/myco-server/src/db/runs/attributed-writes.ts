@@ -33,18 +33,14 @@ export const learningCompleted = attributedUpdate<[string,string,string,string,n
   'project_id=?2 AND session_id=?3 AND revision=?7', `(SELECT COUNT(*) ${surviving}) AS covered`,
   'project_id=?2 AND session_id=?3 AND revision=?7+1 AND last_completed_run=?6');
 
-const knowledgeWrites = (['legacy','runner'] as const).map(kind => {
-  const worker: LeaseHolder = kind === 'runner'
-    ? { kind: 'runner', runnerId: '', credentialId: '' } : { kind: 'member', tokenId: '' };
-  const authority = renewingLeaseAuthority(worker, 0, '', true);
-  let slot = 4;
-  const predicate = authority.sql.replace(/\?/g, () => `?${++slot}`);
-  return attributedUpdate<readonly unknown[]>(`runs.knowledgeUnavailable${kind === 'runner' ? 'Runner' : 'Legacy'}`, 'agent_runs',
-    "instruction=?1,run_context=json_remove(run_context,'$.checkout')",
-    `project_id=?2 AND id=?3 AND instruction IS ?4 AND json_type(run_context,'$.checkout')='object' AND ${predicate}`, 'id',
-    "project_id=?2 AND id=?3 AND instruction IS ?1 AND json_type(run_context,'$.checkout') IS NULL");
-});
+const knowledgeAuthority = renewingLeaseAuthority({ kind: 'runner', runnerId: '', credentialId: '' }, 0, '', true);
+let knowledgeSlot = 4;
+const knowledgePredicate = knowledgeAuthority.sql.replace(/\?/g, () => `?${++knowledgeSlot}`);
+const knowledgeWrite = attributedUpdate<readonly unknown[]>('runs.knowledgeUnavailableRunner', 'agent_runs',
+  "instruction=?1,run_context=json_remove(run_context,'$.checkout')",
+  `project_id=?2 AND id=?3 AND instruction IS ?4 AND json_type(run_context,'$.checkout')='object' AND ${knowledgePredicate}`, 'id',
+  "project_id=?2 AND id=?3 AND instruction IS ?1 AND json_type(run_context,'$.checkout') IS NULL");
+
 export function knowledgeUnavailable(worker: LeaseHolder, instruction: string, projectId: string, runId: string, observed: string | null, now: number, attemptId: string) {
-  return knowledgeWrites[worker.kind === 'runner' ? 1 : 0]!.bind(instruction,projectId,runId,observed,
-    ...renewingLeaseAuthority(worker,now,attemptId,true).params);
+  return knowledgeWrite.bind(instruction, projectId, runId, observed, ...renewingLeaseAuthority(worker, now, attemptId, true).params);
 }

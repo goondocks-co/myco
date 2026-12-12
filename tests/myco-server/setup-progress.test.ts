@@ -47,7 +47,7 @@ describe('observed setup progress', () => {
     const { f, read } = rig();
     await seedMisleadingHistory(f.db, NOW);
     expect(await read()).toMatchObject({ machines: { signedIn: 0 }, liveCapture: false, runnersReady: 0, workProduced: false });
-    expect(await read('mem_machine_1')).toMatchObject({ machines: { signedIn: 0 }, projects: 0, liveCapture: false, runnersReady: null, legacyWorkers: null });
+    expect(await read('mem_machine_1')).toMatchObject({ machines: { signedIn: 0 }, projects: 0, liveCapture: false, runnersReady: null });
   });
 
   it('counts only currently claimed machines with live authority and their live capture', async () => {
@@ -119,27 +119,6 @@ describe('observed setup progress', () => {
   it('counts a ready registered runner', async () => {
     const { read, runner } = rig(); runner();
     expect((await read()).runnersReady).toBe(1);
-  });
-
-  it('never counts a fresh eligible older worker as a registered runner', async () => {
-    const { f, read, sql } = rig();
-    seedCredential(f.sqlite, { id: 'mt_legacy', machineId: 'machine_9', expiresAt: NOW + DAY });
-    sql(`INSERT INTO worker_contacts(credential_id,machine_id,offers,capabilities,last_seen_at,updated_at)
-      VALUES ('mt_legacy','machine_9','[{"id":"claude-code","authenticated":true}]','[]',?,?)`, NOW, NOW);
-    expect(await read()).toMatchObject({ runnersReady: 0, legacyWorkers: 1 });
-  });
-
-  for (const [name, change] of [
-    ['stale', `UPDATE worker_contacts SET last_seen_at = ${NOW - DAY}`],
-    ['revoked', 'UPDATE member_credentials SET revoked_at = 1'],
-    ['expired', `UPDATE member_credentials SET expires_at = ${NOW}`],
-  ]) it(`does not describe a ${name} older worker as running work`, async () => {
-    const { f, read, sql } = rig();
-    seedCredential(f.sqlite, { id: 'mt_legacy', machineId: 'machine_9', expiresAt: NOW + DAY });
-    sql(`INSERT INTO worker_contacts(credential_id,machine_id,offers,capabilities,last_seen_at,updated_at)
-      VALUES ('mt_legacy','machine_9','[{"id":"claude-code","authenticated":true}]','[]',?,?)`, NOW, NOW);
-    sql(change!);
-    expect((await read()).legacyWorkers).toBe(0);
   });
 
   for (const [name, change] of [
@@ -224,10 +203,10 @@ describe('observed setup progress', () => {
     const owner = await get(); expect(owner.status).toBe(200); expect(owner.body.viewerIsOwner).toBe(true);
     const admin = await get('770003'); expect(admin.status).toBe(200); expect(admin.body.viewerIsOwner).toBe(false);
     const member = await get(MEMBER_SUB); expect(member).toMatchObject({ status: 200, body: {
-      complete: false, steps: [{ id: 'machine', done: false }, { id: 'project-capture', done: false }], repositoriesConnected: null, legacyWorkers: null,
+      complete: false, steps: [{ id: 'machine', done: false }, { id: 'project-capture', done: false }], repositoriesConnected: null,
     } });
     for (const result of [owner, admin, member]) {
-      expect(Object.keys(result.body).sort()).toEqual(['scope','complete','steps','viewerIsOwner','repositoriesConnected','legacyWorkers','queuedWithoutRunner'].sort());
+      expect(Object.keys(result.body).sort()).toEqual(['scope','complete','steps','viewerIsOwner','repositoriesConnected','queuedWithoutRunner'].sort());
       expect(JSON.stringify(result.body)).not.toMatch(/secret|token|hash|email|583231|private output|machine_1|runner label/i);
     }
     expect((await get('770004')).status).toBe(401);

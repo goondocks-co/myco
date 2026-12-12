@@ -27,20 +27,6 @@ async function start(target: ParityTarget, candidate: string, name = 'parity-min
   return response.body as Started;
 }
 
-/** A member machine's worker asking for work on its member credential, as a worker built before runners does. */
-async function legacyClaim(target: ParityTarget, token: string): Promise<any> {
-  const response = await fetch(`${target.url}/worker/claim`, {
-    method: 'POST', headers: { ...memberHeadersFor(token, target.projectId), 'content-type': 'application/json' },
-    body: JSON.stringify({ harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES }),
-  });
-  expect(response.status).toBe(200);
-  return response.json();
-}
-
-/**
- * A runner registered through the device flow claims a run on its own credential and loses every authority on
- * removal, with each refusal leaving nothing behind — on the native entry over SQLite and on workerd over D1.
- */
 export const runnerIdentity: ParityScenario = {
   name: 'runners: device registration, a demoted approver and a reused candidate refused, a runner-only claim, and removal ending every authority',
   dedicated: { timeoutMs: 240000 },
@@ -89,30 +75,6 @@ export const runnerIdentity: ParityScenario = {
     const reason = (projected.lastResult as { reason: string }).reason;
     expect(Array.from(reason)).toHaveLength(512);
     expect(reason).not.toMatch(/[\p{C}\p{Zl}\p{Zp}]/u);
-
-    // A machine of the administrator still works as a legacy worker: it claims a run on its member credential.
-    await allowWorkerClaims(target);
-    const legacy = await deviceMachine(target, admin.session, 'legacy-parity');
-    await captureSession(target, 'sess_legacy_inventory', 'Title the legacy worker run');
-    const legacyRunId = await askTitle(target, 'sess_legacy_inventory');
-    const legacyRun = await legacyClaim(target, legacy.token);
-    expect({ claimed: legacyRun.claimed, runId: legacyRun.run?.id }).toEqual({ claimed: true, runId: legacyRunId });
-    // Its contact is past its 30 days, and stays while the live lease still names it.
-    await ageRows(target, { table: 'worker_contacts', column: 'last_seen_at', byMs: 31 * DAY_MS, match: { credential_id: legacy.tokenId } });
-    await target.clockWake();
-    const inventory = await browser(target, '/api/workers/legacy', admin.session);
-    expect(inventory.status).toBe(200);
-    const workers = inventory.body.workers as Array<{ credentialId: string; runner: unknown; lastSeenAt: number }>;
-    const leaseExpiresAt = (await runDetail(target, legacyRunId)).run.leaseExpiresAt;
-    expect(workers.find((worker) => worker.credentialId === legacy.tokenId)).toMatchObject({ runner: null, busy: { runId: legacyRunId, leaseExpiresAt } });
-    expect(workers.find((worker) => worker.credentialId === legacy.tokenId)!.lastSeenAt).toBeLessThanOrEqual(Date.now() - 31 * DAY_MS);
-    expect(workers.some((worker) => worker.runner != null)).toBe(false);
-    expect((await fetch(`${target.url}/api/workers/legacy`, { headers: { authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(SERVER_PROTOCOL), 'cf-connecting-ip': '1.2.3.4' } })).status).toBe(401);
-    const ended = await fetch(`${target.url}/worker/end`, {
-      method: 'POST', headers: { ...memberHeadersFor(legacy.token, target.projectId), 'content-type': 'application/json' },
-      body: JSON.stringify({ projectId: target.projectId, runId: legacyRunId, attemptId: legacyRun.run.attemptId, status: 'failed', error: 'the legacy worker stopped' }),
-    });
-    expect(await ended.json()).toMatchObject({ ended: true });
 
     // A second request offering a candidate another request already holds is refused at its start, and no runner is written.
     const runners = (await fleet()).runners.length;
@@ -208,13 +170,6 @@ export const runnerFleet: ParityScenario = {
     expect((await browser(target, `/api/runners/${idle.runnerId}/pause`, admin.session, {})).status).toBe(200);
     expect((await read()).runners.find((row: any) => row.id === idle.runnerId)).toMatchObject({ display: 'Paused', name: 'work-laptop' });
     expect((await browser(target, `/api/runners/${idle.runnerId}/resume`, admin.session, {})).status).toBe(200);
-
-    // A retired laptop's worker last asked for work on its member credential an hour ago.
-    const retired = await deviceMachine(target, target.ownerHeaders(), 'retired-laptop');
-    expect(await legacyClaim(target, retired.token)).toMatchObject({ claimed: false });
-    await ageRows(target, { table: 'worker_contacts', column: 'last_seen_at', byMs: PARK_MS, match: { credential_id: retired.tokenId } });
-    expect((await read()).legacyWorkers.find((row: any) => row.credentialId === retired.tokenId)).toMatchObject({ recent: false, busy: null });
-    expect((await read('/api/status')).workers.fleet.find((row: any) => row.credentialId === retired.tokenId)).toMatchObject({ recent: false, busy: null });
 
     const replacementToken = runnerBearer();
     const replacement = await start(target, replacementToken, 'work-laptop', 'new-machine', true);

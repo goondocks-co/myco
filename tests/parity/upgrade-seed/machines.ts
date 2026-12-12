@@ -51,11 +51,6 @@ export async function seedMachines(target: SeedTarget, stamp: number): Promise<M
     method: 'POST', headers: { ...headers(), 'content-type': 'application/json' }, body: JSON.stringify({ rootKey, label: 'scratch', reason: 'outside_folders' }),
   });
   expect(uncaptured.status).toBe(200);
-  // The machine's worker polls for work, which records its contact.
-  const work = await fetch(`${target.url}/worker/claim`, {
-    method: 'POST', headers: { ...headers(), 'content-type': 'application/json' }, body: JSON.stringify({ harnesses: [offeredHarness('codex')], capabilities: WORKER_CAPABILITIES }),
-  });
-  expect(work.status).toBe(200);
   const machineSetting = await owner(target, `/api/machines/${machineId}/settings/${MACHINE_LEAF}`, { method: 'PUT', body: JSON.stringify({ value: ['docs/plans', 'notes'] }) });
   expect(machineSetting.status).toBe(200);
   return { setting: { leaf: SETTING_LEAF, revision: await revision() }, projectLeaf: CURATION_DAILY_LIMIT_LEAF, machine: { machineId, token, rootKey } };

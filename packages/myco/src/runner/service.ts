@@ -5,7 +5,7 @@ import path from 'node:path';
 import { systemdEnvironment, systemdWords } from '@goondocks/myco-shared/shell-command';
 import { deploymentUrl } from '../member/registry.js';
 import { HARNESSES } from './harnesses.js';
-import { locate, offerOf, type DetectedHarness } from './detect.js';
+import { locate } from './detect.js';
 import { workerHolder, workerLockDir } from './instance.js';
 import {
   installService,
@@ -19,7 +19,6 @@ import {
   type ServiceUnit,
 } from '../server/service.js';
 import type { LockHolder } from '../utils/lifecycle-lock.js';
-import { readWorkerRefusal, type WorkerRefusalRecord } from './refusal.js';
 
 const UNIT_ID_HEX_CHARS = 16;
 
@@ -183,42 +182,6 @@ export function workerServiceSpec(target: WorkerServiceTarget, harnessDirs: read
 }
 
 /** What a worker service needs before one is written. */
-export interface WorkerServicePreconditions {
-  /** Whether the member home holds a membership of the Deployment. */
-  member: boolean;
-  /** The addresses this machine's own native Deployment answers at. */
-  ownDeploymentUrls: readonly string[];
-  /** What this machine has, as the worker will offer it. */
-  harnesses: readonly DetectedHarness[];
-}
-
-/** Why no worker service is written, in words a person acts on. */
-export type WorkerServiceRefusal =
-  | { reason: 'no_membership'; detail: string }
-  | { reason: 'own_deployment'; detail: string }
-  | { reason: 'no_harness'; detail: string }
-  | { reason: 'not_admin'; detail: string }
-  | { reason: 'unauthorized'; detail: string };
-
-/** Null when a worker service belongs here; otherwise why it does not. */
-export function workerServiceRefusal(serverUrl: string, pre: WorkerServicePreconditions): WorkerServiceRefusal | null {
-  const url = deploymentUrl(serverUrl);
-  if (!pre.member) return { reason: 'no_membership', detail: `this home holds no membership of ${url}. Run \`myco login\` first.` };
-  if (pre.ownDeploymentUrls.some((own) => deploymentUrl(own) === url)) {
-    return { reason: 'own_deployment', detail: `${url} names this machine's native Deployment. Enroll explicitly with \`myco runner register ${url}\`, then \`myco runner install\`.` };
-  }
-  const offer = offerOf(pre.harnesses);
-  if (!offer.offered.some((h) => h.authenticated)) {
-    const found = pre.harnesses.filter((h) => h.installed).map((h) => h.id);
-    const withheld = offer.withheld.length === 0 ? '' : `; logged in but not offered: ${offer.withheld.join(', ')}`;
-    return {
-      reason: 'no_harness',
-      detail: `no harness a worker offers is logged in on this machine (installed: ${found.join(', ') || 'none'}${withheld}). Log one in, then run \`myco worker install\`.`,
-    };
-  }
-  return null;
-}
-
 /** Install the worker unit. A worker already running under the same unit, give or take its `PATH`, keeps running. */
 export function installWorkerService(target: WorkerServiceTarget, harnessDirs: readonly string[], options: ServiceOptions = {}): ServiceOutcome {
   return installService(workerServiceSpec(target, harnessDirs), { platform: target.platform, ...options, keepRunning: true });
@@ -236,7 +199,6 @@ export interface WorkerServiceStatus {
   running: boolean;
   detail?: string;
   /** The refusal that last ended a worker for this Deployment from this home. */
-  refusal: WorkerRefusalRecord | null;
   /** The process serving this Deployment on this machine, whichever started it. */
   serving: LockHolder | null;
   outLog: string;
@@ -261,7 +223,6 @@ export function workerServiceStatus(
     loaded: state.loaded,
     running: state.running,
     ...(state.detail === undefined ? {} : { detail: state.detail }),
-    refusal: target.executor === 'runner' ? null : readWorkerRefusal(target.mycoHome, target.serverUrl),
     serving: workerHolder(options.lockDir ?? workerLockDir(target.home), target.serverUrl),
     outLog: paths.outLog,
     errLog: paths.errLog,

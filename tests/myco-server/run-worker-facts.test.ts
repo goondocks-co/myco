@@ -1,5 +1,5 @@
 /** Current worker leases and credential purpose through canonical reads. */
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential } from './helpers/worker-principal.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { applyRunUpdate } from '@myco-server-worker/db/runs/change.js';
@@ -30,17 +30,18 @@ async function rig() {
   );
   await ensureMember(fixture.db, 'mem_worker', NOW, 'admin', 'the worker machine');
   await ensureMember(fixture.db, 'mem_harness', NOW, 'member', 'harness runtime');
+  const runner = await runnerCredential(fixture.db, 'sirkirby-mbp', NOW);
   const workerCredential = await issueMemberToken(fixture.db, { memberId: 'mem_worker', machineId: 'sirkirby-mbp' }, NOW);
   const runCredential = {tokenId:''};
   const claim = async () => { const result=await claimQueuedRun(fixture.serverEnv, CANDIDATE, {
-    worker: legacyWorker(workerCredential.tokenId, 'sirkirby-mbp'), leaseExpiresAt: LEASE_UNTIL, harness: 'codex', now: NOW,
+    worker: runner.principal, leaseExpiresAt: LEASE_UNTIL, harness: 'codex', now: NOW,
     profile: { tier: 'low', model: 'gpt-fixture', effort: 'low', sources: { tier: 'task', model: 'configured' } },
   }); if(result!==null)runCredential.tokenId=result.issued.tokenId; return result?.row ?? null; };
   const get = async (path: string): Promise<Record<string, unknown>> => {
     const res = await worker.fetch(await asOwner(fixture.db, path), env);
     return await res.json() as Record<string, unknown>;
   };
-  return { ...fixture, env, claim, get, workerCredential, runCredential };
+  return { ...fixture, env, claim, get, runner, workerCredential, runCredential };
 }
 
 describe('a run names the worker holding it', () => {
@@ -49,10 +50,10 @@ describe('a run names the worker holding it', () => {
     expect(await r.claim()).not.toBeNull();
 
     const page = await listRuns(r.db, SCOPE, Date.now(), 'mem_viewer');
-    expect(page.rows[0]).toMatchObject({ id: 'run_1', status: 'running', harness: 'codex', leasedBy: r.workerCredential.tokenId, leaseExpiresAt: LEASE_UNTIL });
+    expect(page.rows[0]).toMatchObject({ id: 'run_1', status: 'running', harness: 'codex', leasedBy: r.runner.tokenId, leaseExpiresAt: LEASE_UNTIL });
 
     const detail = await getRunDetail(r.db, SCOPE, 'run_1', Date.now(), 'mem_viewer');
-    expect(detail?.run).toMatchObject({ harness: 'codex', leasedBy: r.workerCredential.tokenId, leaseExpiresAt: LEASE_UNTIL });
+    expect(detail?.run).toMatchObject({ harness: 'codex', leasedBy: r.runner.tokenId, leaseExpiresAt: LEASE_UNTIL });
     // The run authenticates with the harness credential.
     expect(detail?.run.dispatchedBy).toBe(r.runCredential.tokenId);
     expect(detail?.run.dispatchedBy).not.toBe(r.workerCredential.tokenId);
@@ -62,13 +63,13 @@ describe('a run names the worker holding it', () => {
     const r = await rig();
     await r.claim();
     const changed = await applyRunUpdate(r.db, SCOPE, 'run_1', { status: 'completed', completed_at: NOW + 1_000 },
-      { worker: legacyWorker(r.workerCredential.tokenId, 'sirkirby-mbp'), dispatchedBy: r.runCredential.tokenId, now: NOW });
+      { worker: r.runner.principal, dispatchedBy: r.runCredential.tokenId, now: NOW });
     expect(changed).toBe(1);
 
     const detail = await getRunDetail(r.db, SCOPE, 'run_1', Date.now(), 'mem_viewer');
     expect(detail?.run).toMatchObject({
       status: 'completed', harness: 'codex', leasedBy: null, leaseExpiresAt: null,
-      worker: { credentialId: r.workerCredential.tokenId, machineId: 'sirkirby-mbp' },
+      worker: { runner: { id: r.runner.principal.runnerId } },
     });
   });
 
@@ -78,8 +79,8 @@ describe('a run names the worker holding it', () => {
     // A launch failure and the owner's own close both end a run with no lease argument.
     expect(await applyRunUpdate(r.db, SCOPE, 'run_1', { status: 'failed', completed_at: NOW + 500, error: 'the runtime refused to start' })).toBe(1);
 
-    const row = r.sqlite.query(`SELECT leased_by, lease_expires_at FROM agent_runs WHERE id = 'run_1'`).get() as Record<string, unknown>;
-    expect(row).toMatchObject({ leased_by: r.workerCredential.tokenId, lease_expires_at: null });
+    const row = r.sqlite.query(`SELECT leased_runner_credential_id, lease_expires_at FROM agent_runs WHERE id = 'run_1'`).get() as Record<string, unknown>;
+    expect(row).toMatchObject({ leased_runner_credential_id: r.runner.tokenId, lease_expires_at: null });
     expect((await getRunDetail(r.db, SCOPE, 'run_1', Date.now(), 'mem_viewer'))?.run).toMatchObject({ leasedBy: null, leaseExpiresAt: null });
     // The sweep takes running rows only, so a terminal row keeping a lease would never be swept.
     expect(await lapsedLeases(r.db, LEASE_UNTIL + 1, 10)).toEqual([]);
@@ -102,7 +103,7 @@ describe('a run names the worker holding it', () => {
   it('stops naming a holder when a lapsed lease returns the run to the queue', async () => {
     const r = await rig();
     await r.claim();
-    expect(await settleLapsedLease(r.db, SCOPE, 'run_1', { kind: 'member', leasedBy: r.workerCredential.tokenId }, r.runCredential.tokenId, LEASE_UNTIL + 1)).toBe(true);
+    expect(await settleLapsedLease(r.db, SCOPE, 'run_1', r.runner.principal, r.runCredential.tokenId, LEASE_UNTIL + 1)).toBe(true);
 
     const detail = await getRunDetail(r.db, SCOPE, 'run_1', Date.now(), 'mem_viewer');
     expect(detail?.run).toMatchObject({ status: 'queued', leasedBy: null, leaseExpiresAt: null, dispatchedBy: null, worker: null });
@@ -112,10 +113,10 @@ describe('a run names the worker holding it', () => {
     const r = await rig();
     await r.claim();
     const rows = (await r.get('/api/projects/proj_1/runs')).rows as Record<string, unknown>[];
-    expect(rows[0]).toMatchObject({ harness: 'codex', leasedBy: r.workerCredential.tokenId, leaseExpiresAt: LEASE_UNTIL });
+    expect(rows[0]).toMatchObject({ harness: 'codex', leasedBy: r.runner.tokenId, leaseExpiresAt: LEASE_UNTIL });
 
     const detail = (await r.get('/api/projects/proj_1/runs/run_1')).run as Record<string, unknown>;
-    expect(detail).toMatchObject({ harness: 'codex', leasedBy: r.workerCredential.tokenId, leaseExpiresAt: LEASE_UNTIL });
+    expect(detail).toMatchObject({ harness: 'codex', leasedBy: r.runner.tokenId, leaseExpiresAt: LEASE_UNTIL });
   });
 
   it('names a run whose row never held a lease as recording none, rather than as having had no worker', async () => {
@@ -162,7 +163,7 @@ describe('a credential says what it was minted for', () => {
   it('keeps a run credential a run credential once the run stops naming it', async () => {
     const r = await rig();
     await r.claim();
-    expect(await settleLapsedLease(r.db, SCOPE, 'run_1', { kind: 'member', leasedBy: r.workerCredential.tokenId }, r.runCredential.tokenId, LEASE_UNTIL + 1)).toBe(true);
+    expect(await settleLapsedLease(r.db, SCOPE, 'run_1', r.runner.principal, r.runCredential.tokenId, LEASE_UNTIL + 1)).toBe(true);
     const page = await listCredentials(r.db, NOW);
     expect(page.rows.find((row) => row.id === r.runCredential.tokenId)?.purpose).toBe('run');
   });

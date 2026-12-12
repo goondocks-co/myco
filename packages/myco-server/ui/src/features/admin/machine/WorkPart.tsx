@@ -5,13 +5,13 @@ import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { ActionLink, Button, CommandBlock, Dialog, DialogContent, DialogFooter, ErrorState, StatusChip, Switch, type Tone } from '../../../design';
 import { useAgentPayers, type AgentPayersAnswer } from '../../../hooks/use-fleet';
 import { useIsAdmin } from '../../../hooks/use-me';
-import { fetchJson, postJson, type RunnerRow, type WorkerRow } from '../../../lib/api';
+import { fetchJson, postJson, type RunnerRow } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
 import { live } from '../../../lib/live';
 import { runnerPath, RUNS_PATH, SETTINGS_SECTIONS } from '../../../routes/nav';
 import type { RunHoursAnswer } from '../../runs/RunsPage';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
-import { LegacyWorker, refreshFleet } from '../runners/LegacyWorker';
+import { refreshFleet } from '../runners/refresh-fleet';
 import { taskWords } from '../workers';
 import { PAYER_PHRASES, paymentOf } from './payment';
 import { RemoveRunnerRow, RunnerMenu } from './RunnerControls';
@@ -23,12 +23,10 @@ const MODELS_AGENT = `${SETTINGS_SECTIONS.find((section) => section.id === 'mode
 
 /**
  * Whether the machine runs Myco's work: one card per runner registration on it, each with its own id and every control
- * targeting that registration alone; any legacy worker on it with the way to move it to a runner; the registrations
- * removed from it; else that it runs none and the one command that makes it a runner.
+ * targeting that registration alone; the registrations removed from it; else that it runs none and the one command that makes it a runner.
  */
-export function WorkPart({ runners, legacy, storedUsable, read, captureContinues }: {
+export function WorkPart({ runners, storedUsable, read, captureContinues }: {
   runners: readonly RunnerRow[];
-  legacy: readonly WorkerRow[];
   storedUsable: Readonly<Record<string, boolean>> | undefined;
   read: { settled: boolean; error: unknown; retry: () => void };
   captureContinues: boolean;
@@ -40,8 +38,7 @@ export function WorkPart({ runners, legacy, storedUsable, read, captureContinues
     <AdminSection id="work" title="Does it do Myco’s work?">
       {read.error != null && <ErrorState error={read.error} onRetry={read.retry}><p>Which runners are on it couldn’t all be read.</p></ErrorState>}
       {live.map((runner) => <RunnerCard key={runner.id} runner={runner} storedUsable={storedUsable} captureContinues={captureContinues} />)}
-      {legacy.length > 0 && <LegacyCard workers={legacy} />}
-      {live.length === 0 && legacy.length === 0 && (
+      {live.length === 0 && (
         <RowCard label="Does it do Myco’s work?">
           {known ? <NotARunner removedAt={removed.length === 0 ? null : Math.max(...removed.map((runner) => runner.removedAt ?? 0))} />
             : <p className="px-s4 py-s4 t-small text-muted">{read.error == null ? 'Reading whether it runs Myco’s work…' : 'Unknown until the runners can be read.'}</p>}
@@ -58,19 +55,6 @@ export function WorkPart({ runners, legacy, storedUsable, read, captureContinues
         </RowCard>
       )}
     </AdminSection>
-  );
-}
-
-/** A legacy worker on this machine: what it last did, and the way to move its work to a registered runner. */
-function LegacyCard({ workers }: { workers: readonly WorkerRow[] }) {
-  return (
-    <RowCard label="As a legacy worker">
-      <div className="flex flex-col gap-s3 px-s4 py-s4" data-legacy-on-machine="">
-        <p className="t-body font-medium text-ink">It runs Myco’s work as a legacy worker, with no registered runner</p>
-        {workers.map((worker) => <LegacyWorker key={worker.credentialId} worker={worker} name="Its legacy worker" />)}
-        <CommandBlock caption="To move its work to a runner, run this on it, approve it, and once its current work finishes, uninstall the legacy worker:" command={`myco runner register ${window.location.origin}`} />
-      </div>
-    </RowCard>
   );
 }
 

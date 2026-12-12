@@ -9,7 +9,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { cacheMachineSettings, machineAutoJoinLeaves, machinePlanDirs, machinePromptFileRoots } from '@myco/member/machine-settings.js';
 import { memberPost } from './helpers/fixtures.js';
 import { asOwnerPost, asOwnerPut } from './helpers/owner.js';
-import { type Rig, NOW, ORIGIN, scratch, rigFor, json, put, reset, row, storedRaw, offer, selection, extractionDecision, workerLogin, modelFor, CASES, providerKey } from '../meta/boundaries/settings-contract-fixture.js';
+import { type Rig, NOW, ORIGIN, scratch, rigFor, json, put, reset, row, storedRaw, offer, selection, extractionDecision, modelFor, CASES, providerKey } from '../meta/boundaries/settings-contract-fixture.js';
 
 describe('the settings contract', () => {
   it('binds every live leaf to exactly one policy, and every policy leaf is live', () => {
@@ -126,7 +126,7 @@ describe('stored settings that do not apply', () => {
   for (const target of DEPLOYMENT_TARGETS) {
     it(`a malformed task document holds worker selection on ${target} while the clock keeps declared schedules`, async () => {
       const r = rigFor(target);
-      for (const [leaf, value] of [...workerLogin('claude-code'), ...modelFor('claude-code', 'low')]) {
+      for (const [leaf, value] of modelFor('claude-code', 'low')) {
         expect((await put(r, leaf, value)).status).toBe(200);
       }
       const before = await selection(r, 'title-summary', [offer('claude-code')]);

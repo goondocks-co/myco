@@ -88,7 +88,7 @@ export async function checkWorkerServices(vaultDir: string, deps: import('./work
   const checks: DoctorCheck[] = [...urls].map((url) => {
     const service = describeWorkerService(url, { ...deps, mycoHome });
     const words = workerServiceWords(service);
-    if (service?.installed === true) words.line = `legacy worker — uses member credential; ${words.line}`;
+    if (service?.installed === true) return { name: 'Worker service', status: 'warn', detail: `${url}: retired legacy worker installed. Remove it with myco worker uninstall --server ${url}.`, fixable: false };
     return { name: 'Worker service', status: words.status, detail: `${url}: ${words.line}`, fixable: false };
   });
   const nativeUrls = await (deps.ownDeploymentUrls ?? nativeDeploymentUrls)(mycoHome);

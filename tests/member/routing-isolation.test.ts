@@ -32,7 +32,6 @@ import { cacheDeploymentFeatures, readDeploymentFeaturesStrict, readProjectConte
 import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { shipSession, type Candidate } from '@myco/member/import.js';
 import { resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
-import { probeWorkerAdmission } from '@myco/runner/loop.js';
 import { memberRig, tempMycoHome } from './helpers/server.js';
 import { registerTestMember, runHookWithHookRows as runHook } from './helpers/hooks.js';
 
@@ -376,7 +375,7 @@ describe('Deployment and Project member routing', () => {
     expect(rig.calls.every((call) => call.destination === A)).toBe(true);
   });
 
-  it('isolates transcript import receipts and routes MCP and worker clients to their selected memberships', async () => {
+  it('isolates transcript import receipts and routes MCP clients to their selected memberships', async () => {
     const rig = await pair();
     const file = path.join(mycoHome, 'transcript.jsonl');
     fs.writeFileSync(file, JSON.stringify({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'scratch transcript' } }) + '\n');
@@ -389,9 +388,7 @@ describe('Deployment and Project member routing', () => {
       expect(upstream.mcpUrl.origin).toBe(entry.serverUrl);
       expect(upstream.headers.authorization === `Bearer ${readDeploymentMembership(entry.serverUrl, mycoHome)!.token}`).toBe(true);
       await rig.fetch(upstream.mcpUrl, { method: 'POST', headers: { ...upstream.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
-      await probeWorkerAdmission({ serverUrl: entry.serverUrl, token: () => readDeploymentMembership(entry.serverUrl, mycoHome)!.token, renew: async () => 'not-due', signal: AbortSignal.timeout(3000), fetchImpl: rig.fetch as typeof fetch });
     }
     expect(new Set(rig.calls.filter((call) => call.url.endsWith('/mcp')).map((call) => call.destination))).toEqual(new Set([A, B]));
-    expect(new Set(rig.calls.filter((call) => call.url.endsWith('/worker/lease')).map((call) => call.destination))).toEqual(new Set([A, B]));
   });
 });

@@ -20,7 +20,6 @@ import {
   listWorkerUnits,
   uninstallWorkerService,
   WORKER_RESTART_DELAY_SECONDS,
-  workerServiceRefusal,
   workerServiceSpec,
   workerServiceUnit,
   type WorkerServiceTarget,
@@ -35,7 +34,6 @@ import { run as runWorkerCli } from '@myco/cli/worker.js';
 import { checkWorkerServices } from '@myco/cli/doctor-member.js';
 import { deploymentPath, removeRegistryEntry, writeDeploymentMembership } from '@myco/member/registry.js';
 import { holdWorkerInstance } from '@myco/runner/instance.js';
-import { recordWorkerRefusal } from '@myco/runner/refusal.js';
 import { recordingPlatform } from './helpers/service-platform.js';
 
 const URL_ = 'https://myco.example';
@@ -212,26 +210,13 @@ describe('installing and removing the worker service', () => {
 describe('when a worker service belongs on this machine', () => {
   const pre = { member: true, ownDeploymentUrls: [] as string[], harnesses: LOGGED_IN };
 
-  it('needs a membership, a Deployment that runs no worker of its own here, and a harness logged in', () => {
-    expect(workerServiceRefusal(URL_, pre)).toBeNull();
-    expect(workerServiceRefusal(URL_, { ...pre, member: false })?.reason).toBe('no_membership');
-    expect(workerServiceRefusal(URL_, { ...pre, ownDeploymentUrls: ['http://127.0.0.1:8787', `${URL_}/`] })?.reason).toBe('own_deployment');
-    const none = workerServiceRefusal(URL_, { ...pre, harnesses: [{ id: 'codex', installed: true, authenticated: false }] });
-    expect(none?.reason).toBe('no_harness');
-    expect(none?.detail).toContain('installed: codex');
-  });
 
-  it('refuses a machine whose only logged-in harness is one no worker offers, and names it', () => {
-    const refused = workerServiceRefusal(URL_, { ...pre, harnesses: [{ id: 'antigravity', installed: true, authenticated: true }] });
-    expect(refused?.reason).toBe('no_harness');
-    expect(refused?.detail).toContain('logged in but not offered: antigravity');
-  });
 
   const deps = (over: WorkerServiceDeps = {}): WorkerServiceDeps & { rec: ReturnType<typeof recordingPlatform> } => {
     const rec = recordingPlatform();
     return {
       rec, mycoHome, home, platform: 'darwin', binaryPath: path.join(home, '.myco', 'bin', 'myco'), runner: rec.runner,
-      detect: () => LOGGED_IN, harnessDirs: () => [], ownDeploymentUrls: async () => [], admission: async () => 'admitted',
+      detect: () => LOGGED_IN, harnessDirs: () => [], ownDeploymentUrls: async () => [],
       lockDir: path.join(scratch, 'locks'), now: () => 1_800_000_000_000, ...over,
     };
   };
@@ -253,38 +238,7 @@ describe('when a worker service belongs on this machine', () => {
     expect(workerServiceWords(null).status).toBe('ok');
   });
 
-  it('says so when a reload left the unit unloaded, and `myco worker install` loads it again', async () => {
-    member();
-    const d = deps();
-    installWorkerService(target(), [], { runner: d.runner });
-    // The reload helper unloaded the unit and could not load it again.
-    const unitFile = servicePaths(workerServiceSpec(target(), []), 'darwin').unitFile;
-    d.rec.runner('launchctl', ['unload', unitFile]);
-    expect(fs.existsSync(unitFile)).toBe(true);
-    expect(workerServiceWords(describeWorkerService(URL_, d))).toEqual({
-      status: 'warn',
-      line: 'installed, and the platform is not holding it — inspect it with `myco worker doctor --server <url>`',
-    });
-    const [check] = await checkWorkerServices(scratch, d);
-    expect(check).toMatchObject({ status: 'warn', detail: expect.stringContaining('myco worker doctor --server') });
-    expect(await runWorkerCli(['install', '--server', URL_], { ...d, stdout: () => {} })).toBe(true);
-    expect(d.rec.running.size).toBe(1);
-  });
 
-  it('tells a membership that cannot run a worker so, and never to install one', async () => {
-    member();
-    const d = deps();
-    installWorkerService(target(), [], { runner: d.runner });
-    recordWorkerRefusal(mycoHome, URL_, 'not_admin', 1);
-    const words = workerServiceWords(describeWorkerService(URL_, d));
-    expect(words).toEqual({ status: 'ok', line: 'no worker: this membership is not an administrator\'s, so it cannot run work for this Deployment' });
-    const [check] = await checkWorkerServices(scratch, d);
-    expect(check).toMatchObject({ status: 'ok' });
-    expect(check!.detail).not.toContain('worker install');
-
-    recordWorkerRefusal(mycoHome, URL_, 'unauthorized', 2);
-    expect(workerServiceWords(describeWorkerService(URL_, d))).toMatchObject({ status: 'warn', line: expect.stringContaining('myco login') });
-  });
 });
 
 describe('removing every worker unit a home is responsible for', () => {

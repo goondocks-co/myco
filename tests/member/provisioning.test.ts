@@ -105,7 +105,7 @@ describe('myco member join / leave', () => {
 
   const workerFor = (platform = recordingPlatform()) => ({
     mycoHome, home, platform: 'darwin' as const, binaryPath: path.join(home, '.myco', 'bin', 'myco'), runner: platform.runner,
-    detect: () => [{ id: 'codex', installed: true, authenticated: true }], admission: async () => 'admitted' as const,
+    detect: () => [{ id: 'codex', installed: true, authenticated: true }],
     ownDeploymentUrls: async () => [], harnessDirs: () => [], lockDir: path.join(home, 'locks'),
   });
 
@@ -202,7 +202,7 @@ describe('myco member join / leave', () => {
     const worker = {
       home, platform: 'darwin' as const, binaryPath: path.join(home, '.myco', 'bin', 'myco'),
       runner: platform.runner, detect: () => [{ id: 'codex', installed: true, authenticated: true }],
-      admission: async () => 'admitted' as const, ownDeploymentUrls: async () => [], harnessDirs: () => [],
+      ownDeploymentUrls: async () => [], harnessDirs: () => [],
       lockDir: path.join(home, 'locks'),
     };
     const out: string[] = [];
@@ -232,7 +232,7 @@ describe('myco member join / leave', () => {
     await join(['https://server.example', '--project', PROJECT, '--token-env', 'JOIN_TOKEN', '--root', projectRoot, '--no-worker'], {
       env: { JOIN_TOKEN: rig.token }, stdout: (l: string) => out.push(l),
       worker: { home, platform: 'darwin', binaryPath: path.join(home, '.myco', 'bin', 'myco'),
-        detect: () => [{ id: 'codex', installed: true, authenticated: true }], admission: async () => 'admitted',
+        detect: () => [{ id: 'codex', installed: true, authenticated: true }],
         ownDeploymentUrls: async () => [], harnessDirs: () => [], lockDir: path.join(home, 'locks'),
         runner: () => { throw new Error('no platform command runs'); } },
     });

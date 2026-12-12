@@ -7,6 +7,7 @@ import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { refreshMemberToken, revokeMachineCredentialsAsMember } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
+import { reportRunnerContact, runnerCredential } from './helpers/worker-principal.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { issueIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { LINK_REQUIRES_ADMIN } from '@myco-server-worker/auth/members.js';
@@ -276,15 +277,17 @@ describe('renaming a machine', () => {
 });
 
 describe('Status to a member', () => {
-  it('shows a member the capture and workers of their own machines, and an admin every one', async () => {
-    const { env } = await seeded();
+  it('scopes member capture to their machines and shows the registered runner fleet', async () => {
+    const { env, db } = await seeded();
+    const runner = await runnerCredential(db, 'm_admin', Date.now());
+    await reportRunnerContact(db, { credentialId: runner.tokenId, machineId: 'm_admin', now: Date.now() });
     const status = async (sub: string) => (await (await request(env, sub, 'GET', '/api/status')).json()) as { capture: Array<{ machineId: string }>; workers: { fleet: Array<{ machineId: string | null }>; available: boolean } };
     const admin = await status(ADMIN);
     expect(admin.capture.map((row) => row.machineId).sort()).toEqual(['m_admin', 'm_admin', 'm_member']);
     expect(admin.workers.fleet.map((row) => row.machineId)).toEqual(['m_admin']);
     const member = await status(MEMBER_SUB);
     expect(member.capture.map((row) => row.machineId)).toEqual(['m_member']);
-    expect(member.workers).toMatchObject({ available: true, fleet: [] });
+    expect(member.workers).toMatchObject({ available: true, fleet: [{ runner: { id: runner.principal.runnerId } }] });
   });
 });
 

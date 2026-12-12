@@ -46,7 +46,7 @@ const MEMBER_ACTIONS: Readonly<Partial<Record<ResourceKind, readonly Action[]>>>
 const PRIVILEGED_HTTP: Readonly<Partial<Record<ResourceKind, readonly Action[]>>> = {
   settings: ['admin'], secret: ['admin'], credential: ['admin'],
   project: ['admin'], processed: ['admin'], grant: ['admin'], enrollment: ['admin'], backup: ['admin'], run: ['admin'], member: ['admin', 'bootstrap'],
-  queue: ['claim', 'lease'], runner: ['admin'], 'legacy-worker': ['read', 'admin'],
+  runner: ['admin'],
 };
 /** A runner reaches the run queue and its own runner record over HTTP, and nothing else but the protocol. */
 const RUNNER_HTTP: Readonly<Partial<Record<ResourceKind, readonly Action[]>>> = {
@@ -120,7 +120,6 @@ describe('Deployment authorization policy', () => {
       ['POST', '/auth/runner/start', 'protocol', 'protocol', 'protocol', ['runner-registration'], ['runner-registration']],
       ['POST', '/auth/runner/poll', 'protocol', 'protocol', 'protocol', ['runner-registration'], ['runner-registration']],
       ['POST', '/api/device/approve-runner', 'runner', 'admin', 'deployment', ['member'], ['owner', 'admin']],
-      ['GET', '/api/workers/legacy', 'legacy-worker', 'read', 'deployment', ['member'], ['owner', 'admin']],
       ['GET', '/api/setup', 'processed', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
       ['GET', '/api/runners', 'runner', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
       ['GET', '/api/runners/removed', 'runner', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
@@ -132,9 +131,9 @@ describe('Deployment authorization policy', () => {
       ['POST', '/api/runners/{runnerId}/remove', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
       ['POST', '/runners/contact', 'runner', 'read', 'runner', ['runner'], ['runner']],
       ['POST', '/runners/rotate', 'runner', 'edit', 'runner', ['runner'], ['runner']],
-      ['POST', '/worker/claim', 'queue', 'claim', 'deployment', ['member', 'runner'], ['owner', 'admin', 'runner']],
+      ['POST', '/worker/claim', 'queue', 'claim', 'deployment', ['runner'], ['runner']],
       ...(['/worker/lease', '/worker/end', '/worker/steps', '/worker/models', '/worker/repository'] as const)
-        .map((path) => ['POST', path, 'queue', 'lease', 'deployment', ['member', 'runner'], ['owner', 'admin', 'runner']] as const satisfies readonly [string, string, ResourceKind, Action, AuthorizationDeclaration['resolver'], AuthorizationDeclaration['subjects'], readonly string[]]),
+        .map((path) => ['POST', path, 'queue', 'lease', 'deployment', ['runner'], ['runner']] as const satisfies readonly [string, string, ResourceKind, Action, AuthorizationDeclaration['resolver'], AuthorizationDeclaration['subjects'], readonly string[]]),
     ];
     for (const [method, path, kind, action, resolver, subjects, admitted] of rows) {
       const declaration = ROUTES.find(route => route.method === method && route.path === path)?.authorization;
@@ -218,7 +217,7 @@ describe('Deployment authorization policy', () => {
   });
 
   it('enumerates every approved role × resource × action × transport cell independently of policy implementation', () => {
-    expect(RESOURCE_KINDS.map(String).sort()).toEqual(['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'legacy-worker', 'telemetry'].sort());
+    expect(RESOURCE_KINDS.map(String).sort()).toEqual(['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'telemetry'].sort());
     expect(ACTIONS.map(String).sort()).toEqual(['read', 'enumerate', 'append', 'bootstrap', 'edit', 'status', 'admin', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'never'].sort());
     expect(new Set(Object.values(SUBJECTS).map((s) => s.kind))).toEqual(new Set(SUBJECT_KINDS));
     for (const [actor, initial] of Object.entries(SUBJECTS)) {

@@ -18,18 +18,6 @@ const retireBanked = write<[now: number, token: string]>({
 export const refreshableAssertion = (token: string): Bound => refreshable.bind(token);
 export const retireBankedWrite = (now: number, token: string): Bound => retireBanked.bind(now, token);
 
-/** A successor of this very predecessor, of the same member and machine and lineage, still live and unused at this commit. */
-const HANDOFF_OPEN = `EXISTS (SELECT 1 FROM member_credentials successor
-  JOIN member_credentials predecessor ON predecessor.id=successor.predecessor_id
-  WHERE successor.id=?1 AND predecessor.id=?2
-    AND successor.first_used_at IS NULL AND successor.revoked_at IS NULL
-    AND successor.member_id=predecessor.member_id
-    AND successor.machine_id IS predecessor.machine_id
-    AND successor.lineage_root=predecessor.lineage_root)`;
-const transferLeases = write<[successor: string, predecessor: string, now: number]>({
-  name: 'credential.transferLeases',
-  sql: `UPDATE agent_runs SET leased_by=?1 WHERE leased_by=?2 AND status='running' AND lease_expires_at>?3 AND ${HANDOFF_OPEN}`,
-});
 const stampFirstUse = write<[successor: string, predecessor: string, now: number], { id: string }>({
   name: 'credential.stampFirstUse',
   sql: `UPDATE member_credentials SET bytes_written=COALESCE(${carriedBytes('?2', '?3')},0),first_used_at=?3
@@ -41,9 +29,8 @@ const revokePredecessor = write<[successor: string, predecessor: string, now: nu
   sql: `UPDATE member_credentials SET revoked_at=?3 WHERE id=?2 AND revoked_at IS NULL
     AND EXISTS (SELECT 1 FROM member_credentials s WHERE s.id=?1 AND s.predecessor_id=?2 AND s.revoked_at IS NULL AND s.first_used_at=?3)`,
 });
-export function activationWrites(successor: string, predecessor: string, now: number): { leases: Bound; stamp: Bound<{ id: string }>; predecessor: Bound } {
+export function activationWrites(successor: string, predecessor: string, now: number): { stamp: Bound<{ id: string }>; predecessor: Bound } {
   return {
-    leases: transferLeases.bind(successor, predecessor, now),
     stamp: stampFirstUse.bind(successor, predecessor, now),
     predecessor: revokePredecessor.bind(successor, predecessor, now),
   };

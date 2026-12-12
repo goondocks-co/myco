@@ -44,7 +44,7 @@ for (const mode of ['light', 'dark'] as const) {
           } });
           if (url.pathname === '/api/setup') return route.fulfill({ json: { scope: 'deployment', complete: false,
             steps: ['owner', 'sign-in', 'machine', 'project', 'repository-access', 'capture', 'runner', 'work'].map(id => ({ id, done: id === 'owner' || id === 'sign-in' })),
-            viewerIsOwner: true, repositoriesConnected: 0, legacyWorkers: 0, queuedWithoutRunner: false } });
+            viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false } });
           if (url.pathname === '/api/projects') return route.fulfill({ json: { projects: [] } });
           return route.continue();
         });

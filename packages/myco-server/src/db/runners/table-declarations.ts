@@ -135,16 +135,17 @@ export const RUNNERS_TABLES: readonly TableDeclaration[] = [
     export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'none' },
   },
+  // These tables hold retired member-worker history with no live writer. Drop them after serving releases stop reading them.
   {
-    table: 'worker_contacts', owner: 'db/runs/contact-writes.ts', key: ['credential_id'],
+    table: 'worker_contacts', owner: 'db/schema.ts', key: ['credential_id'],
     nature: 'local', scope: { kind: 'deployment' },
-    export: { kind: 'destination', reason: 'Machines and runners report again to the Deployment they reach.' },
+    export: { kind: 'destination', reason: 'Retired member-worker contacts stay in the Deployment that recorded them.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'worker_model_catalogs', owner: 'db/schema-v65.ts', key: ['machine_id', 'harness'],
     nature: 'local', scope: { kind: 'deployment' },
-    export: { kind: 'destination', reason: 'Machines and runners report again to the Deployment they reach.' },
+    export: { kind: 'destination', reason: 'Retired member-worker model reports stay in the Deployment that recorded them.' },
     sessionDeletion: { kind: 'none' },
   },
 ];

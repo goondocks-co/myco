@@ -74,8 +74,6 @@ export interface LeafGroup {
   harness?: string;
 }
 
-const SIGN_IN_OPTIONS = { deployment: 'The server’s stored key', 'worker-login': 'This machine’s sign-in' } as const;
-
 /** A reasoning tier as the jobs it serves: small, medium and large. */
 export const SIZE_WORDS: Readonly<Record<string, string>> = { low: 'Small', default: 'Medium', high: 'Large' };
 const tierWords = (tier: string): string => `${SIZE_WORDS[tier] ?? tier} jobs`;
@@ -87,9 +85,6 @@ const profileFields = (harness: string): LeafField[] => [
     { leaf: `agent.effort_map.${harness}.${tier}`, label: `${tierWords(tier)} effort`, kind: 'select' as const,
       options: PROFILE_HARNESSES[harness]!.allowedEfforts, resettable: true },
   ]),
-  { leaf: `agent.harnesses.${harness}.credential`, label: 'Legacy workers sign in with', kind: 'select',
-    options: Object.keys(SIGN_IN_OPTIONS), optionLabels: SIGN_IN_OPTIONS, resettable: true,
-    note: 'Applies only to legacy workers. Each registered runner’s sign-in is chosen on Settings › Models, or chosen for that runner only on its machine page, and takes precedence.' },
 ];
 
 /**

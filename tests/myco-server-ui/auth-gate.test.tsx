@@ -116,7 +116,7 @@ describe('the auth gate', () => {
   });
 
   it('a member reaches the application', async () => {
-    server({ '/auth/me': () => Response.json(dashboardMe(ME)), '/api/projects': () => Response.json({ projects: [] }), '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, legacyWorkers: 0, queuedWithoutRunner: false }) });
+    server({ '/auth/me': () => Response.json(dashboardMe(ME)), '/api/projects': () => Response.json({ projects: [] }), '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false }) });
     mount('/projects');
     expect(await within(await screen.findByRole('main')).findByText('Get started')).toBeTruthy();
   });

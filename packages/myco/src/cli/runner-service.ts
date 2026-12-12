@@ -23,7 +23,7 @@ const STALLED_CONTACT_MS = 2 * 60_000;
 const contactStalled = (at: number | undefined, now: number): boolean => at !== undefined
   && now - at > STALLED_CONTACT_MS;
 
-export const LEGACY_WORKER_WORDS = 'legacy worker — uses member credential';
+export const LEGACY_WORKER_WORDS = 'retired legacy worker';
 function retainedRegistrationReason(answer: Outcome | null): string {
   switch (answer?.class) {
     case undefined: return 'registration is still pending';
@@ -136,7 +136,7 @@ export async function runnerServiceContact(serverUrl: string, deps: RunnerServic
 export async function runnerExecutionRefusal(deps: RunnerServiceDeps): Promise<string | null> {
   const commands = await legacyWorkerInventory(deps);
   if (commands.length === 0) return null;
-  return `${LEGACY_WORKER_WORDS} or unclassified executor remains on this machine. Its identity across origin aliases is unverified; let active work finish, then explicitly stop and remove it in its owning home: ${commands.join('; ')}. No service changed.`;
+  return `${LEGACY_WORKER_WORDS} or unclassified executor remains on this machine. Its identity across origin aliases is unverified; stop and remove the retired service in its owning home: ${commands.join('; ')}. No service changed.`;
 }
 
 /** A local service operation always names a runner record, never a membership or a project. */
@@ -190,7 +190,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
         const aliases = await executionDeploymentUrls(url, scoped);
         const legacy = aliases.map((alias) => describeWorkerService(alias, scoped));
         if (legacy.some((state) => state?.installed === true) || (!workerServiceStatus(target, options).installed && legacy.some((state) => state?.serving != null))) {
-          ok = fail(`${LEGACY_WORKER_WORDS} or another executor already serves ${url}; let its active run finish, then stop it explicitly with \`myco worker uninstall --server ${url}\`. No service changed.`); continue;
+          ok = fail(`${LEGACY_WORKER_WORDS} or another executor already serves ${url}; remove the retired service with \`myco worker uninstall --server ${url}\`. No service changed.`); continue;
         }
         const harnessDirs = (deps.harnessDirs ?? harnessDirectories)();
         out('  Coding agents (preview in the service PATH; confirmed by its acknowledged offer):');

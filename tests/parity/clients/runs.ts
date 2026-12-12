@@ -5,10 +5,10 @@ import { RUN_AUDIT } from '../../helpers/run-audit.ts';
 import { memberHeadersFor, type ParityTarget } from '../harness.ts';
 import { PARITY_OPERATOR } from '../github-fixture.ts';
 import { person } from './identity.ts';
-import { event, owner, runTool, untilPublished, type ClaimedRun, type RouteTarget } from './requests.ts';
+import { event, owner, runnerHeaders, runTool, untilPublished, type ClaimedRun, type RouteTarget } from './requests.ts';
 
 export async function worker(target: RouteTarget, path: string, body: unknown): Promise<any> {
-  const response = await fetch(`${target.url}/worker/${path}`, { method: 'POST', headers: target.memberHeaders({ 'content-type': 'application/json' }), body: JSON.stringify(body) });
+  const response = await fetch(`${target.url}/worker/${path}`, { method: 'POST', headers: { ...await runnerHeaders(target), 'content-type': 'application/json' }, body: JSON.stringify(body) });
   expect(response.status).toBe(200); return response.json();
 }
 export async function dispatch(target: RouteTarget, task: string, options: Record<string, unknown> = {}): Promise<{ runId: string; queued: boolean; heldBy: string }> {

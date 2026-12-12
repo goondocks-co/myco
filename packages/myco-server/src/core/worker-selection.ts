@@ -125,18 +125,15 @@ export async function workerPreference(env: Pick<ServerEnv, 'db'>): Promise<{ pr
 type LoginPlan = { kind: 'worker-login' } | { kind: 'deployment'; slot: SecretSlotName; fallback: boolean } | { reason: string };
 export type LoginEvidence = { payer: RunnerSignInSource; fallbackReason?: RunnerFallbackReason; allowFallback?: boolean; observedChoice?: RunnerCredentialChoice };
 
-function loginPlan(harness: string, model: string, settings: ReadonlyMap<string, string>, choices?: StoredRunnerCredentialChoices, retry?: FallbackRetry): LoginPlan {
-  const configured = profileSetting(settings.get(`agent.harnesses.${harness}.credential`));
+function loginPlan(harness: string, model: string, choices?: StoredRunnerCredentialChoices, retry?: FallbackRetry): LoginPlan {
   if (choices?.[harness] === null) return { reason: credentialUnavailable(harness) };
   const choice = choices?.[harness];
-  const source = choices === undefined ? configured ?? 'worker-login' : choice === 'stored' || choice === 'stored-first' ? 'deployment' : 'worker-login';
   if (retry !== undefined) {
     if (choices === undefined) return { reason: credentialUnavailable(harness) };
     if (choice !== 'stored') return { kind: 'worker-login' };
   }
   const unavailable = { reason: credentialUnavailable(harness) };
-  if (source === 'worker-login') return { kind: 'worker-login' };
-  if (source !== 'deployment') return unavailable;
+  if (choice !== 'stored' && choice !== 'stored-first') return { kind: 'worker-login' };
   const declared = HARNESS_CREDENTIALS[harness];
   if (declared === undefined || declared.slot === null || declared.variables.length === 0) return unavailable;
   if (declared.modelProvider !== undefined && !model.startsWith(`${declared.modelProvider}/`)) return { kind: 'worker-login' };
@@ -170,7 +167,7 @@ export async function selectExecution<L>(task: string, offers: readonly OfferedH
     const offer = remaining.find((entry) => entry.id === harness)!;
     const resolved = resolveExecutionProfile(task, harness, offer.profile, settings);
     if ('profile' in resolved) {
-      const plan = loginPlan(harness, resolved.profile.model, settings, choices, retry);
+      const plan = loginPlan(harness, resolved.profile.model, choices, retry);
       const ownReady = runnerOwnSignInReady(offer);
       let opened = 'reason' in plan ? plan : plan.kind === 'worker-login' && !ownReady ? null : await login(harness, plan);
       const fallback = !('reason' in plan) && plan.kind === 'deployment' && plan.fallback;

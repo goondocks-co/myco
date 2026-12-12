@@ -25,7 +25,7 @@ import { agentVersionOf, type OfferedHarness } from '../core/worker-selection.js
 import { WORKER_HEARTBEAT_MS, WORKER_LEASE_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
 import { ok } from './scope.js';
 import { prepareWorkerRepository } from '../core/worker-repository.js';
-import { recordWorkerContact, runnerContactWrite, type ContactOutcome } from '../core/worker-contacts.js';
+import { runnerContactWrite, type ContactOutcome } from '../core/worker-contacts.js';
 import { commit } from '../db/index.js';
 import type { WorkerPrincipal } from '../core/worker-lease.js';
 import { RepositoryInputError } from '@goondocks/myco-shared/repository';
@@ -80,10 +80,9 @@ function named(value: Record<string, unknown>): { projectId: string; runId: stri
   return projectId === null || runId === null ? null : { projectId, runId };
 }
 
-/** Record a claim's contact under the executor that made it: a legacy worker's credential, or the runner itself. */
+/** Record a claim's contact under the runner that made it. */
 async function recordContact(env: ServerEnv, worker: WorkerPrincipal, report: { offers?: OfferedHarness[]; capabilities?: string[]; reason?: ContactOutcome; now: number }): Promise<void> {
-  if (worker.kind === 'member') await recordWorkerContact(env.db, { credentialId: worker.tokenId, machineId: worker.machineId, ...report });
-  else await commit(env.db, runnerContactWrite(env.db, { runnerId: worker.runnerId, ...report }));
+  await commit(env.db, runnerContactWrite(env.db, { runnerId: worker.runnerId, ...report }));
 }
 
 /**
@@ -91,8 +90,7 @@ async function recordContact(env: ServerEnv, worker: WorkerPrincipal, report: { 
  *
  * The answer carries a run credential and, where the Deployment holds one, the
  * harness credential the run's child reads. Both are the Deployment's authority
- * rather than a member's, which is why the pipeline admits only an administrator
- * here.
+ * and are issued only to the authenticated runner holding the attempt.
  */
 export async function handleWorkerClaim(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
   const asked = body(ctx);
@@ -123,8 +121,6 @@ export async function handleWorkerLease(env: ServerEnv, ctx: DeploymentContext):
   if (run === null) return ok({ persisted: true, held: false, reason: 'lease names a projectId and a runId' });
   // A worker names the attempt it drives, so a renewal left over from an
   // earlier attempt of the same run never renews the attempt that replaced it.
-  // One that names none is a worker from before attempts, and renews as it did;
-  // one that names an attempt this route cannot read is refused, as the end is.
   let attemptId: string | undefined;
   try {
     attemptId = parseWorkerAccounting({ attemptId: asked.attemptId }).attemptId;
@@ -189,7 +185,7 @@ export async function handleWorkerModels(env: ServerEnv, ctx: DeploymentContext)
   const catalog = parseModelCatalog(asked.catalog);
   if (catalog === null) return ok({ persisted: true, recorded: false, reason: 'the list names no agent whose models Settings sets, or no source, sign-in, listing time or models' });
   const result = await recordModelCatalog(env.db, {
-    owner: ctx.worker.kind === 'member' ? { kind: 'machine', machineId: ctx.worker.machineId } : { kind: 'runner', runnerId: ctx.worker.runnerId },
+    owner: { kind: 'runner', runnerId: ctx.worker.runnerId },
     catalog, now: ctx.now,
   });
   return ok(result.recorded ? { persisted: true, recorded: true, models: catalog.models.length }

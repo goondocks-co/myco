@@ -3,7 +3,7 @@ import { LATE_HARNESS_ERROR_NOTE } from '@goondocks/myco-shared/run-text';
 import { MAP_ACTION, MAP_UNCHANGED_ACTION } from '@goondocks/myco-shared/canopy';
 import { memberHeadersFor, type ParityScenario } from '../harness.ts';
 import { RUN_AUDIT } from '../../helpers/run-audit.ts';
-import { allowWorkerClaims, putCapability, putSetting, wake } from '../clients/requests.ts';
+import { allowWorkerClaims, parityRunner, putCapability, putSetting, wake } from '../clients/requests.ts';
 import { captureSession, dispatch, repository, runList, takeRun } from '../clients/runs.ts';
 
 /**
@@ -21,6 +21,7 @@ export const canopy: ParityScenario = {
   async run(target) {
     const now = Date.now();
     await allowWorkerClaims(target);
+    const runner = await parityRunner(target);
     expect((await putCapability(target, 'canopy', true)).status).toBe(200);
     const owner = async (path: string, method = 'GET', body?: unknown) => {
       const res = await fetch(target.url + path, { method, headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -43,11 +44,11 @@ export const canopy: ParityScenario = {
     const leasedRun = async (pinnedCommit = commit) => {
       const run = await takeRun(target, (await dispatch(target, 'canopy-map')).runId);
       claimed.set(run.id, run);
-      const pinned = await post('/worker/repository', target.memberToken, { projectId: target.projectId, runId: run.id, attemptId: run.attemptId, ...source, commit: pinnedCommit });
+      const pinned = await post('/worker/repository', runner.token, { projectId: target.projectId, runId: run.id, attemptId: run.attemptId, ...source, commit: pinnedCommit });
       expect(pinned.pin).toEqual({ ...source, commit: pinnedCommit });
       return { token: run.runToken, runId: run.id };
     };
-    const end = async (runId: string, extra: Record<string, unknown> = {}) => post('/worker/end', target.memberToken, { projectId: target.projectId, runId, attemptId: claimed.get(runId)!.attemptId, status: 'completed', ...extra });
+    const end = async (runId: string, extra: Record<string, unknown> = {}) => post('/worker/end', runner.token, { projectId: target.projectId, runId, attemptId: claimed.get(runId)!.attemptId, status: 'completed', ...extra });
 
     try {
       expect((await owner(`${endpoint}/canopy-map`)).map).toBeNull();
@@ -109,13 +110,13 @@ export const canopy: ParityScenario = {
       expect(scheduled).toBeDefined();
       const automatic = await takeRun(target, scheduled.id);
       const identity = { projectId: target.projectId, runId: automatic.id, attemptId: automatic.attemptId };
-      const access = await post('/worker/repository', target.memberToken, identity);
+      const access = await post('/worker/repository', runner.token, identity);
       expect(access.comparison).toMatchObject({ commit, revision: stored.revision });
       expect(access.repository).toMatchObject({ ...source, remote: source.url, credential: { username: 'x-access-token', token: expect.stringMatching(/^ghs_/) } });
       const nextCommit = 'd'.repeat(40);
-      expect(await post('/worker/repository', target.memberToken, { ...identity, ...source, commit: nextCommit }))
+      expect(await post('/worker/repository', runner.token, { ...identity, ...source, commit: nextCommit }))
         .toMatchObject({ pin: { commit: nextCommit } });
-      expect(await post('/worker/repository', target.memberToken, { ...identity, ...source, commit: nextCommit,
+      expect(await post('/worker/repository', runner.token, { ...identity, ...source, commit: nextCommit,
         comparison: { ...access.comparison, complete: true, changes: [{ status: 'A', path: 'src/other.ts' }] } }))
         .toMatchObject({ alreadyCurrent: true, held: true });
       const carryDetail = (await owner(`${endpoint}/runs/${automatic.id}`)).run;

@@ -1,4 +1,4 @@
-import { event } from '../clients/requests.ts';
+import { event, runnerHeaders } from '../clients/requests.ts';
 import { expect } from 'bun:test';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { CARD_REPORT_ACTION, EXTRACTION_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
@@ -28,7 +28,7 @@ async function call(target: RouteTarget, run: Run, name: string, input: Record<s
 
 async function end(target: RouteTarget, run: Run, status: 'completed' | 'failed'): Promise<void> {
   expect(await post(target, '/worker/end', { projectId: target.projectId, runId: run.id, attemptId: run.attemptId, status,
-    usage: { inputTokens: null, outputTokens: null, costUsd: 0 } })).toMatchObject({ ended: true, status });
+    usage: { inputTokens: null, outputTokens: null, costUsd: 0 } }, await runnerHeaders(target))).toMatchObject({ ended: true, status });
 }
 
 /**
@@ -37,7 +37,7 @@ async function end(target: RouteTarget, run: Run, status: 'completed' | 'failed'
  * not the session's cards or learning ends failed, as a worker that cannot do it would end it.
  */
 export async function seedLearning(target: SeedTarget, stamp: number): Promise<LearningSeed> {
-  for (const [leaf, value] of [['agent.harnesses.claude-code.credential', 'worker-login'], ['agent.scheduled_tasks_enabled', true], ['agent.budget.daily_usd', 1]] as const) {
+  for (const [leaf, value] of [['agent.scheduled_tasks_enabled', true], ['agent.budget.daily_usd', 1]] as const) {
     expect((await setting(target, `/api/settings/${leaf}`, { value })).status).toBe(200);
   }
   const at = stamp - 7_200_000;
@@ -50,7 +50,7 @@ export async function seedLearning(target: SeedTarget, stamp: number): Promise<L
   await event(target, seed.sessionId, 'session.end', { endedAt: at + 3 }, at + 3);
   await documentsPublished(target, seed.sessionId);
   for (let claims = 0; claims < 8; claims += 1) {
-    const claim = await post(target, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES });
+    const claim = await post(target, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES }, await runnerHeaders(target));
     expect(claim, 'a claim while the seeded session awaits its learning').toMatchObject({ claimed: true });
     const run = claim.run as Run;
     if (run.task === 'turn-cards') {

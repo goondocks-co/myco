@@ -17,10 +17,9 @@ const RUNNER: RunnerRow = { id: 'rn_mini', name: 'homelab-mini', machineId: null
   lastResult: { fromVersion: '2.0.0-alpha.1', toVersion: '2.0.0-alpha.2', result: 'updated', at: NOW }, blockedVersion: null, updateState: null, updateRequest: null, busy: null };
 
 function mount(role: 'admin' | 'member', initial: RunnerRow = RUNNER,
-  options: { rows?: RunnerRow[]; legacy?: WorkerRow[]; fail?: boolean; route?: string; queue?: FleetQueue; previewName?: string; previewRunnerId?: string; storedCredentials?: Record<string, boolean>; runs?: (cursor: string | null) => unknown } = {}) {
+  options: { rows?: RunnerRow[]; fail?: boolean; route?: string; queue?: FleetQueue; previewName?: string; previewRunnerId?: string; storedCredentials?: Record<string, boolean>; runs?: (cursor: string | null) => unknown } = {}) {
   let runner = initial;
   const writes: string[] = [];
-  let legacy = options.legacy ?? [];
   globalThis.fetch = (async (input, init) => {
     const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const url = new URL(href, 'https://s');
@@ -30,12 +29,12 @@ function mount(role: 'admin' | 'member', initial: RunnerRow = RUNNER,
     if (path === '/api/machines') return Response.json({ machines: [] });
     if (path === '/api/members') return Response.json({ members: [] });
     if (path === '/api/projects') return Response.json({ projects: [] });
-    if (path === '/api/status') return Response.json({ schema: { expected: 80, found: 80, matches: true }, capabilities: [], projects: [], workers: { available: true, fleet: legacy, runsQueued: 0, workersBusy: 0 } });
+    if (path === '/api/status') return Response.json({ schema: { expected: 80, found: 80, matches: true }, capabilities: [], projects: [], workers: { available: true, runsQueued: 0, workersBusy: 0 } });
     if (path === '/api/runners/agents') return Response.json({ agents: [{ agent: 'claude-code', storedUsable: false, runners: [{ id: 'rn_mini', name: 'homelab-mini', choice: runner.credentialChoices?.['claude-code'] ?? 'own' }] }], today: [{ id: 'rn_mini', name: 'homelab-mini', agent: 'claude-code' }] });
     if (path.startsWith('/api/machines/')) return Response.json({ machine: null, contactFacts: 'ready' });
     if (path === '/api/runs/hours') return Response.json({ counted: true, window: { name: 'day', since: NOW - 23 * 3_600_000, until: NOW, sliceMs: 3_600_000 }, lanes: [{ runnerId: 'rn_mini', name: 'homelab-mini', hours: [{ hour: NOW, worked: 3, unchanged: 2, failed: 1 }], checkins: [] }] });
     if (path === '/api/runners/removed') return Response.json({ runners: [], cursor: null });
-    if (path === '/api/runners') return options.fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ observedAt: NOW, storedCredentials: options.storedCredentials ?? {}, runners: options.rows ?? [runner], legacyWorkers: legacy, queue: options.queue ?? { observedAt: NOW, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false } });
+    if (path === '/api/runners') return options.fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ observedAt: NOW, storedCredentials: options.storedCredentials ?? {}, runners: options.rows ?? [runner], queue: options.queue ?? { observedAt: NOW, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false } });
     if (path === '/api/device/preview') return Response.json({ subject: 'runner', runnerName: options.previewName ?? 'homelab-mini', replacingRunnerId: options.previewRunnerId ?? 'rn_mini', machineName: 'Mini in the office', os: 'macOS', ip: '192.0.2.1', approverIp: '192.0.2.2', ageSeconds: 12, scope: 'runner', expiresAt: NOW + 60000 });
     if (path === '/api/runners/rn_mini/update') {
       writes.push(`${init?.method} ${path}`);
@@ -185,16 +184,6 @@ describe('a runner’s machine page', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'mini-two' })).toBeTruthy();
   });
 
-  it('shows the legacy worker on a machine with no registered runner, its work, and the way to a runner', async () => {
-    const legacy: WorkerRow = { credentialId: 'mt_legacy', machineId: 'mac_legacy', offers: [{ id: 'codex', authenticated: true }], capabilities: [], lastReason: null, lastSeenAt: NOW, eligible: true, recent: true,
-      busy: { runId: 'run_9', projectId: 'proj_1', task: 'title-summary', leaseExpiresAt: NOW + 60_000 } };
-    mount('admin', RUNNER, { route: '/settings/people/machines/mac_legacy', rows: [], legacy: [legacy] });
-    expect((await verdictOf('Working')).textContent).toContain('as a legacy worker');
-    const card = document.querySelector('[data-legacy-on-machine]')!;
-    expect(card.textContent).toContain('It runs Myco’s work as a legacy worker, with no registered runner');
-    expect(card.textContent).toContain(`myco runner register ${window.location.origin}`);
-    expect(screen.queryByText('No')).toBeNull();
-  });
 
   it('shows a failed read as unavailable without inventing an empty fleet or queue', async () => {
     mount('member', RUNNER, { fail: true });
@@ -202,7 +191,6 @@ describe('a runner’s machine page', () => {
     expect(failure.textContent).toContain('Last check failed');
     expect(failure.textContent).toContain('Last successful read unavailable.');
     expect(screen.queryByText(/No runners are registered/)).toBeNull();
-    expect(screen.queryByText(/No legacy workers are remembered/)).toBeNull();
     expect(screen.queryByText(/0 runs waiting/)).toBeNull();
   });
 
@@ -224,10 +212,9 @@ describe('a runner’s machine page', () => {
     expect(screen.queryByText(/runs waiting; oldest/)).toBeNull();
   });
 
-  it('escalates an older blocked queue and uses scoped legacy empty wording for members', async () => {
+  it('escalates an older blocked queue for members', async () => {
     mount('member', RUNNER, { queue: { observedAt: NOW, count: 1, oldestAt: NOW - 70 * 60000, reasons: [{ reason: 'no_runner', count: 1 }], nativeNeedsRunner: false } });
-    await screen.findByText('None of your machines run a legacy worker.');
-    expect(screen.getByText(/1 run waiting; oldest/).closest('[data-queue-warning]')?.getAttribute('data-tone')).toBe('urgent');
+    expect((await screen.findByText(/1 run waiting; oldest/)).closest('[data-queue-warning]')?.getAttribute('data-tone')).toBe('urgent');
   });
 
 });

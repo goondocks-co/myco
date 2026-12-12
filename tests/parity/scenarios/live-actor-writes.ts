@@ -32,10 +32,7 @@ export const liveActorWrites: ParityScenario = {
     const admin = adminActor.session;
     const member = memberActor.session;
     expect((await putCapability(target, 'vault_evolution', true)).status).toBe(200);
-    for (const [leaf, value] of [['agent.tasks', { [TASK]: { schedule: { memberRunsPerDay: 1 } } }],
-      ...['claude-code', 'codex', 'opencode'].map((harness) => [`agent.harnesses.${harness}.credential`, 'worker-login'] as const)] as const) {
-      expect((await putSetting(target, leaf, value)).status).toBe(200);
-    }
+    expect((await putSetting(target, 'agent.tasks', { [TASK]: { schedule: { memberRunsPerDay: 1 } } })).status).toBe(200);
     expect((await request(target, '/api/settings/agent.reasoning_map.claude-code.default', 'PUT', admin, { value: 'claude-opus-5' })).status).toBe(200);
     expect((await request(target, '/api/secrets/anthropic', 'PUT', admin, { value: 'synthetic-subscription' })).status).toBe(200);
     const runs = async () => (await runList(target)).map(({ id, task, status }) => ({ id, task, status }));

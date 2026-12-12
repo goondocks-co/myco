@@ -7,10 +7,9 @@ import { runningEnv as sqliteEnv } from './helpers/running-env.js';
  * that arrives after the run ended or after another attempt took it changes no outcome. A log longer than a page is
  * read back whole, page by page, and every step goes with its run.
  */
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { claimNextRun, endLeasedRun, expireLeases } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
@@ -37,15 +36,15 @@ async function rig() {
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
   e.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', ?, 'member')`, [HARNESS_MEMBER_ID, NOW]);
   await ensureMember(e.db, 'mem_worker', NOW, 'admin', 'a worker');
-  const first = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
-  const other = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm2' }, NOW);
+  const first = await runnerCredential(e.db, 'm1', NOW);
+  const other = await runnerCredential(e.db, 'm2', NOW);
   const queue = (id: string) => e.sqlite.run(
     `INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context, instruction)
      VALUES ('proj_1', ?, 'myco-agent', 'title-summary', 'queued', ?, 'worker', ?, ?, 'read the prompts')`,
     [id, NOW, JSON.stringify({ params: { session_id: 'fixture-session', mode: 'claim' }, serverUrl: 'https://s', actor: 'deployment', timeoutSeconds: 300 }), JSON.stringify({ timeoutSeconds: 300 })],
   );
   const claim = async (tokenId: string, machineId: string, now: number) => {
-    const claimed = await claimNextRun(e.serverEnv, { principal: legacyWorker(tokenId, machineId), harnesses: [{ ...offeredHarness('claude-code'), version: '2.1.3' }], capabilities: WORKER_CAPABILITIES, now });
+    const claimed = await claimNextRun(e.serverEnv, { principal: runnerWorker(tokenId, machineId), harnesses: [{ ...offeredHarness('claude-code'), version: '2.1.3' }], capabilities: WORKER_CAPABILITIES, now });
     if (!claimed.claimed) throw new Error(`nothing claimed: ${claimed.reason}`);
     return claimed.run;
   };
@@ -71,7 +70,6 @@ describe('a claim and its attempt', () => {
 });
 
 describe('a step page', () => {
-  // A legacy member's claim offers a version, but a member attempt has no runner to report one and keeps neither.
   it('lands once however often it is sent, and the run\'s detail reads the log with its totals', async () => {
     const r = await rig();
     r.queue('run_1');
@@ -81,7 +79,7 @@ describe('a step page', () => {
     expect(await r.send(r.first.token, 'run_1', page!)).toEqual({ persisted: true, stored: true, landed: 0 });
     expect(r.stored('run_1', run.attemptId)).toEqual(steps(3));
     const detail = await getRunDetail(r.e.db, SCOPE, 'run_1', NOW + 2, 'mem_worker');
-    expect(detail?.attempts).toEqual([{ attemptId: run.attemptId, claimedAt: NOW + 1, executor: { kind: 'legacy-worker', memberId: 'mem_worker' }, steps: { total: 3, received: 3, overflow: 0, unrecognized: UNRECOGNIZED }, waitedFor: 'worker', waitedSince: NOW, runnerVersion: null, agentVersion: null, harness: 'claude-code' }]);
+    expect(detail?.attempts).toEqual([{ attemptId: run.attemptId, claimedAt: NOW + 1, executor: { kind: 'runner', runnerId: r.first.principal.runnerId, name: 'm1' }, steps: { total: 3, received: 3, overflow: 0, unrecognized: UNRECOGNIZED }, waitedFor: 'worker', waitedSince: NOW, runnerVersion: null, agentVersion: '2.1.3', harness: 'claude-code' }]);
     expect(detail?.steps).toEqual({ attemptId: run.attemptId, rows: steps(3), cursor: null });
   });
 
@@ -114,16 +112,6 @@ describe('a step page', () => {
     expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_run_steps`).get()).toEqual({ n: 0 });
   });
 
-  it('is admitted from another credential of the machine that claimed the attempt', async () => {
-    const r = await rig();
-    r.queue('run_1');
-    const run = await r.claim(r.first.tokenId, 'm1', NOW + 1);
-    const rotated = await issueMemberToken(r.e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW + 2);
-    expect(await r.send(rotated.token, 'run_1', stepPages(run.attemptId, steps(1), 0, { total: 0, shapes: {} })[0]!)).toMatchObject({ stored: true, landed: 1 });
-  });
-});
-
-describe('a log longer than a page', () => {
   it('lands every step of every page, and reads back whole page by page, in order', async () => {
     const r = await rig();
     r.queue('run_1');
@@ -166,7 +154,7 @@ describe('a run another attempt took', () => {
     expect(await expireLeases(r.e.serverEnv, NOW + 1 + WORKER_LEASE_MS + 1)).toBe(1);
     const b = await r.claim(r.other.tokenId, 'm2', NOW + 2 + WORKER_LEASE_MS);
     expect(b.attemptId).not.toBe(a.attemptId);
-    expect(await endLeasedRun(r.e.serverEnv, { principal: legacyWorker(r.other.tokenId, 'm1'), now: NOW + 3 + WORKER_LEASE_MS }, {
+    expect(await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(r.other.tokenId, 'm1'), now: NOW + 3 + WORKER_LEASE_MS }, {
       projectId: 'proj_1', runId: 'run_1', status: 'failed', error: 'the harness stopped: error', attemptId: b.attemptId,
       accountingVersion: 1, identity: { status: 'unknown', reason: 'harness_not_started' }, usage: null,
     })).toMatchObject({ ended: true, status: 'failed' });
@@ -191,7 +179,7 @@ describe('a run\'s log over its lifetime', () => {
     r.queue('run_1');
     const run = await r.claim(r.first.tokenId, 'm1', NOW + 1);
     await r.send(r.first.token, 'run_1', stepPages(run.attemptId, steps(3), 0, { total: 0, shapes: {} })[0]!);
-    await endLeasedRun(r.e.serverEnv, { principal: legacyWorker(r.first.tokenId, 'm1'), now: NOW + 2 }, { projectId: 'proj_1', runId: 'run_1', status: 'failed', error: 'stopped' });
+    await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(r.first.tokenId, 'm1'), now: NOW + 2 }, { projectId: 'proj_1', runId: 'run_1', attemptId: run.attemptId, status: 'failed', error: 'stopped' });
     expect(await pruneTerminalRuns(r.e.db, NOW + 10, 100)).toBeGreaterThanOrEqual(1);
     expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_runs WHERE id = 'run_1'`).get()).toEqual({ n: 0 });
     expect(r.e.sqlite.query(`SELECT (SELECT COUNT(*) FROM agent_run_attempts) AS attempts, (SELECT COUNT(*) FROM agent_run_steps) AS steps`).get()).toEqual({ attempts: 0, steps: 0 });
@@ -203,7 +191,7 @@ describe('a run\'s log over its lifetime', () => {
     const run = await r.claim(r.first.tokenId, 'm1', NOW + 1);
     await r.send(r.first.token, 'run_1', stepPages(run.attemptId, steps(150), 0, { total: 0, shapes: {} })[0]!);
     await r.send(r.first.token, 'run_1', stepPages(run.attemptId, steps(150), 0, { total: 0, shapes: {} })[1]!);
-    await endLeasedRun(r.e.serverEnv, { principal: legacyWorker(r.first.tokenId, 'm1'), now: NOW + 2 }, { projectId: 'proj_1', runId: 'run_1', status: 'failed', error: 'stopped' });
+    await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(r.first.tokenId, 'm1'), now: NOW + 2 }, { projectId: 'proj_1', runId: 'run_1', attemptId: run.attemptId, status: 'failed', error: 'stopped' });
     r.e.sqlite.run(`INSERT INTO agent_reports (project_id, run_id, agent_id, action, summary, created_at) VALUES ('proj_1', 'run_1', 'myco-agent', 'extract', 'kept', ?)`, [NOW]);
     const left = () => r.e.sqlite.query(`SELECT (SELECT COUNT(*) FROM agent_run_steps WHERE run_id = 'run_1') AS steps, (SELECT COUNT(*) FROM agent_reports WHERE run_id = 'run_1') AS reports,
       (SELECT COUNT(*) FROM agent_runs WHERE id = 'run_1') AS runs`).get();

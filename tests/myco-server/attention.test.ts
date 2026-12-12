@@ -11,6 +11,7 @@ import { MEMBER_NAMING_PAGE, recordMemberNamingFailure } from '@myco-server-work
 import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { seedCredential } from './helpers/d1.js';
+import { reportRunnerContact, runnerCredential } from './helpers/worker-principal.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { readAttention, SEARCH_BEHIND_MS, CAPABILITY_HOLD_MS, ACCESS_KEY_NOTICE_MS } from '@myco-server-worker/core/attention.js';
@@ -193,12 +194,12 @@ describe('Needs you', () => {
   });
 
   it('names queued runs no worker is there to take, until a worker reports in', async () => {
-    const { sqlite, run, read, kinds } = harness();
+    const { fixture, run, read, kinds } = harness();
     run('proj_1', 'run_q', 'extract-curate', 'queued', NOW - 10 * MINUTE, { heldBy: 'worker' });
     run('proj_1', 'run_emb', 'embedding-reconcile', 'queued', NOW - 20 * MINUTE, { heldBy: 'runtime' });
     expect((await read()).items).toEqual([{ kind: 'no_worker', tone: 'bad', runs: 1, since: NOW - 10 * MINUTE, lastContactAt: null }]);
-    seedCredential(sqlite, { id: 'mt_worker', machineId: 'machine_1' });
-    sqlite.run(`INSERT INTO worker_contacts (credential_id, machine_id, last_seen_at, updated_at) VALUES ('mt_worker', 'machine_1', ?, ?)`, [NOW - 30 * 1000, NOW]);
+    const runner = await runnerCredential(fixture.db, 'machine_1', NOW);
+    await reportRunnerContact(fixture.db, { credentialId: runner.tokenId, machineId: 'machine_1', reason: 'no_work', now: NOW - 30 * 1000 });
     expect(await kinds()).toEqual([]);
   });
 

@@ -237,23 +237,6 @@ test('postcommit call observation failures preserve the accepted embedding resul
   } finally { f.sqlite.close(); }
 });
 
-test('every worker protocol route reports the same subject-liveness outcome', async () => {
-  const f = sqliteEnv();
-  try {
-    const token = await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    for (const path of ['/worker/lease', '/worker/end', '/worker/repository', '/worker/steps', '/worker/models', '/worker/claim']) {
-      f.sqlite.run("UPDATE members SET revoked_at=NULL WHERE id='mem_machine_1'");
-      const landing = changingAtStatement(f.db, 'authz.member', () => {
-        f.sqlite.run("UPDATE members SET revoked_at=1 WHERE id='mem_machine_1'");
-      });
-      f.env.MYCO_DB = landing.store;
-      const response = await worker.fetch(memberPost(token.token, {}, path), f.env);
-      expect(landing.landed()).toBe(true);
-      expect(await response.json()).toEqual({ persisted: true, [path === '/worker/end' ? 'ended' : 'held']: false, reason: 'the lease is no longer held' });
-    }
-  } finally { f.sqlite.close(); }
-});
-
 test('secret connectors preserve surrounding prose and admit line breaks', async () => {
   const { redactSecrets } = await import('@goondocks/myco-shared/redact-secrets');
   for (const prose of ['Rotate the password, then restart the service and check the logs.', 'Rotate the password; then restart the service and check the logs.', 'The API key, the worker and the queue all recovered.']) {

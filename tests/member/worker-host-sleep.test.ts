@@ -26,8 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runWorker, type WorkerOptions, type WorkerOutcome } from '@myco/runner/loop.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { issueMemberToken } from '../myco-server/helpers/member-token.js';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { runnerCredential } from '../myco-server/helpers/worker-principal.js';
 import { expireLeases } from '@myco-server-worker/core/harness.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
@@ -102,10 +101,7 @@ async function host(options: { heartbeatMs?: number } = {}) {
     return response;
   }) as unknown as typeof fetch;
 
-  const member = async (id: string) => {
-    await ensureMember(e.db, id, NOW, 'admin', id);
-    return issueMemberToken(e.db, { memberId: id, machineId: `machine_${id}` }, NOW);
-  };
+  const runner = (id: string) => runnerCredential(e.db, id, NOW);
   const queueRun = (id: string) => {
     e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
     e.sqlite.run(
@@ -170,7 +166,7 @@ async function host(options: { heartbeatMs?: number } = {}) {
       await wait(AWAKE_STEP_WAIT_MS);
     }
   };
-  return { e, clock, sleep, advance, awake, stayUp, goOffline, member, queueRun, row, attach, claims, lost, report, stop, sent, mcp };
+  return { e, clock, sleep, advance, awake, stayUp, goOffline, runner, queueRun, row, attach, claims, lost, report, stop, sent, mcp };
 }
 
 /** A stub harness whose turn is held open until released; `pid` names the harness process once it has its prompt. */
@@ -202,7 +198,7 @@ describe('two workers on a host that sleeps', () => {
     const turn = heldTurn();
     const release = turn.release;
     const h = await host();
-    const [a, b] = [await h.member('mem_mac'), await h.member('mem_vm')];
+    const [a, b] = [await h.runner('mem_mac'), await h.runner('mem_vm')];
     await h.mcp(async () => {
       try {
         h.attach('mac', a.token);
@@ -240,7 +236,7 @@ describe('two workers on a host that sleeps', () => {
     const turn = heldTurn();
     const release = turn.release;
     const h = await host({ heartbeatMs: 200 });
-    const a = await h.member('mem_mac');
+    const a = await h.runner('mem_mac');
     await h.mcp(async () => {
       try {
         h.queueRun('run_napped');
@@ -275,7 +271,7 @@ describe('two workers on a host that sleeps', () => {
   it('has one of two polling workers drive a slow run through many renewals while the other takes nothing', async () => {
     const release = turnRelease();
     const h = await host({ heartbeatMs: 100 });
-    const [a, b] = [await h.member('mem_mac'), await h.member('mem_vm')];
+    const [a, b] = [await h.runner('mem_mac'), await h.runner('mem_vm')];
     await h.mcp(async () => {
       try {
         h.queueRun('run_slow');
@@ -307,7 +303,7 @@ describe('two workers on a host that sleeps', () => {
     const turn = heldTurn();
     const release = turn.release;
     const h = await host();
-    const a = await h.member('mem_mac');
+    const a = await h.runner('mem_mac');
     // Scaled: a base of 600 ms that doubles to a ceiling of 4.8 s.
     const settle = { baseMs: 600, maxMs: 4_800 };
     await h.mcp(async () => {
@@ -342,7 +338,7 @@ describe('two workers on a host that sleeps', () => {
   it('keeps driving a run through a short sleep inside the lease its renewals hold, however long ago it was claimed', async () => {
     const release = turnRelease();
     const h = await host({ heartbeatMs: 100 });
-    const a = await h.member('mem_mac');
+    const a = await h.runner('mem_mac');
     await h.mcp(async () => {
       try {
         h.queueRun('run_long');
@@ -379,7 +375,7 @@ describe('two workers on a host that sleeps', () => {
     const release = turnRelease();
     release();
     const h = await host();
-    const a = await h.member('mem_mac');
+    const a = await h.runner('mem_mac');
     // Scaled: a base of 1 s, doubling to a ceiling far above anything this test reaches.
     const settle = { baseMs: 1_000, maxMs: 60_000 };
     await h.mcp(async () => {

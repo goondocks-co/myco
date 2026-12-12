@@ -1,9 +1,9 @@
 import { REPOSITORY_PREPARATION_TIMEOUT_MS } from '@goondocks/myco-shared/repository';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { describe, expect, it } from 'bun:test';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
+import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { renewRunLease } from '@myco-server-worker/db/runs/leases.js';
 import { runDeadline } from '@myco-server-worker/api/run-admission.js';
@@ -18,22 +18,23 @@ const RUN = 'run_deadline';
 async function rig(context: string | null = JSON.stringify({ timeoutSeconds: 60 }), resumedAt: number | null = null) {
   const e = sqliteEnv({ workerLogin: true });
   await ensureMember(e.db, 'mem_worker', NOW, 'admin', 'worker');
-  const worker = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'machine_worker' }, NOW);
+  const attemptId = (await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'machine_worker' }, NOW)).tokenId;
+  const worker = await runnerCredential(e.db, 'machine_worker', NOW);
   e.sqlite.run(`INSERT INTO agents (id,name,source,enabled,created_at) VALUES ('myco-agent','myco-agent','built-in',1,?)`, [NOW]);
-  e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,started_at,resumed_at,run_context,leased_by,lease_expires_at,dispatched_by)
-    VALUES (?,?,'myco-agent','title-summary','running',?,?,?,?,?,?)`,
-  [SCOPE.projectId, RUN, NOW, resumedAt, context, worker.tokenId, NOW + 1_000_000, worker.tokenId]);
+  e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,started_at,resumed_at,run_context,leased_runner_id,leased_runner_credential_id,lease_expires_at,dispatched_by)
+    VALUES (?,?,'myco-agent','title-summary','running',?,?,?,?,?,?,?)`,
+  [SCOPE.projectId, RUN, NOW, resumedAt, context, worker.principal.runnerId, worker.tokenId, NOW + 1_000_000, attemptId]);
   const deadline = runDeadline((await getRun(e.db, SCOPE, RUN))!);
   const expiry = () => (e.sqlite.query('SELECT lease_expires_at AS expiry FROM agent_runs WHERE id=?').get(RUN) as { expiry: number }).expiry;
-  const renew = (at: number, expiresAt: number) => renewRunLease(e.db, SCOPE, RUN, legacyWorker(worker.tokenId, 'm1'), expiresAt, at, worker.tokenId);
-  return { e, deadline, expiry, renew, worker };
+  const renew = (at: number, expiresAt: number) => renewRunLease(e.db, SCOPE, RUN, runnerWorker(worker.tokenId, 'm1'), expiresAt, at, attemptId);
+  return { e, deadline, expiry, renew, worker, attemptId };
 }
 
 describe('a worker lease is bounded by its run deadline', () => {
   it('answers the expiry the shared renewal actually stored', async () => {
     const r = await rig();
     try {
-      expect(await renewLease(r.e.serverEnv, { principal: legacyWorker(r.worker.tokenId, 'm1'), now: r.deadline - 1 }, { projectId: SCOPE.projectId, runId: RUN, attemptId: r.worker.tokenId }))
+      expect(await renewLease(r.e.serverEnv, { principal: runnerWorker(r.worker.tokenId, 'm1'), now: r.deadline - 1 }, { projectId: SCOPE.projectId, runId: RUN, attemptId: r.attemptId }))
         .toEqual({ held: true, expiresAt: r.deadline });
     } finally { r.e.sqlite.close(); }
   });
@@ -43,7 +44,7 @@ describe('a worker lease is bounded by its run deadline', () => {
     const now = r.deadline - 1;
     try {
       const response = await createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: fetch }).handleRequest(memberPost(r.worker.token,
-        { projectId: SCOPE.projectId, runId: RUN, attemptId: r.worker.tokenId }, '/worker/lease'), r.e.serverEnv);
+        { projectId: SCOPE.projectId, runId: RUN, attemptId: r.attemptId }, '/worker/lease'), r.e.serverEnv);
       expect({ status: response.status, body: await response.json(), stored: r.expiry() })
         .toMatchObject({ status: 200, body: { persisted: true, held: true, expiresAt: r.deadline, leaseMs: 1 }, stored: r.deadline });
     } finally { r.e.sqlite.close(); }
@@ -79,11 +80,11 @@ describe('a worker lease is bounded by its run deadline', () => {
     const defined = await rig();
     try { await defined.renew(NOW + 1, defined.deadline); } finally { defined.e.sqlite.close(); }
     const r = await rig();
-    const raced = changingAtStatement(r.e.db, 'runs.renewLeaseMemberAttempt', () => {
+    const raced = changingAtStatement(r.e.db, 'runs.renewLeaseRunnerAttempt', () => {
       r.e.sqlite.run(`UPDATE agent_runs SET run_context = '{"timeoutSeconds":1}' WHERE id=?`, [RUN]);
     });
     try {
-      expect(await renewRunLease(raced.store, SCOPE, RUN, legacyWorker(r.worker.tokenId, 'm1'), r.deadline + 90_000, NOW + 125_000, r.worker.tokenId)).toBe(false);
+      expect(await renewRunLease(raced.store, SCOPE, RUN, runnerWorker(r.worker.tokenId, 'm1'), r.deadline + 90_000, NOW + 125_000, r.attemptId)).toBe(false);
       expect(raced.landed()).toBe(true);
     } finally { r.e.sqlite.close(); }
   });
@@ -101,11 +102,11 @@ describe('a worker lease is bounded by its run deadline', () => {
     const defined = await rig();
     try { await defined.renew(NOW + 1, defined.deadline); } finally { defined.e.sqlite.close(); }
     const r = await rig();
-    const raced = changingAtStatement(r.e.db, 'runs.renewLeaseMemberAttempt', () => {
+    const raced = changingAtStatement(r.e.db, 'runs.renewLeaseRunnerAttempt', () => {
       r.e.sqlite.run(`UPDATE agent_runs SET run_context=json_set(run_context, '$.repository.commit', ?) WHERE id=?`, ['a'.repeat(40), RUN]);
     });
     try {
-      expect(await renewRunLease(raced.store, SCOPE, RUN, legacyWorker(r.worker.tokenId, 'm1'), r.deadline + 90_000, NOW + 1, r.worker.tokenId)).toBe(true);
+      expect(await renewRunLease(raced.store, SCOPE, RUN, runnerWorker(r.worker.tokenId, 'm1'), r.deadline + 90_000, NOW + 1, r.attemptId)).toBe(true);
       expect(raced.landed()).toBe(true);
       expect(r.expiry()).toBe(r.deadline);
     } finally { r.e.sqlite.close(); }
@@ -117,7 +118,7 @@ describe('a worker lease is bounded by its run deadline', () => {
     try {
       at = await storingCall(probe.e.db, async (store) => {
         probe.e.env.MYCO_DB = store;
-        await renewLease(probe.e.serverEnv, { principal: legacyWorker(probe.worker.tokenId, 'm1'), now: NOW + 1 }, { projectId: SCOPE.projectId, runId: RUN, attemptId: probe.worker.tokenId });
+        await renewLease(probe.e.serverEnv, { principal: runnerWorker(probe.worker.tokenId, 'm1'), now: NOW + 1 }, { projectId: SCOPE.projectId, runId: RUN, attemptId: probe.attemptId });
       }, () => probe.expiry());
     } finally { probe.e.sqlite.close(); }
     const r = await rig();
@@ -130,7 +131,7 @@ describe('a worker lease is bounded by its run deadline', () => {
     });
     r.e.env.MYCO_DB = watched.store;
     try {
-      const outcome = await renewLease(r.e.serverEnv, { principal: legacyWorker(r.worker.tokenId, 'm1'), now: NOW + 1 }, { projectId: SCOPE.projectId, runId: RUN, attemptId: r.worker.tokenId });
+      const outcome = await renewLease(r.e.serverEnv, { principal: runnerWorker(r.worker.tokenId, 'm1'), now: NOW + 1 }, { projectId: SCOPE.projectId, runId: RUN, attemptId: r.attemptId });
       expect(outcome).toEqual({ held: true, expiresAt: committedExpiry! });
       expect(outcome.expiresAt).not.toBe(r.expiry());
     } finally { r.e.sqlite.close(); }

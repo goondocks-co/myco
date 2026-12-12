@@ -1,215 +1,57 @@
-/** Compatibility commands preserve installed member workers and otherwise invoke runner commands. */
-import { rejoinHint } from '../member/delivery-notice.js';
-import os from 'node:os';
-import path from 'node:path';
-import { resolveMycoHome } from '../paths/home.js';
-import { deploymentUrl, readDeploymentMembership } from '../member/registry.js';
-import { unboundedBudget } from '../member/budget.js';
-import { refreshMembership } from '../member/refresh.js';
-import { offerOf, WITHHELD_REASON } from '../runner/detect.js';
-import { CLAIM_IDLE_POLL_MS, runWorker, sleep, type WorkerOptions } from '../runner/loop.js';
-import { workerLogLine } from '../runner/log.js';
-import { keepMachineAwake } from '../runner/keep-awake.js';
-import { clearWorkerRefusal, isTerminalRefusal, recordWorkerRefusal, type TerminalRefusal } from '../runner/refusal.js';
-import { programRuns } from '../install/place-binary.js';
-import { executableIdentity, sameProgram } from '../runner/program.js';
-export { executableIdentity, sameProgram } from '../runner/program.js';
-import { listRunnerRecords, readRunnerRecord } from '../runner/runner-registry.js';
-import { workerLockPath, workerLockDir } from '../runner/instance.js';
-import { workerServiceSpec, workerServiceUnit } from '../runner/service.js';
-import { reloadServiceDetached, startService, type ServiceSpec } from '../server/service.js';
-import { describeWorkerService, removeWorkerService, workerServiceWords, type WorkerServiceDeps } from './worker-service.js';
-import { harnessesNamed, parseFlags } from './flags.js';
-import { WORKER_DIAGNOSTIC_LOG } from '@goondocks/myco-shared/worker-log';
-import { run as runRunnerCli } from './runner.js';
-import { LEGACY_WORKER_WORDS, legacyWorkerInventory } from './runner-service.js';
-import { executionDeploymentUrls } from './worker-service.js';
+import { deploymentUrl } from '../member/registry.js';
+import { resolveHomeDir, resolveMycoHome } from '../paths/home.js';
+import { stopService } from '../server/service.js';
 import { listWorkerUnits } from '../runner/service.js';
-import { resolveHomeDir } from '../paths/home.js';
-import { detectHarnessesAsync } from '../runner/detect.js';
+import { workerLockPath } from '../runner/instance.js';
+import { parseFlags } from './flags.js';
+import { run as runRunnerCli } from './runner.js';
 import { type RunnerCliDeps } from './runner-deps.js';
+import { removeWorkerService, type WorkerServiceDeps } from './worker-service.js';
 
-export const WORKER_HELP = `myco worker — compatibility alias for myco runner
-
-Enroll with myco runner register <host>, then myco runner install.
-install | status | doctor | uninstall use the runner commands.
-An existing legacy worker — uses member credential — is kept until explicitly
-stopped with myco worker uninstall --server <url>. Its credential never switches
-when runner authentication fails. --detect lists local harnesses.
+export const WORKER_HELP = `myco worker uninstall --server <url> removes an installed legacy worker service.
+Use myco runner register <host> and myco runner install to run Myco’s work.
 `;
 
-const SERVICE_VERBS = new Set(['install', 'uninstall', 'status', 'doctor']);
-
 export async function run(args: string[], deps: WorkerServiceDeps & RunnerCliDeps = {}): Promise<boolean> {
-  (deps.stdout ?? console.log)('myco worker is a compatibility alias; enroll with `myco runner register <host>`.');
-  if (args[0] === '--help' || args[0] === '-h') { console.log(WORKER_HELP); return true; }
-  const { flags } = parseFlags(args);
-  const mycoHome = deps.mycoHome ?? resolveMycoHome();
-  const named = flags.get('server');
-  const machineLegacyUnits = listWorkerUnits(deps.home ?? resolveHomeDir(), deps.platform ?? process.platform);
-  const legacyUnits = machineLegacyUnits.filter((unit) => unit.mycoHome === mycoHome);
-  const legacyUrls = legacyUnits.flatMap((unit) => unit.serverUrl === null ? [] : [unit.serverUrl]);
-  const matches = named === undefined || named === 'true' ? [] : legacyUrls.filter(url => workerLockPath('', url) === workerLockPath('', named));
-  const exact = named === undefined ? undefined : legacyUrls.find(url => deploymentUrl(url) === deploymentUrl(named));
-  if (exact === undefined && matches.length > 1) {
-    (await legacyWorkerInventory(deps)).forEach(line => (deps.stdout ?? console.log)(line));
-    (deps.stderr ?? console.error)('myco worker: multiple legacy units share this origin; name the exact --server address printed in the inventory. No service changed.');
-    return false;
-  }
-  const legacyUrl = exact ?? matches[0];
-  const legacy = legacyUrl !== undefined;
+  const out = deps.stdout ?? console.log;
+  const err = deps.stderr ?? console.error;
   const verb = args[0];
-  if (verb === 'install' && named === undefined && machineLegacyUnits.length > 0) {
-    (await legacyWorkerInventory(deps)).forEach(line => (deps.stdout ?? console.log)(line));
-    (deps.stdout ?? console.log)('No service changed. Restart a legacy unit only with --server <url>; new execution requires `myco runner register <host>`, then `myco runner install`.');
-    return true;
-  }
-  if (verb !== undefined && SERVICE_VERBS.has(verb)) {
-    if (legacy || (named === undefined && legacyUrls.length > 0)) {
-      if (verb === 'status' || verb === 'doctor') (await legacyWorkerInventory(deps)).forEach(line => (deps.stdout ?? console.log)(line));
-      let ok = true;
-      for (const url of named === undefined ? legacyUrls : [legacyUrl!]) {
-        (deps.stdout ?? console.log)(`${url}: ${LEGACY_WORKER_WORDS}`);
-        if (verb === 'uninstall') {
-          const removed = removeWorkerService(url, { ...deps, mycoHome });
-          (deps.stdout ?? console.log)('unsupported' in removed ? `${url}: ${removed.unsupported}` : `${url}: ${removed.removed ? 'legacy worker service stopped and removed' : 'no legacy worker service was installed'}. Membership and capture are unchanged; nothing else to remove.`);
-          ok = !('unsupported' in removed) && ok;
-        } else {
-          if (verb === 'install') {
-            const found = legacyUnits.find((unit) => unit.serverUrl === url);
-            if (found !== undefined) startService(found.spec, { platform: deps.platform, runner: deps.runner });
-          }
-          const words = workerServiceWords(describeWorkerService(url, { ...deps, mycoHome }));
-          (deps.stdout ?? console.log)(`${url}: ${words.line}`);
-          const offers = offerOf(await (deps.detect ?? (() => detectHarnessesAsync(undefined, undefined, { credentialBytes: false })))());
-          (deps.stdout ?? console.log)(`harnesses offered: ${offers.offered.filter((h) => h.authenticated).map((h) => h.id).join(', ') || 'none'}; last contact: unknown locally, see the dashboard`);
-          const state = describeWorkerService(url, { ...deps, mycoHome });
-          ok = (verb === 'install' ? state?.installed === true && state.loaded && state.running : words.status === 'ok') && ok;
-        }
-      }
-      if (named === undefined) {
-        for (const record of listRunnerRecords(mycoHome)) {
-          if (verb === 'install') continue;
-          ok = await runRunnerCli([verb, '--server', record.serverUrl], { ...deps, silentAbsentUninstall: verb === 'uninstall' }) && ok;
-        }
-      } else if (verb !== 'install' && readRunnerRecord(named!, mycoHome) !== null) {
-        ok = await runRunnerCli([verb, '--server', named!], { ...deps, silentAbsentUninstall: verb === 'uninstall' }) && ok;
-      }
-      return ok;
-    }
-    return runRunnerCli(args, deps);
-  }
-  if (verb === 'register' || verb === 'rotate' || (verb === 'run' && !legacy)) return runRunnerCli(args, deps);
-  const only = harnessesNamed(args);
+  if (verb === '--help' || verb === '-h') { out(WORKER_HELP); return true; }
+  if (verb !== 'uninstall' && verb !== '--server') return runRunnerCli(args, deps);
 
-  if (flags.get('detect') === 'true') {
-    const detected = await detectHarnessesAsync(only, undefined, { credentialBytes: false });
-    const { withheld } = offerOf(detected);
-    for (const found of detected) {
-      if (found.error !== undefined) { console.log(`${found.id.padEnd(14)} unavailable: ${found.error}`); continue; }
-      const offered = withheld.includes(found.id) ? `  not offered: ${WITHHELD_REASON}` : '';
-      console.log(`${found.id.padEnd(14)} ${found.installed ? 'installed' : 'absent   '}  ${found.authenticated ? 'logged in' : 'not logged in'}${offered}`);
-    }
-    return true;
-  }
-
-  const serverUrl = flags.get('server');
-  if (serverUrl === undefined || serverUrl === 'true') {
-    console.error('myco worker: --server <url> names the Deployment to attach to');
+  const named = parseFlags(args).flags.get('server');
+  if (named === undefined || named === 'true') {
+    if (verb !== 'uninstall') return runRunnerCli(args, deps);
+    err('myco worker uninstall: name the legacy service with --server <url>.');
     return false;
   }
-  if (!legacy) return runRunnerCli(['run', ...args], deps);
-  console.log(`${serverUrl}: ${LEGACY_WORKER_WORDS}`);
-  const attach = attachOptions(serverUrl, mycoHome);
-  if (readDeploymentMembership(serverUrl, mycoHome) === null) return endRefused(serverUrl, mycoHome, 'no_membership');
-
-  const stopping = new AbortController();
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stopping.abort(); });
-
-  const outcome = await runWorker({
-    ...attach,
-    deploymentUrls: await executionDeploymentUrls(serverUrl, { ...deps, mycoHome }),
-    ...(only.length === 0 ? {} : { only }),
-    ...(flags.get('once') === 'true' ? { once: true } : {}),
-    pollIdleMs: CLAIM_IDLE_POLL_MS,
-    signal: stopping.signal,
-  });
-  attach.log(`drove ${outcome.driven} run${outcome.driven === 1 ? '' : 's'}`);
-  if (outcome.replaced === true) return endReplacedWorker(serverUrl, mycoHome, stopping.signal);
-  if (outcome.refused === null) return true;
-  if (isTerminalRefusal(outcome.refused)) return endRefused(serverUrl, mycoHome, outcome.refused);
-  console.error(`myco worker: ${serverUrl} refused this worker (${outcome.refused})`);
-  return false;
-}
-
-/** What a terminal refusal means for a person. */
-const terminalWords = (serverUrl: string): Readonly<Record<TerminalRefusal, string>> => ({
-  not_admin: 'this membership is not an administrator\'s, so it cannot run work for the Deployment. No worker runs here until an administrator\'s machine installs one.',
-  unauthorized: `the Deployment does not accept this machine's credential: ${rejoinHint(serverUrl)}.`,
-  no_membership: 'this home holds no membership of the Deployment. Run `myco login`.',
-});
-
-/**
- * End a worker the Deployment will refuse on every later request. The refusal
- * is recorded for `worker status` and `myco doctor`, and the process ends
- * successfully, so a login service does not restart it into the same refusal.
- */
-function endRefused(serverUrl: string, mycoHome: string, code: TerminalRefusal): true {
-  recordWorkerRefusal(mycoHome, serverUrl, code, Date.now());
-  console.error(`myco worker: ${serverUrl}: ${terminalWords(serverUrl)[code]}`);
-  return true;
-}
-
-/** Longest a replaced worker waits for its service to stop it before ending on its own. */
-const SERVICE_RELOAD_WAIT_MS = 60_000;
-
-/** What handing a replaced worker to its service needs; each defaults to the real process. */
-export interface ReplacedWorkerDeps {
-  env?: NodeJS.ProcessEnv;
-  platform?: NodeJS.Platform;
-  home?: string;
-  /** Ask for the unit to be loaded again, replacing process `replacing`. */
-  reload?: (spec: ServiceSpec, replacing: number) => boolean;
-  waitMs?: number;
-}
-
-/**
- * End a worker whose program was replaced, so the new program runs.
- *
- * A worker running as its macOS login service asks launchd to load its unit
- * again and waits to be stopped by that load: launchd's own restart of a
- * replaced program is killed once for a code requirement recorded at login
- * (`reloadServiceDetached`). True when the service stopped it. Anywhere else,
- * or when no reload comes, it ends non-zero and its service restarts it.
- */
-export async function endReplacedWorker(serverUrl: string, mycoHome: string, stopped: AbortSignal, deps: ReplacedWorkerDeps = {}): Promise<boolean> {
+  const url = deploymentUrl(named);
+  const mycoHome = deps.mycoHome ?? resolveMycoHome();
   const platform = deps.platform ?? process.platform;
-  const unit = workerServiceUnit(serverUrl, mycoHome);
-  if (platform !== 'darwin' || (deps.env ?? process.env).XPC_SERVICE_NAME !== unit.label) return false;
-  const spec = workerServiceSpec({ serverUrl, mycoHome, binaryPath: process.execPath, home: deps.home ?? os.homedir(), platform }, []);
-  const reload = deps.reload ?? ((s: ServiceSpec, replacing: number) => reloadServiceDetached(s, { platform, replacing }));
-  if (!reload(spec, process.pid)) return false;
-  console.log(workerLogLine('asked the login service to start the new program'));
-  await sleep(deps.waitMs ?? SERVICE_RELOAD_WAIT_MS, stopped);
-  return stopped.aborted;
-}
+  const units = listWorkerUnits(deps.home ?? resolveHomeDir(), platform).filter(unit => unit.mycoHome === mycoHome);
+  const exact = units.find(unit => unit.serverUrl !== null && deploymentUrl(unit.serverUrl) === url);
+  if (verb === '--server') {
+    if (exact === undefined) return runRunnerCli(['run', ...args], deps);
+    out(`This legacy worker is retired. Remove it with myco worker uninstall --server ${url} and register a runner with myco runner register ${url}.`);
+    // A loaded launchd job can restart on network state even after a clean exit.
+    if (platform === 'darwin' && process.env.XPC_SERVICE_NAME === exact.spec.unit.label) {
+      stopService(exact.spec, { platform, runner: deps.runner });
+    }
+    return true;
+  }
 
-/** Where a worker attached from this terminal or a login service claims from, and how it knows it is alone. */
-/** `program` is the file this process runs, whose replacement ends the worker once the new one runs. */
-export function attachOptions(serverUrl: string, mycoHome: string, fetchImpl?: typeof fetch, program: string = process.execPath): Pick<WorkerOptions, 'serverUrl' | 'token' | 'renew' | 'lockDir' | 'runRoot' | 'stepRoot' | 'diagnosticRoot' | 'onAttached' | 'stillCurrent' | 'keepAwake' | 'log'> {
-  const log = (line: string): void => { console.log(workerLogLine(line)); };
-  return {
-    serverUrl,
-    token: () => readDeploymentMembership(serverUrl, mycoHome)?.token ?? null,
-    // The membership's own rotation, the one every hook on this machine uses: a worker left running renews its credential, a lapsed one included.
-    renew: async (force) => (await refreshMembership(serverUrl, { mycoHome, budget: unboundedBudget(), force, ...(fetchImpl === undefined ? {} : { fetch: fetchImpl }) })).status,
-    lockDir: workerLockDir(),
-    runRoot: path.join(mycoHome, 'worker', 'runs'),
-    stepRoot: path.join(mycoHome, 'worker', 'steps'),
-    diagnosticRoot: path.join(mycoHome, path.dirname(WORKER_DIAGNOSTIC_LOG)),
-    onAttached: () => { clearWorkerRefusal(mycoHome, serverUrl); },
-    stillCurrent: sameProgram(program, executableIdentity, programRuns, log),
-    keepAwake: keepMachineAwake,
-    log,
-  };
+  const matches = units.filter(unit => unit.serverUrl !== null && workerLockPath('', unit.serverUrl) === workerLockPath('', url));
+  if (exact === undefined && matches.length > 1) {
+    err('myco worker uninstall: multiple legacy services share this origin. Name the exact address printed by myco doctor.');
+    return false;
+  }
+  const installed = exact ?? matches[0];
+  if (installed?.serverUrl == null) {
+    out(`No legacy worker service is installed for ${url}.`);
+    return true;
+  }
+  const removed = removeWorkerService(installed.serverUrl, { ...deps, mycoHome });
+  if ('unsupported' in removed) { err(removed.unsupported); return false; }
+  out(`${installed.serverUrl}: ${removed.removed ? 'legacy worker service stopped and removed' : 'no legacy worker service was installed'}.`);
+  return true;
 }

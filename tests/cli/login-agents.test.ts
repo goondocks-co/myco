@@ -55,7 +55,7 @@ describe('myco login sets up the agents on this machine', () => {
     stdout: (l: string) => out.push(l), stderr: (l: string) => err.push(l),
     worker: {
       home, platform: 'darwin' as const, binaryPath: path.join(home, 'bin', 'myco'), detect: () => [], harnessDirs: () => [],
-      ownDeploymentUrls: async () => [], admission: async () => 'admitted' as const, lockDir: path.join(home, 'locks'), runner: platform.runner,
+      ownDeploymentUrls: async () => [], lockDir: path.join(home, 'locks'), runner: platform.runner,
     },
     ...extra,
   });

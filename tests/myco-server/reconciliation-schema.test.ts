@@ -56,7 +56,7 @@ it('fresh and populated v91 upgrades agree on native and workerd D1, including f
       }
       expect((await db.prepare('SELECT value FROM schema_meta WHERE key = ?').bind('version').first<{ value: string }>())).toEqual({ value: '92' });
       for (const step of SCHEMA_STEPS.filter(step => step.version > 92)) await db.batch(step.statements.map(sql => db.prepare(sql)));
-      for (const owner of [{ kind: 'machine', machineId: 'machine' }, { kind: 'runner', runnerId: 'rn_upgrade' }] as const) {
+      for (const owner of [{ kind: 'runner', runnerId: 'rn_upgrade' }] as const) {
         expect((await recordModelCatalog(db, { owner, now: 2, catalog: { observedOrder: 1, harness: 'claude-code', source: { kind: 'command', command: 'list' }, signIn: 'worker-login', fetchedAt: 1, models: [] } })).recorded).toBe(true);
       }
       await commit(db, ...await runnerUpdateReportStatements('rn_upgrade', { observedOrder: 1, channel: 'alpha', currentVersion: '2.0.1', latestVersion: null, lastCheckAt: 1 }));

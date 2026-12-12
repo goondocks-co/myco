@@ -39,7 +39,7 @@ function setupItems(answer: Incomplete): Item[] {
       nextAction: <>Start a session in your agent in that repository. Imported history doesn’t count here.</>, to: '/sessions', link: 'Sessions' },
     runner: { title: 'Add a runner',
       nextAction: <>On an always-on machine, run <code>{`${SETUP_COMMAND} --runner ${origin}`}</code>.
-        {(answer.legacyWorkers ?? 0) > 0 && <> A machine runs Myco’s work with an older setup; register a runner to replace it.</>}</>,
+        </>,
       to: RUNNERS_PATH, link: 'Runners', warn: answer.queuedWithoutRunner },
     work: { title: 'See Myco’s work in the last 31 days',
       nextAction: <>Myco’s work starts a few minutes after a live session, with a ready runner and <strong>Work on its own</strong> turned on in Settings.</>, to: SETTINGS_PATH, link: 'Settings' },

@@ -95,7 +95,7 @@ const scopeOptions = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElemen
 
 describe('the dashboard shell', () => {
   it('shows Get started with existing setup commands when there are no projects', async () => {
-    server({ '/auth/me': me(), '/api/projects': () => Response.json(dashboardMe({ projects: [] })), '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, legacyWorkers: 0, queuedWithoutRunner: false }) });
+    server({ '/auth/me': me(), '/api/projects': () => Response.json(dashboardMe({ projects: [] })), '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false }) });
     mount('/projects');
     expect(await within(await screen.findByRole('main')).findByText('Get started')).toBeTruthy();
     expect(screen.getAllByText(/^myco setup --(?:join|runner) /).length).toBeGreaterThan(0);

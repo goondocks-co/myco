@@ -144,8 +144,8 @@ const embeddingEditRaces = async (db: RelationalStore): Promise<void> => {
 const catalogReportRaces = async (db: RelationalStore): Promise<void> => {
   await seedDeployment(db);
   await db.prepare("INSERT INTO runners(id,name,created_at) VALUES ('rn_1','runner',0)").run();
-  for (const owner of [{ kind: 'machine', machineId: MACHINE }, { kind: 'runner', runnerId: 'rn_1' }] as const) {
-    const [table, key, id] = owner.kind === 'machine' ? ['worker_model_catalogs', 'machine_id', MACHINE] : ['runner_model_catalogs', 'runner_id', 'rn_1'];
+  for (const owner of [{ kind: 'runner', runnerId: 'rn_1' }] as const) {
+    const [table, key, id] = ['runner_model_catalogs', 'runner_id', owner.runnerId];
     const catalog = (harness: string, order: number | undefined, at: number): ModelCatalog => ({ harness, source: { kind: 'command', command: 'list' }, signIn: 'worker-login',
       fetchedAt: at, models: [{ id: 'alias', label: 'Alias', resolvesTo: `model-${order}` }], ...(order === undefined ? {} : { observedOrder: order }) });
     const send = (harness: string, order: number | undefined, at: number) => (s: RelationalStore) => recordModelCatalog(s, { owner, catalog: catalog(harness, order, at), now: at });

@@ -8,7 +8,7 @@ Use a machine that can reach the Deployment and stay available long enough to fi
 
 Install a supported coding agent, such as Claude Code, Codex or OpenCode, and complete that agent's normal sign-in **on the runner machine**, under the account that will run the service. A login on your laptop does not sign in another machine. Check that the agent can actually run work with your subscription or provider access.
 
-In **Settings** → **Models**, choose the agent and who pays for it; under **Advanced**, set the model for each job size. Codex and OpenCode need a model for each size that tasks use. The **Legacy workers sign in with** field applies only to legacy workers. Registered runners use their per-agent choices on **Runners** instead.
+In **Settings** → **Models**, choose the agent and who pays for it; under **Advanced**, set the model for each job size. Codex and OpenCode need a model for each size that tasks use.
 
 In **Settings** → **Myco’s work**, **Preferred agent** and **Then try, in order** choose among the agents the runner offers. A listed model alone does not prove access or available quota.
 
@@ -58,8 +58,6 @@ The stored choice is unavailable when there is no usable key. If a chosen key is
 
 Choose **A stored key first, then the runner’s own sign-in** on Models or a runner's machine page, or request `--sign-in <agent>=stored-first` at registration. With this choice the runner uses its own sign-in while the key is missing, out of credit or rejected. A failed key attempt queues the work again for a runner’s own sign-in. At most one ordinary run rechecks a held key each hour, when work and budget are available. Work returns to that key after a successful recheck. Models, Connections, the runner's machine page and Health show the key’s state, and each run records the sign-in it used.
 
-Legacy workers default to their machine’s sign-in. An explicitly saved **Legacy workers sign in with** choice can retain their supported server-key flow; it never changes a registered runner.
-
 ## Let Myco work
 
 The project switches **Context for sessions**, **Code map** and **Learning** are on by default. A connected repository is also needed for code maps and learning from code. These switches do not turn on the Deployment's schedule: in **Settings** → **Myco’s work**, enable **Work on its own** for automatic work. Use **Run a task** under **Myco’s work** for a manual start, and check its result there.
@@ -89,4 +87,4 @@ Members update on demand with `myco update`. If the same machine also captures s
 
 ## Retire a legacy worker
 
-An older standalone worker service stays until you explicitly retire it. On its machine, run `myco worker status`, let assigned work finish, and use the retirement command it prints. Then register and install the runner. Retiring the legacy worker preserves membership and capture; it does not move its agent sign-in to another machine.
+Workers that signed in with a member credential are retired. If `myco doctor` finds an installed legacy service, remove it with `myco worker uninstall --server <url>`. Then register and install a runner to take work on that machine.

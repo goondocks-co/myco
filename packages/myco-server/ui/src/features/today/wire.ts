@@ -283,6 +283,6 @@ export interface SetupStep { id: SetupStepId; done: boolean }
 /** Get started: complete once and for good, or the viewer's steps in order; a member's runner counts are redacted. */
 export type SetupAnswer = { scope: SetupScope } & (
   | { complete: true; completedAt: number }
-  | { complete: false; steps: SetupStep[]; viewerIsOwner: boolean; repositoriesConnected: number | null; legacyWorkers: number | null; queuedWithoutRunner: boolean });
+  | { complete: false; steps: SetupStep[]; viewerIsOwner: boolean; repositoriesConnected: number | null; queuedWithoutRunner: boolean });
 /** Whose Get started the answer speaks for: the Deployment's, shared by every administrator, or this member's own. */
 export type SetupScope = 'deployment' | 'member';

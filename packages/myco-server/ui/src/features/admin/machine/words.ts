@@ -6,7 +6,6 @@
 import type { FleetRun, RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords, dayWords, isInstant } from '@goondocks/myco-shared/time-words';
 import type { HealthTone } from '../../../design';
-import type { WorkerRow } from '../../../lib/api';
 import type { Machine } from '../machines';
 import { taskWords } from '../workers';
 
@@ -92,9 +91,6 @@ function quietSince(claim: ClaimFacts | null, runners: readonly RunnerFacts[]): 
   return claim?.firstSeenAt ?? (runners.length === 0 ? 0 : Math.min(...runners.map((runner) => runner.createdAt)));
 }
 
-/** A legacy worker's facts a verdict reads: its lease, whether it was heard from lately, and whether it may take work. */
-export type LegacyFacts = Pick<WorkerRow, 'busy' | 'recent' | 'eligible' | 'lastSeenAt'>;
-
 const isLive = (runner: RunnerFacts): boolean => runner.state !== 'removed';
 
 /** A runner's phrase, named when the machine has more than one registration. */
@@ -102,25 +98,21 @@ const named = (runner: RunnerFacts & { name?: string }, several: boolean, now: n
   `${several && runner.name !== undefined ? `${runner.name}: ` : ''}${runnerDoing(runner, now)}`;
 
 /**
- * The verdict a machine's page leads with, from its sign-ins (`claim`), every runner registration bound to it and any
- * legacy worker on it: Working while one of them holds a run, Capturing while its agents sent something in the last day,
+ * The verdict a machine's page leads with, from its sign-ins (`claim`), every runner registration bound to it. Working while one of them holds a run, Capturing while its agents sent something in the last day,
  * Online while one waits for work, Quiet since its last activity when paused or not ready or only signed in, Offline
  * when none was seen lately or its sign-in lapsed, and Removed when nothing on it may send or take work.
  */
 export function machineVerdict(claim: ClaimFacts | null, runners: readonly (RunnerFacts & { name?: string })[], now: number = Date.now(),
-  nameOf: (id: string | null) => string | null = () => null, legacy: readonly LegacyFacts[] = []): Verdict {
+  nameOf: (id: string | null) => string | null = () => null): Verdict {
   const live = runners.filter(isLive);
   const several = live.length > 1;
   const signedIn = claim !== null && claim.standing === 'allowed';
   const capturing = signedIn && claim.lastCaptureAt !== null && now - claim.lastCaptureAt < CAPTURING_MS;
   const busy = live.filter((runner) => runner.busy !== null);
   if (busy.length > 0) return { label: 'Working', tone: 'ok', line: `${busy.map((runner) => named(runner, several, now)).join('. ')}.` };
-  const legacyBusy = legacy.find((worker) => worker.busy !== null);
-  if (legacyBusy !== undefined) return { label: 'Working', tone: 'ok', line: `Running ${taskWords(legacyBusy.busy!.task)} as a legacy worker.` };
   if (capturing) return { label: 'Capturing', tone: 'ok', line: `Last captured ${agoWords(claim.lastCaptureAt, now)}.` };
   const online = live.filter((runner) => runner.display === 'Online');
   if (online.length > 0) return { label: 'Online', tone: 'ok', line: `Waiting for work. ${online.map((runner) => named(runner, several, now)).join('. ')}.` };
-  if (legacy.some((worker) => worker.recent && worker.eligible)) return { label: 'Online', tone: 'ok', line: 'Waiting for work as a legacy worker.' };
   const quietAt = quietSince(claim, live);
   const since = isInstant(quietAt) ? `Quiet since ${dayWords(quietAt, now)}` : 'Quiet';
   const held = live.filter((runner) => runner.display === 'Paused' || runner.display === 'Not ready');

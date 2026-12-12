@@ -21,7 +21,7 @@ import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-acti
 import { CARD_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
-import { legacyWorker } from './worker-principal.js';
+import { runnerCredential, runnerWorker } from './worker-principal.js';
 import { offeredHarness } from './offered-harness.js';
 import { RUN_AUDIT } from '../../helpers/run-audit.ts';
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
@@ -136,7 +136,7 @@ export async function cardWorker(db: RelationalStore, now = NOW) {
   await db.prepare(`INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,1)`).run();
   await completeBudgetMigration(db, now);
   await ensureMember(db, 'mem_worker', now, 'admin');
-  const principal = legacyWorker((await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, now)).tokenId, 'm1');
+  const principal = runnerWorker((await runnerCredential(db, 'm1', now)).tokenId, 'm1');
   const poll = (now: number) => claimNextRun(env, { principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now });
   const request = (token: string, name: string, input: Record<string, unknown>, projectId = 'project') => worker.fetch(new Request('https://myco.test/mcp', {
     method: 'POST', headers: memberHeaders(token, { [PROJECT_HEADER]: projectId }),

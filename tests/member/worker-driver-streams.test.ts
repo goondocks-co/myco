@@ -26,7 +26,6 @@ import { discardRunDir, writeRunDir } from '@myco/runner/mcp-config.js';
 import { credentialFile, harnessById } from '@myco/runner/harnesses.js';
 import { detectHarnesses, WITHHELD_REASON } from '@myco/runner/detect.js';
 import { driverFor } from '@myco/runner/drivers/registry.js';
-import { run as runWorkerCli } from '@myco/cli/worker.js';
 import { runWorker } from '@myco/runner/loop.js';
 import { parse } from 'smol-toml';
 import { MCP_SERVER_NAME } from '@myco/runner/mcp-config.js';
@@ -2031,14 +2030,4 @@ describe('a harness no worker offers', () => {
     } finally { agy.remove(); }
   }, 15_000);
 
-  it('is named as not offered where the operator lists what the machine has', async () => {
-    const agy = stubAntigravity();
-    const printed: string[] = [];
-    const log = console.log;
-    console.log = (...args: unknown[]) => { printed.push(args.join(' ')); };
-    try {
-      expect(await runWorkerCli(['--detect', '--harness', 'antigravity'])).toBe(true);
-    } finally { console.log = log; agy.remove(); }
-    expect(printed).toEqual(['myco worker is a compatibility alias; enroll with `myco runner register <host>`.', `${'antigravity'.padEnd(14)} installed  logged in  not offered: ${WITHHELD_REASON}`]);
-  });
 });

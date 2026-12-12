@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { runWorker, type WorkerOutcome } from '@myco/runner/loop.js';
 import { stubProfileHarness, PROFILE_STUB_DETECTED, PROFILE_STUB_HARNESS } from '../../helpers/stub-profile-harness.ts';
 import { RUN_CLOSE_ERROR } from '@myco-server-worker/core/run-postconditions.js';
-import { MACHINE_ID, MEMBER_ID, type ParityScenario, type ParityTarget, waitFor } from '../harness.ts';
-import { revisionHeaders } from '../settings-revision.ts';
+import { type ParityScenario, type ParityTarget, waitFor } from '../harness.ts';
+import { registerRunner } from '../clients/identity.ts';
 import { owner } from '../clients/requests.ts';
 import { askTitle, captureSession, runDetail } from '../clients/runs.ts';
 
@@ -42,6 +42,7 @@ export const workerWire: ParityScenario = {
   dedicated: { timeoutMs: 120_000 },
   async run(target: ParityTarget) {
     const now = Date.now();
+    const runner = await registerRunner(target, target.ownerHeaders(), 'worker-wire');
     // The stub holds its turn until the scenario releases it.
     const scratch = mkdtempSync(join(tmpdir(), 'myco-parity-release-'));
     const release = join(scratch, 'release');
@@ -50,17 +51,6 @@ export const workerWire: ParityScenario = {
     // The offer a claim carries is built from this, so an undetected stub would
     // read as a Deployment with no work rather than as a machine with no harness.
     expect(stubProfileHarness({ holdUntil: release, mcpReceipt: receipt, lines: STEP_LINES })).toEqual(PROFILE_STUB_DETECTED);
-
-    const credentialLeaf = `agent.harnesses.${PROFILE_STUB_HARNESS}.credential`;
-    const settings = await fetch(`${target.url}/api/settings`, { headers: { ...target.ownerHeaders(), origin: target.url } });
-    expect(settings.status).toBe(200);
-    const previous = ((await settings.json()) as { leaves: Array<{ leaf: string; configured: boolean; value: unknown }> }).leaves
-      .find((entry) => entry.leaf === credentialLeaf);
-    if (previous === undefined) throw new Error(`${target.name}: missing ${credentialLeaf} setting`);
-    const credentialSetting = async (method: 'PUT' | 'DELETE', value?: unknown) => fetch(`${target.url}/api/settings/${credentialLeaf}`, {
-      method, headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json', ...await revisionHeaders(target, `/api/settings/${credentialLeaf}`) },
-      ...(method === 'PUT' ? { body: JSON.stringify({ value }) } : {}),
-    });
 
     const sessionId = `sess_parity_wire_${now}`;
     await captureSession(target, sessionId, 'Observe the worker wire');
@@ -148,7 +138,7 @@ export const workerWire: ParityScenario = {
       const credentials = await owner(target, '/api/credentials?purpose=run&limit=100');
       expect(credentials.status).toBe(200);
       expect(credentials.body.rows.find((credential: any) => credential.id === minted)).toMatchObject({ live: false, revokedAt: expect.any(Number) });
-      expect(detail.run).toMatchObject({ worker: { machineId: MACHINE_ID, member: { id: MEMBER_ID } }, leaseExpiresAt: null });
+      expect(detail.run).toMatchObject({ worker: { runner: { id: runner.runnerId } }, leaseExpiresAt: null });
 
     };
 
@@ -162,11 +152,9 @@ export const workerWire: ParityScenario = {
     const runRoot = mkdtempSync(join(tmpdir(), 'myco-parity-worker-'));
     let attached: Promise<WorkerOutcome> | null = null;
     try {
-      const configured = await credentialSetting('PUT', 'worker-login');
-      expect({ status: configured.status, body: await configured.json() }).toEqual({ status: 200, body: { applied: true } });
       attached = runWorker({
         serverUrl: target.url,
-        token: target.memberToken, lockDir: null,
+        token: runner.token, lockDir: null,
         runRoot,
         only: [PROFILE_STUB_HARNESS],
         once: true,
@@ -184,8 +172,6 @@ export const workerWire: ParityScenario = {
       await attached?.catch(() => undefined);
       rmSync(runRoot, { recursive: true, force: true });
       rmSync(scratch, { recursive: true, force: true });
-      const restored = await credentialSetting(previous.configured ? 'PUT' : 'DELETE', previous.value);
-      expect({ status: restored.status, body: await restored.json() }).toEqual({ status: 200, body: { applied: true } });
     }
   },
 };

@@ -9,7 +9,7 @@ import { runningEnv as sqliteEnv } from '../myco-server/helpers/running-env.js';
  * fetch here IS the server — `createServer(...).handleRequest` over the same
  * SQLite-backed fixture `tests/myco-server/worker-routes.test.ts` boots — and
  * the protocol window, the credential, the machine identity and the
- * administrator check all run on each request the worker actually sends.
+ * runner authority check all run on each request the worker actually sends.
  *
  * The harness is the stub on PATH from `tests/helpers/stub-acp-harness.ts`, so a
  * run is claimed, driven and ended without a real agent. Nothing here reaches
@@ -30,8 +30,7 @@ import { HARNESS_DETECTION_TTL_MS } from '@myco/runner/detect.js';
 import workerServer from '@myco-server-worker/index.js';
 import { asOwnerPost, OWNER_ENV } from '../myco-server/helpers/owner.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { issueMemberToken } from '../myco-server/helpers/member-token.js';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { runnerCredential } from '../myco-server/helpers/worker-principal.js';
 import { RUN_CLOSE_ERROR } from '@myco-server-worker/core/run-postconditions.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { turnOnGatedCapabilities } from '../myco-server/helpers/fixtures.ts';
@@ -66,10 +65,7 @@ async function rig(before: (path: string, n: number) => Response | null = () => 
     return before(path, sent.filter((s) => s.path === path).length) ?? await server.handleRequest(request, e.serverEnv);
   }) as unknown as typeof fetch;
 
-  const member = async (id: string, role: 'admin' | 'member') => {
-    await ensureMember(e.db, id, NOW, role, id);
-    return (await issueMemberToken(e.db, { memberId: id, machineId: id }, NOW)).token;
-  };
+  const runner = async () => (await runnerCredential(e.db, 'fixture-runner', NOW)).token;
   let queuedAt = NOW;
   const queueRun = (id: string) => {
     e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
@@ -112,7 +108,7 @@ async function rig(before: (path: string, n: number) => Response | null = () => 
       rmSync(runRoot, { recursive: true, force: true });
     }
   };
-  return { e, member, queueRun, runRow, attach, sent };
+  return { e, runner, queueRun, runRow, attach, sent };
 }
 
 /** A worker clock that moves only when the worker waits, by exactly what it waits. */
@@ -125,7 +121,7 @@ async function endFaulted(id: string, fault: (n: number) => Response | null) {
   const time = fakeTime();
   const r = await rig((path, n) => path === '/worker/end' ? fault(n) : null);
   r.queueRun(id);
-  const attached = await r.attach(await r.member('mem_admin', 'admin'), time);
+  const attached = await r.attach(await r.runner(), time);
   return { r, time, attached, ends: r.sent.filter((s) => s.path === '/worker/end').map((s) => s.body) };
 }
 
@@ -152,7 +148,7 @@ describe('a worker on the real claim wire', () => {
     });
     try {
       r.queueRun('run_login_transition');
-      const token = await r.member('mem_admin', 'admin');
+      const token = await r.runner();
       const attached = await r.attach(token, { clock: () => now });
       expect(attached.driven).toBe(1);
       expect(attached.refused).toBeNull();
@@ -166,13 +162,13 @@ describe('a worker on the real claim wire', () => {
     expect(stubProfileHarness()).toEqual(PROFILE_STUB_DETECTED);
     const stopping = new AbortController();
     const r = await rig((path, n) => {
-      if (path === '/members/status' && n >= 2) {
+      if (path === '/runners/contact' && n >= 2) {
         if (n >= 3) stopping.abort();
         return Response.json({ persisted: true }, { headers: { 'x-myco-protocol': '1' } });
       }
       return null;
     });
-    const admin = await r.member('mem_admin', 'admin');
+    const admin = await r.runner();
     r.queueRun('run_before_skew');
     r.queueRun('run_after_skew');
     const attached = await r.attach(admin, { once: false, stopping });
@@ -183,8 +179,8 @@ describe('a worker on the real claim wire', () => {
 
   it('advertises execution-profile before a worker can take a run', async () => {
     const r = await rig();
-    const admin = await r.member('mem_admin', 'admin');
-    const response = await workerServer.fetch(new Request('https://s/members/status', {
+    const admin = await r.runner();
+    const response = await workerServer.fetch(new Request('https://s/runners/contact', {
       method: 'POST', headers: { authorization: `Bearer ${admin}`, 'cf-connecting-ip': '1.2.3.4', 'x-myco-protocol': '1', 'content-type': 'application/json' }, body: '{}',
     }), r.e.env);
     expect(response.status).toBe(200);
@@ -196,7 +192,7 @@ describe('a worker on the real claim wire', () => {
     const argsPath = join(evidence, 'arguments');
     expect(stubProfileHarness({ argumentsFile: argsPath })).toEqual(PROFILE_STUB_DETECTED);
     const r = await rig();
-    const admin = await r.member('mem_admin', 'admin');
+    const admin = await r.runner();
     const change = async (leaf: string, value: unknown) => {
       const owner = await asOwnerPost(r.e.db, `/api/settings/${leaf}`);
       const response = await workerServer.fetch(new Request(owner.url, {
@@ -235,10 +231,10 @@ describe('a worker on the real claim wire', () => {
     expect(stubProfileHarness()).toEqual(PROFILE_STUB_DETECTED);
   });
 
-  it('speaks the member protocol, so an administrator\'s claim is answered and the run is driven to completion', async () => {
+  it('drives an approved runner’s claim to completion', async () => {
     expect(stubProfileHarness()).toEqual(PROFILE_STUB_DETECTED);
     const r = await rig();
-    const admin = await r.member('mem_admin', 'admin');
+    const admin = await r.runner();
     r.queueRun('run_wire');
 
     const attached = await r.attach(admin);
@@ -257,7 +253,7 @@ describe('a worker on the real claim wire', () => {
     expect(attached.lines).toContain('reported run_wire as completed; the Deployment recorded it failed');
     // Every request the worker made declared the protocol: the header is on the
     // claim and on the end, not only on the first call.
-    expect(paths).toEqual(['/members/status', '/worker/claim', '/worker/end', '/worker/steps']);
+    expect(paths).toEqual(['/runners/contact', '/worker/claim', '/worker/end', '/worker/steps']);
     expect([...new Set(r.sent.map((s) => s.protocol))]).toEqual(['1']);
   }, 30_000);
 
@@ -269,13 +265,13 @@ describe('a worker on the real claim wire', () => {
       run: { projectId: PROJECT_ID, id: 'run_bare', task: 'skill-survey', instruction: null, harness: PROFILE_STUB_HARNESS, runToken: 'run_token', credentialEnv: {}, profile: STUB_PROFILE, leaseExpiresAt: Date.now() + 60_000, timeoutSeconds: 60 },
     };
     const r = await rig((path) => (path === '/worker/claim' ? Response.json(bare, { headers: { 'x-myco-protocol': '1', 'x-myco-features': 'execution-profile' } }) : null));
-    const token = await r.member('mem_admin', 'admin');
+    const token = await r.runner();
     const attached = await r.attach(token);
     const paths = r.sent.map((s) => s.path);
     // No lease was ever renewed and no run directory was written: the harness never started.
     const failed = attached.lines.some((l) => l.includes('supplied no instruction'));
     if (!failed) throw new Error(reportOf('the worker did not refuse the bare run', attached, paths));
-    expect({ paths, driven: attached.driven, refused: attached.refused }).toEqual({ paths: ['/members/status', '/worker/claim', '/worker/end'], driven: 1, refused: null });
+    expect({ paths, driven: attached.driven, refused: attached.refused }).toEqual({ paths: ['/runners/contact', '/worker/claim', '/worker/end'], driven: 1, refused: null });
   });
 
   it('ends an unsupported claimed profile before spawning its harness', async () => {
@@ -290,11 +286,11 @@ describe('a worker on the real claim wire', () => {
       },
     };
     const r = await rig((path) => path === '/worker/claim' ? Response.json(claim, { headers: { 'x-myco-protocol': '1', 'x-myco-features': 'execution-profile' } }) : null);
-    const token = await r.member('mem_admin', 'admin');
+    const token = await r.runner();
     const attached = await r.attach(token, { only: STUB_HARNESS });
     expect(existsSync(spawnedFile)).toBe(false);
     expect(attached.lines.some((line) => line.includes('profile_unapplied'))).toBe(true);
-    expect(r.sent.map((sent) => sent.path)).toEqual(['/members/status', '/worker/claim', '/worker/end']);
+    expect(r.sent.map((sent) => sent.path)).toEqual(['/runners/contact', '/worker/claim', '/worker/end']);
   });
 
   it('refuses a missing or malformed claimed profile before preparing or spawning a run', async () => {
@@ -310,7 +306,7 @@ describe('a worker on the real claim wire', () => {
         },
       };
       const r = await rig((path) => path === '/worker/claim' ? Response.json(claim, { headers: { 'x-myco-protocol': '1', 'x-myco-features': 'execution-profile' } }) : null);
-      const token = await r.member('mem_admin', 'admin');
+      const token = await r.runner();
       const attached = await r.attach(token);
       expect(existsSync(spawnedFile)).toBe(false);
       expect(attached.lines.some((line) => line.includes('profile_unapplied'))).toBe(true);
@@ -319,19 +315,16 @@ describe('a worker on the real claim wire', () => {
 
   it('ends on a refusal, naming it, rather than polling silently against it', async () => {
     expect(stubProfileHarness()).toEqual(PROFILE_STUB_DETECTED);
-    const r = await rig();
-    const plain = await r.member('mem_plain', 'member');
+    const r = await rig((path) => path === '/worker/claim' ? Response.json({ persisted: false, code: 'not_admin', reason: 'fixture claim refused' }) : null);
+    const token = await r.runner();
     r.queueRun('run_unclaimed');
 
-    const attached = await r.attach(plain);
+    const attached = await r.attach(token);
     const paths = r.sent.map((s) => s.path);
-    // A membership that does not administer the Deployment is refused every
-    // claim it will ever make, so the worker says so once and stops. It polled
-    // exactly once: a second claim would be the silent loop this replaces.
     if (attached.refused !== 'not_admin') throw new Error(reportOf('the worker was not refused not_admin', attached, paths));
     expect(attached.driven).toBe(0);
     expect(attached.lines.filter((l) => l.includes('not_admin'))).toHaveLength(1);
-    expect(paths).toEqual(['/members/status', '/worker/claim']);
+    expect(paths).toEqual(['/runners/contact', '/worker/claim']);
     expect(r.runRow('run_unclaimed')?.status).toBe('queued');
   }, 30_000);
 
@@ -344,7 +337,7 @@ describe('a worker on the real claim wire', () => {
     // The worker waits out the retry-after before it asks again: its clock moves only when it waits.
     const time = fakeTime();
     const r = await rig((path, n) => path === '/worker/claim' && n === 1 ? unavailableFor(60) : null);
-    const admin = await r.member('mem_admin', 'admin');
+    const admin = await r.runner();
     r.queueRun('run_after_503');
 
     const attached = await r.attach(admin, time);
@@ -353,7 +346,7 @@ describe('a worker on the real claim wire', () => {
     if (attached.driven !== 1 || attached.refused !== null) throw new Error(reportOf('a 503 ended the attachment', attached, paths));
     expect(r.runRow('run_after_503')).toEqual({ status: 'failed', harness: PROFILE_STUB_HARNESS, error: RUN_CLOSE_ERROR });
     // Two claims: the faulted one and the one that was answered, then its end and step log. The model list it reports beside them is its own.
-    expect(paths.filter((path) => path !== '/worker/models')).toEqual(['/members/status', '/worker/claim', '/members/status', '/worker/claim', '/worker/end', '/worker/steps']);
+    expect(paths.filter((path) => path !== '/worker/models')).toEqual(['/runners/contact', '/worker/claim', '/runners/contact', '/worker/claim', '/worker/end', '/worker/steps']);
     expect(attached.lines.filter((l) => l.includes('cannot reach'))).toHaveLength(1);
     expect(attached.lines.filter((l) => l.includes('again'))).toHaveLength(1);
   }, 30_000);
@@ -384,7 +377,7 @@ describe('a worker on the real claim wire', () => {
       if (path === '/worker/claim' && n >= 3) stopping.abort();
       return null;
     });
-    const admin = await r.member('mem_admin', 'admin');
+    const admin = await r.runner();
     // No run is queued, so every claim is answered `no_work` — named once across
     // all three rather than once each.
     const attached = await r.attach(admin, { once: false, stopping });
@@ -429,15 +422,15 @@ describe('a worker on the real claim wire', () => {
     let reported = false;
     const r = await rig((path) => {
       if (!listing) return null;
-      if (path === '/members/status' && reported) stopping.abort();
+      if (path === '/runners/contact' && reported) stopping.abort();
       if (path === '/worker/models') reported = true;
       if (path === '/worker/claim') return Response.json({ persisted: true, claimed: false, reason: 'no_work', pollAfterMs: 1 });
       return null;
     });
-    const admin = await r.member('mem_admin', 'admin');
+    const admin = await r.runner();
     const attached = await r.attach(admin, { once: false, stopping });
     if (!reported) throw new Error(reportOf('the worker reported no models', attached, r.sent.map((s) => s.path)));
-    const rows = r.e.sqlite.query(`SELECT harness, catalog FROM worker_model_catalogs`).all() as Array<{ harness: string; catalog: string }>;
+    const rows = r.e.sqlite.query(`SELECT harness, catalog FROM runner_model_catalogs`).all() as Array<{ harness: string; catalog: string }>;
     // `default` is no model id Claude Code's settings accept, so it is not offered.
     expect(rows.map((row) => ({ harness: row.harness, models: JSON.parse(row.catalog).models }))).toEqual([{ harness: 'claude-code', models: [
       { id: 'sonnet', label: 'Sonnet 5.5', resolvesTo: 'claude-sonnet-5-5', efforts: ['low', 'medium', 'high'] },
@@ -460,27 +453,27 @@ describe('a worker on the real claim wire', () => {
     expect(stubProfileHarness({ listedFile })).toEqual(PROFILE_STUB_DETECTED);
     const stopping = new AbortController();
     const r = await rig((path, n) => {
-      if (path === '/members/status') {
+      if (path === '/runners/contact') {
         if (n >= 6) stopping.abort();
         return Response.json({ persisted: true }, { headers: { 'x-myco-protocol': '1', 'x-myco-features': 'turn,worker-accounting-v1,execution-profile,profile-outcome-v1' } });
       }
       return null;
     });
-    const admin = await r.member('mem_admin', 'admin');
+    const admin = await r.runner();
     r.queueRun('run_older_deployment');
     const attached = await r.attach(admin, { once: false, stopping });
     expect(attached).toMatchObject({ driven: 1, refused: null });
-    expect(r.sent.filter((sent) => sent.path === '/members/status').length).toBeGreaterThanOrEqual(5);
+    expect(r.sent.filter((sent) => sent.path === '/runners/contact').length).toBeGreaterThanOrEqual(5);
     expect(r.sent.filter((sent) => sent.path === '/worker/models')).toEqual([]);
     expect(existsSync(listedFile)).toBe(false);
-    expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM worker_model_catalogs`).get()).toEqual({ n: 0 });
+    expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM runner_model_catalogs`).get()).toEqual({ n: 0 });
     r.e.sqlite.close();
   }, 30_000);
 
   it('advertises storing model lists, so a worker reports them', async () => {
     const r = await rig();
-    const admin = await r.member('mem_admin', 'admin');
-    const response = await workerServer.fetch(new Request('https://s/members/status', {
+    const admin = await r.runner();
+    const response = await workerServer.fetch(new Request('https://s/runners/contact', {
       method: 'POST', headers: { authorization: `Bearer ${admin}`, 'cf-connecting-ip': '1.2.3.4', 'x-myco-protocol': '1', 'content-type': 'application/json' }, body: '{}',
     }), r.e.env);
     expect(response.headers.get('x-myco-features')?.split(',')).toContain(MODEL_CATALOG_FEATURE);

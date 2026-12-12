@@ -7,13 +7,11 @@ import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
  * queued run waits under; and a member reads their own day of runs of it as
  * the dispatch counts it.
  */
-import { legacyWorker } from './helpers/worker-principal.js';
+import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { claimNextRun } from '@myco-server-worker/core/harness.js';
-import { recordWorkerContact } from '@myco-server-worker/core/worker-contacts.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { RETAINED_TASKS } from '@myco-server-worker/core/task-catalogue.js';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import type { TaskStartPreview } from '@myco-server-worker/read/task-start.js';
@@ -52,14 +50,14 @@ async function rig(settings: Record<string, unknown> = {}) {
     return answer.body as unknown as Answer;
   };
   await ensureMember(f.db, 'mem_worker', 0, 'admin', 'worker');
-  const token = await issueMemberToken(f.db, { memberId: 'mem_worker', machineId: 'fixture' }, Date.now());
-  const second = await issueMemberToken(f.db, { memberId: 'mem_worker', machineId: 'fixture-2' }, Date.now());
+  const token = await runnerCredential(f.db, 'fixture', Date.now());
+  const second = await runnerCredential(f.db, 'fixture-2', Date.now());
   /** A worker heard from now, offering `harnesses` and reporting `capabilities`. */
-  const heard = (harnesses: string[], capabilities: string[] = [...capabilitiesRequiredBy('vault-seed')], credential = token) => recordWorkerContact(f.db, {
+  const heard = (harnesses: string[], capabilities: string[] = [...capabilitiesRequiredBy('vault-seed')], credential = token) => reportRunnerContact(f.db, {
     credentialId: credential.tokenId, machineId: credential === token ? 'fixture' : 'fixture-2', offers: harnesses.map(offeredHarness), capabilities, reason: 'no_work', now: Date.now(),
   });
-  const claim = (harnesses: string[], capabilities: string[] = [...capabilitiesRequiredBy('vault-seed')]) => claimNextRun(f.serverEnv, { principal: legacyWorker(token.tokenId, 'fixture'), harnesses: harnesses.map(offeredHarness), capabilities, now: Date.now() });
-  return { f, env, send, preview, heard, claim, second };
+  const claim = (harnesses: string[], capabilities: string[] = [...capabilitiesRequiredBy('vault-seed')]) => claimNextRun(f.serverEnv, { principal: runnerWorker(token.tokenId, 'fixture'), harnesses: harnesses.map(offeredHarness), capabilities, now: Date.now() });
+  return { f, env, send, preview, heard, claim, token, second };
 }
 
 describe('checking whether agent work could start now', () => {
@@ -69,7 +67,7 @@ describe('checking whether agent work could start now', () => {
     expect(await r.send('GET', '/api/runners/check')).toMatchObject({ status: 200, body: { task: 'extract-curate', reason: 'no_runner', takers: [] } });
     await r.heard(['claude-code']);
     const ready = await r.send('GET', '/api/runners/check');
-    expect(ready.body).toMatchObject({ reason: 'ready', takers: [{ agent: 'claude-code', runners: [{ name: null }] }] });
+    expect(ready.body).toMatchObject({ reason: 'ready', takers: [{ agent: 'claude-code', runners: [{ id: r.token.principal.runnerId, name: 'fixture' }] }] });
     expect((await r.send('GET', '/api/runners/check', MEMBER_SUB)).status).toBe(403);
     expect(r.f.sqlite.query('SELECT COUNT(*) AS n FROM agent_runs').get()).toEqual({ n: 0 });
     // A day's spending that leaves no room for the next automatic run is the one thing in the way.
@@ -116,7 +114,7 @@ describe('previewing a task started by hand', () => {
       { harness: 'codex', model: 'gpt-6-sol', effort: 'medium', machines: ['fixture-2'] },
     ]);
     // A machine is named only to the member it belongs to; to anyone else it reads as that member's.
-    for (const execution of both.executions) for (const worker of execution.workers) expect(worker).toMatchObject({ machineName: null, member: { id: 'mem_worker' } });
+    for (const execution of both.executions) for (const worker of execution.workers) expect(worker).toMatchObject({ machineName: expect.any(String), member: null, runner: { id: expect.any(String) } });
     // Machines that agree are one way of running it, naming both.
     await r.heard(['claude-code'], [...capabilitiesRequiredBy('vault-seed')], r.second);
     const agree = await r.preview('vault-seed');
@@ -125,7 +123,8 @@ describe('previewing a task started by hand', () => {
   });
 
   it('holds an unreadable stored login without exposing a credential or failing the preview', async () => {
-    const r = await rig({ 'worker.harness': 'codex', 'agent.reasoning_map.codex.default': 'gpt-6-sol', 'agent.harnesses.codex.credential': 'deployment' });
+    const r = await rig({ 'worker.harness': 'codex', 'agent.reasoning_map.codex.default': 'gpt-6-sol' });
+    r.f.sqlite.run('UPDATE runners SET credential_choices=? WHERE id=?', [JSON.stringify({ codex: 'stored' }), r.token.principal.runnerId]);
     await r.heard(['codex']);
     expect(await r.preview('vault-seed')).toMatchObject({ executions: [], heldBy: credentialUnavailable('codex') });
     r.f.sqlite.query(`INSERT INTO deployment_secrets (name, ciphertext, iv, key_version, updated_at, updated_by) VALUES ('codex', 'not-a-ciphertext', 'not-an-iv', 1, 1, 'test')`).run();
@@ -145,7 +144,7 @@ describe('previewing a task started by hand', () => {
     await r.heard(['claude-code']);
     r.f.sqlite.query(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.reasoning_map.claude-code.default', 'null', 2, 'test')`).run();
     expect(await r.preview('vault-seed')).toMatchObject({ executions: [], heldBy: noModelForTier('claude-code', 'default') });
-    await recordWorkerContact(r.f.db, { credentialId: (r.f.sqlite.query(`SELECT credential_id AS id FROM worker_contacts`).get() as { id: string }).id, machineId: 'fixture', offers: [{ id: 'claude-code', authenticated: true }], capabilities: [...capabilitiesRequiredBy('vault-seed')], reason: 'no_work', now: Date.now() });
+    await reportRunnerContact(r.f.db, { credentialId: r.token.tokenId, machineId: 'fixture', offers: [{ id: 'claude-code', authenticated: true }], capabilities: [...capabilitiesRequiredBy('vault-seed')], reason: 'no_work', now: Date.now() });
     expect(await r.preview('vault-seed')).toMatchObject({ executions: [] });
     expect((await r.preview('vault-seed')).heldBy).toBe(profileUnsupported('claude-code'));
   });
