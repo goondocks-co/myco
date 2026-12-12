@@ -68,6 +68,11 @@ export const ROUTE_MISSING = 'route_missing';
 export interface DeploymentError { code: string; message: string }
 export type DeploymentOutcome<T> = ToolCallOutcome<T>;
 
+interface PostOptions {
+  /** A bare `persisted: false` means an idempotent request had nothing to change. */
+  acceptUnchanged?: boolean;
+}
+
 /** One verb's view of the Deployment: where it is, which Project it acts on, and its requests. */
 export interface DeploymentHandle {
   serverUrl: string;
@@ -80,7 +85,7 @@ export interface DeploymentHandle {
   /** The names of the tools the Deployment serves this credential. */
   listTools: () => Promise<DeploymentOutcome<string[]>>;
   /** One member json route's answer body. */
-  post: (path: string, body: Record<string, unknown>) => Promise<DeploymentOutcome<Record<string, unknown>>>;
+  post: (path: string, body: Record<string, unknown>, options?: PostOptions) => Promise<DeploymentOutcome<Record<string, unknown>>>;
   get: (path: string) => Promise<DeploymentOutcome<Record<string, unknown>>>;
 }
 
@@ -134,7 +139,10 @@ function renewedCredential<T extends { token: string; serverUrl?: string }>(init
 }
 
 /** Deployment requests select an explicit server or the recorded default, never a Project inferred from cwd. */
-export async function openDeploymentRequests(source: CredentialSource, deps: MemberVerbDeps = {}, server?: string): Promise<DeploymentOutcome<Pick<DeploymentHandle, 'serverUrl' | 'get' | 'post'>>> {
+export async function openDeploymentRequests(source: CredentialSource, deps: MemberVerbDeps & {
+  /** The credential read for a registry mutation that may remove its membership before the request. */
+  membershipSnapshot?: { serverUrl: string; token: string };
+} = {}, server?: string): Promise<DeploymentOutcome<Pick<DeploymentHandle, 'serverUrl' | 'get' | 'post'>>> {
   const home = source === 'registry' ? homeOf(deps) : undefined;
   const budget = budgetOf(deps);
   const env = envOf(deps);
@@ -143,38 +151,42 @@ export async function openDeploymentRequests(source: CredentialSource, deps: Mem
   if (!serverUrl) return failure(source === 'env' ? `set ${ENV_SERVER_URL} and ${ENV_MEMBER_TOKEN}` : 'no default Deployment is recorded; pass --server <url> or sign in with myco login');
   if (!admitMemberServerUrl(serverUrl)) return failure(`the Deployment URL must be ${MEMBER_SERVER_URL_RULE}`);
   if (server !== undefined && deploymentUrl(server) !== deploymentUrl(serverUrl)) return failure('--server must name the Deployment whose credential is supplied');
+  const snapshot = source === 'registry' ? deps.membershipSnapshot : undefined;
+  if (snapshot !== undefined && deploymentUrl(snapshot.serverUrl) !== deploymentUrl(serverUrl)) return failure('the saved credential belongs to another Deployment');
   const load = (): { serverUrl: string; token: string } | null => {
     if (source === 'env') {
       const token = env[ENV_MEMBER_TOKEN]?.trim();
       return token !== undefined && isMemberTokenShape(token) ? { serverUrl, token } : null;
     }
+    if (snapshot !== undefined) return snapshot;
     const read = readDeploymentMembershipResult(serverUrl, home);
     return read.status === 'present' ? read.membership : null;
   };
   let record = load();
   if (record === null) return failure(source === 'env' ? `set a valid ${ENV_MEMBER_TOKEN}` : 'the selected Deployment membership is missing or unreadable; sign in with myco login');
   const rotate = async (force: boolean) => (await refreshMembership(serverUrl, { mycoHome: home, budget, force, fetch: deps.fetch, now: deps.now })).status;
-  if (source === 'registry' && deps.renew !== false) { await rotate(false); record = load(); }
+  const allowRenewal = deps.renew !== false && snapshot === undefined;
+  if (source === 'registry' && allowRenewal) { await rotate(false); record = load(); }
   if (record === null) return failure('the selected Deployment membership could not be read after renewal');
   const credential = renewedCredential(record, source, load, () => rotate(true), () => {
     const read = readDeploymentMembershipResult(serverUrl, home);
     return read.status === 'present' && read.membership.refreshTerminal === true;
-  }, deps.renew !== false);
+  }, allowRenewal);
   const client = (at: { serverUrl: string; token: string }) => new ServerClient(at, deps.fetch ?? globalThis.fetch);
   return { ok: true, value: {
     serverUrl: serverUrl.replace(/\/+$/, ''),
     get: (path) => credential.run((at) => requestRoute(client(at), budget, 'GET', path)),
-    post: (path, body) => credential.run((at) => postRoute(client(at), budget, path, body)),
+    post: (path, body, options) => credential.run((at) => postRoute(client(at), budget, path, body, options)),
   } };
 }
 
 /** A member json route's answer body, or the refusal it carries in the route's shape, under the member request deadline. */
-export async function postRoute(client: ServerClient, budget: RequestBudget, path: string, body: Record<string, unknown>): Promise<DeploymentOutcome<Record<string, unknown>>> {
-  return requestRoute(client, budget, 'POST', path, body);
+export async function postRoute(client: ServerClient, budget: RequestBudget, path: string, body: Record<string, unknown>, options?: PostOptions): Promise<DeploymentOutcome<Record<string, unknown>>> {
+  return requestRoute(client, budget, 'POST', path, body, options);
 }
 
 /** A Deployment-scoped JSON route, under the shared transport and refusal contract. */
-async function requestRoute(client: ServerClient, budget: RequestBudget, method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<DeploymentOutcome<Record<string, unknown>>> {
+async function requestRoute(client: ServerClient, budget: RequestBudget, method: 'GET' | 'POST', path: string, body?: Record<string, unknown>, options?: PostOptions): Promise<DeploymentOutcome<Record<string, unknown>>> {
   const raw = await client.request(method, path, { ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }), budget, scope: 'deployment' });
   if (raw.kind === 'timeout') return { ok: false, error: { code: 'timeout', message: `no answer within ${budget.requestTimeoutMs} ms` } };
   if (raw.kind === 'transport') return { ok: false, error: { code: 'unreachable', message: raw.detail } };
@@ -183,7 +195,8 @@ async function requestRoute(client: ServerClient, budget: RequestBudget, method:
   if (raw.status === 401) return { ok: false, error: { code: 'unauthorized', message: 'The Deployment refused the credential (HTTP 401).' } };
   const answer = raw.json;
   if (answer === null) return { ok: false, error: { code: 'unavailable', message: `The Deployment answered HTTP ${raw.status} with no JSON body.` } };
-  if (raw.status < 200 || raw.status >= 300 || typeof answer.code === 'string' || answer.persisted === false) {
+  const unchanged = options?.acceptUnchanged === true && answer.persisted === false && Object.keys(answer).length === 1;
+  if (raw.status < 200 || raw.status >= 300 || typeof answer.code === 'string' || (answer.persisted === false && !unchanged)) {
     return { ok: false, error: { code: typeof answer.code === 'string' ? answer.code : typeof answer.error === 'string' ? answer.error : 'unavailable', message: typeof answer.reason === 'string' ? answer.reason : `HTTP ${raw.status}` } };
   }
   return { ok: true, value: answer };
@@ -232,7 +245,7 @@ export async function openDeployment(source: CredentialSource, deps: MemberVerbD
     }),
     call: (tool, args) => credential.run((at) => callTool(transport(at), tool, args)),
     listTools: () => credential.run((at) => withMcpClient(transport(at), async (client) => (await client.listTools()).tools.map((t) => t.name))),
-    post: (path, body) => credential.run((at) => postRoute(client(at), budget, path, body)),
+    post: (path, body, options) => credential.run((at) => postRoute(client(at), budget, path, body, options)),
     get: (path) => credential.run((at) => requestRoute(client(at), budget, 'GET', path)),
   };
 }

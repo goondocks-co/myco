@@ -21,7 +21,7 @@ const UNCONNECTED_FOLDER_PREVIEW_LIMIT = 3;
 const DELIVERY_GRACE_MS = HELPER_DEADLINE_MS + HELPER_LINGER_MS;
 
 /** Machine capture spans retained destinations as well as connected repositories. */
-export function captureHealthChecks(home: string, entries: readonly RegistryEntry[], now: number, reachable: ReadonlySet<string>, options: { destinations?: readonly RegistryEntry[] } = {}): DoctorCheck[] {
+export function captureHealthChecks(home: string, entries: readonly RegistryEntry[], now: number, reachable: ReadonlySet<string>, options: { destinations?: readonly RegistryEntry[]; unavailableRoots?: ReadonlySet<string> } = {}): DoctorCheck[] {
   const listing = options.destinations === undefined ? listSpoolDestinationsResult(home) : { destinations: options.destinations, issues: [] };
   const destinations = new Map([...listing.destinations, ...entries].map(entry => [routingKey(entry), entry]));
   const roots = new Map<string, string[]>();
@@ -64,7 +64,9 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
       if (queue.sessions > 0 || !queue.readable) locations.push(location(destination));
       if (stuckHere.length > 0 || !queue.readable) {
         attentionLocations.push(location(destination));
-        drainCommands.add(roots.has(routingKey(destination)) ? '`myco member drain` from an affected repository' : `\`myco member drain --server ${destination.serverUrl} --project ${destination.projectId}\``);
+        drainCommands.add(roots.get(routingKey(destination))?.some(root => !options.unavailableRoots?.has(root))
+          ? '`myco member drain` from an affected repository'
+          : `\`myco member drain --server ${destination.serverUrl} --project ${destination.projectId}\``);
       }
       try {
         const loss = new CaptureLossLedger(spool.dir).recent(now);

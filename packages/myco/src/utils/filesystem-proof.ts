@@ -7,8 +7,12 @@ export interface FilesystemWitness {
   stamp: string;
 }
 
-function stamp(at: string, kind: FilesystemWitness['kind']): string {
-  const stat = kind === 'directory' ? fs.statSync(at, { bigint: true }) : fs.lstatSync(at, { bigint: true });
+const ABSENT_ROOT = 'absent';
+const ROOT_LINK_PREFIX = 'link:';
+const rootMissing = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
+
+function stamp(at: string, kind: FilesystemWitness['kind'], stat = kind === 'directory'
+  ? fs.statSync(at, { bigint: true }) : fs.lstatSync(at, { bigint: true })): string {
   const identity = [stat.dev, stat.ino];
   if (kind === 'root') {
     const birthtime = stat.birthtimeNs ?? 0n;
@@ -49,9 +53,32 @@ export function filesystemWitnesses(roots: readonly string[], files: readonly st
   });
 }
 
+function rootTopologyStamp(at: string): string {
+  let stat: fs.BigIntStats;
+  try { stat = fs.lstatSync(at, { bigint: true }); }
+  catch (error) {
+    if (rootMissing(error)) return ABSENT_ROOT;
+    throw error;
+  }
+  const root = stamp(at, 'root', stat);
+  // A link's target can change without changing the identity of the link itself.
+  if (!stat.isSymbolicLink()) return root;
+  let target: string;
+  try { target = fs.realpathSync.native(at); }
+  catch (error) {
+    if (rootMissing(error)) return ROOT_LINK_PREFIX + JSON.stringify([root, ABSENT_ROOT]);
+    throw error;
+  }
+  return ROOT_LINK_PREFIX + JSON.stringify([root, target, stamp(target, 'root')]);
+}
+
 /** A changed or unreadable witness invalidates derived state. */
 export function filesystemWitnessesCurrent(witnesses: readonly FilesystemWitness[]): boolean {
-  try { return witnesses.every(witness => stamp(witness.at, witness.kind) === witness.stamp); } catch { return false; }
+  try {
+    return witnesses.every(({ at, kind, stamp: expected }) =>
+      (kind === 'root' && (expected === ABSENT_ROOT || expected.startsWith(ROOT_LINK_PREFIX))
+        ? rootTopologyStamp(at) : stamp(at, kind)) === expected);
+  } catch { return false; }
 }
 
 /** Root and ancestor identities detect replacement of any repository path component. */
@@ -63,5 +90,5 @@ export function rootTopologyWitnesses(roots: readonly string[]): FilesystemWitne
       if (path.dirname(at) === at) break;
     }
   }
-  return [...paths].map(at => ({ at, kind: 'root', stamp: stamp(at, 'root') }));
+  return [...paths].map(at => ({ at, kind: 'root', stamp: rootTopologyStamp(at) }));
 }

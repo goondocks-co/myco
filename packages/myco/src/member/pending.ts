@@ -557,7 +557,7 @@ export function discardPending(rootKey: string, mycoHome: string): void {
 }
 
 /** Discard held capture and end notices for validated aliases of a repository on every Deployment. */
-export function discardPendingForRoot(root: string, mycoHome: string): void {
+export function discardPendingForRoot(root: string, mycoHome: string, absent?: { identity: string; keys: readonly string[] }): void {
   const locations = [...pendingLocations(mycoHome, false, root).map(location => ({ ...location, ended: false })),
     ...pendingLocations(mycoHome, true, root).map(location => ({ ...location, ended: true }))];
   for (const location of locations) withPendingLock(location.rootKey, mycoHome, () => {
@@ -565,15 +565,22 @@ export function discardPendingForRoot(root: string, mycoHome: string): void {
     try {
       assertMemberPathContained(location.dir, mycoHome);
       meta = location.ended ? readHeldEnd(location.rootKey, mycoHome, location.serverUrl) : pendingMetaWithCapture(location.dir, mycoHome);
-      const keyMatches = rootKeyMatches(location.rootKey, root, mycoHome);
+      const keyMatches = absent?.keys.includes(location.rootKey) ?? rootKeyMatches(location.rootKey, root, mycoHome);
       if (meta === null) {
-        if (keyMatches && !location.ended) fs.rmSync(location.dir, { recursive: true, force: true });
+        if (keyMatches && !location.ended) discardDirectory(location.dir);
         return;
       }
-      const matches = pendingNamesRoot(root, location.rootKey, meta, location.dir, mycoHome);
-      if (matches) fs.rmSync(location.ended ? endedPath(location.rootKey, mycoHome, location.serverUrl) : location.dir, { recursive: !location.ended, force: true });
+      const matches = pendingNamesRoot(root, location.rootKey, meta, location.dir, mycoHome, absent?.identity, keyMatches);
+      if (!matches) return;
+      if (location.ended) fs.rmSync(endedPath(location.rootKey, mycoHome, location.serverUrl), { force: true });
+      else discardDirectory(location.dir);
     } catch (error) { reportPendingRootFailure(root, location.rootKey, meta, location.dir, mycoHome, error); }
   });
+
+  function discardDirectory(dir: string): void {
+    if (absent !== undefined && liveReferencesPending(dir, mycoHome)) clearPendingFilesExceptBlobs(dir);
+    else fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Every repository whose capture is waiting, oldest first; expired ones are discarded on the way. */
@@ -599,13 +606,33 @@ function pendingMetaWithCapture(dir: string, mycoHome: string): PendingMeta | nu
   const meta = readMeta(dir);
   if (meta !== null) return meta;
   const entries = readDirectory(dir);
-  if (entries === null || (path.dirname(dir) !== pendingRoot(mycoHome) && entries.every(entry => entry === BLOBS_DIRNAME))) return null;
+  if (entries === null || (entries.includes(BLOBS_DIRNAME) || path.dirname(dir) !== pendingRoot(mycoHome))
+    && entries.every(entry => entry === BLOBS_DIRNAME)) return null;
   throw new Error(`Pending capture metadata missing while capture remains held: ${dir}`);
 }
 
-function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'>, dir: string, mycoHome: string): boolean {
-  const matches = canonicalRootIdentity(meta.root) === canonicalRootIdentity(root);
-  if ((matches && !rootKeyMatches(rootKey, meta.root, mycoHome)) || (!matches && rootKeyMatches(rootKey, root, mycoHome))) {
+/** Held capture is observed without expiring it or creating locks. */
+export function heldCaptureSessionsForRoot(root: string, mycoHome: string): number {
+  const sessions = new Set<string>();
+  for (const { rootKey, dir } of pendingLocations(mycoHome, false, root)) {
+    let meta: PendingMeta | null = null;
+    try {
+      assertMemberPathContained(dir, mycoHome);
+      meta = pendingMetaWithCapture(dir, mycoHome);
+      if (meta === null || !pendingNamesRoot(root, rootKey, meta, dir, mycoHome)) continue;
+      const spool = new MemberSpool(null, { mycoHome, dir, initialize: false, createReadLocks: false });
+      for (const session of [...spool.sessionIds(), ...spool.stateSessionIds()]) sessions.add(session);
+    } catch (error) {
+      reportPendingRootFailure(root, rootKey, meta, dir, mycoHome, error);
+    }
+  }
+  return sessions.size;
+}
+
+function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'>, dir: string, mycoHome: string,
+  identity = canonicalRootIdentity(root), keyMatches = rootKeyMatches(rootKey, root, mycoHome)): boolean {
+  const matches = canonicalRootIdentity(meta.root) === identity;
+  if ((matches && !rootKeyMatches(rootKey, meta.root, mycoHome)) || (!matches && keyMatches)) {
     throw new Error(`Pending capture identity unavailable; held capture kept for review: ${dir}`);
   }
   return matches;
@@ -852,9 +879,13 @@ function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; 
   }
   clearHeldEnd(rootKey, opts.mycoHome, route.serverUrl);
   // Everything but the staged blobs goes now; a hook may be staging one as this runs, so they go with the TTL.
-  for (const name of fs.readdirSync(dir)) if (name !== BLOBS_DIRNAME) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+  clearPendingFilesExceptBlobs(dir);
   if (!liveReferencesPending(dir, opts.mycoHome)) removeEmpty(dir);
   return moved;
+}
+
+function clearPendingFilesExceptBlobs(dir: string): void {
+  for (const name of fs.readdirSync(dir)) if (name !== BLOBS_DIRNAME) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
 }
 
 /** Remove `dir` and every directory under it that holds no file. */

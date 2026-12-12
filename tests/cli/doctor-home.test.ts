@@ -10,7 +10,7 @@ import { readVaultContent } from '@myco/member/legacy-backup.js';
 import { writeCutoverState, legacyMigrationState, type CutoverState } from '@myco/member/legacy-migration.js';
 import { runMemberVerb } from '@myco/cli/member-dispatch.js';
 import { helpText, MEMBER_USAGE } from '@myco/cli/help.js';
-import { runDrain, runProvision } from '@myco/cli/member.js';
+import { runDrain, runLeave, runProvision } from '@myco/cli/member.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { CaptureLossLedger } from '@myco/member/capture-loss.js';
 import { promptEvent, mintId } from '@myco/member/envelope.js';
@@ -626,6 +626,29 @@ describe('home doctor', () => {
     expect(lines.filter(line => line.includes('Credential:'))).toHaveLength(1);
     expect(lines.filter(line => line.includes('Capture backlog'))).toHaveLength(1);
     expect(lines.some(line => line.includes('Spool '))).toBe(false);
+  });
+
+  it('names a missing connected folder, suppresses its empty backlog and stops listing it after leave', async () => {
+    const gone = path.join(scratch, 'deleted  repo');
+    const kept = path.join(scratch, 'kept');
+    join(personal, gone, 'proj_gone');
+    join(work, kept);
+    const affectedRows = (lines: string[], root: string) => lines.filter(line => /^  (Repository|Capture backlog):/.test(line) && line.includes(root));
+    const keptRows = affectedRows((await output(['--all'])).lines, kept);
+    const spool = new MemberSpool(readRegistryEntry(gone, home)!, { mycoHome: home });
+    fs.rmSync(gone, { recursive: true });
+    const rows = (await output(['--all'])).lines;
+    expect(affectedRows(rows, gone)).toEqual([
+      `  Repository: WARN ${gone}: the folder is not there now. Run \`myco member leave --root '${gone}'\` to end its connection. Sessions already delivered stay in the Project.`,
+    ]);
+    expect(affectedRows(rows, kept)).toEqual(keptRows);
+    spool.append('waiting', promptEvent({ agent: 'claude-code', sessionId: 'waiting', now: () => now }, { promptId: mintId(), text: 'Queued' }));
+    expect(affectedRows((await output(['--all'])).lines, gone)[1]).toContain('1 Project session(s) waiting to deliver (1 with events, 0 with transcripts)');
+    const warnings: string[] = [];
+    expect(await runLeave(['--root', gone], { ...deps, stdout: () => {}, stderr: line => warnings.push(line),
+      fetch: async () => { throw new Error('offline'); } })).toBe(true);
+    expect(warnings).toEqual([expect.stringContaining(`could not tell ${personal} to forget the connection`)]);
+    expect(affectedRows((await output(['--all'])).lines, gone)).toEqual([]);
   });
 
   it('surfaces unreadable membership state instead of reporting an empty home', async () => {

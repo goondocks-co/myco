@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { projectDiagnostics } from '@myco/member/diagnostics.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
 import { workerServiceStatus } from '@myco/runner/service.js';
@@ -7,6 +8,13 @@ import { executorServiceTarget, type WorkerServiceDeps } from '@myco/cli/worker-
 export const observationInstant = (ms: number | null | undefined): string => (typeof ms === 'number' && Number.isFinite(ms) && !Number.isNaN(new Date(ms).getTime()) ? new Date(ms).toISOString() : 'unknown');
 
 export { RECENT_REFUSAL_MS } from '@myco/member/diagnostics.js';
+
+export function repositoryFolder(at: string): 'present' | 'absent' | 'unavailable' {
+  try { return fs.statSync(at).isDirectory() ? 'present' : 'absent'; }
+  catch (error) {
+    return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '') ? 'absent' : 'unavailable';
+  }
+}
 
 /** Capture facts under existing locks and refusal dates across the full log. */
 export function observeProjectCapture(entry: RegistryEntry, home: string, now: number) {
