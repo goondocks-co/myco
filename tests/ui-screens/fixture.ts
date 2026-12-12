@@ -490,7 +490,6 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
 
   settleReceiptTimes(ctx.databasePath, liveSessionId, now);
   settleWaitingRepositories(ctx.databasePath, now);
-  seedWorkerContact(ctx.databasePath, now);
   seedRunners(ctx.databasePath, now);
   seedTitles(ctx.databasePath, sessionIds, now);
   seedTurnCards(ctx.databasePath, turns);
@@ -830,21 +829,6 @@ function settleWaitingRepositories(databasePath: string, now: number): void {
       sqlite.query('UPDATE uncaptured_roots SET first_seen_at = ?, last_seen_at = ? WHERE machine_id = ? AND root_key = ?')
         .run(now - repository.firstAgo * MINUTE, now - repository.seenAgo * MINUTE, machineOf(repository.machine).id, repository.rootKey);
     }
-  } finally {
-    sqlite.close();
-  }
-}
-
-function seedWorkerContact(databasePath: string, now: number): void {
-  const sqlite = new Database(databasePath);
-  sqlite.exec('PRAGMA busy_timeout = 5000');
-  try {
-    const studio = machineOf('studio').id;
-    const credential = sqlite.query('SELECT id FROM member_credentials WHERE machine_id = ? ORDER BY lineage_started_at DESC LIMIT 1').get(studio) as { id: string } | null;
-    if (credential === null) throw new Error('the studio machine holds no credential');
-    const seenAt = now - 3 * MINUTE;
-    sqlite.query(`INSERT INTO worker_contacts (credential_id, machine_id, offers, capabilities, last_reason, last_seen_at, updated_at) VALUES (?, ?, ?, '[]', 'no_work', ?, ?)`)
-      .run(credential.id, studio, JSON.stringify([{ id: 'claude-code', authenticated: true }, { id: 'codex', authenticated: true }]), seenAt, seenAt);
   } finally {
     sqlite.close();
   }

@@ -274,7 +274,7 @@ const STOP = 'Stop it capturing';
 /** A machine's page for each kind of machine the fixture holds, opened by the owner. */
 const MACHINE_PAGES: typeof ADMIN_PAGES = onFixture() ? [
   { name: 'machine-two-runners', path: () => machinePage(MACHINE_IDS.homelab), rendered: (page) => expectTwoRunners(page) },
-  { name: 'machine-capturing', path: () => machinePage(MACHINE_IDS.studio), rendered: (page) => expectMachine(page, 'Ada’s studio Mac', 'Capturing', [WORK, CAPTURE, CURRENT, STOP]) },
+  { name: 'machine-capturing', path: () => machinePage(MACHINE_IDS.studio), rendered: (page) => expectMachine(page, 'Ada’s studio Mac', 'Capturing', [CAPTURE, WORK, CURRENT, STOP]) },
   { name: 'machine-both', path: () => machinePage(MACHINE_IDS.buildbox), rendered: (page) => expectMachine(page, 'Lin’s build box', 'Capturing', [WORK, CAPTURE, CURRENT, STOP]) },
   { name: 'machine-offline', path: () => machinePage(MACHINE_IDS.closet), rendered: (page) => expectMachine(page, 'closet-pc', 'Offline', [WORK, CAPTURE, CURRENT]) },
   { name: 'machine-removed', path: () => machinePage(MACHINE_IDS.retired), rendered: (page) => expectMachine(page, 'old-laptop', 'Removed', [CAPTURE, WORK]) },
