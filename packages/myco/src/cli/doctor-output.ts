@@ -3,7 +3,7 @@ import type { DoctorCheck, DoctorReason } from './doctor-member.js';
 
 const attention = (check: DoctorCheck): boolean => check.status === 'warn' || check.status === 'fail';
 const label = (check: DoctorCheck): string => check.status === 'fail' ? 'FAIL' : check.status === 'warn' ? 'WARN' : check.status === 'not-checked' ? 'not checked' : check.status;
-const oneLine = (text: string): string => terminalText(text, text.length).replace(/\s+/g, ' ').trim();
+const oneLine = (text: string): string => terminalText(text, text.length).trim();
 const names: Record<string, string> = { 'Member MCP resolution': 'Agent tools', 'Worker service': 'Agent work', 'Credential': 'Sign-in', 'Membership': 'Myco connection', 'Setup': 'Agent setup', 'Memberships': 'Myco connections', 'Migration': 'Earlier history' };
 const toolProblems: Partial<Record<DoctorReason, string>> = {
   mcp_entry_absent: 'has no Myco tools configured',

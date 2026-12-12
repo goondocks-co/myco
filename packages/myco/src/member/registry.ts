@@ -41,7 +41,7 @@ const KEY_HEX_CHARS = 16;
 const MIGRATION_STUB_VERSION = 0;
 const MIGRATION_STUB_KIND = 'canonical-root';
 const LEFT_STUB_KIND = 'left-root';
-const CANONICAL_PROOF_VERSION = 6;
+const CANONICAL_PROOF_VERSION = 7;
 
 /** A Deployment this machine holds a credential for. One per server URL, whatever number of projects are bound to it. */
 export interface DeploymentMembership {
@@ -719,21 +719,23 @@ export function writeDeploymentMembership(
  * left behind is a live secret on disk that nothing references and no local record
  * names well enough to revoke.
  */
-export function removeRegistryEntry(root: string, mycoHome: string = resolveMycoHome()): boolean {
-  return withRegistryLock(() => {
-    const servers = disconnectRootBindings(root, mycoHome);
+export function removeRegistryEntry(root: string, mycoHome: string = resolveMycoHome(), opts: { locked?: boolean; expectedIdentity?: string } = {}): boolean {
+  const remove = (): boolean => {
+    const identity = canonicalRootIdentity(root);
+    if (opts.expectedIdentity !== undefined && identity !== opts.expectedIdentity) return false;
+    const servers = disconnectRootBindings(root, mycoHome, undefined, identity);
     if (servers === null) return false;
     for (const serverUrl of servers) if (!anyBindingMayName(serverUrl, mycoHome) && !isDefaultDeployment(serverUrl, mycoHome)) {
       fs.rmSync(deploymentPath(serverUrl, mycoHome), { force: true });
     }
     certifyCanonicalRegistry(mycoHome);
     return true;
-  }, mycoHome);
+  };
+  return opts.locked ? remove() : withRegistryLock(remove, mycoHome);
 }
 
 /** Disconnect one repository and retain data-free refusals at its previous keys. Caller holds the registry lock. */
-function disconnectRootBindings(root: string, mycoHome: string, serverUrl?: string): Set<string> | null {
-  const identity = canonicalRootIdentity(root);
+function disconnectRootBindings(root: string, mycoHome: string, serverUrl?: string, identity = canonicalRootIdentity(root)): Set<string> | null {
   const snapshot = rootBindingFiles(mycoHome);
   const records = snapshot.records.filter(record => record.identity === identity);
   const files = new Set(records.filter(record => serverUrl === undefined || deploymentUrl(record.binding.serverUrl) === serverUrl).map(record => record.file));
@@ -749,7 +751,7 @@ function disconnectRootBindings(root: string, mycoHome: string, serverUrl?: stri
       pinLegacySpoolDestinationForProject(read.value.projectId, mycoHome);
       servers.add(read.value.serverUrl);
     }
-    if (file === registryEntryPath(identity, mycoHome)) fs.unlinkSync(file);
+    if (file === path.join(projectsDir(mycoHome), `${legacyRegistryKey(identity)}.json`)) fs.unlinkSync(file);
     else {
       const stub = snapshot.stubs.find(record => record.file === file)?.stub;
       const record = snapshot.records.find(record => record.file === file);

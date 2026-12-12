@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
+import { RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH } from '@goondocks/myco-shared/member-protocol';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,6 +10,7 @@ import {
   registryEntryPath, registryKeyFor, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry, type RegistryEntry,
 } from '@myco/member/registry.js';
 import { canonicalRootIdentity } from '@myco/utils/git-files.js';
+import { filesystemWitnessesCurrent } from '@myco/utils/filesystem-proof.js';
 import { resolveMemberProjectRoot, resolveCredential } from '@myco/member/credential.js';
 import { rootKeyFor, machineSalt, listJoinRequests, markLeft, isLeft, clearLeft, joinStanding, writeAutoJoinState, autoJoinDir, markSweepDone, requestJoin, queueImport, listPendingImports, autoJoinIdentityIssues } from '@myco/member/auto-join.js';
 import { autoJoinHold, LEFT_ALONE } from '@myco/member/auto-join-hook.js';
@@ -24,7 +26,7 @@ import { promptEvent } from '@myco/member/envelope.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { flushHeldCapture, restoreHeldReceiptsForHook } from '@myco/member/held.js';
-import { cacheMachineSettings } from '@myco/member/machine-settings.js';
+import { cacheMachineSettings, machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { memberRig, TEST_MACHINE_ID, TEST_PROJECT_ID } from './helpers/server.js';
 
 
@@ -894,13 +896,92 @@ it('unreadable held metadata does not certify an incomplete identity index', () 
   expect(readSessionState(live.dir, 'held-alias').prompts.receipt).toBe('prompt-old-key');
 });
 
-it('joining beside a deleted unrelated repository parent does not fail during cache certification', () => {
+it('joining beside a deleted repository certifies its absence until the path topology changes', () => {
   const other = path.join(base, 'DeletedParent', 'Repo');
   fs.mkdirSync(other, { recursive: true });
   writeRegistryEntry(entry(other, 'https://work.invalid', 'proj_work'), { mycoHome });
   fs.rmSync(path.dirname(other), { recursive: true });
-  expect(() => writeRegistryEntry(entry(root, 'https://personal.invalid', 'proj_updated'), { mycoHome })).not.toThrow();
-  expect(readRegistryEntry(root, mycoHome)?.projectId).toBe('proj_updated');
+  const stderr = spyOn(process.stderr, 'write');
+  try {
+    writeRegistryEntry(entry(root, 'https://personal.invalid', 'proj_updated'), { mycoHome });
+    expect(stderr.mock.calls.filter(([line]) => String(line).includes('registry identity cache skipped'))).toEqual([]);
+    const proof = JSON.parse(fs.readFileSync(path.join(mycoHome, 'member', 'registry-canonical'), 'utf8'));
+    expect(filesystemWitnessesCurrent(proof.witnesses)).toBe(true);
+    fs.symlinkSync(path.dirname(root), path.dirname(other), 'junction');
+    expect(filesystemWitnessesCurrent(proof.witnesses)).toBe(false);
+  } finally { stderr.mockRestore(); }
+});
+
+it('leaves a deleted root by its stored identity and a new checkout can join the same path', async () => {
+  const rig = await memberRig();
+  const serverUrl = 'https://personal.invalid';
+  writeRegistryEntry({ ...entry(root, serverUrl, TEST_PROJECT_ID), token: rig.token, machineId: TEST_MACHINE_ID }, { mycoHome });
+  const stored = JSON.parse(fs.readFileSync(registryEntryPath(root, mycoHome), 'utf8')).root;
+  const key = rootKeyFor(root, mycoHome);
+  const held = heldAlias(serverUrl, root);
+  const pending = pendingSpool(held.repo, held.opts)!;
+  const sharedBlob = pending.stagerFor('held-alias')(Buffer.from('queued bytes'), 'text/plain');
+  const live = new MemberSpool({ projectId: TEST_PROJECT_ID, serverUrl }, { mycoHome });
+  live.append('held-alias', { ...held.event, blobSource: sharedBlob });
+  const choice = { [key]: TEST_PROJECT_ID };
+  cacheMachineSettings(serverUrl, { leaves: { 'capture.connect_roots': choice } }, mycoHome);
+  rig.env.sqlite.run('INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES (?, ?, ?)', [TEST_MACHINE_ID, `mem_${TEST_MACHINE_ID}`, Date.now()]);
+  rig.env.sqlite.run("INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)",
+    [TEST_MACHINE_ID, JSON.stringify(choice), `mem_${TEST_MACHINE_ID}`]);
+  fs.rmSync(root, { recursive: true });
+  const spelling = caseAliases ? path.join(path.dirname(root), 'rEPO') : root;
+  expect(canonicalRootIdentity(spelling)).toBe(stored);
+  const reports: Array<{ rootKey: string; state: string }> = [];
+  const warnings: string[] = [];
+  await expect(runLeave(['--root', spelling], { mycoHome, cwd: base, stdout: () => {}, stderr: line => warnings.push(line), fetch: async (input, init) => {
+    if (String(input) === serverUrl + UNCAPTURED_STATE_PATH) reports.push(JSON.parse(String(init?.body)));
+    return rig.fetch(input, init);
+  } })).resolves.toBe(true);
+  expect(reports).toEqual(expect.arrayContaining([...new Set([key, held.repo.rootKey])].map(rootKey => ({ rootKey, state: 'left' }))));
+  expect(warnings).toEqual([]);
+  expect(readRegistryEntry(root, mycoHome)).toBeNull();
+  expect(isLeft(key, mycoHome)).toBe(false);
+  expect(machineAutoJoinLeaves(serverUrl, mycoHome).connectRoots).toEqual({});
+  expect(pending.sessionIds()).toEqual([]);
+  expect(sharedBlob && fs.readFileSync(sharedBlob.path, 'utf8')).toBe('queued bytes');
+  fs.mkdirSync(root);
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  const remote = 'https://github.com/acme/replacement.git';
+  execFileSync('git', ['remote', 'add', 'origin', remote], { cwd: root });
+  const resolve = await rig.fetch(serverUrl + RESOLVE_PROJECT_PATH, {
+    method: 'POST', headers: rig.headers({ 'content-type': 'application/json' }),
+    body: JSON.stringify({ rootKey: rootKeyFor(root, mycoHome), label: 'Replacement', remote }),
+  });
+  const replacement = await resolve.json();
+  expect(replacement).toMatchObject({ persisted: true, created: true });
+  if (typeof replacement !== 'object' || replacement === null || !('projectId' in replacement) || typeof replacement.projectId !== 'string') {
+    throw new Error('Replacement response has no Project');
+  }
+  expect(replacement.projectId).not.toBe(TEST_PROJECT_ID);
+});
+
+it('leaves an explicitly bound linked worktree without touching the main checkout', async () => {
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty'], { cwd: root });
+  const linked = path.join(base, 'linked');
+  execFileSync('git', ['worktree', 'add', '--quiet', '--detach', linked], { cwd: root });
+  writeRegistryEntry(entry(root), { mycoHome });
+  writeRegistryEntry(entry(linked, 'https://work.invalid', 'proj_linked'), { mycoHome });
+  expect(await runLeave(['--root', linked], { cwd: base, mycoHome, stdout: () => {}, stderr: () => {}, fetch: async () => new Response('{}', { status: 503 }) })).toBe(true);
+  expect(listRegistryEntriesResult(mycoHome).entries.map(bound => bound.projectId)).toEqual(['proj_personal']);
+});
+
+it('--purge keeps capture not yet sent while another connected folder sends to the same Project, and discards it with the last one', async () => {
+  const other = path.join(base, 'Other');
+  fs.mkdirSync(other);
+  for (const at of [root, other]) writeRegistryEntry(entry(at), { mycoHome });
+  const live = new MemberSpool({ projectId: 'proj_personal', serverUrl: 'https://personal.invalid' }, { mycoHome });
+  live.append('waiting', promptEvent({ agent: 'claude-code', sessionId: 'waiting', stage: live.stagerFor('waiting'), now: () => 1 }, { promptId: 'prompt-waiting', text: 'queued' }));
+  fs.rmSync(root, { recursive: true });
+  const leave = (at: string) => runLeave(['--root', at, '--purge'], { cwd: base, mycoHome, stdout: () => {}, stderr: () => {}, fetch: async () => new Response('{}', { status: 503 }) });
+  await leave(root);
+  expect(live.sessionIds()).toEqual(['waiting']);
+  await leave(other);
+  expect(fs.existsSync(live.dir)).toBe(false);
 });
 
 it('leaving preserves unrelated damaged held metadata and capture', async () => {

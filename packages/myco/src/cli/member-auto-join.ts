@@ -538,31 +538,47 @@ export async function runAutoJoin(args: readonly string[], deps: MemberCliDeps =
   return (await sweep(membership, run, err)).results;
 }
 
-/**
- * Opt a repository out of auto-join, as `myco member leave` there does: its hooks capture nothing, hold nothing and say
- * nothing; its held capture is discarded; and the Deployment forgets it and stops telling this machine to connect
- * it. Joining it again, or connecting it again from "Needs you", ends the opt-out. Credential renewal and reporting
- * finish before the caller can mutate the registry again. A Deployment not reached keeps its row until a month passes.
- */
-export async function optOut(root: string, membership: { serverUrl: string; token: string } | null, opts: { mycoHome: string; now: number; fetch?: FetchLike }): Promise<unknown> {
+function forgetRepositoryAutoJoin(root: string, keys: readonly string[], servers: readonly string[], mycoHome: string, absentIdentity?: string): void {
+  for (const key of keys) {
+    dropJoinRequest(key, mycoHome);
+    clearPendingImport(key, mycoHome);
+  }
+  discardPendingForRoot(root, mycoHome, absentIdentity === undefined ? undefined : { identity: absentIdentity, keys });
+  for (const key of keys) forgetAutoJoinState(key, mycoHome);
+  for (const server of servers) for (const key of keys) forgetConnectRoot(server, key, mycoHome);
+}
+
+/** Forget the local state of an absent repository so a new checkout can connect. */
+export function forgetAbsentRepository(root: string, identity: string, keys: readonly string[], servers: readonly string[], mycoHome: string): void {
+  forgetRepositoryAutoJoin(root, keys, servers, mycoHome, identity);
+  for (const key of keys) clearLeft(key, mycoHome);
+}
+
+interface RepositoryReportOptions {
+  mycoHome: string;
+  now: number;
+  fetch?: FetchLike;
+}
+
+/** Tell one Deployment to forget the repository's saved connections and uncaptured reports. */
+export async function reportRepositoryLeft(serverUrl: string, keys: readonly string[], opts: RepositoryReportOptions,
+  membershipSnapshot?: { serverUrl: string; token: string }): Promise<void> {
+  const opened = await openDeploymentRequests('registry', { ...opts, membershipSnapshot, now: () => opts.now, requestTimeoutMs: STATE_TIMEOUT_MS }, serverUrl);
+  if (!opened.ok) throw new Error(opened.error.message);
+  const reports = await Promise.allSettled(keys.map(async rootKey => {
+    const result = await opened.value.post(UNCAPTURED_STATE_PATH, { rootKey, state: 'left' }, { acceptUnchanged: true });
+    if (!result.ok) throw new Error(result.error.message);
+  }));
+  const failures = new Set(reports.flatMap(report => report.status === 'rejected'
+    ? [report.reason instanceof Error ? report.reason.message : String(report.reason)] : []));
+  if (failures.size > 0) throw new Error([...failures].join(', '));
+}
+
+/** Opt a repository out locally and tell the Deployment that its connection ended. */
+export async function optOut(root: string, membership: { serverUrl: string; token: string } | null, opts: RepositoryReportOptions): Promise<void> {
   if (membership !== null) assertDeploymentTokenPair(membership, opts.mycoHome);
   const keys = rootKeysFor(root, opts.mycoHome);
-  const rootKey = keys[0]!;
-  markLeft(rootKey, opts.mycoHome, opts.now, { repository: { root, serverUrl: membership?.serverUrl } });
-  // Nothing asked for it before is made: no join, and no past sessions brought.
-  for (const key of keys) {
-    dropJoinRequest(key, opts.mycoHome);
-    clearPendingImport(key, opts.mycoHome);
-  }
-  discardPendingForRoot(root, opts.mycoHome);
-  // Whatever auto-join found before is forgotten: connected again, the repository starts from nothing.
-  for (const key of keys) forgetAutoJoinState(key, opts.mycoHome);
-  if (membership === null) return;
-  for (const key of keys) forgetConnectRoot(membership.serverUrl, key, opts.mycoHome);
-  const opened = await openDeploymentRequests('registry', { ...opts, now: () => opts.now, requestTimeoutMs: STATE_TIMEOUT_MS }, membership.serverUrl);
-  if (!opened.ok) return opened;
-  const reports = await Promise.allSettled(keys.map(async key => opened.value.post(UNCAPTURED_STATE_PATH, { rootKey: key, state: 'left' })));
-  const failures = reports.flatMap(report => report.status === 'rejected' ? [report.reason] : []);
-  if (failures.length > 0) throw new AggregateError(failures, 'Could not report every repository opt-out');
-  return reports.flatMap(report => report.status === 'fulfilled' ? [report.value] : []);
+  markLeft(keys[0]!, opts.mycoHome, opts.now, { repository: { root, serverUrl: membership?.serverUrl } });
+  forgetRepositoryAutoJoin(root, keys, membership === null ? [] : [membership.serverUrl], opts.mycoHome);
+  if (membership !== null) await reportRepositoryLeft(membership.serverUrl, keys, opts);
 }

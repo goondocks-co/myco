@@ -9,13 +9,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
+import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { DOCTOR_SIGN_IN, DOCTOR_REFUSED_HOOK_REPAIR } from '@goondocks/myco-shared/setup-guidance';
 import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
 import { rejoinHint } from '../member/delivery-notice.js';
-import { observationInstant as iso, observeProjectCapture, observeRunnerService } from '@myco/cli/home-observations.js';
+import { observationInstant as iso, observeProjectCapture, observeRunnerService, repositoryFolder } from '@myco/cli/home-observations.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookWords } from '../member/refused-hooks.js';
-import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readRegistryEntryResult, registryConflictWords } from '../member/registry.js';
+import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readRegistryEntryResult, registryConflictWords, type RegistryEntry } from '../member/registry.js';
+import { MemberSpool } from '../member/capture-observations.js';
+import { captureQueue } from '../member/capture-health.js';
+import { heldCaptureSessionsForRoot } from '../member/pending.js';
+import { rootIdentityMayMatch } from '../utils/git-files.js';
 import { loadManifests, resolvePackageRoot } from '../symbionts/detect.js';
 import { repositoryMycoEntries } from '@myco/symbionts/repository-entries.js';
 import { SymbiontInstaller, MemberProvisionConflictError, MemberMcpConflictError } from '../symbionts/installer.js';
@@ -52,6 +57,28 @@ const USAGE = 'Usage: myco doctor [--all]';
 
 
 const row = (name: string, status: DoctorCheck['status'], detail: string, summary?: string): DoctorCheck => ({ name, status, detail, summary, fixable: false });
+
+function absentRepositoryChecks(entry: RegistryEntry, home: string): DoctorCheck[] {
+  const folder = entry.displayRoot && rootIdentityMayMatch(entry.displayRoot, entry.root) ? entry.displayRoot : entry.root;
+  const leave = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(folder) ? 'myco member leave --root <path>'
+    : process.platform === 'win32' ? `myco member leave --root '${folder.replaceAll("'", "''")}'`
+      : commandLine(['myco', 'member', 'leave', '--root', folder]);
+  const checks = [row('Repository', 'warn', `${folder}: the folder is not there now. If you deleted or moved it, run \`${leave}\` to end its connection. Sessions already delivered stay in the Project.`)];
+  const spool = new MemberSpool(entry, { mycoHome: home, initialize: false, createReadLocks: false });
+  const queue = captureQueue(spool);
+  if (queue.sessions > 0 || !queue.readable) {
+    const drain = commandLine(['myco', 'member', 'drain', '--server', entry.serverUrl, '--project', entry.projectId]);
+    checks.push(row('Capture backlog', queue.readable ? 'info' : 'warn',
+      `${folder}: ${queue.readable ? '' : 'at least '}${queue.sessions} Project session(s) waiting to deliver (${queue.events} with events, ${queue.transcripts} with transcripts).${queue.readable ? '' : ' Some capture could not be checked.'} Run \`${drain}\`.`));
+  }
+  try {
+    const held = heldCaptureSessionsForRoot(entry.root, home);
+    if (held > 0) checks.push(row('Capture backlog', 'info', `${folder}: ${held} session(s) held locally before the repository connected. Ending this connection discards its held capture.`));
+  } catch (error) {
+    checks.push(row('Capture backlog', 'warn', `${folder}: could not check capture held locally before the repository connected. ${error instanceof Error ? error.message : String(error)}`));
+  }
+  return checks;
+}
 
 /** The program a hook command runs: its first word after any `NAME=value` assignments, unquoted. */
 export function hookExecutable(command: string): string | null {
@@ -358,8 +385,17 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
         ? `${leftover.root}: repository agent settings could not be read. Restore access to ${leftover.file}.`
         : `${leftover.root}: repository agent settings still configure Myco. Review and remove the Myco entries in ${leftover.file} by hand.`));
   }
+  const unavailableRoots = new Set<string>();
   for (const entry of projects.entries) {
-    checks.push(row('Repository', 'ok', `${entry.displayRoot ?? entry.root} → ${entry.serverUrl} / ${entry.projectId}.`));
+    const folder = repositoryFolder(entry.root);
+    if (folder !== 'present') unavailableRoots.add(entry.root);
+    if (folder === 'absent') {
+      checks.push(...absentRepositoryChecks(entry, home));
+      continue;
+    }
+    checks.push(folder === 'present'
+      ? row('Repository', 'ok', `${entry.displayRoot ?? entry.root} → ${entry.serverUrl} / ${entry.projectId}.`)
+      : row('Repository', 'warn', `${entry.displayRoot ?? entry.root}: could not check the repository folder. Check that this machine can access it.`));
     const facts = observeProjectCapture(entry, home, now);
     checks.push(row('Capture backlog', facts.spool.readable && facts.spool.unacknowledgedTotal !== null ? facts.spool.unacknowledgedTotal === 0 ? 'ok' : 'info' : 'warn',
       `${entry.root}: ${facts.spool.readable ? `${facts.spool.unacknowledgedTotal ?? 'unknown'} event(s) waiting to deliver` : 'spool unreadable'}; last delivery ${iso(facts.spool.lastDeliveryAt)}.${facts.spool.readable && facts.spool.unacknowledgedTotal === 0 ? '' : ' Run `myco member drain` from that repository.'}`));
@@ -370,7 +406,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
         `${entry.root}: ${refusals.readable ? `${refusals.total} refused events; newest ${iso(refusals.latest)}; ${refusals.recent} in the last 7 days; ${refusals.unreadableLines} unreadable log lines` : 'refusal log unreadable'}. Run myco logs from that repository.`));
     }
   }
-  checks.push(...captureHealthChecks(home, projects.entries, now, reachable));
+  checks.push(...captureHealthChecks(home, projects.entries, now, reachable, { unavailableRoots }));
   checks.push(checkInstallation(home), checkAutomaticUpdate(home));
   checks.push(...leftRepositoryChecks(home), ...refusedHookChecks(home, now));
   if (listing.memberships.length > 0) checks.push(...setupChecks(home));
