@@ -435,7 +435,7 @@ describe('Myco’s work', () => {
     const map = await findCard('map');
     await waitFor(() => expect(map.querySelector('[data-failure]')).not.toBeNull());
     expect(map.querySelector('[data-failure]')!.textContent).toContain('1 code map update failed this week in Myco');
-    expect(map.querySelector('[data-failure]')!.textContent).toContain('Showing 0 of 1 failed runs here');
+    expect(map.querySelector('[data-failure]')!.textContent).toContain('This failed run is older than the runs listed here. Use Show more below to see it.');
     expect(document.querySelector('[data-lede]')!.textContent).toContain('none has worked since');
     fireEvent.click(within(document.querySelector('[data-work-evidence]') as HTMLElement).getByRole('button', { name: 'Show more' }));
     await waitFor(() => expect(within(map).getByRole('list', { name: 'Latest code map updates' }).textContent).toContain('Failed'));
