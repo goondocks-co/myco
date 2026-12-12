@@ -187,7 +187,9 @@ export function FailureBlock({ kind, group, window, where, when, machineOf, open
       <p className={cn('font-medium', answered ? 'text-ink' : 'text-bad')}>
         {count(group.count, runNoun(kind), runNoun(kind, 2))} failed {window}{where === null ? '' : ` in ${where}`}
       </p>
-      {failures.length < group.count && <p>Showing {failures.length.toLocaleString()} of {group.count.toLocaleString()} failed runs here. Open the latest attempt or load more run evidence below.</p>}
+      {failures.length < group.count && <p>{failures.length > 0
+        ? `Showing ${failures.length.toLocaleString()} of ${group.count.toLocaleString()} failed runs here. Open the latest attempt or use Show more below.`
+        : `${group.count === 1 ? 'This failed run is' : `These ${group.count.toLocaleString()} failed runs are`} older than the runs listed here. Use Show more below to see ${group.count === 1 ? 'it' : 'them'}.`}</p>}
       {groups.size > 0 && <ul className="flex flex-col gap-s1">
         {[...groups.values()].map((line) => (
           <li key={`${line.cause}${line.detail ?? ''}${line.times.join()}`} className="flex flex-col gap-s1 sm:flex-row sm:gap-s3">
