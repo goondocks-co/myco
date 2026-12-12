@@ -149,13 +149,16 @@ export interface RemoteConnection { projectId: string; project: string; fullName
 const remoteList = (remotes: readonly string[]): string => remotes.join(', ');
 
 /** The `owner/repo` a stored GitHub remote names, as the remote spells it. */
-const remoteName = (remote: string): string => remote.replace(/^github\.com\//, '');
+export const githubRemoteName = (remote: string): string => remote.replace(/^github\.com\//, '');
+
+export const githubRemoteMatchesFullName = (remote: string, fullName: string): boolean =>
+  githubRemoteName(remote).toLowerCase() === fullName.toLowerCase();
 
 /** What a Project's Settings → Repository says about connecting by its remote. */
 export function remoteMatchWords(match: RemoteMatch): string {
   switch (match.state) {
     case 'readable': {
-      const named = remoteName(match.remote) === match.fullName ? `Its remote names ${match.fullName}` : `Its remote names ${remoteName(match.remote)}, which GitHub now calls ${match.fullName}`;
+      const named = githubRemoteMatchesFullName(match.remote, match.fullName) ? `Its remote names ${match.fullName}` : `Its remote names ${githubRemoteName(match.remote)}, which GitHub now calls ${match.fullName}`;
       return match.automatic ? `${named}, which the App can read.`
         : `${named}, which the App can read. The member who joined it from that remote is not an administrator, so Myco connects it only when an administrator does.`;
     }

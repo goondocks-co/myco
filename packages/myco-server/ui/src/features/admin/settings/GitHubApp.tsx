@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   appSettingsLocation, githubAppChecklist, githubAppHeadline, githubAppPages, INSTALL_WORDS, ownerWords, RETURNED_INSTALLATION_PARAM,
-  type GitHubAppSetup, type RemoteConnection, type SetupLink, type SetupStep, type StepState,
+  githubRemoteName, githubRemoteMatchesFullName, type GitHubAppSetup, type RemoteConnection, type SetupLink, type SetupStep, type StepState,
 } from '@goondocks/myco-shared/github-app-setup';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { ActionLink, Button, CommandBlock, Disclosure, ErrorState, ExternalLink, LoadingState, StatusChip, tapTarget, type Tone } from '../../../design';
@@ -219,10 +219,8 @@ const connectedWords = (connected: RemoteConnection[]): string => connected.leng
   : `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}${renamedFrom(entry)}`).join(', ')}.`;
 
 /** The name a Project's remote spells, when GitHub now names the repository otherwise: it was renamed. */
-const renamedFrom = (entry: RemoteConnection): string => {
-  const spelled = entry.remote.replace(/^github\.com\//, '');
-  return spelled.toLowerCase() === entry.fullName.toLowerCase() ? '' : ` (its remote names ${spelled})`;
-};
+const renamedFrom = (entry: RemoteConnection): string =>
+  githubRemoteMatchesFullName(entry.remote, entry.fullName) ? '' : ` (its remote names ${githubRemoteName(entry.remote)})`;
 
 const ASKING_GITHUB = 'Asking GitHub which repositories the projects’ remotes name…';
 

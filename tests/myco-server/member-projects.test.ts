@@ -30,6 +30,21 @@ describe('a member\'s projects', () => {
     expect(again.projects.map((p) => p.projectId)).toContain(made.projectId);
   });
 
+  it('joins the same Project from GitHub checkout spellings', async () => {
+    const e = sqliteEnv();
+    const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    const resolve = async (remote: string, rootKey: string) =>
+      (await worker.fetch(post('/members/projects/resolve', token, { remote, rootKey, label: 'engine' }), e.env)).json();
+    const first = await resolve('https://github.com/Acme/Engine.git', '0123456789abcdef') as { projectId: string };
+    expect(first).toMatchObject({ persisted: true, created: true });
+    expect(await resolve('ssh://git@ssh.github.com:443/acme/engine.git', 'fedcba9876543210'))
+      .toEqual({ persisted: true, projectId: first.projectId, name: 'engine', created: false });
+    const lookup = await worker.fetch(post('/members/projects/by-remote', token, { remote: 'ssh.github.com/Acme/Engine' }), e.env);
+    expect(await lookup.json()).toEqual({ persisted: true, project: { projectId: first.projectId, name: 'engine' } });
+    expect(e.sqlite.query('SELECT remote, project_id FROM project_remotes').all())
+      .toEqual([{ remote: 'github.com/acme/engine', project_id: first.projectId }]);
+  });
+
   it('refuses a name it cannot hold and a Deployment at its ceiling, creating nothing', async () => {
     const e = sqliteEnv();
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());

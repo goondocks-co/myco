@@ -131,7 +131,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
   {
     table: 'project_remotes', owner: 'db/storage', key: ['remote'],
     nature: 'primary', scope: { kind: 'project' },
-    export: { kind: 'carry', apply: { write: 'insert' } },
+    export: { kind: 'carry', apply: { write: { owned: 'projectRemote' } } },
     sessionDeletion: { kind: 'none' },
   },
   {

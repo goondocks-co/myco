@@ -4,6 +4,7 @@ import { leafOffChecks } from '../../db/settings/admission.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { MAX_PROJECTS } from '../../constants.js';
 import { emit } from '../../telemetry.js';
+import { projectRemoteName } from './project-remote-name.js';
 
 export const PROJECT_NAME_MAX = 200;
 const AUTO_CREATE_LEAF = 'capture.auto_create_projects';
@@ -102,7 +103,7 @@ export async function admitProject(
   const name = request.name.trim();
   if (!PROJECT_ID.test(projectId) || projectId === '.' || projectId === '..' || name.length === 0 || name.length > PROJECT_NAME_MAX)
     return { resolved: false, reason: 'invalid_field' };
-  const remote = request.remote ?? null;
+  const remote = request.remote == null ? null : projectRemoteName(request.remote);
   const actorId = actor.kind === 'operator' ? null : actor.memberId;
   const [created, , found, permission] = await commit(
     db,
