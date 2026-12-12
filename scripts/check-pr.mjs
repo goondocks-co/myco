@@ -330,11 +330,12 @@ const generatorFix = steps => `Run the generators the build runs, then commit wh
 
 let base = 'unknown';
 const copy = path.join(scratch, 'checkout');
-const browsers = path.join(root, 'target', 'playwright-browsers');
+const holdsChromium = dir => fs.existsSync(dir) && fs.readdirSync(dir).some(entry => entry.startsWith('chromium'));
+// Chromium where CI installs it in this checkout; a linked worktree has no such folder, so it uses its main checkout's.
+const browsers = [root, path.dirname(git(['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir']).trim())]
+  .map(dir => path.join(dir, 'target', 'playwright-browsers')).find(holdsChromium) ?? path.join(root, 'target', 'playwright-browsers');
 /** A tool a consumer row needs: Chromium where Playwright looks for it, anything else on PATH. */
-const hasTool = name => name === 'chromium'
-  ? fs.existsSync(browsers) && fs.readdirSync(browsers).some(entry => entry.startsWith('chromium'))
-  : resolveTestTool(name) !== null;
+const hasTool = name => name === 'chromium' ? holdsChromium(browsers) : resolveTestTool(name) !== null;
 const lanes = [];
 /** Runs a check whose subject may fail on a busy machine; a failure is checked once more before it counts. */
 async function againIfFailed(label, once) {
