@@ -21,8 +21,8 @@ export interface RepositoryFailureStreak {
   backoff: boolean;
 }
 
-const evidence = read<[tasks: string, projects: string | null], Evidence>({
-  name: 'runs.repositoryFailureStreaks', sql: `SELECT p.project_id AS projectId,connection.updated_at AS settingsAt,
+/** `from` names the Projects read: every one, or the named set looked up by key so the cost is the set's, not the Deployment's. */
+const evidenceSql = (from: string, scoped: string): string => `SELECT p.project_id AS projectId,connection.updated_at AS settingsAt,
     (SELECT json_group_array(json_object('id',id,'status',status,'error',error,'code',code,'summary',summary,'task',t.value,'at',at)) FROM (
       SELECT id,status,error,CASE WHEN json_valid(run_context) THEN json_extract(run_context,'$.repositoryFailureCode') END AS code,
         CASE WHEN json_valid(run_context) THEN json_extract(run_context,'$.repositoryFailureSummary') END AS summary,COALESCE(queued_at,started_at) AS at FROM agent_runs INDEXED BY idx_agent_runs_schedule_entry
@@ -31,8 +31,10 @@ const evidence = read<[tasks: string, projects: string | null], Evidence>({
     )) AS attempts,
     (SELECT started_at FROM agent_runs INDEXED BY idx_agent_runs_task WHERE project_id=p.project_id AND task=t.value
       AND status='completed' AND dry_run=0 ORDER BY started_at DESC LIMIT 1) AS successAt
-    FROM projects p JOIN project_repositories connection ON connection.project_id=p.project_id CROSS JOIN json_each(?1) t WHERE p.archived_at IS NULL AND (?2 IS NULL OR p.project_id IN (SELECT value FROM json_each(?2)))`,
-});
+    FROM ${from} JOIN project_repositories connection ON connection.project_id=p.project_id CROSS JOIN json_each(?1) t WHERE p.archived_at IS NULL${scoped}`;
+const evidence = read<[tasks: string], Evidence>({ name: 'runs.repositoryFailureStreaks', sql: evidenceSql('projects p', '') });
+const namedEvidence = read<[tasks: string, projects: string], Evidence>({ name: 'runs.repositoryFailureStreaksNamed',
+  sql: evidenceSql('json_each(?2) named CROSS JOIN projects p', ' AND p.project_id=named.value') });
 
 /** Bounded scheduled evidence yields one Project hold; any later successful source run clears it. */
 export async function repositoryFailureStreaks(db: RelationalStore, projectId?: string): Promise<RepositoryFailureStreak[]> {
@@ -43,7 +45,8 @@ export async function repositoryFailureStreaks(db: RelationalStore, projectId?: 
 
 /** The scheduler reads repository evidence in its shared snapshot. */
 export function repositoryFailureRead(projectId?: string | readonly string[]) {
-  return { statement: evidence.bind(JSON.stringify(REQUIRED_REPOSITORY_TASKS), projectId === undefined ? null : JSON.stringify(typeof projectId === 'string' ? [projectId] : projectId)), read: streaks };
+  const tasks = JSON.stringify(REQUIRED_REPOSITORY_TASKS);
+  return { statement: projectId === undefined ? evidence.bind(tasks) : namedEvidence.bind(tasks, JSON.stringify(typeof projectId === 'string' ? [projectId] : projectId)), read: streaks };
 }
 
 function streaks(rows: readonly Evidence[]): RepositoryFailureStreak[] {
