@@ -105,6 +105,8 @@ it('installs only with setup consent and uses the pinned private tool for accoun
   expect(fallback.note).toContain('requires at least Node.js v22.12.0');
   h.state.external = answer('3.0.0');
   expect((await resolveWrangler(h.readiness)).source).toBe(tool.source);
+  h.state.external = answer('4.56.0');
+  expect(await resolveWrangler(h.readiness)).toMatchObject({ source: tool.source, note: expect.stringContaining('4.56.0 is older than 4.57.0') });
   h.state.external = answer(BUNDLED_WORKER_WRANGLER);
   expect((await resolveWrangler(h.readiness)).source).toContain('operator installation');
 });

@@ -16,7 +16,7 @@ import nodeFs from 'node:fs';
 const { existsSync, readFileSync, mkdirSync } = nodeFs;
 import path from 'node:path';
 import { z } from 'zod';
-import { satisfies, valid } from 'semver';
+import { lt, satisfies, valid } from 'semver';
 import { resolveMycoHome, resolveMycoHomeWithSource } from '../paths/home.js';
 import { ensureServerLayout } from './layout.js';
 import { CommandFailed, CommandTimedOut, jsonDocument, runOrThrow, type CommandRunner, type CommandResult, type RunOptions } from './runner.js';
@@ -1336,6 +1336,9 @@ export async function resolveWrangler(readiness: WranglerReadiness = {}): Promis
   return selectWrangler({ ...readiness, runner });
 }
 
+/** The first Wrangler with `auth token --json`, which backup, owner setup, status and budget reads all sign in through. */
+const OPERATOR_WRANGLER_MINIMUM = '4.57.0';
+
 async function selectWrangler(readiness: WranglerReadiness & { runner: CommandRunner }): Promise<WranglerTool> {
   const runner = readiness.runner;
   const selected = selectedTools.get(runner);
@@ -1362,8 +1365,9 @@ async function selectWrangler(readiness: WranglerReadiness & { runner: CommandRu
     const result = await sourceRunner.run(npmCommand('npx'), wrangler('--version'), where);
     if (result.code !== 0 && result.stderr === OPERATOR_WRANGLER_ABSENT) throw null;
     const version = toolVersion(result);
-    if (version.split('.')[0] === BUNDLED_WORKER_WRANGLER.split('.')[0]) return choose(version, `operator installation${operatorWranglerEntry(sourceRunner) ? ` at ${operatorWranglerEntry(sourceRunner)}` : ' (local/global lookup)'}`);
-    operator = `Operator Wrangler ${version} has a different major from ${BUNDLED_WORKER_WRANGLER}`;
+    if (version.split('.')[0] !== BUNDLED_WORKER_WRANGLER.split('.')[0]) operator = `Operator Wrangler ${version} has a different major from ${BUNDLED_WORKER_WRANGLER}`;
+    else if (lt(version, OPERATOR_WRANGLER_MINIMUM)) operator = `Operator Wrangler ${version} is older than ${OPERATOR_WRANGLER_MINIMUM}, the first release that can hand Myco the Cloudflare sign-in`;
+    else return choose(version, `operator installation${operatorWranglerEntry(sourceRunner) ? ` at ${operatorWranglerEntry(sourceRunner)}` : ' (local/global lookup)'}`);
   } catch (error) { operator = error === null ? null : `Operator Wrangler unavailable: ${error instanceof Error ? error.message : String(error)}`; }
   const files = toolFiles(readiness.mycoHome);
   let owned: string;
