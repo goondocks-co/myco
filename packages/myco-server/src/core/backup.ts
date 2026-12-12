@@ -1,5 +1,4 @@
 import { carriedProjectRemoteNames, heldProjectRemoteCount, restoreProjectRemote } from '../db/storage/project-remote-restore.js';
-import { NEXT_PROJECT_REMOTE_NAMES } from '../db/schema-vNEXT-project-remote-names.js';
 import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
 import {
   EXCLUDED_TABLES, EXPORT_ORDER, RETIRED_FORMAT_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES, TABLE_DECLARATIONS,
@@ -448,24 +447,40 @@ async function restoredCaptureReferences(db: RelationalStore, table: string, row
 }
 
 type ArtifactRow = Record<string, unknown>;
-/** What an owned row's restore is decided over: the artifact's transcripts, and the scheme each of their groups is admitted to. */
+/** Artifact evidence that owned writes and key counts read during a pass. */
 interface RestoreDecisions {
   parents: ReadonlyMap<string, ArtifactRow>;
   schemes: ReadonlyMap<string, PromptIdScheme | null>;
+  projectRemoteNames?: ReadonlyMap<string, string>;
 }
-type OwnedRowRestorer = (row: ArtifactRow, decided: RestoreDecisions) => Bound<unknown, 'write'>;
+interface OwnedRowRestorer {
+  decide?: (rows: readonly ArtifactRow[], schemaVersion: number) => Partial<RestoreDecisions>;
+  write: (row: ArtifactRow, decided: RestoreDecisions) => Bound<unknown, 'write'>;
+  heldCount?: (db: RelationalStore, rows: readonly ArtifactRow[], decided: RestoreDecisions) => Promise<number> | undefined;
+}
 
 /** Owned state restores through the capability that admits its writes. */
 const OWNED_ROW_RESTORERS = {
-  agentState: restoreAgentStateStatement,
-  runBody: restoreRunBodyStatement,
-  attempt: restoreAttemptStatement,
-  extractionAck: restoreExtractionAck,
-  transcriptSegment: restoreTranscriptSegmentStatement,
-  sessionArtifact: restoreSessionArtifactStatement,
+  agentState: { write: restoreAgentStateStatement },
+  runBody: { write: restoreRunBodyStatement },
+  attempt: { write: restoreAttemptStatement },
+  extractionAck: { write: restoreExtractionAck },
+  transcriptSegment: { write: restoreTranscriptSegmentStatement },
+  sessionArtifact: { write: restoreSessionArtifactStatement },
   // A transcript is pinned with its insert, to the scheme its group is admitted to over the whole artifact.
-  transcript: (row, decided) => restoredTranscript(row, restoredPin(row, decided.schemes)),
+  transcript: { write: (row, decided) => restoredTranscript(row, restoredPin(row, decided.schemes)) },
+  projectRemote: {
+    decide: (rows, schemaVersion) => ({ projectRemoteNames: carriedProjectRemoteNames(rows, schemaVersion) }),
+    write: (row, decided) => restoreProjectRemote(row, decided.projectRemoteNames),
+    heldCount: (db, rows, { projectRemoteNames }) => projectRemoteNames?.size
+      ? heldProjectRemoteCount(db, rows, projectRemoteNames) : undefined,
+  },
 } satisfies Record<OwnedRestorerName, OwnedRowRestorer>;
+
+function ownedRowRestorer(table: string): OwnedRowRestorer | undefined {
+  const write = EXPORT_APPLY.get(table)?.write;
+  return typeof write === 'object' ? OWNED_ROW_RESTORERS[write.owned] : undefined;
+}
 
 const transcriptIdentity = (project: unknown, id: unknown): string => JSON.stringify([project, id]);
 const retirementConflict = () => new BackupApplyError('run_retirements', 'the export marks a run that is still active or resumable on this server');
@@ -542,7 +557,6 @@ interface PreparedRestore {
   ordinal: WeakMap<Row, number>;
   /** Rows each table holds in the artifact, before any row is left out here. */
   artifactRows: Map<string, number>;
-  projectRemoteNames: ReadonlyMap<string, string>;
   admitted: ReturnType<typeof restoreRows>;
   ownership: Row | undefined;
   ownerAudit: Row | undefined;
@@ -651,9 +665,7 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   const sourceRevision = provenance.reduce((max, row) => Math.max(max,
     ...['revision','raw_revision','cutoff_revision'].map((key) => typeof row[key] === 'number' ? row[key] as number : 0)), 0);
   if (!Number.isSafeInteger(sourceRevision) || sourceRevision < 0) throw new BackupApplyError('raw_claims', 'invalid raw provenance revision');
-  const projectRemoteNames = carriedProjectRemoteNames(header.schemaVersion < NEXT_PROJECT_REMOTE_NAMES
-    ? byTable.get('project_remotes') ?? [] : []);
-  return { db, header, projectRemoteNames, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
+  return { db, header, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
     documents, documentContent, planned, provenance, sourceRevision, initial };
 }
 
@@ -779,6 +791,8 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
     parents: new Map(transcripts.map((row) => [transcriptIdentity(row.project_id, row.transcript_id), row])),
     schemes: new Map(cursor.schemes),
   };
+  for (const [table, rows] of byTable)
+    Object.assign(decided, ownedRowRestorer(table)?.decide?.(rows, prepared.header.schemaVersion));
   const pace = request.pace;
   const tableStore = pace === undefined ? db : boundWriteGuardStore(db, () => {
     const { id, revision } = pace.job();
@@ -936,8 +950,8 @@ async function heldByKeyAll(context: TablePassContext, table: string, rows: read
  * agrees, since another writer may take the id the artifact's row carries.
  */
 async function heldByKey(context: TablePassContext, table: string, rows: readonly Row[]): Promise<number> {
-  if (table === 'project_remotes' && context.prepared.projectRemoteNames.size > 0)
-    return heldProjectRemoteCount(context.db, rows, context.prepared.projectRemoteNames);
+  const ownedCount = ownedRowRestorer(table)?.heldCount?.(context.db, rows, context.decided);
+  if (ownedCount !== undefined) return ownedCount;
   let keys = context.keys.get(table);
   if (keys === undefined) {
     keys = table === 'archive_bundles' ? ['project_id', 'archive_key'] : await restoreTableKey(context.db, table);
@@ -1211,8 +1225,7 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
   const from = eligible.findIndex((row) => waiting.has(row));
   const rows = from === -1 ? [] : eligible;
   const ordered = EMPTY_ONLY_TABLES.has(table);
-  const write = EXPORT_APPLY.get(table)?.write;
-  const restoreOwned = typeof write === 'object' ? OWNED_ROW_RESTORERS[write.owned] : undefined;
+  const restoreOwned = ownedRowRestorer(table);
   if (ordered && (rows.some((row) => !Number.isSafeInteger(row.id)) || new Set(rows.map((row) => row.id)).size !== rows.length)) {
     throw new BackupApplyError(table, 'insertion-ordered rows require unique safe integer ids');
   }
@@ -1253,11 +1266,7 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
       if (table === 'deployment_ownership_audit') return restoreAuthorityReceipt(table, row, prepared.ownership);
       if (table === 'member_role_audit') return restoreAuthorityReceipt(table, row,
         prepared.byTable.get('members')?.find(member => member.id === row.member_id));
-      if (restoreOwned !== undefined) return restoreOwned(row, decided);
-      if (table === 'project_remotes' && typeof row.remote === 'string') {
-        const canonical = prepared.projectRemoteNames.get(row.remote);
-        if (canonical !== undefined) return restoreProjectRemote(row, row.remote, canonical);
-      }
+      if (restoreOwned !== undefined) return restoreOwned.write(row, decided);
       return ordered ? restoredOrderedRow(owner, row) : restoredRow(table, row);
     }));
     if (table === 'agent_runs') statements.push(...retirementMarks(prepared, chunk).flatMap(restoreRunRetirement));

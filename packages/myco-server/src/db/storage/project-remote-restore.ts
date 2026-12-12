@@ -1,13 +1,16 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, write, type BindValue } from '../index.js';
+import { restoredRow } from '../recovery/restore-inserts.js';
+import { NEXT_PROJECT_REMOTE_NAMES } from '../schema-vNEXT-project-remote-names.js';
 import { projectRemoteName } from './project-remote-name.js';
 
 type Row = Readonly<Record<string, unknown>>;
 
-/** One carried binding can take each canonical key. An explicit canonical binding in the artifact holds it first. */
-export function carriedProjectRemoteNames(rows: readonly Row[]): ReadonlyMap<string, string> {
-  const held = new Set(rows.map(row => row.remote));
+/** The first carried binding in storage order takes the canonical name when no row in the artifact already holds it. */
+export function carriedProjectRemoteNames(rows: readonly Row[], schemaVersion: number): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
+  if (!(schemaVersion < NEXT_PROJECT_REMOTE_NAMES)) return names;
+  const held = new Set(rows.map(row => row.remote));
   for (const row of rows) {
     if (typeof row.remote !== 'string') continue;
     const canonical = projectRemoteName(row.remote);
@@ -27,8 +30,13 @@ const restore = write<[original: string, canonical: string, project: BindValue, 
 });
 
 /** An additive restore keeps the original binding when the canonical name belongs to another Project. */
-export const restoreProjectRemote = (row: Row, original: string, canonical: string) =>
-  restore.bind(original, canonical, row.project_id as BindValue, row.first_seen_at as BindValue, (row.bound_by ?? null) as BindValue);
+export function restoreProjectRemote(row: Row, names: ReadonlyMap<string, string> | undefined) {
+  const original = row.remote;
+  if (typeof original !== 'string') return restoredRow('project_remotes', row);
+  const canonical = names?.get(original);
+  if (canonical === undefined) return restoredRow('project_remotes', row);
+  return restore.bind(original, canonical, row.project_id as BindValue, row.first_seen_at as BindValue, (row.bound_by ?? null) as BindValue);
+}
 
 const held = read<[remotes: string], { n: number }>({
   name: 'storage.restoredProjectRemotes',

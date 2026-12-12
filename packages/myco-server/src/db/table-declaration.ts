@@ -1,7 +1,7 @@
 import type { ProjectionName } from './projections/catchup.js';
 import type { SessionDeletionTable } from './table-declarations.js';
 
-export type OwnedRestorerName = 'agentState' | 'runBody' | 'attempt' | 'extractionAck' | 'transcriptSegment' | 'sessionArtifact' | 'transcript';
+export type OwnedRestorerName = 'agentState' | 'runBody' | 'attempt' | 'extractionAck' | 'transcriptSegment' | 'sessionArtifact' | 'transcript' | 'projectRemote';
 export type BeforeWriteName = 'tagsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions' | 'eventRawResources';
 export type RoundTripCaseName = never;
 
