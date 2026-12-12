@@ -32,7 +32,11 @@ import { readTaskBudgetHolds as readBudgetHolds } from '../db/runs/queue.js';
 import { BUDGET_WINDOW_MS } from '../core/budget-policy.js';
 import { enabledCapabilities, type ProjectCapability } from '../core/settings.js';
 import { capabilityOf } from '../core/worker-selection.js';
-import { PRE_CONDITIONS, scheduleFor, scheduleLeaves } from '../core/schedule-rules.js';
+import { scheduleFor, scheduleLeaves, type ScheduleLeaves } from '../core/schedule-rules.js';
+import { decideTask, LATER_WAKE_SKIPS, readScheduleFacts, type ScheduleSkip } from '../core/schedule-decision.js';
+import { repositoryWorkerAvailable } from '../core/fleet-execution.js';
+import { repositoryFailureStreaks } from '../db/runs/repository-failures.js';
+import { projectsLastActivity } from '../db/sessions/statistics.js';
 import { TASK_SCHEDULE } from '../core/jobs.js';
 import { ADVANCING_STAGES, type RecoveryProducerStatus } from '../core/recovery-producer.js';
 import { within } from '../core/recovery-inventory.js';
@@ -183,6 +187,19 @@ async function readQueued(env: ServerEnv, scope: WorkNowScope, fleet: readonly W
   }));
 }
 
+/** Why the scheduler leaves a code map unstarted, by its own skip; `own` keeps a standing reason to the Project's page. A skip not named here lists nothing. */
+function mapHold(skip: ScheduleSkip, every: string, leaves: Pick<ScheduleLeaves, 'activeWindowDays' | 'coldThresholdDays'>): { why: string; own: boolean } | null {
+  switch (skip) {
+    case 'precondition': return { own: true, why: `${every}, and only after new session material arrives. None has arrived since the last refresh.` };
+    case 'quiet': case 'cold': return { own: true, why: `${every}, and only in a project that is in use. No session has arrived here for more than ${plural(skip === 'quiet' ? leaves.activeWindowDays : leaves.coldThresholdDays, 'day')}.` };
+    case 'repository_missing': return { own: false, why: 'It needs this project’s repository. Connect one under Settings › Repositories.' };
+    case 'repository_unavailable': return { own: false, why: 'It needs GitHub access, which this server has not been given yet.' };
+    case 'repository_backoff': return { own: false, why: 'Its repository could not be read. It tries again at the time shown.' };
+    case 'worker_unavailable': return { own: false, why: QUEUE_REASON_WORDS.no_runner };
+    default: return null;
+  }
+}
+
 /** Per-Project schedules: an open curation group not yet running, and the code map's next refresh. */
 async function readScheduled(env: ServerEnv, projects: readonly string[], onePage: boolean, live: ReadonlySet<string>, now: number): Promise<{ waiting: NowWaiting[]; failingGroups: FailingGroup[] }> {
   const failingGroups: FailingGroup[] = [];
@@ -212,23 +229,35 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
       nextAt: started >= limit && oldest !== null ? oldest + BUDGET_WINDOW_MS : dueAt > now ? dueAt : null });
   });
   const mapSchedule = scheduleFor(MAP_TASK, TASK_SCHEDULE[MAP_TASK]!, leaves.overrides);
-  const condition = mapSchedule.preCondition === undefined ? undefined : PRE_CONDITIONS[mapSchedule.preCondition];
   const intervalMs = leaves.mapRefresh.intervalSeconds * 1000;
   const every = `It refreshes every ${plural(Math.max(1, Math.round(intervalMs / 3_600_000)), 'hour')}`;
-  const ready = await Promise.all(mapping.map((projectId) => condition === undefined ? true : condition({ db: env.db, projectId, now })));
-  mapping.forEach((projectId, i) => {
-    if (live.has(`${projectId}\u0000${MAP_TASK}`)) return;
-    const last = num((answers[curating.length * 3 + i]![0] as Record<string, unknown> | undefined)?.at);
-    if (!ready[i]) {
-      // A quiet project's map waits on nothing anyone can act on; only its own page says so.
-      if (onePage) waiting.push({ key: `map:${projectId}`, projectId, what: 'Code map', count: null, since: last, nextAt: null,
-        why: `${every}, and only after new session material arrives. None has arrived since the last refresh.` });
-      return;
+  const due = mapping.filter((projectId) => !live.has(`${projectId}\u0000${MAP_TASK}`));
+  if (due.length === 0) return { waiting, failingGroups };
+  // Each map is decided by the scheduler's own rule, so a row never promises a start the scheduler will not make. A
+  // Project out of use is decided before anything is read for it.
+  const activity = await projectsLastActivity(env.db, due);
+  let runner: Promise<boolean> | undefined;
+  const decide = (projectId: string, passOver?: ReadonlySet<ScheduleSkip>): Promise<ScheduleSkip | null> => decideTask(env, projectId, activity.get(projectId) ?? null, MAP_TASK,
+    mapSchedule, mapSchedule.runIn[0]!, leaves, now, undefined, () => runner ??= repositoryWorkerAvailable(env, MAP_TASK, now), passOver);
+  const rows = await Promise.all(due.map(async (projectId): Promise<NowWaiting | null> => {
+    const last = num((answers[curating.length * 3 + mapping.indexOf(projectId)]![0] as Record<string, unknown> | undefined)?.at);
+    const row = (why: string, nextAt: number | null): NowWaiting => ({ key: `map:${projectId}`, projectId, what: 'Code map', count: null, since: last, nextAt, why });
+    // The waits a later wake clears are passed over first, so what stands behind them is said while the interval runs.
+    const skip = await decide(projectId, LATER_WAKE_SKIPS);
+    if (skip !== null) {
+      const hold = mapHold(skip, every, leaves);
+      // A standing reason waits on nothing anyone can act on; only the Project's own page says it.
+      return hold === null || (hold.own && !onePage) ? null : row(hold.why, skip !== 'repository_backoff' ? null
+        : (await repositoryFailureStreaks(env.db, projectId)).find((failure) => failure.backoff)?.retryAt ?? null);
     }
     const dueAt = last === null ? now : last + intervalMs;
-    waiting.push({ key: `map:${projectId}`, projectId, what: 'Code map', count: null, since: last, nextAt: dueAt > now ? dueAt : null,
-      why: dueAt > now ? `${every}. New session material has arrived since the last refresh.` : 'Due now. It starts when the server next checks.' });
-  });
+    const waits = `${every}. New session material has arrived since the last refresh.`;
+    if (dueAt > now) return row(waits, dueAt);
+    const wake = await decide(projectId);
+    if (wake === null) return row('Due now. It starts when the server next checks.', null);
+    return row(wake === 'max_runs_per_day' ? `It has started ${plural(mapSchedule.maxRunsPerDay ?? 0, 'time')} in the last 24 hours, the most it starts in a day.` : waits, null);
+  }));
+  waiting.push(...rows.filter((item) => item !== null));
   return { waiting, failingGroups };
 }
 

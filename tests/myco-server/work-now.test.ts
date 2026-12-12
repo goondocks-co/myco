@@ -6,6 +6,7 @@ import { describe, expect, it } from 'bun:test';
 import { HELD_BY_WORDS } from '@goondocks/myco-shared/run-holds';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
+import { UNSIGNED_APP } from './helpers/github-app.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import worker from '@myco-server-worker/index.js';
 import { readWorkNow } from '@myco-server-worker/read/work-now.js';
@@ -157,11 +158,16 @@ describe('Myco’s work now', () => {
     expect(byWhat.get('Learn from sessions')).toMatchObject({ projectId: 'proj_1', count: 1, why: HELD_BY_WORDS.budget, since: NOW - HOUR });
     expect(byWhat.get('Title and summarize sessions')?.why).toBe('No recently seen runner can currently take this work.');
     expect(byWhat.get('Curation')).toMatchObject({ why: 'Paused: 2 of 2 new curation groups started in the last 24 hours. The next starts as the earliest leaves that window; a group that failed retries meanwhile.', nextAt: NOW - 5 * HOUR + 24 * HOUR });
-    expect(byWhat.get('Code map')).toMatchObject({ why: 'It refreshes every 6 hours, and only after new session material arrives. None has arrived since the last refresh.', nextAt: null });
+    expect(byWhat.get('Code map')).toMatchObject({ why: 'It refreshes every 6 hours, and only in a project that is in use. No session has arrived here for more than 14 days.', nextAt: null });
     expect((await h.read({ all: true })).waiting.filter((item) => item.what === 'Code map')).toEqual([]);
-    h.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', 's_new', 'm1', 'tok_1', ?, ?)`, [NOW - HOUR, NOW - HOUR]);
-    expect((await h.read({ all: true })).waiting.find((item) => item.what === 'Code map')).toMatchObject({
-      projectId: 'proj_1', why: 'It refreshes every 6 hours. New session material has arrived since the last refresh.', nextAt: NOW - 2 * HOUR + 6 * HOUR });
+    h.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, holds_content) VALUES ('proj_1', 's_new', 'm1', 'tok_1', ?, ?, 1)`, [NOW - HOUR, NOW - HOUR]);
+    const map = async () => (await h.read({ all: true })).waiting.find((item) => item.what === 'Code map');
+    expect(await map()).toMatchObject({ projectId: 'proj_1', why: 'It needs this project’s repository. Connect one under Settings › Repositories.', nextAt: null });
+    Object.assign(h.fixture.env, UNSIGNED_APP);
+    h.sqlite.run("INSERT INTO project_repositories(project_id,revision,url,branch,github_repository_id,github_installation_id,updated_at,updated_by) VALUES('proj_1','fixture','https://example.test/repo','main',1296269,41,1,'fixture')");
+    expect((await map())?.why).toBe('No recently seen runner can currently take this work.');
+    h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_seen_at,updated_at) VALUES('rn_mini',?1,?2,?3,?3)", [JSON.stringify([offeredHarness('claude-code')]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
+    expect(await map()).toMatchObject({ why: 'It refreshes every 6 hours. New session material has arrived since the last refresh.', nextAt: NOW - 2 * HOUR + 6 * HOUR });
     expect(byWhat.size).toBe(4);
   });
 

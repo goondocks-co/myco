@@ -34,6 +34,13 @@ import { admissionForTask, runTimeoutForTask } from './task-catalogue.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import { classify, emit } from '../telemetry.js';
 import { schedulerState } from './scheduler-state.js';
+import { CLOCK_ACTOR, decideTask as decide, LATER_WAKE_SKIPS, readScheduleFacts, type ScheduleFacts, type ScheduleSkip } from './schedule-decision.js';
+export { CLOCK_ACTOR, readScheduleFacts };
+
+/** The clock's decision: `schedule-decision.ts`'s rule, asking the fleet the dispatcher uses where the wake names no check of its own. */
+export const decideTask = (env: ServerEnv, projectId: string, lastReceivedAt: number | null, task: string, schedule: TaskSchedule, state: PowerState,
+  leaves: Parameters<typeof decide>[6], now: number, facts?: ScheduleFacts, workerAvailable = (name: string) => repositoryWorkerAvailable(env, name, now),
+  passOver?: ReadonlySet<ScheduleSkip>): Promise<ScheduleSkip | null> => decide(env, projectId, lastReceivedAt, task, schedule, state, leaves, now, facts, workerAvailable, passOver);
 import {
   ACCELERATORS,
   effectiveIntervalSeconds,
@@ -94,18 +101,7 @@ async function recordClockSkip(env: ServerEnv, projectId: string, task: string, 
 }
 
 /** Who a scheduled run is attributed to: the Deployment's own clock. */
-export const CLOCK_ACTOR = 'clock';
 /** Why the clock left a task alone this wake; a ceiling met is recorded on a run row, the rest are told. */
-type ScheduleSkip = 'disabled' | 'already_running' | 'not_yet' | 'not_in_state' | 'precondition' | 'max_runs_per_day' | 'reserved_runs_per_day' | 'capability_off' | 'cold' | 'quiet' | 'refused' | 'input_unchanged' | 'uninstructed' | 'repository_missing' | 'repository_unavailable' | 'worker_unavailable' | 'repository_backoff';
-
-/**
- * The skips that only wait for a later wake to take the task: its interval not yet passed, a run of it still in
- * flight, the day's runs used under a positive ceiling. Every other skip, and any added later, waits for a person.
- * `decideTask` passes over these when asked, so the gates behind them are still decided.
- */
-const LATER_WAKE_SKIPS: ReadonlySet<ScheduleSkip> = new Set<ScheduleSkip>(['not_yet', 'already_running', 'max_runs_per_day']);
-const NO_SKIPS: ReadonlySet<ScheduleSkip> = new Set();
-
 /**
  * Whether a later wake takes `task` in the Project by itself: scheduling is on, the schedule can dispatch at all (some
  * power state, a positive daily ceiling), and `decideTask` admits it once the `LATER_WAKE_SKIPS` waits are passed over.
@@ -121,94 +117,6 @@ export interface ScheduleReport {
   dispatched: number;
   /** Per-day ceilings met, each recorded as a skipped run. */
   skipped: number;
-}
-
-/**
- * What one wake's schedule reads of the Deployment's Projects before it decides anything: each Project's runs of each
- * scheduled task, and the capabilities those tasks are admitted by. It is read once for every Project, in one round
- * trip, so the clock's cost does not grow with the Projects it holds. A wake's own dispatches and skips change only
- * the Project and task it decided, which it decides once, so one read serves the whole wake.
- */
-interface ScheduleFacts {
-  runs: Map<string, TaskRunFacts>;
-  /** `taskFactsKey(projectId, capability)` for every capability a Project has turned on. */
-  capabilities: Set<string>;
-  repositoryFailures?: RepositoryFailureStreak[];
-}
-
-const NO_RUNS: TaskRunFacts = { live: false, lastEntryAt: null, entriesSince: 0 };
-
-/** The facts `decideTask` reads for `tasks`, for every Project or the one named. */
-export async function readScheduleFacts(
-  env: ServerEnv,
-  tasks: readonly string[],
-  now: number,
-  projectId?: string | readonly string[],
-): Promise<ScheduleFacts> {
-  if (tasks.length === 0) return { runs: new Map(), capabilities: new Set() };
-  const gated = [
-    ...new Set(
-      tasks.flatMap((task) => {
-        const gate = admissionForTask(task);
-        return gate?.kind === 'capability' ? [gate.capability as ProjectCapability] : [];
-      }),
-    ),
-  ];
-  const runs = taskRunFacts(tasks, now - DAY_MS, CLOCK_ACTOR, projectId);
-  const repositories = repositoryFailureRead(projectId);
-  const [runRows, capabilityRows, repositoryRows] = await readSet(env.db, runs.statement,
-    enabledCapabilitiesRead(gated, typeof projectId === 'string' ? projectId : undefined), repositories.statement);
-  return {
-    repositoryFailures: repositories.read(repositoryRows),
-    runs: runs.read(runRows),
-    capabilities: new Set(capabilityRows.map(({ projectId: held, capability }) => taskFactsKey(held, capability))),
-  };
-}
-
-/**
- * Decide one task for one Project at this wake. Answers the skip by name,
- * or null when the task should be dispatched. Reads schedule facts for this Project
- * where none are supplied, using the current declared schedule.
- */
-export async function decideTask(env: ServerEnv, projectId: string, lastReceivedAt: number | null, task: string, schedule: TaskSchedule, state: PowerState, leaves: Pick<ScheduleLeaves, 'activeWindowDays' | 'coldThresholdDays'>, now: number, facts?: ScheduleFacts, workerAvailable = (name: string) => repositoryWorkerAvailable(env, name, now), passOver: ReadonlySet<ScheduleSkip> = NO_SKIPS): Promise<ScheduleSkip | null> {
-  if (schedule.enabled === false) return 'disabled';
-  if (lastReceivedAt === null || now - lastReceivedAt > leaves.activeWindowDays * DAY_MS) return 'quiet';
-  if (schedule.runWhenCold !== true && now - lastReceivedAt > leaves.coldThresholdDays * DAY_MS) return 'cold';
-  const held = facts ?? await readScheduleFacts(env, [task], now, projectId);
-  const runs = held.runs.get(taskFactsKey(projectId, task)) ?? NO_RUNS;
-  const gate = admissionForTask(task);
-  if (gate?.kind === 'capability' && !held.capabilities.has(taskFactsKey(projectId, gate.capability))) return 'capability_off';
-  if (schedule.overlap === 'skip' && runs.live && !passOver.has('already_running')) return 'already_running';
-  if (REQUIRED_REPOSITORY_TASKS.includes(task) && held.repositoryFailures?.some(failure => failure.projectId === projectId && failure.backoff && now < failure.retryAt)) return 'repository_backoff';
-
-  const accelerator = schedule.accelerator === undefined ? undefined : declared(ACCELERATORS, schedule.accelerator.name);
-  const count = schedule.accelerator !== undefined && accelerator !== undefined
-    ? await accelerator({ db: env.db, projectId, limit: schedule.accelerator.thresholds.accelerated + 1 })
-    : null;
-  const intervalMs = effectiveIntervalSeconds(schedule.intervalSeconds, count, schedule.accelerator?.thresholds) * 1000;
-  const last = runs.lastEntryAt;
-  if (last !== null && now - last < intervalMs && !passOver.has('not_yet')) return 'not_yet';
-
-  if (!(schedule.runIn as readonly string[]).includes(state)) return 'not_in_state';
-  if (REQUIRED_REPOSITORY_TASKS.includes(task)) {
-    const readiness = await repositoryReady(env, { projectId });
-    if (readiness !== 'ready') return readiness === 'missing' ? 'repository_missing' : 'repository_unavailable';
-    if (!(await workerAvailable(task))) return 'worker_unavailable';
-  }
-  if (schedule.preCondition !== undefined) {
-    const check = declared(PRE_CONDITIONS, schedule.preCondition);
-    if (check === undefined || !(await check({ db: env.db, projectId, now }))) return 'precondition';
-  }
-  if (schedule.maxRunsPerDay !== undefined) {
-    const used = runs.entriesSince;
-    if (used >= schedule.maxRunsPerDay) return passOver.has('max_runs_per_day') ? null : 'max_runs_per_day';
-    const reserve = schedule.reservedRunsPerDay;
-    if (reserve !== undefined && used >= Math.max(0, schedule.maxRunsPerDay - reserve.count)) {
-      const check = declared(PRE_CONDITIONS, reserve.preCondition);
-      if (check === undefined || !(await check({ db: env.db, projectId, now }))) return 'reserved_runs_per_day';
-    }
-  }
-  return null;
 }
 
 /**

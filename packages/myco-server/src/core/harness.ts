@@ -12,7 +12,8 @@ import type { FallbackRetry } from './runs.js';
 import type { LoginEvidence } from './worker-selection.js';
 import { pullBudgetAdmission, pullCapacityAvailable } from './pulled-admission.js';
 import { recordPulledBudgetHold, clearPulledBudgetHolds } from '../db/runs/pulled-budget-hold.js';
-import { fleetExecution } from './fleet-execution.js';
+import { fleetExecution, repositoryWorkerAvailable } from './fleet-execution.js';
+export { repositoryWorkerAvailable };
 import { BUDGET_WORKER_TASKS } from './budget-policy.js';
 import {
   pulledStages,
@@ -870,12 +871,6 @@ async function recordProfileHolds(env: ServerEnv, worker: { principal: WorkerPri
     const { holder } = await fleetExecution(env, task, reports, settings, login);
     await recordTaskHolder(env.db, [task], holder==='worker'?['worker']:['worker','budget'], holder, true);
   }
-}
-
-/** Whether a recent eligible worker can execute this repository task with its required profile and capabilities. */
-export async function repositoryWorkerAvailable(env: ServerEnv, task: string, now: number): Promise<boolean> {
-  const [reports, settings] = await Promise.all([recentWorkerReports(env.db, now), claimSettings(env)]);
-  return (await fleetExecution(env, task, reports, settings)).selected !== null;
 }
 
 /**
