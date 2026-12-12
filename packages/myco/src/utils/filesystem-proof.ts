@@ -30,10 +30,12 @@ export function filesystemWitnesses(roots: readonly string[], files: readonly st
       throw error;
     }
   });
+  // A path component is witnessed by its identity, as `rootTopologyWitnesses` does: its modification time changes
+  // whenever a neighbour is created beside the repository (a shared temp or home folder), which replaces nothing.
   for (const root of physical) {
-    if (!paths.has(root)) paths.set(root, 'root');
+    paths.set(root, 'root');
     for (let parent = path.dirname(root); ; parent = path.dirname(parent)) {
-      paths.set(parent, 'ancestor');
+      paths.set(parent, 'root');
       if (path.dirname(parent) === parent) break;
     }
   }
