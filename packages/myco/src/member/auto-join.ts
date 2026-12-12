@@ -317,9 +317,10 @@ export function autoJoinIdentityIssues(mycoHome: string): Array<{ kind: 'opt-out
   }
   for (const membership of listDeploymentMembershipsResult(mycoHome).memberships) for (const key of Object.keys(machineAutoJoinLeaves(membership.serverUrl, mycoHome).connectRoots)) {
     const record = records.find(record => record.rootKey === key);
-    if (record !== undefined && rootKeyMatches(key, record.root, mycoHome)) continue;
-    issues.push({ kind: 'choice', key, root: record?.root,
-      message: `Saved Myco connection for ${record?.root ?? 'repository key ' + key} needs review on ${membership.serverUrl}. Run \`myco member join\` from the affected repository to choose its connection.` });
+    // A choice for a folder this machine holds no record of names nowhere a person can go; it joins nothing until a hook runs there.
+    if (record === undefined || rootKeyMatches(key, record.root, mycoHome)) continue;
+    issues.push({ kind: 'choice', key, root: record.root,
+      message: `Saved Myco connection for ${record.root} needs review on ${membership.serverUrl}. Run \`myco member join\` from that folder to choose its connection.` });
   }
   return [...new Map(issues.map(issue => [issue.kind + ':' + issue.key, issue])).values()];
 }
