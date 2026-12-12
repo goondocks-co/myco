@@ -163,12 +163,12 @@ it.skipIf(!caseAliases)('old-key opt-outs keep the strongest restriction across 
   expect(isLeft(key, mycoHome)).toBe(false);
 });
 
-it('an unattributed old opt-out stays local to its key and is preserved by another root clear', () => {
+it('an unattributed old opt-out stays local to its key and is preserved by another root clear; a dashboard connection for a folder this machine never recorded is not reported', () => {
   defaultWork();
   markLeft('e'.repeat(32), mycoHome, 1, { explicitJoinOnly: true });
-  const key = rootKeyFor(root, mycoHome);
-  clearLeft(key, mycoHome);
-  expect(isLeft(key, mycoHome)).toBe(false);
+  cacheMachineSettings('https://work.invalid', { leaves: { 'capture.connect_roots': { ['f'.repeat(32)]: '' } } }, mycoHome);
+  clearLeft(rootKeyFor(root, mycoHome), mycoHome);
+  expect(isLeft(rootKeyFor(root, mycoHome), mycoHome)).toBe(false);
   expect(isLeft('e'.repeat(32), mycoHome)).toBe(true);
   expect(autoJoinIdentityIssues(mycoHome).map(issue => issue.kind)).toEqual(['opt-out']);
 });
