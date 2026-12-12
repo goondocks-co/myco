@@ -55,8 +55,8 @@ describe('the Deployment names what it is configured to do', () => {
     const credential = await runnerCredential(r.db, 'build-box', NOW);
     await reportRunnerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_work', now: NOW });
     r.sqlite.run('UPDATE runner_contacts SET last_seen_at = ? WHERE runner_id = ?', ['invalid timestamp', credential.principal.runnerId]);
-    r.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_by, lease_expires_at)
-      VALUES ('run_bad_lease', 'proj_1', 'myco-agent', 'title-summary', 'running', ?, ?, ?, ?)`, [NOW, NOW, credential.tokenId, 1e20]);
+    r.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_runner_id, leased_runner_credential_id, lease_expires_at)
+      VALUES ('run_bad_lease', 'proj_1', 'myco-agent', 'title-summary', 'running', ?, ?, ?, ?, ?)`, [NOW, NOW, credential.principal.runnerId, credential.tokenId, 1e20]);
 
     const worker = (await deploymentDiagnostics(r.serverEnv, NOW)).workers?.fleet[0];
     expect(worker).toMatchObject({ lastSeenAt: null, recent: null, busy: { runId: 'run_bad_lease', leaseExpiresAt: null } });
@@ -149,7 +149,7 @@ describe('the Deployment names what it is configured to do', () => {
     // The column carries no constraint, so an older or damaged writer can leave any
     // string where a reason belongs. This is that row.
     r.sqlite.run(`UPDATE runner_contacts SET last_reason = ? WHERE runner_id = ?`,
-      ['refused: /Users/dev/.myco/secrets.env could not be read', credential.tokenId]);
+      ['refused: /Users/dev/.myco/secrets.env could not be read', credential.principal.runnerId]);
 
     const document = await deploymentDiagnostics(r.serverEnv, NOW);
     expect(document.workers?.fleet[0]).toMatchObject({ lastReason: null, unknownReason: 1 });
@@ -172,9 +172,9 @@ describe('the Deployment names what it is configured to do', () => {
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
     const credential = await runnerCredential(r.db, 'legacy-box', NOW);
     r.sqlite.run(
-      `INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_by, lease_expires_at)
-       VALUES ('run_held', 'proj_1', 'myco-agent', 'title-summary', 'running', ?, ?, ?, ?)`,
-      [NOW, NOW, credential.tokenId, NOW + 90_000],
+      `INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_runner_id, leased_runner_credential_id, lease_expires_at)
+       VALUES ('run_held', 'proj_1', 'myco-agent', 'title-summary', 'running', ?, ?, ?, ?, ?)`,
+      [NOW, NOW, credential.principal.runnerId, credential.tokenId, NOW + 90_000],
     );
     const document = await deploymentDiagnostics(r.serverEnv, NOW);
     expect(document.workers?.fleet[0]).toMatchObject({ lastReason: null, unknownReason: null, lastSeenAt: 0 });
@@ -222,9 +222,9 @@ describe('the Deployment names what it is configured to do', () => {
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
     const credential = await runnerCredential(r.db, 'build-box', NOW);
     r.sqlite.run(
-      `INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_by, lease_expires_at)
-       VALUES ('run_busy', 'proj_1', 'myco-agent', ?, 'running', ?, ?, ?, ?)`,
-      ['whatever the caller sent', NOW, NOW, credential.tokenId, NOW + 90_000],
+      `INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_runner_id, leased_runner_credential_id, lease_expires_at)
+       VALUES ('run_busy', 'proj_1', 'myco-agent', ?, 'running', ?, ?, ?, ?, ?)`,
+      ['whatever the caller sent', NOW, NOW, credential.principal.runnerId, credential.tokenId, NOW + 90_000],
     );
     const document = await deploymentDiagnostics(r.serverEnv, NOW);
     expect(document.workers?.fleet[0]?.busy).toMatchObject({ runId: 'run_busy', task: null, unknownTask: 1 });

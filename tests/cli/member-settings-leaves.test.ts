@@ -114,7 +114,7 @@ describe('the Deployment leaves a member is answered', () => {
       agents: () => ['claude-code', 'codex', 'opencode'],
       worker: {
         home: userHome, platform: 'darwin' as const, binaryPath: path.join(userHome, '.myco', 'bin', 'myco'),
-        detect: () => [], harnessDirs: () => [], ownDeploymentUrls: async () => [], admission: async () => 'admitted' as const,
+        detect: () => [], harnessDirs: () => [], ownDeploymentUrls: async () => [],
         lockDir: path.join(userHome, 'locks'), runner: platform.runner,
       },
     });

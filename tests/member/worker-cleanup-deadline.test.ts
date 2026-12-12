@@ -144,7 +144,7 @@ describe('worker attempt cleanup is bounded', () => {
         onIdle: async () => contacts > 1 ? 'restart' : undefined,
         fetchImpl: (async input => {
           const route = new URL(String(input)).pathname;
-          if (route === '/members/status') { contacts++; return Response.json({ persisted: true }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } }); }
+          if (route === '/runners/contact') { contacts++; return Response.json({ persisted: true }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } }); }
           if (route === '/worker/claim') return Response.json({ persisted: true, claimed: true, heartbeatMs: 25, leaseMs: 100,
             run: { id: 'hung', projectId: 'proj_1', task: 'title-summary', harness: PROFILE_STUB_HARNESS, profile: STUB_PROFILE,
               instruction: 'do it', instructions: null, runToken: 'fixture', credentialEnv: {}, timeoutSeconds: 60 } });

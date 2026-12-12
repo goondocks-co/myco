@@ -1,4 +1,5 @@
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
+import { issueMemberToken } from './helpers/member-token.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { REPOSITORY_CHECKOUT_CAPABILITY, MAX_REPOSITORY_HISTORY_DEPTH, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
@@ -63,9 +64,10 @@ describe('a worker preparing its claimed source', () => {
       const r = await rig();
       await r.claim();
       let now = r.now;
+      const replacement = await issueMemberToken(r.e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
       const prepare = withLeasedRun(async () => {
         if (fault === 'expired') now += WORKER_LEASE_MS + 1;
-        else r.e.sqlite.run(`UPDATE agent_runs SET dispatched_by=? WHERE id='run_seed'`, [r.other.tokenId]);
+        else r.e.sqlite.run(`UPDATE agent_runs SET dispatched_by=? WHERE id='run_seed'`, [replacement.tokenId]);
         return { credential: { username: 'x-access-token', token: 'never-delivered' } };
       });
       expect(await prepare(r.e.serverEnv, { worker: runnerWorker(r.owner.tokenId, 'm1'), clock: () => now }, { projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt() }))
@@ -161,7 +163,7 @@ describe('a worker preparing its claimed source', () => {
 describe('a worker reporting repository preparation failure', () => {
   const end = async (r: Awaited<ReturnType<typeof rig>>, body: Record<string, unknown>, token = r.owner.token) =>
     jsonBody(await worker.fetch(new Request('https://s/worker/end', {
-      method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed', status: 'failed', error: 'the worker failed while driving the run (repository_unprepared)', ...body }),
+      method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt(), status: 'failed', error: 'the worker failed while driving the run (repository_unprepared)', ...body }),
     }), r.e.env));
 
   it('persists a closed reason with sanitized summary under the lease and projects it to runs and work', async () => {

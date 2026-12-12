@@ -1,4 +1,5 @@
 import { abortable } from '@myco/utils/abortable.js';
+import { RUNNER_CONTACT_PATH } from './runner-routes.js';
 import { runnerRequest, RUNNER_REQUEST_TIMEOUT_MS, type LateResult } from './request.js';
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
 import { resolveMycoHome } from '@myco/paths/home.js';
@@ -19,8 +20,8 @@ import { WORKER_STEPS_FEATURE } from '@goondocks/myco-shared/worker-steps';
  *
  * A worker is a client of the Deployment's HTTP surface and nothing more, so a
  * worker inside the laptop server process and a worker on a machine of its own
- * run the same code against the same routes. It holds a member credential that
- * administers the Deployment; the harness child it starts holds a different
+ * run the same code against the same routes. The runner holds its own credential.
+ * The harness child it starts holds a different
  * credential entirely, scoped to its one run, and reaches only the MCP surface.
  *
  * The lease is what makes a worker's disappearance survivable. It is renewed on
@@ -92,9 +93,7 @@ export interface WorkerOptions {
   repositoryCacheRoot?: string;
   serverUrl: string;
   /**
-   * The member credential, or where to read it. A reader is asked before every
-   * request, so a worker left running follows a credential rotated underneath
-   * it; it answers null once the membership is gone.
+   * The runner credential, read afresh on every request when provided by a reader.
    */
   token: string | (() => string | null);
   /**
@@ -142,8 +141,6 @@ export interface WorkerOptions {
   keepAwake?: KeepAwake;
   /** Lists the models of the harnesses this worker offers, for a Deployment that stores them. Defaults to each manifest's listing (`models.ts`). */
   listModels?: ListModels;
-  /** The route of the compatibility read made before every claim. Defaults to the member status route. */
-  compatibilityPath?: string;
   /** The enrolled Deployment; a different authenticated contact refuses execution. */
   deploymentId?: string;
   onContact?: (body: Record<string, unknown>) => Promise<void>;
@@ -162,9 +159,6 @@ export interface WorkerOptions {
   /** What a harness probe reads of a credential file. Defaults to reading it. */
   detection?: DetectionMode;
 }
-
-/** The route a member worker's compatibility read goes to. */
-export const MEMBER_COMPATIBILITY_PATH = '/members/status';
 
 /** What a request needs of a worker: where, as whom, and when to give up. */
 type Requester = Pick<WorkerOptions, 'serverUrl' | 'token' | 'renew' | 'fetchImpl' | 'signal'>;
@@ -195,7 +189,7 @@ const credentialOf = (options: Requester): string | null =>
  * member classifier, so a protocol window, a dead credential and a refusal all
  * arrive here as themselves rather than as an unreadable body.
  */
-const NO_MEMBERSHIP: WorkerAnswer = { kind: 'refused', code: 'no_membership', detail: 'this machine no longer holds a membership of the Deployment' };
+const NO_RUNNER: WorkerAnswer = { kind: 'refused', code: 'no_runner', detail: 'this machine no longer holds a runner credential for the Deployment' };
 
 /** A request body already serialized, sent byte for byte as it is held. */
 class SerializedBody {
@@ -233,14 +227,14 @@ async function postWithin(options: Requester, path: string, body: unknown): Prom
   if (await options.renew?.(false, options.signal) === RUNNER_REMOVED_CODE) return RUNNER_REMOVAL;
   options.signal.throwIfAborted();
   const token = credentialOf(options);
-  if (token === null) return NO_MEMBERSHIP;
+  if (token === null) return NO_RUNNER;
   const answer = await postAs(options, token, path, body);
   if (answer.kind !== 'refused' || answer.code !== 'unauthorized') return answer;
   const next = await afterRefusal(options, token);
   switch (next.kind) {
     case 'present': return postAs(options, next.token, path, body);
     case 'final': return answer;
-    case 'gone': return NO_MEMBERSHIP;
+    case 'gone': return NO_RUNNER;
     case 'removed': return RUNNER_REMOVAL;
     default: return { kind: 'unreachable', detail: next.detail };
   }
@@ -863,7 +857,7 @@ function keepStepLog(options: WorkerOptions, run: ClaimedRun, stepLog: StepLog, 
 }
 
 /** The refusals that say this worker may not be answered at all, rather than that a page is refused. */
-const WORKER_REFUSALS: ReadonlySet<string> = new Set(['unauthorized', 'no_membership', 'protocol_version_unsupported', 'route_missing', 'malformed_answer']);
+const WORKER_REFUSALS: ReadonlySet<string> = new Set(['unauthorized', 'no_runner', 'protocol_version_unsupported', 'route_missing', 'malformed_answer']);
 
 /**
  * Deliver every step log waiting for this Deployment, oldest first, where it advertises that it stores them. A page
@@ -906,28 +900,13 @@ export interface WorkerOutcome {
   replaced?: true;
 }
 
-/** Whether the Deployment's worker routes admit this credential, or why not; `unknown` where it could not be asked. */
-export type WorkerAdmission = 'admitted' | 'not_admin' | 'unauthorized' | 'unknown';
-
-/**
- * Ask the Deployment whether it admits this credential as a worker, without
- * claiming anything. A lease renewal naming no run is admitted or refused by
- * the same rule as a claim, and changes nothing.
- */
-export async function probeWorkerAdmission(options: Requester): Promise<WorkerAdmission> {
-  const answer = await post(options, '/worker/lease', {});
-  if (answer.kind === 'answered') return 'admitted';
-  if (answer.kind === 'refused' && (answer.code === 'not_admin' || answer.code === 'unauthorized')) return answer.code;
-  return 'unknown';
-}
-
 /**
  * Claim runs until the caller stops the worker, or until one run has been
  * driven when `once` is set.
  *
  * A refusal ends the attachment and says why. There is nothing a worker can do
  * about a credential the Deployment does not hold, a protocol it does not
- * speak, or a membership that does not administer it — every later claim is
+ * speak, or a runner that no longer has authority — every later claim is
  * refused identically — so polling against one is an attached worker that drives
  * nothing and reports nothing. A Deployment it cannot reach is the opposite: the
  * worker keeps polling, and says once that it is failing and once that it is back.
@@ -1076,7 +1055,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
         if (!settling) { settling = true; options.log(`this machine woke ${Math.max(0, Math.round(awake / 1000))}s ago; claiming once it has been awake ${Math.round(settleMs / 1000)}s`); }
         const contactBody = options.contactBody;
         if (contactBody !== undefined) {
-          const contact = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, options.compatibilityPath ?? MEMBER_COMPATIBILITY_PATH, {
+          const contact = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, RUNNER_CONTACT_PATH, {
             ...contactBody(), arch: process.arch, availability: 'settling', readinessReason: 'Waiting to settle after waking.',
           }));
           if (contact.kind === 'refused') return { driven, refused: contact.code };
@@ -1091,7 +1070,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       let paused = false;
       let claimCompatible = false;
       {
-        const compatibility = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, options.compatibilityPath ?? MEMBER_COMPATIBILITY_PATH, options.contactBody === undefined ? {} : { ...options.contactBody(), arch: process.arch, availability: 'ready', readinessReason: 'Awake and checking for work.' }));
+        const compatibility = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, RUNNER_CONTACT_PATH, options.contactBody === undefined ? {} : { ...options.contactBody(), arch: process.arch, availability: 'ready', readinessReason: 'Awake and checking for work.' }));
         if (compatibility.kind === 'refused') {
           if (compatibility !== RUNNER_REMOVAL) options.log(`the Deployment refused the compatibility check: ${compatibility.code}${compatibility.detail === '' ? '' : ` — ${compatibility.detail}`}`);
           return { driven, refused: compatibility.code };

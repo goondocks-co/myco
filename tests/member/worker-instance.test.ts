@@ -16,8 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { holdWorkerInstance, unclassifiedWorkerHolders, workerHolder, workerLockDir, workerLockPath } from '@myco/runner/instance.js';
 import { deploymentKeyFor } from '@myco/member/registry.js';
-import { readWorkerRefusal } from '@myco/runner/refusal.js';
-import { attachOptions, endReplacedWorker, executableIdentity, sameProgram } from '@myco/cli/worker.js';
+import { executableIdentity, sameProgram } from '@myco/runner/program.js';
 import { programRuns } from '@myco/install/place-binary.js';
 import { installWorkerService, workerServiceUnit } from '@myco/runner/service.js';
 import { executionDeploymentUrls } from '@myco/cli/worker-service.js';
@@ -166,8 +165,7 @@ describe('a second worker for the same Deployment', () => {
     let claims = 0;
     const stopping = new AbortController();
     const result = await runWorker(options({
-      signal: stopping.signal, deploymentId: 'dep-expected', compatibilityPath: '/runners/contact',
-      fetchImpl: (async (input: RequestInfo | URL) => {
+      signal: stopping.signal, deploymentId: 'dep-expected', fetchImpl: (async (input: RequestInfo | URL) => {
         if (new URL(String(input)).pathname === '/runners/contact') return Response.json({ persisted: true, runner: { id: 'runner' } }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
         claims += 1; stopping.abort(); return idle();
       }) as typeof fetch,
@@ -203,7 +201,7 @@ describe('a second worker for the same Deployment', () => {
     expect(holdWorkerInstance(lockDir, [URL_]).held).toBe(true);
   });
 
-  it('an updated legacy worker and runner through different origins never claim together', async () => {
+  it('two runners through different origins never claim together', async () => {
     const a = new AbortController(), b = new AbortController();
     const claims = [0, 0];
     const logs: string[] = [];
@@ -212,11 +210,11 @@ describe('a second worker for the same Deployment', () => {
       claims[index]! += 1;
       return idle();
     }) as typeof fetch;
-    const first = runWorker(options({ signal: a.signal, compatibilityPath: '/runners/contact', fetchImpl: send(0) }));
+    const first = runWorker({ ...options({ signal: a.signal }), deploymentId: 'dep-shared', fetchImpl: send(0) });
     let second: Promise<unknown> | undefined;
     try {
       await until(() => claims[0]! > 0);
-      second = runWorker(options({ signal: b.signal, serverUrl: 'https://alias.example', deploymentId: 'dep-shared', compatibilityPath: '/runners/contact', fetchImpl: send(1), log: (line) => logs.push(line) }));
+      second = runWorker({ ...options({ signal: b.signal, serverUrl: 'https://alias.example', deploymentId: 'dep-shared', log: (line) => logs.push(line) }), fetchImpl: send(1) });
       await until(() => logs.some((line) => line.includes('another worker on this machine')) || claims[1]! > 0);
       expect(claims[1]).toBe(0);
       a.abort(); await first;
@@ -229,8 +227,7 @@ describe('a second worker for the same Deployment', () => {
     let claims = 0;
     const stopping = new AbortController();
     const result = await runWorker(options({
-      signal: stopping.signal, deploymentId: 'dep-expected', compatibilityPath: '/runners/contact',
-      fetchImpl: (async (input: RequestInfo | URL) => {
+      signal: stopping.signal, deploymentId: 'dep-expected', fetchImpl: (async (input: RequestInfo | URL) => {
         if (new URL(String(input)).pathname === '/runners/contact') return Response.json({ persisted: true, deploymentId: 'dep-other' }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
         claims += 1; return idle();
       }) as typeof fetch,
@@ -252,7 +249,7 @@ describe('a second worker for the same Deployment', () => {
 describe('the credential a worker presents', () => {
   const bearerOf = (init?: RequestInit): string => new Headers(init?.headers).get('authorization') ?? '';
 
-  it('is read from the membership before every request, so a rotation reaches a running worker', async () => {
+  it('is read from the runner record before every request, so a rotation reaches a running worker', async () => {
     let current = 'tok-one';
     const seen: string[] = [];
     const stopping = new AbortController();
@@ -301,10 +298,10 @@ describe('the credential a worker presents', () => {
     expect(outcome.refused).toBe('unauthorized');
   });
 
-  it('ends the attachment once the membership is gone', async () => {
+  it('ends the attachment once the runner credential is gone', async () => {
     const stopping = new AbortController();
     const outcome = await runWorker(options({ signal: stopping.signal, token: () => null }));
-    expect(outcome).toEqual({ driven: 0, refused: 'no_membership' });
+    expect(outcome).toEqual({ driven: 0, refused: 'no_runner' });
     stopping.abort();
   });
 });
@@ -356,19 +353,6 @@ describe('a worker whose program is replaced on disk', () => {
     expect(probed).toEqual(['partial', 'complete program']);
   });
 
-  it('an attached worker judges a replacement of its program by running it', () => {
-    if (process.platform === 'win32') return;
-    const program = path.join(scratch, 'myco');
-    fs.writeFileSync(program, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    const { stillCurrent } = attachOptions(URL_, path.join(scratch, 'home'), undefined, program);
-    const next = path.join(scratch, 'myco.next');
-    fs.writeFileSync(next, '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
-    fs.renameSync(next, program);
-    expect(stillCurrent!()).toBe(true);
-    fs.writeFileSync(next, '#!/bin/sh\n[ "$1" = --version ] && echo 2.0.0\n', { mode: 0o755 });
-    fs.renameSync(next, program);
-    expect(stillCurrent!()).toBe(false);
-  });
 
   it('a program the kernel will not run is judged by running it', () => {
     const program = path.join(scratch, 'myco');
@@ -377,39 +361,6 @@ describe('a worker whose program is replaced on disk', () => {
     fs.writeFileSync(program, '#!/bin/sh\n[ "$1" = --version ] && echo 1.0.0\n', { mode: 0o755 });
     expect(programRuns(program)).toEqual({ runs: true });
     expect(programRuns(path.join(scratch, 'absent')).runs).toBe(false);
-  });
-});
-
-describe('a replaced worker running as its macOS login service', () => {
-  const unitLabel = (): string => workerServiceUnit(URL_, path.join(scratch, 'member')).label;
-
-  it('asks the service to load its unit again and ends when that stops it', async () => {
-    const stopping = new AbortController();
-    const reloaded: string[] = [];
-    const ended = endReplacedWorker(URL_, path.join(scratch, 'member'), stopping.signal, {
-      platform: 'darwin', env: { XPC_SERVICE_NAME: unitLabel() }, home: scratch, waitMs: 60_000,
-      reload: (spec, replacing) => { reloaded.push(`${spec.unit.label} ${replacing}`); setTimeout(() => { stopping.abort(); }, 5); return true; },
-    });
-    expect(await ended).toBe(true);
-    // The helper is told which process it replaces, so it never takes this one for the reloaded unit.
-    expect(reloaded).toEqual([`${unitLabel()} ${process.pid}`]);
-  });
-
-  it('ends non-zero for its service to restart it when no reload stops it, it cannot ask for one, or it is not that service', async () => {
-    const member = path.join(scratch, 'member');
-    const signal = new AbortController().signal;
-    const asked: string[] = [];
-    const reload = (answer: boolean) => (spec: { unit: { label: string } }): boolean => { asked.push(spec.unit.label); return answer; };
-    expect(await endReplacedWorker(URL_, member, signal, { platform: 'darwin', env: { XPC_SERVICE_NAME: unitLabel() }, home: scratch, waitMs: 5, reload: reload(true) })).toBe(false);
-    expect(await endReplacedWorker(URL_, member, signal, { platform: 'darwin', env: { XPC_SERVICE_NAME: unitLabel() }, home: scratch, waitMs: 5, reload: reload(false) })).toBe(false);
-    expect(asked).toEqual([unitLabel(), unitLabel()]);
-    for (const deps of [
-      { platform: 'darwin' as const, env: {} },
-      { platform: 'darwin' as const, env: { XPC_SERVICE_NAME: 'co.goondocks.myco-worker.someone-else' } },
-      { platform: 'linux' as const, env: { XPC_SERVICE_NAME: unitLabel() } },
-    ]) {
-      expect(await endReplacedWorker(URL_, member, signal, { ...deps, home: scratch, waitMs: 5, reload: () => { throw new Error('no reload expected'); } })).toBe(false);
-    }
   });
 });
 
@@ -426,11 +377,6 @@ describe('where each worker takes its locks', () => {
     finally { if (native.held) native.release(); }
   });
 
-  it('a worker started from the CLI or a login service locks in this machine\'s lock directory', () => {
-    const attach = attachOptions(URL_, path.join(scratch, 'home'));
-    expect(attach.lockDir).toBe(workerLockDir());
-    expect(attach.lockDir).toBe(path.join(process.env.HOME ?? os.homedir(), '.myco', 'worker', 'locks'));
-  });
 });
 
 describe('a worker the Deployment will not have', () => {
@@ -441,7 +387,6 @@ describe('a worker the Deployment will not have', () => {
     try {
       const { run } = await import('@myco/cli/worker.js');
       expect(await run(['--server', URL_])).toBe(false);
-      expect(readWorkerRefusal(mycoHome, URL_)).toBeNull();
     } finally {
       if (saved === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = saved;
     }

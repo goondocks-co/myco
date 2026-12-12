@@ -1279,6 +1279,5 @@ Dashboard sessions carry the serving Deployment id as a signed audience. Missing
 
 Upgraded native servers serve their queue without an in-process agent executor. Owners explicitly enroll and install a runner on this machine or another to continue processing queued agent work. Startup, the server-host doctor and the dashboard make this choice visible. Existing standalone legacy services retain their membership and capture while the owner completes an explicit handover.
 
-The owner/admin-only `GET /api/workers/legacy` route is the declared legacy-inventory API contract. The dashboard reads the same fleet projection through `/api/status`, splitting its rows by credential class; it creates no second inventory. Members see only their own machines in that projection.
 
 Machine execution URL locks use one key per origin, including all path prefixes. `0.0.0.0`, `localhost`, IPv4 loopback and IPv6 loopback share a key; authenticated Deployment identity serializes other origins.

@@ -6,7 +6,6 @@ import { describe, expect, it } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { SUSPEND_SLACK_MS, WAKE_SETTLE_MAX_MS, WAKE_SETTLE_MS, watchWake } from '@myco/runner/wake.js';
 import { CAFFEINATE, keepAwakeWith, keepMachineAwake, type KeepAwakeDeps } from '@myco/runner/keep-awake.js';
-import { attachOptions } from '@myco/cli/worker.js';
 
 /** A wall clock a test moves by hand. */
 function wallClock(start = 1_800_000_000_000) {
@@ -152,24 +151,5 @@ describe('keeping the machine awake while a run is driven', () => {
     missing.children[0]!.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }));
     expect(() => { release(); }).not.toThrow();
     expect(missing.children[0]!.kills).toEqual([]);
-  });
-
-  it('is what `myco worker` holds while it drives', () => {
-    expect(attachOptions('https://deployment.example', '/fixture/myco-no-home').keepAwake).toBe(keepMachineAwake);
-  });
-});
-
-describe('what `myco worker` writes to its log', () => {
-  it('stamps each line with the ISO instant it was written', () => {
-    const printed: string[] = [];
-    const original = console.log;
-    console.log = (...args: unknown[]) => { printed.push(args.map(String).join(' ')); };
-    try {
-      attachOptions('https://deployment.example', '/fixture/myco-no-home').log('claimed run_1 (extract-curate) on claude-code, budget 900s');
-    } finally {
-      console.log = original;
-    }
-    expect(printed).toHaveLength(1);
-    expect(printed[0]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z worker: claimed run_1 \(extract-curate\) on claude-code, budget 900s$/);
   });
 });

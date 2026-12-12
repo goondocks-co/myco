@@ -216,9 +216,7 @@ describe('default-on task enforcement', () => {
       const wake = async (at: number) => {
         f.executed.length = 0;
         expect((await runScheduledTasks(f.serverEnv, 'sleep', at, 'https://s')).dispatched).toBe(0);
-        for (const table of ['worker_contacts', 'runner_contacts']) {
-          expect(f.executed.filter((sql) => sql.includes(`FROM ${table} w INDEXED BY`))).toHaveLength(1);
-        }
+        expect(f.executed.filter((sql) => sql.includes('FROM runner_contacts w INDEXED BY'))).toHaveLength(1);
       };
       const skips = () => events.filter((event) => event.kind === 'task_skipped' && event.task === MAP_TASK);
       await wake(NOW);

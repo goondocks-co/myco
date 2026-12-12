@@ -24,7 +24,7 @@ beforeEach(() => {
   deps = {
     mycoHome, home, platform: 'linux', binaryPath: path.join(mycoHome, 'bin', 'myco'), lockDir: path.join(scratch, 'locks'),
     detect: () => [{ id: 'claude-code', installed: true, authenticated: true }], harnessDirs: () => [], ownDeploymentUrls: async () => [],
-    admission: async () => 'admitted', runner: recordingPlatform().runner,
+    runner: recordingPlatform().runner,
   };
 });
 afterEach(() => { fs.rmSync(scratch, { recursive: true, force: true }); });
@@ -50,8 +50,8 @@ describe('the doctor worker service check', () => {
     const held = holdWorkerInstance(deps.lockDir!, ['https://myco.example']);
     try {
       const [serving] = await checkWorkerServices(scratch, deps);
-      expect(serving).toMatchObject({ status: 'ok' });
-      expect(serving!.detail).toContain('running at login');
+      expect(serving).toMatchObject({ status: 'warn' });
+      expect(serving!.detail).toContain('myco worker uninstall --server https://myco.example');
     } finally {
       if (held.held) held.release();
     }

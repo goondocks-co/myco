@@ -508,22 +508,6 @@ describe('explicit runner service opt-in', () => {
     expect(output.join('\n')).toContain(`owning MYCO_HOME='${otherHome}'`);
   });
 
-  it('unnamed compatibility install inventories stopped legacy units without restarting them', async () => {
-    for (const url of [SERVER, 'https://second.example']) {
-      installWorkerService({ ...deps(), serverUrl: url }, [], { runner: platform.runner });
-    }
-    platform.loaded.clear(); platform.running.clear(); platform.commands.length = 0;
-    expect(await worker(['install'], deps())).toBe(true);
-    expect(platform.running.size).toBe(0);
-    expect(platform.commands).toEqual([]);
-    expect(output.join('\n')).toContain('No service changed');
-    expect(await worker(['install', '--server', SERVER], deps())).toBe(true);
-    expect(platform.running.size).toBe(1);
-    output.length = 0;
-    expect(await worker(['uninstall', '--server', SERVER], deps())).toBe(true);
-    expect(output.join('\n')).toContain('Membership and capture are unchanged; nothing else to remove.');
-    expect(output.join('\n')).not.toContain('dashboard');
-  });
 
   for (const mode of ['member only', 'runner only', 'both']) {
     for (const os_ of ['darwin', 'linux'] as const) {
@@ -624,7 +608,9 @@ describe('explicit runner service opt-in', () => {
     expect(errors.join('\n')).toContain(LEGACY_WORKER_WORDS);
     expect(platform.commands.every((line) => line.startsWith('launchctl list'))).toBe(true);
     expect(fs.readFileSync(installed.unitFile, 'utf8')).toBe(before);
-    expect(await worker(['install', '--server', SERVER], deps())).toBe(true);
+    expect(await worker(['install', '--server', SERVER], deps())).toBe(false);
+    expect(await worker(['--server', SERVER], deps())).toBe(true);
+    expect(output.at(-1)).toBe(`This legacy worker is retired. Remove it with myco worker uninstall --server ${SERVER} and register a runner with myco runner register ${SERVER}.`);
     expect(fs.readFileSync(installed.unitFile, 'utf8')).toBe(before);
     expect(await worker(['uninstall', '--server', SERVER], deps())).toBe(true);
     expect(await run(['install', '--server', SERVER], deps())).toBe(true);
@@ -729,31 +715,7 @@ describe('explicit runner service opt-in', () => {
     expect(platform.running.has(unit.label)).toBe(true);
   });
 
-  it('worker aliases inventory and remove both classes in a mixed home', async () => {
-    await enroll();
-    await run(['install', '--server', SERVER], deps());
-    const legacyUrl = 'https://legacy.example';
-    installWorkerService({ ...deps(), serverUrl: legacyUrl }, [], { runner: platform.runner });
-    output.length = 0;
-    await worker(['status'], deps());
-    expect(output.join('\n')).toContain('registered runner mini');
-    expect(output.join('\n')).toContain(LEGACY_WORKER_WORDS);
-    expect(await worker(['uninstall'], deps())).toBe(true);
-    expect(platform.loaded.size).toBe(0);
-    expect(readRunnerRecord(SERVER, mycoHome)).not.toBeNull();
-  });
 
-  it('legacy aliases show a prepared runner on the same Deployment without interrupting active work', async () => {
-    await enroll();
-    installWorkerService({ ...deps(), serverUrl: SERVER }, [], { runner: platform.runner });
-    platform.commands.length = 0;
-    expect(await worker(['install', '--server', SERVER], deps())).toBe(true);
-    expect(platform.commands.some((line) => /launchctl (load|unload|remove)/.test(line))).toBe(false);
-    output.length = 0;
-    await worker(['status', '--server', SERVER], deps());
-    expect(output.join('\n')).toContain('registered runner mini');
-    expect(output.join('\n')).toContain('execution refused: legacy worker');
-  });
 
   it('verifies stopping a live executor even when its unit file is missing', async () => {
     await enroll();
@@ -766,14 +728,6 @@ describe('explicit runner service opt-in', () => {
     expect(platform.running.has(unit.label)).toBe(true);
   });
 
-  it('worker install restarts a retained legacy service without changing its unit', async () => {
-    const installed = installWorkerService({ ...deps(), serverUrl: SERVER }, [], { runner: platform.runner });
-    const before = fs.readFileSync(installed.unitFile, 'utf8');
-    platform.loaded.clear(); platform.running.clear();
-    expect(await worker(['install', '--server', SERVER], deps())).toBe(true);
-    expect(fs.readFileSync(installed.unitFile, 'utf8')).toBe(before);
-    expect(platform.running.size).toBe(1);
-  });
 
   it('reads only the selected home and refuses a membership in another home', async () => {
     await enroll();

@@ -631,7 +631,7 @@ const STEPS: readonly SetupStep[] = [
       const state = runner !== null && typeof runner === 'object' ? Reflect.get(runner, 'state') : undefined;
       if (state !== 'enabled') throw new Error(`Runner authority is ${typeof state === 'string' ? state : answer.class}; resume it on the dashboard’s Runners page, or use myco runner register ${chosen(ctx).url} --replace to request new access with explicit approval.`);
       const legacy = await legacyWorkerInventory(runnerDeps(ctx));
-      if (legacy.length > 0) throw new Error(`This machine runs Myco’s work the older way. Let it become idle (see the dashboard’s Runners page), then retire it:\n${legacy.join('\n')}\nRun myco setup again. No service was changed.`);
+      if (legacy.length > 0) throw new Error(`This machine has a retired executor. Remove it before installing a runner:\n${legacy.join('\n')}\nRun myco setup again. No service was changed.`);
     },
   },
   {

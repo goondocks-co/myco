@@ -165,7 +165,7 @@ describe('terminal device sign-in', () => {
         const platform = recordingPlatform();
         expect(await run([address, '--no-agents', '--root', home], { mycoHome: home, cwd: home, machineId: 'cli_device', hostname: () => 'CLI laptop', os: () => 'linux',
           worker: { mycoHome: home, home, platform: 'darwin', binaryPath: path.join(home, 'bin', 'myco'), runner: platform.runner,
-            detect: () => [{ id: 'codex', installed: true, authenticated: true }], admission: async () => 'admitted',
+            detect: () => [{ id: 'codex', installed: true, authenticated: true }],
             ownDeploymentUrls: async () => [], harnessDirs: () => [], lockDir: path.join(home, 'locks') },
           fetch: fetchImpl, sleep: async ms => { now += ms; }, clock: () => now, stdout: line => out.push(line), stderr: line => err.push(line), agents: () => { throw new Error('no-agents must skip installer'); } })).toBe(true);
         expect(readDeploymentMembership(serverUrl, home)?.memberId).toBe('mem_machine_2');

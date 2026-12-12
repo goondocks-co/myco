@@ -23,8 +23,7 @@ import { runWorker } from '@myco/runner/loop.js';
 import { deploymentScopedHeaders } from '@myco/member/constants.js';
 import type { RunEvent } from '@myco/runner/events.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { issueMemberToken } from '../myco-server/helpers/member-token.js';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { runnerCredential } from '../myco-server/helpers/worker-principal.js';
 import { expireLeases } from '@myco-server-worker/core/harness.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { harnessStoppedError } from '@goondocks/myco-shared/run-text';
@@ -309,8 +308,7 @@ async function wire(opts: { advertise?: boolean; lines?: readonly string[]; slow
     headers.set(FEATURES_HEADER, (headers.get(FEATURES_HEADER) ?? '').split(',').filter((feature) => feature !== WORKER_STEPS_FEATURE).join(','));
     return new Response(answer.body, { status: answer.status, headers });
   }) as unknown as typeof fetch;
-  await ensureMember(e.db, 'mem_admin', NOW, 'admin', 'mem_admin');
-  const token = (await issueMemberToken(e.db, { memberId: 'mem_admin', machineId: 'mem_admin' }, NOW)).token;
+  const token = (await runnerCredential(e.db, 'fixture-runner', NOW)).token;
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
   e.sqlite.run(
     `INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context, instruction)
@@ -390,7 +388,7 @@ describe('a step log on its way to the Deployment', () => {
   it('lands after the run closes under the attempt that observed it', async () => {
     const w = await wire();
     expect((await w.attach(true)).driven).toBe(1);
-    expect(w.sent.map((s) => s.path)).toEqual(['/members/status', '/worker/claim', '/worker/end', '/worker/steps']);
+    expect(w.sent.map((s) => s.path)).toEqual(['/runners/contact', '/worker/claim', '/worker/end', '/worker/steps']);
     expect(w.stored()).toEqual(STEPS);
     expect(w.outbox()).toEqual([]);
     const detail = await getRunDetail(w.e.db, { projectId: 'proj_1' }, 'run_steps', Date.now(), 'mem_admin');
@@ -522,7 +520,7 @@ describe('a step log on its way to the Deployment', () => {
   it('is never kept or sent to a Deployment that does not advertise step logs, whose run still closes', async () => {
     const w = await wire({ advertise: false });
     expect((await w.attach(true)).driven).toBe(1);
-    expect(w.sent.map((s) => s.path)).toEqual(['/members/status', '/worker/claim', '/worker/end']);
+    expect(w.sent.map((s) => s.path)).toEqual(['/runners/contact', '/worker/claim', '/worker/end']);
     expect(existsSync(w.stepRoot)).toBe(false);
     // A turn with no Myco call fails at the worker.
     expect(w.e.sqlite.query(`SELECT status, error FROM agent_runs WHERE id = 'run_steps'`).get()).toEqual({ status: 'failed', error: harnessStoppedError('error', { code: 'tools_unused' }) });
