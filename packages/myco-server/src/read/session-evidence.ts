@@ -6,9 +6,16 @@ const UNSEEN_TRANSCRIPT_EVIDENCE: TranscriptEvidence = {
   toolCalls: 'not_visible', failedTools: 'not_visible', mycoCalls: 'not_visible', filesEdited: 'not_visible', commits: 'member_report_required',
 };
 
-/** Transcript facts have declared coverage; file paths are observations and never a complete count of shell edits. */
+/**
+ * Transcript facts have declared coverage; file paths are observations and never a complete count of shell edits.
+ * Tool calls only an agent's hooks report are counted where the session holds any; a session that holds none was
+ * imported or ran without them, so its calls are unseen, never zero.
+ */
 export function sessionEvidence(agent: string | null, counts: Awaited<ReturnType<typeof documentCounters>>) {
-  const visibility = CAPTURE_RULE_BUNDLES.find(bundle => bundle.name === agent)?.transcriptEvidence ?? UNSEEN_TRANSCRIPT_EVIDENCE;
+  const declared = CAPTURE_RULE_BUNDLES.find(bundle => bundle.name === agent)?.transcriptEvidence ?? UNSEEN_TRANSCRIPT_EVIDENCE;
+  const reported = (counts?.toolCalls ?? 0) > 0 ? 'recorded' as const : 'not_visible' as const;
+  const seen = (kind: 'toolCalls' | 'failedTools' | 'mycoCalls') => declared[kind] === 'observed' ? reported : declared[kind];
+  const visibility = { ...declared, toolCalls: seen('toolCalls'), failedTools: seen('failedTools'), mycoCalls: seen('mycoCalls') };
   const visible = (kind: 'toolCalls' | 'failedTools' | 'mycoCalls') => visibility[kind] === 'not_visible' ? 0 : counts?.[kind] ?? 0;
   const toolCalls = visible('toolCalls');
   const toolsByName = visibility.toolCalls === 'recorded' ? counts?.toolsByName ?? [] : [];

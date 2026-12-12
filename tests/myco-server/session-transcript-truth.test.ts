@@ -17,7 +17,8 @@ import { envelope, memberPost, sqliteEnv, memoryBlobStore } from './helpers/fixt
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { launchParentSession } from '@myco/member/session-lineage.js';
-import { listSessionTurns } from '@myco-server-worker/read/document-catalog.js';
+import { documentCounters, listSessionTurns } from '@myco-server-worker/read/document-catalog.js';
+import { sessionEvidence } from '@myco-server-worker/read/session-evidence.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { documentTurnDetail } from '@myco-server-worker/content/session-turns.js';
 
@@ -177,7 +178,7 @@ test('plugin, Copilot, and Pi result shapes publish search and get on their orig
   } finally { fixture.sqlite.close(); }
 });
 
-test('Cursor transcript-only numbers distinguish unseen tools and edits from zero', async () => {
+test('Cursor numbers distinguish unseen tools and edits from zero, and count the tool calls its hooks reported', async () => {
   const fixture = sqliteEnv();
   try {
     const env = await captureDocumentTranscript(fixture.db, fixture.bucket, 'unseen-session', `tx_${'d'.repeat(32)}`,
@@ -189,6 +190,8 @@ test('Cursor transcript-only numbers distinguish unseen tools and edits from zer
     expect(await response.json()).toMatchObject({ filesEdited: 0, observedFilesEdited: 0, fileEdits: { state: 'not_visible' },
       counts: { toolCalls: 0, failedTools: 0, mycoCalls: 0 },
       visibility: { toolCalls: 'not_visible', failedTools: 'not_visible', mycoCalls: 'not_visible', filesEdited: 'not_visible' } });
+    const reported = { ...(await documentCounters(fixture.db, { projectId: 'proj_1' }, 'unseen-session'))!, toolCalls: 3, failedTools: 1 };
+    expect(sessionEvidence('cursor', reported)).toMatchObject({ toolCalls: 3, failedTools: 1, mycoCalls: 0, fileEdits: { state: 'not_visible' }, visibility: { toolCalls: 'recorded', failedTools: 'recorded', mycoCalls: 'recorded' } });
   } finally { fixture.sqlite.close(); }
 });
 

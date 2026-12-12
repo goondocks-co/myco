@@ -6,9 +6,9 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
     "name": "antigravity",
     "rules": [],
     "transcriptEvidence": {
-      "toolCalls": "not_visible",
-      "failedTools": "not_visible",
-      "mycoCalls": "not_visible",
+      "toolCalls": "observed",
+      "failedTools": "observed",
+      "mycoCalls": "observed",
       "filesEdited": "not_visible",
       "commits": "member_report_required"
     },
@@ -942,9 +942,9 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       }
     ],
     "transcriptEvidence": {
-      "toolCalls": "not_visible",
-      "failedTools": "not_visible",
-      "mycoCalls": "not_visible",
+      "toolCalls": "observed",
+      "failedTools": "observed",
+      "mycoCalls": "observed",
       "filesEdited": "not_visible",
       "commits": "member_report_required"
     },

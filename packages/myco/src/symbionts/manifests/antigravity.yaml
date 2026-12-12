@@ -21,9 +21,10 @@ hookInput:
   workspaceFromStdin: workspacePaths
 capture:
   transcriptEvidence:
-    toolCalls: not_visible
-    failedTools: not_visible
-    mycoCalls: not_visible
+    # Tool calls reach Myco through this agent's hooks, never its transcript.
+    toolCalls: observed
+    failedTools: observed
+    mycoCalls: observed
     filesEdited: not_visible
     commits: member_report_required
   # One brain dir per conversation, under whichever surface produced it.
