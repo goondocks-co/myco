@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -20,8 +20,8 @@ async function fixture(options: Parameters<typeof sqliteEnv>[0] = {}) {
   const f = sqliteEnv({ workerLogin: true, ...options });
   await ensureMember(f.db, HARNESS_MEMBER_ID, NOW, 'member');
   await ensureMember(f.db, 'mem_worker', NOW, 'admin');
-  const token = await issueMemberToken(f.db, { memberId: 'mem_worker', machineId: 'machine' }, NOW);
-  const principal = legacyWorker(token.tokenId, 'machine');
+  const token = await runnerCredential(f.db, 'machine', NOW);
+  const principal = runnerWorker(token.tokenId, 'machine');
   f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,?)", [NOW]);
   const queue = (id: string, task = 'extract-curate') => f.sqlite.run(
     `INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,instruction,dispatch_spec,run_context)

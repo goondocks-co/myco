@@ -1,3 +1,4 @@
+import { reportRunnerContact, runnerCredential } from './helpers/worker-principal.js';
 /**
  * What the Deployment's diagnostics document may say.
  *
@@ -13,7 +14,6 @@ import worker from '@myco-server-worker/index.js';
 import { deploymentDiagnostics, declaredWork } from '@myco-server-worker/core/diagnostics.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { recordWorkerContact } from '@myco-server-worker/core/worker-contacts.js';
 import { VECTOR_LOST_MS, VECTOR_REWRITE_LIMIT } from '@myco-server-worker/core/embedding/provider.js';
 import { sqliteEnv, memberHeaders } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
@@ -33,7 +33,7 @@ describe('the Deployment names what it is configured to do', () => {
     const r = await rig();
     const privateText = 'PRIVATE_TIMESTAMP_CONTENT';
     await ensureMember(r.db, 'mem_dates', NOW, 'admin', 'worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_dates', machineId: 'build-box' }, NOW);
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
     r.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at)
       VALUES ('run_bad_date', 'proj_1', 'myco-agent', 'title-summary', 'queued', ?)`, [privateText]);
     r.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,holds_content)
@@ -52,9 +52,9 @@ describe('the Deployment names what it is configured to do', () => {
   it('keeps invalid worker timestamps and their derived recency unknown', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_dates', NOW, 'admin', 'worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_dates', machineId: 'build-box' }, NOW);
-    await recordWorkerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_work', now: NOW });
-    r.sqlite.run('UPDATE worker_contacts SET last_seen_at = ? WHERE credential_id = ?', ['invalid timestamp', credential.tokenId]);
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
+    await reportRunnerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_work', now: NOW });
+    r.sqlite.run('UPDATE runner_contacts SET last_seen_at = ? WHERE runner_id = ?', ['invalid timestamp', credential.principal.runnerId]);
     r.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_by, lease_expires_at)
       VALUES ('run_bad_lease', 'proj_1', 'myco-agent', 'title-summary', 'running', ?, ?, ?, ?)`, [NOW, NOW, credential.tokenId, 1e20]);
 
@@ -65,8 +65,8 @@ describe('the Deployment names what it is configured to do', () => {
   it('serves its schema, capabilities, workers, queue and projects to an owner', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_w1', machineId: 'build-box' }, NOW);
-    await recordWorkerContact(r.db, {
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
+    await reportRunnerContact(r.db, {
       credentialId: credential.tokenId, machineId: 'build-box',
       offers: [{ id: 'codex', authenticated: false }], capabilities: ['repository-checkout'], reason: 'no_harness', now: NOW,
     });
@@ -134,7 +134,7 @@ describe('the Deployment names what it is configured to do', () => {
   it('labels a nonempty backlog as a transcript count', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_backlog', NOW, 'member', 'backlog member');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_backlog', machineId: 'machine' }, NOW);
+    const credential = await runnerCredential(r.db, 'machine', NOW);
     r.sqlite.run(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,size,first_received_at,last_received_at,token_id)
       VALUES ('proj_1','tx_pending','session_pending','machine',2048,?,?,?)`, [NOW, NOW, credential.tokenId]);
     const document = await deploymentDiagnostics(r.serverEnv, NOW);
@@ -144,11 +144,11 @@ describe('the Deployment names what it is configured to do', () => {
   it('counts a stored claim reason outside the vocabulary rather than carrying its text', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_w1', machineId: 'build-box' }, NOW);
-    await recordWorkerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_work', now: NOW });
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
+    await reportRunnerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_work', now: NOW });
     // The column carries no constraint, so an older or damaged writer can leave any
     // string where a reason belongs. This is that row.
-    r.sqlite.run(`UPDATE worker_contacts SET last_reason = ? WHERE credential_id = ?`,
+    r.sqlite.run(`UPDATE runner_contacts SET last_reason = ? WHERE runner_id = ?`,
       ['refused: /Users/dev/.myco/secrets.env could not be read', credential.tokenId]);
 
     const document = await deploymentDiagnostics(r.serverEnv, NOW);
@@ -160,8 +160,8 @@ describe('the Deployment names what it is configured to do', () => {
   it('carries a known reason and counts none unknown', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_w1', machineId: 'build-box' }, NOW);
-    await recordWorkerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_harness', now: NOW });
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
+    await reportRunnerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_harness', now: NOW });
 
     const document = await deploymentDiagnostics(r.serverEnv, NOW);
     expect(document.workers?.fleet[0]).toMatchObject({ lastReason: 'no_harness', unknownReason: 0 });
@@ -170,7 +170,7 @@ describe('the Deployment names what it is configured to do', () => {
   it('records no reason for a lease holder that has never reported one', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_w1', machineId: 'legacy-box' }, NOW);
+    const credential = await runnerCredential(r.db, 'legacy-box', NOW);
     r.sqlite.run(
       `INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_by, lease_expires_at)
        VALUES ('run_held', 'proj_1', 'myco-agent', 'title-summary', 'running', ?, ?, ?, ?)`,
@@ -220,7 +220,7 @@ describe('the Deployment names what it is configured to do', () => {
   it('names no task for a held run whose stored task the catalogue does not retain', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_w1', machineId: 'build-box' }, NOW);
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
     r.sqlite.run(
       `INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at, started_at, leased_by, lease_expires_at)
        VALUES ('run_busy', 'proj_1', 'myco-agent', ?, 'running', ?, ?, ?, ?)`,
@@ -234,8 +234,8 @@ describe('the Deployment names what it is configured to do', () => {
   it('carries only the fields it declares for a worker, so a producer growing one does not widen the document', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_w1', machineId: 'build-box' }, NOW);
-    await recordWorkerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_work', now: NOW });
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
+    await reportRunnerContact(r.db, { credentialId: credential.tokenId, machineId: 'build-box', offers: [], capabilities: [], reason: 'no_work', now: NOW });
     const document = await deploymentDiagnostics(r.serverEnv, NOW);
     expect(Object.keys(document.workers!.fleet[0]!).sort())
       .toEqual(['busy', 'capabilities', 'credentialId', 'eligible', 'lastReason', 'lastSeenAt', 'machineId', 'offers', 'recent', 'unknownCapabilities', 'unknownOffers', 'unknownReason']);
@@ -244,9 +244,9 @@ describe('the Deployment names what it is configured to do', () => {
   it('carries no capability name it does not know, so a worker cannot place its own text in the document', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_w1', machineId: 'build-box' }, NOW);
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
     // A worker reports whatever it likes; the endpoint stores every string it is given.
-    await recordWorkerContact(r.db, {
+    await reportRunnerContact(r.db, {
       credentialId: credential.tokenId, machineId: 'build-box', offers: [],
       capabilities: ['repository-checkout', 'mt_thisisaverysecrettokenvalue', 'whatever-it-calls-itself'],
       reason: 'no_work', now: NOW,
@@ -271,8 +271,8 @@ describe('the Deployment names what it is configured to do', () => {
   it('counts unknown worker offers without exporting their supplied identifiers', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_w1', NOW, 'admin', 'a worker');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_w1', machineId: 'build-box' }, NOW);
-    await recordWorkerContact(r.db, {
+    const credential = await runnerCredential(r.db, 'build-box', NOW);
+    await reportRunnerContact(r.db, {
       credentialId: credential.tokenId, machineId: 'build-box', capabilities: [], reason: 'no_work', now: NOW,
       offers: [{ id: 'codex', authenticated: true }, { id: 'sk_synthetic_private_value', authenticated: false }],
     });
@@ -286,7 +286,7 @@ describe('a store the handler could not question is not an empty Deployment', ()
   it('preserves the schema version when a later diagnostic query fails', async () => {
     const r = await rig();
     r.sqlite.run("UPDATE schema_meta SET value = '43' WHERE key = 'version'");
-    r.sqlite.run('DROP TABLE worker_contacts');
+    r.sqlite.run('DROP TABLE runner_contacts');
     const document = await deploymentDiagnostics(r.serverEnv, NOW);
     expect(document.store).toBe('unavailable');
     expect(document.schema).toMatchObject({ found: 43, matches: false });
@@ -328,7 +328,7 @@ describe('the document is an owner surface', () => {
 
   it('downloads an unavailable-store document when a diagnostic query fails after admission', async () => {
     const r = await rig();
-    r.sqlite.run('DROP TABLE worker_contacts');
+    r.sqlite.run('DROP TABLE runner_contacts');
     const res = await worker.fetch(await asOwner(r.db, '/api/diagnostics'), r.env);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-disposition')).toContain('attachment; filename="myco-diagnostics-');
@@ -351,7 +351,7 @@ describe('the document is an owner surface', () => {
   it('is refused to a member credential, which is not the owner path', async () => {
     const r = await rig();
     await ensureMember(r.db, 'mem_m1', NOW, 'member', 'a member');
-    const credential = await issueMemberToken(r.db, { memberId: 'mem_m1', machineId: 'laptop' }, NOW);
+    const credential = await runnerCredential(r.db, 'laptop', NOW);
     const res = await worker.fetch(new Request('https://s/api/diagnostics', { headers: memberHeaders(credential.token) }), r.env);
     expect(res.status).not.toBe(200);
   });

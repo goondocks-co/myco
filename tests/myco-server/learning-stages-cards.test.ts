@@ -1,7 +1,6 @@
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { afterAll, beforeAll, expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { ensureAgent } from '@myco-server-worker/db/runs/state.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { learningHolds } from '@myco-server-worker/db/learning/hold.js';
@@ -33,7 +32,7 @@ import { AGENT_LINE_MAX_CHARS } from '@myco-server-worker/core/injection.js';
 import { CARD_REPORT_ACTION, EXTRACTION_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import { cardsWrittenBy } from '@myco-server-worker/core/run-postconditions.js';
@@ -188,7 +187,7 @@ it('pulls cards, then learning, at claim within the budget, and the learned spor
     await db.prepare(`INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,1)`).run();
     await completeBudgetMigration(db, NOW);
     await ensureMember(db, 'mem_worker', NOW, 'admin');
-    const principal = legacyWorker((await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, NOW)).tokenId, 'm1');
+    const principal = runnerWorker((await runnerCredential(db, 'm1', NOW)).tokenId, 'm1');
     const poll = (now: number) => claimNextRun(env, { principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now });
     const call = async (token: string, name: string, input: Record<string, unknown>) => {
       const res = await worker.fetch(new Request('https://myco.test/mcp', { method: 'POST', headers: memberHeaders(token, { [PROJECT_HEADER]: 'project' }),

@@ -5,7 +5,6 @@ import { storedQueueHold } from './queue.js';
 import { CREDENTIAL_INSERT_SQL } from './claim-companions.js';
 import { observedRevisionPredicate } from '../settings/leaves.js';
 import type { ClaimForm, WorkerClaim } from '../../core/worker-claim.js';
-import { leaseOwnerColumns } from '../../core/worker-lease.js';
 import { liveCountSql, RUN_ADMISSION_READY_SQL } from './live.js';
 import { resolvedConcurrency, type DispatchLimits } from '../../core/limits.js';
 
@@ -292,7 +291,6 @@ export function workerClaimAdmission(candidate: ClaimCandidate, admission: Write
 }
 
 function runnerClaimGate(worker: WorkerPrincipal, now: number): { sql: string; params: unknown[] } {
-  if (worker.kind === 'member') return { sql: '1', params: [] };
   return {
     sql: `EXISTS (SELECT 1 FROM runners claimant WHERE claimant.id = ? AND claimant.state = 'enabled')
       AND NOT EXISTS (SELECT 1 FROM agent_runs held INDEXED BY idx_agent_runs_runner_lease
@@ -466,29 +464,29 @@ const budgetVariants = ['none','inactive','active','observed'] as const;
 const dummyCandidate: ClaimCandidate = { projectId:'',id:'',task:'',instruction:null,dispatchSpec:null };
 const dummyPull: PulledCandidate = { ...dummyCandidate,subject:'',input:{instruction:'',inputHash:'',counts:{}},assertions:[] };
 const claimDefinitions = Object.fromEntries(budgetVariants.flatMap(budgetKind => [false,true].flatMap(pulled =>
-  [false,true].flatMap(runner => [false,true].flatMap(quiet => [false,true].map(settings => {
+  [false,true].flatMap(quiet => [false,true].map(settings => {
     const admission: WriteAdmission = {limits:NO_LIMITS,now:0,
       ...(budgetKind === 'none' ? {} : {budget:{active:budgetKind!=='inactive',estimate:0,profileJson:'',...(budgetKind==='observed'?{stateKey:''}:{})}}),
       ...(settings ? {settingsGuard:{}} : {})};
     const selection = pulled ? pulledClaimPredicate(dummyPull,admission) : workerClaimPredicate(dummyCandidate,admission);
-    const gate = runnerClaimGate(runner ? {kind:'runner',runnerId:'',credentialId:'',machineId:null} : {kind:'member',tokenId:'',machineId:''},0);
+    const gate = runnerClaimGate({kind:'runner',runnerId:'',credentialId:'',machineId:null},0);
     const authority = `(${selection.sql}) AND (${quiet ? quietSql : '1'}) AND (${gate.sql})`;
-    const name = `${pulled ? 'pulled' : 'queued'}${budgetKind}${runner ? 'Runner' : 'Member'}${quiet ? 'Quiet' : 'Any'}${settings ? 'Observed' : 'Current'}`;
+    const name = `${pulled ? 'pulled' : 'queued'}${budgetKind}Runner${quiet ? 'Quiet' : 'Any'}${settings ? 'Observed' : 'Current'}`;
     return [name,{guard:assertion<readonly unknown[]>({name:`runs.${name}Admission`,refusal:CLAIM_SELECTION_REFUSED,when:authority}),credential:write<readonly unknown[]>({name:`runs.${name}Credential`,sql:CREDENTIAL_INSERT_SQL+` AND ${authority} RETURNING id`}),run:write<readonly unknown[],ClaimedRunRow>({name:`runs.${name}`,sql: pulled ?
       `INSERT INTO agent_runs (project_id, id, agent_id, task, status, origin, subject, dispatch_spec, started_at, dispatched_by,
-        leased_by,leased_runner_id,leased_runner_credential_id,lease_expires_at,harness,reasoning_level,model,execution_overrides,
+        leased_runner_id,leased_runner_credential_id,lease_expires_at,harness,reasoning_level,model,execution_overrides,
         runner_secret_slot,runner_secret_generation,runner_payer,runner_fallback_reason,runner_fallback_allowed)
-      SELECT ?,?,'myco-agent',?,'running','automatic',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${authority}
+      SELECT ?,?,'myco-agent',?,'running','automatic',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${authority}
       RETURNING project_id AS projectId,id,task,instruction,run_context AS runContext,dry_run AS dryRun` :
       `UPDATE agent_runs
-        SET status = 'running', started_at = ?, dispatched_by = ?, leased_by = ?, leased_runner_id = ?, leased_runner_credential_id = ?,
+        SET status = 'running', started_at = ?, dispatched_by = ?, leased_by = NULL, leased_runner_id = ?, leased_runner_credential_id = ?,
         lease_expires_at=?,harness=?,waited_for=held_by,held_by=NULL,last_renewed_at=NULL,reasoning_level=?,model=?,execution_overrides=?,
         runner_secret_slot=?,runner_secret_generation=?,runner_secret_outcome=NULL,runner_payer=?,runner_fallback_reason=?,runner_fallback_allowed=?,subject=COALESCE(?,subject)
       WHERE project_id=? AND id=? AND ${authority}
         AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM agent_runs flight INDEXED BY idx_agent_runs_task_live
           WHERE flight.task=agent_runs.task AND flight.${IN_FLIGHT_RUN_STATUSES} AND flight.subject=? AND flight.id!=agent_runs.id))
       RETURNING project_id AS projectId,id,task,instruction,run_context AS runContext,dry_run AS dryRun`})}];
-  }))))));
+  })))));
 
 function claimBinding(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmission) {
   const candidate = form.kind === 'queued' ? form.candidate : form.pull;
@@ -496,21 +494,21 @@ function claimBinding(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmis
   const quiet = quietSession(claim.input), gate = runnerClaimGate(claim.worker,claim.now);
   const budget = admission.budget;
   const budgetKind = budget === undefined ? 'none' : !budget.active ? 'inactive' : budget.stateKey === undefined ? 'active' : 'observed';
-  const name = `${form.kind}${budgetKind}${claim.worker.kind === 'runner' ? 'Runner' : 'Member'}${quiet === null ? 'Any' : 'Quiet'}${admission.settingsGuard === undefined ? 'Current' : 'Observed'}`;
+  const name = `${form.kind}${budgetKind}Runner${quiet === null ? 'Any' : 'Quiet'}${admission.settingsGuard === undefined ? 'Current' : 'Observed'}`;
   return {definition:claimDefinitions[name]!,candidate,
     authority:[...selection.params,...(quiet === null ? [] : [candidate.projectId,quiet,claim.now]),...gate.params]};
 }
 
 /** Select a declared claim variant; only observed values enter its bindings. */
 export function workerClaimWrite(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmission, dispatchedBy: string): Bound<ClaimedRunRow,'write'> {
-  const {definition,candidate,authority}=claimBinding(form,claim,admission), owner=leaseOwnerColumns(claim.worker);
+  const {definition,candidate,authority}=claimBinding(form,claim,admission);
   const profile = [claim.profile.tier,claim.profile.model,JSON.stringify({requested:claim.profile,harness:claim.harness})];
   const key = [claim.storedKey?.slot ?? null, claim.storedKey?.generation ?? null, claim.login?.payer ?? null, claim.login?.fallbackReason ?? null, claim.login?.allowFallback === true ? 1 : 0];
   const subject = claim.input?.subject ?? null;
   return definition.run.bind(...(form.kind === 'pulled'
     ? [candidate.projectId,candidate.id,candidate.task,form.pull.subject,JSON.stringify({ actor: 'deployment', pulledKey: form.pull.key }),claim.now,dispatchedBy,
-      owner.leasedBy,owner.runnerId,owner.runnerCredentialId,claim.leaseExpiresAt,claim.harness,...profile,...key,...authority]
-    : [claim.now,dispatchedBy,owner.leasedBy,owner.runnerId,owner.runnerCredentialId,claim.leaseExpiresAt,claim.harness,...profile,...key,
+      claim.worker.runnerId,claim.worker.credentialId,claim.leaseExpiresAt,claim.harness,...profile,...key,...authority]
+    : [claim.now,dispatchedBy,claim.worker.runnerId,claim.worker.credentialId,claim.leaseExpiresAt,claim.harness,...profile,...key,
       subject,candidate.projectId,candidate.id,...authority,subject,subject]));
 }
 export function workerCredentialGate(form: ClaimForm, claim: WorkerClaim, admission: WriteAdmission) {
@@ -520,11 +518,6 @@ export function workerCredentialGate(form: ClaimForm, claim: WorkerClaim, admiss
 const claimRunnerAuthority = assertion<[string, string]>({ name: 'runs.claimRunnerAuthority', sql:
   `SELECT CASE WHEN EXISTS(SELECT 1 FROM runner_credentials c WHERE c.id=? AND c.runner_id=?
     AND ${runnerCredentialAuthority('c', SQL_NOW_MS)}) THEN 1 ELSE json_extract('[]','${RUNNER_WRITE_REFUSED}') END` });
-
-/** A member's worker claims only while its own credential and member hold: a claim has no lease yet for a first-use rotation to carry. */
-const claimMemberAuthority = assertion<[token: string, now: number]>({ name: 'runs.claimMemberAuthority', refusal: CLAIM_SELECTION_REFUSED,
-  when: `EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id=c.member_id
-    WHERE c.id=?1 AND c.revoked_at IS NULL AND c.expires_at>?2 AND m.revoked_at IS NULL)` });
 
 const admitPayerChoice = assertion<[runnerId: string, agentPath: string, choice: string]>({
   name: 'runs.admitFallbackPayer', refusal: CLAIM_SELECTION_REFUSED, when: `EXISTS (SELECT 1 FROM runners WHERE id=?1
@@ -537,10 +530,10 @@ export function workerClaimAssertions(form: ClaimForm, claim: WorkerClaim, admis
   const session = quietSession(claim.input);
   const candidate = form.kind === 'queued' ? form.candidate : form.pull;
   return [
-    ...(claim.worker.kind !== 'runner' || claim.login?.observedChoice === undefined ? [] : [
+    ...(claim.login?.observedChoice === undefined ? [] : [
       admitPayerChoice.bind(claim.worker.runnerId, `$."${claim.harness}"`, claim.login.observedChoice),
     ]),
-    claim.worker.kind === 'runner' ? claimRunnerAuthority.bind(claim.worker.credentialId, claim.worker.runnerId) : claimMemberAuthority.bind(claim.worker.tokenId, claim.now),
+    claimRunnerAuthority.bind(claim.worker.credentialId, claim.worker.runnerId),
     runInputSessionAvailable(candidate.projectId, candidate.task, JSON.stringify(claim.input?.context ?? {}), form.kind === 'queued' ? form.candidate.dispatchSpec : null),
     definition.guard.bind(...authority),
     ...(session === null ? [] : [claim.input?.context?.assignment && (claim.input.context.assignment as { kind: string }).kind === 'cards'

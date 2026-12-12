@@ -193,7 +193,8 @@ const unsupportedProtocol = () =>
   Response.json({ error: 'protocol_version_unsupported', server_protocol: SERVER_PROTOCOL, min_compat_member_protocol: MIN_COMPAT_MEMBER_PROTOCOL }, { status: 409 });
 const NO_MACHINE_IDENTITY = 'token has no machine identity';
 const NO_PROJECT = 'project header required';
-/** What a member who does not administer the Deployment is told on a Deployment-scoped route. */
+const RETIRED_MEMBER_WORKER = 'Workers that sign in as a member are retired. Register a runner with myco runner register <host>.';
+/** What a member who does not administer the Deployment is told on an administrator route. */
 const NOT_ADMIN = 'this route serves an administrator of the Deployment';
 /** What a run's credential is told on a member route that is not its run's surface. */
 export const RUN_SCOPE = 'a run credential reaches only its run\'s surface';
@@ -661,23 +662,17 @@ export function createServer(deps: ServerDeps) {
       if (servesRun(route)) return asRun(request, env, auth, route, now);
       return refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope');
     }
+    if (deploymentScoped(route)) return refuse(auth, shapeOf(route), RETIRED_MEMBER_WORKER, 'not_admin');
     // A credential its issuer minted not to rotate is one an orchestrator hands to every
     // sandbox it starts through the environment. It is refused every route that mints an
     // authority able to outlive it, before its body is read or its role is, whether live or
     // lapsed: the refresh, so no holder of a copy can mint a successor and fork its lineage;
-    // the GitHub link, whose dashboard session reaches invitations and new runtimes; and the
-    // worker's claim and repository, which answer a run credential, the provider key its
-    // harness reads, and a repository credential. It lives out its TTL or a Stop, and is
+    // and the GitHub link, whose dashboard session reaches invitations and new runtimes.
+    // It lives out its TTL or a Stop, and is
     // renewed by minting another.
     if (mintsAuthority(route) && !auth.rotates) return refuse(auth, shapeOf(route), asksToRotate(route) ? NON_ROTATING : NON_ROTATING_AUTHORITY, 'non_rotating');
     if (auth.machineId === null) return refuse(auth, shapeOf(route), NO_MACHINE_IDENTITY, 'no_machine_identity');
 
-    // #1151 — worker mode. A Deployment-scoped route names no Project, so it is
-    // answered ahead of the Project header the rest of this function requires.
-    // Who may reach it is decided here rather than in a handler: the answer to a
-    // claim carries a minted run credential and a Deployment credential opened
-    // for the harness, so a fourth route added later cannot forget the check.
-    if (deploymentScoped(route)) return await asDeployment(request, env, auth, auth.machineId, route, now);
     if (credentialScoped(route)) return await asCredential(request, env, auth, auth.machineId, route, now);
 
     // Only a declared protocol handler can receive a request without a default Project.
@@ -789,30 +784,6 @@ export function createServer(deps: ServerDeps) {
       });
       return await memberMachineSettings(request, env, auth, answered, route);
     } catch (err) {
-      return failed(env, auth, route, err);
-    }
-  }
-
-  /**
-   * A Deployment-scoped request: a worker's claim, lease or end.
-   *
-   * The declaration admits a live administrator after bounded parsing. Lease
-   * and end refusals tell an authenticated worker that its authority has ended.
-   */
-  async function asDeployment(request: Request, env: ServerEnv, auth: MemberAuth, machineId: string, route: DeploymentRoute, now: number): Promise<Response> {
-    try {
-      const body = await readBoundedBody(request, route.maxBodyBytes ?? MAX_BODY_BYTES);
-      if (!body.ok) return refuse(auth, shapeOf(route), body.reason, 'body_cap');
-      const decision = await httpAuthorizationDecision(env, route.authorization, { memberId: auth.memberId }, { machineId, tokenId: auth.tokenId, body: body.text });
-      if (!decision.allowed) {
-        if (!decision.subject?.live && route.path.startsWith('/worker/')) return workerLivenessAnswer(route.path);
-        return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
-      }
-      const worker: WorkerPrincipal = { kind: 'member', tokenId: auth.tokenId, machineId };
-      // A worker's lease writes answer to its lease identity, which a first-use rotation carries to the successor, and a claim asserts its own credential in its commit. Step and model reports confer no authority.
-      return await route.deployment({ ...env, db: memberWriteStore(env.db, auth.memberId, 'admin') }, { worker, body: body.text, now, clock: deps.now });
-    } catch (err) {
-      if (err instanceof MemberWriteRefused) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
       return failed(env, auth, route, err);
     }
   }

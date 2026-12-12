@@ -1,32 +1,13 @@
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
-import { contactAuthorityIndex, workerContactUpsert, runnerContactUpsert } from '../db/runs/contact-writes.js';
-import { commit, type Bound } from '../db/index.js';
+import { contactAuthorityIndex, runnerContactUpsert } from '../db/runs/contact-writes.js';
+import type { Bound } from '../db/index.js';
 import { parseHarnessSignInFailure, harnessSignInFailureWords, runnerAgentLoginReady, storedRunnerCredentialChoices, type HarnessSignInFailure, type StoredRunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
-/**
- * What each worker last reported about itself, and what the Deployment makes of it.
- *
- * The one writer and the one reader of `worker_contacts`. The claim records
- * contact whatever it answers, a lease renewal refreshes the liveness of the
- * report already held, the fleet read joins both against the leases that
- * decide busy, and the machine read takes each machine's latest explicit offers and contact.
- *
- * It holds only what the claim already carries: the harnesses a worker reports,
- * whether it reports each logged in, the capabilities it names, and the outcome
- * its last claim answered. A reported login is the worker's own probe of its
- * machine and is never evidence that a provider accepts a request.
- *
- * It decides nothing about scheduling or selection, merges no two credentials
- * into one worker, and stores no token, no credential environment and no part
- * of a request body beyond those parsed fields.
- */
-import type { ContentStore, RelationalStore } from './adapters.js';
+import type { RelationalStore } from './adapters.js';
 import { CONTACT_THROTTLE_MS, WORKER_LEASE_MS } from '../constants.js';
-import { asMemberRole, isAdmin } from '../auth/roles.js';
 import { renewingLeaseAuthority } from '../db/runners/lease-authority.js';
 import type { LeaseHolder } from './worker-lease.js';
-import { contactedMachineHeads, machineHead } from '../db/runners/heads.js';
-import { lastContactAt, recentCapabilityRows, recentReportRows, retireWorkerContacts, runnerObservationWrite, workerContactRow, type WorkerContactRow } from '../db/runners/contacts.js';
-import { fleetRows, removedRunnerRows, type MemberFleetRow, type RunnerFleetRow } from '../db/runners/fleet-rows.js';
+import { lastContactAt, recentCapabilityRows, recentReportRows, retireWorkerContacts, runnerObservationWrite } from '../db/runners/contacts.js';
+import { fleetRows, removedRunnerRows, type RunnerFleetRow } from '../db/runners/fleet-rows.js';
 import { runnerDisplay, type RunnerFleetRecord, type FleetRun, type RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
 import { MODEL_CATALOG_FRESH_MS, parseModelCatalog } from '@goondocks/myco-shared/execution-profile';
 import { agentVersionOf } from './worker-selection.js';
@@ -85,9 +66,8 @@ interface WorkerContact {
   lastSeenAt: number;
 }
 
-/** One attached-or-remembered worker, as the status surface reports it. `credentialId` is a legacy worker's member credential, or a runner's id. */
+/** One runner as the status surface reports it. `credentialId` is its stable runner id. */
 export interface WorkerFleetRow extends WorkerContact {
-  /** The runner this row reports, or null for a legacy worker presenting a member credential. */
   runnerDetails?: RunnerFleetRecord;
   runner: { id: string; name: string; state: 'enabled' | 'paused' | 'removed' } | null;
   /** Held from a live lease, which decides busy; a stored claim reason never does. */
@@ -146,61 +126,6 @@ function parseCapabilities(raw: unknown): string[] | null {
   }
 }
 
-/** Whether two observations say the same thing, so an unchanged one can wait for the throttle. */
-function unchanged(stored: WorkerContact | null, offers: readonly ReportedHarness[], capabilities: readonly string[], reason: ContactOutcome | null): boolean {
-  if (stored === null || stored.offers === null || stored.capabilities === null) return false;
-  if (stored.lastReason !== reason) return false;
-  return sameOffers(stored.offers, offers) && stored.capabilities.length === capabilities.length
-    && stored.capabilities.every((capability, i) => capability === capabilities[i]);
-}
-
-function sameOffers(left: readonly ReportedHarness[], right: readonly ReportedHarness[]): boolean {
-  return left.length === right.length && left.every((offer, i) => offer.id === right[i]?.id
-    && JSON.stringify(offer.signInFailure) === JSON.stringify(right[i]?.signInFailure) && offer.unavailableReason === right[i]?.unavailableReason && offer.installed === right[i]?.installed && offer.authenticated === right[i]?.authenticated && JSON.stringify(offer.profile) === JSON.stringify(right[i]?.profile) && offer.version === right[i]?.version);
-}
-
-function contactOf(row: WorkerContactRow): WorkerContact {
-  return { credentialId: row.credential_id, machineId: row.machine_id, offers: parseOffers(row.offers), capabilities: parseCapabilities(row.capabilities),
-    lastReason: row.last_reason as ContactOutcome | null, lastSeenAt: row.last_seen_at };
-}
-
-/**
- * Record this credential's contact, with what it reports.
- *
- * Called on an authenticated claim — including one answered `no_work` — and on
- * a lease renewal, which is the only contact a busy worker makes. A renewal
- * names no outcome and no offer of its own: it refreshes the liveness of what
- * the worker last reported rather than erasing it. An unchanged observation
- * inside `CONTACT_THROTTLE_MS` is skipped while the machine's latest offers agree. Explicit offers advance a monotonic
- * revision in `updated_at`; renewals preserve unsupplied fields and advance only liveness. A throttled contact answers null.
- */
-export async function workerContactWrite(
-  db: RelationalStore,
-  contact: { credentialId: string; machineId: string | null; offers?: readonly ReportedHarness[]; capabilities?: readonly string[]; reason?: ContactOutcome; now: number },
-  lease?: { projectId: string; runId: string; attemptId?: string },
-): Promise<Bound | null> {
-  const row = await workerContactRow(db, contact.credentialId);
-  const stored = row === null ? null : contactOf(row);
-  // Only a claim supplies a report. A renewal refreshes the liveness of the one
-  // already held and leaves an absent or unreadable one as it stands: null is
-  // stored, and a reader answers unknown.
-  const offers = contact.offers === undefined ? (stored?.offers ?? null) : boundedOffers(contact.offers);
-  const capabilities = contact.capabilities === undefined ? (stored?.capabilities ?? null) : boundedCapabilities(contact.capabilities);
-  const reason = contact.reason ?? stored?.lastReason ?? null;
-  let skipRevision: number | null = null;
-  if (offers !== null && capabilities !== null
-    && unchanged(stored, offers, capabilities, reason) && contact.now - stored!.lastSeenAt < CONTACT_THROTTLE_MS) {
-    if (contact.offers === undefined) return null;
-    const machineId = contact.machineId ?? stored!.machineId;
-    if (machineId === null) return null;
-    const head = await machineHead(db, machineId);
-    const heldOffers = head === null ? null : parseOffers(head.offers);
-    if (head !== null && heldOffers !== null && sameOffers(heldOffers, offers)) skipRevision = head.revision;
-  }
-  const authority = lease === undefined ? null : renewingLeaseAuthority({ kind: 'member', tokenId: contact.credentialId }, contact.now, lease.attemptId);
-  return workerContactUpsert[authority === null ? 0 : contactAuthorityIndex('member',lease?.attemptId)]!.bind(contact.credentialId, contact.machineId, offers === null ? null : JSON.stringify(offers), capabilities === null ? null : JSON.stringify(capabilities), reason, contact.now, contact.offers === undefined ? 0 : 1, contact.capabilities === undefined ? 0 : 1, contact.reason === undefined ? 0 : 1, skipRevision, ...(authority === null ? [] : [lease!.projectId, lease!.runId, ...authority.params]));
-}
-
 /**
  * Record a runner's contact under its stable id, with whatever it reports: machine, system and version metadata, its
  * offers and capabilities on a claim, and the claim's outcome. Unsupplied fields keep what is held. An unchanged
@@ -219,51 +144,14 @@ export function runnerContactWrite(
   const explicitCapabilities = contact.capabilities === undefined ? 0 : 1;
   const authority = lease === undefined || worker === undefined ? null : renewingLeaseAuthority(worker, contact.now, lease.attemptId);
   const text = (value: string | null | undefined, bound: number): string | null => (value == null ? null : value.slice(0, bound));
-  return runnerContactUpsert[authority === null ? 0 : contactAuthorityIndex(worker!.kind,lease?.attemptId)]!.bind(contact.runnerId, text(contact.machineId, MAX_ID), text(contact.os, MAX_METADATA), text(contact.version, MAX_ID), offers, capabilities, contact.reason ?? null, contact.now, contact.now, ...(authority === null ? [] : [lease!.projectId, lease!.runId, ...authority.params]), explicitOffers, explicitCapabilities, explicitOffers, CONTACT_THROTTLE_MS, explicitOffers, explicitCapabilities);
+  return runnerContactUpsert[authority === null ? 0 : contactAuthorityIndex(lease?.attemptId)]!.bind(contact.runnerId, text(contact.machineId, MAX_ID), text(contact.os, MAX_METADATA), text(contact.version, MAX_ID), offers, capabilities, contact.reason ?? null, contact.now, contact.now, ...(authority === null ? [] : [lease!.projectId, lease!.runId, ...authority.params]), explicitOffers, explicitCapabilities, explicitOffers, CONTACT_THROTTLE_MS, explicitOffers, explicitCapabilities);
 }
 
-/** Record one contact through the same statement used by atomic worker operations. */
-export async function recordWorkerContact(db: RelationalStore, contact: Parameters<typeof workerContactWrite>[1]): Promise<boolean> {
-  const statement = await workerContactWrite(db, contact);
-  if (statement === null) return false;
-  const [result] = await commit(db, statement);
-  return result.results.length > 0;
-}
-
-/**
- * The legacy workers worth listing and every active runner, with the run each is driving. A machine's rotated
- * credentials add no legacy rows: each machine lists its latest contact, plus anyone heard from recently or holding a lease.
- *
- * Busy comes from the lease, never from a stored reason: a worker whose claim last answered `no_work` and then took a
- * run through another path is still busy, and a worker that holds a lease but has no contact row at all still appears,
- * as busy, with no contact time.
- */
+/** The registered runners and the attempts they are driving. */
 export async function readWorkerFleet(db: RelationalStore, now: number, includeSignIn = false): Promise<WorkerFleetRow[]> {
-  const [memberRows, runnerRows] = await fleetRows(db, now, now - CONTACT_RECENT_MS);
-  const members = memberRows.map((row): WorkerFleetRow => memberFleetRow(row, now));
-  const heardAt = (row: WorkerFleetRow): number => (row.lastSeenAt > 0 ? row.lastSeenAt : row.busy?.leaseExpiresAt ?? 0);
-  return [...members, ...runnerRows.map(row => runnerFleetRow(row, now, includeSignIn))].sort((left, right) => heardAt(right) - heardAt(left));
-}
-
-function memberFleetRow(row: MemberFleetRow, now: number): WorkerFleetRow {
-  const lastSeenAt = row.last_seen_at ?? 0;
-  const expired = row.expires_at !== null && row.expires_at <= now;
-  // The claim route admits an administrator whose member row the Deployment
-  // still holds. Eligibility answers the same question with the same rule.
-  const role = asMemberRole(row.member_role);
-  const admits = row.member_revoked_at === null && role !== null && isAdmin(role);
-  return {
-    credentialId: row.credential_id,
-    machineId: row.contact_machine_id ?? row.credential_machine_id,
-    offers: parseOffers(row.offers),
-    capabilities: parseCapabilities(row.capabilities),
-    lastReason: row.last_reason as ContactOutcome | null,
-    lastSeenAt,
-    busy: row.run_id === null ? null : { runId: row.run_id, projectId: String(row.project_id), task: row.task, leaseExpiresAt: row.lease_expires_at ?? 0 },
-    eligible: row.revoked_at === null && !expired && admits,
-    recent: lastSeenAt > 0 && now - lastSeenAt <= CONTACT_RECENT_MS,
-    runner: null,
-  };
+  const [runners] = await fleetRows(db, now);
+  const heardAt = (row: WorkerFleetRow): number => row.lastSeenAt || row.busy?.leaseExpiresAt || 0;
+  return runners.map(row => runnerFleetRow(row, now, includeSignIn)).sort((left, right) => heardAt(right) - heardAt(left));
 }
 
 type UpdateMetadata = Pick<RunnerFleetRecord, 'lastResult' | 'blockedVersion' | 'updateState'>;
@@ -377,14 +265,6 @@ export function fleetReports(fleet: readonly WorkerFleetRow[], includeBusy = fal
     .map(row => ({ credentialId: row.credentialId, machineId: row.machineId, offers: row.offers ?? [], capabilities: row.capabilities ?? [], runner: row.runner !== null, credentialChoices: row.runnerDetails?.credentialChoices }));
 }
 
-/**
- * Each machine's latest readable offer report, from its stable head. Unknown reports preserve the latest explicit
- * observation; a machine with only unknown reports answers null, and a machine with no contact is absent from the map.
- */
-export async function readMachineOffers(db: RelationalStore): Promise<Map<string, ReportedHarness[] | null>> {
-  return new Map((await contactedMachineHeads(db)).map(head => [head.machine_id, parseOffers(head.offers)]));
-}
-
 /** The latest instant any worker reported in, or null when none ever has. */
 export const lastWorkerContactAt = (db: RelationalStore): Promise<number | null> => lastContactAt(db);
 
@@ -395,20 +275,19 @@ export async function recentWorkerCapabilities(db: RelationalStore, now: number)
 
 /** Recent offers and repository capabilities describe a task's fleet profile gap. */
 export async function recentWorkerReports(db: RelationalStore, now: number): Promise<Array<{ credentialId: string; machineId: string | null; offers: ReportedHarness[]; capabilities: string[]; runner: boolean; credentialChoices?: StoredRunnerCredentialChoices }>> {
-  const [members, runners] = await recentReportRows(db, now - CONTACT_RECENT_MS, now);
-  const memberReports = members.map(row => ({ credentialId: row.credential_id, machineId: row.machine_id, offers: parseOffers(row.offers) ?? [], capabilities: parseCapabilities(row.capabilities) ?? [], runner: false }));
+  const [runners] = await recentReportRows(db, now - CONTACT_RECENT_MS, now);
   const runnerReports = runners.flatMap(row => {
     const offers = parseOffers(row.offers);
     const { metadata } = storedUpdateMetadata(row.last_result);
     if (runnerReadiness(row, offers, true, metadata.updateState, now).state !== 'ready') return [];
     return [{ credentialId: row.runner_id, machineId: row.machine_id, offers: offers ?? [], capabilities: parseCapabilities(row.capabilities) ?? [], runner: true, credentialChoices: storedRunnerCredentialChoices(row.credential_choices) }];
   });
-  return [...memberReports, ...runnerReports];
+  return runnerReports;
 }
 
 /**
  * Retire worker contacts not heard from for `olderThanMs`, keeping any that hold a live lease. Bounded to `batch` rows per
- * call, taken by the sweep that already ends a worker's lease; a contact's export is stored before its row goes.
+ * call, taken by the sweep that already ends a worker's lease; the lease and contact age decide retention.
  */
-export const pruneWorkerContacts = (store: ContentStore, now: number, olderThanMs: number, batch: number): Promise<number> => retireWorkerContacts(store, now, olderThanMs, batch);
+export const pruneWorkerContacts = (db: RelationalStore, now: number, olderThanMs: number, batch: number): Promise<number> => retireWorkerContacts(db, now, olderThanMs, batch);
 

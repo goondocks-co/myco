@@ -4,7 +4,8 @@ import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { EXTRACTION_RULES } from '@myco-server-worker/core/extraction-rules.js';
 import { queuePrePauseExtraction, claimPrePauseExtraction } from './helpers/held-extraction.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { issueMemberToken } from './helpers/member-token.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { MAX_REPOSITORY_HISTORY_DEPTH, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 /**
@@ -23,7 +24,6 @@ import { MAX_REPOSITORY_HISTORY_DEPTH, WORKER_CAPABILITIES } from '@goondocks/my
  */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/entry/cloudflare.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { dispatchTask as currentDispatch, endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
@@ -54,13 +54,15 @@ async function rig() {
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
   e.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', ?, 'member')`, [HARNESS_MEMBER_ID, NOW]);
   await ensureMember(e.db, 'mem_worker', NOW, 'admin', 'a worker');
-  const workerCredential = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
+  const workerCredential = await runnerCredential(e.db, 'm1', NOW);
   const workerToken = workerCredential.tokenId;
+  const reader = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
+  const attempt = (runId: string) => (e.sqlite.query('SELECT dispatched_by AS id FROM agent_runs WHERE project_id = ? AND id = ?').get('proj_1', runId) as { id: string } | null)?.id;
   const verifyOutcome = async (runId: string) => {
     const client = new Client({ name: 'worker-smoke-test', version: '1' });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
-        requestInit: { headers: memberHeaders(workerCredential.token, { [PROJECT_HEADER]: 'proj_1' }) },
+        requestInit: { headers: memberHeaders(reader.token, { [PROJECT_HEADER]: 'proj_1' }) },
         fetch: (input, init) => worker.fetch(new Request(input, init), e.env),
       }));
       return await verifyWorkerOutcome(client, 'proj_1', runId);
@@ -91,7 +93,7 @@ async function rig() {
     await publishFixture(e);
     const asked = await titleSession(e.serverEnv, { projectId: 'proj_1', sessionId: 's1', now, origin: ORIGIN });
     expect(asked.outcome).toBe('queued');
-    const claimed = await claimNextRun(e.serverEnv, { principal: legacyWorker(workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: now + 1 });
+    const claimed = await claimNextRun(e.serverEnv, { principal: runnerWorker(workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: now + 1 });
     expect(claimed.claimed).toBe(true);
     if (!claimed.claimed) throw new Error('the titling run was not claimed');
     return claimed.run;
@@ -103,14 +105,14 @@ async function rig() {
     await publishFixture(e);
     const asked = await titleSession(e.serverEnv, { projectId: 'proj_1', sessionId: 's2', now, origin: ORIGIN }, { mode: 'owner', by: 'mem_worker' });
     expect(asked.outcome).toBe('queued');
-    const claimed = await claimNextRun(e.serverEnv, { principal: legacyWorker(workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: now + 1 });
+    const claimed = await claimNextRun(e.serverEnv, { principal: runnerWorker(workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: now + 1 });
     expect(claimed.claimed).toBe(true);
     if (!claimed.claimed) throw new Error('the re-title run was not claimed');
     return claimed.run;
   };
   /** The worker's own report that the harness ended its turn. */
   const workerEnds = (runId: string, status: 'completed' | 'failed', now: number, error?: string) =>
-    endLeasedRun(e.serverEnv, { principal: legacyWorker(workerToken, 'm1'), now }, { projectId: 'proj_1', runId, status, ...(error === undefined ? {} : { error }) });
+    endLeasedRun(e.serverEnv, { principal: runnerWorker(workerToken, 'm1'), now }, { projectId: 'proj_1', runId, attemptId: attempt(runId), status, ...(error === undefined ? {} : { error }) });
   /** A session with one carded turn learning has not covered, eligible now. */
   const learningDue = (sessionId: string, promptId: string) => {
     e.sqlite.run(`INSERT OR IGNORE INTO learning_sessions (project_id, session_id) VALUES ('proj_1', ?)`, [sessionId]);
@@ -154,7 +156,7 @@ describe('the context a claimed run carries', () => {
        VALUES ('proj_1', 'run_x', 'myco-agent', ?, 'queued', ?, 'worker', ?, ?, 'read the prompts')`,
       [EXTRACTION_TASK, NOW, JSON.stringify({ serverUrl: ORIGIN, actor: 'deployment', timeoutSeconds: 900 }), JSON.stringify({ timeoutSeconds: 900, input_hash: 'a'.repeat(64), counts: { page: 20 } })],
     );
-    const claimed = await claimNextRun(r.e.serverEnv, { principal: legacyWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
+    const claimed = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
     expect(claimed.claimed).toBe(true);
     if (!claimed.claimed) return;
 
@@ -261,7 +263,7 @@ describe('what a worker reporting `completed` actually closes', () => {
     const asked = await dispatchTask(r.e.serverEnv, EXTRACTION_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_worker' }, NOW);
     expect(asked).toMatchObject({ dispatched: true, queued: true });
     r.e.sqlite.run(`UPDATE schema_meta SET value = ? WHERE key = 'ledger_enabled_at'`, [String(NOW + 1)]);
-    const claimed = await claimNextRun(r.e.serverEnv, { principal: legacyWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
+    const claimed = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
     expect(claimed.claimed).toBe(true);
     if (!claimed.claimed) return;
     const run = claimed.run;
@@ -304,7 +306,7 @@ describe('what a worker reporting `completed` actually closes', () => {
     r.e.sqlite.run(`INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES ('proj_1', 'proj_1', ?)`, [NOW]);
     r.e.sqlite.run(`INSERT OR REPLACE INTO project_repositories (project_id,revision,url,branch,github_repository_id,github_installation_id,updated_at,updated_by) VALUES ('proj_1','rev_1','https://github.com/goondocks-co/myco','main',1296269,41,?,'mem_x')`, [NOW]);
     expect(await dispatchTask(r.e.serverEnv, SEEDING_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_worker' }, NOW)).toMatchObject({ dispatched: true, queued: true });
-    const claimed = await claimNextRun(r.e.serverEnv, { principal: legacyWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
+    const claimed = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
     expect(claimed.claimed).toBe(true);
     if (!claimed.claimed) return;
     const run = claimed.run;
@@ -334,7 +336,7 @@ describe('what a worker reporting `completed` actually closes', () => {
     r.e.sqlite.run(`INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES ('proj_1', 'proj_1', ?)`, [NOW]);
     r.e.sqlite.run(`INSERT OR REPLACE INTO project_repositories (project_id,revision,url,branch,github_repository_id,github_installation_id,updated_at,updated_by) VALUES ('proj_1','rev_1','https://github.com/goondocks-co/myco','main',1296269,41,?,'mem_x')`, [NOW]);
     queue('run_seed_a', NOW);
-    const a = await claimNextRun(r.e.serverEnv, { principal: legacyWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
+    const a = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
     if (!a.claimed) throw new Error('not claimed');
     await r.asRun(a.run.runToken, 'myco_spores', { op: 'save', type: 'architecture', content: 'One core.', agent_line: 'One core, two doors.' });
     await r.asRun(a.run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: SEEDING_REPORT_ACTION, summary: 'seeded' });
@@ -342,7 +344,7 @@ describe('what a worker reporting `completed` actually closes', () => {
     expect(r.outcome(a.run.id)).toEqual({ status: 'completed', error: null });
     expect((await r.verifyOutcome(a.run.id)).spores).toHaveLength(1);
     queue('run_seed_b', NOW + 3);
-    const b = await claimNextRun(r.e.serverEnv, { principal: legacyWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 4 });
+    const b = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 4 });
     if (!b.claimed) throw new Error('not claimed');
     // A skip over a Project with one spore is the model's word; the server reads it unseeded.
     await r.asRun(b.run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: RUN_SKIP_ACTION, summary: 'already seeded' });
@@ -354,7 +356,7 @@ describe('what a worker reporting `completed` actually closes', () => {
     r.e.sqlite.run(`INSERT OR IGNORE INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES ('proj_1', 'vault_evolution', 1, ?, 'test')`, [NOW]);
     r.learningDue('s9', 'p9');
     await dispatchTask(r.e.serverEnv, EXTRACTION_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_worker' }, NOW);
-    const claimed = await claimNextRun(r.e.serverEnv, { principal: legacyWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
+    const claimed = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
     if (!claimed.claimed) throw new Error('not claimed');
     expect(await r.asRun(claimed.run.runToken, 'myco_run', { op: 'agents_block', block: 'Generated rule' })).toEqual({ failed: 'Unknown tool: myco_run' });
     expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_state WHERE key = 'agents_block'`).get()).toEqual({ n: 0 });
@@ -365,7 +367,7 @@ describe('what a worker reporting `completed` actually closes', () => {
     const r = await rig();
     r.learningDue('s9', 'p9');
     await dispatchTask(r.e.serverEnv, EXTRACTION_TASK, 'proj_1', {serverUrl:ORIGIN,actor:'mem_worker'}, NOW);
-    const claimed = await claimNextRun(r.e.serverEnv, {principal:legacyWorker(r.workerToken,'m1'),harnesses:OFFERED,capabilities:WORKER_CAPABILITIES,now:NOW+1});
+    const claimed = await claimNextRun(r.e.serverEnv, {principal:runnerWorker(r.workerToken,'m1'),harnesses:OFFERED,capabilities:WORKER_CAPABILITIES,now:NOW+1});
     if (!claimed.claimed) throw new Error('held extraction fixture was not claimed');
     expectRunRefusal(await r.asRun(claimed.run.runToken,'myco_run',{op:'report',audit:RUN_AUDIT,action:RUN_SKIP_ACTION,summary:'nothing to read'}), 'a extract-curate run closes with action "extract"', { tool: 'myco_run', op: 'report' });
     expect(await r.workerEnds(claimed.run.id,'completed',NOW+3)).toEqual({ended:true,status:'failed'});
@@ -379,7 +381,7 @@ describe('what a worker reporting `completed` actually closes', () => {
     ] as const) {
       const r = await rig();
       const run = await r.claimedTitling(NOW + 1);
-      expect(await endLeasedRun(r.e.serverEnv, { principal: legacyWorker(r.workerToken, 'm1'), now: NOW + 3 }, { projectId: 'proj_1', runId: run.id, status: 'failed', error }))
+      expect(await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), now: NOW + 3 }, { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, status: 'failed', error }))
         .toEqual({ ended: true, status: 'failed' });
       expect(r.outcome(run.id)).toEqual({ status: 'failed', error: kept });
     }

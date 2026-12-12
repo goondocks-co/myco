@@ -1,5 +1,5 @@
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { fixtureRun } from '../helpers/execution-harness.ts';
@@ -7,7 +7,6 @@ import { harnessById } from '@myco/runner/harnesses.js';
 import { describe, expect, it } from 'bun:test';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { applyRunUpdate } from '@myco-server-worker/db/runs/change.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { claimNextRun, endLeasedRun, expireLeases } from '@myco-server-worker/core/harness.js';
@@ -29,7 +28,7 @@ async function rig(harness = 'claude-code') {
   let now = NOW;
   const server = createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: fetch });
   await ensureMember(e.db, 'mem_worker', NOW, 'admin', 'worker');
-  const token = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
+  const token = await runnerCredential(e.db, 'm1', NOW);
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id,name,source,enabled,created_at) VALUES ('myco-agent','myco-agent','built-in',1,?)`, [NOW]);
   e.sqlite.run(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,queued_at,held_by,dispatch_spec,run_context,instruction)
     VALUES ('proj_1','run_usage','myco-agent','title-summary','queued',?,'worker',?,'{}','do it')`,
@@ -37,7 +36,7 @@ async function rig(harness = 'claude-code') {
   await settingsWriter(e.db).setLeaf('agent.reasoning_map.codex.default', 'gpt-5.4-mini', 'mem_worker', NOW);
   await settingsWriter(e.db).setLeaf('agent.reasoning_map.opencode.default', 'openai/gpt-5.4-mini', 'mem_worker', NOW);
   await settingsWriter(e.db).setLeaf('agent.tasks', { 'title-summary': { reasoningLevel: 'default' } }, 'mem_worker', NOW);
-  const claim = () => claimNextRun(e.serverEnv, { principal: legacyWorker(token.tokenId, 'm1'), harnesses: [offeredHarness(harness)], now });
+  const claim = () => claimNextRun(e.serverEnv, { principal: runnerWorker(token.tokenId, 'm1'), harnesses: [offeredHarness(harness)], now });
   const claimed = await claim();
   if (!claimed.claimed) throw new Error('run was not claimed');
   const end = async (extra: Record<string, unknown>) => {
@@ -75,16 +74,16 @@ describe('worker accounting on the Deployment', () => {
       expect(await r.end({ usage: { ...usage, estimatedCostUsd: 9 } })).toMatchObject({ ended: false });
       expect((await r.detail())?.run.costUsd).toBe(0.25);
       // The lease ends with the run; the worker that ran it stays named.
-      expect(r.e.sqlite.query('SELECT leased_by IS NOT NULL AS named, lease_expires_at FROM agent_runs WHERE id=?').get('run_usage')).toEqual({ named: 1, lease_expires_at: null });
+      expect(r.e.sqlite.query('SELECT leased_runner_id IS NOT NULL AS named, lease_expires_at FROM agent_runs WHERE id=?').get('run_usage')).toEqual({ named: 1, lease_expires_at: null });
     } finally { r.e.sqlite.close(); }
   });
 
-  it('retains unavailable cost and missing counts, including an older worker with no usage', async () => {
+  it('retains unavailable cost and missing counts', async () => {
     for (const reported of [undefined, { inputTokens: null, outputTokens: 2, costUsd: null }]) {
       const r = await rig();
       try {
-        expect(await r.end({ usage: reported, ...(reported === undefined ? { attemptId: undefined } : {}) })).toMatchObject({ ended: true });
-        expect((await r.detail())?.run).toMatchObject({ tokensUsed: null, costUsd: null, actualCostUsd: null, estimatedCostUsd: null, costSource: reported === undefined ? null : 'unavailable' });
+        expect(await r.end({ usage: reported })).toMatchObject({ ended: true });
+        expect((await r.detail())?.run).toMatchObject({ tokensUsed: null, costUsd: null, actualCostUsd: null, estimatedCostUsd: null, costSource: 'unavailable' });
       } finally { r.e.sqlite.close(); }
     }
   });
@@ -119,7 +118,7 @@ describe('worker accounting on the Deployment', () => {
     try {
       let reads = 0;
       const clock = () => ++reads === 1 ? NOW : NOW + WORKER_LEASE_MS;
-      expect(await endLeasedRun(r.e.serverEnv, { principal: legacyWorker(r.token.tokenId, 'm1'), now: NOW, clock }, {
+      expect(await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(r.token.tokenId, 'm1'), now: NOW, clock }, {
         ...scope, runId: 'run_usage', status: 'failed', usage, attemptId: r.claimed.run.attemptId,
       })).toMatchObject({ ended: false });
       expect((await r.detail())?.run).toMatchObject({ status: 'running', usageData: null });
@@ -134,7 +133,7 @@ describe('worker accounting on the Deployment', () => {
       await expireLeases(r.e.serverEnv, NOW + WORKER_LEASE_MS);
       await r.claim();
       expect(await applyRunUpdate(r.e.db, scope, 'run_usage', { status: 'failed', cost_usd: 1 }, {
-        worker: legacyWorker(r.token.tokenId, 'm1'), dispatchedBy: old!.dispatchedBy!, now: NOW + WORKER_LEASE_MS,
+        worker: runnerWorker(r.token.tokenId, 'm1'), dispatchedBy: old!.dispatchedBy!, now: NOW + WORKER_LEASE_MS,
       })).toBe(0);
       expect((await r.detail())?.run).toMatchObject({ status: 'running', costUsd: null });
     } finally { r.e.sqlite.close(); }

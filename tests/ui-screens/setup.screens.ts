@@ -12,7 +12,7 @@ for (const { viewport, mode } of SHOT_MATRIX) for (const role of ['admin', 'memb
       const ids = role === 'admin' ? ['owner', 'sign-in', 'machine', 'project', 'repository-access', 'capture', 'runner', 'work'] : ['machine', 'project-capture'];
       const steps = ids.map(id => ({ id, done: id !== 'runner' && id !== 'work' && id !== 'project-capture' }));
       await page.route('**/api/setup', route => route.fulfill({ json: { scope: role === 'admin' ? 'deployment' : 'member', complete: false, steps,
-        viewerIsOwner: role === 'admin', repositoriesConnected: role === 'admin' ? 1 : null, legacyWorkers: role === 'admin' ? 0 : null, queuedWithoutRunner: false } }));
+        viewerIsOwner: role === 'admin', repositoriesConnected: role === 'admin' ? 1 : null, queuedWithoutRunner: false } }));
       await page.reload();
       const card = page.locator('[data-get-started]');
       await expect(card.getByRole('heading', { name: 'Get started' })).toBeVisible();

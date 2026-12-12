@@ -142,7 +142,7 @@ it('settles one same-run claim and preserves every admission fact on refusal on 
     await settingsWriter(f.db).setLeaf('agent.limits.concurrent_runs', 1, 'mem_worker', f.now);
     const candidate = f.queue('contended', 'manual'), waiting = f.queue('waiting', 'manual');
     const d1 = await mf.getD1Database('DB');
-    for (const table of ['members', 'member_credentials', 'projects', 'agents', 'project_capabilities', 'project_settings', 'deployment_settings', 'agent_runs']) {
+    for (const table of ['members', 'member_credentials', 'runners', 'runner_credentials', 'projects', 'agents', 'project_capabilities', 'project_settings', 'deployment_settings', 'agent_runs']) {
       for (const row of f.sqlite.query<Record<string,unknown>,[]>(`SELECT * FROM ${table}`).all()) {
         const columns = Object.keys(row);
         await d1.prepare(`INSERT OR REPLACE INTO ${table}(${columns.join(',')}) VALUES(${columns.map(() => '?').join(',')})`).bind(...Object.values(row)).run();

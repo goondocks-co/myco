@@ -3,6 +3,7 @@ import { ageRows, memberHeadersFor, type ParityScenario, type ParityTarget } fro
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { RUN_AUDIT } from '../../helpers/run-audit.ts';
+import { registerRunner } from '../clients/identity.ts';
 import { revisionHeaders } from '../settings-revision.ts';
 
 type LearningTarget = Pick<ParityTarget, 'url' | 'projectId' | 'memberHeaders' | 'ownerHeaders' | 'sql'>;
@@ -15,6 +16,8 @@ const repairReply = (repetitions: number) => 'Checked the capture path. '.repeat
 /** One learning outcome through capture, publication, claims, run tools and settlement. */
 export async function runLearningFlow(target: LearningTarget, request: (request: Request) => Promise<Response> = fetch, replyText = repairReply(400), options: { followups?: boolean } = {}) {
   const now = Date.now(), at = now - 3_600_000, session = 'learning-flow', prompt = crypto.randomUUID();
+  const runner = await registerRunner(target, target.ownerHeaders(), 'learning-flow', 'learning-flow', request);
+  const runnerHeaders = memberHeadersFor(runner.token, target.projectId);
   const owner = { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' };
   const post = async <T = unknown>(path: string, body: unknown, headers = target.memberHeaders()): Promise<T> => {
     const response = await request(new Request(`${target.url}${path}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }));
@@ -22,7 +25,7 @@ export async function runLearningFlow(target: LearningTarget, request: (request:
     return response.json() as Promise<T>;
   };
   for (const [leaf, value] of [
-    ['agent.harnesses.claude-code.credential', 'worker-login'], ['agent.scheduled_tasks_enabled', true],
+    ['agent.scheduled_tasks_enabled', true],
     ['agent.tasks', { 'title-summary': { schedule: { maxRunsPerDay: 0 } } }], ['agent.budget.daily_usd', 1],
   ] as const) {
     const response = await request(new Request(`${target.url}/api/settings/${leaf}`, { method: 'PUT', headers: { ...owner, ...await revisionHeaders({ url: target.url, ownerHeaders: () => target.ownerHeaders() }, `/api/settings/${leaf}`, undefined, request) }, body: JSON.stringify({ value }) }));
@@ -59,7 +62,7 @@ export async function runLearningFlow(target: LearningTarget, request: (request:
   expect(await pulledNeeds()).toEqual([]);
   await ageRows(target as ParityTarget, { table: 'turn_cards', column: 'due_at', byMs: 3_600_000, match: { project_id: target.projectId, session_id: session } });
   expect(await pulledNeeds()).toMatchObject([{ what: expect.stringContaining('Summarize session turns has waited'), runId: null }]);
-  const claim = () => post<Claim>('/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES });
+  const claim = () => post<Claim>('/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES }, runnerHeaders);
   const call = async <T = unknown>(run: Claim['run'], name: string, input: Record<string, unknown>, refused = false): Promise<T> => {
     const body = await post<{ error?: unknown; result: { isError?: boolean; structuredContent: { result: T } } }>('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { project: target.projectId, ...input } } }, memberHeadersFor(run.runToken, target.projectId));
     expect(body.error).toBeUndefined();
@@ -69,7 +72,7 @@ export async function runLearningFlow(target: LearningTarget, request: (request:
   const settle = async (run: Claim['run'], action: string) => {
     await call(run, 'myco_run', { op: 'report', action, summary: 'Learned the capture fix', audit: RUN_AUDIT });
     expect(await post('/worker/end', { projectId: target.projectId, runId: run.id, attemptId: run.attemptId, status: 'completed',
-      usage: { inputTokens: null, outputTokens: null, costUsd: run.task === 'turn-cards' ? 0.25 : options.followups ? 0.50 : 0.75 } })).toMatchObject({ ended: true, status: 'completed' });
+      usage: { inputTokens: null, outputTokens: null, costUsd: run.task === 'turn-cards' ? 0.25 : options.followups ? 0.50 : 0.75 } }, runnerHeaders)).toMatchObject({ ended: true, status: 'completed' });
   };
   const cards = await claim();
   expect(cards).toMatchObject({ claimed: true, run: { task: 'turn-cards' } });

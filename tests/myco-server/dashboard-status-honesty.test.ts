@@ -90,8 +90,7 @@ describe('dashboard status and scope honesty on both store adapters', () => {
           if (!unavailable.includes('machines')) continue;
           // Without the member's own machines, nothing scoped to them can be shown.
           ownershipFailed = true;
-          expect({ at, unavailable }).toEqual({ at, unavailable: expect.arrayContaining(['machines', 'workers', 'capture', 'installedAgents']) });
-          expect({ at, available: body.workers.available, fleet: body.workers.fleet }).toEqual({ at, available: false, fleet: null });
+          expect({ at, unavailable }).toEqual({ at, unavailable: expect.arrayContaining(['machines', 'capture', 'installedAgents']) });
         }
         expect(ownershipFailed).toBe(true);
       } finally { f.sqlite.close(); }

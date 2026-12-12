@@ -70,16 +70,15 @@ const runShapes = async (sqlite: ReturnType<typeof seededSqlite>): Promise<void>
   const caller = { tokenId: 't', now: 0, deadline: 0 };
   const run = { id: 'r', dispatchedBy: 'd', runContext: null, task: KNOWLEDGE_REPOSITORY_TASKS[0] } as unknown as RunRow;
   const pin = { inputHash: 'a'.repeat(64), priorRevision: null };
-  for (const worker of [{ kind: 'member', tokenId: 't', machineId: 'm' }, { kind: 'runner', runnerId: 'r', credentialId: 'c', machineId: null }] as const) {
-    const lease = { worker, now: 0 };
-    for (const attempt of [undefined, 'a']) {
-      await renewRunLeaseExpiry(db, scope, 'r', worker, 1, 0, attempt);
-      await workerRunLeaseExpiry(db, scope, 'r', worker, 0, attempt);
-      await pinMapSourceForRun(db, scope, { ...run, dispatchedBy: attempt ?? null }, pin, lease);
-    }
-    await pinMapRepositoryForRun(db, scope, run, { url: 'u', branch: 'b', commit: 'c' }, pin, lease);
-    await recordKnowledgeRepositoryUnavailable(db, scope, run, { code: 'unavailable' } as never, lease);
+  const worker = { kind: 'runner', runnerId: 'r', credentialId: 'c', machineId: null } as const;
+  const lease = { worker, now: 0 };
+  for (const attempt of [undefined, 'a']) {
+    await renewRunLeaseExpiry(db, scope, 'r', worker, 1, 0, attempt);
+    await workerRunLeaseExpiry(db, scope, 'r', worker, 0, attempt);
+    await pinMapSourceForRun(db, scope, { ...run, dispatchedBy: attempt ?? null }, pin, lease);
   }
+  await pinMapRepositoryForRun(db, scope, run, { url: 'u', branch: 'b', commit: 'c' }, pin, lease);
+  await recordKnowledgeRepositoryUnavailable(db, scope, run, { code: 'unavailable' } as never, lease);
   await pinMapSourceForRun(db, scope, run, pin);
   for (const held of [undefined, caller]) {
     await insertReport(db, scope, { runId: 'r', agentId: 'a', action: 'x', summary: 's', details: null, audit: null, createdAt: 0 }, held);

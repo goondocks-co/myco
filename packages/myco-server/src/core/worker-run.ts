@@ -19,7 +19,7 @@ function leasedRun<Input extends WorkerRunIdentity, Result>(
     if (row === null) return { held: false, reason: 'no run of that id' };
     if (row.dispatchedBy === null || row.status !== 'running') return { held: false, reason: 'the run is not running' };
     const dispatchedBy = row.dispatchedBy;
-    if (input.attemptId === undefined ? worker.worker.kind === 'runner' : input.attemptId !== dispatchedBy) return { held: false, reason: 'the lease is no longer held' };
+    if (input.attemptId !== dispatchedBy) return { held: false, reason: 'the lease is no longer held' };
     const verify = () => {
       const now = worker.clock();
       return workerRunLeaseExpiry(env.db, scope, input.runId, worker.worker, now, dispatchedBy);

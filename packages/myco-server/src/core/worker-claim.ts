@@ -10,7 +10,7 @@ import { readDispatchLimits } from './limits.js';
 import type { ServerEnv } from './adapters.js';
 
 import type { WorkerPrincipal } from './worker-lease.js';
-import { workerContactWrite, runnerContactWrite } from './worker-contacts.js';
+import { runnerContactWrite } from './worker-contacts.js';
 import { isExecutionProfile, type ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import { type ClaimCandidate, type ClaimedRunRow, type ClaimedInput, type PulledCandidate, type WriteAdmission } from './runs.js';
 import { recordPricedAttemptWrite as recordAttemptStatement } from './attempt-accounting.js';
@@ -50,16 +50,14 @@ async function claimWorkerRun(env: Pick<ServerEnv,'db'|'fleet'|'wrappingKey'|'se
   const setup=[ensureMemberWrite(db,HARNESS_MEMBER_ID,claim.now,'member','harness runtime'),
     ensureAgentWrite(db,{id:'myco-agent',name:'myco-agent',provider:claim.harness,model:null,enabled:true},claim.now),mint.statement] as const;
   const lease = { projectId: candidate.projectId, runId: candidate.id, attemptId: dispatchedBy };
-  const contact = claim.worker.kind === 'member'
-    ? await workerContactWrite(db, { credentialId: claim.worker.tokenId, machineId: claim.worker.machineId, reason: 'claimed', now: claim.now }, lease)
-    : runnerContactWrite(db, { runnerId: claim.worker.runnerId, reason: 'claimed', now: claim.now }, lease, claim.worker);
+  const contact = runnerContactWrite(db, { runnerId: claim.worker.runnerId, reason: 'claimed', now: claim.now }, lease, claim.worker);
   const claimStatement = workerClaimWrite(form,claim,admission,dispatchedBy);
   const row = await commitWorkerClaim(db, setup, claimStatement, [recordAttemptStatement({ projectId: candidate.projectId }, { runId: candidate.id, attemptId: dispatchedBy, worker: claim.worker, now: claim.now, price: admission.budget, agentVersion: claim.agentVersion ?? null }),
     ...(claim.input === undefined ? [] : [claimedInputWrite(db, { projectId: candidate.projectId }, candidate.id, dispatchedBy, claim.input)]),
     ...(form.kind === 'pulled' ? form.pull.claimed?.(dispatchedBy) ?? [] : claim.queuedStageWrites?.(dispatchedBy) ?? []),
     ...(claim.storedKey === undefined ? [] : [reserveRunnerSecretProbe(claim.storedKey, claim.now, { id: dispatchedBy, project: candidate.projectId, run: candidate.id })]),
-    ...(contact === null ? [] : [contact]),
-    ...(claim.worker.kind === 'runner' ? [runnerAssignmentWrite.bind(claim.now, claim.worker.runnerId, candidate.projectId, candidate.id, dispatchedBy)] : []),
+    contact,
+    runnerAssignmentWrite.bind(claim.now, claim.worker.runnerId, candidate.projectId, candidate.id, dispatchedBy),
   ], [...workerClaimAssertions(form, claim, admission),
     ...(claim.storedKey === undefined ? [] : [admitRunnerSecret(claim.storedKey, claim.now)]),
     ...(form.kind === 'pulled' ? form.pull.assertions : [])]);

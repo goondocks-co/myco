@@ -13,7 +13,7 @@ afterEach(() => { cleanup(); client?.clear(); localStorage.clear(); globalThis.f
 const ADMIN_STEPS: SetupStepId[] = ['owner', 'sign-in', 'machine', 'project', 'repository-access', 'capture', 'runner', 'work'];
 /** The server's answer while steps remain: `done` names the steps that hold. */
 const steps = (done: SetupStepId[] = ['owner', 'sign-in'], over: Partial<Extract<SetupAnswer, { complete: false }>> = {}, ids = ADMIN_STEPS): SetupAnswer => ({
-  scope: ids === ADMIN_STEPS ? 'deployment' : 'member', complete: false, steps: ids.map(id => ({ id, done: done.includes(id) })), viewerIsOwner: true, repositoriesConnected: 0, legacyWorkers: 0, queuedWithoutRunner: false, ...over });
+  scope: ids === ADMIN_STEPS ? 'deployment' : 'member', complete: false, steps: ids.map(id => ({ id, done: done.includes(id) })), viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false, ...over });
 const empty = steps();
 function mount(role: 'admin' | 'member' = 'admin', answer: () => Response = () => Response.json(empty), projects = false) {
   const asked: string[] = [];
@@ -46,7 +46,7 @@ describe('Get started checklist', () => {
   });
 
   it('combines the member’s project and capture into one actionable item with no fleet details', async () => {
-    mount('member', () => Response.json(steps([], { viewerIsOwner: false, repositoriesConnected: null, legacyWorkers: null, queuedWithoutRunner: true }, ['machine', 'project-capture'])));
+    mount('member', () => Response.json(steps([], { viewerIsOwner: false, repositoriesConnected: null, queuedWithoutRunner: true }, ['machine', 'project-capture'])));
     await waitFor(() => expect(item('machine').getAttribute('data-state')).toBe('next'));
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     expect(item('project-capture').textContent).toContain('Start a session in your agent in that repository');
@@ -61,9 +61,9 @@ describe('Get started checklist', () => {
     expect(screen.queryByText('You’re the owner')).toBeNull();
   });
 
-  it('warns about queued work and names the older setup without marking it ready', async () => {
-    mount('admin', () => Response.json(steps(undefined, { legacyWorkers: 2, queuedWithoutRunner: true })));
-    await waitFor(() => expect(item('runner').textContent).toContain('older setup'));
+  it('warns about queued work without marking it ready', async () => {
+    mount('admin', () => Response.json(steps(undefined, { queuedWithoutRunner: true })));
+    await waitFor(() => expect(item('runner').querySelector('[data-tone=warn]')).toBeTruthy());
     expect(item('runner').querySelector('[data-tone="warn"]')).toBeTruthy();
     expect(item('runner').getAttribute('data-state')).toBe('later');
   });

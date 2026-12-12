@@ -11,17 +11,12 @@ export const CREDENTIAL_INSERT_SQL = `INSERT INTO member_credentials (id, member
               SELECT ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, NULL, ?, ?, ?
                WHERE (? IS NULL OR (${TOKEN_LIVE} AND ${ROTATING_PREDECESSOR}))`;
 export const credentialInsert = write<readonly unknown[]>({name:'claim.credentialInsert',sql:CREDENTIAL_INSERT_SQL+' RETURNING id'});
-/**
- * A runner's attempt keeps the runner version its runner last reported in its contact, and the coding agent version its
- * claim reported (the one value the runner variant binds after the profile). A legacy member attempt has no runner to
- * report either, and keeps neither.
- */
-const ATTEMPT_VERSIONS = { runner: '?,(SELECT c.version FROM runner_contacts c WHERE c.runner_id=agent_runs.leased_runner_id)', member: 'NULL,NULL' } as const;
-export const pricedAttemptInsert = [false,true].map(runner => write<readonly unknown[]>({name:`claim.pricedAttempt${runner ? 'Runner' : 'Member'}`,sql:`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,machine_id,claimed_at,owner_kind,runner_id,estimate_usd,profile_json,agent_version,runner_version,waited_for,waited_since,runner_payer,runner_fallback_reason)
-    SELECT project_id,id,dispatched_by,?,?,?,?,?,?,?,${ATTEMPT_VERSIONS[runner ? 'runner' : 'member']},waited_for,${queueEnteredSql('agent_runs')},runner_payer,runner_fallback_reason FROM agent_runs
+/** Record the agent and runner versions reported when the runner claimed the attempt. */
+export const pricedAttemptInsert = write<readonly unknown[]>({name:'claim.pricedAttemptRunner',sql:`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,machine_id,claimed_at,owner_kind,runner_id,estimate_usd,profile_json,agent_version,runner_version,waited_for,waited_since,runner_payer,runner_fallback_reason)
+    SELECT project_id,id,dispatched_by,?,?,?,'runner',?,?,?,?,(SELECT c.version FROM runner_contacts c WHERE c.runner_id=agent_runs.leased_runner_id),waited_for,${queueEnteredSql('agent_runs')},runner_payer,runner_fallback_reason FROM agent_runs
     WHERE project_id=? AND id=? AND status='running' AND dispatched_by=?
-    AND ${runner ? 'leased_runner_id=? AND leased_runner_credential_id=?' : 'leased_by=?'}
-    ON CONFLICT(project_id,run_id,attempt_id) DO NOTHING`}));
+    AND leased_runner_id=? AND leased_runner_credential_id=?
+    ON CONFLICT(project_id,run_id,attempt_id) DO NOTHING`});
 export const learningRetryWrite = write<readonly unknown[]>({name:'claim.learningRetryWrite',sql:`UPDATE agent_runs SET run_context = json_set(run_context, '$.${LEARNING_RETRY_KEY}',
       json((SELECT json_object('attemptId', ?, 'failures', failures, 'eligibleAt', eligible_at,
         'cardFailures', card_failures, 'cardRetryAt', card_retry_at, 'revision', revision,

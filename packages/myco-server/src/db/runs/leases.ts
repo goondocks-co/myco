@@ -20,7 +20,7 @@ export async function renewRunLeaseExpiry(
 ): Promise<number | null> {
   const authority = renewingLeaseAuthority(worker, now, dispatchedBy, true);
   const deadline = runDeadlineSql();
-  const renewal = leaseRenewal(leaseShape(worker, dispatchedBy), shape => write<BindValue[], { expiresAt: number }>({ name: `runs.renewLease${shape}`, sql:
+  const renewal = leaseRenewal(leaseShape(dispatchedBy), shape => write<BindValue[], { expiresAt: number }>({ name: `runs.renewLease${shape}`, sql:
     `UPDATE agent_runs SET lease_expires_at = MIN(${deadline}, MAX(lease_expires_at, ?)), last_renewed_at = MAX(COALESCE(last_renewed_at, 0), ?)
       WHERE project_id = ? AND id = ? AND ${authority.sql} RETURNING lease_expires_at AS expiresAt` }));
   const [result] = await commit(db, renewal.bind(expiresAt, now, scope.projectId, runId, ...authority.params as BindValue[]), ...(contact == null ? [] : [contact]));
@@ -39,7 +39,7 @@ export async function workerRunLeaseExpiry(
   db: RelationalStore, scope: ReadScope, runId: string, worker: WorkerPrincipal, now: number, dispatchedBy?: string,
 ): Promise<number | null> {
   const authority = renewingLeaseAuthority(worker, now, dispatchedBy, true);
-  const definition = leaseExpiry(leaseShape(worker, dispatchedBy), shape => read<BindValue[], { expiresAt: number }>({ name: `runs.leaseExpiry${shape}`, sql:
+  const definition = leaseExpiry(leaseShape(dispatchedBy), shape => read<BindValue[], { expiresAt: number }>({ name: `runs.leaseExpiry${shape}`, sql:
     `SELECT lease_expires_at AS expiresAt FROM agent_runs
     WHERE project_id = ? AND id = ? AND ${authority.sql}` }));
   const row = await first(db, definition.bind(scope.projectId, runId, ...authority.params as BindValue[]));

@@ -9,7 +9,6 @@ import { acceptUploadedRestore, advanceRestore, stopRestore } from '@myco-server
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { restoreUploadFailed } from '@myco-server-worker/db/recovery/restore-jobs.js';
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
-import { pruneWorkerContacts, recordWorkerContact, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
@@ -145,41 +144,6 @@ describe('verified recovery artifacts', () => {
     } finally { f.cleanup(); }
   });
 
-  it('carries an expired worker contact after its export has replaced the live row', async () => {
-    const f = fixture();
-    try {
-      await ensureMember(f.source.db, OWNER, NOW, 'admin', OWNER);
-      const { tokenId } = await issueMemberToken(f.source.db, { memberId: OWNER, machineId: 'fixture' }, NOW);
-      expect(await recordWorkerContact(f.source.db, {
-        credentialId: tokenId, machineId: 'fixture', reason: 'no_work', now: NOW - WORKER_CONTACT_RETENTION_MS - 1,
-      })).toBe(true);
-      expect(await pruneWorkerContacts(f.source.serverEnv, NOW, WORKER_CONTACT_RETENTION_MS, 1)).toBe(1);
-      const [[key, object]] = [...f.source.bucket.objects];
-      const text = new TextDecoder().decode(object.bytes);
-      f.bodies.set(key, text);
-      await createRecoveryBundle(f.destination, f.adapter);
-      const file = path.join(f.destination, 'blobs', key);
-      expect(fs.existsSync(file)).toBe(true);
-      expect(fs.readFileSync(file, 'utf8')).toBe(text);
-      fs.unlinkSync(file);
-      await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
-
-      const { uncopiedObjects: _newReceipt, ...legacy } = f.manifest();
-      legacy.backupObjects = [];
-      fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify(legacy));
-      const copied = await copyRecoveryBundle(f.destination, path.join(f.root, 'legacy-copy'));
-      expect(copied).toMatchObject({ uncopiedObjects: [{ key, reason: 'legacy_unrecorded' }] });
-
-      const missing = path.join(f.root, 'missing-export');
-      const reports: string[] = [];
-      await createRecoveryBundle(missing, { ...f.adapter, blob: (object, into) =>
-        object.key === key ? Promise.resolve(null) : f.adapter.blob(object, into) });
-      expect(await verifyRecoveryBundle(missing, line => reports.push(line))).toMatchObject({
-        status: 'complete', uncopiedObjects: [{ key, reason: 'source_missing' }],
-      });
-      expect(reports).toContainEqual(expect.stringContaining(key));
-    } finally { f.cleanup(); }
-  });
   it('reports a missing pack proof during recovery and omits the pack from portable backup', async () => {
     const f = fixture();
     const logged = spyOn(console, 'log').mockImplementation(() => {});

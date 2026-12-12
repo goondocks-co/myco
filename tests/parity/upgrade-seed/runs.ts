@@ -27,7 +27,7 @@ const dispatch = async (target: SeedTarget): Promise<string> => {
  */
 export async function seedRuns(target: SeedTarget, stamp: number, ended: string): Promise<RunsSeed> {
   // The owner lets workers run scheduled work within a daily budget, on a harness each worker signs in itself.
-  for (const [leaf, value] of [['agent.harnesses.claude-code.credential', 'worker-login'], ['agent.scheduled_tasks_enabled', true], ['agent.budget.daily_usd', 1]] as const) {
+  for (const [leaf, value] of [['agent.scheduled_tasks_enabled', true], ['agent.budget.daily_usd', 1]] as const) {
     expect((await setting(target, `/api/settings/${leaf}`, { value })).status).toBe(200);
   }
   // An ended session is due for its turn cards, which the runner claims.

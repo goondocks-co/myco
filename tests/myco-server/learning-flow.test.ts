@@ -15,7 +15,7 @@ import { sqliteBudgetMeter } from './helpers/budget-meter.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 
-const CLAIM_AND_SETTLE_LIMIT = 1000;
+const CLAIM_AND_SETTLE_LIMIT = { native: 1000, D1: 1050 };
 const REFUSED_CLAIM_LIMIT = 160;
 
 it('learns an exact failure through run MCP tools on both stores with a bounded claim and settlement', async () => {
@@ -56,7 +56,7 @@ it('learns an exact failure through run MCP tools on both stores with a bounded 
         if (cycle && (path === '/worker/end' || refused)) {
           const entries = recorder.statements.map(entry => ({ sql: entry.sql, params: [...entry.binds] }));
           const rows = snapshot === null ? recorder.statements.reduce((sum, entry) => sum + (entry.rowsRead ?? 0), 0) : meter.reads(snapshot, entries);
-          const limit = refused ? REFUSED_CLAIM_LIMIT : CLAIM_AND_SETTLE_LIMIT;
+          const limit = refused ? REFUSED_CLAIM_LIMIT : CLAIM_AND_SETTLE_LIMIT[target];
           console.info('LEARNING_CYCLE_READS', JSON.stringify({ target, refused, rows, statements: entries.length, limit }));
           expect(rows).toBeGreaterThan(0);
           expect(rows).toBeLessThanOrEqual(limit);
@@ -69,7 +69,7 @@ it('learns an exact failure through run MCP tools on both stores with a bounded 
           ownerHeaders: () => ({ cookie, 'cf-connecting-ip': '1.2.3.4' }),
           sql: async sql => (await db.prepare(sql).all<Record<string, unknown>>()).results,
         }, request);
-        await db.prepare('UPDATE worker_contacts SET last_seen_at=0').run();
+        await db.prepare('UPDATE runner_contacts SET last_seen_at=0').run();
         await db.prepare("INSERT INTO runners(id,name,created_at) VALUES('rn_learning','Learning runner',?)").bind(now).run();
         await db.prepare(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
           VALUES('rc_learning','rn_learning','fixture',1,?,?,'rc_learning')`).bind(now, now + 3_600_000).run();

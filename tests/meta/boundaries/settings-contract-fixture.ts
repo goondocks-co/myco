@@ -203,7 +203,6 @@ async function memberStatus(r: Rig): Promise<unknown> {
 
 const taskTier = (tier: ReasoningTier): Array<[string, unknown]> => [['agent.tasks', { 'title-summary': { reasoningLevel: tier } }]];
 const MODEL_SAMPLES: Readonly<Record<string, string>> = { 'claude-code': 'claude-contract-test', codex: 'gpt-5-contract', opencode: 'anthropic/claude-contract-test' };
-const workerLogin = (harness: string): Array<[string, unknown]> => [[`agent.harnesses.${harness}.credential`, 'worker-login']];
 const modelFor = (harness: string, tier: ReasoningTier): Array<[string, unknown]> =>
   PROFILE_HARNESSES[harness]!.models[tier] === null ? [[`agent.reasoning_map.${harness}.${tier}`, MODEL_SAMPLES[harness]!]] : [];
 const harnessModule = 'core/harness.ts';
@@ -216,21 +215,16 @@ function profileCases(): Record<string, BehaviorCase> {
     for (const tier of REASONING_TIERS) {
       out[`agent.reasoning_map.${harness}.${tier}`] = {
         consumer: selectHarness, invalidHolds: true, observe,
-        setup: () => [...taskTier(tier), ...workerLogin(harness)],
+        setup: () => taskTier(tier),
         value: () => MODEL_SAMPLES[harness]!, invalid: () => '!! not a model',
       };
       const efforts = PROFILE_HARNESSES[harness]!.allowedEfforts;
       out[`agent.effort_map.${harness}.${tier}`] = {
         consumer: selectHarness, invalidHolds: true, observe,
-        setup: () => [...taskTier(tier), ...workerLogin(harness), ...modelFor(harness, tier)],
+        setup: () => [...taskTier(tier), ...modelFor(harness, tier)],
         value: () => efforts.find((e) => e !== PROFILE_HARNESSES[harness]!.efforts[tier])!, invalid: () => 'warp',
       };
     }
-    out[`agent.harnesses.${harness}.credential`] = {
-      consumer: selectHarness, invalidHolds: true, observe,
-      setup: () => [...taskTier('default'), ...modelFor(harness, 'default')],
-      value: () => 'deployment', invalid: () => 'nobody',
-    };
   }
   return out;
 }
@@ -268,11 +262,11 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
     consumer: at('core/harness.ts', dispatchTask), value: () => 1, invalid: () => 1.5, observe: heldDispatch,
   } satisfies BehaviorCase])),
   'worker.harness': {
-    consumer: selectHarness, setup: () => [...workerLogin('claude-code'), ...workerLogin('codex'), ...modelFor('codex', 'default')],
+    consumer: selectHarness, setup: () => modelFor('codex', 'default'),
     value: () => 'codex', invalid: () => 'nobody', observe: (r) => selection(r, 'title-summary', [offer('claude-code'), offer('codex')]),
   },
   'worker.harness_fallback': {
-    consumer: selectHarness, setup: () => [['worker.harness', 'opencode'], ...workerLogin('claude-code'), ...workerLogin('codex'), ...modelFor('codex', 'default')],
+    consumer: selectHarness, setup: () => [['worker.harness', 'opencode'], ...modelFor('codex', 'default')],
     value: () => ['codex'], invalid: () => ['codex', 'codex'], observe: (r) => selection(r, 'title-summary', [offer('claude-code'), offer('codex')]),
   },
   'instructions.template': {
@@ -448,4 +442,4 @@ async function completionObservation(r: Rig, field: 'model' | 'url'): Promise<un
   return field === 'model' ? answer.text : url;
 }
 
-export { type Rig, NOW, ORIGIN, scratch, rigFor, json, put, reset, row, storedRaw, offer, selection, extractionDecision, workerLogin, modelFor, CASES, providerKey };
+export { type Rig, NOW, ORIGIN, scratch, rigFor, json, put, reset, row, storedRaw, offer, selection, extractionDecision, modelFor, CASES, providerKey };

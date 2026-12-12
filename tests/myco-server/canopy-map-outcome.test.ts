@@ -1,4 +1,5 @@
-import { legacyWorker } from './helpers/worker-principal.js';
+import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
+import { issueMemberToken } from './helpers/member-token.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 /**
  * The repository map as a worker run outcome, from the dispatch to the row it
@@ -15,7 +16,6 @@ import { MAP_ACTION, MAP_TASK, MAP_UNCHANGED_ACTION, MAP_LIMITS, MAP_WRITE_BOUND
 import { capabilitiesRequiredBy, REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGEST_TASKS, REPOSITORY_DIGESTS_CAPABILITY, RUN_REPOSITORY_DIGESTS_FILE, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import worker from '@myco-server-worker/entry/cloudflare.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { capturedSinceMap, mapInputHash, readMapSettings } from '@myco-server-worker/core/canopy.js';
 import { MAP_RULES } from '@myco-server-worker/core/canopy-input.js';
 import { claimNextRun, dispatchTask, endLeasedRun, prepareDispatch } from '@myco-server-worker/core/harness.js';
@@ -29,7 +29,6 @@ import { prepareWorkerRepository } from '@myco-server-worker/core/worker-reposit
 import { MAP_SOURCE_UNPINNED } from '@myco-server-worker/mcp/tools/run-map.js';
 import { NO_MAP_MESSAGE } from '@myco-server-worker/mcp/tools/cortex.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
-import { recordWorkerContact } from '@myco-server-worker/core/worker-contacts.js';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
@@ -57,7 +56,8 @@ async function rig() {
   let now = 1_800_000_000_000;
   const clock = () => now;
   await ensureMember(e.db, 'mem_worker', now, 'admin', 'worker');
-  const workerCredential = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
+  const attemptByRun = new Map<string, string>();
+  const workerCredential = await runnerCredential(e.db, 'm1', now);
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id,name,source,enabled,created_at) VALUES ('myco-agent','myco-agent','built-in',1,?)`, [now]);
   e.sqlite.run(`INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES ('proj_1', 'proj_1', ?)`, [now]);
   e.sqlite.run(`INSERT OR IGNORE INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES ('proj_1', 'canopy', 1, ?, 'test')`, [now]);
@@ -80,14 +80,15 @@ async function rig() {
     now += 10;
     expect(await dispatchTask(app(), MAP_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_worker' }, now))
       .toMatchObject({ dispatched: true, queued: true });
-    const claimed = await claimNextRun(app(), { principal: legacyWorker(workerCredential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: now + 1 });
+    const claimed = await claimNextRun(app(), { principal: runnerWorker(workerCredential.tokenId, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: now + 1 });
     if (!claimed.claimed) throw new Error(`the map run was not claimed: ${claimed.reason}`);
+    attemptByRun.set(claimed.run.id, claimed.run.attemptId);
     return claimed.run;
   };
   /** The worker's repository step, pinning the checkout to a commit. */
   const pinCommit = (runId: string, commit: string) =>
-    prepareWorkerRepository(app(), { worker: legacyWorker(workerCredential.tokenId, 'm1'), clock }, { projectId: 'proj_1', runId, body: { ...SOURCE, commit } });
-  const end = (runId: string) => endLeasedRun(app(), { principal: legacyWorker(workerCredential.tokenId, 'm1'), now: clock() }, { projectId: 'proj_1', runId, status: 'completed' });
+    prepareWorkerRepository(app(), { worker: runnerWorker(workerCredential.tokenId, 'm1'), clock }, { projectId: 'proj_1', runId, attemptId: attemptByRun.get(runId), body: { ...SOURCE, commit } });
+  const end = (runId: string) => endLeasedRun(app(), { principal: runnerWorker(workerCredential.tokenId, 'm1'), now: clock() }, { projectId: 'proj_1', runId, attemptId: attemptByRun.get(runId), status: 'completed' });
   const connect = () => connectRepository(app(), 'proj_1', { actor: 'mem_worker', now });
   return { e, app, connect, workerCredential, call, claimMap, pinCommit, end, advance: (ms: number) => { now += ms; }, clock };
 }
@@ -105,7 +106,7 @@ describe('a map run a worker claimed', () => {
     await r.connect();
     r.advance(10);
     expect(await dispatchTask(r.app(), MAP_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_worker' }, r.clock())).toMatchObject({ dispatched: true, queued: true });
-    const claim = (capabilities: readonly string[]) => claimNextRun(r.app(), { principal: legacyWorker(r.workerCredential.tokenId, 'm1'), harnesses: OFFERED, capabilities, now: r.clock() + 1 });
+    const claim = (capabilities: readonly string[]) => claimNextRun(r.app(), { principal: runnerWorker(r.workerCredential.tokenId, 'm1'), harnesses: OFFERED, capabilities, now: r.clock() + 1 });
     // A worker that checks source out but writes no listing: the run would report the listing absent and write nothing.
     expect(capabilitiesRequiredBy(MAP_TASK)).toEqual([REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY]);
     expect(await claim([REPOSITORY_CHECKOUT_CAPABILITY])).toEqual({ claimed: false, reason: 'no_work' });
@@ -125,7 +126,7 @@ describe('a map run a worker claimed', () => {
     const dispatched = await dispatchTask(r.app(), MAP_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_worker' }, r.clock());
     if (!dispatched.dispatched) throw new Error('the map run was not dispatched');
     const holder = () => (r.e.sqlite.query(`SELECT held_by AS heldBy FROM agent_runs WHERE id = ?`).get(dispatched.runId) as { heldBy: string | null }).heldBy;
-    const claim = (capabilities: readonly string[]) => claimNextRun(r.app(), { principal: legacyWorker(r.workerCredential.tokenId, 'm1'), harnesses: OFFERED, capabilities, now: r.clock() + 1 });
+    const claim = (capabilities: readonly string[]) => claimNextRun(r.app(), { principal: runnerWorker(r.workerCredential.tokenId, 'm1'), harnesses: OFFERED, capabilities, now: r.clock() + 1 });
     expect(holder()).toBe('worker');
 
     // A worker built before the listing asks, and no worker that writes one has been heard from.
@@ -136,14 +137,14 @@ describe('a map run a worker claimed', () => {
     expect(holder()).toBe(REPOSITORY_CHECKOUT_CAPABILITY);
 
     // Once a worker that can take it has been heard from, the run waits on the ordinary queue again, whoever asks.
-    const current = await issueMemberToken(r.e.db, { memberId: 'mem_worker', machineId: 'm2' }, r.clock());
-    await recordWorkerContact(r.e.db, { credentialId: current.tokenId, machineId: 'm2', offers: OFFERED, capabilities: WORKER_CAPABILITIES, now: r.clock() });
+    const current = await runnerCredential(r.e.db, 'm2', r.clock());
+    await reportRunnerContact(r.e.db, { credentialId: current.tokenId, machineId: 'm2', offers: OFFERED, capabilities: WORKER_CAPABILITIES, now: r.clock() });
     expect(await claim([REPOSITORY_CHECKOUT_CAPABILITY])).toEqual({ claimed: false, reason: 'no_work' });
     expect(holder()).toBe('worker');
 
     // A run a limit holds keeps its limit.
     r.e.sqlite.run(`UPDATE agent_runs SET held_by = 'fleet' WHERE id = ?`, [dispatched.runId]);
-    r.e.sqlite.run(`DELETE FROM worker_contacts`);
+    r.e.sqlite.run(`DELETE FROM runner_contacts`);
     await claim([REPOSITORY_CHECKOUT_CAPABILITY]);
     expect(holder()).toBe('fleet');
 
@@ -162,13 +163,13 @@ describe('a map run a worker claimed', () => {
     const holder = () => (r.e.sqlite.query(`SELECT held_by AS heldBy FROM agent_runs WHERE id = ?`).get(dispatched.runId) as { heldBy: string | null }).heldBy;
     const changes = () => (r.e.sqlite.query('SELECT total_changes() AS n').get() as { n: number }).n;
     const claim = (capabilities: readonly string[]) =>
-      claimNextRun(r.app(), { principal: legacyWorker(r.workerCredential.tokenId, 'm1'), harnesses: OFFERED, capabilities, now: r.clock() + 1 });
+      claimNextRun(r.app(), { principal: runnerWorker(r.workerCredential.tokenId, 'm1'), harnesses: OFFERED, capabilities, now: r.clock() + 1 });
 
     // Two workers heard from lately: one checks source out but writes no listing, one checks nothing out.
-    const older = await issueMemberToken(r.e.db, { memberId: 'mem_worker', machineId: 'm2' }, r.clock());
-    const bare = await issueMemberToken(r.e.db, { memberId: 'mem_worker', machineId: 'm3' }, r.clock());
-    await recordWorkerContact(r.e.db, { credentialId: older.tokenId, machineId: 'm2', offers: OFFERED, capabilities: [REPOSITORY_CHECKOUT_CAPABILITY], now: r.clock() });
-    await recordWorkerContact(r.e.db, { credentialId: bare.tokenId, machineId: 'm3', offers: OFFERED, capabilities: [], now: r.clock() });
+    const older = await runnerCredential(r.e.db, 'm2', r.clock());
+    const bare = await runnerCredential(r.e.db, 'm3', r.clock());
+    await reportRunnerContact(r.e.db, { credentialId: older.tokenId, machineId: 'm2', offers: OFFERED, capabilities: [REPOSITORY_CHECKOUT_CAPABILITY], now: r.clock() });
+    await reportRunnerContact(r.e.db, { credentialId: bare.tokenId, machineId: 'm3', offers: OFFERED, capabilities: [], now: r.clock() });
 
     const initialMarks = await todayMarks(r.e.db);
     await claim([REPOSITORY_CHECKOUT_CAPABILITY]);

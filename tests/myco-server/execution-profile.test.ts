@@ -1,5 +1,5 @@
 import { queuedWaits } from '@myco-server-worker/db/runs/queue.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import * as catalogue from '@myco-server-worker/core/task-catalogue.js';
 import { claimNextRun, endLeasedRun } from '@myco-server-worker/core/harness.js';
@@ -7,10 +7,8 @@ import { type OfferedHarness } from '@myco-server-worker/core/worker-selection.j
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { recordTaskHolder } from '@myco-server-worker/db/runs/queue.js';
-import { recordWorkerContact } from '@myco-server-worker/core/worker-contacts.js';
 import { recordModelCatalog } from '@myco-server-worker/core/model-catalogs.js';
 import { PROFILE_HOLD_PREFIXES, sourceReadUnavailable, credentialUnavailable, holdSentence, invalidTaskTier, noModelForTier, profileUnsupported } from '@goondocks/myco-shared/run-holds';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
@@ -30,13 +28,13 @@ async function rig(workerLogin = true) {
   cleanups.push(() => f.sqlite.close());
   turnOnGatedCapabilities(f.sqlite);
   await ensureMember(f.db, 'mem_worker', NOW, 'admin', 'worker');
-  const token = await issueMemberToken(f.db, { memberId: 'mem_worker', machineId: 'fixture' }, NOW);
+  const token = await runnerCredential(f.db, 'fixture', NOW);
   f.sqlite.run(`INSERT INTO agents (id,name,source,enabled,created_at) VALUES ('myco-agent','a','built-in',1,?)`, [NOW]);
   await connectRepository(withApp(f.serverEnv, githubFixture()), 'proj_1', { actor: 'mem_worker', now: NOW });
   const queue = (id: string, task = 'vault-seed') => f.sqlite.run(`INSERT INTO agent_runs
     (project_id,id,agent_id,task,status,queued_at,held_by,instruction,run_context)
     VALUES ('proj_1',?,'myco-agent',?,'queued',?,'worker','read the project','{}')`, [id, task, NOW]);
-  const claim = (harnesses: readonly OfferedHarness[] = [OFFER], capabilities: readonly string[] = capabilitiesRequiredBy('vault-seed')) => claimNextRun(f.serverEnv, { principal: legacyWorker(token.tokenId, 'fixture'), harnesses, capabilities, now: NOW });
+  const claim = (harnesses: readonly OfferedHarness[] = [OFFER], capabilities: readonly string[] = capabilitiesRequiredBy('vault-seed')) => claimNextRun(f.serverEnv, { principal: runnerWorker(token.tokenId, 'fixture'), harnesses, capabilities, now: NOW });
   const writer = settingsWriter(f.db);
   return { ...f, queue, claim, writer, token };
 }
@@ -89,7 +87,7 @@ describe('task execution profiles', () => {
     }
   });
 
-  it('uses the machine by default and honours only an explicit legacy server login', async () => {
+  it('uses the runner’s own sign-in by default and honours an explicit stored-key choice', async () => {
     for (const configured of [false, true]) {
       const r = await rig(false);
       if (!configured) {
@@ -102,18 +100,18 @@ describe('task execution profiles', () => {
         expect(claimed.run.credentialEnv).toEqual({});
         continue;
       }
-      if (configured) await r.writer.setLeaf('agent.harnesses.claude-code.credential', 'deployment', 'mem_worker', NOW);
+      if (configured) r.sqlite.run("UPDATE runners SET credential_choices=json_object('claude-code','stored') WHERE id=?", [r.token.principal.runnerId]);
       r.queue('missing_credential');
       expect(await r.claim()).toMatchObject({ claimed: false });
       expect(await hold(r,'missing_credential')).toEqual({ held_by: 'credential_unavailable:claude-code' });
-      await r.writer.setLeaf('agent.harnesses.claude-code.credential', 'worker-login', 'mem_worker', NOW);
+      r.sqlite.run("UPDATE runners SET credential_choices='{}' WHERE id=?", [r.token.principal.runnerId]);
       expect(await r.claim()).toMatchObject({ claimed: true, run: { credentialEnv: {} } });
     }
     const r = await rig(false);
     r.env.SECRET_WRAP_KEY = { get: async () => btoa('p'.repeat(32)) };
     await deploymentSecretStore(r.db, r.serverEnv.wrappingKey).put('anthropic', 'sk-ant-oat01-fixture', 'mem_worker', NOW);
     await r.writer.setLeaf('agent.reasoning_map.opencode.default', 'anthropic/claude-sonnet-fixture', 'mem_worker', NOW);
-    await r.writer.setLeaf('agent.harnesses.opencode.credential', 'deployment', 'mem_worker', NOW);
+    r.sqlite.run("UPDATE runners SET credential_choices=json_object('opencode','stored') WHERE id=?", [r.token.principal.runnerId]);
     r.queue('unsupported_login');
     const open = { id: 'opencode', authenticated: true, profile: { model: 'config' as const, efforts: ['medium'] } };
     expect(await r.claim([open])).toMatchObject({ claimed: false });
@@ -141,7 +139,7 @@ describe('task execution profiles', () => {
     r.queue('mismatch');
     const claim = await r.claim();
     if (!claim.claimed) throw new Error('claim refused');
-    await endLeasedRun(r.serverEnv, { principal: legacyWorker(r.token.tokenId, 'm1'), now: NOW + 1 }, {
+    await endLeasedRun(r.serverEnv, { principal: runnerWorker(r.token.tokenId, 'm1'), now: NOW + 1 }, {
       projectId: 'proj_1', runId: claim.run.id, attemptId: claim.run.attemptId, status: 'failed', accountingVersion: 1,
       identity: { status: 'reported', source: 'fixture', primary: { model: 'claude-opus-fixture', provider: 'anthropic' }, models: [{ model: 'claude-opus-fixture', provider: 'anthropic', source: 'fixture', usage: null }] },
     });
@@ -158,7 +156,7 @@ describe('task execution profiles', () => {
       r.queue('opencode_run');
       const claim = await r.claim([{ id: 'opencode', authenticated: true, profile: { model: 'config', efforts: ['medium'] } }]);
       if (!claim.claimed) throw new Error('claim refused');
-      await endLeasedRun(r.serverEnv, { principal: legacyWorker(r.token.tokenId, 'm1'), now: NOW + 1 }, {
+      await endLeasedRun(r.serverEnv, { principal: runnerWorker(r.token.tokenId, 'm1'), now: NOW + 1 }, {
         projectId: 'proj_1', runId: claim.run.id, attemptId: claim.run.attemptId, status: 'failed', accountingVersion: 1,
         identity: { status: 'reported', source: 'session.configOptions', primary: reported, models: [{ ...reported, source: 'session.configOptions', usage: null }] },
       });
@@ -181,7 +179,7 @@ describe('task execution profiles', () => {
       const r = await rig();
       await r.writer.setLeaf('agent.reasoning_map.opencode.default', alias, 'mem_worker', NOW);
       if (listed !== null) {
-        await recordModelCatalog(r.db, { owner: { kind: 'machine', machineId: 'fixture' }, now: NOW, catalog: {
+        await recordModelCatalog(r.db, { owner: { kind: 'runner', runnerId: r.token.principal.runnerId }, now: NOW, catalog: {
           harness: 'opencode', source: { kind: 'command', command: 'opencode models' }, signIn: 'worker-login', observedOrder: 1, fetchedAt: NOW,
           models: [{ id: alias, label: alias, provider: 'openrouter', resolvesTo: listed }],
         } });
@@ -190,7 +188,7 @@ describe('task execution profiles', () => {
       const claim = await r.claim([{ id: 'opencode', authenticated: true, profile: { model: 'config', efforts: ['medium'] } }]);
       if (!claim.claimed) throw new Error('claim refused');
       expect(claim.run.profile.resolvesTo).toBe(listed ?? undefined);
-      await endLeasedRun(r.serverEnv, { principal: legacyWorker(r.token.tokenId, 'm1'), now: NOW + 1 }, {
+      await endLeasedRun(r.serverEnv, { principal: runnerWorker(r.token.tokenId, 'm1'), now: NOW + 1 }, {
         projectId: 'proj_1', runId: claim.run.id, attemptId: claim.run.attemptId, status: 'failed', accountingVersion: 1,
         identity: { status: 'reported', source: 'session.configOptions', primary: reported, models: [{ ...reported, source: 'session.configOptions', usage: null }] },
       });
@@ -203,7 +201,8 @@ describe('task execution profiles', () => {
   it('records what a fresh list of the claiming machine resolves, and nothing from a stale list or another machine\'s', async () => {
     for (const [machineId, receivedAt, expected] of [['fixture', NOW, 'claude-sonnet-5-5'], ['fixture', NOW - MODEL_CATALOG_FRESH_MS - 1, undefined], ['another', NOW, undefined]] as const) {
       const r = await rig();
-      await recordModelCatalog(r.db, { owner: { kind: 'machine', machineId }, now: receivedAt, catalog: {
+      const listedBy = machineId === 'fixture' ? r.token : await runnerCredential(r.db, machineId, NOW);
+      await recordModelCatalog(r.db, { owner: { kind: 'runner', runnerId: listedBy.principal.runnerId }, now: receivedAt, catalog: {
         harness: 'claude-code', source: { kind: 'exchange', command: 'claude' }, signIn: 'worker-login', observedOrder: 1, fetchedAt: receivedAt,
         models: [{ id: 'sonnet', label: 'Sonnet 5.5', resolvesTo: 'claude-sonnet-5-5' }],
       } });
@@ -257,7 +256,12 @@ describe('task execution profiles', () => {
     expect(await r.writer.setLeaf('agent.effort_map.claude-code.low', 'high', 'mem_worker', NOW)).toEqual({ applied: true });
     expect(await r.writer.setLeaf('agent.tasks', { 'vault-seed': { reasoningLevel: 'low' } }, 'mem_worker', NOW)).toEqual({ applied: true });
     r.queue('run_override');
-    expect(await r.claim()).toMatchObject({ claimed: true, run: { profile: { tier: 'low', model: 'claude-fixture-low', effort: 'high', sources: { tier: 'task-override', model: 'configured' } } } });
+    const first = await r.claim();
+    expect(first).toMatchObject({ claimed: true, run: { profile: { tier: 'low', model: 'claude-fixture-low', effort: 'high', sources: { tier: 'task-override', model: 'configured' } } } });
+    if (!first.claimed) throw new Error('claim refused');
+    expect(await endLeasedRun(r.serverEnv, { principal: r.token.principal, now: NOW + 1 }, {
+      projectId: 'proj_1', runId: first.run.id, attemptId: first.run.attemptId, status: 'failed',
+    })).toMatchObject({ ended: true });
     expect(await r.writer.setLeaf('agent.reasoning_map.claude-code.low', 'haiku', 'mem_worker', NOW + 1)).toEqual({ applied: true });
     r.queue('run_changed');
     expect(await r.claim()).toMatchObject({ claimed: true, run: { profile: { model: 'haiku' } } });
@@ -291,8 +295,8 @@ describe('task execution profiles', () => {
     const r = await rig();
     r.queue('fleet_wait');
     r.sqlite.run(`UPDATE agent_runs SET held_by='profile_unsupported:claude-code' WHERE id='fleet_wait'`);
-    const capable = await issueMemberToken(r.db, { memberId: 'mem_worker', machineId: 'capable' }, NOW);
-    await recordWorkerContact(r.db, { credentialId: capable.tokenId, machineId: 'capable', offers: [OFFER], capabilities: capabilitiesRequiredBy('vault-seed'), reason: 'no_work', now: NOW });
+    const capable = await runnerCredential(r.db, 'capable', NOW);
+    await reportRunnerContact(r.db, { credentialId: capable.tokenId, machineId: 'capable', offers: [OFFER], capabilities: capabilitiesRequiredBy('vault-seed'), reason: 'no_work', now: NOW });
     expect(await r.claim([{ id: 'claude-code', authenticated: true }])).toEqual({ claimed: false, reason: 'no_harness' });
     expect(await hold(r,'fleet_wait')).toEqual({ held_by: 'worker' });
     const mark = r.sqlite.query(`SELECT revision FROM change_marks WHERE kind='runs'`).get();
@@ -349,7 +353,7 @@ describe('task execution profiles', () => {
     r.queue('run_accounted');
     const result = await r.claim();
     if (!result.claimed) throw new Error('claim refused');
-    expect(await endLeasedRun(r.serverEnv, { principal: legacyWorker(r.token.tokenId, 'm1'), now: NOW + 1 }, {
+    expect(await endLeasedRun(r.serverEnv, { principal: runnerWorker(r.token.tokenId, 'm1'), now: NOW + 1 }, {
       projectId: 'proj_1', runId: result.run.id, attemptId: result.run.attemptId, status: 'failed',
       accountingVersion: 1, identity: { status: 'reported', source: 'fixture', primary: { model: 'claude-sonnet-fixture', provider: 'anthropic' }, models: [{ model: 'claude-sonnet-fixture', provider: 'anthropic', source: 'fixture', usage: null }] },
     })).toMatchObject({ ended: true });

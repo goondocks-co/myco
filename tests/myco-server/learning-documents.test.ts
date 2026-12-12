@@ -12,7 +12,6 @@ import { captureDocumentSession, captureDocumentTranscript } from './helpers/doc
 import { DocumentBatch, DocumentPassFull, PASS_CLOSING_STATEMENTS } from '@myco-server-worker/ingest/document-batch.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { CONTENT_BLOB_LIMIT, CONTENT_WAKE_JOB_RESERVE, measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
 import { WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 import { documentRecord } from '@myco-server-worker/content/document-records.js';
@@ -22,7 +21,7 @@ import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/e
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { memoryBlobStore, recordingDeferred, recordingLimiter, uuid } from './helpers/fixtures.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 
 const NOW = 1_800_000_000_000;
@@ -213,7 +212,7 @@ it('an idle claim with learning off reads the same rows however much card work w
     await db.prepare(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.harnesses.claude-code.credential','"worker-login"',0,'test')`).run();
     await completeBudgetMigration(db, NOW);
     await ensureMember(db, 'mem_worker', NOW, 'admin');
-    const principal = legacyWorker((await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, NOW)).tokenId, 'm1');
+    const principal = runnerWorker((await runnerCredential(db, 'm1', NOW)).tokenId, 'm1');
     // Card work is due, but learning is off.
     const rows: number[] = [];
     for (const turns of [1, 2_000]) {

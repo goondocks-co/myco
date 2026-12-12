@@ -82,7 +82,6 @@ export type LeafSpec =
   | { readonly type: 'task-overrides' }
   | { readonly type: 'profile-model'; readonly harness: keyof typeof PROFILE_HARNESSES }
   | { readonly type: 'profile-effort'; readonly harness: keyof typeof PROFILE_HARNESSES }
-  | { readonly type: 'credential-source' }
   /**
    * A list of paths, without control characters: plan folders, each absolute, `~/`, or relative to wherever it is
    * resolved; capture folders require rooted paths; prompt-file roots require ~/ descendants.
@@ -114,7 +113,6 @@ export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   ...Object.fromEntries(CONFIGURABLE_PROFILE_HARNESSES.flatMap((harness) => [
     ...REASONING_TIERS.map((tier) => [`agent.reasoning_map.${harness}.${tier}`, { type: 'profile-model', harness }]),
     ...REASONING_TIERS.map((tier) => [`agent.effort_map.${harness}.${tier}`, { type: 'profile-effort', harness }]),
-    [`agent.harnesses.${harness}.credential`, { type: 'credential-source' }],
   ])),
   'agent.run_retention_days': { type: 'integer', min: 1, max: 365 },
   'agent.scheduled_tasks_active_window_days': { type: 'integer', min: 0, max: 365 },
@@ -187,9 +185,6 @@ export function executionProfileLeafDefault(leaf: string): { present: boolean; v
     const profile = PROFILE_HARNESSES[harness]!;
     const value = map === 'reasoning_map' ? profile.models[tier] : profile.efforts[tier];
     return { present: value !== null, value };
-  }
-  if (parts.length === 4 && map === 'harnesses' && harness !== undefined && tier === 'credential' && CONFIGURABLE_PROFILE_HARNESSES.includes(harness)) {
-    return { present: true, value: 'worker-login' };
   }
   return null;
 }
@@ -443,7 +438,6 @@ export function leafRuleViolation(spec: LeafSpec, value: unknown, previous?: unk
   if (spec.type === 'task-overrides') return taskOverridesViolation(value, previous);
   if (spec.type === 'profile-model') return modelRefusal(spec.harness, value);
   if (spec.type === 'profile-effort') return effortRefusal(spec.harness, value);
-  if (spec.type === 'credential-source') return value === 'deployment' || value === 'worker-login' ? null : 'choose the server login or worker login';
   if (spec.type === 'path-list') return pathListViolation(spec, value);
   if (spec.type === 'root-map') return rootMapViolation(spec, value);
   if (spec.type === 'root-labels') return rootLabelsViolation(spec, value);
@@ -654,7 +648,7 @@ async function leafValues(db: RelationalStore, leaves: readonly string[]): Promi
  * what it cannot use: task overrides and execution profiles hold the task they name, and the embedding policy falls
  * back to the target's default.
  */
-const SELF_JUDGED: ReadonlySet<string> = new Set(['task-overrides', 'profile-model', 'profile-effort', 'credential-source', 'embedding']);
+const SELF_JUDGED: ReadonlySet<string> = new Set(['task-overrides', 'profile-model', 'profile-effort', 'embedding']);
 
 /** Why a stored leaf's text is unusable, or null when it holds its rule. */
 function storedLeafViolation(leaf: string, text: string): string | null {

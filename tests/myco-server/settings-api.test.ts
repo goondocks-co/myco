@@ -256,12 +256,11 @@ describe('settings API', () => {
     expect(stored).toMatchObject({ 'title-summary': { model: 'sonnet', schedule: { enabled: true } }, 'canopy-map': { reasoningLevel: 'high', schedule: { intervalSeconds: 600 } } });
   });
 
-  it('reports stored invalid profile model, effort, and login values with a reset remedy', async () => {
+  it('reports stored invalid profile model and effort values with a reset remedy', async () => {
     const e = env();
     const values = {
       'agent.reasoning_map.claude-code.low': 'not-a-claude-model',
       'agent.effort_map.codex.high': 'impossible',
-      'agent.harnesses.claude-code.credential': 'broken',
     };
     for (const [leaf, value] of Object.entries(values)) {
       e.sqlite.run(`INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?,?,1,'historic')`, [leaf, JSON.stringify(value)]);
@@ -274,7 +273,7 @@ describe('settings API', () => {
 
   it('refuses retired execution settings writes and omits historical rows from the active contract', async () => {
     const e = env();
-    const leaves = ['agent.model', 'agent.reasoningLevel', 'agent.provider.reasoning_map.low', 'agent.provider.effort_map.default.effort', 'agent.provider.thinking_budget_map.high'];
+    const leaves = ['agent.harnesses.claude-code.credential', 'agent.model', 'agent.reasoningLevel', 'agent.provider.reasoning_map.low', 'agent.provider.effort_map.default.effort', 'agent.provider.thinking_budget_map.high'];
     for (const leaf of leaves) {
       e.sqlite.run(`INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?, '"kept"', 1, 'historic')`, [leaf]);
       const response = await worker.fetch(await put(e.db, `/api/settings/${leaf}`, { value: 'replacement' }), e.all);
@@ -337,7 +336,6 @@ describe('settings API', () => {
         });
         expect(initial.find((entry) => entry.leaf === `agent.effort_map.${harness}.${tier}`)).toMatchObject({ configured: false, effectiveValue: efforts[tier], source: 'default' });
       }
-      expect(initial.find((entry) => entry.leaf === `agent.harnesses.${harness}.credential`)).toMatchObject({ configured: false, effectiveValue: 'worker-login', source: 'default' });
     }
     const leaf = 'agent.reasoning_map.claude-code.low';
     const row = async () => ((await json(await worker.fetch(await asOwner(e.db, '/api/settings'), e.all))).leaves as Array<Record<string, unknown>>)
@@ -542,7 +540,6 @@ function sampleFor(leaf: string): unknown {
     if (spec.type === 'task-overrides') return { 'title-summary': { harness: 'claude-code', model: 'sonnet', schedule: { maxRunsPerDay: 0 } } };
     if (spec.type === 'profile-model') return spec.harness === 'opencode' ? 'openai/gpt-5' : spec.harness === 'claude-code' ? 'sonnet' : 'gpt-5';
     if (spec.type === 'profile-effort') return 'high';
-    if (spec.type === 'credential-source') return 'deployment';
     if (spec.type === 'boolean') return true;
     if (spec.type === 'agent') return 'claude-code';
     if (spec.type === 'agent-list') return ['codex'];

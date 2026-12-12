@@ -38,7 +38,7 @@ import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
 import { seedCredential } from './helpers/d1.js';
 import { sqliteEnv, withHarness, memberHeaders, noOutboundFetch } from './helpers/fixtures.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { issueMemberToken } from './helpers/member-token.js';
+import { runnerCredential } from './helpers/worker-principal.js';
 import { lastActivityAt } from '@myco-server-worker/core/activity.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 
@@ -48,7 +48,7 @@ const ORIGIN = 'https://s';
 const SMOKE: TaskSchedule = { intervalSeconds: 86_400, runIn: ['sleep'], overlap: 'skip', maxRunsPerDay: 2 };
 
 async function freshWorker(env: ServerEnv, now: number) {
-  await env.db.prepare('UPDATE worker_contacts SET last_seen_at=?,updated_at=?').bind(now,now).run();
+  await env.db.prepare('UPDATE runner_contacts SET last_seen_at=?,updated_at=?').bind(now,now).run();
 }
 async function runScheduledTasks(...args: Parameters<typeof runClock>) {
   await freshWorker(args[0],args[2]);
@@ -69,8 +69,10 @@ function fixture(opts: { bound?: boolean } = {}) {
   const token = seedCredential(e.sqlite, { id: 'mt_seed', expiresAt: NOW + 100 * DAY });
   for (const project of ['proj_1','proj_2']) e.sqlite.run(`INSERT INTO project_repositories(project_id,revision,url,branch,github_repository_id,github_installation_id,updated_at,updated_by)
     VALUES(?,'fixture','https://example.test/repo','main',1296269,41,1,'fixture')`, [project]);
-  e.sqlite.run(`INSERT INTO worker_contacts(credential_id,machine_id,offers,capabilities,last_seen_at,updated_at)
-    VALUES(?,'machine_1',?,?,?,?)`, [token,JSON.stringify([offeredHarness('claude-code')]),JSON.stringify(capabilitiesRequiredBy('canopy-map')),NOW,NOW]);
+  e.sqlite.run("INSERT INTO runners(id,name,created_at) VALUES('rn_schedule','Schedule fixture',?)", [NOW]);
+  e.sqlite.run(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES('rc_schedule','rn_schedule','fixture',1,?,?,'rc_schedule')`, [NOW, NOW + 100 * DAY]);
+  e.sqlite.run(`INSERT INTO runner_contacts(runner_id,machine_id,offers,capabilities,last_seen_at,updated_at)
+    VALUES('rn_schedule','machine_1',?,?,?,?)`, [JSON.stringify([offeredHarness('claude-code')]),JSON.stringify(capabilitiesRequiredBy('canopy-map')),NOW,NOW]);
   e.sqlite.run("UPDATE members SET role='admin' WHERE id=(SELECT member_id FROM member_credentials WHERE id=?)", [token]);
   const receipt = (projectId: string, at: number) => e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, holds_content)
     VALUES (?, ?, 'machine_1', ?, ?, ?, 'claude-code', 1)`, [projectId, `s_${projectId}_${at}`, token, at, at]);
@@ -101,7 +103,7 @@ describe('automatic maps while the Deployment stays busy', () => {
       try {
         f.capability('proj_1', 'canopy', true);
         f.receipt('proj_1', NOW);
-        const minted = await issueMemberToken(f.env.db, { memberId: 'mem_machine_1', machineId: 'polling-runner' }, NOW);
+        const minted = await runnerCredential(f.env.db, 'polling-runner', NOW);
         let now = NOW;
         const server = createServer({ now: () => now, sourceOf: () => '192.0.2.1', fetchImpl: noOutboundFetch });
         for (now = NOW; now <= NOW + 6 * 60_000; now += 2_000) {
@@ -581,7 +583,7 @@ it('counts a failed map as retrying only while every gate behind its wait would 
     f.setting('agent.tasks', { 'canopy-map': { schedule: { ...SMOKE, maxRunsPerDay: 0 } } });
     expect(await retrying()).toBe(false);
     f.setting('agent.tasks', { 'canopy-map': { schedule: SMOKE } });
-    f.sqlite.run('DELETE FROM worker_contacts');
+    f.sqlite.run('DELETE FROM runner_contacts');
     expect(await retrying()).toBe(false);
   } finally { f.sqlite.close(); }
 });

@@ -18,18 +18,18 @@ export async function accountSession(target: Pick<ParityTarget, 'deploymentId'>,
 }
 
 /** A same-origin browser request as `session`: a GET without a body, a POST with one. */
-export async function browser(target: Pick<ParityTarget, 'url'>, path: string, session: Record<string, string>, body?: unknown): Promise<Answer> {
-  const response = await fetch(`${target.url}${path}`, {
+export async function browser(target: Pick<ParityTarget, 'url'>, path: string, session: Record<string, string>, body?: unknown, request: (request: Request) => Promise<Response> = fetch): Promise<Answer> {
+  const response = await request(new Request(`${target.url}${path}`, {
     method: body === undefined ? 'GET' : 'POST', headers: { ...session, origin: target.url, 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  }));
   const text = await response.text();
   return { status: response.status, body: text === '' ? null : JSON.parse(text) };
 }
 
 /** A machine or runner client's POST: its bearer when it holds one, the protocol header and a source address. */
-export async function client(target: Pick<ParityTarget, 'url'>, path: string, body: unknown, bearer?: string): Promise<Answer> {
-  return browser(target, path, { 'cf-connecting-ip': '1.2.3.4', ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}`, [PROTOCOL_HEADER]: String(SERVER_PROTOCOL) }) }, body);
+export async function client(target: Pick<ParityTarget, 'url'>, path: string, body: unknown, bearer?: string, request?: (request: Request) => Promise<Response>): Promise<Answer> {
+  return browser(target, path, { 'cf-connecting-ip': '1.2.3.4', ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}`, [PROTOCOL_HEADER]: String(SERVER_PROTOCOL) }) }, body, request);
 }
 
 /** The Deployment's owner, selected as the dashboard selects it when none is recorded: the parity member. Answers the ownership revision. */
@@ -83,13 +83,13 @@ export async function deviceMachine(target: IdentityTarget, approver: Record<str
 export const runnerBearer = (): string => `mycorun_${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
 
 /** A runner registered through the device flow and approved by `approver`: its id and bearer. */
-export async function registerRunner(target: IdentityTarget, approver: Record<string, string>, name: string, machineId = name): Promise<{ runnerId: string; token: string }> {
+export async function registerRunner(target: Pick<ParityTarget, 'url'>, approver: Record<string, string>, name: string, machineId = name, request?: (request: Request) => Promise<Response>): Promise<{ runnerId: string; token: string }> {
   const token = runnerBearer();
-  const started = await client(target, '/auth/runner/start', { name, machineId, machineName: name, os: 'linux', candidate: token });
+  const started = await client(target, '/auth/runner/start', { name, machineId, machineName: name, os: 'linux', candidate: token }, undefined, request);
   expect(started.status).toBe(200);
-  const approved = await browser(target, '/api/device/approve-runner', approver, { user_code: started.body.user_code });
+  const approved = await browser(target, '/api/device/approve-runner', approver, { user_code: started.body.user_code }, request);
   expect(approved.status).toBe(200);
-  expect((await client(target, '/auth/runner/poll', { device_code: started.body.device_code })).body).toMatchObject({ registered: true });
+  expect((await client(target, '/auth/runner/poll', { device_code: started.body.device_code }, undefined, request)).body).toMatchObject({ registered: true });
   return { runnerId: String(approved.body.runnerId), token };
 }
 

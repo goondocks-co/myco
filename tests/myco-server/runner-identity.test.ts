@@ -33,7 +33,7 @@ import { QUEUE_MAX_AGE_MS, runStaleSweep } from '@myco-server-worker/core/jobs-r
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
 import { commit } from '@myco-server-worker/db/index.js';
-import { runnerObservation, readWorkerFleet, pruneWorkerContacts, recordWorkerContact, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
+import { runnerObservation, readWorkerFleet, pruneWorkerContacts, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { TASK_TIERS } from '@myco-server-worker/core/task-catalogue.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
@@ -134,142 +134,6 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
   };
 }
 
-describe('legacy execution inventory', () => {
-  it('owner and admin see member executors with contact and live leases, separate from runners', async () => {
-    const r = rig();
-    try {
-      await r.register();
-      const legacy = await issueMemberToken(r.e.db, { memberId: ADMIN, machineId: 'legacy-mini' }, r.now());
-      await r.queueTitling();
-      const claimed = await r.json(r.asRunner(legacy.token, '/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES }));
-      expect(claimed.claimed).toBe(true);
-      r.e.sqlite.run('UPDATE worker_contacts SET last_seen_at = ? WHERE credential_id = ?', [r.now() - 300000, legacy.tokenId]);
-      for (const role of [OWNER_SUB, ADMIN_SUB]) {
-        const response = await r.asSession('/api/workers/legacy', {}, role, 'GET');
-        expect(response.status).toBe(200);
-        const inventory = await r.json(response);
-        expect(inventory.workers).toHaveLength(1);
-        expect(inventory.workers[0]).toMatchObject({ credentialId: legacy.tokenId, machineId: 'legacy-mini', runner: null, recent: false, busy: { runId: claimed.run.id } });
-        expect(JSON.stringify(inventory)).not.toContain(legacy.token);
-      }
-      expect((await r.asSession('/api/workers/legacy', {}, MEMBER_SUB, 'GET')).status).toBe(404);
-    } finally { r.e.sqlite.close(); }
-  });
-});
-
-describe('runner registration through the device flow', () => {
-  it('names the runner on the approval, binds the client\'s candidate at the approval, and mints nothing at the poll', async () => {
-    const r = rig();
-    try {
-      const started = await r.start('homelab-mini');
-      expect(started).toMatchObject({ verification_uri: 'https://s/device', verification_uri_complete: `https://s/device?code=${started.user_code}`, interval: 5 });
-      const stored = JSON.stringify(r.e.sqlite.query('SELECT * FROM device_requests').all());
-      for (const secret of [started.candidate, started.device_code, started.user_code]) expect(stored).not.toContain(secret);
-      expect(r.row('SELECT subject, runner_name, candidate_hash FROM device_requests')).toEqual({ subject: 'runner', runner_name: 'homelab-mini', candidate_hash: await sha256Hex(started.candidate) });
-
-      expect(await r.json(r.asSession('/api/device/preview', { user_code: started.user_code })))
-        .toMatchObject({ subject: 'runner', runnerName: 'homelab-mini', scope: 'runner', machineName: 'Mac mini', os: 'darwin' });
-      expect(await r.poll(started.device_code)).toEqual({ error: 'authorization_pending' });
-      // A member sign-in's approval and poll never take a runner request.
-      expect((await r.asSession('/api/device/approve', { user_code: started.user_code })).status).toBe(409);
-      expect(await r.json(r.post('/auth/device/poll', { device_code: started.device_code }))).toEqual({ error: 'invalid_grant' });
-
-      const approved = await r.json(r.asSession('/api/device/approve-runner', { user_code: started.user_code }, ADMIN_SUB));
-      const runnerId = String(approved.runnerId);
-      expect(runnerId).toMatch(/^rn_/);
-      expect(approved).toEqual({ approved: true, runnerId });
-      expect(r.row('SELECT name, state, credential_epoch, created_by_member FROM runners')).toEqual({ name: 'homelab-mini', state: 'enabled', credential_epoch: 1, created_by_member: ADMIN });
-      expect(r.row('SELECT token_hash, epoch FROM runner_credentials')).toEqual({ token_hash: await sha256Hex(started.candidate), epoch: 1 });
-      expect(r.row('SELECT action, actor_member FROM runner_audit')).toEqual({ action: 'registered', actor_member: ADMIN });
-      expect(r.row('SELECT decision, subject FROM device_decision_audit')).toEqual({ decision: 'approved', subject: 'runner' });
-      // The registration made no member, no member credential and no machine claim.
-      expect(r.row('SELECT COUNT(*) AS n FROM member_credentials')).toEqual({ n: 0 });
-      expect(r.row(`SELECT COUNT(*) AS n FROM machine_claims`)).toEqual({ n: 0 });
-
-      r.advance(5000);
-      const polled = await r.poll(started.device_code);
-      expect(polled).toEqual({ registered: true, runnerId, name: 'homelab-mini', deploymentId: r.row(`SELECT value FROM schema_meta WHERE key = 'deployment_id'`)!.value });
-      r.advance(5000);
-      expect(await r.poll(started.device_code)).toEqual(polled);
-      expect(r.row('SELECT COUNT(*) AS n FROM runner_credentials')).toEqual({ n: 1 });
-
-      // A client that lost the poll's answer recovers its registration with the candidate it already holds.
-      const contact = await r.json(r.asRunner(started.candidate, '/runners/contact', { machineId: 'mini-1', os: 'darwin', version: '2.0.0' }));
-      expect(contact).toMatchObject({ persisted: true, schemaVersion: SERVER_SCHEMA_VERSION, runner: { id: runnerId, name: 'homelab-mini', state: 'enabled' }, credential: { id: r.row('SELECT id FROM runner_credentials')!.id } });
-
-      // The request is spent: a second approval registers nothing.
-      expect((await r.asSession('/api/device/approve-runner', { user_code: started.user_code })).status).toBe(409);
-      expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 1 });
-    } finally { r.e.sqlite.close(); }
-  });
-
-  it('never approves a member sign-in as a runner, nor reuses a candidate already bound', async () => {
-    const r = rig();
-    try {
-      const member = await r.json(r.post('/auth/device/start', { machineId: 'laptop_1', machineName: 'Laptop', os: 'darwin' }));
-      expect((await r.asSession('/api/device/approve-runner', { user_code: member.user_code })).status).toBe(409);
-      expect(await r.json(r.post('/auth/runner/poll', { device_code: member.device_code }))).toEqual({ error: 'invalid_grant' });
-      const { token } = await r.register();
-      expect((await r.post('/auth/runner/start', { name: 'again', machineId: 'rm_2', machineName: 'Mini', os: 'darwin', candidate: token })).status).toBe(400);
-      expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 1 });
-    } finally { r.e.sqlite.close(); }
-  });
-
-  it('refuses an ordinary member, a held administrator, an approver demoted before the commit and an expired request, leaving nothing', async () => {
-    const r = rig();
-    try {
-      const empty = () => ({ runners: r.row('SELECT COUNT(*) AS n FROM runners'), credentials: r.row('SELECT COUNT(*) AS n FROM runner_credentials'), decided: r.row('SELECT COUNT(*) AS n FROM device_requests WHERE decision IS NOT NULL') });
-      const none = { runners: { n: 0 }, credentials: { n: 0 }, decided: { n: 0 } };
-      const asked = await r.start();
-      expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code }, MEMBER_SUB)).status).toBe(403);
-      expect(empty()).toEqual(none);
-
-      r.e.sqlite.run('UPDATE members SET revoked_at = ?, revoked_by = ? WHERE id = ?', [NOW, FOREIGN_LINEAGE_REVOKER, ADMIN]);
-      expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code }, ADMIN_SUB)).status).toBe(401);
-      expect(empty()).toEqual(none);
-      r.e.sqlite.run('UPDATE members SET revoked_at = NULL, revoked_by = NULL WHERE id = ?', [ADMIN]);
-
-      // The approver's standing is read again by the batch that commits: a demotion after admission refuses it whole.
-      r.arm((sql) => { if (/INSERT INTO runners/.test(sql)) r.e.sqlite.run(`UPDATE members SET role = 'member' WHERE id = ?`, [ADMIN]); });
-      expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code }, ADMIN_SUB)).status).toBe(403);
-      r.arm(undefined);
-      expect(empty()).toEqual(none);
-      expect(r.row('SELECT COUNT(*) AS n FROM runner_audit')).toEqual({ n: 0 });
-
-      r.advance(DEVICE_TTL_MS);
-      expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code })).status).toBe(409);
-      expect(await r.poll(asked.device_code)).toEqual({ error: 'expired_token' });
-      expect(empty()).toEqual(none);
-    } finally { r.e.sqlite.close(); }
-  });
-
-  it('names the machine a registration was approved for, to every member, with or without a contact, and moves it only on an approved replacement', async () => {
-    const r = rig();
-    try {
-      const machineOf = async (path: string) => ((await r.json(r.asSession(path, null, MEMBER_SUB, 'GET'))).runners as Array<{ machineId: string | null }>)[0]?.machineId;
-      const candidate = bearer();
-      const started = await r.json(r.post('/auth/runner/start', { name: 'mini', machineId: 'mini_a1', machineName: 'Mac mini', os: 'darwin', candidate }));
-      const { runnerId } = await r.json(r.asSession('/api/device/approve-runner', { user_code: started.user_code }));
-      expect(await machineOf('/api/runners')).toBe('mini_a1');
-      // A contact reporting another id, and then no contact at all, leave the registration's machine as approved.
-      await r.json(r.asRunner(candidate, '/runners/contact', { machineId: 'mini_other' }));
-      r.e.sqlite.run('DELETE FROM runner_contacts');
-      expect(await machineOf('/api/runners')).toBe('mini_a1');
-      const replacing = await r.json(r.post('/auth/runner/start', { name: 'mini', machineId: 'mini_b2', machineName: 'Mac mini', os: 'darwin', candidate: bearer(), replace: true }));
-      expect((await r.asSession(`/api/runners/${String(runnerId)}/recredential`, { user_code: replacing.user_code })).status).toBe(200);
-      expect(await machineOf('/api/runners')).toBe('mini_b2');
-      // A server from before the registration carried the id approves the same way and leaves it unset or as it was:
-      // the approval record still names the machine.
-      r.e.sqlite.run('UPDATE runners SET machine_id = NULL WHERE id = ?', [String(runnerId)]);
-      expect(await machineOf('/api/runners')).toBe('mini_b2');
-      r.e.sqlite.run(`UPDATE runners SET machine_id = 'mini_a1' WHERE id = ?`, [String(runnerId)]);
-      expect(await machineOf('/api/runners')).toBe('mini_b2');
-      expect((await r.asSession(`/api/runners/${String(runnerId)}/remove`, {})).status).toBe(200);
-      expect(await machineOf('/api/runners/removed')).toBe('mini_b2');
-    } finally { r.e.sqlite.close(); }
-  });
-});
-
 describe('a runner-only machine', () => {
   it('leaves queued work untouched and reports schema skew once while it keeps contacting an older Deployment', async () => {
     const r = rig();
@@ -282,8 +146,7 @@ describe('a runner-only machine', () => {
       let contacts = 0;
       let claims = 0;
       const held = await runWorker({
-        serverUrl: 'https://s', token, lockDir: null, compatibilityPath: RUNNER_CONTACT_PATH,
-        runRoot: removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-runner-skew-'))),
+        serverUrl: 'https://s', token, lockDir: null, runRoot: removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-runner-skew-'))),
         pollIdleMs: 1, only: ['claude-code'], log: line => { lines.push(line); },
         signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(2_000)]),
         fetchImpl: (async (input, init) => {
@@ -309,7 +172,7 @@ describe('a runner-only machine', () => {
   it('claims, runs and closes a title-summary run with no membership: its run is handed no stored login, and history names the runner', async () => {
     const r = rig();
     try {
-      // A stored login would be what a legacy worker's run is handed; a runner's run is handed none.
+      // The runner's own sign-in requires no stored key.
       r.e.sqlite.run(`UPDATE deployment_settings SET value = '"deployment"' WHERE leaf = 'agent.harnesses.claude-code.credential'`);
       const { token, runnerId } = await r.register('mini');
       await r.queueTitling();
@@ -463,7 +326,7 @@ describe('capacity, pause and removal', () => {
     try {
       const { token, runnerId } = await r.register();
       await r.queueTitling();
-      r.arm((sql) => { if (/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = \?, leased_runner_id/.test(sql)) r.e.sqlite.run(`UPDATE runners SET state = 'removed', removed_at = ?, credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?`, [r.now(), runnerId]); });
+      r.arm((sql) => { if (/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/.test(sql)) r.e.sqlite.run(`UPDATE runners SET state = 'removed', removed_at = ?, credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?`, [r.now(), runnerId]); });
       const refused = await r.asRunner(token, '/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES });
       r.arm(undefined);
       expect(refused.status).toBe(401);
@@ -564,7 +427,7 @@ describe('the lease lifecycle of a runner', () => {
       const member = await issueMemberToken(r.e.db, { memberId: ADMIN, machineId: 'mini-1' }, r.now());
       r.e.sqlite.run(`UPDATE agent_run_attempts SET machine_id = 'mini-1' WHERE run_id = ?`, [first.id]);
       const page = { projectId: 'proj_1', runId: first.id, attemptId: first.attemptId, page: 0, pages: 1, total: 0, overflow: 0, unrecognized: { total: 0, shapes: {} }, steps: [] };
-      expect(await r.json(r.post('/worker/steps', page, memberHeaders(member.token)))).toMatchObject({ persisted: true, stored: false });
+      expect(await r.json(r.post('/worker/steps', page, memberHeaders(member.token)))).toMatchObject({ persisted: false, code: 'not_admin' });
       expect(await r.json(r.asRunner(token, '/worker/steps', page))).toMatchObject({ persisted: true, stored: true });
 
       r.advance(WORKER_LEASE_MS + 1);
@@ -687,7 +550,7 @@ describe('the guards that decide a runner\'s authority', () => {
         const contacts = r.e.sqlite.query('SELECT * FROM runner_contacts ORDER BY runner_id').all();
         let busyRun: string | null = null;
         r.arm((sql) => {
-          if (!/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = \?, leased_runner_id/.test(sql)) return;
+          if (!/SET status = 'running', started_at = \?, dispatched_by = \?, leased_by = NULL, leased_runner_id/.test(sql)) return;
           r.arm(undefined);
           if (late === 'removed') r.e.sqlite.run(`UPDATE runners SET state = 'removed', removed_at = ?, credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?`, [r.now(), runnerId]);
           if (late === 'revoked') r.e.sqlite.run(`UPDATE runner_credentials SET revoked_at = ?, revoked_by = 'test' WHERE runner_id = ?`, [r.now(), runnerId]);
@@ -826,7 +689,9 @@ describe('the review corrections', () => {
       r.advance(WORKER_LEASE_MS + 1);
       expect(await expireLeases(r.e.serverEnv, r.now())).toBe(1);
       const member = await issueMemberToken(r.e.db, { memberId: ADMIN, machineId: 'm_admin' }, r.now());
-      expect(await r.json(r.post('/worker/claim', { harnesses: OFFERED, capabilities: WORKER_CAPABILITIES }, memberHeaders(member.token)))).toMatchObject({ claimed: true });
+      const past = await issueMemberToken(r.e.db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, r.now());
+      r.e.sqlite.run("INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,machine_id,claimed_at,owner_kind) VALUES('proj_1',?,?,?,?,?,'member')",
+        [first.id, past.tokenId, member.tokenId, 'm_admin', r.now()]);
       const detail = (await getRunDetail(r.e.db, { projectId: 'proj_1' }, first.id, r.now(), OWNER))!;
       expect(detail.attempts.map((attempt) => attempt.executor)).toEqual([
         { kind: 'runner', runnerId: a.runnerId, name: 'first-runner' },
@@ -1106,7 +971,7 @@ describe('shared runner fleet projection', () => {
       expect(await r.poll(candidate.device_code)).toMatchObject({ registered: true, runnerId: runner.runnerId, name: 'mini' });
       expect((await r.asRunner(runner.token, '/runners/contact')).status).toBe(401);
       r.advance(WORKER_CONTACT_RETENTION_MS + 1);
-      await pruneWorkerContacts(r.e.serverEnv, r.now(), WORKER_CONTACT_RETENTION_MS, 100);
+      await pruneWorkerContacts(r.e.db, r.now(), WORKER_CONTACT_RETENTION_MS, 100);
       const projection = await r.json(r.asSession('/api/runners', {}, OWNER_SUB, 'GET'));
       expect(projection.runners).toHaveLength(1);
       expect(projection.runners[0]).toMatchObject({ display: 'Offline', awaitingReplacement: true, lastCompleted: { runId: completed.id }, lastFailed: { runId: failed.id }, lastAttempted: { runId: failed.id } });

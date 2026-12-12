@@ -2,6 +2,7 @@ import { expect } from 'bun:test';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
 import { expectPersisted, memberHeadersFor, type ParityTarget } from '../harness.ts';
+import { registerRunner } from './identity.ts';
 import { revisionHeaders } from '../settings-revision.ts';
 
 export type RouteTarget = Pick<ParityTarget, 'url' | 'projectId' | 'ownerHeaders' | 'memberHeaders'>;
@@ -42,7 +43,20 @@ export async function untilPublished<T>(target: RouteTarget, load: () => Promise
 }
 export const sessionDetail = (target: RouteTarget, sessionId: string, projectId = target.projectId): Promise<Answer> => owner(target, `/api/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}`);
 export async function allowWorkerClaims(target: RouteTarget): Promise<void> {
-  for (const [leaf, value] of [['agent.harnesses.claude-code.credential', 'worker-login'], ['agent.budget.daily_usd', 1]] as const) expect((await putSetting(target, leaf, value)).status).toBe(200);
+  expect((await putSetting(target, 'agent.budget.daily_usd', 1)).status).toBe(200);
 }
-export const claimRun = (target: RouteTarget) => postJson<{ claimed: boolean; reason?: string; run?: ClaimedRun }>(target, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: [...WORKER_CAPABILITIES] }, target.memberHeaders());
-export const endRun = (target: RouteTarget, run: ClaimedRun, costUsd = 0) => postJson<{ ended: boolean; status?: string; reason?: string }>(target, '/worker/end', { projectId: target.projectId, runId: run.id, attemptId: run.attemptId, status: 'completed', usage: { inputTokens: null, outputTokens: null, costUsd } }, target.memberHeaders());
+const runners = new WeakMap<RouteTarget, ReturnType<typeof registerRunner>>();
+export function parityRunner(target: RouteTarget) {
+  const held = runners.get(target);
+  if (held !== undefined) return held;
+  const registration = registerRunner(target, target.ownerHeaders(), 'parity-worker-' + crypto.randomUUID());
+  runners.set(target, registration);
+  return registration;
+}
+
+export async function runnerHeaders(target: RouteTarget) {
+  return memberHeadersFor((await parityRunner(target)).token, target.projectId);
+}
+
+export const claimRun = async (target: RouteTarget) => postJson<{ claimed: boolean; reason?: string; run?: ClaimedRun }>(target, '/worker/claim', { harnesses: [offeredHarness('claude-code')], capabilities: [...WORKER_CAPABILITIES] }, await runnerHeaders(target));
+export const endRun = async (target: RouteTarget, run: ClaimedRun, costUsd = 0) => postJson<{ ended: boolean; status?: string; reason?: string }>(target, '/worker/end', { projectId: target.projectId, runId: run.id, attemptId: run.attemptId, status: 'completed', usage: { inputTokens: null, outputTokens: null, costUsd } }, await runnerHeaders(target));

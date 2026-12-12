@@ -15,7 +15,7 @@ import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
@@ -67,17 +67,17 @@ async function rig() {
     if (body.error !== undefined) return { failed: body.error.message } as Record<string, unknown>;
     return JSON.parse(body.result?.content?.[0]?.text ?? '{}') as Record<string, unknown>;
   };
-  const workerToken = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
-  const principal = legacyWorker(workerToken.tokenId, 'm1');
+  const workerToken = await runnerCredential(e.db, 'm1', NOW);
+  const principal = runnerWorker(workerToken.tokenId, 'm1');
   const claimCuration = async () => {
     expect(await dispatchTask(e.serverEnv, PLAN_CURATION_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_worker' }, NOW)).toMatchObject({ dispatched: true, queued: true });
     const claimed = await claimNextRun(e.serverEnv, { principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
     if (!claimed.claimed) throw new Error(`the curation run was not claimed: ${claimed.reason}`);
     return claimed.run;
   };
-  const end = async (runId: string) => {
-    await endLeasedRun(e.serverEnv, { principal, now: NOW + 3 }, { projectId: 'proj_1', runId, status: 'completed' });
-    return getRun(e.db, scope, runId);
+  const end = async (run: { id: string; attemptId: string }) => {
+    await endLeasedRun(e.serverEnv, { principal, now: NOW + 3 }, { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, status: 'completed' });
+    return getRun(e.db, scope, run.id);
   };
   return { e, member, ids, call, claimCuration, end };
 }
@@ -87,9 +87,9 @@ describe('plan curation', () => {
     const { e, ids } = await rig();
     const dispatch = await dispatchTask(e.serverEnv, PLAN_CURATION_TASK, scope.projectId, { serverUrl: ORIGIN, actor: 'mem_worker' }, NOW);
     if (!dispatch.dispatched) throw new Error(dispatch.refusal);
-    const token = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW);
+    const token = await runnerCredential(e.db, 'm1', NOW);
     const raced = changingAtStatement(e.db, 'runs.inputSessionAvailable', () => tombstoneSession(e.serverEnv, scope, 'planning', 'mem_worker', NOW + 1));
-    const worker = { principal: legacyWorker(token.tokenId, 'm1'), harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: NOW + 2 };
+    const worker = { principal: runnerWorker(token.tokenId, 'm1'), harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: NOW + 2 };
     const result = await claimNextRun({ ...e.serverEnv, db: raced.store }, worker);
     expect(result).toMatchObject({ claimed: true, run: { id: dispatch.runId } });
     if (!result.claimed) throw new Error(result.reason);
@@ -103,8 +103,8 @@ describe('plan curation', () => {
     const now = STALE + 10;
     const dispatch = await dispatchTask(e.serverEnv, PLAN_CURATION_TASK, scope.projectId, { serverUrl: ORIGIN, actor: 'mem_worker' }, now);
     if (!dispatch.dispatched) throw new Error(dispatch.refusal);
-    const token = await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, now);
-    await claimNextRun(e.serverEnv, { principal: legacyWorker(token.tokenId, 'm1'), harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: now + 1 });
+    const token = await runnerCredential(e.db, 'm1', now);
+    await claimNextRun(e.serverEnv, { principal: runnerWorker(token.tokenId, 'm1'), harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: now + 1 });
     const request = await asOwner(e.db, `/api/projects/${scope.projectId}/runs/${dispatch.runId}`);
     const response = await worker.fetch(request, { ...e.env, ...OWNER_ENV });
     expect(await response.json()).toMatchObject({ run: { status: 'skipped', skipReason: 'no_stale_plans' } });
@@ -143,7 +143,7 @@ describe('plan curation', () => {
     expect(await resolve({ plan_id: r.ids.idle, decision: 'open', note: 'The cache sweep is still pending.' }))
       .toMatchObject({ resolved: true, remaining: [], next: { tool: 'myco_run', op: 'report' } });
     expect(await r.call(run.runToken, 'myco_run', { op: 'report', action: 'curated', summary: 'One completed, one superseded, one open.', audit: RUN_AUDIT })).toMatchObject({ recorded: true });
-    expect(await r.end(run.id)).toMatchObject({ status: 'completed' });
+    expect(await r.end(run)).toMatchObject({ status: 'completed' });
 
     const token = r.member.token;
     expect(await r.call(token, 'myco_plans', { op: 'get', id: r.ids.writer }))
@@ -171,7 +171,7 @@ describe('plan curation', () => {
     const r = await rig();
     const run = await r.claimCuration();
     expect(await r.call(run.runToken, 'myco_run', { op: 'report', action: 'curated', summary: 'Nothing decided.', audit: RUN_AUDIT })).toMatchObject({ recorded: true });
-    expect(await r.end(run.id)).toMatchObject({ status: 'failed', error: RUN_CLOSE_ARTIFACT_ERROR });
+    expect(await r.end(run)).toMatchObject({ status: 'failed', error: RUN_CLOSE_ARTIFACT_ERROR });
     for (const id of [r.ids.writer, r.ids.idle, r.ids.replaced]) expect(await r.call(r.member.token, 'myco_plans', { op: 'get', id })).toMatchObject({ status: 'active' });
   });
 

@@ -7,7 +7,7 @@ export const setupProgress: ParityScenario = {
   dedicated: { timeoutMs: 180_000 },
   async run(target) {
     const now = Date.now();
-    type Answer = { complete: boolean; steps: { id: string; done: boolean }[]; legacyWorkers: number | null };
+    type Answer = { complete: boolean; steps: { id: string; done: boolean }[] };
     const read = async (headers = target.ownerHeaders()) => {
       const response = await fetch(`${target.url}/api/setup`, { headers });
       expect(response.status).toBe(200);
@@ -28,7 +28,7 @@ export const setupProgress: ParityScenario = {
     await target.sql(`INSERT INTO members(id,label,created_at,role,github_id) VALUES ('mem_setup_parity','Private member',${now},'member','1719001')`);
     const cookie = `${SESSION_COOKIE}=${await signSession(SESSION_SECRET, { aud: target.deploymentId, sub: '1719001', login: 'fixture', iat: now, exp: now + 3_600_000 })}`;
     const member = await read({ cookie, 'cf-connecting-ip': '1.2.3.4' });
-    expect(member).toMatchObject({ complete: false, steps: [{ id: 'machine', done: false }, { id: 'project-capture', done: false }], legacyWorkers: null });
+    expect(member).toMatchObject({ complete: false, steps: [{ id: 'machine', done: false }, { id: 'project-capture', done: false }] });
     expect(JSON.stringify(member)).not.toMatch(/Private|token|hash|1719001/);
 
     await target.sql(`INSERT INTO machine_claims(machine_id,member_id,claimed_at)

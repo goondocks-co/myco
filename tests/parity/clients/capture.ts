@@ -41,7 +41,7 @@ export async function withRecallSettings(target: RouteTarget, body: () => Promis
 
 export async function learningSettings(target: RouteTarget): Promise<void> {
   expect((await putCapability(target, 'vault_evolution', true)).status).toBe(200);
-  for (const [leaf, value] of Object.entries({ 'agent.harnesses.claude-code.credential': 'worker-login', 'agent.scheduled_tasks_enabled': true, 'agent.tasks': { 'title-summary': { schedule: { maxRunsPerDay: 0 } } }, 'agent.budget.daily_usd': 10 })) expect((await putSetting(target, leaf, value)).status).toBe(200);
+  for (const [leaf, value] of Object.entries({ 'agent.scheduled_tasks_enabled': true, 'agent.tasks': { 'title-summary': { schedule: { maxRunsPerDay: 0 } } }, 'agent.budget.daily_usd': 10 })) expect((await putSetting(target, leaf, value)).status).toBe(200);
 }
 export async function cardSession(target: ParityTarget, sessionId: string, text: string): Promise<void> {
   await ageRows(target, { table: 'turn_cards', column: 'due_at', byMs: 3_600_000, match: { project_id: target.projectId, session_id: sessionId } });

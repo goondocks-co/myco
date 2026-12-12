@@ -7,10 +7,9 @@ import { runningEnv as sqliteEnv } from './helpers/running-env.js';
  * failure naming what the audit lacks, and leaves the run to close failed in the reader's words with every write it
  * landed kept. Both doors a run ends through judge it alike.
  */
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
-import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { claimNextRun, endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
@@ -42,7 +41,7 @@ async function rig() {
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
   e.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', ?, 'member')`, [HARNESS_MEMBER_ID, NOW]);
   await ensureMember(e.db, 'mem_worker', NOW, 'admin', 'a worker');
-  const workerToken = (await issueMemberToken(e.db, { memberId: 'mem_worker', machineId: 'm1' }, NOW)).tokenId;
+  const workerToken = (await runnerCredential(e.db, 'm1', NOW)).tokenId;
   const asRun = async (token: string, input: Record<string, unknown>) => {
     const res = await worker.fetch(new Request(`${ORIGIN}/mcp`, {
       method: 'POST', headers: memberHeaders(token, { [PROJECT_HEADER]: 'proj_1' }),
@@ -56,7 +55,7 @@ async function rig() {
     e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,'s1' AS session_id,'p1' AS prompt_id,'e1' AS event_id,'add a retry to the runner' AS text,'user' AS origin,'h1' AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`, [NOW - 5000, NOW - 5000, NOW - 5000]);
     await publishFixture(e);
     expect((await titleSession(e.serverEnv, { projectId: 'proj_1', sessionId: 's1', now: NOW + 1, origin: ORIGIN })).outcome).toBe('queued');
-    const claimed = await claimNextRun(e.serverEnv, { principal: legacyWorker(workerToken, 'm1'), harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: NOW + 2 });
+    const claimed = await claimNextRun(e.serverEnv, { principal: runnerWorker(workerToken, 'm1'), harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: NOW + 2 });
     if (!claimed.claimed) throw new Error('the titling run was not claimed');
     await worker.fetch(new Request(`${ORIGIN}/mcp`, {
       method: 'POST', headers: memberHeaders(claimed.run.runToken, { [PROJECT_HEADER]: 'proj_1' }),
@@ -70,7 +69,7 @@ async function rig() {
     return claimed.run;
   };
   const row = (id: string) => e.sqlite.query(`SELECT status, error, error_code AS errorCode FROM agent_runs WHERE id = ?`).get(id);
-  const end = (runId: string) => endLeasedRun(e.serverEnv, { principal: legacyWorker(workerToken, 'm1'), now: NOW + 9 }, { projectId: 'proj_1', runId, status: 'completed' });
+  const end = (runId: string) => endLeasedRun(e.serverEnv, { principal: runnerWorker(workerToken, 'm1'), now: NOW + 9 }, { projectId: 'proj_1', runId, attemptId: (e.sqlite.query('SELECT dispatched_by AS id FROM agent_runs WHERE id=?').get(runId) as { id: string }).id, status: 'completed' });
   return { e, asRun, claimedTitling, row, end };
 }
 

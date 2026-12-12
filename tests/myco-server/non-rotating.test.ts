@@ -165,9 +165,9 @@ describe('every route that mints an authority able to outlive the credential (#1
   const linkRequest = (token: string) => new Request('https://s/members/link-github', { method: 'POST', headers: memberHeaders(token), body: '{}' });
   const linkKeys = (e: Env) => (e.sqlite.query(`SELECT COUNT(*) c FROM identity_link_authorities`).get() as { c: number }).c;
 
-  it('is declared in the route table: the refresh, the worker\'s claim and repository, and the GitHub link, and no other member route', () => {
+  it('is declared in the route table: the refresh and the member authority routes, and no other member route', () => {
     const declared = ROUTES.filter((r) => r.auth === 'member' && 'mintsAuthority' in r && r.mintsAuthority === true).map((r) => `${r.method} ${r.path}`);
-    expect(declared).toEqual(['POST /tokens/refresh', 'POST /worker/claim', 'POST /worker/repository', 'POST /members/link-github', 'POST /members/ownership', 'POST /members/ownership/transfer', 'POST /members/roles']);
+    expect(declared).toEqual(['POST /tokens/refresh', 'POST /members/link-github', 'POST /members/ownership', 'POST /members/ownership/transfer', 'POST /members/roles']);
   });
 
   it('refuses every authority door before its handler for a non-rotating credential', async () => {
@@ -200,51 +200,5 @@ describe('every route that mints an authority able to outlive the credential (#1
     const res = await worker.fetch(linkRequest(rotating.token), { ...e.env, ...OWNER_ENV });
     expect(await jsonBody(res)).toMatchObject({ persisted: true });
     expect(linkKeys(e)).toBe(1);
-  });
-});
-
-describe('a worker claim from a credential minted not to rotate (#1420)', () => {
-  const NOW = Date.now();
-  const WRAP_KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
-  const API_KEY = 'sk-ant-TEST-PROVIDER-KEY-0420';
-  const claimRequest = (token: string) => new Request('https://s/worker/claim', {
-    method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ harnesses: [offeredHarness('claude-code')] }),
-  });
-
-  /** An administrator's credential, rotating or not, a queued run a worker can take, and the provider key its harness would read. */
-  async function queued(rotates: boolean) {
-    const e = sqliteEnv({ workerLogin: true });
-    turnOnGatedCapabilities(e.sqlite);
-    const bindings = { ...e.env, SECRET_WRAP_KEY: { get: async () => WRAP_KEY } };
-    const env = serverEnvFromBindings(bindings as never);
-    await deploymentSecretStore(env.db, env.wrappingKey).put('anthropic', API_KEY, 'mem_admin', NOW);
-    e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
-    e.sqlite.run(
-      `INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context, instruction)
-       VALUES ('proj_1', 'run_q', 'myco-agent', 'title-summary', 'queued', ?, 'worker', ?, ?, 'do it')`,
-      [NOW, JSON.stringify({ params: { session_id: 'fixture-session', mode: 'claim' }, serverUrl: 'https://s', actor: 'deployment', timeoutSeconds: 300 }), JSON.stringify({ timeoutSeconds: 300 })],
-    );
-    await ensureMember(e.db, 'mem_admin', NOW, 'admin', 'an administrator');
-    const token = await issueMemberToken(e.db, { memberId: 'mem_admin', machineId: 'machine_admin' }, NOW, null, NO_RUNTIME_CLAIMS, { rotates });
-    return { e, bindings, token };
-  }
-
-  it('is refused before anything is claimed: no run credential, no provider key, the run still queued', async () => {
-    const { e, bindings, token } = await queued(false);
-    const res = await worker.fetch(claimRequest(token.token), bindings as never);
-    const body = await jsonBody(res);
-    expect(body).toEqual({ persisted: false, code: 'non_rotating', reason: NON_ROTATING_AUTHORITY });
-    expect(JSON.stringify(body)).not.toContain(API_KEY);
-    expect(e.sqlite.query(`SELECT status, dispatched_by FROM agent_runs WHERE id = 'run_q'`).get()).toEqual({ status: 'queued', dispatched_by: null });
-    expect(e.sqlite.query(`SELECT COUNT(*) c FROM member_credentials`).get()).toEqual({ c: 1 });
-  });
-
-  it('from a credential that rotates, still claims the run and answers the harness its provider key', async () => {
-    const { e, bindings, token } = await queued(true);
-    await settingsWriter(e.db).setLeaf('agent.harnesses.claude-code.credential', 'deployment', 'mem_admin', Date.now());
-    const body = await jsonBody(await worker.fetch(claimRequest(token.token), bindings as never)) as { claimed: boolean; run: { credentialEnv: Record<string, string> } };
-    expect(body.claimed).toBe(true);
-    expect(body.run.credentialEnv).toEqual({ ANTHROPIC_API_KEY: API_KEY });
-    expect((e.sqlite.query(`SELECT status FROM agent_runs WHERE id = 'run_q'`).get() as { status: string }).status).not.toBe('queued');
   });
 });

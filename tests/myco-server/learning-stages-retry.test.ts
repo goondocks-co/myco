@@ -20,7 +20,7 @@ import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-acti
 import { CARD_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
-import { legacyWorker } from './helpers/worker-principal.js';
+import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import { runTick } from '@myco-server-worker/core/tick.js';
@@ -47,7 +47,7 @@ it('with learning due and dispatch refused at the spend ceiling, claims and tick
     await db.prepare(`INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,1)`).run();
     await completeBudgetMigration(db, NOW);
     await ensureMember(db, 'mem_worker', NOW, 'admin');
-    const principal = legacyWorker((await issueMemberToken(db, { memberId: 'mem_worker', machineId: 'm1' }, NOW)).tokenId, 'm1');
+    const principal = runnerWorker((await runnerCredential(db, 'm1', NOW)).tokenId, 'm1');
     await db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,started_at,completed_at,cost_usd) VALUES('project','spent','myco-agent','turn-cards','completed','automatic',?,?,25)`).bind(NOW, NOW).run();
     await db.prepare(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,estimate_usd,cost_usd,cost_source) VALUES('project','spent','spent','w',?,1,25,'actual')`).bind(NOW).run();
     blobs.gets.length = 0;
@@ -73,7 +73,7 @@ it('waits for the shared idle window at card and learning claims, rechecks conta
     await catchUpProjections(db, { budget: { calls: 120, wallMs: 60_000 } });
     const idle = NOW + 5 * 60_000;
     expect(await poll(idle - 1)).toMatchObject({ claimed: false });
-    const contacted = changingAtStatement(db, 'runs.pulledobservedMemberQuietObserved', () => capture(db, 'quiet-rule', [], 'project', idle));
+    const contacted = changingAtStatement(db, 'runs.pulledobservedRunnerQuietObserved', () => capture(db, 'quiet-rule', [], 'project', idle));
     harness.env.db = contacted.store;
     expect(await poll(idle)).toMatchObject({ claimed: false });
     expect(contacted.landed()).toBe(true);
@@ -103,7 +103,7 @@ it('waits for the shared idle window at card and learning claims, rechecks conta
       .toMatchObject({ persisted: true });
     expect(await dispatchTask(harness.env, 'extract-curate', 'project', { serverUrl: 'https://myco.test', actor: 'mem_worker',
       params: { session_id: 'quiet-rule' } }, at + 4)).toMatchObject({ dispatched: true, queued: true });
-    const resumed = changingAtStatement(db, 'runs.queuedobservedMemberQuietObserved',
+    const resumed = changingAtStatement(db, 'runs.queuedobservedRunnerQuietObserved',
       async () => { await db.prepare("UPDATE sessions SET ended_at=NULL,last_received_at=? WHERE session_id='quiet-rule'").bind(at + 4).run(); });
     harness.env.db = resumed.store;
     expect(await poll(at + 4)).toMatchObject({ claimed: false });
@@ -284,7 +284,7 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
   await withDocumentStores(async db => {
     const prepared = kind === 'cards' ? await cardRun(db, plainTurns(1)) : await learningRun(db, plainTurns(1), 'high');
     const { env, principal } = prepared;
-    await db.prepare("UPDATE member_credentials SET runtime_label='Build Mac' WHERE id=?").bind(principal.kind === 'member' ? principal.tokenId : principal.credentialId).run();
+    await db.prepare("UPDATE runners SET name='Build Mac' WHERE id=?").bind(principal.runnerId).run();
     const poll = (now: number) => claimNextRun(env, { principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now });
     let claim = 'run' in prepared.claimed ? prepared.claimed.run : prepared.claimed;
     let at = NOW + DAY + 10;

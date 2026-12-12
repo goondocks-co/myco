@@ -5,7 +5,6 @@ import { TASK_EXECUTION_PROFILES, TASK_TIERS } from './task-catalogue.js';
 
 export const PROFILE_SETTING_LEAVES = Object.keys(PROFILE_HARNESSES).flatMap((harness) => [
   ...Object.keys(PROFILE_HARNESSES[harness]!.models).flatMap((tier) => [`agent.reasoning_map.${harness}.${tier}`, `agent.effort_map.${harness}.${tier}`]),
-  `agent.harnesses.${harness}.credential`,
 ]);
 
 /** Decode a stored leaf; malformed settings remain a visible resolution refusal. */

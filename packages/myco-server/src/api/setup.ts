@@ -13,7 +13,7 @@ export interface SetupStep { id: SetupStepId; done: boolean }
  */
 export type SetupAnswer = { scope: SetupScope } & (
   | { complete: true; completedAt: number }
-  | { complete: false; steps: SetupStep[]; viewerIsOwner: boolean; repositoriesConnected: number | null; legacyWorkers: number | null; queuedWithoutRunner: boolean });
+  | { complete: false; steps: SetupStep[]; viewerIsOwner: boolean; repositoriesConnected: number | null; queuedWithoutRunner: boolean });
 /** Whose Get started the answer speaks for: the Deployment's, which every administrator shares, or this member's own. */
 export type SetupScope = 'deployment' | 'member';
 
@@ -51,6 +51,6 @@ export async function handleSetup(env: ServerEnv, ctx: OwnerContext): Promise<Re
     if (recorded === null) return Response.json({ error: 'role_changed' }, { status: 409 });
     return ok({ scope: whose, complete: true, completedAt: recorded } satisfies SetupAnswer);
   }
-  const { repositoriesConnected, legacyWorkers, queuedWithoutRunner } = observations;
-  return ok({ scope: whose, complete: false, steps, viewerIsOwner: identity.viewerIsOwner, repositoriesConnected, legacyWorkers, queuedWithoutRunner } satisfies SetupAnswer);
+  const { repositoriesConnected, queuedWithoutRunner } = observations;
+  return ok({ scope: whose, complete: false, steps, viewerIsOwner: identity.viewerIsOwner, repositoriesConnected, queuedWithoutRunner } satisfies SetupAnswer);
 }
