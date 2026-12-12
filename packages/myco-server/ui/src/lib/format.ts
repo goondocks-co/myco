@@ -7,6 +7,12 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** A schedule's wait as whole minutes, hours or days: the one rounding every page words a wait by, so one instant never reads as two waits. */
+export function untilUnits(delta: number): [n: number, unit: 'minute' | 'hour' | 'day'] {
+  if (delta < HOUR) return [Math.max(1, Math.floor(delta / MINUTE)), 'minute'];
+  return delta < 2 * DAY ? [Math.round(delta / HOUR), 'hour'] : [Math.round(delta / DAY), 'day'];
+}
+
 /**
  * How long until a future instant, as the span that follows "in": seconds until two minutes out (a lease renews on a
  * 30s heartbeat), then minutes, hours and days. `coarse` suits a schedule: no seconds, and hours from one hour out.
@@ -16,9 +22,9 @@ export function formatUntil(ts: number, now: number = Date.now(), coarse = false
   const delta = toMillis(ts) - now;
   if (delta <= 0) return 'now';
   if (!coarse && delta < 2 * MINUTE) return `${Math.ceil(delta / 1000)}s`;
-  if (delta < (coarse ? HOUR : 2 * HOUR)) return `${Math.max(1, Math.floor(delta / MINUTE))}m`;
-  if (delta < 2 * DAY) return `${Math.round(delta / HOUR)}h`;
-  return `${Math.round(delta / DAY)}d`;
+  if (!coarse && delta < 2 * HOUR) return `${Math.max(1, Math.floor(delta / MINUTE))}m`;
+  const [n, unit] = untilUnits(delta);
+  return `${n}${unit[0]}`;
 }
 
 export function formatDateTime(ts: number | null, options?: Intl.DateTimeFormatOptions): string {

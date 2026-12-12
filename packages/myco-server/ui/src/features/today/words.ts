@@ -13,6 +13,7 @@ import { HELD_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
 import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@goondocks/myco-shared/repository';
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
+import { untilUnits } from '../../lib/format';
 import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
@@ -545,9 +546,7 @@ export function harnessHealthWords(fact: MachineHarnessHealth): string {
   return `${harness} on ${machine}: ${fact.action!}`;
 }
 
-/** The remaining retry delay in the largest whole reader unit. */
+/** The remaining retry delay in words, rounded as every other wait on the dashboard is. */
 function retryIn(at: number, now: number): string {
-  const delay = at - now;
-  const [unit, noun] = delay >= DAY ? [DAY, 'day'] : delay >= HOUR ? [HOUR, 'hour'] : [MINUTE, 'minute'];
-  return count(Math.max(1, Math.ceil(delay / unit)), noun);
+  return count(...untilUnits(at - now));
 }
