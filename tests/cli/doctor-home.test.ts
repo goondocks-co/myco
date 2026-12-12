@@ -639,7 +639,7 @@ describe('home doctor', () => {
     fs.rmSync(gone, { recursive: true });
     const rows = (await output(['--all'])).lines;
     expect(affectedRows(rows, gone)).toEqual([
-      `  Repository: WARN ${gone}: the folder is not there now. Run \`myco member leave --root '${gone}'\` to end its connection. Sessions already delivered stay in the Project.`,
+      `  Repository: WARN ${gone}: the folder is not there now. If you deleted or moved it, run \`myco member leave --root '${gone}'\` to end its connection. Sessions already delivered stay in the Project.`,
     ]);
     expect(affectedRows(rows, kept)).toEqual(keptRows);
     spool.append('waiting', promptEvent({ agent: 'claude-code', sessionId: 'waiting', now: () => now }, { promptId: mintId(), text: 'Queued' }));

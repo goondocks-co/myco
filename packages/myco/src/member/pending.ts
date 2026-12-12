@@ -578,7 +578,7 @@ export function discardPendingForRoot(root: string, mycoHome: string, absent?: {
   });
 
   function discardDirectory(dir: string): void {
-    if (absent !== undefined && liveReferencesPending(dir, mycoHome)) clearPendingFilesExceptBlobs(dir);
+    if (liveReferencesPending(dir, mycoHome)) clearPendingFilesExceptBlobs(dir);
     else fs.rmSync(dir, { recursive: true, force: true });
   }
 }

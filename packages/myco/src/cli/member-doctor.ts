@@ -63,7 +63,7 @@ function absentRepositoryChecks(entry: RegistryEntry, home: string): DoctorCheck
   const leave = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(folder) ? 'myco member leave --root <path>'
     : process.platform === 'win32' ? `myco member leave --root '${folder.replaceAll("'", "''")}'`
       : commandLine(['myco', 'member', 'leave', '--root', folder]);
-  const checks = [row('Repository', 'warn', `${folder}: the folder is not there now. Run \`${leave}\` to end its connection. Sessions already delivered stay in the Project.`)];
+  const checks = [row('Repository', 'warn', `${folder}: the folder is not there now. If you deleted or moved it, run \`${leave}\` to end its connection. Sessions already delivered stay in the Project.`)];
   const spool = new MemberSpool(entry, { mycoHome: home, initialize: false, createReadLocks: false });
   const queue = captureQueue(spool);
   if (queue.sessions > 0 || !queue.readable) {

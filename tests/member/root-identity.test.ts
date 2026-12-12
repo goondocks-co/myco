@@ -970,6 +970,20 @@ it('leaves an explicitly bound linked worktree without touching the main checkou
   expect(listRegistryEntriesResult(mycoHome).entries.map(bound => bound.projectId)).toEqual(['proj_personal']);
 });
 
+it('--purge keeps capture not yet sent while another connected folder sends to the same Project, and discards it with the last one', async () => {
+  const other = path.join(base, 'Other');
+  fs.mkdirSync(other);
+  for (const at of [root, other]) writeRegistryEntry(entry(at), { mycoHome });
+  const live = new MemberSpool({ projectId: 'proj_personal', serverUrl: 'https://personal.invalid' }, { mycoHome });
+  live.append('waiting', promptEvent({ agent: 'claude-code', sessionId: 'waiting', stage: live.stagerFor('waiting'), now: () => 1 }, { promptId: 'prompt-waiting', text: 'queued' }));
+  fs.rmSync(root, { recursive: true });
+  const leave = (at: string) => runLeave(['--root', at, '--purge'], { cwd: base, mycoHome, stdout: () => {}, stderr: () => {}, fetch: async () => new Response('{}', { status: 503 }) });
+  await leave(root);
+  expect(live.sessionIds()).toEqual(['waiting']);
+  await leave(other);
+  expect(fs.existsSync(live.dir)).toBe(false);
+});
+
 it('leaving preserves unrelated damaged held metadata and capture', async () => {
   const other = path.join(base, 'OtherHeld');
   fs.mkdirSync(other);

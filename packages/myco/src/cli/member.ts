@@ -1098,8 +1098,9 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   const folder = repositoryFolder(target);
   if (folder === 'unavailable') return fail(`could not check the repository folder ${target}`);
   const absent = folder === 'absent';
-  const root = absent || rootArg !== undefined ? target : resolveMemberProjectRoot(target);
   const mycoHome = homeFor(deps, absent ? undefined : target);
+  // The named folder when it holds a connection of its own (a linked worktree can); otherwise the repository it is inside.
+  const root = absent || readRegistryEntryResult(target, mycoHome).status !== 'missing' ? target : resolveMemberProjectRoot(target);
   const reportOptions = { mycoHome, now: (deps.now ?? Date.now)(), fetch: deps.fetch };
   const reportError = (serverUrl: string, error: unknown): void => {
     err(`myco member leave: could not tell ${deploymentUrl(serverUrl)} to forget the connection (${error instanceof Error ? error.message : String(error)}).`);
@@ -1110,8 +1111,13 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     if (selected.status === 'unavailable' && purge) return fail('choose the repository connection with myco member join before purging its capture');
     return selected;
   };
-  const discardSpool = (entry: RegistryEntry): void => {
-    fs.rmSync(new MemberSpool(entry, { mycoHome }).dir, { recursive: true, force: true });
+  /** Discards the Project's spool unless another connected folder still sends through it; answers that folder. Call after the binding is removed, outside the registry lock. */
+  const discardSpool = (entry: RegistryEntry): string | null => {
+    const dir = new MemberSpool(entry, { mycoHome, initialize: false }).dir;
+    const sharing = listRegistryEntries(mycoHome).find(other => new MemberSpool(other, { mycoHome, initialize: false }).dir === dir);
+    if (sharing !== undefined) return sharing.displayRoot ?? sharing.root;
+    fs.rmSync(dir, { recursive: true, force: true });
+    return null;
   };
   let entry: RegistryEntry | null;
   if (absent) {
@@ -1135,11 +1141,10 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
       }
       const servers = [...new Set(bindings.map(binding => deploymentUrl(binding.serverUrl)))];
       const reports = servers.map(serverUrl => ({ serverUrl, membership: readDeploymentMembershipResult(serverUrl, mycoHome) }));
-      forgetAbsentRepository(root, identity, keys, servers, mycoHome);
       if (!removeRegistryEntry(root, mycoHome, { locked: true, expectedIdentity: identity })) return fail(`could not remove the recorded connection for ${root}`);
+      forgetAbsentRepository(root, identity, keys, servers, mycoHome);
       for (const spelling of spellings) clearMissingMembership(spelling, mycoHome);
       const old = selected.status === 'present' ? selected.entry : null;
-      if (purge && old !== null) discardSpool(old);
       return { entry: old, keys, reports };
     }, mycoHome);
     if (disconnected === false) return false;
@@ -1168,18 +1173,23 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   out(`left ${entry?.projectId ?? 'repository connections'} for ${root}${absent ? '. A new checkout can join here.' : '; auto-join leaves it alone until you join it again'}`);
   if (!absent && unpinProjectHome(root, mycoHome)) out(`removed this project's ${RUNTIME_HOME_FILENAME} pin`);
   if (entry === null) {
-    out('spools kept for the unresolved connections; re-join the intended Project before draining capture');
+    out(`spools kept for the unresolved connections${absent ? '' : '; re-join the intended Project before draining capture'}`);
     return true;
   }
   if (!purge) {
     const depth = new MemberSpool(entry, { mycoHome, initialize: !absent }).sessionIds().length;
     if (absent) {
       const drain = commandLine(['myco', 'member', 'drain', '--server', entry.serverUrl, '--project', entry.projectId]);
-      out(`spool kept: ${depth} session file(s). If needed, join this Myco again, then send with \`${drain}\`.`);
+      const signIn = readDeploymentMembershipResult(entry.serverUrl, mycoHome).status === 'present' ? '' : `Sign in with \`myco login ${deploymentUrl(entry.serverUrl)}\` first. `;
+      out(`spool kept: ${depth} session file(s).${depth === 0 ? '' : ` ${signIn}Send them with \`${drain}\`.`}`);
     } else out(`spool kept: ${depth} session file(s). Join this Project again to send them (\`myco member drain\`) or to discard them (\`myco member leave --purge\`)`);
     return true;
   }
-  if (!absent) discardSpool(entry);
+  const sharing = discardSpool(entry);
+  if (sharing !== null) {
+    out(`spool kept: ${sharing} is connected to the same Project and sends its capture through it`);
+    return true;
+  }
   out('spool discarded');
   if (clearJoinRefusals(mycoHome)) out('recorded join refusals cleared: a join code is presented again');
   return true;
@@ -1778,10 +1788,10 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
   },
   'leave': {
     help: `  ${LEAVE_USAGE}
-                     End this repository's connection. --root selects a folder even when it is missing.
-                     Disconnect the repository from the OpenCode and Pi member plugins and remove its Myco tools
-                     entry. Agents can still use the Myco tools installed for all projects.
-                     --purge also discards the Project's local delivery spool.`,
+                     End this repository's connection. --root names the folder, even one that is no longer
+                     there. The repository's own Myco tools entries are removed from your agents, which keep
+                     the Myco tools installed for all projects. Capture not yet sent is kept; --purge discards
+                     it, unless another connected folder sends to the same Project.`,
     run: async (rest, deps) => { await runLeave(rest, deps); },
   },
   'routing-key': {

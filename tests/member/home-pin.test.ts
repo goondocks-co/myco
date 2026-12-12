@@ -519,7 +519,7 @@ describe('`myco member join` under a non-default home', () => {
     process.exitCode = 0;
   });
 
-  it('takes the pin when leaving an existing project by --root from another folder', async () => {
+  it('takes the pin when leaving by --root, from another folder, naming a folder inside the project', async () => {
     const home = tempMycoHome();
     tmpDirs.push(home);
     const project = joinableProject('myco-leave-plain-');
@@ -527,7 +527,7 @@ describe('`myco member join` under a non-default home', () => {
     await runJoin(['https://srv.example', '--project', 'proj_1', '--token-env', 'MYCO_TEST_TOKEN'], joinDeps(project, home, out));
     expect(fs.existsSync(path.join(project, '.myco', RUNTIME_HOME_FILENAME))).toBe(true);
 
-    await runLeave(['--root', project], { cwd: homeDir, mycoHome: home, fetch: async () => new Response('{}', { status: 503 }), stdout: (l) => out.push(l), stderr: () => {} });
+    await runLeave(['--root', path.join(project, '.myco')], { cwd: homeDir, mycoHome: home, fetch: async () => new Response('{}', { status: 503 }), stdout: (l) => out.push(l), stderr: () => {} });
 
     // The membership is gone; a pin left standing would send every hook here to
     // look for it and count another miss, for ever.
