@@ -7,6 +7,8 @@ home and exit gate. Bundle generation runs inside the Bun test runner's root.
 Set `PLAYWRIGHT_BROWSERS_PATH` to an installed browser directory for screen
 tests. CI installs and caches Chromium at `target/playwright-browsers` with
 that explicit setting; browser lookup does not depend on the sandbox home.
+`npm run check:pr` looks there, and in a linked worktree falls back to the same
+folder of its main checkout, so one installed browser serves every worktree.
 The retained `tests/setup/vitest.ts` is loaded by the Bun jsdom setup; there
 is no separate active Vitest runner in this checkout.
 CI shard discovery uses the command wrapper; parity manifests return on
