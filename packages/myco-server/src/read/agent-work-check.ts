@@ -15,8 +15,8 @@ export interface AgentWorkCheck {
   observedAt: number;
   /** What a run started now would wait for, by the rules the claim decides by; `ready` when one could start. */
   reason: AgentWorkHold;
-  /** Each agent a machine would run it with, and the machines that would: a legacy worker has no runner name. */
-  takers: Array<{ agent: string; runners: Array<{ id: string; name: string | null; payer?: RunnerSignInSource }> }>;
+  /** Each agent that could run the task, and the registered runners that would use it. */
+  takers: Array<{ agent: string; runners: Array<{ id: string; name: string; payer?: RunnerSignInSource }> }>;
 }
 
 /**
@@ -33,15 +33,14 @@ export async function readAgentWorkCheck(env: ServerEnv, now: number): Promise<A
     previewFleet(env, task, fleet, settings, false, selection),
   ]);
   const runnerOf = new Map(fleet.map((row) => [row.credentialId, row]));
-  const takers = new Map<string, Map<string, { id: string; name: string | null; payer?: RunnerSignInSource }>>();
+  const takers = new Map<string, Map<string, { id: string; name: string; payer?: RunnerSignInSource }>>();
   for (const execution of preview.executions) {
-    const runners = takers.get(execution.harness) ?? new Map<string, { id: string; name: string | null; payer?: RunnerSignInSource }>();
+    const runners = takers.get(execution.harness) ?? new Map<string, { id: string; name: string; payer?: RunnerSignInSource }>();
     for (const credentialId of execution.credentialIds) {
       const row = runnerOf.get(credentialId);
-      const runner = row?.runner ?? null;
-      const payer = row?.runnerDetails?.credentialChoices?.[execution.harness] === 'stored-first' ? execution.payers.get(credentialId) : undefined;
-      runners.set(credentialId, runner === null ? { id: credentialId, name: null }
-        : { id: runner.id, name: runner.name, ...(payer === undefined ? {} : { payer }) });
+      if (row?.runner == null) throw new Error(`Fleet preview named an unknown runner: ${credentialId}`);
+      const payer = row.runnerDetails?.credentialChoices?.[execution.harness] === 'stored-first' ? execution.payers.get(credentialId) : undefined;
+      runners.set(credentialId, { id: row.runner.id, name: row.runner.name, ...(payer === undefined ? {} : { payer }) });
     }
     takers.set(execution.harness, runners);
   }

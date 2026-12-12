@@ -15,7 +15,7 @@ import { agoWords } from '@goondocks/myco-shared/time-words';
 const RUNNER_ANCHOR = /^#runner-(.+)$/;
 
 
-/** Every machine entrusted with Myco's work, one row each leading to its machine's page; removed runners and legacy workers below. */
+/** Registered runners link to their machines, with removed runners listed separately. */
 export function RunnersPage() {
   const anchored = RUNNER_ANCHOR.exec(useLocation().hash);
   if (anchored !== null) return <Navigate to={runnerMachinePath({ id: decodeURIComponent(anchored[1]!), machineId: null })} replace />;

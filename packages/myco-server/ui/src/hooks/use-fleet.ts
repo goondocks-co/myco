@@ -5,7 +5,7 @@ import type { FleetQueue, RunnerCredentialChoice, RunnerFallbackNotice, StoredKe
 import { fetchJson, type RunnerRow } from '../lib/api';
 import { live } from '../lib/live';
 
-/** `GET /api/runners`: the active runners, legacy workers, the queue, and for an admin which agents have a usable stored key. */
+/** `GET /api/runners`: active runners, the queue, and stored-key availability for administrators. */
 export interface FleetAnswer {
   observedAt: number;
   runners: RunnerRow[];

@@ -20,7 +20,11 @@ export async function run(args: string[], deps: WorkerServiceDeps & RunnerCliDep
   if (verb !== 'uninstall' && verb !== '--server') return runRunnerCli(args, deps);
 
   const named = parseFlags(args).flags.get('server');
-  if (named === undefined || named === 'true') return runRunnerCli(args, deps);
+  if (named === undefined || named === 'true') {
+    if (verb !== 'uninstall') return runRunnerCli(args, deps);
+    err('myco worker uninstall: name the legacy service with --server <url>.');
+    return false;
+  }
   const url = deploymentUrl(named);
   const mycoHome = deps.mycoHome ?? resolveMycoHome();
   const platform = deps.platform ?? process.platform;
@@ -42,7 +46,10 @@ export async function run(args: string[], deps: WorkerServiceDeps & RunnerCliDep
     return false;
   }
   const installed = exact ?? matches[0];
-  if (installed?.serverUrl == null) return runRunnerCli(args, deps);
+  if (installed?.serverUrl == null) {
+    out(`No legacy worker service is installed for ${url}.`);
+    return true;
+  }
   const removed = removeWorkerService(installed.serverUrl, { ...deps, mycoHome });
   if ('unsupported' in removed) { err(removed.unsupported); return false; }
   out(`${installed.serverUrl}: ${removed.removed ? 'legacy worker service stopped and removed' : 'no legacy worker service was installed'}.`);

@@ -191,7 +191,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     if (!await rememberRunnerRemoval(serverUrl, record.runnerId, mycoHome)) log('The runner registration is busy. A later start will check with the server again.');
     return true;
   }
-  if (outcome.refused === 'unauthorized' || outcome.refused === 'no_membership') {
+  if (outcome.refused === 'unauthorized' || outcome.refused === 'no_runner') {
     return fail(`${serverUrl} does not accept this runner's credential; register it afresh with \`myco runner register ${serverUrl} --replace\``);
   }
   return fail(`${serverUrl} refused this runner (${outcome.refused})`);

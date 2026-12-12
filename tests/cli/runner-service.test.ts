@@ -6,7 +6,7 @@ import { run } from '@myco/cli/runner.js';
 import { run as updateMachine } from '@myco/cli/update.js';
 import { run as worker } from '@myco/cli/worker.js';
 import { legacyExecutors, legacyWorkerInventory, preflightRunnerService, runnerServiceContact, LEGACY_WORKER_WORDS } from '@myco/cli/runner-service.js';
-import { publishRunnerRecord, readRunnerRecord, recordRunnerContact, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
+import { publishRunnerRecord, readRunnerRecord, recordRunnerContact, runnerRecordPath, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { deploymentKeyFor } from '@myco/member/registry.js';
@@ -683,6 +683,16 @@ describe('explicit runner service opt-in', () => {
     expect(output.join('\n')).not.toContain(MEMBER_TOKEN);
   });
 
+  it('tells a running runner to register again when its credential disappears', async () => {
+    await enroll();
+    const fetch = (async () => {
+      fs.unlinkSync(runnerRecordPath(SERVER, mycoHome));
+      return Response.json({ error: 'unauthorized' }, { status: 401 });
+    }) as typeof globalThis.fetch;
+    expect(await run(['run', '--server', SERVER], { ...deps(), fetch, signal: AbortSignal.timeout(2000) })).toBe(false);
+    expect(errors).toEqual([`myco runner run: ${SERVER} does not accept this runner's credential; register it afresh with \`myco runner register ${SERVER} --replace\``]);
+  });
+
   it('global removal sweeps this home’s runners and retains another home’s runner', async () => {
     await enroll();
     await run(['install', '--server', SERVER], deps());
@@ -767,4 +777,17 @@ it('legacy uninstall prints only its removal even when this Deployment also has 
   expect(output.join('\n')).toContain('legacy worker service stopped and removed');
   expect(output.join('\n')).not.toContain('no runner service');
   expect(output.join('\n')).not.toContain('The runner is still registered');
+});
+
+it('legacy uninstall preserves a registered runner service when there is no legacy unit', async () => {
+  await enroll();
+  expect(await run(['install', '--server', SERVER], deps())).toBe(true);
+  const unit = listWorkerUnits(home, 'darwin', true)[0]!;
+  const registration = readRunnerRecord(SERVER, mycoHome);
+  output.length = 0;
+  expect(await worker(['uninstall', '--server', SERVER], deps())).toBe(true);
+  expect(output).toEqual([`No legacy worker service is installed for ${SERVER}.`]);
+  expect(fs.existsSync(unit.unitFile)).toBe(true);
+  expect(platform.running.has(unit.spec.unit.label)).toBe(true);
+  expect(readRunnerRecord(SERVER, mycoHome)).toEqual(registration);
 });

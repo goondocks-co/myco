@@ -70,7 +70,7 @@ const bearer = (): string => `mycorun_${toBase64Url(crypto.getRandomValues(new U
 
 function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } = {}) {
   let hook: ((sql: string) => void) | undefined;
-  const e = sqliteEnv({ workerLogin: true, onSql: (sql) => { options.onSql?.(sql); hook?.(sql); } });
+  const e = sqliteEnv({ onSql: (sql) => { options.onSql?.(sql); hook?.(sql); } });
   if (options.deploymentId !== undefined) e.sqlite.run(`UPDATE schema_meta SET value = ? WHERE key = 'deployment_id'`, [options.deploymentId]);
   turnOnGatedCapabilities(e.sqlite);
   e.sqlite.run(`UPDATE deployment_ownership SET member_id = ?, revision = 1 WHERE id = 1`, [OWNER]);
@@ -134,6 +134,119 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
   };
 }
 
+describe('runner registration through the device flow', () => {
+  it('names the runner on the approval, binds the client\'s candidate at the approval, and mints nothing at the poll', async () => {
+    const r = rig();
+    try {
+      const started = await r.start('homelab-mini');
+      expect(started).toMatchObject({ verification_uri: 'https://s/device', verification_uri_complete: `https://s/device?code=${started.user_code}`, interval: 5 });
+      const stored = JSON.stringify(r.e.sqlite.query('SELECT * FROM device_requests').all());
+      for (const secret of [started.candidate, started.device_code, started.user_code]) expect(stored).not.toContain(secret);
+      expect(r.row('SELECT subject, runner_name, candidate_hash FROM device_requests')).toEqual({ subject: 'runner', runner_name: 'homelab-mini', candidate_hash: await sha256Hex(started.candidate) });
+
+      expect(await r.json(r.asSession('/api/device/preview', { user_code: started.user_code })))
+        .toMatchObject({ subject: 'runner', runnerName: 'homelab-mini', scope: 'runner', machineName: 'Mac mini', os: 'darwin' });
+      expect(await r.poll(started.device_code)).toEqual({ error: 'authorization_pending' });
+      // A member sign-in's approval and poll never take a runner request.
+      expect((await r.asSession('/api/device/approve', { user_code: started.user_code })).status).toBe(409);
+      expect(await r.json(r.post('/auth/device/poll', { device_code: started.device_code }))).toEqual({ error: 'invalid_grant' });
+
+      const approved = await r.json(r.asSession('/api/device/approve-runner', { user_code: started.user_code }, ADMIN_SUB));
+      const runnerId = String(approved.runnerId);
+      expect(runnerId).toMatch(/^rn_/);
+      expect(approved).toEqual({ approved: true, runnerId });
+      expect(r.row('SELECT name, state, credential_epoch, created_by_member FROM runners')).toEqual({ name: 'homelab-mini', state: 'enabled', credential_epoch: 1, created_by_member: ADMIN });
+      expect(r.row('SELECT token_hash, epoch FROM runner_credentials')).toEqual({ token_hash: await sha256Hex(started.candidate), epoch: 1 });
+      expect(r.row('SELECT action, actor_member FROM runner_audit')).toEqual({ action: 'registered', actor_member: ADMIN });
+      expect(r.row('SELECT decision, subject FROM device_decision_audit')).toEqual({ decision: 'approved', subject: 'runner' });
+      // The registration made no member, no member credential and no machine claim.
+      expect(r.row('SELECT COUNT(*) AS n FROM member_credentials')).toEqual({ n: 0 });
+      expect(r.row(`SELECT COUNT(*) AS n FROM machine_claims`)).toEqual({ n: 0 });
+
+      r.advance(5000);
+      const polled = await r.poll(started.device_code);
+      expect(polled).toEqual({ registered: true, runnerId, name: 'homelab-mini', deploymentId: r.row(`SELECT value FROM schema_meta WHERE key = 'deployment_id'`)!.value });
+      r.advance(5000);
+      expect(await r.poll(started.device_code)).toEqual(polled);
+      expect(r.row('SELECT COUNT(*) AS n FROM runner_credentials')).toEqual({ n: 1 });
+
+      // A client that lost the poll's answer recovers its registration with the candidate it already holds.
+      const contact = await r.json(r.asRunner(started.candidate, '/runners/contact', { machineId: 'mini-1', os: 'darwin', version: '2.0.0' }));
+      expect(contact).toMatchObject({ persisted: true, schemaVersion: SERVER_SCHEMA_VERSION, runner: { id: runnerId, name: 'homelab-mini', state: 'enabled' }, credential: { id: r.row('SELECT id FROM runner_credentials')!.id } });
+
+      // The request is spent: a second approval registers nothing.
+      expect((await r.asSession('/api/device/approve-runner', { user_code: started.user_code })).status).toBe(409);
+      expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 1 });
+    } finally { r.e.sqlite.close(); }
+  });
+
+  it('never approves a member sign-in as a runner, nor reuses a candidate already bound', async () => {
+    const r = rig();
+    try {
+      const member = await r.json(r.post('/auth/device/start', { machineId: 'laptop_1', machineName: 'Laptop', os: 'darwin' }));
+      expect((await r.asSession('/api/device/approve-runner', { user_code: member.user_code })).status).toBe(409);
+      expect(await r.json(r.post('/auth/runner/poll', { device_code: member.device_code }))).toEqual({ error: 'invalid_grant' });
+      const { token } = await r.register();
+      expect((await r.post('/auth/runner/start', { name: 'again', machineId: 'rm_2', machineName: 'Mini', os: 'darwin', candidate: token })).status).toBe(400);
+      expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 1 });
+    } finally { r.e.sqlite.close(); }
+  });
+
+  it('refuses an ordinary member, a held administrator, an approver demoted before the commit and an expired request, leaving nothing', async () => {
+    const r = rig();
+    try {
+      const empty = () => ({ runners: r.row('SELECT COUNT(*) AS n FROM runners'), credentials: r.row('SELECT COUNT(*) AS n FROM runner_credentials'), decided: r.row('SELECT COUNT(*) AS n FROM device_requests WHERE decision IS NOT NULL') });
+      const none = { runners: { n: 0 }, credentials: { n: 0 }, decided: { n: 0 } };
+      const asked = await r.start();
+      expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code }, MEMBER_SUB)).status).toBe(403);
+      expect(empty()).toEqual(none);
+
+      r.e.sqlite.run('UPDATE members SET revoked_at = ?, revoked_by = ? WHERE id = ?', [NOW, FOREIGN_LINEAGE_REVOKER, ADMIN]);
+      expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code }, ADMIN_SUB)).status).toBe(401);
+      expect(empty()).toEqual(none);
+      r.e.sqlite.run('UPDATE members SET revoked_at = NULL, revoked_by = NULL WHERE id = ?', [ADMIN]);
+
+      // The approver's standing is read again by the batch that commits: a demotion after admission refuses it whole.
+      r.arm((sql) => { if (/INSERT INTO runners/.test(sql)) r.e.sqlite.run(`UPDATE members SET role = 'member' WHERE id = ?`, [ADMIN]); });
+      expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code }, ADMIN_SUB)).status).toBe(403);
+      r.arm(undefined);
+      expect(empty()).toEqual(none);
+      expect(r.row('SELECT COUNT(*) AS n FROM runner_audit')).toEqual({ n: 0 });
+
+      r.advance(DEVICE_TTL_MS);
+      expect((await r.asSession('/api/device/approve-runner', { user_code: asked.user_code })).status).toBe(409);
+      expect(await r.poll(asked.device_code)).toEqual({ error: 'expired_token' });
+      expect(empty()).toEqual(none);
+    } finally { r.e.sqlite.close(); }
+  });
+
+  it('names the machine a registration was approved for, to every member, with or without a contact, and moves it only on an approved replacement', async () => {
+    const r = rig();
+    try {
+      const machineOf = async (path: string) => ((await r.json(r.asSession(path, null, MEMBER_SUB, 'GET'))).runners as Array<{ machineId: string | null }>)[0]?.machineId;
+      const candidate = bearer();
+      const started = await r.json(r.post('/auth/runner/start', { name: 'mini', machineId: 'mini_a1', machineName: 'Mac mini', os: 'darwin', candidate }));
+      const { runnerId } = await r.json(r.asSession('/api/device/approve-runner', { user_code: started.user_code }));
+      expect(await machineOf('/api/runners')).toBe('mini_a1');
+      // A contact reporting another id, and then no contact at all, leave the registration's machine as approved.
+      await r.json(r.asRunner(candidate, '/runners/contact', { machineId: 'mini_other' }));
+      r.e.sqlite.run('DELETE FROM runner_contacts');
+      expect(await machineOf('/api/runners')).toBe('mini_a1');
+      const replacing = await r.json(r.post('/auth/runner/start', { name: 'mini', machineId: 'mini_b2', machineName: 'Mac mini', os: 'darwin', candidate: bearer(), replace: true }));
+      expect((await r.asSession(`/api/runners/${String(runnerId)}/recredential`, { user_code: replacing.user_code })).status).toBe(200);
+      expect(await machineOf('/api/runners')).toBe('mini_b2');
+      // A server from before the registration carried the id approves the same way and leaves it unset or as it was:
+      // the approval record still names the machine.
+      r.e.sqlite.run('UPDATE runners SET machine_id = NULL WHERE id = ?', [String(runnerId)]);
+      expect(await machineOf('/api/runners')).toBe('mini_b2');
+      r.e.sqlite.run(`UPDATE runners SET machine_id = 'mini_a1' WHERE id = ?`, [String(runnerId)]);
+      expect(await machineOf('/api/runners')).toBe('mini_b2');
+      expect((await r.asSession(`/api/runners/${String(runnerId)}/remove`, {})).status).toBe(200);
+      expect(await machineOf('/api/runners/removed')).toBe('mini_b2');
+    } finally { r.e.sqlite.close(); }
+  });
+});
+
 describe('a runner-only machine', () => {
   it('leaves queued work untouched and reports schema skew once while it keeps contacting an older Deployment', async () => {
     const r = rig();
@@ -172,8 +285,12 @@ describe('a runner-only machine', () => {
   it('claims, runs and closes a title-summary run with no membership: its run is handed no stored login, and history names the runner', async () => {
     const r = rig();
     try {
-      // The runner's own sign-in requires no stored key.
-      r.e.sqlite.run(`UPDATE deployment_settings SET value = '"deployment"' WHERE leaf = 'agent.harnesses.claude-code.credential'`);
+      const retiredLeaf = 'agent.harnesses.claude-code.credential';
+      r.e.sqlite.run('INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES (?,?,?,?)',
+        [retiredLeaf, JSON.stringify('deployment'), r.now(), OWNER]);
+      const settings = await r.asSession('/api/settings', null, OWNER_SUB, 'GET');
+      expect(settings.status).toBe(200);
+      expect((await r.json(settings)).leaves.some((entry: { leaf: string }) => entry.leaf === retiredLeaf)).toBe(false);
       const { token, runnerId } = await r.register('mini');
       await r.queueTitling();
       const opened: string[] = [];
@@ -1368,7 +1485,6 @@ describe('runner agent sign-in choice', () => {
       const models = await claimSettings(r.e.serverEnv);
       models.set('worker.harness', '"opencode"');
       models.set('agent.reasoning_map.opencode.low', '"openrouter/~anthropic/claude-haiku-latest"');
-      models.set('agent.harnesses.opencode.credential', '"deployment"');
       const openrouter = await fleetExecution(r.e.serverEnv, 'title-summary', [{ offers: [offeredHarness('opencode')],
         capabilities: WORKER_CAPABILITIES, runner: true, credentialChoices: { opencode: 'stored' } }], models);
       expect(openrouter.selected).toMatchObject({ harness: 'opencode', profile: { model: 'openrouter/~anthropic/claude-haiku-latest' } });
@@ -1418,14 +1534,13 @@ describe('runner agent sign-in choice', () => {
     } finally { r.e.sqlite.close(); }
   });
 
-  it('uses stored credentials for a signed-out agent and keeps an own runner on its machine despite server Settings', async () => {
+  it('uses stored credentials for a signed-out agent once the runner chooses them', async () => {
     const r = rig();
     try {
       r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('k'.repeat(32)) };
       const key = 'sk-ant-api-fixture-runner-only';
       await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey).put('anthropic', key, OWNER, r.now());
       const { runnerId, token } = await r.register();
-      await settingsWriter(r.e.db).setLeaf('agent.harnesses.claude-code.credential', 'deployment', OWNER, r.now());
       expect(r.row('SELECT credential_choices FROM runners WHERE id = ?', runnerId)).toEqual({ credential_choices: '{}' });
       await r.queueTitling();
       const own = await r.claim(token);

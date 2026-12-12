@@ -21,7 +21,7 @@ import type { LeafRow } from './wire';
 const NO_PREFERENCE = '__none__';
 
 /** `GET /api/runners/check`, as the server answers it. */
-interface AgentWorkCheck { task: string; observedAt: number; reason: keyof typeof QUEUE_REASON_WORDS | 'budget'; takers: Array<{ agent: string; runners: Array<{ id: string; name: string | null; payer?: RunnerSignInSource }> }> }
+interface AgentWorkCheck { task: string; observedAt: number; reason: keyof typeof QUEUE_REASON_WORDS | 'budget'; takers: Array<{ agent: string; runners: Array<{ id: string; name: string; payer?: RunnerSignInSource }> }> }
 
 const HOLD_WORDS: Readonly<Record<AgentWorkCheck['reason'], string>> = {
   ...QUEUE_REASON_WORDS,
@@ -31,7 +31,7 @@ const HOLD_WORDS: Readonly<Record<AgentWorkCheck['reason'], string>> = {
 /** The answer of a check in one sentence: which runner would take the work, or the one thing in the way. */
 export function checkWords(check: AgentWorkCheck): string {
   if (check.takers.length === 0) return `Not now. ${HOLD_WORDS[check.reason]}`;
-  const names = check.takers.flatMap((taker) => taker.runners.map((runner) => (runner.name ?? 'a legacy worker') + (runner.payer === undefined ? '' : ` using ${RUNNER_SIGN_IN_WORDS[runner.payer]}`)));
+  const names = check.takers.flatMap((taker) => taker.runners.map((runner) => runner.name + (runner.payer === undefined ? '' : ` using ${RUNNER_SIGN_IN_WORDS[runner.payer]}`)));
   const who = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} or ${names.at(-1)!}`;
   const agents = [...new Set(check.takers.map((taker) => harnessLabel(taker.agent)))].join(' or ');
   const hold = HOLD_WORDS[check.reason];
