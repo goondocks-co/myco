@@ -160,26 +160,28 @@ function consumePromptRecall(run: PromptRenderRun, state: SessionState, options:
   return { events: [] };
 }
 
-/** Maximum native transcript bytes a hook reads to resolve a prompt link. */
-export const HOOK_PROMPT_LOOKBACK_BYTES = 1024 * 1024;
 const HOOK_PROMPT_READ_BYTES = 64 * 1024;
 
-/** Complete JSONL records newest first, stopping reads when the caller finds its source key. */
+/**
+ * Complete JSONL records newest first, back to the file's start, stopping reads when the caller finds its source key.
+ * A turn's prompt can sit any distance behind its latest call (one prompt, then megabytes of tool results), so
+ * the read has no distance limit: a limit left every later call of such a turn naming no prompt.
+ */
 function* recentRecords(file: string): Generator<{ value: Record<string, unknown>; offset: number }> {
   const fd = fs.openSync(file, 'r');
   try {
     const size = fs.fstatSync(fd).size;
-    const floor = Math.max(0, size - HOOK_PROMPT_LOOKBACK_BYTES);
     let end = size;
     let tail = Buffer.alloc(0);
-    while (end > floor) {
-      const start = Math.max(floor, end - HOOK_PROMPT_READ_BYTES);
+    while (end > 0) {
+      const start = Math.max(0, end - HOOK_PROMPT_READ_BYTES);
       const chunk = Buffer.alloc(end - start);
       const read = fs.readSync(fd, chunk, 0, chunk.length, start);
       if (read !== chunk.length) throw new Error('transcript changed during prompt lookup');
       const bytes = Buffer.concat([chunk, tail]);
       let right = bytes.length;
-      for (let i = bytes.length - 1; i >= 0; i--) {
+      // The carried tail is the start of one line and holds no line end.
+      for (let i = chunk.length - 1; i >= 0; i--) {
         if (bytes[i] !== 10) continue;
         const line = bytes.subarray(i + 1, right).toString('utf8');
         right = i;
@@ -190,7 +192,7 @@ function* recentRecords(file: string): Generator<{ value: Record<string, unknown
       tail = bytes.subarray(0, right);
       end = start;
     }
-    if (floor === 0 && tail.length > 0) {
+    if (tail.length > 0) {
       let value: unknown;
       try { value = JSON.parse(tail.toString('utf8')); } catch { return; }
       if (value !== null && typeof value === 'object' && !Array.isArray(value)) yield { value: value as Record<string, unknown>, offset: 0 };

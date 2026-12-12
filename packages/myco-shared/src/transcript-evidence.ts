@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
 export const TranscriptEvidenceSchema = z.object({
-  toolCalls: z.enum(['recorded', 'not_visible']),
-  failedTools: z.enum(['recorded', 'not_visible']),
-  mycoCalls: z.enum(['recorded', 'not_visible']),
+  /** `observed`: the transcript holds no tool calls and the agent's hooks report each one, so a session captured live holds them and an imported one holds none. */
+  toolCalls: z.enum(['recorded', 'observed', 'not_visible']),
+  failedTools: z.enum(['recorded', 'observed', 'not_visible']),
+  mycoCalls: z.enum(['recorded', 'observed', 'not_visible']),
   filesEdited: z.enum(['recorded', 'observed', 'not_visible']),
   commits: z.literal('member_report_required'),
 });
