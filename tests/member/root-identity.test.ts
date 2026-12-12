@@ -718,10 +718,10 @@ it('explicit connection replacement and leave resolve only the selected reposito
 it('receipt recovery reads candidate keys without enumerating other held directories', () => {
   const held = heldAlias();
   const live = new MemberSpool(entry(root), { mycoHome });
-  const other = path.join(base, 'Other');
-  fs.mkdirSync(other);
+  const other = fs.mkdtempSync(path.join(base, 'Other-'));
   pendingSpool({ root: other, rootKey: rootKeyFor(other, mycoHome), serverUrl: held.repo.serverUrl }, held.opts);
   restoreHeldReceiptsForHook(root, 'held-alias', live, held.opts);
+  fs.rmSync(fs.mkdtempSync(path.join(path.dirname(base), 'neighbour-')), { recursive: true });
   const scan = spyOn(fs, 'readdirSync');
   try {
     restoreHeldReceiptsForHook(root, 'held-alias', live, held.opts);
