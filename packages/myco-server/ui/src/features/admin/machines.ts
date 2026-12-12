@@ -1,13 +1,12 @@
 /** Machines as the canonical claim summary names them. */
 import { useMemo } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { fetchJson, type WorkerRow } from '../../lib/api';
+import { fetchJson } from '../../lib/api';
 import type { MachineRow, MachinesAnswer } from './wire';
 import { live } from '../../lib/live';
 import { unnamedMachine } from '../today/words';
 
 /** What a worker says of where it runs. */
-export type WorkerLike = Pick<WorkerRow, 'credentialId' | 'machineId'>;
 
 /** Where a machine stands in its server summary. */
 export type MachineStanding = 'allowed' | 'stopped' | 'replayed' | 'expired';
@@ -55,11 +54,6 @@ export function toMachine(row: MachineRow, standIn: string): Machine {
     lastCaptureAt: row.lastCaptureAt ?? null,
     capturedProjects: [...new Set((row.capture ?? []).map((entry) => entry.projectId))],
   };
-}
-
-/** The machine a worker names. */
-export function machineOfWorker(machines: readonly Machine[], worker: WorkerLike): Machine | undefined {
-  return worker.machineId === null ? undefined : machines.find((m) => m.machineId === worker.machineId);
 }
 
 /** The query key every machine summary read shares. */

@@ -59,9 +59,6 @@ for (const [id,status] of [['busy','running'],['paused','running'],['idle-comple
 }
 sqlite.run("UPDATE agent_runs SET run_context = '{\"timeoutSeconds\":7200}' WHERE status = 'running'");
 for (let i=0;i<3;i++) sqlite.run("INSERT INTO agent_runs(id,project_id,agent_id,task,status,queued_at,held_by) VALUES (?,'proj_runner_screens','myco-agent','title-summary','queued',?,'worker')", ['run_wait_'+i,now-18*60000+i]);
-const legacy = sqlite.query('SELECT id FROM member_credentials WHERE machine_id=?').get(MACHINES[0].id) as {id:string};
-sqlite.run("INSERT INTO worker_contacts(credential_id,machine_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES (?,?,'[]','[]','no_work',?,?)",
-  [legacy.id,MACHINES[0].id,now-1800000,now-1800000]);
 const started = await serve({databasePath,blobDir:path.join(root,'blobs'),uiDir:path.join(REPO,'packages/myco-server/ui/dist'),
   port:0,bind:'loopback',transport:'loopback',sourceFrom:'socket',wakeLoop:false,harnessLaunch:async()=>undefined,
   originOf:port=>'http://127.0.0.1:'+port,SESSION_SECRET:secret,SECRET_WRAP_KEY:btoa('runner-screens-wrap-key-0123456789'),GITHUB_CLIENT_ID:'fixture',GITHUB_CLIENT_SECRET:'fixture'});
@@ -101,7 +98,6 @@ try {
     expect(await smallTapTargets(page), 'Runners tap targets under 44px').toEqual([]);
     await page.screenshot({path:path.join(output,mode+'-narrow.png')});
     await page.evaluate(() => window.scrollTo(0,document.documentElement.scrollHeight));
-    await page.screenshot({path:path.join(output,mode+'-narrow-legacy.png')});
     await page.setViewportSize({width:1440,height:1100});
     await page.route('**/api/device/preview',route=>route.fulfill({json:{subject:'runner',runnerName:'homelab-mini',replacingRunnerId:'rn_busy',machineName:'Mini in the office',os:'macOS',ip:'192.0.2.10',approverIp:'192.0.2.20',ageSeconds:12,scope:'runner',expiresAt:now+600000}}));
     await page.getByRole('button',{name:'More actions for homelab-mini'}).click();
@@ -125,10 +121,7 @@ try {
     await page.getByRole('dialog').screenshot({path:path.join(output,mode+'-forget-confirmation.png')});
     await page.getByRole('button',{name:'Cancel',exact:true}).click();
     await page.goto(origin+'/work/runners');
-    await expect(page.locator('[data-legacy-worker]')).toContainText('Offline');
-    await page.locator('[data-legacy-worker]').screenshot({path:path.join(output,mode+'-runners-legacy.png')});
-    await page.goto(origin+'/work/runners');
-    await page.route('**/api/runners',route=>route.fulfill({json:{observedAt:now,runners:[],legacyWorkers:[],queue:{observedAt:now,count:0,oldestAt:null,reasons:[],nativeNeedsRunner:false}}}));
+    await page.route('**/api/runners',route=>route.fulfill({json:{observedAt:now,runners:[],queue:{observedAt:now,count:0,oldestAt:null,reasons:[],nativeNeedsRunner:false}}}));
     await page.reload();
     await expect(page.getByText('No runners are registered.',{exact:false})).toBeVisible();
     await page.screenshot({path:path.join(output,mode+'-empty-fleet.png'),fullPage:true});
@@ -153,18 +146,6 @@ try {
     sqlite.run('UPDATE members SET revoked_at=NULL,revoked_by=NULL WHERE id=?',[READER.id]);
     await context.close();
   }
-  const context = await browser.newContext();
-  await context.addCookies([{name:SESSION_COOKIE,value:await cookieFor(OWNER),domain:'127.0.0.1',path:'/',secure:true}]);
-  const page = await context.newPage();
-  await page.goto(origin+'/work/runners');
-  await page.getByRole('button',{name:'Forget this worker',exact:true}).click();
-  await page.getByRole('button',{name:'Forget worker',exact:true}).click();
-  await expect(page.locator('[data-legacy-worker]')).toHaveCount(0);
-  await page.goto(origin+'/work/runners');
-  await expect(page.getByRole('heading',{name:'homelab-mini'})).toBeVisible();
-  await expect(page.locator('[data-legacy-worker]')).toHaveCount(0);
-  await context.close();
-  console.log('Runner browser fixtures passed: both modes, nine states, member/revoked reads, unavailable read and shared forget.');
 } finally {
   await browser.close();
   await started.stop();

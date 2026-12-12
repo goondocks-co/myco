@@ -328,23 +328,6 @@ describe('Settings, in six sections', () => {
     expect(sent[0]).toMatchObject({ method: 'DELETE', path: '/api/settings/import.window_days' });
   });
 
-  it('shows login choices in user words while saving their wire values', async () => {
-    const leaf = 'agent.harnesses.claude-code.credential';
-    const { sent } = server(base({
-      '/api/settings': () => Response.json({ ...leaves(), leaves: leaves().leaves.map((row) => row.leaf === leaf
-        ? { ...row, effective: 'deployment', effectiveValue: 'deployment', source: 'default' } : row) }),
-      [`/api/settings/${leaf}`]: () => Response.json({ applied: true }),
-    }));
-    mount('/settings/advanced#model-sizes');
-    const claude = within(await group('Claude Code model sizes'));
-    expect(claude.getByLabelText('Legacy workers sign in with')).toBeTruthy();
-    expect(statusOf(leaf)).toBe('Myco uses The server’s stored key (server default).');
-    fireEvent.click(claude.getByLabelText('Legacy workers sign in with'));
-    fireEvent.click(await screen.findByRole('option', { name: 'This machine’s sign-in' }));
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ method: 'PUT', path: `/api/settings/${leaf}`, body: { value: 'worker-login' } });
-  });
-
   it('patches and resets one task tier while keeping newer sibling fields', async () => {
     const initial = {
       'title-summary': { reasoningLevel: 'low', schedule: { maxRunsPerDay: 4 }, harness: 'claude-code', model: 'haiku' },
@@ -1549,9 +1532,9 @@ describe('Myco’s work', () => {
       '/api/status': () => STATUS({}),
       '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'own'], ['rn_win', 'win-box', 'stored']] }], [['rn_mini', 'homelab-mini', 'claude-code'], ['rn_win', 'win-box', 'claude-code']])),
       '/api/runners': (_init, url) => Response.json(url!.searchParams.get('cursor') === null
-        ? { observedAt: NOW, legacyWorkers: [], queue: QUEUE, storedCredentials: { 'claude-code': false }, totals: { active: 2 }, cursor: 'page_2',
+        ? { observedAt: NOW, queue: QUEUE, storedCredentials: { 'claude-code': false }, totals: { active: 2 }, cursor: 'page_2',
           runners: [runner({ id: 'rn_mini', name: 'homelab-mini', lastCompleted: run('canopy-map', 13 * 3_600_000) })] }
-        : { observedAt: NOW, legacyWorkers: [], queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_win', name: 'win-box', display: 'Not ready',
+        : { observedAt: NOW, queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_win', name: 'win-box', display: 'Not ready',
           lastFailed: run('extract-curate', 2 * 3_600_000), lastAttempted: run('extract-curate', 2 * 3_600_000), credentialChoices: { 'claude-code': 'stored' }, connected: false,
           storedKeyFailures: [{ agent: 'claude-code', slot: 'anthropic', failure: 'out_of_credit' }] })] }),
     }));
@@ -1594,7 +1577,7 @@ describe('Myco’s work', () => {
     server(base({
       '/api/status': () => STATUS({}),
       '/api/runners/agents': () => Response.json(payers([{ agent: 'claude-code', runners: [['rn_mini', 'homelab-mini', 'stored-first']] }], [['rn_mini', 'homelab-mini', 'claude-code'], ['rn_win', 'win-box', null]])),
-      '/api/runners': () => Response.json({ observedAt: NOW, legacyWorkers: [], queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_mini', name: 'homelab-mini',
+      '/api/runners': () => Response.json({ observedAt: NOW, queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_mini', name: 'homelab-mini',
         credentialChoices: { 'claude-code': 'stored-first' }, fallbackNotices: [{ agent: 'claude-code', slot: 'anthropic', reason: 'out_of_credit', since: NOW }] }), runner({ id: 'rn_win', name: 'win-box' })] }),
     }));
     mount('/settings');
@@ -1653,7 +1636,7 @@ describe('People and machines', () => {
       '/api/machines': (_init, url) => Response.json(url!.searchParams.get('cursor') === null
         ? { machines: [{ ...machine, machineId: 'm_lin', name: 'lin-pc', member: { id: LIN, label: null, revoked: false } }], cursor: 'page_2' }
         : { machines: [machine, { ...machine, machineId: 'm_old', name: 'old-mac', liveCredentialCount: 0, standing: 'expired' }], cursor: null }),
-      '/api/runners': () => Response.json({ observedAt: NOW, legacyWorkers: [], queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_ada', name: 'ada-mbp', machineId: 'm_ada', display: 'Offline', connected: false }), runner({ id: 'rn_mini', name: 'homelab-mini' })] }),
+      '/api/runners': () => Response.json({ observedAt: NOW, queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_ada', name: 'ada-mbp', machineId: 'm_ada', display: 'Offline', connected: false }), runner({ id: 'rn_mini', name: 'homelab-mini' })] }),
     }));
     mount('/settings/people');
     const people = await screen.findByRole('group', { name: 'Who can sign in?' });
@@ -1752,15 +1735,6 @@ describe('choosing a tier\'s model from the models the machines listed', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'sonnet: newest Sonnet (now Sonnet 5.5)' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: 'PUT', path: `/api/settings/${leaf}`, body: { value: 'sonnet' } });
-  });
-
-  it('says whose login the list came from where runs sign in with the server login instead', async () => {
-    const credential = 'agent.harnesses.codex.credential';
-    server(base({ '/api/settings': withModels([CODEX], {}, (row) => (row.leaf === credential ? { ...row, effective: 'deployment', effectiveValue: 'deployment', source: 'default' } : row)) }));
-    mount('/settings/advanced#model-sizes');
-    await group('Codex model sizes');
-    expect(document.querySelector('[data-model-listing="codex"]')?.textContent)
-      .toBe('Models listed by your machines 1 h ago, each with its own sign-in to Codex. Legacy workers use the server’s stored key, which may offer different models. Registered runners use their own choices, set on Models or on each runner’s machine page.');
   });
 
   it('keeps a stored model no machine listed, and says so in plain words', async () => {

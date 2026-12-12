@@ -9,7 +9,7 @@ import { useIsAdmin } from '../../../hooks/use-me';
 import { settingsRefusalText, useSecrets, useSettingsActions } from '../../../hooks/use-settings';
 import { ApiError, fetchJson, postJson } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
-import { refreshFleet } from '../runners/LegacyWorker';
+import { refreshFleet } from '../runners/refresh-fleet';
 import { RunnerFallbackStatus } from '../RunnerFallbackStatus';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { keyKindWords } from './Credentials';

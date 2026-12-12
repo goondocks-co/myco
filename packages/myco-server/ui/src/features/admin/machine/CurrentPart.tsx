@@ -6,7 +6,7 @@ import { postJson, type RunnerRow } from '../../../lib/api';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import type { Machine } from '../machines';
 import { MachineUpdates } from '../people/MachineUpdates';
-import { refreshFleet } from '../runners/LegacyWorker';
+import { refreshFleet } from '../runners/refresh-fleet';
 
 const RESULT_WORDS = { updated: 'Updated', no_update: 'Already current', rolled_back: 'Rolled back', refused: 'Update refused', failed: 'Update failed' } as const;
 

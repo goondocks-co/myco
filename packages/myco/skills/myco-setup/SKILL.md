@@ -113,7 +113,7 @@ An owner or administrator approves the printed device code. Check contact and ag
 
 To retire a runner, remove it from its machine page under **Settings › People and machines**. On the runner machine, check `myco runner status --server <address>`, then run `myco runner uninstall --server <address>`. Once the server confirms removal, uninstall clears the local registration and credential as well as the service. To enroll it again, run `myco runner register <address>` and get its new device code approved.
 
-Existing legacy worker services stay until explicitly retired. `myco worker status` prints the retirement command. Let active work finish first; retiring a worker preserves capture and membership.
+Workers that signed in with a member credential are retired. If `myco doctor` reports an installed legacy worker service, remove it with `myco worker uninstall --server <url>` before installing a runner.
 
 ## 6. Verify or leave
 

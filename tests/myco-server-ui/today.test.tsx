@@ -224,7 +224,7 @@ describe('Today', () => {
   it('keeps a fresh dashboard on Today with Get started first in the rail', async () => {
     server({ ...day({ sessions: { rows: [], cursor: null }, spores: { spores: [], total: 0 }, work: { ...WORK, timeline: [], summary: [] } }),
       '/api/projects': () => Response.json({ projects: [] }),
-      '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, legacyWorkers: 0, queuedWithoutRunner: false }),
+      '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false }),
     });
     mount('/');
     const card = await present('[data-get-started]');

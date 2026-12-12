@@ -45,8 +45,6 @@ const SHARED_SRC = path.join(REPO_ROOT, 'packages', 'myco-shared', 'src');
 const MECHANISM_ALLOWED: Readonly<Record<string, string>> = {
   'features/admin/health/words.ts:myco server backup-credential --target cloudflare':
     'The exact operator command is required to add the missing backup access key',
-  'features/admin/settings/catalogue.ts:agent.harnesses. … .credential':
-    'A setting key assembled for the API, never shown as page copy',
   'myco-shared/prompt-identity.ts:harness-key':
     'A prompt identity kind a manifest declares, matched by code and never rendered on a page',
   'myco-shared/capture-rules.generated.ts:harness-key':

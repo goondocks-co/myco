@@ -73,7 +73,7 @@ function deployment(viewer: ReturnType<typeof me>, credentials: CredentialRow[],
   const shown = new Set(visible(credentials).map((row) => row.machineId));
   const one = Object.fromEntries(machineRows(credentials).map((row) => [`/api/machines/${row.machineId}`, () => Response.json({ machine: shown.has(row.machineId) ? row : null, contactFacts: 'ready' })]));
   return server({
-    '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [], legacyWorkers: [], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
+    '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
     '/api/runners/removed': () => Response.json({ runners: [], cursor: null }),
     '/api/uncaptured': () => Response.json({ items: [], cursor: null }),
     ...one,

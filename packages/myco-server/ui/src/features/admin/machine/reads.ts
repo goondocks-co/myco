@@ -30,7 +30,7 @@ const matches = (match: RunnerMatch) => (runner: RunnerRow): boolean =>
 
 /**
  * Every runner registration on a machine, or the one a runner id names: the active ones from every page of the runner
- * list, in its order, then the removed ones from every page of theirs, with the legacy workers on the same machine.
+ * list, in its order, then the removed ones from every page of theirs.
  * Nothing is picked for the reader: each registration is listed with its own id. `settled` once every page is read.
  */
 export function useRunnersOn(match: RunnerMatch) {
@@ -39,10 +39,8 @@ export function useRunnersOn(match: RunnerMatch) {
   const removed = useRemovedRunnerPages(activeRead, { all: true });
   const removedRead = removed.query.isSuccess && !removed.query.hasNextPage;
   const test = matches(match);
-  const legacy = 'machineId' in match ? (active.query.data?.pages[0]?.legacyWorkers ?? []).filter((worker) => worker.machineId === match.machineId) : [];
   return {
     runners: [...active.runners.filter(test), ...removed.runners.filter(test)],
-    legacy,
     settled: activeRead && removedRead,
     error: active.query.error ?? removed.query.error,
     storedUsable: active.storedUsable,

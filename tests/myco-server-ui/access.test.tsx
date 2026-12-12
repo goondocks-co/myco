@@ -93,7 +93,7 @@ function accessServer(credentials: { member?: unknown[]; run?: unknown[] }, rout
     }),
     '/api/machines': () => Response.json({ machines, cursor: null }),
     ...Object.fromEntries(machines.map((row) => [`/api/machines/${row.machineId}`, () => Response.json({ machine: row, contactFacts: 'ready' })])),
-    '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [], legacyWorkers: [], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
+    '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
     '/api/runners/removed': () => Response.json({ runners: [], cursor: null }),
     '/api/uncaptured': () => Response.json({ items: [], cursor: null }),
     ...routes,
@@ -558,7 +558,7 @@ describe('a machine that captures and runs Myco’s work', () => {
       lastSeenAt: NOW_MS, offersObservedAt: NOW_MS, offers: [], os: null, arch: null, version: null, channel: null, latestVersion: null, lastCheckAt: null, lastResult: null, blockedVersion: null, updateState: null, updateRequest: null,
       readiness: { state: 'ready', reason: '', observedAt: NOW_MS }, capabilities: [], labels: [], preference: null, models: [], lastReason: null, lastAttempted: null, lastCompleted: null, lastFailed: null };
     const { posts } = accessServer({ member: [credential()] }, {
-      '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [runner], legacyWorkers: [], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
+      '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [runner], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
       '/api/machines/ada_5a2d54af/stop': () => Response.json({ revoked: 1, revokedBy: ADA }),
       '/api/runners/rn_mini/remove': () => Response.json({ changed: true }),
     });
