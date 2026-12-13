@@ -5,13 +5,6 @@ description: >-
   door — with `myco server <verb> --target cloudflare`. One verb, from artifacts the
   binary carries: no source checkout on the machine that deploys, and no container
   runtime anywhere.
-when_to_use: >-
-  Use for any Cloudflare provisioning or deploy work, for D1 migration ordering against
-  a live Deployment, for the free-tier surface rule, when changing the Worker bundle the
-  binary carries, and when debugging a wrangler failure during a deploy. Also read it
-  before adding any binding to `wrangler.toml`.
-allowed-tools: Read, Edit, Write, Bash, Grep, Glob
-user-invocable: true
 ---
 
 # Cloudflare Deployment lifecycle

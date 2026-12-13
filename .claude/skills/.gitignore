@@ -5,3 +5,7 @@
 #   !my-skill
 *
 !.gitignore
+!myco-outcome-tasks
+!myco-settings
+!myco-server-debugging
+!myco-server-provisioning

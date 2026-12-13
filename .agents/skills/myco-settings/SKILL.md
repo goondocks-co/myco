@@ -6,13 +6,6 @@ description: >-
   leaf, authorizes the actor, checks the leaf's own rule, persists it with its
   actor, and re-arms whatever schedule it moved — in that order, in one module.
   Bypassing that path is how one of those five steps quietly goes missing.
-when_to_use: >-
-  Use when changing a deployment setting, adding a new one, working out why a
-  setting was refused, or wondering whether a value belongs in the deployment's
-  settings at all. Also when a setting appears to save and change nothing, or
-  when a capability seems off for a project that never turned it off.
-allowed-tools: Read, Edit, Write, Grep, Glob
-user-invocable: true
 ---
 
 # Deployment settings

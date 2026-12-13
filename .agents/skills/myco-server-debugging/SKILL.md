@@ -6,13 +6,6 @@ description: >-
   refusal carrying a named code, and its own faults as a retryable failure —
   telling those two apart is the first move in every investigation, because
   only one of them is worth retrying and only one of them is your bug.
-when_to_use: >-
-  Use when a deployment refuses a call, when sessions or events are not landing,
-  when a scheduled job appears not to run, when a member cannot authenticate,
-  or when someone reports that "the server is broken" without saying what it
-  did. Also when reading server logs and needing to know what a code means.
-allowed-tools: Read, Bash, Grep, Glob
-user-invocable: true
 ---
 
 # Debugging a deployment
