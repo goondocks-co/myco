@@ -68,21 +68,21 @@ describe('a member\'s agent setup', () => {
 
   it('leaves a skill another installation links, and one the person put there, as they are; replaces a dead link; removes a retired one of its own', () => {
     const folder = path.join(agentHome, '.claude', 'skills');
-    fs.mkdirSync(folder, { recursive: true });
     const other = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-other-install-'));
-    fs.mkdirSync(path.join(other, SKILLS[0]));
-    fs.symlinkSync(path.join(other, SKILLS[0]), path.join(folder, SKILLS[0]));
-    fs.mkdirSync(path.join(folder, SKILLS[1]));
+    fs.mkdirSync(path.join(folder, SKILLS[1]), { recursive: true });
+    fs.symlinkSync(other, path.join(folder, SKILLS[0]));
     fs.writeFileSync(path.join(folder, SKILLS[1], 'SKILL.md'), 'mine');
     fs.symlinkSync(path.join(other, 'gone'), path.join(folder, SKILLS[2]));
-    fs.mkdirSync(path.join(home, 'skills'), { recursive: true });
     fs.symlinkSync(path.join(home, 'skills', 'retired-skill'), path.join(folder, 'retired-skill'));
+    fs.mkdirSync(path.join(agentHome, '.agents/skills'), { recursive: true });
+    fs.symlinkSync(other, path.join(agentHome, '.agents/skills/retired-skill'));
     try {
       expect(provision()).toBe(true);
-      expect(link('.claude/skills', SKILLS[0])).toBe(path.join(other, SKILLS[0]));
+      expect(link('.claude/skills', SKILLS[0])).toBe(other);
       expect(fs.readFileSync(path.join(folder, SKILLS[1], 'SKILL.md'), 'utf8')).toBe('mine');
       expect(link('.claude/skills', SKILLS[2])).toBe(path.join(home, 'skills', SKILLS[2]));
       expect(fs.existsSync(path.join(folder, 'retired-skill')) || link('.claude/skills', 'retired-skill') !== null).toBe(false);
+      expect(link('.agents/skills', 'retired-skill')).toBe(other);
       expect(out.join('\n')).toContain(`Left ${SKILLS[0]}, ${SKILLS[1]} in ${folder} as they are`);
     } finally { fs.rmSync(other, { recursive: true, force: true }); }
   });

@@ -99,9 +99,8 @@ const read = (name: string): string => fs.readFileSync(path.join(SKILLS_ROOT, na
 const NAMES = shippedSkillNames();
 
 describe('the skills that ship with Myco', () => {
-  it('enumerates a non-empty tree', () => {
-    // Every case below is per-skill, so an empty enumeration would pass them all.
-    expect(NAMES.length).toBeGreaterThan(0);
+  it('ships exactly the user-facing skills', () => {
+    expect(NAMES).toEqual(['myco', 'myco-handoff', 'myco-okf', 'myco-rules', 'myco-setup']);
   });
 
   for (const name of NAMES) {
@@ -157,10 +156,7 @@ describe('the catalogue the Deployment carries', () => {
   const CATALOGUE = path.join(REPO_ROOT, 'packages/myco-shared/src/skills.generated.ts');
 
   it('carries listing text and no skill body', () => {
-    // This module is bundled into the Worker script, and the Worker has a size
-    // ceiling the free plan makes real. Nine bodies are ~57 KiB and grow with
-    // every skill added, so a body reaching here is caught by a number in
-    // another suite long after the cause. Catch it by the cause instead.
+    // The catalogue is bundled into the Worker and counts toward its size ceiling.
     const catalogue = fs.readFileSync(CATALOGUE, 'utf-8');
     expect(catalogue).toContain('SHIPPED_SKILLS');
     for (const name of NAMES) {

@@ -30,29 +30,9 @@ export const SHIPPED_SKILLS: readonly ShippedSkill[] = [
     "when_to_use": "\"create a wiki\", \"build a project wiki\", \"document this codebase as a wiki\", \"keep the wiki in sync with the code\", or any request naming OKF, the Open Knowledge Format, or a knowledge catalog."
   },
   {
-    "name": "myco-outcome-tasks",
-    "description": "Author and debug the tasks Myco's own agent runs. A task is one prompt with declared expected evidence, dispatched to a runner: no phases, no turn budget, no orchestrator. It declares the gate that admits it, the tools its run may call, its schedule if it has one, and how the server decides afterwards that it actually did the work. Getting those four declarations consistent is the whole job.",
-    "when_to_use": "Use when adding a task to the catalogue, changing what a task may call, changing when it runs, or working out why a run never started, ended partial, or closed without doing anything. Also when a catalogue gate fails and the message names a task."
-  },
-  {
     "name": "myco-rules",
     "description": "Keep AGENTS.md minimal, durable and canonical across every agent that reads it. Adds, trims and audits project rules without letting the rules file decay into a dump of whatever was true last week.",
     "when_to_use": "\"add a project rule\", \"trim AGENTS.md\", \"audit our rules\", or whenever a rule is about to be written down and it is not obvious whether it belongs in AGENTS.md or in Myco as a spore."
-  },
-  {
-    "name": "myco-server-debugging",
-    "description": "Work out why a Myco deployment refused something, lost something, or stopped doing something. The server answers a caller's own fault as a terminal refusal carrying a named code, and its own faults as a retryable failure — telling those two apart is the first move in every investigation, because only one of them is worth retrying and only one of them is your bug.",
-    "when_to_use": "Use when a deployment refuses a call, when sessions or events are not landing, when a scheduled job appears not to run, when a member cannot authenticate, or when someone reports that \"the server is broken\" without saying what it did. Also when reading server logs and needing to know what a code means."
-  },
-  {
-    "name": "myco-server-provisioning",
-    "description": "Provision, update, roll back and destroy the Cloudflare Deployment — the Worker front door — with `myco server <verb> --target cloudflare`. One verb, from artifacts the binary carries: no source checkout on the machine that deploys, and no container runtime anywhere.",
-    "when_to_use": "Use for any Cloudflare provisioning or deploy work, for D1 migration ordering against a live Deployment, for the free-tier surface rule, when changing the Worker bundle the binary carries, and when debugging a wrangler failure during a deploy. Also read it before adding any binding to `wrangler.toml`."
-  },
-  {
-    "name": "myco-settings",
-    "description": "Change a Myco deployment's settings safely, and add a new setting correctly. Deployment settings are one tier with one writer: every change admits the leaf, authorizes the actor, checks the leaf's own rule, persists it with its actor, and re-arms whatever schedule it moved — in that order, in one module. Bypassing that path is how one of those five steps quietly goes missing.",
-    "when_to_use": "Use when changing a deployment setting, adding a new one, working out why a setting was refused, or wondering whether a value belongs in the deployment's settings at all. Also when a setting appears to save and change nothing, or when a capability seems off for a project that never turned it off."
   },
   {
     "name": "myco-setup",

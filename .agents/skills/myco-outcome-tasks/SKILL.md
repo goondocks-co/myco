@@ -7,13 +7,6 @@ description: >-
   call, its schedule if it has one, and how the server decides afterwards that
   it actually did the work. Getting those four declarations consistent is the
   whole job.
-when_to_use: >-
-  Use when adding a task to the catalogue, changing what a task may call,
-  changing when it runs, or working out why a run never started, ended partial,
-  or closed without doing anything. Also when a catalogue gate fails and the
-  message names a task.
-allowed-tools: Read, Edit, Write, Bash, Grep, Glob
-user-invocable: true
 ---
 
 # Outcome tasks

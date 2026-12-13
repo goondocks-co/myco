@@ -84,17 +84,13 @@ A 2.0 Deployment does not serve plan deletion or the `myco_cortex` operations `d
 
 ## Shipped skills
 
-The `myco` skill guides ongoing work: when to search, what to read and how to record durable findings. Agents activate it when relevant. The other eight shipped skills are user-invocable; clients that support slash commands expose these names:
+The `myco` skill guides ongoing work: when to search, what to read and how to record durable findings. Agents activate it when relevant. Clients that support slash commands expose the other four shipped skills under these names.
 
 | Command | Purpose |
 |---|---|
 | `/myco-setup` | Install the binary and connect this machine to Myco. |
-| `/myco-settings` | Read or change Deployment settings. |
 | `/myco-handoff` | Carry a working intention into another session. |
 | `/myco-okf` | Build and maintain a project wiki in the repository. |
 | `/myco-rules` | Keep project rules small, durable and canonical. |
-| `/myco-outcome-tasks` | Author and debug Myco's own tasks. |
-| `/myco-server-provisioning` | Provision and maintain a Myco server. |
-| `/myco-server-debugging` | Diagnose server refusals and failures. |
 
 Myco 2.0 ships these skills; it does not generate project-specific skills. See [Agents](agents.md) for their installation locations.

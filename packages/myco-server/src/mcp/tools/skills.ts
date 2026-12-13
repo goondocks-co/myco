@@ -8,8 +8,8 @@
  * tenancy answer does not vary with the shape of the data behind it.
  *
  * The catalogue carries listing text and no bodies. This module is bundled into
- * the Worker script, whose size ceiling is a free-tier tripwire, and nine bodies
- * are 57 KiB that grows with every skill added.
+ * the Worker script, whose size ceiling is a free-tier tripwire, and bodies
+ * would grow it with every skill added.
  *
  * Where a body can be read differs by principal, so `get` answers differently
  * for each rather than naming one path that is wrong for the other. A machine
