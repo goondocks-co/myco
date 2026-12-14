@@ -219,6 +219,7 @@ export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'sta
     case 'plan-curation':
       return ADDITIONAL_WORK_COPY[kind].output;
     case null:
+    default:
       return failed ? 'Failed' : 'Finished';
   }
 }
