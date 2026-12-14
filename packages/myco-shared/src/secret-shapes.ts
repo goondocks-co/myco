@@ -35,7 +35,7 @@ const PREFIXES: readonly [prefix: string, body: string, floor: number, options?:
   ...['xoxa-', 'xoxb-', 'xoxp-', 'xoxr-', 'xoxs-'].map((prefix): [string, string, number, KeyOptions] =>
     [prefix, SLACK, 12, { file: SLACK_FILE }]),
   ['xoxo-', SLACK, 12], ['xapp-', SLACK, 12], ['xoxe-', SLACK, 12],
-  ['xoxe.xoxb-', SLACK, 12], ['xoxe.xoxp-', SLACK, 12],
+  ['xoxe.xoxb-', SLACK, 12], ['xoxe.xoxp-', SLACK, 12], ['xoxe.xapp-', SLACK, 12],
   ['glpat-', BASE64URL, 16, { tail: DOTTED }],
   ...['ghp_', 'gho_', 'ghu_', 'ghr_'].map((prefix): [string, string, number, KeyOptions] =>
     [prefix, ALNUM, 28, { file: GH_FILE }]),
@@ -137,7 +137,7 @@ const SPACE = /\s/;
 const PLACEHOLDER = /[<>{}$\x60]|^\*+$/;
 const MIN_VALUE = new RegExp('^.{' + VALUE_FLOOR + '}', 'su');
 
-type ValueRule = 'password' | 'word' | 'credential';
+type ValueRule = 'password' | 'word' | 'mixed';
 function settingRule(name: string): ValueRule | undefined {
   if (!SETTING_NAME.test(name)) return;
   const upper = UPPER_NAME.test(name);
@@ -148,7 +148,7 @@ function settingRule(name: string): ValueRule | undefined {
   if (PASSWORDS.has(word)) return upper ? 'password' : 'word';
   const ambiguous = AMBIGUOUS.has(word);
   if (!ambiguous && !UNAMBIGUOUS.has(word) && !JOINED.has(word)) return;
-  if (!upper || (ambiguous && !QUALIFIERS.has(parts.at(-1)!))) return 'credential';
+  if (!upper || (ambiguous && !QUALIFIERS.has(parts.at(-1)!))) return 'mixed';
   return 'word';
 }
 
@@ -339,7 +339,7 @@ function scan(text: string, mask: Mask, min: number, depth: number, assigned: bo
     const quote = text.indexOf('"', cursor);
     if (quote < 0) break;
     LITERAL.lastIndex = quote;
-    if (!LITERAL.test(text)) throw new SyntaxError('Invalid string in parsed JSON');
+    if (!LITERAL.test(text)) throw new SyntaxError('Could not read the quoted text.');
     cursor = LITERAL.lastIndex;
     const begin = quote + 1;
     STRING_VALUE.lastIndex = cursor;

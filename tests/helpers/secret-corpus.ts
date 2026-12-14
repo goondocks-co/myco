@@ -25,7 +25,7 @@ export const SHORT_PAYLOAD = BARE_JWT.replace(BARE_JWT.split('.')[1]!, btoa('{"i
 export const CAPTURE_EXACT = ['café', '🙂', '"', '\\', 'end'].join('/');
 export const CAPTURE_KEYS = [
   STRIPE_LIVE, OPENAI_KEY, GITHUB_PAT, SLACK_BOT, GITLAB_PAT, AWS_KEY_ID, BARE_JWT,
-  ...['xapp-', 'xoxe-', 'xoxe.xoxp-', 'xoxe.xoxb-', 'ya29.', 'GOCSPX-', 'gsk_', 'xai-', 'dop_v1_', 'sbp_', 'pypi-']
+  ...['xapp-', 'xoxe-', 'xoxe.xoxp-', 'xoxe.xoxb-', 'xoxe.xapp-', 'ya29.', 'GOCSPX-', 'gsk_', 'xai-', 'dop_v1_', 'sbp_', 'pypi-']
     .map(prefix => prefix + SETTINGS_VALUE.repeat(3)),
   ['SG', SETTINGS_VALUE.slice(0, 22), SETTINGS_VALUE.repeat(2).slice(0, 43)].join('.'),
   ['AGE', 'SECRET', 'KEY', '1' + 'Q'.repeat(58)].join('-'), GITLAB_PAT + '.01.test1234', SHORT_PAYLOAD,
