@@ -8,7 +8,7 @@ import { SCHEMA_QUERY, schemaObjects } from '@myco/server/recovery-schema.js';
 import { exportedTables } from '@myco/server/recovery-snapshot.js';
 import { STAGING_FORMAT } from '@myco/server/recovery-contract.js';
 import { sqliteEnv } from '../../myco-server/helpers/fixtures.js';
-import { legacyBlob } from '../../myco-server/helpers/d1.js';
+import { legacyBlob, seededCopy, seededSqlite } from '../../myco-server/helpers/d1.js';
 
 export const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
 const literal = (value: unknown): string => {
@@ -20,15 +20,19 @@ const literal = (value: unknown): string => {
 const digestOf = (body: Uint8Array | string) => createHash('sha256').update(body).digest('hex');
 const fingerprint = (file: string) => ({ sha256: digestOf(fs.readFileSync(file)), bytes: fs.statSync(file).size });
 
+const bytes = new Uint8Array([0, 1, 127, 128, 255]);
+const blobDigest = digestOf(bytes);
+/** The migrated source, serialized on first use: every fixture seeds the same blob, so the chain runs once per process. */
+let sourceImage: Uint8Array | null = null;
+
 /**
  * A safe staging: a migrated source database with every numeric value inside the ceilings Myco writes, exported in the
  * provider's statement shape, with the source's own schema objects captured beside it.
  */
 export function stagingFixture(seed: (db: Database) => void = () => {}) {
-  const bytes = new Uint8Array([0, 1, 127, 128, 255]);
-  const blobDigest = digestOf(bytes);
   // A source holding one blob from before generations, seeded before step 42 as its database held it.
-  const source = sqliteEnv({ beforeStep42: (db) => legacyBlob(db, { projectId: 'proj_1', key: blobDigest, size: bytes.length, mediaType: 'application/octet-stream', tokenId: 'mt_fixture' }) });
+  sourceImage ??= seededSqlite({ beforeStep42: (db) => legacyBlob(db, { projectId: 'proj_1', key: blobDigest, size: bytes.length, mediaType: 'application/octet-stream', tokenId: 'mt_fixture' }) }).serialize();
+  const source = sqliteEnv({ sqlite: seededCopy(sourceImage) });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-materialize-'));
   const staging = path.join(root, 'staging');
   const destination = path.join(root, 'artifact');

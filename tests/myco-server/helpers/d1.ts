@@ -90,12 +90,15 @@ let seededImage: Uint8Array | null = null;
  */
 export function seededSqlite(options: { beforeStep42?: (sqlite: Database) => void } = {}): Database {
   if (options.beforeStep42 !== undefined) return migrateAndSeed(new Database(':memory:'), options);
-  if (seededImage === null) {
-    const template = migrateAndSeed(new Database(':memory:'));
-    seededImage = template.serialize();
-    template.close();
-  }
-  const sqlite = Database.deserialize(seededImage);
+  return seededCopy(seededImage ??= migrateAndSeed(new Database(':memory:')).serialize());
+}
+
+/**
+ * An independent copy of a serialized migrated database. A fixture that must act between the migration steps keeps
+ * its own image and copies it here, so its chain also runs once per process.
+ */
+export function seededCopy(image: Uint8Array): Database {
+  const sqlite = Database.deserialize(image);
   sqlite.exec('PRAGMA foreign_keys = ON');
   // The one value a migration draws at random: each database is a Deployment of its own, as a fresh migration's is.
   sqlite.exec(`UPDATE schema_meta SET value = lower(hex(randomblob(16))) WHERE key = '${DEPLOYMENT_ID_KEY}'`);
