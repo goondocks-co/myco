@@ -67,7 +67,7 @@ export async function observeMachines(target: RouteTarget, seed: MachinesSeed): 
     // A Project setting is read back as the revision a stale write meets.
     projectSetting: await owner(target, `/api/settings/${seed.projectLeaf}`, { method: 'PUT', headers: { 'if-match': '0' }, body: JSON.stringify({ project_id: target.projectId, value: 9 }) }),
     machine: [machines.status, (machines.body.machines ?? []).filter((row: { machineId: string }) => row.machineId === seed.machine.machineId)
-      .map((row: { member?: { id: string } }) => ({ ...pick(row, ['machineId', 'name', 'standing', 'credentialCount', 'lastContactAt', 'offers']), member: row.member?.id }))],
+      .map((row: { member?: { id: string } }) => ({ ...pick(row, ['machineId', 'name', 'standing', 'credentialCount', 'lastCaptureAt']), member: row.member?.id }))],
     machineSettings: [machineSettings.status, (machineSettings.body.leaves ?? []).map((leaf: unknown) => pick(leaf, ['leaf', 'configured', 'value', 'revision']))],
     uncaptured: [uncaptured.status, (uncaptured.body.items ?? []).filter((item: { machineId: string }) => item.machineId === seed.machine.machineId).map((item: unknown) => pick(item, ['machineId', 'rootKey', 'label', 'reason']))],
     staleRevision: await owner(target, `/api/settings/${seed.setting.leaf}`, { method: 'PUT', headers: { 'if-match': '0' }, body: JSON.stringify({ value: 4 }) }),

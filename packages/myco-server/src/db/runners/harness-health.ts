@@ -131,15 +131,12 @@ const trustConfirmationCaptureRead = read<[since: number], HarnessCaptureRow>({ 
     FROM machine_harness_reports r JOIN machine_capture_heads h ON h.machine_id=r.machine_id AND h.agent_json=json_quote(r.harness)
     WHERE r.state='trust_required' AND h.last_trust_start_at>?1` });
 
-const workerMachineActivityRead = read<[since: number], MachineActivityRow>({ name: 'runners.workerMachineActivity', sql:
-  `SELECT machine_id,latest_contact_at AS at FROM machine_head WHERE latest_contact_at>=?1` });
-
 const claimedMachineNamesRead = read<[], { machine_id: string; label: string | null }>({ name: 'runners.claimedMachineNames', sql: `SELECT machine_id, label FROM machine_claims` });
 
-/** Harnesses reported by machines in contact at `now`, each pair's latest live capture, machine activity from capture and contact since `since`, and names, in one snapshot. */
+/** Harnesses reported by machines in contact at `now`, each pair's latest live capture, machine capture since `since`, and names, in one snapshot. */
 export async function harnessAttentionRows(db: RelationalStore, since: number, now: number) {
   return readSet(db, contactedRowsRead.bind(now), latestHarnessCaptureRead.bind(), recentMachineCaptureRead.bind(since),
-    workerMachineActivityRead.bind(since), claimedMachineNamesRead.bind());
+    claimedMachineNamesRead.bind());
 }
 
 export async function harnessHealthRows(db: RelationalStore) {

@@ -22,7 +22,7 @@ import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './hel
 const HOUR = 60 * 60 * 1000;
 
 /**
- * Three machines: `m_admin` the admin's (a worker that reported and leased a run, and two agents capturing), `m_member`
+ * Three machines: `m_admin` the admin's (two agents capturing), `m_member`
  * the member's (two live credentials, the newer one named), and `m_gone` the member's too, with no live credential.
  */
 function rig() {
@@ -43,16 +43,12 @@ function rig() {
 async function seeded() {
   const r = rig();
   const { sqlite, now, credential } = r;
-  const adminCredential = await credential('mem_machine_1', 'm_admin', 'studio', now - 2 * HOUR);
+  await credential('mem_machine_1', 'm_admin', 'studio', now - 2 * HOUR);
   await credential('mem_machine_2', 'm_member', 'laptop-old', now - 3 * HOUR);
   await credential('mem_machine_2', 'm_member', 'laptop', now - HOUR);
   await credential('mem_machine_2', 'm_member', null, now - HOUR / 2);
   const gone = await credential('mem_machine_2', 'm_gone', 'retired-box', now - 5 * HOUR);
   sqlite.run(`UPDATE member_credentials SET revoked_at = ? WHERE id = ?`, [now - 4 * HOUR, gone]);
-  sqlite.run(`INSERT INTO worker_contacts (credential_id, machine_id, offers, last_seen_at, updated_at, last_claim_at) VALUES (?, 'm_admin', '[{"id":"codex","authenticated":true}]', ?, ?, ?)`, [adminCredential, now - 60_000, now - 60_000, now - 30 * 60_000]);
-  sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, ?)`, [now]);
-  sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at, completed_at, leased_by, lease_expires_at) VALUES ('proj_1', 'run_1', 'agent_1', 'digest', 'completed', ?, ?, ?, ?)`,
-    [now - 30 * 60_000, now - 20 * 60_000, adminCredential, now - 25 * 60_000]);
   const session = (id: string, machine: string, agent: string, project: string, at: number) =>
     sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent) VALUES (?, ?, ?, 'tok', ?, ?, ?)`, [project, id, machine, at, at, agent]);
   session('s1', 'm_admin', 'claude-code', 'proj_1', now - 10 * 60_000);
@@ -68,11 +64,11 @@ const request = async (env: unknown, sub: string | null, method: string, path: s
 };
 const ADMIN = '583231';
 
-type Machine = { machineId: string; name: string | null; live: boolean; member: { id: string }; offers: unknown; lastContactAt: number | null; capture: Array<{ agent: string | null; projectId: string }>; lastCaptureAt: number | null; lastRunAt: number | null };
+type Machine = { machineId: string; name: string | null; live: boolean; member: { id: string }; capture: Array<{ agent: string | null; projectId: string }>; lastCaptureAt: number | null };
 const machines = async (env: unknown, sub: string): Promise<Machine[]> => ((await (await request(env, sub, 'GET', '/api/machines')).json()) as { machines: Machine[] }).machines;
 
 describe('the machines a member reads', () => {
-  it('answers an admin every machine, named by its newest live credential, with what its worker and agents last did', async () => {
+  it('shows an admin every machine with its newest live credential label and recent captures', async () => {
     const { env, now } = await seeded();
     const read = await machines(env, ADMIN);
     expect(read.map((m) => m.machineId)).toEqual(['m_admin', 'm_gone', 'm_member']);
@@ -81,11 +77,11 @@ describe('the machines a member reads', () => {
     const gone = read.find((m) => m.machineId === 'm_gone')!;
     expect(admin).toMatchObject({
       name: 'studio', live: true, member: { id: 'mem_machine_1', label: 'machine_1', revoked: false },
-      offers: [{ id: 'codex', authenticated: true }], lastContactAt: now - 60_000, lastCaptureAt: now - 10 * 60_000, lastRunAt: now - 30 * 60_000,
+      lastCaptureAt: now - 10 * 60_000,
       capture: [{ agent: 'claude-code', lastEventAt: now - 10 * 60_000, projectId: 'proj_1' }, { agent: 'codex', lastEventAt: now - 40 * 60_000, projectId: 'proj_2' }],
     });
     // The newest live credential carrying a label names the machine; an unnamed newer one does not hide it.
-    expect(member).toMatchObject({ name: 'laptop', live: true, offers: null, lastContactAt: null, lastRunAt: null, capture: [{ agent: 'claude-code', projectId: 'proj_2' }] });
+    expect(member).toMatchObject({ name: 'laptop', live: true, capture: [{ agent: 'claude-code', projectId: 'proj_2' }] });
     // A revoked credential names nothing and makes nothing live.
     expect(gone).toMatchObject({ name: null, live: false, capture: [], lastCaptureAt: null });
   });

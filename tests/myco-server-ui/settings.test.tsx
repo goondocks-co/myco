@@ -1629,7 +1629,7 @@ describe('Myco’s work', () => {
 describe('People and machines', () => {
   it('lists who can sign in, never Myco, and every machine page by page, each leading to its page, with the former ones folded', async () => {
     const machine = { machineId: 'm_ada', name: 'ada-mbp', live: true, canStop: true, stopReason: null, member: { id: ADA, label: 'Ada', revoked: false }, claimedAt: 0, credentialCount: 1,
-      liveCredentialCount: 1, bytesWritten: 0, firstSeenAt: 0, standing: 'allowed', stoppedBy: null, offers: null, lastContactAt: NOW, lastRunAt: null, lastCaptureAt: NOW - 60_000,
+      liveCredentialCount: 1, bytesWritten: 0, firstSeenAt: 0, standing: 'allowed', stoppedBy: null, lastCaptureAt: NOW - 60_000,
       capture: [{ agent: 'claude-code', lastEventAt: NOW - 60_000, projectId: P_X }, { agent: 'codex', lastEventAt: NOW - 120_000, projectId: P_X }] };
     server(base({
       '/api/members': () => Response.json({ members: MEMBERS.members.map((member) => ({ ...member, effectiveRole: member.id === ADA ? 'owner' : member.role, liveMachines: member.id === ADA ? 1 : 0 })) }),
@@ -1672,7 +1672,7 @@ describe('People and machines', () => {
     cleanup();
     server(base({
       '/api/machines': () => Response.json({ machines: [{ machineId: 'm_ada', name: 'ada-mbp', live: true, canStop: true, stopReason: null, member: { id: ADA, label: 'Ada', revoked: false }, claimedAt: 0, credentialCount: 1,
-        liveCredentialCount: 1, bytesWritten: 0, firstSeenAt: 0, standing: 'allowed', stoppedBy: null, offers: null, lastContactAt: null, lastRunAt: null, lastCaptureAt: null, capture: [] }], cursor: null }),
+        liveCredentialCount: 1, bytesWritten: 0, firstSeenAt: 0, standing: 'allowed', stoppedBy: null, lastCaptureAt: null, capture: [] }], cursor: null }),
       '/api/runners': () => new Response(null, { status: 500 }),
     }));
     mount('/settings/people');

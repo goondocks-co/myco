@@ -516,7 +516,7 @@ describe('machines', () => {
         machineId: 'ada_5a2d54af', name: 'Ada’s MacBook', live: true, canStop: true, stopReason: null, member: { id: ADA, label: 'Ada', revoked: false },
         claimedAt: NOW_MS - 90 * 86_400_000, credentialCount: 2, liveCredentialCount: 1, bytesWritten: 0,
         firstSeenAt: NOW_MS - 90 * 86_400_000, standing: 'allowed', stoppedBy: null,
-        offers: null, lastContactAt: null, capture: [], lastCaptureAt: null, lastRunAt: null,
+        capture: [], lastCaptureAt: null,
       };
     accessServer({}, {
       '/api/machines': () => Response.json({ machines: [summary], cursor: null }),

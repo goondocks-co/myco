@@ -1,44 +1,27 @@
-/**
- * Stable machine and runner facts: a machine's revision and contact survive credential rotation and catch-up, harness
- * reports keep their trust state under concurrency, the active fleet pages without tombstones, and a legacy contact is
- * stored in an export before its row goes.
- */
+/** Runner history, fleet paging, harness report concurrency and credential activation. */
 import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
-import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { activateRunnerSuccessor, type RunnerAuth } from '@myco-server-worker/auth/runners.js';
-import { CONTACT_THROTTLE_MS, HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
+import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
 import { recordProvisionedHarnessReport, HarnessReportContended } from '@myco-server-worker/core/harness-health.js';
 import { readRemovedRunners, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
-import { catchUpProjections, projectionReadiness, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
+import { resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
 import { commitHarnessReport, machineHarnessState } from '@myco-server-worker/db/runners/harness-health.js';
 import { hasQueuedRun, unclaimedQueued } from '@myco-server-worker/db/runs/queue.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_S1C } from '@myco-server-worker/db/schema-vNEXT-s1c.js';
-import { listMachines } from '@myco-server-worker/read/machines.js';
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 import { fleetTotals, pageRunners, parseFleetPage } from '@myco-server-worker/core/fleet-page.js';
 import type { RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { sqliteEnv } from './helpers/fixtures.js';
 
 const NOW = 1_800_000_000_000;
-const OFFER = [{ id: 'codex', authenticated: true }];
-const OTHER = [{ id: 'claude-code', authenticated: true }];
 
 async function rig() {
   const e = sqliteEnv({ workerLogin: true });
   await ensureMember(e.db, HARNESS_MEMBER_ID, NOW, 'member', 'harness runtime');
-  const admin = async (id: string, machineId: string) => {
-    await ensureMember(e.db, id, NOW, 'admin', id);
-    return issueMemberToken(e.db, { memberId: id, machineId }, NOW);
-  };
-  const head = (machine: string) => e.sqlite.query('SELECT * FROM machine_head WHERE machine_id = ?').get(machine) as Record<string, unknown> | null;
-  const drain = async () => {
-    const outcome = await catchUpProjections(e.db, { budget: { calls: 2_000, wallMs: 60_000 } });
-    expect(outcome.more).toBe(false);
-  };
-  return { e, admin, head, drain };
+  return { e };
 }
 
 describe('runner heads and deleted runs', () => {
