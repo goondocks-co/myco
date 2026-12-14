@@ -35,15 +35,15 @@ it('combines ranks on both lists, then pages through one-sided hits and conversa
   const f = searchFixture();
   try {
     f.spore('both', 'An outbox lease expires');
-    f.spore('words', 'Renewal', { agent_line: 'Renew the outbox lease' });
-    f.spore('meaning', 'Retry queues back up under load');
+    f.spore('a-words', 'Renewal', { agent_line: 'Renew the outbox lease' });
+    f.spore('z-meaning', 'Retry queues back up under load');
     f.card('ps', 'turn-1', 'Renewed the outbox lease by hand');
-    const env = await byMeaning(f, { meaning: 0.9, both: 0.8 });
+    const env = await byMeaning(f, { 'z-meaning': 0.9, both: 0.8 });
     const answer = await handleSearch({ query: 'outbox lease', limit: 1 }, {
       env, projectId: SCOPE.projectId, principal: { kind: 'run', runId: 'run-1' }, now: NOW,
     } as never) as { hits: { id: string }[]; nextCursor: string };
     expect(answer.hits.map(hit => hit.id)).toEqual(['both']);
     const rest = await searchDeployment(env, SCOPE, { query: 'outbox lease', cursor: answer.nextCursor }, 'run:run-1', NOW);
-    expect(rest.hits.map(hit => hit.id)).toEqual(['meaning', 'words', 'turn-1']);
+    expect(rest.hits.map(hit => hit.id)).toEqual(['z-meaning', 'a-words', 'turn-1']);
   } finally { f.sqlite.close(); }
 });

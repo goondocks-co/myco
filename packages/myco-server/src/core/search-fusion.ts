@@ -21,7 +21,9 @@ function fuse(words: Candidate[], meaning: Candidate[], scores: Map<number, numb
       if (!entries.has(key)) entries.set(key, entry);
     }
   }
-  const ordered = [...entries.keys()].sort((a, b) => ranks.get(b)! - ranks.get(a)! || (a < b ? -1 : a > b ? 1 : 0));
+  const semanticOrder = new Map(meaning.map(({ key }, index) => [key, index]));
+  const ordered = [...entries.keys()].sort((a, b) => ranks.get(b)! - ranks.get(a)!
+    || (semanticOrder.get(a) ?? FUSION_DEPTH) - (semanticOrder.get(b) ?? FUSION_DEPTH));
   const best = ranks.get(ordered[0]!) ?? 1;
   const first = ordered.map(key => {
     const entry = entries.get(key)!;
@@ -41,7 +43,7 @@ export async function fuseWindow(input: PageInput, semantic: SemanticSearch, que
     filters, values, topK: VECTOR_QUERY_LIMIT, minScore: embedding_MIN_SEARCH_SIMILARITY,
   })));
   const vectors = branches.flat().sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
-  const ids = await semanticDocuments(db, partition.projectId, partition.modelKey, vectors.map(hit => hit.id));
+  const ids = await semanticDocuments(db, partition.projectId, partition.modelKey, vectors.map(hit => hit.id), request.sections);
   const byMeaning = vectors.flatMap(hit => {
     const id = ids.get(hit.id);
     return id === undefined ? [] : [{ id }];
@@ -53,7 +55,9 @@ export async function fuseWindow(input: PageInput, semantic: SemanticSearch, que
   })));
   const meaning = candidates(byMeaning);
   const filtered = request.filters.agent !== undefined || request.filters.branch !== undefined || request.filters.status !== undefined;
-  if (filtered && branches.some(branch => branch.length >= VECTOR_QUERY_LIMIT) && meaning.length < request.limit) return 'filtered';
+  // A capped branch of current documents can be shortened by the caller's filters. Retired or split hits do not count.
+  const capped = branches.some(branch => branch.length >= VECTOR_QUERY_LIMIT && branch.every(hit => ids.has(hit.id)));
+  if (filtered && capped && meaning.length < request.limit) return 'filtered';
   if (!meaning.length) return 'empty_semantic';
   const words = candidates([...window.entries, ...window.conversations]);
   const scores = new Map(window.scores);

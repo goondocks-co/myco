@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { CURRENT_EMBEDDING_SOURCES } from '../embedding-sources.js';
+import { vectorSourceTitle, embeddingSourceSelect, SECTION_SOURCE } from '../embedding-sources.js';
 import { currentPassedOver } from './passed-over.js';
 import { commit, read, readSet, write } from '../index.js';
 
@@ -138,7 +138,8 @@ export async function switchComplete(db: RelationalStore, sw: { id: string; mode
 const COUNTED = 'EXISTS (SELECT 1 FROM projects p WHERE p.project_id=s.project_id AND p.archived_at IS NULL)';
 const estimate = read<[number], { sources: number; chars: number }>({ name: 'embedding.switchEstimate',
   sql: `SELECT COUNT(*) AS sources,COALESCE(SUM(CASE WHEN blob_key IS NULL THEN MIN(COALESCE(length(text),0),?1) ELSE ?1 END),0) AS chars
-    FROM embedding_sources s WHERE ${COUNTED}` });
+    FROM (SELECT project_id,blob_key,text FROM embedding_sources
+      UNION ALL SELECT project_id,blob_key,text FROM (${embeddingSourceSelect(SECTION_SOURCE)})) s WHERE ${COUNTED}` });
 
 /**
  * The sources a new model would read and their characters, a blob-backed plan read up to its prefix of `prefixChars`.
@@ -175,7 +176,7 @@ const membership = `FROM (${currentPassedOver('json_array(?1)', '?2')}) o JOIN p
 const SWITCH_PASSED_OVER_SHOWN = 20;
 const passedPage = read<[string, number, string | null], PassedOverSource>({ name: 'embedding.switchPassedOverPage',
   sql: `SELECT f.project_id AS projectId,(SELECT name FROM projects WHERE project_id=f.project_id) AS projectName,f.type,f.record_id AS recordId,f.model_key AS modelKey,f.reason,f.at AS recordedAt,
-    CASE f.type ${CURRENT_EMBEDDING_SOURCES.map(s => `WHEN '${s.type}' THEN (SELECT ${s.title} FROM ${s.table} WHERE project_id=f.project_id AND ${s.id}=f.record_id)`).join(' ')} END AS title
+    ${vectorSourceTitle('f')} AS title
     FROM (SELECT o.project_id,o.type,o.record_id,o.model_key,o.reason,MAX(o.recorded_at) AS at ${membership}
       GROUP BY o.project_id,o.type,o.record_id ORDER BY at DESC,o.record_id,o.project_id,o.type LIMIT ${SWITCH_PASSED_OVER_SHOWN}) f
     ORDER BY f.at DESC,f.record_id,f.project_id,f.type` });

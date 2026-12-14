@@ -129,7 +129,7 @@ describe('a word search', () => {
     const fallback = await f.search('the cobalt quartz', { mode: 'semantic', match: 'all' });
     expect([empty.hits, empty.note]).toEqual([[], 'No record holds all 2 searched words. Next call: myco_search with the same query and match: "any", or one subject per search.']);
     expect([one.hits, one.note, found.hits.map((hit) => hit.id), found.note, any.hits, any.note]).toEqual([[], undefined, ['sp'], undefined, [], undefined]);
-    expect([fallback.mode, fallback.hits, fallback.fallback_reason, fallback.note]).toEqual(['fts', [], undefined, empty.note]);
+    expect([fallback.mode, fallback.hits, fallback.fallback_reason, fallback.note]).toEqual(['fts', [], 'match_all', empty.note]);
   });
 });
 

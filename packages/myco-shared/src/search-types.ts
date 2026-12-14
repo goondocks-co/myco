@@ -127,7 +127,7 @@ export interface SearchAnswer {
   /** Words too common to select relevance candidates, by document kind; they still contribute to scoring. */
   candidateWords?: { kind: SearchType | 'chunk' | 'section'; omitted: string[] }[];
   /** Why a requested semantic search used the word path. */
-  fallback_reason?: 'no_vectors' | 'history' | 'empty_semantic' | 'provider_unavailable' | 'filtered';
+  fallback_reason?: 'no_vectors' | 'history' | 'empty_semantic' | 'provider_unavailable' | 'filtered' | 'match_all';
   /** Set on an empty first page of a match-all word search of more than one word: nothing holds every searched word, and the next call. */
   note?: string;
   coverage: SearchCoverage;

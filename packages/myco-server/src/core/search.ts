@@ -32,11 +32,12 @@ export async function searchDeployment(env: ServerEnv, scope: ReadScope, options
   const request = searchRequest(options);
   const search: WordSearch = { env, projects: [scope.projectId], reach: `project:${scope.projectId}`, request, reader, now,
     coverage: await coverageOf(env, scope.projectId) };
-  if (request.mode !== 'fts' && request.order === 'relevance' && request.cursor === null) {
+  if (request.mode !== 'fts' && request.order === 'relevance') {
     if (request.types.every(type => type === 'card')) search.fallback = 'no_vectors';
     else if (request.filters.status !== undefined && !isCurrentSearchStatus('plan', request.filters.status)
       && request.types.includes('spore')) search.fallback = 'history';
-    else if (options.match !== 'all') {
+    else if (options.match === 'all') search.fallback = 'match_all';
+    else if (request.cursor === null) {
       const semantic = await resolveSemanticSearch(env);
       if (semantic === null) search.fallback = 'provider_unavailable';
       else search.meaning = { semantic, query: options.query };

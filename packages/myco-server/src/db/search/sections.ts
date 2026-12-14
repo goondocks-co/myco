@@ -48,11 +48,8 @@ const append = write<[...PlanSlots, passages: string]>({ name: 'searchSections.a
     FROM plans p CROSS JOIN search_documents d ON d.project_id=p.project_id AND d.kind='plan' AND d.source_key=p.plan_key
       CROSS JOIN json_each(?5) j WHERE ${current} AND d.section_state IS NULL
     ON CONFLICT(project_id,kind,source_key) DO UPDATE SET facets=excluded.facets WHERE facets<>excluded.facets` });
-const retireWhole = write<PlanSlots>({ name: 'searchSections.retireWhole', sql:
-  `DELETE FROM embedding_versions WHERE project_id=?1 AND type='plan' AND record_id=?2 AND ${pending}
-    AND EXISTS (SELECT 1 FROM plans p WHERE ${current})` });
 const finish = write<[...PlanSlots, split: number]>({ name: 'searchSections.finish', sql:
-  `UPDATE search_documents SET section_state=?5 WHERE ${parent} AND EXISTS (
+  `UPDATE search_documents SET section_state=CASE WHEN ?5=1 AND EXISTS (SELECT 1 FROM plans p WHERE ${current}) THEN 1 ELSE 0 END WHERE ${parent} AND EXISTS (
     SELECT 1 FROM plans p WHERE p.project_id=?1 AND p.plan_key=?2 AND p.event_id=?3 AND p.content_hash IS ?4)` });
 
 /** Install only changed sections under the current event and proof, in the plan writer's or indexer's commit. */
@@ -61,7 +58,6 @@ export function sectionWrites(input: PlanInput, pages: Passage[][]): Bound[] {
   return [
     prune.bind(...slots, JSON.stringify(pages.flatMap(page => page.map(row => row.key)))),
     ...pages.map(page => append.bind(...slots, JSON.stringify(page))),
-    ...(pages.length ? [retireWhole.bind(...slots)] : []),
     finish.bind(...slots, pages.length ? 1 : 0),
   ];
 }

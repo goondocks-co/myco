@@ -66,3 +66,7 @@ export const eligibleEmbeddingSource = (row: string, sources: readonly Source[] 
 
 /** Eligibility frozen into the record-only due and retirement steps. */
 export const recordEligibility = (row: string) => eligibleEmbeddingSource(row, CURRENT_EMBEDDING_SOURCES);
+
+/** Title of a passed-over source for Health and model switching. */
+export const vectorSourceTitle = (row: string) => `CASE ${row}.type ${VECTOR_SOURCES.map(s =>
+  `WHEN '${s.type}' THEN (SELECT ${s.title} FROM ${s.table} WHERE project_id=${row}.project_id AND ${s.id}=${row}.record_id${s === SECTION_SOURCE ? " AND kind='chunk'" : ''})`).join(' ')} END`;

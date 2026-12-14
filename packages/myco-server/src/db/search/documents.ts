@@ -91,7 +91,7 @@ export async function reachProjects(db: RelationalStore, named: readonly string[
   return rows.map((row) => row.project_id);
 }
 
-const semantic = read<[project: string, model: string, vectorIds: string], { vector: string; doc_id: number }>({
+const semantic = read<[project: string, model: string, vectorIds: string, sections: number], { vector: string; doc_id: number }>({
   name: 'searchDocuments.semantic',
   sql: `SELECT r.id AS vector,d.doc_id FROM json_each(?3) j
     CROSS JOIN embedding_receipts r ON r.project_id=?1 AND r.model_key=?2 AND r.id=j.value AND r.ready=1
@@ -99,14 +99,14 @@ const semantic = read<[project: string, model: string, vectorIds: string], { vec
     CROSS JOIN search_documents d ON d.project_id=r.project_id AND d.kind=CASE r.type WHEN 'section' THEN 'chunk' ELSE r.type END
       AND d.source_key=r.record_id
     WHERE (r.type<>'section' OR d.section_plan IS NOT NULL)
-      AND (r.type<>'plan' OR (d.section_state IS NOT 1 AND EXISTS (
+      AND (r.type<>'plan' OR ((?4=0 OR d.section_state IS NOT 1) AND EXISTS (
         SELECT 1 FROM plans p WHERE p.project_id=d.project_id AND p.plan_key=d.source_key AND (p.content IS NOT NULL OR EXISTS (
           SELECT 1 FROM search_blob_refs b WHERE b.project_id=p.project_id AND b.plan_key=p.plan_key AND b.blob_key=p.blob_key)))))`,
 });
 
 /** Current receipts enter the same document admission and presentation as word matches. */
-export async function semanticDocuments(db: RelationalStore, project: string, model: string, vectorIds: string[]) {
+export async function semanticDocuments(db: RelationalStore, project: string, model: string, vectorIds: string[], sections: boolean) {
   if (!vectorIds.length) return new Map<string, number>();
-  const [rows] = await readSet(db, semantic.bind(project, model, JSON.stringify(vectorIds)));
+  const [rows] = await readSet(db, semantic.bind(project, model, JSON.stringify(vectorIds), sections ? 1 : 0));
   return new Map(rows.map(row => [row.vector, Number(row.doc_id)]));
 }

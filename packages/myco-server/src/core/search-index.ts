@@ -1,3 +1,4 @@
+import { classify, emit } from '../telemetry.js';
 import { commit } from '../db/index.js';
 import { sectionWrites, waitingPlan } from '../db/search/sections.js';
 import { planSections } from './search-sections.js';
@@ -95,13 +96,19 @@ async function indexPass(db: RelationalStore, blobs: BlobStore, blob: DueBlob, n
 export async function indexPlanSections(db: RelationalStore, blobs: BlobStore, key?: { project: string; plan: string }): Promise<boolean> {
   const plan = await waitingPlan(db, key);
   if (!plan) return false;
-  let text = plan.content;
-  if (plan.object_key !== null) {
-    const blob = await blobs.get(plan.object_key);
-    if (blob === null) throw new Error('Indexed plan body missing');
-    text = await new Response(blob.body).text();
+  try {
+    let text = plan.content;
+    if (plan.object_key !== null) {
+      const blob = await blobs.get(plan.object_key, { range: { offset: 0, length: SEARCH_PASS_BYTES } });
+      if (blob === null) throw new Error('Indexed plan body missing');
+      if (blob.size > SEARCH_PASS_BYTES) await blob.body.cancel();
+      else text = new TextDecoder('utf-8', { fatal: true }).decode(await new Response(blob.body).arrayBuffer());
+    }
+    const pages = await planSections(plan.plan, plan.title, text ?? '');
+    await commit(db, ...sectionWrites(plan, pages));
+  } catch (error) {
+    emit({ kind: 'search_section_index_failed', projectId: plan.project, error_class: classify(error) });
+    await commit(db, ...sectionWrites(plan, []));
   }
-  const pages = await planSections(plan.plan, plan.title, text ?? '');
-  await commit(db, ...sectionWrites(plan, pages));
   return true;
 }

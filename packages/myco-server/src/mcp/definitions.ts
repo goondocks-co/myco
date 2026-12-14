@@ -118,7 +118,7 @@ const definitions: readonly ServedToolDefinition[] = [
         "mode": {
           "type": "string",
           "enum": ["auto", "semantic", "fts"],
-          "description": "Auto and semantic combine word and meaning ranks. Card-only searches, spore history, empty vector results, restrictive filters and unavailable providers can return words alone with fallback_reason. Use fts for word search alone. coverage describes the word index."
+          "description": "Auto and semantic combine word and meaning ranks. Explicit all-word matching (match_all), card-only searches, spore history, empty vector results, restrictive filters and unavailable providers can return words alone with fallback_reason. Use fts for word search alone. coverage describes the word index."
         },
         "session_id": { "type": "string", "description": "Filter by session ID." },
         "query": {
