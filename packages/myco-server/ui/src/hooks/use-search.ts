@@ -97,7 +97,7 @@ export function useSearchPages(scope: SearchScope, filters: Omit<SearchFilters, 
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     ...live('still'),
   });
-  const hits = useMemo(() => [...new Map((query.data?.pages.flatMap((page) => page.hits) ?? []).map((hit) => [`${hit.projectId}/${hit.type}/${hit.id}`, hit])).values()], [query.data]);
+  const hits = useMemo(() => [...new Map((query.data?.pages.flatMap((page) => page.hits) ?? []).map((hit) => [`${hit.projectId}/${hit.type}/${hit.section?.id ?? hit.id}`, hit])).values()], [query.data]);
   const restart = () => client.resetQueries({ queryKey: key, exact: true });
   return {
     hits,

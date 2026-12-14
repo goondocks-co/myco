@@ -13,7 +13,7 @@ export class SearchRefused extends Error {
 }
 
 /** The kinds a search's documents carry: a plan body stored apart is indexed as `chunk` documents of its blob. */
-export type DocumentKind = 'session' | 'spore' | 'plan' | 'chunk' | 'card';
+export type DocumentKind = 'session' | 'spore' | 'plan' | 'chunk' | 'section' | 'card';
 
 export interface SearchFilters {
   status?: string; session_id?: string; observation_type?: string; agent?: string; branch?: string;
@@ -34,6 +34,7 @@ export interface SearchRequest {
   types: SearchType[];
   mode: 'auto' | 'fts' | 'semantic';
   match: 'all' | 'any';
+  sections: boolean;
   order: 'relevance' | 'time';
   limit: number;
   filters: SearchFilters;
@@ -51,7 +52,7 @@ const invalid = (message: string) => new SearchRefused('invalid_query', message)
 /** The full-text phrase one typed word searches for: its letters and digits, quoted, so punctuation and operators are literal. */
 const phrase = (word: string) => `"${word.replace(/"/g, '""')}"`;
 
-export function searchRequest(options: SearchOptions): SearchRequest {
+export function searchRequest(options: SearchOptions, reach: 'project' | 'across' = 'project'): SearchRequest {
   const query = options.query ?? '';
   if (query.trim().length === 0 || query.length > SEARCH_QUERY_MAX_CHARS) throw invalid(`Search was not run: query has ${query.length} characters; limit ${SEARCH_QUERY_MAX_CHARS}. Next call: myco_search with query containing 1–${SEARCH_QUERY_MAX_CHARS} characters`);
   if (CONTROL_CHARACTERS.test(query)) throw invalid('query must not contain control characters; send the words alone');
@@ -64,7 +65,9 @@ export function searchRequest(options: SearchOptions): SearchRequest {
   const types = typesOf(options.type);
   const mode = (options.mode ?? 'auto') as SearchRequest['mode'];
   if (!MODES.includes(mode)) throw invalid(`mode "${options.mode}" is not one of auto, fts or semantic`);
-  const match = options.match ?? 'all';
+  const sections = reach === 'project' && options.order !== 'time'
+    && (!options.status || SEARCH_CURRENT_STATUSES.plan.some(status => status === options.status));
+  const match = options.match ?? (sections && mode !== 'fts' ? 'any' : 'all');
   if (match !== 'all' && match !== 'any') throw invalid(`match "${match}" is not all or any`);
   const order = options.order ?? 'relevance';
   if (order !== 'relevance' && order !== 'time') throw invalid(`order "${order}" is not relevance or time`);
@@ -88,7 +91,7 @@ export function searchRequest(options: SearchOptions): SearchRequest {
   if (options.until !== undefined) filters.until = options.until;
   const terms = kept.map(phrase);
   return {
-    sourceTerms: terms, terms, words: words.map((word) => word.toLowerCase()), types, mode, match, order, limit, filters,
+    sourceTerms: terms, terms, words: words.map((word) => word.toLowerCase()), types, mode, match, sections, order, limit, filters,
     ...(kept.length > words.length ? { wordTruncation: { actual: kept.length, searched: words.length } } : {}),
     cursor: options.cursor === undefined || options.cursor === '' ? null : options.cursor, window: SEARCH_WINDOW,
   };
@@ -109,7 +112,8 @@ export function documentKinds(request: SearchRequest): DocumentKind[] {
   return request.types.flatMap((type): DocumentKind[] => {
     if (filters.observation_type !== undefined && type !== 'spore') return [];
     if (filters.status !== undefined && filters.status !== 'all' && type === 'card') return [];
-    return type === 'plan' ? ['plan', 'chunk'] : [type];
+    if (type !== 'plan') return [type];
+    return request.sections ? ['plan', 'chunk', 'section'] : ['plan', 'chunk'];
   });
 }
 
@@ -124,8 +128,8 @@ export function kindExpression(kind: DocumentKind, request: SearchRequest): stri
   const { filters } = request;
   const parts = [`facets:k${kind}`];
   if (filters.session_id !== undefined && kind !== 'chunk') parts.push(`facets:s${hex(filters.session_id)}`);
-  if (filters.status !== 'all' && (kind === 'spore' || kind === 'plan')) {
-    const statuses = filters.status === undefined ? SEARCH_CURRENT_STATUSES[kind] : [filters.status];
+  if (filters.status !== 'all' && (kind === 'spore' || kind === 'plan' || kind === 'section')) {
+    const statuses = filters.status === undefined ? SEARCH_CURRENT_STATUSES[kind === 'section' ? 'plan' : kind] : [filters.status];
     parts.push(`facets:(${statuses.map((status) => `st${hex(status)}`).join(' OR ')})`);
   }
   if (filters.observation_type !== undefined && kind === 'spore') parts.push(`facets:ty${hex(filters.observation_type)}`);
@@ -157,7 +161,7 @@ export const recordMs = (docId: number) => Math.floor(docId / DOC_IDS_PER_SECOND
 
 /** The query, filters and reach a cursor belongs to, as a short digest: a cursor from another search is refused. */
 export function searchBinding(reach: string, request: SearchRequest): string {
-  const text = JSON.stringify([reach, request.types, request.sourceTerms, request.match, request.order, request.filters]);
+  const text = JSON.stringify([reach, request.types, request.sourceTerms, request.mode, request.match, request.order, request.filters]);
   let hash = 0x811c9dc5;
   for (const byte of new TextEncoder().encode(text)) { hash ^= byte; hash = Math.imul(hash, 0x01000193) >>> 0; }
   return hash.toString(36);

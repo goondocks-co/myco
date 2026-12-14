@@ -55,13 +55,18 @@ test('deleted sessions are hidden by both searches while saved knowledge remains
   expect((await f.search('architecture')).hits.map((r) => r.id)).toEqual(['kept']);
 });
 
-test('a plan hit of a tombstoned session leaves the semantic results at once', async () => {
+test('plan sections keep unchanged vectors on edit and disappear with their session', async () => {
   const f = fixture();
-  f.insert('plans', { project_id: 'p', plan_key: 'plan-1', session_id: 's', event_id: 'e-plan', machine_id: 'm', token_id: 't', title: 'architecture plan', content: 'architecture plan body', content_hash: 'h', status: 'active', updated_by: 'm', created_at: 1, updated_at: 1, received_at: 1 });
-  for (let i = 0; i < 6; i++) await f.step();
-  expect((await f.search('architecture')).hits.map((r) => r.id)).toContain('plan-1');
+  f.insert('plans', { project_id: 'p', plan_key: 'plan-1', session_id: 's', event_id: 'e-plan', machine_id: 'm', token_id: 't', title: 'Operations', content: '## Start\nDrain the queue.\n## Stop\nunrelated', content_hash: 'h', status: 'active', updated_by: 'm', created_at: 1, updated_at: 1, received_at: 1 });
+  for (let i = 0; i < 4; i++) await f.step();
+  expect((await f.search('architecture')).hits.map(hit => hit.title)).toEqual(['Operations / Start']);
+  f.calls.length = 0;
+  f.sqlite.run("UPDATE plans SET event_id='edit', content_hash='new', content=replace(content,'unrelated','Pause the worker.')");
+  for (let i = 0; i < 4; i++) await f.step();
+  expect(f.calls).toEqual(['Operations / Stop\nPause the worker.']);
+  expect((await f.search('architecture')).hits.map(hit => hit.title).sort()).toEqual(['Operations / Start', 'Operations / Stop']);
   f.insert('session_tombstones', { project_id: 'p', session_id: 's', created_at: 2, created_by: 'operator' });
-  expect((await f.search('architecture')).hits.map((r) => r.id)).not.toContain('plan-1');
+  expect(await f.search('Operations', 'auto', { query: 'Operations', limit: 1 })).toMatchObject({ hits: [], nextCursor: null });
 });
 
 test('rebuilds a recovered empty index without changing source knowledge or another project', async () => {

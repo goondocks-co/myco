@@ -1,3 +1,4 @@
+import { indexPlanSections } from '../search-index.js';
 import { embeddingProviderReady, recordEmbeddingProviderFailure, clearEmbeddingProviderHold } from './provider-state.js';
 import {
   claimReceiptDeletion,
@@ -155,6 +156,7 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
     const type = VECTOR_TYPES[index];
     const selected = await nextDueSource(db, projectId, provider.modelKey, type!, now);
     if (selected === null) continue;
+    if (type === 'plan') await indexPlanSections(db, blobs, { project: projectId, plan: selected.record_id });
     const stale = selected.stale;
     const source = await embeddingSource(db, projectId, type!, selected.record_id, selected.revision);
     if (source === null) continue;

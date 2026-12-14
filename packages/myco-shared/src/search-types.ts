@@ -52,7 +52,7 @@ export interface SearchOptions {
   branch?: string;
   /** `relevance` (the default): global relevance candidates first, then locally ranked historical windows. `time`: one type's matches oldest first. Both page by `cursor`. */
   order?: string;
-  /** `all` (the default): a match holds every word. `any`: a match holds at least one. */
+  /** Any word for current ranked questions. Explicit word, history, time and cross-Project searches default to all. */
   match?: string;
   /** The `nextCursor` an earlier answer to the same search returned: the answer then lists the matches after it. */
   cursor?: string;
@@ -95,12 +95,8 @@ export interface SearchResult {
   retrieve?: { tool: string; input: { op: string; id: string; prompt_id?: string } };
   /** Whether the record's source work is released, as the latest release check left it; absent when it has no release state. */
   release?: ReleaseAnnotation;
-  /**
-   * `words` on a hit an answer by meaning lists first because it holds every searched word and a word found in at most
-   * `SEARCH_WORD_CEILING` records of its kind reached it; its `score` is then the word score, not a similarity. Absent on
-   * every other hit.
-   */
-  placed_by?: 'words';
+  /** A passage of a current plan. The hit id and retrieve hint open the plan. */
+  section?: { id: string; heading: string };
 }
 
 export interface ReleaseAnnotation {
@@ -129,7 +125,7 @@ export interface SearchAnswer {
   /** Present when word search shortens the question, with counts and the meaningful words selected by bounded frequency probes. */
   wordTruncation?: { actual: number; searched: number; words?: string[] };
   /** Words too common to select relevance candidates, by document kind; they still contribute to scoring. */
-  candidateWords?: { kind: SearchType | 'chunk'; omitted: string[] }[];
+  candidateWords?: { kind: SearchType | 'chunk' | 'section'; omitted: string[] }[];
   /** Why a requested semantic search used the word path. */
   fallback_reason?: 'no_vectors' | 'history' | 'empty_semantic' | 'provider_unavailable' | 'filtered';
   /** Set on an empty first page of a match-all word search of more than one word: nothing holds every searched word, and the next call. */

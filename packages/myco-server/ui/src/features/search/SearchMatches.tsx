@@ -53,7 +53,7 @@ export function SearchMatches({ scope, filters, noun, projectName, kind, emptyAc
           const chip = kind?.(hit) ?? (hit.type === 'spore' && hit.observation_type ? sporeTypeWord(hit.observation_type) : null);
           const project = scope === 'all' ? projectName?.(hit.projectId) ?? null : null;
           return (
-            <li key={`${hit.projectId}/${hit.type}/${hit.id}`} data-search-match={hit.type}>
+            <li key={`${hit.projectId}/${hit.type}/${hit.section?.id ?? hit.id}`} data-search-match={hit.type}>
               <ListRow
                 leading={<time className="t-meta text-muted" dateTime={new Date(hit.created_at).toISOString()}>{agoWords(hit.created_at, now)}</time>}
                 kicker={chip === null && project === null ? undefined : <>{chip !== null && <TypeChip>{chip}</TypeChip>}{project !== null && <span className="t-meta text-ink-2"> {project}</span>}</>}

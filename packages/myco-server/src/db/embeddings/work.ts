@@ -2,11 +2,11 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { embeddingDueInsert, INPUT_REFUSAL_RETRY_MS } from '../embedding-due.js';
 import { currentEmbeddingSourceSql } from '../embedding-retirement.js';
 import { DELETION_RETRIES, RECEIPT } from '../../core/embedding/receipt-state.js';
-import type { VectorType } from '../../core/embedding/vectors.js';
+import { VECTOR_TYPES, type VectorType } from '../../core/embedding/vectors.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import type { embedding_EmbeddingSource as EmbeddingSource } from '../../read/catalog/embedding.js';
 import { binaryOrder } from '../../read/scope.js';
-import { eligibleEmbeddingSource } from '../embedding-sources.js';
+import { eligibleEmbeddingSource, embeddingSourceSelect, SECTION_SOURCE } from '../embedding-sources.js';
 import { commit, read, readSet, write } from '../index.js';
 import { SOURCE_STATE_RECONCILE } from './state.js';
 import type { CatchupFamily } from '../projections/family.js';
@@ -14,7 +14,7 @@ import type { CatchupFamily } from '../projections/family.js';
 /** Source identities one initialization page of a model reads. */
 const MODEL_INIT_PAGE = 256;
 /** The vector types embedding writes, in the order work rotates through them. */
-const TYPES = `('session','spore','plan')`;
+const TYPES = `(${VECTOR_TYPES.map(type => `'${type}'`).join(',')})`;
 /** The `model_key` of a failure no model can read past. */
 const ANY_MODEL = "''";
 const RECEIPT_READY = 1;
@@ -500,11 +500,15 @@ export async function embeddingWakeAt(db: RelationalStore, projectId: string, wr
   return deadlines.length === 0 ? null : Math.min(...deadlines);
 }
 
+const sectionRow = read<[project: string, type: string, id: string, revision: string], EmbeddingSource & { object_key: null }>({ name: 'embedding.section',
+  sql: `SELECT s.*,v.revision,'' AS release_state,'' AS release_confidence,NULL AS object_key
+    FROM (${embeddingSourceSelect(SECTION_SOURCE)}) s JOIN embedding_versions v ON v.project_id=s.project_id AND v.type=s.type AND v.record_id=s.record_id
+    WHERE s.project_id=?1 AND s.type=?2 AND s.record_id=?3 AND v.revision=?4` });
 const sourceRow = read<[string, string, string, string], EmbeddingSource & { object_key: string | null }>({ name: 'embedding.source',
   sql: `SELECT s.*,${registeredObjectKeySql('s.project_id', 's.blob_key')} AS object_key FROM embedding_sources s WHERE s.project_id=?1 AND s.type=?2 AND s.record_id=?3 AND s.revision=?4` });
 
 /** One current source's text and metadata at the revision a due row names, or null once that revision is gone. */
 export async function embeddingSource(db: RelationalStore, projectId: string, type: string, recordId: string, revision: string): Promise<(EmbeddingSource & { object_key: string | null }) | null> {
-  const [[row]] = await readSet(db, sourceRow.bind(projectId, type, recordId, revision));
+  const [[row]] = await readSet(db, (type === SECTION_SOURCE.type ? sectionRow : sourceRow).bind(projectId, type, recordId, revision));
   return row ?? null;
 }

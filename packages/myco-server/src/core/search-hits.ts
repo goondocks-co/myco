@@ -30,7 +30,7 @@ export const SEARCH_PAGE_BATCH = 100;
 const SNIPPET_SOURCE_CHARS = 2_000;
 
 /** A hit's identity: a card's turn key names a turn only within its session. */
-const hitKey = (doc: HydratedDocument) => JSON.stringify([typeOf(doc), doc.project_id, doc.kind === 'card' ? doc.session_id : null, doc.id]);
+const hitKey = (doc: HydratedDocument) => JSON.stringify([typeOf(doc), doc.project_id, doc.kind === 'card' ? doc.session_id : null, doc.id, doc.section_key]);
 
 function filtersOf({ projects, request, quietBefore }: PageInput): HydrationFilters {
   const { filters } = request;
@@ -38,6 +38,21 @@ function filtersOf({ projects, request, quietBefore }: PageInput): HydrationFilt
     projects, agent: filters.agent, branch: filters.branch, status: filters.status, session: filters.session_id,
     sinceMs: filters.since === undefined ? undefined : filters.since * 1000, untilMs: filters.until === undefined ? undefined : filters.until * 1000, quietBefore,
   };
+}
+
+/** Recheck scope, ownership, lifecycle and filters both before fusion and when a held ranking is paged. */
+export async function admittedEntries(input: PageInput, batch: readonly RankedEntry[]) {
+  const { request } = input;
+  const ids = [...new Set(batch.map(entry => entry.id))];
+  const docs = new Map<number, HydratedDocument[]>();
+  for (let i = 0; i < ids.length; i += SEARCH_PAGE_BATCH) {
+    const page = await hydrateDocuments(input.db, ids.slice(i, i + SEARCH_PAGE_BATCH), filtersOf(input), { chars: 0, word: null });
+    for (const [id, rows] of page) docs.set(id, rows);
+  }
+  const rowsOf = (entry: RankedEntry) => (docs.get(entry.id) ?? []).filter((doc) => entry.plans === undefined || entry.plans.includes(doc.plan ?? ''));
+  const releases = releaseFiltered(request) ? await releaseOf(input.db, batch.flatMap(rowsOf)) : new Map<string, ReleaseAnnotation>();
+  return (entry: RankedEntry) => rowsOf(entry).map(doc => ({ doc, release: releases.get(releaseKey(doc)) }))
+    .filter(({ release }) => releaseAdmitted(release, request));
 }
 
 /**
@@ -57,13 +72,10 @@ export async function pageOfHits(input: PageInput, entries: readonly RankedEntry
     // The first batch is a page and one more, enough when the filters admit most documents; later batches are fixed.
     const size = position === from ? Math.min(SEARCH_PAGE_BATCH, request.limit + 1) : SEARCH_PAGE_BATCH;
     const batch = entries.slice(position, Math.min(stop, position + size));
-    const docs = await hydrateDocuments(input.db, [...new Set(batch.map((entry) => entry.id))], filters, { chars: 0, word: null });
-    const rowsOf = (entry: RankedEntry) => (docs.get(entry.id) ?? []).filter((doc) => entry.plans === undefined || entry.plans.includes(doc.plan ?? ''));
-    const releases = releaseFiltered(request) ? await releaseOf(input.db, batch.flatMap(rowsOf)) : new Map<string, ReleaseAnnotation>();
+    const admitted = await admittedEntries(input, batch);
     let consumed = 0;
     for (const entry of batch) {
-      const rows = rowsOf(entry).map((doc) => ({ doc, release: releases.get(releaseKey(doc)) }))
-        .filter(({ doc, release }) => releaseAdmitted(release, request) && !seen.has(hitKey(doc)));
+      const rows = admitted(entry).filter(({ doc }) => !seen.has(hitKey(doc)));
       if (kept.length > 0 && kept.length + rows.length > request.limit) { full = true; break; }
       consumed += 1;
       for (const row of rows) { seen.add(hitKey(row.doc)); kept.push(row); }
@@ -133,6 +145,7 @@ function hitOf(doc: HydratedDocument, input: PageInput, release: ReleaseAnnotati
   return {
     projectId: doc.project_id,
     id: doc.id,
+    ...(doc.section_key === undefined ? {} : { section: { id: doc.section_key, heading: doc.section_heading! } }),
     type,
     title: conversational ? displayPrompt(rawTitle, doc.agent) : rawTitle,
     preview: (conversational ? displayPrompt(preview, doc.agent) : preview).slice(0, SEARCH_PREVIEW_CHARS),

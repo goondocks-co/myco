@@ -160,7 +160,7 @@ export const EMBEDDINGS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'embedding_versions', owner: 'db/embeddings', key: ['project_id', 'type', 'record_id'],
     nature: 'derived', scope: { kind: 'project' },
-    derivation: { inputs: ['knowledge_release_state', 'plans', 'sessions', 'spores'], by: { kind: 'trigger' } },
+    derivation: { inputs: ['knowledge_release_state', 'plans', 'sessions', 'spores', 'search_documents'], by: { kind: 'trigger' } },
     export: { kind: 'approximate', loss: 'Source revisions are allocated on the destination.' },
     sessionDeletion: { kind: 'none' },
   },

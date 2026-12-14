@@ -1,3 +1,4 @@
+import { REFUSED_INPUT } from '../embedding/word-vectors.ts';
 import { event, owner, putSetting, untilPublished } from '../clients/requests.ts';
 import { expect } from 'bun:test';
 import { sha256Hex, sha256HexOf, uuidv5 } from '@myco-server-worker/hash.js';
@@ -48,6 +49,9 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   const planPath = `docs/plans/upgrade-${stamp}.md`;
   captured.planKey = await uuidv5('plan', target.projectId, planPath);
   await event(target, captured.sessionId, 'plan', { planKey: captured.planKey, promptId: captured.promptIds[0], title: 'Upgrade', content: '- [x] seed\n- [ ] upgrade', originPath: planPath, status: 'active' }, stamp + 5);
+
+  const draft = await blob(target, new TextEncoder().encode(REFUSED_INPUT), 'text/plain');
+  await event(target, captured.sessionId, 'plan', { planKey: crypto.randomUUID(), title: 'Draft', blob: draft, status: 'active' }, stamp + 6);
 
   // An hour-old session, quiet enough for the learning work an end makes due.
   const earlier = stamp - 3_600_000;

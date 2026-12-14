@@ -35,7 +35,7 @@ interface embedding_SemanticSearch {
 
 interface embedding_SemanticHit extends embedding_EmbeddingSource { vector_id: string; score: number; neighbor_mean: number | null; neighbor_std: number | null }
 
-const embedding_MIN_SEARCH_SIMILARITY = 0.3;
+export const embedding_MIN_SEARCH_SIMILARITY = 0.3;
 
 interface embedding_SemanticHitCounts { rawMatches: number; joinedHits: number; filteredHits: number }
 
@@ -72,9 +72,7 @@ interface embedding_SemanticAnswer {
   filtered: boolean;
 }
 
-/** Semantic queries use the same metadata filters as full-text queries. */
-async function embedding_semanticSearch(db: embedding_import_RelationalStore, scope: embedding_import_ReadScope, semantic: embedding_SemanticSearch, types: readonly string[], options: embedding_import_SearchOptions, limit: number, quietBefore: number | null = null): Promise<embedding_SemanticAnswer> {
-  const values = await semantic.provider.embed(options.query);
+export function embeddingQueries(types: readonly string[], options: embedding_import_SearchOptions) {
   const filters: embedding_import_VectorFilters = {};
   for (const key of ['status', 'session_id', 'observation_type', 'release_state', 'release_confidence'] as const) {
     if (options[key] !== undefined && !(key === 'status' && options.status === 'all')) filters[key] = options[key];
@@ -84,8 +82,11 @@ async function embedding_semanticSearch(db: embedding_import_RelationalStore, sc
     ...(options.until === undefined ? {} : { lte: options.until * 1000 }),
   };
   const retained = types.filter((t): t is embedding_import_VectorType => (embedding_import_VECTOR_TYPES as readonly string[]).includes(t));
-  let capped = false;
-  const queries = retained.flatMap(type => {
+  const queries = retained.flatMap<embedding_import_VectorFilters>(type => {
+    if (type === 'section') {
+      const { status, release_state, release_confidence, ...stable } = filters;
+      return [{ ...stable, type }];
+    }
     const statuses = options.status === undefined && (type === 'spore' || type === 'plan')
       ? SEARCH_CURRENT_STATUSES[type]
       : [filters.status];
@@ -97,6 +98,14 @@ async function embedding_semanticSearch(db: embedding_import_RelationalStore, sc
       ...(status === undefined || type === 'session' ? {} : { status }),
     }));
   });
+  return { queries, filters, retained };
+}
+
+/** Semantic queries use the same metadata filters as full-text queries. */
+async function embedding_semanticSearch(db: embedding_import_RelationalStore, scope: embedding_import_ReadScope, semantic: embedding_SemanticSearch, types: readonly string[], options: embedding_import_SearchOptions, limit: number, quietBefore: number | null = null): Promise<embedding_SemanticAnswer> {
+  const values = await semantic.provider.embed(options.query);
+  const { queries, filters, retained } = embeddingQueries(types, options);
+  let capped = false;
   const branches = await Promise.all(queries.map(filters => embedding_semanticHits(
     db, scope, semantic, values, {
       topK: embedding_import_VECTOR_QUERY_LIMIT,
@@ -108,7 +117,8 @@ async function embedding_semanticSearch(db: embedding_import_RelationalStore, sc
       },
     },
   )));
-  const candidates = branches.flat().filter(row => options.status !== undefined || isCurrentSearchStatus(row.type, row.status));
+  const candidates = branches.flat().filter((row): row is embedding_SemanticHit & { type: Exclude<embedding_import_VectorType, 'section'> } =>
+    row.type !== 'section' && (options.status !== undefined || isCurrentSearchStatus(row.type, row.status)));
   const records = await semanticRecords(db, { project: scope.projectId, records: candidates, agent: options.agent, branch: options.branch, quietBefore });
   const stated = filters.status !== undefined && retained.includes('session');
   const admitted = candidates.flatMap((row) => {

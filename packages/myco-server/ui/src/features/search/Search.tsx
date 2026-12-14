@@ -127,7 +127,11 @@ function SearchBody({ scope, projectLabel, onScope, inputRef, onPicked, projectN
   };
 
   const shown = (search.data?.hits ?? []).filter((hit) => GROUPS.some((group) => group.type === hit.type));
-  const groups = GROUPS.map((group) => ({ ...group, hits: shown.filter((hit) => hit.type === group.type) })).filter((group) => group.hits.length > 0);
+  const groups = all ? GROUPS.map((group) => ({ ...group, hits: shown.filter((hit) => hit.type === group.type) })).filter((group) => group.hits.length > 0)
+    : [
+      { type: 'knowledge', many: 'Knowledge', hits: shown.filter(hit => hit.type === 'spore' || hit.type === 'plan') },
+      { type: 'conversation', many: 'Conversations', hits: shown.filter(hit => hit.type === 'session' || hit.type === 'card') },
+    ].filter(group => group.hits.length > 0);
 
   return (
     <>
@@ -185,7 +189,7 @@ function SearchBody({ scope, projectLabel, onScope, inputRef, onPicked, projectN
                 {shown.length > 0 ? `${shown.length} ${shown.length === 1 ? 'result' : 'results'}`
                   : search.data.nextCursor ? 'None of the newest matches fit these filters; older ones follow.' : 'No results match this search.'}
                 {!all && search.data.provider_unavailable && ' · Search by meaning is unavailable, so this matched words.'}
-                {!all && shown.some((hit) => hit.placed_by === 'words') && ' · In each group, results holding every searched word come first, then the closest by meaning.'}
+                {!all && search.data.mode === 'semantic' && ' · Ranked by words and meaning.'}
               </p>
               {groups.map((group) => (
                 <section key={group.type} aria-labelledby={`search-group-${group.type}`} className="flex flex-col gap-s1">
@@ -195,7 +199,7 @@ function SearchBody({ scope, projectLabel, onScope, inputRef, onPicked, projectN
                   </h3>
                   <ul aria-label={group.many} className="flex flex-col">
                     {group.hits.map((hit) => (
-                      <li key={`${hit.projectId}:${hit.type}:${hit.id}`}>
+                      <li key={`${hit.projectId}:${hit.type}:${hit.section?.id ?? hit.id}`}>
                         <ResultRow hit={hit} project={all ? projectName(hit.projectId) ?? 'A project' : null} onPicked={onPicked} />
                       </li>
                     ))}

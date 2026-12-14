@@ -1,3 +1,5 @@
+export const REFUSED_INPUT = 'parity-refused-source';
+
 /**
  * A deterministic embedding for parity fixtures: each word counts toward one of `dimensions` slots, so texts that share
  * words lie close and texts that share none lie apart, which semantic recall's calibration needs to separate a match.
@@ -17,6 +19,7 @@ export function wordVector(text: string, dimensions: number): number[] {
 export function wordVectorProvider(dimensions = 64): { origin: string; stop(): void } {
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async (request) => {
     const body = await request.json() as { input?: string[] };
+    if (body.input?.some(text => text.includes(REFUSED_INPUT))) return new Response('Invalid input', { status: 422 });
     return Response.json({ embeddings: (body.input ?? []).map((text) => wordVector(text, dimensions)) });
   } });
   return { origin: server.url.origin, stop: () => { void server.stop(true); } };
