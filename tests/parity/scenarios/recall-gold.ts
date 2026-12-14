@@ -5,7 +5,7 @@ import { startEmbeddingStub } from '../recall/embedding-stub.ts';
 import { compareToBaseline, describeComparison, mustNotRegressions, withTarget, type Served } from '../recall/score.ts';
 import { readRecallBaseline, writeRecallBaseline } from '../recall/baseline-file.ts';
 import { embeddingPass, embeddingSettings } from '../embedding/runtime.ts';
-import { owner as readOwner } from '../clients/requests.ts';
+import { owner as readOwner, paced } from '../clients/requests.ts';
 import { revisionHeaders } from '../settings-revision.ts';
 
 /** Runtime passes past which corpus embedding and calibration are taken as stuck. */
@@ -36,7 +36,7 @@ export const recallGold: ParityScenario = {
       expect(`${method} ${route}: ${res.status}`).toBe(`${method} ${route}: 200`);
     };
     const post = async <T,>(route: string, token: string, body: unknown): Promise<T> => {
-      const res = await fetch(`${target.url}${route}`, { method: 'POST', headers: memberHeadersFor(token, projectId, { 'content-type': 'application/json' }), body: JSON.stringify(body) });
+      const res = await paced(() => fetch(`${target.url}${route}`, { method: 'POST', headers: memberHeadersFor(token, projectId, { 'content-type': 'application/json' }), body: JSON.stringify(body) }));
       expect(`${route}: ${res.status}`).toBe(`${route}: 200`);
       return await res.json() as T;
     };
