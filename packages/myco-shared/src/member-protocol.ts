@@ -1,5 +1,41 @@
-import { planStatus, PROJECT_ID_PATTERN, vocabulary } from './vocabulary.js';
 import { CONTEXT_DELIVERED_KIND, PROMPT_IDENTITY_FEATURE, PROMPT_SCHEME_FEATURE } from './prompt-identity.js';
+
+/** Stored and wire values can outlive the vocabulary that wrote them. */
+type UnknownWord = { kind: 'unknown'; text: string };
+
+export function vocabulary<const T extends string>(...values: T[]) {
+  const words: ReadonlySet<string> = new Set(values);
+  const has = (text: unknown): text is T => typeof text === 'string' && words.has(text);
+  const decode = (text: string): T | UnknownWord => has(text) ? text : { kind: 'unknown', text };
+  const select = <const Flags extends Record<T, boolean>>(flags: Flags) => {
+    type Selected = { [K in T]: Flags[K] extends true ? K : never }[T];
+    const matches = (text: unknown): text is Selected => has(text) && flags[text];
+    return Object.assign(matches, { values: Object.freeze(values.filter(matches)) });
+  };
+  const key = Object.fromEntries(values.map(value => [value, value])) as { readonly [K in T]: K };
+  return { key: Object.freeze(key), values: Object.freeze(values), has, decode, select };
+}
+
+export const planStatus = vocabulary('active', 'in_progress', 'completed', 'abandoned');
+export const currentPlan = planStatus.select({ active: true, in_progress: true, completed: false, abandoned: false });
+export const pastPlan = planStatus.select({ active: false, in_progress: false, completed: true, abandoned: true });
+export const defaultSearchPlan = planStatus.select({ active: true, in_progress: true, completed: false, abandoned: false });
+
+const PROJECT_ID_CHARACTERS = 'A-Za-z0-9._-';
+const PROJECT_ID_MAX_LENGTH = 64;
+const RESERVED_PROJECT_IDS = ['.', '..'];
+export const PROJECT_ID_SEGMENT = `[${PROJECT_ID_CHARACTERS}]{1,${PROJECT_ID_MAX_LENGTH}}`;
+export const PROJECT_ID_PATTERN = new RegExp(`^${PROJECT_ID_SEGMENT}$`);
+export const isProjectId = (id: string): boolean => PROJECT_ID_PATTERN.test(id) && !RESERVED_PROJECT_IDS.includes(id);
+
+export const projectIdGrammar = (column: string): string =>
+  `${column} NOT GLOB '*[^${PROJECT_ID_CHARACTERS}]*' AND length(${column}) BETWEEN 1 AND ${PROJECT_ID_MAX_LENGTH} AND ${column} NOT IN ('${RESERVED_PROJECT_IDS.join("', '")}')`;
+
+export const enrollmentCodes = {
+  unknown: 'enrollment_unknown', already_used: 'enrollment_used', expired: 'enrollment_expired',
+  revoked: 'enrollment_revoked', no_project: 'enrollment_no_project',
+} as const;
+export const joinRefusal = vocabulary(...Object.values(enrollmentCodes), 'identity_claimed');
 
 /** How long a member can spend a GitHub identity link. */
 export const IDENTITY_LINK_TTL_MS = 15 * 60 * 1000;

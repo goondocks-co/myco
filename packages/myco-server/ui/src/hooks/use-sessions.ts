@@ -1,4 +1,4 @@
-import type { PlanStatus } from '@goondocks/myco-shared/vocabulary';
+import type { PlanStatus } from '@goondocks/myco-shared/member-protocol';
 import type { ReleaseStatus } from './use-release-provenance';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';

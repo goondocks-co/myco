@@ -1,4 +1,4 @@
-import { PROJECT_ID_PATTERN } from '@goondocks/myco-shared/vocabulary';
+import { PROJECT_ID_PATTERN } from '@goondocks/myco-shared/member-protocol';
 /**
  * Cursors of lists that span Projects. A row of such a list is keyed by its Project and its id, so the cursor carries
  * `p1:<instant>:<projectId>:<id>` and the list orders by the instant, then the id, then the Project, all descending (the

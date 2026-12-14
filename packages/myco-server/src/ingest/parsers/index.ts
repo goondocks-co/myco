@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/vocabulary';
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Per-agent transcript parsers: the on-disk transcript is the source of truth
  * for everything it contains, and this is where each agent's file format is

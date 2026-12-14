@@ -1,4 +1,4 @@
-import { defaultSearchPlan, planStatus } from '@goondocks/myco-shared/vocabulary';
+import { defaultSearchPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import { TURN_PAGES } from '../content/session-pages.js';
 import { TURN_COLLECTIONS } from '../content/session-turns.js';
 import { FAMILY_CHAIN_DEPTH, FAMILY_COLLECTION, FAMILY_PAGE_MAX } from '../read/family.js';

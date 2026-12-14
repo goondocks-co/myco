@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/vocabulary';
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { ToolPromptLinks } from '@goondocks/myco-shared/record-identity';
 import { isInstructionOrigin } from '../read/extraction-origins.js';
 import { toolPromptLinkStatements } from '../db/capture/tool-delivery-links.js';

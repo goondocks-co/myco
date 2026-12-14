@@ -1,4 +1,4 @@
-import { PROJECT_ID_SEGMENT } from '@goondocks/myco-shared/vocabulary';
+import { PROJECT_ID_SEGMENT } from '@goondocks/myco-shared/member-protocol';
 import { TELEMETRY_BODY_BYTES } from './core/telemetry-policy.js';
 import { receiveTelemetry } from './core/telemetry-receiver.js';
 import { handleSessionInvocations } from './api/telemetry-invocations.js';

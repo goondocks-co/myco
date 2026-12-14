@@ -1,4 +1,5 @@
-import { PROJECT_ID_PATTERN, finishedRun } from '@goondocks/myco-shared/vocabulary';
+import { PROJECT_ID_PATTERN } from '@goondocks/myco-shared/member-protocol';
+import { finishedRun } from '@goondocks/myco-shared/vocabulary';
 import { parseHarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
 import { parseHarnessStop } from '@goondocks/myco-shared/run-text';
 

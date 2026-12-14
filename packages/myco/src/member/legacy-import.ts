@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/vocabulary';
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Bringing a 1.4 vault's history to a Deployment.
  *

@@ -1,4 +1,4 @@
-import { joinRefusal } from '@goondocks/myco-shared/vocabulary';
+import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import type { JoinedMemberIdentity } from '@goondocks/myco-shared/member-protocol';
 /**
  * Join codes — the one string that carries a Deployment and an invitation

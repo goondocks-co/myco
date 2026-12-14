@@ -1,4 +1,4 @@
-import type { enrollmentCodes } from '@goondocks/myco-shared/vocabulary';
+import type { enrollmentCodes } from '@goondocks/myco-shared/member-protocol';
 import type { Bound } from '../db/index.js';
 import { commitNamed, first, rows } from '../db/index.js';
 import { machineRename, memberIdentityInsert, enrollmentExplanation, enrollmentMint, enrollmentRevoke, enrollmentTargetRead } from '../db/identity/enrollment.js';

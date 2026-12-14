@@ -1,4 +1,4 @@
-import { PROJECT_ID_PATTERN } from '@goondocks/myco-shared/vocabulary';
+import { PROJECT_ID_PATTERN } from '@goondocks/myco-shared/member-protocol';
 import { refused } from '../db/index.js';
 import { RUN_SESSION_TOMBSTONED } from '../db/runs/claim.js';
 /**

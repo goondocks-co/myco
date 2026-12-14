@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/vocabulary';
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { useEffect, useState } from 'react';
 import { ActionLink, Breadcrumbs, Button, Card, CopyButton, ErrorState, FactRow, FactsPanel, LoadingState, Progress, Select, StatusChip, TypeChip } from '../../design';
 import { planPagePath, usePlan } from '../../hooks/use-knowledge';

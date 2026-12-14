@@ -1,4 +1,4 @@
-import { defaultSearchPlan } from './vocabulary.js';
+import { defaultSearchPlan } from './member-protocol.js';
 /** The kinds of record a search answers with. A card is one turn of a conversation. */
 export const SEARCH_TYPES = ['session', 'spore', 'plan', 'card'] as const;
 export type SearchType = typeof SEARCH_TYPES[number];

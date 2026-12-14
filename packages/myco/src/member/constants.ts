@@ -1,4 +1,4 @@
-import { joinRefusal } from '@goondocks/myco-shared/vocabulary';
+import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
 /**
  * Member-side constants: the protocol the member speaks, the classification
  * codes it acts on, its time budgets, and its spool retention. A leaf — the
@@ -121,7 +121,7 @@ export const TRANSCRIPT_SLICE_BYTES = 8 * 1024 * 1024;
  */
 export const TRANSCRIPT_HEAD_HASH_BYTES = 4096;
 
-export { isProjectId } from '@goondocks/myco-shared/vocabulary';
+export { isProjectId } from '@goondocks/myco-shared/member-protocol';
 
 /** Shape of every member token the server mints (32 random bytes as unpadded base64url). */
 export const MEMBER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;

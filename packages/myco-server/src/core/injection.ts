@@ -1,4 +1,4 @@
-import { currentPlan } from '@goondocks/myco-shared/vocabulary';
+import { currentPlan } from '@goondocks/myco-shared/member-protocol';
 import { injectionPromptHeld } from '../db/context-records.js';
 import { servedAmong } from '../db/context/served-items.js';
 import { commitServedReceipt } from '../db/context/served-receipt.js';

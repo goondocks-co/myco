@@ -1,4 +1,4 @@
-import { PROJECT_ID_PATTERN, pastPlan, planStatus } from '@goondocks/myco-shared/vocabulary';
+import { PROJECT_ID_PATTERN, pastPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import { PLAN_STATUSES } from '../../ingest/kinds.js';
 import { clampLimit, decodeCursor, encodeCursor, type Page, type ProjectSet, type ReadScope } from '../scope.js';

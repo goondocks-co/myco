@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/vocabulary';
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { contextAdmission, type ContextAdmission } from '../db/context-records.js';
 import { DOCUMENT_ID_FIELDS } from '../db/document-tables.js';
 import { first, type Bound } from '../db/index.js';

@@ -1,4 +1,4 @@
-import { joinRefusal } from '@goondocks/myco-shared/vocabulary';
+import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import type { BlobFailureClassifier, BlobStoreFailure, ErrorClass, ErrorClassifier } from './core/adapters.js';
 
 export type { BlobStoreFailure, ErrorClass };

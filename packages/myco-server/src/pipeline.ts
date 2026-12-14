@@ -1,4 +1,4 @@
-import { isProjectId } from '@goondocks/myco-shared/vocabulary';
+import { isProjectId } from '@goondocks/myco-shared/member-protocol';
 import { MACHINE_UPDATE_HEADER, machineUpdateReport, parseMachineSettingsRevision, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import { machineBlockFor } from './core/machine-settings.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
@@ -209,7 +209,7 @@ export const NO_LIVE_RUN = 'credential holds no live run';
 export const RUN_PROJECT_MISMATCH = 'project header names a Project other than the run\'s';
 /** The routes a member's capture writes through: refused on an archived Project. Never refused for volume (#1416). */
 const captureRoute = (route: MemberRoute): boolean => route.capture !== false;
-export { isProjectId } from '@goondocks/myco-shared/vocabulary';
+export { isProjectId } from '@goondocks/myco-shared/member-protocol';
 
 /**
  * The Project this request acts on, named by the member in a header.

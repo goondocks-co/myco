@@ -1,4 +1,4 @@
-import { currentPlan, planStatus } from '@goondocks/myco-shared/vocabulary';
+import { currentPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Plan curation: a run that resolves the stale live plans of one Project, so that past plans stop crowding the live
  * plans injection serves, and stay findable with their outcome.

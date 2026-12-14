@@ -1,4 +1,4 @@
-import { currentPlan, defaultSearchPlan, pastPlan, planStatus } from '@goondocks/myco-shared/vocabulary';
+import { currentPlan, defaultSearchPlan, pastPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { first, read, readSet, write } from '../index.js';

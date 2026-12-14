@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/vocabulary';
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Document records from the closed kind catalogue. A parsed transcript event and a member's hook event carry the same
  * payload for a kind, so one mapping serves both; `at` names where the record came from.

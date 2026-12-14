@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/vocabulary';
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { heldToolCalls, readTurnMycoActivity } from '../db/documents/turn-statistics.js';
 import type { TurnMycoActivity } from './turn-myco-activity.js';
 import { turnPageRows } from '../db/documents/turn-pages.js';

@@ -1,4 +1,4 @@
-import { enrollmentCodes, type joinRefusal } from '@goondocks/myco-shared/vocabulary';
+import { enrollmentCodes, type joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import { commitNamed, refused } from '../db/index.js';
 import { JOIN_REFUSED, joinIdentityRead, joinWrites } from '../db/identity/join.js';
 import { toBase64Url } from '../base64.js';

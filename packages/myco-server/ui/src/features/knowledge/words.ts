@@ -1,4 +1,4 @@
-import { planStatus, type PlanStatus } from '@goondocks/myco-shared/vocabulary';
+import { planStatus, type PlanStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Knowledge's words: every label the stream, the article, the board and a
  * plan's page show, in the reader's vocabulary. A spore reads by its one line,
