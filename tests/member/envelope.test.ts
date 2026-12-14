@@ -133,6 +133,7 @@ describe('member envelope — field rules', () => {
   });
 
   it('carries a structured tool result as compact JSON, reading the tool_response key a runtime delivers it under', () => {
+    for (const tool_response of [0, false]) expect(toolUseEvent(ctx(), input({ tool_name: 'Bash', tool_response })).envelope.payload.output).toBe(String(tool_response));
     const structured = toolUseEvent(ctx(), input({ tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: { stdout: 'a.ts\n', stderr: '', interrupted: false } }));
     expect(structured.envelope.payload.output).toBe('{"stdout":"a.ts\\n","stderr":"","interrupted":false}');
     const absent = toolUseEvent(ctx(), input({ tool_name: 'Bash', tool_input: { command: 'ls' } }));

@@ -1,5 +1,5 @@
 import { LEGACY_TRANSCRIPTS_NOT_IMPORTED } from './legacy-capture.js';
-import { captureHealthChecks, refusedHookAdvice } from './doctor-capture.js';
+import { captureHealthChecks } from './doctor-capture.js';
 import { doctorOutput } from './doctor-output.js';
 import { doctorDeploymentRequest, doctorDeploymentFailure, doctorDeploymentHealth } from '@myco/cli/doctor-deployment.js';
 import { managedMemberHarnesses, memberProvisionTarget, memberHarnessStatus } from '@myco/cli/member.js';
@@ -15,7 +15,7 @@ import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
 import { rejoinHint } from '../member/delivery-notice.js';
 import { observationInstant as iso, observeProjectCapture, observeRunnerService, repositoryFolder } from '@myco/cli/home-observations.js';
-import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookWords } from '../member/refused-hooks.js';
+import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readRegistryEntryResult, registryConflictWords, type RegistryEntry } from '../member/registry.js';
 import { MemberSpool } from '../member/capture-observations.js';
 import { captureQueue } from '../member/capture-health.js';

@@ -48,7 +48,7 @@ import { isMemberTokenShape, parseCredentialFlag, resolveCredential, resolveMemb
 import { admitMemberServerUrl, memberServerDialUrl, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
 import { clearJoinRefusals } from '../member/join-code.js';
 import { refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
-import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookWords } from '../member/refused-hooks.js';
+import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
 import { deploymentUrl, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, writeRegistryEntry, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
 import { applySpoolRetention } from '../member/retention.js';
@@ -1375,8 +1375,9 @@ function reportRefusedHooks(out: (line: string) => void, deps: MemberCliDeps): v
   for (const kind of REFUSED_HOOK_KINDS) {
     const record = readRefusedHook(kind, mycoHome, now);
     if (record === null) continue;
+    const advice = refusedHookAdvice(kind, '`myco member provision` rewrites the hooks it installed');
     out(`refused hook: ${refusedHookWords(record)}`);
-    out(`            first ${when(record.firstAt)}, last ${when(record.lastAt)}${record.lastHook ? ` (hook ${record.lastHook})` : ''}; \`myco member provision\` rewrites the hooks it installed`);
+    out(`            first ${when(record.firstAt)}, last ${when(record.lastAt)}${record.lastHook ? ` (hook ${record.lastHook})` : ''}; ${advice}`);
   }
 }
 

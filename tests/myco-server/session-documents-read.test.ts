@@ -20,7 +20,13 @@ import {
 } from '@myco-server-worker/read/catalog/hook-placement.js';
 import { searchWords as searchProject } from './helpers/search-fixture.js';
 import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
-import { memoryBlobStore } from './helpers/fixtures.js';
+import { memoryBlobStore, uuid } from './helpers/fixtures.js';
+import { cardRun, DAY, NOW } from './helpers/learning-stages.js';
+import { asOwnerPost, LINKED_SUB, OWNER_ENV } from './helpers/owner.js';
+import worker from '@myco-server-worker/index.js';
+import { sha256HexOf } from '@myco-server-worker/hash.js';
+import { prepareDerivedStream } from '@myco-server-worker/core/registered-content.js';
+import { createBackup } from '@myco-server-worker/core/backup.js';
 import { activity_activityFeed as activityFeed } from '@myco-server-worker/read/catalog/activity.js';
 import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
 
@@ -81,21 +87,40 @@ async function published(db: RelationalStore, session: string, tx: string, turns
   return { ...env, blobs } as ContentStore;
 }
 
-test('a turn reports an unknown record in place and still reads the reply after it', async () => {
+test('a newer record leaves the turn readable but refuses complete source and restore', async () => {
   await withDocumentStores(async db => {
-    const blobs = memoryBlobStore();
-    const env = await published(db, 'session', 'tx_' + 'b'.repeat(32), 1, blobs);
-    const directory = (await readDirectory(db, 'project', 'session'))!;
-    const page = directory.pages[0]!;
-    const key = directory.chunks.get(page.chunk_no)!.object_key!;
-    const lines = new TextDecoder().decode(Bun.gunzipSync(blobs.objects.get(key)!.bytes.slice())).split('\n');
+    const turn = uuid(802);
+    const run = await cardRun(db, [{ id: turn, text: 'run the tests', at: NOW - DAY, replies: ['Keep the guard in the writer because callers race.'] }]);
+    const directory = (await readDirectory(db, 'project', 'long'))!;
+    const row = directory.chunks.get(directory.pages[0]!.chunk_no)!;
+    const original = run.bindings.BUCKET.objects.get(row.object_key!)!.bytes;
+    const lines = new TextDecoder().decode(Bun.gunzipSync(original.slice())).split('\n');
     lines.splice(3, 0, JSON.stringify({ k: 'annotation', text: 'future material' }));
-    const bytes = Bun.gzipSync(lines.join('\n'));
-    blobs.seed(key, { bytes, size: bytes.length });
-    expect(await documentTurnDetail(env, scope, 'session', page.owner)).toMatchObject({
-      prompt: { text: 'run the tests' }, responses: [{ text: 'running' }],
-      skippedRecords: [{ kind: 'unknown', text: 'annotation', owner: page.owner, page: 0, position: 1 }],
+    const bytes = new Uint8Array(Bun.gzipSync(lines.join('\n')));
+    const digest = await sha256HexOf(bytes);
+    const tokenId = (await getSession(db, scope, 'long', NOW))!.createdByTokenId;
+    await prepareDerivedStream(run.env, { projectId: 'project', sessionId: 'long', tokenId, sourceKind: 'document',
+      eventId: digest, resourceId: digest, envelopeHash: digest }, { size: bytes.length, digest, stream: () => new Blob([bytes]).stream() }, NOW);
+    const useChunk = (key: string, size: number, source: string) => db.prepare(
+      "UPDATE session_chunks SET blob_key=?, bytes=?, source_id=? WHERE project_id='project' AND session_id='long' AND generation=? AND chunk_no=?"
+    ).bind(key, size, source, directory.generation, row.chunk_no).run();
+    await useChunk(digest, bytes.length, digest);
+
+    expect(await documentTurnDetail(run.env, scope, 'long', turn)).toMatchObject({
+      prompt: { text: 'run the tests' }, responses: [{ text: 'Keep the guard in the writer because callers race.' }],
+      skippedRecords: [{ kind: 'unknown', text: 'annotation', owner: turn, page: 0, position: 1 }],
     });
+    expect((await run.material()).turns).toMatchObject([{ complete: false }]);
+    const raw = await run.raw({ op: 'get', turn_key: turn });
+    expect(JSON.parse(raw.content[0]!.text)).toMatchObject({ code: 'turn_source_partial', error: expect.stringContaining('document_record_kind_unknown') });
+
+    await db.prepare("UPDATE members SET github_id=? WHERE id='mem_worker'").bind(LINKED_SUB).run();
+    const backup = await createBackup(db, run.env.blobs, { producer: 'test', now: NOW });
+    await useChunk(row.blob_key, row.bytes, row.source_id);
+    const preview = await worker.fetch(await asOwnerPost(db, `/api/backups/${backup.id}/restore-preview`, {}), { ...run.bindings, ...OWNER_ENV });
+    expect({ status: preview.status, body: await preview.json() }).toEqual({ status: 409, body: {
+      error: 'document_record_kind_unknown', message: expect.stringContaining('Update the server, then restore again.'),
+    } });
   });
 });
 

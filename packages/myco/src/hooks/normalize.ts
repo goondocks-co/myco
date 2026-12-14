@@ -25,7 +25,7 @@ export interface NormalizedHookInput {
   prompt?: string;
   toolName?: string;
   toolInput?: string | Record<string, unknown>;
-  toolOutput?: string | Record<string, unknown> | unknown[];
+  toolOutput?: string | number | boolean | Record<string, unknown> | unknown[];
   toolError?: string;
   /** The harness's own key for this submission, at the field its manifest's `promptIdentity.hookKey` names; absent when the harness sent none. */
   promptKey?: string;
@@ -88,7 +88,7 @@ export function isHookObject(value: unknown): value is Record<string, unknown> {
 const text = (value: unknown): value is string => typeof value === 'string';
 const toolInput = (value: unknown) => text(value) || isHookObject(value);
 const toolOutput = (value: unknown): value is NonNullable<NormalizedHookInput['toolOutput']> =>
-  toolInput(value) || Array.isArray(value);
+  toolInput(value) || Array.isArray(value) || typeof value === 'number' || typeof value === 'boolean';
 
 /** Undefined for absent or empty aliases, null when supplied aliases all have the wrong shape. */
 function select<T>(input: Record<string, unknown>, field: HookFieldPath, accepts: (value: unknown) => value is T): T | null | undefined {

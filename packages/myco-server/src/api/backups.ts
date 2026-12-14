@@ -6,11 +6,11 @@ import { PublicationRestoreBuilding } from '../db/documents/readiness.js';
  * relational rows alone; object-store bytes and the operator-entered
  * configuration tables stay outside it, and the UI says so.
  */
+import { DocumentRecordKindUnknownError } from '../core/document-errors.js';
 import { restoreDocuments } from '../ingest/document-restore.js';
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
 import {
-  BackupApplyError,
   backupArtifact,
   BackupIntegrityError,
   BackupFormatRetiredError,
@@ -116,11 +116,8 @@ export async function handleRestorePreview(env: ServerEnv, ctx: OwnerContext): P
     const { tableKeys: _tableKeys, ...answer } = preview;
     return ok({ ...answer, restore: { allowed: admission.allowed, reason: admission.allowed ? null : reasons[admission.code] } } satisfies RestorePreviewAnswer);
   } catch (err) {
-    const refusal = storedArtifactRefusal(err);
+    const refusal = storedArtifactRefusal(err) ?? refusedAcceptance(err);
     if (refusal !== null) return refusal;
-    if (err instanceof BackupFormatRetiredError) return formatRetired(err);
-    if (err instanceof BackupApplyError) return badRequest(err.message);
-    if (err instanceof SyntaxError) return badRequest('the file is not an export this server can read');
     throw err;
   }
 }
@@ -136,6 +133,7 @@ function refusedRestore(failure: RestoreFailure): Response {
   switch (failure.code) {
     case 'not_owner': case 'not_admin': return Response.json({ error: failure.code }, { status: 403 });
     case 'owner_pending': return Response.json({ error: failure.code }, { status: 409 });
+    case DocumentRecordKindUnknownError.code:
     case 'foreign_lineage': case 'newer_schema': case 'objects_missing': case 'artifact_integrity': case 'backup_unavailable':
       return Response.json({ error: failure.code, message: failure.message }, { status: 409 });
     case 'restore_refused': case 'artifact_unreadable': return badRequest(failure.message);

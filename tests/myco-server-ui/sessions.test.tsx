@@ -892,6 +892,7 @@ describe('the session reading page', () => {
     const { requested } = server(routes({
       [`/api/projects/x/sessions/s1/turns/${P1}`]: () => Response.json({
         prompt: { promptId: P1, text: 'Please rename the project card', blobKey: null, origin: 'user', createdAt: NOW },
+        skippedRecords: [{ kind: 'unknown', text: 'annotation', owner: P1, page: 0, position: 1 }],
         responses: [{ responseId: 'reply-spill', text: null, blobKey: KEY_TEXT, createdAt: NOW }],
         attachments: [], plans: [], injection: null,
         children: [{ prompt: { promptId: P2, text: null, blobKey: KEY_TEXT, origin: 'user', createdAt: NOW }, responses: [], toolCallCount: 0 }],
@@ -905,6 +906,7 @@ describe('the session reading page', () => {
     }, MEMBER));
     mount('/p/x/sessions/s1');
     expect(await screen.findByText('A complete processed reply')).toBeTruthy();
+    expect(screen.getByText('Myco skipped a record because this version doesn’t recognize its kind.')).toBeTruthy();
     fireEvent.click(await within(screen.getByTestId(`turn-${P2}`)).findByRole('button', { name: 'Show the whole prompt' }));
     expect(await screen.findByText('A complete steering prompt')).toBeTruthy();
     const first = screen.getByTestId(`turn-${P1}`);

@@ -1,10 +1,10 @@
 import type { BlobStore, RelationalStore } from '../../core/adapters.js';
-import { readPageChunk, type ChunkRow } from '../../content/document-reader.js';
+import { readStoredChunk, type ChunkRow } from '../../content/document-reader.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import { assertion, commit, read, readSet, refused, write, type Bound } from '../index.js';
 import { DOCUMENT_OWNERSHIP_CONFLICT, METADATA_PHASE_SOURCE, OWNERSHIP_INPUTS_READY, OWNERSHIP_READY_RECONCILE, OWNERSHIP_READY_SOURCE, PublicationOwnership } from './ownership.js';
 import { documentPassFailure } from './failure-head.js';
-import type { DecodedChunk } from '../../content/document.js';
+import type { DecodedChunk, StoredRecord } from '../../content/document.js';
 import type { CatchupFamily, PageContext, PagePlan } from '../projections/family.js';
 
 const metadataCursorHeld=assertion<[string,number]>({name:'publication.metadataCursorHeld',sql:`SELECT CASE WHEN
@@ -78,8 +78,8 @@ async function metadataChunk(db:RelationalStore,blobs:BlobStore,key:readonly unk
   const position=held[0]?.position??0;
   const positionGuard=positionHeld.bind(project,session,generation,number,row.blob_key,position);
   guards.push(positionGuard);
-  let chunk:DecodedChunk;
-  try { chunk=await readPageChunk({blobs},row); }
+  let chunk:DecodedChunk<StoredRecord>;
+  try { chunk=await readStoredChunk({blobs},row,'metadata'); }
   catch(error) {
     const reason=error instanceof Error&&error.message==='document_object_missing'?'document_object_missing':'document_metadata_unreadable';
     return {failed:true,complete:false,guards,statements:[unchanged.bind(project,session,generation,number,row.blob_key),positionGuard,...metadataFailure([key],phaseGeneration,now,reason)]};

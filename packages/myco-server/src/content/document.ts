@@ -9,6 +9,7 @@ export const TOOL_EVIDENCE_VERSION = 1;
  * a turn key or `''` for the session, at most `DOCUMENT_PAGE_BYTES` encoded, and never spans chunks. A body chunk
  * holds one body, uncompressed, for a record that would not fit an empty page.
  */
+import { DocumentRecordKindUnknownError } from '../core/document-errors.js';
 import { vocabulary, type UnknownWord } from '@goondocks/myco-shared/member-protocol';
 import { utf8, utf8Preview } from '../hash.js';
 import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
@@ -152,18 +153,30 @@ function decodeRecord(value: Record<string, unknown>, format: typeof DOCUMENT_FO
   return value;
 }
 
+function firstUnknown(page: Page<StoredRecord>): UnknownRecord | undefined {
+  for (const record of page.records) if (!('k' in record)) return record;
+  return undefined;
+}
+
 export function knownPage(page: Page<StoredRecord>): page is Page {
-  return page.records.every(record => 'k' in record);
+  return firstUnknown(page) === undefined;
+}
+
+function requireKnownPages(pages: Page<StoredRecord>[]): asserts pages is Page[] {
+  for (const page of pages) {
+    const skipped = firstUnknown(page);
+    if (skipped) throw new DocumentRecordKindUnknownError(skipped.text);
+  }
 }
 
 /** A rewrite or positional projection must account for every stored record. */
 export function requireKnownChunk(chunk: DecodedChunk<StoredRecord>): DecodedChunk {
-  if (!chunk.pages.every(knownPage)) throw new Error('document_record_kind_unknown');
+  requireKnownPages(chunk.pages);
   return { ...chunk, pages: chunk.pages };
 }
 
 /** A page chunk read back from its stored bytes. */
-export async function decodePageChunk(body: ReadableStream<Uint8Array>): Promise<DecodedChunk<StoredRecord>> {
+export async function decodePageChunk(body: ReadableStream<Uint8Array>, read: 'all' | 'metadata' = 'all'): Promise<DecodedChunk<StoredRecord>> {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await collect((body as ReadableStream<BufferSource>).pipeThrough(new DecompressionStream('gzip'))));
   const chunk: DecodedChunk<StoredRecord> = { pages: [], states: new Map(), owners: null };
   let open: Page<StoredRecord> | null = null;
@@ -179,7 +192,7 @@ export async function decodePageChunk(body: ReadableStream<Uint8Array>): Promise
     else if (value.k === 'page') {
       if (typeof value.owner !== 'string' || typeof value.page !== 'number') throw new Error('document_page_invalid');
       open = { owner: value.owner, page: value.page, records: [] };
-      chunk.pages.push(open);
+      if (read === 'all') chunk.pages.push(open);
     } else if (value.k === 'state') {
       if (typeof value.t !== 'string' || !object(value.c)) throw new Error('document_state_invalid');
       chunk.states.set(value.t, value.c);
@@ -191,7 +204,7 @@ export async function decodePageChunk(body: ReadableStream<Uint8Array>): Promise
       chunk.plans = value.keys;
     } else {
       if (open === null) throw new Error('document_record_without_page');
-      open.records.push(decodeRecord(value, format, open));
+      if (read === 'all') open.records.push(decodeRecord(value, format, open));
     }
   }
   if (format === undefined) throw new Error('document_format_unknown');

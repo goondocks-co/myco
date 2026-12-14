@@ -126,7 +126,7 @@ describe('normalizeHookInput', () => {
     it('prefers the primary of ordered aliases, and falls through an empty one', () => {
       named('cursor');
       expect(normalizeHookInput({ conversation_id: 'native', session_id: 'embedded' }).sessionId).toBe('native');
-      expect(normalizeHookInput({ conversation_id: '', session_id: 'embedded' }).sessionId).toBe('embedded');
+      for (const conversation_id of ['', {}]) expect(normalizeHookInput({ conversation_id, session_id: 'embedded' }).sessionId).toBe('embedded');
     });
 
     it('derives Cursor\'s session id from its transcript path where the payload carries none', () => {
@@ -149,7 +149,8 @@ describe('normalizeHookInput', () => {
     it('falls back to MYCO_SESSION_ID, after the payload', () => {
       named('claude-code');
       process.env.MYCO_SESSION_ID = 'env-session';
-      expect(normalizeHookInput({}).sessionId).toBe('env-session');
+      for (const session_id of [undefined, null, '']) expect(normalizeHookInput({ session_id }).sessionId).toBe('env-session');
+      for (const session_id of [0, false, [], {}]) expect(() => normalizeHookInput({ session_id })).toThrow('session id must be text');
       expect(normalizeHookInput({ session_id: 'input-session' }).sessionId).toBe('input-session');
     });
 

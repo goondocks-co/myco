@@ -6,7 +6,7 @@ import { CAPTURE_LOSS_FILE } from '@myco/member/capture-loss.js';
 import { REFUSED_LOG_FILE } from '@myco/member/spool.js';
 import { deploymentUrl } from '@myco/member/registry.js';
 import { CaptureLossLedger } from '@myco/member/capture-observations.js';
-import { REFUSED_HOOK_KINDS, readRefusedHook, type RefusedHookKind } from '@myco/member/refused-hooks.js';
+import { REFUSED_HOOK_KINDS, readRefusedHook, refusedHookAdvice } from '@myco/member/refused-hooks.js';
 import { listMissingMembershipsResult, MISSING_MEMBERSHIP_RETENTION_MS } from '@myco/member/no-membership.js';
 import { CAPTURE_LOSS_FIELDS, CAPTURE_LOSS_DAYS, CAPTURE_LOSS_DAY_MS } from '@myco/member/capture-loss.js';
 import { captureQueue } from '@myco/member/capture-health.js';
@@ -19,10 +19,6 @@ import type { DoctorCheck } from './doctor-member.js';
 const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;
 const UNCONNECTED_FOLDER_PREVIEW_LIMIT = 3;
 const DELIVERY_GRACE_MS = HELPER_DEADLINE_MS + HELPER_LINGER_MS;
-
-export function refusedHookAdvice(kind: RefusedHookKind, commandAdvice: string): string {
-  return kind === 'invalid-input' ? 'Check the agent’s hook diagnostics for malformed input.' : commandAdvice;
-}
 
 /** Machine capture spans retained destinations as well as connected repositories. */
 export function captureHealthChecks(home: string, entries: readonly RegistryEntry[], now: number, reachable: ReadonlySet<string>, options: { destinations?: readonly RegistryEntry[]; unavailableRoots?: ReadonlySet<string> } = {}): DoctorCheck[] {

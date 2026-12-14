@@ -558,6 +558,16 @@ describe('Health', () => {
     expect(screen.queryByRole('button', { name: 'Stop import' })).toBeNull();
   });
 
+  it('tells the owner to update before importing an unfamiliar record kind', async () => {
+    server(routes({
+      '/api/backups/bk_7f3a9c0e21/restore-preview': () => Response.json({ error: 'document_record_kind_unknown' }, { status: 409 }),
+    }));
+    mount(BACKUPS);
+    const list = await screen.findByRole('group', { name: 'Exports' });
+    fireEvent.click(within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Import…' }));
+    expect(await screen.findByText(/Update the server, then restore again/)).toBeTruthy();
+  });
+
   it('tells the owner how to restore a backup in a format this release no longer restores', async () => {
     server(routes({
       '/api/backups/bk_7f3a9c0e21/restore-preview': () => Response.json({ error: 'artifact_format_retired', message: 'server sentence', retiredRows: { prompt_batches: 2 }, restoresOn: '2.0.0-alpha.23' }, { status: 409 }),

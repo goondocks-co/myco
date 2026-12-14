@@ -18,6 +18,10 @@ export const REFUSED_HOOK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export const REFUSED_HOOK_KINDS = ['no-harness', 'no-credential', 'unknown-hook', 'invalid-input'] as const;
 export type RefusedHookKind = typeof REFUSED_HOOK_KINDS[number];
 
+export function refusedHookAdvice(kind: RefusedHookKind, commandAdvice: string): string {
+  return kind === 'invalid-input' ? 'Check the agent’s hook diagnostics for malformed input.' : commandAdvice;
+}
+
 export interface RefusedHookRecord {
   version: number;
   kind: RefusedHookKind;

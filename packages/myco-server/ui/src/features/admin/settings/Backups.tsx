@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useStatus } from '../../../hooks/use-status';
 import { live } from '../../../lib/live';
-import { DASHBOARD_BACKUP_LIMITS, EXPORT_TOO_LARGE_WORDS, HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
+import { DASHBOARD_BACKUP_LIMITS, EXPORT_TOO_LARGE_WORDS, HOSTED_BACKUP_PAUSE_NOTICE, UNKNOWN_RECORD_RESTORE_REFUSAL } from '@goondocks/myco-shared/backup-words';
 import { permissionOf, useMe } from '../../../hooks/use-me';
 import { Button, buttonVariants, Card, ConfirmDialog, ErrorState, ExternalLink, LoadingState, MoreMenu, errorWords, StatusChip, Switch } from '../../../design';
 import { useBackups, useRestoreJob, type BackupRow, type RestoreJob, type RestoreOutcome, type RestorePreview } from '../../../hooks/use-backups';
@@ -23,6 +23,7 @@ const SERVER_BACKUP = 'https://github.com/goondocks-co/myco/blob/main/docs/self-
 const failure = (error: unknown): string => error instanceof ApiError && error.code === 'artifact_format_retired'
   ? retiredFormatWords(typeof error.body === 'object' && error.body !== null ? Reflect.get(error.body, 'restoresOn') : null)
   : error instanceof ApiError && error.code === 'export_too_large' ? EXPORT_TOO_LARGE_WORDS
+  : error instanceof ApiError && error.code === UNKNOWN_RECORD_RESTORE_REFUSAL.code ? UNKNOWN_RECORD_RESTORE_REFUSAL.message
   : errorWords(error).title;
 
 const FOLLOWED_RESTORE = ['restore-followed'] as const;

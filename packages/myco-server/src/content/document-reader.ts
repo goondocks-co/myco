@@ -39,10 +39,9 @@ async function opened(env: Pick<ContentStore, 'blobs'>, row: ChunkRow) {
 }
 
 /** A page chunk's pages and continuation. */
-export async function readStoredChunk(env: Pick<ContentStore, 'blobs'>, row: ChunkRow): Promise<DecodedChunk<StoredRecord>> {
+export async function readStoredChunk(env: Pick<ContentStore, 'blobs'>, row: ChunkRow, read: 'all' | 'metadata' = 'all'): Promise<DecodedChunk<StoredRecord>> {
   if (row.kind !== 'page' && row.metadata !== 1) throw new Error('document_chunk_kind');
-  const chunk = await decodePageChunk((await opened(env, row)).body);
-  return row.metadata === 1 ? { ...chunk, pages: [] } : chunk;
+  return decodePageChunk((await opened(env, row)).body, row.metadata === 1 ? 'metadata' : read);
 }
 
 /** Publication and catalog rebuilds require a complete chunk. */

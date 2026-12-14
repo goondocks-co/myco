@@ -1,6 +1,7 @@
 import { PublicationOwnershipBuilding } from '../db/documents/ownership.js';
 import { PublicationRestoreBuilding } from '../db/documents/readiness.js';
 import { isTombstoned, sessionPresent } from '../db/sessions/tombstones.js';
+import { DocumentRecordKindUnknownError } from '../core/document-errors.js';
 import { decodePageChunk, requireKnownChunk, type DecodedChunk, type DocRecord } from '../content/document.js';
 import { readStoredObject } from '../core/stored-object.js';
 import { editedFiles } from '../content/tool-rollup.js';
@@ -49,7 +50,8 @@ async function documentIds(env: Pick<ServerEnv, 'db' | 'blobs'>, ref: SessionRef
   for (let after = -1; ;) {
     const read = await doc.chunksAfter(after, 8);
     for (const chunk of read.chunks) for (const page of chunk.pages) {
-      if (page.skippedRecords) throw new Error('document_record_kind_unknown');
+      const skipped = page.skippedRecords?.[0];
+      if (skipped) throw new DocumentRecordKindUnknownError(skipped.text);
       for (const record of page.records) ids.add(`${record.k}:${record.id}`);
     }
     if (!read.more || read.chunks.length === 0) return ids;

@@ -1,3 +1,4 @@
+import { DocumentRecordKindUnknownError } from '../../core/document-errors.js';
 import { materialUnread } from './material-page.js';
 import { sourceSegments } from '../../content/turn-source.js';
 import { SessionDocument, DocumentBodyUnavailable } from '../../content/session-pages.js';
@@ -38,7 +39,7 @@ async function readTurnSource(ctx: ToolContext, run: RunPrincipal, input: ToolIn
   const held = await document.ownerPages(turn, pageNumber, TURN_SOURCE_PAGES);
   const page = held.pages[0];
   if (page?.skippedRecords) return partialReadRefusal(ctx, run, {
-    ...target, hash: revision, reason: 'document_record_kind_unknown', bytes: location.bytes ?? 0,
+    ...target, hash: revision, reason: DocumentRecordKindUnknownError.code, bytes: location.bytes ?? 0,
   });
   const record = page?.records[recordNumber];
   if (record === undefined) throw new Error('document_source_record_missing');

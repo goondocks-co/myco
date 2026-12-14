@@ -744,7 +744,7 @@ describe('member hooks through the worker: cursor', () => {
     const tx = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-member-cursor-')), 'agent-transcripts', session, `${session}.jsonl`);
     fs.mkdirSync(path.dirname(tx), { recursive: true });
     fs.copyFileSync(path.join(FIXTURES, 'cursor-agent-2026.09-redacted.jsonl'), tx);
-    await runHook('post-tool-use', { conversation_id: session, transcript_path: tx, cwd: '/repo', hook_event_name: 'postToolUse', tool_name: 'Read', tool_input: { file_path: '/repo/a.ts' }, tool_output: 'contents' },
+    await runHook('post-tool-use', { conversation_id: {}, session_id: session, transcript_path: tx, cwd: '/repo', hook_event_name: 'postToolUse', tool_name: 'Read', tool_input: { file_path: '/repo/a.ts' }, tool_output: 'contents' },
       { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'cursor' });
     expect(memberKinds()).toEqual(['tool.use', 'transcript.segment']);
     expect(rig.env.sqlite.query('SELECT agent FROM sessions WHERE session_id = ?').get(session)).toEqual({ agent: 'cursor' });
@@ -812,10 +812,10 @@ describe('member hooks through the worker: hook-source agents', () => {
 });
 
 describe('refused hook invocations', () => {
-  const status = async (): Promise<string[]> => {
+  const status = async (includeAdvice = false): Promise<string[]> => {
     const lines: string[] = [];
     await runMemberCli(['status'], { mycoHome, fetch: rig.fetch, stdout: (l) => lines.push(l), stderr: () => {} });
-    return lines.filter((l) => l.startsWith('refused hook:'));
+    return lines.filter((l, i) => l.startsWith('refused hook:') || (includeAdvice && lines[i - 1]?.startsWith('refused hook:')));
   };
 
   it('captures nothing, says why, and is counted where status and doctor show it', async () => {
@@ -831,13 +831,17 @@ describe('refused hook invocations', () => {
     expect(refusedHookChecks(mycoHome, Date.now()).map((c) => [c.name, c.status, c.detail.includes('2 hook invocation(s) on this machine named no harness')])).toEqual([['Capture', 'warn', true]]);
   });
 
-  it('refuses an object session id before spooling or starting delivery', async () => {
-    const out = await runHook('stop', { conversationId: { id: 'not-text' } }, { symbiont: 'antigravity', fetch: fetchSpy.fetch });
-    expect(JSON.parse(out.stdout)).toEqual({ decision: 'allow' });
-    expect(out.stderr).toContain('session id must be text');
-    expect(out.starts).toEqual([]);
+  it('allows the agent to stop but refuses malformed input before spooling or starting delivery', async () => {
+    for (const [body, reason] of [[{ conversationId: { id: 'not-text' } }, 'session id must be text'], [[], 'hook input must be a JSON object']] as const) {
+      const out = await runHook('stop', body, { symbiont: 'antigravity', fetch: fetchSpy.fetch });
+      expect(JSON.parse(out.stdout)).toEqual({ decision: 'allow' });
+      expect(out.stderr).toContain(reason);
+      expect(out.starts).toEqual([]);
+    }
     expect(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).stateSessionIds()).toEqual([]);
-    expect(await status()).toEqual(['refused hook: 1 hook invocation(s) on this machine received malformed hook input, so captured nothing']);
+    const advice = 'Check the agent’s hook diagnostics for malformed input.';
+    expect(await status(true)).toEqual(['refused hook: 2 hook invocation(s) on this machine received malformed hook input, so captured nothing', expect.stringContaining(advice)]);
+    expect(refusedHookChecks(mycoHome, Date.now())).toMatchObject([{ status: 'warn', detail: expect.stringContaining(advice) }]);
   });
 
   it('counts a hook that declares no credential source the same way', async () => {
