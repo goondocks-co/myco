@@ -1,3 +1,5 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+
 /**
  * The adversarial corpus every path that stores a command-shaped string, or a failed call's outcome, is judged by:
  * each input an adversarial probe found a secret surviving in, and the values of it no stored output may hold.
@@ -14,6 +16,20 @@ export const AWS_SECRET = ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].joi
 export const BARE_JWT = ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'].join('.');
 export const BASE64_SECRET = 'c3VwZXItc2VjcmV0LXZhbHVlLTQyCg==';
 export const UUID_KEY = '550e8400-e29b-41d4-a716-446655440000';
+
+export const PRIVATE_BLOCK = ['-----BEGIN OPENSSH PRIVATE KEY-----', BASE64_SECRET, '-----END OPENSSH PRIVATE KEY-----'].join('\n');
+export const CAPTURE_EXACT = ['café', '🙂', '"', '\\', 'end'].join('/');
+export const CAPTURE_KEYS = [
+  STRIPE_LIVE, OPENAI_KEY, GITHUB_PAT, SLACK_BOT, GITLAB_PAT, AWS_KEY_ID, BARE_JWT,
+  ...Object.values(MYCO_TOKENS).map(kind => kind.format(UUID_KEY.repeat(2).slice(0, 43))),
+  ...['ghu', 'ghr', 'hf', 'npm', 'whsec'].map(prefix => [prefix, 'abcdefghijklmno'].join('_')),
+];
+export const CAPTURE_VALUES = [
+  ['SECRET_WRAP_KEY=', BASE64_SECRET], ['AWS_SECRET_ACCESS_KEY=', AWS_SECRET],
+  ['Bearer ', UUID_KEY], ['Basic ', BASE64_SECRET], ['auth_token=', UUID_KEY],
+  ['postgres://', 'reader:' + UUID_KEY, '@host.invalid/db'],
+] as const;
+export const LABELED_PASSWORD = ['password', 'hunter2hunter2'].join(': ');
 
 export interface Leak { name: string; command: string; secrets: readonly string[] }
 

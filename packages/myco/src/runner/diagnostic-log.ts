@@ -69,9 +69,7 @@ export function maskedDetail(detail: string, _secrets: readonly string[] = []): 
 
 /** A bounded harness message with credentials and terminal controls removed. */
 function harnessMessage(detail: string, secrets: readonly string[]): string {
-  let text = stripVTControlCharacters(detail);
-  for (const secret of secrets.filter(Boolean).sort((a, b) => b.length - a.length)) text = text.replaceAll(secret, '[redacted]');
-  return redactSecrets(text).slice(0, MAX_ENTRY_CHARS);
+  return redactSecrets(stripVTControlCharacters(detail), secrets).slice(0, MAX_ENTRY_CHARS);
 }
 
 /** Append one entry as a line of JSON, stamped with its instant: pruned by age, rotated before it would cross the size bound. */

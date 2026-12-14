@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { parseRunnerCredentialChoices, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 /**
  * The local runner record: the single writer of `<MYCO_HOME>/runner/d-<deployment-key>/runner.json`.
@@ -23,9 +24,7 @@ import { ensurePrivateFile, readPrivateJson, renameReplacing } from '../member/s
 import { LifecycleLock, type LockHolder } from '../utils/lifecycle-lock.js';
 
 export const RUNNER_RECORD_VERSION = 1;
-export const RUNNER_BEARER_PREFIX = 'mycorun_';
-const RUNNER_BEARER_BYTES = 32;
-const RUNNER_BEARER_PATTERN = /^mycorun_[A-Za-z0-9_-]{43}$/;
+const RUNNER_BEARER_PATTERN = MYCO_TOKENS.runner.pattern;
 const RUNNER_DIRNAME = 'runner';
 const DEPLOYMENT_DIR_PREFIX = 'd-';
 const RECORD_FILENAME = 'runner.json';
@@ -85,9 +84,8 @@ export class RunnerRecordError extends Error {
   }
 }
 
-/** `mycorun_` followed by 32 random bytes, base64url. */
 export function newRunnerBearer(): string {
-  return `${RUNNER_BEARER_PREFIX}${crypto.randomBytes(RUNNER_BEARER_BYTES).toString('base64url')}`;
+  return MYCO_TOKENS.runner.format(crypto.randomBytes(MYCO_TOKENS.runner.bytes).toString('base64url'));
 }
 
 export function isRunnerBearer(value: unknown): value is string {

@@ -1,3 +1,4 @@
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
 import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { INTERVAL_SETTING, stopDisabledRecovery } from '../core/recovery-schedule.js';
@@ -192,7 +193,7 @@ async function deploymentSettings(env: ServerEnv, redacted: boolean): Promise<{ 
   });
   const quickJobs = await readQuickJobs(read.db, env.wrappingKey, env.platform.name);
   if (!redacted) return { leaves, taskTiers, embedding, quickJobs };
-  const redact = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_key, v: unknown) => (typeof v === 'string' ? withoutUrlSecrets(v) : v)) as T;
+  const redact = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_key, v: unknown) => (typeof v === 'string' ? maskCapturedSecrets(withoutUrlSecrets(v)) : v)) as T;
   return redact({ leaves, taskTiers, embedding, quickJobs });
 }
 

@@ -1,10 +1,10 @@
 /** Each agent's manifest declares its stored-key slot, accepted kinds and environment variables. */
 import { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
+import { SUBSCRIPTION_TOKEN_PREFIX } from './secret-shapes.js';
 import type { SecretSlotName } from './secret-slots.js';
 
 export type HarnessProvider = (typeof RUNNER_HARNESSES)[number]['credential']['provider'];
 export type HarnessCredentialKind = 'api-key' | 'subscription';
-const SUBSCRIPTION_TOKEN_PREFIX = 'sk-ant-oat';
 
 export interface HarnessCredential {
   provider: HarnessProvider;

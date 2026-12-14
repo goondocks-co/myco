@@ -38,6 +38,7 @@
       "@goondocks/myco-shared/live-marks": ["../myco-shared/src/live-marks.ts"],
       "@goondocks/myco-shared/settings-contract": ["../myco-shared/src/settings-contract.ts"],
       "@goondocks/myco-shared/redact-secrets": ["../myco-shared/src/redact-secrets.ts"],
+      "@goondocks/myco-shared/secret-shapes": ["../myco-shared/src/secret-shapes.ts"],
       "@goondocks/myco-shared/canopy": ["../myco-shared/src/canopy.ts"],
       "@goondocks/myco-shared/skills": ["../myco-shared/src/skills.generated.ts"],
       "@goondocks/myco-shared/run-holds": ["../myco-shared/src/run-holds.ts"],

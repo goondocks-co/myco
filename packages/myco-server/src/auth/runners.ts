@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import type { rotationRefusal } from '@goondocks/myco-shared/vocabulary';
 import { harnessCredentialAvailable } from '../core/secrets.js';
 import type { SecretWrappingKey } from '../core/adapters.js';
@@ -37,11 +38,9 @@ import { sha256Hex } from '../hash.js';
 import { SchemaMismatchError } from '../telemetry.js';
 import { fenceOf, refuseWhenFenced } from '../db/meta/write-fence.js';
 import { deploymentIdentity, type AuthorizationSubject } from './authorization.js';
-import { MEMBER_TOKEN_BYTES, MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS } from './tokens.js';
+import { MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS } from './tokens.js';
 
-const RUNNER_TOKEN_PREFIX = 'mycorun_';
-/** Every runner bearer: the prefix and 32 random bytes as unpadded base64url. Disjoint from member tokens and grant keys. */
-export const RUNNER_TOKEN_PATTERN = new RegExp(`^${RUNNER_TOKEN_PREFIX}[A-Za-z0-9_-]{${Math.ceil((MEMBER_TOKEN_BYTES * 4) / 3)}}$`);
+export const RUNNER_TOKEN_PATTERN = MYCO_TOKENS.runner.pattern;
 const RUNNER_ID_PREFIX = 'rn_';
 const RUNNER_CREDENTIAL_ID_PREFIX = 'rc_';
 const RUNNER_ID_BYTES = 12;

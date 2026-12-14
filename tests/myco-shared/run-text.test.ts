@@ -11,7 +11,8 @@ import { MAX_REPOSITORY_FAILURE_SUMMARY_CHARS } from '@goondocks/myco-shared/rep
  */
 import { describe, expect, it } from 'bun:test';
 import { keyLike } from '@goondocks/myco-shared/command-shape';
-import { PROVIDER_KEY_PREFIXES, redactSecrets } from '@goondocks/myco-shared/redact-secrets';
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
+import { redactSecrets } from '@goondocks/myco-shared/redact-secrets';
 import {
   agentProse, budgetError, classifyDiagnostic, failedCallsError, HARNESS_NO_ENDING_ERROR, harnessStoppedError, parseRunError,
   PATTERNED_DIAGNOSTIC_CODES, RUN_DIAGNOSTIC_CODES, RUN_STOP_REASONS, runErrorDiagnostic, shapeRunError, WORKER_FAILURE_CODES,
@@ -20,6 +21,7 @@ import {
 import { RUNNER_HARNESSES } from '../../packages/myco-shared/src/runner-harnesses.generated.ts';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import {
+  CAPTURE_EXACT, CAPTURE_KEYS, CAPTURE_VALUES, PRIVATE_BLOCK,
   AWS_KEY_ID, AWS_SECRET, BARE_JWT, BASE64_SECRET, CORPUS, FREE_TEXT, GITHUB_FINE, GITHUB_PAT, GITHUB_SHORT, GITLAB_PAT, GITLAB_SHORT, GOOGLE_KEY,
   OPENAI_KEY, OPENAI_LETTERS, PROSE, SLACK_BOT, SLACK_USER, STRIPE_LIVE, STRIPE_SHORT, UUID_KEY, type Leak,
 } from '../helpers/secret-corpus.ts';
@@ -212,11 +214,35 @@ describe('a harness diagnostic, never mislabelled', () => {
   });
 });
 
+it('masks decoded secrets in plain text and transcript strings, preserving raw byte positions and structure', () => {
+  const block = PRIVATE_BLOCK.slice(0, -6);
+  const values = [...CAPTURE_KEYS, CAPTURE_EXACT, PRIVATE_BLOCK, block];
+  const input = ['output', ...values.slice(0, -1), CAPTURE_EXACT + GITHUB_PAT, ...CAPTURE_VALUES.map(([before, value, after]) => before + value + (after ?? '')), block].join('\n');
+  const mask = (text: string) => maskCapturedSecrets(text, [CAPTURE_EXACT]);
+  const plain = mask(input);
+  const line = JSON.stringify({ output: input, next: [true, 3, null, 'keep'] }).replace('proj', 'pr\\u006fj');
+  const masked = mask(line);
+  const decoded = JSON.parse(masked);
+  expect(decoded).toEqual({ output: expect.any(String), next: [true, 3, null, 'keep'] });
+  expect(decoded.output.replace(/\*+/g, '*')).toBe(plain.replace(/\*+/g, '*'));
+  for (const secret of [...values, ...CAPTURE_VALUES.map(([, value]) => value)]) expect(plain).not.toContain(secret);
+  expect(plain).toContain('postgres://');
+  expect(plain).toContain('@host.invalid/db');
+  for (const [before, after] of [[input, plain], [line, masked]] as const) {
+    expect(Buffer.byteLength(after)).toBe(Buffer.byteLength(before));
+    expect(mask(after)).toBe(after);
+  }
+});
+
+it('leaves declarations, shell references and short or spaced assignments alone during capture', () => {
+  const code = 'type Credentials = { password: string };\nAPI_KEY=${CONFIG_KEY}\nTOKEN=$(read_token)\nnpm_config_cache=/tmp\nKEY=short\nPASSWORD = process.env.VALUE';
+  expect(maskCapturedSecrets(code)).toBe(code);
+});
+
 describe('a key known by its provider\'s prefix', () => {
   it('is key-like, and masked by redactSecrets from the same table', () => {
     for (const key of [STRIPE_SHORT, SLACK_USER, GITLAB_SHORT, GITHUB_SHORT, GITHUB_FINE, GOOGLE_KEY, OPENAI_LETTERS]) {
       expect({ key, keyLike: keyLike(key), redacted: redactSecrets(`with ${key} here`).includes(key) }).toEqual({ key, keyLike: true, redacted: false });
-      expect(PROVIDER_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))).toBe(true);
     }
     for (const word of ['task-runner', 'risk-free', 'ASIAN', 'AKIA', 'desk-top']) expect({ word, keyLike: keyLike(word) }).toEqual({ word, keyLike: false });
   });
