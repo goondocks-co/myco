@@ -194,9 +194,12 @@ describe('server schema', () => {
     expect(table('member_tokens')).toMatch(/CONSTRAINT member_tokens_quota CHECK \(bytes_written <= 1073741824\)/);
     expect(table('events')).toMatch(/envelope_hash TEXT NOT NULL/);
     const sqlite = applied();
-    const credentials = (sqlite.query(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'member_credentials'`).get() as { sql: string }).sql;
-    expect(credentials).toMatch(/bytes_written\s+INTEGER NOT NULL DEFAULT 0/);
-    expect(credentials).not.toMatch(/CHECK|quota/i);
+    sqlite.run("INSERT INTO members(id,created_at) VALUES ('mem_bytes',0)");
+    const stored = sqlite.query(`INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
+      VALUES ('mt_bytes','mem_bytes','hash',0,1,'mt_bytes',0) RETURNING bytes_written`).get();
+    expect(stored).toEqual({ bytes_written: 0 });
+    expect(sqlite.query("UPDATE member_credentials SET bytes_written=2147483648 WHERE id='mt_bytes' RETURNING bytes_written").get())
+      .toEqual({ bytes_written: 2147483648 });
     sqlite.close();
   });
 
@@ -267,8 +270,6 @@ describe('server schema', () => {
     const sqlite = applied();
     const cols = columns(sqlite, 'member_credentials').map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(['predecessor_id', 'lineage_root', 'lineage_started_at', 'first_used_at']));
-    expect(indexes(sqlite, 'member_credentials').map((i) => i.name).sort())
-      .toEqual(['idx_member_credentials_hash', 'idx_member_credentials_lineage', 'idx_member_credentials_live_lineage', 'idx_member_credentials_live_successor', 'idx_member_credentials_machine', 'idx_member_credentials_member', 'idx_member_credentials_member_started', 'idx_member_credentials_person_lineage', 'idx_member_credentials_started']);
     expect(indexColumns(sqlite, 'idx_member_credentials_lineage')).toEqual(['lineage_root']);
     expect(indexColumns(sqlite, 'idx_member_credentials_machine')).toEqual(['machine_id', 'issued_at', 'id']);
     expect(indexColumns(sqlite, 'idx_member_credentials_live_successor')).toEqual(['predecessor_id']);

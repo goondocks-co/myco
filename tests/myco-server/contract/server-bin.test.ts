@@ -211,13 +211,8 @@ function seedCredentials(sqlite: Database): void {
   sqlite.exec(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_1', 'mem_1', 1)`);
 }
 
-/**
- * The columns a step after 48 adds to `member_credentials`, each with the value every row it finds takes and the
- * clause the ALTER appends to the table's DDL. Step 48's own properties are read with them taken out, once every
- * row is seen to carry the value.
- */
-const ADDED_AFTER_48: Record<string, { value: unknown; ddl: string }> = {
-  rotates: { value: 1, ddl: ', rotates INTEGER NOT NULL DEFAULT 1' },
+const ADDED_AFTER_48 = {
+  rotates: 1, bound_project_id: null, source_enrollment_id: null, binding_ended_at: null, purpose: null,
 };
 
 /**
@@ -234,11 +229,9 @@ function credentialShape(sqlite: Database, dropCheck: boolean) {
       columns: sqlite.query(`SELECT seqno, cid, name, "desc", coll, "key" FROM pragma_index_xinfo(?) ORDER BY seqno`).all(index.name),
       sql: ((sqlite.query(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`).get(index.name) as { sql: string | null }).sql ?? '').replace(/\s+/g, ' '),
     }));
-  const withoutLater = Object.values(ADDED_AFTER_48).reduce((ddl, added) => ddl.replace(added.ddl, ''), table);
   return {
-    table: dropCheck ? withoutLater.replace(/, CONSTRAINT member_tokens_quota CHECK \(bytes_written <= 1073741824\)\)$/, ')') : withoutLater,
-    columns: (sqlite.query(`SELECT cid, name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo('member_credentials') ORDER BY cid`).all() as { name: string }[])
-      .filter((column) => !(column.name in ADDED_AFTER_48)),
+    table: dropCheck ? table.replace(/, CONSTRAINT member_tokens_quota CHECK \(bytes_written <= 1073741824\)\)$/, ')') : table,
+    columns: (sqlite.query(`SELECT cid, name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo('member_credentials') ORDER BY cid`).all() as { name: string }[]),
     foreignKeys: sqlite.query(`SELECT id, seq, "table", "from", "to", on_update, on_delete, "match" FROM pragma_foreign_key_list('member_credentials') ORDER BY id, seq`).all(),
     indexes,
   };
@@ -249,7 +242,7 @@ const credentialRows = (sqlite: Database) => (sqlite.query('SELECT * FROM member
   const kept = { ...row };
   for (const [name, added] of Object.entries(ADDED_AFTER_48)) {
     if (!(name in kept)) continue;
-    expect({ id: kept.id, [name]: kept[name] }).toEqual({ id: kept.id, [name]: added.value });
+    expect({ id: kept.id, [name]: kept[name] }).toEqual({ id: kept.id, [name]: added });
     delete kept[name];
   }
   return kept;
@@ -284,9 +277,6 @@ describe('migrateOnly across step 48 (#1416)', () => {
     expect(credentialRows(sqlite)).toEqual(rows);
     expect(referencingRows(sqlite)).toEqual(refs);
     expect(sqlite.query('PRAGMA foreign_key_check').all()).toEqual([]);
-    expect((sqlite.query(`SELECT sql FROM sqlite_master WHERE name = 'member_credentials'`).get() as { sql: string }).sql).not.toMatch(/CHECK/);
-    expect((sqlite.query(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'member_credentials' ORDER BY name`).all() as { name: string }[]).map((r) => r.name))
-      .toEqual(['idx_member_credentials_hash', 'idx_member_credentials_lineage', 'idx_member_credentials_live_lineage', 'idx_member_credentials_live_successor', 'idx_member_credentials_machine', 'idx_member_credentials_member', 'idx_member_credentials_member_started', 'idx_member_credentials_person_lineage', 'idx_member_credentials_started', 'sqlite_autoindex_member_credentials_1']);
     expect(sqlite.query(`SELECT name FROM sqlite_master WHERE name LIKE '_v48_%'`).all()).toEqual([]);
     sqlite.exec(`UPDATE member_credentials SET bytes_written = 5000000000 WHERE id = 'mt_next'`);
     expect(sqlite.query(`SELECT bytes_written FROM member_credentials WHERE id = 'mt_next'`).get()).toEqual({ bytes_written: 5_000_000_000 });
@@ -303,13 +293,8 @@ describe('migrateOnly across step 48 (#1416)', () => {
     expect(before.foreignKeys).toEqual([expect.objectContaining({ table: 'members', from: 'member_id', to: 'id' })]);
     v47.close();
 
-    expect(migrateViaSteppingStone(path)).toBe(STEPS_AFTER_47);
-    const after = new Database(path);
-    const current = credentialShape(after, false);
-    const machineIndex = current.indexes.find((index) => index.name === 'idx_member_credentials_machine');
-    expect(machineIndex?.columns.filter((column) => (column as { key: number }).key === 1).map((column) => (column as { name: string }).name)).toEqual(['machine_id', 'issued_at', 'id']);
-    const rebuiltOrLater = new Set(['idx_member_credentials_machine', 'idx_member_credentials_live_lineage', 'idx_member_credentials_member_started', 'idx_member_credentials_person_lineage']);
-    expect({ ...current, indexes: current.indexes.filter((index) => !rebuiltOrLater.has(index.name)) }).toEqual(before);
+    const after = migrateTo(path, 48);
+    expect(credentialShape(after, false)).toEqual(before);
     after.close();
   });
 

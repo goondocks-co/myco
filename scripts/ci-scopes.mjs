@@ -43,6 +43,7 @@ export const HEAVY_AND_SCALE_SUITES = [
   'tests/myco-server/polled-reads-cost.test.ts',
   'tests/myco-server/spore-curation-cost.test.ts',
   'tests/myco-server/plan-status-intent.test.ts',
+  'tests/myco-server/project-memberships.test.ts',
   'tests/myco-server/plans-activity-cost.test.ts',
   'tests/myco-server/prompt-answer-retention-cost.test.ts',
   'tests/myco-server/provider-http-workerd.test.ts',

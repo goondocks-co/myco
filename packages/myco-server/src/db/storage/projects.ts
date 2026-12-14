@@ -87,28 +87,36 @@ export async function mayCreateProjects(db: RelationalStore, memberId: string): 
   return result?.allowed === 1;
 }
 
+interface ProjectCreation {
+  projectId: string;
+  name: string;
+  now: number;
+  remote?: string | null;
+  allowCreate?: boolean;
+}
+
 /** Every Project creator commits the current actor policy, ceiling and optional remote binding together. */
-export async function admitProject(
-  db: RelationalStore,
-  request: {
-    projectId: string;
-    name: string;
-    now: number;
-    remote?: string | null;
-    allowCreate?: boolean;
-  },
-  actor: ProjectCreator,
-): Promise<ProjectAdmission> {
+export function projectCreation(request: ProjectCreation, actor: ProjectCreator) {
   const { projectId, now } = request;
   const name = request.name.trim();
   if (!isProjectId(projectId) || name.length === 0 || name.length > PROJECT_NAME_MAX)
-    return { resolved: false, reason: 'invalid_field' };
+    return null;
   const remote = request.remote == null ? null : projectRemoteName(request.remote);
   const actorId = actor.kind === 'operator' ? null : actor.memberId;
-  const [created, , found, permission] = await commit(
-    db,
+  return { remote, actorId, writes: [
     insert.bind(projectId, name, now, request.allowCreate === false ? 0 : 1, actorId, actorId, ...autoCreate.params, remote, remote),
     remoteBind.bind(remote, projectId, now, actorId),
+  ] as const };
+}
+
+export async function admitProject(db: RelationalStore, request: ProjectCreation, actor: ProjectCreator): Promise<ProjectAdmission> {
+  const creation = projectCreation(request, actor);
+  if (creation === null) return { resolved: false, reason: 'invalid_field' };
+  const { remote, actorId } = creation;
+  const { projectId } = request;
+  const [created, , found, permission] = await commit(
+    db,
+    ...creation.writes,
     held.bind(projectId, remote),
     allowed.bind(actorId, actorId, ...autoCreate.params),
   );

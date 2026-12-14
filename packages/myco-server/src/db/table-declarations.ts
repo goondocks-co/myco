@@ -27,7 +27,7 @@ import { SETTINGS_TABLES } from './settings/table-declarations.js';
 import { SPORES_TABLES } from './spores/table-declarations.js';
 import { STORAGE_TABLES } from './storage/table-declarations.js';
 import { TELEMETRY_TABLES } from './telemetry/table-declarations.js';
-import type { OrderedRecoveryWrite, RecoveryTransform, RetiredTableName, TableDeclaration } from './table-declaration.js';
+import type { ExportApply, OrderedRecoveryWrite, RecoveryTransform, RetiredTableName, TableDeclaration } from './table-declaration.js';
 
 export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...ACTIVITY_TABLES,
@@ -57,6 +57,9 @@ export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...TELEMETRY_TABLES,
 ];
 
+export const EXPORT_APPLY: ReadonlyMap<string, ExportApply> = new Map<string, ExportApply>(TABLE_DECLARATIONS.flatMap(({ table, export: disposition }) =>
+  disposition.kind === 'carry' ? [[table, disposition.apply]] : []));
+
 /** An additive restore persists its cursor as an index into this order. */
 export const EXPORT_ORDER: readonly string[] = [
   'projects', 'project_remotes', 'members', 'runners', 'device_decision_audit', 'device_requests', 'machine_claims', 'uncaptured_roots', 'enrollment_authorities', 'identity_link_authorities',
@@ -70,6 +73,7 @@ export const EXPORT_ORDER: readonly string[] = [
   'knowledge_git_provenance', 'session_artifacts', 'turn_cards', 'session_documents', 'session_chunks', 'transcript_publication',
   'session_temperature', 'session_packs', 'session_pack_parts',
   'run_retirements', 'project_repository_disconnects',
+  'project_membership_history', 'project_memberships',
 ];
 
 const sessionDeletionOrder = [

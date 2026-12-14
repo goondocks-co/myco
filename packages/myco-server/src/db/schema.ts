@@ -1,3 +1,4 @@
+import { PROJECT_MEMBERSHIP_STEP } from './schema-steps-project-membership.js';
 import { SEARCH_SECTIONS_STEP } from './schema-steps-search-sections.js';
 import { SPEND_EXPIRY_STEP } from './schema-steps-spend-expiry.js';
 import { RETIRE_WORKER_TABLES_STEP } from './schema-steps-retire-worker-tables.js';
@@ -2485,6 +2486,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(RETIRE_WORKER_TABLES_STEP),
   stamp(SPEND_EXPIRY_STEP),
   stamp(SEARCH_SECTIONS_STEP),
+  stamp(PROJECT_MEMBERSHIP_STEP),
 ];
 
 /** Every statement of every step, in application order. */

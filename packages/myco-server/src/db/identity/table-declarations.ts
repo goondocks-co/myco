@@ -100,4 +100,22 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
     export: { kind: 'carry', apply: { write: 'insert', foreignAuthority: true } },
     sessionDeletion: { kind: 'none' },
   },
+  {
+    table: 'project_membership_history', owner: 'db/identity', key: ['member_id', 'revision'],
+    nature: 'primary', scope: { kind: 'project' },
+    export: { kind: 'carry', apply: { write: { owned: 'membership' }, uncounted: true } },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
+    table: 'project_memberships', owner: 'db/identity', key: ['member_id', 'project_id'],
+    nature: 'primary', scope: { kind: 'project' },
+    export: { kind: 'carry', apply: { write: { owned: 'membership' }, uncounted: true } },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
+    table: 'project_membership_upgrade', owner: 'db/identity', key: ['id'],
+    nature: 'local', scope: { kind: 'deployment' },
+    export: { kind: 'destination', reason: 'Placement resumes from this Deployment’s own checkpoint.' },
+    sessionDeletion: { kind: 'none' },
+  },
 ];
