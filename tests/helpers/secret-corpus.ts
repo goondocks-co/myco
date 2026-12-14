@@ -22,13 +22,15 @@ export const CAPTURE_EXACT = ['café', '🙂', '"', '\\', 'end'].join('/');
 export const CAPTURE_KEYS = [
   STRIPE_LIVE, OPENAI_KEY, GITHUB_PAT, SLACK_BOT, GITLAB_PAT, AWS_KEY_ID, BARE_JWT,
   ...Object.values(MYCO_TOKENS).map(kind => kind.format(UUID_KEY.repeat(2).slice(0, 43))),
-  ...['ghu', 'ghr', 'hf', 'npm', 'whsec'].map(prefix => [prefix, 'abcdefghijklmno'].join('_')),
+  ...['ghu', 'ghr', 'hf', 'npm', 'whsec'].map(prefix => [prefix, UUID_KEY.replaceAll('-', '')].join('_')),
 ];
 export const CAPTURE_VALUES = [
   ['SECRET_WRAP_KEY=', BASE64_SECRET], ['AWS_SECRET_ACCESS_KEY=', AWS_SECRET],
-  ['Bearer ', UUID_KEY], ['Basic ', BASE64_SECRET], ['auth_token=', UUID_KEY],
+  ['Bearer ', UUID_KEY], ['Basic ', btoa('reader:' + UUID_KEY)], ['auth_token=', UUID_KEY],
   ['postgres://', 'reader:' + UUID_KEY, '@host.invalid/db'],
 ] as const;
+export const SETTINGS_VALUE = UUID_KEY.replaceAll('-', '');
+export const SETTINGS_LINE = JSON.stringify({ OPENAI_API_KEY: SETTINGS_VALUE });
 export const LABELED_PASSWORD = ['password', 'hunter2hunter2'].join(': ');
 
 export interface Leak { name: string; command: string; secrets: readonly string[] }

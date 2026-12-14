@@ -21,7 +21,7 @@ import {
 import { RUNNER_HARNESSES } from '../../packages/myco-shared/src/runner-harnesses.generated.ts';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import {
-  CAPTURE_EXACT, CAPTURE_KEYS, CAPTURE_VALUES, PRIVATE_BLOCK,
+  CAPTURE_EXACT, CAPTURE_KEYS, CAPTURE_VALUES, PRIVATE_BLOCK, SETTINGS_LINE, SETTINGS_VALUE,
   AWS_KEY_ID, AWS_SECRET, BARE_JWT, BASE64_SECRET, CORPUS, FREE_TEXT, GITHUB_FINE, GITHUB_PAT, GITHUB_SHORT, GITLAB_PAT, GITLAB_SHORT, GOOGLE_KEY,
   OPENAI_KEY, OPENAI_LETTERS, PROSE, SLACK_BOT, SLACK_USER, STRIPE_LIVE, STRIPE_SHORT, UUID_KEY, type Leak,
 } from '../helpers/secret-corpus.ts';
@@ -234,9 +234,25 @@ it('masks decoded secrets in plain text and transcript strings, preserving raw b
   }
 });
 
-it('leaves declarations, shell references and short or spaced assignments alone during capture', () => {
-  const code = 'type Credentials = { password: string };\nAPI_KEY=${CONFIG_KEY}\nTOKEN=$(read_token)\nnpm_config_cache=/tmp\nKEY=short\nPASSWORD = process.env.VALUE';
-  expect(maskCapturedSecrets(code)).toBe(code);
+it('distinguishes credentials and settings from ordinary text in plain and JSON output', () => {
+  const rows: [string, string?][] = [
+    ['The request carries a Bearer token in its header.'], ['Use Basic authentication for the registry.'],
+    ['GIT_AUTHOR_EMAIL=person@example.invalid'], ['KEYBOARD_LAYOUT=us-international'], ['MAX_TOKENS=1000000000'],
+    ['SSH_KEY_PATH=/home/user/.ssh/id_ed25519'], ['export const AUTH_HEADER="Authorization"'],
+    ['call hf_sandbox_exec then hf_fs_write_file'], ['region ASIA_PACIFIC_REGION1 and ASIAPACIFIC2026'],
+    ['see sk-learn-pipelines for details'], ['https://example.com:443?email=first@example.com'],
+    ['type Credentials = { password: string };\nAPI_KEY=${CONFIG_KEY}\nTOKEN=$(read_token)\nnpm_config_cache=/tmp\nKEY=short\nPASSWORD = process.env.VALUE'],
+    ['PASSWORD_MIN_LENGTH=12345678'], ['auth_token=authentication'], ['Basic ' + BASE64_SECRET],
+    [SETTINGS_LINE, SETTINGS_VALUE], ['printed: ' + SETTINGS_LINE, SETTINGS_VALUE],
+    ['SECRET_KEY_BASE=' + SETTINGS_VALUE, SETTINGS_VALUE], ['TOKEN_V2=' + SETTINGS_VALUE, SETTINGS_VALUE],
+  ];
+  for (const [line, secret] of rows) {
+    const expected = secret ? line.replace(secret, '*'.repeat(secret.length)) : line;
+    expect(maskCapturedSecrets(line)).toBe(expected);
+    const masked = maskCapturedSecrets(JSON.stringify({ output: line }));
+    expect(JSON.parse(masked)).toEqual({ output: expected });
+    expect(maskCapturedSecrets(masked)).toBe(masked);
+  }
 });
 
 describe('a key known by its provider\'s prefix', () => {
