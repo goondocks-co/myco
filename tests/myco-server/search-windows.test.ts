@@ -1,7 +1,6 @@
 import { expect, it } from 'bun:test';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { searchAcross, searchDeployment } from '@myco-server-worker/core/search.js';
-import { SearchRefused } from '@myco-server-worker/core/search-query.js';
+import { searchAcross, searchDeployment, projectOutcome } from './helpers/search-fixture.js';
 import { SEARCH_WINDOW, SEARCH_MAX_TERMS, SEARCH_WINDOW_TTL_MS, type SearchOptions } from '@goondocks/myco-shared/search-types';
 import { SEARCH_WINDOWS_PER_READER } from '@myco-server-worker/db/search/result-windows.js';
 import { withDocumentStores } from './helpers/document-stores.js';
@@ -42,7 +41,6 @@ async function walk(read: (cursor?: string) => Promise<{ hits: { type: string; i
 }
 
 const options = (over: Partial<SearchOptions> = {}): SearchOptions => ({ query: 'cobalt', mode: 'fts', limit: 100, ...over });
-const refusal = async (promise: Promise<unknown>) => { try { await promise; } catch (error) { if (error instanceof SearchRefused) return error.code; throw error; } return null; };
 
 it(`ranks an old relevant note first and walks past ${SEARCH_WINDOW} matches to every match once, in a Project, across Projects and across kinds, on both stores`, async () => {
   await withDocumentStores(async (db, target) => {
@@ -136,22 +134,21 @@ it('lists what the first page ranked after writes land between pages: no refusal
 });
 
 it('continues only for the reader that stored the ranking, until it expires, and evicts a reader\'s oldest ranking instead of refusing a search', async () => {
-  await withDocumentStores(async (db, target) => {
+  await withDocumentStores(async (db) => {
     await seed(db);
     await spores(db, 'project', 30);
     const env = envOf(db);
     const scope = { projectId: 'project' };
     const first = await searchDeployment(env, scope, options({ type: 'spore', limit: 5 }), 'member:a', NOW);
     const second = await searchDeployment(env, scope, options({ type: 'spore', limit: 5, cursor: first.nextCursor! }), 'member:a', NOW);
-    expect(await refusal(searchDeployment(env, scope, options({ type: 'spore', limit: 5, cursor: second.nextCursor! }), 'member:b', NOW))).toBe('cursor_foreign');
-    expect(await refusal(searchDeployment(env, scope, options({ type: 'spore', limit: 5, query: 'keys', cursor: second.nextCursor! }), 'member:a', NOW))).toBe('cursor_foreign');
-    expect(await refusal(searchDeployment(env, scope, options({ type: 'spore', limit: 5, cursor: second.nextCursor! }), 'member:a', NOW + SEARCH_WINDOW_TTL_MS + 1))).toBe('cursor_expired');
+    expect(await projectOutcome(env, scope, options({ type: 'spore', limit: 5, cursor: second.nextCursor! }), 'member:b', NOW)).toMatchObject({ code: 'cursor_foreign' });
+    expect(await projectOutcome(env, scope, options({ type: 'spore', limit: 5, query: 'keys', cursor: second.nextCursor! }), 'member:a', NOW)).toMatchObject({ code: 'cursor_foreign' });
+    expect(await projectOutcome(env, scope, options({ type: 'spore', limit: 5, cursor: second.nextCursor! }), 'member:a', NOW + SEARCH_WINDOW_TTL_MS + 1)).toMatchObject({ code: 'cursor_expired' });
     const kept = await searchDeployment(env, scope, options({ type: 'spore', limit: 5, cursor: first.nextCursor! }), 'member:a', NOW + 1);
     for (let i = 0; i < SEARCH_WINDOWS_PER_READER; i += 1) {
       const page = await searchDeployment(env, scope, options({ type: 'spore', limit: 5, cursor: first.nextCursor! }), 'member:a', NOW + 2 + i);
       expect(page.hits).toHaveLength(5);
     }
-    expect({ target, evicted: await refusal(searchDeployment(env, scope, options({ type: 'spore', limit: 5, cursor: kept.nextCursor! }), 'member:a', NOW + 100)) })
-      .toEqual({ target, evicted: 'cursor_expired' });
+    expect(await projectOutcome(env, scope, options({ type: 'spore', limit: 5, cursor: kept.nextCursor! }), 'member:a', NOW + 100)).toMatchObject({ code: 'cursor_expired' });
   });
 });

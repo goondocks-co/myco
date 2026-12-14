@@ -42,7 +42,7 @@ import { handleMemberStatus, handleStatus } from './api/status.js';
 import { handleCreateMemberProject, handleMemberProjectByRemote, handleMemberProjectList, handleReportUncaptured, handleUncapturedState, handleResolveMemberProject } from './api/member-projects.js';
 import { handleProvisionedHarnessReport } from './api/harness-health.js';
 import { handleDiagnostics } from './api/diagnostics.js';
-import { handleProjectSearch, handleSearchAcross } from './api/search.js';
+import { projectSearchOperation, acrossSearchOperation } from './api/search.js';
 import { handleWake } from './api/wake.js';
 import { handleStorageCleanup,handleSetStorageCleanup } from './api/storage-cleanup.js';
 import { handleMaintenanceStatus, handleRunMaintenance } from './api/maintenance.js';
@@ -114,6 +114,7 @@ type StreamHandler = (env: ServerEnv, request: Request, ctx: StreamContext) => P
 export type AuthHandler = (request: Request, ctx: AuthContext) => Promise<Response>;
 /** Owner handlers run only after a valid session of a linked member the route's authority admits; they receive the bindings and the resolved session. */
 type OwnerHandler = (env: ServerEnv, ctx: OwnerContext) => Promise<Response>;
+
 /** Session handlers run after a valid session whether or not its account is a member; exactly the routes that serve a signed-in non-member carry them. */
 type SessionHandler = (env: ServerEnv, ctx: SessionContext) => Promise<Response>;
 /** Live runner credentials reach contact and rotation handlers. The pipeline answers a removed runner before either handler runs. */
@@ -190,7 +191,7 @@ const ROUTE_DECLARATIONS: readonly Route[] = [
   })),
   { authorization: RUN_CANCEL_POLICY, method: 'POST', path: '/api/projects/{projectId}/runs/{runId}/cancel', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/runs/(?<runId>[^/]{1,384})/cancel$`), auth: 'session', authority: 'member', handler: handleCancelRun },
   { authorization: httpPolicy('processed', 'read', 'project', ['member']), method: 'GET', path: '/api/projects/{projectId}/canopy-map', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/canopy-map$`), auth: 'session', authority: 'member', handler: handleProjectMap },
-  { authorization: httpPolicy('processed', 'read', 'project', ['member']), method: 'GET', path: '/api/projects/{projectId}/search', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search$`), auth: 'session', authority: 'member', handler: handleProjectSearch },
+  { authorization: httpPolicy('processed', 'read', 'project', ['member']), method: 'GET', path: '/api/projects/{projectId}/search', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search$`), auth: 'session', authority: 'member', handler: projectSearchOperation },
   { authorization: httpPolicy('protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: '/health', auth: 'public', bodyMode: 'none', handler: health },
   { authorization: httpPolicy('run', runDispatchAction, 'project', ['member']), method: 'POST', path: '/api/harness/dispatch', auth: 'session', authority: 'member', handler: handleHarnessDispatch },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/wake', auth: 'session', authority: 'admin', handler: handleWake },
@@ -349,7 +350,7 @@ const ROUTE_DECLARATIONS: readonly Route[] = [
   { authorization: httpPolicy('processed', 'read', 'deployment', ['member']), method: 'GET', path: '/api/sessions', auth: 'session', authority: 'member', handler: handleSessionsAcross },
   { authorization: httpPolicy('spore', 'read', 'deployment', ['member']), method: 'GET', path: '/api/spores', auth: 'session', authority: 'member', handler: handleSporesAcross },
   { authorization: httpPolicy('plan', 'read', 'deployment', ['member']), method: 'GET', path: '/api/plans', auth: 'session', authority: 'member', handler: handlePlansAcross },
-  { authorization: httpPolicy('processed', 'read', 'deployment', ['member']), method: 'GET', path: '/api/search', auth: 'session', authority: 'member', handler: handleSearchAcross },
+  { authorization: httpPolicy('processed', 'read', 'deployment', ['member']), method: 'GET', path: '/api/search', auth: 'session', authority: 'member', handler: acrossSearchOperation },
   { authorization: httpPolicy('processed', 'read', 'deployment', ['member']), method: 'GET', path: '/api/tasks/names', auth: 'session', authority: 'member', handler: handleTaskNames },
   { authorization: httpPolicy('processed', 'read', 'deployment', ['member']), method: 'GET', path: '/api/tasks/start', auth: 'session', authority: 'member', handler: handleTaskStartPreview },
   { authorization: httpPolicy('processed', 'read', 'deployment', ['member']), method: 'GET', path: '/api/tasks', auth: 'session', authority: 'member', handler: handleTaskDescriptions },

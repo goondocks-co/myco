@@ -1,7 +1,8 @@
 import { CONTEXT_DELIVERED_KIND, PROMPT_IDENTITY_FEATURE, PROMPT_SCHEME_FEATURE } from './prompt-identity.js';
 
 /** Stored and wire values can outlive the vocabulary that wrote them. */
-type UnknownWord = { kind: 'unknown'; text: string };
+/** A stored or received word outside its closed set: kept as its own text, and never read as a member. */
+export type UnknownWord = { kind: 'unknown'; text: string };
 
 export function vocabulary<const T extends string>(...values: T[]) {
   const words: ReadonlySet<string> = new Set(values);

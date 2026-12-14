@@ -12,7 +12,7 @@ import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseAst } from 'rolldown/parseAst';
+import ts from 'typescript-v6';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const UI_SRC = path.join(REPO_ROOT, 'packages', 'myco-server', 'ui', 'src');
@@ -21,43 +21,45 @@ const POLLING = /\brefetchInterval(?:InBackground)?\b/;
 /** A spread that carries a declared freshness: `live(...)`, the heartbeat, or a variable a hook built from `live(...)`. */
 const DECLARES = /\.\.\.\s*(?:live\s*(?:<[^>]*>)?\s*\(|heartbeat\s*(?:<[^>]*>)?\s*\(|fresh\b)/;
 
-function sources(dir: string): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return sources(full);
-    return /\.(ts|tsx)$/.test(entry.name) ? [full] : [];
-  });
-}
-
+const files = ts.sys.readDirectory(UI_SRC, ['.ts', '.tsx']);
+const ui = ts.createProgram(files, { noLib: true, noResolve: true, types: [], jsx: ts.JsxEmit.Preserve });
+const checker = ui.getTypeChecker();
 const relative = (file: string) => path.relative(UI_SRC, file).split(path.sep).join('/');
 
-type Node = { type?: string; start: number; end: number; [key: string]: unknown };
-
-function each(node: unknown, visit: (node: Node) => void): void {
-  if (node === null || typeof node !== 'object') return;
-  if (Array.isArray(node)) { for (const child of node) each(child, visit); return; }
-  if (typeof (node as Node).type === 'string') visit(node as Node);
-  for (const value of Object.values(node)) each(value, visit);
+function declaration(node: ts.Expression) {
+  const symbol = checker.getSymbolAtLocation(node);
+  return symbol && (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol).valueDeclaration;
 }
 
-/** Every query a dashboard file makes, with the text of its options and where it starts. */
-function queries(file: string): Array<{ hook: string; options: string; line: number }> {
-  const text = fs.readFileSync(file, 'utf8');
+/** Follow a named options factory to the options it returns, including a hook's local binding. */
+function optionsOf(input: ts.Expression | undefined) {
+  if (!input) return '';
+  const local = ts.isIdentifier(input) && declaration(input);
+  const value = local && ts.isVariableDeclaration(local) ? local.initializer : input;
+  const factory = value && ts.isCallExpression(value) && declaration(value.expression);
+  const result = factory && ts.isFunctionDeclaration(factory) && factory.body?.statements.at(-1);
+  const options = result && ts.isReturnStatement(result) && result.expression;
+  return options && ts.isCallExpression(options) && ['queryOptions', 'infiniteQueryOptions'].includes(options.expression.getText())
+    ? options.getText() : input.getText();
+}
+
+function queries(file: string) {
+  const source = ui.getSourceFile(file)!;
   const found: Array<{ hook: string; options: string; line: number }> = [];
-  each(parseAst(text, { lang: file.endsWith('x') ? 'tsx' : 'ts' }), (node) => {
-    const callee = node.callee as Node & { name?: string } | undefined;
-    if (node.type !== 'CallExpression' || callee?.type !== 'Identifier') return;
-    if (!['useQuery', 'useInfiniteQuery', 'useQueries'].includes(callee.name!)) return;
-    const options = (node.arguments as Node[])[0];
-    if (options === undefined) return;
-    found.push({ hook: callee.name!, options: text.slice(options.start, options.end), line: text.slice(0, node.start).split('\n').length });
-  });
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ['useQuery', 'useInfiniteQuery', 'useQueries'].includes(node.expression.text)) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+      found.push({ hook: node.expression.text, options: optionsOf(node.arguments[0]), line });
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
   return found;
 }
 
 describe('dashboard live refresh', () => {
   it('sets a refresh interval only inside the live mechanism', () => {
-    const offenders = sources(UI_SRC)
+    const offenders = files
       .filter((file) => relative(file) !== MECHANISM)
       .flatMap((file) => fs.readFileSync(file, 'utf8').split('\n')
         .map((line, i) => ({ line, at: `${relative(file)}:${i + 1}` }))
@@ -67,7 +69,7 @@ describe('dashboard live refresh', () => {
   });
 
   it('has every query declare its freshness, so none is left out of live data by omission', () => {
-    const all = sources(UI_SRC).flatMap((file) => queries(file).map((query) => ({ ...query, at: `${relative(file)}:${query.line}` })));
+    const all = files.flatMap((file) => queries(file).map((query) => ({ ...query, at: `${relative(file)}:${query.line}` })));
     expect(all.length).toBeGreaterThan(50);
     expect(all.filter((query) => !DECLARES.test(query.options)).map((query) => `${query.at} ${query.hook}`)).toEqual([]);
     const paged = fs.readFileSync(path.join(UI_SRC, 'hooks', 'use-paged.ts'), 'utf8');
@@ -95,7 +97,7 @@ describe('dashboard live refresh', () => {
   });
 
   it('mounts the heartbeat once, in the shell', () => {
-    const mounts = sources(UI_SRC).filter((file) => /<LiveRefresh\b/.test(fs.readFileSync(file, 'utf8'))).map(relative);
+    const mounts = files.filter((file) => /<LiveRefresh\b/.test(fs.readFileSync(file, 'utf8'))).map(relative);
     expect(mounts).toEqual(['routes/Shell.tsx']);
   });
 });

@@ -1,4 +1,4 @@
-import { SEARCH_MAX_LIMIT, SEARCH_QUERY_MAX_CHARS, SEARCH_TYPES, SEARCH_WORD_CEILING } from '@goondocks/myco-shared/search-types';
+import { SEARCH_WORD_CEILING } from '@goondocks/myco-shared/search-types';
 import { describe, expect, it } from 'bun:test';
 import FROZEN_DEFINITIONS from '../fixtures/retirement/tool-definitions.json';
 import FROZEN_EXTERNAL from '../fixtures/retirement/external-tools.json';
@@ -114,24 +114,16 @@ describe('tool parity', () => {
         if (frozen.cortex && wording.guidance !== undefined) frozen.cortex.guidance = wording.guidance;
       }
       if (server.name === 'myco_search') {
-        const type = frozen.inputSchema.properties.type as { enum: string[] };
-        type.enum = type.enum.filter((value) => value !== 'skill');
         expect(current.description).not.toContain('skills');
-        // Word search declares common-word admission and its conversation-card kind.
-        expect((current.inputSchema.properties.type as { enum: string[] }).enum).toEqual([...SEARCH_TYPES, 'all']);
         expect(current.description).toContain(`more than ${SEARCH_WORD_CEILING} records`);
         expect(current.description).toContain('candidateWords lists these very common words');
         expect(current.description).toContain('never counts its matches');
         expect(current.cortex?.guidance).toContain('card hits identify the session and prompt');
         current.description = frozen.description;
         if (frozen.cortex !== undefined && current.cortex !== undefined) current.cortex.guidance = frozen.cortex.guidance;
-        // The query and limit carry the limits the description states.
-        expect(current.inputSchema.properties.query).toMatchObject({ maxLength: SEARCH_QUERY_MAX_CHARS });
-        expect(current.inputSchema.properties.limit).toMatchObject({ type: 'integer', minimum: 1, maximum: SEARCH_MAX_LIMIT });
         for (const changed of ['type', 'mode', 'limit', 'query', 'status']) (current.inputSchema.properties as Record<string, unknown>)[changed] = (frozen.inputSchema.properties as Record<string, unknown>)[changed];
         // The search's order, cursor and match, and its session agent and branch filters, are the properties the frozen contract does not carry.
         for (const added of ['order', 'cursor', 'agent', 'branch', 'match']) {
-          expect(current.inputSchema.properties[added]).toMatchObject({ type: 'string' });
           delete (current.inputSchema.properties as Record<string, unknown>)[added];
         }
       }

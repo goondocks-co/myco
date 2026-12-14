@@ -3,12 +3,11 @@ import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapte
 import { reconcileSearchIndex, SEARCH_CHUNK_BYTES, SEARCH_CHUNKS_PER_PASS, SEARCH_CLAIM_LEASE_MS, SEARCH_RETIRE_PER_PASS } from '@myco-server-worker/core/search-index.js';
 import { reconcileEmbedding } from '@myco-server-worker/core/embedding/reconcile.js';
 import { sqliteVectorStore } from '@myco-server-worker/platform/bun/vectors.js';
-import { searchDeployment } from '@myco-server-worker/core/search.js';
 import { claimSearchBlob, dueSearchBlob, pendingSearchBlobs, searchBacklog, searchBlobsDue } from '@myco-server-worker/db/search/blob-index.js';
 import { blobObjectKeySql } from '@myco-server-worker/core/blob-objects.js';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
-import { searchFixture, type SearchFixture } from './helpers/search-fixture.js';
+import { searchDeployment, searchFixture, type SearchFixture } from './helpers/search-fixture.js';
 
 const opened: SearchFixture[] = [];
 afterEach(() => { for (const f of opened.splice(0)) f.sqlite.close(); });

@@ -1,3 +1,5 @@
+import worker from '@myco-server-worker/index.js';
+import { servedAnswer } from '../../helpers/served-answer.js';
 import { setCookie, signSession } from '@myco-server-worker/auth/owner/cookie.js';
 import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -52,8 +54,13 @@ export async function settingsRevisionHeaders(db: RelationalStore, path: string,
 }
 
 /** An authenticated owner GET. */
-export const asOwner = async (db: RelationalStore, path: string): Promise<Request> =>
-  new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(db), 'cf-connecting-ip': '1.2.3.4' } });
+export const asOwner = async (db: RelationalStore, path: string, sub?: string): Promise<Request> =>
+  new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } });
+
+export const ownerGet = (db: RelationalStore, env: Parameters<typeof worker.fetch>[1]) => async (path: string, sub?: string) => {
+  const res = await worker.fetch(await asOwner(db, path, sub), env), body = await res.json() as Record<string, any>;
+  return { status: res.status, body: res.ok ? servedAnswer({ path }, body) : body };
+};
 
 /** An authenticated owner PATCH, same-origin so the CSRF check admits it. */
 export const asOwnerPatch = async (db: RelationalStore, path: string, body?: unknown): Promise<Request> =>

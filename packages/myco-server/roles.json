@@ -232,27 +232,6 @@
     [
       "platform/cloudflare/deployment-clock.ts",
       "platform/cloudflare/env.ts"
-    ],
-    [
-      "mcp/context.ts",
-      "mcp/registry.ts",
-      "mcp/run-surface.ts",
-      "mcp/tools/agent.ts",
-      "mcp/tools/cortex.ts",
-      "mcp/tools/outcomes.ts",
-      "mcp/tools/plans.ts",
-      "mcp/tools/run-cards.ts",
-      "mcp/tools/run-curation.ts",
-      "mcp/tools/run-learning.ts",
-      "mcp/tools/run-map.ts",
-      "mcp/tools/run-plans.ts",
-      "mcp/tools/run-sessions.ts",
-      "mcp/tools/run-spores.ts",
-      "mcp/tools/run.ts",
-      "mcp/tools/search.ts",
-      "mcp/tools/sessions.ts",
-      "mcp/tools/skills.ts",
-      "mcp/tools/spores.ts"
     ]
   ]
 }

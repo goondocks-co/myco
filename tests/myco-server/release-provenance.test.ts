@@ -4,6 +4,7 @@
  * captured session commits against a modelled GitHub — changed, unchanged,
  * unknown and unavailable outcomes, preserved history, and bounded reads.
  */
+import { toolReply } from '../helpers/served-answer.js';
 import { describe, expect, it } from 'bun:test';
 import {
   checkProject, reconcileReleaseProvenance, releaseProvenance, ReleaseProvenanceConflictError, ReleaseProvenanceInputError,
@@ -13,10 +14,9 @@ import { projectRepositories } from '@myco-server-worker/core/repositories.js';
 import type { OutboundFetch } from '@myco-server-worker/core/adapters.js';
 import { getReleaseState } from '@myco-server-worker/core/provenance.js';
 import worker from '@myco-server-worker/index.js';
-import { sqliteEnv } from './helpers/fixtures.js';
-import { asOwner, asOwnerPost, OWNER_ENV } from './helpers/owner.js';
+import { memberPost, sqliteEnv } from './helpers/fixtures.js';
+import { asOwner, asOwnerPost, ownerGet, OWNER_ENV } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { memberHeaders } from './helpers/fixtures.js';
 import { A, B, C, D, M, MISSING, REPO, X, fakeGithub, type Repo } from './helpers/github-fake.js';
 import { GIT_STATUS_UNREADABLE } from '@myco-server-worker/ingest/projections.js';
 import { connectRepository, githubFixture, OPERATOR, SOURCE, SOURCE_URL, withReads } from './helpers/github-app.js';
@@ -403,15 +403,14 @@ describe('release state on every surface', () => {
 
     const { token } = await issueMemberToken(r.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     const mcp = async (name: string, args: Record<string, unknown>) => {
-      const res = await worker.fetch(new Request('https://s/mcp', { method: 'POST', headers: memberHeaders(token),
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }), r.env);
-      return ((await res.json()) as { result: { structuredContent: { result: any } } }).result.structuredContent.result;
+      const res = await worker.fetch(memberPost(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, '/mcp'), r.env);
+      return (await toolReply(res, name, args)).result;
     };
     expect((await mcp('myco_sessions', { op: 'get', id: 's_merged' })).release).toEqual(http.release);
 
     const found = await mcp('myco_search', { query: 'agreement probe', mode: 'fts', type: 'spore' });
     expect(found.hits[0]).toMatchObject({ id: 'sp_1', release: { state: 'merged_unreleased', ref: 'main', checked_at: 100 * MIN } });
-    const httpSearch = await (await worker.fetch(await asOwner(r.db, `/api/projects/${P}/search?q=${encodeURIComponent('agreement probe')}&mode=fts&type=spore`), env)).json() as any;
+    const { body: httpSearch } = await ownerGet(r.db, env)(`/api/projects/${P}/search?q=${encodeURIComponent('agreement probe')}&mode=fts&type=spore`);
     expect(httpSearch.hits?.[0]?.release ?? null).toEqual(found.hits[0].release);
   });
 });

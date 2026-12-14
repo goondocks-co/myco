@@ -5,7 +5,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
  */
 import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
-import { asOwner, asOwnerPost, MEMBER_SUB, OWNER_ENV, ownerCookie, PRINCIPAL, seedMemberRoleAccount } from './helpers/owner.js';
+import { ownerGet, asOwnerPost, MEMBER_SUB, OWNER_ENV, ownerCookie, PRINCIPAL, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { insertSpore } from '@myco-server-worker/db/spores/records.js';
 import { resolveSpore } from '@myco-server-worker/db/spores/lifecycle.js';
@@ -35,7 +35,7 @@ async function harness() {
     const res = await worker.fetch(request, env);
     return { status: res.status, body: await res.json() as Record<string, any> };
   };
-  const get = async (path: string) => json(await asOwner(fixture.db, path));
+  const get = ownerGet(fixture.db, env);
   const post = async (path: string, body: unknown) => json(await asOwnerPost(fixture.db, path, body));
   const read = async () => (await get(SPORE)).body;
   const found = async () => ((await get('/api/projects/proj_1/search?q=cobalt&type=spore&mode=fts')).body.hits as { id: string }[]).map(hit => hit.id).sort();

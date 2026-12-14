@@ -9,9 +9,7 @@ import { sqliteVectorStore } from '../../packages/myco-server/src/platform/bun/v
 import { reconcileEmbedding } from '../../packages/myco-server/src/core/embedding/reconcile.js';
 import { resetEmbeddingIndex } from '../../packages/myco-server/src/db/embeddings/work.js';
 import { EmbeddingUnavailable, type EmbeddingProvider } from '../../packages/myco-server/src/core/embedding/provider.js';
-import {
-  searchDeployment,
-} from '../../packages/myco-server/src/core/search.js';
+import { searchDeployment } from './helpers/search-fixture.js';
 import { hasEmbeddingWork } from '../../packages/myco-server/src/core/embedding/work.js';
 import { catchUpProjections } from '../../packages/myco-server/src/db/projections/catchup.js';
 import { modelReadiness } from '../../packages/myco-server/src/db/embeddings/status.js';

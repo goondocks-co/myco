@@ -1,4 +1,5 @@
 import { defaultSearchPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
+import { searchContract } from '@goondocks/myco-shared/search-contract';
 import { TURN_PAGES } from '../content/session-pages.js';
 import { TURN_COLLECTIONS } from '../content/session-turns.js';
 import { FAMILY_CHAIN_DEPTH, FAMILY_COLLECTION, FAMILY_PAGE_MAX } from '../read/family.js';
@@ -22,7 +23,7 @@ import { AGENT_LINE_NOTATION_RULES, AGENT_LINE_RULE } from '../core/agent-line.j
 import { OBSERVATION_TYPES } from '@goondocks/myco-shared/member-protocol';
 import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 import { ARTIFACT_KINDS } from '../core/session-artifacts.js';
-import { SEARCH_MAX_LIMIT, SEARCH_MAX_TERMS, SEARCH_WORD_CEILING, SEARCH_RELEVANCE_WEIGHTS, SEARCH_QUERY_MAX_CHARS, SEARCH_STOPWORDS, SEARCH_TOOL_LIMIT, SEARCH_TYPES, SEARCH_WINDOW, SEARCH_WINDOW_TTL_MS } from '@goondocks/myco-shared/search-types';
+import { limitBounds, queryBounds, RELEASE_CONFIDENCE, RELEASE_STATES, SEARCH_MAX_LIMIT, SEARCH_MAX_TERMS, SEARCH_WORD_CEILING, SEARCH_RELEVANCE_WEIGHTS, SEARCH_QUERY_MAX_CHARS, SEARCH_STOPWORDS, SEARCH_TOOL_LIMIT, SEARCH_FILTER_TYPES, SEARCH_MATCHES, SEARCH_MODES, SEARCH_ORDERS, SEARCH_WINDOW_TTL_MS, type SearchInput } from '@goondocks/myco-shared/search-types';
 
 /**
  * What the tenancy argument means on the member surface.
@@ -100,10 +101,22 @@ export const searchInstead = (defaultStatus?: string) => (input: Readonly<Record
 const listFilters = (input: Readonly<Record<string, unknown>>) => Object.fromEntries(['status', 'observation_type', 'agent_id', 'origin', 'min_sources', 'limit', 'project']
   .filter(key => input[key] !== undefined).map(key => [key, input[key]]));
 
+type SearchEnums = {
+  type: typeof SEARCH_FILTER_TYPES; mode: typeof SEARCH_MODES; order: typeof SEARCH_ORDERS;
+  match: typeof SEARCH_MATCHES; release_state: typeof RELEASE_STATES; release_confidence: typeof RELEASE_CONFIDENCE;
+};
+type SearchProperties = {
+  [K in keyof SearchInput]-?: JsonSchemaProperty & {
+    type: K extends 'limit' ? 'integer' : NonNullable<SearchInput[K]> extends number ? 'number' : 'string';
+  } & (K extends 'query' ? typeof queryBounds : K extends 'limit' ? typeof limitBounds
+    : K extends keyof SearchEnums ? { enum: SearchEnums[K] } : unknown);
+};
+const { answer, hit, coverage, options } = searchContract.fields;
+
 const definitions: readonly ServedToolDefinition[] = [
   {
     "name": "myco_search",
-    "description": `Ask one plain question or name one topic. Search ranks current spores and plan sections together, then lists sessions and turn cards. A plan hit shows the plan title, section heading and a passage. Several sections can open the same plan. Use each hit's retrieve hint to read the source. Hits include status, learned_at and stable IDs. Spores include observation_type and lead with agent_line. Retired spores name successor_id or successor_ids. Omit status for active spores and ${defaultSearchPlan.values.join(' or ')} plans. Name a status to search history or use status "all". The default combines ranks by meaning and by any matching word. With no vectors it uses words alone. Word search returns its best matches first; matching text in the title or line counts ${SEARCH_RELEVANCE_WEIGHTS.headline / SEARCH_RELEVANCE_WEIGHTS.body} times body text. Words found in more than ${SEARCH_WORD_CEILING} records of one kind do not select relevance candidates for that kind, but still contribute to their scores. candidateWords lists these very common words. The newest matches are always ranked with them. nextCursor continues through the rest using newer history first. partial: true means more history remains outside this window. coverage.horizon is its time edge when newer history was selected, otherwise null. An answer never counts its matches. Queries must contain 1–${SEARCH_QUERY_MAX_CHARS} characters; longer queries are refused. Semantic search embeds the whole question. Word search ignores common words (${SEARCH_STOPWORDS.slice(0, 5).join(', ')}, …) and searches up to ${SEARCH_MAX_TERMS} distinct meaningful words, preferring words with fewer matches; wordTruncation reports actual and searched counts and the selected words when shortened, including semantic fallback. A search's later pages last ${SEARCH_WINDOW_TTL_MS / 60_000} minutes; an expired one answers cursor_expired: request the first page again. Example: {"query":"cobalt cache","type":"spore","mode":"fts"}`,
+    "description": `Ask one plain question or name one topic. Search ranks current spores and plan sections together, then lists sessions and turn cards. A plan hit shows the plan title, section heading and a passage. Several sections can open the same plan. Use each hit's ${hit.retrieve} hint to read the source. Hits include ${hit.status}, ${hit.learned_at} and stable IDs. Spores include ${hit.observation_type} and lead with agent_line. Retired spores name ${hit.successor_id} or ${hit.successor_ids}. Omit status for active spores and ${defaultSearchPlan.values.join(' or ')} plans. Name a status to search history or use status "all". The default combines ranks by meaning and by any matching word. With no vectors it uses words alone. Word search returns its best matches first; matching text in the title or line counts ${SEARCH_RELEVANCE_WEIGHTS.headline / SEARCH_RELEVANCE_WEIGHTS.body} times body text. Words found in more than ${SEARCH_WORD_CEILING} records of one kind do not select relevance candidates for that kind, but still contribute to their scores. ${answer.candidateWords} lists these very common words. The newest matches are always ranked with them. ${answer.nextCursor} continues through the rest using newer history first. ${answer.partial}: true means more history remains outside this window. ${answer.coverage}.${coverage.horizon} is its time edge when newer history was selected, otherwise null. An answer never counts its matches. Queries must contain 1–${SEARCH_QUERY_MAX_CHARS} characters; longer queries are refused. Semantic search embeds the whole question. Word search ignores common words (${SEARCH_STOPWORDS.slice(0, 5).join(', ')}, …) and searches up to ${SEARCH_MAX_TERMS} distinct meaningful words, preferring words with fewer matches; ${answer.wordTruncation} reports actual and searched counts and the selected words when shortened, including semantic fallback. A search's later pages last ${SEARCH_WINDOW_TTL_MS / 60_000} minutes; an expired one answers cursor_expired: request the first page again. Example: {"query":"cobalt cache","type":"spore","mode":"fts"}`,
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -119,30 +132,28 @@ const definitions: readonly ServedToolDefinition[] = [
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["auto", "semantic", "fts"],
-          "description": "Auto and semantic combine word and meaning ranks. Explicit all-word matching (match_all), card-only searches, spore history, empty vector results, restrictive filters and unavailable providers can return words alone with fallback_reason. Use fts for word search alone. coverage describes the word index."
+          "enum": SEARCH_MODES,
+          "description": `Auto and semantic combine word and meaning ranks. Explicit all-word matching (match_all), card-only searches, spore history, empty vector results, restrictive filters and unavailable providers can return words alone with ${answer.fallback_reason}. Use fts for word search alone. ${answer.coverage} describes the word index.`
         },
         "session_id": { "type": "string", "description": "Filter by session ID." },
         "query": {
           "type": "string",
-          "maxLength": SEARCH_QUERY_MAX_CHARS,
-          "minLength": 1,
-          "description": `Natural language question, 1–${SEARCH_QUERY_MAX_CHARS} characters. Semantic search embeds it whole; word search and semantic fallback use up to ${SEARCH_MAX_TERMS} meaningful words, preferring rarer distinct words, and report the selected words in wordTruncation. Example: cobalt cache`
+          ...queryBounds,
+          "description": `Natural language question, 1–${SEARCH_QUERY_MAX_CHARS} characters. Semantic search embeds it whole; word search and semantic fallback use up to ${SEARCH_MAX_TERMS} meaningful words, preferring rarer distinct words, and report the selected words in ${answer.wordTruncation}. Example: cobalt cache`
         },
         "type": {
           "type": "string",
-          "enum": [...SEARCH_TYPES, "all"],
+          "enum": SEARCH_FILTER_TYPES,
           "description": "Filter by entity type (default: all). A card is one turn of a conversation."
         },
         "limit": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": SEARCH_MAX_LIMIT,
+          ...limitBounds,
           "description": `Max hits, 1–${SEARCH_MAX_LIMIT} (default: ${SEARCH_TOOL_LIMIT})`
         },
         "match": {
           "type": "string",
-          "enum": ["all", "any"],
+          "enum": SEARCH_MATCHES,
           "description": "any matches at least one word and is the default for ranked questions about current knowledge. all requires every selected word and uses word search alone. Word-only mode, time order and history default to all."
         },
         "observation_type": {
@@ -155,22 +166,12 @@ const definitions: readonly ServedToolDefinition[] = [
         },
         "release_state": {
           "type": "string",
-          "enum": [
-            "unreconciled",
-            "released",
-            "merged_unreleased",
-            "not_on_release_line",
-            "unknown"
-          ],
+          "enum": RELEASE_STATES,
           "description": "Optional filter for release provenance state"
         },
         "release_confidence": {
           "type": "string",
-          "enum": [
-            "high",
-            "medium",
-            "low"
-          ],
+          "enum": RELEASE_CONFIDENCE,
           "description": "Optional filter for release provenance confidence"
         },
         "since": {
@@ -191,8 +192,8 @@ const definitions: readonly ServedToolDefinition[] = [
         },
         "order": {
           "type": "string",
-          "enum": ["relevance", "time"],
-          "description": "relevance (default) returns the best matches first, then continues through the rest using newer history first. time lists the matches of one type (spore, plan or card) oldest first. When nextCursor is present, repeat the same search with that cursor for more results."
+          "enum": SEARCH_ORDERS,
+          "description": `relevance (default) returns the best matches first, then continues through the rest using newer history first. time lists the matches of one type (spore, plan or card) oldest first. When ${answer.nextCursor} is present, repeat the same search with that cursor for more results.`
         },
         "cursor": {
           "type": "string",
@@ -203,10 +204,8 @@ const definitions: readonly ServedToolDefinition[] = [
           "description": PROJECT_DESCRIPTION
         }
       },
-      "required": [
-        "query"
-      ]
-    }
+      "required": [options.query]
+    } satisfies ToolInputSchema & { properties: SearchProperties & Record<typeof PROJECT_PIVOT, JsonSchemaProperty> }
   },
   {
     "name": "myco_cortex",

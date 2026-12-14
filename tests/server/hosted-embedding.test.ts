@@ -7,7 +7,7 @@ import { cloudflareEmbeddingLaunch, type HostedRunLifetime } from '@myco-server-
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { dispatchEmbeddingWork } from '@myco-server-worker/core/embedding/jobs.js';
 import { dispatchPrepared, prepareDispatch } from '@myco-server-worker/core/harness.js';
-import { searchDeployment } from '@myco-server-worker/core/search.js';
+import { searchDeployment } from '../myco-server/helpers/search-fixture.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { runControlClient } from '@goondocks/myco-shared/run-control';
 

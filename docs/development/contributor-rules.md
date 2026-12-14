@@ -15,6 +15,26 @@ Pairs in `deferred` still need work. Fix violations at their source. For an unav
 file and rule from the diagnostic into [the exception list](../../scripts/role-exceptions.json) with a sentence
 explaining the dependency. Remove it when the dependency goes. Run `npm test -- tests/meta/source-roles.test.ts`.
 
+## Adding or changing an operation
+
+1. Define request and answer schemas with `zod/mini` in the browser-safe shared package. Use `contract.ts`
+   to infer types and retain unfamiliar values on receipt. Build strict sender objects at every depth and
+   tolerant readers together, as in `myco-shared/src/search-contract.ts`. Keep vocabularies and limits in
+   `search-types.ts` so clients can import them without the decoder.
+2. Admit the request once and pass the typed value to the same core handler from each transport.
+   Return fallbacks as data and expected refusals as tagged values. Give every refusal code a status
+   in one complete table. The registration helpers translate refusals. Let unexpected errors propagate.
+3. Bind the schemas and status table with `ownerOperation` or `toolOperation` in the operation module
+   (see `myco-server/src/api/search.ts` and `mcp/tools/search.ts`). Reference the bound export in
+   `routes.ts` or `mcp/registry.ts`. Require published keys, enums and bounds in `mcp/definitions.ts`.
+   Serve the original result. Server fixtures and parity clients use `tests/helpers/served-answer.ts`
+   to check successful replies against the registered schema automatically.
+4. Export dashboard query options with an explicit key family, path, answer type and freshness, as in
+   `myco-server/ui/src/hooks/use-search.ts`. Import contract types only.
+5. In a separately versioned client, pick the fields it displays from the received schema, as in
+   `myco/src/cli/member-reads.ts`. Print unfamiliar labels verbatim. On failure, identify the server
+   and first unreadable field and explain how to update either side.
+
 ## Database operations
 
 The SQL and change-count boundary is enforced by `tests/meta/db-layer.test.ts`: use the kernel's

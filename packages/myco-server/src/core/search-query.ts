@@ -1,43 +1,31 @@
-import type { searchRefusal } from '@goondocks/myco-shared/vocabulary';
+import { label } from '@goondocks/myco-shared/contract';
+import { searchContract } from '@goondocks/myco-shared/search-contract';
 import {
   SEARCH_CURRENT_STATUSES, SEARCH_API_LIMIT, SEARCH_MAX_LIMIT, SEARCH_MAX_TERMS, SEARCH_QUERY_MAX_CHARS, SEARCH_STOPWORDS, SEARCH_TYPES, SEARCH_WINDOW,
-  type SearchOptions, type SearchType,
+  SEARCH_DOCUMENT_KINDS, type SearchAnswer, type SearchInput, type SearchOptions, type SearchRefusal, type SearchType,
 } from '@goondocks/myco-shared/search-types';
 import { DOC_IDS_PER_SECOND } from '../db/search/documents-schema.js';
 
-/**
- * What a search asks, checked once: its words, the kinds and filters it covers, how it matches and orders, and the
- * page it continues. Every refusal names what to send instead.
- */
-export class SearchRefused extends Error {
-  constructor(readonly code: typeof searchRefusal.values[number], message: string) { super(message); }
-}
+export const refuseSearch = (code: SearchRefusal['code'], message: string): SearchRefusal => ({ kind: 'refused', code, message });
 
-/** The kinds a search's documents carry: a plan body stored apart is indexed as `chunk` documents of its blob. */
-export type DocumentKind = 'session' | 'spore' | 'plan' | 'chunk' | 'section' | 'card';
+export type DocumentKind = typeof SEARCH_DOCUMENT_KINDS[number];
+export type SearchFilters = Omit<SearchOptions, 'query' | 'type' | 'mode' | 'order' | 'match' | 'limit' | 'cursor'>;
 
-export interface SearchFilters {
-  status?: string; session_id?: string; observation_type?: string; agent?: string; branch?: string;
-  release_state?: string; release_confidence?: string; since?: number; until?: number;
-}
-
-export interface SearchRequest {
+/** A validated question and the word selection and ranking state for its page. */
+export interface SearchRequest extends Required<Pick<SearchInput, 'query' | 'mode' | 'order' | 'match' | 'limit'>> {
+  explicitMatchAll: boolean;
   /** Each word as a full-text phrase, stopwords removed. */
   terms: string[];
-  wordTruncation?: { actual: number; searched: number; words?: string[] };
+  wordTruncation?: SearchAnswer['wordTruncation'];
   /** All meaningful phrases bind the request independently of frequency-based selection. */
   sourceTerms: string[];
   wordMatches?: Partial<Record<DocumentKind, Map<string, { ids: Set<number>; headline: Set<number> }>>>;
   frequencies?: Partial<Record<DocumentKind, Map<string, number>>>;
-  candidateWords?: { kind: DocumentKind; omitted: string[] }[];
+  candidateWords?: SearchAnswer['candidateWords'];
   /** The words as typed, lowercased, for cutting snippets. */
   words: string[];
   types: SearchType[];
-  mode: 'auto' | 'fts' | 'semantic';
-  match: 'all' | 'any';
   sections: boolean;
-  order: 'relevance' | 'time';
-  limit: number;
   filters: SearchFilters;
   cursor: string | null;
   /** The candidates one ranking reads, shared among the kinds; `SEARCH_WINDOW` unless a caller inside the server asks for fewer. */
@@ -46,65 +34,70 @@ export interface SearchRequest {
 
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const STOPWORDS = new Set(SEARCH_STOPWORDS);
-const MODES = ['auto', 'fts', 'semantic'] as const;
 
-const invalid = (message: string) => new SearchRefused('invalid_query', message);
+const invalid = (message: string) => refuseSearch('invalid_query', message);
 
 /** The full-text phrase one typed word searches for: its letters and digits, quoted, so punctuation and operators are literal. */
 const phrase = (word: string) => `"${word.replace(/"/g, '""')}"`;
 
-export function searchRequest(options: SearchOptions, reach: 'project' | 'across' = 'project'): SearchRequest {
-  const query = options.query ?? '';
-  if (query.trim().length === 0 || query.length > SEARCH_QUERY_MAX_CHARS) throw invalid(`Search was not run: query has ${query.length} characters; limit ${SEARCH_QUERY_MAX_CHARS}. Next call: myco_search with query containing 1–${SEARCH_QUERY_MAX_CHARS} characters`);
-  if (CONTROL_CHARACTERS.test(query)) throw invalid('query must not contain control characters; send the words alone');
+export function searchRequest(raw: Record<string, unknown>, reach: 'project' | 'across' = 'project'): SearchRequest | SearchRefusal {
+  const parsed = searchContract.options.safeParse(raw.type === '' ? { ...raw, type: 'all' } : raw);
+  const field = parsed.error?.issues[0]?.path[0];
+  const query = typeof raw.query === 'string' ? raw.query : '';
+  if (query.trim().length === 0 || field === 'query') {
+    return invalid(`Search was not run: query has ${query.length} characters; limit ${SEARCH_QUERY_MAX_CHARS}. Next call: myco_search with query containing 1–${SEARCH_QUERY_MAX_CHARS} characters`);
+  }
+  if (CONTROL_CHARACTERS.test(query)) return invalid('query must not contain control characters; send the words alone');
   const typed = query.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
   const kept = [...new Set(typed.map((word) => word.toLowerCase()).filter((word) => !STOPWORDS.has(word)))];
   if (kept.length === 0) {
-    throw new SearchRefused('stopwords_only', `query "${query}" holds only common words a search ignores (${SEARCH_STOPWORDS.slice(0, 6).join(', ')}, …); send a word naming what the record is about`);
+    return refuseSearch('stopwords_only', `query "${query}" holds only common words a search ignores (${SEARCH_STOPWORDS.slice(0, 6).join(', ')}, …); send a word naming what the record is about`);
   }
+
+  if (!parsed.success) {
+    switch (field) {
+      case 'type':
+        if (['prompt', 'response', 'prompts', 'responses', 'prompt_batches'].includes(String(raw.type))) {
+          return invalid(`type "${raw.type}" is now "card": a conversation's turns are searched as cards; send type card`);
+        }
+        return invalid(`type "${raw.type}" is not one of ${SEARCH_TYPES.join(', ')} or all`);
+      case 'mode': return invalid(`mode "${raw.mode}" is not one of auto, fts or semantic`);
+      case 'match': return invalid(`match "${raw.match}" is not all or any`);
+      case 'order': return invalid(`order "${raw.order}" is not relevance or time`);
+      case 'limit': return invalid(`limit ${raw.limit} is outside 1–${SEARCH_MAX_LIMIT}; send a limit in that range`);
+      case 'since': case 'until': return invalid('since and until are non-negative epoch seconds');
+      default: return invalid(`${String(field)} must be a string`);
+    }
+  }
+  const options = parsed.data;
   const words = kept.slice(0, SEARCH_MAX_TERMS);
-  const types = typesOf(options.type);
-  const mode = (options.mode ?? 'auto') as SearchRequest['mode'];
-  if (!MODES.includes(mode)) throw invalid(`mode "${options.mode}" is not one of auto, fts or semantic`);
+  const types = options.type === undefined || options.type === 'all' ? [...SEARCH_TYPES] : [options.type];
+  const mode = options.mode ?? 'auto';
   const sections = reach === 'project' && options.order !== 'time'
     && (!options.status || SEARCH_CURRENT_STATUSES.plan.some(status => status === options.status));
   const match = options.match ?? (sections && mode !== 'fts' ? 'any' : 'all');
-  if (match !== 'all' && match !== 'any') throw invalid(`match "${match}" is not all or any`);
   const order = options.order ?? 'relevance';
-  if (order !== 'relevance' && order !== 'time') throw invalid(`order "${order}" is not relevance or time`);
   const limit = options.limit ?? SEARCH_API_LIMIT;
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_MAX_LIMIT) throw invalid(`limit ${limit} is outside 1–${SEARCH_MAX_LIMIT}; send a limit in that range`);
-  for (const value of [options.since, options.until]) {
-    if (value !== undefined && (!Number.isFinite(value) || value < 0)) throw invalid('since and until are non-negative epoch seconds');
-  }
-  if (options.since !== undefined && options.until !== undefined && options.since > options.until) throw invalid('since must not exceed until');
+  if (options.since !== undefined && options.until !== undefined && options.since > options.until) return invalid('since must not exceed until');
   if (order === 'time') {
     const [only, ...others] = types;
-    if (only === undefined || others.length > 0) throw invalid('order=time lists the matches of one type; name it with type (spore, plan or card)');
-    if (only === 'session') throw invalid('order=time does not apply to sessions, whose time moves when their transcript is read; use type spore, plan or card');
-    if (mode === 'semantic') throw invalid('order=time lists word matches; send mode auto or fts');
+    if (only === undefined || others.length > 0) return invalid('order=time lists the matches of one type; name it with type (spore, plan or card)');
+    if (only === 'session') return invalid('order=time does not apply to sessions, whose time moves when their transcript is read; use type spore, plan or card');
+    if (mode === 'semantic') return invalid('order=time lists word matches; send mode auto or fts');
   }
   const filters: SearchFilters = {};
   for (const key of ['status', 'session_id', 'observation_type', 'agent', 'branch', 'release_state', 'release_confidence'] as const) {
-    if (options[key] !== undefined && options[key] !== '') filters[key] = options[key];
+    const value = options[key];
+    if (value !== undefined && label(value) !== '') filters[key] = label(value);
   }
   if (options.since !== undefined) filters.since = options.since;
   if (options.until !== undefined) filters.until = options.until;
   const terms = kept.map(phrase);
   return {
-    sourceTerms: terms, terms, words: words.map((word) => word.toLowerCase()), types, mode, match, sections, order, limit, filters,
+    query, explicitMatchAll: options.match === 'all', sourceTerms: terms, terms, words, types, mode, match, sections, order, limit, filters,
     ...(kept.length > words.length ? { wordTruncation: { actual: kept.length, searched: words.length } } : {}),
     cursor: options.cursor === undefined || options.cursor === '' ? null : options.cursor, window: SEARCH_WINDOW,
   };
-}
-
-function typesOf(value: string | undefined): SearchType[] {
-  if (value === undefined || value === '' || value === 'all') return [...SEARCH_TYPES];
-  if ((SEARCH_TYPES as readonly string[]).includes(value)) return [value as SearchType];
-  if (value === 'prompt' || value === 'response' || value === 'prompts' || value === 'responses' || value === 'prompt_batches') {
-    throw invalid(`type "${value}" is now "card": a conversation's turns are searched as cards; send type card`);
-  }
-  throw invalid(`type "${value}" is not one of ${SEARCH_TYPES.join(', ')} or all`);
 }
 
 /** The document kinds a request reads, each with the facets that bound its window; a kind no filter can match is left out. */
@@ -188,18 +181,18 @@ export function encodeCursor(cursor: SearchCursor): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-const foreign = () => new SearchRefused('cursor_foreign', 'cursor is not one this search returned: send the nextCursor of the previous page of the same search, or none for the first page');
+const foreign = () => refuseSearch('cursor_foreign', 'cursor is not one this search returned: send the nextCursor of the previous page of the same search, or none for the first page');
 
-export function decodeCursor(value: string, binding: string): SearchCursor {
-  if (value.length > CURSOR_MAX_CHARS || !/^[A-Za-z0-9_-]+$/.test(value)) throw foreign();
+export function decodeCursor(value: string, binding: string): SearchCursor | SearchRefusal {
+  if (value.length > CURSOR_MAX_CHARS || !/^[A-Za-z0-9_-]+$/.test(value)) return foreign();
   let parsed: unknown;
   try {
     const bytes = Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
     parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch { throw foreign(); }
+  } catch { return foreign(); }
   const c = parsed as Record<string, unknown>;
-  if (typeof c !== 'object' || c === null || c.b !== binding) throw foreign();
-  if (c.q !== undefined && (!Array.isArray(c.q) || c.q.length > SEARCH_MAX_TERMS || !c.q.every((term) => typeof term === 'string'))) throw foreign();
+  if (typeof c !== 'object' || c === null || c.b !== binding) return foreign();
+  if (c.q !== undefined && (!Array.isArray(c.q) || c.q.length > SEARCH_MAX_TERMS || !c.q.every((term) => typeof term === 'string'))) return foreign();
   const selected = c.q === undefined ? {} : { q: c.q as string[] };
   const ids = (value: unknown) => Array.isArray(value) && value.every((id) => Number.isSafeInteger(id));
   if (c.o === 't' && Number.isSafeInteger(c.a) && (c.k === undefined || Number.isSafeInteger(c.k))) {
@@ -213,5 +206,5 @@ export function decodeCursor(value: string, binding: string): SearchCursor {
   if (c.o === 'w' && typeof c.s === 'string' && Number.isSafeInteger(c.r) && Number.isSafeInteger(c.n)) {
     return { o: 'w', b: binding, s: c.s, r: c.r as number, n: c.n as number, ...selected };
   }
-  throw foreign();
+  return foreign();
 }

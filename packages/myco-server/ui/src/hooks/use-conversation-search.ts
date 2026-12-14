@@ -1,8 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import type { SearchAnswer, SearchResult, SearchTurn } from '@goondocks/myco-shared/search-types';
-import { fetchJson } from '../lib/api';
-import { SEARCH_MIN_CHARS, searchPath } from './use-search';
-import { live } from '../lib/live';
+import type { SearchResult, SearchTurn } from '@goondocks/myco-shared/search-types';
+import { SEARCH_MIN_CHARS, searchPages } from './use-search';
 
 export interface ConversationHit {
   /** The turn's own id, unique among the hits, or the record's when no turn holds it. */
@@ -24,17 +22,9 @@ const asHit = (result: SearchResult): ConversationHit => ({
 /** The turn cards of one session a query matches, oldest first, each turn once. */
 export function useConversationSearch(projectId: string, sessionId: string, query: string) {
   const enabled = query.length >= SEARCH_MIN_CHARS;
-  const read = useInfiniteQuery({
-    queryKey: ['conversation-search', projectId, sessionId, query],
-    initialPageParam: null as string | null,
-    enabled,
-    queryFn: ({ pageParam, signal }) => fetchJson<SearchAnswer>(
-      searchPath({ projectId }, { query, type: 'card', since: '', observationType: '', sessionId, mode: 'fts', order: 'time', ...(pageParam === null ? {} : { cursor: pageParam }) }),
-      signal,
-    ),
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
-    ...live('still'),
-  });
+  const read = useInfiniteQuery(searchPages({ projectId }, {
+    query, type: 'card', since: '', observationType: '', sessionId, order: 'time',
+  }, 'conversation-search', enabled));
   const hits = [...new Map((read.data?.pages.flatMap((page) => page.hits) ?? []).map(asHit).map((hit) => [hit.key, hit])).values()];
   return {
     hits,

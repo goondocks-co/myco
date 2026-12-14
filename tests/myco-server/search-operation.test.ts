@@ -2,14 +2,12 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { NONE_CARD } from '@myco-server-worker/core/turn-cards.js';
 import { renderCard } from '@goondocks/myco-shared/turn-card';
 import { SEARCH_MAX_TERMS, SEARCH_QUERY_MAX_CHARS } from '@goondocks/myco-shared/search-types';
-import { SearchRefused } from '@myco-server-worker/core/search-query.js';
 import { searchFixture, type SearchFixture } from './helpers/search-fixture.js';
 
 const opened: SearchFixture[] = [];
 afterEach(() => { for (const f of opened.splice(0)) f.sqlite.close(); });
 const fixture = () => { const f = searchFixture(); opened.push(f); return f; };
 const ids = (answer: { hits: { id: string }[] }) => answer.hits.map((hit) => hit.id);
-const refusal = async (promise: Promise<unknown>) => { try { await promise; } catch (error) { if (error instanceof SearchRefused) return { code: error.code, message: error.message }; throw error; } return null; };
 
 describe('a word search', () => {
   it('finds every kind with its retrieve hint, keeps another Project out, and never counts its matches', async () => {
@@ -104,19 +102,18 @@ describe('a word search', () => {
 
   it('refuses what it cannot search, naming what to send instead', async () => {
     const f = fixture();
-    expect(await refusal(f.search('the of and', { mode: 'fts' }))).toMatchObject({ code: 'stopwords_only' });
+    expect(await f.outcome('the of and', { mode: 'fts' })).toMatchObject({ code: 'stopwords_only' });
     f.spore('long-question', 'cobalt');
     const question = `${'Cobalt cobalt '.repeat(SEARCH_MAX_TERMS)}missing`;
     expect(await f.search(question, { mode: 'fts' })).toMatchObject({ hits: [] });
     expect(ids(await f.search(question, { mode: 'auto' }))).toEqual(['long-question']);
     expect((await f.search('COBALT cobalt', { mode: 'fts' })).wordTruncation).toBeUndefined();
     expect((await f.search('cobalt missing', { mode: 'fts' })).hits).toEqual([]);
-    const tooLong = await refusal(f.search('a'.repeat(SEARCH_QUERY_MAX_CHARS + 1), { mode: 'semantic' }));
-    expect(tooLong?.message).toContain(`query has ${SEARCH_QUERY_MAX_CHARS + 1} characters; limit ${SEARCH_QUERY_MAX_CHARS}`);
-    expect(tooLong?.message).toContain('Next call: myco_search');
-    expect((await refusal(f.search('cobalt', { type: 'prompt' })))?.message).toContain('send type card');
-    expect((await refusal(f.search('cobalt', { mode: 'fts', cursor: 'not-a-cursor' })))?.code).toBe('cursor_foreign');
-    expect((await refusal(f.search('cobalt', { order: 'time', type: 'session' })))?.message).toContain('use type spore, plan or card');
+    const tooLong = await f.outcome('a'.repeat(SEARCH_QUERY_MAX_CHARS + 1), { mode: 'semantic' });
+    expect(tooLong).toMatchObject({ message: expect.stringContaining(`query has ${SEARCH_QUERY_MAX_CHARS + 1} characters; limit ${SEARCH_QUERY_MAX_CHARS}. Next call: myco_search`) });
+    expect(await f.outcome('cobalt', { type: 'prompt' })).toMatchObject({ message: expect.stringContaining('send type card') });
+    expect(await f.outcome('cobalt', { mode: 'fts', cursor: 'not-a-cursor' })).toMatchObject({ code: 'cursor_foreign' });
+    expect(await f.outcome('cobalt', { order: 'time', type: 'session' })).toMatchObject({ message: expect.stringContaining('use type spore, plan or card') });
   });
 
   it('names the next call when match-all finds nothing for several searched words', async () => {

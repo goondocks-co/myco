@@ -1,3 +1,4 @@
+import type { SearchAnswer } from '@goondocks/myco-shared/search-types';
 import { expect } from 'bun:test';
 import { type ParityScenario, type ParityTarget } from '../harness.ts';
 import { switchVector } from '../embedding-switch/vectors.ts';
@@ -58,8 +59,7 @@ export const embeddingSwitch: ParityScenario = {
 
       const step = () => embeddingPass(target);
       const meaning = async () => {
-        const res = await fetch(`${target.url}/api/projects/${projectId}/search?${new URLSearchParams({ q: 'architecture', mode: 'semantic', limit: '10' })}`, { headers: target.ownerHeaders() });
-        const answer = await res.json() as { provider_unavailable: boolean; hits: Array<{ id: string }> };
+        const { body: answer } = await readOwner<SearchAnswer>(target, `/api/projects/${projectId}/search?${new URLSearchParams({ q: 'architecture', mode: 'semantic', limit: '10' })}`);
         return { unavailable: answer.provider_unavailable, ids: answer.hits.map((r) => r.id).sort() };
       };
       const storedModel = async () => (await readOwner(target, '/api/settings')).body.leaves.find((row: any) => row.leaf === 'embedding.model').value;

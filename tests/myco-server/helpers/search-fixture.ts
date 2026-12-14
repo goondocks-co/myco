@@ -1,10 +1,25 @@
-import type { SearchOptions } from '@goondocks/myco-shared/search-types';
+import { isRefusal } from '@goondocks/myco-shared/contract';
+import type { SearchOptions, SearchRefusal } from '@goondocks/myco-shared/search-types';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { searchAcross, searchDeployment } from '@myco-server-worker/core/search.js';
+import { searchRequest } from '@myco-server-worker/core/search-query.js';
+import type { ProjectSet, ReadScope } from '@myco-server-worker/read/scope.js';
+import { searchAcross as across, searchDeployment as project } from '@myco-server-worker/core/search.js';
 import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 import { searchBlobsDue } from '@myco-server-worker/db/search/blob-index.js';
 import { registerBlob } from './d1.js';
 import { sqliteEnv } from './fixtures.js';
+
+function admitted<T extends object>(result: T | SearchRefusal) {
+  if (isRefusal(result)) throw new Error(result.message);
+  return result;
+}
+export async function projectOutcome(env: ServerEnv, scope: ReadScope, options: SearchOptions, reader: string, now?: number) {
+  const request = searchRequest(options);
+  return isRefusal(request) ? request : project(env, scope, request, reader, now);
+}
+export const searchDeployment = (...args: Parameters<typeof projectOutcome>) => projectOutcome(...args).then(admitted);
+export const searchAcross = (env: ServerEnv, set: ProjectSet, options: SearchOptions, reader: string, now?: number) =>
+  across(env, set, admitted(searchRequest(options, 'across')), reader, now).then(admitted);
 
 type Row = Record<string, string | number | null>;
 
@@ -54,11 +69,10 @@ export function searchFixture(projects: readonly string[] = ['search-a', 'search
   const index = async (now = Date.now(), limit = 50) => {
     for (let pass = 0; pass < limit && await searchBlobsDue(f.db, now); pass += 1) await reconcileSearchIndex(f.db, f.bucket, now);
   };
-  const search = (query: string, options: Omit<SearchOptions, 'query'> = {}, reader = 'member:test', project = projects[0]!) =>
-    searchDeployment(f.serverEnv, { projectId: project }, { query, ...options }, reader);
-  const across = (query: string, options: Omit<SearchOptions, 'query'> = {}, named: readonly string[] | null = null, reader = 'member:test') =>
-    searchAcross(f.serverEnv, named === null ? { all: true } : { all: false, projectIds: named }, { query, ...options }, reader);
-  return { ...f, insert, session, spore, card, plan, blob, spilledPlan, prove, index, search, across };
+  const outcome = (query: string, options: Omit<SearchOptions, 'query'> = {}, reader = 'member:test', project = projects[0]!) =>
+    projectOutcome(f.serverEnv, { projectId: project }, { query, ...options }, reader);
+  const search = (...args: Parameters<typeof outcome>) => outcome(...args).then(admitted);
+  return { ...f, outcome, insert, session, spore, card, plan, blob, spilledPlan, prove, index, search };
 }
 
 export type SearchFixture = ReturnType<typeof searchFixture>;

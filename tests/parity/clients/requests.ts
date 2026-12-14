@@ -1,3 +1,4 @@
+import { servedAnswer } from '../../helpers/served-answer.ts';
 import { expect } from 'bun:test';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
@@ -12,7 +13,8 @@ const json = { 'content-type': 'application/json' };
 
 export async function owner<T = any>(target: RouteTarget, path: string, init: RequestInit = {}): Promise<{ status: number; body: T }> {
   const response = await fetch(`${target.url}${path}`, { ...init, headers: { ...target.ownerHeaders(), origin: target.url, ...json, ...(init.headers ?? {}) } });
-  const text = await response.text(); return { status: response.status, body: text === '' ? null : JSON.parse(text) };
+  const text = await response.text(), body = text === '' ? null : JSON.parse(text);
+  return { status: response.status, body: response.ok ? servedAnswer({ path, method: init.method }, body) : body };
 }
 /** Sends as a member's client does: a 429 with a bounded `Retry-After` (at most 60 s) is waited out and sent once more. */
 export async function paced(send: () => Promise<Response>): Promise<Response> {
@@ -32,9 +34,10 @@ async function postJson<T>(target: RouteTarget, path: string, body: unknown, hea
 }
 async function toolCall<T>(headers: Record<string, string>, target: RouteTarget, name: string, args: Record<string, unknown>, projectId: string, refused: boolean | 'as answered' = false): Promise<T> {
   const body = await postJson<{ error?: unknown; result?: { isError?: boolean; structuredContent?: { result: T } } }>(target, '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { project: projectId, ...args } } }, headers);
-  const result = body.result!.structuredContent!.result; expect(body.error).toBeUndefined(); expect(body.result?.isError === true).toBe(refused === 'as answered' ? (result as { ok?: unknown } | null)?.ok === false : refused); return result;
+  const result = body.result!.structuredContent!.result; expect(body.error).toBeUndefined(); expect(body.result?.isError === true).toBe(refused === 'as answered' ? (result as { ok?: unknown } | null)?.ok === false : refused);
+  return body.result?.isError ? result : servedAnswer({ name, args }, result);
 }
-export const mcp = (target: RouteTarget, name: string, args: Record<string, unknown>, projectId = target.projectId): Promise<Record<string, unknown>> => toolCall(target.memberHeaders({ 'x-myco-project': projectId }), target, name, args, projectId);
+export const mcp = <T = Record<string, unknown>>(target: RouteTarget, name: string, args: Record<string, unknown>, projectId = target.projectId): Promise<T> => toolCall<T>(target.memberHeaders({ 'x-myco-project': projectId }), target, name, args, projectId);
 /** A member call the tool refuses: answered as a result flagged `isError`, whose result says why. */
 export const mcpRefusal = (target: RouteTarget, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => toolCall(target.memberHeaders({ 'x-myco-project': target.projectId }), target, name, args, target.projectId, true);
 export const runTool = <T = Record<string, unknown>>(target: RouteTarget, run: ClaimedRun, name: string, input: Record<string, unknown>) => toolCall<T>(memberHeadersFor(run.runToken, target.projectId), target, name, input, target.projectId, 'as answered');

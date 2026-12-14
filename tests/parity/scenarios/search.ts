@@ -56,7 +56,7 @@ export const search: ParityScenario = {
     const longQuestion = `${Array.from({ length: SEARCH_MAX_TERMS }, (_, i) => `${word}${i}`).join(' ')} unmatched`;
     expect(await searchFor(longQuestion, { mode: 'fts', type: 'spore' })).toMatchObject({ hits: [], wordTruncation: { actual: SEARCH_MAX_TERMS + 1, searched: SEARCH_MAX_TERMS } });
     expect(indexed.hits.map((r) => r.type).sort()).toEqual(['card', 'plan', 'session', 'spore']);
-    expect({ ...await mcp(target, 'myco_search', { query: word, limit: 20 }) as unknown as SearchAnswer, asOf: 0 }).toEqual({ ...indexed, asOf: 0 });
+    expect({ ...await mcp<SearchAnswer>(target, 'myco_search', { query: word, limit: 20 }), asOf: 0 }).toEqual({ ...indexed, asOf: 0 });
     expect((await searchFor(`${word} distantneedle`, { match: 'all' })).hits.map((r) => r.id).sort()).toEqual([prompt, plan].sort());
     expect((await searchFor(word, { type: 'card' })).hits.map((r) => [r.type, r.id])).toEqual([['card', prompt]]);
     expect((await searchFor('titleword distantneedle', { match: 'all' })).hits.map((r) => r.id)).toEqual([plan]);
@@ -69,7 +69,7 @@ export const search: ParityScenario = {
       title: 'Storage guide / Repair', preview: 'Drain the amberqueue before restart.',
       retrieve: { tool: 'myco_plans', input: { op: 'get', id: guide } },
     });
-    const tool = await mcp(target, 'myco_search', { query: question, limit: 20 }) as unknown as SearchAnswer;
+    const tool = await mcp<SearchAnswer>(target, 'myco_search', { query: question, limit: 20 });
     expect(tool.hits).toEqual(ranked.hits);
     const paged = `pagedword${stamp}`;
     const old = await saveSpore(target, `${paged} repair windows service absolute path`);
@@ -88,15 +88,13 @@ export const search: ParityScenario = {
     expect((await fetch(`${base}?q=${word}&type=canopy`, { headers: target.ownerHeaders() })).status).toBe(400);
     const foreign = `proj_foreign_${stamp}`;
     expect((await createProject(target, foreign, 'Foreign')).status).toBe(201);
-    const foreignRes = await fetch(`${target.url}/api/projects/${foreign}/search?q=${word}`, { headers: target.ownerHeaders() });
-    expect((await foreignRes.json() as SearchAnswer).hits).toEqual([]);
+    expect((await owner<SearchAnswer>(target, `/api/projects/${foreign}/search?q=${word}`)).body.hits).toEqual([]);
 
     // Across Projects: the same ranking over the whole set, words only.
     const across = async (query: string, projects: string[] = [], extra: Record<string, string> = {}) => {
       const params = new URLSearchParams({ q: query, limit: '20', ...extra });
       for (const project of projects) params.append('project', project);
-      const res = await fetch(`${target.url}/api/search?${params}`, { headers: target.ownerHeaders() });
-      return { status: res.status, body: await res.json() as SearchAcrossAnswer };
+      return owner<SearchAcrossAnswer>(target, `/api/search?${params}`);
     };
     const found = (answer: SearchAcrossAnswer) => answer.hits.map((r) => `${r.projectId}/${r.type}/${r.id}`).sort();
     const archived = await saveSpore(target, `${word} archived`, foreign);
