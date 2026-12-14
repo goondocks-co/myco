@@ -109,12 +109,17 @@ it('refuses unapproved personal roots, non-prose files, private names, hard link
 it('refuses secrets under a prose name, a declared root that is not the working directory, and temporary roots that are or lead to home', async () => {
   for (const file of ['id_rsa.txt', 'id_ed25519.md', '.netrc.txt', 'pgpass.txt', 'passwd.txt', 'creds.md']) write(path.join(root, file), 'PRIVATE');
   for (const [file, text] of [['deploy.txt', PRIVATE_BLOCK], ['aws.txt', AWS_KEY_ID], ['notes.md', LABELED_PASSWORD],
-    ['ci.md', GITHUB_PAT], ['billing.md', STRIPE_LIVE]] as const) write(path.join(root, file), text);
-  const named = 'Read id_rsa.txt id_ed25519.md .netrc.txt pgpass.txt passwd.txt creds.md deploy.txt aws.txt notes.md ci.md billing.md.';
+    ['hint.md', 'aws_secret_access_key'], ['ci.md', GITHUB_PAT], ['billing.md', STRIPE_LIVE]] as const) write(path.join(root, file), text);
+  const named = 'Read id_rsa.txt id_ed25519.md .netrc.txt pgpass.txt passwd.txt creds.md deploy.txt aws.txt notes.md hint.md ci.md billing.md.';
   expect(await ask(named)).toBe(named);
-  write(path.join(root, 'plan.md'), 'The plan mentions a password policy in prose.');
-  expect(await ask('Read plan.md.')).toContain('password policy');
+  for (const line of ['The plan mentions a password policy in prose.', 'Asia-Pacific', 'Asian-American',
+    'sk-learn-pipelines', 'hf_sandbox_exec', '## Basic Overview', 'CACHE_KEY="users:v1:all"']) {
+    write(path.join(root, 'plan.md'), line);
+    expect(await ask('Read plan.md.')).toContain(line);
+  }
 
+  write(path.join(root, 'plan.md'), 'const x = cond ? "API_KEY" : "fallback_header";');
+  expect(await ask('Read plan.md.')).toBe('Read plan.md.');
   write(path.join(home, 'Documents', 'notes.md'), 'PRIVATE');
   const elsewhere = 'Read notes.md.';
   const documents = path.join(home, 'Documents');

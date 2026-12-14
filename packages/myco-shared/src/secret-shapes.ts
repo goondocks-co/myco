@@ -21,135 +21,224 @@ const BASE64URL = '[A-Za-z0-9_-]';
 const SLACK = '[A-Za-z0-9-]';
 const BASE64 = '[A-Za-z0-9+/]';
 const TOKEN_FLOOR = 40;
-type KeyOptions = { retainBody?: boolean; tail?: string; reject?: RegExp };
+const DOTTED = '(?:\\.[A-Za-z0-9_-]+){0,2}';
+const HEX = '[a-f0-9]';
+const AWS_BODY = '[A-Z0-9]';
+const AWS_LENGTH = 16;
+const AWS_FILE = AWS_BODY + '{' + AWS_LENGTH + '}\\b';
+const GH_FILE = ALNUM + '{36,}';
+const SLACK_FILE = SLACK + '{10,}';
+type KeyOptions = { retainBody?: boolean; fixed?: boolean; tail?: string; reject?: RegExp; file?: string };
 const PREFIXES: readonly [prefix: string, body: string, floor: number, options?: KeyOptions][] = [
   ['sk_live_', ALNUM, 20], ['rk_live_', ALNUM, 20], ['sk_test_', ALNUM, 20], ['rk_test_', ALNUM, 20],
   ['whsec_', BASE64, 20, { retainBody: true, tail: '=*' }],
-  ['xoxa-', SLACK, 12], ['xoxb-', SLACK, 12], ['xoxo-', SLACK, 12],
-  ['xoxp-', SLACK, 12], ['xoxr-', SLACK, 12], ['xoxs-', SLACK, 12],
-  ['glpat-', BASE64URL, 16],
-  ['ghp_', ALNUM, 28], ['gho_', ALNUM, 28], ['ghs_', BASE64URL, 28, { tail: '(?:\\.[A-Za-z0-9_-]+){0,2}' }],
-  ['ghu_', ALNUM, 28], ['ghr_', ALNUM, 28], ['github_pat_', '[A-Za-z0-9_]', 32],
-  ['AKIA', '[A-Z0-9]', 12], ['ASIA', '[A-Z0-9]', 12], ['AIza', BASE64URL, 30],
-  ['sk-', BASE64URL, 24, { reject: /^[a-z_-]+$/ }], ['hf_', ALNUM, 28], ['npm_', ALNUM, 28, { retainBody: true }],
+  ...['xoxa-', 'xoxb-', 'xoxp-', 'xoxr-', 'xoxs-'].map((prefix): [string, string, number, KeyOptions] =>
+    [prefix, SLACK, 12, { file: SLACK_FILE }]),
+  ['xoxo-', SLACK, 12], ['xapp-', SLACK, 12], ['xoxe-', SLACK, 12],
+  ['xoxe.xoxb-', SLACK, 12], ['xoxe.xoxp-', SLACK, 12],
+  ['glpat-', BASE64URL, 16, { tail: DOTTED }],
+  ...['ghp_', 'gho_', 'ghu_', 'ghr_'].map((prefix): [string, string, number, KeyOptions] =>
+    [prefix, ALNUM, 28, { file: GH_FILE }]),
+  ['ghs_', BASE64URL, 28, { tail: DOTTED, file: GH_FILE }],
+  ['github_pat_', '[A-Za-z0-9_]', 32, { file: '[A-Za-z0-9_]{22,}' }],
+  ['AKIA', AWS_BODY, AWS_LENGTH, { fixed: true, file: AWS_FILE }], ['ASIA', AWS_BODY, AWS_LENGTH, { fixed: true }],
+  ['AIza', BASE64URL, 30, { file: BASE64URL + '{35}\\b' }],
+  ['ya29.', BASE64URL, 24, { tail: '(?:\\.[A-Za-z0-9_-]+)*' }], ['GOCSPX-', BASE64URL, 20],
+  ['sk-', BASE64URL, 24, { reject: /^[a-z_-]+$/, file: BASE64URL + '{20,}' }],
+  ['hf_', ALNUM, 28, { retainBody: true }], ['npm_', ALNUM, 28, { retainBody: true }],
+  ['xai-', ALNUM, 48], ['gsk_', ALNUM, 40], ['pypi-', BASE64URL, 80],
+  ['dop_v1_', HEX, 48], ['sbp_', HEX, 32],
+  ['SG.', BASE64URL, 20, { tail: '\\.[A-Za-z0-9_-]{40,}' }],
+  ['AGE-SECRET-KEY-1', '[023456789ACDEFGHJKLMNPQRSTUVWXYZ]', 52, { retainBody: true }],
   ...Object.values(MYCO_TOKENS).map(({ prefix }): [string, string, number] => [prefix, BASE64URL, TOKEN_FLOOR]),
 ];
 
 const PROSE_FLOOR = 8;
 const COMMAND_FLOOR = 6;
-function prefixed(context: 'capture' | 'prose' | 'file' | 'command'): RegExp {
+const PRIVATE_HEADER = /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----/gi;
+const PRIVATE_FOOTER = /-----END ([A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----/gi;
+const JWT_HEADER = /\beyJ[A-Za-z0-9_-]{10,}/g;
+const JWT_TAIL = /\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/y;
+
+function prefixed(context: 'capture' | 'prose' | 'command'): RegExp {
   const alternatives = PREFIXES.map(([prefix, body, floor, options]) => {
     if (context !== 'capture') {
       if (!options?.retainBody) body = BASE64URL;
       floor = context === 'command' && !options?.retainBody ? COMMAND_FLOOR : PROSE_FLOOR;
     }
-    return '(' + prefix + ')' + body + '{' + floor + ',}' + (options?.tail ?? '');
+    const count = options?.fixed && context === 'capture' ? floor : floor + ',';
+    return '(' + prefix.replaceAll('.', '\\.') + ')' + body + '{' + count + '}' + (options?.tail ?? '');
   });
-  return new RegExp('\\b(?:' + alternatives.join('|') + ')', context === 'file' ? 'i' : context === 'command' ? '' : 'g');
+  return new RegExp('\\b(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
 }
 const CAPTURE_KEY = prefixed('capture');
 const PROSE_KEY = prefixed('prose');
 const COMMAND_KEY = prefixed('command');
-const FILE_KEY = prefixed('file');
 
-/** Openings are refused even for a label alone or a partial credential assignment. */
-const FILE_HINT = /\baws_secret_access_key\b|\b(?:password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)\b["']?\s*[:=]\s*["']?[^\s"'<>{}$]{8,}/i;
+/** Prompt openings also refuse case-insensitive hints, including labels and incomplete values. */
+const FILE_HINT = new RegExp([
+  PRIVATE_HEADER.source, /\baws_secret_access_key\b/.source,
+  ...PREFIXES.flatMap(([prefix, , , options]) => options?.file ? ['\\b' + prefix + options.file] : []),
+  JWT_HEADER.source + '\\.eyJ[A-Za-z0-9_-]{10,}\\.',
+  /\b(?:password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)\b["']?\s*[:=]\s*["']?[^\s"'<>{}$]{8,}/.source,
+].join('|'), 'i');
 
-type Mark = (start: number, end: number, shape: string, keep?: number) => void;
+type Mark = (begin: number, end: number, shape: string, keep?: number) => void;
 
-/** A match covers the whole secret except group one, an optional introducer. */
+/** Group one, when present, is the introducer to retain. */
 const SHAPES = {
-  bearer: /(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi,
-  basic: /(Basic\s+)[A-Za-z0-9._~+/=-]+/gi,
+  bearer: /(Bearer(?:[ \t]+|%20))[A-Za-z0-9._~+/:=-]+/gi,
+  basic: /(Basic[ \t]+)[A-Za-z0-9+/=]+/gi,
   authToken: /(auth[_-]?token=)[A-Za-z0-9._~+/=-]+/gi,
   installation: new RegExp(btoa('x-access-token:') + '[A-Za-z0-9+/_=-]+', 'g'),
 };
 const RULES = Object.entries(SHAPES);
-const BEARER_FLOOR = 16;
+const PROSE_RULES = Object.entries({
+  ...SHAPES,
+  bearer: /(Bearer(?:\s+|%20))[A-Za-z0-9._~+/:=-]+/gi,
+  basic: /(Basic\s+)[A-Za-z0-9._~+/=-]+/gi,
+  http: /(\bhttps?:\/\/)[^\s/@:'"]+:[^\s/@'"]+(?=@)/gi,
+});
+const CREDENTIAL_FLOOR = 16;
+const LETTER = /[a-z]/i;
+const DIGIT = /\d/;
+const PRINTABLE = /^[\x20-\x7e]+$/;
+const BASIC_GROUP = 4;
+const VALUE_FLOOR = 8;
+const credentialLike = (value: string) => value.length >= CREDENTIAL_FLOOR && LETTER.test(value) && DIGIT.test(value);
+
 function credential(shape: string, value: string): boolean {
   if (shape === 'installation') return true;
-  if (shape !== 'basic') return value.length >= BEARER_FLOOR && /[a-z]/i.test(value) && /\d/.test(value);
-  try { return atob(value).includes(':'); }
-  catch (error) {
+  if (shape !== 'basic') return credentialLike(value);
+  if (value.length < VALUE_FLOOR || value.length % BASIC_GROUP !== 0) return false;
+  try {
+    const decoded = atob(value);
+    const colon = decoded.indexOf(':');
+    return colon >= 0 && colon < decoded.length - 1 && PRINTABLE.test(decoded);
+  } catch (error) {
     if (error instanceof Error && error.name === 'InvalidCharacterError') return false;
     throw error;
   }
 }
 
-const ENV_WORD = /(?:^|_)(?:(?:TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|PASSCODE|CREDENTIAL|AUTH|KEY)(?:_V?\d+)?|SECRET_KEY_BASE)$/;
-const ENV_VALUE = /(?:"([^"\r\n]*)"|'([^'\r\n]*)')(?!\w)|((?!\()[^\s"']+)/uy;
-const assignmentValue = (value: string) => /^.{8}/su.test(value) && !/[<>{}$\x60]/.test(value) && !/^\*+$/.test(value);
-const assignmentName = (name: string) => /^[A-Z_][A-Z0-9_]*$/.test(name) && ENV_WORD.test(name);
+const PASSWORDS = new Set(['PASSWORD', 'PASSWD', 'PASSPHRASE', 'PASSCODE', 'PASS', 'PWD']);
+const UNAMBIGUOUS = new Set(['TOKEN', 'SECRET', 'CREDENTIAL', 'CREDENTIALS', ...PASSWORDS]);
+const AMBIGUOUS = new Set(['KEY', 'AUTH']);
+const QUALIFIERS = new Set([
+  'API', 'SECRET', 'PRIVATE', 'ACCESS', 'SIGNING', 'ENCRYPTION', 'MASTER', 'LICENSE',
+  'CLIENT', 'SERVICE', 'DEPLOY', 'WEBHOOK', 'AUTH',
+]);
+const JOINED = new Set(['APIKEY', 'ACCESSKEY', 'PRIVATEKEY', 'SECRETKEY']);
+const SUFFIX = /^(?:V?\d+|B64|BASE64|PEM)$/;
+const UPPER_NAME = /^[A-Z_][A-Z0-9_]*$/;
+const SETTING_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+const PART_BREAK = /[_-]|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/;
+const SPACE = /\s/;
+const PLACEHOLDER = /[<>{}$\x60]|^\*+$/;
+const MIN_VALUE = new RegExp('^.{' + VALUE_FLOOR + '}', 'su');
+
+type ValueRule = 'password' | 'word' | 'credential';
+function settingRule(name: string): ValueRule | undefined {
+  if (!SETTING_NAME.test(name)) return;
+  const upper = UPPER_NAME.test(name);
+  const parts = upper ? name.split('_') : name.split(PART_BREAK).map(part => part.toUpperCase());
+  if (parts.includes('PUBLIC')) return;
+  if (SUFFIX.test(parts.at(-1)!) || parts.slice(-3).join('_') === 'SECRET_KEY_BASE') parts.pop();
+  const word = parts.pop()!;
+  if (PASSWORDS.has(word)) return upper ? 'password' : 'word';
+  const ambiguous = AMBIGUOUS.has(word);
+  if (!ambiguous && !UNAMBIGUOUS.has(word) && !JOINED.has(word)) return;
+  if (!upper || (ambiguous && !QUALIFIERS.has(parts.at(-1)!))) return 'credential';
+  return 'word';
+}
+
+function secretSetting(rule: ValueRule | undefined, value: string): boolean {
+  if (!rule || !MIN_VALUE.test(value) || PLACEHOLDER.test(value)) return false;
+  if (rule === 'password') return true;
+  return !SPACE.test(value) && (rule === 'word' || credentialLike(value));
+}
+
+const ENV_NAME = /\b([A-Z_][A-Z0-9_]*)=/g;
+const ENV_VALUE = /(?:"([^"\r\n]*)"|'([^'\r\n]*)')(?!\w)|((?!\()[^\s"';,)\]}]+)/uy;
+const LITERAL = /"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*)*"/y;
+const PRINTED_SETTING = new RegExp('[{,]\\s*(' + LITERAL.source + ')\\s*:\\s*(' + LITERAL.source + ')', 'g');
+
+function decode(literal: string): string {
+  return literal.includes('\\') ? JSON.parse(literal) : literal.slice(1, -1);
+}
 
 function assignments(text: string, mark: Mark): void {
-  const names = /\b([A-Z_][A-Z0-9_]*)=/g;
-  for (let name; (name = names.exec(text)) !== null;) {
-    if (!assignmentName(name[1]!)) continue;
-    ENV_VALUE.lastIndex = names.lastIndex;
+  for (let name; (name = ENV_NAME.exec(text)) !== null;) {
+    const rule = settingRule(name[1]!);
+    if (!rule) continue;
+    ENV_VALUE.lastIndex = ENV_NAME.lastIndex;
     const match = ENV_VALUE.exec(text);
     if (!match) continue;
     const value = match[1] ?? match[2] ?? match[3]!;
-    const start = names.lastIndex + (match[3] === undefined ? 1 : 0);
-    names.lastIndex = ENV_VALUE.lastIndex;
-    if (!assignmentValue(value)) continue;
-    mark(start, start + value.length, 'environment');
+    const begin = ENV_NAME.lastIndex + (match[3] === undefined ? 1 : 0);
+    ENV_NAME.lastIndex = ENV_VALUE.lastIndex;
+    if (secretSetting(rule, value)) mark(begin, begin + value.length, 'environment');
+  }
+  for (let pair; (pair = PRINTED_SETTING.exec(text)) !== null;) {
+    try {
+      if (secretSetting(settingRule(decode(pair[1]!)), decode(pair[2]!))) {
+        mark(PRINTED_SETTING.lastIndex - pair[2]!.length + 1, PRINTED_SETTING.lastIndex - 1, 'json');
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
   }
 }
 
 function privateKeys(text: string, mark: Mark): void {
-  const footer = /-----END ([A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----/gi;
-  const header = /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----/gi;
-  for (let match; (match = header.exec(text)) !== null;) {
-    footer.lastIndex = header.lastIndex;
+  for (let match; (match = PRIVATE_HEADER.exec(text)) !== null;) {
+    PRIVATE_FOOTER.lastIndex = PRIVATE_HEADER.lastIndex;
     const label = match[1]!.toUpperCase();
-    header.lastIndex = text.length;
-    for (let end; (end = footer.exec(text)) !== null;) {
-      if (end[1]!.toUpperCase() === label) { header.lastIndex = footer.lastIndex; break; }
+    PRIVATE_HEADER.lastIndex = text.length;
+    for (let end; (end = PRIVATE_FOOTER.exec(text)) !== null;) {
+      if (end[1]!.toUpperCase() === label) { PRIVATE_HEADER.lastIndex = PRIVATE_FOOTER.lastIndex; break; }
     }
-    mark(match.index, header.lastIndex, 'privateKey');
+    mark(match.index, PRIVATE_HEADER.lastIndex, 'privateKey');
   }
 }
 
 /** Each candidate consumes its entire first segment, including on a missing dot. */
 function webTokens(text: string, mark: Mark): void {
-  const header = /\beyJ[A-Za-z0-9_-]{10,}/gi;
-  const tail = /\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/iy;
-  for (let match; (match = header.exec(text)) !== null;) {
-    tail.lastIndex = header.lastIndex;
-    if (tail.test(text)) mark(match.index, tail.lastIndex, 'jwt');
+  for (let match; (match = JWT_HEADER.exec(text)) !== null;) {
+    JWT_TAIL.lastIndex = JWT_HEADER.lastIndex;
+    if (JWT_TAIL.test(text)) mark(match.index, JWT_TAIL.lastIndex, 'jwt');
   }
 }
 
+const AUTHORITY = /(?<=[A-Za-z0-9+.-]):\/\/([^\s/?#@:'",;<>()\[\]{}]*:[^\s/?#'",;<>()\[\]{}]+)/g;
 function urlPasswords(text: string, mark: Mark): void {
-  for (const match of text.matchAll(/(?<=[A-Za-z0-9+.-]):\/\/([^\s/?#@:'"]*:[^\s/?#"]+)/g)) {
+  for (let match; (match = AUTHORITY.exec(text)) !== null;) {
     const authority = match[1]!;
     const at = authority.lastIndexOf('@');
     if (at <= authority.indexOf(':') + 1) continue;
-    const start = match.index + match[0].length - authority.length;
-    mark(start, start + at, 'url');
+    const begin = AUTHORITY.lastIndex - authority.length;
+    mark(begin, begin + at, 'url');
   }
 }
 
-function detect(text: string, mark: Mark, context: 'capture' | 'prose'): void {
-  for (const match of text.matchAll(context === 'capture' ? CAPTURE_KEY : PROSE_KEY)) {
+function detect(text: string, mark: Mark, prose: boolean): void {
+  const keys = prose ? PROSE_KEY : CAPTURE_KEY;
+  for (let match; (match = keys.exec(text)) !== null;) {
     const [prefix, , , options] = PREFIXES[match.findIndex((value, index) => index > 0 && value !== undefined) - 1]!;
-    if (context === 'capture' && options?.reject?.test(match[0].slice(prefix.length))) continue;
-    mark(match.index, match.index + match[0].length, prefix, prefix.length);
+    if (!prose && options?.reject?.test(match[0].slice(prefix.length))) continue;
+    mark(match.index, keys.lastIndex, prefix, prefix.length);
   }
-  for (const [shape, pattern] of RULES) {
-    for (const match of text.matchAll(pattern)) {
+  for (const [shape, pattern] of prose ? PROSE_RULES : RULES) {
+    for (let match; (match = pattern.exec(text)) !== null;) {
       const lead = match[1]?.length ?? 0;
-      if (context === 'capture' && !credential(shape, match[0].slice(lead))) continue;
-      mark(match.index + lead, match.index + match[0].length, shape);
+      if (!prose && !credential(shape, match[0].slice(lead))) continue;
+      mark(match.index + lead, pattern.lastIndex, shape);
     }
   }
   privateKeys(text, mark);
   webTokens(text, mark);
   urlPasswords(text, mark);
   assignments(text, mark);
-  for (const { begin, raw, assigned } of strings(text)) {
-    if (assigned) mark(begin, begin + raw.length, 'json');
-  }
 }
 
 /** Map increasing decoded UTF-16 boundaries to the original spelling of a JSON string. */
@@ -165,72 +254,22 @@ function rawOffsets(raw: string) {
   };
 }
 
+
 const utf8 = new TextEncoder();
-type Span = { end: number; keep: number; exact: boolean };
-type Mask = { exact: readonly string[]; replacement?: string; exactReplacement?: string; keepPrefix?: boolean };
-
-type Spans = (Span | undefined)[];
-
-/** Index by start so overlapping shapes are coalesced in one forward pass. */
-function* ranges(spans: Spans) {
-  for (let begin = 0; begin < spans.length; begin++) {
-    const span = spans[begin];
-    if (!span) continue;
-    let { end, keep } = span;
-    for (let i = begin + 1; i < end; i++) {
-      const other = spans[i];
-      if (other) {
-        end = Math.max(end, other.end);
-        keep = Math.min(keep, i - begin);
-      }
-    }
-    yield { begin, end, keep, exact: span.exact };
-    begin = end - 1;
-  }
-}
-
-function maskValue(raw: string, text: string, mask: Mask, assigned = false): string {
-  const context = mask.replacement === undefined ? 'capture' : 'prose';
-  const spans: Spans = [];
-  const mark: Mark = (begin, end, shape, keep = 0) => {
-    const prior = spans[begin];
-    spans[begin] = {
-      end: Math.max(prior?.end ?? 0, end), keep: Math.min(prior?.keep ?? keep, keep),
-      exact: prior?.exact === true || shape === 'exact',
-    };
-  };
-  if (assigned) mark(0, text.length, 'json');
-  for (const value of mask.exact) {
-    if (!value) continue;
-    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) mark(at, at + value.length, 'exact');
-  }
-  // Exact values can end immediately before another key or overlap its prefix.
-  if (!assigned && spans.length) {
-    const parts: string[] = [];
-    let from = 0;
-    for (const { begin, end } of ranges(spans)) {
-      parts.push(text.slice(from, begin), '*'.repeat(end - begin));
-      from = end;
-    }
-    detect(parts.join('') + text.slice(from), mark, context);
-  }
-  if (!assigned) detect(text, mark, context);
-  if (!spans.length) return raw;
-  const offset = text === raw ? (at: number) => at : rawOffsets(raw);
-  const out: string[] = [];
-  let copied = 0;
-  for (const { begin, end, keep, exact } of ranges(spans)) {
-    const left = offset(begin + (mask.keepPrefix ? keep : 0));
-    const right = offset(end);
-    const replacement = exact ? mask.exactReplacement ?? mask.replacement : mask.replacement;
-    out.push(raw.slice(copied, left), replacement ?? '*'.repeat(utf8.encode(raw.slice(left, right)).length));
-    copied = right;
-  }
-  return out.join('') + raw.slice(copied);
-}
+type Span = { begin: number; end: number; keep: number; exact: boolean };
+type Mask = { exact: readonly string[]; replacement?: string; exactReplacement?: string; keepPrefix?: boolean; strict?: boolean };
+type Offset = (at: number) => number;
+type Emit = (begin: number, end: number, exact: boolean) => void;
+const LINE_CONTENT = /[^\r\n]+/g;
+const JSON_OPEN = /^\s*["[{]/;
+const STRING_VALUE = /\s*:\s*"/y;
+const MAX_JSON_DEPTH = 3;
+const MAX_PASSES = 3;
+const MIN_NAME = 3; // KEY, PWD
+const MIN_SHAPE = 7; // a://:b@
 
 function jsonLine(input: string): boolean {
-  if (!/^\s*["[{]/.test(input)) return false;
+  if (!JSON_OPEN.test(input)) return false;
   try { JSON.parse(input); return true; }
   catch (error) {
     if (error instanceof SyntaxError) return false;
@@ -238,46 +277,109 @@ function jsonLine(input: string): boolean {
   }
 }
 
-/** Each quoted string and its raw coordinates, including pairs inside printed configuration text. */
-function* strings(input: string) {
-  const literal = /"(?:[^"\\]|\\.)*"/y;
-  let end = 0;
-  let named = false;
-  while (end < input.length) {
-    const quote = input.indexOf('"', end);
-    if (quote < 0) break;
-    literal.lastIndex = quote;
-    const match = literal.exec(input);
-    if (!match) break;
-    const raw = match[0].slice(1, -1);
-    let text = raw;
-    if (raw.includes('\\')) {
-      try { text = JSON.parse(match[0]); }
-      catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-        named = false;
-        end = literal.lastIndex;
-        continue;
-      }
+/* Each pattern and exact value emits one ordered run. Merge only when a new run goes back. */
+function merge(earlier: Span[], later: Span[]): Span[] {
+  if (!earlier.length) return later;
+  const result: Span[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < earlier.length || j < later.length) {
+    const first = j === later.length || (i < earlier.length && earlier[i]!.begin <= later[j]!.begin);
+    result.push(first ? earlier[i++]! : later[j++]!);
+  }
+  return result;
+}
+
+/** Merge overlaps before translating increasing boundaries through any enclosing strings. */
+function flat(text: string, mask: Mask, assigned: boolean, emit: Emit): void {
+  let ordered: Span[] = [];
+  let run: Span[] = [];
+  const mark: Mark = (begin, end, shape, keep = 0) => {
+    if (run.length && run[run.length - 1]!.begin > begin) {
+      ordered = merge(ordered, run);
+      run = [];
     }
-    const assigned = named && /^\s*:\s*$/.test(input.slice(end, quote)) && assignmentValue(text);
-    yield { begin: quote + 1, raw, text, assigned };
-    named = assignmentName(text);
-    end = literal.lastIndex;
+    run.push({ begin, end, keep, exact: shape === 'exact' });
+  };
+  if (assigned) mark(0, text.length, 'json');
+  for (const value of mask.exact) {
+    if (!value) continue;
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) mark(at, at + value.length, 'exact');
+  }
+  if (!assigned) detect(text, mark, mask.replacement !== undefined && !mask.strict);
+  const spans = merge(ordered, run);
+  for (let i = 0; i < spans.length; i++) {
+    const { begin, exact } = spans[i]!;
+    let { end, keep } = spans[i]!;
+    while (i + 1 < spans.length && spans[i + 1]!.begin < end) {
+      const next = spans[++i]!;
+      end = Math.max(end, next.end);
+      keep = Math.min(keep, next.begin - begin);
+    }
+    const left = begin + (mask.keepPrefix ? keep : 0);
+    if (mask.replacement !== undefined) {
+      emit(left, end, exact);
+      continue;
+    }
+    // Preserve line boundaries even when a setting or an exact value overlaps a private key.
+    const value = text.slice(left, end);
+    for (let line; (line = LINE_CONTENT.exec(value)) !== null;) {
+      emit(left + line.index, left + LINE_CONTENT.lastIndex, exact);
+    }
   }
 }
 
-/** Valid JSON is scanned string by string. Delimiters and unmasked escapes retain their original spelling. */
-export function maskSecretShapes(input: string, mask: Mask): string {
-  if (!jsonLine(input)) return maskValue(input, input, mask);
+/** Recurse on decoded JSON strings through three layers, then use flat detection at the depth bound. */
+function scan(text: string, mask: Mask, min: number, depth: number, assigned: boolean, emit: Emit): void {
+  if (text.length < min) return;
+  if (depth >= MAX_JSON_DEPTH || !jsonLine(text)) return flat(text, mask, assigned, emit);
+  let cursor = 0;
+  let rule: ValueRule | undefined;
+  while (cursor < text.length) {
+    const quote = text.indexOf('"', cursor);
+    if (quote < 0) break;
+    LITERAL.lastIndex = quote;
+    if (!LITERAL.test(text)) throw new SyntaxError('Invalid string in parsed JSON');
+    cursor = LITERAL.lastIndex;
+    const begin = quote + 1;
+    STRING_VALUE.lastIndex = cursor;
+    const isKey = cursor - begin - 1 >= MIN_NAME && STRING_VALUE.test(text);
+    if (cursor - begin - 1 < min && !isKey) {
+      rule = undefined;
+      continue;
+    }
+    const value = decode(text.slice(quote, cursor));
+    const secret = assigned || secretSetting(rule, value);
+    rule = isKey ? settingRule(value) : undefined;
+    if (value.length < min) continue;
+    const offset: Offset = value.length === cursor - begin - 1 ? identity : rawOffsets(text.slice(begin, cursor - 1));
+    scan(value, mask, min, depth + 1, secret, (left, right, exact) => emit(begin + offset(left), begin + offset(right), exact));
+  }
+}
+
+const identity: Offset = at => at;
+
+function replaceSpans(input: string, mask: Mask, min: number): string {
   const out: string[] = [];
   let copied = 0;
-  for (const { begin, raw, text, assigned } of strings(input)) {
-    const value = maskValue(raw, text, mask, assigned);
-    out.push(input.slice(copied, begin), value);
-    copied = begin + raw.length;
+  scan(input, mask, min, 0, false, (left, right, exact) => {
+    const replacement = exact ? mask.exactReplacement ?? mask.replacement : mask.replacement;
+    out.push(input.slice(copied, left), replacement ?? '*'.repeat(utf8.encode(input.slice(left, right)).length));
+    copied = right;
+  });
+  return copied ? out.join('') + input.slice(copied) : input;
+}
+
+/** A masked neighbour can expose another word boundary. Only capture repeats, at most three passes. */
+export function maskSecretShapes(input: string, mask: Mask): string {
+  const min = mask.exact.reduce((n, value) => value ? Math.min(n, value.length) : n, MIN_SHAPE);
+  const limit = mask.replacement === undefined ? MAX_PASSES : 1;
+  for (let pass = 0; pass < limit; pass++) {
+    const masked = replaceSpans(input, mask, min);
+    if (masked === input) break;
+    input = masked;
   }
-  return out.join('') + input.slice(copied);
+  return input;
 }
 
 /** One ASCII byte per original UTF-8 byte, including the full spelling of every escape in a match. */
@@ -287,5 +389,5 @@ export function maskCapturedSecrets(input: string, exact: readonly string[] = []
 
 export function holdsSecret(text: string, context: 'file' | 'command'): boolean {
   if (context === 'command') return COMMAND_KEY.test(text);
-  return FILE_HINT.test(text) || FILE_KEY.test(text) || maskCapturedSecrets(text) !== text;
+  return FILE_HINT.test(text) || maskCapturedSecrets(text) !== text;
 }

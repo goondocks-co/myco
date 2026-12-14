@@ -17,19 +17,26 @@ export const BARE_JWT = ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', 'eyJzdWIiOiIxMj
 export const BASE64_SECRET = 'c3VwZXItc2VjcmV0LXZhbHVlLTQyCg==';
 export const UUID_KEY = '550e8400-e29b-41d4-a716-446655440000';
 
-export const PRIVATE_BLOCK = ['-----BEGIN OPENSSH PRIVATE KEY-----', BASE64_SECRET, '-----END OPENSSH PRIVATE KEY-----'].join('\n');
+const marker = (edge: string) => ['-----' + edge, 'OPENSSH', 'PRIVATE KEY-----'].join(' ');
+export const PRIVATE_BLOCK = [marker('BEGIN'), BASE64_SECRET, marker('END')].join('\n');
+export const SETTINGS_VALUE = UUID_KEY.replaceAll('-', '');
+export const BASIC_PAIR = btoa('reader:' + UUID_KEY);
+export const SHORT_PAYLOAD = BARE_JWT.replace(BARE_JWT.split('.')[1]!, btoa('{"id":1}').replace('=', ''));
 export const CAPTURE_EXACT = ['café', '🙂', '"', '\\', 'end'].join('/');
 export const CAPTURE_KEYS = [
   STRIPE_LIVE, OPENAI_KEY, GITHUB_PAT, SLACK_BOT, GITLAB_PAT, AWS_KEY_ID, BARE_JWT,
+  ...['xapp-', 'xoxe-', 'xoxe.xoxp-', 'xoxe.xoxb-', 'ya29.', 'GOCSPX-', 'gsk_', 'xai-', 'dop_v1_', 'sbp_', 'pypi-']
+    .map(prefix => prefix + SETTINGS_VALUE.repeat(3)),
+  ['SG', SETTINGS_VALUE.slice(0, 22), SETTINGS_VALUE.repeat(2).slice(0, 43)].join('.'),
+  ['AGE', 'SECRET', 'KEY', '1' + 'Q'.repeat(58)].join('-'), GITLAB_PAT + '.01.test1234', SHORT_PAYLOAD,
   ...Object.values(MYCO_TOKENS).map(kind => kind.format(UUID_KEY.repeat(2).slice(0, 43))),
   ...['ghu', 'ghr', 'hf', 'npm', 'whsec'].map(prefix => [prefix, UUID_KEY.replaceAll('-', '')].join('_')),
 ];
 export const CAPTURE_VALUES = [
   ['SECRET_WRAP_KEY=', BASE64_SECRET], ['AWS_SECRET_ACCESS_KEY=', AWS_SECRET],
-  ['Bearer ', UUID_KEY], ['Basic ', btoa('reader:' + UUID_KEY)], ['auth_token=', UUID_KEY],
+  ['Bearer ', UUID_KEY], ['Basic ', BASIC_PAIR, '.'], ['Bearer%20', UUID_KEY], ['Bearer ', 'api:' + UUID_KEY], ['auth_token=', UUID_KEY],
   ['postgres://', 'reader:' + UUID_KEY, '@host.invalid/db'],
 ] as const;
-export const SETTINGS_VALUE = UUID_KEY.replaceAll('-', '');
 export const SETTINGS_LINE = JSON.stringify({ OPENAI_API_KEY: SETTINGS_VALUE });
 export const LABELED_PASSWORD = ['password', 'hunter2hunter2'].join(': ');
 
@@ -95,7 +102,7 @@ export const CORPUS: readonly Leak[] = [
   { name: 'a postgres URL with credentials', command: 'psql postgres://admin:S3cret@db.internal:5432/app', secrets: ['S3cret', 'admin'] },
   { name: 'a quoted postgresql URL', command: 'psql "postgresql://admin:S3cret@db.internal/app"', secrets: ['S3cret', 'admin'] },
   { name: 'a mongodb+srv URL with credentials', command: 'mongosh "mongodb+srv://root:Pa55word@cluster0.example.test/db"', secrets: ['Pa55word', 'root'] },
-  { name: 'keys in a query string', command: 'curl "https://api.example.test/v1?key=AIzaSyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUv&token=t0kenValue"', secrets: ['AIza', 't0kenValue', 'key='] },
+  { name: 'keys in a query string', command: 'curl "https://api.example.test/v1?key=AIza' + 'SyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUv&token=t0kenValue"', secrets: ['AIza', 't0kenValue', 'key='] },
   { name: 'a token in a clone URL', command: `git clone https://user:${GITHUB_PAT}@github.com/org/repo.git`, secrets: ['ghp_', 'R4nd0m', 'user:'] },
   { name: 'a GitLab token in a remote', command: `git push https://oauth2:${GITLAB_PAT}@gitlab.example.test/x.git`, secrets: ['glpat', 'oauth2'] },
   { name: 'credentials in an ssh URL', command: 'git clone ssh://git:tok3nValue@git.example.test/repo.git', secrets: ['tok3nValue', 'git:'] },

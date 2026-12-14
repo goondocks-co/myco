@@ -509,7 +509,7 @@ function inlineCode(_span: string, body: string): string {
  */
 export function agentProse(value: string, max: number, options: { singleLine?: boolean } = {}): string | null {
   let text = value.replace(ZERO_WIDTH, '').replace(LINE_BREAKS, '\n').replace(/[\u0000-\u0008\u000e-\u001f\u007f]+/g, ' ');
-  text = maskSecretShapes(text, { exact: [], replacement: ELIDED });
+  text = maskSecretShapes(text, { exact: [], replacement: ELIDED, strict: true });
   text = text.replace(FENCE, ELIDED);
   text = text.replace(ACCOUNT_LINE, ELIDED);
   // Inline code is shaped before here-documents are read, so a here-document quoted inline never runs past its span.
