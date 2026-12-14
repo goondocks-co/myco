@@ -1,4 +1,8 @@
 import { describe, expect, it, spyOn } from 'bun:test';
+import { membershipRefusal } from '@goondocks/myco-shared/vocabulary';
+import { commit, refusalCode, refusalDetail } from '@myco-server-worker/db/index.js';
+import { memberIdentityInsert } from '@myco-server-worker/db/identity/enrollment.js';
+import { membershipChange, membershipUpgrade } from '@myco-server-worker/db/identity/project-memberships.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { issueIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { tryNameMemberFromLogin } from '@myco-server-worker/auth/members-admin.js';
@@ -16,6 +20,42 @@ import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 
 const NOW = 1_800_000_000_000;
 describe('identity and Project atomic writes', () => {
+  it('commits only authorized membership intervals at the held revision and returns repeats unchanged', async () => {
+    const { db, sqlite } = sqliteEnv();
+    const actorId = 'mem_creator', memberId = 'mem_person', projectId = 'proj_first';
+    await commit(db, memberIdentityInsert.bind(actorId, 'Creator', NOW, 'admin'), memberIdentityInsert.bind(memberId, 'Person', NOW, 'member'));
+    const change = async (input: Parameters<typeof membershipChange>[0]) => (await commit(db, ...membershipChange(input))).at(-1)!.results;
+    const reason = (code: typeof membershipRefusal.values[number]) => (error: unknown) => refusalDetail(error, refusalCode(code));
+    const create = { via: 'create', actorId, memberId: actorId, projectId, revision: 0, now: NOW, name: 'First' } as const;
+    expect(await change({ ...create, name: ' ' }).catch(reason('project_creation_refused'))).toBe('invalid_field');
+    await change(create);
+    const add = { via: 'add', actorId, memberId, projectId, revision: 0, now: NOW } as const;
+    expect(await change({ ...add, memberId: 'absent' }).catch(reason('target_not_live_person'))).toBe('');
+    expect(await change({ ...add, projectId: 'absent' }).catch(reason('project_missing'))).toBe('');
+    const first = await change(add);
+    expect(first).toMatchObject([{ startRevision: 1, revision: 1, addedBy: actorId }]);
+    expect(await change({ ...add, now: NOW + 1 })).toEqual(first);
+    const other = { ...add, projectId: 'proj_1' };
+    expect(await change(other).catch(reason('stale_revision'))).toBe('1');
+    await expect(commit(db, ...membershipChange({ ...other, revision: 1 }),
+      ...membershipChange({ ...add, actorId: memberId })).catch(reason('not_admin'))).resolves.toBe('');
+    const remove = { ...add, via: 'remove', revision: 1, startRevision: 1 } as const;
+    expect(await change({ ...remove, startRevision: 2 }).catch(reason('wrong_start_revision'))).toBe('1');
+    expect(await change({ ...remove, via: 'leave' }).catch(reason('self_only'))).toBe('');
+    const afterExit = await change(remove);
+    expect(afterExit).toMatchObject([{ revision: 2, startRevision: null }]);
+    expect(await change(remove)).toEqual(afterExit);
+    const leave = { ...remove, via: 'leave', actorId: memberId, revision: 2 } as const;
+    expect(await change(leave).catch(reason('wrong_start_revision'))).toBe('2');
+    const pairs = ['proj_2', projectId, 'proj_1'].map(projectId => ({ memberId, projectId, revision: 2 }));
+    expect((await commit(db, ...membershipUpgrade(pairs, NOW))).at(-1)!.results).toMatchObject([
+      { startRevision: 3 }, { startRevision: 4 }, { startRevision: null },
+    ]);
+    expect(await change({ ...leave, projectId: 'proj_1', revision: 4, startRevision: 3 })).toMatchObject([{ revision: 5, startRevision: null }]);
+    sqlite.run("UPDATE projects SET archived_at=1,archived_by='fixture' WHERE project_id='proj_1'");
+    expect(await change({ ...other, revision: 5 }).catch(reason('project_archived'))).toBe('');
+  });
+
   it('keeps a link usable when the bind fails after spending, then commits its identity and owner together', async () => {
     const r = sqliteEnv();
     r.sqlite.run("UPDATE members SET github_id=NULL; UPDATE deployment_ownership SET member_id=NULL,bootstrap_mode='fresh'");

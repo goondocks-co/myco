@@ -102,7 +102,7 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
   },
   {
     table: 'project_membership_history', owner: 'db/identity', key: ['member_id', 'revision'],
-    nature: 'primary', scope: { kind: 'project' },
+    nature: 'primary', scope: { kind: 'deployment' },
     export: { kind: 'carry', apply: { write: { owned: 'membership' }, uncounted: true } },
     sessionDeletion: { kind: 'none' },
   },

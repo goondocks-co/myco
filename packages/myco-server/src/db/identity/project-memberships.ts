@@ -1,48 +1,58 @@
-import type { membershipStart, MembershipVia } from '@goondocks/myco-shared/vocabulary';
+import { membershipKind, membershipRefusal, membershipVia, type membershipStart, type MembershipVia } from '@goondocks/myco-shared/vocabulary';
 import { admitMemberships, membershipPages, UPGRADE_ACTOR } from './membership-restore.js';
 import { personMemberSql } from '../../auth/member-kind.js';
 import { assertion, read, refusalCode, write, type Bound } from '../index.js';
-import { projectCreation } from '../storage/projects.js';
+import { abortSql } from '../kernel/refusal.js';
+import { requireProjectCreation } from '../storage/projects.js';
 
-export const MEMBERSHIP_CONFLICT = refusalCode('membership_conflict');
+const via = membershipVia.key;
+const kind = membershipKind.key;
+const reason = membershipRefusal.key;
+export const MEMBERSHIP_RESTORE_CONFLICT = refusalCode('membership_restore_conflict');
+export const COUNTER_MISMATCH = refusalCode(reason.membership_counter_mismatch);
 
 interface Pair { memberId: string; projectId: string; revision: number }
 type Action<V extends MembershipVia> = { via: V; now: number };
-type Change =
-  | (Action<'upgrade'> & { pairs: readonly Pair[] })
-  | (Pair & { actorId: string } & (
-    | (Action<'create'> & { name: string })
-    | Action<'add'>
-    | (Action<'leave' | 'remove'> & { startRevision: number })
-  ));
+type Change = Pair & { actorId: string } & (
+  | (Action<typeof via.create> & { name: string })
+  | Action<typeof via.add>
+  | (Action<typeof via.leave | typeof via.remove> & { startRevision: number })
+);
 
 const newProject = assertion<[project: string, creator: string]>({
-  name: 'membership.newProject', refusal: MEMBERSHIP_CONFLICT,
+  name: 'membership.newProject', refusal: refusalCode(reason.project_exists),
   when: `NOT EXISTS (SELECT 1 FROM projects WHERE project_id=?1)
-    OR EXISTS (SELECT 1 FROM project_memberships WHERE project_id=?1 AND member_id=?2 AND via='create')`,
+    OR EXISTS (SELECT 1 FROM project_memberships WHERE project_id=?1 AND member_id=?2 AND via='${via.create}')`,
 });
 
 const input = `WITH requested AS (
-  SELECT DISTINCT value->>'memberId' AS member_id,value->>'projectId' AS project_id,value->>'revision' AS held
+  SELECT DISTINCT json_extract(value,'$.memberId') AS member_id,json_extract(value,'$.projectId') AS project_id,json_extract(value,'$.revision') AS held
   FROM json_each(?1))`;
 const pair = (alias: string) => `${alias}.member_id=r.member_id AND ${alias}.project_id=r.project_id`;
 const seen = `EXISTS (SELECT 1 FROM project_membership_history h WHERE ${pair('h')})`;
 const live = `EXISTS (SELECT 1 FROM project_memberships c WHERE ${pair('c')})`;
-const satisfied = `CASE WHEN ?2='upgrade' THEN ${seen}
+const satisfied = `CASE WHEN ?2='${via.upgrade}' THEN ${seen}
   WHEN ?4 IS NULL THEN ${live}
   ELSE NOT ${live} AND EXISTS (SELECT 1 FROM project_membership_history h WHERE ${pair('h')}
-    AND h.kind='end' AND h.start_revision=?4 AND h.via=?2 AND h.actor_id=?3) END`;
+    AND h.kind='${kind.end}' AND h.start_revision=?4 AND h.via=?2 AND h.actor_id=?3) END`;
 type Request = [pairs: string, via: MembershipVia, actor: string, start: number | null];
 const admitted = assertion<Request>({
-  name: 'membership.admitted', refusal: MEMBERSHIP_CONFLICT, with: input,
-  when: `NOT EXISTS (SELECT 1 FROM requested r WHERE NOT EXISTS (
-    SELECT 1 FROM members m JOIN projects p ON p.project_id=r.project_id
-    WHERE m.id=r.member_id AND m.revoked_at IS NULL AND ${personMemberSql('m.id')}
-      AND (p.archived_at IS NULL OR ?2 IN ('upgrade','leave','remove'))
-      AND (?2='upgrade' OR EXISTS (SELECT 1 FROM members actor WHERE actor.id=?3 AND ${personMemberSql('actor.id')}
-        AND actor.revoked_at IS NULL AND CASE WHEN ?2 IN ('create','leave') THEN actor.id=m.id ELSE actor.role='admin' END))
-      AND ((${satisfied}) OR (m.membership_revision=r.held AND (?4 IS NULL OR EXISTS (
-        SELECT 1 FROM project_memberships c WHERE ${pair('c')} AND c.start_revision=?4))))))`,
+  name: 'membership.admitted',
+  sql: `${input} SELECT min(CASE
+    WHEN ?2 IN ('${via.add}','${via.remove}') AND NOT EXISTS (
+      SELECT 1 FROM members actor WHERE actor.id=?3 AND ${personMemberSql('actor.id')}
+      AND actor.revoked_at IS NULL AND actor.role='admin') THEN ${abortSql(refusalCode(reason.not_admin))}
+    WHEN ?2 IN ('${via.create}','${via.leave}') AND ?3 IS NOT r.member_id THEN ${abortSql(refusalCode(reason.self_only))}
+    WHEN m.id IS NULL OR m.revoked_at IS NOT NULL OR NOT (${personMemberSql('m.id')})
+      THEN ${abortSql(refusalCode(reason.target_not_live_person))}
+    WHEN p.project_id IS NULL AND ?2<>'${via.create}' THEN ${abortSql(refusalCode(reason.project_missing))}
+    WHEN p.archived_at IS NOT NULL AND ?2 IN ('${via.add}','${via.create}') THEN ${abortSql(refusalCode(reason.project_archived))}
+    WHEN ${satisfied} THEN 1
+    WHEN m.membership_revision IS NOT r.held THEN ${abortSql(refusalCode(reason.stale_revision), 'm.membership_revision')}
+    WHEN ?4 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM project_memberships c WHERE ${pair('c')} AND c.start_revision=?4)
+      THEN ${abortSql(refusalCode(reason.wrong_start_revision), 'm.membership_revision')}
+    ELSE 1 END) AS admitted
+    FROM requested r LEFT JOIN members m ON m.id=r.member_id LEFT JOIN projects p ON p.project_id=r.project_id`,
 });
 
 const append = write<[...Request, now: number]>({
@@ -51,7 +61,7 @@ const append = write<[...Request, now: number]>({
     SELECT member_id,project_id,held+row_number() OVER (PARTITION BY member_id ORDER BY project_id) AS revision
     FROM requested r WHERE NOT (${satisfied}))
     INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)
-    SELECT member_id,revision,project_id,CASE WHEN ?4 IS NULL THEN 'start' ELSE 'end' END,?2,?3,?5,COALESCE(?4,revision)
+    SELECT member_id,revision,project_id,CASE WHEN ?4 IS NULL THEN '${kind.start}' ELSE '${kind.end}' END,?2,?3,?5,COALESCE(?4,revision)
     FROM pending`,
 });
 
@@ -60,7 +70,7 @@ const open = write<[pairs: string]>({
   sql: `${input} INSERT INTO project_memberships(member_id,project_id,added_by,added_at,via,start_revision)
     SELECT h.member_id,h.project_id,h.actor_id,h.at,h.via,h.revision
     FROM requested r JOIN members m ON m.id=r.member_id JOIN project_membership_history h ON ${pair('h')}
-    WHERE h.revision>m.membership_revision AND h.kind='start'`,
+    WHERE h.revision>m.membership_revision AND h.kind='${kind.start}'`,
 });
 const close = write<[member: string, project: string, start: number]>({
   name: 'membership.close',
@@ -74,7 +84,7 @@ const advance = write<[pairs: string]>({
     WHERE (id,membership_revision) IN (SELECT member_id,held FROM requested) AND membership_revision<${lastRevision}`,
 });
 const advanced = assertion<[pairs: string]>({
-  name: 'membership.advanced', refusal: MEMBERSHIP_CONFLICT, with: input,
+  name: 'membership.advanced', refusal: COUNTER_MISMATCH, with: input,
   when: `NOT EXISTS (SELECT 1 FROM requested r JOIN members ON members.id=r.member_id
     WHERE membership_revision IS NOT ${lastRevision})`,
 });
@@ -90,45 +100,57 @@ const state = read<[pairs: string], MembershipState>({
     ORDER BY r.member_id,r.project_id`,
 });
 
+type Placement = Action<typeof via.upgrade> & { pairs: readonly Pair[] };
+
 /** Compose the change and its resulting state with the caller's other writes in one commit. */
 export function membershipChange(change: Change) {
-  const before: Bound[] = [];
-  if (change.via === 'create') {
-    const creation = projectCreation(change, { kind: 'member', memberId: change.actorId });
-    if (creation === null) throw new Error('Invalid Project identity or name');
-    before.push(newProject.bind(change.projectId, change.memberId), ...creation.writes);
+  switch (change.via) {
+    case via.add: case via.create: case via.leave: case via.remove: return compose(change);
+    default: throw new Error('Invalid membership change');
   }
-  const requested = change.via === 'upgrade' ? change.pairs : [change];
+}
+
+/** Bulk placement for the membership migration driver. */
+export function membershipUpgrade(pairs: readonly Pair[], now: number) {
+  return compose({ via: via.upgrade, pairs, now });
+}
+
+function compose(change: Change | Placement) {
+  const creation = change.via === via.create
+    ? [newProject.bind(change.projectId, change.memberId), ...requireProjectCreation(change, change.actorId)] : [];
+  const requested = change.via === via.upgrade ? change.pairs : [change];
   const pairs = JSON.stringify(requested.map(({ memberId, projectId, revision }) => ({ memberId, projectId, revision })));
-  const actor = change.via === 'upgrade' ? UPGRADE_ACTOR : change.actorId;
-  const exit = change.via === 'remove' || change.via === 'leave';
+  const actor = change.via === via.upgrade ? UPGRADE_ACTOR : change.actorId;
+  const exit = change.via === via.remove || change.via === via.leave;
   const start = exit ? change.startRevision : null;
   if (exit && !Number.isSafeInteger(start)) throw new Error('An exit requires the exact start revision');
   const request: Request = [pairs, change.via, actor, start];
-  return [...before, admitted.bind(...request), append.bind(...request, change.now),
+  return [admitted.bind(...request), ...creation, append.bind(...request, change.now),
     exit ? close.bind(change.memberId, change.projectId, change.startRevision) : open.bind(pairs),
     advance.bind(pairs), advanced.bind(pairs), state.bind(pairs)] as const;
 }
 
 const absent = assertion<[member: string]>({
-  name: 'membership.newParent', refusal: MEMBERSHIP_CONFLICT,
+  name: 'membership.newParent', refusal: MEMBERSHIP_RESTORE_CONFLICT,
   when: 'NOT EXISTS (SELECT 1 FROM members WHERE id=?1)',
 });
 const parentInserted = assertion<[member: string]>({
-  name: 'membership.parentInserted', refusal: MEMBERSHIP_CONFLICT,
+  name: 'membership.parentInserted', refusal: MEMBERSHIP_RESTORE_CONFLICT,
   when: 'EXISTS (SELECT 1 FROM members WHERE id=?1 AND membership_revision=0)',
 });
 const importHistory = write<[page: string]>({
   name: 'membership.importHistory',
   sql: `INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)
-    SELECT value->>'member_id',value->>'revision',value->>'project_id',value->>'kind',value->>'via',
-      value->>'actor_id',value->>'at',value->>'start_revision' FROM json_each(?1)`,
+    SELECT json_extract(value,'$.member_id'),json_extract(value,'$.revision'),json_extract(value,'$.project_id'),
+      json_extract(value,'$.kind'),json_extract(value,'$.via'),
+      json_extract(value,'$.actor_id'),json_extract(value,'$.at'),json_extract(value,'$.start_revision') FROM json_each(?1)`,
 });
 const importCurrent = write<[page: string]>({
   name: 'membership.importCurrent',
   sql: `INSERT INTO project_memberships(member_id,project_id,added_by,added_at,via,start_revision)
-    SELECT value->>'member_id',value->>'project_id',value->>'added_by',value->>'added_at',
-      value->>'via',value->>'start_revision' FROM json_each(?1)`,
+    SELECT json_extract(value,'$.member_id'),json_extract(value,'$.project_id'),
+      json_extract(value,'$.added_by'),json_extract(value,'$.added_at'),
+      json_extract(value,'$.via'),json_extract(value,'$.start_revision') FROM json_each(?1)`,
 });
 
 /** The parent and all pages of its history and live starts have one publication point. */

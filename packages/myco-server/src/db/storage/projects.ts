@@ -1,4 +1,5 @@
 import { isProjectId } from '@goondocks/myco-shared/member-protocol';
+import { membershipRefusal } from '@goondocks/myco-shared/vocabulary';
 import { commit, assertion, read, readSet, refusalCode, refusalDetail, write } from '../index.js';
 import { settingTexts } from '../../core/settings.js';
 import { leafOffChecks } from '../../db/settings/admission.js';
@@ -10,9 +11,10 @@ import { projectRemoteName } from './project-remote-name.js';
 export const PROJECT_NAME_MAX = 200;
 const AUTO_CREATE_LEAF = 'capture.auto_create_projects';
 export type ProjectCreator = { kind: 'member'; memberId: string } | { kind: 'operator' };
+const creationFailure = { invalid: 'invalid_field', disabled: 'auto_create_off', refused: 'refused' } as const;
 type ProjectAdmission =
   | { resolved: true; projectId: string; name: string; created: boolean; archived: boolean }
-  | { resolved: false; reason: 'invalid_field' | 'auto_create_off' | 'refused' };
+  | { resolved: false; reason: typeof creationFailure[keyof typeof creationFailure] };
 
 const autoCreate = leafOffChecks(AUTO_CREATE_LEAF, JSON.stringify(false)).admission;
 const POLICY = `(? IS NULL OR EXISTS (SELECT 1 FROM members creator WHERE creator.id=? AND creator.revoked_at IS NULL
@@ -96,7 +98,7 @@ interface ProjectCreation {
 }
 
 /** Every Project creator commits the current actor policy, ceiling and optional remote binding together. */
-export function projectCreation(request: ProjectCreation, actor: ProjectCreator) {
+function projectCreation(request: ProjectCreation, actor: ProjectCreator) {
   const { projectId, now } = request;
   const name = request.name.trim();
   if (!isProjectId(projectId) || name.length === 0 || name.length > PROJECT_NAME_MAX)
@@ -109,9 +111,28 @@ export function projectCreation(request: ProjectCreation, actor: ProjectCreator)
   ] as const };
 }
 
+const creationRefused = refusalCode(membershipRefusal.key.project_creation_refused);
+const invalidCreation = assertion<[]>({
+  name: 'storage.invalidCreation', when: '0', refusal: creationRefused, detail: `'${creationFailure.invalid}'`,
+});
+const createdProject = assertion<Array<string | null>>({
+  name: 'storage.requireProject', refusal: creationRefused,
+  when: 'EXISTS (SELECT 1 FROM projects WHERE project_id=?1)',
+  detail: `CASE WHEN ${POLICY} THEN '${creationFailure.refused}' ELSE '${creationFailure.disabled}' END`,
+});
+
+/** A creator claiming membership must commit its Project or refuse the whole change. */
+export function requireProjectCreation(request: Pick<ProjectCreation, 'projectId' | 'name' | 'now'>, memberId: string) {
+  const { projectId, name, now } = request;
+  const creation = projectCreation({ projectId, name, now }, { kind: 'member', memberId });
+  return creation === null ? [invalidCreation.bind()] : [
+    ...creation.writes, createdProject.bind(projectId, memberId, memberId, ...autoCreate.params),
+  ];
+}
+
 export async function admitProject(db: RelationalStore, request: ProjectCreation, actor: ProjectCreator): Promise<ProjectAdmission> {
   const creation = projectCreation(request, actor);
-  if (creation === null) return { resolved: false, reason: 'invalid_field' };
+  if (creation === null) return { resolved: false, reason: creationFailure.invalid };
   const { remote, actorId } = creation;
   const { projectId } = request;
   const [created, , found, permission] = await commit(
@@ -131,7 +152,7 @@ export async function admitProject(db: RelationalStore, request: ProjectCreation
       archived: row.archivedAt !== null,
       created: created.results.length === 1,
     };
-  return { resolved: false, reason: request.allowCreate === false || permission.results[0]!.allowed !== 1 ? 'auto_create_off' : 'refused' };
+  return { resolved: false, reason: request.allowCreate === false || permission.results[0]!.allowed !== 1 ? creationFailure.disabled : creationFailure.refused };
 }
 
 /** Explicit Project creation returns whether this operation inserted its identity. */

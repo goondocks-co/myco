@@ -12,8 +12,11 @@ CREATE TABLE IF NOT EXISTS project_membership_history (
       at INTEGER NOT NULL,
       start_revision INTEGER NOT NULL CHECK(start_revision > 0),
       PRIMARY KEY(member_id,revision),
+      FOREIGN KEY(member_id,project_id,start_revision) REFERENCES project_membership_history(member_id,project_id,revision),
       CHECK((kind='start' AND via IN ('create', 'invite', 'add', 'request', 'upgrade') AND revision=start_revision)
          OR (kind='end' AND via NOT IN ('create', 'invite', 'add', 'request', 'upgrade') AND revision>start_revision)));
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_membership_start ON project_membership_history(member_id,project_id,revision);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_membership_interval ON project_membership_history(member_id,project_id,start_revision,kind);
 
@@ -27,11 +30,36 @@ CREATE TABLE IF NOT EXISTS project_memberships (
       via TEXT NOT NULL CHECK(via IN ('create', 'invite', 'add', 'request', 'upgrade')),
       start_revision INTEGER NOT NULL CHECK(start_revision > 0),
       PRIMARY KEY(member_id,project_id),
-      FOREIGN KEY(member_id,start_revision) REFERENCES project_membership_history(member_id,revision));
+      FOREIGN KEY(member_id,project_id,start_revision) REFERENCES project_membership_history(member_id,project_id,revision));
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_member_live_start ON project_memberships(member_id,start_revision);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_member_live_start ON project_memberships(member_id,project_id,start_revision);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_project_members ON project_memberships(project_id,member_id);
+
+CREATE TRIGGER IF NOT EXISTS membership_history_insert BEFORE INSERT ON project_membership_history
+    WHEN EXISTS (SELECT 1 FROM project_membership_history WHERE rowid=NEW.rowid OR (member_id=NEW.member_id AND revision=NEW.revision)
+      OR (member_id=NEW.member_id AND project_id=NEW.project_id AND start_revision=NEW.start_revision AND kind=NEW.kind))
+    BEGIN SELECT RAISE(ABORT,'membership history is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS membership_history_end AFTER INSERT ON project_membership_history WHEN NEW.kind='end' AND (EXISTS (SELECT 1 FROM project_membership_history
+      WHERE member_id=NEW.member_id AND revision=NEW.start_revision AND kind='end') OR EXISTS (SELECT 1 FROM project_membership_history
+      WHERE member_id=NEW.member_id AND project_id=NEW.project_id AND start_revision=NEW.revision AND kind='end')) BEGIN SELECT RAISE(ABORT,'membership end must name a start'); END;
+
+CREATE TRIGGER IF NOT EXISTS membership_history_update AFTER UPDATE ON project_membership_history BEGIN SELECT RAISE(ABORT,'membership history is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS membership_history_delete AFTER DELETE ON project_membership_history BEGIN SELECT RAISE(ABORT,'membership history is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS membership_current_insert BEFORE INSERT ON project_memberships
+    WHEN EXISTS (SELECT 1 FROM project_memberships WHERE rowid=NEW.rowid OR (member_id=NEW.member_id AND project_id=NEW.project_id))
+      OR EXISTS (SELECT 1 FROM project_membership_history
+      WHERE member_id=NEW.member_id AND revision=NEW.start_revision AND kind='end') OR EXISTS (SELECT 1 FROM project_membership_history
+      WHERE member_id=NEW.member_id AND project_id=NEW.project_id AND start_revision=NEW.start_revision AND kind='end')
+    BEGIN SELECT RAISE(ABORT,'membership already present or ended'); END;
+
+CREATE TRIGGER IF NOT EXISTS membership_current_update AFTER UPDATE ON project_memberships BEGIN SELECT RAISE(ABORT,'membership cannot be updated'); END;
+
+CREATE TRIGGER IF NOT EXISTS membership_current_delete AFTER DELETE ON project_memberships WHEN NOT EXISTS (SELECT 1 FROM project_membership_history
+      WHERE member_id=OLD.member_id AND project_id=OLD.project_id AND start_revision=OLD.start_revision AND kind='end') BEGIN SELECT RAISE(ABORT,'membership requires an end'); END;
 
 ALTER TABLE enrollment_authorities ADD COLUMN purpose TEXT CHECK(purpose IS NULL OR purpose IN ('invite', 'device', 'bootstrap', 'sandbox'));
 
@@ -45,6 +73,7 @@ ALTER TABLE member_credentials ADD COLUMN binding_ended_at INTEGER;
 
 ALTER TABLE member_credentials ADD COLUMN purpose TEXT CHECK(
       (purpose IS NULL OR purpose IN ('person', 'sandbox', 'run')) AND
+      (purpose IS NULL OR (purpose='run')=(member_id='mem_harness')) AND
       CASE WHEN purpose='sandbox' THEN
         bound_project_id IS NOT NULL AND (bound_project_id NOT GLOB '*[^A-Za-z0-9._-]*' AND length(bound_project_id) BETWEEN 1 AND 64 AND bound_project_id NOT IN ('.', '..')) AND source_enrollment_id IS NOT NULL AND source_enrollment_id<>''
       ELSE bound_project_id IS NULL AND source_enrollment_id IS NULL AND binding_ended_at IS NULL END);

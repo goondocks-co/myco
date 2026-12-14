@@ -22,13 +22,14 @@ export function* membershipPages<T>(items: readonly T[]) {
 const heldParents = read<[people: string, foreign: number], { id: string; revision: number; matches: number }>({
   name: 'membership.restoreParents',
   sql: `SELECT m.id,m.membership_revision AS revision,
-      (m.id=j.value->>'id' AND m.created_at=j.value->>'created_at' AND (?2=0 OR m.github_id IS j.value->>'github_id')) AS matches
-    FROM json_each(?1) j JOIN members m ON m.id=j.value->>'id' OR m.github_id=j.value->>'github_id'`,
+      (m.id=json_extract(j.value,'$.id') AND m.created_at=json_extract(j.value,'$.created_at')
+        AND (?2=0 OR m.github_id IS json_extract(j.value,'$.github_id'))) AS matches
+    FROM json_each(?1) j JOIN members m ON m.id=json_extract(j.value,'$.id') OR m.github_id=json_extract(j.value,'$.github_id')`,
 });
 const projectsAgree = read<[projects: string], { conflict: number }>({
   name: 'membership.restoreProjects',
-  sql: `SELECT EXISTS(SELECT 1 FROM json_each(?1) j JOIN projects p ON p.project_id=j.value->>'project_id'
-    WHERE p.created_at IS NOT j.value->>'created_at') AS conflict`,
+  sql: `SELECT EXISTS(SELECT 1 FROM json_each(?1) j JOIN projects p ON p.project_id=json_extract(j.value,'$.project_id')
+    WHERE p.created_at IS NOT json_extract(j.value,'$.created_at')) AS conflict`,
 });
 const historyColumns = ['member_id','revision','project_id','kind','via','actor_id','at','start_revision'];
 const currentColumns = ['member_id','project_id','added_by','added_at','via','start_revision'];
@@ -41,9 +42,9 @@ function validateChain(chain: Chain, members: Map<unknown, Row>, projects: Map<u
     const { project_id, actor_id, via, kind, start_revision } = row;
     requireFact(row.revision === index + 1 && membershipKind.has(kind) && membershipVia.has(via)
       && Number.isSafeInteger(row.at) && typeof project_id === 'string' && isProjectId(project_id) && projects.has(project_id)
-      && typeof actor_id === 'string' && (via === 'upgrade' ? actor_id === UPGRADE_ACTOR : members.has(actor_id) && !isSystemMember(actor_id))
-      && (!(via === 'leave' || via === 'create') || actor_id === row.member_id), 'invalid revision, actor or Project');
-    if (kind === 'start') {
+      && typeof actor_id === 'string' && (via === membershipVia.key.upgrade ? actor_id === UPGRADE_ACTOR : members.has(actor_id) && !isSystemMember(actor_id))
+      && (!(via === membershipVia.key.leave || via === membershipVia.key.create) || actor_id === row.member_id), 'invalid revision, actor or Project');
+    if (kind === membershipKind.key.start) {
       requireFact(membershipStart(via) && start_revision === row.revision && !live.has(project_id), 'invalid or overlapping start');
       live.set(project_id, row);
     } else {

@@ -1,4 +1,4 @@
-import { membershipRestore, MEMBERSHIP_CONFLICT } from '../db/identity/project-memberships.js';
+import { membershipRestore, MEMBERSHIP_RESTORE_CONFLICT, COUNTER_MISMATCH } from '../db/identity/project-memberships.js';
 import { MembershipRestoreConflict } from '../db/identity/membership-restore.js';
 import { carriedProjectRemoteNames, heldProjectRemoteCount, restoreProjectRemote } from '../db/storage/project-remote-restore.js';
 import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
@@ -1222,7 +1222,7 @@ function refusedByStore(error: unknown): boolean {
  */
 function restoreRefusal(table: string, error: unknown): Error {
   if (error instanceof BackupApplyError || error instanceof RestoreAuthorizationError) return error;
-  if (error instanceof MembershipRestoreConflict || refused(error, MEMBERSHIP_CONFLICT))
+  if (error instanceof MembershipRestoreConflict || refused(error, MEMBERSHIP_RESTORE_CONFLICT) || refused(error, COUNTER_MISMATCH))
     return new BackupApplyError(table, error instanceof MembershipRestoreConflict ? error.message : 'membership parent changed');
   if (refused(error, RUN_RETIREMENT_CONFLICT)) return retirementConflict();
   if (error instanceof Error && refused(error, RESTORE_JOB_MOVED)) return error;
