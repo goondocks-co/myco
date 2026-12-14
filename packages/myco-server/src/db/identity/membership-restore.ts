@@ -1,4 +1,4 @@
-import { membershipKind, membershipStart, membershipVia } from '@goondocks/myco-shared/vocabulary';
+import { membershipKind, membershipUpgradeRefusal, membershipStart, membershipVia } from '@goondocks/myco-shared/vocabulary';
 import { isSystemMember } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, rows } from '../index.js';
@@ -11,6 +11,13 @@ type Tables = ReadonlyMap<string, readonly Row[]>;
 export const UPGRADE_ACTOR = 'project-membership-upgrade';
 const MEMBERSHIP_PAGE = 200;
 export class MembershipRestoreConflict extends Error {}
+export class MembershipRestoreAhead extends MembershipRestoreConflict {
+  readonly code = membershipUpgradeRefusal.key.membership_restore_ahead;
+  constructor() {
+    super('The backup contains membership changes beyond this server’s history. Restore into a new server, or restore a backup taken on this server after the rewind.');
+    this.name = 'MembershipRestoreAhead';
+  }
+}
 function requireFact(valid: unknown, reason: string): asserts valid {
   if (!valid) throw new MembershipRestoreConflict(reason);
 }
@@ -102,7 +109,8 @@ export async function admitMemberships(db: RelationalStore, tables: Tables, head
   for (const page of membershipPages(people.filter(person => identities.has(person.id)))) {
     const keys = page.map(({ id, created_at, github_id }) => ({ id, created_at, github_id }));
     for (const parent of await rows(db, heldParents.bind(JSON.stringify(keys), Number(foreign)))) {
-      requireFact(parent.matches && parent.revision >= (chains.get(parent.id)?.history.length ?? 0), 'conflicting member identity or revision');
+      requireFact(parent.matches, 'conflicting member identity');
+      if (parent.revision < (chains.get(parent.id)?.history.length ?? 0)) throw new MembershipRestoreAhead();
       held.set(parent.id, parent.revision);
     }
   }

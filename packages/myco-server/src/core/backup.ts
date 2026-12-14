@@ -1,5 +1,5 @@
 import { membershipRestore, MEMBERSHIP_RESTORE_CONFLICT, COUNTER_MISMATCH } from '../db/identity/project-memberships.js';
-import { MembershipRestoreConflict } from '../db/identity/membership-restore.js';
+import { MembershipRestoreAhead, MembershipRestoreConflict } from '../db/identity/membership-restore.js';
 import { carriedProjectRemoteNames, heldProjectRemoteCount, restoreProjectRemote } from '../db/storage/project-remote-restore.js';
 import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
 import {
@@ -147,6 +147,15 @@ export class BackupApplyError extends Error {
   constructor(readonly table: string, detail: string, cause?: unknown) {
     super(`the artifact could not be applied at ${table}: ${detail}; committed chunks are preserved; retry the same artifact after resolving the error`, cause === undefined ? undefined : { cause });
     this.name = 'BackupApplyError';
+  }
+}
+class BackupMembershipAheadError extends BackupApplyError {
+  readonly code;
+  constructor(table: string, refusal: MembershipRestoreAhead) {
+    super(table, refusal.message, refusal);
+    this.name = 'BackupMembershipAheadError';
+    this.message = refusal.message;
+    this.code = refusal.code;
   }
 }
 /**
@@ -1222,6 +1231,7 @@ function refusedByStore(error: unknown): boolean {
  */
 function restoreRefusal(table: string, error: unknown): Error {
   if (error instanceof BackupApplyError || error instanceof RestoreAuthorizationError) return error;
+  if (error instanceof MembershipRestoreAhead) return new BackupMembershipAheadError(table, error);
   if (error instanceof MembershipRestoreConflict || refused(error, MEMBERSHIP_RESTORE_CONFLICT) || refused(error, COUNTER_MISMATCH))
     return new BackupApplyError(table, error instanceof MembershipRestoreConflict ? error.message : 'membership parent changed');
   if (refused(error, RUN_RETIREMENT_CONFLICT)) return retirementConflict();
