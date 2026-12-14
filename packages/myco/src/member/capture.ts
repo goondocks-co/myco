@@ -10,9 +10,8 @@ import { rootKeyFor } from './auto-join.js';
  * pass itself, inside its own budget, before it answers.
  */
 import { machinePlanDirs } from './machine-settings.js';
-import fs from 'node:fs';
 import { isAgentScratchDirectory } from '../utils/temporary-folders.js';
-import { readHookInput } from '../hooks/input.js';
+import { hookCwd, readHookInput } from '../hooks/input.js';
 import { NO_AGENT } from '../hooks/normalize.js';
 import { recordRefusedHook } from './refused-hooks.js';
 import type { NormalizedHookInput } from '../hooks/normalize.js';
@@ -165,32 +164,6 @@ export function shipsInlineFlag(argv: readonly string[]): boolean {
 const harnessEventOf = (input: NormalizedHookInput): string | undefined =>
   typeof input.raw.hook_event_name === 'string' ? input.raw.hook_event_name : undefined;
 
-/**
- * The directory this hook invocation belongs to: the directory the harness
- * names in its payload when that directory is on this machine, else this
- * process's own — the launch preamble has already anchored that to the
- * harness's project dir, so a symbiont whose payload names no directory still
- * resolves the project it fired in.
- *
- * It decides BOTH the project root the credential is keyed on and the Myco home
- * that root's membership lives in, so the two can never disagree. A
- * GUI-launched agent inherits no `MYCO_HOME` from any shell; the home comes
- * from the project's `.myco/runtime.home` pin, found by walking up from here.
- */
-export function hookCwd(input: NormalizedHookInput): string {
-  const named = input.raw.cwd;
-  if (typeof named !== 'string' || named.length === 0) return process.cwd();
-  try {
-    // `stat`, not `lstat`: a checkout reached through a symlinked path is an
-    // ordinary way to work, and this only decides WHERE to look. The pin file
-    // found at the end of that walk is what decides anything, and that read is
-    // an `lstat` (`paths/pin-trust.ts`).
-    return fs.statSync(named).isDirectory() ? named : process.cwd();
-  } catch {
-    return process.cwd();
-  }
-}
-
 /** Capture the boundary's HEAD in the reported directory and leave status with the event's delivery. */
 export function captureEndGit({ cwd, input, budget, now }: HookRun) {
   const named = input.raw.cwd;
@@ -210,7 +183,8 @@ export async function runMemberHook(
     response = withNotice(notice, response);
   };
   try {
-    const input = await readHookInput();
+    const input = await readHookInput(hookName, opts.now);
+    if ('refused' in input) { symbiont = input.agent; return; }
     // A hook command names its harness (`--symbiont`); one that names none, or one no manifest knows, is not guessed at.
     if (input.agent === NO_AGENT) {
       process.stderr.write('[myco] member: hook command must declare --symbiont <harness> — no capture\n');

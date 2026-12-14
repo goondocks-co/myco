@@ -1,5 +1,5 @@
 import { LEGACY_TRANSCRIPTS_NOT_IMPORTED } from './legacy-capture.js';
-import { captureHealthChecks } from './doctor-capture.js';
+import { captureHealthChecks, refusedHookAdvice } from './doctor-capture.js';
 import { doctorOutput } from './doctor-output.js';
 import { doctorDeploymentRequest, doctorDeploymentFailure, doctorDeploymentHealth } from '@myco/cli/doctor-deployment.js';
 import { managedMemberHarnesses, memberProvisionTarget, memberHarnessStatus } from '@myco/cli/member.js';
@@ -155,16 +155,14 @@ function captureChecks(root: string, mycoHome: string, packageRoot: string, requ
   return checks;
 }
 
-/**
- * Hook commands refused on this machine: missing harness or credential declarations, and unknown hook names.
- * Each exits 0, so this is where the refusal shows.
- */
+/** Refusals recorded by hooks that exit successfully. */
 export function refusedHookChecks(mycoHome: string, now: number): DoctorCheck[] {
   return REFUSED_HOOK_KINDS.flatMap((kind) => {
     let record;
     try { record = readRefusedHook(kind, mycoHome, now, { prune: false, strict: true }); }
     catch (error) { return [row('Capture', 'warn', `refused hooks unavailable: ${error instanceof Error ? error.message : String(error)}. ${DOCTOR_REFUSED_HOOK_REPAIR}`, `Capture refusals could not be checked. Review \`myco doctor --all\` and restore access to the reported file.`)]; }
-    return record === null ? [] : [row('Capture', 'warn', `${refusedHookWords(record)}, last ${iso(record.lastAt)}${record.lastHook ? ` (hook ${record.lastHook})` : ''}. ${DOCTOR_REFUSED_HOOK_REPAIR}`, `${record.count} capture attempts could not run since ${iso(record.firstAt)}; most recent ${iso(record.lastAt)}. ${DOCTOR_REFUSED_HOOK_REPAIR}`)];
+    const advice = refusedHookAdvice(kind, DOCTOR_REFUSED_HOOK_REPAIR);
+    return record === null ? [] : [row('Capture', 'warn', `${refusedHookWords(record)}, last ${iso(record.lastAt)}${record.lastHook ? ` (hook ${record.lastHook})` : ''}. ${advice}`, `${record.count} capture attempts could not run since ${iso(record.firstAt)}; most recent ${iso(record.lastAt)}. ${advice}`)];
   });
 }
 

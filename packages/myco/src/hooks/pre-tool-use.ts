@@ -7,10 +7,10 @@ import { readHookInput } from './input.js';
 import { writeHookResponse } from './response.js';
 import type { HookMainOptions } from '../member/capture.js';
 
-export async function main(_opts: HookMainOptions = {}): Promise<void> {
+export async function main(opts: HookMainOptions = {}): Promise<void> {
   let symbiont: string | undefined;
   try {
-    const input = await readHookInput();
+    const input = await readHookInput('pre-tool-use', opts.now);
     symbiont = input.agent;
   } catch (error) {
     process.stderr.write(`[myco] pre-tool-use error: ${(error as Error).message}\n`);

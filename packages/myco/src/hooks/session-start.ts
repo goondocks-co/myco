@@ -2,7 +2,7 @@ import { transcriptPromptBackfill } from '../member/transcript-prompts.js';
 import { evaluateSessionCaptureRules } from './capture-rules.js';
 import { readTranscriptMeta } from './transcript-meta.js';
 import { gitHead, sessionRepositoryName } from '../member/git-facts.js';
-import { hookCwd, runMemberHook, type HookMainOptions, type HookRun, type HookOutcome } from '../member/capture.js';
+import { runMemberHook, type HookMainOptions, type HookRun, type HookOutcome } from '../member/capture.js';
 import { sessionStartEvent, type OutboundEvent } from '../member/envelope.js';
 import { sessionNotice } from '../member/delivery-notice.js';
 import { compactionStart, recordCompaction } from '../member/compaction.js';
@@ -40,7 +40,7 @@ export async function main(opts: HookMainOptions = {}) {
     }
 
     // The branch and the commit, read from git's own files; the remote is the helper's to ask git for, with the block.
-    const cwd = hookCwd(input);
+    const { cwd } = run;
     const git = gitHead(cwd);
 
     const events: OutboundEvent[] = [sessionStartEvent(ctx, {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { resolveRuntimePinForCwd } from '../runtime/runtime-pin.js';
 import { hookStdinText, setBufferedStdin } from '../hooks/read-stdin.js';
+import { isHookObject } from '../hooks/normalize.js';
 import { isUnsupportedHookHost } from '../hooks/host.js';
 import { startingJobEnv } from '../runtime/spawn-detached.js';
 import { PROJECT_DIR_ENV_VARS, STDIN_WORKSPACE_FIELDS } from './launch-preamble.generated.js';
@@ -117,7 +118,8 @@ export function runLaunchPreamble(
       if (payload !== undefined) return payload;
       try {
         bufferedStdin = deps.readFd0();
-        payload = (JSON.parse(hookStdinText(bufferedStdin)) as Record<string, unknown> | null) ?? {};
+        const value: unknown = JSON.parse(hookStdinText(bufferedStdin));
+        payload = isHookObject(value) ? value : {};
       } catch {
         payload = {};
       }

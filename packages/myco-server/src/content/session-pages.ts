@@ -7,9 +7,9 @@ import { promptEnvelope } from '@goondocks/myco-shared/capture-rules';
  */
 import type { ContentStore } from '../core/adapters.js';
 import { toolInputPreview } from '../core/tool-input.js';
-import type { DocRecord, Page } from './document.js';
+import type { DocRecord, Page, UnknownRecord } from './document.js';
 import { liveChunk, liveDocumentGeneration, ownerLastPage, ownerPageRows, pageChunksAfter, pageChunksBefore } from '../db/documents/live-document.js';
-import { readBodyChunk, readPageChunk, type ChunkRow } from './document-reader.js';
+import { readBodyChunk, readStoredChunk, readablePage, type ChunkRow } from './document-reader.js';
 import { readStoredRange } from '../core/stored-object.js';
 
 /** Pages of one turn a turn read opens at most. */
@@ -19,7 +19,14 @@ export const TURN_PAGES = 4;
 export interface PageLocator { generation: number; owner: string; page: number; revision?: string }
 
 /** A page and the immutable chunk version that published its location. */
-export interface LocatedPage extends Page { revision: string }
+export interface LocatedPage extends Page, SkippedRecords { revision: string }
+
+export interface SkippedRecords { skippedRecords?: UnknownRecord[] }
+
+export function skippedRecords(pages: readonly LocatedPage[]): SkippedRecords {
+  const skippedRecords = pages.flatMap(page => page.skippedRecords ?? []);
+  return skippedRecords.length ? { skippedRecords } : {};
+}
 
 export class DocumentBodyUnavailable extends Error {
   constructor(readonly reason: string) { super(`document_body_${reason}`); }
@@ -44,7 +51,7 @@ export class SessionDocument {
     let held = this.chunks.get(row.chunk_no);
     if (held === undefined) {
       this.gets += 1;
-      held = readPageChunk(this.env, row).then((chunk) => chunk.pages.map(page => ({ ...page, revision: row.source_id })));
+      held = readStoredChunk(this.env, row).then((chunk) => chunk.pages.map(page => ({ ...readablePage(page), revision: row.source_id })));
       this.chunks.set(row.chunk_no, held);
     }
     return held;

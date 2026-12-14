@@ -53,7 +53,7 @@ export async function documentTurn(env: ContentStore, projectId: string, session
   const input = turnInput(turnKey, [...head.pages, ...tail].flatMap((page) => page.records));
   const pages = [...head.pages, ...tail];
   return input === null ? null : { input, bytes: pages.flatMap(page => page.records).reduce((sum, record) => sum + sourceBytes(record), 0), complete: (!head.more || last === head.pages.length)
-    && pages.every(page => page.records.every(record => Object.keys(record.bodies ?? {}).length === 0)) };
+    && pages.every(page => !page.skippedRecords && page.records.every(record => Object.keys(record.bodies ?? {}).length === 0)) };
 }
 
 /** The turn's input as `documentTurn` reads it, complete or not. */

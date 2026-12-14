@@ -1,8 +1,8 @@
-import { readHookInput } from '../hooks/input.js';
+import { hookCwd, readHookInput } from '../hooks/input.js';
 import { writeHookResponse, type HookResponse } from '../hooks/response.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { parseCredentialFlag, resolveCredential } from './credential.js';
-import { hookCwd, type HookMainOptions } from './capture.js';
+import type { HookMainOptions } from './capture.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { isAgentScratchDirectory } from '../utils/temporary-folders.js';
 import { terminalText } from '../utils/terminal-text.js';
@@ -13,7 +13,8 @@ import { toolPromptContext } from './prompt-context.js';
 /** Render a ready recall locally; an absent answer creates nothing and starts no helper. */
 export async function renderToolRecall(opts: HookMainOptions): Promise<void> {
   try {
-    const input = await readHookInput();
+    const input = await readHookInput('prompt-recall', opts.now);
+    if ('refused' in input) return;
     if (typeof input.raw.agent_id === 'string' && input.raw.agent_id.trim().length > 0) return;
     if (!input.sessionId || HOOK_CONFIG[input.agent]?.capabilities.promptRecallToolDelivery !== true) return;
     const source = opts.credential === undefined ? parseCredentialFlag(opts.argv ?? process.argv) : opts.credential;

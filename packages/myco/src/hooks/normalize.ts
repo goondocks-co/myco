@@ -24,8 +24,8 @@ export interface NormalizedHookInput {
   lastResponse?: string;
   prompt?: string;
   toolName?: string;
-  toolInput?: unknown;
-  toolOutput?: unknown;
+  toolInput?: string | Record<string, unknown>;
+  toolOutput?: string | Record<string, unknown> | unknown[];
   toolError?: string;
   /** The harness's own key for this submission, at the field its manifest's `promptIdentity.hookKey` names; absent when the harness sent none. */
   promptKey?: string;
@@ -81,38 +81,46 @@ function deriveSessionIdFromTranscriptPath(
   return undefined;
 }
 
-function getFirstAtPath(input: Record<string, unknown>, field: HookFieldPath): unknown {
-  const paths = Array.isArray(field) ? field : [field];
-  for (const candidate of paths) {
-    const value = getAtPath(input, candidate);
-    // Treat blank/nullish as absent so a present-but-empty primary field (e.g. a
-    // host that emits `conversation_id: ''`) doesn't shadow a populated alias
-    // later in the list. Non-string payloads (tool_input objects) pass through.
-    if (value !== undefined && value !== null && value !== '') return value;
+export function isHookObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const text = (value: unknown): value is string => typeof value === 'string';
+const toolInput = (value: unknown) => text(value) || isHookObject(value);
+const toolOutput = (value: unknown): value is NonNullable<NormalizedHookInput['toolOutput']> =>
+  toolInput(value) || Array.isArray(value);
+
+/** Undefined for absent or empty aliases, null when supplied aliases all have the wrong shape. */
+function select<T>(input: Record<string, unknown>, field: HookFieldPath, accepts: (value: unknown) => value is T): T | null | undefined {
+  let missing: null | undefined;
+  for (const path of typeof field === 'string' ? [field] : field) {
+    const value = getAtPath(input, path);
+    if (value == null || value === '') continue;
+    if (accepts(value)) return value;
+    missing = null;
   }
-  return undefined;
+  return missing;
 }
 
 /** The session named in the payload itself. Environment and transcript fallbacks are separate evidence. */
-export function hookPayloadSessionId(input: Record<string, unknown>, fields: HookConfigEntry['hookFields']): unknown {
-  return getFirstAtPath(input, fields.sessionId);
+export function hookPayloadSessionId(input: Record<string, unknown>, fields: HookConfigEntry['hookFields']) {
+  return select(input, fields.sessionId, text);
 }
 
-export function normalizeHookInput(input: Record<string, unknown>): NormalizedHookInput {
+export class HookInputRefusal extends Error {}
+
+export function normalizeHookInput(input: unknown): NormalizedHookInput {
+  if (!isHookObject(input)) throw new HookInputRefusal('hook input must be a JSON object');
   const manifest = detectManifest();
   if (manifest === null) return { agent: NO_AGENT, raw: input };
   const fields = manifest.hookFields;
-  const transcriptPath = getFirstAtPath(input, fields.transcriptPath) as string | undefined;
-
-  // Resolve session ID: try the mapped field, then explicit transcript-path parsing
-  // for known symbionts, then env var fallback, then MYCO_SESSION_ID.
-  // Do NOT fabricate synthetic session IDs for symbiont hooks with missing payloads.
-  const sessionIdFromInput = hookPayloadSessionId(input, fields) as string | undefined;
-  const sessionIdFromTranscriptPath = deriveSessionIdFromTranscriptPath(manifest, transcriptPath);
-  const sessionIdFromEnv = fields.sessionIdEnv ? process.env[fields.sessionIdEnv] : undefined;
+  const readText = (field: HookFieldPath) => select(input, field, text) ?? undefined;
+  const transcriptPath = readText(fields.transcriptPath);
+  const sessionIdFromInput = hookPayloadSessionId(input, fields);
+  if (sessionIdFromInput === null) throw new HookInputRefusal('session id must be text');
   const sessionId = sessionIdFromInput
-    ?? sessionIdFromTranscriptPath
-    ?? sessionIdFromEnv
+    ?? deriveSessionIdFromTranscriptPath(manifest, transcriptPath)
+    ?? (fields.sessionIdEnv ? process.env[fields.sessionIdEnv] : undefined)
     ?? process.env.MYCO_SESSION_ID;
   const promptKey = manifest.promptKeyField === undefined ? undefined : normalizePromptKey(getAtPath(input, manifest.promptKeyField));
 
@@ -120,12 +128,12 @@ export function normalizeHookInput(input: Record<string, unknown>): NormalizedHo
     agent: manifest.name,
     sessionId,
     transcriptPath,
-    lastResponse: getFirstAtPath(input, fields.lastResponse) as string | undefined,
-    prompt: getFirstAtPath(input, fields.prompt) as string | undefined,
-    toolName: getFirstAtPath(input, fields.toolName) as string | undefined,
-    toolInput: getFirstAtPath(input, fields.toolInput),
-    toolOutput: getFirstAtPath(input, fields.toolOutput),
-    ...(fields.toolError === undefined ? {} : { toolError: getFirstAtPath(input, fields.toolError) as string | undefined }),
+    lastResponse: readText(fields.lastResponse),
+    prompt: readText(fields.prompt),
+    toolName: readText(fields.toolName),
+    toolInput: select(input, fields.toolInput, toolInput) ?? undefined,
+    toolOutput: select(input, fields.toolOutput, toolOutput) ?? undefined,
+    ...(fields.toolError === undefined ? {} : { toolError: readText(fields.toolError) }),
     ...(promptKey === undefined ? {} : { promptKey }),
     raw: input,
   };

@@ -6,7 +6,7 @@ import { CAPTURE_LOSS_FILE } from '@myco/member/capture-loss.js';
 import { REFUSED_LOG_FILE } from '@myco/member/spool.js';
 import { deploymentUrl } from '@myco/member/registry.js';
 import { CaptureLossLedger } from '@myco/member/capture-observations.js';
-import { REFUSED_HOOK_KINDS, readRefusedHook } from '@myco/member/refused-hooks.js';
+import { REFUSED_HOOK_KINDS, readRefusedHook, type RefusedHookKind } from '@myco/member/refused-hooks.js';
 import { listMissingMembershipsResult, MISSING_MEMBERSHIP_RETENTION_MS } from '@myco/member/no-membership.js';
 import { CAPTURE_LOSS_FIELDS, CAPTURE_LOSS_DAYS, CAPTURE_LOSS_DAY_MS } from '@myco/member/capture-loss.js';
 import { captureQueue } from '@myco/member/capture-health.js';
@@ -19,6 +19,10 @@ import type { DoctorCheck } from './doctor-member.js';
 const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;
 const UNCONNECTED_FOLDER_PREVIEW_LIMIT = 3;
 const DELIVERY_GRACE_MS = HELPER_DEADLINE_MS + HELPER_LINGER_MS;
+
+export function refusedHookAdvice(kind: RefusedHookKind, commandAdvice: string): string {
+  return kind === 'invalid-input' ? 'Check the agent’s hook diagnostics for malformed input.' : commandAdvice;
+}
 
 /** Machine capture spans retained destinations as well as connected repositories. */
 export function captureHealthChecks(home: string, entries: readonly RegistryEntry[], now: number, reachable: ReadonlySet<string>, options: { destinations?: readonly RegistryEntry[]; unavailableRoots?: ReadonlySet<string> } = {}): DoctorCheck[] {
@@ -102,16 +106,17 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   const lossLabels = { payloads: 'lost payload', plans: 'lost plan', records: 'damaged record', transcripts: 'unavailable transcript', refusals: 'delivery refusal' };
   const kinds = (Object.keys(totals) as Array<keyof typeof totals>).filter(kind => totals[kind] > 0).map(kind => `${totals[kind]} ${lossLabels[kind]}${totals[kind] === 1 ? '' : 's'}`);
   const refusalWords: string[] = [];
+  const refusalAdvice = new Set<string>();
   for (const kind of REFUSED_HOOK_KINDS) {
     try {
       const record = readRefusedHook(kind, home, now, { prune: false, strict: true });
       if (record === null) continue;
-      const words = { 'no-harness': 'hooks without a known agent', 'no-credential': 'hooks without sign-in selection', 'unknown-hook': 'unknown capture commands' };
+      const words = { 'no-harness': 'hooks without a known agent', 'no-credential': 'hooks without sign-in selection', 'unknown-hook': 'unknown capture commands', 'invalid-input': 'hooks with malformed input' };
+      refusalAdvice.add(refusedHookAdvice(kind, 'For refused capture commands, run `myco member provision --refresh`.'));
       refusalWords.push(`${record.count} ${words[kind]} since ${observationInstant(record.firstAt)}`);
       lastAt = Math.max(lastAt, record.lastAt);
     } catch (error) { lossesReadable = false; lossErrors.push(error instanceof Error ? error.message : String(error)); }
   }
-  const refusedCommands = refusalWords.length > 0;
   const misses = listMissingMembershipsResult(home);
   const activeMisses = misses.records.filter(record => now - record.lastAt <= MISSING_MEMBERSHIP_RETENTION_MS);
   const outsideFirst = activeMisses.reduce((first, record) => Math.min(first, record.firstAt), Infinity);
@@ -125,7 +130,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
     ...(historical ? [`Recorded history cannot be repaired by a command; these counts clear after ${CAPTURE_LOSS_DAYS} UTC days.`] : []),
     ...(kinds.length ? ['Inspect `myco logs` from a connected repository; `myco doctor --all` lists destinations and local log files.'] : []),
     ...(totals.transcripts > 0 ? ['Check transcript file access; readable bytes can be delivered on a later pass.'] : []),
-    ...(refusedCommands ? ['For refused capture commands, run `myco member provision --refresh`.'] : []),
+    ...refusalAdvice,
     ...(!lossesReadable ? ['Review the loss records named by `myco doctor --all`; delivery continues if accounting fails.'] : []),
   ].join(' ');
   const drain = drainCommands.size ? ` Run ${[...drainCommands].join('; ')}.` : '';

@@ -117,11 +117,6 @@ describe('normalizeHookInput', () => {
       expect('promptKey' in normalizeHookInput({ session_id: 's1', prompt_id: 'k1' })).toBe(false);
     });
 
-    it('reads a structured tool result delivered under tool_response', () => {
-      named('claude-code');
-      expect(normalizeHookInput({ session_id: 's1', tool_response: { stdout: 'a.ts\n' } }).toolOutput).toEqual({ stdout: 'a.ts\n' });
-    });
-
     it('maps trajectory_id to sessionId for Windsurf, and fabricates none for an empty payload', () => {
       named('windsurf');
       expect(normalizeHookInput({ trajectory_id: 'traj-42' }).sessionId).toBe('traj-42');

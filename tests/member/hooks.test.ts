@@ -720,7 +720,7 @@ describe('member hooks through the worker: cursor', () => {
     const cursor = (name: Parameters<typeof runHook>[0], raw: Record<string, unknown>) =>
       runHook(name, { conversation_id: session, transcript_path: tx, cwd: process.cwd(), ...raw }, { helpers: 'run', fetch: fetchSpy.fetch, symbiont: 'cursor' });
     await cursor('session-start', { hook_event_name: 'sessionStart' });
-    await cursor('post-tool-use', { hook_event_name: 'postToolUse', tool_name: 'Read', tool_input: { file_path: '/repo/a.ts' }, tool_output: 'contents' });
+    await cursor('post-tool-use', { hook_event_name: 'postToolUse', tool_name: 'Read', tool_input: { file_path: '/repo/a.ts' }, tool_response: ['contents'] });
     await cursor('post-tool-use-failure', { hook_event_name: 'postToolUseFailure', tool_name: 'Shell', tool_input: { command: 'false' }, error: 'exit 1' });
     expect(rig.rows("events WHERE kind IN ('tool.use','tool.failure')")).toBe(2);
     expect(rig.env.sqlite.query("SELECT json_extract(payload,'$.resultReason') AS result_reason FROM events WHERE kind='tool.failure'").get()).toEqual({ result_reason: 'reported' });
@@ -732,7 +732,10 @@ describe('member hooks through the worker: cursor', () => {
     expect((await texts('reply')).some((text) => text.endsWith('Nothing was modified.'))).toBe(true);
     // Each call names the prompt the parse derives from the same transcript line, so it lands on that turn.
     const records = await readFixtureRecords(rig.env.serverEnv, 'proj_1');
-    expect(records.filter(row => row.k === 'tool').map(row => row.prompt_id)).toEqual(Array(2).fill(records.find(row => row.k === 'prompt')!.id));
+    const promptId = records.find(row => row.k === 'prompt')!.id;
+    expect(records.filter(row => row.k === 'tool')).toMatchObject([
+      { prompt_id: promptId, output_preview: '["contents"]' }, { prompt_id: promptId, error_message: 'exit 1' },
+    ]);
     await cursor('session-end', { hook_event_name: 'sessionEnd' });
     expect(memberKinds()).toEqual(['session.start', 'transcript.segment', 'tool.use', 'tool.failure', 'session.end', 'session.end']);
     assertNoRetired();
@@ -808,7 +811,7 @@ describe('member hooks through the worker: hook-source agents', () => {
   }
 });
 
-describe('a hook command that names no harness, or no credential source (#1561)', () => {
+describe('refused hook invocations', () => {
   const status = async (): Promise<string[]> => {
     const lines: string[] = [];
     await runMemberCli(['status'], { mycoHome, fetch: rig.fetch, stdout: (l) => lines.push(l), stderr: () => {} });
@@ -826,6 +829,15 @@ describe('a hook command that names no harness, or no credential source (#1561)'
     expect(dialled()).toEqual([]);
     expect(await status()).toEqual(['refused hook: 2 hook invocation(s) on this machine named no harness Myco knows (`--symbiont <harness>`), so captured nothing']);
     expect(refusedHookChecks(mycoHome, Date.now()).map((c) => [c.name, c.status, c.detail.includes('2 hook invocation(s) on this machine named no harness')])).toEqual([['Capture', 'warn', true]]);
+  });
+
+  it('refuses an object session id before spooling or starting delivery', async () => {
+    const out = await runHook('stop', { conversationId: { id: 'not-text' } }, { symbiont: 'antigravity', fetch: fetchSpy.fetch });
+    expect(JSON.parse(out.stdout)).toEqual({ decision: 'allow' });
+    expect(out.stderr).toContain('session id must be text');
+    expect(out.starts).toEqual([]);
+    expect(new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome }).stateSessionIds()).toEqual([]);
+    expect(await status()).toEqual(['refused hook: 1 hook invocation(s) on this machine received malformed hook input, so captured nothing']);
   });
 
   it('counts a hook that declares no credential source the same way', async () => {

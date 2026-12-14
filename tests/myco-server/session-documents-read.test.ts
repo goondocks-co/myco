@@ -7,6 +7,7 @@ import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
 import { listCatalogTurns } from '@myco-server-worker/read/document-catalog.js';
 import { documentPromptTools, documentTurnCollection, documentTurnDetail, documentUnplacedRecords } from '@myco-server-worker/content/session-turns.js';
 import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
+import { readDirectory } from '@myco-server-worker/content/document-reader.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
 import { documentBody } from '@myco-server-worker/content/session-pages.js';
 import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
@@ -79,6 +80,24 @@ async function published(db: RelationalStore, session: string, tx: string, turns
   await publishDocuments(env, t0 + 11 * MIN, limits());
   return { ...env, blobs } as ContentStore;
 }
+
+test('a turn reports an unknown record in place and still reads the reply after it', async () => {
+  await withDocumentStores(async db => {
+    const blobs = memoryBlobStore();
+    const env = await published(db, 'session', 'tx_' + 'b'.repeat(32), 1, blobs);
+    const directory = (await readDirectory(db, 'project', 'session'))!;
+    const page = directory.pages[0]!;
+    const key = directory.chunks.get(page.chunk_no)!.object_key!;
+    const lines = new TextDecoder().decode(Bun.gunzipSync(blobs.objects.get(key)!.bytes.slice())).split('\n');
+    lines.splice(3, 0, JSON.stringify({ k: 'annotation', text: 'future material' }));
+    const bytes = Bun.gzipSync(lines.join('\n'));
+    blobs.seed(key, { bytes, size: bytes.length });
+    expect(await documentTurnDetail(env, scope, 'session', page.owner)).toMatchObject({
+      prompt: { text: 'run the tests' }, responses: [{ text: 'running' }],
+      skippedRecords: [{ kind: 'unknown', text: 'annotation', owner: page.owner, page: 0, position: 1 }],
+    });
+  });
+});
 
 test('a published session reads its turns, a turn with its tools and their full input, and its activity from the document', async () => {
   await withDocumentStores(async (db, name) => (async () => {
