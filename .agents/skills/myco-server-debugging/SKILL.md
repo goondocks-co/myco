@@ -12,14 +12,14 @@ description: >-
 
 ## The distinction everything else hangs off
 
-The server splits failures in two, and answers them differently on purpose:
+The server separates caller refusals, rate or daily ceilings, and server-side failures (`packages/myco-server/src/pipeline.ts`):
 
-| | Terminal refusal | Server-side failure |
-|---|---|---|
-| Status | 200, in the route's own refusal shape | 503, with a retry-after |
-| Carries | a `reason` and a named `code` | the code `unavailable` |
-| Means | the caller's request is wrong | the server or its storage is |
-| Retry | never — nothing the caller sends differs next time | yes, and the client will |
+| | Terminal refusal | Rate or daily ceiling | Server-side failure |
+|---|---|---|---|
+| Status | `200` on authenticated member JSON/stream routes (`{ <shape>: false, code, reason }`); `400` JSON-RPC error (`error.data.code`) on `/mcp`; `400`/`401`/`403`/`404`/`405`/`409`/`428` on protocol, pre-auth and dashboard routes | `429`, with `retry-after` when a reset window is known | `503`, with `retry-after` |
+| Carries | a named code or reason (`unauthorized`, `forbidden`, `not_found`, `method_not_allowed`, `protocol_version_unsupported`, `conflict`, `revision_required`, `malformed`, or the route's classifier) | `rate limited` on source/token buckets, or `daily_limit` on task dispatch (`packages/myco-server/src/api/harness.ts`) | `unavailable` (storage or handler failure, schema mismatch, or write fence) |
+| Means | the caller's request, credential, authority or revision is wrong | the caller or task spent its current window | the server, its storage or an active fence prevented service |
+| Retry | never unchanged (`409` settings conflicts re-read the revision first) | only after the window resets (`retry-after` / `resetsAt`) | yes, and the client will |
 
 **Establish which one you are looking at before anything else.** Debugging a terminal refusal as though it were an outage wastes the afternoon, and the reverse ships a bug.
 
@@ -54,9 +54,9 @@ Grouped by what they tell you to do:
 
 The deployment has exactly one scheduler — the wake tick — and it is idempotent. Work through it in this order:
 
-1. **Is the task scheduled at all?** Most tasks in the catalogue carry no schedule and run only when asked. A task with no schedule is not broken.
+1. **How is the task triggered?** In `packages/myco-server/src/core/jobs.ts` (`TASK_SCHEDULE`), only `canopy-map` and `curate-plans` carry per-Project wake schedules. `titling-backfill` is a separate opt-in Deployment schedule in that file (`TITLING_BACKFILL_SCHEDULE`, off until an operator turns it on) for untitled past sessions. A `null` entry in `TASK_SCHEDULE` is not manual-only. In `packages/myco-server/src/core/task-catalogue.ts`, only `vault-seed` is `MANUAL_ONLY_TASKS`. `turn-cards` is pulled after a turn finishes while learning is on, and `curate-spores` is pulled after an opted-in Project has an undecided spore cluster. Both are `PULLED_ONLY_TASKS`: a runner claim pulls them, and they have no hand start. `title-summary` runs after a session's material is ready, when a person asks for a title, and for untitled past sessions under the backfill schedule. `extract-curate` runs after a session's turns are carded while learning is on, and when a person chooses Run a task. `embedding-reconcile` is an upkeep job in `SERVER_JOBS` (`packages/myco-server/src/core/jobs.ts`) and runs when the search index has pending work.
 2. **Is it switched off?** A declaration that is switched off is absent from the clock's list rather than visited and skipped, so it will leave no trace of being considered.
-3. **Was it admitted?** Every task names one admission gate — a project capability, an embedding provider, or a model provider. **A missing capability row means enabled** for a live project. Context for sessions, Code map and Learning are on by default; an explicit opt-out stays off, and archived projects are excluded from automatic work.
+3. **Was it admitted?** Every task in `TASK_ADMISSION` (`packages/myco-server/src/core/task-catalogue.ts`) names one `RunAdmissionGate` (`packages/myco-server/src/core/runs.ts`): a Project `capability`, `embedding` (a configured embedding provider, for `embedding-reconcile`), or `capture` (for `title-summary`; runner selection and execution profiles resolve at runner claim, with no model-provider admission gate). On a live Project, a missing capability row defaults **on** for **Context for sessions** (`cortex`), **Code map** (`canopy`) and **Learning** (`vault_evolution`), and defaults **off** for **Curate overlapping spores** (`spore_curation`, `DEFAULT_OFF_CAPABILITIES` in `packages/myco-server/src/db/settings/admission.ts`, gating `curate-spores` and `curate-plans`). Explicit opt-outs stay off, and archived projects are excluded from automatic work.
 4. **Did it hit its ceiling?** Tasks carry a per-day cap. A capped task is skipped with a reason, not failed.
 5. **Did it fail?** A failed job emits its own event. If you find neither a ran event nor a failed one, inspect scheduling, admission and queue state before diagnosing the prompt.
 
@@ -70,4 +70,4 @@ One asymmetry worth knowing: project resolution runs **last**, immediately befor
 
 The health route is public and takes no credential. It is the right probe for "is the deployment reachable from here", and it is what a client checks before serving its first request.
 
-If health answers and everything else refuses, the problem is credentials or headers, not reachability. That single split saves more time than any other check here.
+If `/health` answers and other routes refuse, reachability is fine: inspect credentials, headers, route or role authorization, or a `503` write fence. That split saves more time than any other check here.

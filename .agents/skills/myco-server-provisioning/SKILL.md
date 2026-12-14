@@ -81,7 +81,7 @@ A deploy runs entirely out of `~/.myco/server/cloudflare/deploy/`, which the bin
 
 ## Changing the Worker
 
-Any change under `packages/myco-server/src/` changes the bundle. It is **generated, not committed**: `codegen` builds it, and `prelint`/`pretest` build it so a fresh clone has it before the typechecker reads it. Regeneration is skipped when every input is older than the module, so those hooks are free on an unchanged tree.
+Any change under `packages/myco-server/src/` changes the bundle. It is **generated, not committed**: `codegen` (in `packages/myco/package.json`), `prelint` and `pretypecheck:tests` (in `package.json`), and test-runner startup (`scripts/run-bun-tests.mjs`) build it so a fresh clone has it before typechecking or tests run. Regeneration is skipped when every input is older than the module, so those steps are free on an unchanged tree.
 
 The generated module records the wrangler version that built it, and that is compared to the lockfile before the staleness check — a bundler bump fails on the next command rather than the next command that happens to rebuild. Run `npm ci` if it fires.
 
@@ -93,7 +93,7 @@ The Deployment can deploy on Workers Free and uses no required paid add-on. Its 
 
 `[limits]` is a paid-plan table. If `wrangler deploy` or `wrangler versions upload` refuses with numeric code **100328**, Myco saves `cpuLimitRefusedRelease` in the deployment record, renders without that table and retries that step once. It prints the CPU restriction on the first recorded refusal; a previously recorded refusal gets one short repeat line. Later creates and updates with the same binary release omit the table from the start. Rollback activates an existing version without uploading configuration and preserves the fact. A different binary release tries the limit again, and `--cpu-limit` on `myco server update --target cloudflare` or `myco server create --target cloudflare --account-id <id>` tries immediately without waiting for a release. The flag probes once for that run: acceptance clears the refusal; another 100328 records it again and retries without the table. Hosted restore uses the same uploader for publication, persisting the fact in its recovery journal before retry and carrying it into the restored record. No billing or subscription API is queried.
 
-Before adding any table to `wrangler.toml`, admit it in `FREE_TIER_SURFACES` (`packages/myco/src/server/deploy-config.ts`), or explicitly handle a conditional paid table in `PAID_PLAN_SURFACES` and the renderer. The gate checks the committed base and both rendered variants in both directions: every table must be admitted, every admitted table must ship, and the refusing-account config must contain exactly the free surfaces.
+Before adding any table to `packages/myco-server/wrangler.toml`, admit it in `FREE_TIER_SURFACES` (`packages/myco/src/server/deploy-config.ts`), or explicitly handle a conditional paid table in `PAID_PLAN_SURFACES` and the renderer. The gate checks the committed base and both rendered variants in both directions: every table must be admitted, every admitted table must ship, and the refusing-account config must contain exactly the free surfaces.
 
 ## Durable Object class lifecycle
 
@@ -109,7 +109,7 @@ Three things to know before you run one:
 
 - **It is one-way and it destroys the namespace's stored data.** Rehearse against a throwaway Worker name that first carried the class, not against a fresh one — a delete on a namespace that never existed proves nothing.
 - **The class must be absent from the code**, or the deploy is refused.
-- The parity harness drops any migration naming a class the Worker no longer exports, because a local boot resolves every named class against the code it runs (`parityDrops`, `deploy-config.ts`).
+- The parity harness drops any migration naming a class the Worker no longer exports, because a local boot resolves every named class against the code it runs (`parityDrops`, `packages/myco/src/server/deploy-config.ts`).
 
 Cloudflare's newer declarative `exports` field is mutually exclusive with `migrations`. Moving across is a separate change with its own risk; do not mix them.
 
