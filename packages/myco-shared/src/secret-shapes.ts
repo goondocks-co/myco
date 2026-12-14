@@ -134,27 +134,27 @@ type Spans = (Span | undefined)[];
 
 /** Index by start so overlapping shapes are coalesced in one forward pass. */
 function* ranges(spans: Spans) {
-  for (let start = 0; start < spans.length; start++) {
-    const span = spans[start];
+  for (let begin = 0; begin < spans.length; begin++) {
+    const span = spans[begin];
     if (!span) continue;
     let { end, keep } = span;
-    for (let i = start + 1; i < end; i++) {
+    for (let i = begin + 1; i < end; i++) {
       const other = spans[i];
       if (other) {
         end = Math.max(end, other.end);
-        keep = Math.min(keep, i - start);
+        keep = Math.min(keep, i - begin);
       }
     }
-    yield { start, end, keep, exact: span.exact };
-    start = end - 1;
+    yield { begin, end, keep, exact: span.exact };
+    begin = end - 1;
   }
 }
 
 function maskValue(raw: string, text: string, mask: Mask): string {
   const spans: Spans = [];
-  const mark: Mark = (start, end, shape, keep = 0) => {
-    const prior = spans[start];
-    spans[start] = {
+  const mark: Mark = (begin, end, shape, keep = 0) => {
+    const prior = spans[begin];
+    spans[begin] = {
       end: Math.max(prior?.end ?? 0, end), keep: Math.min(prior?.keep ?? keep, keep),
       exact: prior?.exact === true || shape === 'exact',
     };
@@ -167,8 +167,8 @@ function maskValue(raw: string, text: string, mask: Mask): string {
   if (spans.length) {
     const parts: string[] = [];
     let from = 0;
-    for (const { start, end } of ranges(spans)) {
-      parts.push(text.slice(from, start), '*'.repeat(end - start));
+    for (const { begin, end } of ranges(spans)) {
+      parts.push(text.slice(from, begin), '*'.repeat(end - begin));
       from = end;
     }
     detect(parts.join('') + text.slice(from), mark);
@@ -178,8 +178,8 @@ function maskValue(raw: string, text: string, mask: Mask): string {
   const offset = text === raw ? (at: number) => at : rawOffsets(raw);
   const out: string[] = [];
   let copied = 0;
-  for (const { start, end, keep, exact } of ranges(spans)) {
-    const left = offset(start + (mask.keepPrefix ? keep : 0));
+  for (const { begin, end, keep, exact } of ranges(spans)) {
+    const left = offset(begin + (mask.keepPrefix ? keep : 0));
     const right = offset(end);
     const replacement = exact ? mask.exactReplacement ?? mask.replacement : mask.replacement;
     out.push(raw.slice(copied, left), replacement ?? '*'.repeat(utf8.encode(raw.slice(left, right)).length));

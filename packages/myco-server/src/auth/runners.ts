@@ -1,4 +1,3 @@
-import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import type { rotationRefusal } from '@goondocks/myco-shared/vocabulary';
 import { harnessCredentialAvailable } from '../core/secrets.js';
 import type { SecretWrappingKey } from '../core/adapters.js';
@@ -39,6 +38,7 @@ import { SchemaMismatchError } from '../telemetry.js';
 import { fenceOf, refuseWhenFenced } from '../db/meta/write-fence.js';
 import { deploymentIdentity, type AuthorizationSubject } from './authorization.js';
 import { MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS } from './tokens.js';
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 
 export const RUNNER_TOKEN_PATTERN = MYCO_TOKENS.runner.pattern;
 const RUNNER_ID_PREFIX = 'rn_';
