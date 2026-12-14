@@ -3,12 +3,14 @@ import http from 'node:http';
 import { installLocalProxyConnections } from './miniflare-stale-connection.js';
 
 const POOL_LIFETIME_MS = 10;
+type Send = (body: string, op?: 'GET' | 'CALL') => Promise<string>;
 
 /** Retires a connection after its response, injecting workerd's idle close on its next request. */
-async function withProxy(run: (url: string) => Promise<void>, options: { dropWrite?: boolean } = {}): Promise<number> {
-  const retired = new WeakSet<object>();
+async function withProxy(run: (send: Send) => Promise<void>, options: { lifetimeMs?: number; dropWrite?: boolean } = {}) {
+  const retired = new WeakSet<object>(), ports = new Set<number>();
   let value = 0;
   const server = http.createServer((request, response) => {
+    ports.add(request.socket.remotePort!);
     if (retired.has(request.socket)) { request.socket.destroy(); return; }
     let body = '';
     request.on('data', chunk => { body += chunk; });
@@ -19,28 +21,28 @@ async function withProxy(run: (url: string) => Promise<void>, options: { dropWri
     });
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  try { await run(`http://127.0.0.1:${(server.address() as { port: number }).port}/cdn-cgi/local/platform-proxy`); }
-  finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
-  return value;
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/cdn-cgi/local/platform-proxy`;
+  const restore = installLocalProxyConnections(options.lifetimeMs);
+  try {
+    await run(async (body, op = 'CALL') => (await require('undici').fetch(new Request(url, { method: 'POST', headers: { 'MF-Op': op }, body }))).text());
+  } finally { restore(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+  return { value, connections: ports.size };
 }
 
-test('async proxy reads and writes survive an idle connection close', async () => {
-  const restore = installLocalProxyConnections(POOL_LIFETIME_MS);
-  try {
-    await withProxy(async url => {
-      const send = async (body: string) => (await require('undici').fetch(url, { method: 'POST', body })).text();
-      await send('park');
-      await new Promise(resolve => setTimeout(resolve, POOL_LIFETIME_MS * 2));
-      expect(await send('read')).toBe('0');
-      await send('write');
-      expect(await send('read')).toBe('1');
-    });
-  } finally { restore(); }
-});
+test('async proxy reads and writes survive an idle connection close', () =>
+  withProxy(async send => {
+    await send('park');
+    await Bun.sleep(POOL_LIFETIME_MS * 2);
+    expect(await send('read')).toBe('0');
+    await send('write');
+    expect(await send('read')).toBe('1');
+  }, { lifetimeMs: POOL_LIFETIME_MS }));
 
-test('a proxy write whose response is lost fails without applying it twice', async () => {
-  const value = await withProxy(async url => {
-    await expect(require('undici').fetch(url, { method: 'POST', body: 'write' })).rejects.toThrow('The socket connection was closed unexpectedly');
+test('direct calls share a connection, pending results use a fresh one and lost writes are never replayed', async () => {
+  const result = await withProxy(async send => {
+    await send('read');
+    await send('read', 'GET');
+    await expect(send('write')).rejects.toThrow('The socket connection was closed unexpectedly');
   }, { dropWrite: true });
-  expect(value).toBe(1);
+  expect(result).toEqual({ value: 1, connections: 2 });
 });
