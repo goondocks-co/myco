@@ -30,9 +30,9 @@ const binary = process.env.MYCO_STORAGE_CLEANUP_BINARY;
     const [code] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
     expect(code, `compiled CLI ${args[0]}`).toBe(0);
   };
-  const port = () => {
+  const port = async () => {
     const socket = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
-    const value = socket.port!;socket.stop(true);return value;
+    const value = socket.port!;await socket.stop(true);return value;
   };
   const stop = async () => {
     if (running === undefined) return;
@@ -52,7 +52,7 @@ const binary = process.env.MYCO_STORAGE_CLEANUP_BINARY;
     throw new Error('compiled native server did not become healthy');
   };
   try {
-    const selectedPort = port();
+    const selectedPort = await port();
     await invoke(['create', '--target', 'local', '--port', String(selectedPort)]);
     const sourcePaths = resolveLocalPaths(sourceEnv.MYCO_HOME);
     writeLocalSecrets({ SESSION_SECRET, SECRET_WRAP_KEY: Buffer.alloc(32, 7).toString('base64'),
@@ -109,7 +109,7 @@ const binary = process.env.MYCO_STORAGE_CLEANUP_BINARY;
     await invoke(['backup', '--target', 'local', '--to', artifact]);
     await stop();
     fs.rmSync(sourcePaths.blobDir, { recursive: true });
-    const restorePort = port();
+    const restorePort = await port();
     await invoke(['restore', '--target', 'local', '--from', artifact, '--secrets-from', sourcePaths.secretsFile,
       '--yes', '--port', String(restorePort)], restoredEnv);
     const restoredUrl = await start(restoredEnv, restorePort);

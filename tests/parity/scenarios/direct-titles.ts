@@ -44,6 +44,6 @@ export const directTitles: ParityScenario = {
         const settings = await owner(target, '/api/settings');
         expect(settings.body.leaves.find((leaf: { leaf: string }) => leaf.leaf === 'single_turn.model')).toMatchObject({ configured: false, effective: QUICK_JOBS_DEFAULT_MODEL });
       }
-    } finally { stub?.stop(true); }
+    } finally { await stub?.stop(true); }
   },
 };

@@ -225,7 +225,7 @@ function chosenBy(resolved: ResolvedMycoHome | null): string {
     case 'env': return ' (named by MYCO_HOME)';
     case 'machine-pin': return ` (chosen by the machine pin ${resolved.pinPath})`;
     case 'project-pin': return ` (chosen by the pin ${resolved.pinPath})`;
-    default: return '';
+    case 'default': return '';
   }
 }
 

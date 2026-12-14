@@ -87,10 +87,10 @@ export function ScopeSwitcher({ label, current, projects, all, onPick, more, now
   const scope = allActive ? 'all' : projects.some((project) => project.active) ? 'project' : 'none';
   const value = allActive ? ALL : projects.find((project) => project.active)?.projectId ?? '';
   const choose = (chosen: string) => {
-    if (chosen === ALL) { if (all !== null && 'href' in all) navigate(all.href); return; }
+    if (chosen === ALL) { if (all !== null && 'href' in all) void navigate(all.href); return; }
     const project = projects.find((candidate) => candidate.projectId === chosen);
     if (project === undefined) return;
-    if (project.href !== undefined) navigate(project.href);
+    if (project.href !== undefined) void navigate(project.href);
     else onPick?.(project.projectId);
   };
   const reason = all !== null && 'reason' in all ? all.reason : null;

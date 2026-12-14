@@ -46,7 +46,7 @@ export function Repository({ projectId }: { projectId: string }) {
     if (connectRequested) {
       const next = new URLSearchParams(searchParams);
       next.delete('connect');
-      navigate({ pathname: location.pathname, search: next.toString(), hash: location.hash }, { replace: true });
+      void navigate({ pathname: location.pathname, search: next.toString(), hash: location.hash }, { replace: true });
     }
   };
   const closeRemove = () => { setRemoving(false); actions.remove.reset(); };

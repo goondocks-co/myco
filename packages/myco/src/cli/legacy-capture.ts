@@ -17,7 +17,8 @@ export function legacyConfirmationHint(confirmation: LegacyMigrationState['confi
     case 'update-required': return "Myco couldn't confirm earlier moves; update the Deployment, then run myco setup --cutover. Keep the 1.4 data.";
     case 'project-missing': return "A project is no longer on its Deployment; keep the 1.4 data and run myco setup --cutover to review its destination.";
     case 'busy': return "Another cutover is running; keep the 1.4 data and check again when it finishes.";
-    default: return null;
+    case undefined:
+    case 'not-found': return null;
   }
 }
 

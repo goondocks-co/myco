@@ -229,7 +229,10 @@ async function rotateVerb(args: readonly string[], deps: RunnerRunDeps): Promise
     case 'lineage-expired':
     case 'unauthorized':
       return fail(`${serverUrl} no longer accepts this runner${detail}; register it afresh with \`myco runner register ${serverUrl} --replace\``);
-    default:
+    case 'non-rotating':
+    case 'protocol':
+    case 'route-missing':
+    case 'terminal':
       return fail(`rotation ended ${report.status}${detail}`);
   }
 }

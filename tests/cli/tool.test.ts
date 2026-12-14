@@ -51,8 +51,8 @@ beforeEach(() => {
   process.env[ENV_MEMBER_TOKEN] = 'm'.repeat(43);
   process.env[ENV_PROJECT] = 'proj_fixture';
 });
-afterEach(() => {
-  server.stop(true); write.mockRestore(); process.chdir(cwd);
+afterEach(async () => {
+  await server.stop(true); write.mockRestore(); process.chdir(cwd);
   for (const key of [ENV_SERVER_URL, ENV_MEMBER_TOKEN, ENV_PROJECT]) delete process.env[key];
   restore(); process.exitCode = 0; fs.rmSync(root, { recursive: true, force: true });
 });

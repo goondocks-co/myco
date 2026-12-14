@@ -88,7 +88,7 @@ const spent = (id: string): boolean => query<{ used_at: number | null }>('SELECT
 
 beforeAll(async () => {
   const proxy = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(req) { proxied.push(req.url); return new Response(null, { status: 502 }); } });
-  cleanup.push(() => { proxy.stop(true); });
+  cleanup.push(() => proxy.stop(true));
   proxyUrl = `http://127.0.0.1:${proxy.port}`;
   const root = tempDir('myco-loopback-deployment-');
   databasePath = path.join(root, 'myco.sqlite');

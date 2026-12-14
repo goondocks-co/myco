@@ -115,7 +115,8 @@ function responseFor(outcome: AdmissionOutcome): Response | null {
     case 'hold-retired':
       return Response.json({ error: 'recovery_hold_retired', message: 'the recovery hold for this admission was already settled; start the export again' }, { status: 409 });
     // An attempt already running, or one just admitted, is answered with its own status.
-    default: return null;
+    case 'admitted':
+    case 'running': return null;
   }
 }
 

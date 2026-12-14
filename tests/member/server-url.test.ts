@@ -44,7 +44,7 @@ describe('admitting a member server URL', () => {
       });
       expect(memberServerDialUrl('https://localhost:8787')).toBe('https://localhost:8787');
       expect(memberServerDialUrl('http://[::1]:8787')).toBe('http://[::1]:8787');
-    } finally { server.stop(true); }
+    } finally { await server.stop(true); }
   });
 
   it('writes one list to NO_PROXY and no_proxy: what either held, then the admitted loopback host', () => {

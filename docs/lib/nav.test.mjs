@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NAV, allSlugs } from './nav.mjs';
 
-test('every guide has a slug and title', () => {
+void test('every guide has a slug and title', () => {
   for (const group of NAV) {
     assert.ok(group.group, 'group has a label');
     for (const item of group.items) {
@@ -13,7 +13,7 @@ test('every guide has a slug and title', () => {
   }
 });
 
-test('allSlugs is flat, unique, and covers known guides', () => {
+void test('allSlugs is flat, unique, and covers known guides', () => {
   const slugs = allSlugs();
   assert.equal(new Set(slugs).size, slugs.length, 'no duplicate slugs');
   for (const expected of ['quickstart', 'self-hosting', 'runners', 'upgrade', 'dashboard', 'how-myco-learns', 'configuration', 'troubleshooting', 'agents', 'agent-tools', 'external-agents', 'architecture/actors-and-boundaries']) {
@@ -22,7 +22,7 @@ test('allSlugs is flat, unique, and covers known guides', () => {
 });
 
 
-test('uses the published user-doc groups and excludes retired pages', () => {
+void test('uses the published user-doc groups and excludes retired pages', () => {
   assert.deepEqual(NAV.map((group) => group.group), ['Getting started', 'Using Myco', 'Reference']);
   for (const retired of ['team-host', 'groves', 'lifecycle', 'canopy', 'skills', 'agent-harness', 'symbionts', 'migrating-from-oak', 'agent-teams']) {
     assert.ok(!allSlugs().includes(retired), `excludes ${retired}`);

@@ -33,7 +33,10 @@ function retainedRegistrationReason(answer: Outcome | null): string {
     case 'slow': return 'the server took too long to answer';
     case 'protocol': return 'the server and this runner speak different versions of Myco';
     case 'deferred': return 'the connection check was deferred';
-    default: return 'the server declined to check this runner';
+    case 'acked':
+    case 'parked':
+    case 'refused':
+    case 'reslice': return 'the server declined to check this runner';
   }
 }
 

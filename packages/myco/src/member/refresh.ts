@@ -218,7 +218,7 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
       }
       case 'protocol':
         return { status: 'protocol', membership: held };
-      default:
+      case 'retry':
         return { status: 'retry', membership: held };
     }
   } finally {

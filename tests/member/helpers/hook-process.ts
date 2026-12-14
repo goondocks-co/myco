@@ -35,7 +35,7 @@ const spawn: DetachedSpawn | undefined = kickLog === undefined ? undefined : (_c
 const gitProbe = process.env.MYCO_TEST_GIT_PROBE;
 if (gitProbe !== undefined) {
   const { installGitProcessProbe } = await import('./git-process-probe.js');
-  installGitProcessProbe(gitProbe, process.env.MYCO_TEST_REAL_GIT!);
+  await installGitProcessProbe(gitProbe, process.env.MYCO_TEST_REAL_GIT!);
 }
 const mod = await HOOK_DISPATCH[hookName]();
 const startedAt = Date.now();

@@ -97,7 +97,7 @@ export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
   const shown = picked === null ? kinds : kinds.filter((kind) => kind.kind === picked);
   const closeRun = () => {
     const from = (location.state as { from?: unknown } | null)?.from;
-    navigate(typeof from === 'string' ? from : `${projectPath(projectId ?? '', WORK_SUFFIX)}${location.search}`);
+    void navigate(typeof from === 'string' ? from : `${projectPath(projectId ?? '', WORK_SUFFIX)}${location.search}`);
   };
 
   return (

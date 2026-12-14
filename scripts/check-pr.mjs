@@ -487,6 +487,8 @@ try {
   const typesLane = (async () => {
     await check('skill content (strict)', 'lint: lint:skills:strict', 'Fix the reported skill content; npm run lint:skills:strict',
       () => run(process.execPath, ['--import', 'tsx', 'packages/myco/scripts/lint-skill-content.ts', '--strict']));
+    await check('type-aware lint', 'lint: lint:types', 'Fix floating promises and incomplete switches; npm run lint:types',
+      () => run(npm, ['run', 'lint:types']));
     await check('product types', 'lint: tsc --noEmit', 'Fix the reported product type errors; npx tsc --noEmit',
       () => run(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit']));
     await check('test types', 'lint: typecheck:tests', 'Fix the reported test type errors; npm run typecheck:tests',

@@ -10,33 +10,33 @@ const page = renderPage({
   bodyHtml: '<h1 id="quickstart">Quickstart</h1><p>Body.</p>',
 });
 
-test('sets title and meta description', () => {
+void test('sets title and meta description', () => {
   assert.match(page, /<title>Quickstart — Myco<\/title>/);
   assert.match(page, /<meta name="description" content="Install Myco and go.">/);
 });
 
-test('sets canonical and raw-markdown alternate', () => {
+void test('sets canonical and raw-markdown alternate', () => {
   assert.match(page, /<link rel="canonical" href="https:\/\/myco\.sh\/quickstart">/);
   assert.match(page, /<link rel="alternate" type="text\/markdown" href="\/quickstart\.md"/);
 });
 
-test('renders the sidebar with all guides and marks the current page active', () => {
+void test('renders the sidebar with all guides and marks the current page active', () => {
   assert.match(page, /href="\/agents"/);
   assert.match(page, /class="ds-link active"[^>]*href="\/quickstart"/);
 });
 
-test('includes the full site nav (version pill + github pill)', () => {
+void test('includes the full site nav (version pill + github pill)', () => {
   assert.match(page, /id="nav-version"/);
   assert.match(page, /class="github-pill"/);
   assert.match(page, /id="gh-stars"/);
 });
 
-test('includes a View raw Markdown link and the body', () => {
+void test('includes a View raw Markdown link and the body', () => {
   assert.match(page, /href="\/quickstart\.md"[^>]*>View raw Markdown/);
   assert.match(page, /<p>Body\.<\/p>/);
 });
 
-test('escapes HTML special chars in title and sidebar text', () => {
+void test('escapes HTML special chars in title and sidebar text', () => {
   const p = renderPage({
     slug: 'quickstart',
     title: 'Search & <Recall>',
@@ -50,7 +50,7 @@ test('escapes HTML special chars in title and sidebar text', () => {
 });
 
 
-test('links only to current homepage sections and labels the docs version', () => {
+void test('links only to current homepage sections and labels the docs version', () => {
   for (const anchor of ['how', 'agents', 'docs']) assert.ok(page.includes(`href="/#${anchor}"`));
   for (const retired of ['lifecycle', 'cortex', 'team', 'sponsor']) assert.ok(!page.includes(`href="/#${retired}"`));
   assert.match(page, /id="nav-version">2\.0 docs/);

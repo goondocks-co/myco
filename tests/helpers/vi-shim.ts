@@ -38,11 +38,11 @@ export const vi = {
   fn: ((impl?: (...args: unknown[]) => unknown) =>
     impl ? mock(impl) : mock(() => undefined)) as typeof mock,
   spyOn: bunSpyOn as typeof bunSpyOn,
-  mock: (modulePath: string, factory: () => unknown): void => {
-    mock.module(modulePath, factory as () => Record<string, unknown>);
+  mock: (modulePath: string, factory: () => unknown) => {
+    return mock.module(modulePath, factory as () => Record<string, unknown>);
   },
-  doMock: (modulePath: string, factory: () => unknown): void => {
-    mock.module(modulePath, factory as () => Record<string, unknown>);
+  doMock: (modulePath: string, factory: () => unknown) => {
+    return mock.module(modulePath, factory as () => Record<string, unknown>);
   },
   mocked<T>(value: T): T {
     return value;

@@ -196,7 +196,16 @@ function mapHold(skip: ScheduleSkip, every: string, leaves: Pick<ScheduleLeaves,
     case 'repository_unavailable': return { own: false, why: 'It needs GitHub access, which this server has not been given yet.' };
     case 'repository_backoff': return { own: false, why: 'Its repository could not be read. It tries again at the time shown.' };
     case 'worker_unavailable': return { own: false, why: QUEUE_REASON_WORDS.no_runner };
-    default: return null;
+    case 'already_running':
+    case 'capability_off':
+    case 'disabled':
+    case 'input_unchanged':
+    case 'max_runs_per_day':
+    case 'not_in_state':
+    case 'not_yet':
+    case 'refused':
+    case 'reserved_runs_per_day':
+    case 'uninstructed': return null;
   }
 }
 

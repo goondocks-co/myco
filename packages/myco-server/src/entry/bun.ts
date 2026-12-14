@@ -188,8 +188,10 @@ export async function serve(options: BunServerOptions): Promise<{ port: number; 
       assertBothLoopbackFamiliesBound(boundFamilies);
     }
   } catch (err) {
-    for (const server of servers) server.stop();
-    await handler.close();
+    const stopped = await Promise.allSettled(servers.map(server => server.stop()));
+    const failures = stopped.filter(result => result.status === 'rejected').map(result => result.reason);
+    try { await handler.close(); } catch (error) { failures.push(error); }
+    if (failures.length) throw new AggregateError([err, ...failures], 'Server bind and cleanup failed');
     throw err;
   }
 

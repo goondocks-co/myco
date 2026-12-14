@@ -40,8 +40,8 @@ export async function gitRepositoryFixture(access: 'private' | 'public' = 'priva
       const advertise = endpoint.pathname === '/repo.git/info/refs';
       if (!advertise && endpoint.pathname !== '/repo.git/git-upload-pack') return new Response('Not found', { status: 404 });
       const child = Bun.spawn(['git', 'upload-pack', '--stateless-rpc', ...(advertise ? ['--advertise-refs'] : []), repo], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
-      if (!advertise) child.stdin.write(await request.arrayBuffer());
-      child.stdin.end();
+      if (!advertise) await child.stdin.write(await request.arrayBuffer());
+      await child.stdin.end();
       const [body, code] = await Promise.all([new Response(child.stdout).arrayBuffer(), child.exited]);
       if (code !== 0) return new Response('Git failed', { status: 500 });
       return new Response(advertise ? Buffer.concat([Buffer.from('001e# service=git-upload-pack\n0000'), Buffer.from(body)]) : body, {
@@ -52,7 +52,7 @@ export async function gitRepositoryFixture(access: 'private' | 'public' = 'priva
   const url = `https://localhost:${server.port}/repo.git`;
   if (options.github !== undefined) await writeFile(gitPath, `#!/bin/sh\nGIT_SSL_CAINFO='${cert}' exec git -c 'url.${url}.insteadOf=${options.github}' "$@"\n`, { mode: 0o700 });
   return { home, repo, git, gitPath, first, second, url,
-    dispose: async () => { server.stop(true); await rm(home, { recursive: true, force: true }); },
+    dispose: async () => { await server.stop(true); await rm(home, { recursive: true, force: true }); },
   };
 }
 

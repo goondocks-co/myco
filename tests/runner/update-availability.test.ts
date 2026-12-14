@@ -217,8 +217,8 @@ describe('runner update execution availability', () => {
       expect(f.controller.contactPayload().updateState).toBeUndefined();
       expect(removals).toBe(0);
       expect(f.logs).toEqual(logs);
-      holder.stdin.write('release');
-      holder.stdin.end();
+      await holder.stdin.write('release');
+      await holder.stdin.end();
       expect(await holder.exited).toBe(0);
       expect(await f.controller.idle()).toBe('continue');
       const cleaned = readRunnerUpdateState(f.home);

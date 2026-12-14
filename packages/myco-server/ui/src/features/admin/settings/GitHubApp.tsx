@@ -255,7 +255,7 @@ export function ConnectByRemote() {
     const search = new URLSearchParams(location.search);
     if (!search.has(RETURNED_INSTALLATION_PARAM)) return;
     search.delete(RETURNED_INSTALLATION_PARAM);
-    navigate({ search: search.size === 0 ? '' : `?${search}`, hash: location.hash }, { replace: true });
+    void navigate({ search: search.size === 0 ? '' : `?${search}`, hash: location.hash }, { replace: true });
   }, [run, navigate, location.search, location.hash]);
   return <div className="flex flex-col gap-s2" data-connect-by-remote="">
     <p className="t-small text-muted">{INSTALL_WORDS.connects}</p>

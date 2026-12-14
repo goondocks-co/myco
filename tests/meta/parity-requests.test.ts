@@ -83,7 +83,7 @@ test('large 5xx diagnostics retain UTF-8 head and tail within 8 KiB and preserve
     expect(excerpt.endsWith(' TAIL')).toBe(true);
     expect(excerpt).toContain('... response body truncated ...');
     expect(excerpt).not.toContain('�');
-  } finally { server.stop(true); }
+  } finally { await server.stop(true); }
 });
 
 test('records a 5xx body and Worker identity without consuming or retrying the response', async () => {
@@ -107,7 +107,7 @@ test('records a 5xx body and Worker identity without consuming or retrying the r
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatchObject({ method: 'PUT', path: '/api/settings', status: 503, body: 'D1 exploded' });
     expect(failures[0]!.worker).toBe(failures[0]!.id);
-  } finally { server.stop(true); }
+  } finally { await server.stop(true); }
 });
 
 test('retries only a refused TCP connect once; resets, responses and assertions are never replayed', async () => {

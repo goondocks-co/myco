@@ -126,6 +126,8 @@ export function interruptionWords(code: string | null | undefined, machine: stri
     case 'execution_abandoned': return 'The title was interrupted before a result was recorded. Myco will try again.';
     case 'run_interrupted_repeated': return `The work was interrupted three times${machine === null ? ' on a machine whose name is unavailable' : `, most recently on ${machine}`}. Automatic attempts have stopped.`;
     case 'title_interrupted_repeated': return 'Myco stopped after three attempts at this title.';
+    case undefined:
+    case null:
     default: return null;
   }
 }

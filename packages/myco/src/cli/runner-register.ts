@@ -72,7 +72,10 @@ async function committedWith(serverUrl: string, candidate: string, metadata: { m
     case 'slow': return { kind: 'unknown', detail: outcome.detail };
     case 'route_missing': return { kind: 'unknown', detail: 'the Deployment serves no runner routes at this address' };
     case 'protocol': return { kind: 'unknown', detail: `the Deployment speaks member protocol ${outcome.serverProtocol ?? '?'}` };
-    default: return { kind: 'unknown', detail: `the Deployment refused the contact (${outcome.class})` };
+    case 'deferred':
+    case 'parked':
+    case 'refused':
+    case 'reslice': return { kind: 'unknown', detail: `the Deployment refused the contact (${outcome.class})` };
   }
 }
 

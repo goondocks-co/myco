@@ -105,7 +105,7 @@ function stubProvider(port: number) {
       return new Response('not found', { status: 404 });
     },
   });
-  return { state, stop: () => { server.stop(true); } };
+  return { state, stop: () => server.stop(true) };
 }
 
 /**
@@ -402,7 +402,7 @@ try {
   console.log(`FAILED: ${String(error).slice(0, 800)}`);
 } finally {
   if (worker !== null) await stop(worker);
-  provider.stop();
+  await provider.stop();
 }
 
 const leftovers = owned.filter(({ pid }) => alive(pid));

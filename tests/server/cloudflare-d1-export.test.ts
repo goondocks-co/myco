@@ -602,7 +602,7 @@ describe('a download served encoded anyway', () => {
           await run(fetch, { pollMs: 0, ...(transport === 'request'
             ? { download: (_url, init) => fetchD1Download(String(server.url), init) } : {}) });
           expect(fs.readFileSync(path.join(dir, 'd1.sql'), 'utf8')).toBe(sql);
-        } finally { server.stop(true); }
+        } finally { await server.stop(true); }
       });
     }
 
