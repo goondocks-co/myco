@@ -1,3 +1,4 @@
+import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { RunnerSignInUnavailable } from '../auth/runners.js';
 import type { RelationalStore } from '../core/adapters.js';
 import type { DashboardMember } from '../auth/identity-link.js';
@@ -109,7 +110,7 @@ export async function readJsonObject(request: Request): Promise<Record<string, u
 export const withRunnerSignInRefusal = <A extends unknown[]>(handler: (...args: A) => Promise<Response>) => async (...args: A): Promise<Response> => {
   try { return await handler(...args); }
   catch (error) {
-    if (error instanceof RunnerSignInUnavailable) return Response.json({ error: 'credential_unavailable' }, { status: 409 });
+    if (error instanceof RunnerSignInUnavailable) return Response.json({ error: agentSignInRefusal.key.credential_unavailable }, { status: 409 });
     throw error;
   }
 };

@@ -1,7 +1,7 @@
 import { commit } from '../db/index.js';
 import { documentPassFailure, publicationFailureHead } from '../db/documents/failure-head.js';
 import type { RelationalStore } from './adapters.js';
-import { MAX_ID_CHARS } from '@goondocks/myco-shared/member-protocol';
+import { MAX_ID_CHARS, PROJECT_ID_MAX_LENGTH } from '@goondocks/myco-shared/member-protocol';
 
 /** The inactivity window for recent attention evidence. */
 export const OUTCOME_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -41,7 +41,7 @@ export async function documentPublicationStoppedFinding(db: RelationalStore): Pr
 
 /** One bounded record of failed document passes; a later successful pass never clears it. */
 export async function recordDocumentPublishFailure(db: RelationalStore, sample: DocumentPublishFailureSample, now: number): Promise<void> {
-  if (sample.projectId.length > 64 || sample.sessionId.length > MAX_ID_CHARS || !/^[a-z][a-z0-9_]{0,63}$/.test(sample.failure)) {
+  if (sample.projectId.length > PROJECT_ID_MAX_LENGTH || sample.sessionId.length > MAX_ID_CHARS || !/^[a-z][a-z0-9_]{0,63}$/.test(sample.failure)) {
     throw new Error('Publish failure identity exceeds its storage bound');
   }
   await commit(db, documentPassFailure(sample, now, now - OUTCOME_LOOKBACK_MS));

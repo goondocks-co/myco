@@ -118,7 +118,7 @@ export function latestWords(schedule: RecoverySchedule, form: RecoveryForm = 'st
   if (latest.waiting === 'earlier_export') return `${which}${when} is waiting for an earlier export to end before it starts its own${since}.`;
   if (latest.waiting === 'own_request') return `${which}${when} is waiting to learn whether the export it asked for started${since}.`;
   // A refusal is the attempt's outcome only once it failed; an advancing attempt's is a transient it spent.
-  if (latest.stage === 'failed') return `${which}${when} failed${latest.failure === null ? '' : `: ${producerRefusal.has(latest.failure) ? PRODUCER_FAILURE_WORDS[latest.failure] : latest.failure}`}.`;
+  if (latest.stage === 'failed') return `${which}${when} failed${latest.failure === null ? '' : `: ${producerRefusal.has(latest.failure) ? PRODUCER_FAILURE_WORDS[latest.failure] : 'the operator log names why'}`}.`;
   if (latest.stage === 'complete') {
     return form === 'artifact' ? `${which}${when} wrote a complete artifact.` : `${which}${when} staged everything it named.`;
   }

@@ -140,7 +140,7 @@ const MAINTENANCE_REFUSALS: Readonly<Record<typeof upkeepCode.values[number], st
 
 function maintenanceRefusal(error: unknown): string {
   const refusal = error instanceof ApiError ? Reflect.get(Object(error.body), 'refusal') : undefined;
-  return upkeepCode.has(refusal) ? MAINTENANCE_REFUSALS[refusal] : typeof refusal === 'string' ? refusal : `${errorWords(error).title}.`;
+  return upkeepCode.has(refusal) ? MAINTENANCE_REFUSALS[refusal] : `${errorWords(error).title}.`;
 }
 
 function CheckRow({ status }: { status: CheckStatus }) {

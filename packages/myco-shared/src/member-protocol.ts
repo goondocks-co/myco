@@ -22,7 +22,7 @@ export const pastPlan = planStatus.select({ active: false, in_progress: false, c
 export const defaultSearchPlan = planStatus.select({ active: true, in_progress: true, completed: false, abandoned: false });
 
 const PROJECT_ID_CHARACTERS = 'A-Za-z0-9._-';
-const PROJECT_ID_MAX_LENGTH = 64;
+export const PROJECT_ID_MAX_LENGTH = 64;
 const RESERVED_PROJECT_IDS = ['.', '..'];
 export const PROJECT_ID_SEGMENT = `[${PROJECT_ID_CHARACTERS}]{1,${PROJECT_ID_MAX_LENGTH}}`;
 export const PROJECT_ID_PATTERN = new RegExp(`^${PROJECT_ID_SEGMENT}$`);

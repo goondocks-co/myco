@@ -1,4 +1,4 @@
-import { finishedRun, startedRun } from '@goondocks/myco-shared/vocabulary';
+import { finishedRun } from '@goondocks/myco-shared/vocabulary';
 /**
  * Myco's work grouped by what came of it: `/api/work`'s outcomes and runs,
  * summed by kind of work across the projects the page covers.
@@ -14,8 +14,6 @@ export interface KindSummary extends OutcomeCounts {
   projects: string[];
   /** Runs by status, with map carry decisions counted separately. */
   runs: Record<string, number>;
-  /** Runs that started: finished or still going. */
-  started: number;
   alreadyCurrent: number;
   /** Failed runs that kept what they produced; their output is counted above. */
   failedWithOutput: number;
@@ -72,7 +70,7 @@ export function summarize(answer: WorkAnswer): KindSummary[] {
     let entry = byKind.get(outcome.kind);
     if (entry === undefined) {
       entry = {
-        kind: outcome.kind, routine: outcome.routine, projects: [], runs: {}, started: 0, alreadyCurrent: 0, spores: 0, sessions: 0, maps: 0, produced: 0, failed: 0, finished: 0,
+        kind: outcome.kind, routine: outcome.routine, projects: [], runs: {}, alreadyCurrent: 0, spores: 0, sessions: 0, maps: 0, produced: 0, failed: 0, finished: 0,
         failedWithOutput: 0, handedOn: 0, latestAt: null, tokens: 0, costUsd: 0, runsWithoutCost: 0,
         spend: { tokens: null, costUsd: null, durationMs: null }, currentMaps: [], listed: [], failures: [], failureGroups: [], kept: [],
       };
@@ -112,7 +110,6 @@ export function summarize(answer: WorkAnswer): KindSummary[] {
   }
   for (const entry of byKind.values()) {
     entry.finished = sum(entry.runs, finishedRun.values) - entry.handedOn;
-    entry.started = sum(entry.runs, startedRun.values);
     entry.listed = answer.timeline.filter((run) => run.kind === entry.kind);
     if (entry.kind === 'map') entry.currentMaps = answer.maps.filter((map) => entry.projects.includes(map.projectId));
     entry.failures = entry.listed.filter((run) => run.result === 'failed' && !run.failure?.fallbackQueued);

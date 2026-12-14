@@ -1,4 +1,4 @@
-import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
+import { IN_FLIGHT_RUN_STATUSES, WAITING_SQL } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * Waits in the queue, counted by the hour each began and the hour it ended: `run_wait_hour(left_hour, entered_hour,
@@ -27,7 +27,7 @@ import { queueEnteredSql } from './queue-stay.js';
 const hourOf = (instant: string) => `CAST(${instant}/${HOUR_MS} AS INTEGER)*${HOUR_MS}`;
 const KEY = 'left_hour,entered_hour,project_id,taken';
 /** Statuses a stay in the queue continues through: queued, and a launch attempt that may yet be refused. */
-const STAYING = "('queued','pending')";
+const STAYING = `(${WAITING_SQL})`;
 
 /** Count the stay `OLD` held, ended at `left` and taken or not. */
 const countStay = (left: string, taken: string) => `INSERT INTO run_wait_hour(${KEY},waits)

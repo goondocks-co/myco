@@ -1,3 +1,4 @@
+import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
@@ -55,8 +56,8 @@ const CHOICE_WORDS: Readonly<Record<RunnerCredentialChoice, string>> = { own: 'i
 /** Why the server refused to change who pays, in plain words. */
 function signInRefusal(error: unknown, agent: string): string {
   const code = error instanceof ApiError ? (error.body as { error?: unknown } | null)?.error : undefined;
-  if (code === 'credential_unavailable') return `Nothing was saved: no usable key is stored for ${harnessLabel(agent)}.`;
-  if (code === 'conflict') return 'Nothing was saved: a runner changed while you chose. Choose again.';
+  if (code === agentSignInRefusal.key.credential_unavailable) return `Nothing was saved: no usable key is stored for ${harnessLabel(agent)}.`;
+  if (code === agentSignInRefusal.key.conflict) return 'Nothing was saved: a runner changed while you chose. Choose again.';
   return settingsRefusalText(error);
 }
 

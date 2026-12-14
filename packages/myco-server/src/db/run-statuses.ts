@@ -8,4 +8,5 @@ export const CANCELLABLE_RUN_STATUSES = `status IN (${list(cancellableRun.values
 export const TERMINAL_SQL = list(terminalRun.values, ',');
 export const RETENTION_SQL = list(terminalRun.values);
 export const FINISHED_SQL = list(finishedRun.values, ',');
+export const WAITING_SQL = list([...unclaimedRun.values].reverse(), ',');
 export const INTERRUPTED_SQL = list([...interruptedEnd.values].reverse(), ',');

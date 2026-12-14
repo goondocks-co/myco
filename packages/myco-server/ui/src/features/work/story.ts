@@ -1,4 +1,4 @@
-import { finishedRun, inFlightRun, interruptedEnd, liveRun, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
+import { finishedRun, inFlightRun, liveRun, runProgress, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 import { EFFORT_UNAPPLIED, profileModelVerdict } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { callStepWords, callWords } from './call-words';
@@ -263,17 +263,29 @@ export function runStory({ answer, calls, callsComplete, steps, startedBy, cause
   return story;
 }
 
-function endRow({ run, reports }: RunDetailAnswer, at: number, inferred: boolean, cause: string): StoryRow {
-  if (!runStatus.has(run.status)) return row({ key: 'end', at, words: run.status, source: 'saw' });
-  const noReport = reports.length === 0 ? '. No report filed' : '';
-  if (run.errorCode === 'run_cancelled') return row({ key: 'end', at, words: 'Cancelled', source: 'saw', tone: 'bad' });
-  if (run.status === runStatus.key.skipped) return row({ key: 'end', at, words: 'Held off: nothing ran', source: 'saw' });
-  if (run.status === runStatus.key.failed) {
+type EndLine = Pick<StoryRow, 'words' | 'source'> & Partial<Pick<StoryRow, 'tone'>>;
+type EndWords = (answer: RunDetailAnswer, inferred: boolean, cause: string) => EndLine;
+const movingEnd: EndWords = ({ run }) => ({ words: runProgress(run.status) ?? run.status, source: 'saw' });
+const endings: Record<RunStatus, EndWords> = {
+  pending: movingEnd,
+  running: movingEnd,
+  queued: movingEnd,
+  skipped: () => ({ words: 'Held off: nothing ran', source: 'saw' }),
+  failed: ({ run, reports }, inferred, cause) => {
+    const noReport = reports.length === 0 ? '. No report filed' : '';
     const kept = run.result === 'failed_with_output' ? '. What it wrote is kept' : '';
-    return row({ key: 'end', at, words: inferred ? `Ended as failed${noReport}${kept}` : `Failed: ${cause.replace(/\.$/, '')}${kept}`, source: 'saw', tone: 'bad' });
-  }
-  if (run.result === 'unchanged') return row({ key: 'end', at, words: 'Completed, and changed nothing', source: 'inferred', tone: 'good' });
-  return row({ key: 'end', at, words: 'Completed', source: 'saw', tone: 'good' });
+    return { words: inferred ? `Ended as failed${noReport}${kept}` : `Failed: ${cause.replace(/\.$/, '')}${kept}`, source: 'saw', tone: 'bad' };
+  },
+  completed: ({ run }) => run.result === 'unchanged'
+    ? { words: 'Completed, and changed nothing', source: 'inferred', tone: 'good' }
+    : { words: 'Completed', source: 'saw', tone: 'good' },
+};
+
+function endRow(answer: RunDetailAnswer, at: number, inferred: boolean, cause: string): StoryRow {
+  const status = runStatus.decode(answer.run.status);
+  if (typeof status !== 'string') return row({ key: 'end', at, words: status.text, source: 'saw' });
+  if (answer.run.errorCode === 'run_cancelled') return row({ key: 'end', at, words: 'Cancelled', source: 'saw', tone: 'bad' });
+  return row({ key: 'end', at, ...endings[status](answer, inferred, cause) });
 }
 
 /** The exact ids and codes behind the story, each copyable; only what the run recorded. */
@@ -376,15 +388,19 @@ function examinedWords(reports: readonly RunReport[]): string | null {
   return `It says it examined ${audit.omitted > 0 && listed > 0 ? 'at least ' : ''}${listed.toLocaleString()} file${listed === 1 ? '' : 's'} or area${listed === 1 ? '' : 's'}`;
 }
 
+const endedWithoutTitle = runStatus.select({
+  pending: false, running: false, queued: false, completed: false, failed: true, skipped: true,
+});
+
 /** Asked versus evidence: model, effort, material, the prompts Myco served and what the agent says it examined, and the evidence the task owes. */
 export function askedRows(answer: RunDetailAnswer): AskedRow[] {
   const { run, read, outcomeEvidence } = answer;
   if (run.provider === 'direct') return [
     { key: 'model', label: 'Model', asked: run.model ?? 'Not configured', evidence: run.model ?? 'Not recorded', source: 'saw', tone: null },
-    { key: 'output', label: 'Output', asked: 'Session title and summary', evidence: run.result === 'produced' ? 'Stored the validated title and summary' : interruptedEnd(run.status) ? 'No title saved' : 'In progress', source: 'saw', tone: run.status === runStatus.key.failed ? 'bad' : null },
+    { key: 'output', label: 'Output', asked: 'Session title and summary', evidence: run.result === 'produced' ? 'Stored the validated title and summary' : endedWithoutTitle(run.status) ? 'No title saved' : 'In progress', source: 'saw', tone: run.status === runStatus.key.failed ? 'bad' : null },
   ];
   const rows: AskedRow[] = [];
-  const live = inFlightRun(run.status);
+  const inFlight = inFlightRun(run.status);
   const identity = run.identity;
   const known = identity.status === 'reported' || identity.status === 'launched';
   const requested = run.requested;
@@ -393,7 +409,7 @@ export function askedRows(answer: RunDetailAnswer): AskedRow[] {
     const verdict = known && requested !== null && run.harness !== null ? profileModelVerdict(run.harness, requested, identity.primary) : 'match';
     rows.push({
       key: 'model', label: 'Model', asked: requested === null ? 'Not recorded' : displayModel(requested.model),
-      evidence: !known ? (live ? 'Reported when it ends' : 'Not recorded') : verdict === 'mismatch' ? `${models.join(', ')}: a different model than asked` : verdict === 'unconfirmed' ? `${models.join(', ')}: the provider chooses which model this name runs` : models.join(', '),
+      evidence: !known ? (inFlight ? 'Reported when it ends' : 'Not recorded') : verdict === 'mismatch' ? `${models.join(', ')}: a different model than asked` : verdict === 'unconfirmed' ? `${models.join(', ')}: the provider chooses which model this name runs` : models.join(', '),
       source: known ? 'runner' : 'none', tone: verdict === 'mismatch' ? 'warn' : null,
     });
     const unapplied = known && identity.warnings?.includes(EFFORT_UNAPPLIED) === true;
@@ -420,12 +436,12 @@ export function askedRows(answer: RunDetailAnswer): AskedRow[] {
     const examined = examinedWords(answer.reports);
     rows.push({
       key: 'examined', label: 'Files and areas examined', asked: 'Its account of what it read',
-      evidence: examined ?? (live ? 'Reported when it ends' : 'It gave no account of what it examined'), source: examined === null ? 'none' : 'agent', tone: null,
+      evidence: examined ?? (inFlight ? 'Reported when it ends' : 'It gave no account of what it examined'), source: examined === null ? 'none' : 'agent', tone: null,
     });
   }
   if (outcomeEvidence !== null) {
-    const said = live ? { evidence: 'Not due until it ends', tone: null } : evidenceWords(outcomeEvidence);
-    rows.push({ key: 'owed', label: 'Evidence owed', asked: owedWords(outcomeEvidence), evidence: said.evidence, source: live ? 'none' : 'saw', tone: said.tone });
+    const said = inFlight ? { evidence: 'Not due until it ends', tone: null } : evidenceWords(outcomeEvidence);
+    rows.push({ key: 'owed', label: 'Evidence owed', asked: owedWords(outcomeEvidence), evidence: said.evidence, source: inFlight ? 'none' : 'saw', tone: said.tone });
   }
   return rows;
 }

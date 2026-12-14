@@ -1,3 +1,4 @@
+import { dispatchRefusal } from '@goondocks/myco-shared/vocabulary';
 import { refusalOf } from '../../packages/myco-server/ui/src/features/work/RunTask';
 import { ApiError } from '../../packages/myco-server/ui/src/lib/api';
 import { dashboardMe } from '../helpers/dashboard-permissions';
@@ -1060,9 +1061,8 @@ it('uses the registry description when confirming a task', async () => {
 });
 
 it('makes settled dispatch refusals final and keeps task guidance', () => {
-  expect(refusalOf(new ApiError(400, { error: 'unknown_project' }), NOW)).toEqual({
-    words: 'This project is no longer available here. Choose another project.', capability: null, final: true,
-  });
+  for (const error of dispatchRefusal.values)
+    expect(refusalOf(new ApiError(400, { error }), NOW)).toMatchObject({ words: expect.stringMatching(/\S/), final: true });
   expect(refusalOf(new ApiError(400,{error:'not_landed',message:'Learning resumes with whole-session reading'}),NOW,'extract-curate'))
     .toEqual({words:'Learning resumes with whole-session reading',capability:null,final:true});
   expect(refusalOf(new ApiError(400,{error:'not_landed',message:'no machine can run that task yet'}),NOW,'embedding-reconcile'))

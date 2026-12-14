@@ -62,14 +62,12 @@ export const isSettingsConflict = (error: unknown): error is ApiError => error i
 export function settingsRefusalText(err: unknown): string {
   if (err instanceof ApiError) {
     const body = err.body as { error?: unknown; reason?: unknown; detail?: unknown } | null;
-    if (body?.error === 'conflict') return 'This changed since the page read it. Refresh before saving again.';
+    if (body?.error === settingsWriteRefusal.key.conflict) return 'This changed since the page read it. Refresh before saving again.';
     if (body?.error === 'github_access' && typeof body.reason === 'string') return body.reason;
     if (body?.error === 'bad_request') return 'The server could not accept that.';
     const reason = body?.reason;
-    if (typeof reason !== 'string') return `The server refused (${err.status}).`;
-    const decoded = settingsWriteRefusal.decode(reason);
-    if (typeof decoded !== 'string') return decoded.text;
-    switch (decoded) {
+    if (!settingsWriteRefusal.has(reason)) return `The server refused (${err.status}).`;
+    switch (reason) {
       case 'not_deployment_tier':
         return 'That setting is not held by the server.';
       case 'malformed':

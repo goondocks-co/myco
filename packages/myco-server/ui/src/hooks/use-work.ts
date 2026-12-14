@@ -199,8 +199,8 @@ export function useWorkEvidence(query: Omit<WorkQuery, 'live'>, first: WorkAnswe
   };
 }
 
-/** Whether any run the window counts is still to finish: queued or running. */
-export function workHasLiveRun(answer: WorkAnswer | undefined): boolean {
+/** Whether a run in the window calls for refreshing the page. */
+export function shouldRefreshWork(answer: WorkAnswer | undefined): boolean {
   return (answer?.summary ?? []).some((outcome) => refreshRun.values.some((status) => (outcome.runs[status] ?? 0) > 0));
 }
 

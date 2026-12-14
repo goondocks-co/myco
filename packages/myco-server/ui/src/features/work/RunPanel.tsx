@@ -1,4 +1,4 @@
-import { cancellableRun, finishedRun, inFlightRun, runStatus } from '@goondocks/myco-shared/vocabulary';
+import { cancellableRun, finishedRun, inFlightRun, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 import { paidByWords, runnerFallbackReasonWords } from '@goondocks/myco-shared/runner-fleet';
 import { interruptionWords, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
 import { diagnosticReaderCode, LATE_HARNESS_ERROR_NOTE } from '@goondocks/myco-shared/run-diagnostic';
@@ -97,7 +97,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
   const interrupted = interruptionWords(run.errorCode, ranOn(run.worker, name)?.machine ?? null, run.status);
   const failed = run.status === runStatus.key.failed;
   const finished = finishedRun(run.status);
-  const live = inFlightRun(run.status);
+  const inFlight = inFlightRun(run.status);
   const at = run.completedAt ?? run.startedAt ?? run.queuedAt;
   const took = run.startedAt !== null && run.completedAt !== null ? tookWords(run.completedAt - run.startedAt) : null;
   const startedBy = startedByWords(run.startedBy, name);
@@ -113,7 +113,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
   const calls = useRunCallsOf(projectId, answer);
   const latest = useAttemptEvidence(projectId, answer, calls, answer.attempts.length - 1);
   const summary = summaryOf(latest, answer.attemptCount);
-  const ran = finished || live;
+  const ran = finished || inFlight;
   const fleetWait = run.status === runStatus.key.queued ? fleetWaitWords(run) : null;
   const story = runStory({
     answer, calls: calls.rows, callsComplete: calls.complete, steps: stepsKnown(latest.coverage) ? latest.steps.rows : null,
@@ -196,7 +196,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
         </section>
       )}
 
-      {(ran || calls.rows.length > 0) && <ActivitySection projectId={projectId} answer={answer} calls={calls} latest={latest} live={live} />}
+      {(ran || calls.rows.length > 0) && <ActivitySection projectId={projectId} answer={answer} calls={calls} latest={latest} inFlight={inFlight} />}
       <AgentAccount projectId={projectId} answer={answer} calls={calls} failed={failed} />
       <Instruction answer={answer} />
       <TechnicalDetails answer={answer} startedBy={startedBy} took={took} />
@@ -260,13 +260,29 @@ function WhatItRead({ answer, projectId, now, latest }: { answer: RunDetailAnswe
   );
 }
 
-/** The run's headline: what came of it, or where it stands while it has not finished. */
-function headlineOf({ run, read, produced }: RunDetailAnswer): string {
-  const opening = runOpening(run);
-  if (opening !== null) return opening;
-  if (run.status === runStatus.key.skipped && interruptionWords(run.errorCode, null, run.status) !== null) return 'Interrupted';
+const openingHeadline = ({ run }: RunDetailAnswer) => runOpening(run) ?? run.status;
+const headlines: Record<RunStatus, (answer: RunDetailAnswer) => string> = {
+  pending: openingHeadline,
+  running: openingHeadline,
+  queued: openingHeadline,
+  skipped: ({ run }) => {
+    if (interruptionWords(run.errorCode, null, run.status) !== null) return 'Interrupted';
+    return run.errorCode === 'run_cancelled' ? 'Cancelled' : 'Held off';
+  },
+  failed: resultHeadline,
+  completed: resultHeadline,
+};
+
+function headlineOf(answer: RunDetailAnswer): string {
+  const { run } = answer;
+  const status = runStatus.decode(run.status);
+  if (typeof status !== 'string') return status.text;
+  if (run.dryRun) return openingHeadline(answer);
+  return headlines[status](answer);
+}
+
+function resultHeadline({ run, read, produced }: RunDetailAnswer): string {
   if (run.errorCode === 'run_cancelled') return 'Cancelled';
-  if (run.status === runStatus.key.skipped) return 'Held off';
   if (run.result === 'failed_with_output') return 'Failed with output kept';
   if (run.result === 'failed') return 'This run failed';
   if (run.result === 'unchanged') return 'Checked and changed nothing';

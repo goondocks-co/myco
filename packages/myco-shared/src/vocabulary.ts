@@ -10,7 +10,6 @@ export const finishedRun = runStatus.select({ pending: false, running: false, qu
 export const refreshRun = runStatus.select({ pending: true, running: true, queued: true, completed: false, failed: false, skipped: false });
 export const cancellableRun = runStatus.select({ pending: true, running: true, queued: true, completed: false, failed: false, skipped: false });
 export type FinishedRunStatus = typeof finishedRun.values[number];
-export const startedRun = runStatus.select({ pending: true, running: true, queued: false, completed: true, failed: true, skipped: false });
 export const interruptedEnd = runStatus.select({ pending: false, running: false, queued: false, completed: false, failed: true, skipped: true });
 
 const progress: Record<RunStatus, string | null> = {
@@ -51,6 +50,7 @@ export const inventoryRefusal = vocabulary(
   'object_changed', 'export_unparsable', 'inventory_disagrees', 'inventory_unreadable', 'export_stalled',
   'inventory_oversize',
 );
+export const agentSignInRefusal = vocabulary('invalid_sign_in', 'credential_unavailable', 'conflict');
 export const machineWriteRefusal = vocabulary('unknown_leaf', 'invalid_value', 'absent', 'conflict');
 export const runnerUpdateRefusal = vocabulary('not_found', 'disconnected', 'unsupported_channel', 'refused');
 export const rotationRefusal = vocabulary('parse', 'candidate_conflict', 'revoked');

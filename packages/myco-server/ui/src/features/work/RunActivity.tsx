@@ -137,14 +137,14 @@ const ungrouped = (rows: readonly ActivityRow[], grouped: ReadonlySet<number>): 
 const GROUPED_WORDS = 'Myco’s calls are listed, grouped, under “What happened”.';
 
 /** One attempt's list: what its coverage is, then its rows a page at a time with the true total. */
-function AttemptList({ evidence, live, grouped }: { evidence: AttemptEvidence; live: boolean; grouped: ReadonlySet<number> }) {
+function AttemptList({ evidence, inFlight, grouped }: { evidence: AttemptEvidence; inFlight: boolean; grouped: ReadonlySet<number> }) {
   const { coverage, steps } = evidence;
   const rows = ungrouped(evidence.rows, grouped);
   const hidden = evidence.rows.length - rows.length;
   return (
     <div className="flex flex-col gap-s3" data-attempt-list="">
       <div className="flex flex-col gap-s1 t-small text-muted" data-coverage={coverage.state}>
-        {coverageWords(coverage, live, evidence.unnamedMyco).map((words) => <p key={words}>{words}</p>)}
+        {coverageWords(coverage, inFlight, evidence.unnamedMyco).map((words) => <p key={words}>{words}</p>)}
       </div>
       {steps.error != null && <ErrorState error={steps.error} onRetry={steps.refetch} />}
       {evidence.loading ? <LoadingState shape="reading" label="Loading what it did" /> : rows.length === 0 ? (
@@ -158,9 +158,9 @@ function AttemptList({ evidence, live, grouped }: { evidence: AttemptEvidence; l
 }
 
 /** An earlier attempt, read once it is opened. */
-function EarlierAttempt({ projectId, answer, calls, index, live, grouped }: { projectId: string; answer: RunDetailAnswer; calls: Loaded<RunCall>; index: number; live: boolean; grouped: ReadonlySet<number> }) {
+function EarlierAttempt({ projectId, answer, calls, index, inFlight, grouped }: { projectId: string; answer: RunDetailAnswer; calls: Loaded<RunCall>; index: number; inFlight: boolean; grouped: ReadonlySet<number> }) {
   const evidence = useAttemptEvidence(projectId, answer, calls, index);
-  return <AttemptList evidence={evidence} live={live} grouped={grouped} />;
+  return <AttemptList evidence={evidence} inFlight={inFlight} grouped={grouped} />;
 }
 
 /** Why an attempt gave way to the next: a claimed run returns to the queue only when its worker stops checking in. */
@@ -182,7 +182,7 @@ function UnplacedCalls({ rows }: { rows: readonly ActivityRow[] }) {
  * "What it did": one list per attempt, Myco's calls and the worker's steps merged, the latest attempt open and each
  * earlier one folded until it is opened.
  */
-export function ActivitySection({ projectId, answer, calls, latest, live }: { projectId: string; answer: RunDetailAnswer; calls: Loaded<RunCall>; latest: AttemptEvidence; live: boolean }) {
+export function ActivitySection({ projectId, answer, calls, latest, inFlight }: { projectId: string; answer: RunDetailAnswer; calls: Loaded<RunCall>; latest: AttemptEvidence; inFlight: boolean }) {
   const attempts = answer.attempts;
   const grouped = useMemo(() => groupedCallIds(calls.rows), [calls.rows]);
   const end = latest.loading ? undefined : count(latest.rows.length, stepsKnown(latest.coverage) ? 'step' : 'call');
@@ -193,7 +193,7 @@ export function ActivitySection({ projectId, answer, calls, latest, live }: { pr
       {!calls.complete && !calls.pending && <p className="t-small text-muted">Only the first {calls.rows.length.toLocaleString()}{answer.toolCallCoverage.total === null ? ' calls' : ` of the ${count(answer.toolCallCoverage.total, 'call')}`} Myco recorded are loaded.</p>}
       {calls.error != null && <ErrorState error={calls.error} />}
       {unplaced.length > 0 && <UnplacedCalls rows={unplaced} />}
-      {attempts.length <= 1 ? <AttemptList evidence={latest} live={live} grouped={grouped} /> : (
+      {attempts.length <= 1 ? <AttemptList evidence={latest} inFlight={inFlight} grouped={grouped} /> : (
         <ol className="flex flex-col gap-s4" aria-label="Attempts">
           {answer.attemptCount !== null && answer.attemptCount > attempts.length && <li className="t-small text-muted">Showing the latest {attempts.length.toLocaleString()} of {count(answer.attemptCount, 'attempt')}.</li>}
           {attempts.map((attempt, index) => {
@@ -205,10 +205,10 @@ export function ActivitySection({ projectId, answer, calls, latest, live }: { pr
               <li key={attempt.attemptId} className="flex flex-col gap-s2" data-attempt={last ? 'latest' : 'replaced'}>
                 {last ? <>
                   <h4 className="t-small font-medium text-ink">{heading}</h4>
-                  <AttemptList evidence={latest} live={live} grouped={grouped} />
+                  <AttemptList evidence={latest} inFlight={inFlight} grouped={grouped} />
                 </> : <>
                   <Disclosure summary={<span>{heading} · replaced</span>}>
-                    <EarlierAttempt projectId={projectId} answer={answer} calls={calls} index={index} live={false} grouped={grouped} />
+                    <EarlierAttempt projectId={projectId} answer={answer} calls={calls} index={index} inFlight={false} grouped={grouped} />
                   </Disclosure>
                   <p className="t-small text-muted" data-attempt-replaced="">{replacedWords(attempts[index + 1]!)}</p>
                 </>}

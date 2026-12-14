@@ -18,7 +18,12 @@ export function useInvitations(options: { enabled?: boolean } = {}) {
   return useQuery({ queryKey: ['invitations'], queryFn: ({ signal }) => fetchEveryPage<InvitationsAnswer>('/api/enrollment', 'invitations', signal), enabled: options.enabled ?? true, ...live('still') });
 }
 
-const REFUSALS: Record<string, string> = {
+type AccessRefusal = typeof revokeMemberRefusal.values[number] | typeof identityLinkRefusal.values[number]
+  | 'member_is_runtime' | 'bad_request' | 'already_archived' | 'not_archived';
+
+const REFUSALS: Record<AccessRefusal, string | null> = {
+  absent: null, active_owner: null, not_owner: null, system_member: null,
+  denied: null, identity_taken: null, link_requires_admin: null,
   [revokeMemberRefusal.key.last_member]: 'This is the last member with a connected account; the server would be left with nobody who can sign in.',
   [revokeMemberRefusal.key.last_admin]: 'This is the only admin who can sign in; add or link another admin first.',
   [revokeMemberRefusal.key.already_revoked]: 'Already removed.',
@@ -38,7 +43,8 @@ export function refusalText(err: unknown): string {
       const reason = Reflect.get(err.body, 'reason');
       if (typeof reason === 'string') return reason;
     }
-    if (code !== undefined && REFUSALS[code]) return REFUSALS[code];
+    const words = code !== undefined && Object.hasOwn(REFUSALS, code) ? REFUSALS[code as AccessRefusal] : null;
+    if (words !== null) return words;
     if (err.status === 404) return 'That is no longer here.';
     return `The server refused (${err.status}).`;
   }
