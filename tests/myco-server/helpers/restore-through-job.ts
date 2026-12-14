@@ -22,7 +22,7 @@ const RESTORE_OWNER = 'mem_restore_owner';
  * document side a request brings until the job ends. Answers the outcome, or throws the admission's refusal or the
  * failed job's code. The destination's owner asks; one is recorded first when the Deployment has none.
  */
-export async function restoreThroughJob(db: RelationalStore, opts: Omit<RestoreOptions, 'authorization'> & { authorization?: unknown }): Promise<ReadRestoreOutcome> {
+export async function restoreThroughJob(db: RelationalStore, opts: Omit<RestoreOptions, 'authorization'> & { authorization?: unknown; rowsPerPass?: number }): Promise<ReadRestoreOutcome> {
   const blobs = opts.blobs ?? memoryBlobStore();
   const now = opts.now ?? Date.now();
   const owner = await db.prepare('SELECT member_id FROM deployment_ownership WHERE id = 1').first<{ member_id: string | null }>();
@@ -36,7 +36,7 @@ export async function restoreThroughJob(db: RelationalStore, opts: Omit<RestoreO
   const env = { db, blobs };
   const documents = restoreDocuments(env);
   const accepted = await acceptUploadedRestore(env, opts.text, { allowForeignLineage: opts.allowForeignLineage === true, memberId, now, documents });
-  for (let pass = 0; pass < 1_000 && (await restoreJobProgress(env, accepted.id))?.state === 'running'; pass++) await advanceRestore(env, now, undefined, documents);
+  for (let pass = 0; pass < 1_000 && (await restoreJobProgress(env, accepted.id))?.state === 'running'; pass++) await advanceRestore(env, now, opts.rowsPerPass, documents);
   const job = await restoreJobProgress(env, accepted.id);
   if (job?.state !== 'complete') throw new RestoreJobFailed(job?.failure?.code ?? 'restore_not_finished', job?.failure?.message ?? '');
   return job.outcome;

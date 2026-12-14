@@ -54,3 +54,17 @@ export const machineWriteRefusal = vocabulary('unknown_leaf', 'invalid_value', '
 export const runnerUpdateRefusal = vocabulary('not_found', 'disconnected', 'unsupported_channel', 'refused');
 export const rotationRefusal = vocabulary('parse', 'candidate_conflict', 'revoked');
 export const restoreAuthorizationRefusal = vocabulary('not_owner', 'owner_pending', 'not_admin');
+
+export const membershipRefusal = vocabulary(
+  'not_admin', 'self_only', 'target_not_live_person', 'project_missing', 'project_archived',
+  'project_exists', 'project_creation_refused', 'stale_revision', 'wrong_start_revision', 'membership_counter_mismatch',
+);
+export const membershipVia = vocabulary('create', 'invite', 'add', 'request', 'upgrade', 'leave', 'remove');
+export const membershipStart = membershipVia.select({
+  create: true, invite: true, add: true, request: true, upgrade: true, leave: false, remove: false,
+});
+export type MembershipVia = typeof membershipVia.values[number];
+export const membershipKind = vocabulary('start', 'end');
+export type MembershipKind = typeof membershipKind.values[number];
+export const enrollmentPurpose = vocabulary('invite', 'device', 'bootstrap', 'sandbox');
+export const credentialPurpose = vocabulary('person', 'sandbox', 'run');

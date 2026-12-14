@@ -1,7 +1,9 @@
+import { membershipRestore, MEMBERSHIP_RESTORE_CONFLICT, COUNTER_MISMATCH } from '../db/identity/project-memberships.js';
+import { MembershipRestoreConflict } from '../db/identity/membership-restore.js';
 import { carriedProjectRemoteNames, heldProjectRemoteCount, restoreProjectRemote } from '../db/storage/project-remote-restore.js';
 import type { ExportApply, OwnedRestorerName } from '../db/table-declaration.js';
 import {
-  EXCLUDED_TABLES, EXPORT_ORDER, RETIRED_FORMAT_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES, TABLE_DECLARATIONS,
+  EXCLUDED_TABLES, EXPORT_ORDER, RETIRED_FORMAT_TABLES, RETIRED_INPUT_TABLES, RETIRED_TABLES, EXPORT_APPLY,
 } from '../db/table-declarations.js';
 import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
@@ -84,9 +86,6 @@ export const MAX_UPLOAD_BODY_BYTES = 80 * 1024 * 1024;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Rows per applied batch on restore; one statement per row keeps every statement under the bind-count bound. */
 const RESTORE_CHUNK_ROWS = 20;
-
-const EXPORT_APPLY = new Map<string, ExportApply>(TABLE_DECLARATIONS.flatMap(({ table, export: disposition }) =>
-  disposition.kind === 'carry' ? [[table, disposition.apply]] : []));
 
 function tablesWithApply(matches: (apply: ExportApply) => boolean): string[] {
   return EXPORT_ORDER.filter((table) => {
@@ -461,6 +460,7 @@ interface OwnedRowRestorer {
 
 /** Owned state restores through the capability that admits its writes. */
 const OWNED_ROW_RESTORERS = {
+  membership: { parent: 'members', admit: membershipRestore },
   agentState: { write: restoreAgentStateStatement },
   runBody: { write: restoreRunBodyStatement },
   attempt: { write: restoreAttemptStatement },
@@ -475,11 +475,12 @@ const OWNED_ROW_RESTORERS = {
     heldCount: (db, rows, { projectRemoteNames }) => projectRemoteNames?.size
       ? heldProjectRemoteCount(db, rows, projectRemoteNames) : undefined,
   },
-} satisfies Record<OwnedRestorerName, OwnedRowRestorer>;
+} satisfies Record<OwnedRestorerName, OwnedRowRestorer | { parent: 'members'; admit: typeof membershipRestore }>;
 
 function ownedRowRestorer(table: string): OwnedRowRestorer | undefined {
   const write = EXPORT_APPLY.get(table)?.write;
-  return typeof write === 'object' ? OWNED_ROW_RESTORERS[write.owned] : undefined;
+  const restorer = typeof write === 'object' ? OWNED_ROW_RESTORERS[write.owned] : undefined;
+  return restorer && 'write' in restorer ? restorer : undefined;
 }
 
 const transcriptIdentity = (project: unknown, id: unknown): string => JSON.stringify([project, id]);
@@ -518,6 +519,7 @@ export interface RestoreCursor {
   after: string | null;
   tally: RestoreTally | null;
   packHolders?: PackHolderTally | null;
+  membershipTotals?: Record<string, number>;
   /** The archive bundles the destination held by key before the restore wrote any, once that table was counted. */
   bundlesBefore: number | null;
   /** The scheme each restored transcript group is admitted to, decided once before the restore resets projection catch-up. */
@@ -544,6 +546,7 @@ type Row = Record<string, unknown>;
 
 /** Everything a pass decides over the artifact and the destination before it writes. */
 interface PreparedRestore {
+  memberships: Awaited<ReturnType<typeof membershipRestore>>;
   db: RelationalStore;
   header: BackupHeader;
   hash: string;
@@ -602,6 +605,9 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   if (foreign) revokeForeignAuthority(byTable, restoredAt);
 
   db = await authorizeRestore(db, opts.authorization, byTable.keys());
+  const memberships = await OWNED_ROW_RESTORERS.membership.admit(db, byTable, header, foreign).catch(error => {
+    throw restoreRefusal('project_membership_history', error);
+  });
   if ((byTable.get('blobs') ?? []).some(row => typeof row.project_id !== 'string' || typeof row.key !== 'string')) {
     throw new BackupApplyError('blobs', 'a row carries no project and key');
   }
@@ -665,7 +671,7 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   const sourceRevision = provenance.reduce((max, row) => Math.max(max,
     ...['revision','raw_revision','cutoff_revision'].map((key) => typeof row[key] === 'number' ? row[key] as number : 0)), 0);
   if (!Number.isSafeInteger(sourceRevision) || sourceRevision < 0) throw new BackupApplyError('raw_claims', 'invalid raw provenance revision');
-  return { db, header, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
+  return { db, memberships, header, hash: await sha256Hex(opts.text), foreign, restoredAt, byTable, runRetirements, pack, packProofs, ordinal, artifactRows, admitted, ownership, ownerAudit,
     documents, documentContent, planned, provenance, sourceRevision, initial };
 }
 
@@ -771,7 +777,7 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
     const schemes = await restoreSchemeDecisions(db, transcripts);
     await resetProjectionCatchup(db);
     offset = prepared.provenance.length === 0 ? 0 : await reserveRawRestore(db, hash, prepared.sourceRevision);
-    cursor = { ...cursor, phase: 'tables', table: 0, row: 0, after: null, schemes: [...schemes], documents: planned?.decisions ?? [] };
+    cursor = { ...cursor, phase: 'tables', membershipTotals: prepared.memberships.totals, table: 0, row: 0, after: null, schemes: [...schemes], documents: planned?.decisions ?? [] };
     if (!await unitDone()) return result();
   } else {
     const reserved = prepared.provenance.length === 0 ? 0 : await reservedRestoreOffset(db, hash);
@@ -814,6 +820,15 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
       break;
     }
     const all = byTable.get(table) ?? [];
+    const write = EXPORT_APPLY.get(table)?.write;
+    if (typeof write === 'object' && write.owned === 'membership') {
+      if (all.length) outcome.tables[table] = { rows: all.length, inserted: cursor.membershipTotals?.[table] ?? 0 };
+      walked += all.length;
+      budget -= all.length;
+      cursor = { ...cursor, table: cursor.table + 1, row: 0, tally: null };
+      if (!await unitDone()) return result();
+      continue;
+    }
     const packHolders = await nextPackHolderTally({ table, tally: cursor.packHolders, byTable, proofs: prepared.packProofs,
       pageSize: RESTORE_COUNT_PAGE, heldByKey: (name, rows) => heldByKey(context, name, rows), outcome });
     if (packHolders !== undefined) {
@@ -1207,6 +1222,8 @@ function refusedByStore(error: unknown): boolean {
  */
 function restoreRefusal(table: string, error: unknown): Error {
   if (error instanceof BackupApplyError || error instanceof RestoreAuthorizationError) return error;
+  if (error instanceof MembershipRestoreConflict || refused(error, MEMBERSHIP_RESTORE_CONFLICT) || refused(error, COUNTER_MISMATCH))
+    return new BackupApplyError(table, error instanceof MembershipRestoreConflict ? error.message : 'membership parent changed');
   if (refused(error, RUN_RETIREMENT_CONFLICT)) return retirementConflict();
   if (error instanceof Error && refused(error, RESTORE_JOB_MOVED)) return error;
   if (!refusedByStore(error)) return error instanceof Error ? error : new Error(String(error));
@@ -1261,6 +1278,8 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
       const restoredFloor=profiledTimes.length===0?undefined:profiledTimes.reduce((floor,time)=>Math.min(floor,time),Infinity);
       statements.push(...estimateInvalidationStatements(restoredRowsDiffer(table,compared,keys),restoredFloor));
     }
+    const chains = table === OWNED_ROW_RESTORERS.membership.parent ? prepared.memberships.forMembers(chunk) : undefined;
+    if (chains) statements.push(...chains.before);
     const inserts=statements.length;
     statements.push(...chunk.map((row) => {
       if (table === 'deployment_ownership_audit') return restoreAuthorityReceipt(table, row, prepared.ownership);
@@ -1269,6 +1288,7 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
       if (restoreOwned !== undefined) return restoreOwned.write(row, decided);
       return ordered ? restoredOrderedRow(owner, row) : restoredRow(table, row);
     }));
+    if (chains) statements.push(...chains.after);
     if (table === 'agent_runs') statements.push(...retirementMarks(prepared, chunk).flatMap(restoreRunRetirement));
     if (table === 'raw_archive_refs') statements.push(...chunk.filter(row => row.source_kind === 'transcript' && row.disposition === 'archived' && typeof row.transcript_id === 'string')
       .map(row => clearArchivedTranscriptRanges(row.project_id as string, row.transcript_id as string, row.base_offset as number)));

@@ -597,6 +597,7 @@
     "tests/myco-server/power.test.ts": 6,
     "tests/myco-server/processed-bodies.test.ts": 600,
     "tests/myco-server/project-cursors.test.ts": 161,
+    "tests/myco-server/project-memberships.test.ts": 21934,
     "tests/myco-server/project-resolution.test.ts": 600,
     "tests/myco-server/prompt-answer-retention-cost.test.ts": 539,
     "tests/myco-server/prompt-identity.test.ts": 3393,

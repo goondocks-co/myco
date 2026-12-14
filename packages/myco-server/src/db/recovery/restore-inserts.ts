@@ -4,6 +4,7 @@
  * `INSERT OR IGNORE`: a row the destination already holds by key is left as it stands, and RETURNING says whether
  * this row landed.
  */
+import { EXPORT_APPLY } from '../table-declarations.js';
 import { contentGuard } from '../storage/content-guard.js';
 import { write, type BindValue, type Bound } from '../index.js';
 import { restoredTableStatements, restoredValues } from './restored-columns.js';
@@ -26,7 +27,9 @@ const proofGuards = restoredTableStatements<never, 'write'>('recovery.restorePro
 
 /** One artifact row of `table`, inserted with the columns it carries. */
 export function restoredRow(table: string, row: Readonly<Record<string, unknown>>): Bound<Inserted, 'write'> {
-  const columns = checkedColumns(table, Object.keys(row));
+  const operation = EXPORT_APPLY.get(table)?.write;
+  if (typeof operation === 'object' && operation.owned === 'membership') throw new Error('Membership restores with its parent');
+  const columns = checkedColumns(table, Object.keys(row).filter(column => table !== 'members' || column !== 'membership_revision'));
   return rowInserts(table, columns.join(','), name => write<BindValue[], Inserted>({ name, sql:
     `INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) SELECT ${columns.map(() => '?').join(', ')} RETURNING rowid` }))
     .bind(...restoredValues(row, columns));

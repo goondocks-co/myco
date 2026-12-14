@@ -220,7 +220,9 @@ describe('versioned schema steps', () => {
         VALUES ('mt_old', 'mem_1', ?, 'machine_1', 1, 2, 'mt_old', 1)`, ['a'.repeat(64)]);
       const before = sqlite.query<Record<string, unknown>, []>('SELECT * FROM member_credentials').get();
       expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual(schemaVersionsFrom(52));
-      expect(sqlite.query('SELECT * FROM member_credentials').get()).toEqual({ ...before, rotates: 1 });
+      expect(sqlite.query('SELECT * FROM member_credentials').get()).toEqual({
+        ...before, rotates: 1, bound_project_id: null, source_enrollment_id: null, binding_ended_at: null, purpose: null,
+      });
       expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
       sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
         VALUES ('mt_new', 'mem_1', ?, 'machine_1', 1, 2, 'mt_new', 1)`, ['b'.repeat(64)]);
@@ -590,6 +592,9 @@ describe('versioned schema steps', () => {
     const source = sqliteEnv();
     const promptId = crypto.randomUUID();
     const writerRows = new Map<string, Record<string, unknown>>();
+    writerRows.set('enrollment_authorities', { id: 'authority', key_hash: 'hash', created_at: 1, expires_at: 2, purpose: 'sandbox' });
+    writerRows.set('project_memberships', { member_id: 'person', added_by: 'person', added_at: 1, via: 'create', start_revision: 1 });
+    writerRows.set('project_membership_history', { member_id: 'person', revision: 1, kind: 'start', via: 'create', actor_id: 'person', at: 1, start_revision: 1 });
     writerRows.set('telemetry_session_changes', { session_id: 'grammar-session', scope: 'session', revision: 1, cursor_trace: '', cursor_key: '' });
     writerRows.set('telemetry_lineage_reports', { session_id: 'grammar-session', parent_project_id: 'proj_test', parent_session_id: 'parent', key_id: 'key', matched_by: 'exact', service_name: 'sender', trace_id: '1'.repeat(32), span_id: '1'.repeat(16) });
     writerRows.set('object_settlement_intents', { physical: 'fixture', kind: 'upload', key: 'key', generation: 'generation', expires_at: 0 });
@@ -698,6 +703,7 @@ describe('versioned schema steps', () => {
       checked.push(t);
     }
     expect(checked.sort()).toEqual([
+      'project_memberships', 'project_membership_history',
       'telemetry_lineage_reports', 'telemetry_session_changes', 'telemetry_resolutions', 'context_delivery_anchors', 'tool_prompt_links', 'spore_origin_facts', 'spore_origin_counts',
       'publication_dependencies','session_lifecycle_facts','session_temperature','session_packs','session_pack_parts','session_pack_rechecks','session_pack_failures','session_title_work','session_statistics','session_attachment_counts','context_placement_days','session_user_prompt_firsts','document_locator_repair',
       'document_owners','document_continuations','document_plan_keys','document_metadata_ready','document_metadata_progress',
