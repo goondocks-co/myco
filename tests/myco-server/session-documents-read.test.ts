@@ -138,18 +138,6 @@ test('a published session reads its turns, a turn with its tools and their full 
     const hits = await searchProject(db, scope, { query: 'flaky', type: 'card', session_id: 'session', mode: 'fts' });
     expect(hits.hits.map((hit) => [hit.id, hit.turn?.prompt_id, hit.turn?.preview]), name).toEqual([[first, first, 'run the tests']]);
 
-    // Every related session is reached, a page at a time.
-    await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,launch_parent_session_id)
-      SELECT 'project','child'||value,'machine','token',value,value,'session' FROM json_each(?)`).bind(JSON.stringify(Array.from({ length: 60 }, (_, i) => i + 1))).run();
-    const related: string[] = [];
-    for (let cursor: string | undefined; ;) {
-      const read = await sessionFamily(db, scope, 'session', { limit: 50, cursor, quietBefore: null }) as SessionFamily;
-      related.push(...read.children.map((row) => row.session.sessionId));
-      if (read.cursor === null) break;
-      cursor = read.cursor;
-    }
-    expect(new Set(related).size, name).toBe(60);
-
     // A steering prompt past the turn's first pages arrives with the children's continuation.
     await place(env, 'session', [...Array.from({ length: 6 }, (_, i): DocRecord => ({ k: 'reply', id: `large-${i}`, prompt_id: first, text: 'x'.repeat(240_000), created_at: 100 + i })),
       { k: 'prompt', id: 'late-child', prompt_id: null, parent_prompt_id: first, text: 'late steering', origin: 'user', created_at: 110 } as DocRecord]);

@@ -384,7 +384,7 @@ describe('the session reading page', () => {
   /** The fixture session started by a coordinator, starting a reviewer, and continued by a later session; one sub-agent ran inside it. */
   const FAMILY = {
     session: familySession('s1', 'Flaky test port collision fixed'),
-    startedBy: { outside: false, sessionId: 'coordinator' }, continues: null,
+    startedBy: { outside: false, sessionId: 'coordinator' }, continues: null, continued: null,
     chain: [{ relation: 'started_by', session: familySession('coordinator', 'Release checks coordinated', { agent: 'claude-code', endedAt: null, lastActiveAt: NOW - MINUTE }) }],
     chainEnd: 'root', chainEndRelation: null, of: 's1',
     children: [
@@ -574,8 +574,9 @@ describe('the session reading page', () => {
     expect(rawIdsInPage()).toEqual([]);
   });
 
-  it('names who started it under the heading and in the facts, counts what it started, and draws the family with the session marked', async () => {
+  it('names who started it and what it continues under the heading and in the facts, counts each kind of child, and draws the family with the session marked', async () => {
     server(routes({
+      '/api/projects/x/sessions/s1/family': () => Response.json({ ...FAMILY, continues: { outside: false, sessionId: 'prior' }, continued: familySession('prior', 'First port fix attempt') }),
       '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', startedBy: { outside: false, sessionId: 'coordinator' } }),
       '/api/projects/x/sessions/s1/invocations': () => Response.json({ rows: [{ keyId: 'sender', traceId: 'trace', spanId: 'span', keyLabel: 'Planner', serviceName: 'Dispatch service', agentName: 'Reviewer', startAt: NOW - MINUTE, endAt: NOW }], nextCursor: null }),
     }));
@@ -584,9 +585,12 @@ describe('the session reading page', () => {
     expect((line as HTMLElement).querySelector('a')!.getAttribute('href')).toBe('/p/x/sessions/coordinator');
     const facts = await screen.findByRole('dialog', { name: 'About this session' });
     expect((await within(facts).findByRole('link', { name: 'Release checks coordinated' })).getAttribute('href')).toBe('/p/x/sessions/coordinator');
+    expect((await within(facts).findByRole('link', { name: 'First port fix attempt' })).getAttribute('href')).toBe('/p/x/sessions/prior');
     expect(facts.textContent).toContain('Ran inside it1 sub-agent');
-    // It started one session; the other continues it, and is counted on the Family tab, not as started.
-    fireEvent.click(within(facts).getByRole('link', { name: '1 session' }));
+    // It started one session and another continues it: each counted as what it is.
+    expect(facts.textContent).toContain('Started1 session');
+    expect(facts.textContent).toContain('Continued by1 session');
+    fireEvent.click(within(facts).getAllByRole('link', { name: '1 session' })[0]!);
     await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?tab=family'));
     const family = await screen.findByRole('list', { name: 'Family' });
     const lanes = within(family).getAllByRole('listitem');
@@ -600,6 +604,8 @@ describe('the session reading page', () => {
     expect(lanes[2]!.textContent).toContain('Started by it');
     expect(lanes[3]!.textContent).toContain('Continues it');
     expect(lanes[0]!.textContent).toContain('– Live');
+    const also = screen.getByText((_, node) => node?.tagName === 'P' && node.textContent === 'This session also continues First port fix attempt.');
+    expect(also.querySelector('a')!.getAttribute('href')).toBe('/p/x/sessions/prior');
     const current = family.querySelector('[aria-current="true"]')!;
     expect(current.textContent).toContain('This session');
     expect(within(current as HTMLElement).queryByRole('link')).toBeNull();
@@ -611,7 +617,7 @@ describe('the session reading page', () => {
     await waitFor(() => expect(location()).toBe('/p/x/sessions/reviewer'));
   });
 
-  it('reads the siblings only when asked, through the session\'s own family, and counts what it started as a lower bound when more pages follow', async () => {
+  it('reads the siblings only when asked, through the session\'s own family, counts children as a lower bound when more pages follow, and never counts a continuation as started', async () => {
     const { requested } = server(routes({
       '/api/projects/x/sessions/s1/family': (_init, url) => url!.searchParams.get('of') === 'coordinator'
         ? Response.json({ ...FAMILY, of: 'coordinator', children: [{ relation: 'started_by', session: familySession('sibling', 'Docs updated') }], threads: null })
@@ -620,7 +626,7 @@ describe('the session reading page', () => {
     mount('/p/x/sessions/s1?tab=family');
     await screen.findByRole('list', { name: 'Family' });
     expect(requested.some((path) => path.includes('of='))).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Sessions Release checks coordinated started' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Other sessions after Release checks coordinated' }));
     const beside = await screen.findByRole('list', { name: 'Sessions beside this one' });
     expect(within(beside).getByRole('link', { name: 'Docs updated' }).getAttribute('href')).toBe('/p/x/sessions/sibling');
     expect(requested).toContain('/api/projects/x/sessions/s1/family?of=coordinator');
@@ -628,7 +634,15 @@ describe('the session reading page', () => {
     server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...FAMILY, cursor: 'next' }) }));
     mount('/p/x/sessions/s1?about=1');
     const facts = await screen.findByRole('dialog', { name: 'About this session' });
-    expect((await within(facts).findByRole('link', { name: '2+ sessions' })).getAttribute('href')).toBe('/p/x/sessions/s1?tab=family');
+    expect((await within(facts).findAllByRole('link', { name: '1 session or more' })).map((link) => link.getAttribute('href'))).toEqual(['/p/x/sessions/s1?tab=family', '/p/x/sessions/s1?tab=family']);
+    cleanup();
+    // Only continuations: nothing is "Started", and the pager calls them sessions after it.
+    server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...FAMILY, children: [FAMILY.children[1]], cursor: 'next' }) }));
+    mount('/p/x/sessions/s1?about=1');
+    const only = await screen.findByRole('dialog', { name: 'About this session' });
+    expect(await within(only).findByRole('link', { name: '1 session or more' })).toBeTruthy();
+    expect(only.textContent).toContain('Continued by1 session or more');
+    expect(only.textContent).not.toMatch(/Started\d/);
   });
 
   it('shows a failed family read with a retry, and keeps loaded facts through a failed refresh', async () => {
@@ -640,12 +654,32 @@ describe('the session reading page', () => {
     expect((await within(facts).findByText('Could not be read')).closest('[data-facts]')).not.toBeNull();
     fail = false;
     fireEvent.click(within(facts).getByRole('button', { name: 'Retry' }));
-    expect(await within(facts).findByRole('link', { name: '1 session' })).toBeTruthy();
+    expect(await within(facts).findAllByRole('link', { name: '1 session' })).toHaveLength(2);
     expect(within(facts).queryByText('Could not be read')).toBeNull();
     fail = true;
     await act(async () => { await client.refetchQueries({ queryKey: ['session-family', 'x', 's1'] }); });
-    expect(within(facts).getByRole('link', { name: '1 session' })).toBeTruthy();
+    // The failure reaches the screen, and the facts read before stay beside it.
+    expect(await within(facts).findByText('Couldn’t refresh the family; showing what was read before.')).toBeTruthy();
+    expect(within(facts).getAllByRole('link', { name: '1 session' })).toHaveLength(2);
     expect(within(facts).getByRole('link', { name: 'Release checks coordinated' })).toBeTruthy();
+  });
+
+  it('keeps the loaded family through a failed "Show more", says the next page failed, and reads it on retry', async () => {
+    let fail = true;
+    server(routes({
+      '/api/projects/x/sessions/s1/family': (_init, url) => url!.searchParams.get('cursor') === null ? Response.json({ ...FAMILY, cursor: 'next' })
+        : fail ? new Response(null, { status: 503 })
+        : Response.json({ ...FAMILY, children: [{ relation: 'started_by', session: familySession('later', 'Later check') }], cursor: null, threads: null }),
+    }));
+    mount('/p/x/sessions/s1?tab=family');
+    await screen.findByRole('list', { name: 'Family' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByText('Couldn’t read more of the family.')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Family' })).getByRole('link', { name: 'Port allocation reviewed' })).toBeTruthy();
+    fail = false;
+    fireEvent.click(within(screen.getByText('Couldn’t read more of the family.').closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Retry' }));
+    expect(await within(screen.getByRole('list', { name: 'Family' })).findByRole('link', { name: 'Later check' })).toBeTruthy();
+    expect(screen.queryByText('Couldn’t read more of the family.')).toBeNull();
   });
 
   it('answers a lead outside this Project with the one marker and no link everywhere, and says when a session has no family', async () => {
@@ -666,7 +700,7 @@ describe('the session reading page', () => {
     cleanup();
     server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...OUTSIDE_FAMILY, startedBy: null, chainEnd: 'root', chainEndRelation: null }) }));
     mount('/p/x/sessions/s1?tab=family');
-    expect(await screen.findByText('No session started this one, and it started none.')).toBeTruthy();
+    expect(await screen.findByText('No session started this one, and none followed it.')).toBeTruthy();
   });
 
   it('surfaces a family read failure on Agent activity and retries into its empty state', async () => {

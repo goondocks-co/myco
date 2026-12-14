@@ -1,6 +1,7 @@
 import type { ReleaseStatus } from './use-release-provenance';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
+import type { RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';
 import { ApiError, fetchJson, postJson, SignedOutError } from '../lib/api';
 import { usePaged } from './use-paged';
 import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, SessionOutcome } from '../features/sessions/wire';
@@ -782,38 +783,7 @@ export interface PromptAnswer {
   selection: Record<string, number>;
 }
 
-/** A related session as the server's family projection answers it: one of this Project, or the marker that names nothing. */
-export type RelatedSession = { outside: false; sessionId: string } | { outside: true };
-
-export type FamilyRelation = 'started_by' | 'continues';
-
-/** A live session of the family, with the facts it is named by. */
-export interface FamilySession {
-  sessionId: string;
-  label: string;
-  title: string | null;
-  agent: string | null;
-  startedAt: number | null;
-  endedAt: number | null;
-  lastActiveAt: number;
-}
-
-/** A thread inside the session its harness recorded: listed in its family, never a session. */
-export interface FamilyThread { id: string; source: 'transcript' | 'hook'; label: string | null; at: number }
-
-/** One page of a session's family, as `/family` and `myco_sessions` family both answer it. */
-export interface SessionFamily {
-  session: FamilySession;
-  startedBy: RelatedSession | null;
-  continues: RelatedSession | null;
-  chain: { relation: FamilyRelation; session: FamilySession }[];
-  chainEnd: 'root' | 'outside' | 'loop' | 'depth';
-  chainEndRelation: FamilyRelation | null;
-  of: string;
-  children: { relation: FamilyRelation; session: FamilySession }[];
-  cursor: string | null;
-  threads: { rows: FamilyThread[]; more: boolean } | null;
-}
+export type { FamilyRelation, FamilySession, FamilyThread, RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';
 
 /** A session's family: the chain above it and the direct children of `of` (default the session), a page at a time. */
 export function useSessionFamily(projectId: string, sessionId: string, of?: string) {
@@ -831,7 +801,12 @@ export function useSessionFamily(projectId: string, sessionId: string, of?: stri
     ...live('still'),
   });
   const pages = query.data?.pages ?? [];
-  return { ...query, family: pages[0], children: pages.flatMap((page) => page.children) };
+  // A failure with pages already read keeps them: the caller shows them with a line naming what failed.
+  const failedOn: 'refresh' | 'more' | null = query.error === null || pages.length === 0 ? null : query.isFetchNextPageError ? 'more' : 'refresh';
+  return {
+    ...query, family: pages[0], children: pages.flatMap((page) => page.children), failedOn,
+    retry: () => { void (query.isFetchNextPageError ? query.fetchNextPage({ cancelRefetch: false }) : query.refetch()); },
+  };
 }
 
 interface SessionInvocation {

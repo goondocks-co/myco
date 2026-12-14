@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import {
-  ANY, EmptyState, ErrorState, FilterBar, ListRow, LoadingState, ShowMore, TypeChip, useFilterParams, useQueryDraft,
+  ANY, EmptyState, ErrorState, FilterBar, ListRow, LoadingState, ReadKept, ShowMore, TypeChip, useFilterParams, useQueryDraft,
   type FilterParams, type QueryDraft, type SelectOption,
 } from '../../design';
 import { clockWords, dayWords } from '@goondocks/myco-shared/time-words';
@@ -33,6 +33,8 @@ export interface SessionEventRead {
   total?: number;
   isPending: boolean;
   error: unknown;
+  /** With rows already read, which part failed: they stay shown beside a line naming it. Read as a refresh when absent. */
+  failedOn?: 'refresh' | 'more' | null;
   retry: () => void;
   hasMore: boolean;
   isFetchingMore: boolean;
@@ -102,13 +104,14 @@ export function SessionEventList({ filter, filterBar, filtered: structuredFilter
       {filterBar}
       {filter !== undefined && <EventFilterBar filter={filter} />}
       {read.isPending ? <LoadingState label={loadingLabel} count={3} />
-        : read.error ? <ErrorState error={read.error} onRetry={read.retry} />
+        : read.error && read.rows.length === 0 ? <ErrorState error={read.error} onRetry={read.retry} />
         : read.rows.length === 0 ? (
           filtered
             ? <EmptyState title={emptyFilteredTitle ?? `No ${noun} in this session match this filter.`} />
             : <EmptyState title={emptyTitle} />
         ) : (
           <div>
+            {Boolean(read.error) && <ReadKept failed={read.failedOn ?? 'refresh'} label={noun} onRetry={read.retry} />}
             <ul aria-label={capitalized(noun)} className="overflow-hidden rounded-card border border-line bg-surface-1">
               {read.rows.map((row) => (
                 <li key={row.key}>

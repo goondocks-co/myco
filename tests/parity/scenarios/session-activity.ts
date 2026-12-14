@@ -1,4 +1,5 @@
 import { expect } from 'bun:test';
+import type { SessionFamily } from '@goondocks/myco-shared/session-family';
 import { TURN_MYCO_ACTIVITY_LIMIT } from '@myco-server-worker/constants.js';
 import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
 import { SEARCH_MAX_LIMIT, type SearchAnswer } from '@goondocks/myco-shared/search-types';
@@ -9,9 +10,6 @@ import { turn } from '../clients/capture.ts';
 import { saveSpore } from '../clients/knowledge.ts';
 import { mcp } from '../clients/requests.ts';
 import { documentsPublished, expectPersisted, type ParityScenario } from '../harness.ts';
-
-/** A family as the route answers it, as far as this scenario reads it. */
-interface SessionFamily { children: unknown[] }
 
 /** Tool outcomes are read through turns; a session's family serves related sessions. */
 export const sessionActivityParity: ParityScenario = {

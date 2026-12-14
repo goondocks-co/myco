@@ -192,11 +192,11 @@ describe('a project\'s name', () => {
     const feed = (await get('/api/projects/proj_1/activity')).body.items as { id: string; summary: string }[];
     const rows = (await get('/api/projects/proj_1/sessions')).body.rows as { sessionId: string; label: string }[];
     const labels = Object.fromEntries(rows.map((r) => [r.sessionId, r.label]));
-    // A launched session reads by its launcher, never by the launcher's hand-over; a launcher not held here is another agent.
-    expect(labels).toEqual({ s_t: 'Titled by the model', s_p: 'Fix the flaky test', 'abcdef12-unnamed': 'Launched by Titled by the model', s_orphan: 'Launched by another agent' });
+    // A launched session reads by its launcher, never by the launcher's hand-over; a launcher not held here is the marker.
+    expect(labels).toEqual({ s_t: 'Titled by the model', s_p: 'Fix the flaky test', 'abcdef12-unnamed': 'Launched by Titled by the model', s_orphan: 'Launched by a session not in this Project' });
     expect((await get('/api/projects/proj_1/sessions/abcdef12-unnamed')).body).toMatchObject({ session: { label: 'Launched by Titled by the model' } });
     expect((await get('/api/projects/proj_1/sessions/s_t/family')).body).toMatchObject({ session: { label: 'Titled by the model' }, children: [{ session: { sessionId: 'abcdef12-unnamed', label: 'Launched by Titled by the model' } }] });
-    expect(feed.map((i) => [i.id, i.summary])).toEqual([['s_orphan', 'Launched by another agent'], ['abcdef12-unnamed', 'Launched by Titled by the model'], ['s_p', 'Fix the flaky test'], ['s_t', 'Titled by the model']]);
+    expect(feed.map((i) => [i.id, i.summary])).toEqual([['s_orphan', 'Launched by a session not in this Project'], ['abcdef12-unnamed', 'Launched by Titled by the model'], ['s_p', 'Fix the flaky test'], ['s_t', 'Titled by the model']]);
   });
 });
 
@@ -236,8 +236,13 @@ describe('a session\'s family', () => {
     expect(shape(await read('worker'))).toEqual({ startedBy: named('root'), continues: null, end: 'root', chain: ['started_by:root'], children: ['started_by:fixer', 'continues:worker-2'] });
     const root = await read('root');
     expect(shape(root)).toEqual({ startedBy: null, continues: null, end: 'root', chain: [], children: ['started_by:worker', 'started_by:reviewer', 'started_by:worker-2'] });
-    // worker-2 was started by root and continues worker: it names each, and its chain follows who started it.
-    expect(shape(await read('worker-2'))).toEqual({ startedBy: named('root'), continues: named('worker'), end: 'root', chain: ['started_by:root'], children: [] });
+    // worker-2 was started by root and continues worker: it names each, its chain follows who started it, the session it
+    // continues is answered beside the chain, and that session's children can be read through it.
+    const worker2 = await read('worker-2');
+    expect(shape(worker2)).toEqual({ startedBy: named('root'), continues: named('worker'), end: 'root', chain: ['started_by:root'], children: [] });
+    expect(worker2.continued).toMatchObject({ sessionId: 'worker', label: 'Session worker' });
+    expect(shape(await read('worker-2', '?of=worker')).children).toEqual(['started_by:fixer']);
+    expect((await read('worker')).continued).toBeNull();
     expect(root.session).toMatchObject({ label: 'Session root', startedAt: NOW, endedAt: NOW + 100 });
     // A session quiet past the idle close with no end sent ends where its own page says it does.
     const about = (await h.get('/api/projects/proj_1/sessions/reviewer')).body.session as { endedAt: number | null };

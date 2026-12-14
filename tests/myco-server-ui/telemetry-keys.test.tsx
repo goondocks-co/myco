@@ -24,6 +24,6 @@ it('lists launchers\' reports as reports, and names no lead from them', async ()
   const reports = await screen.findByRole('region', { name: 'Reports from launchers' });
   expect((await screen.findByRole('region', { name: 'Session invocations' })).textContent).toContain('First key · claimed service · Reviewer');
   expect(reports.textContent).toContain('A report names no session and links nothing.');
-  expect(await screen.findByText('No session started this one, and it started none.')).toBeTruthy();
+  expect(await screen.findByText('No session started this one, and none followed it.')).toBeTruthy();
   expect(screen.queryByText(/Started by/)).toBeNull();
 });

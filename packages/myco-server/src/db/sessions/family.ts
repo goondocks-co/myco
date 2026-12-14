@@ -9,9 +9,10 @@ import { read, readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { activityAt, occurredAt, presentedCompletionAt } from '../session-dates.js';
 import { firstPromptSql, labelFallbackSql, PRESENTED_STARTED_AT } from './browse.js';
-import { familyRelationColumns, recordedSql, RELATION, type FamilyRelationKind, type RelationColumns } from './family-relations.js';
+import type { FamilyRelation } from '@goondocks/myco-shared/session-family';
+import { familyRelationColumns, recordedSql, RELATION, type RelationColumns } from './family-relations.js';
 
-export type { FamilyRelationKind, RelationColumns } from './family-relations.js';
+export type { RelationColumns } from './family-relations.js';
 
 /** A live session of the Project with the facts a family names it by, and its own relations. */
 export interface FamilySessionRow extends RelationColumns {
@@ -33,7 +34,7 @@ const sessionFacts = (quiet: string) => `s.session_id, s.agent, s.title, ${first
 export const FAMILY_CHAIN_DEPTH = 32;
 
 /** One session of the chain: `depth` steps above the anchor (the anchor itself at 0), the relation that reached it, and its facts. */
-export interface FamilyChainRow extends FamilySessionRow { depth: number; relation: FamilyRelationKind | null }
+export interface FamilyChainRow extends FamilySessionRow { depth: number; relation: FamilyRelation | null }
 
 /** The stored lead a step follows: "started by" when the start recorded one, "continues" otherwise. */
 const followedColumn = (alias: string) => `CASE WHEN ${recordedSql(alias, 'started_by')} THEN ${alias}.launch_parent_session_id ELSE ${alias}.parent_session_id END`;
@@ -63,11 +64,21 @@ export async function familyChain(db: RelationalStore, project: string, session:
 /** The instant children are ordered by, spelled as the activity indexes spell it, with the id breaking ties. */
 const AT = occurredAt('s.');
 
+/** One live session of the Project by key, with its facts and the instant it is ordered by. */
+const one = read<[project: string, session: string, quiet: number | null], FamilySessionRow & { at: number }>({ name: 'sessionFamily.session', sql:
+  `SELECT ${AT} AS at, ${sessionFacts('?3')} FROM sessions s WHERE s.project_id=?1 AND s.session_id=?2 AND ${notTombstonedSql('s')}` });
+
+/** The live session by key, or null: one row read. */
+export async function familySession(db: RelationalStore, project: string, session: string, quiet: number | null): Promise<(FamilySessionRow & { at: number }) | null> {
+  const [rows] = await readSet(db, one.bind(project, session, quiet));
+  return rows[0] ?? null;
+}
+
 /** A child of the parent the page lists, with the instant it is ordered by. */
-export interface FamilyChildRow extends FamilySessionRow { at: number; relation: FamilyRelationKind }
+export interface FamilyChildRow extends FamilySessionRow { at: number; relation: FamilyRelation }
 
 type ChildKeys = [project: string, parent: string, quiet: number | null, limit: number];
-const childPage = (kind: FamilyRelationKind) => {
+const childPage = (kind: FamilyRelation) => {
   const { column, index } = RELATION[kind];
   const sql = (boundary: string) => `SELECT ${AT} AS at, '${kind}' AS relation, ${sessionFacts('?3')} FROM sessions s INDEXED BY ${index}
     WHERE s.project_id=?1 AND s.${column}=?2 AND s.session_id<>?2 ${boundary} AND ${notTombstonedSql('s')}
@@ -75,16 +86,37 @@ const childPage = (kind: FamilyRelationKind) => {
   const family = kind === 'started_by' ? 'started' : 'continued';
   const first = read<ChildKeys, FamilyChildRow>({ name: `sessionFamily.${family}First`, sql: sql('') });
   const after = read<[...ChildKeys, at: number, session: string], FamilyChildRow>({ name: `sessionFamily.${family}After`,
-    sql: sql(`AND (${AT},s.session_id)>(?5,?6)`) });
+    // The range term seeks the index to the cursor's instant; the row-value comparison alone filters without seeking.
+    sql: sql(`AND ${AT}>=?5 AND (${AT},s.session_id)>(?5,?6)`) });
   return (keys: ChildKeys, from: { at: number; sessionId: string } | null) =>
     from === null ? first.bind(...keys) : after.bind(...keys, from.at, from.sessionId);
 };
 const STARTED = childPage('started_by');
 const CONTINUED = childPage('continues');
 
+/** The newest `limit` live children by one relation, newest first: the same index read backwards. */
+const newestPage = (kind: FamilyRelation) => {
+  const { column, index } = RELATION[kind];
+  return read<ChildKeys, FamilyChildRow>({ name: `sessionFamily.${kind === 'started_by' ? 'started' : 'continued'}Newest`, sql:
+    `SELECT ${AT} AS at, '${kind}' AS relation, ${sessionFacts('?3')} FROM sessions s INDEXED BY ${index}
+      WHERE s.project_id=?1 AND s.${column}=?2 AND s.session_id<>?2 AND ${notTombstonedSql('s')}
+      ORDER BY ${AT} DESC, s.session_id DESC LIMIT ?4` });
+};
+const STARTED_NEWEST = newestPage('started_by');
+const CONTINUED_NEWEST = newestPage('continues');
+
+/** At most `limit` of `parent`'s newest live children from each relation: two statements, each reading its own rows. */
+export async function newestFamilyChildren(db: RelationalStore, request: { project: string; parent: string; limit: number }): Promise<FamilyChildRow[]> {
+  const keys: ChildKeys = [request.project, request.parent, null, request.limit];
+  const pages = await readSet(db, STARTED_NEWEST.bind(...keys), CONTINUED_NEWEST.bind(...keys));
+  return pages.flat();
+}
+
 /**
  * The live sessions of the Project whose start names `parent`, by either relation, after `from` in start-then-id
- * order: at most `limit` from each relation, so at most twice `limit` rows read however many children the parent has.
+ * order: at most `limit` from each relation. Each statement seeks its index to the cursor's instant, so a page reads
+ * its own rows (and any deleted children not yet removed among them) on the first page and every later one alike,
+ * however many children come before it.
  */
 export async function familyChildren(db: RelationalStore, request: { project: string; parent: string; quiet: number | null; limit: number; from: { at: number; sessionId: string } | null }): Promise<FamilyChildRow[]> {
   const keys: ChildKeys = [request.project, request.parent, request.quiet, request.limit];

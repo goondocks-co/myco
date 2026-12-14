@@ -255,7 +255,7 @@ test('each turn no person typed leads with what it was, from its own file read, 
       // Untitled, a person's session is listed by its opening words; a launched one never by its launcher's hand-over. The tools list serves the lead.
       const listed = (await (await worker.fetch(await asOwner(fixture.db, '/api/sessions?project=proj_1'), { ...fixture.env, ...OWNER_ENV })).json() as any).rows.find((row: any) => row.sessionId === session);
       const tools = await (await worker.fetch(memberPost(issued.token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'myco_sessions', arguments: { project: 'proj_1' } } }, '/mcp'), fixture.env)).json() as any;
-      expect([listed.label, listed.lead, tools.result.structuredContent.result.sessions.find((row: any) => row.id === session).lead]).toEqual(parent === undefined ? [opening, null, null] : ['Launched by another agent', turns[0].lead, turns[0].lead]);
+      expect([listed.label, listed.lead, tools.result.structuredContent.result.sessions.find((row: any) => row.id === session).lead]).toEqual(parent === undefined ? [opening, null, null] : ['Launched by a session not in this Project', turns[0].lead, turns[0].lead]);
       // A read that later failed is no longer the turn's file: its lead falls back to the speaker and line.
       await captureDocumentTranscript(fixture.db, fixture.bucket, session, tx, JSON.stringify({ type: 'user', uuid: 'read-message-failed', timestamp: instant,
         message: { content: [{ type: 'tool_result', tool_use_id: 'read-message', is_error: true, content: 'Permission denied' }] } }) + '\n', now + 800_000, new TextEncoder().encode(lines).byteLength, 'claude-code', 'proj_1');

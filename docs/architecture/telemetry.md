@@ -59,18 +59,13 @@ partial hour. New retained ids increase accepted counts; retries do not. Rejecti
 rejection count. Last-used timestamps change at most once per minute. Empty exports, identical retries,
 malformed bodies, logs and metrics write no telemetry rows.
 
-## Derivation and display
+## What a report decides
 
-Every derivation uses one key's spans and stored links:
-
-- **Exact:** conversation B under an ancestor carrying different conversation A reports A → B. Each id must
-  resolve unambiguously across Projects. Cycles and ancestry beyond 32 spans supply no parent.
-- Within one key, the latest consistent report supplies its parent. Across keys, different parents
-  disagree. No disputed parent is selected; the list names the child, parent,
-  key label and the service name as a sender claim. Captured `BAGGAGE` always wins.
-
-Lineage reads use the caller's canonical visible Project set. A hidden endpoint is an unavailable placeholder
-without its id, Project, title, prompt, agent or times; traversal stops there.
+Nothing in a session's family. A session's relations come only from what its own start recorded: captured
+`BAGGAGE`, or the continuation its harness reported. A report decides no link, fold, count, label or speaker.
+Myco resolves each span to the session its `gen_ai.conversation.id` names only so the session can list the reports
+about it. A related session that is not a live session of the caller's Project is one marker, without its id,
+Project, title, prompt, agent or times, for members and administrators alike.
 
 `invocationsForSession` serves a cursor page through the Project-scoped `GET …/sessions/{id}/invocations` API.
 Its cursor includes key identity. Exact invocation facts are listed on the session with their own sender times,
@@ -90,9 +85,8 @@ includes both sender clock error and delivery delay; it is not a clock correctio
 Revocation immediately ends the key's authority. Readers ignore its facts before cleanup runs.
 Housekeeping removes that key's resolutions and spans in bounded pages. Another key's evidence is independent.
 
-An administrator-issued key can report misleading links or times between existing sessions. A conflicting key
-can remove, never replace, another key's displayed parent by creating disagreement. Captured
-`BAGGAGE` is immune. Revoking the conflicting key restores the remaining result. Labels are visible to members
+An administrator-issued key can report misleading times about existing sessions; they are listed as that key's
+reports and change no session's family. Labels are visible to members
 who can see the session. Keys create no session, move no Project and attribute no work to a person.
 
 Portable backups omit telemetry keys, spans and derived state. A restore into a new Deployment requires new

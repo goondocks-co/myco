@@ -172,18 +172,30 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
     expect(legacyArtifacts()).toEqual([]);
   });
 
-  it('session prints the family the tool answers: its lead by name, what it started, and a lead outside the Project as the marker', async () => {
+  it('session prints the family the tool answers: its lead and the session it continues by name, what it started, a lead outside the Project as the marker, and the session when the family is not read', async () => {
     const rig = await memberRig();
     join(rig);
-    for (const [id, text] of [['sess-lead', 'coordinate the release'], ['sess-worker', 'check the shard'], ['sess-orphan', 'a lone task']] as const) await seedSession(rig, id, text);
-    rig.env.sqlite.query("UPDATE sessions SET launch_parent_session_id = ? WHERE project_id = ? AND session_id = ?").run('sess-lead', PROJECT, 'sess-worker');
+    for (const [id, text] of [['sess-lead', 'coordinate the release'], ['sess-prior', 'the first attempt'], ['sess-worker', 'check the shard'], ['sess-orphan', 'a lone task']] as const) await seedSession(rig, id, text);
+    // Each start fact is set here, whatever the hooks inherited from the environment running the test.
+    rig.env.sqlite.query("UPDATE sessions SET launch_parent_session_id = NULL, parent_session_id = NULL WHERE project_id = ?").run(PROJECT);
+    rig.env.sqlite.query("UPDATE sessions SET launch_parent_session_id = ?, parent_session_id = ? WHERE project_id = ? AND session_id = ?").run('sess-lead', 'sess-prior', PROJECT, 'sess-worker');
     rig.env.sqlite.query("UPDATE sessions SET launch_parent_session_id = ? WHERE project_id = ? AND session_id = ?").run('sess-never-captured', PROJECT, 'sess-orphan');
     const worker = await read('session', ['sess-worker'], rig.fetch);
-    expect(worker.stdout).toMatch(/Family:\n {2}Started by: .+ \(sess-lead\)/);
+    expect(worker.stdout).toMatch(/Family:\n {2}Started by: +.+ \(sess-lead\)\n {2}Continues: +.+ \(sess-prior\)/);
     expect((await read('session', ['sess-lead'], rig.fetch)).stdout).toMatch(/Family:\n {2}Started: +.+ \(sess-worker\)/);
+    expect((await read('session', ['sess-prior'], rig.fetch)).stdout).toMatch(/Family:\n {2}Continued by: +.+ \(sess-worker\)/);
     const orphan = await read('session', ['sess-orphan'], rig.fetch);
-    expect(orphan.stdout).toContain('Family:\n  Started by: a session not in this Project');
+    expect(orphan.stdout).toMatch(/Family:\n {2}Started by: +a session not in this Project/);
     expect(orphan.stdout).not.toContain('sess-never-captured');
+    // A Deployment that does not answer the family still shows the session's facts.
+    const noFamily: FetchLike = async (input, init) => (typeof init?.body === 'string' && init.body.includes('"collection":"family"')
+      ? new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'Unknown collection' } }), { headers: { 'content-type': 'application/json' } })
+      : rig.fetch(input, init));
+    const older = await read('session', ['sess-worker'], noFamily);
+    expect(older.ok).toBe(true);
+    expect(older.stdout).toContain('Session: sess-worker');
+    expect(older.stdout).toContain('Prompts: 1');
+    expect(older.stdout).toContain('Family:  not read (');
   });
 
   it('stats reports the Deployment\'s project and health, not a local vault', async () => {

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, EmptyState, ErrorState, FactRow, LaneTimeline, Link, LoadingState, ShowMore, type Lane } from '../../design';
+import { Button, EmptyState, ErrorState, FactRow, LaneTimeline, Link, LoadingState, ReadKept, ShowMore, type Lane } from '../../design';
+import { OUTSIDE_SESSION_NAME, OUTSIDE_SESSION_WORDS } from '@goondocks/myco-shared/session-family';
 import { useSessionFamily, type FamilyRelation, type FamilySession, type RelatedSession, type SessionFamily } from '../../hooks/use-sessions';
 import { SessionInvocations } from './Invocations';
 import { projectPath } from '../../routes/nav';
@@ -12,10 +13,7 @@ export function sessionPagePath(projectId: string, sessionId: string): string {
   return projectPath(projectId, `/sessions/${encodeURIComponent(sessionId)}`);
 }
 
-/** The one name for a related session that is not a live session of this Project, whoever reads and whatever the reason. */
-export const OUTSIDE_SESSION_NAME = 'A session not in this Project';
-/** The marker inside a sentence. */
-const OUTSIDE_SESSION_WORDS = 'a session not in this Project';
+export { OUTSIDE_SESSION_NAME } from '@goondocks/myco-shared/session-family';
 
 /** How a session stands to the one it names, in words, the related session's name following. */
 const RELATION_WORDS: Readonly<Record<FamilyRelation, string>> = { started_by: 'Started by', continues: 'Continues' };
@@ -86,19 +84,29 @@ export function SessionFamilyTab({ projectId, sessionId, now }: { projectId: str
 
 function FamilyBlock({ projectId, sessionId, now }: { projectId: string; sessionId: string; now: number }) {
   const read = useSessionFamily(projectId, sessionId);
-  if (read.isPending) return <LoadingState label="Loading the family" count={3} />;
-  if (read.error || read.family === undefined) return <ErrorState error={read.error} onRetry={() => void read.refetch()} />;
+  if (read.family === undefined) return read.isPending ? <LoadingState label="Loading the family" count={3} /> : <ErrorState error={read.error} onRetry={read.retry} />;
   const family = read.family;
   const threads = family.threads?.rows ?? [];
   const alone = family.startedBy === null && family.continues === null && read.children.length === 0 && threads.length === 0;
-  if (alone) return <EmptyState title="No session started this one, and it started none." />;
+  const kept = read.failedOn === null ? null : <ReadKept failed={read.failedOn} label="the family" onRetry={read.retry} />;
+  if (alone) return <>{kept}<EmptyState title="No session started this one, and none followed it." /></>;
   const ended = chainEndWords(family.chainEnd);
+  // Started by one session and continuing another: the lanes follow the launcher, and this line names the other.
+  const continues = family.continues;
+  const alsoContinues = family.startedBy !== null && continues !== null
+    && !(!continues.outside && family.chain[0]?.session.sessionId === continues.sessionId);
   return (
     <div className="flex flex-col gap-s3 rounded-card border border-line bg-surface-1 p-s3" data-family="">
+      {kept}
       <LaneTimeline lanes={familyLanes(family, read.children, projectId, now)} label="Family" now={now} />
       {ended !== null && <p className="px-s3 t-small text-muted">{ended}</p>}
+      {alsoContinues && (
+        <p className="px-s3 t-small text-muted" data-family-continues="">
+          This session also continues <RelatedName projectId={projectId} related={continues!} name={relatedName(family, continues!)} />.
+        </p>
+      )}
       {(read.children.length > 0 || read.hasNextPage) && (
-        <ShowMore shown={read.children.length} noun={read.children.length === 1 ? 'session it started' : 'sessions it started'} hasMore={read.hasNextPage}
+        <ShowMore shown={read.children.length} noun={read.children.length === 1 ? 'session after it' : 'sessions after it'} hasMore={read.hasNextPage}
           pending={read.isFetchingNextPage} onMore={() => void read.fetchNextPage({ cancelRefetch: false })} />
       )}
       {family.chain.length > 0 && <Siblings projectId={projectId} sessionId={sessionId} parent={family.chain[0]!.session} now={now} />}
@@ -123,18 +131,18 @@ function FamilyBlock({ projectId, sessionId, now }: { projectId: string; session
 /** The other sessions its lead started, read only when asked: the lead's children, a page at a time. */
 function Siblings({ projectId, sessionId, parent, now }: { projectId: string; sessionId: string; parent: FamilySession; now: number }) {
   const [open, setOpen] = useState(false);
-  if (!open) return <Button variant="ghost" size="sm" className="self-start" onClick={() => setOpen(true)}>{`Sessions ${parent.label} started`}</Button>;
+  if (!open) return <Button variant="ghost" size="sm" className="self-start" onClick={() => setOpen(true)}>{`Other sessions after ${parent.label}`}</Button>;
   return <SiblingList projectId={projectId} sessionId={sessionId} parent={parent} now={now} />;
 }
 
 function SiblingList({ projectId, sessionId, parent, now }: { projectId: string; sessionId: string; parent: FamilySession; now: number }) {
   const read = useSessionFamily(projectId, sessionId, parent.sessionId);
-  if (read.isPending) return <LoadingState label="Loading the sessions beside this one" count={2} />;
-  if (read.error) return <ErrorState error={read.error} onRetry={() => void read.refetch()} />;
+  if (read.family === undefined) return read.isPending ? <LoadingState label="Loading the sessions beside this one" count={2} /> : <ErrorState error={read.error} onRetry={read.retry} />;
   const lanes = read.children.map((child) => sessionLane(projectId, child.session, now, [CHILD_WORDS[child.relation]]));
   return (
     <section aria-label="Sessions beside this one" className="flex flex-col gap-s2">
-      {lanes.length === 0 ? <p className="t-small text-muted">It started no other session.</p> : <LaneTimeline lanes={lanes} label="Sessions beside this one" now={now} />}
+      {read.failedOn !== null && <ReadKept failed={read.failedOn} label="the sessions beside this one" onRetry={read.retry} />}
+      {lanes.length === 0 ? <p className="t-small text-muted">No other session followed it.</p> : <LaneTimeline lanes={lanes} label="Sessions beside this one" now={now} />}
       {read.hasNextPage && <ShowMore shown={lanes.length} noun="sessions" hasMore pending={read.isFetchingNextPage} onMore={() => void read.fetchNextPage({ cancelRefetch: false })} />}
     </section>
   );
@@ -146,41 +154,53 @@ export function RelatedName({ projectId, related, name }: { projectId: string; r
   return <Link to={sessionPagePath(projectId, related.sessionId)} className="tap-area">{name ?? 'a session in this Project'}</Link>;
 }
 
-/** The name the family read gives a related session the projection resolved, from the chain it reads. */
+/** The name the family read gives a related session the projection resolved: from its chain, or the session it continues. */
 function relatedName(family: SessionFamily | undefined, related: RelatedSession): string | null {
   if (related.outside || family === undefined) return null;
-  return family.chain.find((step) => step.session.sessionId === related.sessionId)?.session.label ?? null;
+  const named = [...family.chain.map((step) => step.session), ...(family.continued === null ? [] : [family.continued])];
+  return named.find((session) => session.sessionId === related.sessionId)?.label ?? null;
 }
 
 /** The line under a titled session's heading: who started it, by the family read. */
 export function StartedByLine({ projectId, sessionId }: { projectId: string; sessionId: string }) {
   const read = useSessionFamily(projectId, sessionId);
-  if (read.isPending) return <p className="t-small text-muted">Reading who started this session…</p>;
-  if (read.error || read.family === undefined) return <p className="t-small text-muted">Who started this session could not be read.</p>;
+  if (read.family === undefined) {
+    return read.isPending ? <p className="t-small text-muted">Reading who started this session…</p>
+      : <p className="flex flex-wrap items-center gap-s2 t-small text-muted">Who started this session could not be read. <Button size="sm" variant="ghost" onClick={read.retry}>Retry</Button></p>;
+  }
   const { startedBy } = read.family;
   if (startedBy === null) return null;
-  return <p className="t-small text-muted" data-started-by="">Started by <RelatedName projectId={projectId} related={startedBy} name={relatedName(read.family, startedBy)} /></p>;
+  return <>
+    <p className="t-small text-muted" data-started-by="">Started by <RelatedName projectId={projectId} related={startedBy} name={relatedName(read.family, startedBy)} /></p>
+    {read.failedOn === 'refresh' && <ReadKept failed="refresh" label="who started it" onRetry={read.retry} />}
+  </>;
 }
 
 /** The session's relations for its About facts, from the family read: who started it, what it continues, and what it started. */
 export function FamilyFacts({ projectId, sessionId }: { projectId: string; sessionId: string }) {
   const read = useSessionFamily(projectId, sessionId);
-  if (read.isPending) return null;
-  if (read.error || read.family === undefined) {
-    return <FactRow term="Family"><span data-family-error="">Could not be read</span>{' '}<Button size="sm" variant="ghost" className="tap-area" onClick={() => void read.refetch()}>Retry</Button></FactRow>;
+  if (read.family === undefined) {
+    if (read.isPending) return null;
+    return <FactRow term="Family"><span data-family-error="">Could not be read</span>{' '}<Button size="sm" variant="ghost" className="tap-area" onClick={read.retry}>Retry</Button></FactRow>;
   }
   const family = read.family;
-  const started = read.children.filter((child) => child.relation === 'started_by').length;
   const more = read.hasNextPage;
+  // Counted from the pages read; "or more" while another page follows.
+  const counted = (relation: FamilyRelation) => {
+    const n = read.children.filter((child) => child.relation === relation).length;
+    return n === 0 ? null : `${count(n, 'session')}${more ? ' or more' : ''}`;
+  };
+  const toFamily = `?${new URLSearchParams({ tab: 'family' })}`;
+  const started = counted('started_by');
+  const continuedBy = counted('continues');
   return (
     <>
+      {read.failedOn === 'refresh' && <FactRow term="Family"><ReadKept failed="refresh" label="the family" onRetry={read.retry} /></FactRow>}
       {family.startedBy !== null && <FactRow term="Started by"><RelatedName projectId={projectId} related={family.startedBy} name={relatedName(family, family.startedBy)} /></FactRow>}
       {family.continues !== null && <FactRow term="Continues"><RelatedName projectId={projectId} related={family.continues} name={relatedName(family, family.continues)} /></FactRow>}
-      {(read.children.length > 0 || more) && (
-        <FactRow term="Started">
-          <Link to={`?${new URLSearchParams({ tab: 'family' })}`} className="tap-area">{more ? `${read.children.length}+ sessions` : count(started, 'session')}</Link>
-        </FactRow>
-      )}
+      {started !== null && <FactRow term="Started"><Link to={toFamily} className="tap-area">{started}</Link></FactRow>}
+      {continuedBy !== null && <FactRow term="Continued by"><Link to={toFamily} className="tap-area">{continuedBy}</Link></FactRow>}
+      {started === null && continuedBy === null && more && <FactRow term="After it"><Link to={toFamily} className="tap-area">More sessions</Link></FactRow>}
       {(family.threads?.rows.length ?? 0) > 0 && <FactRow term="Ran inside it">{`${count(family.threads!.rows.length, 'sub-agent')}${family.threads!.more ? ' or more' : ''}`}</FactRow>}
     </>
   );

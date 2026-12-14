@@ -22,6 +22,7 @@ import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
 import { membershipProblem, openDeployment, ROUTE_MISSING, type DeploymentHandle, type MemberVerbDeps } from './deployment-reader.js';
 import type { MemberReadVerb } from './member-verbs.js';
+import { OUTSIDE_SESSION_WORDS, type RelatedSession, type SessionFamily } from '@goondocks/myco-shared/session-family';
 
 export { MEMBER_READ_VERBS, isMemberReadVerb, type MemberReadVerb } from './member-verbs.js';
 
@@ -116,37 +117,25 @@ interface SessionSummary {
 
 interface SessionPage { sessions: SessionSummary[]; cursor: string | null }
 
-/** A related session as the family read answers it: one of this Project, or the marker that names nothing. */
-type RelatedSession = { outside: false; sessionId: string } | { outside: true };
-interface FamilySession { sessionId: string; label: string }
-/** The session's family, as `myco_sessions` op get with collection family answers it; the dashboard's Family view reads the same. */
-interface SessionFamily {
-  startedBy: RelatedSession | null; continues: RelatedSession | null;
-  chain: { relation: 'started_by' | 'continues'; session: FamilySession }[];
-  chainEnd: 'root' | 'outside' | 'loop' | 'depth';
-  children: { relation: 'started_by' | 'continues'; session: FamilySession }[];
-  cursor: string | null;
-  threads: { rows: unknown[]; more: boolean } | null;
-}
-
 /** The family's lines under a session's facts; none for a session with no relation and no sub-agent. */
 function familyLines(family: SessionFamily): string[] {
   const named = (related: RelatedSession): string => {
-    if (related.outside) return 'a session not in this Project';
-    const found = family.chain.find((step) => step.session.sessionId === related.sessionId);
-    return found === undefined ? related.sessionId : `${found.session.label} (${related.sessionId})`;
+    if (related.outside) return OUTSIDE_SESSION_WORDS;
+    const found = [...family.chain.map((step) => step.session), ...(family.continued === null ? [] : [family.continued])]
+      .find((session) => session.sessionId === related.sessionId);
+    return found === undefined ? related.sessionId : `${found.label} (${related.sessionId})`;
   };
   const lines: string[] = [];
-  if (family.startedBy !== null) lines.push(`  Started by: ${named(family.startedBy)}`);
-  if (family.continues !== null) lines.push(`  Continues:  ${named(family.continues)}`);
+  if (family.startedBy !== null) lines.push(`  Started by:   ${named(family.startedBy)}`);
+  if (family.continues !== null) lines.push(`  Continues:    ${named(family.continues)}`);
   if (family.chain.length > 1 || family.chainEnd === 'loop' || family.chainEnd === 'depth') {
     const end = family.chainEnd === 'loop' ? '; they name each other, each shown once' : family.chainEnd === 'depth' ? '; more lead to these' : '';
-    lines.push(`  Above it:   ${family.chain.length} sessions${end}`);
+    lines.push(`  Above it:     ${family.chain.length} sessions${end}`);
   }
-  for (const child of family.children) lines.push(`  ${child.relation === 'started_by' ? 'Started:   ' : 'Continued: '} ${child.session.label} (${child.session.sessionId})`);
-  if (family.cursor !== null) lines.push('  …and more it started');
+  for (const child of family.children) lines.push(`  ${child.relation === 'started_by' ? 'Started:     ' : 'Continued by:'} ${child.session.label} (${child.session.sessionId})`);
+  if (family.cursor !== null) lines.push('  …and more sessions after it');
   const threads = family.threads?.rows.length ?? 0;
-  if (threads > 0) lines.push(`  Sub-agents: ${threads}${family.threads?.more ? ' or more' : ''} inside it`);
+  if (threads > 0) lines.push(`  Sub-agents:   ${threads}${family.threads?.more ? ' or more' : ''} inside it`);
   return lines.length === 0 ? [] : ['Family:', ...lines];
 }
 
@@ -199,9 +188,11 @@ async function runSession(reader: DeploymentHandle, idOrLatest: string | undefin
   out(`Prompts: ${s.prompt_count}`);
   if (s.turnCount !== undefined) out(`Turns:   ${s.turnCount}`);
   out(`Tools:   ${s.visibility?.toolCalls === 'not_visible' ? 'Not visible' : s.tool_count}`);
-  const family = await ask(reader, 'session', err, 'myco_sessions', { op: 'get', id: s.id, collection: 'family' }) as SessionFamily | null;
-  if (family === null) return false;
-  for (const line of familyLines(family)) out(line);
+  // The family is part of the view, not a condition of it: a Deployment that cannot answer it still shows the session.
+  const family = await reader.call('myco_sessions', { op: 'get', id: s.id, collection: 'family' });
+  const familyFailure = !family.ok ? `${family.error.code}: ${family.error.message}` : answeredFailure(family.value);
+  if (familyFailure === null && family.ok) for (const line of familyLines(family.value as SessionFamily)) out(line);
+  else out(`Family:  not read (${familyFailure})`);
   if (s.summary) out(`\nSummary:\n${s.summary}`);
   return true;
 }

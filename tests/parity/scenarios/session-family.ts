@@ -1,16 +1,11 @@
 import { launchParentSession } from '@myco/member/session-lineage.js';
 import { expect } from 'bun:test';
+import type { SessionFamily } from '@goondocks/myco-shared/session-family';
 import type { ParityScenario, ParityTarget } from '../harness.ts';
 import { createProject, event, mcp, mcpRefusal, owner, untilPublished, type RouteTarget } from '../clients/requests.ts';
 import { asMember, linkedMember } from '../clients/runs.ts';
 import { telemetryTrace } from '../../myco-server/helpers/telemetry.ts';
 
-/** A family as the route and the tool answer it, as far as this scenario reads it. */
-interface FamilySession { sessionId: string }
-interface SessionFamily {
-  startedBy: unknown; continues: unknown; chain: { relation: string; session: FamilySession }[]; chainEnd: string; chainEndRelation: string | null;
-  children: { relation: string; session: FamilySession }[]; cursor: string | null;
-}
 
 /** A launch parent as the start hook reads it from the standard environment member. */
 const launchedBy = (child: string, lead: string) => ({ launchParentSessionId: launchParentSession(child, { BAGGAGE: `gen_ai.conversation.id=${encodeURIComponent(lead)}` }) });
@@ -71,6 +66,13 @@ export const sessionFamilyParity: ParityScenario = {
     // A cursor made for one session is refused on another, by the route and the tool alike.
     expect((await fetch(`${target.url}/api/projects/${target.projectId}/sessions/${id('root')}/family?cursor=${encodeURIComponent(paged.cursor!)}`, { headers: ownerHeaders })).status).toBe(400);
     expect(JSON.stringify(await mcpRefusal(target, 'myco_sessions', { op: 'get', id: id('root'), collection: 'family', cursor: paged.cursor }))).toContain('cursor');
+    // Two children at one instant whose ids differ past the basic plane page in byte order across the boundary: U+E000
+    // is before U+1F600 in bytes, though not in UTF-16 units, on both targets and through both doors.
+    for (const name of ['unicode-\ue000', 'unicode-😀']) await start(name, stamp + 10, launchedBy(id(name), id('root')));
+    const byBytes = await route(target, ownerHeaders, id('root'), '?limit=2');
+    const after = await route(target, ownerHeaders, id('root'), `?limit=2&cursor=${encodeURIComponent(byBytes.cursor!)}`);
+    expect([byBytes.children, after.children].map((page) => page.map((child) => child.session.sessionId))).toEqual([[id('mid'), id('unicode-\ue000')], [id('unicode-😀')]]);
+    expect(await tool(target, id('root'), { limit: 2, cursor: byBytes.cursor })).toEqual(after);
 
     // The report store, empty and then full with a report naming another lead: the family is unchanged.
     const before = await Promise.all(['mid', 'leaf'].map((name) => route(target, ownerHeaders, id(name))));

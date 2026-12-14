@@ -478,7 +478,7 @@ test.describe('Sessions', () => {
         await page.goto(new URL('/sessions', page.url()).href);
         await openSession(page, 'Checkout form validation messages rewritten');
         await tabs.getByRole('tab', { name: 'Family' }).click();
-        await expect(page.getByText('No session started this one, and it started none.')).toBeVisible();
+        await expect(page.getByText('No session started this one, and none followed it.')).toBeVisible();
         await capture('session-family-empty');
         expectQuiet(watch);
       } finally {

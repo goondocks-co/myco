@@ -78,7 +78,7 @@ it('upgrades populated v95 sessions to a nullable launch parent, clears deleted 
   } finally { native.close(); fresh.close(); }
 }, 60_000);
 
-it('reads a bounded family on D1: a parent with 500 children reads what one with 5,000 reads, a chain stops at its bound, and a loop is read once', async () => {
+it('reads a bounded family on D1: a parent with 500 children reads what one with 5,000 reads, a page after 4,000 reads what the second does, a chain stops at its bound, and a loop is read once', async () => {
   const d1 = await migratedD1('DB_COST');
   await d1.prepare("INSERT INTO projects(project_id,name,created_at) VALUES('proj_cost','Cost',1)").run();
   const session = (id: string, parent: string | null) => d1.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,launch_parent_session_id)
@@ -86,9 +86,9 @@ it('reads a bounded family on D1: a parent with 500 children reads what one with
   const grow = (parent: string, prefix: string, size: number) => d1.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${size})
     INSERT OR IGNORE INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,launch_parent_session_id)
     SELECT 'proj_cost',printf('${prefix}-%05d',i),'m','t',i,i,'codex',? FROM n`).bind(parent).run();
-  const read = async (anchor: string) => {
+  const read = async (anchor: string, cursor?: string) => {
     const measured = measuredStore(d1);
-    const family = await sessionFamily(measured.db, { projectId: 'proj_cost' }, anchor, { quietBefore: null }) as SessionFamily;
+    const family = await sessionFamily(measured.db, { projectId: 'proj_cost' }, anchor, { quietBefore: null, cursor }) as SessionFamily;
     return { family, rowsRead: measured.reads(), rowsWritten: measured.writes() };
   };
 
@@ -101,6 +101,15 @@ it('reads a bounded family on D1: a parent with 500 children reads what one with
   }
   expect(wide.map(({ shown, more, rowsWritten }) => [shown, more, rowsWritten])).toEqual([[FAMILY_PAGE_DEFAULT, true, 0], [FAMILY_PAGE_DEFAULT, true, 0]]);
   expect(wide[1]!.rowsRead).toBe(wide[0]!.rowsRead);
+  // A later page reads its own rows too: the page after 4,000 children reads what the second page reads.
+  const pages: Array<{ rowsRead: number; shown: number }> = [];
+  let cursor = (await read('wide')).family.cursor!;
+  for (let page = 1; page <= 80; page += 1) {
+    const next = await read('wide', cursor);
+    if (page === 1 || page === 80) pages.push({ rowsRead: next.rowsRead, shown: next.family.children.length });
+    cursor = next.family.cursor!;
+  }
+  expect(pages[1]).toEqual(pages[0]);
 
   // A chain 20 deep reads every step; one longer than the bound stops there and says so.
   const chain = async (prefix: string, length: number) => {
@@ -119,7 +128,7 @@ it('reads a bounded family on D1: a parent with 500 children reads what one with
   const loop = await read('loop-a');
   expect([loop.family.chain.map(step => step.session.sessionId), loop.family.chainEnd, loop.family.children.map(child => child.session.sessionId), loop.rowsWritten])
     .toEqual([['loop-b'], 'loop', [], 0]);
-  console.info(`family rows on D1: 500 children read ${wide[0]!.rowsRead}, 5,000 read ${wide[1]!.rowsRead}; chain of 20 read ${deep.rowsRead}; loop read ${loop.rowsRead}; written 0`);
+  console.info(`family rows on D1: 500 children read ${wide[0]!.rowsRead}, 5,000 read ${wide[1]!.rowsRead}, the page after 4,000 read ${pages[1]!.rowsRead}; chain of 20 read ${deep.rowsRead}; loop read ${loop.rowsRead}; written 0`);
 }, 60_000);
 
 it.each(['launch_parent_session_id', 'parent_session_id'] as const)('reads the same D1 rows while deleted children grow and live ones stay the same, through %s', async (column) => {

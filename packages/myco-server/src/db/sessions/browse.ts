@@ -20,13 +20,16 @@ const openingOriginSql = (session: string): string =>
 /**
  * What an untitled session's label falls back on besides its first prompt, as one JSON object; null for a titled
  * session. `launched`: the row itself records a launch parent; telemetry is not read. `by`: that launcher's title,
- * read by primary key in the same Project; null when it is untitled, deleted or elsewhere. `origin`: the stored origin
+ * read by primary key in the same Project; null when it is untitled, deleted or elsewhere. `outside`: that launcher is
+ * not a live session of the same Project. `origin`: the stored origin
  * of the opening turn. Only for statements already keyed to a bounded set of sessions; a session page reads its
  * launchers' titles after paging (`launcherTitles`).
  */
 export const labelFallbackSql = (session: string): string => `CASE WHEN ${session}.title IS NULL OR TRIM(${session}.title)='' THEN json_object(
   'launched',${session}.launch_parent_session_id IS NOT NULL AND ${session}.launch_parent_session_id<>${session}.session_id,
   'by',(SELECT NULLIF(TRIM(launcher.title),'') FROM sessions launcher WHERE launcher.project_id=${session}.project_id
+    AND launcher.session_id=${session}.launch_parent_session_id AND launcher.session_id<>${session}.session_id AND ${notTombstonedSql('launcher')}),
+  'outside',NOT EXISTS(SELECT 1 FROM sessions launcher WHERE launcher.project_id=${session}.project_id
     AND launcher.session_id=${session}.launch_parent_session_id AND launcher.session_id<>${session}.session_id AND ${notTombstonedSql('launcher')}),
   'origin',${openingOriginSql(session)}) END`;
 

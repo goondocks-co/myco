@@ -29,8 +29,8 @@ export function SessionActivity({ projectId, sessionId, now }: { projectId: stri
     <SessionEventList
       filtered={false}
       read={{
-        rows: [...sessions, ...(read.hasNextPage ? [] : threads)], isPending: read.isPending, error: read.error,
-        retry: () => void read.refetch(), hasMore: read.hasNextPage, isFetchingMore: read.isFetchingNextPage,
+        rows: [...sessions, ...(read.hasNextPage ? [] : threads)], isPending: read.isPending, error: read.error, failedOn: read.failedOn,
+        retry: read.retry, hasMore: read.hasNextPage, isFetchingMore: read.isFetchingNextPage,
         more: () => void read.fetchNextPage({ cancelRefetch: false }),
       }}
       noun="agent activity"

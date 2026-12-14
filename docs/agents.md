@@ -141,13 +141,13 @@ BAGGAGE="gen_ai.conversation.id=<your session id>" codex
 
 Keep any other comma-separated baggage members. Replace an existing `gen_ai.conversation.id` member with your own id; percent-encode the id if it contains characters the [W3C Baggage format](https://www.w3.org/TR/baggage/) requires encoded.
 
-Myco reads this member once, when the new session starts, and records the parent on that session. The session page's **Lineage** tab then shows both sessions in one family, with the parent above its children. Missing, malformed or conflicting baggage records no parent, and a resumed session keeps the parent it started with. A parent Myco never captured in that project shows as "A session not captured here". Myco only reads baggage; the launcher sets it.
+Myco reads this member once, when the new session starts, and records the parent on that session. The session page's **Family** tab then shows both sessions in one family, with the parent above its children. Missing, malformed or conflicting baggage records no parent, and a resumed session keeps the parent it started with. A parent that is not a session of that project, whether never captured, deleted or in another project, shows as "A session not in this Project", the same for every reader. Myco only reads baggage; the launcher sets it.
 
 Your id is on the `Session::` line Myco adds at session start. A Claude Code session can also pass its own `CLAUDE_CODE_SESSION_ID`, which is its Myco session id. Sub-agents that run inside one session need nothing: they are already part of it.
 
 ### Telemetry from a launcher (OpenTelemetry)
 
-A tool that launches agents, such as an orchestrator, can also report what it launched over [OpenTelemetry](https://opentelemetry.io/docs/specs/otlp/). Myco then shows each launch on the **Lineage** tab of the sessions involved. Baggage, above, is what records a session's parent; telemetry adds the launcher's own account of the launch. Telemetry never changes who spoke in a turn, and nothing is matched by time.
+A tool that launches agents, such as an orchestrator, can also report what it launched over [OpenTelemetry](https://opentelemetry.io/docs/specs/otlp/). Myco then lists each launch on the launched session's **Family** tab, under "Reports from launchers". Baggage, above, is what records a session's parent; a report is the launcher's own account of the launch and links nothing: it decides no parent, count or label. Telemetry never changes who spoke in a turn, and nothing is matched by time.
 
 An administrator issues a key in the dashboard: **Settings › Connections › Add a connection › A launcher that reports activity**. The dialog shows the environment to set once: the endpoint base (this Myco's address) and the header, `Authorization: Bearer <key>`. Save the header then; the key is not shown again. A telemetry key only accepts telemetry. It cannot read anything in Myco.
 
@@ -162,7 +162,7 @@ OTEL_EXPORTER_OTLP_COMPRESSION=none
 
 Myco accepts OTLP over HTTP as uncompressed JSON at `/v1/traces`, `/v1/logs` and `/v1/metrics` under that address, up to 1 MB a request. A span is tied to a session by its `gen_ai.conversation.id` attribute, which carries the session's id. Spans are kept for 30 days. Logs and metrics are accepted and counted, not kept.
 
-To check a sender, launch one agent with it and open that agent's session: the **Lineage** tab names the session that launched it. The key's row in Settings says when it was last used. A `401` answer means the header is missing or the key was revoked; a `400` answer says what to change in the request.
+To check a sender, launch one agent with it and open that agent's session: its **Family** tab lists the report under "Reports from launchers". The key's row in Settings says when it was last used. A `401` answer means the header is missing or the key was revoked; a `400` answer says what to change in the request.
 
 Revoking a key in the same place stops that sender at once and removes what it reported.
 

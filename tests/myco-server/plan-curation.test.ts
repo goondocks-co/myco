@@ -98,6 +98,20 @@ describe('plan curation', () => {
     expect(result.run.instruction).not.toContain('Plan writer revert');
   });
 
+  it('hands the curator the newest sessions related to a plan\'s session, the latest work first', async () => {
+    const { e, claimCuration } = await rig();
+    // `planning` continues `before`, and six more sessions follow it: by launch, then continuing it, the last the newest.
+    e.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','before','m1','t',?1,?1)`, [STALE - 50]);
+    e.sqlite.run(`UPDATE sessions SET parent_session_id='before',parent_reason='resume' WHERE project_id='proj_1' AND session_id='planning'`);
+    for (let i = 1; i <= 6; i += 1) {
+      const column = i <= 3 ? 'launch_parent_session_id' : 'parent_session_id';
+      e.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,${column}) VALUES('proj_1',?1,'m1','t',?2,?2,'planning')`, [`later-${i}`, STALE + i * 10]);
+    }
+    const run = await claimCuration();
+    const listed = [...(run.instruction ?? '').matchAll(/"session:(later-\d|landing|before)"/g)].map((match) => match[1]);
+    expect(new Set(listed)).toEqual(new Set(['later-6', 'later-5', 'later-4', 'later-3']));
+  });
+
   it('skips a hand-started run when its project has no stale plans at claim', async () => {
     const { e } = await rig();
     const now = STALE + 10;
