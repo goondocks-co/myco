@@ -20,7 +20,7 @@ import { sourceStateTriggers } from '@myco-server-worker/db/embeddings/state.js'
 import { changedKpiContentTriggers, kpiSessionContentTrigger, kpiTriggers } from '@myco-server-worker/db/insights/kpi-reconcile.js';
 import { NEXT_SETTLED_SESSION_CONTENT } from '@myco-server-worker/db/schema-vNEXT-settled-session-content.js';
 import { planCountSchemaStatements } from '@myco-server-worker/db/plans/counts.js';
-import { spendSchemaStatements, spendTriggers } from '@myco-server-worker/db/runs/admission.js';
+import { legacySpendTriggers, spendAttemptInsertTrigger, spendSchemaStatements } from '@myco-server-worker/db/runs/admission.js';
 import { legacyWorkSourceTriggers, workSchemaStatements, workSourceTriggers } from '@myco-server-worker/db/runs/history-schema.js';
 import { NEXT_WORK_HISTORY } from '@myco-server-worker/db/schema-vNEXT-work-history.js';
 import { liveTriggers } from '@myco-server-worker/db/runs/live.js';
@@ -28,6 +28,7 @@ import { sporeCountSchemaStatements } from '@myco-server-worker/db/spores/counts
 import { V711 } from '@myco-server-worker/db/schema-v711.js';
 import { V712 } from '@myco-server-worker/db/schema-v712.js';
 import { V714 } from '@myco-server-worker/db/schema-v714.js';
+import { NEXT_SPEND_EXPIRY } from '@myco-server-worker/db/schema-vNEXT-spend-expiry.js';
 import { NEXT_PLAN_CURATION } from '@myco-server-worker/db/schema-vNEXT-plan-curation.js';
 import { V716 } from '@myco-server-worker/db/schema-v716.js';
 import { V717 } from '@myco-server-worker/db/schema-v717.js';
@@ -270,7 +271,8 @@ const GENERATOR_PINS: readonly (readonly [step: number, generated: () => readonl
   [NEXT_SETTLED_SESSION_CONTENT, () => triggerSql([...changedKpiContentTriggers, kpiSessionContentTrigger])],
   [V712, () => triggerSql(passedOverTriggers())],
   [V714, spendSchemaStatements],
-  [NEXT_PLAN_CURATION, () => triggerSql(spendTriggers())],
+  [NEXT_PLAN_CURATION, () => triggerSql(legacySpendTriggers())],
+  [NEXT_SPEND_EXPIRY, () => [spendAttemptInsertTrigger().sql]],
   [V716, () => triggerSql(sourceStateTriggers())],
   [V717, publicationContributionSchema],
   [NEXT_DIRECT_TITLES, () => triggerSql(liveTriggers())],

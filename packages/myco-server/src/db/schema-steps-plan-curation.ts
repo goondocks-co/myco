@@ -2,7 +2,7 @@ import { changing, reaching, retiring, type SchemaStep } from './schema-step.js'
 import { NEXT_PLAN_CURATION } from './schema-vNEXT-plan-curation.js';
 import { markdownPlanProgressStatements } from './plans/metadata.js';
 import { resolvedPlanDocumentStatements } from './search/documents-schema.js';
-import { spendTriggers } from './runs/admission.js';
+import { legacySpendTriggers } from './runs/admission.js';
 
 const PLAN_METADATA_TRIGGERS = ['plan_metadata_insert', 'plan_metadata_update', 'plan_metadata_delete'];
 const PLAN_DOCUMENT_TRIGGERS = ['insert', 'update', 'delete'].map((event) => `search_documents_plan_${event}`);
@@ -27,12 +27,12 @@ export const VNEXT_PLAN_CURATION_STEPS: readonly SchemaStep[] = [
       'CREATE INDEX IF NOT EXISTS idx_plans_curation_due ON plans(project_id,status,MAX(updated_at,COALESCE(reviewed_at,0)),plan_key)',
       ...markdownPlanProgressStatements(),
       ...resolvedPlanDocumentStatements(),
-      ...spendTriggers().flatMap((trigger) => [`DROP TRIGGER IF EXISTS ${trigger.name}`, trigger.sql]),
+      ...legacySpendTriggers().flatMap((trigger) => [`DROP TRIGGER IF EXISTS ${trigger.name}`, trigger.sql]),
     ],
     retires: [
       ...retiring('trigger', PLAN_METADATA_TRIGGERS, 'Plan progress is read as Markdown: every list marker counts, and fenced examples do not.'),
       ...retiring('trigger', PLAN_DOCUMENT_TRIGGERS, 'A past plan is also found by its resolution note.'),
-      ...retiring('trigger', spendTriggers().map((trigger) => trigger.name), 'Run accounting counts the plan curation task among the worker tasks.'),
+      ...retiring('trigger', legacySpendTriggers().map((trigger) => trigger.name), 'Run accounting counts the plan curation task among the worker tasks.'),
     ],
     reaches: [
       ...changing(['plans'], 'Each plan carries how it was resolved and when curation last reviewed it; stale live plans are read by the instant they last moved.'),
