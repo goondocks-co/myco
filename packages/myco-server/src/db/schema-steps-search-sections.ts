@@ -1,4 +1,5 @@
 import { changed, trigger } from './ddl.js';
+import { sectionCandidate, waitingSectionPlan } from './search/sections.js';
 import { newSourceRevision } from './schema-v20.js';
 import { eligibleEmbeddingSource, SECTION_SOURCE } from './embedding-sources.js';
 import { refreshEmbeddingDue } from './embedding-due.js';
@@ -41,7 +42,7 @@ export const SEARCH_SECTIONS_STEP: SchemaStep = {
     'CREATE INDEX IF NOT EXISTS idx_search_sections_session ON search_documents(project_id,session_id) WHERE section_plan IS NOT NULL',
     'ALTER TABLE search_documents ADD COLUMN section_state INTEGER',
     'CREATE INDEX IF NOT EXISTS idx_search_sections_plan ON search_documents(project_id,section_plan) WHERE section_plan IS NOT NULL',
-    "CREATE INDEX IF NOT EXISTS idx_search_sections_due ON search_documents(project_id,source_key) WHERE kind='plan' AND section_state IS NULL",
+    `CREATE INDEX IF NOT EXISTS idx_search_sections_due ON search_documents(project_id,source_key) WHERE ${waitingSectionPlan('')}`,
     ...refreshed.flatMap(t => [`DROP TRIGGER IF EXISTS ${t.name}`, t.sql]),
     trigger('search_sections_insert', 'search_documents', 'INSERT',
       body(newSourceRevision(SECTION_SOURCE)), section('NEW')).sql,
@@ -50,7 +51,7 @@ export const SEARCH_SECTIONS_STEP: SchemaStep = {
     trigger('search_sections_tombstone', 'session_tombstones', 'INSERT',
       'DELETE FROM search_documents WHERE project_id=NEW.project_id AND session_id=NEW.session_id AND section_plan IS NOT NULL').sql,
     trigger('search_sections_plan_edit', 'plans', `UPDATE OF ${inputs.join(',')}`, [
-      invalidate, `${clear} AND (NEW.status NOT IN ('active','in_progress') OR OLD.session_id IS NOT NEW.session_id OR OLD.created_at IS NOT NEW.created_at)`,
+      invalidate, `${clear} AND (NEW.status NOT IN ('active','in_progress') OR NOT ${sectionCandidate('NEW.content')} OR OLD.session_id IS NOT NEW.session_id OR OLD.created_at IS NOT NEW.created_at)`,
     ], changed(inputs)).sql,
     trigger('search_sections_plan_delete', 'plans', 'DELETE', clear).sql,
     trigger('search_sections_proved', 'search_blob_refs', 'INSERT', invalidate).sql,

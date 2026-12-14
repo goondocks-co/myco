@@ -12,7 +12,7 @@ ALTER TABLE search_documents ADD COLUMN section_state INTEGER;
 
 CREATE INDEX IF NOT EXISTS idx_search_sections_plan ON search_documents(project_id,section_plan) WHERE section_plan IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_search_sections_due ON search_documents(project_id,source_key) WHERE kind='plan' AND section_state IS NULL;
+CREATE INDEX IF NOT EXISTS idx_search_sections_due ON search_documents(project_id,source_key) WHERE kind='plan' AND section_state IS NULL AND (body IS NULL OR instr(body,'#')>0);
 
 DROP TRIGGER IF EXISTS embedding_versions_due_insert;
 
@@ -1071,7 +1071,7 @@ CREATE TRIGGER IF NOT EXISTS search_sections_delete AFTER DELETE ON search_docum
 
 CREATE TRIGGER IF NOT EXISTS search_sections_tombstone AFTER INSERT ON session_tombstones BEGIN DELETE FROM search_documents WHERE project_id=NEW.project_id AND session_id=NEW.session_id AND section_plan IS NOT NULL; END;
 
-CREATE TRIGGER IF NOT EXISTS search_sections_plan_edit AFTER UPDATE OF title,content,blob_key,status,session_id,created_at,prompt_id,content_hash ON plans WHEN OLD.title IS NOT NEW.title OR OLD.content IS NOT NEW.content OR OLD.blob_key IS NOT NEW.blob_key OR OLD.status IS NOT NEW.status OR OLD.session_id IS NOT NEW.session_id OR OLD.created_at IS NOT NEW.created_at OR OLD.prompt_id IS NOT NEW.prompt_id OR OLD.content_hash IS NOT NEW.content_hash BEGIN UPDATE search_documents SET section_state=NULL WHERE project_id=NEW.project_id AND kind='plan' AND source_key=NEW.plan_key; DELETE FROM search_documents WHERE project_id=OLD.project_id AND section_plan=OLD.plan_key AND (NEW.status NOT IN ('active','in_progress') OR OLD.session_id IS NOT NEW.session_id OR OLD.created_at IS NOT NEW.created_at); END;
+CREATE TRIGGER IF NOT EXISTS search_sections_plan_edit AFTER UPDATE OF title,content,blob_key,status,session_id,created_at,prompt_id,content_hash ON plans WHEN OLD.title IS NOT NEW.title OR OLD.content IS NOT NEW.content OR OLD.blob_key IS NOT NEW.blob_key OR OLD.status IS NOT NEW.status OR OLD.session_id IS NOT NEW.session_id OR OLD.created_at IS NOT NEW.created_at OR OLD.prompt_id IS NOT NEW.prompt_id OR OLD.content_hash IS NOT NEW.content_hash BEGIN UPDATE search_documents SET section_state=NULL WHERE project_id=NEW.project_id AND kind='plan' AND source_key=NEW.plan_key; DELETE FROM search_documents WHERE project_id=OLD.project_id AND section_plan=OLD.plan_key AND (NEW.status NOT IN ('active','in_progress') OR NOT (NEW.content IS NULL OR instr(NEW.content,'#')>0) OR OLD.session_id IS NOT NEW.session_id OR OLD.created_at IS NOT NEW.created_at); END;
 
 CREATE TRIGGER IF NOT EXISTS search_sections_plan_delete AFTER DELETE ON plans BEGIN DELETE FROM search_documents WHERE project_id=OLD.project_id AND section_plan=OLD.plan_key; END;
 

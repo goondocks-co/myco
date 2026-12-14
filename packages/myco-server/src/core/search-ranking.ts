@@ -2,7 +2,7 @@ import type { RelationalStore } from './adapters.js';
 import { documentOrdering, documentsOfPlans, plansOfDocuments, readWindows, type WindowRead } from '../db/search/documents.js';
 import { windowPresence, windowMatches } from '../db/search/relevance.js';
 import { SEARCH_MAX_LIMIT, SEARCH_WORD_CEILING, SEARCH_RELEVANCE_WEIGHTS } from '@goondocks/myco-shared/search-types';
-import { docIdRange, kindExpression, projectExpression, windowExpression, headlineExpression, textExpression, type DocumentKind, type SearchRequest } from './search-query.js';
+import { docIdRange, documentKinds, kindExpression, projectExpression, windowExpression, headlineExpression, textExpression, type DocumentKind, type SearchRequest } from './search-query.js';
 
 /** A kind's remaining historical walk and the global candidates it must not repeat. */
 export interface KindWindow { low: number; partial: boolean; excluded?: number[]; resume?: number; anchor?: string; omitted?: string[]; deferred?: [id: number, score: number][] }
@@ -72,7 +72,8 @@ export async function rankWindow(db: RelationalStore, projects: readonly string[
   const { highs, previous = {} } = options;
   const older = options.previous !== undefined;
   const kinds = Object.keys(highs) as DocumentKind[];
-  const share = windowShare(request.window, kinds.length);
+  // Each remaining kind keeps its original budget as other kinds finish or wait for knowledge to finish.
+  const share = windowShare(request.window, documentKinds(request).length);
   const { low } = docIdRange(request.filters);
   const selection = (kind: DocumentKind, terms: readonly string[], limit: number, strategy: 'admitted' | 'newest' = 'admitted') => {
     const frequencies = request.frequencies?.[kind];

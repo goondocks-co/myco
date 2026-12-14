@@ -5,10 +5,12 @@ import { allocateDocId } from './documents-schema.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 
 /** A plan document waits for its section projection. Stored bodies enter the queue once indexed. */
-const WAITING_PLAN = "d.kind='plan' AND d.section_state IS NULL";
+export const sectionCandidate = (body: string) => `(${body} IS NULL OR instr(${body},'#')>0)`;
+export const waitingSectionPlan = (prefix: string) =>
+  `${prefix}kind='plan' AND ${prefix}section_state IS NULL AND ${sectionCandidate(`${prefix}body`)}`;
 export const SECTION_WORK = `FROM search_documents d INDEXED BY idx_search_sections_due
   CROSS JOIN plans p ON p.project_id=d.project_id AND p.plan_key=d.source_key
-  WHERE ${WAITING_PLAN} AND (p.blob_key IS NULL OR NOT EXISTS (
+  WHERE ${waitingSectionPlan('d.')} AND (p.blob_key IS NULL OR NOT EXISTS (
     SELECT 1 FROM search_blobs b WHERE b.project_id=d.project_id AND b.blob_key=p.blob_key AND b.state='pending'))`;
 
 interface PlanInput {

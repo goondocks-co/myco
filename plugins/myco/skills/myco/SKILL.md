@@ -20,7 +20,11 @@ Every Myco tool takes a **`project`** argument — a project id, or the reposito
 
 ## Reading
 
-Search first, then fetch what you want in full by its id. Search previews are one line per hit; they are for choosing, not for reading.
+### Searching
+
+Ask one plain question and name the subject. Search combines meaning with matches on any of your words. It lists current spores and plan sections first, then sessions and turn cards. Use `type` to narrow the results or `status` to search history.
+
+Each plan passage names its plan and heading. Several passages can lead to the same plan. Follow the hit’s `retrieve` hint to open the full source by id. If the answer is missing and `nextCursor` is present, repeat the same search with that value as `cursor`.
 
 ```
 myco_search    { "query": "why the outbox drains on a lease" }
