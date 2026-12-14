@@ -22,9 +22,9 @@ Every write goes through the settings module, and it does five things in a fixed
 4. **Persist it**, recording who changed it and when, inside a commit that re-checks the revision the change was made against.
 5. **Re-arm** any schedule the change moved.
 
-Every write carries the revision its caller read: `If-Match` with the leaf's `revision` from `GET /api/settings` (a Project's from `GET /api/projects/{id}/capabilities`). Absent is refused with 428; stale is refused with 409 naming the leaf, the actual and expected revision and the call to make next.
+Every write carries the revision its caller read (`packages/myco-server/src/api/settings.ts`, `packages/myco-server/src/core/settings.ts`): `If-Match` holds the leaf's `revision` from `GET /api/settings` (for `PUT /api/embedding`, a JSON object of the three embedding leaves' revisions), `capabilityRevisions` from `GET /api/projects/{projectId}/capabilities` for a capability switch, or `revisions` from that route for a Project setting leaf. Absent `If-Match` is refused with 428; malformed `If-Match` is refused with 400; stale is refused with 409 naming the leaf, the actual and expected revision and the call to make next.
 
-The order is the point. Splitting these across call sites is how three of the four eventually go missing on one path and nobody notices. A gate holds every write to that one module, keyed on the tables themselves, so a second writer fails the build rather than drifting.
+The order is the point. Splitting these across call sites is how some of the five steps eventually go missing on one path and nobody notices. A gate holds every write to that one module, keyed on the tables themselves, so a second writer fails the build rather than drifting.
 
 **Never write the settings table directly.** If you find yourself reaching for the database, you are adding the second writer the gate exists to prevent.
 
@@ -44,7 +44,7 @@ A leaf's rule is declarative data shared by the settings page and writer. Read t
 
 Absent is not zero, and the read side does not default for you. A leaf never written is simply absent from the map, and each reader layers its own default over that. When you add a reader, decide what absence means and say so where the default lives.
 
-One reader is worth knowing by name: the session-start instructions template answers the empty string for absent, unparseable, or non-string. It never throws, because a deployment with a malformed row must still serve sessions.
+One reader is worth knowing by name: `instructionsTemplate` (`packages/myco-server/src/core/settings.ts`) returns `DEFAULT_SESSION_INSTRUCTIONS` (`packages/myco-server/src/core/session-instructions.ts`) when `instructions.template` has no stored row, and returns the empty string `""` when a stored row is unparseable JSON, non-string or explicitly empty. Blank output and an unset template have different meanings, and neither throws so a malformed row never blocks session start.
 
 ## Refusals
 
@@ -52,18 +52,20 @@ These answer a fault in the caller's own request. A conflict is the one to re-re
 
 | Refusal | Means |
 |---|---|
-| not a deployment-tier leaf | the name is not a leaf this tier owns |
-| unauthorized | the actor may not make this change |
-| invalid value | the leaf's own rule rejected it, with a detail naming why |
-| unknown capability | the capability name is not one of the three |
-| conflict (409) | the leaf changed since the caller read it; nothing was saved, and the answer gives the leaf, its actual and expected revision and the next call |
-| revision required (428) | the write sent no `If-Match`; nothing was saved |
+| `not_deployment_tier` (400) | the name is not a leaf this tier owns |
+| `unauthorized` (403) | the actor may not make this change |
+| `invalid_value` (400) | the leaf's own rule rejected it, with a detail naming why |
+| `retired` (400) | the leaf is retired and no longer writable |
+| `unknown_capability` (400) | the capability name is not one of the four in `PROJECT_CAPABILITIES` |
+| `malformed` (400) | the request body or `If-Match` header does not match the route's required shape |
+| `conflict` (409) | the leaf changed since the caller read it; nothing was saved, and the answer gives the leaf, its actual and expected revision and the next call |
+| `revision_required` (428) | the write sent no `If-Match`; nothing was saved |
 
 A changed idle close does not rewrite sessions in the settings write: the commit records a generation, the catch-up rewrites deadlines in pages and activates it, and Settings shows what is configured, what is pending and what is in effect until then.
 
 ## Project capabilities
 
-The three project capabilities are **Context for sessions**, **Code map** and **Learning**. All are **on by default**: a missing capability row means enabled. An explicit opt-out stays off, and archived projects are excluded from automatic work.
+The four project capabilities (`PROJECT_CAPABILITIES` in `packages/myco-server/src/core/settings.ts`) are **Context for sessions** (`cortex`), **Code map** (`canopy`), **Learning** (`vault_evolution`) and **Curate overlapping spores** (`spore_curation`). On a live Project, the first three are **on by default** when no `project_capabilities` row exists; **Curate overlapping spores** (`spore_curation`) is **off by default** (`DEFAULT_OFF_CAPABILITIES` in `packages/myco-server/src/db/settings/admission.ts`) and requires explicit opt-in. An explicit opt-out stays off, and archived projects are excluded from automatic work.
 
 Enabling a capability does not register a runner or turn on scheduled work. Myco's agent work runs only on registered runners. **Work on its own** starts off. Projects with **Code map** on keep their map current after new capture, including during active work, within the refresh period and task limits. Repository tasks need a connected repository.
 

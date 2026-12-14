@@ -940,7 +940,6 @@
     "tests/setup/status.test.ts": 10876,
     "tests/skills/contamination.test.ts": 173,
     "tests/skills/description-contamination.test.ts": 118,
-    "tests/skills/developer-frontmatter.test.ts": 243,
     "tests/skills/evals.test.ts": 143,
     "tests/skills/shipped-contract.test.ts": 10311,
     "tests/support/process-alive.test.ts": 245,

@@ -12,7 +12,6 @@ when_to_use: >-
   up where I left off", "pass this to another agent" — and unprompted when
   context is running low and the work will continue elsewhere, or when the work
   has drifted far enough out of scope that a fresh session should restart it.
-allowed-tools: Read, Bash, Grep, Glob
 user-invocable: true
 argument-hint: prepare [plan-id] | receive <plan-id>
 ---

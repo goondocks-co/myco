@@ -10,7 +10,6 @@ when_to_use: >-
   "create a wiki", "build a project wiki", "document this codebase as a wiki",
   "keep the wiki in sync with the code", or any request naming OKF, the Open
   Knowledge Format, or a knowledge catalog.
-allowed-tools: Read, Write, Edit, Bash, Grep, Glob
 user-invocable: true
 ---
 

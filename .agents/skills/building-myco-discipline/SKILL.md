@@ -13,6 +13,6 @@ Read `AGENTS.md` and `docs/architecture/myco-2.0.md` before choosing a runtime o
 4. Before removing validation or recovery, identify the input or state it defends against and where the equivalent defense remains. Audit deleted suites for pins used by surviving surfaces.
 5. Pin observable contracts: input, status, named error and response shape. Cover refusal and rightful admission together. Use property tests for multi-file invariants and mutation tests for architectural gates.
 6. Start with focused tests, then run `make build` and smoke-test the changed behavior through the compiled binary in an isolated scratch home. Exercise native/D1 parity when shared server behavior changes.
-7. Run the `code-review` skill before completion. Triage its Standards and Spec findings, fix confirmed issues, and review those fixes.
+7. Before completion, run `npm run check:pr` and review the diff against `AGENTS.md`, `docs/development/contributor-rules.md` and the originating issue or spec; fix confirmed issues before finishing.
 
-Use `myco-settings` for Deployment settings, `debug-capture` for capture diagnosis, and `dogfood-worktree` for worktree runtime pins. Test service lifecycle through injected runners; isolate every harness home and stop only processes you started.
+Use `myco-settings` for Deployment settings, `myco-outcome-tasks` for Myco agent tasks, `debug-capture` for member capture diagnosis, `myco-server-debugging` for Deployment refusals and schedules, `myco-server-provisioning` for Cloudflare Deployment lifecycle, and `dogfood-worktree` for isolated worktree builds and scratch-home smoke tests. Test service lifecycle through injected runners; isolate every harness home and stop only processes you started.

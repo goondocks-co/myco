@@ -8,7 +8,6 @@ when_to_use: >-
   "add a project rule", "trim AGENTS.md", "audit our rules", or whenever a rule
   is about to be written down and it is not obvious whether it belongs in
   AGENTS.md or in Myco as a spore.
-allowed-tools: Read, Edit, Write, Grep, Glob
 user-invocable: true
 ---
 
