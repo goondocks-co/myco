@@ -72,9 +72,11 @@ const SPEND_JSON_KEYS = jsonKeys(['project_id', 'run_id', 'attempt_id']);
 
 /** The predicate of a due row at `floor`: a settled fact still counted after its claim left the window. */
 const DUE = (floor: string) => `counted=1 AND live=0 AND claimed_at<=${floor}`;
-/** A due page, oldest claim first. */
-const expire = (floor: string, page: number | string) => `UPDATE attempt_spend SET counted=0 WHERE (project_id,run_id,attempt_id) IN (SELECT project_id,run_id,attempt_id FROM attempt_spend
-  WHERE ${DUE(floor)} ORDER BY claimed_at LIMIT ${page})`;
+/** Limit the indexed page before joining by primary key, including when claims share a timestamp. */
+const expire = (floor: string, page: number) => `UPDATE attempt_spend SET counted=0 FROM (
+  SELECT project_id,run_id,attempt_id FROM attempt_spend INDEXED BY idx_attempt_spend_window
+  WHERE ${DUE(floor)} ORDER BY claimed_at LIMIT ${page}
+) AS due WHERE attempt_spend.project_id=due.project_id AND attempt_spend.run_id=due.run_id AND attempt_spend.attempt_id=due.attempt_id`;
 
 /**
  * Money stays in the source's REAL dollars. Each rollup amount is a pair `(sum, carry)` kept by compensated
@@ -107,8 +109,17 @@ function rollup(key: string, plus: string | null, minus: string | null, where: s
 const SAME_ROLLUP = 'OLD.project_id=NEW.project_id AND OLD.origin=NEW.origin';
 
 interface SpendTrigger { name: string; table: string; sql: string }
-/** Triggers in the order the schema step installs them. Their SQL is frozen in the step file. */
-export function spendTriggers(): SpendTrigger[] {
+const ATTEMPT_INSERT_TRIGGER = 'attempt_spend_attempt_insert';
+
+/** The plan curation step's expiry statement. */
+const LEGACY_EXPIRY = `UPDATE attempt_spend SET counted=0 WHERE (project_id,run_id,attempt_id) IN (SELECT project_id,run_id,attempt_id FROM attempt_spend
+  WHERE counted=1 AND live=0 AND claimed_at<=NEW.claimed_at-86400000 ORDER BY claimed_at LIMIT 8)`;
+export const legacySpendTriggers = () => spendTriggers(LEGACY_EXPIRY);
+
+export const spendAttemptInsertTrigger = () => spendTriggers().find(({ name }) => name === ATTEMPT_INSERT_TRIGGER)!;
+
+/** The current spend triggers in installation order. */
+export function spendTriggers(expiry = expire(`NEW.claimed_at-${BUDGET_WINDOW_MS}`, SPEND_EXPIRY_PAGE)): SpendTrigger[] {
   const worker = (row: string) => workerTaskSql(`${row}.task`);
   const runColumns = ['status', 'dispatched_by', 'cost_usd', 'cost_source'];
   const classColumns = ['task', 'origin'];
@@ -121,8 +132,7 @@ export function spendTriggers(): SpendTrigger[] {
       `${rollup('NEW', 'NEW', null, `NEW.counted=1 AND NOT (${SAME_ROLLUP} AND OLD.counted=1)`)}`,
       `${rollup('OLD', null, 'OLD', `OLD.counted=1 AND NOT (${SAME_ROLLUP} AND NEW.counted=1)`)}`,
     ]),
-    trigger('attempt_spend_attempt_insert', 'agent_run_attempts', 'INSERT', [...reconcileSpend(attemptKey('NEW'), 'NULL'),
-      expire(`NEW.claimed_at-${BUDGET_WINDOW_MS}`, SPEND_EXPIRY_PAGE)]),
+    trigger(ATTEMPT_INSERT_TRIGGER, 'agent_run_attempts', 'INSERT', [...reconcileSpend(attemptKey('NEW'), 'NULL'), expiry]),
     trigger('attempt_spend_attempt_update', 'agent_run_attempts', `UPDATE OF ${attemptColumns.join(',')}`, reconcileSpend(attemptKey('NEW'), 'NULL'), changed(attemptColumns)),
     trigger('attempt_spend_attempt_delete', 'agent_run_attempts', 'DELETE',
       ['DELETE FROM attempt_spend WHERE project_id=OLD.project_id AND run_id=OLD.run_id AND attempt_id=OLD.attempt_id']),
@@ -133,7 +143,7 @@ export function spendTriggers(): SpendTrigger[] {
   ];
 }
 
-/** Tables, indexes and readiness as the accounting step froze them; the triggers are rebuilt whenever the worker tasks change (`spendTriggers`). */
+/** The accounting step installs the spend tables, indexes and initial readiness. */
 export function spendSchemaStatements(): string[] {
   return [
     `CREATE TABLE IF NOT EXISTS attempt_spend(project_id TEXT NOT NULL CHECK (${PROJECT_ID_GRAMMAR}),run_id TEXT NOT NULL,attempt_id TEXT NOT NULL,claimed_at INTEGER NOT NULL,
