@@ -131,9 +131,9 @@ export type HarnessAttentionFact =
   | { kind: 'harness_needs_repair'; machineId: string; machineName: string | null; harness: string; state: Exclude<ProvisionedHarnessFact['state'], 'ready' | 'held_elsewhere'>; action: string; since: number }
   | { kind: 'harness_capture_silent'; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
 
-/** Combine the current provisioned state of machines in contact with this Deployment with Deployment-owned capture and contact times. */
+/** Combine the current provisioned state of machines in contact with this Deployment with Deployment-owned capture times. */
 export async function provisionedHarnessAttention(db: RelationalStore, now: number): Promise<HarnessAttentionFact[]> {
-  const [rawReports, rawSessions, machineSessions, contacts, claims] = await harnessAttentionRows(db, now - MACHINE_ACTIVE_MS, now);
+  const [rawReports, rawSessions, machineSessions, claims] = await harnessAttentionRows(db, now - MACHINE_ACTIVE_MS, now);
   const reports = factsByMachine(rawReports);
   const sessions = rawSessions.filter((row): row is typeof row & { at: number } => row.at !== null);
   const machineNames = new Map(claims.map((row) => [row.machine_id, row.label]));
@@ -142,9 +142,7 @@ export async function provisionedHarnessAttention(db: RelationalStore, now: numb
   const oldestTrust = trustSince.reduce((oldest, at) => Math.min(oldest, at), Infinity);
   const trustCaptures = trustSince.length === 0 ? [] : await trustConfirmationCapture(db, oldestTrust);
   const confirmedTrust = new Map(trustCaptures.map((row) => [`${row.machine_id}\0${row.agent}`, row.at]));
-  const machineActivity = new Map<string, number>();
-  for (const row of machineSessions) machineActivity.set(row.machine_id, Math.max(machineActivity.get(row.machine_id) ?? 0, row.at));
-  for (const row of contacts) machineActivity.set(row.machine_id, Math.max(machineActivity.get(row.machine_id) ?? 0, row.at));
+  const machineActivity = new Map(machineSessions.map(row => [row.machine_id, row.at]));
   for (const report of reports) {
     for (const harness of report.harnesses) {
       if (harness.activityScope === 'deployment' && harness.ranAt !== undefined) machineActivity.set(report.machineId, Math.max(machineActivity.get(report.machineId) ?? 0, harness.ranAt));

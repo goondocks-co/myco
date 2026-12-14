@@ -1,3 +1,4 @@
+import { RETIRE_WORKER_TABLES_STEP } from './schema-steps-retire-worker-tables.js';
 import { RETIRE_WORKER_CONTACT_PHASE_STEP } from './schema-steps-retire-worker-contact-phase.js';
 import { SESSION_DELETION_REACH_STEPS } from './schema-steps-session-deletion-reach.js';
 import { PROJECT_REMOTE_NAMES_STEP } from './schema-steps-project-remote-names.js';
@@ -2479,6 +2480,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(WORK_HISTORY_STEP),
   stamp(PROJECT_REMOTE_NAMES_STEP),
   stamp(RETIRE_WORKER_CONTACT_PHASE_STEP),
+  stamp(RETIRE_WORKER_TABLES_STEP),
 ];
 
 /** Every statement of every step, in application order. */

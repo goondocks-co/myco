@@ -1,6 +1,5 @@
 /** Canonical machine summaries and activity, scoped to claims owned by the viewer. */
 import type { RelationalStore } from '../core/adapters.js';
-import { parseOffers, type ReportedHarness } from '../core/worker-contacts.js';
 import { captureRecencyWindow } from './capture.js';
 import { clampLimit, decodeCursor, encodeCursor, page, type Page } from './scope.js';
 import type { ActivityRow } from './credentials.js';
@@ -27,14 +26,11 @@ export interface MachineRow {
   firstSeenAt: number;
   standing: MachineStanding;
   stoppedBy: string | null;
-  offers: ReportedHarness[] | null;
-  lastContactAt: number | null;
   capture: MachineCapture[];
   lastCaptureAt: number | null;
-  lastRunAt: number | null;
 }
 
-/** `building` while the machine heads are being seeded: an empty contact on such a page means not yet known, never offline. */
+/** `building` while the machine heads are being seeded: capture times may still be incomplete. */
 export type MachineFacts = 'ready' | 'building';
 
 export type MachineScope = { all: true } | { all: false; memberId: string };
@@ -62,7 +58,7 @@ export async function machineSummary(db: RelationalStore, nowMs: number, scope: 
   return { machine: machines[0]!, contactFacts: building ? 'building' : 'ready' };
 }
 
-/** Each claim with its credentials' standing, its head's contact and run facts, and what it captured lately. */
+/** Each claim with its credentials' standing and what it captured lately. */
 async function summarize(db: RelationalStore, nowMs: number, visible: readonly ClaimRow[]): Promise<{ machines: MachineRow[]; building: boolean }> {
   const ids = visible.map((row) => row.machine_id);
   const [{ heads, building }, credentials, recent] = await Promise.all([
@@ -96,8 +92,7 @@ async function summarize(db: RelationalStore, nowMs: number, visible: readonly C
       claimedAt: row.claimed_at, credentialCount: Number(cred?.credential_count ?? 0), liveCredentialCount,
       bytesWritten: Number(cred?.bytes_written ?? 0), firstSeenAt: Number(cred?.first_seen_at ?? row.claimed_at), standing,
       stoppedBy: standing === 'stopped' && cred?.newest_revoked_at != null && cred.newest_revoked_by != null ? String(cred.newest_revoked_by) : null,
-      offers: head?.offers == null ? null : parseOffers(head.offers), lastContactAt: head?.latest_contact_at ?? null,
-      lastRunAt: head?.latest_run_at ?? null, capture: captured, lastCaptureAt: captured[0]?.lastEventAt ?? head?.latest_capture_at ?? null,
+      capture: captured, lastCaptureAt: captured[0]?.lastEventAt ?? head?.latest_capture_at ?? null,
     };
   });
   return { machines, building };

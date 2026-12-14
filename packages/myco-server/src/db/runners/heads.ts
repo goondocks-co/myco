@@ -1,12 +1,10 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { CONTACT_THROTTLE_MS } from '../../constants.js';
 import { trigger, type Trigger } from '../ddl.js';
-import { first, read, readSet, write } from '../index.js';
+import { read, readSet, write } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
 
 const MACHINE_HEAD_PROJECTION = 'machine_head';
 const RUNNER_HEAD_PROJECTION = 'runner_head';
-const CONTACT_PHASE = 'machineHeadContacts';
 const CAPTURE_PHASE = 'machineHeadCaptures';
 const RUNNER_PHASE = 'runnerHeads';
 
@@ -17,32 +15,7 @@ const everyPhase = (projection: string, phases: readonly string[]) =>
 export const MACHINE_HEADS_READY_SQL = `EXISTS(SELECT 1 FROM projection_catchup WHERE projection='${MACHINE_HEAD_PROJECTION}' AND phase='${CAPTURE_PHASE}' AND done=1)`;
 export const RUNNER_HEADS_READY_SQL = everyPhase(RUNNER_HEAD_PROJECTION, [RUNNER_PHASE]);
 
-const headValues = ['machine_id', 'revision', 'offers', 'offers_revision', 'offers_credential_id', 'latest_contact_at', 'latest_contact_credential_id', 'latest_run_at'].join(',');
-const newerOffers = 'excluded.offers IS NOT NULL AND excluded.revision>machine_head.offers_revision';
-
-/**
- * Merge one contact observation into its machine's head. Every value only moves forward, so the writers and the
- * catch-up can overlap in any order. Offers keep their own order, so a contact that carried no report never hides the
- * latest one that did. Liveness alone waits out the contact throttle; a new revision, report or run is written at once.
- */
-const mergeContact = (select: string): string => `INSERT INTO machine_head(${headValues}) ${select}
-  ON CONFLICT(machine_id) DO UPDATE SET
-    offers=CASE WHEN ${newerOffers} THEN excluded.offers ELSE machine_head.offers END,
-    offers_revision=CASE WHEN ${newerOffers} THEN excluded.revision ELSE machine_head.offers_revision END,
-    offers_credential_id=CASE WHEN ${newerOffers} THEN excluded.offers_credential_id ELSE machine_head.offers_credential_id END,
-    revision=MAX(machine_head.revision,excluded.revision),
-    latest_contact_credential_id=CASE WHEN excluded.latest_contact_at>=COALESCE(machine_head.latest_contact_at,0) THEN excluded.latest_contact_credential_id ELSE machine_head.latest_contact_credential_id END,
-    latest_contact_at=MAX(COALESCE(machine_head.latest_contact_at,0),excluded.latest_contact_at),
-    latest_run_at=NULLIF(MAX(COALESCE(machine_head.latest_run_at,0),COALESCE(excluded.latest_run_at,0)),0)
-  WHERE excluded.revision>machine_head.revision OR (${newerOffers}) OR COALESCE(excluded.latest_run_at,0)>COALESCE(machine_head.latest_run_at,0)
-    OR excluded.latest_contact_at>=COALESCE(machine_head.latest_contact_at,0)+${CONTACT_THROTTLE_MS}`;
-
-const contactMachine = (row: string): string => `COALESCE(${row}.machine_id,(SELECT c.machine_id FROM member_credentials c WHERE c.id=${row}.credential_id))`;
-const readableOffers = (row: string): string => `CASE WHEN json_valid(${row}.offers) THEN ${row}.offers END`;
-
-const contactSelect = (row: string, latestRun: string): string => `SELECT ${contactMachine(row)},${row}.updated_at,${readableOffers(row)},CASE WHEN ${readableOffers(row)} IS NULL THEN 0 ELSE ${row}.updated_at END,${row}.credential_id,${row}.last_seen_at,${row}.credential_id,${latestRun}`;
-
-const mergeCapture = (select: string): string => `INSERT INTO machine_head(machine_id,revision,latest_capture_at) ${select}
+const mergeCapture = (insert: string): string => `${insert}
   ON CONFLICT(machine_id) DO UPDATE SET latest_capture_at=excluded.latest_capture_at
   WHERE excluded.latest_capture_at>COALESCE(machine_head.latest_capture_at,0)`;
 
@@ -63,14 +36,10 @@ export const heldTerminal = (run: string, runner: string): string =>
   `EXISTS(SELECT 1 FROM agent_run_attempts t WHERE t.project_id=${run}.project_id AND t.run_id=${run}.id AND t.attempt_id=${run}.dispatched_by AND t.runner_id=${runner})`;
 
 export function machineHeadTriggers(): Trigger[] {
-  const merge = (row: 'NEW') => `${mergeContact(`${contactSelect(row, `${row}.last_claim_at`)} WHERE ${contactMachine(row)} IS NOT NULL`)}`;
-  const contact = ['updated_at', 'last_seen_at', 'offers', 'last_claim_at', 'machine_id'];
+  const capture = mergeCapture('INSERT INTO machine_head(machine_id,revision,latest_capture_at) SELECT NEW.machine_id,0,NEW.last_received_at WHERE 1');
   return [
-    trigger('machine_head_contact_insert', 'worker_contacts', 'INSERT', merge('NEW')),
-    trigger('machine_head_contact_update', 'worker_contacts', `UPDATE OF ${contact.join(',')}`, merge('NEW'),
-      contact.map(column => `OLD.${column} IS NOT NEW.${column}`).join(' OR ')),
-    trigger('machine_head_capture_insert', 'machine_capture_heads', 'INSERT', mergeCapture('SELECT NEW.machine_id,0,NEW.last_received_at WHERE 1')),
-    trigger('machine_head_capture_update', 'machine_capture_heads', 'UPDATE OF last_received_at', mergeCapture('SELECT NEW.machine_id,0,NEW.last_received_at WHERE 1'),
+    trigger('machine_head_capture_insert', 'machine_capture_heads', 'INSERT', capture),
+    trigger('machine_head_capture_update', 'machine_capture_heads', 'UPDATE OF last_received_at', capture,
       'OLD.last_received_at IS NOT NEW.last_received_at'),
   ];
 }
@@ -103,7 +72,8 @@ export const runnerAttemptHistory = (runner: string): string => `(SELECT ${attem
     ORDER BY h.claimed_at DESC,h.attempt_id DESC LIMIT 1)`;
 
 const reconcileCaptures = write<[keys: string]>({ name: 'runnerHeads.reconcileCaptures', sql:
-  mergeCapture(`SELECT h.machine_id,0,h.last_received_at FROM (SELECT json_extract(value,'$[0]') AS machine_id,json_extract(value,'$[1]') AS agent_json FROM json_each(?1)) k
+  mergeCapture(`INSERT INTO machine_head(machine_id,latest_capture_at) SELECT h.machine_id,h.last_received_at
+    FROM (SELECT json_extract(value,'$[0]') AS machine_id,json_extract(value,'$[1]') AS agent_json FROM json_each(?1)) k
     CROSS JOIN machine_capture_heads h ON h.machine_id=k.machine_id AND h.agent_json=k.agent_json WHERE 1`) });
 
 const pick = (column: string): string => `CASE WHEN ${later(column)} THEN excluded.${column} ELSE runner_head.${column} END`;
@@ -132,16 +102,14 @@ export const RUNNER_HEAD_CATCHUP = {
 const phaseSeed = (projection: string, phase: string, table: string): string =>
   `INSERT INTO projection_catchup(projection,phase,done) SELECT '${projection}','${phase}',NOT EXISTS(SELECT 1 FROM ${table}) ON CONFLICT DO NOTHING`;
 
-/** The step's frozen text: both heads, their triggers and their catch-up phases. Pinned to the step so the triggers keep the merge the catch-up runs. */
+/** Head definitions and active triggers and phases shared with the frozen step. */
 export function headSchemaStatements(): string[] {
   return [
-    `ALTER TABLE worker_contacts ADD COLUMN last_claim_at INTEGER`,
     `CREATE TABLE IF NOT EXISTS machine_head(machine_id TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0,offers TEXT,offers_revision INTEGER NOT NULL DEFAULT 0,offers_credential_id TEXT,
       latest_contact_at INTEGER,latest_contact_credential_id TEXT,latest_run_at INTEGER,latest_capture_at INTEGER,harness_revision INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS runner_head(runner_id TEXT PRIMARY KEY,last_attempted TEXT,last_completed TEXT,last_failed TEXT,seeded INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
     ...machineHeadTriggers().map(entry => entry.sql),
     ...runnerHeadTriggers().map(entry => entry.sql),
-    phaseSeed(MACHINE_HEAD_PROJECTION, CONTACT_PHASE, 'worker_contacts'),
     phaseSeed(MACHINE_HEAD_PROJECTION, CAPTURE_PHASE, 'machine_capture_heads'),
     phaseSeed(RUNNER_HEAD_PROJECTION, RUNNER_PHASE, 'runners'),
   ];
@@ -149,19 +117,10 @@ export function headSchemaStatements(): string[] {
 
 interface MachineHeadRow {
   machine_id: string;
-  revision: number;
-  offers: string | null;
-  latest_contact_at: number | null;
-  latest_run_at: number | null;
   latest_capture_at: number | null;
 }
-const HEAD_COLUMNS = 'machine_id,revision,offers,latest_contact_at,latest_run_at,latest_capture_at';
-
-const oneHead = read<[machine: string], MachineHeadRow>({ name: 'runnerHeads.machine', sql: `SELECT ${HEAD_COLUMNS} FROM machine_head WHERE machine_id=?1` });
-const pageHeads = read<[machines: string], MachineHeadRow>({ name: 'runnerHeads.machines', sql: `SELECT ${HEAD_COLUMNS} FROM machine_head WHERE machine_id IN (SELECT value FROM json_each(?1))` });
+const pageHeads = read<[machines: string], MachineHeadRow>({ name: 'runnerHeads.machines', sql: `SELECT machine_id,latest_capture_at FROM machine_head WHERE machine_id IN (SELECT value FROM json_each(?1))` });
 const machineReady = read<[], { ready: number }>({ name: 'runnerHeads.machineReady', sql: `SELECT ${MACHINE_HEADS_READY_SQL} AS ready` });
-
-export const machineHead = (db: RelationalStore, machineId: string): Promise<MachineHeadRow | null> => first(db, oneHead.bind(machineId));
 
 /** The page's machine heads and whether they are complete, in one snapshot. */
 export async function machineHeadPage(db: RelationalStore, machineIds: readonly string[]) {

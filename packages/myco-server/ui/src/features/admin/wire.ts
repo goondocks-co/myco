@@ -109,11 +109,8 @@ export interface MachineRow {
   firstSeenAt: number;
   standing: 'allowed' | 'stopped' | 'replayed' | 'expired';
   stoppedBy: string | null;
-  offers: Array<{ id: string; authenticated: boolean; profile?: unknown }> | null;
-  lastContactAt: number | null;
   capture: Array<{ agent: string | null; lastEventAt: number; projectId: string }>;
   lastCaptureAt: number | null;
-  lastRunAt: number | null;
 }
 
 export interface MachinesAnswer {

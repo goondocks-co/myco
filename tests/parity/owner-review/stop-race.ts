@@ -55,7 +55,7 @@ export function stopRaceFixture() {
   const endpoint = async (request: Request): Promise<Response | null> => {
     const path = new URL(request.url).pathname;
     if (path === '/__parity/worker-state' && request.method === 'GET' && serving !== undefined) {
-      const tables = ['agent_runs', 'agent_run_attempts', 'agent_run_steps', 'member_credentials', 'worker_model_catalogs'];
+      const tables = ['agent_runs', 'agent_run_attempts', 'agent_run_steps', 'member_credentials', 'runner_model_catalogs'];
       const results = await serving.batch(tables.map(table => serving!.prepare(`SELECT * FROM ${table} ORDER BY rowid`)));
       return Response.json(results.map(result => result.results));
     }

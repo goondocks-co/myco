@@ -98,7 +98,7 @@ const removedRead = read<[now: number, limit: number], RunnerFleetRow>({ name: '
 const removedAfter = read<[now: number, limit: number, removedAt: number, id: string], RunnerFleetRow>({ name: 'runners.removedFleetAfter', sql: `SELECT ${runnerColumns}
     FROM runners r ${runnerJoins} WHERE r.state = 'removed' AND (r.removed_at < ?3 OR (r.removed_at = ?3 AND r.id > ?4)) ORDER BY r.removed_at DESC, r.id LIMIT ?2` });
 
-/** The fleet's legacy contacts and active runners, in one snapshot. */
+/** Active runners and their latest reports in one snapshot. */
 export const fleetRows = (db: RelationalStore, now: number) => readSet(db, activeRead.bind(now));
 export const removedRunnerRows = async (db: RelationalStore, now: number, limit: number, after: { removedAt: number; id: string } | null) =>
   (await readSet(db, after === null ? removedRead.bind(now, limit) : removedAfter.bind(now, limit, after.removedAt, after.id)))[0];

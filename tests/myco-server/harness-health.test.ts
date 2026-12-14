@@ -224,18 +224,6 @@ describe('provisioned harness health', () => {
     expect(await r.attention()).toEqual([]);
   });
 
-  it('uses recent worker contact as machine activity without inventing a captured session for another harness', async () => {
-    const r = await rig();
-    await recordProvisionedHarnessReport(r.fixture.db, 'machine_1', { harnesses: [fact('codex', 'ready', undefined, NOW - 2 * HOUR)] }, NOW - 2 * HARNESS_SILENT_MS);
-    r.session('machine_1', 'old_codex', 'codex', NOW - HARNESS_SILENT_MS - 1);
-    const credential = r.fixture.sqlite.query(`SELECT id FROM member_credentials WHERE machine_id = 'machine_1'`).get() as { id: string };
-    r.fixture.sqlite.run(`INSERT INTO worker_contacts (credential_id, machine_id, last_seen_at, updated_at) VALUES (?, 'machine_1', ?, ?)`, [credential.id, NOW - MACHINE_ACTIVE_MS, NOW]);
-    expect((await r.attention()).map((item) => item.kind)).toEqual(['harness_capture_silent']);
-    r.fixture.sqlite.run('DELETE FROM machine_head');
-    r.fixture.sqlite.run(`UPDATE worker_contacts SET last_seen_at = ? WHERE credential_id = ?`, [NOW - MACHINE_ACTIVE_MS - 1, credential.id]);
-    expect(await r.attention()).toEqual([]);
-  });
-
   it('local harness use establishes machine activity even when every capture and worker is quiet', async () => {
     const r = await rig();
     await recordProvisionedHarnessReport(r.fixture.db, 'machine_1', { harnesses: [fact('codex', 'ready', undefined, NOW - 1)] }, NOW - HOUR);

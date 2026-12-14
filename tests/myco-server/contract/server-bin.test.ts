@@ -199,7 +199,7 @@ function migrateViaSteppingStone(path: string): number {
   }
 }
 
-/** Credentials at the retired 1 GiB ceiling, a successor lineage, and every table that references a credential holding a row that does. */
+/** Credentials at the retired 1 GiB ceiling, a successor lineage, and a machine claim and a run referencing both credentials. */
 function seedCredentials(sqlite: Database): void {
   sqlite.exec(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'one', 0)`);
   sqlite.exec(`INSERT INTO members (id, label, created_at, revoked_at) VALUES ('mem_1', 'one', 0, NULL)`);
@@ -208,7 +208,7 @@ function seedCredentials(sqlite: Database): void {
            ('mt_next', 'mem_1', 'h_next', 'machine_1', 3, 9999999999999, NULL, 'mt_root', 1, 'mt_root', 4, 1073741824, NULL)`);
   sqlite.exec(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'one', 'built-in', 1, 0)`);
   sqlite.exec(`INSERT INTO agent_runs (project_id, id, agent_id, status, started_at, dispatched_by, leased_by) VALUES ('proj_1', 'run_1', 'agent_1', 'completed', 1, 'mt_root', 'mt_next')`);
-  sqlite.exec(`INSERT INTO worker_contacts (credential_id, machine_id, last_seen_at, updated_at) VALUES ('mt_next', 'machine_1', 1, 1)`);
+  sqlite.exec(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_1', 'mem_1', 1)`);
 }
 
 /**
@@ -256,7 +256,7 @@ const credentialRows = (sqlite: Database) => (sqlite.query('SELECT * FROM member
 });
 const referencingRows = (sqlite: Database) => ({
   runs: sqlite.query('SELECT id, dispatched_by, leased_by FROM agent_runs ORDER BY id').all(),
-  contacts: sqlite.query('SELECT credential_id FROM worker_contacts ORDER BY credential_id').all(),
+  claims: sqlite.query('SELECT machine_id, member_id, claimed_at FROM machine_claims ORDER BY machine_id').all(),
 });
 
 /** How many steps a volume at step 47 is behind this build. */

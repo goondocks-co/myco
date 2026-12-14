@@ -23,7 +23,7 @@ export function machineRows(credentials: readonly CredentialRow[]): MachineRow[]
       bytesWritten: [...bytesByLineage.values()].reduce((sum, bytes) => sum + bytes, 0), firstSeenAt: Math.min(...held.map((row) => row.lineageStartedAt)),
       standing: live.length > 0 ? 'allowed' : newest.revokedAt === null ? 'expired' : newest.revokedBy === 'lineage-replay' ? 'replayed' : 'stopped',
       stoppedBy: live.length === 0 && newest.revokedAt !== null && newest.revokedBy !== 'lineage-replay' ? newest.revokedBy : null,
-      offers: null, lastContactAt: null, capture: [], lastCaptureAt: null, lastRunAt: null,
+      capture: [], lastCaptureAt: null,
     };
   }).sort((a, b) => b.claimedAt - a.claimedAt || a.machineId.localeCompare(b.machineId));
 }

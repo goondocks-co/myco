@@ -21,13 +21,12 @@ const SEED = [
   "INSERT INTO runners(id,name,created_at) VALUES ('rn_upgrade','Upgrade',1)",
   "INSERT INTO knowledge_git_provenance(project_id,identity_key,session_id,capture_point,captured_at,head_sha,status_hash,created_at) VALUES ('proj_upgrade','session:s:session_start','s','session_start',1,'" + 'a'.repeat(40) + "','hash',1)",
   "INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES ('embedding.provider','\"ollama\"',1,'member')",
-  "INSERT INTO worker_model_catalogs(machine_id,harness,catalog,resolutions,fetched_at,received_at) VALUES ('machine','claude-code','{}','{}',1,1)",
   "INSERT INTO runner_model_catalogs(runner_id,harness,catalog,resolutions,fetched_at,received_at) VALUES ('rn_upgrade','claude-code','{}','{}',1,1)",
   "INSERT INTO runner_update_reports(runner_id,channel,current_version,latest_version,last_check_at,last_result) VALUES ('rn_upgrade','alpha','2.0.0',NULL,1,NULL)",
 ];
 const NEW_COLUMNS = [
   ['knowledge_git_provenance', 'event_id'], ['deployment_settings', 'write_id'],
-  ['worker_model_catalogs', 'observed_order'], ['runner_model_catalogs', 'observed_order'], ['runner_update_reports', 'observed_order'],
+  ['runner_model_catalogs', 'observed_order'], ['runner_update_reports', 'observed_order'],
 ] as const;
 
 it('fresh and populated v91 upgrades agree on native and workerd D1, including first stamped reports', async () => {

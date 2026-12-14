@@ -35,7 +35,6 @@ function rig() {
   sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, 0)`);
   sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at, completed_at, queued_at, leased_by)
               VALUES ('proj_1', 'run_ada', 'agent_1', 'extract-curate', 'completed', ?, ?, ?, 'mt_ada')`, [now - 4000, now - 3000, now - 4000]);
-  sqlite.run(`INSERT INTO worker_contacts (credential_id, machine_id, offers, last_seen_at, updated_at) VALUES ('mt_ada', 'ada_box', '[]', ?, ?)`, [now - 1000, now - 1000]);
   const get = async (sub: string, path: string): Promise<{ status: number; body: any; text: string }> => {
     const res = await worker.fetch(new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), env);
     const text = await res.text();
