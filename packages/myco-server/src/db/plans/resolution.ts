@@ -1,3 +1,4 @@
+import { currentPlan, defaultSearchPlan, pastPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { first, read, readSet, write } from '../index.js';
@@ -10,22 +11,23 @@ import { first, read, readSet, write } from '../index.js';
  */
 
 /** The statuses of a plan still being worked: the ones injection serves and curation reviews. */
-export const LIVE_PLAN_STATUSES = ['active', 'in_progress'] as const;
+export const LIVE_PLAN_STATUSES = currentPlan.values;
 /** The statuses of a past plan. */
-export const PAST_PLAN_STATUSES = ['completed', 'abandoned'] as const;
+export const PAST_PLAN_STATUSES = pastPlan.values;
 
+export const DEFAULT_SEARCH_PLAN_SQL = defaultSearchPlan.values.map(value => `'${value}'`).join(',');
 const LIVE = LIVE_PLAN_STATUSES.map((status) => `'${status}'`).join(',');
 const PAST = PAST_PLAN_STATUSES.map((status) => `'${status}'`).join(',');
 
 /** Whether the plan aliased `p` is past and carries the instant it was resolved. */
 export const planResolvedSql = (p: string): string => `${p}.status IN (${PAST}) AND ${p}.resolved_at IS NOT NULL`;
 /** A past plan's outcome in one line: `Completed 2026-11-03: landed #2180`, `Superseded …` or `Abandoned …`. */
-export const planOutcomeLineSql = (p: string): string => `CASE WHEN ${p}.status = 'completed' THEN 'Completed' WHEN ${p}.superseded_by IS NOT NULL THEN 'Superseded'
+export const planOutcomeLineSql = (p: string): string => `CASE WHEN ${p}.status = '${planStatus.key.completed}' THEN 'Completed' WHEN ${p}.superseded_by IS NOT NULL THEN 'Superseded'
   ELSE 'Abandoned' END || ' ' || date(${p}.resolved_at / 1000, 'unixepoch') || COALESCE(': ' || ${p}.resolution_note, '')`;
 
 /** An abandoned plan's superseding plan and that plan's title, as `superseded_by` and `superseded_by_title`; null for every other plan. */
-export const supersededColumnsSql = (p: string): string => `CASE WHEN ${p}.status='abandoned' THEN ${p}.superseded_by END AS superseded_by,
-  CASE WHEN ${p}.status='abandoned' AND ${p}.superseded_by IS NOT NULL
+export const supersededColumnsSql = (p: string): string => `CASE WHEN ${p}.status='${planStatus.key.abandoned}' THEN ${p}.superseded_by END AS superseded_by,
+  CASE WHEN ${p}.status='${planStatus.key.abandoned}' AND ${p}.superseded_by IS NOT NULL
     THEN (SELECT s.title FROM plans s WHERE s.project_id=${p}.project_id AND s.plan_key=${p}.superseded_by) END AS superseded_by_title`;
 
 /** The instant a plan last moved for curation: its last edit, or its last review if later. The candidate index is on it. */

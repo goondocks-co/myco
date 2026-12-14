@@ -1,10 +1,11 @@
+import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * Budget activation: the operator's index preparation and the state it publishes.
  *
  * `budgetMigration` yields literal statements for operator paths that execute them out of process, each classified read
  * or write so those paths send it the right way. Everything that runs inside the Deployment reads through named statements.
  */
-import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 
@@ -26,7 +27,7 @@ export const BUDGET_INDEX_ROW_LIMIT = 100_000;
 export const BUDGET_INDEXES = [
   { name: 'idx_attempts_claimed', table: 'agent_run_attempts', columns: 'claimed_at', suffix: '' },
   { name: 'idx_attempts_settled', table: 'agent_run_attempts', columns: 'settled_seq', suffix: ' WHERE profile_json IS NOT NULL AND cost_usd IS NOT NULL' },
-  { name: 'idx_agent_runs_queue_head', table: 'agent_runs', columns: 'task,origin,queued_at,id', suffix: " WHERE status='queued' AND dispatched_by IS NULL" },
+  { name: 'idx_agent_runs_queue_head', table: 'agent_runs', columns: 'task,origin,queued_at,id', suffix: ` WHERE status='${runStatus.key.queued}' AND dispatched_by IS NULL` },
 ] as const;
 export interface BudgetActivation { active: boolean; reason: string | null }
 type BudgetCompletion = BudgetActivation | { active: null; reason: string };

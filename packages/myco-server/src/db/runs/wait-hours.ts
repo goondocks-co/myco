@@ -1,3 +1,5 @@
+import { IN_FLIGHT_RUN_STATUSES, WAITING_SQL } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * Waits in the queue, counted by the hour each began and the hour it ended: `run_wait_hour(left_hour, entered_hour,
  * project_id, taken, waits)`. The unit is one wait: one stay of a run in the queue, from when it entered to when it
@@ -21,12 +23,11 @@ import type { ProjectSet } from '../../read/scope.js';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { HOUR_MS } from './run-hours.js';
 import { queueEnteredSql } from './queue-stay.js';
-import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 
 const hourOf = (instant: string) => `CAST(${instant}/${HOUR_MS} AS INTEGER)*${HOUR_MS}`;
 const KEY = 'left_hour,entered_hour,project_id,taken';
 /** Statuses a stay in the queue continues through: queued, and a launch attempt that may yet be refused. */
-const STAYING = "('queued','pending')";
+const STAYING = `(${WAITING_SQL})`;
 
 /** Count the stay `OLD` held, ended at `left` and taken or not. */
 const countStay = (left: string, taken: string) => `INSERT INTO run_wait_hour(${KEY},waits)
@@ -35,9 +36,9 @@ const countStay = (left: string, taken: string) => `INSERT INTO run_wait_hour(${
 
 function waitHourTriggers(): Trigger[] {
   // A run taken leaves the queue as it starts; any other exit as it ends; the server's clock where it recorded neither.
-  const left = `CASE WHEN NEW.status='running' THEN COALESCE(NEW.started_at,${SQL_NOW_MS}) ELSE COALESCE(NEW.completed_at,${SQL_NOW_MS}) END`;
+  const left = `CASE WHEN NEW.status='${runStatus.key.running}' THEN COALESCE(NEW.started_at,${SQL_NOW_MS}) ELSE COALESCE(NEW.completed_at,${SQL_NOW_MS}) END`;
   return [
-    trigger('run_wait_hour_leave', 'agent_runs', 'UPDATE OF status', countStay(left, "CASE WHEN NEW.status='running' THEN 1 ELSE 0 END"),
+    trigger('run_wait_hour_leave', 'agent_runs', 'UPDATE OF status', countStay(left, `CASE WHEN NEW.status='${runStatus.key.running}' THEN 1 ELSE 0 END`),
       `OLD.status IN ${STAYING} AND NEW.status NOT IN ${STAYING}`),
     trigger('run_wait_hour_delete', 'agent_runs', 'DELETE', countStay(SQL_NOW_MS, '0'), `OLD.status IN ${STAYING}`),
   ];
@@ -72,9 +73,9 @@ const ended = [true, false].map((all) => read<[projects: string, since: number, 
 const stillWaiting = (projects: string) => `WITH q AS (${projects})
   SELECT CASE WHEN f IS NULL THEN r WHEN r IS NULL THEN f ELSE MIN(f,r) END AS since,runs FROM (SELECT q.runs,
     (SELECT a.queued_at FROM agent_runs a INDEXED BY idx_agent_runs_project_live WHERE a.project_id=q.project_id AND a.${IN_FLIGHT_RUN_STATUSES}
-      AND a.status='queued' AND a.queue_entered_at IS NULL ORDER BY a.queued_at LIMIT 1) AS f,
+      AND a.status='${runStatus.key.queued}' AND a.queue_entered_at IS NULL ORDER BY a.queued_at LIMIT 1) AS f,
     (SELECT MIN(a.queue_entered_at) FROM agent_runs a INDEXED BY idx_agent_runs_requeued WHERE a.project_id=q.project_id
-      AND a.status='queued' AND a.queue_entered_at IS NOT NULL) AS r FROM q) WHERE f IS NOT NULL OR r IS NOT NULL`;
+      AND a.status='${runStatus.key.queued}' AND a.queue_entered_at IS NOT NULL) AS r FROM q) WHERE f IS NOT NULL OR r IS NOT NULL`;
 const waiting = [
   read<[projects: string], StillWaitingRow>({ name: 'waitHours.stillWaitingAll', sql: stillWaiting(`SELECT t.project_id,SUM(t.queued_count) AS runs
     FROM task_runtime t INDEXED BY idx_task_runtime_task WHERE t.queued_count>0 AND ${visible(true, 't.project_id')} GROUP BY t.project_id`) }),
@@ -84,7 +85,7 @@ const waiting = [
 
 /** Runs put back in the queue, by Project and when their current stay began: the few the still-waiting read seeks. */
 export const REQUEUED_INDEX = `CREATE INDEX IF NOT EXISTS idx_agent_runs_requeued ON agent_runs(project_id,queue_entered_at)
-  WHERE status='queued' AND queue_entered_at IS NOT NULL`;
+  WHERE status='${runStatus.key.queued}' AND queue_entered_at IS NOT NULL`;
 
 /**
  * The stays in the queue of the visible Projects that ended in [since, until), by the hours they began and ended and

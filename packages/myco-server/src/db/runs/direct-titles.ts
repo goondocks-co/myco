@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { runTargetDeletedSql } from '../sessions/deletion-references.js';
 
 import type { RelationalStore } from '../../core/adapters.js';
@@ -15,13 +16,13 @@ import { ensureAgentWrite, runInputSessionAvailable, RUN_SESSION_TOMBSTONED } fr
 const AGENT = 'myco-agent';
 const insert = write<[project: string, run: string, model: string, now: number, context: string, origin: string, accounting: string, dispatch: string], { id: string }>({
   name: 'directTitle.begin', sql: `INSERT INTO agent_runs(project_id,id,agent_id,task,provider,model,status,started_at,run_context,origin,usage_data,dispatch_spec,attempt_counted)
-    SELECT ?1,?2,'${AGENT}','title-summary','direct',?3,'running',?4,?5,?6,?7,?8,CASE WHEN json_extract(?5,'$.mode')='claim' THEN 1 ELSE 0 END
+    SELECT ?1,?2,'${AGENT}','title-summary','direct',?3,'${runStatus.key.running}',?4,?5,?6,?7,?8,CASE WHEN json_extract(?5,'$.mode')='claim' THEN 1 ELSE 0 END
     RETURNING id`,
 });
 
 const countAttempt = write<[project: string, session: string, run: string], never>({ name: 'directTitle.countAttempt', sql: `
   UPDATE sessions SET titling_attempts=titling_attempts+1 WHERE project_id=?1 AND session_id=?2
-    AND EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?3 AND provider='direct' AND status='running' AND attempt_counted=1)` });
+    AND EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?3 AND provider='direct' AND status='${runStatus.key.running}' AND attempt_counted=1)` });
 
 /** Records direct work without a runner attempt, lease or harness credential. */
 export async function beginDirectTitle(db: RelationalStore, ask: { project: string; run: string; model: string; now: number; session: string; mode: string; by?: string }) {
@@ -39,10 +40,10 @@ export async function beginDirectTitle(db: RelationalStore, ask: { project: stri
 
 const deletedTarget = runTargetDeletedSql('agent_runs');
 const finish = write<[project: string, run: string, now: number, tokens: number | null, cost: number | null, usage: string | null, error: string | null, partial: number], { id: string }>({
-  name: 'directTitle.finish', sql: `UPDATE agent_runs SET status=CASE WHEN ${deletedTarget} THEN 'skipped' WHEN ?7 IS NULL THEN 'completed' ELSE 'failed' END,
+  name: 'directTitle.finish', sql: `UPDATE agent_runs SET status=CASE WHEN ${deletedTarget} THEN '${runStatus.key.skipped}' WHEN ?7 IS NULL THEN '${runStatus.key.completed}' ELSE '${runStatus.key.failed}' END,
     error_code=CASE WHEN NOT ${deletedTarget} THEN ?7 END,completed_at=?3,tokens_used=?4,cost_usd=?5,estimated_cost_usd=?5,cost_source=CASE WHEN ?8=1 THEN 'partial' WHEN ?5 IS NULL THEN 'unknown' ELSE 'catalogue_estimate' END,
     usage_data=?6,error=CASE WHEN NOT ${deletedTarget} THEN ?7 END,actions_taken=CASE WHEN ?7 IS NULL AND NOT ${deletedTarget} THEN '[{"action":"session_titled","summary":"Wrote the session title and summary"}]' ELSE NULL END
-    WHERE project_id=?1 AND id=?2 AND provider='direct' AND status='running' RETURNING id`,
+    WHERE project_id=?1 AND id=?2 AND provider='direct' AND status='${runStatus.key.running}' RETURNING id`,
 });
 export interface DirectTitleSettlement { project: string; run: string; now: number; tokens: number | null; cost: number | null; usage: string | null; partial: boolean }
 const settlement = (s: DirectTitleSettlement, error: string | null) => finish.bind(s.project, s.run, s.now, s.tokens, s.cost, s.usage, error, s.partial ? 1 : 0);
@@ -77,7 +78,7 @@ const CALL_START_WINDOW_MS = COMPLETION_TIMEOUT_MS * COMPLETION_ATTEMPTS;
 const reserveCall = write<[project: string, run: string, now: number], { id: number }>({
   name: 'directTitle.reserveCall', sql: `INSERT INTO agent_run_events(project_id,run_id,event_type,recorded_at)
     SELECT ?1,?2,'direct_call',?3
-    WHERE EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND provider='direct' AND status='running' AND started_at>?3-${CALL_START_WINDOW_MS} AND NOT ${deletedTarget})
+    WHERE EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND provider='direct' AND status='${runStatus.key.running}' AND started_at>?3-${CALL_START_WINDOW_MS} AND NOT ${deletedTarget})
     AND (SELECT COUNT(*) FROM agent_runs r INDEXED BY idx_agent_runs_task_started
       CROSS JOIN agent_run_events e ON e.project_id=r.project_id AND e.run_id=r.id
       WHERE r.task='title-summary' AND r.provider='direct' AND r.started_at>?3-${DIRECT_CALL_WINDOW_MS + CALL_START_WINDOW_MS}
@@ -92,14 +93,14 @@ export async function reserveDirectCall(db: RelationalStore, project: string, ru
 
 const INTERRUPTED_CODE = 'execution_abandoned';
 const ABANDONED_CONFLICT = refusalCode('direct_title_ending_changed');
-const abandonmentOwner = "project_id=?1 AND id=?2 AND provider='direct' AND status='running' AND run_context IS ?3 AND started_at=?4";
+const abandonmentOwner = `project_id=?1 AND id=?2 AND provider='direct' AND status='${runStatus.key.running}' AND run_context IS ?3 AND started_at=?4`;
 const abandonedGuard = assertion<[project: string, run: string, context: string | null, started: number]>({
   name: 'directTitle.abandonGuard', refusal: ABANDONED_CONFLICT, when: `EXISTS(SELECT 1 FROM agent_runs WHERE ${abandonmentOwner})`,
 });
 const titleAttempts = `(SELECT titling_attempts FROM sessions WHERE project_id=agent_runs.project_id
   AND session_id=CASE WHEN json_valid(agent_runs.run_context) THEN json_extract(agent_runs.run_context,'$.session_id') END)`;
 const abandoned = write<[project: string, run: string, context: string | null, started: number, now: number], { id: string }>({
-  name: 'directTitle.abandon', sql: `UPDATE agent_runs SET status=CASE WHEN ${deletedTarget} THEN 'skipped' WHEN origin='manual' OR ${titleAttempts} IS NULL THEN 'failed' WHEN ${titleAttempts}>=${TITLING_MAX_ATTEMPTS} THEN 'failed' ELSE 'skipped' END,completed_at=?5,
+  name: 'directTitle.abandon', sql: `UPDATE agent_runs SET status=CASE WHEN ${deletedTarget} THEN '${runStatus.key.skipped}' WHEN origin='manual' OR ${titleAttempts} IS NULL THEN '${runStatus.key.failed}' WHEN ${titleAttempts}>=${TITLING_MAX_ATTEMPTS} THEN '${runStatus.key.failed}' ELSE '${runStatus.key.skipped}' END,completed_at=?5,
     error_code=CASE WHEN ${deletedTarget} THEN NULL WHEN ${titleAttempts} IS NULL THEN 'run_failed' WHEN origin='manual' THEN 'run_interrupted' WHEN ${titleAttempts}>=${TITLING_MAX_ATTEMPTS} THEN 'title_interrupted_repeated' ELSE '${INTERRUPTED_CODE}' END,
     error=CASE WHEN ${deletedTarget} THEN NULL WHEN ${titleAttempts} IS NULL THEN 'The direct title claim is incomplete' WHEN origin='manual' THEN 'The work was interrupted; start it again when you are ready' WHEN ${titleAttempts}>=${TITLING_MAX_ATTEMPTS} THEN 'Myco stopped after three attempts at this title'
       ELSE 'The direct model call ended without recording a result; the work stays due' END

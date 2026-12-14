@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 /** The authority a run's own writes hold: the run is still running under the caller that dispatched it. */
 import { textDigest } from '../composed-statements.js';
 import { assertion, refusalCode, type BindValue, type Bound, type Statement } from '../index.js';
@@ -11,7 +12,7 @@ const held = new Map<string, Statement<BindValue[], unknown, 'assertion'>>();
 
 /** Stops the batch with `RUN_WRITE_EXPIRED` unless the run is running and `caller` still holds it. */
 export function liveRunWrite(projectId: string, runId: string, caller: RunCaller): Bound<unknown, 'assertion'> {
-  const guard = runCallerGuard(caller, "status = 'running'");
+  const guard = runCallerGuard(caller, `status = '${runStatus.key.running}'`);
   const when = `EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?${guard.sql})`;
   let statement = held.get(when);
   if (statement === undefined) {

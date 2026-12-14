@@ -1,3 +1,4 @@
+import type { familyRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../core/adapters.js';
 import type {
   FamilyChainEnd, FamilyChild, FamilyRelation, FamilySession, RelatedSession, SessionFamily,
@@ -34,7 +35,7 @@ export interface FamilyRequest {
 }
 
 /** The read's refusals, each a reason a caller can act on. */
-export type FamilyRefusal = 'not_found' | 'of_not_in_family' | 'invalid_cursor';
+export type FamilyRefusal = typeof familyRefusal.values[number];
 
 /** What a refusal says, the same on the page's route and the tool: what was wrong and the call to make instead. */
 export const FAMILY_REFUSALS: Readonly<Record<FamilyRefusal, string>> = {

@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { MAP_TASK, MAP_UNCHANGED_ACTION, MapArtifactError, mapGrounding } from '@goondocks/myco-shared/canopy';
 import { parseRepositoryChanges, type RepositoryComparison } from '@goondocks/myco-shared/repository';
 import { commitMapCarry, scheduledMapPreparation } from '../db/canopy/carry-forward.js';
@@ -63,7 +64,7 @@ export async function carryMapForward(db: RelationalStore, options: {
   if (input.inputHash !== inputHash) return false;
   const revision = crypto.randomUUID();
   const context = skipContext(INPUT_UNCHANGED);
-  const end = runUpdateStatement(scope, run.id, { status: 'skipped', completed_at: lease.now,
+  const end = runUpdateStatement(scope, run.id, { status: runStatus.key.skipped, completed_at: lease.now,
     run_context: context, error: null, tokens_used: 0, cost_usd: 0,
     actions_taken: JSON.stringify([{ action: MAP_UNCHANGED_ACTION, summary: 'the code map was already current',
       fromCommit: map.repository.commit, commit: pin.commit }]) },

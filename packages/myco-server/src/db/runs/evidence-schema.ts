@@ -1,3 +1,4 @@
+import { TERMINAL_SQL } from '../run-statuses.js';
 import { write } from '../index.js';
 import { jsonKeys } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
@@ -37,7 +38,7 @@ export const RUN_EVIDENCE_CATCHUP = {
 export const RUN_BODY_INLINE_BYTES = 4096;
 
 const moved = (column: string) => `${column} IS NOT NULL AND length(CAST(${column} AS BLOB))>=${RUN_BODY_INLINE_BYTES}`;
-export const RUN_BODY_DUE = `status IN ('completed','failed','skipped') AND resumable=0 AND ${moved('instruction')}`;
+export const RUN_BODY_DUE = `status IN (${TERMINAL_SQL}) AND resumable=0 AND ${moved('instruction')}`;
 export const REPORT_BODY_DUE = `(${moved('details')}) OR (${moved('audit')})`;
 
 /** The run that `project` and `run` name is not being retired. */

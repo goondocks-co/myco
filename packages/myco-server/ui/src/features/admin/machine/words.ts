@@ -1,3 +1,4 @@
+import { runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * A machine in words: the one verdict its page leads with, whose it is and since when, and what its runner is doing.
  * Every phrase comes from what the server read of the machine's sign-ins and of the runner registered on it; nothing
@@ -26,7 +27,7 @@ export interface Verdict {
 
 /** How a runner's run ended, as its head records it; `started` is a run with no outcome reported. */
 type RunOutcome = 'ran' | 'failed' | 'skipped' | 'started';
-const ATTEMPT_OUTCOMES: Readonly<Record<string, RunOutcome>> = { completed: 'ran', failed: 'failed', skipped: 'skipped' };
+const ATTEMPT_OUTCOMES: Readonly<Record<RunStatus, RunOutcome>> = { pending: 'started', running: 'started', queued: 'started', completed: 'ran', failed: 'failed', skipped: 'skipped' };
 
 /** A runner's latest run whatever its outcome, in one phrase, or what it is running now. */
 export function lastRunWords(runner: Pick<RunnerFleetRecord, 'busy' | 'lastCompleted' | 'lastFailed' | 'lastAttempted'>, now: number): string {
@@ -36,6 +37,7 @@ export function lastRunWords(runner: Pick<RunnerFleetRecord, 'busy' | 'lastCompl
   const task = taskWords(latest.run.task);
   const when = agoWords(latest.run.endedAt ?? latest.run.at, now);
   switch (latest.outcome) {
+    case 'unknown': return `${task} · ${latest.run.status} · ${when}`;
     case 'ran': return `Last ran ${task} ${when}`;
     case 'failed': return `Last run, ${task}, failed ${when}`;
     case 'skipped': return `Last run, ${task}, was skipped ${when}`;
@@ -43,12 +45,17 @@ export function lastRunWords(runner: Pick<RunnerFleetRecord, 'busy' | 'lastCompl
   }
 }
 
+function attemptOutcome(status: string): RunOutcome | 'unknown' {
+  if (status === 'attempted') return 'started';
+  return runStatus.has(status) ? ATTEMPT_OUTCOMES[status] : 'unknown';
+}
+
 /** The runner's latest run, told by how it ended where it ended. */
-function latestRun(runner: Pick<RunnerFleetRecord, 'lastCompleted' | 'lastFailed' | 'lastAttempted'>): { run: FleetRun; outcome: RunOutcome } | null {
-  const runs: Array<{ run: FleetRun; outcome: RunOutcome }> = [
+function latestRun(runner: Pick<RunnerFleetRecord, 'lastCompleted' | 'lastFailed' | 'lastAttempted'>): { run: FleetRun; outcome: RunOutcome | 'unknown' } | null {
+  const runs: Array<{ run: FleetRun; outcome: RunOutcome | 'unknown' }> = [
     ...(runner.lastCompleted === null ? [] : [{ run: runner.lastCompleted, outcome: 'ran' as const }]),
     ...(runner.lastFailed === null ? [] : [{ run: runner.lastFailed, outcome: 'failed' as const }]),
-    ...(runner.lastAttempted === null ? [] : [{ run: runner.lastAttempted, outcome: ATTEMPT_OUTCOMES[runner.lastAttempted.status] ?? 'started' }]),
+    ...(runner.lastAttempted === null ? [] : [{ run: runner.lastAttempted, outcome: attemptOutcome(runner.lastAttempted.status) }]),
   ];
   const ended = new Set(runs.filter(({ run }) => run !== runner.lastAttempted).map(({ run }) => run.runId));
   return runs.filter(({ run }) => run !== runner.lastAttempted || !ended.has(run.runId))

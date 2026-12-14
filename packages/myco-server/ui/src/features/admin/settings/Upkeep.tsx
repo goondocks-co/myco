@@ -1,3 +1,4 @@
+import { maintenanceRefusal as upkeepCode } from '@goondocks/myco-shared/vocabulary';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Card, Disclosure, ErrorState, LoadingState, ReadState, errorWords } from '../../../design';
@@ -130,7 +131,7 @@ function Maintenance() {
 }
 
 /** Why a check was not run, from the server's refusal code, in words. */
-const MAINTENANCE_REFUSALS: Readonly<Record<string, string>> = {
+const MAINTENANCE_REFUSALS: Readonly<Record<typeof upkeepCode.values[number], string>> = {
   unsupported: 'This server can’t run that check.',
   not_configured: 'That check has no schedule set.',
   already_running: 'That check is already running.',
@@ -139,7 +140,7 @@ const MAINTENANCE_REFUSALS: Readonly<Record<string, string>> = {
 
 function maintenanceRefusal(error: unknown): string {
   const refusal = error instanceof ApiError ? Reflect.get(Object(error.body), 'refusal') : undefined;
-  return (typeof refusal === 'string' ? MAINTENANCE_REFUSALS[refusal] : undefined) ?? `${errorWords(error).title}.`;
+  return upkeepCode.has(refusal) ? MAINTENANCE_REFUSALS[refusal] : `${errorWords(error).title}.`;
 }
 
 function CheckRow({ status }: { status: CheckStatus }) {

@@ -1,9 +1,10 @@
+import { FINISHED_SQL, IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { EXTRACTION_TASK, SEEDING_TASK, TITLING_TASK, type RetainedTask } from '../../core/task-catalogue.js';
 import { TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
 import { RUN_WRITE_EVENT } from './evidence.js';
 import { hasLineageOutput, outputWriteTools, producedSql, WORK_TASKS } from './run-output.js';
-import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { runOriginSql } from '../run-context.js';
 import { write } from '../index.js';
@@ -44,12 +45,12 @@ const fact = (r: string, tasks: readonly RetainedTask[]) => {
   return [
     `COALESCE(${r}.task,'')`, `${r}.status`, runOriginSql(r), day(r), at(r), `${r}.tokens_used`, `${r}.cost_usd`,
     `${r}.completed_at-${r}.started_at`,
-    `CASE WHEN ${r}.status IN ('completed','failed') AND ${r}.started_at IS NOT NULL AND ${r}.cost_usd IS NULL THEN 1 ELSE 0 END`,
+    `CASE WHEN ${r}.status IN (${FINISHED_SQL}) AND ${r}.started_at IS NOT NULL AND ${r}.cost_usd IS NULL THEN 1 ELSE 0 END`,
     `CASE WHEN ${produced} THEN 1 ELSE 0 END`,
     `CASE WHEN ${r}.task IN ${SPORE_TASK_SET} THEN ${sporeCount(r, 'COUNT(*)')} ELSE 0 END`,
     `CASE WHEN ${r}.task IN ${SPORE_TASK_SET} THEN ${sporeCount(r, 'COUNT(DISTINCT sp.session_id)')} ELSE CASE WHEN ${title} IS NOT NULL THEN 1 ELSE 0 END END`,
     `CASE WHEN NOT EXISTS (SELECT 1 FROM session_tombstones z WHERE z.project_id=${r}.project_id AND z.session_id=${title}) THEN ${title} END`,
-    `CASE WHEN ${r}.status='failed' OR (${r}.status='completed' AND ${produced}) THEN 1 ELSE 0 END`,
+    `CASE WHEN ${r}.status='${runStatus.key.failed}' OR (${r}.status='${runStatus.key.completed}' AND ${produced}) THEN 1 ELSE 0 END`,
   ];
 };
 /** The sessions a run's output came from, for each supplied run, without repeats. */
@@ -119,7 +120,7 @@ const lower = (column: string) => `${column}=CASE WHEN ${column} IS NULL OR excl
 const upper = (column: string) => `${column}=CASE WHEN ${column} IS NULL OR excluded.${column}>${column} THEN COALESCE(excluded.${column},${column}) ELSE ${column} END`;
 const BOUNDS = [['tokens', 'tokens'], ['cost', 'cost'], ['duration', 'duration_ms']] as const;
 /** The start line quotes what completed runs spent, so only a completed bucket carries bounds. */
-const bounded = (r: string, f: string) => `CASE WHEN ${r}.status='completed' THEN ${r}.${f} END`;
+const bounded = (r: string, f: string) => `CASE WHEN ${r}.status='${runStatus.key.completed}' THEN ${r}.${f} END`;
 
 /** A rollup's counters take the fact; its spend bounds only ever widen on an add. */
 const addFact = (r: string) => `INSERT INTO work_daily(project_id,task,day,status,origin,runs,tokens,cost,cost_carry,no_cost,produced,spores,${BOUNDS.flatMap(([b]) => [`${b}_low`, `${b}_high`]).join(',')})
@@ -129,14 +130,14 @@ const addFact = (r: string) => `INSERT INTO work_daily(project_id,task,day,statu
     ${BOUNDS.flatMap(([b]) => [lower(`${b}_low`), upper(`${b}_high`)]).join(',')}`;
 const bucket = (r: string) => `project_id=${r}.project_id AND task=${r}.task AND day=${r}.day AND status=${r}.status AND origin=${r}.origin`;
 /** The completed facts of a bucket that report a metric, in that metric's order. */
-const owners = (r: string, b: string, f: string) => `work_run_contribution c INDEXED BY idx_work_bound_${b} WHERE c.project_id=${r}.project_id AND c.task=${r}.task AND c.day=${r}.day AND c.origin=${r}.origin AND c.status='completed' AND c.${f} IS NOT NULL`;
+const owners = (r: string, b: string, f: string) => `work_run_contribution c INDEXED BY idx_work_bound_${b} WHERE c.project_id=${r}.project_id AND c.task=${r}.task AND c.day=${r}.day AND c.origin=${r}.origin AND c.status='${runStatus.key.completed}' AND c.${f} IS NOT NULL`;
 /** A bound moves only when its last owner leaves, and then by one seek at each end of that metric's order. */
 const removeFact = (r: string) => [
   `UPDATE work_daily SET runs=runs-1,tokens=tokens-COALESCE(${r}.tokens,0),cost=cost-COALESCE(${r}.cost,0),
     cost_carry=cost_carry+${neumaier('cost', `(-COALESCE(${r}.cost,0))`)},no_cost=no_cost-${r}.no_cost,produced=produced-${r}.produced,spores=spores-${r}.spores WHERE ${bucket(r)}`,
   `DELETE FROM work_daily WHERE ${bucket(r)} AND runs<=0`,
   ...BOUNDS.map(([b, f]) => `UPDATE work_daily SET ${b}_low=(SELECT MIN(c.${f}) FROM ${owners(r, b, f)}),${b}_high=(SELECT MAX(c.${f}) FROM ${owners(r, b, f)})
-    WHERE ${bucket(r)} AND ${r}.status='completed' AND ${r}.${f} IS NOT NULL AND (${b}_low IS ${r}.${f} OR ${b}_high IS ${r}.${f})
+    WHERE ${bucket(r)} AND ${r}.status='${runStatus.key.completed}' AND ${r}.${f} IS NOT NULL AND (${b}_low IS ${r}.${f} OR ${b}_high IS ${r}.${f})
       AND NOT EXISTS(SELECT 1 FROM ${owners(r, b, f)} AND c.${f}=${r}.${f})`),
 ];
 
@@ -212,10 +213,10 @@ export function workSchemaStatements(): string[] {
       day INTEGER NOT NULL,at INTEGER NOT NULL,tokens INTEGER,cost REAL,duration_ms INTEGER,no_cost INTEGER NOT NULL,produced INTEGER NOT NULL,
       spores INTEGER NOT NULL,sessions INTEGER NOT NULL,title_session TEXT,listed INTEGER NOT NULL,PRIMARY KEY(project_id,run_id)) WITHOUT ROWID`,
     'CREATE INDEX IF NOT EXISTS idx_work_run_latest ON work_run_contribution(project_id,task,at,run_id)',
-    "CREATE INDEX IF NOT EXISTS idx_work_run_failed ON work_run_contribution(project_id,task,at,run_id) WHERE status='failed' AND produced=0",
+    `CREATE INDEX IF NOT EXISTS idx_work_run_failed ON work_run_contribution(project_id,task,at,run_id) WHERE status='${runStatus.key.failed}' AND produced=0`,
     'CREATE INDEX IF NOT EXISTS idx_work_timeline_project ON work_run_contribution(project_id,at,run_id) WHERE listed=1',
     'CREATE INDEX IF NOT EXISTS idx_work_timeline ON work_run_contribution(at,project_id,run_id) WHERE listed=1',
-    ...BOUNDS.map(([b, f]) => `CREATE INDEX IF NOT EXISTS idx_work_bound_${b} ON work_run_contribution(project_id,task,day,origin,${f}) WHERE status='completed' AND ${f} IS NOT NULL`),
+    ...BOUNDS.map(([b, f]) => `CREATE INDEX IF NOT EXISTS idx_work_bound_${b} ON work_run_contribution(project_id,task,day,origin,${f}) WHERE status='${runStatus.key.completed}' AND ${f} IS NOT NULL`),
     `CREATE TABLE IF NOT EXISTS work_daily(${project},task TEXT NOT NULL,day INTEGER NOT NULL,status TEXT NOT NULL,origin TEXT NOT NULL,
       runs INTEGER NOT NULL,tokens INTEGER NOT NULL,cost REAL NOT NULL,cost_carry REAL NOT NULL,no_cost INTEGER NOT NULL,produced INTEGER NOT NULL,spores INTEGER NOT NULL,
       tokens_low INTEGER,tokens_high INTEGER,cost_low REAL,cost_high REAL,duration_low INTEGER,duration_high INTEGER,

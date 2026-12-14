@@ -1,3 +1,4 @@
+import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import type { BlobFailureClassifier, BlobStoreFailure, ErrorClass, ErrorClassifier } from './core/adapters.js';
 
 export type { BlobStoreFailure, ErrorClass };
@@ -114,9 +115,7 @@ export const CLASSIFIERS = [
   'non_rotating',
   // #1448 — a member credential asked to link GitHub once the Deployment has a linked admin
   'link_requires_admin',
-  'enrollment_unknown', 'enrollment_used', 'enrollment_expired', 'enrollment_revoked', 'identity_claimed',
-  // #1158 join UX
-  'enrollment_no_project',
+  ...joinRefusal.values,
   'project_archived',
   'run_scope', 'no_run', 'project_mismatch',
   // #1147 — transcript-first ingest

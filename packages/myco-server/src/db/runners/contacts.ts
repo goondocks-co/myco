@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { CONTACT_THROTTLE_MS } from '../../constants.js';
 import { commit, first, read, readSet, write, type Bound } from '../index.js';
@@ -55,7 +56,7 @@ export const runnerContactInvalidations = (runnerId: string): readonly Bound[] =
 const pruneRunners = write<[cutoff: number, now: number, batch: number], { runner_id: string }>({ name: 'runners.pruneRunnerContacts', sql:
   `DELETE FROM runner_contacts WHERE runner_id IN (
     SELECT runner_id FROM runner_contacts WHERE last_seen_at < ?1
-      AND runner_id NOT IN (SELECT leased_runner_id FROM agent_runs INDEXED BY idx_agent_runs_runner_lease WHERE leased_runner_id IS NOT NULL AND status = 'running' AND lease_expires_at > ?2)
+      AND runner_id NOT IN (SELECT leased_runner_id FROM agent_runs INDEXED BY idx_agent_runs_runner_lease WHERE leased_runner_id IS NOT NULL AND status = '${runStatus.key.running}' AND lease_expires_at > ?2)
     ORDER BY last_seen_at LIMIT ?3) RETURNING runner_id` });
 
 /** Forget expired runner contacts that hold no live lease. */

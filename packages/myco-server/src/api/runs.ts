@@ -1,9 +1,10 @@
+import { runStatus, finishedRun, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { runtimeCaller } from './run-admission.js';
 /** The authenticated in-process embedding channel; store mutations stay in core/runs.ts. */
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext, RouteContext } from '../context.js';
 import { type RunInsert } from '../core/runs.js';
-import { RUN_UPDATE_COLUMNS, getRun, isTerminalRunStatus, type RunUpdate } from '../db/runs/lifecycle.js';
+import { RUN_UPDATE_COLUMNS, getRun, type RunUpdate } from '../db/runs/lifecycle.js';
 import { claimRun } from '../db/runs/claim.js';
 import { listAgents, upsertAgent } from '../db/runs/state.js';
 import { PROJECT_CAPABILITIES, type ProjectCapability } from '../core/settings.js';
@@ -148,7 +149,7 @@ async function endRunAsCaller(
   if (changed === 1) {
     try {
       if (before !== null) emitLateHarnessError(ctx.projectId, before, options.context);
-      if (isTerminalRunStatus(update.status)) await drainQueue(env, ctx.now);
+      if (terminalRun(update.status)) await drainQueue(env, ctx.now);
     } catch (error) {
       emit({ kind: 'run_close_followup_failed', runId, error_class: classify(error) });
     }
@@ -211,12 +212,12 @@ export async function handleUpdateRun(env: ServerEnv, ctx: RouteContext): Promis
   const settled = guarded ? endedAnswer(before?.status, runUpdate.status) : null;
   if (settled !== null) return settled;
   let context: Record<string, string> | undefined;
-  if (before !== null && (runUpdate.status === 'completed' || runUpdate.status === 'failed')) {
+  if (before !== null && finishedRun(runUpdate.status)) {
     const reportedError = typeof runUpdate.error === 'string' ? runUpdate.error : null;
     const ending = await decideRunEnd(env.db, scope, before, runUpdate.status, reportedError);
     context = runEndingContext(ending.endedNote, reportedError);
     if (ending.unmet !== null) {
-      const written = await endRunAsCaller(env, ctx, runId, before, { ...runUpdate, status: 'failed', completed_at: ctx.now, error: ending.unmet } as RunUpdate, { errorCode: closeErrorCode(ending.unmet), context });
+      const written = await endRunAsCaller(env, ctx, runId, before, { ...runUpdate, status: runStatus.key.failed, completed_at: ctx.now, error: ending.unmet } as RunUpdate, { errorCode: closeErrorCode(ending.unmet), context });
       if ('refused' in written) return written.refused;
       const raced = written.changed === 0 ? endedAnswer((await getRun(env.db, scope, runId))?.status, 'failed') : null;
       if (raced !== null) return raced;

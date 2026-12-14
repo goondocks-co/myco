@@ -1,3 +1,4 @@
+import type { connectRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * Connect a repository a member's machine could not capture, from "Needs you" (#1547).
  *
@@ -79,7 +80,7 @@ export interface ConnectRequest {
  * archived (409), another project holds its remote (409), or no project holds it and the machine's member may not
  * start one (400).
  */
-export type ConnectRefusalCode = 'archived' | 'remote_bound' | 'auto_create_off';
+export type ConnectRefusalCode = typeof connectRefusal.values[number];
 
 /** A refused connect's answer. */
 export interface ConnectRefusal {

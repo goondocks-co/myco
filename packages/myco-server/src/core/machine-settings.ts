@@ -1,3 +1,4 @@
+import type { machineWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import { MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS, machineUpdateReport, machineUpdateRequests, validMachineUpdateValue, type MachineUpdateReport, type MachineUpdateLeaf, type MachineSettingsBlock } from '@goondocks/myco-shared/member-protocol';
 /**
  * Settings one machine holds: one set per machine identity, edited on the dashboard and read by that machine (#1393).
@@ -131,7 +132,7 @@ async function resolveMachineSettings(results: MachineSettingRow[]): Promise<Mac
   return [...captureSettings, ...updates];
 }
 
-type MachineWrite = { applied: true } | { applied: false; reason: 'unknown_leaf' | 'invalid_value' | 'absent' | 'conflict'; detail?: string };
+type MachineWrite = { applied: true } | { applied: false; reason: typeof machineWriteRefusal.values[number]; detail?: string };
 
 /**
  * Set one leaf of the machine `actor` claims. The default removes the row. Both writes are conditioned on that claim

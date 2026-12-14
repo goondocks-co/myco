@@ -1,3 +1,4 @@
+import type { restoreAuthorizationRefusal } from '@goondocks/myco-shared/vocabulary';
 import { authorize, deploymentIdentity, memberSubject } from '../auth/authorization.js';
 import type { RelationalStore } from './adapters.js';
 import { guardedStore } from '../db/kernel/guarded-store.js';
@@ -13,7 +14,7 @@ const RESTORE_AUTHORITY_TABLES: ReadonlySet<string> = new Set([
 ]);
 
 export class RestoreAuthorizationError extends Error {
-  constructor(readonly code: 'not_owner' | 'owner_pending' | 'not_admin') {
+  constructor(readonly code: typeof restoreAuthorizationRefusal.values[number]) {
     super(code);
     this.name = 'RestoreAuthorizationError';
   }

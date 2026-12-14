@@ -1,10 +1,11 @@
+import { enrollmentCodes, type joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import { commitNamed, refused } from '../db/index.js';
 import { JOIN_REFUSED, joinIdentityRead, joinWrites } from '../db/identity/join.js';
 import { toBase64Url } from '../base64.js';
 import type { ServerEnv } from '../core/adapters.js';
 import { MEMBER_ID_PREFIX } from '../constants.js';
 import { emit, StorageContractError, type Classifier } from '../telemetry.js';
-import { ENROLLMENT_KEY_PATTERN, ENROLLMENT_IDENTITY_PATTERN, enrollmentTarget, explainEnrollment, type EnrollmentRefusal } from './enrollment.js';
+import { ENROLLMENT_KEY_PATTERN, ENROLLMENT_IDENTITY_PATTERN, enrollmentTarget, explainEnrollment } from './enrollment.js';
 import { asMemberRole } from './roles.js';
 import { mintWrite } from './tokens.js';
 import { stampRequestWrite } from '../core/activity.js';
@@ -13,14 +14,7 @@ import { sha256Hex } from '../hash.js';
 /** Bytes of randomness in a server-named member id. */
 const MEMBER_ID_BYTES = 12;
 
-/** Every refusal a join answers, each the classifier the wire carries. */
-const REFUSALS: Record<EnrollmentRefusal, Classifier> = {
-  unknown: 'enrollment_unknown',
-  already_used: 'enrollment_used',
-  expired: 'enrollment_expired',
-  revoked: 'enrollment_revoked',
-  no_project: 'enrollment_no_project',
-};
+type JoinRefusal = typeof joinRefusal.values[number];
 
 interface JoinBody {
   key?: unknown;
@@ -59,7 +53,7 @@ export async function joinMember(env: ServerEnv, input: unknown, now: number): P
   }
   if (forProject !== undefined && forProject !== true) return refuse('unknown_field', 'forProject may only be true');
 
-  const refuseJoin = (classifier: Classifier, reason: string): Response => {
+  const refuseJoin = (classifier: JoinRefusal, reason: string): Response => {
     emit({ kind: 'join_refused', machineId, reason: classifier });
     return refuse(classifier, reason);
   };
@@ -90,7 +84,7 @@ export async function joinMember(env: ServerEnv, input: unknown, now: number): P
     if (!refused(error, JOIN_REFUSED)) throw error;
     // Enrollment refusals precede identity refusals.
     const explained = await explainEnrollment(env.db, key, now, { forProject: forProjectAsked, memberId });
-    const classifier: Classifier = explained.admissible ? 'identity_claimed' : REFUSALS[explained.reason];
+    const classifier: JoinRefusal = explained.admissible ? 'identity_claimed' : enrollmentCodes[explained.reason];
     return refuseJoin(classifier, explained.admissible
       ? 'machine identity belongs to another member'
       : `enrollment key ${explained.reason.replace('_', ' ')}`);

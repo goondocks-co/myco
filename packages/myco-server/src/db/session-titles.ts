@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { titleBehindSql, titleTurnRevisionSql, titleAttemptedSql } from './sessions/title-coverage.js';
 import { titleMaterialSnapshot, type TitleSnapshot } from './documents/titling-material.js';
 import { TITLE_WORK_RECHECK_MS } from './sessions/title-work.js';
@@ -27,7 +28,7 @@ const storeTitle = attributedUpdate<[project: string, session: string, title: st
   `project_id=?1 AND session_id=?2 AND (?5='overwrite' OR title IS NULL) AND ${notTombstonedSql('sessions')}
     AND ((?8 IS NULL AND ${transcriptsPublishedSql('sessions')} AND (?10 IS NULL OR EXISTS(SELECT 1 FROM session_documents d WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live' AND d.generation=?10))) OR (?8 IS NOT NULL AND titled_at=?9
       AND EXISTS(SELECT 1 FROM session_documents d WHERE d.project_id=?1 AND d.session_id=?2 AND d.generation=?10 AND d.state='live')
-      AND EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=?1 AND r.id=?8 AND r.provider='direct' AND r.status='running')))`,
+      AND EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=?1 AND r.id=?8 AND r.provider='direct' AND r.status='${runStatus.key.running}')))`,
   'session_id', `project_id=?1 AND session_id=?2 AND title IS ?3 AND summary IS ?4 AND (?5='first' OR titled_by IS ?6)`);
 const titledPrompts = write<[project: string, session: string, generation: number | null, prompts: number | null, turns: number | null], never>({
   name: 'sessionTitle.titledPrompts', sql: `UPDATE session_documents SET title_through_turn_count=?5,titled_user_prompts=CASE WHEN ?4 IS NULL THEN user_prompts
@@ -117,12 +118,12 @@ const FAULT_CODES = PROVIDER_FAULTS.map(code => `'completion_${code}'`).join(','
 const FAULT_MEMORY_MS = 86_400_000;
 /** The run still open: before any provider call for an uncalled release, at any point for a faulted one. */
 const held = (kind: Release, project: string, run: string) => `EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=${project} AND r.id=${run}
-  AND r.provider='direct' AND r.status='running'${kind === 'faulted' ? '' : ` AND NOT EXISTS(SELECT 1 FROM agent_run_events e
+  AND r.provider='direct' AND r.status='${runStatus.key.running}'${kind === 'faulted' ? '' : ` AND NOT EXISTS(SELECT 1 FROM agent_run_events e
     WHERE e.project_id=r.project_id AND e.run_id=r.id AND e.event_type='direct_call')`})`;
 /** An uncalled attempt looks again after one recheck; a faulted one waits twice as long for each fault the session met in the last day, up to 256 rechecks. */
 const wait = (kind: Release, project: string, session: string, now: string) => kind === 'uncalled' ? `${now}+${TITLE_WORK_RECHECK_MS}`
   : `${now}+${TITLE_WORK_RECHECK_MS}*(1<<MIN(8,(SELECT COUNT(*) FROM agent_runs WHERE project_id=${project} AND ${contextValue('session_id')}=${session}
-      AND provider='direct' AND status='failed' AND error_code IN (${FAULT_CODES}) AND started_at>${now}-${FAULT_MEMORY_MS})))`;
+      AND provider='direct' AND status='${runStatus.key.failed}' AND error_code IN (${FAULT_CODES}) AND started_at>${now}-${FAULT_MEMORY_MS})))`;
 const releases = (kind: Release) => ({
   uncount: write<[project: string, session: string, stamp: number, run: string], never>({ name: `sessionTitle.uncount.${kind}`, sql: `
     UPDATE sessions SET titling_attempts=MAX(0,titling_attempts-1) WHERE project_id=?1 AND session_id=?2 AND titled_at=?3

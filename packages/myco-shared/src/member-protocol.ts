@@ -1,5 +1,42 @@
 import { CONTEXT_DELIVERED_KIND, PROMPT_IDENTITY_FEATURE, PROMPT_SCHEME_FEATURE } from './prompt-identity.js';
 
+/** Stored and wire values can outlive the vocabulary that wrote them. */
+type UnknownWord = { kind: 'unknown'; text: string };
+
+export function vocabulary<const T extends string>(...values: T[]) {
+  const words: ReadonlySet<string> = new Set(values);
+  const has = (text: unknown): text is T => typeof text === 'string' && words.has(text);
+  const decode = (text: string): T | UnknownWord => has(text) ? text : { kind: 'unknown', text };
+  const select = <const Flags extends Record<T, boolean>>(flags: Flags) => {
+    type Selected = { [K in T]: Flags[K] extends true ? K : never }[T];
+    const matches = (text: unknown): text is Selected => has(text) && flags[text];
+    return Object.assign(matches, { values: Object.freeze(values.filter(matches)) });
+  };
+  const key = Object.fromEntries(values.map(value => [value, value])) as { readonly [K in T]: K };
+  return { key: Object.freeze(key), values: Object.freeze(values), has, decode, select };
+}
+
+export const planStatus = vocabulary('active', 'in_progress', 'completed', 'abandoned');
+export const currentPlan = planStatus.select({ active: true, in_progress: true, completed: false, abandoned: false });
+export const pastPlan = planStatus.select({ active: false, in_progress: false, completed: true, abandoned: true });
+export const defaultSearchPlan = planStatus.select({ active: true, in_progress: true, completed: false, abandoned: false });
+
+const PROJECT_ID_CHARACTERS = 'A-Za-z0-9._-';
+export const PROJECT_ID_MAX_LENGTH = 64;
+const RESERVED_PROJECT_IDS = ['.', '..'];
+export const PROJECT_ID_SEGMENT = `[${PROJECT_ID_CHARACTERS}]{1,${PROJECT_ID_MAX_LENGTH}}`;
+export const PROJECT_ID_PATTERN = new RegExp(`^${PROJECT_ID_SEGMENT}$`);
+export const isProjectId = (id: string): boolean => PROJECT_ID_PATTERN.test(id) && !RESERVED_PROJECT_IDS.includes(id);
+
+export const projectIdGrammar = (column: string): string =>
+  `${column} NOT GLOB '*[^${PROJECT_ID_CHARACTERS}]*' AND length(${column}) BETWEEN 1 AND ${PROJECT_ID_MAX_LENGTH} AND ${column} NOT IN ('${RESERVED_PROJECT_IDS.join("', '")}')`;
+
+export const enrollmentCodes = {
+  unknown: 'enrollment_unknown', already_used: 'enrollment_used', expired: 'enrollment_expired',
+  revoked: 'enrollment_revoked', no_project: 'enrollment_no_project',
+} as const;
+export const joinRefusal = vocabulary(...Object.values(enrollmentCodes), 'identity_claimed');
+
 /** How long a member can spend a GitHub identity link. */
 export const IDENTITY_LINK_TTL_MS = 15 * 60 * 1000;
 
@@ -162,7 +199,7 @@ export function resolveMachineSetting(leaf: MachineSettingLeaf, value: unknown):
   if (spec.type === 'root-map') {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return { effective: spec.default, refusal: 'Expected a map of repositories to projects.' };
     const entries = Object.entries(value);
-    const valid = entries.filter(([key, project]) => ROOT_KEY_PATTERN.test(key) && typeof project === 'string' && (project === '' || /^[A-Za-z0-9._-]{1,64}$/.test(project)));
+    const valid = entries.filter(([key, project]) => ROOT_KEY_PATTERN.test(key) && typeof project === 'string' && (project === '' || PROJECT_ID_PATTERN.test(project)));
     return { effective: Object.fromEntries(valid.slice(0, spec.maxItems)), refusal: valid.length !== entries.length || entries.length > spec.maxItems ? 'Some stored repository connections cannot be used.' : null };
   }
   if (spec.type === 'root-labels') {
@@ -216,7 +253,7 @@ export const isMemberKind = (value: unknown): value is MemberKind =>
 export const PROMPT_ORIGINS = ['user', 'system', 'agent_dispatch', 'hook_injected', 'unknown'] as const;
 export type WirePromptOrigin = (typeof PROMPT_ORIGINS)[number];
 
-export const PLAN_STATUSES = ['active', 'in_progress', 'completed', 'abandoned'] as const;
+export const PLAN_STATUSES = planStatus.values;
 
 /**
  * The producer a Myco 1.4 vault import names on every event it sends. A prompt
@@ -504,3 +541,10 @@ export const LINEAGE_REPLAYED_CODE = 'lineage_replayed';
 
 /** A known bearer for a removed runner. */
 export const RUNNER_REMOVED_CODE = 'runner_removed';
+
+export const deviceRefusal = vocabulary(
+  AUTH_SETUP_CODES.noOwner, 'not_admin', 'runner_not_found', 'runner_name_ambiguous', 'slow_down', 'invalid_request',
+  'invalid_grant', 'identity_claimed', 'expired_token', 'access_denied', 'authorization_pending', 'invalid_user_code',
+  'request_finished', 'approval_refused',
+);
+export type DeviceRefusal = typeof deviceRefusal.values[number];

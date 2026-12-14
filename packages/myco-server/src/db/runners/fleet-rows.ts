@@ -1,7 +1,8 @@
+import { TERMINAL_SQL } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { runParentLive } from '../runs/run-parent.js';
-import { TERMINAL_RUN_STATUSES } from '../run-statuses.js';
 import { heldTerminal, RUNNER_HEADS_READY_SQL, runnerAttemptHistory, runnerTerminalHistory } from './heads.js';
 
 export interface RunnerFleetRow {
@@ -55,10 +56,9 @@ export interface RunnerFleetRow {
 }
 
 const named = (value: string): string => `json_set(${value}, '$.projectName', (SELECT name FROM projects WHERE project_id = json_extract(${value}, '$.projectId')))`;
-const ENDED = TERMINAL_RUN_STATUSES.map(status => `'${status}'`).join(',');
 /** An attempt the runner started, carrying the status and end time of its run once the runner's own attempt ended it. */
 const ended = (value: string): string => `COALESCE((SELECT json_set(${value}, '$.status', x.status, '$.endedAt', x.completed_at) FROM agent_runs x
-    WHERE x.project_id = json_extract(${value}, '$.projectId') AND x.id = json_extract(${value}, '$.runId') AND x.status IN (${ENDED})
+    WHERE x.project_id = json_extract(${value}, '$.projectId') AND x.id = json_extract(${value}, '$.runId') AND x.status IN (${TERMINAL_SQL})
       AND x.completed_at IS NOT NULL AND ${heldTerminal('x', 'r.id')}), ${value})`;
 
 /** A head value, naming its Project; before the heads are complete, an unseeded runner's value comes from its history. */
@@ -87,7 +87,7 @@ const runnerJoins = `LEFT JOIN runner_contacts w ON w.runner_id = r.id
     LEFT JOIN runner_update_reports u ON u.runner_id = r.id
     LEFT JOIN runner_update_requests q ON q.runner_id = r.id
     LEFT JOIN runner_head h ON h.runner_id = r.id
-    LEFT JOIN agent_runs a INDEXED BY idx_agent_runs_runner_lease ON a.leased_runner_id = r.id AND a.status = 'running' AND a.lease_expires_at > ?1
+    LEFT JOIN agent_runs a INDEXED BY idx_agent_runs_runner_lease ON a.leased_runner_id = r.id AND a.status = '${runStatus.key.running}' AND a.lease_expires_at > ?1
       AND ${runParentLive('a')}`;
 
 const activeRead = read<[now: number], RunnerFleetRow>({ name: 'runners.activeFleet', sql: `SELECT ${runnerColumns}

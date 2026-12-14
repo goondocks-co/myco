@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { fleetWaits } from '../db/runs/fleet.js';
 import { redactSecrets } from '@goondocks/myco-shared/redact-secrets';
 /**
@@ -92,8 +93,8 @@ export async function handleProjectRuns(env: ServerEnv, ctx: OwnerContext): Prom
   const subject = subjectParam(ctx.url, task, since, until);
   if (subject instanceof Response) return subject;
   const answer = await listRuns(env.db, scope, ctx.now, ctx.member.id, { ...page, status, task, since, until, order, subject, includeSignIn: isAdmin(ctx.member.role) });
-  const waits = await fleetWaits(env, answer.rows.filter(row => row.status === 'queued').map(row => row.task), ctx.now, isAdmin(ctx.member.role));
-  return ok({ ...answer, rows: answer.rows.map(row => row.status === 'queued' ? { ...row, fleetWait: waits.get(row.task) } : row) });
+  const waits = await fleetWaits(env, answer.rows.filter(row => row.status === runStatus.key.queued).map(row => row.task), ctx.now, isAdmin(ctx.member.role));
+  return ok({ ...answer, rows: answer.rows.map(row => row.status === runStatus.key.queued ? { ...row, fleetWait: waits.get(row.task) } : row) });
 }
 
 /** One run with its phases and reports, the sessions it read and the spores it wrote. A run under another project answers 404, the same as one that never existed. */
@@ -113,8 +114,8 @@ export async function handleProjectRun(env: ServerEnv, ctx: OwnerContext): Promi
   const detail = await getRunDetail(env.db, scope, runId, ctx.now, ctx.member.id, { ...calls, includeSignIn: isAdmin(ctx.member.role) });
   if (detail === null) return notFound();
   const canCancel = await authorizeHttp(env, RUN_CANCEL_POLICY, { memberId: ctx.member.id }, { params: { projectId: scope.projectId, runId } });
-  const waits = await fleetWaits(env, detail.run.status === 'queued' ? [detail.run.task] : [], ctx.now, isAdmin(ctx.member.role));
-  const answer: DashboardRunDetail = { ...detail, run: { ...detail.run, ...(detail.run.status === 'queued' ? { fleetWait: waits.get(detail.run.task) } : {}), canCancel,
+  const waits = await fleetWaits(env, detail.run.status === runStatus.key.queued ? [detail.run.task] : [], ctx.now, isAdmin(ctx.member.role));
+  const answer: DashboardRunDetail = { ...detail, run: { ...detail.run, ...(detail.run.status === runStatus.key.queued ? { fleetWait: waits.get(detail.run.task) } : {}), canCancel,
     cancelReason: canCancel ? null : 'Only the member who requested this run or an administrator can cancel it.' } };
   try {
     const instruction = answer.run.instruction ?? await runInstructionBody(env, scope, runId);

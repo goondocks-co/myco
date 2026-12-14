@@ -1,3 +1,4 @@
+import { refreshRun } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchJson, postJson } from '../lib/api';
 import type { TodaySporePage, WorkAnswer } from '../features/today/wire';
@@ -39,11 +40,6 @@ export function useWork(query: WorkQuery) {
 
 const seg = (value: string) => encodeURIComponent(value);
 
-/** Whether a run is still to finish: waiting in the queue or running now. */
-export function runIsLive(status: string): boolean {
-  return status === 'queued' || status === 'running' || status === 'claimed';
-}
-
 /** How many of a task's latest runs an outcome lists under it. */
 export const TASK_RUNS_SHOWN = 6;
 
@@ -82,7 +78,7 @@ export function useRunDetail(projectId: string, runId: string, options: { enable
     ...options,
     queryKey: ['run', projectId, runId],
     queryFn: ({ signal }) => fetchJson<RunDetailAnswer>(`/api/projects/${seg(projectId)}/runs/${seg(runId)}`, signal),
-    ...live<RunDetailAnswer>({ whileMoving: (data) => data !== undefined && runIsLive(data.run.status) }),
+    ...live<RunDetailAnswer>({ whileMoving: (data) => data !== undefined && refreshRun(data.run.status) }),
   });
 }
 
@@ -203,9 +199,9 @@ export function useWorkEvidence(query: Omit<WorkQuery, 'live'>, first: WorkAnswe
   };
 }
 
-/** Whether any run the window counts is still to finish: queued or running. */
-export function workHasLiveRun(answer: WorkAnswer | undefined): boolean {
-  return (answer?.summary ?? []).some((outcome) => ['queued', 'running', 'claimed'].some((status) => (outcome.runs[status] ?? 0) > 0));
+/** Whether a run in the window calls for refreshing the page. */
+export function shouldRefreshWork(answer: WorkAnswer | undefined): boolean {
+  return (answer?.summary ?? []).some((outcome) => refreshRun.values.some((status) => (outcome.runs[status] ?? 0) > 0));
 }
 
 /** How many of a task's runs one page of "Show all" reads. */

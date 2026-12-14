@@ -6,7 +6,7 @@ import { sporeOpeningSql } from './spore-opening.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { occurredAt, presentedLiveStatus } from '../session-dates.js';
 import { read, readSet } from '../index.js';
-import { planOutcomeLineSql, planResolvedSql } from '../plans/resolution.js';
+import { DEFAULT_SEARCH_PLAN_SQL, planOutcomeLineSql, planResolvedSql } from '../plans/resolution.js';
 
 /**
  * A page's documents read back with the records they stand for, keeping only those a reader may list now: in a Project
@@ -106,7 +106,7 @@ const HYDRATE = [
       p.status, NULL AS observation_type, p.session_id, p.prompt_id, p.created_at, se.agent, p.created_at AS learned_at, p.superseded_by AS successor_id, ${NO_TURN}
     FROM ${IDS} CROSS JOIN plans p ON p.project_id = d.project_id AND p.plan_key = d.section_plan ${sessionOf('p.session_id')}
     CROSS JOIN search_documents h ON h.project_id=d.project_id AND h.kind='plan' AND h.source_key=p.plan_key
-    WHERE d.kind='chunk' AND h.section_state=1 AND p.status IN ('active','in_progress')
+    WHERE d.kind='chunk' AND h.section_state=1 AND p.status IN (${DEFAULT_SEARCH_PLAN_SQL})
       AND (p.blob_key IS NULL OR EXISTS (SELECT 1 FROM search_blob_refs r WHERE r.project_id=p.project_id AND r.plan_key=p.plan_key AND r.blob_key=p.blob_key)) AND ${currentStatus('plan', 'p.status')} AND ${admitted({ agent: 'se.agent', branch: 'se.branch', status: 'p.status', session: 'p.session_id', created: 'p.created_at', liveSession: 'p.session_id' })}` }),
   read<Slots, HydratedDocument>({ name: 'searchHydration.plans', sql:
     `SELECT d.doc_id, 'plan' AS kind, d.project_id, p.plan_key AS id, json_array(p.project_id, p.plan_key) AS plan, p.title, ${PLAN_LINE}, ${textOf('p.content')},

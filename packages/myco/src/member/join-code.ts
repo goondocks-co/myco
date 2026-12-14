@@ -1,3 +1,4 @@
+import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import type { JoinedMemberIdentity } from '@goondocks/myco-shared/member-protocol';
 /**
  * Join codes — the one string that carries a Deployment and an invitation
@@ -262,7 +263,7 @@ export async function ensureJoinedFromCode(
     });
     if (!exchange.ok) {
       const refusal: JoinRefusal = { code: exchange.code, reason: exchange.reason, serverUrl: parsed.serverUrl, machineId, refusedAt: opts.now?.() ?? Date.now() };
-      if (TERMINAL_JOIN_REFUSALS.has(exchange.code)) writeJoinRefusal(parsed, refusal, mycoHome);
+      if (terminalJoinRefusal(exchange.code)) writeJoinRefusal(parsed, refusal, mycoHome);
       stderr(refusalLine(refusal, mycoHome));
       return;
     }
@@ -314,9 +315,10 @@ function settled(code: JoinCode, mycoHome: string, root: string | undefined): bo
 }
 
 /** The Deployment's refusals a retry of the same code, from the same identity, cannot turn into a membership. */
-const TERMINAL_JOIN_REFUSALS: ReadonlySet<string> = new Set([
-  'identity_claimed', 'enrollment_unknown', 'enrollment_used', 'enrollment_expired', 'enrollment_revoked',
-]);
+const terminalJoinRefusal = joinRefusal.select({
+  identity_claimed: true, enrollment_unknown: true, enrollment_used: true, enrollment_expired: true,
+  enrollment_revoked: true, enrollment_no_project: false,
+});
 
 /** A refusal recorded so later hooks do not dial the Deployment with the same code again. */
 export interface JoinRefusal {

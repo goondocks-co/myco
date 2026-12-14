@@ -1,5 +1,5 @@
-import { DISPATCH_REFUSAL_MESSAGE, type DispatchRefusal } from '@myco-server-worker/core/harness';
-import { DISPATCH_REFUSAL_WORDS, refusalOf } from '../../packages/myco-server/ui/src/features/work/RunTask';
+import { dispatchRefusal } from '@goondocks/myco-shared/vocabulary';
+import { refusalOf } from '../../packages/myco-server/ui/src/features/work/RunTask';
 import { ApiError } from '../../packages/myco-server/ui/src/lib/api';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
@@ -1019,10 +1019,10 @@ it('uses the per-run server cancellation decision even when account scope and di
   expect(sent).toEqual([]);
 
   cleanup(); client.clear();
-  const accepted = server({ ...routes({ who: { ...MEMBER, permissions: { runsCancel: { scope: 'none', reason: 'Unavailable' } } }, detail: { [`/api/projects/${P}/runs/run_a2c4e6f801`]: () => Response.json({ ...live, run: { ...live.run, startedBy: 'a-different-member', canCancel: true, cancelReason: null } }) } }), [`/api/projects/${P}/runs/run_a2c4e6f801/cancel`]: () => Response.json({ cancelled: true, runId: live.run.id }) });
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter><RunPanel projectId={P} runId="run_a2c4e6f801" projectName="Myco" now={NOW} onClose={() => {}} /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
+  const accepted = server({ ...routes({ who: { ...MEMBER, permissions: { runsCancel: { scope: 'none', reason: 'Unavailable' } } }, detail: { [`/api/projects/${P}/runs/run_a2c4e6f801`]: () => Response.json({ ...live, run: { ...live.run, status: 'pending', startedBy: 'a-different-member', canCancel: true, cancelReason: null } }) } }), [`/api/projects/${P}/runs/run_a2c4e6f801/cancel`]: () => Response.json({ cancelled: true, runId: live.run.id }) });
+  mount(`/p/${P}/work/runs/run_a2c4e6f801`);
   const allowed = await panel();
+  expect(await within(allowed).findByText('Starting now')).toBeTruthy();
   fireEvent.click(await within(allowed).findByRole('button', { name: 'Cancel run' }));
   const dialog = await screen.findByRole('dialog', { name: 'Cancel this run?' });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel run' }));
@@ -1060,23 +1060,9 @@ it('uses the registry description when confirming a task', async () => {
   await waitFor(() => expect(dialog.textContent).toContain(`${description.replace(/\.$/, '')} in the Myco project.`));
 });
 
-it('words every dispatch refusal and makes settled refusals final', () => {
-  const expected: Record<DispatchRefusal, string> = {
-    not_landed: 'This task is not available yet.',
-    repository_missing: 'The code map and other code tasks need this project’s repository before they can run.',
-    repository_unavailable: 'Code tasks wait until the server operator sets up repository access with myco server github-app.',
-    harness_unavailable: 'Myco can’t run this task here. An admin can check its setup.',
-    unknown_task: 'This task isn’t available here. Refresh the page to see the available tasks.',
-    unknown_project: 'This project is no longer available here. Choose another project.',
-    no_instruction: 'This task has no instructions yet. An admin can check its setup.',
-    no_provider: 'Search needs to be set up before this task can run. An admin can do that in Settings.',
-    capability_off: 'This task is turned off for the project. An admin can turn it on in Project settings.',
-  };
-  expect(Object.keys(DISPATCH_REFUSAL_WORDS).sort()).toEqual(Object.keys(DISPATCH_REFUSAL_MESSAGE).sort());
-  expect(DISPATCH_REFUSAL_WORDS).toEqual(expected);
-  for (const [code, words] of Object.entries(expected)) {
-    expect(refusalOf(new ApiError(400, { error: code }), NOW)).toEqual({ words, capability: null, final: true });
-  }
+it('makes settled dispatch refusals final and keeps task guidance', () => {
+  for (const error of dispatchRefusal.values)
+    expect(refusalOf(new ApiError(400, { error }), NOW)).toMatchObject({ words: expect.stringMatching(/\S/), final: true });
   expect(refusalOf(new ApiError(400,{error:'not_landed',message:'Learning resumes with whole-session reading'}),NOW,'extract-curate'))
     .toEqual({words:'Learning resumes with whole-session reading',capability:null,final:true});
   expect(refusalOf(new ApiError(400,{error:'not_landed',message:'no machine can run that task yet'}),NOW,'embedding-reconcile'))

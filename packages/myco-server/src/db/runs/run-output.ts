@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CURATION_TASK, EXTRACTION_TASK, PLAN_CURATION_TASK, RETAINED_TASKS, SEEDING_TASK, TITLING_TASK, type RetainedTask } from '../../core/task-catalogue.js';
@@ -72,6 +73,6 @@ export const producedSql = (a: string, tasks: readonly string[] = RETAINED_TASKS
 
 /** The same recorded-output judgment serves detail, project lists and the work window. */
 export const runResultSql = (a: string): string => `(CASE
-  WHEN ${a}.status = 'failed' THEN CASE WHEN ${producedSql(a)} THEN 'failed_with_output' ELSE 'failed' END
-  WHEN ${a}.status = 'completed' THEN CASE WHEN ${producedSql(a)} THEN 'produced' ELSE 'unchanged' END
+  WHEN ${a}.status = '${runStatus.key.failed}' THEN CASE WHEN ${producedSql(a)} THEN 'failed_with_output' ELSE 'failed' END
+  WHEN ${a}.status = '${runStatus.key.completed}' THEN CASE WHEN ${producedSql(a)} THEN 'produced' ELSE 'unchanged' END
   ELSE NULL END)`;

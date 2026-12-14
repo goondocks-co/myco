@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from './adapters.js';
 import { getRun, type RunRow } from '../db/runs/lifecycle.js';
 import { renewRunLease, workerRunLeaseExpiry } from '../db/runs/leases.js';
@@ -17,7 +18,7 @@ function leasedRun<Input extends WorkerRunIdentity, Result>(
     const scope = { projectId: input.projectId };
     const row = await getRun(env.db, scope, input.runId);
     if (row === null) return { held: false, reason: 'no run of that id' };
-    if (row.dispatchedBy === null || row.status !== 'running') return { held: false, reason: 'the run is not running' };
+    if (row.dispatchedBy === null || row.status !== runStatus.key.running) return { held: false, reason: 'the run is not running' };
     const dispatchedBy = row.dispatchedBy;
     if (input.attemptId !== dispatchedBy) return { held: false, reason: 'the lease is no longer held' };
     const verify = () => {

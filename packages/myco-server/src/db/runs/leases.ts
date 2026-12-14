@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { MAX_CONSECUTIVE_INTERRUPTION_ATTEMPTS } from '@goondocks/myco-shared/run-control';
 import { subjectInterruptions, SUBJECT_INTERRUPTED, SUBJECT_INTERRUPTED_REPEATED } from './interruptions.js';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -63,7 +64,7 @@ function leaseOwnerOf(row: { leasedBy: string | null; leasedRunnerId: string | n
 const lapsed = read<[now: number, limit: number], { projectId: string; id: string; leasedBy: string | null; leasedRunnerId: string | null; leasedRunnerCredentialId: string | null; dispatchedBy: string | null }>({ name: 'runs.lapsedLeases', sql:
   `SELECT project_id AS projectId, id, leased_by AS leasedBy, leased_runner_id AS leasedRunnerId, leased_runner_credential_id AS leasedRunnerCredentialId,
           dispatched_by AS dispatchedBy FROM agent_runs
-   WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?1 LIMIT ?2` });
+   WHERE status = '${runStatus.key.running}' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?1 LIMIT ?2` });
 
 export async function lapsedLeases(db: RelationalStore, now: number, limit: number): Promise<Array<{ projectId: string; id: string; owner: LeaseOwner | null; dispatchedBy: string | null }>> {
   const [rows] = await readSet(db, lapsed.bind(now, limit));
@@ -74,7 +75,7 @@ export async function lapsedLeases(db: RelationalStore, now: number, limit: numb
 const interruptionNumber = `(${subjectInterruptions('agent_runs.project_id', 'agent_runs.task', 'agent_runs.subject')}+1)`;
 const interruptionLimit = `${interruptionNumber}>=${MAX_CONSECUTIVE_INTERRUPTION_ATTEMPTS}`;
 
-const settleSet = (named: string, attempt: number, at: number) => `UPDATE agent_runs SET status = CASE WHEN subject IS NULL THEN 'queued' WHEN origin='manual' THEN 'failed' WHEN ${interruptionLimit} THEN 'failed' ELSE 'skipped' END,
+const settleSet = (named: string, attempt: number, at: number) => `UPDATE agent_runs SET status = CASE WHEN subject IS NULL THEN '${runStatus.key.queued}' WHEN origin='manual' THEN '${runStatus.key.failed}' WHEN ${interruptionLimit} THEN '${runStatus.key.failed}' ELSE '${runStatus.key.skipped}' END,
     completed_at = CASE WHEN subject IS NOT NULL THEN ?1 ELSE completed_at END,
     error_code = CASE WHEN subject IS NULL THEN error_code WHEN origin='manual' THEN '${SUBJECT_INTERRUPTED}' WHEN ${interruptionLimit} THEN '${SUBJECT_INTERRUPTED_REPEATED}' ELSE '${SUBJECT_INTERRUPTED}' END,
     error = CASE WHEN subject IS NULL THEN error WHEN origin='manual' THEN 'The work was interrupted; start it again when you are ready' WHEN ${interruptionLimit} THEN 'The work was interrupted three times; automatic attempts have stopped' ELSE 'The work was interrupted; Myco will try again' END,
@@ -85,7 +86,7 @@ const settleSet = (named: string, attempt: number, at: number) => `UPDATE agent_
     queue_entered_at = CASE WHEN subject IS NOT NULL THEN queue_entered_at ELSE ?1 END,
     leased_by = CASE WHEN subject IS NULL THEN NULL ELSE leased_by END, leased_runner_id = CASE WHEN subject IS NULL THEN NULL ELSE leased_runner_id END,
     leased_runner_credential_id = CASE WHEN subject IS NULL THEN NULL ELSE leased_runner_credential_id END, lease_expires_at = NULL
-  WHERE project_id = ?2 AND id = ?3 AND status = 'running' AND ${named} AND dispatched_by IS ?${attempt} AND lease_expires_at <= ?${at} RETURNING id`;
+  WHERE project_id = ?2 AND id = ?3 AND status = '${runStatus.key.running}' AND ${named} AND dispatched_by IS ?${attempt} AND lease_expires_at <= ?${at} RETURNING id`;
 type SettleBase = [now: number, project: string, run: string];
 const settleNoOwner = write<[...SettleBase, attempt: string | null, at: number], { id: string }>({ name: 'runs.settleLapsedNoOwner', sql: settleSet('leased_by IS NULL AND leased_runner_id IS NULL', 4, 5) });
 const settleMember = write<[...SettleBase, leasedBy: string, attempt: string | null, at: number], { id: string }>({ name: 'runs.settleLapsedMember', sql: settleSet('leased_by = ?4 AND leased_runner_id IS NULL', 5, 6) });

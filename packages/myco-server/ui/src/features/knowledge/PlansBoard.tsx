@@ -1,3 +1,4 @@
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { Link as RouterLink } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
 import { tapTarget, EmptyState, StatusChip, ErrorState, FilterBar, focusRing, Progress, ShowMore, Skeleton, useFilterParams, useQueryDraft } from '../../design';
@@ -65,14 +66,14 @@ interface ColumnProps {
 
 function Column({ status, projectId, projectName, now }: ColumnProps) {
   // A replaced plan is stored as abandoned; its card says Replaced, so the column names both.
-  const heading = status === 'abandoned' ? 'Abandoned or replaced' : planStatusWord(status);
+  const heading = status === planStatus.key.abandoned ? 'Abandoned or replaced' : planStatusWord(status);
   const id = `plans-${status}`;
   const column = usePlanColumn(projectId, status);
   return (
     <section aria-labelledby={id} className="flex min-w-0 flex-col gap-s3 rounded-card border border-line bg-surface-1 p-s4" data-plan-column={status}>
       <div className="flex items-center gap-s2">
         <h2 id={id} className="flex items-center gap-s2 t-control font-semibold text-ink">
-          <span aria-hidden className={cn('size-s2 rounded-pill', status === 'in_progress' ? 'bg-ok' : status === 'active' ? 'bg-primary' : 'bg-line-strong')} />
+          <span aria-hidden className={cn('size-s2 rounded-pill', status === planStatus.key.in_progress ? 'bg-ok' : status === planStatus.key.active ? 'bg-primary' : 'bg-line-strong')} />
           {heading}
         </h2>
         {column.total !== undefined && (

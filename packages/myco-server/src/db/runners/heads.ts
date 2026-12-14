@@ -1,3 +1,5 @@
+import { FINISHED_SQL } from '../run-statuses.js';
+import { finishedRun, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { trigger, type Trigger } from '../ddl.js';
 import { read, readSet, write } from '../index.js';
@@ -49,13 +51,13 @@ const namesRun = (column: string, row: string, run: string): string => `(json_ex
 const unlinked = (column: string, row: string, run: string): string => `${column}=CASE WHEN ${namesRun(column, row, run)} THEN NULL ELSE ${column} END`;
 
 export function runnerHeadTriggers(): Trigger[] {
-  const terminal = (status: 'completed' | 'failed') => mergeRunner(`last_${status}`, 'NEW.leased_runner_id',
+  const terminal = (status: FinishedRunStatus) => mergeRunner(`last_${status}`, 'NEW.leased_runner_id',
     runJson(`'${status}'`, 'NEW', 'NEW.completed_at'), `NEW.status='${status}'`);
   return [
     trigger('runner_head_attempt', 'agent_run_attempts', 'INSERT', mergeRunner('last_attempted', 'NEW.runner_id', attemptJson('NEW'), '1'),
       'NEW.runner_id IS NOT NULL'),
-    trigger('runner_head_terminal', 'agent_runs', 'UPDATE OF status', [terminal('completed'), terminal('failed')],
-      `NEW.leased_runner_id IS NOT NULL AND NEW.status IN ('completed','failed') AND OLD.status IS NOT NEW.status AND ${heldTerminal('NEW', 'NEW.leased_runner_id')}`),
+    trigger('runner_head_terminal', 'agent_runs', 'UPDATE OF status', finishedRun.values.map(terminal),
+      `NEW.leased_runner_id IS NOT NULL AND NEW.status IN (${FINISHED_SQL}) AND OLD.status IS NOT NEW.status AND ${heldTerminal('NEW', 'NEW.leased_runner_id')}`),
     trigger('runner_head_run_delete', 'agent_runs', 'DELETE', `UPDATE runner_head SET ${seededColumns.map(column => unlinked(column, 'OLD', 'id')).join(',')}
       WHERE runner_id=OLD.leased_runner_id AND (${seededColumns.map(column => namesRun(column, 'OLD', 'id')).join(' OR ')})`, 'OLD.leased_runner_id IS NOT NULL'),
     trigger('runner_head_attempt_delete', 'agent_run_attempts', 'DELETE', `UPDATE runner_head SET last_attempted=NULL
@@ -64,7 +66,7 @@ export function runnerHeadTriggers(): Trigger[] {
 }
 
 /** The newest terminal run of `status` the runner actually drove, read from history for the catch-up and while it builds. */
-export const runnerTerminalHistory = (status: 'completed' | 'failed', runner: string): string => `(SELECT ${runJson(`'${status}'`, 'h', 'h.completed_at')}
+export const runnerTerminalHistory = (status: FinishedRunStatus, runner: string): string => `(SELECT ${runJson(`'${status}'`, 'h', 'h.completed_at')}
     FROM agent_runs h INDEXED BY idx_runner_run_terminal WHERE h.leased_runner_id=${runner} AND h.status='${status}' AND ${heldTerminal('h', runner)}
     ORDER BY h.completed_at DESC,h.id DESC LIMIT 1)`;
 /** The newest attempt the runner claimed, from its attempt history. */

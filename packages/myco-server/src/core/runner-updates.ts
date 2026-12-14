@@ -1,3 +1,4 @@
+import type { runnerUpdateRefusal } from '@goondocks/myco-shared/vocabulary';
 import { isReportOrder } from '@goondocks/myco-shared/report-order';
 import type { RelationalStore } from './adapters.js';
 import { CONTACT_RECENT_MS } from './worker-contacts.js';
@@ -91,7 +92,7 @@ export async function readRunnerUpdateReceipt(db: RelationalStore, runnerId: str
   return { updateRecorded: isReportOrder(report.observedOrder) && row?.matches === 1, observedOrder: row?.observed_order ?? null };
 }
 
-type RequestRunnerUpdateOutcome = { requested: true; updateRequest: RunnerUpdateRequest } | { requested: false; code: 'not_found' | 'disconnected' | 'unsupported_channel' | 'refused' };
+type RequestRunnerUpdateOutcome = { requested: true; updateRequest: RunnerUpdateRequest } | { requested: false; code: typeof runnerUpdateRefusal.values[number] };
 
 /** Each accepted administrator request records its actor against the runner's one pending command. */
 export async function requestRunnerUpdate(db: RelationalStore, actorId: string, runnerId: string, now: number): Promise<RequestRunnerUpdateOutcome> {

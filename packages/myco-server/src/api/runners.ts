@@ -1,3 +1,4 @@
+import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { setAgentCredentialChoice, setRunnerCredentialChoice } from '../auth/runners.js';
 import { readAgentPayers, runnersOffering } from '../read/agent-payers.js';
 import { isAdmin } from '../auth/roles.js';
@@ -102,9 +103,9 @@ export async function handleAgentPayers(env: ServerEnv, ctx: OwnerContext): Prom
 export const handleAgentSignIn = withRunnerSignInRefusal(async (env: ServerEnv, ctx: OwnerContext): Promise<Response> => {
   const body = await readJsonObject(ctx.request);
   if (typeof body?.agent !== 'string'
-    || !runnerCredentialChoiceAllowed(body.agent, body.choice)) return Response.json({ error: 'invalid_sign_in' }, { status: 400 });
+    || !runnerCredentialChoiceAllowed(body.agent, body.choice)) return Response.json({ error: agentSignInRefusal.key.invalid_sign_in }, { status: 400 });
   const offering = runnersOffering(await readWorkerFleet(env.db, ctx.now, true), body.agent).map((runner) => runner.id);
-  if (!await setAgentCredentialChoice(env.db, env.wrappingKey, ctx.member.id, offering, body.agent, body.choice, ctx.now)) return Response.json({ error: 'conflict' }, { status: 409 });
+  if (!await setAgentCredentialChoice(env.db, env.wrappingKey, ctx.member.id, offering, body.agent, body.choice, ctx.now)) return Response.json({ error: agentSignInRefusal.key.conflict }, { status: 409 });
   return ok(await readAgentPayers(env, ctx.now));
 });
 

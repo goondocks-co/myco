@@ -1,3 +1,4 @@
+import { inFlightRun, liveRun, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { BudgetLine } from './BudgetLine';
 import { RepositoryNotice } from '../today/RepositoryNotice';
 import { WorkTabs } from './WorkTabs';
@@ -8,7 +9,7 @@ import {
 } from '../../design';
 import { useIsAdmin } from '../../hooks/use-me';
 import { useNow } from '../../hooks/use-today';
-import { useAllTaskRuns, useSessionsById, useTaskRuns, useTaskRunsByProject, useWindowSpores, useWorkEvidence, useLiveWork, workHasLiveRun } from '../../hooks/use-work';
+import { useAllTaskRuns, useSessionsById, useTaskRuns, useTaskRunsByProject, useWindowSpores, useWorkEvidence, useLiveWork, shouldRefreshWork } from '../../hooks/use-work';
 import { sessionHeadingText } from '../../lib/session-text';
 import {
   CODE_MAP_SUFFIX, KNOWLEDGE_SUFFIX, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, runPath, TASKS_SUFFIX, UPKEEP_ADDRESS, WORK_SUFFIX,
@@ -84,7 +85,7 @@ export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
   const work = useLiveWork({ projectId, ...bounds });
   const evidence = useWorkEvidence({ projectId, ...bounds }, work.data);
   const week = useLiveWork({ projectId, ...workBounds('week', now) }, { enabled: projectId !== null });
-  const live = workHasLiveRun(work.data);
+  const refreshRuns = shouldRefreshWork(work.data);
   const workNow = useWorkNow(projectId);
   const [asking, setAsking] = useState<string | null>(null);
   const [started, setStarted] = useState<StartedRun | null>(null);
@@ -157,7 +158,7 @@ export function WorkPage({ projectId, projectName, runId }: WorkPageProps) {
                 projectName={projectName}
                 window={window}
                 bounds={bounds}
-                live={live}
+                refreshRuns={refreshRuns}
                 now={now}
                 matches={matches}
                 searching={q !== ''}
@@ -237,7 +238,7 @@ interface KindCardProps {
   projectName: (projectId: string) => string | null;
   window: WorkWindow;
   bounds: { since: number; until: number };
-  live: boolean;
+  refreshRuns: boolean;
   now: number;
   matches: (text: string) => boolean;
   searching: boolean;
@@ -245,14 +246,14 @@ interface KindCardProps {
 }
 
 /** One kind of work: its outcome, its evidence, its latest runs, and any failure. */
-function KindCard({ summary, answer, projectId, projectName, window, bounds, live, now, matches, searching, expanded }: KindCardProps) {
+function KindCard({ summary, answer, projectId, projectName, window, bounds, refreshRuns, now, matches, searching, expanded }: KindCardProps) {
   const location = useLocation();
   const [params] = useSearchParams();
   const name = useStarterNames();
   const { kind } = summary;
   // "Show all" opens the task's every run under a project; a link from the page across projects arrives with it open.
   const [all, setAll] = useState(projectId !== null && params.get('runs') === 'all' && params.get('outcome') === kind);
-  const runs = useTaskRuns(projectId ?? '', KIND_TASKS[kind], live, projectId !== null, bounds);
+  const runs = useTaskRuns(projectId ?? '', KIND_TASKS[kind], refreshRuns, projectId !== null, bounds);
   const every = useAllTaskRuns(projectId ?? '', KIND_TASKS[kind], projectId !== null && all);
   const recentProjects = projectId === null && summary.routine ? summary.projects.slice(0, RUNS_SHOWN) : [];
   const recentRuns = useTaskRunsByProject(recentProjects, KIND_TASKS[kind], true, bounds);
@@ -346,8 +347,8 @@ function metaOf(summary: KindSummary, across: boolean, now: number): string {
   }
   if (summary.kind === 'title' && summary.sessions > 0) return `Each session as it ended${where}${latest}${held}`;
   if (summary.finished === 0) {
-    const running = (summary.runs.running ?? 0) + (summary.runs.claimed ?? 0);
-    if (running > 0) return `${count(running, 'run')} in progress${where}${latest}${held}`;
+    const liveCount = liveRun.values.reduce((n, key) => n + (summary.runs[key] ?? 0), 0);
+    if (liveCount > 0) return `${count(liveCount, 'run')} in progress${where}${latest}${held}`;
     const queued = summary.runs.queued ?? 0;
     if (queued > 0) return `${count(queued, 'run')} waiting${where}${latest}${held}`;
     if (skipped > 0) return `Held off ${times(skipped)}${where}${latest}${current}`;
@@ -375,16 +376,16 @@ function workRunLine(run: WorkRun, now: number, projectName: (projectId: string)
 /** A run of the project's own list: when, what it came to, where it ran as the page may say it, and who started it. */
 function pageRowLine(row: RunPageRow, kind: OutcomeKind, projectId: string, now: number, name: (id: string) => string | null): RunLineItem {
   const at = row.completedAt ?? row.startedAt ?? row.queuedAt ?? now;
-  const live = row.status === 'queued' || row.status === 'running' || row.status === 'claimed';
+  const inFlight = inFlightRun(row.status);
   return {
     key: row.id,
     time: shortTime(at, now),
     at,
-    words: row.status === 'queued' && !row.dryRun ? queuedWords(row, now) : runLineWords(kind, row, row.outcome),
+    words: row.status === runStatus.key.queued && !row.dryRun ? queuedWords(row, now) : runLineWords(kind, row, row.outcome),
     model: <ModelSummary run={row} variant="list" />,
     where: ranOn(row.worker, name)?.list ?? null,
     by: row.retryKeyReason === undefined ? startedByChip(row.startedBy, name) : 'Queued again by Myco',
-    tone: row.result === 'failed' ? 'bad' : row.status === 'skipped' && !isCarriedMap(kind, row) ? 'held' : live ? 'live' : 'plain',
+    tone: row.result === 'failed' ? 'bad' : row.status === runStatus.key.skipped && !isCarriedMap(kind, row) ? 'held' : inFlight ? 'live' : 'plain',
     to: runPath(projectId, row.id),
   };
 }

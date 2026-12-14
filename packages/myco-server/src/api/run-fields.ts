@@ -1,4 +1,5 @@
-import { isTerminalRunStatus, type RunUpdate } from '../db/runs/lifecycle.js';
+import { terminalRun } from '@goondocks/myco-shared/vocabulary';
+import { type RunUpdate } from '../db/runs/lifecycle.js';
 import { recordShape, shapeRunError, strictId, strictName, strictRunId } from '@goondocks/myco-shared/run-text';
 import { MAX_REPORT_DETAILS_CHARS, MAX_REPORT_SUMMARY_CHARS } from '../core/run-postconditions.js';
 import { refusal, type Refusal } from '../telemetry.js';
@@ -40,7 +41,7 @@ const text = (value: unknown) => value === null ? null : typeof value === 'strin
 
 /** Each column a run's own update accepts, with its wire validator. */
 export const RUN_UPDATE_FIELDS = {
-  status: (value: unknown) => isTerminalRunStatus(value) ? value : undefined, completed_at: number, tokens_used: number, error: text, usage_data: record,
+  status: (value: unknown) => terminalRun(value) ? value : undefined, completed_at: number, tokens_used: number, error: text, usage_data: record,
   cost_usd: number, actual_cost_usd: number, estimated_cost_usd: number, cost_source: nameOrNull, cost_data: record,
 } as const;
 
@@ -99,6 +100,6 @@ const SETTLED_ANSWER = { persisted: true, changed: 0, applied: true } as const;
  * by name.
  */
 export function endedAnswer(status: string | undefined, posted: unknown): Response | null {
-  if (!isTerminalRunStatus(status)) return null;
+  if (!terminalRun(status)) return null;
   return Response.json(status === posted ? SETTLED_ANSWER : TERMINAL_ANSWER);
 }

@@ -1,3 +1,4 @@
+import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from '../lib/api';
 import type { EmbeddingSwitchEstimate, EmbeddingSwitchStatus, HealthPassedOverList, QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
@@ -61,10 +62,12 @@ export const isSettingsConflict = (error: unknown): error is ApiError => error i
 export function settingsRefusalText(err: unknown): string {
   if (err instanceof ApiError) {
     const body = err.body as { error?: unknown; reason?: unknown; detail?: unknown } | null;
-    if (body?.error === 'conflict') return 'This changed since the page read it. Refresh before saving again.';
+    if (body?.error === settingsWriteRefusal.key.conflict) return 'This changed since the page read it. Refresh before saving again.';
     if (body?.error === 'github_access' && typeof body.reason === 'string') return body.reason;
     if (body?.error === 'bad_request') return 'The server could not accept that.';
-    switch (body?.reason) {
+    const reason = body?.reason;
+    if (!settingsWriteRefusal.has(reason)) return `The server refused (${err.status}).`;
+    switch (reason) {
       case 'not_deployment_tier':
         return 'That setting is not held by the server.';
       case 'malformed':
@@ -76,10 +79,10 @@ export function settingsRefusalText(err: unknown): string {
       case 'revision_required':
         return 'Reload this setting before saving it.';
       case 'invalid_value':
-        return typeof body.detail === 'string' && body.detail !== '' ? `The server refused that value: ${body.detail.replace(/\.$/, '')}.` : 'The server refused that value.';
+        return typeof body?.detail === 'string' && body.detail !== '' ? `The server refused that value: ${body.detail.replace(/\.$/, '')}.` : 'The server refused that value.';
       case 'unknown_capability':
         return 'The server does not offer that here.';
-      default:
+      case 'unauthorized':
         return `The server refused (${err.status}).`;
     }
   }

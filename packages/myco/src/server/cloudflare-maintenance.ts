@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { z } from 'zod';
 import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY } from '@myco-server-worker/db/meta/write-fence.js';
 import { exportStartSql, operatorExportHold } from '@myco-server-worker/db/recovery/export-start.js';
@@ -155,7 +156,7 @@ function liveRunnerLeases(start: number): string {
   const owner = start < RUNNER_LEASE_SCHEMA
     ? "NULLIF(leased_by, '') IS NOT NULL"
     : "(NULLIF(leased_runner_id, '') IS NOT NULL OR NULLIF(leased_by, '') IS NOT NULL)";
-  return `SELECT 1 FROM agent_runs WHERE status = 'running' AND ${owner} AND lease_expires_at > ${SQL_NOW_MS}`;
+  return `SELECT 1 FROM agent_runs WHERE status = '${runStatus.key.running}' AND ${owner} AND lease_expires_at > ${SQL_NOW_MS}`;
 }
 
 export function requireCloudflareUpdateDatabase(state: MaintenanceState, record: DeploymentRecord, receipt: CloudflareUpdateReceipt): void {

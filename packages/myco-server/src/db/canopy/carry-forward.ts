@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { HARNESS_MEMBER_ID } from '../../constants.js';
@@ -10,7 +11,7 @@ const MAP_CARRY_CONFLICT = refusalCode('map_carry_conflict');
 
 const scheduled = read<[project: string, run: string], { one: number }>({ name: 'canopyMap.scheduledPreparation', sql:
   `SELECT 1 AS one FROM agent_runs WHERE project_id=?1 AND id=?2 AND task='canopy-map'
-    AND status='running' AND dry_run=0 AND ${DISPATCH_ACTOR_SQL}='clock'
+    AND status='${runStatus.key.running}' AND dry_run=0 AND ${DISPATCH_ACTOR_SQL}='clock'
     AND COALESCE(json_extract(run_context,'$.fresh'),0)=0
     AND COALESCE(json_extract(run_context,'$.counts.fresh'),0)=0` });
 
@@ -24,7 +25,7 @@ const carryGuard = assertion<[project: string, run: string, attempt: string, con
       AND repository_url=?9 AND repository_branch=?10 AND generated_at>=MAX(?11, ${SQL_NOW_MS})-?12)
     AND EXISTS(SELECT 1 FROM project_repositories WHERE project_id=?1 AND revision=?8 AND url=?9 AND branch=?10)
     AND EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND dispatched_by=?3 AND run_context=?4
-      AND status='running' AND dry_run=0 AND task='canopy-map' AND ${DISPATCH_ACTOR_SQL}='clock')`,
+      AND status='${runStatus.key.running}' AND dry_run=0 AND task='canopy-map' AND ${DISPATCH_ACTOR_SQL}='clock')`,
 });
 
 const carryMap = write<[project: string, prior: string, revision: string, commit: string, hash: string], { revision: string }>({
@@ -35,7 +36,7 @@ const carryMap = write<[project: string, prior: string, revision: string, commit
 /** Every companion rolls back if the live lease could not close this exact attempt. */
 const carryClosed = assertion<[project: string, run: string, attempt: string, context: string, at: number, revision: string]>({
   name: 'canopyMap.carryClosed', refusal: MAP_CARRY_CONFLICT, when:
-    `EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND dispatched_by=?3 AND status='skipped'
+    `EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND dispatched_by=?3 AND status='${runStatus.key.skipped}'
       AND run_context=?4 AND completed_at=?5)
     AND EXISTS(SELECT 1 FROM canopy_maps WHERE project_id=?1 AND revision=?6)`,
 });

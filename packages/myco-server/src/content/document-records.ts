@@ -1,3 +1,4 @@
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Document records from the closed kind catalogue. A parsed transcript event and a member's hook event carry the same
  * payload for a kind, so one mapping serves both; `at` names where the record came from.
@@ -68,7 +69,7 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
   if (k === 'plan') {
     return {
       k, id: at.ev ?? String(p.planKey), plan_key: String(p.planKey), prompt_id: str(p.promptId), ...origin, title: str(p.title), content: str(p.content),
-      status: str(p.status) ?? 'active', origin_path: str(p.originPath), source: str(p.source) ?? 'tag',
+      status: str(p.status) ?? planStatus.key.active, origin_path: str(p.originPath), source: str(p.source) ?? 'tag',
       tags: Array.isArray(p.tags) ? p.tags : [],
     };
   }
@@ -149,7 +150,7 @@ export function materialRecord(k: RecordKind, row: Record<string, unknown>): Doc
     return {
       k, id: typeof row.source_transcript_id === 'string' ? String(row.plan_key) : (str(row.event_id) ?? String(row.plan_key)),
       plan_key: String(row.plan_key), prompt_id: str(row.prompt_id), ...at, title: str(row.title), content: str(row.content),
-      status: str(row.status) ?? 'active', origin_path: str(row.origin_path), source: str(row.source) ?? 'tag', tags: Array.isArray(tags) ? tags : [],
+      status: str(row.status) ?? planStatus.key.active, origin_path: str(row.origin_path), source: str(row.source) ?? 'tag', tags: Array.isArray(tags) ? tags : [],
     };
   }
   const input = typeof row.input === 'string' ? row.input : '';

@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { HeldRun } from '../runs/lifecycle.js';
 import { runParentLive } from '../runs/run-parent.js';
@@ -26,7 +27,7 @@ const liveGrant = read<[grant: string, now: number], { project_id: string }>({
 });
 const heldRuns = read<[token: string], HeldRun>({
   name: 'authz.heldRuns',
-  sql: `SELECT project_id AS projectId,${RUN_COLUMNS} FROM agent_runs WHERE dispatched_by = ?1 AND status = 'running' AND ${runParentLive()}`,
+  sql: `SELECT project_id AS projectId,${RUN_COLUMNS} FROM agent_runs WHERE dispatched_by = ?1 AND status = '${runStatus.key.running}' AND ${runParentLive()}`,
 });
 const project = read<[project: string], { present: number }>({ name: 'authz.project', sql: 'SELECT 1 AS present FROM projects WHERE project_id=?1' });
 const credential = read<[token: string], CredentialAuthorityRow>({

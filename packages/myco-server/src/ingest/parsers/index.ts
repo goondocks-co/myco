@@ -1,3 +1,4 @@
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Per-agent transcript parsers: the on-disk transcript is the source of truth
  * for everything it contains, and this is where each agent's file format is
@@ -482,7 +483,7 @@ export async function plansInText(
           promptId: at.promptId,
           title: firstHeading(content),
           content,
-          status: 'active',
+          status: planStatus.key.active,
           originPath: `transcript:${tag}`,
           tags: [tag],
           source: 'tag',

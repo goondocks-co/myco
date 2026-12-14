@@ -1,3 +1,4 @@
+import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { isStoredKeyFailure, type StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { visibleRunHolder } from '@goondocks/myco-shared/run-holds';
 import { parseRepositoryFailure, parseHarnessStop, LATE_HARNESS_ERROR_NOTE, type HarnessStop } from '@goondocks/myco-shared/run-text';
@@ -11,7 +12,7 @@ import { runDetailRow, runIsVisible, runListRows, type RunListOrder } from '../d
 import { readSet } from '../db/index.js';
 import { attemptStepRows, canopyMapRecord, latestRunAttempts, runAttemptRecord, runCallEvents, runFailedCallEvents, type AttemptRecord, type RunStepRow } from '../db/runs/detail-pages.js';
 import { queuedWaits, type QueuedWait } from '../db/runs/queue.js';
-import { getRun, isTerminalRunStatus } from '../db/runs/lifecycle.js';
+import { getRun } from '../db/runs/lifecycle.js';
 import { RUN_CALL_FAILED, RUN_TOOL_EVENT, RUN_WRITE_EVENT, type RunCallFailure, type RunCallResult } from '../db/runs/evidence.js';
 import { ownMachineNames } from './capture.js';
 import { HARNESS_MEMBER_ID } from '../constants.js';
@@ -260,7 +261,7 @@ const waitFields = (wait: QueuedWait | undefined) => ({ wait_reason: wait?.reaso
 
 function toListRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string, string>, includeSignIn = false): RunListRow {
   // Terminal runs have no current worker lease.
-  const ended = isTerminalRunStatus(row.status);
+  const ended = terminalRun(row.status);
   const payment = recordedRunPayer(includeSignIn, row.runner_payer, row.runner_fallback_reason, row.runner_secret_slot);
   return {
     result: text(row.result) as RunResult | null,
@@ -382,7 +383,7 @@ export async function listRuns(db: RelationalStore, scope: ReadScope, nowMs: num
     cursor === undefined ? undefined : { at: cursor.createdAt, id: cursor.id });
   const listed = page(results, limit, (r) => ({ createdAt: (windowed ? num(r.completed_at) : null) ?? num(r.queued_at) ?? num(r.started_at) ?? 0, id: r.id as string }));
   const ids = listed.rows.map((r) => r.id as string);
-  const queued = listed.rows.filter((r) => r.status === 'queued').map((r) => r.id as string);
+  const queued = listed.rows.filter((r) => r.status === runStatus.key.queued).map((r) => r.id as string);
   const waits = queued.length === 0 ? new Map<string, QueuedWait>() : await queuedWaits(db, scope, queued);
   const outcome = runOutcomeCounts(scope, ids);
   const [counts, ownNames] = await Promise.all([readSet(db, ...outcome.statements), ownMachineNames(db, viewerId, nowMs)]);
@@ -545,7 +546,7 @@ export async function getRunSteps(db: RelationalStore, scope: ReadScope, runId: 
 export async function getRunDetail(db: RelationalStore, scope: ReadScope, runId: string, nowMs: number, viewerId: string, calls: { limit?: number; cursor?: string; includeSignIn?: boolean } = {}): Promise<RunDetail | null> {
   const [row, ownNames] = await Promise.all([runDetailRow(db, scope, runId), ownMachineNames(db, viewerId, nowMs)]);
   if (row === null) return null;
-  const waits = row.status === 'queued' ? await queuedWaits(db, scope, [runId]) : null;
+  const waits = row.status === runStatus.key.queued ? await queuedWaits(db, scope, [runId]) : null;
   const run = await getRun(db, scope, runId);
   const [callPage, currentMap, attempts, servedPrompts] = await Promise.all([
     runToolCallPage(db, scope, runId, calls),

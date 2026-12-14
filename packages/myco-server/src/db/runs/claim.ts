@@ -1,3 +1,5 @@
+import { IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES, UNCLAIMED_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { PLAN_ASSIGNMENT_CHANGED, planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';
 import { DELETED_RUN_CONTEXT_SQL, DELETED_RUN_SKIP, referenceValue, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import { learningClaimAdmission, cardClaimAdmission } from '../learning/admission.js';
@@ -26,7 +28,6 @@ import { prepareBound } from '../kernel/statement.js';
 import type { RelationalStore, PreparedStatement } from '../../core/adapters.js';
 import type { ReadScope } from '../../read/scope.js';
 import { memberWriteStore, type MemberWriteActor } from '../../auth/member-write-store.js';
-import { LIVE_RUN_STATUSES, IN_FLIGHT_RUN_STATUSES, UNCLAIMED_RUN_STATUSES } from '../run-statuses.js';
 import { runOriginSql, DISPATCH_ACTOR_SQL } from '../run-context.js';
 import { admissionForTask, CURATION_TASK, isCurationPreview } from '../../core/task-catalogue.js';
 import { settingsWriter } from '../../core/settings.js';
@@ -44,19 +45,19 @@ import { type RunCaller } from './lifecycle.js';
 import { type AgentIdentity } from './state.js';
 const CLAIM_SQL = `INSERT INTO agent_runs
     (project_id, id, agent_id, task, instruction, harness, provider, model, status, dry_run, started_at, run_context, dispatched_by,origin)
-  SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?,'manual'
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, '${runStatus.key.running}', ?, ?, ?, ?,'manual'
    WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)`;
 
 // The legacy caller launches with its dispatch-time context, and claim returns no replacement context.
 const CLAIM_DISPATCHED_SQL = `UPDATE agent_runs
-   SET status = 'running', harness = ?, instruction = COALESCE(?, instruction), provider = COALESCE(provider, ?), model = COALESCE(model, ?),
+   SET status = '${runStatus.key.running}', harness = ?, instruction = COALESCE(?, instruction), provider = COALESCE(provider, ?), model = COALESCE(model, ?),
        started_at = COALESCE(started_at, ?), held_by = NULL
  WHERE project_id = ? AND id = ? AND ${UNCLAIMED_RUN_STATUSES} AND dispatched_by = ? AND task IS ? AND NOT ${runTargetDeletedSql('agent_runs')}
    AND NOT (${planAssignmentTombstoned('agent_runs')}) AND ${referenceValue({ column: 'dispatch_spec', path: PLAN_ASSIGNMENT_CHANGED })} IS NOT 1`;
 
 const NOT_THE_RUN_ADMITTED = '(? IS NULL OR id != ?)';
 
-const ACTOR_ENTRY_SQL = `task = ? AND status != 'skipped'
+const ACTOR_ENTRY_SQL = `task = ? AND status != '${runStatus.key.skipped}'
        AND COALESCE(queued_at, started_at) >= ? AND ${DISPATCH_ACTOR_SQL} = ?`;
 
 const ACTOR_PROJECT_SQL = '(? IS NULL OR project_id = ?)';
@@ -98,7 +99,7 @@ const queuedSessionAvailable = assertion<[project: string, run: string]>({
   when: `NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND ${runTargetDeletedSql('agent_runs')})`,
 });
 const queuedSessionDeleted = read<[project: string, run: string], { id: string }>({
-  name: 'runs.queuedSessionDeleted', sql: `SELECT id FROM agent_runs WHERE project_id=?1 AND id=?2 AND status='queued'
+  name: 'runs.queuedSessionDeleted', sql: `SELECT id FROM agent_runs WHERE project_id=?1 AND id=?2 AND status='${runStatus.key.queued}'
     AND ${runTargetDeletedSql('agent_runs')}`,
 });
 export async function queuedRunSessionDeleted(db: RelationalStore, project: string, run: string): Promise<boolean> {
@@ -131,14 +132,14 @@ function admissionParams(scope: ReadScope, task: string | null, runId: string, a
 
 const RECORD_DISPATCH_SQL = `INSERT INTO agent_runs
     (project_id, id, agent_id, task, instruction, provider, model, status, dry_run, started_at, run_context, dispatched_by, dispatch_spec,origin)
-  SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, (SELECT ${runOriginSql()} FROM (SELECT NULL AS origin,? AS dispatch_spec))
+  SELECT ?, ?, ?, ?, ?, ?, ?, '${runStatus.key.pending}', ?, ?, ?, ?, ?, (SELECT ${runOriginSql()} FROM (SELECT NULL AS origin,? AS dispatch_spec))
    WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)${ADMISSION_WHERE} RETURNING id`;
 
 const RUN_REF_SQL = `SELECT id, task, started_at AS startedAt, resumed_at AS resumedAt FROM agent_runs
    WHERE project_id = ? AND id = ?`;
 
 const RUNNING_SQL = `SELECT id, task, started_at AS startedAt, resumed_at AS resumedAt FROM agent_runs
-   WHERE project_id = ? AND task = ? AND status = 'running'
+   WHERE project_id = ? AND task = ? AND status = '${runStatus.key.running}'
      AND COALESCE(resumed_at, started_at) > ?
    ORDER BY COALESCE(resumed_at, started_at) DESC LIMIT 1`;
 
@@ -220,7 +221,7 @@ export async function hasRunInsideBound(db: RelationalStore, now: number, defaul
 
 const RECORD_QUEUED_SQL = `INSERT INTO agent_runs
     (project_id, id, agent_id, task, instruction, provider, model, status, dry_run, queued_at, held_by, dispatch_spec, run_context,origin)
-  SELECT ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, (SELECT ${runOriginSql()} FROM (SELECT NULL AS origin,? AS dispatch_spec))
+  SELECT ?, ?, ?, ?, ?, ?, ?, '${runStatus.key.queued}', ?, ?, ?, ?, ?, (SELECT ${runOriginSql()} FROM (SELECT NULL AS origin,? AS dispatch_spec))
    WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)
    AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND task = ? AND ${IN_FLIGHT_RUN_STATUSES}))${ACTOR_CEILING_WHERE}${PROJECT_ADMISSION_WHERE} RETURNING id`;
 
@@ -231,9 +232,9 @@ export async function recordQueued(db: RelationalStore, scope: ReadScope, record
 }
 
 const LAUNCH_QUEUED_SQL = `UPDATE agent_runs
-   SET status = 'pending', dispatched_by = ?, started_at = ?, run_context = ?, instruction = COALESCE(?, instruction),
+   SET status = '${runStatus.key.pending}', dispatched_by = ?, started_at = ?, run_context = ?, instruction = COALESCE(?, instruction),
        provider = COALESCE(?, provider), model = COALESCE(?, model), held_by = NULL
- WHERE project_id = ? AND id = ? AND status = 'queued' AND task = ?${ADMISSION_WHERE} RETURNING id`;
+ WHERE project_id = ? AND id = ? AND status = '${runStatus.key.queued}' AND task = ?${ADMISSION_WHERE} RETURNING id`;
 
 export async function launchQueued(db: RelationalStore, scope: ReadScope, runId: string, launch: { task: string; dispatchedBy: string; startedAt: number; runContext: string | null; instruction?: string | null; provider: string | null; model: string | null }, admission?: WriteAdmission): Promise<boolean> {
   const statement = launchQueuedWrite.bind(launch.dispatchedBy, launch.startedAt, launch.runContext, launch.instruction ?? null, launch.provider, launch.model, scope.projectId, runId, launch.task, ...admissionParams(scope, launch.task, runId, admission));
@@ -241,9 +242,9 @@ export async function launchQueued(db: RelationalStore, scope: ReadScope, runId:
 }
 
 const RETURN_TO_QUEUE_SQL = `UPDATE agent_runs
-   SET status = 'queued', held_by = ?, dispatch_spec = ?, dispatched_by = ?,
+   SET status = '${runStatus.key.queued}', held_by = ?, dispatch_spec = ?, dispatched_by = ?,
        queued_at = COALESCE(queued_at, started_at, ?)
- WHERE project_id = ? AND id = ? AND status = 'pending' RETURNING id`;
+ WHERE project_id = ? AND id = ? AND status = '${runStatus.key.pending}' RETURNING id`;
 
 export async function returnToQueue(
   db: RelationalStore, scope: ReadScope, runId: string,
@@ -279,7 +280,7 @@ function pulledClaimPredicate(pull: PulledCandidate, admission: WriteAdmission):
 export function workerClaimPredicate(candidate: ClaimCandidate, admission: WriteAdmission): { sql: string; params: unknown[] } {
   const money = admission.budget===undefined ? {sql:'1',params:[]} : budgetClaimPredicate(admission.budget,admission.now);
   return {
-    sql: `EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ? AND status = 'queued' AND task = ? AND dispatched_by IS NULL AND NOT ${runTargetDeletedSql('agent_runs')} AND ${QUEUED_CLAIM_HEAD_SQL}${admissionWhereSql(`(task='${CURATION_TASK}' AND dry_run=1)`)} AND ${money.sql} AND (${admission.settingsGuard === undefined ? '1' : observedRevisionPredicate({}, true).sql}))`,
+    sql: `EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ? AND status = '${runStatus.key.queued}' AND task = ? AND dispatched_by IS NULL AND NOT ${runTargetDeletedSql('agent_runs')} AND ${QUEUED_CLAIM_HEAD_SQL}${admissionWhereSql(`(task='${CURATION_TASK}' AND dry_run=1)`)} AND ${money.sql} AND (${admission.settingsGuard === undefined ? '1' : observedRevisionPredicate({}, true).sql}))`,
     params: [candidate.projectId, candidate.id, candidate.task, ...admissionParams({ projectId: candidate.projectId }, candidate.task, candidate.id, admission), ...money.params, ...(admission.settingsGuard === undefined ? [] : [JSON.stringify(admission.settingsGuard)])],
   };
 }
@@ -294,7 +295,7 @@ function runnerClaimGate(worker: WorkerPrincipal, now: number): { sql: string; p
   return {
     sql: `EXISTS (SELECT 1 FROM runners claimant WHERE claimant.id = ? AND claimant.state = 'enabled')
       AND NOT EXISTS (SELECT 1 FROM agent_runs held INDEXED BY idx_agent_runs_runner_lease
-        WHERE held.leased_runner_id = ? AND held.status = 'running' AND held.lease_expires_at > ?)`,
+        WHERE held.leased_runner_id = ? AND held.status = '${runStatus.key.running}' AND held.lease_expires_at > ?)`,
     params: [worker.runnerId, worker.runnerId, now],
   };
 }
@@ -335,8 +336,8 @@ export function lastTaskEntryQueries(
       binds: [...identity, held],
     }));
   return [
-    { predicate: "status != 'skipped'", values: [] },
-    { predicate: "status = 'skipped' AND run_context = ?", values: [skipContext(INPUT_UNCHANGED)] },
+    { predicate: `status != '${runStatus.key.skipped}'`, values: [] },
+    { predicate: `status = '${runStatus.key.skipped}' AND run_context = ?`, values: [skipContext(INPUT_UNCHANGED)] },
   ].map(({ predicate, values }) => ({
     sql: `SELECT COALESCE(queued_at, started_at) AS at FROM agent_runs
       WHERE project_id = ${project} AND task = ${taskColumn} AND ${predicate} ${ACTOR_FILTER_SQL}
@@ -372,7 +373,7 @@ export async function deploymentTaskRunTally(db: RelationalStore, task: string, 
 }
 
 export function taskEntriesSql(project = '?', task = '?', actor?: string): string {
-  return `SELECT COUNT(*) AS c FROM agent_runs ${actor === undefined ? '' : 'INDEXED BY idx_agent_runs_schedule_entry'} WHERE project_id = ${project} AND task = ${task} AND status != 'skipped'
+  return `SELECT COUNT(*) AS c FROM agent_runs ${actor === undefined ? '' : 'INDEXED BY idx_agent_runs_schedule_entry'} WHERE project_id = ${project} AND task = ${task} AND status != '${runStatus.key.skipped}'
     AND COALESCE(queued_at,started_at)>=? ${actor === undefined ? '' : `AND ${SCHEDULE_ACTOR_SQL} IN (?, '')`}`;
 }
 
@@ -407,15 +408,15 @@ const insideBoundRead = read<readonly unknown[], { one: number }>({ name: 'runs.
 const queueRecordWrite = write<readonly unknown[], { id: string }>({ name: 'runs.queueRecordWrite', sql: RECORD_QUEUED_SQL });
 const launchQueuedWrite = write<readonly unknown[], { id: string }>({ name: 'runs.launchQueuedWrite', sql: LAUNCH_QUEUED_SQL });
 const returnQueuedWrite = write<readonly unknown[], { id: string }>({ name: 'runs.returnQueuedWrite', sql: RETURN_TO_QUEUE_SQL });
-const dispatchCredentialWrite = write<readonly unknown[], { id: string }>({ name: 'runs.dispatchCredentialWrite', sql: `UPDATE agent_runs SET dispatched_by = ? WHERE project_id = ? AND id = ? AND status = 'pending' RETURNING id` });
-const skipQueuedWrite = write<readonly unknown[], { displaced: string | null }>({ name: 'runs.skipQueuedWrite', sql: `UPDATE agent_runs SET status = 'skipped', completed_at = ?, run_context = CASE WHEN ${runTargetDeletedSql('agent_runs')} THEN ${DELETED_RUN_CONTEXT_SQL} ELSE ? END,
+const dispatchCredentialWrite = write<readonly unknown[], { id: string }>({ name: 'runs.dispatchCredentialWrite', sql: `UPDATE agent_runs SET dispatched_by = ? WHERE project_id = ? AND id = ? AND status = '${runStatus.key.pending}' RETURNING id` });
+const skipQueuedWrite = write<readonly unknown[], { displaced: string | null }>({ name: 'runs.skipQueuedWrite', sql: `UPDATE agent_runs SET status = '${runStatus.key.skipped}', completed_at = ?, run_context = CASE WHEN ${runTargetDeletedSql('agent_runs')} THEN ${DELETED_RUN_CONTEXT_SQL} ELSE ? END,
        instruction=CASE WHEN ${runTargetDeletedSql('agent_runs')} THEN NULL ELSE instruction END, held_by = NULL, dispatch_spec = NULL
-       WHERE project_id = ? AND id = ? AND status = 'queued'
+       WHERE project_id = ? AND id = ? AND status = '${runStatus.key.queued}'
          AND (?=0 OR ${runTargetDeletedSql('agent_runs')})
      RETURNING dispatched_by AS displaced` });
-const claimInputWrite = write<readonly unknown[], { id: string }>({ name: 'runs.claimInputWrite', sql: `UPDATE agent_runs SET instruction = ?, run_context = json_patch(COALESCE(run_context, '{}'), ?) WHERE project_id = ? AND id = ? AND status = 'running' AND dispatched_by = ?` });
+const claimInputWrite = write<readonly unknown[], { id: string }>({ name: 'runs.claimInputWrite', sql: `UPDATE agent_runs SET instruction = ?, run_context = json_patch(COALESCE(run_context, '{}'), ?) WHERE project_id = ? AND id = ? AND status = '${runStatus.key.running}' AND dispatched_by = ?` });
 const recordLaunchWrite = write<readonly unknown[], { id: string }>({ name: 'runs.recordLaunchWrite', sql: `UPDATE agent_runs SET harness = 'record' WHERE id = ?` });
-const lastTaskEntries = ["status != 'skipped'", "status = 'skipped' AND run_context = ?"].map((predicate, i) =>
+const lastTaskEntries = [`status != '${runStatus.key.skipped}'`, `status = '${runStatus.key.skipped}' AND run_context = ?`].map((predicate, i) =>
   read<readonly unknown[], { at: number }>({ name: `runs.lastTaskEntry${i === 0 ? 'Started' : 'Unchanged'}`, sql:
     `SELECT COALESCE(queued_at, started_at) AS at FROM agent_runs WHERE project_id=? AND task=? AND ${predicate}
       ORDER BY COALESCE(queued_at,started_at) DESC LIMIT 1` }));
@@ -426,19 +427,19 @@ const actorTaskEntry = read<[string,string,string], { at:number }>({ name:'runs.
 const taskEntriesRead = read<readonly unknown[], { c: number }>({ name: 'runs.taskEntriesRead', sql: `SELECT COUNT(*) AS c FROM agent_runs WHERE ${ACTOR_ENTRY_SQL} AND ${ACTOR_PROJECT_SQL}` });
 const ceilingWindowRead = read<readonly unknown[], { used: number; pivot: number | null }>({ name: 'runs.ceilingWindowRead', sql: `SELECT COUNT(*) AS used, MIN(at) AS pivot FROM (SELECT COALESCE(queued_at, started_at) AS at FROM agent_runs
       WHERE ${ACTOR_ENTRY_SQL} ORDER BY at DESC LIMIT ?)` });
-const lastDeploymentEntryRead = read<readonly unknown[], { at: number | null }>({ name: 'runs.lastDeploymentEntryRead', sql: `SELECT MAX(COALESCE(queued_at, started_at)) AS at FROM agent_runs WHERE task = ? AND status != 'skipped' AND ${DISPATCH_ACTOR_SQL} = ?` });
+const lastDeploymentEntryRead = read<readonly unknown[], { at: number | null }>({ name: 'runs.lastDeploymentEntryRead', sql: `SELECT MAX(COALESCE(queued_at, started_at)) AS at FROM agent_runs WHERE task = ? AND status != '${runStatus.key.skipped}' AND ${DISPATCH_ACTOR_SQL} = ?` });
 const latestTaskRunRead = read<readonly unknown[], { status: string; error: string | null; at: number }>({ name: 'runs.latestTaskRunRead', sql: `SELECT status, error, COALESCE(queued_at, started_at) AS at FROM agent_runs
-      WHERE task = ? AND status != 'skipped' AND COALESCE(queued_at, started_at) >= ? ORDER BY at DESC LIMIT 1` });
+      WHERE task = ? AND status != '${runStatus.key.skipped}' AND COALESCE(queued_at, started_at) >= ? ORDER BY at DESC LIMIT 1` });
 const taskTallyRead = read<readonly unknown[], { inFlight: number; completed: number; failed: number }>({ name: 'runs.taskTallyRead', sql: `SELECT COALESCE(SUM(CASE WHEN ${IN_FLIGHT_RUN_STATUSES} THEN 1 ELSE 0 END), 0) AS inFlight,
-            COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed,
-            COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed
+            COALESCE(SUM(CASE WHEN status = '${runStatus.key.completed}' THEN 1 ELSE 0 END), 0) AS completed,
+            COALESCE(SUM(CASE WHEN status = '${runStatus.key.failed}' THEN 1 ELSE 0 END), 0) AS failed
        FROM agent_runs WHERE task = ? AND COALESCE(queued_at, started_at) >= ? AND ${DISPATCH_ACTOR_SQL} = ?` });
 const projectTaskEntries = [false,true].map(actor => read<readonly unknown[], { c: number }>({
   name: `runs.projectTaskEntries${actor ? 'Actor' : 'All'}`, sql: taskEntriesSql('?','?',actor ? '' : undefined) }));
 const liveTaskAnywhereRead = read<readonly unknown[], { one: number }>({ name: 'runs.liveTaskAnywhereRead', sql: `SELECT 1 AS one FROM agent_runs WHERE ${IN_FLIGHT_RUN_STATUSES} AND task = ? LIMIT 1` });
 const liveTaskRead = read<readonly unknown[], { one: number }>({ name: 'runs.liveTaskRead', sql: `SELECT 1 AS one FROM agent_runs WHERE project_id = ? AND task = ? AND ${IN_FLIGHT_RUN_STATUSES} LIMIT 1` });
 const skippedRunWrite = write<readonly unknown[], { id: string }>({ name: 'runs.skippedRunWrite', sql: `INSERT INTO agent_runs (project_id, id, agent_id, task, status, dry_run, started_at, completed_at, run_context)
-       SELECT ?, ?, ?, ?, 'skipped', 0, ?, ?, ?
+       SELECT ?, ?, ?, ?, '${runStatus.key.skipped}', 0, ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)` });
 
 export function ensureAgentStatement(...args: Parameters<typeof ensureAgentWrite>): PreparedStatement { return prepareBound(args[0], ensureAgentWrite(...args)); }
@@ -476,10 +477,10 @@ const claimDefinitions = Object.fromEntries(budgetVariants.flatMap(budgetKind =>
       `INSERT INTO agent_runs (project_id, id, agent_id, task, status, origin, subject, dispatch_spec, started_at, dispatched_by,
         leased_runner_id,leased_runner_credential_id,lease_expires_at,harness,reasoning_level,model,execution_overrides,
         runner_secret_slot,runner_secret_generation,runner_payer,runner_fallback_reason,runner_fallback_allowed)
-      SELECT ?,?,'myco-agent',?,'running','automatic',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${authority}
+      SELECT ?,?,'myco-agent',?,'${runStatus.key.running}','automatic',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${authority}
       RETURNING project_id AS projectId,id,task,instruction,run_context AS runContext,dry_run AS dryRun` :
       `UPDATE agent_runs
-        SET status = 'running', started_at = ?, dispatched_by = ?, leased_by = NULL, leased_runner_id = ?, leased_runner_credential_id = ?,
+        SET status = '${runStatus.key.running}', started_at = ?, dispatched_by = ?, leased_by = NULL, leased_runner_id = ?, leased_runner_credential_id = ?,
         lease_expires_at=?,harness=?,waited_for=held_by,held_by=NULL,last_renewed_at=NULL,reasoning_level=?,model=?,execution_overrides=?,
         runner_secret_slot=?,runner_secret_generation=?,runner_secret_outcome=NULL,runner_payer=?,runner_fallback_reason=?,runner_fallback_allowed=?,subject=COALESCE(?,subject)
       WHERE project_id=? AND id=? AND ${authority}

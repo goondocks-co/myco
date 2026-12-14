@@ -1,3 +1,4 @@
+import type { grantRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * External Agent grants — the credential class an independently hosted agent
  * presents for project-scoped access.
@@ -80,7 +81,7 @@ interface IssuedGrant {
  * the record is. Not a `Classifier`: the answer is 401 with no wire code, and
  * nothing a member reads carries this value.
  */
-type GrantRefusal = 'revoked' | 'expired';
+type GrantRefusal = typeof grantRefusal.values[number];
 
 const freshKey = (): string => `${GRANT_KEY_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(GRANT_KEY_BYTES)))}`;
 const freshId = (): string => `${GRANT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(GRANT_ID_BYTES)))}`;

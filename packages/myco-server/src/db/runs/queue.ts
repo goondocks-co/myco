@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_CONTEXT_SQL, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ClaimCandidate, QueuedRunRef } from '../../core/runs.js';
@@ -27,7 +28,7 @@ export const taskHoldSql = (hold: string, origin: string) => `CASE WHEN ${origin
 export const queueHeadSeek = (columns: string, task: string, origin: string, eligible = '1'): string => `SELECT ${columns} FROM agent_runs
   WHERE (project_id,id)=(SELECT d.project_id,d.run_id FROM task_due d WHERE d.task=${task} AND d.origin=${origin} AND d.claimable=1 AND (${eligible}) ORDER BY d.queued_at,d.run_id,d.project_id LIMIT 1)`;
 /** While the task queues are still being built, a queued run must not read as no work: the source table answers. */
-const BUILDING_QUEUED = `EXISTS(SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_claimable WHERE r.status='queued')`;
+const BUILDING_QUEUED = `EXISTS(SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_claimable WHERE r.status='${runStatus.key.queued}')`;
 const anyQueued = read<[], { queued: number }>({ name: 'runs.unclaimedQueued', sql:
   `SELECT CASE WHEN ${RUN_ADMISSION_READY_SQL} THEN EXISTS(SELECT 1 FROM task_due WHERE claimable=1) ELSE ${BUILDING_QUEUED} END AS queued` });
 export async function unclaimedQueued(db: RelationalStore): Promise<boolean> {
@@ -51,7 +52,7 @@ export async function queueHeads(db: RelationalStore, excluded: readonly string[
 const candidateBudget = [false, true].map(active => [false, true].map(observed => {
   const predicate = budgetClaimPredicate({ active, estimate: 0, profileJson: '', ...(observed ? { stateKey: '' } : {}) }, 0);
   return read<BindValue[], { id: string }>({ name: `runs.queueBudget${Number(active)}${Number(observed)}`,
-    sql: `SELECT id FROM agent_runs WHERE project_id=? AND id=? AND status='queued' AND ${predicate.sql}` });
+    sql: `SELECT id FROM agent_runs WHERE project_id=? AND id=? AND status='${runStatus.key.queued}' AND ${predicate.sql}` });
 }));
 /** Fixed task heads are checked against the caller's fenced budget inputs, without sweeping the queue. */
 export async function nextClaimable(db: RelationalStore, excluded: readonly string[], budget?: ClaimBudget, now = Date.now(), waiting: readonly string[] = []): Promise<ClaimCandidate | null> {
@@ -73,7 +74,7 @@ const waits = read<[string, string], QueuedWait & { runKey: string }>({ name: 'r
   CASE WHEN ${RUN_ADMISSION_READY_SQL} THEN ${taskHoldSql('h.hold_reason', runOriginSql('r'))} ELSE 'queue_building' END AS reason,
   h.hold_since AS since,COALESCE(r.task,'') AS task,
   CASE WHEN ${RUN_ADMISSION_READY_SQL} THEN (SELECT SUM(t.queued_count) FROM task_runtime t WHERE t.project_id=r.project_id AND t.task=COALESCE(r.task,'')) ELSE NULL END AS taskQueued
-  FROM json_each(?2) keys CROSS JOIN agent_runs r ON r.project_id=?1 AND r.id=keys.value AND r.status='queued'
+  FROM json_each(?2) keys CROSS JOIN agent_runs r ON r.project_id=?1 AND r.id=keys.value AND r.status='${runStatus.key.queued}'
   LEFT JOIN task_runtime h ON h.project_id=r.project_id AND h.task=COALESCE(r.task,'') AND h.origin=${runOriginSql('r')}` });
 /** One Project-scoped statement over all requested canonical run keys. */
 export async function queuedWaits(db: RelationalStore, scope: ReadScope, runKeys: readonly string[]): Promise<Map<string, QueuedWait>> {
@@ -99,7 +100,7 @@ export const RUN_CONTEXT_OBJECT_SQL = `CASE
 
 const queueHolder = write<[holder: string, quoteUsd: number | null, quoteAt: number | null, project: string, run: string, from: string | null]>({ name: 'runs.queueHolder', sql: `UPDATE agent_runs SET held_by=?1,
   run_context=CASE WHEN ?2 IS NULL THEN run_context ELSE json_set(${RUN_CONTEXT_OBJECT_SQL},'$.${BUDGET_QUOTE_USD_KEY}',?2,'$.${BUDGET_QUOTE_AT_KEY}',?3) END
-  WHERE project_id=?4 AND id=?5 AND status='queued' AND (?6 IS NULL OR held_by=?6) AND (?1 NOT IN ('budget','admission_building') OR ${runOriginSql()}='automatic')
+  WHERE project_id=?4 AND id=?5 AND status='${runStatus.key.queued}' AND (?6 IS NULL OR held_by=?6) AND (?1 NOT IN ('budget','admission_building') OR ${runOriginSql()}='automatic')
     AND (held_by IS NOT ?1 OR (?2 IS NOT NULL AND (${contextValue(BUDGET_QUOTE_USD_KEY)} IS NOT ?2 OR ${contextValue(BUDGET_QUOTE_AT_KEY)} IS NOT ?3)))` });
 /** A quote belongs to its run; the current waiting reason belongs to its task head. */
 export async function recordQueueHolder(db: RelationalStore, scope: ReadScope, runId: string, heldBy: string, detail?: { usd: number; at: number } | { from: string }): Promise<void> {
@@ -143,12 +144,12 @@ export interface QueueFailureGuard { heldBy: string | null; queuedAt: number; au
 const deletedTarget = runTargetDeletedSql('agent_runs');
 const failures = [false,true].map(guarded => [false,true].map(automatic => [false,true].map(quoted =>
   write<readonly unknown[], { displaced: string | null }>({ name: `runs.failQueued${guarded ? 'Observed' : 'Identity'}${automatic ? 'Automatic' : 'Manual'}${quoted ? 'Quote' : 'Age'}`,
-    sql: `UPDATE agent_runs SET status=CASE WHEN ${deletedTarget} THEN 'skipped' ELSE 'failed' END,completed_at=?,
+    sql: `UPDATE agent_runs SET status=CASE WHEN ${deletedTarget} THEN '${runStatus.key.skipped}' ELSE '${runStatus.key.failed}' END,completed_at=?,
       error=CASE WHEN NOT ${deletedTarget} THEN ? END,error_code=CASE WHEN NOT ${deletedTarget} THEN ? END,held_by=NULL,
       instruction=CASE WHEN ${deletedTarget} THEN NULL ELSE instruction END,
       run_context=CASE WHEN ${deletedTarget} THEN ${DELETED_RUN_CONTEXT_SQL} ELSE run_context END,
       dispatch_spec=CASE WHEN ${deletedTarget} THEN NULL ELSE dispatch_spec END
-      WHERE project_id=? AND id=? AND status='queued'
+      WHERE project_id=? AND id=? AND status='${runStatus.key.queued}'
       ${guarded ? `AND ${taskHoldSql('held_by', runOriginSql())} IS ? AND queued_at IS ?
         ${automatic ? `AND EXISTS(SELECT 1 FROM schema_meta WHERE key='${BUDGET_ENABLED}') AND ${BUDGET_QUEUE_OPENED_SQL} IS ?` : ''}
         ${quoted ? `AND ${contextValue(BUDGET_QUOTE_USD_KEY)} IS ? AND ${contextValue(BUDGET_QUOTE_USD_KEY)}>${effectiveBudgetSql()}` : ''}` : ''}
@@ -163,7 +164,7 @@ export async function failQueuedRun(db: RelationalStore, scope: ReadScope, runId
 }
 
 const queuedExists = read<[string | null], { one: number }>({ name: 'runs.queuedWorkExists', sql: `SELECT 1 AS one
-  FROM agent_runs r INDEXED BY idx_agent_runs_claimable WHERE r.status='queued'
+  FROM agent_runs r INDEXED BY idx_agent_runs_claimable WHERE r.status='${runStatus.key.queued}'
     AND (?1 IS NULL AND EXISTS(SELECT 1 FROM projects p WHERE p.project_id=r.project_id AND p.archived_at IS NULL) OR r.project_id=?1) LIMIT 1` });
 export async function queuedWorkExists(db: RelationalStore, scope: { projectId: string } | { all: true }): Promise<boolean> {
   const [rows] = await readSet(db, queuedExists.bind('projectId' in scope ? scope.projectId : null));

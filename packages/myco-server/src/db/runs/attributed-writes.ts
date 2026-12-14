@@ -1,8 +1,9 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { attributedStatement, attributedUpdate } from './attribution.js';
 import { renewingLeaseAuthority } from '../runners/lease-authority.js';
 import type { LeaseHolder } from '../../core/worker-lease.js';
 
-const canopyAdmitted = `EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?10 AND id=?11 AND status='running' AND dispatched_by=?12)
+const canopyAdmitted = `EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?10 AND id=?11 AND status='${runStatus.key.running}' AND dispatched_by=?12)
   AND EXISTS(SELECT 1 FROM project_repositories WHERE project_id=?13 AND url=?14 AND branch=?15)
   AND (?16 IS NULL OR EXISTS(SELECT 1 FROM canopy_maps WHERE project_id=?17 AND revision=?18))
   AND NOT EXISTS(SELECT 1 FROM canopy_maps WHERE project_id=?1 AND revision IS NOT ?19)`;

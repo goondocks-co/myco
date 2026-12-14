@@ -1,9 +1,10 @@
+import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * What a recovered store sheds before it serves: pending device decisions and the runner reports the copy carried and,
  * for a fork, the Deployment identity, every live authority and every run still in flight.
  */
 import { orderedRecoveryWrites } from '../table-declarations.js';
-import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { write, type Bound } from '../index.js';
 import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY } from '../meta/write-fence.js';
 
@@ -34,7 +35,7 @@ const revokeAuthorities = orderedRecoveryWrites('forkTenant').map(({ table }) =>
   name: `recovery.revokeCopied${table.split('_').map(word => `${word[0]!.toUpperCase()}${word.slice(1)}`).join('')}`,
   sql: `UPDATE ${table} SET revoked_at = ?1 WHERE revoked_at IS NULL` }));
 const failCopiedRuns = write<[now: number]>({ name: 'recovery.failCopiedRuns', sql:
-  `UPDATE agent_runs SET status = 'failed', completed_at = ?1, error = 'Deployment fork ended the copied run',
+  `UPDATE agent_runs SET status = '${runStatus.key.failed}', completed_at = ?1, error = 'Deployment fork ended the copied run',
       lease_expires_at = NULL, resumable = 0 WHERE ${IN_FLIGHT_RUN_STATUSES}` });
 
 /** A different Deployment has not completed Get started: the source's completion stays with the source. */

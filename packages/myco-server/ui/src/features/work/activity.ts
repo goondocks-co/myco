@@ -251,15 +251,15 @@ export function mycoUnnamed(coverage: Coverage, steps: readonly RunStep[], calls
   return stepsKnown(coverage) && calls.length > 0 && !steps.some((step) => step.kind === 'myco');
 }
 
-/** What a list's coverage says, in sentences; `live` while the run is still going. */
-export function coverageWords(coverage: Coverage, live: boolean, unnamedMyco = false): string[] {
+/** What a list's coverage says, in sentences; `inFlight` while the run is still going. */
+export function coverageWords(coverage: Coverage, inFlight: boolean, unnamedMyco = false): string[] {
   switch (coverage.state) {
     case 'unavailable':
       return [coverage.reason === 'unloaded'
         ? 'The runner’s step log couldn’t be loaded. This list holds only Myco’s own record of the calls it made.'
         : 'Myco kept no step log for this run: it ran before step logs were kept, or where no runner keeps one. This list holds only Myco’s own record of the calls it made.'];
     case 'pending':
-      return [live
+      return [inFlight
         ? 'The runner sends its step log when the run ends. Until then, this list holds only Myco’s own record of the calls it made.'
         : 'The runner’s step log hasn’t arrived; it may still be on its way. Until it does, this list holds only Myco’s own record of the calls it made.'];
     case 'partial':

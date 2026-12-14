@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { REPOSITORY_COMMIT_PATTERN, parseRepositoryCheckoutSpec, KNOWLEDGE_REPOSITORY_TASKS, knowledgeOnlyInstruction, type RepositoryCheckoutSpec, type RepositoryPin, type RepositoryFailure } from '@goondocks/myco-shared/repository';
 import { parseMapSourcePin, type MapSourcePin } from '@goondocks/myco-shared/canopy';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -68,7 +69,7 @@ export async function pinMapRepositoryForRun(
   if (pinned.results.length === 1) return { committed: true };
   if (await workerRunLeaseExpiry(db, scope, run.id, lease.worker, lease.now, run.dispatchedBy) === null) return null;
   const fresh = await getRun(db, scope, run.id);
-  if (fresh === null || fresh.status !== 'running' || fresh.dispatchedBy !== run.dispatchedBy) return null;
+  if (fresh === null || fresh.status !== runStatus.key.running || fresh.dispatchedBy !== run.dispatchedBy) return null;
   return { committed: false, row: fresh };
 }
 
@@ -89,7 +90,7 @@ export async function pinMapSourceForRun(db: RelationalStore, scope: ReadScope, 
 async function pinRunPreparation(db: RelationalStore, scope: ReadScope, run: RunRow, key: 'repository' | 'canopy', value: RepositoryPin | MapSourcePin, lease?: RunLease): Promise<{ committed: true } | { committed: false; row: RunRow } | null> {
   const path = `$.${key}`;
   const authority = lease === undefined
-    ? { sql: "status = 'running' AND dispatched_by = ?", params: [run.dispatchedBy] }
+    ? { sql: `status = '${runStatus.key.running}' AND dispatched_by = ?`, params: [run.dispatchedBy] }
     : renewingLeaseAuthority(lease.worker, lease.now, run.dispatchedBy ?? undefined, true);
   const pin = preparationPin(lease === undefined ? 'Held' : leaseShape(run.dispatchedBy ?? undefined), shape => write<BindValue[], { id: string }>({ name: `runs.pinPreparation${shape}`, sql: `UPDATE agent_runs SET run_context = json_set(COALESCE(run_context, '{}'), ?, json(?))
     WHERE project_id = ? AND id = ? AND ${authority.sql}
@@ -98,7 +99,7 @@ async function pinRunPreparation(db: RelationalStore, scope: ReadScope, run: Run
   if (pinned.results.length === 1) return { committed: true };
   if (lease !== undefined && await workerRunLeaseExpiry(db, scope, run.id, lease.worker, lease.now, run.dispatchedBy ?? undefined) === null) return null;
   const fresh = await getRun(db, scope, run.id);
-  if (fresh === null || fresh.status !== 'running' || fresh.dispatchedBy !== run.dispatchedBy) return null;
+  if (fresh === null || fresh.status !== runStatus.key.running || fresh.dispatchedBy !== run.dispatchedBy) return null;
   return { committed: false, row: fresh };
 }
 

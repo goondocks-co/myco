@@ -1,3 +1,4 @@
+import { liveRun, runProgress, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { GITHUB_ACCESS_FAILURES } from '@goondocks/myco-shared/repository';
 import { RUN_FAILURE_WORDS, interruptionWords, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
 /**
@@ -89,35 +90,35 @@ export interface OutcomeCounts {
 }
 
 export function outcomeHeadline(kind: OutcomeKind, c: OutcomeCounts): string {
-  const running = (c.runs?.running ?? 0) + (c.runs?.claimed ?? 0);
+  const liveCount = liveRun.values.reduce((n, key) => n + (c.runs?.[key] ?? 0), 0);
   const queued = c.runs?.queued ?? 0;
   const completed = c.runs?.completed ?? Math.max(0, c.finished - c.failed);
   const skipped = c.runs?.skipped ?? 0;
   switch (kind) {
     case 'learn':
       if (c.spores > 0) return `Learned ${count(c.spores, 'spore')}${c.sessions > 0 ? ` from ${count(c.sessions, 'session')}` : ''}`;
-      if (running > 0) return 'Learning from recent sessions now';
+      if (liveCount > 0) return 'Learning from recent sessions now';
       if (queued > 0) return 'Waiting to learn from recent sessions';
       if (c.failed > 0 && c.failed === c.finished) return 'Couldn’t learn from recent sessions';
       if (completed > 0) return 'Read new sessions and found nothing new to keep';
       return skipped > 0 ? 'Learning was held off' : 'Learning hasn’t run yet';
     case 'seed':
       if (c.spores > 0) return `Learned ${count(c.spores, 'spore')} from the project’s code`;
-      if (running > 0) return 'Learning from the project’s code now';
+      if (liveCount > 0) return 'Learning from the project’s code now';
       if (queued > 0) return 'Waiting to learn from the project’s code';
       if (c.failed > 0 && c.failed === c.finished) return 'Couldn’t learn from the project’s code';
       if (completed > 0) return 'Read the project’s code and found nothing new to keep';
       return skipped > 0 ? 'Learning from the code was held off' : 'Learning from the code hasn’t run yet';
     case 'title':
       if (c.sessions > 0) return `Titled and summarized ${count(c.sessions, 'session')}`;
-      if (running > 0) return 'Titling sessions now';
+      if (liveCount > 0) return 'Titling sessions now';
       if (queued > 0) return 'Waiting to title sessions';
       if (c.failed > 0 && c.failed === c.finished) return 'Couldn’t title sessions';
       if (completed > 0) return 'Checked for sessions to title; none needed one';
       return skipped > 0 ? 'Titling was held off' : 'Titling hasn’t run yet';
     case 'map':
       if (c.maps > 0) return `Updated the code map ${times(c.maps)}`;
-      if (running > 0) return 'Updating the code map now';
+      if (liveCount > 0) return 'Updating the code map now';
       if (queued > 0) return 'Waiting to update the code map';
       if (c.failed > 0 && c.failed === c.finished) return 'Couldn’t update the code map';
       if (completed > 0) return 'Checked the code map; nothing to change';
@@ -128,7 +129,7 @@ export function outcomeHeadline(kind: OutcomeKind, c: OutcomeCounts): string {
     case 'plan-curation': {
       const copy = ADDITIONAL_WORK_COPY[kind];
       if (c.produced > 0) return copy.output;
-      if (running > 0 || queued > 0) return copy.name;
+      if (liveCount > 0 || queued > 0) return copy.name;
       if (c.failed > 0 && c.failed === c.finished) return copy.failure.charAt(0).toUpperCase() + copy.failure.slice(1);
       if (completed > 0) return 'Checked and changed nothing';
       return copy.name;
@@ -182,20 +183,24 @@ export function shortTime(at: number, now: number): string {
 
 /** A map the Deployment confirmed during source preparation, without a harness run. */
 export function isCarriedMap(kind: OutcomeKind | null, run: Pick<RunFields, 'status' | 'skipReason' | 'skipReasonCode'>): boolean {
-  return kind === 'map' && run.status === 'skipped' && (run.skipReasonCode ?? run.skipReason) === 'input_unchanged';
+  return kind === 'map' && run.status === runStatus.key.skipped && (run.skipReasonCode ?? run.skipReason) === 'input_unchanged';
+}
+
+export function runOpening(run: { status: string; dryRun?: boolean }): string | null {
+  if (run.dryRun && runStatus.has(run.status) && run.status !== runStatus.key.pending) return 'Preview: nothing was changed';
+  return runProgress(run.status);
 }
 
 /** What one run came to, in a few words, for a line in a list. */
 export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'status' | 'skipReason' | 'skipReasonCode' | 'targetSessionId'> & { result?: RunFields['result']; dryRun?: boolean }, outcome: Pick<RunOutcomeCounts, 'spores' | 'sessions' | 'readsRecorded'> & { maps?: number }): string {
-  if (run.dryRun) return 'Preview: nothing was changed';
+  const opening = runOpening(run);
+  if (opening !== null) return opening;
   if (isCarriedMap(kind, run)) return 'The code map was already current';
-  if (run.status === 'skipped') return `Held off: ${skipWords(run.skipReasonCode ?? run.skipReason)}`;
-  if (run.status === 'queued') return 'Waiting to start';
-  if (run.status === 'running' || run.status === 'claimed') return 'Running now';
+  if (run.status === runStatus.key.skipped) return `Held off: ${skipWords(run.skipReasonCode ?? run.skipReason)}`;
   if (run.result === 'failed_with_output') return 'Failed with output kept';
   if (run.result === 'failed') return 'Failed';
   if (run.result === 'unchanged') return 'Checked and changed nothing';
-  const failed = run.status === 'failed';
+  const failed = run.status === runStatus.key.failed;
   switch (kind) {
     case 'learn':
     case 'seed':

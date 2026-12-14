@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { CURATION_DAILY_LIMIT_MAX, curationDailyLimitSql } from '../../core/settings.js';
 import { CURATION_MAX_FAILURES } from '../runs/pull-policy.js';
@@ -15,7 +16,7 @@ const daily = read<[string, string, number], Row>({ name: 'curation.todayDaily',
   (SELECT first_started_at FROM spore_curation_work INDEXED BY idx_curation_first_started WHERE project_id=? AND first_started_at IS NOT NULL AND first_started_at>?
     LIMIT ${CURATION_DAILY_LIMIT_MAX})` });
 const map = read<[string], Row>({ name: 'curation.todayMap', sql: `SELECT COALESCE(queued_at,started_at) AS at FROM agent_runs INDEXED BY idx_agent_runs_entry
-  WHERE project_id=? AND task='${MAP_TASK}' AND status!='skipped' ORDER BY COALESCE(queued_at,started_at) DESC LIMIT 1` });
+  WHERE project_id=? AND task='${MAP_TASK}' AND status!='${runStatus.key.skipped}' ORDER BY COALESCE(queued_at,started_at) DESC LIMIT 1` });
 const disposition = read<[string, string], Row>({ name: 'curation.todayDisposition', sql: 'SELECT decision,reason FROM spore_curation_work INDEXED BY idx_curation_evidence WHERE project_id=? AND run_id=? LIMIT 1' });
 export async function todaySchedules(db: RelationalStore, curating: readonly string[], mapping: readonly string[], now: number) {
   return readSet(db, ...curating.flatMap(id => [due.bind(id), failed.bind(id), daily.bind(id, id, now - BUDGET_WINDOW_MS)]), ...mapping.map(id => map.bind(id)));

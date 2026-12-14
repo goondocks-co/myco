@@ -1,3 +1,4 @@
+import type { revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import { isSystemMember } from './member-kind.js';
 /**
  * Members, as the dashboard administers them.
@@ -129,7 +130,7 @@ export async function memberState(db: RelationalStore, memberId: string): Promis
   return row.revoked_at === null ? 'live' : 'revoked';
 }
 
-type RevokeMemberRefusal = 'absent' | 'already_revoked' | 'last_member' | 'last_admin' | 'active_owner' | 'not_owner' | 'system_member';
+type RevokeMemberRefusal = typeof revokeMemberRefusal.values[number];
 type RevokeMemberResult = { ok: true } | { ok: false; reason: RevokeMemberRefusal };
 
 /**

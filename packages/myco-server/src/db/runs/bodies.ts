@@ -1,3 +1,4 @@
+import { TERMINAL_SQL } from '../run-statuses.js';
 /**
  * Moves large run bodies out of their rows, only after a verified copy.
  *
@@ -80,9 +81,9 @@ const insertRef = write<[project: string, run: string, kind: string, item: numbe
   `INSERT INTO run_bodies (project_id, run_id, body_kind, item_id, key, size, moved_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)` });
 
 const runStillDue = assertion<[project: string, run: string, body: string]>({ name: 'runs.bodyInstructionDue', refusal: SOURCE_CHANGED, when:
-  `EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND status IN ('completed','failed','skipped') AND resumable = 0 AND instruction = ?3)` });
+  `EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND status IN (${TERMINAL_SQL}) AND resumable = 0 AND instruction = ?3)` });
 const clearInstruction = write<[project: string, run: string, body: string], { id: string }>({ name: 'runs.bodyClearInstruction', sql:
-  `UPDATE agent_runs SET instruction = NULL WHERE project_id = ?1 AND id = ?2 AND status IN ('completed','failed','skipped') AND resumable = 0 AND instruction = ?3 RETURNING id` });
+  `UPDATE agent_runs SET instruction = NULL WHERE project_id = ?1 AND id = ?2 AND status IN (${TERMINAL_SQL}) AND resumable = 0 AND instruction = ?3 RETURNING id` });
 type ReportParams = [project: string, run: string, item: number, body: string];
 const reportStillDue = (column: 'details' | 'audit') => assertion<ReportParams>({ name: `runs.body${column === 'details' ? 'Details' : 'Audit'}Due`, refusal: SOURCE_CHANGED, when:
   `EXISTS (SELECT 1 FROM agent_reports WHERE project_id = ?1 AND run_id = ?2 AND id = ?3 AND ${column} = ?4)` });

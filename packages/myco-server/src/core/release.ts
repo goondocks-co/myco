@@ -1,4 +1,5 @@
-import { isTerminalRunStatus, type RunCaller, type RunUpdate } from '../db/runs/lifecycle.js';
+import { terminalRun } from '@goondocks/myco-shared/vocabulary';
+import { type RunCaller, type RunUpdate } from '../db/runs/lifecycle.js';
 import { commitRunChange, runUpdateStatement } from '../db/runs/change.js';
 import type { RunErrorCode } from './reader-codes.js';
 import { emit } from '../telemetry.js';
@@ -33,7 +34,7 @@ export async function commitRunUpdate(env: ServerEnv, scope: ReadScope, runId: s
 ): Promise<number> {
   const statement = runUpdateStatement(scope, runId, update, { errorCode: options.errorCode, context: options.context, caller: options.caller });
   if (statement === null) return 0;
-  const terminal = isTerminalRunStatus(update.status);
+  const terminal = terminalRun(update.status);
   const { changed, following } = await commitRunChange(env.db, statement, terminal ? [
     retireEndedAttemptCredentialWrite(options.now, HARNESS_MEMBER_ID, { tokenId: options.caller.tokenId, projectId: scope.projectId, runId }),
   ] : []);

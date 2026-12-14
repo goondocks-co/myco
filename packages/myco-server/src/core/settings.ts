@@ -1,3 +1,4 @@
+import type { settingsRefusal } from '@goondocks/myco-shared/vocabulary';
 import { completionEndpointRefusal } from './completion/endpoint.js';
 import { COMPLETION_MODEL_CHARS, COMPLETION_BASE_URL_CHARS } from './completion/provider.js';
 import { observedSettingsAssertion } from '../db/meta/settings-observation.js';
@@ -8,7 +9,7 @@ import { persistSettings, readEveryLeaf, readLeafValues, readSettingStates, read
 import { DEFAULT_OFF_CAPABILITIES, enabledCapabilitiesRead, projectWorkEnabled, readCapabilities, readCapabilityOn, readRetiredCapabilities, type EnabledCapability } from '../db/settings/admission.js';
 import type { EmbeddingSwitch } from './embedding/switch-store.js';
 import type { RelationalStore } from './adapters.js';
-import { folderRule, repositoryLabelRefusal, ROOT_KEY_PATTERN } from '@goondocks/myco-shared/member-protocol';
+import { folderRule, repositoryLabelRefusal, PROJECT_ID_PATTERN, ROOT_KEY_PATTERN } from '@goondocks/myco-shared/member-protocol';
 import { INSTRUCTIONS_TEMPLATE_MAX_BYTES, IMPORT_MAX_SESSIONS_MAX, IMPORT_WINDOW_DAYS_MAX } from '../constants.js';
 import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS, isReasoningTier, modelRefusal, effortRefusal, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { TASK_EXECUTION_PROFILES, admissionForTask, isCurationPreview, OUTCOME_TASKS, RETAINED_TASKS, TITLING_TASK, EXTRACTION_TASK } from './task-catalogue.js';
@@ -384,8 +385,6 @@ function embeddingPartViolation(leaf: EmbeddingSelectionLeaf, value: unknown): s
 
 /** A repository key as the member derives one: hex, of a fixed width. */
 export const ROOT_KEY = ROOT_KEY_PATTERN;
-/** A project id as every project carries one. */
-const PROJECT_ID_SHAPE = /^[A-Za-z0-9._-]{1,64}$/;
 
 /** What a root map violates: an object of repository keys, each naming a project or `''`, or null when it holds. */
 function rootMapViolation(spec: { maxItems: number }, value: unknown): string | null {
@@ -394,7 +393,7 @@ function rootMapViolation(spec: { maxItems: number }, value: unknown): string | 
   if (entries.length > spec.maxItems) return `expected at most ${spec.maxItems} repositories`;
   for (const [key, project] of entries) {
     if (!ROOT_KEY.test(key)) return `${key} is not a repository key`;
-    if (typeof project !== 'string' || (project !== '' && !PROJECT_ID_SHAPE.test(project))) return `${key} names no project`;
+    if (typeof project !== 'string' || (project !== '' && !PROJECT_ID_PATTERN.test(project))) return `${key} names no project`;
   }
   return null;
 }
@@ -468,13 +467,13 @@ export const INSTRUCTIONS_TEMPLATE_LEAF = 'instructions.template';
 
 /** Why a settings write did not apply. */
 export type SettingsRefusal =
-  | { reason: 'not_deployment_tier'; leaf: string }
-  | { reason: 'invalid_value'; leaf: string; detail: string; next?: string }
-  | { reason: 'unauthorized'; leaf: string }
-  | { reason: 'retired'; leaf: string }
+  | { reason: typeof settingsRefusal.key.not_deployment_tier; leaf: string }
+  | { reason: typeof settingsRefusal.key.invalid_value; leaf: string; detail: string; next?: string }
+  | { reason: typeof settingsRefusal.key.unauthorized; leaf: string }
+  | { reason: typeof settingsRefusal.key.retired; leaf: string }
   /** Another write changed the leaves this one is judged against before it landed; nothing is written. */
-  | { reason: 'conflict'; leaf: string; actual: number; expected: number; next: string }
-  | { reason: 'unknown_capability'; capability: string };
+  | { reason: typeof settingsRefusal.key.conflict; leaf: string; actual: number; expected: number; next: string }
+  | { reason: typeof settingsRefusal.key.unknown_capability; capability: string };
 
 /** A stored leaf: its value and who last wrote it. */
 export interface LeafRecord {

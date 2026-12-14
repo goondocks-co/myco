@@ -1,3 +1,4 @@
+import { runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * The retained read verbs for a joined project — `search`, `vectors`,
  * `session` and `stats` — answered by the Deployment.
@@ -198,6 +199,14 @@ async function runSession(reader: DeploymentHandle, idOrLatest: string | undefin
 }
 
 interface ProjectActivity { id: string; name: string | null; session_count: number; last_activity_at: number | null; active: boolean }
+const runWords: Record<RunStatus, string> = {
+  pending: 'pending', running: 'running', queued: 'queued', completed: 'completed', failed: 'failed', skipped: 'skipped',
+};
+function runWord(text: string): string {
+  const status = runStatus.decode(text);
+  return typeof status === 'string' ? runWords[status] : status.text;
+}
+
 interface RunRow { task: string | null; status: string; started_at: number | null; queued_at: number | null; completed_at: number | null }
 
 /** A byte count the Deployment measured, or why it could not. */
@@ -288,10 +297,10 @@ async function runStats(reader: DeploymentHandle, out: Out, err: Out): Promise<b
     out('No runs yet');
   } else {
     const last = rows[0];
-    out(`Last run:   ${iso(last.started_at ?? last.queued_at)} ${last.task ?? 'unknown task'} (${last.status})`);
+    out(`Last run:   ${iso(last.started_at ?? last.queued_at)} ${last.task ?? 'unknown task'} (${runWord(last.status)})`);
     const byStatus = new Map<string, number>();
     for (const row of rows) byStatus.set(row.status, (byStatus.get(row.status) ?? 0) + 1);
-    out(`By status:  ${[...byStatus].map(([status, n]) => `${status} ${n}`).join(', ')}`);
+    out(`By status:  ${[...byStatus].map(([status, n]) => `${runWord(status)} ${n}`).join(', ')}`);
   }
   return read.ok || !read.failed;
 }

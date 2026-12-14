@@ -1,3 +1,4 @@
+import { PROJECT_ID_PATTERN } from '@goondocks/myco-shared/member-protocol';
 import { refused } from '../db/index.js';
 import { RUN_SESSION_TOMBSTONED } from '../db/runs/claim.js';
 /**
@@ -36,7 +37,7 @@ import { buildTaskInput } from '../core/task-inputs.js';
 import { badRequest, ok, readJsonObject } from './scope.js';
 
 /** The project identifier admitted by a dispatch request. */
-export const isDispatchProjectId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(value);
+export const isDispatchProjectId = (value: unknown): value is string => typeof value === 'string' && PROJECT_ID_PATTERN.test(value);
 const DAY_MS = 86_400_000;
 
 /**

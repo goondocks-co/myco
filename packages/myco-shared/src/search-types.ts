@@ -1,3 +1,4 @@
+import { defaultSearchPlan } from './member-protocol.js';
 /** The kinds of record a search answers with. A card is one turn of a conversation. */
 export const SEARCH_TYPES = ['session', 'spore', 'plan', 'card'] as const;
 export type SearchType = typeof SEARCH_TYPES[number];
@@ -27,7 +28,7 @@ export const SEARCH_STOPWORDS: readonly string[] = [
   'of', 'on', 'or', 'that', 'the', 'their', 'then', 'there', 'these', 'this', 'to', 'was', 'were', 'will', 'with',
 ];
 
-export const SEARCH_CURRENT_STATUSES = { spore: ['active'], plan: ['active', 'in_progress'] } as const;
+export const SEARCH_CURRENT_STATUSES = { spore: ['active'], plan: defaultSearchPlan.values } as const;
 
 /** Sessions and cards remain browsable regardless of whether their conversation has ended. */
 export const isCurrentSearchStatus = (type: SearchType, status: string): boolean =>

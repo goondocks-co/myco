@@ -1,3 +1,4 @@
+import { TERMINAL_SQL } from '../run-statuses.js';
 import { write, type Bound } from '../index.js';
 
 const RETIRE_OWNED = 'UPDATE member_credentials SET revoked_at = ?1, revoked_by = ?2 WHERE id = ?3 AND member_id = ?2 AND revoked_at IS NULL';
@@ -7,7 +8,7 @@ const retireOwned = write<[now: number, memberId: string, tokenId: string], { id
 });
 const retireEndedAttempt = write<[now: number, memberId: string, tokenId: string, projectId: string, runId: string], { id: string }>({
   name: 'credential.retireEndedAttempt',
-  sql: `${RETIRE_OWNED} AND EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ?4 AND id = ?5 AND dispatched_by = ?3 AND status IN ('completed','failed','skipped')) RETURNING id`,
+  sql: `${RETIRE_OWNED} AND EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ?4 AND id = ?5 AND dispatched_by = ?3 AND status IN (${TERMINAL_SQL})) RETURNING id`,
 });
 
 /** Retires a live credential only when it belongs to `memberId`; its RETURNING row says whether it did. */

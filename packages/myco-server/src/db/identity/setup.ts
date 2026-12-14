@@ -1,3 +1,5 @@
+import { FINISHED_SQL } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { RUN_ID_PREFIX } from '../../constants.js';
 import { SETUP_OUTPUT_EVENT_INDEX, SETUP_OUTPUT_EVENT_WHERE } from '../schema-v712.js';
 import { producedSql } from '../runs/run-output.js';
@@ -85,7 +87,7 @@ function setupStatement(all: boolean) {
     (SELECT COUNT(*) FROM ${claims} WHERE ${claimScope} AND ${liveClaim}) AS signed_in,
     ${all ? `(SELECT COUNT(*) FROM projects p INDEXED BY sqlite_autoindex_projects_1 WHERE p.project_id > '' AND p.archived_at IS NULL)` : '0'} AS projects,
     ${capture} AS live_capture,
-    EXISTS (SELECT 1 FROM agent_runs a INDEXED BY idx_fleet_queue WHERE a.status = 'queued'
+    EXISTS (SELECT 1 FROM agent_runs a INDEXED BY idx_fleet_queue WHERE a.status = '${runStatus.key.queued}'
       AND ${visibleProjectSql('a')}) AS queued,
     EXISTS (SELECT 1 FROM runners WHERE id > '' AND state = 'enabled') AS enabled_runner` });
 }
@@ -93,7 +95,7 @@ const adminSetup = setupStatement(true);
 const memberSetup = setupStatement(false);
 const outputRun = (source: string, key: string, predicate: string) => `EXISTS (
   SELECT 1 FROM ${source} CROSS JOIN agent_runs a ON a.project_id=p.project_id AND a.id=${key}
-  WHERE ${predicate} AND a.status IN ('completed','failed')
+  WHERE ${predicate} AND a.status IN (${FINISHED_SQL})
     AND COALESCE(a.completed_at,a.started_at)<=?1 AND ${producedSql('a')})`;
 const producedRead = read<[number, string, string], { produced: number }>({ name: 'identity.setupProduced', sql: `SELECT EXISTS(
   SELECT 1 FROM projects p WHERE p.archived_at IS NULL AND (

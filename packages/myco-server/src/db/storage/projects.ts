@@ -1,3 +1,4 @@
+import { isProjectId } from '@goondocks/myco-shared/member-protocol';
 import { commit, assertion, read, readSet, refusalCode, refusalDetail, write } from '../index.js';
 import { settingTexts } from '../../core/settings.js';
 import { leafOffChecks } from '../../db/settings/admission.js';
@@ -8,7 +9,6 @@ import { projectRemoteName } from './project-remote-name.js';
 
 export const PROJECT_NAME_MAX = 200;
 const AUTO_CREATE_LEAF = 'capture.auto_create_projects';
-const PROJECT_ID = /^[A-Za-z0-9._-]{1,64}$/;
 export type ProjectCreator = { kind: 'member'; memberId: string } | { kind: 'operator' };
 type ProjectAdmission =
   | { resolved: true; projectId: string; name: string; created: boolean; archived: boolean }
@@ -101,7 +101,7 @@ export async function admitProject(
 ): Promise<ProjectAdmission> {
   const { projectId, now } = request;
   const name = request.name.trim();
-  if (!PROJECT_ID.test(projectId) || projectId === '.' || projectId === '..' || name.length === 0 || name.length > PROJECT_NAME_MAX)
+  if (!isProjectId(projectId) || name.length === 0 || name.length > PROJECT_NAME_MAX)
     return { resolved: false, reason: 'invalid_field' };
   const remote = request.remote == null ? null : projectRemoteName(request.remote);
   const actorId = actor.kind === 'operator' ? null : actor.memberId;

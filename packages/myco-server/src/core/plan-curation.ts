@@ -1,3 +1,4 @@
+import { currentPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Plan curation: a run that resolves the stale live plans of one Project, so that past plans stop crowding the live
  * plans injection serves, and stay findable with their outcome.
@@ -237,7 +238,7 @@ export async function resolveAssignedPlan(db: RelationalStore, scope: ReadScope,
   if (fault !== null) return refuse(fault.actual, fault.repair, plan.key);
   const landed = await writePlanDecision(db, {
     projectId: scope.projectId, planKey: plan.key, revision: plan.revision, runId: run.runId, now, note: offer.note.trim(),
-    status: decision === 'open' ? null : decision === 'completed' ? 'completed' : 'abandoned', supersededBy, evidence: JSON.stringify(evidence),
+    status: decision === 'open' ? null : decision === 'completed' ? planStatus.key.completed : planStatus.key.abandoned, supersededBy, evidence: JSON.stringify(evidence),
   });
   if (!landed) {
     const { next } = await nextCall(db, scope.projectId, run.runId, assignment);
@@ -261,6 +262,6 @@ export async function planCurationCompletedBy(db: RelationalStore, scope: ReadSc
     if (row === undefined) return true;
     if (row.curated_by_run !== run.id) return row.updated_at !== plan.revision;
     const cited = row.outcome_refs === null ? [] : JSON.parse(row.outcome_refs) as string[];
-    return row.status === 'active' || row.status === 'in_progress' || cited.length > 0;
+    return currentPlan(row.status) || cited.length > 0;
   });
 }

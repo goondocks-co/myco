@@ -1,3 +1,5 @@
+import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { RUN_CONTROL_REFUSAL_WORDS } from '@goondocks/myco-shared/run-control';
 import type { RelationalStore, RunResult } from '../../core/adapters.js';
 import { composedStatements } from '../composed-statements.js';
@@ -6,10 +8,9 @@ import type { RunErrorCode } from '../../core/reader-codes.js';
 import { workerLeaseAuthority } from '../runners/lease-authority.js';
 import type { ReadScope } from '../../read/scope.js';
 import { contextValue } from '../run-context.js';
-import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { runCallerGuard } from './claim.js';
 import type { RunLease } from './leases.js';
-import { isTerminalRunStatus, RUN_UPDATE_COLUMNS, type RunCaller, type RunUpdate } from './lifecycle.js';
+import { RUN_UPDATE_COLUMNS, type RunCaller, type RunUpdate } from './lifecycle.js';
 import { RUN_CONTEXT_OBJECT_SQL } from './queue.js';
 import type { RunnerSecretOutcome } from '../settings/runner-secret-health.js';
 
@@ -60,20 +61,20 @@ export interface RunUpdateOptions {
  */
 export function runUpdateStatement(scope: ReadScope, runId: string, update: RunUpdate, options: RunUpdateOptions = {}): Bound<{ id: string }, 'write'> | null {
   const { lease, errorCode = 'run_failed', context, caller } = options;
-  if ('status' in update && !isTerminalRunStatus(update.status)) throw new Error('run updates require a terminal status');
+  if ('status' in update && !terminalRun(update.status)) throw new Error('run updates require a terminal status');
   const columns = RUN_UPDATE_COLUMNS.filter((c) => c in update);
   if (columns.length === 0) return null;
   const guarded = 'status' in update;
-  const guard = guarded ? ` AND ${IN_FLIGHT_RUN_STATUSES} AND (? <> 'completed' OR status = 'running')` : '';
+  const guard = guarded ? ` AND ${IN_FLIGHT_RUN_STATUSES} AND (? <> '${runStatus.key.completed}' OR status = '${runStatus.key.running}')` : '';
   const authority = lease === undefined ? null : workerLeaseAuthority(lease.worker, lease.now, lease.dispatchedBy, true);
   const leaseGuard = authority === null ? '' : ` AND ${authority.sql}`;
   // A terminal transition ends the worker's lease and keeps the worker it
   // named: the row goes on saying which worker credential, and so which
   // machine, ran it. Only a live lease has an expiry, and the sweep reads that.
-  const release = isTerminalRunStatus(update.status) ? ', lease_expires_at = NULL' : '';
+  const release = terminalRun(update.status) ? ', lease_expires_at = NULL' : '';
   const coded = 'error' in update;
   const receipt = contextValue('runControlRefusals');
-  const usesReceipt = caller?.refusalId !== undefined && update.status === 'failed' && update.error != null;
+  const usesReceipt = caller?.refusalId !== undefined && update.status === runStatus.key.failed && update.error != null;
   const issuedCode = !usesReceipt ? '?' : `COALESCE((SELECT json_extract(value, '$.code')
     FROM json_each(CASE WHEN json_valid(${receipt}) THEN ${receipt} ELSE '{}' END)
     WHERE CASE WHEN type = 'object' THEN json_extract(value, '$.tokenId') END = ?

@@ -1,3 +1,4 @@
+import { PROJECT_ID_SEGMENT } from '@goondocks/myco-shared/member-protocol';
 import { NEXT_S8C } from '../db/schema-vNEXT-s8c.js';
 import { isProjectId } from '../db/project-id.js';
 import { BLOB_KEY_GRAMMAR } from '../ingest/kinds.js';
@@ -16,7 +17,7 @@ const BLOBS_SCHEMA = 2;
 const BACKUP_CATALOGUE_SCHEMA = 13;
 const LEGACY_CONTACT_EXPORT_SCHEMA = 772;
 const contactName = /^[0-9a-f]{64}\.json$/;
-const vectorName = new RegExp(`^(?![.]{1,2}/)([A-Za-z0-9._-]{1,64})/${GENERATION_GRAMMAR.source.slice(1)}`);
+const vectorName = new RegExp(`^(?![.]{1,2}/)(${PROJECT_ID_SEGMENT})/${GENERATION_GRAMMAR.source.slice(1)}`);
 export const vectorPageProject = (key: string): string | null =>
   key.startsWith(VECTOR_PAGE_PREFIX) ? vectorName.exec(key.slice(VECTOR_PAGE_PREFIX.length))?.[1] ?? null : null;
 

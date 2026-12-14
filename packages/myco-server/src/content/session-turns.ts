@@ -1,3 +1,4 @@
+import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { heldToolCalls, readTurnMycoActivity } from '../db/documents/turn-statistics.js';
 import type { TurnMycoActivity } from './turn-myco-activity.js';
 import { turnPageRows } from '../db/documents/turn-pages.js';
@@ -213,7 +214,7 @@ function planRows(appearances: readonly Located[], canonical: Awaited<ReturnType
     const content = typeof record.content === 'string' ? record.content : null;
     return {
       planKey, promptId: record.prompt_id, title: typeof record.title === 'string' ? record.title : null,
-      status: String(record.status ?? 'active'), content, blobKey: record.bodies?.content?.digest ?? null,
+      status: String(record.status ?? planStatus.key.active), content, blobKey: record.bodies?.content?.digest ?? null,
       originPath: typeof record.origin_path === 'string' ? record.origin_path : null, progress: progressOf(content),
       updatedBy: null, createdAt: record.created_at, updatedAt: record.created_at, orderedAt: record.created_at, locator: at,
     };

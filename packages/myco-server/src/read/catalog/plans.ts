@@ -1,13 +1,13 @@
+import { PROJECT_ID_PATTERN, pastPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import { PLAN_STATUSES } from '../../ingest/kinds.js';
 import { clampLimit, decodeCursor, encodeCursor, type Page, type ProjectSet, type ReadScope } from '../scope.js';
 import { readPlanPage, readPlanTags, type PlanListRow, type PlanPageKey } from '../../db/plans/browse.js';
 import { planInSession, readPlanDetail, readPlanSummary } from '../../db/plans/detail.js';
 import { planStatusTotals } from '../../db/plans/counts.js';
-import { PAST_PLAN_STATUSES } from '../../db/plans/resolution.js';
 
 /** The statuses an administrative edit may write — the catalogue's; the list filter alone admits 'all'. */
-const plans_WRITABLE_PLAN_STATUSES: ReadonlySet<string> = new Set(PLAN_STATUSES);
+const plans_WRITABLE_PLAN_STATUSES = planStatus;
 
 const plans_PLAN_STATUS_MESSAGE = `status must be one of: ${PLAN_STATUSES.join(', ')}`;
 
@@ -59,7 +59,7 @@ const supersededOf = (row: { superseded_by: string | null; superseded_by_title: 
 
 /** A past plan's resolution; a live plan has none to show, even one curation reviewed and left open. */
 const resolutionOf = (row: { status: string; resolution_note: string | null; resolved_at: number | null; superseded_by: string | null; outcome_refs: string | null }): plans_PlanResolution | null =>
-  !(PAST_PLAN_STATUSES as readonly string[]).includes(row.status) || (row.resolution_note === null && row.resolved_at === null) ? null
+  !pastPlan(row.status) || (row.resolution_note === null && row.resolved_at === null) ? null
     : { note: row.resolution_note, resolvedAt: row.resolved_at, supersededBy: row.superseded_by, evidence: row.outcome_refs === null ? [] : JSON.parse(row.outcome_refs) as string[] };
 
 /** A plan's bounded metadata, including the content revision and source session. */
@@ -160,7 +160,6 @@ async function plans_pageSessionPlans(db: RelationalStore, scope: ReadScope, ses
  * moves to the head, where a fresh first page shows it.
  */
 const ACROSS_CURSOR_PREFIX = 'plans1:';
-const PROJECT_ID = /^[A-Za-z0-9._-]{1,64}$/;
 
 /** The refusal of a cursor the cross-Project plan list did not issue, including one issued before it ordered by Project before plan. */
 const plans_ACROSS_CURSOR_REFUSAL =
@@ -180,7 +179,7 @@ function plans_decodeAcrossCursor(text: string): PlanPageKey | null {
   const updatedAt = Number(body.slice(0, first));
   const projectId = body.slice(first + 1, second);
   const planKey = body.slice(second + 1);
-  return Number.isSafeInteger(updatedAt) && PROJECT_ID.test(projectId) && planKey.length > 0 ? { updatedAt, projectId, planKey } : null;
+  return Number.isSafeInteger(updatedAt) && PROJECT_ID_PATTERN.test(projectId) && planKey.length > 0 ? { updatedAt, projectId, planKey } : null;
 }
 
 /**

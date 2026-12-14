@@ -10,19 +10,17 @@ import { AUTH_SETUP_CODES, type JoinedMemberIdentity } from '@goondocks/myco-sha
 import { describe, expect, it } from 'bun:test';
 import { LINEAGE_REPLAY_GRACE_MS, MAX_BLOB_BYTES, MIN_COMPAT_MEMBER_PROTOCOL, PROTOCOL_HEADER as SERVER_PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import { CLASSIFIERS, UNAVAILABLE } from '@myco-server-worker/telemetry.js';
-import { isProjectId as serverIsProjectId, PROJECT_ID as SERVER_PROJECT_ID } from '@myco-server-worker/pipeline.js';
 import { JOIN_PATH as SERVER_JOIN_PATH } from '@myco-server-worker/constants.js';
 import { ENROLLMENT_KEY_PATTERN as SERVER_ENROLLMENT_KEY_PATTERN } from '@myco-server-worker/auth/enrollment.js';
 import { CHANNELS as SERVER_CHANNELS, ID_GRAMMAR, MAX_PAYLOAD_BYTES, PRODUCER_GRAMMAR } from '@myco-server-worker/ingest/envelope.js';
 import { IMPORT_PLAN_MAX_CANDIDATES as SERVER_PLAN_MAX } from '@myco-server-worker/constants.js';
 import { IMPORT_PLAN_MAX_CANDIDATES as MEMBER_PLAN_MAX } from '@myco/member/import.js';
 import { OUTBOUND_CHANNELS as MEMBER_CHANNELS } from '@myco/member/envelope.js';
-import { KINDS, kindSpec, PLAN_SOURCES as SERVER_PLAN_SOURCES, PLAN_STATUSES as SERVER_PLAN_STATUSES, PROMPT_ORIGINS as SERVER_PROMPT_ORIGINS, TRANSCRIPT_ROLES as SERVER_TRANSCRIPT_ROLES } from '@myco-server-worker/ingest/kinds.js';
-import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE, featuresNamed, MEMBER_KINDS, PLAN_SOURCES, PLAN_STATUSES, PROMPT_ORIGINS, TRANSCRIPT_ROLES } from '@goondocks/myco-shared/member-protocol';
+import { KINDS, kindSpec, PLAN_SOURCES as SERVER_PLAN_SOURCES, PROMPT_ORIGINS as SERVER_PROMPT_ORIGINS, TRANSCRIPT_ROLES as SERVER_TRANSCRIPT_ROLES } from '@myco-server-worker/ingest/kinds.js';
+import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE, featuresNamed, MEMBER_KINDS, PLAN_SOURCES, PROMPT_ORIGINS, TRANSCRIPT_ROLES } from '@goondocks/myco-shared/member-protocol';
 import { CaptureRuleSchema } from '@goondocks/myco-shared/capture-rule-schema';
 import { MEMBER_TOKEN_PATTERN as SERVER_TOKEN_PATTERN } from '@myco-server-worker/auth/tokens.js';
 import { longestDeclaredHookTimeoutMs } from '@myco/member/budget.js';
-import { isProjectId as memberIsProjectId, PROJECT_ID_PATTERN as MEMBER_PROJECT_ID_PATTERN } from '@myco/member/constants.js';
 import {
   ENROLLMENT_KEY_PATTERN, JOIN_PATH,
   MEMBER_CODES, MEMBER_ID_NAMESPACE, MEMBER_INLINE_TEXT_MAX_BYTES, MEMBER_PROTOCOL, MEMBER_TOKEN_PATTERN, PARKED_CODE, PROTOCOL_HEADER, RESLICE_CODES, RETIRED_SERVER_CODES, TRANSCRIPT_SLICE_BYTES,
@@ -201,7 +199,6 @@ describe('member ↔ worker pins', () => {
     // from these lists, so the worker admitting a list of its own would let the
     // two drift apart with no protocol row changing.
     expect(SERVER_PROMPT_ORIGINS).toBe(PROMPT_ORIGINS);
-    expect(SERVER_PLAN_STATUSES).toBe(PLAN_STATUSES);
     expect(SERVER_PLAN_SOURCES).toBe(PLAN_SOURCES);
     expect(SERVER_TRANSCRIPT_ROLES).toBe(TRANSCRIPT_ROLES);
   });
@@ -282,20 +279,6 @@ describe('member ↔ worker pins', () => {
     // the adapter name as well as the version.
     for (const agent of Object.keys(HOOK_CONFIG)) {
       expect({ agent, matches: PRODUCER_GRAMMAR.test(producerIdentifier(agent)) }).toEqual({ agent, matches: true });
-    }
-  });
-
-  it('admits exactly the project ids the server does — no more, since the member decides one before the server ever sees it', () => {
-    // `myco member join` records a Project id and its only server contact is a body-less
-    // health check, so the server never sees the id until the first capture. A member
-    // that admits a superset therefore reports a successful join and is then refused
-    // every request, which the spool reads as terminal: events dropped, rotation dead.
-    expect(MEMBER_PROJECT_ID_PATTERN.source).toBe(SERVER_PROJECT_ID.source);
-    for (const id of ['proj_1', 'a', 'a.b-c_d', 'x'.repeat(64)]) {
-      expect({ id, member: memberIsProjectId(id), server: serverIsProjectId(id) }).toEqual({ id, member: true, server: true });
-    }
-    for (const id of ['', '.', '..', 'x'.repeat(65), 'has space', 'my:proj', 'a/b', 'a\\b']) {
-      expect({ id, member: memberIsProjectId(id), server: serverIsProjectId(id) }).toEqual({ id, member: false, server: false });
     }
   });
 

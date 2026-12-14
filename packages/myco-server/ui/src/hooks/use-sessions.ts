@@ -1,3 +1,4 @@
+import type { PlanStatus } from '@goondocks/myco-shared/member-protocol';
 import type { ReleaseStatus } from './use-release-provenance';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
@@ -159,10 +160,6 @@ export interface SessionPlanRow {
 
 /** The fields a plan card renders. Every plan surface carries these; the session ordering is the session timeline's alone. */
 export type PlanCardRow = Omit<PlanRow, 'orderedAt'>;
-
-/** The statuses a person may set on a plan, in the order the control lists them. */
-export const PLAN_STATUSES = ['active', 'in_progress', 'completed', 'abandoned'] as const;
-export type PlanStatus = (typeof PLAN_STATUSES)[number];
 
 export interface AttachmentRow {
   attachmentId: string;

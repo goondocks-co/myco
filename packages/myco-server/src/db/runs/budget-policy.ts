@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { budgetActivation, BUDGET_ENABLED, type BudgetActivation } from '../meta/budget-activation.js';
 import { BUDGET_WINDOW_MS } from '../../core/budget-policy.js';
@@ -40,7 +41,7 @@ const quotedHold = read<[string, string, number, number, number], { reason: Budg
     WHEN NOT ${RUN_ADMISSION_READY_SQL} THEN 'admission_building'
     WHEN NOT ${spendReadySql('?3')} THEN 'admission_building'
     WHEN ${spentUsdSql('?3')} + ?4 > ${effectiveBudgetSql()} THEN 'budget' END AS reason
-    FROM agent_runs r WHERE r.project_id=?1 AND r.id=?2 AND r.status='queued'`,
+    FROM agent_runs r WHERE r.project_id=?1 AND r.id=?2 AND r.status='${runStatus.key.queued}'`,
 });
 export async function budgetHold(db: RelationalStore, projectId: string, runId: string, estimate: number, now: number): Promise<BudgetHold | null> {
   const active = await budgetActivation(db);

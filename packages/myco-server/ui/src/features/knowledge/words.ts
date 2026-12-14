@@ -1,3 +1,4 @@
+import { planStatus, type PlanStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Knowledge's words: every label the stream, the article, the board and a
  * plan's page show, in the reader's vocabulary. A spore reads by its one line,
@@ -168,11 +169,12 @@ export function sporeAuthor(spore: { author: string | null; authorKind?: 'run' |
 export const IMPORTED_AUTHOR_WORDS = 'Imported from Myco 1.4';
 
 /** The plan statuses in the order the board lays out its columns. */
-export const PLAN_COLUMNS = ['in_progress', 'active', 'completed', 'abandoned'] as const;
-export type PlanStatus = (typeof PLAN_COLUMNS)[number];
+const rank: Record<PlanStatus, number> = { in_progress: 0, active: 1, completed: 2, abandoned: 3 };
+export const PLAN_COLUMNS = [...planStatus.values].sort((a, b) => rank[a] - rank[b]);
+export type { PlanStatus };
 
 /** A plan's status as the reader names it. */
-export const PLAN_STATUS_WORDS: Readonly<Record<string, string>> = {
+export const PLAN_STATUS_WORDS: Readonly<Record<PlanStatus, string>> = {
   in_progress: 'In progress',
   active: 'Open',
   completed: 'Done',
@@ -180,12 +182,13 @@ export const PLAN_STATUS_WORDS: Readonly<Record<string, string>> = {
 };
 
 export function planStatusWord(status: string): string {
-  return PLAN_STATUS_WORDS[status] ?? sporeTypeWord(status);
+  const decoded = planStatus.decode(status);
+  return typeof decoded === 'string' ? PLAN_STATUS_WORDS[decoded] : decoded.text;
 }
 
 /** A plan's state as the reader names it: an abandoned plan a later plan carries on is Superseded. */
 export function planStateWord(plan: { status: string; supersededBy?: { planKey: string } | null }): string {
-  return plan.status === 'abandoned' && plan.supersededBy != null ? 'Superseded' : planStatusWord(plan.status);
+  return plan.status === planStatus.key.abandoned && plan.supersededBy != null ? 'Superseded' : planStatusWord(plan.status);
 }
 
 /** The later plan that replaced this one, by its title. */
@@ -195,7 +198,7 @@ export function supersedingTitle(superseding: { title: string | null }): string 
 
 /** In progress is the one plan state the reader acts on; the rest are quiet. */
 export function planStatusTone(status: string): Tone {
-  return status === 'in_progress' ? 'ok' : 'neutral';
+  return status === planStatus.key.in_progress ? 'ok' : 'neutral';
 }
 
 /** The checked and total items behind a `checked/total` progress, or null for a plan with no task list. */

@@ -1,3 +1,4 @@
+import type { inventoryRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * The inventory a staged export carries: the objects its own bytes name, and the identity of those bytes.
  *
@@ -102,9 +103,7 @@ export const INVENTORY_LIMITS: InventoryLimits = {
 export const CHECKPOINT_STATEMENT_CHARS = 512 * 1024;
 
 /** Why an inventory pass cannot finish. */
-export type InventoryRefusal =
-  | 'object_changed' | 'export_unparsable' | 'inventory_disagrees' | 'inventory_unreadable' | 'export_stalled'
-  | 'inventory_oversize';
+export type InventoryRefusal = typeof inventoryRefusal.values[number];
 
 type InventoryStep =
   | { done: false; progress: InventoryProgress }
