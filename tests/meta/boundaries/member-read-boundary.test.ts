@@ -55,8 +55,8 @@ const FORBIDDEN: readonly string[] = [
  */
 const SHARED_LEGACY_LEAVES: Readonly<Record<string, string>> = {};
 
-/** The packages the read handler may import: the MCP client that calls the served tools. */
-const READ_EXTERNALS: readonly string[] = ['@modelcontextprotocol/client'];
+/** The read handler may import the MCP client for served calls and Zod Mini to decode other server versions. The member already ships this pure decoder, which opens nothing local. */
+const READ_EXTERNALS: readonly string[] = ['@modelcontextprotocol/client', 'zod/mini'];
 
 const isForbidden = (key: string): boolean => FORBIDDEN.some((prefix) => key === prefix || key.startsWith(prefix));
 

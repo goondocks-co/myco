@@ -1,3 +1,4 @@
+import type { RELEASE_CONFIDENCE, RELEASE_STATES } from '@goondocks/myco-shared/search-types';
 import type { ReleaseUnknownReason } from '@goondocks/myco-shared/release-check';
 /**
  * Release classification of one captured commit against a Project's refs.
@@ -22,10 +23,8 @@ import semver from 'semver';
 import type { CompareStatus, GithubFailure, GithubReads } from './github-refs.js';
 import { isCommitSha } from './github-refs.js';
 
-const RELEASE_STATES = ['unreconciled', 'released', 'merged_unreleased', 'not_on_release_line', 'unknown'] as const;
 type ReleaseStateValue = (typeof RELEASE_STATES)[number];
 
-const RELEASE_CONFIDENCE = ['high', 'medium', 'low'] as const;
 type ReleaseConfidence = (typeof RELEASE_CONFIDENCE)[number];
 
 const RELEASE_BASIS_KINDS = [

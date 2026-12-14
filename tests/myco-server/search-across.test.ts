@@ -8,11 +8,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { registerBlob } from './helpers/d1.js';
-import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
-import worker from '@myco-server-worker/index.js';
+import { MEMBER_SUB, OWNER_ENV, ownerGet, seedMemberRoleAccount } from './helpers/owner.js';
 import { MAX_NAMED_PROJECTS } from '@myco-server-worker/read/scope.js';
 import { SEARCH_API_LIMIT, SEARCH_MAX_LIMIT } from '@goondocks/myco-shared/search-types';
-import { searchAcross } from '@myco-server-worker/core/search.js';
+import { searchAcross } from './helpers/search-fixture.js';
 import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 
 const NOW = 1_700_000_000_000;
@@ -39,10 +38,7 @@ function harness() {
     const bytes = new TextEncoder().encode(text);
     await fixture.bucket.put(registerBlob(sqlite, { projectId: project, key, size: bytes.length, tokenId: 't', receivedAt: 1000 }), new Response(bytes).body);
   };
-  const get = async (path: string, sub?: string) => {
-    const res = await worker.fetch(new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), env);
-    return { status: res.status, body: await res.json() as Record<string, any> };
-  };
+  const get = ownerGet(fixture.db, env);
   const hits = async (path: string) => {
     const { status, body } = await get(path);
     expect({ path, status }).toEqual({ path, status: 200 });

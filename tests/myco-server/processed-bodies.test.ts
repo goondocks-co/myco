@@ -8,7 +8,7 @@ import {
 } from '@myco-server-worker/read/catalog/processed.js';
 import { handlePlans } from '@myco-server-worker/mcp/tools/plans.js';
 import { plans_getPlan as getPlan } from '@myco-server-worker/read/catalog/plans.js';
-import { searchDeployment } from '@myco-server-worker/core/search.js';
+import { searchDeployment } from './helpers/search-fixture.js';
 import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 import { pendingSearchBlobs } from '@myco-server-worker/db/search/blob-index.js';
 import { registerBlob, seedCredential } from './helpers/d1.js';

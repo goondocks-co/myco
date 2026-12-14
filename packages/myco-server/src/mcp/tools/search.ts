@@ -1,8 +1,11 @@
-import { SEARCH_TOOL_LIMIT, type SearchOptions } from '@goondocks/myco-shared/search-types';
+import { isRefusal } from '@goondocks/myco-shared/contract';
+import { searchContract } from '@goondocks/myco-shared/search-contract';
+import { SEARCH_REFUSAL_STATUS, SEARCH_TOOL_LIMIT } from '@goondocks/myco-shared/search-types';
+import { toolOperation } from '../operation.js';
 import { searchDeployment } from '../../core/search.js';
-import { SearchRefused } from '../../core/search-query.js';
+import { searchRequest, type SearchRequest } from '../../core/search-query.js';
+import type { ReadScope } from '../../read/scope.js';
 import { failure, scopeOf, type ToolContext } from '../context.js';
-import { ToolError, type ToolInput } from '../validate.js';
 
 /** Who continues a search's later pages: the member, the grant or the run that asked. */
 function readerOf(ctx: ToolContext): string {
@@ -10,20 +13,14 @@ function readerOf(ctx: ToolContext): string {
   return principal.kind === 'member' ? `member:${principal.memberId}` : principal.kind === 'grant' ? `grant:${principal.grantId}` : `run:${principal.runId}`;
 }
 
-export async function handleSearch(input: ToolInput, ctx: ToolContext): Promise<unknown> {
-  const scope = await scopeOf(ctx, input);
-  if (scope === null) return failure('Project not found');
-  const options: SearchOptions = { query: input.query as string, limit: (input.limit as number | undefined) ?? SEARCH_TOOL_LIMIT };
-  for (const key of ['type', 'mode', 'session_id', 'status', 'observation_type', 'release_state', 'release_confidence', 'order', 'agent', 'branch', 'match'] as const) {
-    if (typeof input[key] === 'string') options[key] = input[key];
-  }
-  if (typeof input.cursor === 'string') options.cursor = input.cursor;
-  for (const key of ['since', 'until'] as const) if (typeof input[key] === 'number') options[key] = input[key];
-  try {
-    return await searchDeployment(ctx.env, scope, options, readerOf(ctx), ctx.now);
-  }
-  catch (error) {
-    if (error instanceof SearchRefused) throw new ToolError('invalid_input', `${error.code}: ${error.message}`);
-    throw error;
-  }
-}
+type ToolSearch = { scope: ReadScope; request: SearchRequest };
+
+export const searchToolOperation = toolOperation(searchContract.options, searchContract.answer, SEARCH_REFUSAL_STATUS)(
+  async (input, ctx) => {
+    const scope = await scopeOf(ctx, input);
+    if (scope === null) return failure('Project not found');
+    const request = searchRequest({ ...input, limit: input.limit ?? SEARCH_TOOL_LIMIT });
+    return isRefusal(request) ? request : { input: { scope, request } };
+  },
+  ({ scope, request }: ToolSearch, ctx) => searchDeployment(ctx.env, scope, request, readerOf(ctx), ctx.now),
+);

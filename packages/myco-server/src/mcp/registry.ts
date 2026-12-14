@@ -18,7 +18,7 @@ import { handlePlans, isPlanStatusOnly } from './tools/plans.js';
 import { handleSessions } from './tools/sessions.js';
 import { handleSkills } from './tools/skills.js';
 import { handleSpores } from './tools/spores.js';
-import { handleSearch } from './tools/search.js';
+import { searchToolOperation } from './tools/search.js';
 import { handleOutcomes } from './tools/outcomes.js';
 import type { ToolInput } from './validate.js';
 import type { AuthorizationDeclaration, Action, ResourceKind, SubjectKind } from '../auth/authorization.js';
@@ -50,7 +50,7 @@ const notServed = (tool: ServedTool): Record<string, RegistryEntry> =>
   Object.fromEntries(Object.entries(UNSERVED_OPS[tool] ?? {}).map(([op, by]) => [op, { notServed: by, authorization: toolPolicy('protocol', 'never', ['member']) }]));
 
 export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
-  myco_search: { defaultOp: null, ops: { [NO_OP]: served(handleSearch, 'processed') } },
+  myco_search: { defaultOp: null, ops: { [NO_OP]: served(searchToolOperation, 'processed') } },
   myco_cortex: {
     defaultOp: 'instructions',
     ops: {

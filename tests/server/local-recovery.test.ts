@@ -13,7 +13,7 @@ import { reconcileHubness } from '../../packages/myco-server/src/core/embedding/
 import { calibrationHasWork } from '../../packages/myco-server/src/db/embeddings/calibration.js';
 import { hasEmbeddingWork } from '../../packages/myco-server/src/core/embedding/work.js';
 import { catchUpProjections } from '../../packages/myco-server/src/db/projections/catchup.js';
-import { searchDeployment } from '../../packages/myco-server/src/core/search.js';
+import { searchDeployment } from '../myco-server/helpers/search-fixture.js';
 import type { ServerEnv } from '../../packages/myco-server/src/core/adapters.js';
 import { migrateOnly } from '../../packages/myco-server/src/platform/bun/server-main.js';
 import { storeEnv, turnStatisticsView, viewDifferences } from '../myco-server/helpers/turn-statistics-fixtures.js';

@@ -1,3 +1,4 @@
+import { toolReply } from '../helpers/served-answer.js';
 import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { publishFixture } from './helpers/fixtures.js';
 import { recordServedPrompts } from '@myco-server-worker/db/runs/served.js';
@@ -62,22 +63,25 @@ const rpc = (method: string, params?: any, id: number = 1) => {
 };
 const post = (token: string, body: string, extra: Record<string, string> = {}) => new Request('https://s/mcp', { method: 'POST', headers: memberHeaders(token, extra), body });
 
-async function setup() {
-  const e = sqliteEnv();
-  const now = Date.now();
-  const t1 = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
-  const t2 = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now);
+function memberCalls(e: ReturnType<typeof sqliteEnv>) {
   // A write names its Project, as a well-behaved caller does. A test whose
   // subject IS the tenancy rule passes `project` itself, or none deliberately.
   const named = (name: string, args: Record<string, unknown>): Record<string, unknown> =>
     isServedTool(name) && isWriteOp(name, opOf(name, args)) && args[PROJECT_PIVOT] === undefined
       ? { ...args, [PROJECT_PIVOT]: FIXTURE_PROJECT }
       : args;
-  const call = async (token: string, name: string, args: Record<string, unknown> = {}, extra: Record<string, string> = {}) => {
-    const res = await worker.fetch(post(token, rpc('tools/call', { name, arguments: named(name, args) }), extra), e.env);
-    const body = await res.json() as any;
-    return { status: res.status, body, result: body.result?.structuredContent?.result, error: body.error };
+  return async (token: string, name: string, args: Record<string, unknown> = {}, extra: Record<string, string> = {}) => {
+    const input = named(name, args);
+    return toolReply(await worker.fetch(post(token, rpc('tools/call', { name, arguments: input }), extra), e.env), name, input);
   };
+}
+
+async function setup() {
+  const e = sqliteEnv();
+  const now = Date.now();
+  const t1 = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
+  const t2 = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now);
+  const call = memberCalls(e);
   return { ...e, now, t1, t2, call };
 }
 
@@ -539,16 +543,10 @@ async function grantSetup(opts: Parameters<typeof sqliteEnv>[0] = {}) {
   const now = Date.now();
   const t1 = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
   const grant = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'review bot', 'mem_machine_1', now);
-  const callAs = async (key: string, name: string, args: Record<string, unknown> = {}, headers: Record<string, string> = {}) => {
-    const res = await worker.fetch(grantRequest(key, rpc('tools/call', { name, arguments: args }), { headers }), e.env);
-    const body = await res.json() as any;
-    return { status: res.status, body, result: body.result?.structuredContent?.result, error: body.error };
-  };
-  const memberCall = async (name: string, args: Record<string, unknown> = {}, extra: Record<string, string> = {}) => {
-    const res = await worker.fetch(post(t1.token, rpc('tools/call', { name, arguments: args }), extra), e.env);
-    const body = await res.json() as any;
-    return { status: res.status, body, result: body.result?.structuredContent?.result, error: body.error };
-  };
+  const callAs = async (key: string, name: string, args: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+    toolReply(await worker.fetch(grantRequest(key, rpc('tools/call', { name, arguments: args }), { headers }), e.env), name, args);
+  const memberCall = async (name: string, args: Record<string, unknown> = {}, extra: Record<string, string> = {}) =>
+    toolReply(await worker.fetch(post(t1.token, rpc('tools/call', { name, arguments: args }), extra), e.env), name, args);
   const lastUsed = () => (e.sqlite.query(`SELECT last_used_at FROM external_grants WHERE id = ?`).get(grant.id) as any).last_used_at;
   return { ...e, now, t1, grant, callAs, memberCall, lastUsed };
 }
@@ -756,17 +754,7 @@ async function runSetup(options: Parameters<typeof sqliteEnv>[0] = {}) {
     expect(await recordDispatch(e.db, { projectId }, { id: runId, agentId: 'myco-agent', task, provider: 'anthropic', model: null, runContext, dispatchedBy: credential.tokenId, startedAt: over.startedAt ?? Date.now(), dryRun: over.dryRun })).toBe(true);
     e.sqlite.run(`UPDATE agent_runs SET status = ? WHERE project_id = ? AND id = ?`, [over.status ?? 'running', projectId, runId]);
   };
-  // A write names its Project, as a well-behaved caller does. A test whose
-  // subject IS the tenancy rule passes `project` itself, or none deliberately.
-  const named = (name: string, args: Record<string, unknown>): Record<string, unknown> =>
-    isServedTool(name) && isWriteOp(name, opOf(name, args)) && args[PROJECT_PIVOT] === undefined
-      ? { ...args, [PROJECT_PIVOT]: FIXTURE_PROJECT }
-      : args;
-  const call = async (token: string, name: string, args: Record<string, unknown> = {}, extra: Record<string, string> = {}) => {
-    const res = await worker.fetch(post(token, rpc('tools/call', { name, arguments: named(name, args) }), extra), e.env);
-    const body = await res.json() as any;
-    return { status: res.status, body, result: body.result?.structuredContent?.result, error: body.error };
-  };
+  const call = memberCalls(e);
   const list = async (token: string, extra: Record<string, string> = {}) => {
     const res = await worker.fetch(post(token, rpc('tools/list'), extra), e.env);
     return { status: res.status, body: await res.json() as any };

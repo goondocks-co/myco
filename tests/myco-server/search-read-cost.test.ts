@@ -7,7 +7,8 @@ import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { MAX_NAMED_PROJECTS, type ProjectSet } from '@myco-server-worker/read/scope.js';
-import { searchAcross, searchDeployment, sporesSharingWords } from '@myco-server-worker/core/search.js';
+import { sporesSharingWords } from '@myco-server-worker/core/search.js';
+import { searchAcross, searchDeployment } from './helpers/search-fixture.js';
 import { pendingSearchBlobs, searchBacklog } from '@myco-server-worker/db/search/blob-index.js';
 import { SEARCH_WINDOW, SEARCH_MAX_TERMS, type SearchAnswer, type SearchOptions } from '@goondocks/myco-shared/search-types';
 import { SEARCH_WINDOWS_PER_READER } from '@myco-server-worker/db/search/result-windows.js';
@@ -24,7 +25,7 @@ const NOW = 1_800_000_000_000;
 const ALL: ProjectSet = { all: true };
 const NAMED: ProjectSet = { all: false, projectIds: ['proj_0', 'proj_1'] };
 const envOf = (db: RelationalStore) => ({ db }) as unknown as ServerEnv;
-type Ask = (db: RelationalStore, opts: SearchOptions, reader?: string) => Promise<SearchAnswer | Omit<SearchAnswer, 'hits'>>;
+type Ask = (db: RelationalStore, opts: SearchOptions, reader?: string) => Promise<SearchAnswer>;
 const REACHES: Record<string, Ask> = {
   project: (db, opts, reader = 'member:cost') => searchDeployment(envOf(db), { projectId: 'proj_0' }, opts, reader, NOW),
   all: (db, opts, reader = 'member:cost') => searchAcross(envOf(db), ALL, opts, reader, NOW),
@@ -94,7 +95,7 @@ const cases: CostCase[] = [
   { name: 'first pages and near-matches at reader capacity', run: async (db, at) => {
     const reader = `member:capacity-${at.scale}`;
     for (let i = 0; i < SEARCH_WINDOWS_PER_READER; i += 1) {
-      const first = await REACHES.project!(at.store, { ...SHAPES.spores!, limit: 1 }, reader) as SearchAnswer;
+      const first = await REACHES.project!(at.store, { ...SHAPES.spores!, limit: 1 }, reader);
       await REACHES.project!(at.store, { ...SHAPES.spores!, limit: 1, cursor: first.nextCursor! }, reader);
     }
     at.restart();

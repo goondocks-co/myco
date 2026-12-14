@@ -1,9 +1,12 @@
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
-import { type SearchOptions } from '@goondocks/myco-shared/search-types';
+import { isRefusal } from '@goondocks/myco-shared/contract';
+import { searchContract } from '@goondocks/myco-shared/search-contract';
+import { ownerOperation } from './operation.js';
+import { type SearchOptions, SEARCH_REFUSAL_STATUS } from '@goondocks/myco-shared/search-types';
 import { searchAcross, searchDeployment } from '../core/search.js';
-import { SearchRefused } from '../core/search-query.js';
-import { badRequest, notFound, ok, projectSetParam, resolveProjectScope, resolveProjectSet } from './scope.js';
+import { searchRequest, type SearchRequest } from '../core/search-query.js';
+import { badRequest, notFound, projectSetParam, resolveProjectScope, resolveProjectSet } from './scope.js';
 
 /** The search options a query string names, shared by a Project's search and the search across Projects. */
 function searchOptions(searchParams: URLSearchParams): SearchOptions | Response {
@@ -17,38 +20,31 @@ function searchOptions(searchParams: URLSearchParams): SearchOptions | Response 
   return options;
 }
 
-/**
- * A refused search names its code and the next request to make: 410 `cursor_expired` when the search's later pages
- * expired, 400 otherwise.
- */
-async function answer(search: () => Promise<unknown>): Promise<Response> {
-  try { return ok(await search()); }
-  catch (error) {
-    if (!(error instanceof SearchRefused)) throw error;
-    if (error.code === 'cursor_expired') return Response.json({ error: error.code, reasonCode: error.code, reason: error.message }, { status: 410 });
-    return Response.json({ error: 'bad_request', reasonCode: error.code, reason: error.message }, { status: 400 });
-  }
+function admit<Scope>(scope: Scope, options: SearchOptions, reach: 'project' | 'across') {
+  const request = searchRequest(options, reach);
+  return isRefusal(request) ? request : { scope, request };
 }
 
-export async function handleProjectSearch(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
+async function projectSearchInput(env: ServerEnv, ctx: OwnerContext) {
   const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
   if (scope === null) return notFound();
   const options = searchOptions(ctx.url.searchParams);
-  if (options instanceof Response) return options;
-  return answer(() => searchDeployment(env, scope, options, `member:${ctx.member.id}`, ctx.now));
+  return options instanceof Response ? options : admit(scope, options, 'project');
 }
 
-/**
- * `GET /api/search`: word search across Projects, with a Project's search filters and a repeatable `project=`.
- * Naming none covers every Project that accepts capture; a named id that is not a Project answers 404, and more than
- * a read may name answers 400. Each hit carries its `projectId`.
- */
-export async function handleSearchAcross(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
+async function acrossSearchInput(env: ServerEnv, ctx: OwnerContext) {
   const named = projectSetParam(ctx.url);
   if (named instanceof Response) return named;
   const options = searchOptions(ctx.url.searchParams);
   if (options instanceof Response) return options;
   const set = await resolveProjectSet(env.db, ctx.member, named);
-  if (set === null) return notFound();
-  return answer(() => searchAcross(env, set, options, `member:${ctx.member.id}`, ctx.now));
+  return set === null ? notFound() : admit(set, options, 'across');
 }
+
+function memberSearch<Scope, Result>(search: (env: ServerEnv, scope: Scope, request: SearchRequest, reader: string, now: number) => Promise<Result>) {
+  return (env: ServerEnv, ctx: OwnerContext, input: { scope: Scope; request: SearchRequest }) =>
+    search(env, input.scope, input.request, `member:${ctx.member.id}`, ctx.now);
+}
+
+export const projectSearchOperation = ownerOperation(searchContract.answer, SEARCH_REFUSAL_STATUS)(projectSearchInput, memberSearch(searchDeployment));
+export const acrossSearchOperation = ownerOperation(searchContract.across, SEARCH_REFUSAL_STATUS)(acrossSearchInput, memberSearch(searchAcross));

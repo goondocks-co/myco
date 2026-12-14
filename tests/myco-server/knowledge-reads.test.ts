@@ -6,7 +6,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
  */
 import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
-import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
+import { MEMBER_SUB, OWNER_ENV, ownerGet, seedMemberRoleAccount } from './helpers/owner.js';
 import { memberHeaders } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import worker from '@myco-server-worker/index.js';
@@ -31,10 +31,7 @@ function harness() {
   const spore = (project: string, id: string, opts: { author?: string | null; agentId?: string; status?: string; type?: string; content?: string; line?: string | null; at?: number } = {}) =>
     sqlite.run(`INSERT INTO spores (project_id, id, agent_id, observation_type, status, content, author, agent_line, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [project, id, opts.agentId ?? 'agent_1', opts.type ?? 'gotcha', opts.status ?? 'active', opts.content ?? `body of ${id}`, opts.author ?? null, opts.line ?? null, opts.at ?? NOW]);
-  const get = async (path: string, sub?: string) => {
-    const res = await worker.fetch(new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), env);
-    return { status: res.status, body: await res.json() as Record<string, any> };
-  };
+  const get = ownerGet(fixture.db, env);
   const save = async (body: Record<string, unknown>) => {
     const { token } = await issueMemberToken(fixture.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     const res = await worker.fetch(new Request('https://s/spores/save', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify(body) }), env);

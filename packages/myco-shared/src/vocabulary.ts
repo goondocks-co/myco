@@ -20,7 +20,6 @@ export function runProgress(text: string): string | null {
   return typeof status === 'string' ? progress[status] : status.text;
 }
 
-export const searchRefusal = vocabulary('invalid_query', 'stopwords_only', 'cursor_expired', 'cursor_foreign');
 export const settingsRefusal = vocabulary('not_deployment_tier', 'invalid_value', 'unauthorized', 'retired', 'conflict', 'unknown_capability');
 export const settingsWriteRefusal = vocabulary(...settingsRefusal.values, 'malformed', 'revision_required');
 export const familyRefusal = vocabulary('not_found', 'of_not_in_family', 'invalid_cursor');

@@ -3,10 +3,8 @@
  *
  * `validateInput` refuses any key a definition does not name, so an argument a
  * handler reads without declaring is one no caller can ever pass: the handler's
- * branch is dead and the feature it implements is unreachable. This holds the
- * two halves together by reading the source of every handler the registry
- * serves and asserting every key it reads off `input` is a declared property of
- * its tool.
+ * branch is dead and the feature it implements is unreachable. For typed handlers, every key of the registered input
+ * schema must be declared. For other handlers, check every key read off `input`.
  *
  * Reads are found by the spellings the handlers use — `input.<key>`,
  * `input['<key>']`, `input[<CONSTANT>]`, and `input[<loopVar>]` over an
@@ -22,10 +20,11 @@ import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ZodMiniObject } from 'zod/mini';
 import { PROJECT_PIVOT } from '@myco-server-worker/core/tool-catalogue.js';
 import { TOOL_DEFINITIONS } from '@myco-server-worker/mcp/definitions.js';
 import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
-import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
+import { TOOL_REGISTRY, type RegistryEntry } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
 
 const MCP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'packages', 'myco-server', 'src', 'mcp');
@@ -95,8 +94,8 @@ function handlerModules(registrySource: string): Map<string, string> {
 
 /** Both surfaces, each with the registry that dispatches it and the source that imports its handlers. */
 const SURFACES = [
-  { what: 'served', registry: TOOL_REGISTRY as Record<string, { ops: Record<string, unknown> }>, definitions: TOOL_DEFINITIONS, source: 'registry.ts' },
-  { what: 'run-only', registry: RUN_TOOL_REGISTRY as Record<string, { ops: Record<string, unknown> }>, definitions: RUN_DEFINITIONS, source: 'run-surface.ts' },
+  { what: 'served', registry: TOOL_REGISTRY as Record<string, { ops: Record<string, RegistryEntry> }>, definitions: TOOL_DEFINITIONS, source: 'registry.ts' },
+  { what: 'run-only', registry: RUN_TOOL_REGISTRY as Record<string, { ops: Record<string, RegistryEntry> }>, definitions: RUN_DEFINITIONS, source: 'run-surface.ts' },
 ];
 
 describe('handler arguments', () => {
@@ -115,9 +114,14 @@ describe('handler arguments', () => {
       const declared = new Map<string, Set<string>>(definitions.map((d) => [String(d.name), new Set(Object.keys(d.inputSchema.properties))]));
 
       for (const [tool, entry] of Object.entries(registry)) {
-        const handlers = new Set(Object.values(entry.ops).flatMap((op) => ('handler' in (op as object) ? [(op as { handler: { name: string } }).handler.name] : [])));
+        const handlers = new Set(Object.values(entry.ops).flatMap(op => 'handler' in op ? [op.handler] : []));
         expect({ what, tool, handlers: handlers.size > 0 }).toEqual({ what, tool, handlers: true });
-        for (const handler of handlers) {
+        for (const fn of handlers) {
+          const handler = fn.name;
+          if ('inputSchema' in fn && fn.inputSchema instanceof ZodMiniObject) {
+            expect(Object.keys(fn.inputSchema.shape).filter(key => !declared.get(tool)!.has(key))).toEqual([]);
+            continue;
+          }
           const module = modules.get(handler);
           expect({ what, tool, handler, imported: module !== undefined }).toEqual({ what, tool, handler, imported: true });
           const src = read(module!);

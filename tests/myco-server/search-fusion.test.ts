@@ -1,10 +1,9 @@
 import { expect, it } from 'bun:test';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { vectorId, vectorMatches } from '@myco-server-worker/core/embedding/vectors.js';
-import { searchDeployment } from '@myco-server-worker/core/search.js';
-import { handleSearch } from '@myco-server-worker/mcp/tools/search.js';
+import { searchToolOperation } from '@myco-server-worker/mcp/tools/search.js';
 import { type embedding_EmbeddingSource as EmbeddingSource } from '@myco-server-worker/read/catalog/embedding.js';
-import { searchFixture } from './helpers/search-fixture.js';
+import { searchDeployment, searchFixture } from './helpers/search-fixture.js';
 
 const NOW = 1_800_000_000_000;
 const SCOPE = { projectId: 'search-a' };
@@ -39,11 +38,12 @@ it('combines ranks on both lists, then pages through one-sided hits and conversa
     f.spore('z-meaning', 'Retry queues back up under load');
     f.card('ps', 'turn-1', 'Renewed the outbox lease by hand');
     const env = await byMeaning(f, { 'z-meaning': 0.9, both: 0.8 });
-    const answer = await handleSearch({ query: 'outbox lease', limit: 1 }, {
+    const answer = await searchToolOperation({ query: 'outbox lease', limit: 1 }, {
       env, projectId: SCOPE.projectId, principal: { kind: 'run', runId: 'run-1' }, now: NOW,
-    } as never) as { hits: { id: string }[]; nextCursor: string };
+    } as never);
+    if ('error' in answer) throw new Error(answer.error);
     expect(answer.hits.map(hit => hit.id)).toEqual(['both']);
-    const rest = await searchDeployment(env, SCOPE, { query: 'outbox lease', cursor: answer.nextCursor }, 'run:run-1', NOW);
+    const rest = await searchDeployment(env, SCOPE, { query: 'outbox lease', cursor: answer.nextCursor! }, 'run:run-1', NOW);
     expect(rest.hits.map(hit => hit.id)).toEqual(['z-meaning', 'a-words', 'turn-1']);
   } finally { f.sqlite.close(); }
 });

@@ -1,3 +1,4 @@
+import { searchContract } from '@goondocks/myco-shared/search-contract';
 import { sporeLine } from './spore-line.js';
 import { searchPresentation } from './search-presentation.js';
 import { displayPrompt } from '@goondocks/myco-shared/prompt-text';
@@ -125,11 +126,12 @@ async function releaseOf(db: RelationalStore, docs: readonly HydratedDocument[])
   }
   const wanted = [...groups.values()];
   const answers = await getReleaseStatesAcross(db, wanted);
+  const { state, confidence } = searchContract.release.shape;
   const states = new Map<string, ReleaseAnnotation>();
   wanted.forEach((w, i) => {
     for (const [id, row] of Object.entries(answers[i] ?? {})) {
       states.set(JSON.stringify([w.projectId, w.namespace, id]),
-        { state: row.state, confidence: row.confidence, ref: row.basisRef, checked_at: row.checkedAt, ...(row.propagating ? { propagating: true } : {}) });
+        { state: state.parse(row.state), confidence: confidence.parse(row.confidence), ref: row.basisRef, checked_at: row.checkedAt, ...(row.propagating ? { propagating: true } : {}) });
     }
   });
   return states;

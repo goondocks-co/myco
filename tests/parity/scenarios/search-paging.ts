@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import type { SearchAnswer, SearchResult } from '@goondocks/myco-shared/search-types';
-import { expectPersisted, type ParityScenario, type ParityTarget } from '../harness.ts';
+import { event, mcp as call, owner as read } from '../clients/requests.ts';
+import type { ParityScenario, ParityTarget } from '../harness.ts';
 
 import { cardSession, learningSettings, publishedTurns } from '../clients/capture.ts';
 
@@ -18,29 +19,13 @@ export const searchPaging: ParityScenario = {
     const session = `paging-${stamp}`;
     const elsewhere = `paging-elsewhere-${stamp}`;
     const at = stamp - 3_600_000;
-    const post = async (sessionId: string, kind: string, payload: Record<string, unknown>) => {
-      await expectPersisted(await fetch(`${target.url}/events`, {
-        method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' },
-        body: JSON.stringify({ eventId: crypto.randomUUID(), sessionId, kind, createdAt: at, channel: 'cli', producer: { adapter: 'parity', version: '1' }, payload }),
-      }), kind);
-    };
-    const owner = async (extra: Record<string, string>) => {
-      const res = await fetch(`${target.url}/api/projects/${target.projectId}/search?${new URLSearchParams({ q: word, type: 'card', session_id: session, mode: 'fts', order: 'time', ...extra })}`, { headers: target.ownerHeaders() });
-      return { status: res.status, body: await res.json() as SearchAnswer };
-    };
-    const mcp = async <T,>(args: Record<string, unknown>, name = 'myco_search'): Promise<T> => {
-      const res = await fetch(`${target.url}/mcp`, {
-        method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
-      });
-      const body = await res.json() as { error?: unknown; result: { structuredContent: { result: T } } };
-      expect(body.error).toBeUndefined();
-      return body.result.structuredContent.result;
-    };
+    const owner = (extra: Record<string, string>) => read<SearchAnswer>(target,
+      `/api/projects/${target.projectId}/search?${new URLSearchParams({ q: word, type: 'card', session_id: session, mode: 'fts', order: 'time', ...extra })}`);
+    const mcp = <T,>(args: Record<string, unknown>, name = 'myco_search') => call<T>(target, name, args);
     const cards = async (sessionId: string, keys: string[], text: string) => {
-      await post(sessionId, 'session.start', { agent: 'claude-code', startedAt: at });
-      for (const promptId of keys) await post(sessionId, 'prompt', { promptId, text, origin: 'user' });
-      await post(sessionId, 'session.end', { endedAt: at });
+      await event(target, sessionId, 'session.start', { agent: 'claude-code', startedAt: at }, at);
+      for (const promptId of keys) await event(target, sessionId, 'prompt', { promptId, text, origin: 'user' }, at);
+      await event(target, sessionId, 'session.end', { endedAt: at }, at);
       await publishedTurns(target, sessionId, rows => rows.length === keys.length);
       await cardSession(target, sessionId, text);
     };

@@ -1,3 +1,4 @@
+import { toolReply } from '../helpers/served-answer.js';
 import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { TITLE_MAX_CHARS } from '@myco-server-worker/core/titling-params.js';
 import { MATERIAL_EXCERPT_CHARS, HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
@@ -96,8 +97,7 @@ async function setup() {
   const call = async (token: string, name: string, args: Record<string, unknown> = {}) => {
     if (name === 'myco_spores' && ['save', 'consolidate'].includes(String(args.op))) args = { agent_line: 'When using this fixture, retain its evidence.', ...args };
     const res = await worker.fetch(post(token, rpc('tools/call', { name, arguments: args })), e.env);
-    const body = await res.json() as any;
-    return { status: res.status, result: body.result?.structuredContent?.result, error: body.error };
+    return toolReply(res, name, args);
   };
   const list = async (token: string) => {
     const res = await worker.fetch(post(token, rpc('tools/list')), e.env);

@@ -2,7 +2,7 @@ import { createServer } from '@myco-server-worker/pipeline.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { asOwner, asOwnerPost, OWNER_ENV, ownerCookie, MEMBER_SUB, seedMemberRoleAccount } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { searchDeployment } from '@myco-server-worker/core/search.js';
+import { searchDeployment } from './helpers/search-fixture.js';
 import { expect, test } from 'bun:test';
 import { endLeasedRun, dispatchTask, prepareDispatch, enqueueDispatch } from '@myco-server-worker/core/harness.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';

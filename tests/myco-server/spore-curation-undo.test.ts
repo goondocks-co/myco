@@ -8,7 +8,7 @@ import { readCurationCoverage } from '@myco-server-worker/db/spores/curation-ans
 import { latestSporeResolution } from '@myco-server-worker/db/spores/resolutions.js';
 import { listSupersedingSporeIds,listSupersededSporeIds } from '@myco-server-worker/db/spores/edges.js';
 import { endLeasedRun } from '@myco-server-worker/core/harness.js';
-import { searchDeployment } from '@myco-server-worker/core/search.js';
+import { searchDeployment } from './helpers/search-fixture.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_CURATION_UNDO } from '@myco-server-worker/db/schema-vNEXT-curation-undo.js';
 import { createServer } from '@myco-server-worker/pipeline.js';

@@ -1,5 +1,6 @@
+import { isRefusal } from '@goondocks/myco-shared/contract';
 import {
-  isCurrentSearchStatus, SEARCH_STOPWORDS, SEARCH_WINDOW, SEARCH_WINDOW_TTL_MS, type SearchAcrossAnswer, type SearchAcrossResult, type SearchAnswer, type SearchCoverage, type SearchOptions,
+  isCurrentSearchStatus, SEARCH_STOPWORDS, SEARCH_WINDOW, SEARCH_WINDOW_TTL_MS, type SearchAcrossAnswer, type SearchAcrossResult, type SearchAnswer, type SearchCoverage, type SearchRefusal,
 } from '@goondocks/myco-shared/search-types';
 import { fuseWindow } from './search-fusion.js';
 import type { ServerEnv } from './adapters.js';
@@ -10,7 +11,7 @@ import { pendingSearchBlobs } from '../db/search/blob-index.js';
 import { plansOfDocuments, reachProjects, readWindows, searchIndexReadiness } from '../db/search/documents.js';
 import { heldWindow, storeWindow } from '../db/search/result-windows.js';
 import {
-  decodeCursor, docIdRange, documentKinds, encodeCursor, recordMs, searchBinding, searchRequest, SearchRefused, windowExpression,
+  decodeCursor, docIdRange, documentKinds, encodeCursor, recordMs, searchBinding, searchRequest, refuseSearch, windowExpression,
   type DocumentKind, type SearchCursor, type SearchRequest,
 } from './search-query.js';
 import { entryKey, knowledgeFirst, matchingPlanDocuments, rankWindow, type KindWindow, type RankedEntry, type RankedWindow } from './search-ranking.js';
@@ -28,36 +29,37 @@ export async function resolveSemanticSearch(env: ServerEnv): Promise<SemanticSea
 type SearchReader = string;
 
 /** Both front doors ask for the same ranking. A fused continuation uses its held order and never embeds again. */
-export async function searchDeployment(env: ServerEnv, scope: ReadScope, options: SearchOptions, reader: SearchReader, now = Date.now()): Promise<SearchAnswer> {
-  const request = searchRequest(options);
+export async function searchDeployment(env: ServerEnv, scope: ReadScope, request: SearchRequest, reader: SearchReader, now = Date.now()) {
   const search: WordSearch = { env, projects: [scope.projectId], reach: `project:${scope.projectId}`, request, reader, now,
     coverage: await coverageOf(env, scope.projectId) };
   if (request.mode !== 'fts' && request.order === 'relevance') {
     if (request.types.every(type => type === 'card')) search.fallback = 'no_vectors';
     else if (request.filters.status !== undefined && !isCurrentSearchStatus('plan', request.filters.status)
       && request.types.includes('spore')) search.fallback = 'history';
-    else if (options.match === 'all') search.fallback = 'match_all';
+    else if (request.explicitMatchAll) search.fallback = 'match_all';
     else if (request.cursor === null) {
       const semantic = await resolveSemanticSearch(env);
       if (semantic === null) search.fallback = 'provider_unavailable';
-      else search.meaning = { semantic, query: options.query };
+      else search.meaning = { semantic, query: request.query };
     }
   }
   const answer = await wordSearch(search);
+  if (isRefusal(answer)) return answer;
   const fallback = search.fallback;
   return {
-    ...answer, hits: answer.hits.map(({ projectId: _projectId, ...hit }) => hit), mode: search.fused ? 'semantic' : 'fts',
+    ...answer, hits: answer.hits.map(({ projectId: _projectId, ...hit }) => hit),
+    mode: search.fused ? 'semantic' as const : 'fts' as const,
     provider_unavailable: fallback === 'provider_unavailable', ...(fallback === undefined ? {} : { fallback_reason: fallback }),
   };
 }
 
 /** A search across Projects: every Project accepting capture, or the ones named; always words alone. */
-export async function searchAcross(env: ServerEnv, set: ProjectSet, options: SearchOptions, reader: SearchReader, now = Date.now()): Promise<SearchAcrossAnswer> {
-  const request = searchRequest(options, 'across');
-  if (request.mode === 'semantic') throw new SearchRefused('invalid_query', 'semantic search reads one project; across projects send mode auto or fts');
+export async function searchAcross(env: ServerEnv, set: ProjectSet, request: SearchRequest, reader: SearchReader, now = Date.now()) {
+  if (request.mode === 'semantic') return refuseSearch('invalid_query', 'semantic search reads one project; across projects send mode auto or fts');
   const projects = await reachProjects(env.db, set.all ? null : set.projectIds);
   const answer = await wordSearch({ env, projects, reach: set.all ? 'all' : `named:${[...set.projectIds].sort().join(',')}`, request, reader, now, coverage: await coverageOf(env, set) });
-  return { ...answer, mode: 'fts', provider_unavailable: false };
+  if (isRefusal(answer)) return answer;
+  return { ...answer, mode: 'fts' as const, provider_unavailable: false as const };
 }
 
 async function coverageOf(env: ServerEnv, reach: string | ProjectSet): Promise<SearchCoverage> {
@@ -86,8 +88,9 @@ function emptyMatchNote(request: SearchRequest, answer: WordAnswer): string | un
   return `No record holds all ${searched} searched words. Next call: myco_search with the same query and match: "any", or one subject per search.`;
 }
 
-async function wordSearch(search: WordSearch): Promise<WordAnswer> {
+async function wordSearch(search: WordSearch): Promise<WordAnswer | SearchRefusal> {
   const answer = await wordSearchPage(search);
+  if (isRefusal(answer)) return answer;
   const note = emptyMatchNote(search.request, answer);
   return {
     ...answer, ...(search.request.wordTruncation === undefined ? {} : { wordTruncation: search.request.wordTruncation }),
@@ -95,19 +98,21 @@ async function wordSearch(search: WordSearch): Promise<WordAnswer> {
   };
 }
 
-async function wordSearchPage(search: WordSearch): Promise<WordAnswer> {
+async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRefusal> {
   const { env, projects, request, reader, now, coverage } = search;
   const kinds = documentKinds(request);
   const empty: WordAnswer = { hits: [], coverage, partial: false, asOf: now, nextCursor: null };
   const binding = searchBinding(search.reach, request);
   const cursor = request.cursor === null ? null : decodeCursor(request.cursor, binding);
+  if (cursor && isRefusal(cursor)) return cursor;
   if (kinds.length === 0 || projects.length === 0) return empty;
-  await selectSearchWords(env.db, projects, request, { held: cursor?.q, probe: request.order === 'relevance' && (cursor === null || cursor.o === 'r'), highs: cursor?.o === 'r' ? cursor.f : undefined });
+  const refused = await selectSearchWords(env.db, projects, request, { held: cursor?.q, probe: request.order === 'relevance' && (cursor === null || cursor.o === 'r'), highs: cursor?.o === 'r' ? cursor.f : undefined });
+  if (refused) return refused;
   const quietBefore = await sessionQuietBefore(env, now);
   const walk: Walk = { ...search, binding, input: (scores) => ({ db: env.db, projects, request, scores, quietBefore }) };
   const input = walk.input;
   if (request.order === 'time') return timePage(walk, kinds, cursor?.o === 't' ? cursor : null);
-  if (cursor?.o === 't') throw new SearchRefused('cursor_foreign', 'cursor belongs to a search by time: send it with order=time, or send none for the first page');
+  if (cursor?.o === 't') return refuseSearch('cursor_foreign', 'cursor belongs to a search by time: send it with order=time, or send none for the first page');
   if (cursor === null) {
     const { high } = docIdRange(request.filters);
     const window = await rankWindow(env.db, projects, request, { highs: Object.fromEntries(kinds.map((kind) => [kind, high])) });
@@ -142,11 +147,11 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer> {
     // that finds nothing left in it opens the next older window in the same request.
     return entries.length === 0 ? olderWindow(walk, state) : continueWindow(walk, state, 0, { olderWhenEmpty: true });
   }
-  if (cursor.o !== 'w') throw new SearchRefused('cursor_foreign', 'cursor is not one this search returned: send none for the first page');
+  if (cursor.o !== 'w') return refuseSearch('cursor_foreign', 'cursor is not one this search returned: send none for the first page');
   const held = await heldWindow(env.db, cursor.s, now);
-  const expired = new SearchRefused('cursor_expired', `this search's later pages expired (they last ${SEARCH_WINDOW_TTL_MS / 60_000} minutes after the ranking): request the first page again, with no cursor, to start over`);
-  if (held === null || held.round !== cursor.r) throw expired;
-  if (held.reader !== reader || held.binding !== binding) throw new SearchRefused('cursor_foreign', 'cursor belongs to another reader or search: request the first page again without a cursor');
+  const expired = refuseSearch('cursor_expired', `this search's later pages expired (they last ${SEARCH_WINDOW_TTL_MS / 60_000} minutes after the ranking): request the first page again, with no cursor, to start over`);
+  if (held === null || held.round !== cursor.r) return expired;
+  if (held.reader !== reader || held.binding !== binding) return refuseSearch('cursor_foreign', 'cursor belongs to another reader or search: request the first page again without a cursor');
   walk.fused = search.fused = held.search_id.startsWith('fused-');
   const stored = JSON.parse(held.hits) as [number, number, string[]?][];
   const kindsHeld = JSON.parse(held.kinds) as Partial<Record<DocumentKind, KindWindow>>;
@@ -258,14 +263,21 @@ async function oldestOwners(walk: Walk, kinds: readonly DocumentKind[], ids: rea
   });
 }
 
+class InvalidNearMatchSearch extends Error {
+  constructor(readonly refusal: SearchRefusal) { super(refusal.message); }
+}
+
 /**
  * The active spores of one Project sharing `words`, with common-word candidate admission and no stored first page.
  */
 export async function sporesSharingWords(env: ServerEnv, scope: ReadScope, words: readonly string[], options: { limit: number; window: number; now?: number }): Promise<string[]> {
   const kept = words.filter((word) => !SEARCH_STOPWORDS.includes(word));
   if (kept.length === 0) return [];
-  const request = { ...searchRequest({ query: kept.join(' '), type: 'spore', status: 'active', match: 'any', mode: 'fts', limit: options.limit }), window: options.window };
+  const request = searchRequest({ query: kept.join(' '), type: 'spore', status: 'active', match: 'any', mode: 'fts', limit: options.limit });
+  if (isRefusal(request)) throw new InvalidNearMatchSearch(request);
+  request.window = options.window;
   const answer = await wordSearch({ env, projects: [scope.projectId], reach: `project:${scope.projectId}`, request, reader: 'near-match',
     now: options.now ?? Date.now(), coverage: { state: 'ready', pendingBlobs: 0, horizon: null } });
+  if (isRefusal(answer)) throw new InvalidNearMatchSearch(answer);
   return answer.hits.map((hit) => hit.id);
 }

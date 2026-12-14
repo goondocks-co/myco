@@ -7,7 +7,7 @@ import { EmbeddingRuntime } from '@myco-server-worker/platform/bun/embedding-run
 import { startDeployment } from '@myco-server-worker/platform/bun/server-main.js';
 import { prepareDispatch, dispatchPrepared } from '@myco-server-worker/core/harness.js';
 import { dispatchEmbeddingWork } from '@myco-server-worker/core/embedding/jobs.js';
-import { searchDeployment } from '@myco-server-worker/core/search.js';
+import { searchDeployment } from '../myco-server/helpers/search-fixture.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 
 async function fixture(options: { sourceFrom?: 'socket' | 'proxy'; rejectControl?: boolean; failPersistence?: boolean } = {}) {

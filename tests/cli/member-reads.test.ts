@@ -321,25 +321,27 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
   it('labels sections in search and vectors, shows rank and names a word fallback', async () => {
     const rig = await memberRig();
     join(rig);
-    let fallback = false;
+    const hit = { id: 'guide', type: 'plan', title: 'Operations / Recovery', section: { heading: 'Recovery' }, preview: 'Restart the worker' };
+    const page = { provider_unavailable: false };
+    let result: unknown = { ...page, mode: 'semantic', hits: [hit] };
     const fetchSearch: FetchLike = async (input, init) => {
       const request = new Request(input, init);
       if (request.method !== 'POST' || new URL(request.url).pathname !== '/mcp') return rig.fetch(request);
       const wire: { id: number; method: string } = await request.clone().json();
       if (wire.method !== 'tools/call') return rig.fetch(request);
-      const result = fallback ? { hits: [], mode: 'fts', provider_unavailable: false, fallback_reason: 'empty_semantic' }
-        : { hits: [{ id: 'guide', type: 'plan', title: 'Operations / Recovery', section: { id: 'r', heading: 'Recovery' }, preview: 'Restart the worker' }],
-          mode: 'semantic', provider_unavailable: false };
       return Response.json({ jsonrpc: '2.0', id: wire.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { result } } });
     };
     expect((await read('search', ['architecture'], fetchSearch)).stdout).toContain('Operations / Recovery [guide] Restart the worker');
-    const ranked = await read('vectors', ['architecture'], fetchSearch);
-    expect(ranked.stdout).toMatch(/Rank[\s\S]*1\s+plan\s+Operations \/ Recovery \[guide\]/);
-    fallback = true;
+    expect((await read('vectors', ['architecture'], fetchSearch)).stdout).toMatch(/Rank[\s\S]*1\s+plan\s+Operations \/ Recovery \[guide\]/);
+    result = { ...page, hits: [], mode: 'fts', fallback_reason: 'empty_semantic' };
     const ran = await read('vectors', ['architecture'], fetchSearch);
     expect(ran.ok).toBe(false);
     expect(ran.stderr).toContain('used word search (empty_semantic); use myco search "architecture"');
     expect(ran.stdout).not.toContain('Sim');
+    result = { ...page, mode: 'hybrid', extra: true, hits: [{ ...hit, type: 'passage' }] };
+    expect((await read('search', ['architecture'], fetchSearch)).stdout).toMatch(/Mode: hybrid[\s\S]*\[passage\]/);
+    result = { ...page, mode: 'semantic', hits: [{ ...hit, id: 1 }] };
+    expect((await read('vectors', ['architecture'], fetchSearch)).stderr).toContain(`${SERVER_URL} answered in a form this version does not read at hits.0.id. Update this machine with myco update or the server with myco server update.`);
   });
 
   it('renews a token that lapsed inside its lineage before the read, and answers on the successor', async () => {

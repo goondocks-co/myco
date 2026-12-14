@@ -17,7 +17,10 @@ import { runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
  * Routing and the credential, its renewal included, are the member verbs'
  * shared reader's (`cli/deployment-reader.ts`).
  */
-import type { SearchAnswer, SearchResult } from '@goondocks/myco-shared/search-types';
+import * as z from 'zod/mini';
+import { label } from '@goondocks/myco-shared/contract';
+import { receivedSearch } from '@goondocks/myco-shared/search-contract';
+import type { SearchInput } from '@goondocks/myco-shared/search-types';
 import { CONTENT_SNIPPET_CHARS } from '../constants.js';
 import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
@@ -48,7 +51,7 @@ function answeredFailure(value: unknown): string | null {
 type Out = (line: string) => void;
 
 /** A tool's answer, or null with the failure written to stderr under the verb's name. */
-async function ask(reader: DeploymentHandle, verb: MemberReadVerb, err: Out, tool: string, args: Record<string, unknown>): Promise<unknown | null> {
+async function readTool(reader: DeploymentHandle, verb: MemberReadVerb, err: Out, tool: string, args: Record<string, unknown>) {
   const outcome = await reader.call(tool, args);
   if (!outcome.ok) {
     err(`myco ${verb}: ${reader.serverUrl} did not answer ${tool} (${outcome.error.code}): ${outcome.error.message}`);
@@ -59,39 +62,67 @@ async function ask(reader: DeploymentHandle, verb: MemberReadVerb, err: Out, too
     err(`myco ${verb}: ${reader.serverUrl} answered ${tool} with a failure: ${failed}`);
     return null;
   }
-  return outcome.value;
+  return outcome;
+}
+
+async function ask(...args: Parameters<typeof readTool>) {
+  const result = await readTool(...args);
+  return result === null ? null : result.value;
+}
+
+const page = z.pick(receivedSearch.answer, { mode: true, provider_unavailable: true, fallback_reason: true });
+const section = z.optional(z.pick(receivedSearch.section, { heading: true }));
+const rankedHit = z.extend(z.pick(receivedSearch.hit, { id: true, type: true, title: true }), { section });
+const searchHit = z.extend(rankedHit, { preview: receivedSearch.hit.shape.preview });
+const searchPage = z.extend(page, { hits: z.array(searchHit) });
+const vectorsPage = z.extend(page, { hits: z.array(rankedHit) });
+
+async function askSearch<S extends z.ZodMiniObject>(reader: DeploymentHandle, verb: 'search' | 'vectors', err: Out, input: SearchInput, schema: S) {
+  const result = await readTool(reader, verb, err, 'myco_search', input);
+  if (result === null) return null;
+  const answer = z.safeParse(schema, result.value);
+  if (answer.success) return answer.data;
+  const field = answer.error.issues[0]?.path.join('.') || 'answer';
+  err(`myco ${verb}: ${reader.serverUrl} answered in a form this version does not read at ${field}. Update this machine with myco update or the server with myco server update.`);
+  return null;
 }
 
 const iso = (ms: number | null | undefined): string => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : 'never');
 
 const sourceLine = (reader: DeploymentHandle): string => `Deployment: ${reader.serverUrl}  project: ${reader.projectId}`;
 
-function sectionLabel(hit: SearchResult) {
+function sectionLabel(hit: z.infer<typeof rankedHit>) {
   if (!hit.section) return '';
   const suffix = ` / ${hit.section.heading}`;
   return ` ${hit.title}${hit.title.endsWith(suffix) ? '' : suffix} [${hit.id}]`;
 }
 
 async function runSearch(reader: DeploymentHandle, query: string, out: Out, err: Out): Promise<boolean> {
-  const answer = await ask(reader, 'search', err, 'myco_search', { query, limit: SEARCH_LIMIT }) as SearchAnswer | null;
+  const answer = await askSearch(reader, 'search', err, { query, limit: SEARCH_LIMIT }, searchPage);
   if (answer === null) return false;
   out(`=== Search: "${query}" ===`);
   out(sourceLine(reader));
-  out(`Mode: ${answer.mode}${answer.provider_unavailable ? ' (semantic search unavailable on this Deployment)' : ''}`);
+  const fallback = typeof answer.fallback_reason === 'object' ? ` (${answer.fallback_reason.text})` : '';
+  out(`Mode: ${label(answer.mode)}${fallback}${answer.provider_unavailable ? ' (semantic search unavailable on this Deployment)' : ''}`);
   if (answer.hits.length === 0) out('  (no results)');
-  for (const hit of answer.hits) out(`  [${hit.type}]${sectionLabel(hit)} ${(hit.preview || hit.title || '').slice(0, CONTENT_SNIPPET_CHARS)}`);
+  for (const hit of answer.hits) out(`  [${label(hit.type)}]${sectionLabel(hit)} ${(hit.preview || hit.title || '').slice(0, CONTENT_SNIPPET_CHARS)}`);
   return true;
 }
 
 async function runVectors(reader: DeploymentHandle, query: string, out: Out, err: Out): Promise<boolean> {
-  const answer = await ask(reader, 'vectors', err, 'myco_search', { query, mode: 'semantic', limit: VECTORS_LIMIT }) as SearchAnswer | null;
+  const answer = await askSearch(reader, 'vectors', err, { query, mode: 'semantic', limit: VECTORS_LIMIT }, vectorsPage);
   if (answer === null) return false;
+  if (typeof answer.mode !== 'string') {
+    err(`myco vectors: ${reader.serverUrl} answered in mode ${answer.mode.text}. Run myco update and try again.`);
+    return false;
+  }
   if (answer.provider_unavailable) {
-    err(`myco vectors: semantic search is unavailable on ${reader.serverUrl} — the Deployment has no embedding provider configured`);
+    const reason = typeof answer.fallback_reason === 'object' ? answer.fallback_reason.text : 'the Deployment has no embedding provider configured';
+    err(`myco vectors: semantic search is unavailable on ${reader.serverUrl} — ${reason}`);
     return false;
   }
   if (answer.mode !== 'semantic') {
-    err(`myco vectors: ${reader.serverUrl} used word search (${answer.fallback_reason ?? answer.mode}); use myco search "${query}" for those results`);
+    err(`myco vectors: ${reader.serverUrl} used word search (${label(answer.fallback_reason ?? answer.mode)}); use myco search "${query}" for those results`);
     return false;
   }
   out(`Query: "${query}"`);
@@ -104,7 +135,7 @@ async function runVectors(reader: DeploymentHandle, query: string, out: Out, err
   out('  Rank  Type       ID / Plan section');
   for (const [index, hit] of answer.hits.entries()) {
     const source = hit.section ? sectionLabel(hit).trimStart() : hit.id;
-    out(`  ${String(index + 1).padStart(4)}  ${hit.type.padEnd(9)}  ${source}`);
+    out(`  ${String(index + 1).padStart(4)}  ${label(hit.type).padEnd(9)}  ${source}`);
   }
   return true;
 }

@@ -1,3 +1,4 @@
+import { servedAnswer } from '../helpers/served-answer.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import worker from '@myco-server-worker/entry/cloudflare.js';
@@ -12,7 +13,7 @@ import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { RUN_CLOSE_ARTIFACT_ERROR } from '@myco-server-worker/core/run-postconditions.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
-import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
+import { memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
@@ -59,13 +60,11 @@ async function rig() {
   }
 
   const call = async (token: string, name: string, input: Record<string, unknown>) => {
-    const res = await worker.fetch(new Request(`${ORIGIN}/mcp`, {
-      method: 'POST', headers: memberHeaders(token, { [PROJECT_HEADER]: 'proj_1' }),
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }),
-    }), e.env);
+    const rpc = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } };
+    const res = await worker.fetch(memberPost(token, rpc, '/mcp', { [PROJECT_HEADER]: 'proj_1' }), e.env);
     const body = await res.json() as { result?: { content?: Array<{ text?: string }> }; error?: { message?: string } };
     if (body.error !== undefined) return { failed: body.error.message } as Record<string, unknown>;
-    return JSON.parse(body.result?.content?.[0]?.text ?? '{}') as Record<string, unknown>;
+    return servedAnswer({ name, args: input }, JSON.parse(body.result?.content?.[0]?.text ?? '{}') as Record<string, unknown>);
   };
   const workerToken = await runnerCredential(e.db, 'm1', NOW);
   const principal = runnerWorker(workerToken.tokenId, 'm1');

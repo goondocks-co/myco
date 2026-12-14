@@ -38,7 +38,7 @@ import {
   sessions_projectHoldsSession as projectHoldsSession,
   sessions_sessionHeldByMachine as sessionHeldByMachine,
 } from '../read/catalog/sessions.js';
-import { runAllowlist, type RunAllowlist } from './run-surface.js';
+import { runAllowlist, type RunAllowlist } from './run-allowlist.js';
 import { unknownTool, type ToolInput } from './validate.js';
 
 interface MemberPrincipal {
@@ -88,7 +88,7 @@ export interface ToolContext {
 export type ProtocolContext = ToolContext | (Omit<ToolContext, 'projectId' | 'principal'> & { projectId: null; principal: MemberPrincipal });
 
 /** A domain refusal the tool answers as a result rather than an error, the shape the member-side handlers answer. */
-interface ToolFailure {
+export interface ToolFailure {
   ok: false;
   error: string;
 }
