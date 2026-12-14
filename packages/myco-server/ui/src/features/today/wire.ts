@@ -4,18 +4,7 @@ import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/wo
 import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 
-/** A machine's reported harness wiring on Health. */
-export interface MachineHarnessHealth {
-  id: string;
-  provisioned: true;
-  state: 'ready' | 'held_elsewhere' | 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed';
-  ranAt?: number;
-  hookRepairAt?: number;
-  action?: string;
-  toolsDeployment?: string;
-  machineId: string;
-  machineName: string | null;
-}
+export type { CaptureRow, MachineHarnessHealth } from '../../lib/api';
 
 /**
  * The shapes Today reads off the wire: `/api/work`, `/api/attention`,
@@ -27,7 +16,6 @@ export interface MachineHarnessHealth {
  * runtime modules, which this dashboard's build does not carry, so the shapes
  * are declared here and held to the server's by
  * `tests/myco-server/today-wire.test.ts`, which the tests typecheck compiles.
- * This file imports only shared accounting types, so that check can read it outside the dashboard.
  */
 
 /** What an outcome task produces. */
@@ -213,18 +201,6 @@ export interface ConnectAnswer {
   machineId: string;
   rootKey: string;
   projectId: string | null;
-}
-
-/** One machine and agent: when it last sent anything, and the Project that capture landed in. */
-export interface CaptureRow {
-  machineId: string;
-  /** The machine's name, served to the member it belongs to alone; null to anyone else, and while it has none. */
-  machineName: string | null;
-  /** The member the machine belongs to, served to every viewer; Myco's own runtime is named Myco. */
-  member: { id: string; label: string | null } | null;
-  agent: string | null;
-  lastEventAt: number;
-  projectId: string;
 }
 
 /** The fields Today reads of a session listed across Projects. */

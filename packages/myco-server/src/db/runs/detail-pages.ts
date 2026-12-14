@@ -1,8 +1,21 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import type { RunStepRow } from '../../read/runs.js';
+import type { StepKind, StepOutcome } from '@goondocks/myco-shared/worker-steps';
 import { read, readSet } from '../index.js';
 import { FAILED_CALL_INDEX, FAILED_CALL_SQL } from '../schema-v701.js';
 import { attemptHarnessSql } from './attempt-harness.js';
+
+/** One step a worker observed, metadata only: never file contents or command output. */
+export interface RunStepRow {
+  seq: number;
+  callId: string | null;
+  kind: StepKind;
+  tool: string;
+  target: string | null;
+  outcome: StepOutcome;
+  exitCode: number | null;
+  startedAt: number;
+  endedAt: number | null;
+}
 
 export type ToolCallEventRow = { id: number; tool: string | null; durationMs: number | null; outcome: string | null; payload: string | null; recordedAt: number };
 export interface AttemptRecord {

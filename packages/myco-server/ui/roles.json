@@ -1,0 +1,81 @@
+{
+  "roles": {
+    "design": {
+      "files": [
+        "design/**",
+        "hooks/use-media-query.ts",
+        "providers/appearance.tsx"
+      ],
+      "imports": [
+        "dashboard transport"
+      ],
+      "types": [
+        "composition",
+        "transport",
+        "use cases",
+        "projections",
+        "families",
+        "contracts and pure policy"
+      ]
+    },
+    "dashboard transport": {
+      "files": [
+        "lib/**",
+        "routes/declarations.ts",
+        "routes/nav.ts"
+      ],
+      "imports": [],
+      "types": [
+        "composition",
+        "transport",
+        "use cases",
+        "projections",
+        "families",
+        "contracts and pure policy"
+      ]
+    },
+    "feature": {
+      "files": [
+        "features/**"
+      ],
+      "imports": [
+        "design",
+        "dashboard transport",
+        "application"
+      ],
+      "types": [
+        "composition",
+        "transport",
+        "use cases",
+        "projections",
+        "families",
+        "contracts and pure policy"
+      ]
+    },
+    "application": {
+      "files": [
+        "App.tsx",
+        "components/**",
+        "hooks/**",
+        "main.tsx",
+        "pages/**",
+        "providers/**",
+        "routes/**",
+        "vite-env.d.ts"
+      ],
+      "imports": [
+        "design",
+        "dashboard transport",
+        "feature"
+      ],
+      "types": [
+        "composition",
+        "transport",
+        "use cases",
+        "projections",
+        "families",
+        "contracts and pure policy"
+      ]
+    }
+  }
+}

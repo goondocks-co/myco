@@ -80,9 +80,9 @@ interface AliasTable {
   exact: Record<string, string>;
 }
 
-/** `compilerOptions.paths` from the root tsconfig; targets inside `node_modules` stay externals. */
-function loadAliases(): AliasTable {
-  const tsconfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tsconfig.json'), 'utf-8')) as {
+/** `compilerOptions.paths` from a tsconfig; targets inside `node_modules` stay externals. */
+function loadAliases(root = REPO_ROOT): AliasTable {
+  const tsconfig = JSON.parse(fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf-8')) as {
     compilerOptions?: { paths?: Record<string, string[]> };
   };
   const table: AliasTable = { prefixes: {}, exact: {} };
@@ -91,10 +91,10 @@ function loadAliases(): AliasTable {
     if (targets.length === 0) continue;
     if (key.endsWith('/*')) {
       if (!targets[0].endsWith('/*')) continue;
-      table.prefixes[key.slice(0, -1)] = path.resolve(REPO_ROOT, targets[0].slice(0, -1));
+      table.prefixes[key.slice(0, -1)] = path.resolve(root, targets[0].slice(0, -1));
       continue;
     }
-    const target = path.resolve(REPO_ROOT, targets[0]);
+    const target = path.resolve(root, targets[0]);
     if (target.includes(nodeModulesSegment)) continue;
     table.exact[key] = target;
   }
@@ -103,6 +103,13 @@ function loadAliases(): AliasTable {
 
 const ALIASES = loadAliases();
 
+/** Package paths override the repository mappings for imports inside that package. */
+export function packageAliases(root: string): AliasTable {
+  if (!fs.existsSync(path.join(root, 'tsconfig.json'))) return ALIASES;
+  const local = loadAliases(root);
+  return { exact: { ...ALIASES.exact, ...local.exact }, prefixes: { ...ALIASES.prefixes, ...local.prefixes } };
+}
+
 type Resolved =
   | { kind: 'builtin'; specifier: string }
   | { kind: 'external'; specifier: string }
@@ -110,23 +117,24 @@ type Resolved =
 
 /** Map a `.js`-suffixed (or bare) specifier to the TypeScript file on disk. */
 function resolveFile(base: string): string | null {
-  for (const candidate of [
-    base, base.replace(/\.js$/, '.ts'), base.replace(/\.js$/, '.tsx'), `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts'),
-  ]) {
+  for (const candidate of new Set([
+    base, base.replace(/\.js$/, '.ts'), base.replace(/\.js$/, '.tsx'),
+    base.replace(/\.mjs$/, '.mts'), base.replace(/\.cjs$/, '.cts'), `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts'), path.join(base, 'index.tsx'),
+  ])) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
   }
   return null;
 }
 
-function resolveSpecifier(fromFile: string, specifier: string): Resolved {
+export function resolveSpecifier(fromFile: string, specifier: string, aliases = ALIASES): Resolved {
   if (specifier.startsWith('node:') || specifier.startsWith('bun:')) return { kind: 'builtin', specifier };
-  const exact = ALIASES.exact[specifier];
+  const exact = aliases.exact[specifier];
   if (exact !== undefined) {
     const file = resolveFile(exact);
     if (file === null) throw new Error(`${path.relative(REPO_ROOT, fromFile)}: unresolvable alias import ${specifier}`);
     return { kind: 'module', file };
   }
-  for (const [prefix, dir] of Object.entries(ALIASES.prefixes)) {
+  for (const [prefix, dir] of Object.entries(aliases.prefixes).sort(([a], [b]) => b.length - a.length)) {
     if (!specifier.startsWith(prefix)) continue;
     const file = resolveFile(path.join(dir, specifier.slice(prefix.length)));
     if (file === null) throw new Error(`${path.relative(REPO_ROOT, fromFile)}: unresolvable alias import ${specifier}`);
@@ -200,13 +208,13 @@ export interface Closure {
 /** Repo-relative, forward-slashed key of a module. */
 export const moduleKey = (file: string): string => path.relative(REPO_ROOT, file).split(path.sep).join('/');
 
-/** Every `.ts`/`.tsx` file under a directory, repo-absolute. */
-export function filesUnder(dir: string): string[] {
+/** Source files under a directory, repo-absolute. */
+export function filesUnder(dir: string, extension = /\.tsx?$/): string[] {
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...filesUnder(full));
-    else if (/\.tsx?$/.test(entry.name)) out.push(full);
+    if (entry.isDirectory()) out.push(...filesUnder(full, extension));
+    else if (extension.test(entry.name)) out.push(full);
   }
   return out.sort();
 }

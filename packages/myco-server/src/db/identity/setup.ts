@@ -10,7 +10,7 @@ import { credentialLive } from '../liveness.js';
 import { applyFleetSignInAvailability } from '../runs/fleet.js';
 import { readWorkerFleet } from '../../core/worker-contacts.js';
 import { harnessKeyState } from '../../core/secrets.js';
-import type { MachineScope } from '../../read/machines.js';
+import type { MachineScope } from '../../read/scope.js';
 import { visibleProjectSql } from '../storage/visible-projects.js';
 
 const SETUP_CAPTURE_CANDIDATES_PER_HARNESS = 8;

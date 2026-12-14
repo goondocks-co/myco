@@ -1,7 +1,31 @@
 import type { BudgetStatus } from '@goondocks/myco-shared/budget-status';
 import type { FleetQueue, RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
-import type { CaptureRow, MachineHarnessHealth } from '../features/today/wire';
 import { AUTOMATIC_HEADER, PRESENCE_PATH } from '@goondocks/myco-shared/live-marks';
+
+/** A machine's reported harness wiring on Health. */
+export interface MachineHarnessHealth {
+  id: string;
+  provisioned: true;
+  state: 'ready' | 'held_elsewhere' | 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed';
+  ranAt?: number;
+  hookRepairAt?: number;
+  action?: string;
+  toolsDeployment?: string;
+  machineId: string;
+  machineName: string | null;
+}
+
+/** One machine and agent: when it last sent anything, and the Project that capture landed in. */
+export interface CaptureRow {
+  machineId: string;
+  /** The machine's name, served to the member it belongs to alone; null to anyone else, and while it has none. */
+  machineName: string | null;
+  /** The member the machine belongs to, served to every viewer; Myco's own runtime is named Myco. */
+  member: { id: string; label: string | null } | null;
+  agent: string | null;
+  lastEventAt: number;
+  projectId: string;
+}
 
 /**
  * A refusal or failure answered by the server, carrying the status, the

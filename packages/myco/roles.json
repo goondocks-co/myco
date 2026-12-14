@@ -1,0 +1,126 @@
+{
+  "roles": {
+    "hook adapters": {
+      "files": [
+        "hooks/**"
+      ],
+      "imports": [
+        "member policies and delivery",
+        "identity and paths",
+        "platform"
+      ]
+    },
+    "member policies and delivery": {
+      "files": [
+        "hooks/capture-rules.ts",
+        "hooks/hook-config.generated.ts",
+        "hooks/input.ts",
+        "hooks/normalize.ts",
+        "hooks/read-stdin.ts",
+        "hooks/response.ts",
+        "hooks/symbiont-flag.ts",
+        "hooks/transcript-meta.ts",
+        "hooks/turn-rows.ts",
+        "mcp/**",
+        "member/**",
+        "plans/**",
+        "plugins/**",
+        "project-root.ts",
+        "symbionts/adapter.ts",
+        "symbionts/manifest-schema.ts",
+        "symbionts/parsers/**",
+        "symbionts/registry.ts",
+        "symbionts/transcript-attribution.ts",
+        "symbionts/transcript-discovery.ts"
+      ],
+      "imports": [
+        "identity and paths",
+        "platform"
+      ]
+    },
+    "identity and paths": {
+      "files": [
+        "constants.ts",
+        "constants/**",
+        "machine-id.ts",
+        "paths/**"
+      ],
+      "imports": []
+    },
+    "CLI adapters": {
+      "files": [
+        "cli.ts",
+        "cli/**",
+        "entries/**"
+      ],
+      "imports": [
+        "hook adapters",
+        "member policies and delivery",
+        "identity and paths",
+        "operations",
+        "runner",
+        "operator",
+        "platform"
+      ]
+    },
+    "operations": {
+      "files": [
+        "install/**",
+        "setup/**",
+        "skills/**",
+        "symbionts/**",
+        "upgrade/**"
+      ],
+      "imports": [
+        "member policies and delivery",
+        "identity and paths",
+        "runner",
+        "operator",
+        "platform"
+      ]
+    },
+    "runner": {
+      "files": [
+        "runner/**"
+      ],
+      "imports": [
+        "member policies and delivery",
+        "identity and paths",
+        "operations",
+        "platform"
+      ]
+    },
+    "operator": {
+      "files": [
+        "server-ui-assets.generated.ts",
+        "server/**",
+        "worker-bundle.generated.ts"
+      ],
+      "imports": [
+        "member policies and delivery",
+        "identity and paths",
+        "platform",
+        "composition",
+        "transport",
+        "use cases",
+        "projections",
+        "families",
+        "contracts and pure policy"
+      ]
+    },
+    "platform": {
+      "files": [
+        "install/marker-reader.ts",
+        "paths/service-units.ts",
+        "paths/service.ts",
+        "runtime/**",
+        "server/service.ts",
+        "utils/**",
+        "version.ts"
+      ],
+      "imports": [
+        "identity and paths"
+      ]
+    }
+  }
+}

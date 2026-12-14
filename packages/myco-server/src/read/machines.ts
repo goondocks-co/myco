@@ -1,7 +1,7 @@
 /** Canonical machine summaries and activity, scoped to claims owned by the viewer. */
 import type { RelationalStore } from '../core/adapters.js';
 import { captureRecencyWindow } from './capture.js';
-import { clampLimit, decodeCursor, encodeCursor, page, type Page } from './scope.js';
+import { clampLimit, decodeCursor, encodeCursor, page, type MachineScope, type Page } from './scope.js';
 import type { ActivityRow } from './credentials.js';
 import { claimedMachineIds, claimOf, claimPage, machineClaimed, machineCredentialFacts, machineEvents, type ClaimRow } from '../db/runners/machines.js';
 import { machineHeadPage } from '../db/runners/heads.js';
@@ -33,7 +33,7 @@ export interface MachineRow {
 /** `building` while the machine heads are being seeded: capture times may still be incomplete. */
 export type MachineFacts = 'ready' | 'building';
 
-export type MachineScope = { all: true } | { all: false; memberId: string };
+export type { MachineScope };
 
 /** A claim is paged by immutable claim time and id; credential history never drives the page. */
 export async function listMachines(

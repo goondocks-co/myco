@@ -9,7 +9,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { clampLimit, decodeCursor, keysetPage, MAX_PAGE, page, type Page, type ReadScope } from './scope.js';
 import { runDetailRow, runIsVisible, runListRows, type RunListOrder } from '../db/runs/history.js';
 import { readSet } from '../db/index.js';
-import { attemptStepRows, canopyMapRecord, latestRunAttempts, runAttemptRecord, runCallEvents, runFailedCallEvents, type AttemptRecord } from '../db/runs/detail-pages.js';
+import { attemptStepRows, canopyMapRecord, latestRunAttempts, runAttemptRecord, runCallEvents, runFailedCallEvents, type AttemptRecord, type RunStepRow } from '../db/runs/detail-pages.js';
 import { queuedWaits, type QueuedWait } from '../db/runs/queue.js';
 import { getRun, isTerminalRunStatus } from '../db/runs/lifecycle.js';
 import { RUN_CALL_FAILED, RUN_TOOL_EVENT, RUN_WRITE_EVENT, type RunCallFailure, type RunCallResult } from '../db/runs/evidence.js';
@@ -24,7 +24,7 @@ import { servedPromptCount } from '../db/runs/served-prompts.js';
 import { type RunResult } from '../db/runs/run-output.js';
 import { MAP_WRITE_TOOL } from '../core/tool-catalogue.js';
 import { redactSecrets } from '@goondocks/myco-shared/redact-secrets';
-import type { StepKind, StepOutcome, UnrecognizedCount } from '@goondocks/myco-shared/worker-steps';
+import type { UnrecognizedCount } from '@goondocks/myco-shared/worker-steps';
 
 /** The most calls one page of a run's detail lists. */
 const MAX_TOOL_CALLS = 200;
@@ -188,18 +188,7 @@ export interface RunAttemptRow {
   harness: string | null;
 }
 
-/** One step a worker observed, metadata only: never file contents or command output. */
-export interface RunStepRow {
-  seq: number;
-  callId: string | null;
-  kind: StepKind;
-  tool: string;
-  target: string | null;
-  outcome: StepOutcome;
-  exitCode: number | null;
-  startedAt: number;
-  endedAt: number | null;
-}
+export type { RunStepRow };
 
 /** One page of an attempt's step log, in step order. */
 export interface RunStepPage {
