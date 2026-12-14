@@ -1014,7 +1014,7 @@
   },
   "parity": {
     "session activity: request clocks distinguish live work from late capture while older members retain receipt-time liveness": 2000,
-    "OpenTelemetry: ingest-only key, immutable retry, standard lineage, revocation": 6000,
+    "OpenTelemetry: ingest-only key, immutable retry, reports as detail, revocation": 6000,
     "github app: sign-in beside the App, and admin-only setup status": 500,
     "1.4 vault import: a vault-sourced session takes no transcript, the probe, a title-only end, a replayed resolution": 7000,
     "Codex recording: custom call and array result through segment upload and wake": 7000,
@@ -1086,7 +1086,7 @@
     "session documents: a wake publishes a transcript and spilled tool input readable through its turns": 8000,
     "session end: a person ends an open session, a newer live turn reopens it, an older end after that is left unapplied": 5000,
     "plan retirement: hides activity and withholds totals until cleanup": 15000,
-    "session lineage: launch and continuation parents, unresolved parents, ordered child pages": 15000,
+    "session family: page and tool read one family, reports decide nothing, a lead outside the Project is one marker": 15000,
     "session turns: capture keyed to prompts, turns read, turn body, tool calls on their own, rail summaries and filters": 17000,
     "sessions and titling: capture, the unbound-runtime fallback, label, MCP, an owner's ask": 18000,
     "setup progress: scoped observations and bounded D1 reads": 30000,

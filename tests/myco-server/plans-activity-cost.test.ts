@@ -9,7 +9,7 @@ import {
   plans_planTotals as planTotals,
 } from '@myco-server-worker/read/catalog/plans.js';
 import { activity_activityFeed as activityFeed } from '@myco-server-worker/read/catalog/activity.js';
-import { session_activity_sessionEdges as sessionEdges } from '@myco-server-worker/read/catalog/session-activity.js';
+import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import { acceptSessionDeletion, advanceSessionDeletions } from '@myco-server-worker/db/sessions/deletion.js';
 import { sessions_listSessions as listSessions } from '@myco-server-worker/read/catalog/sessions.js';
 import { encodeCursor } from '@myco-server-worker/read/scope.js';
@@ -100,12 +100,12 @@ const CASES: CostCase[] = [
       }
     }
   } },
-  { name: "a session's related sessions: every kind, one kind, and a later page", run: async (db) => {
-    const all = await sessionEdges(db, A, 'target', { limit: 3 });
-    expect(all.map(row => row.id)).toEqual(['continued_by:cont-2', 'continued_by:cont-1', 'child:child-2', 'child:child-1']);
-    for (const type of ['child_session', 'continuation'] as const) expect((await sessionEdges(db, A, 'target', { type })).length).toBeGreaterThan(0);
-    const last = all[2]!;
-    expect((await sessionEdges(db, A, 'target', { limit: 3, cursor: encodeCursor(last.at, last.id) })).map(row => row.id).slice(0, 2)).toEqual(['child:child-1', 'continues:root']);
+  { name: "a session's family: the chain above it, a page of its children, and a later page", run: async (db) => {
+    const first = await sessionFamily(db, A, 'target', { limit: 3, quietBefore: null }) as SessionFamily;
+    expect([first.chain.map(step => [step.relation, step.session.sessionId]), first.children.length, first.cursor !== null]).toEqual([[['continues', 'root']], 3, true]);
+    const later = await sessionFamily(db, A, 'target', { limit: 3, cursor: first.cursor!, quietBefore: null }) as SessionFamily;
+    expect(later.children.map(child => child.session.sessionId).filter(id => first.children.some(seen => seen.session.sessionId === id))).toEqual([]);
+    expect(later.children.length).toBe(3);
   } },
   { name: 'session list occurrence order, first and later pages', run: async db => {
     await twoPages(cursor => listSessions(db, A, { limit: PAGE, ...(cursor === undefined ? {} : { cursor }) }));

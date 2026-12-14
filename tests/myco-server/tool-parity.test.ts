@@ -145,7 +145,8 @@ describe('tool parity', () => {
       if (server.name === 'myco_sessions') {
         if (current.cortex !== undefined && frozen.cortex !== undefined) current.cortex.guidance = frozen.cortex.guidance;
         for (const changed of ['id', 'branch']) (current.inputSchema.properties as Record<string, unknown>)[changed] = (frozen.inputSchema.properties as Record<string, unknown>)[changed];
-        for (const added of ['prompt_id', 'collection']) {
+        // A session's family is read by collection family and paged by of; neither is in the frozen contract.
+        for (const added of ['prompt_id', 'collection', 'of']) {
           expect(current.inputSchema.properties[added]).toMatchObject({ type: 'string' });
           delete (current.inputSchema.properties as Record<string, unknown>)[added];
         }

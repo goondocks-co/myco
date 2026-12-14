@@ -104,7 +104,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     expect(edited, target).toMatchObject({ files: [{ path: 'edited.ts', calls: 1, edits: 1, lastTurn: first }], shellEditsUnseen: true });
     expect(await get('/files?kind=read'), target).toMatchObject({ files: [{ path: 'late-read.ts', calls: 1, edits: 0, lastTurn: first }, { path: 'read.ts', calls: 1, edits: 0, lastTurn: first }] });
     expect(await get(''), target).toMatchObject({ filesEdited: 1, observedFilesEdited: 1, fileEdits: { state: 'unknown', observed: 1 }, counts: { failedTools: 1, userPrompts: 3, mycoCalls: 2 } });
-    expect(await get('/activity'), target).toEqual({ rows: [], cursor: null });
+    expect(await get('/family'), target).toMatchObject({ startedBy: null, continues: null, chain: [], children: [], cursor: null });
     const card = { ...NONE_CARD('mechanical'), done: 'Ran the build.\nOutcome: quoted inside Done', files: ['src/a, b.ts'], outcome: 'Completed the change', decisions: [{ decision: 'ship', reason: 'ready' }] };
     const current = await db.prepare(`SELECT changes FROM turn_cards WHERE turn_key=?`).bind(first).first<{ changes: number }>();
     await commit(db, cardWriteStatement('project', 'long', { turnKey: first, changes: current!.changes }, {
@@ -139,7 +139,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     for (let pass = 0; pass < 10; pass += 1) if (!(await locatePrompts(env, limits())).more) break;
     expect((await list()).rows[0], target).toMatchObject({ toolRollup: rollup, failedTools: 1, mycoCalls: 2, headline: 'Completed the change' });
     expect(await get(''), target).toMatchObject({ counts: { mycoCalls: 2, failedTools: 1 } });
-    for (const path of ['/turns?filter=bad', '/files?kind=bad', '/activity?type=failure', '/activity?tool=Bash']) {
+    for (const path of ['/turns?filter=bad', '/files?kind=bad', '/family?cursor=bad', '/family?limit=many']) {
       expect((await worker.fetch(await asOwner(db, base + path), bindings)).status, target).toBe(400);
     }
     for (const [index, success] of [false, true].entries()) {

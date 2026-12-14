@@ -1,4 +1,3 @@
-import { launchParentSql } from '../sessions/launch-parent.js';
 import { binaryOrder } from '../../read/scope.js';
 
 export const turnOrderColumns = (alias: string) => [`${alias}.created_at`, `${alias}.ord`, `${alias}.prompt_id`] as const;
@@ -13,8 +12,8 @@ export const openingTurnSql = (alias: string, project: string, session: string, 
  WHERE ${alias}.project_id=${project} AND ${alias}.session_id=${session} AND ${alias}.generation=${generation}
  AND ${alias}.turn_key=${alias}.prompt_id ORDER BY ${turnOrderColumns(alias).join(',')} LIMIT 1`;
 
-/** Launch lineage assigns only the opening turn to another agent. */
+/** A session whose own start recorded the session that started it has its opening turn from another agent; only that turn, and never from a report. */
 export const turnOriginSql = (prompt: string): string => `CASE WHEN
  ${prompt}.prompt_id=(SELECT opening.prompt_id ${openingTurnSql('opening', `${prompt}.project_id`, `${prompt}.session_id`, `${prompt}.generation`)})
- AND EXISTS(SELECT 1 FROM sessions launch WHERE launch.project_id=${prompt}.project_id AND launch.session_id=${prompt}.session_id AND ${launchParentSql('launch', 'any')} IS NOT NULL)
+ AND EXISTS(SELECT 1 FROM sessions launch WHERE launch.project_id=${prompt}.project_id AND launch.session_id=${prompt}.session_id AND launch.launch_parent_session_id IS NOT NULL)
  THEN 'agent_dispatch' ELSE ${prompt}.origin END`;

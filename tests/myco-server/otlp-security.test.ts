@@ -18,7 +18,7 @@ import {
 } from '@myco-server-worker/core/telemetry-policy.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
-import { lineage_sessionLineage } from '@myco-server-worker/read/catalog/lineage.js';
+import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import { eachUnit } from './helpers/two-scale.js';
 const NOW = 1_800_000_000_000;
 
@@ -150,7 +150,7 @@ it('checks the smaller key bucket first and recomputes live-key quotas', async (
   f.e.sqlite.close();
 });
 
-it('keeps parent ids independent by key, accepts long leads and restores the other report on revocation', async () => {
+it('lists each key\'s reports as detail and never lets one decide a session\'s family, through long leads and revocation', async () => {
   const f = await fixture();
   await f.start('lead');
   await f.start('decoy', 'proj_2');
@@ -161,57 +161,37 @@ it('keeps parent ids independent by key, accepts long leads and restores the oth
     key: string;
     id: string;
   };
+  const family = async () => {
+    const read = (await sessionFamily(f.e.db, { projectId: 'proj_1' }, 'worker', { quietBefore: null })) as SessionFamily;
+    return { startedBy: read.startedBy, continues: read.continues, chain: read.chain, chainEnd: read.chainEnd };
+  };
+  const none = { startedBy: null, continues: null, chain: [], chainEnd: 'root' as const };
   const child = telemetrySpan(3, { parent: 1, conversation: 'worker', operation: 'invoke_agent' });
   await f.send(telemetryBatch([child]));
   await f.send(telemetryBatch([telemetrySpan(1, { conversation: 'decoy' })]), '/v1/traces', {
     authorization: `Bearer ${other.key}`,
   });
   await reconcileTelemetry(f.e.db, NOW);
-  expect(
-    (await lineage_sessionLineage(f.e.db, { projectId: 'proj_1' }, 'worker', { all: true }))?.edges,
-  ).toEqual([]);
+  expect(await family()).toEqual(none);
   const long = {
     ...telemetrySpan(1, { conversation: 'lead', at: NOW - 2 * 60 * 60 * 1000 }),
     endTimeUnixNano: String(BigInt(NOW + 1000) * 1000000n),
   };
   expect(await (await f.send(telemetryBatch([long]))).json()).toEqual({});
   await reconcileTelemetry(f.e.db, NOW);
-  expect((await lineage_sessionLineage(f.e.db, { projectId: 'proj_1' }, 'worker'))?.edges).toContainEqual(
-    expect.objectContaining({ parentId: 'lead', keyLabel: 'test sender' }),
-  );
+  expect(await family()).toEqual(none);
   expect(
     await (
       await f.send(telemetryBatch([child]), '/v1/traces', { authorization: `Bearer ${other.key}` })
     ).json(),
   ).toEqual({});
   await reconcileTelemetry(f.e.db, NOW);
-  const lineage = await lineage_sessionLineage(f.e.db, { projectId: 'proj_1' }, 'worker', { all: true });
-  expect(lineage?.edges).toEqual([]);
-  expect(lineage?.reports?.map((row) => row.keyLabel).sort()).toEqual(['Other sender', 'test sender']);
+  expect((await invocationsForSession(f.e.db, 'proj_1', 'worker')).rows.map((row) => row.keyLabel).sort()).toEqual(['Other sender', 'test sender']);
+  expect(await family()).toEqual(none);
   f.advance(NOW + TELEMETRY_MATCH_WAIT_MS + 10_000);
   await f.owner(`/api/telemetry/keys/${other.id}/revoke`, {});
-  expect((await invocationsForSession(f.e.db, 'proj_1', 'worker')).rows).toHaveLength(1);
-  expect((await lineage_sessionLineage(f.e.db, { projectId: 'proj_1' }, 'worker'))?.edges).toContainEqual(
-    expect.objectContaining({ parentId: 'lead', keyLabel: 'test sender' }),
-  );
-  await f.send(
-    telemetryBatch([
-      telemetrySpan(1, { trace: 2, conversation: 'decoy', at: NOW + TELEMETRY_MATCH_WAIT_MS + 10_000 }),
-      telemetrySpan(3, {
-        trace: 2,
-        parent: 1,
-        conversation: 'worker',
-        operation: 'invoke_agent',
-        at: NOW + TELEMETRY_MATCH_WAIT_MS + 10_000,
-      }),
-    ]),
-  );
-  await reconcileTelemetry(f.e.db, NOW + TELEMETRY_MATCH_WAIT_MS + 10_000);
-  const latest = await lineage_sessionLineage(f.e.db, { projectId: 'proj_1' }, 'worker', { all: true });
-  expect(latest?.reports).toBeUndefined();
-  expect(latest?.edges).toContainEqual(
-    expect.objectContaining({ parentId: 'decoy', keyLabel: 'test sender' }),
-  );
+  expect((await invocationsForSession(f.e.db, 'proj_1', 'worker')).rows.map((row) => row.keyLabel)).toEqual(['test sender']);
+  expect(await family()).toEqual(none);
 
   f.e.sqlite.close();
 });

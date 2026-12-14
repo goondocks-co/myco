@@ -20,13 +20,13 @@ import { telemetryReconciliationDue } from '@myco-server-worker/db/telemetry/mat
 import { pruneTelemetry, telemetryRetentionDue } from '@myco-server-worker/db/telemetry/retention.js';
 import { cleanRevokedTelemetry, revokedTelemetryDue } from '@myco-server-worker/db/telemetry/revocation.js';
 import { telemetrySessionChangesDue } from '@myco-server-worker/db/telemetry/changes.js';
-import { lineage_sessionLineage } from '@myco-server-worker/read/catalog/lineage.js';
+import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 import { telemetryBatch, telemetrySpan, telemetryTrace } from './helpers/telemetry.js';
 const NOW = 1_800_000_000_000;
 const parseTraces = (raw: unknown) => parseAtReceipt(raw, NOW);
 
-it('ingest, lineage and an unchanged wake remain bounded as settled history grows', async () => {
+it('ingest, reported invocations and an unchanged wake remain bounded as settled history grows', async () => {
   const costs = await d1TwoScale({
     sizes: [40, 400],
     setup: async (db) => {
@@ -102,13 +102,11 @@ it('ingest, lineage and an unchanged wake remain bounded as settled history grow
           ).toBeGreaterThan(0),
       },
       {
-        name: 'read recorded lineage',
+        name: 'read reported invocations',
         run: async (db) =>
           expect(
-            (await lineage_sessionLineage(db, { projectId: 'proj_otel' }, 'worker'))?.edges,
-          ).toContainEqual(
-            expect.objectContaining({ parentId: 'lead', childId: 'worker', source: 'telemetry' }),
-          ),
+            (await invocationsForSession(db, 'proj_otel', 'worker')).rows,
+          ).toContainEqual(expect.objectContaining({ matchedBy: 'exact' })),
       },
       {
         name: 'settled wake',

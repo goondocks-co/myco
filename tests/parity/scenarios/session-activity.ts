@@ -1,7 +1,4 @@
 import { expect } from 'bun:test';
-import type {
-  session_activity_SessionActivityRow as SessionActivityRow,
-} from '@myco-server-worker/read/catalog/session-activity.js';
 import { TURN_MYCO_ACTIVITY_LIMIT } from '@myco-server-worker/constants.js';
 import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
 import { SEARCH_MAX_LIMIT, type SearchAnswer } from '@goondocks/myco-shared/search-types';
@@ -13,7 +10,10 @@ import { saveSpore } from '../clients/knowledge.ts';
 import { mcp } from '../clients/requests.ts';
 import { documentsPublished, expectPersisted, type ParityScenario } from '../harness.ts';
 
-/** Tool outcomes are read through turns; activity serves related sessions. */
+/** A family as the route answers it, as far as this scenario reads it. */
+interface SessionFamily { children: unknown[] }
+
+/** Tool outcomes are read through turns; a session's family serves related sessions. */
 export const sessionActivityParity: ParityScenario = {
   name: 'session activity: stored reasons, scoped keyset filters, prompt targets and success upgrade',
   async run(target) {
@@ -33,9 +33,9 @@ export const sessionActivityParity: ParityScenario = {
       else expect(await response.json()).toMatchObject({ persisted: false, code: refusal });
     };
     const read = async (query = '') => {
-      const response = await fetch(`${target.url}/api/projects/${target.projectId}/sessions/${session}/activity${query}`, { headers: target.ownerHeaders() });
+      const response = await fetch(`${target.url}/api/projects/${target.projectId}/sessions/${session}/family${query}`, { headers: target.ownerHeaders() });
       expect(response.status).toBe(200);
-      return await response.json() as { rows: SessionActivityRow[]; cursor: string | null };
+      return await response.json() as SessionFamily;
     };
     await post('session.start', stamp, { agent: 'claude-code', startedAt: stamp });
     await post('prompt', stamp + 1, { promptId: prompt, origin: 'user', text: 'Inspect activity' });
@@ -45,12 +45,8 @@ export const sessionActivityParity: ParityScenario = {
     }
     await documentsPublished(target, session);
     const full = await read();
-    expect(full.rows).toEqual([]);
+    expect(full.children).toEqual([]);
     expect(JSON.stringify(full)).not.toMatch(/activity input secret|activity output secret/);
-    for (const query of ['?tool=Read', '?type=failure', '?type=no_result', '?failed=true']) {
-      const response = await fetch(`${target.url}/api/projects/${target.projectId}/sessions/${session}/activity${query}`, { headers: target.ownerHeaders() });
-      expect(response.status).toBe(400);
-    }
     const turns = await fetch(`${target.url}/api/projects/${target.projectId}/sessions/${session}/turns?filter=failed`, { headers: target.ownerHeaders() });
     expect((await turns.json() as { rows: { promptId: string; failedTools: number }[] }).rows).toEqual([
       expect.objectContaining({ promptId: prompt, failedTools: 1 }),
@@ -68,7 +64,7 @@ export const sessionActivityParity: ParityScenario = {
     ] }) })]);
     await post('tool.use', stamp + 20, { toolCallId: ids[1], toolName: 'Bash', input: {}, output: 'success', success: true });
     await documentsPublished(target, session);
-    expect((await read()).rows.map(row => row.id)).not.toContain(ids[1]);
+    expect(JSON.stringify((await read()).children)).not.toContain(ids[1]!);
 
     await saveSpore(target, `Pollination in ${query}`);
     await saveSpore(target, `Harvest in ${query}`);

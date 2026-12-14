@@ -1,13 +1,13 @@
 import { ToolUsageLine } from './Usage';
 import { countEvidence, fileEditWords } from './evidence';
-import { Button, CopyButton, Disclosure, ErrorState, FactRow, FactsPanel, Link, LoadingState, ShowMore, SlideOver } from '../../design';
+import { CopyButton, Disclosure, ErrorState, FactRow, FactsPanel, LoadingState, ShowMore, SlideOver } from '../../design';
 import { releaseStateLabel, shortRef } from '../../components/release/release-labels';
 import { useMe } from '../../hooks/use-me';
-import { SESSION_ANSWER_KIND_PREFIX, useSessionChildren, useSessionLineage, type ContextInjectionRow, type SessionResponse, type SessionRow } from '../../hooks/use-sessions';
+import { SESSION_ANSWER_KIND_PREFIX, useSessionChildren, type ContextInjectionRow, type SessionResponse } from '../../hooks/use-sessions';
 import { formatElapsed } from '../../lib/format';
 import { memberLabel } from '../../lib/member-name';
 import { workPlace } from '../today/words';
-import { lineageName, sessionPagePath } from './Lineage';
+import { FamilyFacts } from './Family';
 import { RawData, type RawSection } from './RawData';
 import { WhatCameOfIt } from './WhatCameOfIt';
 import { agentName, count, memberName } from './words';
@@ -97,11 +97,10 @@ function Facts({ answer, projectId, projectName, now, live }: { answer: SessionR
       <FactRow term={session.endedAt === null ? 'Time observed' : 'Wall time'}>{answer.metrics?.durationMs === null ? 'Not recorded' : formatElapsed(answer.metrics?.durationMs ?? Math.max(0, (session.endedAt ?? session.lastReceivedAt) - (session.startedAt ?? session.firstReceivedAt)))}</FactRow>
       <FactRow term="Tools">{answer.visibility.toolCalls === 'recorded' && (answer.metrics?.tools.length ?? 0) > 0 ? <ToolUsageLine tools={answer.metrics!.tools} /> : countEvidence(answer, 'toolCalls', 'tool call', undefined, agentName(session.agent))}</FactRow>
       <FactRow term="Files">{fileEditWords(answer.fileEdits, agentName(session.agent))}</FactRow>
-      {session.launchParentSessionId !== null && <FactRow term="Launch">Launched by another agent</FactRow>}
       {answer.metrics?.tokens != null && <FactRow term="Tokens">{answer.metrics.tokens.toLocaleString()}, its sub-agents included</FactRow>}
       <FactRow term="Size">{[count(answer.turns, 'turn'), count(answer.promptEntries, 'prompt entry', 'prompt entries'), countEvidence(answer, 'toolCalls', 'tool call', undefined, agentName(session.agent)), count(counts.responses, 'reply', 'replies')].join(' · ')}</FactRow>
       {release != null && <FactRow term="Release">{releaseStateLabel(release.state)}{release.ref !== null && release.state !== 'not_on_release_line' ? ` · ${shortRef(release.ref)}` : ''}</FactRow>}
-      <Family projectId={projectId} session={session} />
+      <FamilyFacts projectId={projectId} sessionId={session.sessionId} />
     </FactsPanel>
   );
 }
@@ -119,51 +118,6 @@ function TechnicalDetails({ answer }: { answer: SessionResponse }) {
         {answer.metrics?.tokens == null && <FactRow term="Tokens">This agent didn’t report how many it used</FactRow>}
       </FactsPanel>
     </Disclosure>
-  );
-}
-
-/** How many children the facts name: exact when the family was read whole, a lower bound when a bound cut it short. */
-function childrenWords(children: number, truncated: boolean): string {
-  if (!truncated) return count(children, 'session');
-  return children === 0 ? 'Not all counted' : `${children}+ ${children === 1 ? 'session' : 'sessions'}`;
-}
-
-/**
- * The session's parents, each by name, and how many children it has, which open the lineage. A failed read says so
- * with a retry, beside whatever an earlier read already showed.
- */
-function Family({ projectId, session }: { projectId: string; session: SessionRow }) {
-  const lineage = useSessionLineage(projectId, session.sessionId);
-  if (lineage.isPending) return null;
-  const failed = lineage.error !== null && (
-    <FactRow term="Family">
-      <span data-family-error="">Could not be read</span>{' '}
-      <Button size="sm" variant="ghost" className="tap-area" onClick={() => void lineage.refetch()}>Retry</Button>
-    </FactRow>
-  );
-  if (lineage.data === undefined) return failed;
-  const byId = new Map(lineage.data.nodes.map((node) => [node.sessionId, node]));
-  const parents = lineage.data.edges.filter((edge) => edge.childId === session.sessionId);
-  const children = new Set(lineage.data.edges.filter((edge) => edge.parentId === session.sessionId).map((edge) => edge.childId)).size;
-  return (
-    <>
-      {parents.map((edge) => {
-        const parent = byId.get(edge.parentId);
-        const name = lineageName(parent);
-        return (
-          <FactRow key={`${edge.kind}:${edge.parentId}`} term="Parent">
-            {parent?.captured === true ? <Link to={sessionPagePath(projectId, edge.parentId)} className="tap-area">{name}</Link> : name}
-            {edge.kind === 'continuation' && <span className="block text-muted">This session continues it{edge.reason === null ? '' : ` (${edge.reason})`}</span>}
-          </FactRow>
-        );
-      })}
-      {(children > 0 || lineage.data.truncated) && (
-        <FactRow term="Children">
-          <Link to={`?${new URLSearchParams({ tab: 'lineage' })}`} className="tap-area">{childrenWords(children, lineage.data.truncated)}</Link>
-        </FactRow>
-      )}
-      {failed}
-    </>
   );
 }
 

@@ -147,7 +147,7 @@ export const sessionAnswer = (sessionId: string, title: string) => ({
   session: {
     projectId: P, sessionId, agent: 'codex', title, label: title, summary: null, startedAt: NOW - 4 * HOUR, firstReceivedAt: NOW - 4 * HOUR,
     lastReceivedAt: NOW - 3 * HOUR, endedAt: NOW - 3 * HOUR, memberId: null, memberLabel: null, runtimeLabel: null, branch: null, originPath: null,
-    parentSessionId: null, parentReason: null, endedBy: null, endedByLabel: null,
+    startedBy: null, continues: null, parentReason: null, endedBy: null, endedByLabel: null,
   },
   untitled: null, counts: { prompts: 3, toolCalls: 0, responses: 3, plans: 0, attachments: 0 }, release: null,
   outcome: { runs: [], spores: { total: 0, items: [] } }, resume: null, projectId: P,

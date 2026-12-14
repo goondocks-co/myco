@@ -30,10 +30,10 @@ import { SessionActions } from './SessionActions';
 import { EVENT_TYPE_KEY, SessionEventList, useSessionEventFilters, type SessionEventRow } from './SessionEventList';
 import { SessionOutcomes } from './Outcomes';
 import { ACTIVITY_FILTER_KEYS, SessionActivity } from './Activity';
-import { LaunchParent, SessionLineageTab } from './Lineage';
+import { SessionFamilyTab, StartedByLine } from './Family';
 import { agentName, setAsideSentence, sporeLine, sporeTypeWord, spanWords } from './words';
 
-const TABS = ['conversation', 'activity', 'outcomes', 'spores', 'plans', 'files', 'lineage'] as const;
+const TABS = ['conversation', 'activity', 'outcomes', 'spores', 'plans', 'files', 'family'] as const;
 type Tab = (typeof TABS)[number];
 
 /** The URL key that holds the About panel open. */
@@ -139,7 +139,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
     spores: <SessionSpores projectId={projectId} sessionId={session.sessionId} now={now} />,
     plans: <SessionPlans projectId={projectId} sessionId={session.sessionId} now={now} />,
     files: <SessionFiles fileEdits={answer.fileEdits} agent={agent} projectId={projectId} sessionId={session.sessionId} />,
-    lineage: <SessionLineageTab projectId={projectId} sessionId={session.sessionId} now={now} />,
+    family: <SessionFamilyTab projectId={projectId} sessionId={session.sessionId} now={now} />,
   };
   // A narrow screen gives an open turn the whole page, with its own way back.
   const turnOnly = compact && tab === 'conversation' && params.get('turn') !== null;
@@ -175,9 +175,8 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
               {session.endedAt !== null && session.startedAt !== null && <><Sep /><span>{spanWords(session.endedAt - session.startedAt)}</span></>}
               {session.branch !== null && <><Sep /><span className="t-mono">{session.branch}</span></>}
             </p>
-            {/* Said once: not again under a heading that already reads "Launched by …". */}
-            {(session.launchParentSessionId !== null || answer.launch?.anotherProject === true) && answer.launch?.inHeading !== true
-              && <LaunchParent projectId={projectId} sessionId={session.sessionId} anotherProject={answer.launch?.anotherProject === true} />}
+            {/* Said once: not again under an untitled heading that already reads "Launched by …". */}
+            {session.startedBy !== null && (session.title ?? '').trim() !== '' && <StartedByLine projectId={projectId} sessionId={session.sessionId} />}
             <Summary session={session} untitled={answer.untitled ?? null} live={live} />
             {setAside !== null && <p className="t-small text-muted">{setAside}</p>}
             <div className="flex flex-wrap gap-s2" data-session-counts="">
@@ -201,7 +200,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
             <TabsTrigger value="spores" count={outcome.spores.total > 0 ? outcome.spores.total : undefined}>Spores</TabsTrigger>
             <TabsTrigger value="plans" count={counts.plans > 0 ? counts.plans : undefined}>Plans</TabsTrigger>
             <TabsTrigger value="files">Files</TabsTrigger>
-            <TabsTrigger value="lineage">Lineage</TabsTrigger>
+            <TabsTrigger value="family">Family</TabsTrigger>
           </TabsList>
         )}
         {panel}

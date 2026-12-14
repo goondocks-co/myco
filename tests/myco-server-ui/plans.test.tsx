@@ -201,7 +201,7 @@ describe('a plan’s page', () => {
   const onePlan = (over: Record<string, unknown> = {}) => Response.json({ plan: planDetail(over), projectId: MYCO });
   const PLAN = `/api/projects/${MYCO}/plans/${KEY}`;
   const sessionAnswer = () => Response.json({
-    session: { projectId: MYCO, sessionId: 's1', agent: 'claude-code', title: 'Work outcomes counted per task', label: 's1', summary: null, startedAt: NOW - 4 * HOUR, firstReceivedAt: NOW - 4 * HOUR, lastReceivedAt: NOW - 3 * HOUR, endedAt: NOW - 3 * HOUR, memberId: null, memberLabel: null, runtimeLabel: null, branch: null, originPath: null, parentSessionId: null, parentReason: null, endedBy: null, endedByLabel: null },
+    session: { projectId: MYCO, sessionId: 's1', agent: 'claude-code', title: 'Work outcomes counted per task', label: 's1', summary: null, startedAt: NOW - 4 * HOUR, firstReceivedAt: NOW - 4 * HOUR, lastReceivedAt: NOW - 3 * HOUR, endedAt: NOW - 3 * HOUR, memberId: null, memberLabel: null, runtimeLabel: null, branch: null, originPath: null, startedBy: null, continues: null, parentReason: null, endedBy: null, endedByLabel: null },
     untitled: null, counts: { prompts: 3, toolCalls: 0, responses: 3, plans: 1, attachments: 0 }, release: null, outcome: { runs: [], spores: { total: 0, items: [] } }, projectId: MYCO,
   });
 

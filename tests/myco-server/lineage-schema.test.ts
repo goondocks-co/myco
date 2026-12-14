@@ -6,10 +6,7 @@ import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { sqliteD1 } from './helpers/d1.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
-import {
-  lineage_LINEAGE_MAX_NODES as LINEAGE_MAX_NODES,
-  lineage_sessionLineage as sessionLineage,
-} from '@myco-server-worker/read/catalog/lineage.js';
+import { FAMILY_CHAIN_DEPTH, FAMILY_PAGE_DEFAULT, sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import { inListChunks } from '@myco-server-worker/read/scope.js';
 import { clearDeletedParentsStatement } from '@myco-server-worker/db/sessions/tombstones.js';
 import { prepareBound } from '@myco-server-worker/db/kernel/statement.js';
@@ -81,31 +78,48 @@ it('upgrades populated v95 sessions to a nullable launch parent, clears deleted 
   } finally { native.close(); fresh.close(); }
 }, 60_000);
 
-it('reads the same D1 rows for a family of 1,000 children as of 10,000, through one parent and across a frontier of several', async () => {
+it('reads a bounded family on D1: a parent with 500 children reads what one with 5,000 reads, a chain stops at its bound, and a loop is read once', async () => {
   const d1 = await migratedD1('DB_COST');
   await d1.prepare("INSERT INTO projects(project_id,name,created_at) VALUES('proj_cost','Cost',1)").run();
   const session = (id: string, parent: string | null) => d1.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,launch_parent_session_id)
     VALUES('proj_cost',?,'m','t',1,1,'codex',?)`).bind(id, parent).run();
-  await session('wide', null);
-  await session('deep', null);
-  for (const branch of ['a', 'b', 'c']) await session(`deep-${branch}`, 'deep');
   const grow = (parent: string, prefix: string, size: number) => d1.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${size})
     INSERT OR IGNORE INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,launch_parent_session_id)
-    SELECT 'proj_cost',printf('${prefix}-%05d',i),'m','t',1,1,'codex',? FROM n`).bind(parent).run();
-  const cost: Record<string, Array<{ rowsRead: number; nodes: number; truncated: boolean }>> = { wide: [], deep: [] };
-  for (const size of [1_000, 10_000]) {
+    SELECT 'proj_cost',printf('${prefix}-%05d',i),'m','t',i,i,'codex',? FROM n`).bind(parent).run();
+  const read = async (anchor: string) => {
+    const measured = measuredStore(d1);
+    const family = await sessionFamily(measured.db, { projectId: 'proj_cost' }, anchor, { quietBefore: null }) as SessionFamily;
+    return { family, rowsRead: measured.reads(), rowsWritten: measured.writes() };
+  };
+
+  await session('wide', null);
+  const wide: Array<{ rowsRead: number; rowsWritten: number; shown: number; more: boolean }> = [];
+  for (const size of [500, 5_000]) {
     await grow('wide', 'wide-child', size);
-    for (const branch of ['a', 'b', 'c']) await grow(`deep-${branch}`, `deep-${branch}-child`, size);
-    for (const root of ['wide', 'deep'] as const) {
-      const measured = measuredStore(d1);
-      const lineage = (await sessionLineage(measured.db, { projectId: 'proj_cost' }, root))!;
-      cost[root]!.push({ rowsRead: measured.reads(), nodes: lineage.nodes.length, truncated: lineage.truncated });
-    }
+    const { family, rowsRead, rowsWritten } = await read('wide');
+    wide.push({ rowsRead, rowsWritten, shown: family.children.length, more: family.cursor !== null });
   }
-  for (const root of ['wide', 'deep'] as const) {
-    expect(cost[root]!.map(c => [c.nodes, c.truncated])).toEqual([[LINEAGE_MAX_NODES, true], [LINEAGE_MAX_NODES, true]]);
-    expect(cost[root]![1]!.rowsRead).toBe(cost[root]![0]!.rowsRead);
-  }
+  expect(wide.map(({ shown, more, rowsWritten }) => [shown, more, rowsWritten])).toEqual([[FAMILY_PAGE_DEFAULT, true, 0], [FAMILY_PAGE_DEFAULT, true, 0]]);
+  expect(wide[1]!.rowsRead).toBe(wide[0]!.rowsRead);
+
+  // A chain 20 deep reads every step; one longer than the bound stops there and says so.
+  const chain = async (prefix: string, length: number) => {
+    await session(`${prefix}-0`, null);
+    for (let i = 1; i < length; i += 1) await session(`${prefix}-${i}`, `${prefix}-${i - 1}`);
+    return read(`${prefix}-${length - 1}`);
+  };
+  const deep = await chain('deep', 21);
+  expect([deep.family.chain.length, deep.family.chainEnd, deep.rowsWritten]).toEqual([20, 'root', 0]);
+  const past = await chain('past', FAMILY_CHAIN_DEPTH + 10);
+  expect([past.family.chain.length, past.family.chainEnd]).toEqual([FAMILY_CHAIN_DEPTH, 'depth']);
+
+  // A loop: each session names the other, and each is shown once.
+  await session('loop-a', 'loop-b');
+  await session('loop-b', 'loop-a');
+  const loop = await read('loop-a');
+  expect([loop.family.chain.map(step => step.session.sessionId), loop.family.chainEnd, loop.family.children.map(child => child.session.sessionId), loop.rowsWritten])
+    .toEqual([['loop-b'], 'loop', [], 0]);
+  console.info(`family rows on D1: 500 children read ${wide[0]!.rowsRead}, 5,000 read ${wide[1]!.rowsRead}; chain of 20 read ${deep.rowsRead}; loop read ${loop.rowsRead}; written 0`);
 }, 60_000);
 
 it.each(['launch_parent_session_id', 'parent_session_id'] as const)('reads the same D1 rows while deleted children grow and live ones stay the same, through %s', async (column) => {
@@ -143,8 +157,8 @@ it.each(['launch_parent_session_id', 'parent_session_id'] as const)('reads the s
     ] as never);
     deleted = target;
     const measured = measuredStore(d1);
-    const lineage = (await sessionLineage(measured.db, { projectId }, root))!;
-    expect([lineage.nodes.length, lineage.truncated]).toEqual([LINEAGE_MAX_NODES, true]);
+    const family = await sessionFamily(measured.db, { projectId }, root, { quietBefore: null }) as SessionFamily;
+    expect([family.children.length, family.cursor !== null]).toEqual([FAMILY_PAGE_DEFAULT, true]);
     costs.push(measured.reads());
   }
   expect({ column, flat: costs[1] === costs[0], costs }).toEqual({ column, flat: true, costs: [costs[0], costs[0]] });

@@ -9,7 +9,7 @@ import { documentPromptTools, documentTurnCollection, documentTurnDetail, docume
 import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
 import { documentBody } from '@myco-server-worker/content/session-pages.js';
-import { documentSessionActivity } from '@myco-server-worker/content/session-activity.js';
+import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import {
   sessions_listSessionSummaries as listSessionSummaries,
   sessions_getSession as getSession,
@@ -113,8 +113,7 @@ test('a published session reads its turns, a turn with its tools and their full 
     expect(typeof input === 'string' && input.length > 300_000 && JSON.parse(input).command === 'npm test', name).toBe(true);
     expect(await documentBody(env, 'project', 'session', 'tool-input', shell.toolCallId, { ...shell.locator, generation: shell.locator.generation + 1 }), name).toBe('stale');
 
-    const activity = await documentSessionActivity(env, scope, 'session', {});
-    expect(activity.rows, name).toEqual([]);
+    expect((await sessionFamily(db, scope, 'session', { quietBefore: null }) as SessionFamily).children, name).toEqual([]);
     const unplaced = await documentUnplacedRecords(env, scope, 'session', undefined);
     if (unplaced === null || unplaced === 'stale') throw new Error('unplaced records missing');
     expect(unplaced.rows.map((row) => [row.kind, row.label, row.failed]), name).toEqual([['tool', 'shell', false]]);
@@ -144,8 +143,8 @@ test('a published session reads its turns, a turn with its tools and their full 
       SELECT 'project','child'||value,'machine','token',value,value,'session' FROM json_each(?)`).bind(JSON.stringify(Array.from({ length: 60 }, (_, i) => i + 1))).run();
     const related: string[] = [];
     for (let cursor: string | undefined; ;) {
-      const read = await documentSessionActivity(env, scope, 'session', { type: 'child_session', limit: 50, cursor });
-      related.push(...read.rows.map((row) => row.id));
+      const read = await sessionFamily(db, scope, 'session', { limit: 50, cursor, quietBefore: null }) as SessionFamily;
+      related.push(...read.children.map((row) => row.session.sessionId));
       if (read.cursor === null) break;
       cursor = read.cursor;
     }

@@ -10,10 +10,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { BACKUP_FORMAT } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
-import {
-  lineage_LINEAGE_MAX_NODES as LINEAGE_MAX_NODES,
-  lineage_sessionLineage as sessionLineage,
-} from '@myco-server-worker/read/catalog/lineage.js';
+import { FAMILY_PAGE_DEFAULT, sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { sqliteD1 } from './helpers/d1.js';
 import { measuredStore } from './helpers/read-budget.js';
@@ -70,8 +67,8 @@ it('restores a schema-95 backup into D1 with deleted sessions out of the parent 
       await restore(target, project, await oldBackup(project, size));
       expect([await deletedWithParents(target, project), await liveWithParents(target, project)]).toEqual([{ n: 0 }, { n: LIVE_CHILDREN }]);
       const measured = measuredStore(d1);
-      const lineage = (await sessionLineage(measured.db, { projectId: project }, 'root'))!;
-      expect([lineage.nodes.length, lineage.truncated]).toEqual([LINEAGE_MAX_NODES, true]);
+      const family = await sessionFamily(measured.db, { projectId: project }, 'root', { quietBefore: null }) as SessionFamily;
+      expect([family.children.length, family.cursor !== null]).toEqual([FAMILY_PAGE_DEFAULT, true]);
       costs.push(measured.reads());
     }
     expect(costs[1]).toBe(costs[0]);

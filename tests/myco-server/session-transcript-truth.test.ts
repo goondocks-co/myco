@@ -136,8 +136,8 @@ for (const [agent, records, calls, edits] of [
       expect(inspected.tools.mycoActivity).toEqual(searchAndGetActivity);
       expect((await get(session, '/turns?origins=user')).rows.length).toBe(agent === 'codex' ? 0 : parent === undefined ? 2 : 1);
       expect((await get(session, '/files?kind=edited')).files.map((file: any) => file.path)).toEqual(agent === 'codex' ? ['alpha.txt', 'beta.txt', 'gamma.txt'] : ['alpha.txt']);
-      const lineage = await get(session, '/lineage');
-      expect(lineage.edges.map((edge: any) => [edge.kind, edge.parentId, edge.childId])).toEqual(parent === undefined ? [] : [['launched', parent, session]]);
+      // A lead this Project never captured is the one marker: the family names no id.
+      expect((await get(session, '/family')).startedBy).toEqual(parent === undefined ? null : { outside: true });
     }
   } finally { fixture.sqlite.close(); }
 });
@@ -389,7 +389,7 @@ test('transcript agent instructions reopen an ended session and a self launch pa
     const env = await captureDocumentTranscript(fixture.db, fixture.bucket, 'reopen', `tx_${'f'.repeat(32)}`, records.map(record => JSON.stringify(record)).join('\n') + '\n', now, 0, 'codex', 'proj_1');
     await publishDocuments(env, now + HOUR, { calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
     const response = await worker.fetch(await asOwner(fixture.db, '/api/projects/proj_1/sessions/reopen'), { ...fixture.env, ...OWNER_ENV });
-    expect(await response.json()).toMatchObject({ session: { endedAt: null, launchParentSessionId: 'parent' }, turns: 1, personTurns: 0 });
+    expect(await response.json()).toMatchObject({ session: { endedAt: null, startedBy: { outside: true } }, turns: 1, personTurns: 0 });
   } finally { fixture.sqlite.close(); }
 });
 

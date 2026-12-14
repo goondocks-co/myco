@@ -1,48 +1,41 @@
-import { ANY, FilterBar, useFilterParams, type SelectOption } from '../../design';
-import { useSessionActivity } from '../../hooks/use-sessions';
-import type { SessionActivityRow } from '../../hooks/use-sessions';
-import { sessionPagePath } from './Lineage';
+import { useSessionFamily } from '../../hooks/use-sessions';
+import { sessionPagePath } from './Family';
 import { SessionEventList, type SessionEventRow } from './SessionEventList';
 import { agentName } from './words';
 
-export const ACTIVITY_FILTER_KEYS = ['type'] as const;
+/** Agent activity keeps no filter of its own: it lists what the family read lists, in the same order. */
+export const ACTIVITY_FILTER_KEYS = [] as const;
 
-const TYPE_WORDS: Readonly<Record<SessionActivityRow['type'], string>> = {
-  child_session: 'Child session',
-  continuation: 'Continuation',
-};
+const CHILD_KIND = { started_by: 'Started by this session', continues: 'Continues this session' } as const;
 
-const TYPES: readonly SelectOption[] = [
-  { value: ANY, label: 'Every type' },
-  ...Object.entries(TYPE_WORDS).map(([value, label]) => ({ value, label })),
-];
-
-/** The sessions related to this one; one the Project holds opens its page. */
+/**
+ * What this session set off, from its family read: the sessions it started or that continue it, in start order a page
+ * at a time, then the sub-agents its harness ran inside it, which are not sessions.
+ */
 export function SessionActivity({ projectId, sessionId, now }: { projectId: string; sessionId: string; now: number }) {
-  const params = useFilterParams(ACTIVITY_FILTER_KEYS);
-  const filters = Object.fromEntries(Object.entries(params.values).filter(([, value]) => value !== ANY));
-  const activity = useSessionActivity(projectId, sessionId, filters);
-  const rows = activity.rows.map((row): SessionEventRow => ({
-    key: row.id,
-    at: row.at,
-    kind: TYPE_WORDS[row.type],
-    title: row.title,
-    detail: row.sessionId === null ? row.detail : `${agentName(row.agent)} · ${row.detail}`,
-    ...(row.sessionId === null ? {} : { to: sessionPagePath(projectId, row.sessionId) }),
+  const read = useSessionFamily(projectId, sessionId);
+  const sessions = read.children.map((child): SessionEventRow => ({
+    key: `session:${child.session.sessionId}`,
+    at: child.session.startedAt ?? child.session.lastActiveAt,
+    kind: CHILD_KIND[child.relation],
+    title: child.session.label,
+    detail: agentName(child.session.agent),
+    to: sessionPagePath(projectId, child.session.sessionId),
+  }));
+  const threads = (read.family?.threads?.rows ?? []).map((thread): SessionEventRow => ({
+    key: `thread:${thread.id}`, at: thread.at, kind: 'Sub-agent', title: thread.label ?? 'A sub-agent', detail: 'Inside this session',
   }));
   return (
     <SessionEventList
-      filterBar={<FilterBar
-        filters={[{ key: 'type', label: 'Type', options: TYPES }]}
-        values={params.values}
-        onFilterChange={params.setFilter}
-        onClear={params.clear}
-      />}
-      filtered={Object.keys(filters).length > 0}
-      read={{ ...activity, rows }}
+      filtered={false}
+      read={{
+        rows: [...sessions, ...(read.hasNextPage ? [] : threads)], isPending: read.isPending, error: read.error,
+        retry: () => void read.refetch(), hasMore: read.hasNextPage, isFetchingMore: read.isFetchingNextPage,
+        more: () => void read.fetchNextPage({ cancelRefetch: false }),
+      }}
       noun="agent activity"
       countNoun="activity events"
-      emptyTitle="No child sessions or continuations are listed here. Open a turn in Conversation to see its sub-agent tool calls."
+      emptyTitle="This session started no session and ran no sub-agent Myco recorded. Open a turn in Conversation to see its tool calls."
       emptyFilteredTitle="No agent activity in this session matches these filters."
       loadingLabel="Loading agent activity"
       wrap

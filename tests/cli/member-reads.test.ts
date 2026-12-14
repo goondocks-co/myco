@@ -172,6 +172,20 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
     expect(legacyArtifacts()).toEqual([]);
   });
 
+  it('session prints the family the tool answers: its lead by name, what it started, and a lead outside the Project as the marker', async () => {
+    const rig = await memberRig();
+    join(rig);
+    for (const [id, text] of [['sess-lead', 'coordinate the release'], ['sess-worker', 'check the shard'], ['sess-orphan', 'a lone task']] as const) await seedSession(rig, id, text);
+    rig.env.sqlite.query("UPDATE sessions SET launch_parent_session_id = ? WHERE project_id = ? AND session_id = ?").run('sess-lead', PROJECT, 'sess-worker');
+    rig.env.sqlite.query("UPDATE sessions SET launch_parent_session_id = ? WHERE project_id = ? AND session_id = ?").run('sess-never-captured', PROJECT, 'sess-orphan');
+    const worker = await read('session', ['sess-worker'], rig.fetch);
+    expect(worker.stdout).toMatch(/Family:\n {2}Started by: .+ \(sess-lead\)/);
+    expect((await read('session', ['sess-lead'], rig.fetch)).stdout).toMatch(/Family:\n {2}Started: +.+ \(sess-worker\)/);
+    const orphan = await read('session', ['sess-orphan'], rig.fetch);
+    expect(orphan.stdout).toContain('Family:\n  Started by: a session not in this Project');
+    expect(orphan.stdout).not.toContain('sess-never-captured');
+  });
+
   it('stats reports the Deployment\'s project and health, not a local vault', async () => {
     const rig = await memberRig();
     join(rig);
