@@ -1,3 +1,4 @@
+import { planStatus } from '@goondocks/myco-shared/vocabulary';
 import { useEffect, useState } from 'react';
 import { ActionLink, Breadcrumbs, Button, Card, CopyButton, ErrorState, FactRow, FactsPanel, LoadingState, Progress, Select, StatusChip, TypeChip } from '../../design';
 import { planPagePath, usePlan } from '../../hooks/use-knowledge';
@@ -13,7 +14,7 @@ import { PageScope } from '../../routes/scope';
 import { useMemberNames } from '../admin/members';
 import { TextOrBlob } from '../sessions/StoredText';
 import type { PlanFields } from './wire';
-import { PLAN_COLUMNS, planStateWord, planStatusTone, planStatusWord, planTitle, progressParts, progressWords, supersedingTitle, type PlanStatus } from './words';
+import { PLAN_COLUMNS, planStateWord, planStatusTone, planStatusWord, planTitle, progressParts, progressWords, supersedingTitle } from './words';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
 
 export interface PlanPageProps {
@@ -145,7 +146,7 @@ function StatusControl({ projectId, plan }: { projectId: string; plan: PlanField
   const set = useSetPlanStatus(projectId, plan.sessionId);
   const [draft, setDraft] = useState(plan.status);
   useEffect(() => { setDraft(plan.status); }, [plan.status]);
-  const known = (PLAN_COLUMNS as readonly string[]).includes(draft);
+  const known = planStatus.has(draft);
   const changed = draft !== plan.status;
   return (
     <span className="inline-flex flex-col items-end gap-s2" data-plan-status-control="">
@@ -156,10 +157,10 @@ function StatusControl({ projectId, plan }: { projectId: string; plan: PlanField
         options={known ? STATUS_OPTIONS : [...STATUS_OPTIONS, { value: draft, label: planStatusWord(draft) }]}
         className="w-select"
       />
-      {changed && (
+      {changed && known && (
         <span className="inline-flex gap-s2">
           <Button size="sm" variant="ghost" onClick={() => setDraft(plan.status)} disabled={set.isPending}>Cancel</Button>
-          <Button size="sm" variant="primary" pending={set.isPending} onClick={() => set.mutate({ planKey: plan.planKey, status: draft as PlanStatus })}>
+          <Button size="sm" variant="primary" pending={set.isPending} onClick={() => set.mutate({ planKey: plan.planKey, status: draft })}>
             Save status
           </Button>
         </span>

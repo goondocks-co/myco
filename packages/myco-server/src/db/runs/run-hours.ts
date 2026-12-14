@@ -1,3 +1,4 @@
+import { FINISHED_SQL, TERMINAL_SQL } from '../run-statuses.js';
 import { isInterruptedRunSql } from './interruptions.js';
 /**
  * Finished runs, counted once: one `run_finished` fact per run that finished (completed or failed) in the kept window,
@@ -25,7 +26,7 @@ export const HOUR_MS = 3_600_000;
 /** How long finished runs are counted and listed: 31 days, the widest window Myco's work reads. */
 export const RUN_HOUR_RETENTION_MS = 31 * 24 * HOUR_MS;
 /** The statuses a counted run ends in. */
-export const FINISHED_RUN_STATUSES = "status IN ('completed','failed')";
+export const FINISHED_RUN_STATUSES = `status IN (${FINISHED_SQL})`;
 const MARK_RUNS = "UPDATE change_marks SET revision=revision+1 WHERE kind='runs'";
 
 /** The runner that ran a run: the runner of the attempt that dispatched it, else the runner holding it; '' for none. */
@@ -72,7 +73,7 @@ const terminalFact = (r: string) => {
 };
 export function interruptedRunHourTriggers(): Trigger[] {
   return [
-    trigger('run_hour_finish', 'agent_runs', 'UPDATE OF status', [insertFacts(`SELECT ${terminalFact('NEW').join(',')} WHERE 1`)], `${eligibleFact('NEW')} AND OLD.status NOT IN ('completed','failed','skipped')`),
+    trigger('run_hour_finish', 'agent_runs', 'UPDATE OF status', [insertFacts(`SELECT ${terminalFact('NEW').join(',')} WHERE 1`)], `${eligibleFact('NEW')} AND OLD.status NOT IN (${TERMINAL_SQL})`),
     trigger('run_hour_insert', 'agent_runs', 'INSERT', [insertFacts(`SELECT ${terminalFact('NEW').join(',')} WHERE 1`)], eligibleFact('NEW')),
   ];
 }

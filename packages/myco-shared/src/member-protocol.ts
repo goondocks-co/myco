@@ -1,3 +1,4 @@
+import { planStatus, PROJECT_ID_PATTERN, vocabulary } from './vocabulary.js';
 import { CONTEXT_DELIVERED_KIND, PROMPT_IDENTITY_FEATURE, PROMPT_SCHEME_FEATURE } from './prompt-identity.js';
 
 /** How long a member can spend a GitHub identity link. */
@@ -162,7 +163,7 @@ export function resolveMachineSetting(leaf: MachineSettingLeaf, value: unknown):
   if (spec.type === 'root-map') {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return { effective: spec.default, refusal: 'Expected a map of repositories to projects.' };
     const entries = Object.entries(value);
-    const valid = entries.filter(([key, project]) => ROOT_KEY_PATTERN.test(key) && typeof project === 'string' && (project === '' || /^[A-Za-z0-9._-]{1,64}$/.test(project)));
+    const valid = entries.filter(([key, project]) => ROOT_KEY_PATTERN.test(key) && typeof project === 'string' && (project === '' || PROJECT_ID_PATTERN.test(project)));
     return { effective: Object.fromEntries(valid.slice(0, spec.maxItems)), refusal: valid.length !== entries.length || entries.length > spec.maxItems ? 'Some stored repository connections cannot be used.' : null };
   }
   if (spec.type === 'root-labels') {
@@ -216,7 +217,7 @@ export const isMemberKind = (value: unknown): value is MemberKind =>
 export const PROMPT_ORIGINS = ['user', 'system', 'agent_dispatch', 'hook_injected', 'unknown'] as const;
 export type WirePromptOrigin = (typeof PROMPT_ORIGINS)[number];
 
-export const PLAN_STATUSES = ['active', 'in_progress', 'completed', 'abandoned'] as const;
+export const PLAN_STATUSES = planStatus.values;
 
 /**
  * The producer a Myco 1.4 vault import names on every event it sends. A prompt
@@ -504,3 +505,10 @@ export const LINEAGE_REPLAYED_CODE = 'lineage_replayed';
 
 /** A known bearer for a removed runner. */
 export const RUNNER_REMOVED_CODE = 'runner_removed';
+
+export const deviceRefusal = vocabulary(
+  AUTH_SETUP_CODES.noOwner, 'not_admin', 'runner_not_found', 'runner_name_ambiguous', 'slow_down', 'invalid_request',
+  'invalid_grant', 'identity_claimed', 'expired_token', 'access_denied', 'authorization_pending', 'invalid_user_code',
+  'request_finished', 'approval_refused',
+);
+export type DeviceRefusal = typeof deviceRefusal.values[number];

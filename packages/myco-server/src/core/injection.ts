@@ -1,3 +1,4 @@
+import { currentPlan } from '@goondocks/myco-shared/vocabulary';
 import { injectionPromptHeld } from '../db/context-records.js';
 import { servedAmong } from '../db/context/served-items.js';
 import { commitServedReceipt } from '../db/context/served-receipt.js';
@@ -211,7 +212,7 @@ export interface InjectionItem {
 }
 
 const itemLine = (item: InjectionItem): string => `\n- [${item.id}] (${item.label}) ${oneLine(item.text)}`;
-const isLivePlan = (plan: { status: string }): boolean => plan.status === 'active' || plan.status === 'in_progress';
+const isLivePlan = (plan: { status: string }): boolean => currentPlan(plan.status);
 
 /**
  * The items that fit, in the order given.

@@ -1,3 +1,4 @@
+import { runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { curationAnswerPresent } from '../db/spores/curation-answer.js';
 import { curationOutcomeCounts } from '../db/spores/curation-run.js';
 import { runCardsFinished } from './turn-cards.js';
@@ -287,13 +288,13 @@ export async function recordReport(db: RelationalStore, scope: ReadScope, report
 
 /** Resolve a runtime ending against the task's persisted evidence. */
 export async function decideRunEnd(
-  db: RelationalStore, scope: ReadScope, run: RunRow, reportedStatus: 'completed' | 'failed', error: string | null,
-): Promise<{ status: 'completed' | 'failed'; unmet: string | null; endedNote: string | null }> {
-  const harnessError = reportedStatus === 'failed' && parseRunError(error ?? '')?.stop === 'error' && closeRuleFor(run.task) !== undefined;
-  if (reportedStatus !== 'completed' && !harnessError) return { status: reportedStatus, unmet: null, endedNote: null };
+  db: RelationalStore, scope: ReadScope, run: RunRow, reportedStatus: FinishedRunStatus, error: string | null,
+): Promise<{ status: FinishedRunStatus; unmet: string | null; endedNote: string | null }> {
+  const harnessError = reportedStatus === runStatus.key.failed && parseRunError(error ?? '')?.stop === 'error' && closeRuleFor(run.task) !== undefined;
+  if (reportedStatus !== runStatus.key.completed && !harnessError) return { status: reportedStatus, unmet: null, endedNote: null };
   const unmet = await runCloseRefusal(db, scope, run);
-  if (harnessError && unmet === RUN_CLOSE_ERROR) return { status: 'failed', unmet: null, endedNote: null };
-  return { status: unmet === null ? 'completed' : 'failed', unmet, endedNote: harnessError && unmet === null ? LATE_HARNESS_ERROR_NOTE : null };
+  if (harnessError && unmet === RUN_CLOSE_ERROR) return { status: runStatus.key.failed, unmet: null, endedNote: null };
+  return { status: unmet === null ? runStatus.key.completed : runStatus.key.failed, unmet, endedNote: harnessError && unmet === null ? LATE_HARNESS_ERROR_NOTE : null };
 }
 
 /** Preserve the harness ending separately from the task's status and error. */

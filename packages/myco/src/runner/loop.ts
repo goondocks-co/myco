@@ -1,3 +1,4 @@
+import { claimRefusal, runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { abortable } from '@myco/utils/abortable.js';
 import { RUNNER_CONTACT_PATH } from './runner-routes.js';
 import { runnerRequest, RUNNER_REQUEST_TIMEOUT_MS, type LateResult } from './request.js';
@@ -533,7 +534,7 @@ function loginMissingForRun(code: RunDiagnosticCode | null, run: ClaimedRun): bo
  */
 async function drive(
   options: WorkerOptions, run: ClaimedRun, lease: AttemptLease, wake: WakeWatch, features: { steps: boolean; repositoryFailure?: 1 | 2 }, recheckLogin?: () => Promise<boolean>,
-): Promise<{ status: 'completed' | 'failed'; error: string | null; usage?: WorkerUsage | null; identity: ExecutionIdentity; refusal?: ProfileRefusal; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | { status: 'lost'; error: null } | { status: 'settled'; error: null }> {
+): Promise<{ status: FinishedRunStatus; error: string | null; usage?: WorkerUsage | null; identity: ExecutionIdentity; refusal?: ProfileRefusal; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | { status: 'lost'; error: null } | { status: 'settled'; error: null }> {
   const clock = options.clock ?? Date.now;
   // A claim answered after its own lease ran out — its answer held up by a
   // machine that slept, or a network that stalled — is another worker's run
@@ -1159,7 +1160,8 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
         // Said once per change rather than once per poll. `no_work` is an idle
         // queue and `no_harness` is work this worker cannot run — actionable, and
         // indistinguishable from idleness to anyone reading an unlabelled silence.
-        const reason = typeof claim.reason === 'string' ? claim.reason : 'unexplained';
+        const decoded = claimRefusal.decode(typeof claim.reason === 'string' ? claim.reason : 'unexplained');
+        const reason = typeof decoded === 'string' ? decoded : decoded.text;
         if (reason !== waiting) { waiting = reason; options.log(`nothing claimed: ${reason}`); }
         await pause(waitOf(claim.pollAfterMs, options.pollIdleMs));
         continue;
@@ -1192,7 +1194,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
           keepRunDiagnostic(options, run, coded, error instanceof Error ? error.message : String(error));
           outcome = { status: 'failed', error: coded, identity: { status: 'unknown', reason: 'worker_failure' } };
         }
-        if (outcome.status === 'failed') {
+        if (outcome.status === runStatus.key.failed) {
           if (loginMissingForRun(runErrorDiagnostic(outcome.error ?? ''), run)) detection.loginMissing(run.harness, Object.keys(run.credentialEnv).length > 0 ? 'stored' : 'own');
           else detection.invalidate();
         }

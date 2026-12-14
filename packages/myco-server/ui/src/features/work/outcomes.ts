@@ -1,3 +1,4 @@
+import { finishedRun, startedRun } from '@goondocks/myco-shared/vocabulary';
 /**
  * Myco's work grouped by what came of it: `/api/work`'s outcomes and runs,
  * summed by kind of work across the projects the page covers.
@@ -110,8 +111,8 @@ export function summarize(answer: WorkAnswer): KindSummary[] {
     };
   }
   for (const entry of byKind.values()) {
-    entry.finished = sum(entry.runs, ['completed', 'failed']) - entry.handedOn;
-    entry.started = sum(entry.runs, ['completed', 'failed', 'running', 'claimed']);
+    entry.finished = sum(entry.runs, finishedRun.values) - entry.handedOn;
+    entry.started = sum(entry.runs, startedRun.values);
     entry.listed = answer.timeline.filter((run) => run.kind === entry.kind);
     if (entry.kind === 'map') entry.currentMaps = answer.maps.filter((map) => entry.projects.includes(map.projectId));
     entry.failures = entry.listed.filter((run) => run.result === 'failed' && !run.failure?.fallbackQueued);

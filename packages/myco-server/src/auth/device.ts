@@ -1,7 +1,7 @@
 import { isAdmin } from './roles.js';
 import { parseRunnerCredentialChoices, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { tryNameMemberFromLogin } from './members-admin.js';
-import { AUTH_SETUP_CODES } from '@goondocks/myco-shared/member-protocol';
+import { AUTH_SETUP_CODES, type DeviceRefusal } from '@goondocks/myco-shared/member-protocol';
 import { hasLinkedAdmin } from './identity-link.js';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
@@ -43,7 +43,7 @@ export function expireCarriedDeviceRequest(row: Record<string, unknown>, now: nu
   return row.decision === null && typeof row.expires_at === 'number' && row.expires_at > now ? { ...row, expires_at: now } : row;
 }
 
-const deviceError = (error: string, status = 400, interval?: number): Response =>
+const deviceError = (error: DeviceRefusal, status = 400, interval?: number): Response =>
   Response.json({ error, ...(interval === undefined ? {} : { interval }) }, { status });
 
 function newUserCode(): string {

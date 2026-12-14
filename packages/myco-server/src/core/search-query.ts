@@ -1,3 +1,4 @@
+import type { searchRefusal } from '@goondocks/myco-shared/vocabulary';
 import {
   SEARCH_CURRENT_STATUSES, SEARCH_API_LIMIT, SEARCH_MAX_LIMIT, SEARCH_MAX_TERMS, SEARCH_QUERY_MAX_CHARS, SEARCH_STOPWORDS, SEARCH_TYPES, SEARCH_WINDOW,
   type SearchOptions, type SearchType,
@@ -9,7 +10,7 @@ import { DOC_IDS_PER_SECOND } from '../db/search/documents-schema.js';
  * page it continues. Every refusal names what to send instead.
  */
 export class SearchRefused extends Error {
-  constructor(readonly code: 'invalid_query' | 'stopwords_only' | 'cursor_expired' | 'cursor_foreign', message: string) { super(message); }
+  constructor(readonly code: typeof searchRefusal.values[number], message: string) { super(message); }
 }
 
 /** The kinds a search's documents carry: a plan body stored apart is indexed as `chunk` documents of its blob. */

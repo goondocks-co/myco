@@ -1,3 +1,4 @@
+import type { contactOutcome } from '@goondocks/myco-shared/vocabulary';
 import type { BudgetStatus } from '@goondocks/myco-shared/budget-status';
 import type { FleetQueue, RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { AUTOMATIC_HEADER, PRESENCE_PATH } from '@goondocks/myco-shared/live-marks';
@@ -167,7 +168,7 @@ export interface WorkerRow {
   /** Null when the stored report could not be read; an empty list is a worker reporting none. */
   offers: ReportedHarness[] | null;
   capabilities: string[] | null;
-  lastReason: 'claimed' | 'no_work' | 'no_harness' | 'at_limit' | 'lost_race' | 'paused' | null;
+  lastReason: typeof contactOutcome.values[number] | null;
   runnerDetails?: RunnerFleetRecord;
   /** 0 when this worker has never been recorded — a lease holder from before contacts were kept. */
   lastSeenAt: number;

@@ -1,3 +1,4 @@
+import type { enrollmentCodes } from '@goondocks/myco-shared/vocabulary';
 import type { Bound } from '../db/index.js';
 import { commitNamed, first, rows } from '../db/index.js';
 import { machineRename, memberIdentityInsert, enrollmentExplanation, enrollmentMint, enrollmentRevoke, enrollmentTargetRead } from '../db/identity/enrollment.js';
@@ -103,7 +104,7 @@ export async function issueEnrollmentAuthority(
 }
 
 /** Why a presented key cannot be spent. */
-export type EnrollmentRefusal = 'unknown' | 'already_used' | 'expired' | 'revoked' | 'no_project';
+export type EnrollmentRefusal = keyof typeof enrollmentCodes;
 
 /** An existing runtime member keeps its role. */
 export function ensureMemberWrite(db: RelationalStore, id: string, nowMs: number, role: MemberRole, label = id): Bound {

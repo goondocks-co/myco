@@ -1,3 +1,4 @@
+import { deviceRefusal } from '@goondocks/myco-shared/member-protocol';
 import { RUNNER_PAYER_LABELS, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { harnessLabel } from '../lib/harness';
 import { ACCOUNT_UNLINKED, DEVICE_CODE_REFUSAL, DEVICE_MEMBERSHIP_REFUSAL, OWNER_UNCLAIMED } from '@goondocks/myco-shared/setup-guidance';
@@ -13,7 +14,7 @@ interface Preview { subject: 'member' | 'runner'; runnerName?: string; replacing
 function refusal(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 403 || error.status === 404 && error.code === 'not_found') return DEVICE_MEMBERSHIP_REFUSAL;
-    if (error.code === 'expired_token' || error.code === 'request_finished' || error.code === 'invalid_user_code' || error.code === 'approval_refused') return DEVICE_CODE_REFUSAL;
+    if (error.code === deviceRefusal.key.expired_token || error.code === deviceRefusal.key.request_finished || error.code === deviceRefusal.key.invalid_user_code || error.code === deviceRefusal.key.approval_refused) return DEVICE_CODE_REFUSAL;
     if (error.status === 429) return 'Too many attempts. Wait a moment and try again.';
   }
   return 'This server could not complete the request. Try again.';

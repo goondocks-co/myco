@@ -141,6 +141,7 @@
       "import": "./dist/member-protocol.js",
       "types": "./dist/member-protocol.d.ts"
     },
+    "./vocabulary": { "import": "./dist/vocabulary.js", "types": "./dist/vocabulary.d.ts" },
     "./run-control": {
       "import": "./dist/run-control.js",
       "types": "./dist/run-control.d.ts"

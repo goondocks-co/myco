@@ -1,3 +1,4 @@
+import { PROJECT_ID_PATTERN, finishedRun } from '@goondocks/myco-shared/vocabulary';
 import { parseHarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
 import { parseHarnessStop } from '@goondocks/myco-shared/run-text';
 
@@ -35,7 +36,6 @@ import { parseStepPage, WorkerStepsError } from '@goondocks/myco-shared/worker-s
 import { MYCO_TOOL_OPS } from '../mcp/run-surface.js';
 import { storeStepPage } from '../db/runs/steps.js';
 
-const PROJECT_ID_SHAPE = /^[A-Za-z0-9._-]{1,64}$/;
 const RUN_ID_SHAPE = /^[A-Za-z0-9._-]{1,128}$/;
 const HARNESS_ID_SHAPE = /^[a-z0-9-]{1,64}$/;
 
@@ -75,7 +75,7 @@ function offeredProfile(value: unknown): ProfileCapability | undefined {
 }
 
 function named(value: Record<string, unknown>): { projectId: string; runId: string } | null {
-  const projectId = typeof value.projectId === 'string' && PROJECT_ID_SHAPE.test(value.projectId) ? value.projectId : null;
+  const projectId = typeof value.projectId === 'string' && PROJECT_ID_PATTERN.test(value.projectId) ? value.projectId : null;
   const runId = typeof value.runId === 'string' && RUN_ID_SHAPE.test(value.runId) ? value.runId : null;
   return projectId === null || runId === null ? null : { projectId, runId };
 }
@@ -140,8 +140,8 @@ export async function handleWorkerEnd(env: ServerEnv, ctx: DeploymentContext): P
   if (asked === null) return unreadable();
   const run = named(asked);
   if (run === null) return ok({ persisted: true, ended: false, reason: 'end names a projectId and a runId' });
-  const status = asked.status === 'completed' || asked.status === 'failed' ? asked.status : null;
-  if (status === null) return ok({ persisted: true, ended: false, reason: 'end names a status of completed or failed' });
+  const status = finishedRun(asked.status) ? asked.status : null;
+  if (status === null) return ok({ persisted: true, ended: false, reason: `end names a status of ${finishedRun.values.join(' or ')}` });
   try {
     const outcome = await endLeasedRun(env, { principal: ctx.worker, now: ctx.now, clock: ctx.clock }, {
       ...run, status, ...parseWorkerAccounting(asked), error: typeof asked.error === 'string' ? asked.error : null,

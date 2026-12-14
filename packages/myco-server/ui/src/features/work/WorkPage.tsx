@@ -1,3 +1,4 @@
+import { inFlightRun, liveRun, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { BudgetLine } from './BudgetLine';
 import { RepositoryNotice } from '../today/RepositoryNotice';
 import { WorkTabs } from './WorkTabs';
@@ -346,7 +347,7 @@ function metaOf(summary: KindSummary, across: boolean, now: number): string {
   }
   if (summary.kind === 'title' && summary.sessions > 0) return `Each session as it ended${where}${latest}${held}`;
   if (summary.finished === 0) {
-    const running = (summary.runs.running ?? 0) + (summary.runs.claimed ?? 0);
+    const running = liveRun.values.reduce((n, key) => n + (summary.runs[key] ?? 0), 0);
     if (running > 0) return `${count(running, 'run')} in progress${where}${latest}${held}`;
     const queued = summary.runs.queued ?? 0;
     if (queued > 0) return `${count(queued, 'run')} waiting${where}${latest}${held}`;
@@ -375,16 +376,16 @@ function workRunLine(run: WorkRun, now: number, projectName: (projectId: string)
 /** A run of the project's own list: when, what it came to, where it ran as the page may say it, and who started it. */
 function pageRowLine(row: RunPageRow, kind: OutcomeKind, projectId: string, now: number, name: (id: string) => string | null): RunLineItem {
   const at = row.completedAt ?? row.startedAt ?? row.queuedAt ?? now;
-  const live = row.status === 'queued' || row.status === 'running' || row.status === 'claimed';
+  const live = inFlightRun(row.status);
   return {
     key: row.id,
     time: shortTime(at, now),
     at,
-    words: row.status === 'queued' && !row.dryRun ? queuedWords(row, now) : runLineWords(kind, row, row.outcome),
+    words: row.status === runStatus.key.queued && !row.dryRun ? queuedWords(row, now) : runLineWords(kind, row, row.outcome),
     model: <ModelSummary run={row} variant="list" />,
     where: ranOn(row.worker, name)?.list ?? null,
     by: row.retryKeyReason === undefined ? startedByChip(row.startedBy, name) : 'Queued again by Myco',
-    tone: row.result === 'failed' ? 'bad' : row.status === 'skipped' && !isCarriedMap(kind, row) ? 'held' : live ? 'live' : 'plain',
+    tone: row.result === 'failed' ? 'bad' : row.status === runStatus.key.skipped && !isCarriedMap(kind, row) ? 'held' : live ? 'live' : 'plain',
     to: runPath(projectId, row.id),
   };
 }

@@ -1,3 +1,4 @@
+import { contactOutcome } from '@goondocks/myco-shared/vocabulary';
 import type { FleetRun } from '@goondocks/myco-shared/runner-fleet';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { agoWords } from '@goondocks/myco-shared/time-words';
@@ -27,7 +28,7 @@ export function RunnerDetails({ runner }: { runner: RunnerRow }) {
         {runner.offers === null ? <p>Agent sign-in status unavailable.</p> : runner.offers.length === 0 ? <p>No agents reported.</p> : <div>{runner.offers.map((offer) => <p key={offer.id}>{harnessLabel(offer.id)} · {offer.installed === false ? 'Not installed' : offer.authenticated ? 'Signed in' : 'Signed out'}{offer.profile && ` · ${offer.profile.model === 'none' ? 'Default model' : 'Model selection available'} · effort choices: ${offer.profile.efforts.join(', ') || 'none reported'}`}</p>)}<span title="A listed model does not confirm provider access or quota." aria-label="Provider access information">ⓘ</span></div>}
         {runner.models?.map((model) => <p key={model.harness}>{harnessLabel(model.harness)} models: {model.available ? model.source ?? 'source unavailable' : 'listing unavailable'} · listed {agoWords(model.fetchedAt)} · received {agoWords(model.receivedAt)} · {model.fresh ? 'recent listing' : 'stale listing'}</p>)}
         {(runner.capabilities?.length || runner.labels?.length || runner.preference) && <p>{runner.capabilities?.length ? `Capabilities: ${runner.capabilities.join(', ')}. ` : ''}{runner.labels?.length ? `Labels: ${runner.labels.join(', ')}. ` : ''}{runner.preference ? `Preference: ${runner.preference}.` : ''}</p>}
-        {runner.lastReason !== null && runner.lastReason in REASON_WORDS && <p>Last check for work: {REASON_WORDS[runner.lastReason as keyof typeof REASON_WORDS]}.</p>}
+        {runner.lastReason !== null && <p>Last check for work: {contactOutcome.has(runner.lastReason) ? REASON_WORDS[runner.lastReason] : runner.lastReason}.</p>}
         {runner.display === 'Not ready' && !isStoredKeyFailure(runner.readiness.code) && <p>Readiness: {runner.readiness.reason}</p>}
         {runner.offers !== null && runner.offersObservedAt != null && <p>Agent status reported {agoWords(runner.offersObservedAt)}.</p>}
         {runner.lastSeenAt !== null && <p>Last checked in {agoWords(runner.lastSeenAt)}.</p>}

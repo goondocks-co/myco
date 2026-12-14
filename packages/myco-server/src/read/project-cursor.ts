@@ -1,3 +1,4 @@
+import { PROJECT_ID_PATTERN } from '@goondocks/myco-shared/vocabulary';
 /**
  * Cursors of lists that span Projects. A row of such a list is keyed by its Project and its id, so the cursor carries
  * `p1:<instant>:<projectId>:<id>` and the list orders by the instant, then the id, then the Project, all descending (the
@@ -8,7 +9,6 @@
 import type { Page } from './scope.js';
 
 /** The Project id grammar the schema enforces: no `:`, so the cursor splits unambiguously. */
-const PROJECT_ID = /^[A-Za-z0-9._-]{1,64}$/;
 
 /** The refusal of a cursor this list did not issue, including one from before cursors carried the Project. */
 export const PROJECT_CURSOR_REFUSAL =
@@ -48,7 +48,7 @@ function decodeKey(cursor: string): ProjectCursor | null {
   const createdAt = Number(cursor.slice(0, first));
   const projectId = cursor.slice(first + 1, second);
   const id = cursor.slice(second + 1);
-  return Number.isSafeInteger(createdAt) && PROJECT_ID.test(projectId) && id.length > 0 ? { createdAt, projectId, id } : null;
+  return Number.isSafeInteger(createdAt) && PROJECT_ID_PATTERN.test(projectId) && id.length > 0 ? { createdAt, projectId, id } : null;
 }
 
 function pageOf<T>(rows: readonly T[], limit: number, cursor: (row: T) => string): Page<T> {

@@ -1,3 +1,4 @@
+import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { INTERVAL_SETTING, stopDisabledRecovery } from '../core/recovery-schedule.js';
 import { machineBlockFor } from '../core/machine-settings.js';
@@ -60,7 +61,7 @@ const refused = (r: SettingsRefusal): Response => Response.json({ applied: false
 
 /** A malformed request, in the same shape as every other refusal here. */
 const malformed = (leaf: string, reason: string): Response =>
-  Response.json({ applied: false, reason: 'malformed', leaf, detail: reason }, { status: 400 });
+  Response.json({ applied: false, reason: settingsWriteRefusal.key.malformed, leaf, detail: reason }, { status: 400 });
 
 /** The time a saved backup setting waits for each follow-up operation before the schedule reconciles it. */
 const RECOVERY_REARM_MS = 5_000;
@@ -294,7 +295,7 @@ const invalidRevision = (leaf: string, shape: string) => malformed(leaf, `Invali
 
 /** A settings write that names no revision: nothing is saved, and the answer says what to read and resend. */
 const revisionRequired = (leaf: string, shape: string): Response => Response.json({
-  applied: false, reason: 'revision_required', leaf,
+  applied: false, reason: settingsWriteRefusal.key.revision_required, leaf,
   detail: `Every settings change carries the revision it was made against; nothing was saved. Read it from ${REVISION_SOURCE}, then repeat this request with an If-Match header holding ${shape}.`,
 }, { status: 428 });
 

@@ -1,3 +1,4 @@
+import type { identityLinkRefusal } from '@goondocks/myco-shared/vocabulary';
 import { IDENTITY_LINK_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /**
  * Identity link authorities — the proof that binds a GitHub account to a member.
@@ -100,7 +101,7 @@ export async function identityLinkWrites(
  * longer link — a member's own key once the Deployment has a linked admin, or an
  * admin's key once that admin no longer is one.
  */
-export type IdentityLinkRefusal = 'denied' | 'identity_taken' | 'member_linked' | 'member_revoked' | 'link_requires_admin';
+export type IdentityLinkRefusal = typeof identityLinkRefusal.values[number];
 
 export type IdentityLinkResult =
   | { ok: true; member: DashboardMember }

@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { MEMBER_LINEAGE_IDLE_MS } from '../../constants.js';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
@@ -67,7 +68,7 @@ export const runnerWriteAuthority = (credentialId: string, expiry: RunnerExpiry)
 
 const transferLeases = write<[successor: string, runner: string, predecessor: string]>({ name: 'runners.activateLeases', sql:
   `UPDATE agent_runs SET leased_runner_credential_id = ?1
-    WHERE leased_runner_id = ?2 AND leased_runner_credential_id = ?3 AND status = 'running'
+    WHERE leased_runner_id = ?2 AND leased_runner_credential_id = ?3 AND status = '${runStatus.key.running}'
       AND EXISTS (SELECT 1 FROM runner_credentials successor JOIN runner_credentials predecessor ON predecessor.id = successor.predecessor_id
         WHERE successor.id = ?1 AND predecessor.id = ?3 AND successor.first_used_at IS NULL AND successor.revoked_at IS NULL
           AND successor.runner_id = predecessor.runner_id AND successor.epoch = predecessor.epoch)` });

@@ -1,3 +1,5 @@
+import { INTERRUPTED_SQL } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { MAX_CONSECUTIVE_INTERRUPTION_ATTEMPTS } from '@goondocks/myco-shared/run-control';
 import { trigger, type Trigger } from '../ddl.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
@@ -32,14 +34,14 @@ export function subjectInterruptionTriggers(extra = '1'): Trigger[] {
     trigger('run_subject_interrupted', 'agent_runs', 'UPDATE OF status', [
       `INSERT INTO run_subject_interruptions(project_id,task,subject,interruptions) VALUES(NEW.project_id,NEW.task,NEW.subject,1)
         ON CONFLICT(project_id,task,subject) DO UPDATE SET interruptions=interruptions+1`,
-    ], `NEW.status IN ('skipped','failed') AND OLD.status='running' AND NEW.origin<>'manual' AND NEW.subject IS NOT NULL AND NEW.task IS NOT NULL AND NEW.error_code IN ('${SUBJECT_INTERRUPTED}','${SUBJECT_INTERRUPTED_REPEATED}')${extra === '1' ? '' : ` AND ${extra}`}`),
+    ], `NEW.status IN (${INTERRUPTED_SQL}) AND OLD.status='${runStatus.key.running}' AND NEW.origin<>'manual' AND NEW.subject IS NOT NULL AND NEW.task IS NOT NULL AND NEW.error_code IN ('${SUBJECT_INTERRUPTED}','${SUBJECT_INTERRUPTED_REPEATED}')${extra === '1' ? '' : ` AND ${extra}`}`),
     trigger('run_subject_settled', 'agent_runs', 'UPDATE OF status', [
       'DELETE FROM run_subject_interruptions WHERE project_id=NEW.project_id AND task=NEW.task AND subject=NEW.subject',
-    ], "OLD.status='running' AND NEW.subject IS NOT NULL AND (NEW.status='completed' OR (NEW.status='failed' AND COALESCE(NEW.error_code,'') NOT IN ('run_interrupted','run_interrupted_repeated')))"),
+    ], `OLD.status='${runStatus.key.running}' AND NEW.subject IS NOT NULL AND (NEW.status='${runStatus.key.completed}' OR (NEW.status='${runStatus.key.failed}' AND COALESCE(NEW.error_code,'') NOT IN ('run_interrupted','run_interrupted_repeated')))`),
   ];
 }
 
-export const isInterruptedRunSql = (row: string): string => `${row}.status='skipped' AND ${row}.error_code IN ('run_interrupted','execution_abandoned')`;
+export const isInterruptedRunSql = (row: string): string => `${row}.status='${runStatus.key.skipped}' AND ${row}.error_code IN ('run_interrupted','execution_abandoned')`;
 
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, rows } from '../index.js';
@@ -59,4 +61,4 @@ export async function interruptedEndings(db: RelationalStore, keys: readonly { p
 
 /** A completed attempt resolves interruptions of that same canonical subject. */
 export const subjectCompletionAt = (row: string): string => `COALESCE((SELECT started_at FROM agent_runs c INDEXED BY idx_run_subject_completed
-  WHERE c.project_id=${row}.project_id AND c.task=${row}.task AND c.subject=${row}.subject AND c.status='completed' ORDER BY c.started_at DESC LIMIT 1),0)`;
+  WHERE c.project_id=${row}.project_id AND c.task=${row}.task AND c.subject=${row}.subject AND c.status='${runStatus.key.completed}' ORDER BY c.started_at DESC LIMIT 1),0)`;

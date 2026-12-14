@@ -1,3 +1,4 @@
+import { RETENTION_SQL } from '../run-statuses.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { emit } from '../../telemetry.js';
@@ -5,7 +6,7 @@ import { assertion, commit, first, read, readSet, refusalCode, refused, write, t
 import { boundWriteGuardStore } from '../kernel/guarded-store.js';
 import { RUN_RETIREMENT_ORDER } from '../table-declarations.js';
 
-const TERMINAL = "status IN ('completed', 'failed', 'skipped') AND resumable = 0";
+const TERMINAL = `status IN (${RETENTION_SQL}) AND resumable = 0`;
 export const RETENTION_CANDIDATES_SQL = `SELECT project_id AS projectId, id FROM agent_runs
   WHERE ${TERMINAL} AND COALESCE(completed_at, started_at) < ?1
   ORDER BY COALESCE(completed_at, started_at) ASC, id ASC LIMIT ?2`;

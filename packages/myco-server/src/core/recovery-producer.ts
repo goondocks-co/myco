@@ -1,3 +1,4 @@
+import type { producerRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * The hosted recovery producer's stage machine: it drives one admitted attempt from an export the provider runs, to a
  * downloaded SQL export beside its captured schema, through the inventory that export's own bytes name, the copy of
@@ -362,24 +363,7 @@ export class TransientProducerFailure extends Error {
  * Why an attempt ended, from a closed set. What an owner reads and what a log carries name a member of this set and
  * nothing else, which keeps provider text, a signed URL and an exception message out of both.
  */
-export type ProducerRefusal =
-  | 'provider_unavailable' | 'provider_refused'
-  /** The provider answered in a content encoding the producer does not read. */
-  | 'provider_unexpected' | 'export_failed' | 'export_not_offered' | 'export_unparsable'
-  | 'export_stalled'
-  /** The attempt's own request to start an export got no answer that says whether it started, inside its budget. */
-  | 'export_unanswered'
-  /** An earlier attempt's export stayed unsettled past the wait bound (`exportWaitBoundMs`): this attempt starts nothing beside it. */
-  | 'export_unsettled'
-  /** Another owner held the start reservation past the wait bound. */
-  | 'export_start_reserved'
-  /** A native producer's own child refused the artifact, or its caller withdrew it. */
-  | 'artifact_refused' | 'artifact_cancelled'
-  | 'backup_disabled'
-  | 'download_unranged' | 'download_changed' | 'download_lost' | 'staging_unreconciled'
-  | 'staging_changed' | 'inventory_disagrees' | 'inventory_unreadable' | 'inventory_oversize'
-  | 'inventory_changed' | 'object_missing' | 'object_changed' | 'copy_stalled' | 'staging_incomplete'
-  | 'schema_disagrees' | 'producer_stalled' | 'internal';
+export type ProducerRefusal = typeof producerRefusal.values[number];
 
 /** What the inventory pass's own refusals mean in the producer's closed set. */
 const INVENTORY_REFUSAL: Record<InventoryRefusal, ProducerRefusal> = {

@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { INPUT_UNCHANGED } from '../schedule-entry.js';
 import { first, read } from '../index.js';
@@ -21,7 +22,7 @@ export const readCanopyMapRow = (db: RelationalStore, projectId: string): Promis
 const CAPTURED_SINCE = read<[project: string, task: string], { one: number }>({ name: 'canopyMap.capturedSince',
   sql: `SELECT 1 AS one FROM session_read_facts INDEXED BY idx_session_read_activity
     WHERE project_id=?1 AND has_session=1 AND tombstoned=0 AND last_received_at > MAX(
-      COALESCE((SELECT MAX(started_at) FROM agent_runs WHERE project_id=?1 AND task=?2 AND (status='completed' OR (status='skipped' AND json_extract(run_context,'$.reason')='${INPUT_UNCHANGED}')) AND dry_run=0), -1),
+      COALESCE((SELECT MAX(started_at) FROM agent_runs WHERE project_id=?1 AND task=?2 AND (status='${runStatus.key.completed}' OR (status='${runStatus.key.skipped}' AND json_extract(run_context,'$.reason')='${INPUT_UNCHANGED}')) AND dry_run=0), -1),
       COALESCE((SELECT generated_at FROM canopy_maps WHERE project_id=?1), -1)) LIMIT 1` });
 
 export async function capturedSinceMapPass(db: RelationalStore, projectId: string, mapTask: string): Promise<boolean> {

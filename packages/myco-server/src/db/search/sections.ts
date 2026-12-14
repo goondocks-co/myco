@@ -1,3 +1,4 @@
+import { DEFAULT_SEARCH_PLAN_SQL } from '../plans/resolution.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, write, type Bound } from '../index.js';
@@ -33,7 +34,7 @@ export async function waitingPlan(db: RelationalStore, key?: { project: string; 
 export interface Passage { key: string; section: string; heading: string; body: string }
 type PlanSlots = [project: string, plan: string, event: string, hash: string | null];
 const current = `p.project_id=?1 AND p.plan_key=?2 AND p.event_id=?3 AND p.content_hash IS ?4
-  AND ${notTombstonedSql('p')} AND p.status IN ('active','in_progress') AND (p.blob_key IS NULL OR EXISTS (
+  AND ${notTombstonedSql('p')} AND p.status IN (${DEFAULT_SEARCH_PLAN_SQL}) AND (p.blob_key IS NULL OR EXISTS (
     SELECT 1 FROM search_blob_refs r WHERE r.project_id=p.project_id AND r.plan_key=p.plan_key AND r.blob_key=p.blob_key))`;
 const parent = `project_id=?1 AND kind='plan' AND source_key=?2 AND section_state IS NULL`;
 const pending = `EXISTS (SELECT 1 FROM search_documents WHERE ${parent})`;

@@ -1,3 +1,5 @@
+import { CANCELLABLE_RUN_STATUSES, LIVE_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RunControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { requestedProfile, type ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -8,7 +10,6 @@ import { runParentLive } from './run-parent.js';
 import { RUN_COLUMNS } from './run-columns.js';
 import { runDeadlineSql, SQL_NOW_MS } from '../../core/run-deadline.js';
 import { contextValue, DISPATCH_ACTOR_SQL } from '../run-context.js';
-import { LIVE_RUN_STATUSES, IN_FLIGHT_RUN_STATUSES, TERMINAL_RUN_STATUSES } from '../run-statuses.js';
 import { runCallerGuard } from './claim.js';
 import { RUN_CONTEXT_OBJECT_SQL } from './queue.js';
 import { commit, first, read, readSet, write, type BindValue, type Statement } from '../index.js';
@@ -25,13 +26,6 @@ const materialReadWrite = write<[read: string, project: string, run: string, tok
 /** Record how far the attempt has read, in the one place the run keeps it; a later read replaces it, so it stays one small value. */
 export async function recordMaterialRead(db: RelationalStore, projectId: string, runId: string, read: MaterialRead): Promise<void> {
   await commit(db, materialReadWrite.bind(JSON.stringify(read), projectId, runId, read.tokenId));
-}
-
-export { TERMINAL_RUN_STATUSES };
-
-/** Whether a run carrying this status has already ended. */
-export function isTerminalRunStatus(status: unknown): boolean {
-  return typeof status === 'string' && (TERMINAL_RUN_STATUSES as readonly string[]).includes(status);
 }
 
 export const RUN_UPDATE_COLUMNS = [
@@ -85,7 +79,7 @@ export async function getRun(db: RelationalStore, scope: ReadScope, runId: strin
 
 const workerExecution = read<[project: string, run: string, attempt: string], { execution_overrides: string | null; stored: number; fallbackAllowed: number }>({ name: 'runs.workerExecution', sql:
   `SELECT execution_overrides, runner_secret_slot IS NOT NULL AS stored, runner_fallback_allowed AS fallbackAllowed
-    FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND status = 'running' AND dispatched_by = ?3` });
+    FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND status = '${runStatus.key.running}' AND dispatched_by = ?3` });
 
 /** Read the requested profile only for the dispatched attempt ending its lease. */
 export async function getWorkerExecution(db: RelationalStore, scope: ReadScope, runId: string, dispatchedBy: string): Promise<{ profile: ExecutionProfile | null; stored: boolean; fallbackAllowed: boolean }> {
@@ -97,7 +91,7 @@ export async function getWorkerExecution(db: RelationalStore, scope: ReadScope, 
 export type HeldRun = RunRow & { projectId: string };
 
 const credentialRuns = read<[token: string], HeldRun>({ name: 'runs.ofCredential', sql: `SELECT project_id AS projectId, ${RUN_COLUMNS} FROM agent_runs WHERE dispatched_by = ?1 AND ${runParentLive()}` });
-const credentialLiveRuns = read<[token: string], HeldRun>({ name: 'runs.liveOfCredential', sql: `SELECT project_id AS projectId, ${RUN_COLUMNS} FROM agent_runs WHERE dispatched_by = ?1 AND status = 'running' AND ${runParentLive()}` });
+const credentialLiveRuns = read<[token: string], HeldRun>({ name: 'runs.liveOfCredential', sql: `SELECT project_id AS projectId, ${RUN_COLUMNS} FROM agent_runs WHERE dispatched_by = ?1 AND status = '${runStatus.key.running}' AND ${runParentLive()}` });
 
 /** Every row bound to a dispatch credential whose runner parent keeps its authority, including its pending claim and terminal acknowledgement. */
 export async function runsOfCredential(db: RelationalStore, tokenId: string): Promise<HeldRun[]> {
@@ -178,7 +172,7 @@ export async function listLiveRunsAcrossProjects(db: RelationalStore, limit: num
 
 /** A live run whose runtime went away is failed exactly once; a run that landed terminal on its own in the meantime is left as it landed. */
 const failStale = write<[now: number, error: string, code: string, project: string, run: string], { id: string }>({ name: 'runs.failStale', sql:
-  `UPDATE agent_runs SET status = 'failed', completed_at = ?1, error = ?2, error_code = ?3
+  `UPDATE agent_runs SET status = '${runStatus.key.failed}', completed_at = ?1, error = ?2, error_code = ?3
    WHERE project_id = ?4 AND id = ?5 AND ${LIVE_RUN_STATUSES} RETURNING id` });
 
 export async function failStaleRun(db: RelationalStore, scope: ReadScope, runId: string, now: number, error: string, errorCode: RunErrorCode): Promise<boolean> {
@@ -190,8 +184,8 @@ export async function failStaleRun(db: RelationalStore, scope: ReadScope, runId:
 export const RUN_CANCELLED = 'run_cancelled';
 
 const cancelWrite = write<[now: number, error: string, code: string, project: string, run: string, member: string, admin: number], { displaced: string | null }>({ name: 'runs.cancel', sql:
-  `UPDATE agent_runs SET status = 'failed', completed_at = ?1, error = ?2, error_code = ?3, lease_expires_at = NULL, held_by = NULL
-   WHERE project_id = ?4 AND id = ?5 AND ${IN_FLIGHT_RUN_STATUSES}
+  `UPDATE agent_runs SET status = '${runStatus.key.failed}', completed_at = ?1, error = ?2, error_code = ?3, lease_expires_at = NULL, held_by = NULL
+   WHERE project_id = ?4 AND id = ?5 AND ${CANCELLABLE_RUN_STATUSES}
      AND EXISTS (SELECT 1 FROM members m WHERE m.id = ?6 AND m.revoked_at IS NULL)
      AND (${DISPATCH_ACTOR_SQL} = ?6 OR (?7 = 1 AND EXISTS (SELECT 1 FROM members m WHERE m.id = ?6 AND m.role = 'admin' AND m.revoked_at IS NULL)))
    RETURNING dispatched_by AS displaced` });

@@ -1,3 +1,5 @@
+import { FINISHED_SQL, LIVE_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { subjectCompletionAt } from './interruptions.js';
 /**
  * Run history reads: Work summaries over supported UTC windows from the maintained rollups, keyset run timelines, the
@@ -17,7 +19,6 @@ import { requestedProfileValue } from '../run-profile.js';
 import { contextValue, DISPATCH_ACTOR_SQL, ENDED_NOTE_KEY, FAILURE_REASON_KEY, HARNESS_STOP_KEY, REPOSITORY_FAILURE_CODE_KEY, REPOSITORY_FAILURE_SUMMARY_KEY } from '../run-context.js';
 import { read, readSet, type BindValue } from '../index.js';
 import { RUN_ADMISSION_READY_SQL } from './live.js';
-import { LIVE_RUN_STATUSES } from '../run-statuses.js';
 import { WORK_HISTORY_READY_SQL, WORK_WINDOW_SPANS } from './history-schema.js';
 import { failureHandedOn, failureThreshold, unresolvedFailure } from './outcomes.js';
 import { runNotRetiring } from './evidence-schema.js';
@@ -52,11 +53,11 @@ export async function workHistoryReady(db: RelationalStore): Promise<boolean> {
 
 const daily = bySet((all, tag) => read<[projects: string, firstDay: number, lastDay: number], Row>({ name: `runs.workDaily${tag}`, sql: `SELECT d.project_id,d.task,d.status,SUM(d.runs) AS runs,SUM(d.tokens) AS tokens,
     SUM(d.cost)+SUM(d.cost_carry) AS cost,SUM(d.no_cost) AS no_cost,SUM(d.produced) AS produced,SUM(d.spores) AS spores,
-    CASE WHEN d.task='${MAP_TASK}' AND d.status='skipped' THEN (
+    CASE WHEN d.task='${MAP_TASK}' AND d.status='${runStatus.key.skipped}' THEN (
       SELECT COUNT(*) FROM work_run_contribution c INDEXED BY idx_work_run_latest
       CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
-      WHERE c.project_id=d.project_id AND c.task=d.task AND c.status='skipped'
-        AND c.at>=?2*${DAY_MS} AND c.at<(?3+1)*${DAY_MS} AND r.status='skipped'
+      WHERE c.project_id=d.project_id AND c.task=d.task AND c.status='${runStatus.key.skipped}'
+        AND c.at>=?2*${DAY_MS} AND c.at<(?3+1)*${DAY_MS} AND r.status='${runStatus.key.skipped}'
         AND CASE WHEN json_valid(r.run_context) THEN json_extract(r.run_context,'$.reason') END='${INPUT_UNCHANGED}'
     ) ELSE 0 END AS carried_runs,
     MIN(d.tokens_low) AS tokens_low,MAX(d.tokens_high) AS tokens_high,MIN(d.cost_low) AS cost_low,MAX(d.cost_high) AS cost_high,MIN(d.duration_low) AS duration_low,MAX(d.duration_high) AS duration_high
@@ -65,17 +66,17 @@ const sessions = bySet((all, tag) => read<[string, number, number, string], Row>
   WHERE ${setIn(all, 'w.project_id')} AND w.span_days=?2 AND w.end_day=?3 AND w.task IN (SELECT value FROM json_each(?4))` }));
 const heads = bySet((all, tag) => read<[string, number, number, number, number], Row>({ name: `runs.workHeads${tag}`, sql: `SELECT h.*,
     CASE WHEN h.failed_run IS NULL THEN 0 ELSE EXISTS(SELECT 1 FROM work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
-      WHERE c.project_id=h.project_id AND c.task=h.task AND c.status='failed' AND c.produced=0 AND c.at>=MAX(?4,h.threshold) AND c.at<?5 AND ${unresolvedFailure('r', 'h.threshold')}) END AS unresolved FROM (
+      WHERE c.project_id=h.project_id AND c.task=h.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>=MAX(?4,h.threshold) AND c.at<?5 AND ${unresolvedFailure('r', 'h.threshold')}) END AS unresolved FROM (
     SELECT p.project_id,p.task,${failureThreshold('p.project_id', 'p.task')} AS threshold,
       (SELECT MAX(c.at) FROM work_run_contribution c INDEXED BY idx_work_run_latest WHERE c.project_id=p.project_id AND c.task=p.task AND c.at>=?4 AND c.at<?5) AS latest_at,
       (SELECT c.run_id FROM work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
-        WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='failed' AND c.produced=0 AND c.at>=?4 AND c.at<?5
+        WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>=?4 AND c.at<?5
           AND NOT (${failureHandedOn('r')}) ORDER BY c.at DESC,c.run_id DESC LIMIT 1) AS failed_run,
       (SELECT MAX(c.at) FROM work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
-        WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='failed' AND c.produced=0 AND c.at>=?4 AND c.at<?5
+        WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>=?4 AND c.at<?5
           AND NOT (${failureHandedOn('r')})) AS failed_at,
       (SELECT COUNT(*) FROM work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
-        WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='failed' AND c.produced=0 AND c.at>=?4 AND c.at<?5
+        WHERE c.project_id=p.project_id AND c.task=p.task AND c.status='${runStatus.key.failed}' AND c.produced=0 AND c.at>=?4 AND c.at<?5
           AND ${failureHandedOn('r')}) AS handed_on
     FROM (SELECT DISTINCT project_id,task FROM work_daily d WHERE ${setIn(all, 'd.project_id')} AND d.day BETWEEN ?2 AND ?3) p) h` }));
 const queued = bySet((all, tag) => read<[string, string], Row>({ name: `runs.workQueued${tag}`, sql: `SELECT t.project_id,t.task,t.queued_count AS runs,
@@ -101,15 +102,15 @@ export async function workSummary(db: RelationalStore, set: ProjectSet, window: 
 const SCOPE_PAGE = 201;
 const timelineRow = `c.project_id,c.run_id AS id,c.task,c.status,c.at,c.tokens AS tokens_used,c.cost AS cost_usd,c.produced,c.spores,c.sessions AS spore_sessions,c.title_session AS titled_session,
   r.dry_run,r.queued_at,r.started_at,r.completed_at,${requestedProfileValue('r.')} AS requested_profile,r.harness,r.model,r.provider,r.usage_data,r.runner_payer,r.runner_fallback_reason,r.runner_secret_slot,${costProvenanceValue('r.')} AS cost_provenance,
-  CASE WHEN c.status='failed' THEN r.error END AS error, ${contextValue('fallbackRunId')} AS fallback_run_id,CASE WHEN c.status='failed' THEN r.error_code END AS error_code,
-  CASE WHEN c.status='failed' THEN ${contextValue(FAILURE_REASON_KEY)} END AS error_reason,
-  CASE WHEN c.status='failed' THEN ${contextValue(REPOSITORY_FAILURE_CODE_KEY)} END AS repository_failure_code,
-  CASE WHEN c.status='failed' THEN ${contextValue(REPOSITORY_FAILURE_SUMMARY_KEY)} END AS repository_failure_summary`;
+  CASE WHEN c.status='${runStatus.key.failed}' THEN r.error END AS error, ${contextValue('fallbackRunId')} AS fallback_run_id,CASE WHEN c.status='${runStatus.key.failed}' THEN r.error_code END AS error_code,
+  CASE WHEN c.status='${runStatus.key.failed}' THEN ${contextValue(FAILURE_REASON_KEY)} END AS error_reason,
+  CASE WHEN c.status='${runStatus.key.failed}' THEN ${contextValue(REPOSITORY_FAILURE_CODE_KEY)} END AS repository_failure_code,
+  CASE WHEN c.status='${runStatus.key.failed}' THEN ${contextValue(REPOSITORY_FAILURE_SUMMARY_KEY)} END AS repository_failure_summary`;
 const routineTasks = ROUTINE_WORK_TASKS.map(task => `'${task}'`).join(',');
 const timeline = (name: string, indexed: string, match: string, keyed: boolean) => read<BindValue[], Row>({ name,
   sql: `SELECT ${timelineRow} FROM work_run_contribution c INDEXED BY ${indexed} CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
     WHERE ${match} AND c.listed=1 AND c.at>=?2 AND c.at<?3 ${keyed ? 'AND (c.at,c.project_id,c.run_id)<(?4,?5,?6)' : ''}
-      AND (?${keyed ? 7 : 4}=1 OR c.status='failed' OR c.task NOT IN (${routineTasks}))
+      AND (?${keyed ? 7 : 4}=1 OR c.status='${runStatus.key.failed}' OR c.task NOT IN (${routineTasks}))
     ORDER BY c.at DESC,c.project_id DESC,c.run_id DESC LIMIT ${SCOPE_PAGE}` });
 const timelines = {
   project: [false, true].map(keyed => timeline(`runs.workTimelineProject${Number(keyed)}`, 'idx_work_timeline_project', 'c.project_id=?1', keyed)),
@@ -138,14 +139,14 @@ export async function currentMaps(db: RelationalStore, set: ProjectSet): Promise
   return rows;
 }
 
-const failedAfter = (bound: string) => `FROM agent_runs r WHERE r.project_id=u.project_id AND r.task=?2 AND r.status='failed' AND r.started_at>${bound}`;
+const failedAfter = (bound: string) => `FROM agent_runs r WHERE r.project_id=u.project_id AND r.task=?2 AND r.status='${runStatus.key.failed}' AND r.started_at>${bound}`;
 const upkeep = bySet((all, tag) => read<[string, string, number, number], Row>({ name: `runs.workUpkeep${tag}`, sql: `SELECT u.project_id,u.last_success,u.failed_in_window,
     (SELECT COUNT(*) ${failedAfter('COALESCE(u.last_success,-1)')}) AS unrecovered,
     (SELECT MIN(r.started_at) ${failedAfter('COALESCE(u.last_success,-1)')}) AS unrecovered_since,
     (SELECT json_object('projectId',r.project_id,'runId',r.id,'at',COALESCE(r.completed_at,r.started_at),'code',r.error_code,'error',r.error) ${failedAfter('COALESCE(u.last_success,-1)')} ORDER BY COALESCE(r.completed_at,r.started_at) DESC,r.id DESC LIMIT 1) AS latest_failure
   FROM (SELECT p.project_id,
-      (SELECT MAX(r.started_at) FROM agent_runs r WHERE r.project_id=p.project_id AND r.task=?2 AND r.status='completed') AS last_success,
-      (SELECT COUNT(*) FROM agent_runs r WHERE r.project_id=p.project_id AND r.task=?2 AND r.status='failed' AND r.started_at>=?3 AND r.started_at<?4) AS failed_in_window
+      (SELECT MAX(r.started_at) FROM agent_runs r WHERE r.project_id=p.project_id AND r.task=?2 AND r.status='${runStatus.key.completed}') AS last_success,
+      (SELECT COUNT(*) FROM agent_runs r WHERE r.project_id=p.project_id AND r.task=?2 AND r.status='${runStatus.key.failed}' AND r.started_at>=?3 AND r.started_at<?4) AS failed_in_window
     FROM projects p WHERE ${setIn(all, 'p.project_id')}) u` }));
 export async function upkeepRows(db: RelationalStore, set: ProjectSet, since: number, until: number): Promise<Row[]> {
   const [rows] = await readSet(db, forSet(upkeep, set).bind(setValue(set), EMBEDDING_TASK, since, until));
@@ -164,7 +165,7 @@ const failedSince = (a: string, keys: { from: string; where: string }): string =
   ['idx_agent_runs_failed_unstarted', `${a}.started_at IS NULL AND COALESCE(${a}.queued_at,${a}.completed_at)>=?2`],
 ].map(([index, since]) =>
   `SELECT ${a}.project_id,${a}.id,${a}.task,${a}.dry_run,${a}.started_at,${a}.queued_at,${a}.completed_at,${a}.subject,${a}.error_code FROM ${keys.from} agent_runs ${a} INDEXED BY ${index}
-    WHERE ${keys.where} AND ${a}.status='failed' AND NOT (${failureHandedOn(a)}) AND ${since}`).join(' UNION ALL ');
+    WHERE ${keys.where} AND ${a}.status='${runStatus.key.failed}' AND NOT (${failureHandedOn(a)}) AND ${since}`).join(' UNION ALL ');
 /** Every task ?1 names in each Project that accepts capture. */
 const VISIBLE_TASKS = { from: 'projects p CROSS JOIN (SELECT DISTINCT value FROM json_each(?1)) t CROSS JOIN', where: 'p.archived_at IS NULL AND r.project_id=p.project_id AND r.task=t.value' };
 /**
@@ -186,17 +187,17 @@ const audits = read<[string, string, number], Row>({ name: 'runs.auditFailures',
     (SELECT l.id FROM agent_runs l INDEXED BY idx_agent_runs_list_window WHERE l.project_id=r.project_id AND l.error_code=?1 AND l.task IN (SELECT value FROM json_each(?2)) AND l.completed_at>=?3 AND COALESCE(l.completed_at,l.queued_at,l.started_at)>=?3
       ORDER BY l.completed_at DESC,l.id DESC LIMIT 1) AS latest_run
   FROM agent_runs r INDEXED BY idx_agent_runs_list_window
-  WHERE ${VISIBLE} AND r.task IN (SELECT value FROM json_each(?2)) AND r.status IN ('completed','failed') AND r.completed_at>=?3 AND COALESCE(r.completed_at,r.queued_at,r.started_at)>=?3
+  WHERE ${VISIBLE} AND r.task IN (SELECT value FROM json_each(?2)) AND r.status IN (${FINISHED_SQL}) AND r.completed_at>=?3 AND COALESCE(r.completed_at,r.queued_at,r.started_at)>=?3
     AND EXISTS (SELECT 1 FROM agent_run_attempts a WHERE a.project_id=r.project_id AND a.run_id=r.id)
   GROUP BY r.project_id HAVING SUM(r.error_code=?1)>0 ORDER BY latest_at DESC` });
 export const auditRows = async (db: RelationalStore, code: string, tasks: readonly string[], lookbackFrom: number): Promise<Row[]> => (await readSet(db, audits.bind(code, JSON.stringify(tasks), lookbackFrom)))[0];
 
 const holds = read<[number, string], Row>({ name: 'runs.capabilityHolds', sql: `SELECT held_by,COUNT(*) AS runs,MIN(queued_at) AS since FROM agent_runs r
-  WHERE r.status='queued' AND r.queued_at<=?1 AND r.held_by IN (SELECT value FROM json_each(?2)) AND ${VISIBLE} GROUP BY held_by ORDER BY held_by` });
+  WHERE r.status='${runStatus.key.queued}' AND r.queued_at<=?1 AND r.held_by IN (SELECT value FROM json_each(?2)) AND ${VISIBLE} GROUP BY held_by ORDER BY held_by` });
 export const holdRows = async (db: RelationalStore, capabilities: readonly string[], queuedBefore: number): Promise<Row[]> => (await readSet(db, holds.bind(queuedBefore, JSON.stringify(capabilities))))[0];
 
 const awaiting = read<[string], Row>({ name: 'runs.awaitingWorker', sql: `SELECT COUNT(*) AS runs,MIN(queued_at) AS since FROM agent_runs r
-  WHERE r.status='queued' AND r.dispatched_by IS NULL AND r.task IS NOT NULL AND r.task NOT IN (SELECT value FROM json_each(?1)) AND ${VISIBLE}` });
+  WHERE r.status='${runStatus.key.queued}' AND r.dispatched_by IS NULL AND r.task IS NOT NULL AND r.task NOT IN (SELECT value FROM json_each(?1)) AND ${VISIBLE}` });
 export const awaitingRow = async (db: RelationalStore, runtimeServed: readonly string[]): Promise<Row> => (await readSet(db, awaiting.bind(JSON.stringify(runtimeServed))))[0][0] ?? {};
 
 /** The run list's filters; a set filter narrows a page before its cursor applies. */
@@ -221,13 +222,13 @@ const COLUMNS = `id, agent_id, task, subject, status, provider, model, usage_dat
   (SELECT c.member_id FROM member_credentials c WHERE c.id = agent_runs.leased_by) AS leased_member,
   (SELECT m.label FROM member_credentials c CROSS JOIN members m ON m.id = c.member_id WHERE c.id = agent_runs.leased_by) AS leased_member_label,
   ${DISPATCH_ACTOR_SQL} AS started_by, ${contextValue('session_id')} AS target_session_id,
-  CASE WHEN status = 'skipped' THEN ${contextValue('reason')} END AS skip_reason`;
+  CASE WHEN status = '${runStatus.key.skipped}' THEN ${contextValue('reason')} END AS skip_reason`;
 const DETAIL_COLUMNS = `${COLUMNS},
   ${contextValue('repository.branch')} AS source_branch, ${contextValue('repository.commit')} AS source_commit,
   instruction, session_ref, actual_cost_usd, estimated_cost_usd, reasoning_level,
-  resume_mode, resume_attempts, error, error_code, last_renewed_at, CASE WHEN status = 'failed' THEN ${contextValue(FAILURE_REASON_KEY)} END AS error_reason,
-  CASE WHEN status = 'failed' THEN ${contextValue(REPOSITORY_FAILURE_CODE_KEY)} END AS repository_failure_code,
-  CASE WHEN status = 'failed' THEN ${contextValue(REPOSITORY_FAILURE_SUMMARY_KEY)} END AS repository_failure_summary,
+  resume_mode, resume_attempts, error, error_code, last_renewed_at, CASE WHEN status = '${runStatus.key.failed}' THEN ${contextValue(FAILURE_REASON_KEY)} END AS error_reason,
+  CASE WHEN status = '${runStatus.key.failed}' THEN ${contextValue(REPOSITORY_FAILURE_CODE_KEY)} END AS repository_failure_code,
+  CASE WHEN status = '${runStatus.key.failed}' THEN ${contextValue(REPOSITORY_FAILURE_SUMMARY_KEY)} END AS repository_failure_summary,
   CASE WHEN json_valid(${contextValue(HARNESS_STOP_KEY)}) THEN ${contextValue(HARNESS_STOP_KEY)} END AS harness_stop,
   ${contextValue(ENDED_NOTE_KEY)} AS ended_note,
   dispatched_by, actions_taken, checkpoints`;

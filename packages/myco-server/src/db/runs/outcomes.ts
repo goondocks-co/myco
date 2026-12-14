@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { RUN_FAILURE_WORDS, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
@@ -15,7 +16,7 @@ interface OutcomePair { projectId: string; task: string }
 
 /** When the task's latest completed run started; a failure before it is recovered. */
 export const failureThreshold = (projectId: string, task: string) => `COALESCE((SELECT s.started_at FROM agent_runs s INDEXED BY idx_agent_runs_task
-    WHERE s.project_id=${projectId} AND s.task=${task} AND s.status='completed' AND s.dry_run=0 ORDER BY s.started_at DESC LIMIT 1),-1)`;
+    WHERE s.project_id=${projectId} AND s.task=${task} AND s.status='${runStatus.key.completed}' AND s.dry_run=0 ORDER BY s.started_at DESC LIMIT 1),-1)`;
 const startedAfter = (run: string, threshold: string) => `${run}.started_at>${threshold}`;
 const admissionAfter = (run: string, threshold: string) => `${run}.started_at IS NULL AND ${run}.completed_at>${threshold}`;
 export const failureHandedOn = (run: string): string =>
@@ -27,7 +28,7 @@ export function unresolvedFailureRows(projectId: string, task: string): string {
   const threshold = failureThreshold(projectId, task);
   const branch = (range: string, order: string) => `SELECT r.id,COALESCE(r.completed_at,r.started_at) AS at,
     COALESCE(r.started_at,r.completed_at) AS failed_at FROM agent_runs r INDEXED BY idx_agent_runs_task
-    WHERE r.project_id=${projectId} AND r.task=${task} AND r.status='failed' AND r.dry_run=0 AND ${range}
+    WHERE r.project_id=${projectId} AND r.task=${task} AND r.status='${runStatus.key.failed}' AND r.dry_run=0 AND ${range}
     AND NOT (${failureHandedOn('r')}) AND NOT ${producedSql('r')} ORDER BY ${order} DESC LIMIT ${FAILURE_STREAK_SHOWN + 1}`;
   return `SELECT * FROM (${branch(startedAfter('r', threshold), 'r.started_at')})
     UNION ALL SELECT * FROM (${branch(admissionAfter('r', threshold), 'r.completed_at')})`;

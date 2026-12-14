@@ -1,3 +1,4 @@
+import { runStatus, contactOutcome } from '@goondocks/myco-shared/vocabulary';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { contactAuthorityIndex, runnerContactUpsert } from '../db/runs/contact-writes.js';
 import type { Bound } from '../db/index.js';
@@ -28,11 +29,10 @@ export interface ReportedHarness {
 }
 
 /** Why the worker's last claim took no run, in the claim's own vocabulary; null when it took one. */
-const CONTACT_OUTCOMES = ['claimed', 'no_work', 'no_harness', 'at_limit', 'lost_race', 'paused'] as const;
-export type ContactOutcome = (typeof CONTACT_OUTCOMES)[number];
+export type ContactOutcome = typeof contactOutcome.values[number];
 
 /** Whether a stored value belongs to the contact outcome vocabulary. */
-export const isContactOutcome = (value: string): value is ContactOutcome => (CONTACT_OUTCOMES as readonly string[]).includes(value);
+export const isContactOutcome = (value: string): value is ContactOutcome => contactOutcome.has(value);
 
 /** How much of a worker's report is kept, so one poll can never grow the row without bound. */
 const MAX_OFFERS = 16;
@@ -213,7 +213,7 @@ function runnerFleetRow(row: RunnerFleetRow, now: number, includeSignIn: boolean
   const state = row.state as RunnerFleetRecord['state'];
   const offers = parseOffers(row.offers);
   const capabilities = parseCapabilities(row.capabilities);
-  const busy = row.run_id === null ? null : { runId: row.run_id, projectId: String(row.project_id), projectName: row.project_name, task: row.task, at: Number(row.started_at), status: 'running', leaseExpiresAt: Number(row.lease_expires_at) };
+  const busy = row.run_id === null ? null : { runId: row.run_id, projectId: String(row.project_id), projectName: row.project_name, task: row.task, at: Number(row.started_at), status: runStatus.key.running, leaseExpiresAt: Number(row.lease_expires_at) };
   const { metadata, unavailable: updateMetadataUnavailable } = storedUpdateMetadata(row.last_result);
   const readiness = runnerReadiness(row, offers, row.credentialed === 1, metadata.updateState, now, includeSignIn);
   const lastAttempted = fleetRun(row.last_attempted);

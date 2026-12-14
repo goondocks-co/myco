@@ -1,4 +1,5 @@
-import { LIVE_RUN_STATUSES, IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
+import { IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, write } from '../index.js';
 import { runOriginSql } from '../run-context.js';
@@ -9,7 +10,7 @@ const RUN_ADMISSION_PROJECTION = 'run_admission';
 export const RUN_ADMISSION_READY_SQL = `EXISTS (SELECT 1 FROM projection_catchup WHERE projection='${RUN_ADMISSION_PROJECTION}' AND phase='runs' AND done=1)`;
 const fields = ['task', 'status', 'origin', 'queued_at', 'claimable', 'source_hold', 'direct'] as const;
 const live = (row: string) => `CASE WHEN ${row}.${LIVE_RUN_STATUSES} AND ${row}.direct=0 THEN 1 ELSE 0 END`;
-const queued = (row: string) => `CASE WHEN ${row}.status='queued' AND ${row}.direct=0 THEN 1 ELSE 0 END`;
+const queued = (row: string) => `CASE WHEN ${row}.status='${runStatus.key.queued}' AND ${row}.direct=0 THEN 1 ELSE 0 END`;
 const key = (row: string) => `SELECT ${row}.project_id AS project_id,${row}.id AS run_id`;
 
 /** Reconcile only the supplied run identities against the current source, including during catch-up replay. */
@@ -29,7 +30,7 @@ const counter = (row: string, sign: number) => ['fleet', 'task'].map(scope => `I
   VALUES('${scope}',${scope === 'fleet' ? "''" : `${row}.task`},${sign}*${live(row)},${sign}*${queued(row)})
   ON CONFLICT(scope,scope_key) DO UPDATE SET live=live+excluded.live,queued=queued+excluded.queued`);
 const due = (row: string) => `INSERT INTO task_due(project_id,run_id,task,origin,queued_at,claimable,source_hold)
-  SELECT ${row}.project_id,${row}.run_id,${row}.task,${row}.origin,${row}.queued_at,${row}.claimable,${row}.source_hold WHERE ${row}.status='queued'
+  SELECT ${row}.project_id,${row}.run_id,${row}.task,${row}.origin,${row}.queued_at,${row}.claimable,${row}.source_hold WHERE ${row}.status='${runStatus.key.queued}'
   ON CONFLICT(project_id,run_id) DO UPDATE SET task=excluded.task,origin=excluded.origin,queued_at=excluded.queued_at,claimable=excluded.claimable,source_hold=excluded.source_hold
   WHERE (task_due.task,task_due.origin,task_due.queued_at,task_due.claimable,task_due.source_hold)
     IS NOT (excluded.task,excluded.origin,excluded.queued_at,excluded.claimable,excluded.source_hold)`;
@@ -54,7 +55,7 @@ export function liveTriggers(): Trigger[] {
     trigger('run_live_add', 'run_live', 'INSERT', [...counter('NEW', 1), due('NEW')]),
     trigger('run_live_remove', 'run_live', 'DELETE', [...counter('OLD', -1), 'DELETE FROM task_due WHERE project_id=OLD.project_id AND run_id=OLD.run_id']),
     trigger('run_live_counts', 'run_live', 'UPDATE OF task,status,direct', [...counter('OLD', -1), ...counter('NEW', 1)], 'OLD.task IS NOT NEW.task OR OLD.status IS NOT NEW.status OR OLD.direct IS NOT NEW.direct'),
-    trigger('run_live_due', 'run_live', 'UPDATE', ["DELETE FROM task_due WHERE project_id=NEW.project_id AND run_id=NEW.run_id AND NEW.status<>'queued'", due('NEW')]),
+    trigger('run_live_due', 'run_live', 'UPDATE', [`DELETE FROM task_due WHERE project_id=NEW.project_id AND run_id=NEW.run_id AND NEW.status<>'${runStatus.key.queued}'`, due('NEW')]),
     trigger('task_due_add', 'task_due', 'INSERT', [countHead('NEW', 1), refreshHead('NEW')]),
     trigger('task_due_remove', 'task_due', 'DELETE', [countHead('OLD', -1), refreshHead('OLD')]),
     trigger('task_due_reclassify', 'task_due', 'UPDATE OF task,origin', [countHead('OLD', -1), countHead('NEW', 1), refreshHead('OLD'), refreshHead('NEW')], 'OLD.task IS NOT NEW.task OR OLD.origin IS NOT NEW.origin'),

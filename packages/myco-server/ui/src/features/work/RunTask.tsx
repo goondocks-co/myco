@@ -1,3 +1,4 @@
+import { dispatchRefusal, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { Fragment, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
@@ -7,7 +8,7 @@ import { ActionLink, ActionMenu, Button, Dialog, DialogContent, DialogFooter, Er
 import { useTaskDescriptions, useTaskStartPreview } from '../../hooks/use-tasks';
 import { useCapabilities } from '../../hooks/use-settings';
 import { useProjects } from '../../hooks/use-projects';
-import { runIsLive, useDispatchTask, useRunDetail, useLiveWork } from '../../hooks/use-work';
+import { useDispatchTask, useRunDetail, useLiveWork } from '../../hooks/use-work';
 import { ApiError } from '../../lib/api';
 import { harnessLabel } from '../../lib/harness';
 import { PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, runPath } from '../../routes/nav';
@@ -327,19 +328,26 @@ export function StartedLine({ started }: { started: StartedRun }) {
   return <StartedRunLine started={started} runId={answer.runId} queued={answer.queued} className={frame} />;
 }
 
+const startedState = {
+  pending: 'pending', queued: 'queued', running: 'running', skipped: 'skipped', completed: 'finished', failed: 'finished',
+} as const satisfies Record<RunStatus, string>;
+
 function StartedRunLine({ started, runId, queued, className }: { started: StartedRun; runId: string; queued: boolean; className: string }) {
   const detail = useRunDetail(started.projectId, runId, { retry: false });
   const run = detail.data?.run;
   const status = run?.status ?? (queued ? 'queued' : 'running');
   const noun = startableEntry(started.task, null).started;
-  const startFailed = status === 'failed' && run?.errorCode === 'task_start_failed';
-  const state = startFailed ? 'start-failed' : status === 'skipped' ? 'skipped' : status === 'queued' ? 'queued' : runIsLive(status) ? 'running' : 'finished';
+  const startFailed = status === runStatus.key.failed && run?.errorCode === 'task_start_failed';
+  const decoded = runStatus.decode(status);
+  const state = startFailed ? 'start-failed' : typeof decoded === 'string' ? startedState[decoded] : 'unknown';
   const held = holdSentence(run?.heldBy ?? 'worker') ?? holdSentence('worker')!;
   const reason = startFailed ? (run?.errorReason ?? run?.error)?.trim() : undefined;
   const words = {
     'start-failed': `${noun} couldn’t start.${reason ? ` ${redactSecrets(reason)}` : ''}`,
     skipped: `${noun} was skipped because ${skipWords(run?.skipReasonCode ?? run?.skipReason ?? null)}.`,
     queued: `${noun} is queued. ${held}`,
+    unknown: status,
+    pending: `${noun} is starting.`,
     running: `${noun} has started.`,
     finished: `${noun} has finished.`,
   }[state];
@@ -360,7 +368,7 @@ export function refusalOf(error: Error, now: number, task?: string): { words: st
     if (error.status === 403 && isFreshNeedsAdmin(error.body)) return { words: 'Only an admin can start a task fresh.', capability: null, final: false };
     const message = typeof error.body === 'object' && error.body !== null ? Reflect.get(error.body, 'message') : null;
     if (error.code === 'not_landed' && task === 'extract-curate' && typeof message === 'string' && message.trim() !== '') return { words: message, capability: null, final: true };
-    const known = error.code !== undefined && Object.hasOwn(DISPATCH_REFUSAL_WORDS, error.code) ? DISPATCH_REFUSAL_WORDS[error.code] : undefined;
+    const known = dispatchRefusal.has(error.code) ? DISPATCH_REFUSAL_WORDS[error.code] : undefined;
     if (known !== undefined) return { words: known, capability: null, final: true };
     if (typeof message === 'string' && message.trim() !== '') return { words: message, capability: null, final: error.status < 500 };
     return error.status >= 500
@@ -371,7 +379,7 @@ export function refusalOf(error: Error, now: number, task?: string): { words: st
 }
 
 /** Settled dispatch refusals in the reader’s words. */
-export const DISPATCH_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+const DISPATCH_REFUSAL_WORDS: Readonly<Record<typeof dispatchRefusal.values[number], string>> = {
   not_landed: 'This task is not available yet.',
   repository_missing: 'The code map and other code tasks need this project’s repository before they can run.',
   repository_unavailable: 'Code tasks wait until the server operator sets up repository access with myco server github-app.',

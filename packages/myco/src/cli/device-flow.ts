@@ -1,3 +1,4 @@
+import { deviceRefusal, type DeviceRefusal } from '@goondocks/myco-shared/member-protocol';
 import { credentialFetch, CredentialRedirectError } from '../member/transport.js';
 import { memberServerDialUrl } from '@myco/member/server-url.js';
 import { START_SLOW_DOWN } from '@goondocks/myco-shared/setup-guidance';
@@ -27,9 +28,9 @@ export interface DeviceFlowSpec<T> {
   /** The poll answer that completes the approval, or null for any other. */
   accept: (response: Response, answer: Record<string, unknown>) => T | null;
   /** The poll errors the person is told about by name, each with its words. */
-  refusals: Readonly<Record<string, string>>;
+  refusals: Readonly<Partial<Record<DeviceRefusal, string>>>;
   /** Named failures when opening the approval. */
-  startRefusals: Readonly<Record<string, string>>;
+  startRefusals: Readonly<Partial<Record<DeviceRefusal, string>>>;
   /** Words for a poll error not named in `refusals`. */
   otherRefusal: string;
 }
@@ -91,7 +92,7 @@ export async function runDeviceFlow<T>(serverUrl: string, spec: DeviceFlowSpec<T
       const { device_code: deviceCode, user_code: userCode, expires_in: expiresIn, interval: initialInterval } = started.answer;
       if (!started.response.ok) {
         const code = started.answer.error;
-        if (typeof code === 'string' && Object.hasOwn(spec.startRefusals, code)) return failure(code, spec.startRefusals[code]!);
+        if (deviceRefusal.has(code) && Object.hasOwn(spec.startRefusals, code)) return failure(code, spec.startRefusals[code]!);
         if (started.response.status === 429) return failure('slow_down', START_SLOW_DOWN);
         return failure('refused', `the Deployment refused to start ${spec.noun}`);
       }
@@ -122,14 +123,14 @@ export async function runDeviceFlow<T>(serverUrl: string, spec: DeviceFlowSpec<T
       }
       const { response, answer } = reply;
       if (response.status === 429) { interval += SLOW_DOWN_SECONDS; continue; }
-      if (answer.error === 'authorization_pending') continue;
-      if (answer.error === 'slow_down') {
+      if (answer.error === deviceRefusal.key.authorization_pending) continue;
+      if (answer.error === deviceRefusal.key.slow_down) {
         interval = Math.max(interval + SLOW_DOWN_SECONDS, typeof answer.interval === 'number' && Number.isFinite(answer.interval) ? answer.interval : 0);
         continue;
       }
       const accepted = spec.accept(response, answer);
       if (accepted !== null) return { ok: true, answer: accepted };
-      const named = typeof answer.error === 'string' && Object.hasOwn(spec.refusals, answer.error) ? answer.error : null;
+      const named = deviceRefusal.has(answer.error) && Object.hasOwn(spec.refusals, answer.error) ? answer.error : null;
       return failure(named ?? 'refused', named === null ? spec.otherRefusal : spec.refusals[named]!);
     }
     return failure('expired_token', spec.refusals.expired_token ?? spec.otherRefusal);

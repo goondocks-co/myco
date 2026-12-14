@@ -1,3 +1,4 @@
+import type { rotationRefusal } from '@goondocks/myco-shared/vocabulary';
 import { harnessCredentialAvailable } from '../core/secrets.js';
 import type { SecretWrappingKey } from '../core/adapters.js';
 import { runnerContactInvalidations } from '../db/runners/contacts.js';
@@ -125,7 +126,7 @@ export async function activateRunnerSuccessor(db: RelationalStore, auth: RunnerA
 type RunnerRotation =
   | { rotated: true; credentialId: string; expiresAt: number; refreshAfter: number }
   | { rotated: false; code: 'refresh_too_early'; refreshAfter: number }
-  | { rotated: false; code: 'parse' | 'candidate_conflict' | 'revoked'; reason: string };
+  | { rotated: false; code: typeof rotationRefusal.values[number]; reason: string };
 
 /**
  * Bind the client's staged successor to the presented credential. The same candidate for the same predecessor answers

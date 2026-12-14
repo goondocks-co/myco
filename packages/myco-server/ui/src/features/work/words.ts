@@ -1,3 +1,4 @@
+import { liveRun, runProgress, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { GITHUB_ACCESS_FAILURES } from '@goondocks/myco-shared/repository';
 import { RUN_FAILURE_WORDS, interruptionWords, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
 /**
@@ -89,7 +90,7 @@ export interface OutcomeCounts {
 }
 
 export function outcomeHeadline(kind: OutcomeKind, c: OutcomeCounts): string {
-  const running = (c.runs?.running ?? 0) + (c.runs?.claimed ?? 0);
+  const running = liveRun.values.reduce((n, key) => n + (c.runs?.[key] ?? 0), 0);
   const queued = c.runs?.queued ?? 0;
   const completed = c.runs?.completed ?? Math.max(0, c.finished - c.failed);
   const skipped = c.runs?.skipped ?? 0;
@@ -182,20 +183,24 @@ export function shortTime(at: number, now: number): string {
 
 /** A map the Deployment confirmed during source preparation, without a harness run. */
 export function isCarriedMap(kind: OutcomeKind | null, run: Pick<RunFields, 'status' | 'skipReason' | 'skipReasonCode'>): boolean {
-  return kind === 'map' && run.status === 'skipped' && (run.skipReasonCode ?? run.skipReason) === 'input_unchanged';
+  return kind === 'map' && run.status === runStatus.key.skipped && (run.skipReasonCode ?? run.skipReason) === 'input_unchanged';
+}
+
+export function runOpening(run: { status: string; dryRun?: boolean }): string | null {
+  if (run.dryRun && runStatus.has(run.status) && run.status !== runStatus.key.pending) return 'Preview: nothing was changed';
+  return runProgress(run.status);
 }
 
 /** What one run came to, in a few words, for a line in a list. */
 export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'status' | 'skipReason' | 'skipReasonCode' | 'targetSessionId'> & { result?: RunFields['result']; dryRun?: boolean }, outcome: Pick<RunOutcomeCounts, 'spores' | 'sessions' | 'readsRecorded'> & { maps?: number }): string {
-  if (run.dryRun) return 'Preview: nothing was changed';
+  const opening = runOpening(run);
+  if (opening !== null) return opening;
   if (isCarriedMap(kind, run)) return 'The code map was already current';
-  if (run.status === 'skipped') return `Held off: ${skipWords(run.skipReasonCode ?? run.skipReason)}`;
-  if (run.status === 'queued') return 'Waiting to start';
-  if (run.status === 'running' || run.status === 'claimed') return 'Running now';
+  if (run.status === runStatus.key.skipped) return `Held off: ${skipWords(run.skipReasonCode ?? run.skipReason)}`;
   if (run.result === 'failed_with_output') return 'Failed with output kept';
   if (run.result === 'failed') return 'Failed';
   if (run.result === 'unchanged') return 'Checked and changed nothing';
-  const failed = run.status === 'failed';
+  const failed = run.status === runStatus.key.failed;
   switch (kind) {
     case 'learn':
     case 'seed':

@@ -1,3 +1,4 @@
+import { finishedRun, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { CopyButton, Disclosure, FactRow, FactsPanel, ItemLink } from '../../design';
 import { useIsAdmin } from '../../hooks/use-me';
 import { useTaskRuns } from '../../hooks/use-work';
@@ -117,10 +118,10 @@ const runnerOf = (row: Pick<RunPageRow, 'worker'>): string | null => row.worker?
 export function Tries({ answer, projectId, now }: { answer: RunDetailAnswer; projectId: string; now: number }) {
   const { run } = answer;
   const at = run.completedAt;
-  const finished = (run.status === 'completed' || run.status === 'failed') && run.task !== null && at !== null;
+  const finished = finishedRun(run.status) && run.task !== null && at !== null;
   const subject = run.subject ?? null;
   const before = useTaskRuns(projectId, run.task ?? '', false, finished, { since: (at ?? 0) - TRY_WINDOW_MS, until: at ?? 0, subject });
-  const after = useTaskRuns(projectId, run.task ?? '', false, finished && run.status === 'failed', { since: (at ?? 0) + 1, until: (at ?? 0) + TRY_WINDOW_MS, oldestFirst: true, subject });
+  const after = useTaskRuns(projectId, run.task ?? '', false, finished && run.status === runStatus.key.failed, { since: (at ?? 0) + 1, until: (at ?? 0) + TRY_WINDOW_MS, oldestFirst: true, subject });
   if (!finished || before.data === undefined) return null;
   const current: Try = { id: run.id, completedAt: at, status: run.status, result: run.result, runner: runnerOf(run), current: true };
   const tries = triesOf(current, before.data.rows.map(asTry), after.data === undefined ? null : after.data.rows.map(asTry));

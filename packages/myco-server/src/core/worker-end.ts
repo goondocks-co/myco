@@ -1,3 +1,4 @@
+import { runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { parseWorkerAccounting, type WorkerUsage, type ExecutionIdentity } from '@goondocks/myco-shared/worker-usage';
 import { MAX_RUN_ERROR_CHARS, RUN_ID_PREFIX } from '../constants.js';
 import { resolveWorkerCost } from './cost/worker.js';
@@ -13,7 +14,7 @@ import { parseRepositoryFailure, parseRunError, runErrorDiagnostic, shapeRunErro
 import { isStoredKeyFailure, STORED_KEY_READER_CODES } from '@goondocks/myco-shared/run-diagnostic';
 
 interface WorkerEnd extends WorkerRunIdentity {
-  status: 'completed' | 'failed';
+  status: FinishedRunStatus;
   error?: string | null;
   usage?: WorkerUsage | null;
   identity?: ExecutionIdentity;
@@ -34,9 +35,9 @@ interface WorkerEnd extends WorkerRunIdentity {
  * closed keeps no error. What the worker reported is kept only in a shape
  * `shapeRunError` writes: a coded reason, never a harness's or a worker's words.
  */
-function runError(status: 'completed' | 'failed', unmet: string | null, reported: string | null): string | null {
+function runError(status: FinishedRunStatus, unmet: string | null, reported: string | null): string | null {
   const error = unmet === null
-    ? (status === 'failed' ? reported : null)
+    ? (status === runStatus.key.failed ? reported : null)
     : (reported === null ? unmet : `${unmet}: ${reported}`);
   return error === null ? null : error.slice(0, MAX_RUN_ERROR_CHARS);
 }
@@ -66,15 +67,15 @@ export const prepareWorkerEnd = withLeasedRun(async (env, _worker, run: WorkerEn
   };
   const update: RunUpdate = { status, error, ...accounting };
   // A worker's profile refusal is a failure the Deployment did not overrule: its code, and its reason for the run's page.
-  const refused = run.refusal != null && status === 'failed' && unmet === null;
+  const refused = run.refusal != null && status === runStatus.key.failed && unmet === null;
   const diagnostic = runErrorDiagnostic(reported);
-  const keyFailure = stored && run.status === 'failed' && isStoredKeyFailure(diagnostic) ? diagnostic : null;
-  const runnerSecretOutcome: RunnerSecretOutcome | undefined = keyFailure ?? (stored && run.status === 'completed' ? 'accepted' : undefined);
+  const keyFailure = stored && run.status === runStatus.key.failed && isStoredKeyFailure(diagnostic) ? diagnostic : null;
+  const runnerSecretOutcome: RunnerSecretOutcome | undefined = keyFailure ?? (stored && run.status === runStatus.key.completed ? 'accepted' : undefined);
   const errorCode: RunErrorCode = keyFailure !== null ? STORED_KEY_READER_CODES[keyFailure]
     : refused ? 'model_not_applied' : unmet === null ? diagnosticErrorCode(reported) : closeErrorCode(unmet);
-  const repositoryFailed = status === 'failed' && REPOSITORY_TASKS.includes(row.task ?? '') && parseRunError(reported ?? '')?.code === 'repository_unprepared';
+  const repositoryFailed = status === runStatus.key.failed && REPOSITORY_TASKS.includes(row.task ?? '') && parseRunError(reported ?? '')?.code === 'repository_unprepared';
   const repositoryFailure = repositoryFailed ? parseRepositoryFailure(run.repositoryFailure) : null;
-  const fallbackRunId = fallbackAllowed && status === 'failed' && keyFailure !== null ? `${RUN_ID_PREFIX}${crypto.randomUUID()}` : undefined;
+  const fallbackRunId = fallbackAllowed && status === runStatus.key.failed && keyFailure !== null ? `${RUN_ID_PREFIX}${crypto.randomUUID()}` : undefined;
   const context: Record<string, string> = {
     ...(fallbackRunId === undefined ? {} : { fallbackRunId }),
     ...runEndingContext(endedNote, reported, run.harnessStop),

@@ -1,3 +1,4 @@
+import { liveRun, runStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * `GET /api/runners/{runnerId}/runs`: one runner's page of recent runs across Projects, newest claim first, with the
  * runner's name, state and last check-in.
@@ -20,9 +21,9 @@ type RunnerRunOutcome = 'running' | 'worked' | 'changed_nothing' | 'failed' | 'h
 
 function outcomeOf(row: RunnerAttemptRow): RunnerRunOutcome {
   if (Number(row.latest) !== 1) return 'handed_on';
-  if (row.status === 'running' || row.status === 'pending') return 'running';
-  if (row.status === 'failed') return 'failed';
-  if (row.status === 'completed') return row.result === 'unchanged' ? 'changed_nothing' : 'worked';
+  if (liveRun(row.status)) return 'running';
+  if (row.status === runStatus.key.failed) return 'failed';
+  if (row.status === runStatus.key.completed) return row.result === 'unchanged' ? 'changed_nothing' : 'worked';
   return 'other';
 }
 

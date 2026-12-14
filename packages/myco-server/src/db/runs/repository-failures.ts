@@ -1,3 +1,4 @@
+import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { REQUIRED_REPOSITORY_TASKS, type RepositoryFailure } from '@goondocks/myco-shared/repository';
 import { parseRepositoryFailure, parseRunError } from '@goondocks/myco-shared/run-text';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -30,7 +31,7 @@ const evidenceSql = (from: string, scoped: string): string => `SELECT p.project_
       ORDER BY COALESCE(queued_at,started_at) DESC LIMIT ${STREAK_LIMIT}
     )) AS attempts,
     (SELECT started_at FROM agent_runs INDEXED BY idx_agent_runs_task WHERE project_id=p.project_id AND task=t.value
-      AND status='completed' AND dry_run=0 ORDER BY started_at DESC LIMIT 1) AS successAt
+      AND status='${runStatus.key.completed}' AND dry_run=0 ORDER BY started_at DESC LIMIT 1) AS successAt
     FROM ${from} JOIN project_repositories connection ON connection.project_id=p.project_id CROSS JOIN json_each(?1) t WHERE p.archived_at IS NULL${scoped}`;
 const evidence = read<[tasks: string], Evidence>({ name: 'runs.repositoryFailureStreaks', sql: evidenceSql('projects p', '') });
 const namedEvidence = read<[tasks: string, projects: string], Evidence>({ name: 'runs.repositoryFailureStreaksNamed',
@@ -58,12 +59,12 @@ function streaks(rows: readonly Evidence[]): RepositoryFailureStreak[] {
     projects.set(row.projectId, held);
   }
   return [...projects].flatMap(([projectId, { attempts, successAt, settingsAt }]) => {
-    const settled = attempts.filter(row => row.status === 'completed' || row.status === 'failed' || row.status === 'skipped').sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+    const settled = attempts.filter(row => terminalRun(row.status)).sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
     let failure: RepositoryFailure | null = null;
     let failures = 0;
     const latest = settled[0];
     for (const row of settled.slice(0, STREAK_LIMIT)) {
-      if (row.at < settingsAt || row.at <= successAt || row.status !== 'failed' || parseRunError(row.error ?? '')?.code !== 'repository_unprepared') break;
+      if (row.at < settingsAt || row.at <= successAt || row.status !== runStatus.key.failed || parseRunError(row.error ?? '')?.code !== 'repository_unprepared') break;
       const reason = parseRepositoryFailure({ code: row.code, summary: row.summary }) ?? { code: 'checkout_failed' as const };
       if (failure !== null && reason.code !== failure.code) break;
       failure ??= reason;

@@ -1,3 +1,4 @@
+import { planStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * Bringing a 1.4 vault's history to a Deployment.
  *
@@ -66,7 +67,7 @@ import { MemberSpool } from './capture-observations.js';
 import { watchingFeatures } from './prefetch.js';
 import { ServerClient, type FetchLike, type Outcome } from './transport.js';
 import { REFUSAL_SUBJECT } from './constants.js';
-import { LEGACY_IMPORT_ADAPTER, PLAN_STATUSES, type PlanStatus } from '@goondocks/myco-shared/member-protocol';
+import { LEGACY_IMPORT_ADAPTER } from '@goondocks/myco-shared/member-protocol';
 import type { PromptOrigin } from '@goondocks/myco-shared/capture-rules';
 
 /** The producer every envelope this import sends names. Fixed, so a rebuilt binary re-sends envelopes the Deployment reads as the ones it holds. */
@@ -590,7 +591,6 @@ function rootOf(project: LegacyProject): string | null {
   return named === null ? null : canonicalPath(named);
 }
 
-const PLAN_STATUS_SET = new Set<string>(PLAN_STATUSES);
 const HOOK_ORIGINS: ReadonlySet<string> = new Set<PromptOrigin>(['human', 'system', 'agent_dispatch', 'hook_injected']);
 
 /** A 1.4 prompt origin in the hook rules' words, which the envelope maps onto the wire's; an origin 1.4 never wrote reads as a person's. */
@@ -968,7 +968,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
         const { planKey, originPath } = legacyPlanKey(projectId, root, plan);
         events.push(withId(planEvent(ctx(plan.updatedAt ?? plan.createdAt), {
           planKey, content: plan.content, title: plan.title ?? undefined, originPath,
-          status: plan.status !== null && PLAN_STATUS_SET.has(plan.status) ? plan.status as PlanStatus : undefined,
+          status: planStatus.has(plan.status) ? plan.status : undefined,
           tags: plan.tags === null ? undefined : plan.tags.split(',').map((t) => t.trim()).filter((t) => t.length > 0),
           promptId: plan.promptId !== null && fromVault ? legacyPromptId(projectId, plan.promptId) : undefined,
         }), 'plan', plan.id));

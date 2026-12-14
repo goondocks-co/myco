@@ -1,3 +1,4 @@
+import { cancellableRun, finishedRun, inFlightRun, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { paidByWords, runnerFallbackReasonWords } from '@goondocks/myco-shared/runner-fleet';
 import { interruptionWords, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
 import { diagnosticReaderCode, LATE_HARNESS_ERROR_NOTE } from '@goondocks/myco-shared/run-diagnostic';
@@ -7,7 +8,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTaskNames } from '../../hooks/use-tasks';
 import { useIsAdmin } from '../../hooks/use-me';
 import { useStarterNames } from './names';
-import { runIsLive, useCancelRun, useRunDetail } from '../../hooks/use-work';
+import { useCancelRun, useRunDetail } from '../../hooks/use-work';
 import { ApiError } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { CODE_MAP_SUFFIX, projectPath, projectRepositoryPath, TASKS_SUFFIX } from '../../routes/nav';
@@ -23,7 +24,7 @@ import { inferredEnd, recordedOutputWords, runStory, SOURCE_WORDS, type Source }
 import { stepsKnown } from './activity';
 import { ADDITIONAL_WORK_COPY } from './task-copy';
 import {
-  atWords, isCarriedMap, runErrorWords, lateSessionWords, SESSION_ENDING_FIELD_LABELS, fullErrorWords, dollars, fleetWaitWords, kindOf, queuedWords, ranOn, runNoun, skipWords, startedByWords, tokenWords,
+  atWords, runOpening, isCarriedMap, runErrorWords, lateSessionWords, SESSION_ENDING_FIELD_LABELS, fullErrorWords, dollars, fleetWaitWords, kindOf, queuedWords, ranOn, runNoun, skipWords, startedByWords, tokenWords,
 } from './words';
 
 export interface RunPanelProps {
@@ -94,9 +95,9 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
   const name = useStarterNames();
   const admin = useIsAdmin();
   const interrupted = interruptionWords(run.errorCode, ranOn(run.worker, name)?.machine ?? null, run.status);
-  const failed = run.status === 'failed';
-  const finished = run.status === 'completed' || failed;
-  const live = runIsLive(run.status);
+  const failed = run.status === runStatus.key.failed;
+  const finished = finishedRun(run.status);
+  const live = inFlightRun(run.status);
   const at = run.completedAt ?? run.startedAt ?? run.queuedAt;
   const took = run.startedAt !== null && run.completedAt !== null ? tookWords(run.completedAt - run.startedAt) : null;
   const startedBy = startedByWords(run.startedBy, name);
@@ -113,7 +114,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
   const latest = useAttemptEvidence(projectId, answer, calls, answer.attempts.length - 1);
   const summary = summaryOf(latest, answer.attemptCount);
   const ran = finished || live;
-  const fleetWait = run.status === 'queued' ? fleetWaitWords(run) : null;
+  const fleetWait = run.status === runStatus.key.queued ? fleetWaitWords(run) : null;
   const story = runStory({
     answer, calls: calls.rows, callsComplete: calls.complete, steps: stepsKnown(latest.coverage) ? latest.steps.rows : null,
     startedBy: attribution, cause: causeOf(answer), memberName: name, now,
@@ -127,19 +128,19 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
           {took !== null && <><span aria-hidden>·</span><span>took {took}</span></>}
           {attribution !== null && <><span aria-hidden>·</span><span data-started-by="">{attribution}</span></>}
         </p>
-        {run.status === 'completed' && run.endedNote === LATE_HARNESS_ERROR_NOTE &&
+        {run.status === runStatus.key.completed && run.endedNote === LATE_HARNESS_ERROR_NOTE &&
           <p data-run-ended-note="" className="t-small text-muted">{lateSessionWords(diagnosticReaderCode(run.harnessStop?.code ?? null))}</p>}
         {ran && summary !== null && <p className="t-body text-ink-2" data-run-summary="">{summary}</p>}
         {run.payment !== undefined && <p className="t-small text-ink-2">{paidByWords(run.payment)}</p>}
         {run.task !== null && <TaskName projectId={projectId} task={run.task} />}
         <ModelSummary run={run} />
-        {run.status === 'queued' && <p className="t-small text-ink-2" data-queued="">{queuedWords(run, now)}</p>}
+        {run.status === runStatus.key.queued && <p className="t-small text-ink-2" data-queued="">{queuedWords(run, now)}</p>}
         {fleetWait !== null && <p className="t-small text-muted" data-fleet-wait={run.fleetWait?.reason}>{fleetWait}</p>}
         {interrupted !== null && <p className="t-small text-ink-2" data-run-interruption="">{interrupted}</p>}
-        {run.status === 'skipped' && interrupted === null && <p className="t-small text-ink-2">{isCarriedMap(kind, run)
+        {run.status === runStatus.key.skipped && interrupted === null && <p className="t-small text-ink-2">{isCarriedMap(kind, run)
           ? 'The code map was already current. Nothing ran, and nothing was spent.'
           : <>Myco held off: {skipWords(run.skipReasonCode ?? run.skipReason)}. Nothing ran, and nothing was spent.</>}</p>}
-        {live && (canCancel
+        {cancellableRun(run.status) && (canCancel
           ? <Button size="sm" disabled={!fresh} onClick={() => { setCancelError(null); cancel.reset(); setConfirmCancel(true); }}>Cancel run</Button>
           : <p className="t-small text-muted">{run.cancelReason ?? 'Run cancellation permission is unavailable. Refresh this run.'}</p>)}
         {cancelError !== null && <p role="alert" className="t-small text-bad">{cancelError}</p>}
@@ -261,12 +262,11 @@ function WhatItRead({ answer, projectId, now, latest }: { answer: RunDetailAnswe
 
 /** The run's headline: what came of it, or where it stands while it has not finished. */
 function headlineOf({ run, read, produced }: RunDetailAnswer): string {
-  if (run.dryRun) return 'Preview: nothing was changed';
-  if (run.status === 'skipped' && interruptionWords(run.errorCode, null, run.status) !== null) return 'Interrupted';
+  const opening = runOpening(run);
+  if (opening !== null) return opening;
+  if (run.status === runStatus.key.skipped && interruptionWords(run.errorCode, null, run.status) !== null) return 'Interrupted';
   if (run.errorCode === 'run_cancelled') return 'Cancelled';
-  if (run.status === 'skipped') return 'Held off';
-  if (run.status === 'queued') return 'Waiting to start';
-  if (run.status === 'running' || run.status === 'claimed') return 'Running now';
+  if (run.status === runStatus.key.skipped) return 'Held off';
   if (run.result === 'failed_with_output') return 'Failed with output kept';
   if (run.result === 'failed') return 'This run failed';
   if (run.result === 'unchanged') return 'Checked and changed nothing';
@@ -324,7 +324,7 @@ function Produced({ answer, projectId }: { answer: RunDetailAnswer; projectId: s
     return <p className="t-small text-ink-2" data-run-output="">{words ?? 'Its output is recorded and not listed here.'}{run.result === 'failed_with_output' ? ' It is kept.' : ''}</p>;
   }
   if (run.result === 'failed' && kind === null) return <p className="t-small text-muted">No output recorded.</p>;
-  return <p className="t-small text-muted">{run.result === 'unchanged' ? 'Checked and changed nothing' : 'Nothing'}{run.status === 'failed' ? '; it stopped before writing anything' : ''}.</p>;
+  return <p className="t-small text-muted">{run.result === 'unchanged' ? 'Checked and changed nothing' : 'Nothing'}{run.status === runStatus.key.failed ? '; it stopped before writing anything' : ''}.</p>;
 }
 
 function tookWords(ms: number): string {
@@ -370,7 +370,7 @@ function TechnicalDetails({ answer, startedBy, took }: {
             <FactRow term="Cost">{cost === null ? 'Unknown' : <>{dollars(cost)}<span className="block t-meta text-muted">{costProvenanceWords(run.costProvenance)}{run.costSource === 'partial' && '. Includes only requests with reported usage; other request costs are unknown.'}</span></>}</FactRow>
           </FactsPanel>
           {answer.source !== null ? <p className="break-words t-small text-ink-2">Code it worked from: the {answer.source.branch} branch, at commit {answer.source.commit}</p> : (kindOf(run.task) === 'map' || kindOf(run.task) === 'seed') && <p className="t-small text-muted">Which commit it worked from wasn’t recorded for this run.</p>}
-          {run.status === 'failed' && (run.error !== null || run.errorCode === 'repository_unprepared') && (
+          {run.status === runStatus.key.failed && (run.error !== null || run.errorCode === 'repository_unprepared') && (
             <div className="flex flex-col gap-s1">
               <PartLabel>What the run recorded</PartLabel>
               <p className="whitespace-pre-wrap break-words t-mono text-ink-2">{causeOf(answer)}</p>

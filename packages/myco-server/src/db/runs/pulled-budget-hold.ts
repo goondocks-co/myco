@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { SERVER_STATE_PREFIX } from '../../constants.js';
 import { commit, read, readSet, write } from '../index.js';
@@ -24,7 +25,7 @@ const current = read<[keys: string, floor: number, now: number], PulledBudgetHol
 const clear = write<[keys: string, level: number, now: number, project: string, run: string, attempt: string]>({
   name: 'pull.clearBudgetHolds', sql: `DELETE FROM schema_meta WHERE key IN (SELECT value FROM json_each(?1))
     AND json_extract(value,'$.level')>=?2 AND json_extract(value,'$.at')<=?3
-    AND EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?4 AND id=?5 AND dispatched_by=?6 AND status='running')`,
+    AND EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?4 AND id=?5 AND dispatched_by=?6 AND status='${runStatus.key.running}')`,
 });
 
 /** One latest refusal per stage level; an older concurrent poll cannot replace a newer observation. */

@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CURATION_TASK, PLAN_CURATION_TASK } from '../core/task-catalogue.js';
 import { parseRepositoryFailure } from '@goondocks/myco-shared/run-text';
@@ -211,11 +212,11 @@ async function summaryOf(db: RelationalStore, set: ProjectSet, window: UtcWindow
     outcome.outcome.spores += num(row.spores);
     outcome.produced += produced;
     if (outcome.kind === 'map') outcome.outcome.maps += produced;
-    if (status === 'failed') { outcome.failedWithOutput += produced; outcome.failed += runs - produced; }
+    if (status === runStatus.key.failed) { outcome.failedWithOutput += produced; outcome.failed += runs - produced; }
     outcome.tokens += num(row.tokens);
     outcome.costUsd += num(row.cost);
     outcome.runsWithoutCost += num(row.no_cost);
-    if (status === 'completed') outcome.spend = { tokens: range(row.tokens_low, row.tokens_high), costUsd: range(row.cost_low, row.cost_high), durationMs: range(row.duration_low, row.duration_high) };
+    if (status === runStatus.key.completed) outcome.spend = { tokens: range(row.tokens_low, row.tokens_high), costUsd: range(row.cost_low, row.cost_high), durationMs: range(row.duration_low, row.duration_high) };
   }
   const later = (outcome: WorkOutcome, at: number | null) => { if (at !== null && (outcome.latestAt === null || at > outcome.latestAt)) outcome.latestAt = at; };
   for (const row of read.queued) {
@@ -246,7 +247,7 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
   const task = String(row.task);
   const kind = kindOf(task);
   const produced = num(row.produced) === 1;
-  const failed = String(row.status) === 'failed';
+  const failed = String(row.status) === runStatus.key.failed;
   const titled = row.titled_session == null ? null : String(row.titled_session);
   const error = typeof row.error === 'string' && row.error.trim() !== '' ? row.error : null;
   const code = visibleRunErrorCode(runErrorCode(error, typeof row.error_code === 'string' ? row.error_code : null), includeSignIn);

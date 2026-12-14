@@ -1,3 +1,4 @@
+import { planStatus } from '@goondocks/myco-shared/vocabulary';
 import { ToolPromptLinks } from '@goondocks/myco-shared/record-identity';
 import { isInstructionOrigin } from '../read/extraction-origins.js';
 import { toolPromptLinkStatements } from '../db/capture/tool-delivery-links.js';
@@ -111,7 +112,7 @@ const DOCUMENT_COMMIT_FIXED_STATEMENTS = 6;
 
 const transcriptPlanRows = (plans: ReadonlyMap<string, TranscriptPlan>) => [...plans].map(([key, { record, hash, spilled }]) => ({
   key, id: record.id, title: record.title ?? null, content: spilled ? null : record.content, blob: spilled ? hash : null, hash,
-  status: record.status ?? 'active', path: record.origin_path ?? null, at: record.created_at, prompt: record.prompt_id ?? null, source: record.source ?? null,
+  status: record.status ?? planStatus.key.active, path: record.origin_path ?? null, at: record.created_at, prompt: record.prompt_id ?? null, source: record.source ?? null,
 }));
 
 /**

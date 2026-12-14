@@ -25,7 +25,7 @@ async function answer(search: () => Promise<unknown>): Promise<Response> {
   try { return ok(await search()); }
   catch (error) {
     if (!(error instanceof SearchRefused)) throw error;
-    if (error.code === 'cursor_expired') return Response.json({ error: 'cursor_expired', reasonCode: 'cursor_expired', reason: error.message }, { status: 410 });
+    if (error.code === 'cursor_expired') return Response.json({ error: error.code, reasonCode: error.code, reason: error.message }, { status: 410 });
     return Response.json({ error: 'bad_request', reasonCode: error.code, reason: error.message }, { status: 400 });
   }
 }

@@ -1,3 +1,4 @@
+import { defaultSearchPlan, planStatus } from '@goondocks/myco-shared/vocabulary';
 import { TURN_PAGES } from '../content/session-pages.js';
 import { TURN_COLLECTIONS } from '../content/session-turns.js';
 import { FAMILY_CHAIN_DEPTH, FAMILY_COLLECTION, FAMILY_PAGE_MAX } from '../read/family.js';
@@ -102,7 +103,7 @@ const listFilters = (input: Readonly<Record<string, unknown>>) => Object.fromEnt
 const definitions: readonly ServedToolDefinition[] = [
   {
     "name": "myco_search",
-    "description": `Ask one plain question or name one topic. Search ranks current spores and plan sections together, then lists sessions and turn cards. A plan hit shows the plan title, section heading and a passage. Several sections can open the same plan. Use each hit's retrieve hint to read the source. Hits include status, learned_at and stable IDs. Spores include observation_type and lead with agent_line. Retired spores name successor_id or successor_ids. Omit status for active spores and active or in_progress plans. Name a status to search history or use status "all". The default combines ranks by meaning and by any matching word. With no vectors it uses words alone. Word search returns its best matches first; matching text in the title or line counts ${SEARCH_RELEVANCE_WEIGHTS.headline / SEARCH_RELEVANCE_WEIGHTS.body} times body text. Words found in more than ${SEARCH_WORD_CEILING} records of one kind do not select relevance candidates for that kind, but still contribute to their scores. candidateWords lists these very common words. The newest matches are always ranked with them. nextCursor continues through the rest using newer history first. partial: true means more history remains outside this window. coverage.horizon is its time edge when newer history was selected, otherwise null. An answer never counts its matches. Queries must contain 1–${SEARCH_QUERY_MAX_CHARS} characters; longer queries are refused. Semantic search embeds the whole question. Word search ignores common words (${SEARCH_STOPWORDS.slice(0, 5).join(', ')}, …) and searches up to ${SEARCH_MAX_TERMS} distinct meaningful words, preferring words with fewer matches; wordTruncation reports actual and searched counts and the selected words when shortened, including semantic fallback. A search's later pages last ${SEARCH_WINDOW_TTL_MS / 60_000} minutes; an expired one answers cursor_expired: request the first page again. Example: {"query":"cobalt cache","type":"spore","mode":"fts"}`,
+    "description": `Ask one plain question or name one topic. Search ranks current spores and plan sections together, then lists sessions and turn cards. A plan hit shows the plan title, section heading and a passage. Several sections can open the same plan. Use each hit's retrieve hint to read the source. Hits include status, learned_at and stable IDs. Spores include observation_type and lead with agent_line. Retired spores name successor_id or successor_ids. Omit status for active spores and ${defaultSearchPlan.values.join(' or ')} plans. Name a status to search history or use status "all". The default combines ranks by meaning and by any matching word. With no vectors it uses words alone. Word search returns its best matches first; matching text in the title or line counts ${SEARCH_RELEVANCE_WEIGHTS.headline / SEARCH_RELEVANCE_WEIGHTS.body} times body text. Words found in more than ${SEARCH_WORD_CEILING} records of one kind do not select relevance candidates for that kind, but still contribute to their scores. candidateWords lists these very common words. The newest matches are always ranked with them. nextCursor continues through the rest using newer history first. partial: true means more history remains outside this window. coverage.horizon is its time edge when newer history was selected, otherwise null. An answer never counts its matches. Queries must contain 1–${SEARCH_QUERY_MAX_CHARS} characters; longer queries are refused. Semantic search embeds the whole question. Word search ignores common words (${SEARCH_STOPWORDS.slice(0, 5).join(', ')}, …) and searches up to ${SEARCH_MAX_TERMS} distinct meaningful words, preferring words with fewer matches; wordTruncation reports actual and searched counts and the selected words when shortened, including semantic fallback. A search's later pages last ${SEARCH_WINDOW_TTL_MS / 60_000} minutes; an expired one answers cursor_expired: request the first page again. Example: {"query":"cobalt cache","type":"spore","mode":"fts"}`,
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -150,7 +151,7 @@ const definitions: readonly ServedToolDefinition[] = [
         },
         "status": {
           "type": "string",
-          "description": "Use all for every status; otherwise an exact status filter. Omit for active spores and active/in_progress plans. Use superseded, consolidated or obsolete for spore history, completed or abandoned for past plans."
+          "description": `Use all for every status; otherwise an exact status filter. Omit for active spores and ${defaultSearchPlan.values.join('/')} plans. Use superseded, consolidated or obsolete for spore history, completed or abandoned for past plans.`
         },
         "release_state": {
           "type": "string",
@@ -306,14 +307,8 @@ const definitions: readonly ServedToolDefinition[] = [
         },
         "status": {
           "type": "string",
-          "enum": [
-            "active",
-            "in_progress",
-            "completed",
-            "abandoned",
-            "all"
-          ],
-          "description": "Filter by status for op: \"list\" (\"all\" means unfiltered) or set writable plan status for op: \"save\" (active, in_progress, completed, abandoned only)"
+          "enum": [...planStatus.values, "all"],
+          "description": `Filter by status for op: \"list\" (\"all\" means unfiltered) or set writable plan status for op: \"save\" (${planStatus.values.join(', ')} only)`
         },
         "tags": {
           "type": "array",

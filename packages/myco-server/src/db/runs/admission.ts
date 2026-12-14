@@ -1,7 +1,7 @@
+import { LIVE_RUN_STATUSES, TERMINAL_SQL } from '../run-statuses.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { BUDGET_WINDOW_MS, stageSeedSql, workerTaskSql } from '../../core/budget-policy.js';
 import { runOriginSql } from '../run-context.js';
-import { LIVE_RUN_STATUSES } from '../run-statuses.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { commit, read, readSet, write } from '../index.js';
 import { changed, jsonKeys, trigger } from '../ddl.js';
@@ -26,7 +26,7 @@ export const SPEND_DUE_READ_LIMIT = 64;
 const SPEND_EXPIRY_JOB_PAGE = 256;
 
 const unconfirmed = (row: string) => `(${row}.live=0 AND COALESCE(${row}.cost_source,'') NOT IN ('actual','estimated'))`;
-const SETTLED = "r.status IN ('completed','failed','skipped')";
+const SETTLED = `r.status IN (${TERMINAL_SQL})`;
 const LIVE = `r.${LIVE_RUN_STATUSES} AND r.dispatched_by IS a.attempt_id`;
 const COLUMNS = ['claimed_at', 'origin', 'task', 'value', 'estimate', 'cost_source', 'live'] as const;
 

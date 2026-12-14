@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { dedicatedRunReportsPhase } from '../runs/session-deletion-reports.js';
 import { holderReleaseCandidatesSql } from '../storage/release-queue.js';
 import { blobObjectKey } from '../../core/blob-objects.js';
@@ -195,7 +196,7 @@ const instructionsUnmoved = assertion<[project: string, run: string, context: st
 });
 const rewritePlanRun = write<[project: string, run: string, context: string, instruction: string | null]>({
   name: 'deletion.rewritePlanRun', sql: `UPDATE agent_runs SET run_context=?3,instruction=?4,
-    dispatch_spec=CASE WHEN status='pending' THEN json_set(CASE WHEN json_valid(dispatch_spec) THEN dispatch_spec ELSE '{}' END,
+    dispatch_spec=CASE WHEN status='${runStatus.key.pending}' THEN json_set(CASE WHEN json_valid(dispatch_spec) THEN dispatch_spec ELSE '{}' END,
       '$.${PLAN_ASSIGNMENT_CHANGED}',json('true')) ELSE dispatch_spec END WHERE project_id=?1 AND id=?2`,
 });
 const planBodyCandidates = write<[project: string, run: string, now: number, cutoff: number], RecordedCandidate>({

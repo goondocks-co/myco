@@ -1,3 +1,4 @@
+import { producerRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * Health's words: every sentence the page says about housekeeping, automatic
  * recovery, store maintenance and the measures, built from what the server
@@ -117,7 +118,7 @@ export function latestWords(schedule: RecoverySchedule, form: RecoveryForm = 'st
   if (latest.waiting === 'earlier_export') return `${which}${when} is waiting for an earlier export to end before it starts its own${since}.`;
   if (latest.waiting === 'own_request') return `${which}${when} is waiting to learn whether the export it asked for started${since}.`;
   // A refusal is the attempt's outcome only once it failed; an advancing attempt's is a transient it spent.
-  if (latest.stage === 'failed') return `${which}${when} failed${latest.failure === null ? '' : `: ${PRODUCER_FAILURE_WORDS[latest.failure] ?? 'the operator log names why'}`}.`;
+  if (latest.stage === 'failed') return `${which}${when} failed${latest.failure === null ? '' : `: ${producerRefusal.has(latest.failure) ? PRODUCER_FAILURE_WORDS[latest.failure] : latest.failure}`}.`;
   if (latest.stage === 'complete') {
     return form === 'artifact' ? `${which}${when} wrote a complete artifact.` : `${which}${when} staged everything it named.`;
   }
@@ -125,7 +126,7 @@ export function latestWords(schedule: RecoverySchedule, form: RecoveryForm = 'st
 }
 
 /** Why an attempt failed, from the producer's closed set of refusals, in words. */
-const PRODUCER_FAILURE_WORDS: Readonly<Record<string, string>> = {
+const PRODUCER_FAILURE_WORDS: Readonly<Record<typeof producerRefusal.values[number], string>> = {
   provider_unavailable: 'the storage provider could not be reached',
   provider_refused: 'the storage provider refused',
   provider_unexpected: 'the storage provider answered in an unexpected format',

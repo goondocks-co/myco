@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * The Sessions pages' words: the filters' options, the table's cells, and what
  * came of a session, in the reader's vocabulary. A run reads as what it did
@@ -130,8 +131,10 @@ function kindOf(task: string | null): TaskKind {
 
 /** What a run did with this session, in one line: the outcome it came to, or what it was for when it came to none. */
 export function runHeadline(run: SessionRun): string {
+  if (!runStatus.has(run.status)) return run.status;
+  if (run.status === runStatus.key.pending) return 'Myco is starting work on it';
   const kind = kindOf(run.task);
-  const failed = run.status === 'failed';
+  const failed = run.status === runStatus.key.failed;
   if (run.spores > 0) return `Myco learned ${count(run.spores, 'spore')} from it`;
   if (kind === 'title') {
     if (run.titled) return 'Myco titled it';
@@ -141,13 +144,6 @@ export function runHeadline(run: SessionRun): string {
   if (kind === 'learn' || kind === 'seed') return failed ? 'Myco couldn’t learn from it' : 'Myco learned nothing new from it';
   if (kind === 'map') return 'Myco read it while updating the code map';
   return failed ? 'A task of Myco’s failed on it' : 'A task of Myco’s worked on it';
-}
-
-/** What the run is doing now, in a word, while it has not finished; null once it has. */
-export function runProgress(status: string): string | null {
-  if (status === 'queued') return 'Waiting to start';
-  if (status === 'running' || status === 'claimed') return 'Running now';
-  return null;
 }
 
 /**

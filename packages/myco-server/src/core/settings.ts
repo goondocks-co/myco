@@ -1,3 +1,4 @@
+import type { settingsRefusal } from '@goondocks/myco-shared/vocabulary';
 import { completionEndpointRefusal } from './completion/endpoint.js';
 import { COMPLETION_MODEL_CHARS, COMPLETION_BASE_URL_CHARS } from './completion/provider.js';
 import { observedSettingsAssertion } from '../db/meta/settings-observation.js';
@@ -468,13 +469,13 @@ export const INSTRUCTIONS_TEMPLATE_LEAF = 'instructions.template';
 
 /** Why a settings write did not apply. */
 export type SettingsRefusal =
-  | { reason: 'not_deployment_tier'; leaf: string }
-  | { reason: 'invalid_value'; leaf: string; detail: string; next?: string }
-  | { reason: 'unauthorized'; leaf: string }
-  | { reason: 'retired'; leaf: string }
+  | { reason: typeof settingsRefusal.key.not_deployment_tier; leaf: string }
+  | { reason: typeof settingsRefusal.key.invalid_value; leaf: string; detail: string; next?: string }
+  | { reason: typeof settingsRefusal.key.unauthorized; leaf: string }
+  | { reason: typeof settingsRefusal.key.retired; leaf: string }
   /** Another write changed the leaves this one is judged against before it landed; nothing is written. */
-  | { reason: 'conflict'; leaf: string; actual: number; expected: number; next: string }
-  | { reason: 'unknown_capability'; capability: string };
+  | { reason: typeof settingsRefusal.key.conflict; leaf: string; actual: number; expected: number; next: string }
+  | { reason: typeof settingsRefusal.key.unknown_capability; capability: string };
 
 /** A stored leaf: its value and who last wrote it. */
 export interface LeafRecord {

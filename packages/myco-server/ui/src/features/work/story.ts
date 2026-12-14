@@ -1,3 +1,4 @@
+import { finishedRun, inFlightRun, interruptedEnd, liveRun, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 import { EFFORT_UNAPPLIED, profileModelVerdict } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { callStepWords, callWords } from './call-words';
@@ -188,7 +189,7 @@ export function runStory({ answer, calls, callsComplete, steps, startedBy, cause
   const { run } = answer;
   if (run.provider === 'direct') return [
     ...(run.startedAt === null ? [] : [row({ key: 'direct-started', at: run.startedAt, words: 'Myco called the model directly', source: 'saw', note: run.model })]),
-    ...(run.completedAt === null ? [] : [row({ key: 'direct-ended', at: run.completedAt, words: run.status === 'completed' ? 'Wrote the session title and summary' : run.status === 'skipped' ? 'Work stopped before a result was saved' : 'The direct model call failed', source: 'saw', tone: run.status === 'completed' ? 'good' : run.status === 'skipped' ? null : 'bad' })]),
+    ...(run.completedAt === null ? [] : [row({ key: 'direct-ended', at: run.completedAt, words: !runStatus.has(run.status) ? run.status : run.status === runStatus.key.completed ? 'Wrote the session title and summary' : run.status === runStatus.key.skipped ? 'Work stopped before a result was saved' : 'The direct model call failed', source: 'saw', tone: run.status === runStatus.key.completed ? 'good' : run.status === runStatus.key.skipped ? null : 'bad' })]),
   ];
   const timed: StoryRow[] = [];
   if (run.queuedAt !== null) timed.push(row({ key: 'queued', at: run.queuedAt, words: startedBy === null ? 'Queued' : `Queued, ${startedBy}`, source: 'saw' }));
@@ -240,7 +241,7 @@ export function runStory({ answer, calls, callsComplete, steps, startedBy, cause
   }
 
   const latest = answer.attempts.at(-1);
-  const live = run.status === 'running' || run.status === 'claimed';
+  const live = liveRun(run.status);
   const stepLogMissing = latest !== undefined && latest.steps === null;
   if (live) {
     if (callsComplete && called !== null && now - called > SILENCE_MS) story.push(row({ key: 'quiet', words: `No call to Myco for ${spanWords(now - called)} so far`, source: 'saw' }));
@@ -250,23 +251,24 @@ export function runStory({ answer, calls, callsComplete, steps, startedBy, cause
   const ended = run.completedAt;
   if (ended === null) return story;
   silence(ended, 'silence-end');
-  const inferred = run.status === 'failed' ? INFERRED_END[run.errorCode ?? ''] : undefined;
+  const inferred = run.status === runStatus.key.failed ? INFERRED_END[run.errorCode ?? ''] : undefined;
   if (inferred !== undefined) {
     const said = inferred(heard === null || !callsComplete ? null : ended - heard, renewed !== null);
     story.push(row({ key: 'inferred', at: ended, words: said.words, source: 'inferred', tone: 'bad', note: said.note }));
   }
   story.push(endRow(answer, ended, inferred !== undefined, cause));
-  if (stepLogMissing && (run.status === 'completed' || run.status === 'failed')) {
+  if (stepLogMissing && finishedRun(run.status)) {
     story.push(row({ key: 'no-steps', words: 'The runner’s step log never arrived', source: 'none', note: 'A runner sends its step log when the attempt ends; none reached Myco for this one.' }));
   }
   return story;
 }
 
 function endRow({ run, reports }: RunDetailAnswer, at: number, inferred: boolean, cause: string): StoryRow {
+  if (!runStatus.has(run.status)) return row({ key: 'end', at, words: run.status, source: 'saw' });
   const noReport = reports.length === 0 ? '. No report filed' : '';
   if (run.errorCode === 'run_cancelled') return row({ key: 'end', at, words: 'Cancelled', source: 'saw', tone: 'bad' });
-  if (run.status === 'skipped') return row({ key: 'end', at, words: 'Held off: nothing ran', source: 'saw' });
-  if (run.status === 'failed') {
+  if (run.status === runStatus.key.skipped) return row({ key: 'end', at, words: 'Held off: nothing ran', source: 'saw' });
+  if (run.status === runStatus.key.failed) {
     const kept = run.result === 'failed_with_output' ? '. What it wrote is kept' : '';
     return row({ key: 'end', at, words: inferred ? `Ended as failed${noReport}${kept}` : `Failed: ${cause.replace(/\.$/, '')}${kept}`, source: 'saw', tone: 'bad' });
   }
@@ -328,10 +330,11 @@ function shortOfRule(evidence: RunCloseEvidence | null): boolean {
 
 /** The run's answer to "did it do what we asked?", in one line, and on whose word. */
 export function verdictOf({ run, outcomeEvidence }: RunDetailAnswer): { words: string; source: Source; tone: Tone } {
-  if (run.status === 'queued' || run.status === 'running' || run.status === 'claimed') return { words: 'Not known until it ends', source: 'none', tone: null };
-  if (run.status === 'skipped') return { words: 'Nothing ran, so nothing was asked of it', source: 'saw', tone: null };
+  if (!runStatus.has(run.status)) return { words: run.status, source: 'saw', tone: null };
+  if (inFlightRun(run.status)) return { words: 'Not known until it ends', source: 'none', tone: null };
+  if (run.status === runStatus.key.skipped) return { words: 'Nothing ran, so nothing was asked of it', source: 'saw', tone: null };
   if (run.errorCode === 'run_cancelled') return { words: 'Cancelled before it finished', source: 'saw', tone: 'bad' };
-  if (run.status === 'completed') {
+  if (run.status === runStatus.key.completed) {
     if (outcomeEvidence?.skipSupported === true) return { words: 'Changed nothing, and Myco agrees', source: 'inferred', tone: 'good' };
     if (outcomeEvidence?.artifactPresent === true) {
       return run.result === 'produced'
@@ -378,10 +381,10 @@ export function askedRows(answer: RunDetailAnswer): AskedRow[] {
   const { run, read, outcomeEvidence } = answer;
   if (run.provider === 'direct') return [
     { key: 'model', label: 'Model', asked: run.model ?? 'Not configured', evidence: run.model ?? 'Not recorded', source: 'saw', tone: null },
-    { key: 'output', label: 'Output', asked: 'Session title and summary', evidence: run.result === 'produced' ? 'Stored the validated title and summary' : run.status === 'failed' || run.status === 'skipped' ? 'No title saved' : 'In progress', source: 'saw', tone: run.status === 'failed' ? 'bad' : null },
+    { key: 'output', label: 'Output', asked: 'Session title and summary', evidence: run.result === 'produced' ? 'Stored the validated title and summary' : interruptedEnd(run.status) ? 'No title saved' : 'In progress', source: 'saw', tone: run.status === runStatus.key.failed ? 'bad' : null },
   ];
   const rows: AskedRow[] = [];
-  const live = run.status === 'queued' || run.status === 'running' || run.status === 'claimed';
+  const live = inFlightRun(run.status);
   const identity = run.identity;
   const known = identity.status === 'reported' || identity.status === 'launched';
   const requested = run.requested;
@@ -443,22 +446,26 @@ export function triesOf(current: Try, before: readonly Try[], after: readonly Tr
   const earlier: Try[] = [];
   for (const run of before) {
     if (run.id === current.id) continue;
-    if (run.status !== 'failed') break;
+    if (run.status !== runStatus.key.failed) break;
     earlier.unshift(run);
   }
   const later: Try[] = [];
-  if (current.status === 'failed' && after !== null) {
+  if (current.status === runStatus.key.failed && after !== null) {
     for (const run of after) {
       if (run.id === current.id) continue;
       later.push(run);
-      if (run.status !== 'failed') break;
+      if (run.status !== runStatus.key.failed) break;
     }
   }
   return [...earlier, current, ...later];
 }
 
+const tryWords: Record<RunStatus, string> = {
+  failed: 'failed', completed: 'worked', skipped: 'held off', pending: 'still going', running: 'still going', queued: 'still going',
+};
+
 export function tryResultWords(run: Pick<Try, 'status' | 'result'>): string {
-  if (run.status === 'failed') return 'failed';
-  if (run.status === 'completed') return run.result === 'unchanged' ? 'changed nothing' : 'worked';
-  return run.status === 'skipped' ? 'held off' : 'still going';
+  const status = runStatus.decode(run.status);
+  if (typeof status !== 'string') return status.text;
+  return status === runStatus.key.completed && run.result === 'unchanged' ? 'changed nothing' : tryWords[status];
 }

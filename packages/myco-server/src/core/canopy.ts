@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { canopyMapWrite } from '../db/runs/attributed-writes.js';
 import { commitAttributedWrite } from '../db/runs/attribution.js';
 import { type RunWrite } from '../db/runs/evidence.js';
@@ -86,7 +87,7 @@ export function mapInputUnchanged(current: StoredMap | null, source: MapSourcePi
 export async function writeCanopyMap(db: RelationalStore, scope: ReadScope, run: RunRow, value: unknown, now: number, attribution?: RunWrite): Promise<boolean> {
   const source = mapSourcePinOfRun(run);
   const repository = repositoryPinOfRun(run);
-  if (run.task !== MAP_TASK || run.status !== 'running' || run.dryRun === 1 || source === null || repository === null) return false;
+  if (run.task !== MAP_TASK || run.status !== runStatus.key.running || run.dryRun === 1 || source === null || repository === null) return false;
   const artifact = parseMapArtifact(value);
   const prior = await readCanopyMap(db, scope);
   if (prior?.sourceRunId === run.id) return prior.inputHash === source.inputHash && JSON.stringify(prior.artifact) === JSON.stringify(artifact);

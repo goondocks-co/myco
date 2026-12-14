@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { TurnSourceRead } from '../../core/turn-source.js';
@@ -20,7 +21,7 @@ const currentHash = `(SELECT p.input_hash FROM session_prompts p JOIN session_do
   WHERE p.project_id=turn_cards.project_id AND p.session_id=turn_cards.session_id AND p.prompt_id=turn_cards.turn_key)`;
 /** Only a running, non-dry card attempt may change a turn's source disposition. */
 const writableCardRun = (project: string, run: string, token: string) =>
-  `r.project_id=${project} AND r.id=${run} AND r.dispatched_by=${token} AND r.status='running' AND r.task='${CARD_TASK}' AND r.dry_run=0`;
+  `r.project_id=${project} AND r.id=${run} AND r.dispatched_by=${token} AND r.status='${runStatus.key.running}' AND r.task='${CARD_TASK}' AND r.dry_run=0`;
 const begin = write<[run: string, project: string, session: string, turn: string, hash: string, token: string]>({ name: 'turnReads.begin', sql:
   `UPDATE turn_cards SET source_run_id=?1 WHERE project_id=?2 AND session_id=?3 AND turn_key=?4
    AND state='pending' AND partial_reason IS NULL AND ${currentHash}=?5
@@ -41,7 +42,7 @@ export async function markTurnPartial(db: RelationalStore, options: { project: s
 const record = write<[path: string, receipt: string, project: string, run: string, token: string,
   session: string, turn: string, hash: string, previous: string | null], { id: string }>({
   name: 'turnReads.record', sql: `UPDATE agent_runs SET run_context=json_set(${RUN_CONTEXT_OBJECT_SQL},?1,json(?2))
-    WHERE project_id=?3 AND id=?4 AND dispatched_by=?5 AND status='running' AND json_extract(run_context,?1) IS ?9
+    WHERE project_id=?3 AND id=?4 AND dispatched_by=?5 AND status='${runStatus.key.running}' AND json_extract(run_context,?1) IS ?9
       AND EXISTS (SELECT 1 FROM session_prompts p JOIN session_documents d
         ON d.project_id=p.project_id AND d.session_id=p.session_id AND d.generation=p.generation AND d.state='live'
         WHERE p.project_id=?3 AND p.session_id=?6 AND p.prompt_id=?7 AND p.input_hash=?8)

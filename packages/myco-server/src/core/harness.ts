@@ -1,3 +1,4 @@
+import { runStatus, type FinishedRunStatus, type claimRefusal, type dispatchRefusal } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_SKIP } from '../db/sessions/deletion-references.js';
 import { refused } from '../db/index.js';
 import { CARDS_PENDING_HOLD } from '@goondocks/myco-shared/run-holds';
@@ -134,9 +135,7 @@ const CAPTURE_DRIVEN_ADMISSION = 'captureDriven';
  * answer an operator clears in Settings, or a capability this Deployment lacks;
  * none clears by retrying.
  */
-export type DispatchRefusal =
-  | 'harness_unavailable' | 'unknown_task' | 'unknown_project' | 'repository_missing' | 'repository_unavailable' | 'no_instruction' | 'not_landed'
-  | 'no_provider' | 'capability_off';
+export type DispatchRefusal = typeof dispatchRefusal.values[number];
 
 export const DISPATCH_REFUSAL_MESSAGE: Readonly<Record<DispatchRefusal, string>> = {
   repository_missing: 'Connect the project repository in Settings before running a code task.',
@@ -653,7 +652,7 @@ export async function launchDispatch(env: ServerEnv, prepared: PreparedDispatch,
     if (refusal !== null) throw refusal;
     const existing = await getRun(env.db, scope, runId);
     if (spec.fromQueue === true) {
-      if (existing === null || existing.status !== 'queued') throw new NotQueued();
+      if (existing === null || existing.status !== runStatus.key.queued) throw new NotQueued();
       throw new LimitReached();
     }
     if (existing !== null) throw new Error('run id already taken');
@@ -737,7 +736,7 @@ export async function launchDispatch(env: ServerEnv, prepared: PreparedDispatch,
     // The run is over, so the row names neither of them any more.
     await retireDispatchCredential(env, minted.tokenId, now);
     await retireDispatchCredential(env, carried, now);
-    await applyRunUpdate(env.db, scope, runId, { status: 'failed', completed_at: now, error: `${LAUNCH_REFUSED_ERROR}: ${message}`.slice(0, MAX_RUN_ERROR_CHARS) }, undefined, 'task_start_failed');
+    await applyRunUpdate(env.db, scope, runId, { status: runStatus.key.failed, completed_at: now, error: `${LAUNCH_REFUSED_ERROR}: ${message}`.slice(0, MAX_RUN_ERROR_CHARS) }, undefined, 'task_start_failed');
     throw new LaunchRefused(message, { cause: error });
   }
   return landed({ retire: carried });
@@ -777,7 +776,7 @@ interface ClaimedRun extends ClaimedRunRow {
 
 type ClaimOutcome =
   | { claimed: true; run: ClaimedRun }
-  | { claimed: false; reason: 'no_work' | 'no_harness' | 'lost_race' | 'at_limit' | 'paused' };
+  | { claimed: false; reason: typeof claimRefusal.values[number] };
 
 /**
  * The key a chosen agent's run is handed: nothing for a worker's own sign-in,
@@ -1193,8 +1192,8 @@ export async function renewLease(env: ServerEnv, worker: { principal: WorkerPrin
 export async function endLeasedRun(
   env: ServerEnv,
   worker: { principal: WorkerPrincipal; now: number; clock?: () => number },
-  run: { projectId: string; runId: string; status: 'completed' | 'failed'; error?: string | null; usage?: WorkerUsage | null; identity?: ExecutionIdentity; accountingVersion?: number; attemptId?: string; refusal?: ProfileRefusal | null; repositoryFailure?: unknown; harnessStop?: HarnessStop | null },
-): Promise<{ ended: boolean; reason?: string; status?: 'completed' | 'failed' }> {
+  run: { projectId: string; runId: string; status: FinishedRunStatus; error?: string | null; usage?: WorkerUsage | null; identity?: ExecutionIdentity; accountingVersion?: number; attemptId?: string; refusal?: ProfileRefusal | null; repositoryFailure?: unknown; harnessStop?: HarnessStop | null },
+): Promise<{ ended: boolean; reason?: string; status?: FinishedRunStatus }> {
   const clock = worker.clock ?? (() => worker.now);
   const prepared = await prepareWorkerEnd(env, { worker: worker.principal, clock }, run);
   if ('held' in prepared) return { ended: false, reason: prepared.reason };

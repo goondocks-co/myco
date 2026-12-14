@@ -1,3 +1,4 @@
+import { runStatus as runStatusWord, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { countEvidence } from './evidence';
 import type { SessionEvidence } from './wire';
 import { useEffect, useState } from 'react';
@@ -17,7 +18,7 @@ import { agentName, count } from './words';
 
 /** How often the page asks again while a new title is being written. */
 const TITLING_POLL_MS = 5_000;
-const isTerminal = (status: string): boolean => status === 'completed' || status === 'failed' || status === 'skipped';
+
 
 type Confirming = 'retitle' | 'end' | 'delete' | null;
 
@@ -132,7 +133,7 @@ function useRetitle(projectId: string, session: SessionRow) {
   // A miss before the run is claimed is kept, not retried; the timer below asks again.
   const run = useRunDetail(projectId, asked?.runId ?? '', { enabled: asked !== null && !landed && !expired, retry: false });
   const runStatus = run.data?.run.status ?? null;
-  const watching = asked !== null && !landed && !expired && (runStatus === null || !isTerminal(runStatus));
+  const watching = asked !== null && !landed && !expired && (runStatus === null || !terminalRun(runStatus));
   const runId = asked?.runId ?? null;
   // One timer reads both again: a query's own interval pauses while the window is not focused, and a title lands whether or not the reader is looking.
   useEffect(() => {
@@ -146,8 +147,8 @@ function useRetitle(projectId: string, session: SessionRow) {
 
   const outcome = titling.data?.outcome;
   const note = landed ? 'The new title and summary are in'
-    : asked !== null && runStatus === 'failed' ? TITLING_OUTCOME_TEXT.error
-    : asked !== null && (expired || (runStatus !== null && isTerminal(runStatus))) ? TITLING_OUTCOME_TEXT.error
+    : asked !== null && runStatus === runStatusWord.key.failed ? TITLING_OUTCOME_TEXT.error
+    : asked !== null && (expired || (runStatus !== null && terminalRun(runStatus))) ? TITLING_OUTCOME_TEXT.error
     : outcome === 'held' && titling.data?.hold !== undefined ? quickJobsHoldText(titling.data.hold)
     : outcome !== undefined ? TITLING_OUTCOME_TEXT[outcome] : null;
   // A held choice says why and where to fix it; asking again changes nothing until then.

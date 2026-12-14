@@ -1,3 +1,4 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { SQL_NOW_MS, runDeadlineSql } from '../../core/run-deadline.js';
 import type { LeaseHolder } from '../../core/worker-lease.js';
 import { runnerCredentialAuthority } from './credentials.js';
@@ -8,7 +9,7 @@ export function workerLeaseAuthority(worker: LeaseHolder, now: number, attemptId
   const attempt = attemptId === undefined ? '' : ' AND dispatched_by = ?';
   const attemptParams = attemptId === undefined ? [] : [attemptId];
   return {
-    sql: `status = 'running' AND lease_expires_at > ${instant} AND leased_by IS NULL
+    sql: `status = '${runStatus.key.running}' AND lease_expires_at > ${instant} AND leased_by IS NULL
       AND EXISTS (SELECT 1 FROM runner_credentials caller
         WHERE caller.id = ? AND caller.runner_id = agent_runs.leased_runner_id AND ${runnerCredentialAuthority('caller', instant)})${attempt}`,
     params: [now, worker.credentialId, now, ...attemptParams],

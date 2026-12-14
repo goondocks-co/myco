@@ -1,3 +1,4 @@
+import { connectRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useState } from 'react';
 import { ActionLink, Button, Dialog, DialogContent, DialogFooter, HealthDot, Input, Select } from '../../design';
 import { useConnectUncaptured, useDismissUncaptured } from '../../hooks/use-uncaptured';
@@ -38,12 +39,12 @@ const REFUSAL_WORDS: Readonly<Record<ConnectRefusalCode, (item: UncapturedRootIt
   auto_create_off: (item, viewerId) => `${whoMayNotStart(item, viewerId)} can’t start a new project here. Choose an existing project for it.`,
 };
 
-const isRefusalCode = (code: string | undefined): code is ConnectRefusalCode => code !== undefined && Object.prototype.hasOwnProperty.call(REFUSAL_WORDS, code);
+
 
 /** A refused connect in words, by the code the server names it with, never by the server's own words. */
 export function refusalWords(error: unknown, item: UncapturedRootItem, viewerId: string | null): string {
   if (error instanceof ApiError) {
-    if (isRefusalCode(error.code)) return REFUSAL_WORDS[error.code](item, viewerId);
+    if (connectRefusal.has(error.code)) return REFUSAL_WORDS[error.code](item, viewerId);
     if (error.status === 403) return 'Only the member this machine belongs to can connect its repositories.';
     if (error.status === 404) return 'It’s no longer waiting: it was connected already, or its machine left.';
     if (error.status === 400) return 'Myco couldn’t connect it to that project. Choose another.';

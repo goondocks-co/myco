@@ -1,3 +1,4 @@
+import type { maintenanceRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * Routine store maintenance: optimizing the query planner's statistics and checking the store's integrity.
  *
@@ -155,7 +156,7 @@ export interface MaintenanceOutcome {
 }
 
 /** Why a run did not start. */
-type MaintenanceRefusal = 'unsupported' | 'not_configured' | 'already_running' | 'not_due';
+type MaintenanceRefusal = typeof maintenanceRefusal.values[number];
 
 /**
  * `recorded` is false when the run's own record had been replaced before it finished, and the newer record stands.

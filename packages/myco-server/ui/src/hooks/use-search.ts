@@ -1,3 +1,4 @@
+import { searchRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useMemo } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SearchAcrossAnswer, SearchAcrossResult, SearchAnswer, SearchResult } from '@goondocks/myco-shared/search-types';
@@ -107,7 +108,7 @@ export function useSearchPages(scope: SearchScope, filters: Omit<SearchFilters, 
     isFetchingMore: query.isFetchingNextPage,
     // A page already on its way is joined, never asked for again.
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { if (query.error instanceof ApiError && query.error.code === 'cursor_expired') void restart(); else void query.refetch(); },
+    retry: () => { if (query.error instanceof ApiError && query.error.code === searchRefusal.key.cursor_expired) void restart(); else void query.refetch(); },
     refresh: () => { void restart(); },
   };
 }

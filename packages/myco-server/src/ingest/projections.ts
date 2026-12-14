@@ -1,3 +1,4 @@
+import { planStatus } from '@goondocks/myco-shared/vocabulary';
 import { contextAdmission, type ContextAdmission } from '../db/context-records.js';
 import { DOCUMENT_ID_FIELDS } from '../db/document-tables.js';
 import { first, type Bound } from '../db/index.js';
@@ -280,7 +281,7 @@ const plan = ({ ctx, e, p, contentHash }: Inputs): KindPlan => {
     priors: [planPrior(ctx.projectId, planKey)],
     projections: planProjections(stored(ctx, e), {
       planKey, machine: ctx.machineId, title: opt(p.title) as string | null, content: opt(p.content) as string | null, blob: opt(p.blob) as string | null,
-      contentHash, status: (opt(p.status) as string | null) ?? 'active', statusGiven: p.status !== undefined, originPath,
+      contentHash, status: (opt(p.status) as string | null) ?? planStatus.key.active, statusGiven: p.status !== undefined, originPath,
       source: opt(p.source) as string | null, promptId: opt(p.promptId) as string | null, createdAt: e.createdAt, token: ctx.tokenId, receivedAt: ctx.now,
       tags: (p.tags as string[] | undefined) ?? [],
     }),

@@ -1,3 +1,4 @@
+import { identityLinkRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, fetchEveryPage, patchJson, postJson } from '../lib/api';
 import type { InvitationsAnswer, MembersAnswer, MintedInvitation } from '../features/admin/wire';
@@ -18,11 +19,11 @@ export function useInvitations(options: { enabled?: boolean } = {}) {
 }
 
 const REFUSALS: Record<string, string> = {
-  last_member: 'This is the last member with a connected account; the server would be left with nobody who can sign in.',
-  last_admin: 'This is the only admin who can sign in; add or link another admin first.',
-  already_revoked: 'Already removed.',
-  member_revoked: 'That member has been removed.',
-  member_linked: 'That member already has a GitHub account connected. Changing it needs the server operator.',
+  [revokeMemberRefusal.key.last_member]: 'This is the last member with a connected account; the server would be left with nobody who can sign in.',
+  [revokeMemberRefusal.key.last_admin]: 'This is the only admin who can sign in; add or link another admin first.',
+  [revokeMemberRefusal.key.already_revoked]: 'Already removed.',
+  [identityLinkRefusal.key.member_revoked]: 'That member has been removed.',
+  [identityLinkRefusal.key.member_linked]: 'That member already has a GitHub account connected. Changing it needs the server operator.',
   member_is_runtime: 'That is Myco’s own account; nobody signs in as it.',
   bad_request: 'The server could not accept that.',
   already_archived: 'Already archived.',

@@ -1,10 +1,11 @@
+import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 /** Shared admission for the live run principal and the retained runtime protocol. */
 import type { ServerEnv } from '../core/adapters.js';
 import type { RouteContext } from '../context.js';
 import { HARNESS_MEMBER_ID } from '../constants.js';
 import { runDeadline } from '../core/run-deadline.js';
 export { runDeadline } from '../core/run-deadline.js';
-import { getRun, isTerminalRunStatus, liveRunsOfCredential, runsOfCredential, type HeldRun, type RunRow, type RunCaller } from '../db/runs/lifecycle.js';
+import { getRun, liveRunsOfCredential, runsOfCredential, type HeldRun, type RunRow, type RunCaller } from '../db/runs/lifecycle.js';
 import { taskWorkEnabled } from '../core/settings.js';
 import { projectWorkEnabled } from '../db/settings/admission.js';
 import { strictName } from '@goondocks/myco-shared/run-text';
@@ -49,16 +50,16 @@ export async function admitRunControl(
   const capability = CONTROL_CAPABILITIES[path]!;
   const tasks = capability.tasks;
   if (tasks !== null && (run.task === null || !tasks?.includes(run.task))) return { held: false };
-  if (isTerminalRunStatus(run.status)) {
+  if (terminalRun(run.status)) {
     const settled = closeRetry(run, path, offer);
     return settled === null ? { held: false } : { held: true, run, settled };
   }
   if (path === '/runs/claim' && !(await projectWorkEnabled(env.db, projectId))) return { held: false };
   if (WORK_CONTROL_PATHS.has(path) && !(await taskWorkEnabled(env.db, run.projectId, run.task))) return { held: false };
-  const pending = run.status === 'pending' || (run.status === 'queued' && path === '/runs/claim');
+  const pending = run.status === runStatus.key.pending || (run.status === runStatus.key.queued && path === '/runs/claim');
   if (capability.unleased && run.leaseExpiresAt !== null) return { held: false };
   if (pending && path !== '/runs/claim' && path !== '/runs/update') return { held: false };
-  if (!isLiveRun(pending ? { ...run, status: 'running' } : run, now)) return { held: false };
+  if (!isLiveRun(pending ? { ...run, status: runStatus.key.running } : run, now)) return { held: false };
   if (path === '/runs/claim' && strictName(offer.task) !== null && offer.task !== run.task) return { held: false };
   return { held: true, run };
 }
@@ -68,7 +69,7 @@ function closeRetry(run: RunRow, path: string, offer: Record<string, unknown>): 
   if (path !== '/runs/update') return null;
   const update = offer.update;
   if (typeof update !== 'object' || update === null || Array.isArray(update) || !('status' in update)) return null;
-  if (!isTerminalRunStatus(update.status) || Object.keys(update).some(key => !Object.hasOwn(RUN_UPDATE_FIELDS, key))) return null;
+  if (!terminalRun(update.status) || Object.keys(update).some(key => !Object.hasOwn(RUN_UPDATE_FIELDS, key))) return null;
   const decoded = decodeRunUpdate(update as Record<string, unknown>, run.harness);
   return decoded === null ? null : endedAnswer(run.status, decoded.status);
 }
@@ -90,7 +91,7 @@ export function runtimeCaller(ctx: RouteContext): RunCaller {
  * lost it must stop resolving before that happens rather than after.
  */
 export function isLiveRun(run: RunRow, now: number): boolean {
-  if (run.status !== 'running') return false;
+  if (run.status !== runStatus.key.running) return false;
   if (run.leaseExpiresAt !== null && run.leaseExpiresAt <= now) return false;
   return runDeadline(run) > now;
 }

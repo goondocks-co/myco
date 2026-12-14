@@ -1,3 +1,4 @@
+import { isProjectId } from '@goondocks/myco-shared/vocabulary';
 import { MACHINE_UPDATE_HEADER, machineUpdateReport, parseMachineSettingsRevision, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import { machineBlockFor } from './core/machine-settings.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
@@ -208,14 +209,7 @@ export const NO_LIVE_RUN = 'credential holds no live run';
 export const RUN_PROJECT_MISMATCH = 'project header names a Project other than the run\'s';
 /** The routes a member's capture writes through: refused on an archived Project. Never refused for volume (#1416). */
 const captureRoute = (route: MemberRoute): boolean => route.capture !== false;
-/** What may be presented as a Project id on the wire. Exported so the member can be pinned against it: the member decides a Project id at `myco member join` and the server never sees it until the first capture, so a member that admits more than this prints "joined" and is then refused every request. */
-export const PROJECT_ID = /^[A-Za-z0-9._-]{1,64}$/;
-
-/** The two names the grammar admits but a Project may not carry. */
-const RESERVED_PROJECT_IDS: readonly string[] = ['.', '..'];
-
-/** Whether `value` may be a Project id: in grammar and not reserved. The one predicate both the wire check and the member's own validation answer to. */
-export const isProjectId = (value: string): boolean => PROJECT_ID.test(value) && !RESERVED_PROJECT_IDS.includes(value);
+export { isProjectId } from '@goondocks/myco-shared/vocabulary';
 
 /**
  * The Project this request acts on, named by the member in a header.

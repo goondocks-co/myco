@@ -1,3 +1,5 @@
+import type { connectRefusal } from '@goondocks/myco-shared/vocabulary';
+import { type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import type { RunPayer } from '@goondocks/myco-shared/runner-fleet';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
@@ -139,7 +141,7 @@ export interface AttentionAnswer {
 }
 
 /** Why a member's machine is not capturing a repository: outside its folders, no remote, or refused by the server. */
-export type UncapturedReason = 'outside_folders' | 'no_remote' | 'refused' | 'auto_create_off' | 'archived';
+export type { UncapturedReason };
 
 /** What the machine still holds of that repository's capture: all of it, no more past its cap, or none past its age. */
 export type HeldState = 'held' | 'full' | 'expired';
@@ -174,7 +176,7 @@ export interface ConnectRequest {
 }
 
 /** Why a connect is refused, in `error`: an archived project holds its remote, another project does, or no project does and its member may not start one. */
-export type ConnectRefusalCode = 'archived' | 'remote_bound' | 'auto_create_off';
+export type ConnectRefusalCode = typeof connectRefusal.values[number];
 
 /** A refused connect's answer: the code, with the server's words in `reason`. */
 export interface ConnectRefusal {
