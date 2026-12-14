@@ -178,7 +178,7 @@ const ENV_NAME = /\b([A-Z_][A-Z0-9_]*)=/g;
 const ENV_VALUE = /(?:"([^"\r\n]*)"|'([^'\r\n]*)')(?!\w)|((?!\()[^\s"';,)\]}]+)/uy;
 const LITERAL = /"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*)*"/y;
 /** A key stands where JSON puts one: after `{` or `,`, or first on its line (indented, or after a diff or quote marker). */
-const PRINTED_SETTING = new RegExp('(?:[{,]\\s*|^[ \\t]*[+>-]?[ \\t]*)(' + LITERAL.source + ')\\s*:\\s*(' + LITERAL.source + ')', 'gm');
+const PRINTED_SETTING = new RegExp('(?:[{,]\\s*|^[ \\t]*(?:[+>-][ \\t]*)?)(' + LITERAL.source + ')\\s*:\\s*(' + LITERAL.source + ')', 'gm');
 
 function decode(literal: string): string {
   return literal.includes('\\') ? JSON.parse(literal) : literal.slice(1, -1);
