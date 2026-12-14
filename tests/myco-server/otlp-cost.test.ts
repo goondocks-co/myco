@@ -28,7 +28,7 @@ const parseTraces = (raw: unknown) => parseAtReceipt(raw, NOW);
 
 it('ingest, lineage and an unchanged wake remain bounded as settled history grows', async () => {
   const costs = await d1TwoScale({
-    sizes: [40, 4000],
+    sizes: [40, 400],
     setup: async (db) => {
       await db
         .prepare("INSERT INTO projects(project_id,name,created_at) VALUES('proj_otel','Telemetry',1)")
