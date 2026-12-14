@@ -45,6 +45,7 @@ it('routes setup lifecycle service operations through the injected runner', asyn
     case 'prepare': await prepareLocal(home, plan, deps); break;
     case 'recover': writeLocalSecrets({ ...readLocalSecrets(peekLocalPaths(home)), GITHUB_CLIENT_ID: 'test', GITHUB_CLIENT_SECRET: 'test' }, peekLocalPaths(home)); await recoverLocalOwnerLink(home, { ...plan, owner: 'skip' }, { ...deps,
       registerSignIn: undefined }); break;
+    case undefined:
     default: throw new Error('unknown lifecycle operation');
   } } finally { fake.dispose(); }
 });

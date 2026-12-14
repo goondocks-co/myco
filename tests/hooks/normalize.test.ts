@@ -6,7 +6,7 @@ import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
 // Normalization reads the build-time generated hook config; mock it with a
 // mutable table so each test declares exactly the symbionts it needs.
 const HOOK_CONFIG: Record<string, unknown> = {};
-mock.module('@myco/hooks/hook-config.generated.js', () => ({ HOOK_CONFIG }));
+await mock.module('@myco/hooks/hook-config.generated.js', () => ({ HOOK_CONFIG }));
 
 interface TestSymbiont {
   name: string;

@@ -59,7 +59,7 @@ it.skipIf(process.platform === 'win32')('keeps file openings out of persisted re
     await runHook('session-end', common, { fetch, helpers: 'record' });
     expect(JSON.stringify(readSessionState(spool.dir, SESSION))).not.toContain(opening);
   } finally {
-    child?.kill('SIGKILL'); release(); server.stop(true); rig.env.sqlite.close();
+    child?.kill('SIGKILL'); release(); await server.stop(true); rig.env.sqlite.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }, 90_000);

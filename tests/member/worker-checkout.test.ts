@@ -183,7 +183,7 @@ describe('worker repository checkout over the Deployment wire', () => {
         expect(await readdir(runRoot)).toEqual([]);
       } finally {
         process.env.PATH = previousPath;
-        server.stop(true);
+        await server.stop(true);
         e.sqlite.close();
         await source.dispose();
       }
@@ -253,7 +253,7 @@ describe('worker repository checkout over the Deployment wire', () => {
 
     } finally {
       process.env.PATH = previousPath;
-      server.stop(true);
+      await server.stop(true);
       e.sqlite.close();
       await source.dispose();
     }
@@ -314,7 +314,7 @@ if(process.argv.includes('status'))process.exit(0);
       .toEqual([]);
     expect(e.sqlite.query("SELECT failures,decision FROM spore_curation_work WHERE cluster_key='fixture'").get()).toEqual({failures:1,decision:'keep'});
     expect(e.sqlite.query('SELECT COUNT(*) n FROM agent_run_attempts WHERE run_id=?').get(run.id)).toEqual({n:1});
-  } finally {process.env.PATH=previousPath;server.stop(true);e.sqlite.close();await source.dispose();}
+  } finally {process.env.PATH=previousPath;await server.stop(true);e.sqlite.close();await source.dispose();}
 },30_000);
 
 const LATE_ANSWERS = { kept: 'not stopped', declared: 'stopped as a whole answer of declared length arrives', chunked: 'stopped while a chunked answer of no declared length is still arriving' } as const;

@@ -268,7 +268,7 @@ it('runs the actual CLI on loopback with a bearer held only in its isolated envi
       { method: 'GET', path: '/members/ownership', body: null, project: null }, { method: 'GET', path: '/members/ownership', body: null, project: null }, { method: 'POST', path: '/members/ownership', body: { ownerMemberId: 'mem_selected', revision: 'owner-r1' }, project: null },
     ]);
   } finally {
-    server.stop(true);
+    await server.stop(true);
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

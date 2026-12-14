@@ -94,7 +94,7 @@ export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFix
       error: () => new Response(null, { status: 503 }),
     });
     handler.bind(server);
-    return { port: server.port, env: handler.env, stop: async () => { server.stop(); await handler.close(); } };
+    return { port: server.port, env: handler.env, stop: async () => { await server.stop(); await handler.close(); } };
   })() : await serve(serverOptions);
   const recorded=statementRecorder(started.env.db,{accounting:'native'});
   started.env.db=recorded.db;

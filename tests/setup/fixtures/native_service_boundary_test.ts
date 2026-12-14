@@ -27,6 +27,7 @@ it('native service operations require an injected platform', () => {
     case 'reload':
       expect(reloadServiceDetached(spec, { ...options, ...(stub ? { spawnDetached: () => { fake.commands.push('detached reload'); return true; } } : {}) })).toBe(true);
       break;
+    case undefined:
     default: throw new Error('unknown native service operation');
   }
   expect(fake.commands.length).toBeGreaterThan(0);

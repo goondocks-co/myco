@@ -662,7 +662,7 @@ it('retries a read whose gzip body was cut short, as Bun reports it, and complet
     ]);
     expect(new Uint8Array(fs.readFileSync(path.join(f.destination, 'blobs', 'proj_1', f.digest)))).toEqual(f.bytes);
     expect((await verifyRecoveryBundle(f.destination)).status).toBe('complete');
-  } finally { source.stop(); f.cleanup(); }
+  } finally { await source.stop(); f.cleanup(); }
 });
 
 it('fails at once on a gzip body that decodes whole but does not match its digest', async () => {
@@ -674,7 +674,7 @@ it('fails at once on a gzip body that decodes whole but does not match its diges
     expect(failure).toMatch(/was not stored: stored bytes do not match the declared sha256 digest$/);
     expect(source.reads()).toBe(1);
     expect(storedFiles(f.destination).filter((name) => name.startsWith('proj_1'))).toEqual([]);
-  } finally { source.stop(); f.cleanup(); }
+  } finally { await source.stop(); f.cleanup(); }
 });
 
 describe('a recovery hold write that does not answer', () => {

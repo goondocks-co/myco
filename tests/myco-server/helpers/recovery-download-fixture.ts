@@ -76,7 +76,7 @@ export async function streamedRecovery(total: number, partBytes: number, bundled
   try {
     await boot(0);
     await (await mf!.getR2Bucket('BUCKET')).put('backups/fixture.jsonl', sourceObject);
-  } catch (error) { await mf!.dispose(); provider.stop(true); throw error; }
+  } catch (error) { await mf!.dispose(); await provider.stop(true); throw error; }
   const call = async <T>(route: string): Promise<T> => {
     const response = await mf.dispatchFetch('http://local' + route);
     if (!response.ok) throw new Error('fixture route failed: ' + route + ' ' + response.status);
@@ -88,7 +88,7 @@ export async function streamedRecovery(total: number, partBytes: number, bundled
     restart: async (hangPart = 0) => { await mf.dispose(); await boot(hangPart); },
     bucket: () => mf.getR2Bucket('RECOVERY_BUCKET'),
     digest: () => { if (generated !== total) throw new Error('source hash is incomplete'); return hash.digest('hex'); },
-    close: async () => { await mf.dispose(); provider.stop(true); fs.rmSync(persist, { recursive: true, force: true }); },
+    close: async () => { await mf.dispose(); await provider.stop(true); fs.rmSync(persist, { recursive: true, force: true }); },
   };
 }
 

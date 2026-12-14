@@ -163,7 +163,10 @@ export function hookPromptRequest(declaration: PromptIdentityDeclaration, sessio
     case 'claude-v1':
     case 'claude-v2': return { scheme: 'claude-v1', sessionId, shape: 'user_prompt', key };
     case 'codex-turn-v1': return { scheme: 'codex-turn-v1', sessionId, turnId: key, submission: { opener: true } };
-    default: return null;
+    case 'hook-mint-v1':
+    case 'member-transcript-v1':
+    case 'offset-v1':
+    case 'stamp-or-offset-v1': return null;
   }
 }
 

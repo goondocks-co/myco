@@ -237,7 +237,7 @@ async function postWithin(options: Requester, path: string, body: unknown): Prom
     case 'final': return answer;
     case 'gone': return NO_RUNNER;
     case 'removed': return RUNNER_REMOVAL;
-    default: return { kind: 'unreachable', detail: next.detail };
+    case 'wait': return { kind: 'unreachable', detail: next.detail };
   }
 }
 
@@ -343,7 +343,9 @@ async function postAs(options: Requester, token: string, path: string, body: unk
         : { kind: 'unreachable', detail: outcome.detail, ...(outcome.retryAfterMs === undefined ? {} : { retryAfterMs: outcome.retryAfterMs }) };
     case 'slow':
       return { kind: 'unreachable', detail: outcome.detail };
-    default:
+    case 'parked':
+    case 'refused':
+    case 'reslice':
       return { kind: 'refused', code: outcome.code, detail: 'reason' in outcome ? outcome.reason : '' };
   }
 }

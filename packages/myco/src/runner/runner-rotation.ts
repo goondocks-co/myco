@@ -92,7 +92,11 @@ function settle(lock: RunnerLock, held: RunnerRecord & { token: string }, candid
       return { status: 'route-missing', record: held, detail: 'the Deployment serves no runner routes at this address' };
     case 'protocol':
       return { status: 'protocol', record: held, detail: `the Deployment speaks member protocol ${outcome.serverProtocol ?? '?'}` };
-    default:
+    case 'deferred':
+    case 'parked':
+    case 'reslice':
+    case 'retry':
+    case 'slow':
       return { status: 'retry', record: held, detail: outcome.class === 'retry' ? outcome.detail : outcome.class };
   }
 }

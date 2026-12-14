@@ -218,7 +218,7 @@ export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'sta
     case 'spore-curation':
     case 'plan-curation':
       return ADDITIONAL_WORK_COPY[kind].output;
-    default:
+    case null:
       return failed ? 'Failed' : 'Finished';
   }
 }

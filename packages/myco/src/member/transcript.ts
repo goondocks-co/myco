@@ -489,7 +489,13 @@ export async function shipTranscriptSegments(
         spool.endPass(outcome, now());
         return { shipped, endedBy: logRefusal(outcome.code, outcome.reason, permanent, outcome.serverCode) };
       }
-      default:
+      case 'deferred':
+      case 'parked':
+      case 'protocol':
+      case 'retry':
+      case 'route_missing':
+      case 'slow':
+      case 'unauthorized':
         spool.endPass(outcome, now());
         return { shipped, endedBy: outcome.class };
     }

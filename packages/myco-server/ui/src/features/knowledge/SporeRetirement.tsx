@@ -13,6 +13,8 @@ function changedBy(change: SporeResolutionFields, nameOf: (id: string | null) =>
     case 'member': return `by ${nameOf(change.author) ?? 'a member'}`;
     case 'run': return 'by Myco in one of its runs';
     case 'grant': return 'with an access key';
+    case null:
+    case 'imported':
     default: return null;
   }
 }

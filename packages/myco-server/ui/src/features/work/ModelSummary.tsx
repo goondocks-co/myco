@@ -49,6 +49,8 @@ export function costProvenanceWords(provenance: CostProvenance | null): string {
     case 'harness_estimate': return 'The agent’s own estimate, not a bill';
     case 'model_pricing': return 'Estimate using recorded models and prices, not a bill';
     case 'mixed': return 'Combined reported costs and model-priced estimates, not a bill';
+    case null:
+    case 'unavailable':
     default: return 'Cost provenance not recorded';
   }
 }

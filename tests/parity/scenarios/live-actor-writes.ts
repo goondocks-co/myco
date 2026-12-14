@@ -88,6 +88,6 @@ export const liveActorWrites: ParityScenario = {
     const ordinary = { task: TASK, projectId: target.projectId, timeoutSeconds: 123 };
     expect((await request(target, '/api/harness/dispatch', 'POST', member, ordinary)).status).toBe(200);
     expect((await request(target, '/api/harness/dispatch', 'POST', member, ordinary)).status).toBe(429);
-    } finally { stopProvider(); }
+    } finally { await stopProvider(); }
   },
 };

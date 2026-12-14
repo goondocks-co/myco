@@ -258,7 +258,7 @@ describe('cutover project destinations and receipts', () => {
           expect(m.rig.env.sqlite.serialize()).toEqual(data);
         } finally { clearTimeout(timeout); }
       }
-    } finally { oldServer.stop(true); currentServer.stop(true); }
+    } finally { await Promise.all([oldServer.stop(true), currentServer.stop(true)]); }
   });
 
   for (const { label, evidence, accepted } of [

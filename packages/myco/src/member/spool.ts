@@ -1099,7 +1099,11 @@ export class MemberSpool {
             result.endedBy = this.endPass(outcome, now());
             break pass;
           }
-          default:
+          case 'deferred':
+          case 'parked':
+          case 'protocol':
+          case 'route_missing':
+          case 'slow':
             result.endedBy = this.endPass(outcome, now());
             break pass;
         }
@@ -1171,7 +1175,9 @@ export class MemberSpool {
         stderr(`server refuses member protocol ${MEMBER_PROTOCOL} (server_protocol=${outcome.serverProtocol ?? '?'}, min_compat_member_protocol=${outcome.minCompatMemberProtocol ?? '?'}) — upgrade myco; events stay spooled`);
         this.markOffline(now);
         return outcome.class;
-      default:
+      case 'acked':
+      case 'refused':
+      case 'reslice':
         return outcome.class;
     }
   }

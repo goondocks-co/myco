@@ -151,7 +151,7 @@ describe.skipIf(process.platform === 'win32')('a helper killed mid-request (G4b)
         expect(sends.get(cutOff!) ?? 0).toBeLessThanOrEqual(2);
         expect(fs.existsSync(path.join(spool.dir, `${SESSION}.jsonl`))).toBe(false);
       } finally {
-        server.stop(true);
+        await server.stop(true);
         for (const dir of scratchDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
       }
     }, 120_000);

@@ -523,7 +523,7 @@ describe('the failures a read may try again', () => {
         expect(fs.existsSync(output)).toBe(false);
         expect(fs.existsSync(`${output}.part`)).toBe(false);
         expect(fs.existsSync(`${output}.part.decoded`)).toBe(false);
-      } finally { server.stop(true); fs.rmSync(dir, { recursive: true, force: true }); }
+      } finally { await server.stop(true); fs.rmSync(dir, { recursive: true, force: true }); }
     });
   }
 

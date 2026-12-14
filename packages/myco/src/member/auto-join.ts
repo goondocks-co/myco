@@ -744,6 +744,9 @@ export function notCapturedNotice(
     case 'no_remote': return `Myco is not capturing this repository yet: it has no git remote, so Myco cannot tell which project it belongs to. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
     case 'auto_create_off': return `Myco is not capturing this repository yet: ${state.serverUrl} creates projects only on its dashboard. An admin can connect it from "Needs you", ${CONNECT_HINT} with --project <name>. ${held}`;
     case 'archived': return `Myco is not capturing this repository yet: the project it belongs to on ${state.serverUrl} is archived. Connect it to another from ${where}, ${CONNECT_HINT}. ${held}`;
+    case undefined:
+    case 'outside_folders':
+    case 'refused':
     default: return `Myco is not capturing this repository yet: ${state.serverUrl} did not take it on. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
   }
 }

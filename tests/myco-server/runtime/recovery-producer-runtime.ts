@@ -675,7 +675,7 @@ try {
     const woke = await call('/wake');
     note('a wake once the attempt is terminal', woke);
     check('the tick raises on the unreadable database it held back from', woke.raised !== undefined, true);
-  } finally { clockProvider.server.stop(true); }
+  } finally { await clockProvider.server.stop(true); }
   // A provider that refuses inside a success envelope, on real workerd.
   await stop(worker!, 'SIGTERM');
   worker = null;
@@ -710,7 +710,7 @@ try {
     check('the refusal never started a second export beside the one the attempt held', [seenByRefusal.starts, refusedStatus.export.reExports], [1, 0]);
     check('the source is not reported paused once the attempt is terminal', (await call('/continue')).sourcePaused, false);
     check('no provider text and no credential reached the owner status', /provider-controlled|Bearer/.test(JSON.stringify(refusedStatus)), false);
-  } finally { refusing.server.stop(true); }
+  } finally { await refusing.server.stop(true); }
   // A request that starts an export, answered 503 after it landed, on real workerd (#1480).
   await stop(worker!, 'SIGTERM');
   worker = null;
@@ -729,13 +729,13 @@ try {
     check('later continuations wait it out, sending nothing', waits, Array(3).fill({ stage: 'export', progressed: false, sourcePaused: false }));
     check('the status says it waits on its own unanswered request, not that a step stalled (#1484)', (await call('/status')).export.waiting, 'own_request');
     check('the request that may have started an export was sent once', (await lost.state()).starts, 1);
-  } finally { lost.server.stop(true); }
+  } finally { await lost.server.stop(true); }
 } catch (error) {
   failure = error;
   console.error(error);
 } finally {
   if (worker !== null) await stop(worker, 'SIGTERM');
-  provider.server.stop(true);
+  await provider.server.stop(true);
   const leftovers = owned.filter(({ pid }) => { try { process.kill(pid, 0); return true; } catch { return false; } });
   fs.mkdirSync(path.dirname(EVIDENCE), { recursive: true });
   fs.writeFileSync(EVIDENCE, JSON.stringify({

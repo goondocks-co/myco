@@ -1634,7 +1634,7 @@ function refreshLine(report: RefreshReport): string {
     case 'non-rotating': return `this credential does not rotate — it delivers until ${when(entry?.expiresAt)}; before then, ${rejoinHint(entry?.serverUrl)}`;
     case 'protocol': return 'the server refuses this build\'s member protocol — upgrade myco';
     case 'no-entry': return 'no registry entry';
-    default: return 'the server could not be reached — try again later';
+    case 'retry': return 'the server could not be reached — try again later';
   }
 }
 

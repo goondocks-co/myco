@@ -8,7 +8,7 @@ import { rewriteHtmlLinks } from './links.mjs';
 const homepage = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const llms = fs.readFileSync(new URL('../llms.txt', import.meta.url), 'utf8');
 
-test('homepage links and guide cards resolve to published pages or its own sections', () => {
+void test('homepage links and guide cards resolve to published pages or its own sections', () => {
   const slugs = allSlugs();
   const ids = new Set([...homepage.matchAll(/id="([^"]+)"/g)].map((match) => match[1]));
   const links = [...homepage.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
@@ -20,18 +20,18 @@ test('homepage links and guide cards resolve to published pages or its own secti
   for (const slug of slugs) assert.ok(links.includes(`/${slug}`), `guide card: ${slug}`);
 });
 
-test('the LLM index covers every published guide', () => {
+void test('the LLM index covers every published guide', () => {
   const indexed = [...llms.matchAll(/https:\/\/myco\.sh\/([^)\s]+)\.md(?:#[^)]*)?/g)].map((match) => match[1]);
   assert.deepEqual(indexed.sort(), allSlugs().sort());
 });
 
-test('the installer migration anchor survives rendering', async () => {
+void test('the installer migration anchor survives rendering', async () => {
   const upgrade = fs.readFileSync(new URL('../upgrade.md', import.meta.url), 'utf8');
   assert.match(upgrade, /^## Moving from Myco 1\.4$/m);
   assert.match(await renderMarkdown(upgrade), /id="upgrading-from-myco-14"/);
 });
 
-test('Deployment, runner and update guide links reach rendered anchors', async () => {
+void test('Deployment, runner and update guide links reach rendered anchors', async () => {
   const pages = new Map(await Promise.all(allSlugs().map(async (slug) => {
     const source = fs.readFileSync(new URL(`../${slug}.md`, import.meta.url), 'utf8');
     return [slug, rewriteHtmlLinks(await renderMarkdown(source), slug)];

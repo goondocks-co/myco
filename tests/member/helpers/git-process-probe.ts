@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** Observe Git requests at their process boundary; async questions complete on the next microtask. */
-export function installGitProcessProbe(log: string, realGit: string): void {
+export function installGitProcessProbe(log: string, realGit: string) {
   spyOn(Date, 'now').mockReturnValue(Date.now());
   const original = { ...childProcess };
   const isGit = (command: unknown) => typeof command === 'string' && ['git', 'git.exe'].includes(path.basename(command));
@@ -18,7 +18,7 @@ export function installGitProcessProbe(log: string, realGit: string): void {
     record(args, 'start');
     return answer(args, options);
   };
-  mock.module('node:child_process', () => ({
+  return mock.module('node:child_process', () => ({
     ...original,
     // Synchronous probe queries use real Git without a wall-clock timeout.
     execFileSync: observe(original.execFileSync, (args, options: childProcess.ExecFileSyncOptions) =>

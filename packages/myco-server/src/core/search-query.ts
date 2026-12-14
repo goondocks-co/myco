@@ -66,6 +66,7 @@ export function searchRequest(raw: Record<string, unknown>, reach: 'project' | '
       case 'order': return invalid(`order "${raw.order}" is not relevance or time`);
       case 'limit': return invalid(`limit ${raw.limit} is outside 1–${SEARCH_MAX_LIMIT}; send a limit in that range`);
       case 'since': case 'until': return invalid('since and until are non-negative epoch seconds');
+      case undefined:
       default: return invalid(`${String(field)} must be a string`);
     }
   }
