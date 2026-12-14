@@ -137,7 +137,17 @@ const SPACE = /\s/;
 const PLACEHOLDER = /[<>{}$\x60]|^\*+$/;
 const MIN_VALUE = new RegExp('^.{' + VALUE_FLOOR + '}', 'su');
 
-type ValueRule = 'password' | 'word' | 'mixed';
+/**
+ * What a setting's name says about its value. `word`: any value of the floor or longer with no white space.
+ * `mixed`: the value must also be shaped like a credential. `opaque`: shaped like a credential and made only of
+ * letters, digits, `-` and `_`, so a path, address or dotted name is never taken for a key.
+ *
+ * KEY and AUTH name a secret outright only when a qualifier is one of the name's earlier parts (`API_KEY`,
+ * `SECRET_WRAP_KEY`). Unqualified, an upper-case environment name
+ * (`STRIPE_KEY`) holds an opaque credential often enough to mask one; a name in any other casing (`cacheKey`,
+ * `embedKey`, a bare `key`) is a field of ordinary data, whose values are ids and hashes, and is not a secret's name.
+ */
+type ValueRule = 'password' | 'word' | 'mixed' | 'opaque';
 function settingRule(name: string): ValueRule | undefined {
   if (!SETTING_NAME.test(name)) return;
   const upper = UPPER_NAME.test(name);
@@ -148,20 +158,27 @@ function settingRule(name: string): ValueRule | undefined {
   if (PASSWORDS.has(word)) return upper ? 'password' : 'word';
   const ambiguous = AMBIGUOUS.has(word);
   if (!ambiguous && !UNAMBIGUOUS.has(word) && !JOINED.has(word)) return;
-  if (!upper || (ambiguous && !QUALIFIERS.has(parts.at(-1)!))) return 'mixed';
-  return 'word';
+  const qualified = !ambiguous || parts.some(part => QUALIFIERS.has(part));
+  if (!upper) return qualified ? 'mixed' : undefined;
+  return qualified ? 'word' : 'opaque';
 }
 
+const OPAQUE = /^[A-Za-z0-9_-]+$/;
+/** A value that is itself a constant's name (`ENV_MEMBER_TOKEN="MYCO_MEMBER_TOKEN"` in bundled code) names a setting. */
+const CONSTANT_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 function secretSetting(rule: ValueRule | undefined, value: string): boolean {
   if (!rule || !MIN_VALUE.test(value) || PLACEHOLDER.test(value)) return false;
   if (rule === 'password') return true;
-  return !SPACE.test(value) && (rule === 'word' || credentialLike(value));
+  if (SPACE.test(value) || CONSTANT_NAME.test(value)) return false;
+  if (rule === 'word') return true;
+  return credentialLike(value) && (rule === 'mixed' || OPAQUE.test(value));
 }
 
 const ENV_NAME = /\b([A-Z_][A-Z0-9_]*)=/g;
 const ENV_VALUE = /(?:"([^"\r\n]*)"|'([^'\r\n]*)')(?!\w)|((?!\()[^\s"';,)\]}]+)/uy;
 const LITERAL = /"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*)*"/y;
-const PRINTED_SETTING = new RegExp('[{,]\\s*(' + LITERAL.source + ')\\s*:\\s*(' + LITERAL.source + ')', 'g');
+/** A key stands where JSON puts one: after `{` or `,`, or first on its line (indented, or after a diff or quote marker). */
+const PRINTED_SETTING = new RegExp('(?:[{,]\\s*|^[ \\t]*[+>-]?[ \\t]*)(' + LITERAL.source + ')\\s*:\\s*(' + LITERAL.source + ')', 'gm');
 
 function decode(literal: string): string {
   return literal.includes('\\') ? JSON.parse(literal) : literal.slice(1, -1);
