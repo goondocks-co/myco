@@ -7,7 +7,6 @@ description: >-
 when_to_use: >-
   Use when no Myco context arrives at session start, sessions are not captured,
   tools lack a credential, or the user asks to install or connect Myco.
-allowed-tools: Read, Bash, Grep, Glob
 user-invocable: true
 ---
 
