@@ -1,6 +1,6 @@
 import { readSessionDetail } from '../../db/sessions/publication.js';
 import { launcherTitles } from '../../db/sessions/browse.js';
-import { OUTSIDE_SESSION_WORDS } from '@goondocks/myco-shared/session-family';
+import { OUTSIDE_SESSION_WORDS, type RelatedSession } from '@goondocks/myco-shared/session-family';
 import {
   documentCountRows, existingProjectIds, heldSessionRows, importerOwnedSessions, projectExists, projectListRows, sessionCountsRow, sessionDurationRow,
   sessionHasTitle, sessionInProject, sessionLifecycleRow, sessionOnMachine, sessionsHoldingImportedPrompts,
@@ -19,7 +19,7 @@ import type { ReadScope as sessions_import_ReadScope } from "../scope.js";
 import { CAPTURE_RULE_BUNDLES as sessions_import_CAPTURE_RULE_BUNDLES } from "@goondocks/myco-shared/capture-rules-data";
 import { sourceTimestampsRecorded as sessions_import_sourceTimestampsRecorded } from "@goondocks/myco-shared/capture-rules";
 import { UNTITLED_SESSION_LABEL } from '@goondocks/myco-shared/prompt-text';
-import { relationsOf, type RelatedSession } from '../family.js';
+import { relationsOf } from '../related-session.js';
 import { isInstructionOrigin } from '../extraction-origins.js';
 import { turnLead } from '../turn-lead.js';
 

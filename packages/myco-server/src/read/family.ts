@@ -1,35 +1,18 @@
 import type { RelationalStore } from '../core/adapters.js';
 import type {
-  FamilyChainEnd, FamilyChild, FamilyRelation, FamilySession, OutsideSession, RelatedSession, SessionFamily,
+  FamilyChainEnd, FamilyChild, FamilyRelation, FamilySession, RelatedSession, SessionFamily,
 } from '@goondocks/myco-shared/session-family';
 import { fromBase64, toBase64Url } from '../base64.js';
 import { binaryOrder, type ReadScope } from './scope.js';
 import {
   familyChain, familyChildren, familySession, familyThreads, newestFamilyChildren,
-  type FamilyChainRow, type FamilyChildRow, type FamilySessionRow, type RelationColumns,
+  type FamilyChainRow, type FamilyChildRow, type FamilySessionRow,
 } from '../db/sessions/family.js';
 import { sessions_labelFallback, sessions_sessionLabel } from './catalog/sessions.js';
+import { relationsOf } from './related-session.js';
 
 export { FAMILY_CHAIN_DEPTH } from '../db/sessions/family.js';
 export type * from '@goondocks/myco-shared/session-family';
-
-export const OUTSIDE_SESSION: OutsideSession = Object.freeze({ outside: true });
-
-/**
- * The projection. `recorded` says whether the session's own start named a session by this relation; `resolved` is that
- * session's id only when it is live in the same Project, as `relatedSessionColumns` reads it. Null when nothing was
- * recorded; the marker when it did not resolve.
- */
-export function relatedSession(recorded: unknown, resolved: unknown): RelatedSession | null {
-  if (Number(recorded) !== 1 && recorded !== true) return null;
-  return typeof resolved === 'string' && resolved.length > 0 ? { outside: false, sessionId: resolved } : OUTSIDE_SESSION;
-}
-
-/** Both relations of a row read with `familyRelationColumns`. */
-export function relationsOf(row: RelationColumns | Record<string, unknown>): { startedBy: RelatedSession | null; continues: RelatedSession | null } {
-  const r = row as Record<string, unknown>;
-  return { startedBy: relatedSession(r.started_by_recorded, r.started_by_session), continues: relatedSession(r.continues_recorded, r.continues_session) };
-}
 
 /** The `myco_sessions` collection that answers this read. */
 export const FAMILY_COLLECTION = 'family';
