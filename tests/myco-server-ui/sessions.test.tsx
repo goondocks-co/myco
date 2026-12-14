@@ -8,9 +8,6 @@ import { encodeCard } from '@goondocks/myco-shared/turn-card';
 import { emptyInjectionCounts } from '@myco-server-worker/core/injection.js';
 import { memberPost, sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
-import {
-  lineage_sessionLineage as sessionLineage,
-} from '@myco-server-worker/read/catalog/lineage.js';
 /**
  * Sessions: the table across every project and within one, and a session's
  * reading page with what came of it, its conversation, its tabs, its raw data
@@ -37,7 +34,6 @@ import { parseCard } from '../../packages/myco-server/ui/src/features/sessions/c
 import { memberFilter, startedWords, windowBounds } from '../../packages/myco-server/ui/src/features/sessions/words';
 import { rawIdsIn } from '../helpers/raw-ids';
 import { containmentWords } from '../../packages/myco-server/ui/src/features/sessions/Outcomes';
-import { LINEAGE_SIBLINGS_SHOWN } from '../../packages/myco-server/ui/src/features/sessions/Lineage';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -74,7 +70,7 @@ const P4 = '00000000-0000-7000-8000-000000000004';
 const IDLE_CLOSE = 120 * 60_000;
 const session = (over: Record<string, unknown> = {}) => withLiveUntil({
   projectId: 'x', sessionId: 's1', machineId: 'mac-1', createdByTokenId: 'mt_0123456789abcdef', firstReceivedAt: NOW - HOUR, lastReceivedAt: NOW - MINUTE,
-  agent: 'claude-code', branch: 'main', startedAt: NOW - HOUR, endedAt: null, endedBy: null, endedByLabel: null, originPath: '/repo', parentSessionId: null, parentReason: null, launchParentSessionId: null,
+  agent: 'claude-code', branch: 'main', startedAt: NOW - HOUR, endedAt: null, endedBy: null, endedByLabel: null, originPath: '/repo', startedBy: null, continues: null, parentReason: null,
   memberId: 'mem_q3Vb8xRk2LmT7wYz', memberLabel: 'Ada', runtimeLabel: 'Ada’s studio Mac', runtimeKind: 'cli',
   title: null, summary: null, titledAt: null, label: 's1', promptCount: 2, toolCallCount: 3, activityBuckets: [1, 0, 0, 0, 0, 0, 0, 1],
   ...over,
@@ -382,21 +378,25 @@ describe('the session reading page', () => {
     ] },
   };
 
-  const edge = (parentId: string, childId: string, kind: 'launched' | 'continuation' = 'launched', reason: string | null = null) => ({ parentId, childId, kind, reason });
-  const lineageNode = (sessionId: string, depth: number, over: Record<string, unknown> = {}) => {
-    const node = { sessionId, captured: true, label: `Session ${sessionId}`, agent: 'codex', startedAt: NOW - 2 * HOUR + depth * MINUTE, endedAt: NOW - HOUR, lastActiveAt: NOW - HOUR, depth, placedUnder: null, current: false, ...over };
-    return { title: node.label, ...node };
-  };
-  /** The fixture session launched by a coordinator and launching a reviewer, whose fixer continues in a later session. */
-  const LINEAGE = {
-    nodes: [
-      lineageNode('coordinator', 0, { label: 'Release checks coordinated', agent: 'claude-code', endedAt: null, lastActiveAt: NOW - MINUTE }),
-      lineageNode('s1', 1, { label: 'Flaky test port collision fixed', current: true, placedUnder: edge('coordinator', 's1') }),
-      lineageNode('reviewer', 2, { label: 'Port allocation reviewed', placedUnder: edge('s1', 'reviewer') }),
-      lineageNode('continued', 2, { label: 'Port fix continued', endedAt: null, placedUnder: edge('s1', 'continued', 'continuation', 'compact continuation') }),
+  const familySession = (sessionId: string, label: string, over: Record<string, unknown> = {}) => ({
+    sessionId, label, title: label, agent: 'codex', startedAt: NOW - 2 * HOUR, endedAt: NOW - HOUR, lastActiveAt: NOW - HOUR, ...over,
+  });
+  /** The fixture session started by a coordinator, starting a reviewer, and continued by a later session; one sub-agent ran inside it. */
+  const FAMILY = {
+    session: familySession('s1', 'Flaky test port collision fixed'),
+    startedBy: { outside: false, sessionId: 'coordinator' }, continues: null, continued: null,
+    chain: [{ relation: 'started_by', session: familySession('coordinator', 'Release checks coordinated', { agent: 'claude-code', endedAt: null, lastActiveAt: NOW - MINUTE }) }],
+    chainEnd: 'root', chainEndRelation: null, of: 's1',
+    children: [
+      { relation: 'started_by', session: familySession('reviewer', 'Port allocation reviewed', { startedAt: NOW - 90 * MINUTE }) },
+      { relation: 'continues', session: familySession('continued', 'Port fix continued', { startedAt: NOW - 80 * MINUTE, endedAt: null }) },
     ],
-    edges: [edge('coordinator', 's1'), edge('s1', 'reviewer'), edge('s1', 'continued', 'continuation', 'compact continuation')],
-    truncated: false,
+    cursor: null,
+    threads: { rows: [{ id: 'thread-1', source: 'transcript', label: 'Explore', at: NOW - 100 * MINUTE }], more: false },
+  };
+  /** A session whose lead is not a live session of this Project: the one marker, whatever the reason. */
+  const OUTSIDE_FAMILY = {
+    ...FAMILY, startedBy: { outside: true }, chain: [], chainEnd: 'outside', chainEndRelation: 'started_by', children: [], threads: { rows: [], more: false },
   };
 
   const routes = (over: Routes = {}, me: unknown = ADMIN): Routes => base({
@@ -434,7 +434,7 @@ describe('the session reading page', () => {
       { toolCallId: 't1', promptId: P1, toolName: 'Write', mycoTool: null, mycoOp: null, inputPreview: 'x'.repeat(20), inputBytes: 190_000, inputTruncated: true, inputBlobKey: null, outputPreview: 'wrote it', outputBlobKey: null, success: false, outcome: 'failed', errorMessage: 'disk full', durationMs: 42, filesAffected: '["/repo/a.ts"]', createdAt: NOW - 2000, orderedAt: NOW - 2000 },
     ]),
     '/api/projects/x/sessions/s1/plans': () => page([]),
-    '/api/projects/x/sessions/s1/lineage': () => Response.json(LINEAGE),
+    '/api/projects/x/sessions/s1/family': () => Response.json(FAMILY),
     '/api/projects/x/sessions/s1/unplaced': () => page([]),
     '/api/projects/x/sessions/s1/context-injections': () => page([{ kind: 'cortex', createdAt: NOW - HOUR, orderedAt: NOW - HOUR, delivery: null }]),
     '/api/projects/x/sessions/s1/attachments': () => page([
@@ -510,10 +510,10 @@ describe('the session reading page', () => {
     // The summary comes before the tabs.
     const tabs = screen.getByRole('tablist', { name: 'What the session holds' });
     expect(summary.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Conversation', 'Agent activity', 'Outcomes', 'Spores12', 'Plans', 'Files', 'Lineage']);
+    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Conversation', 'Agent activity', 'Outcomes', 'Spores12', 'Plans', 'Files', 'Family']);
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' }).textContent).toBe('SessionsProject X');
     expect(page.querySelector('[data-facts]')).toBeNull();
-    expect(requested.some((path) => path.endsWith('/lineage'))).toBe(false);
+    expect(requested.some((path) => path.includes('/family'))).toBe(false);
     // The facts, in words; the id is only copied.
     fireEvent.click(screen.getByRole('button', { name: 'About this session' }));
     await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?about=1'));
@@ -560,214 +560,157 @@ describe('the session reading page', () => {
     }
   });
 
-  const activityRow = (over: Record<string, unknown> = {}) => ({
-    id: 'activity-one', type: 'child_session', title: 'Port allocation reviewed', detail: 'Child of this session', at: NOW - MINUTE, sessionId: 'reviewer', agent: 'codex', ...over,
-  });
-  const activityPage = (rows: unknown[], cursor: string | null = null) => Response.json({ rows, cursor });
-
-  it('lists child sessions and continuations, each opening the related session on its conversation, and a session not captured here opening nothing', async () => {
-    server(routes({
-      '/api/projects/x/sessions/s1/activity': () => activityPage([
-        activityRow({ id: 'child:reviewer' }),
-        activityRow({ id: 'continues:gone', type: 'continuation', title: 'A session not captured here', detail: 'This session continues its conversation · fork', sessionId: null, agent: null }),
-      ]),
-    }));
+  it('lists the sessions it started and the sub-agents inside it on Agent activity, each session opening its page and a sub-agent opening nothing', async () => {
+    server(routes());
     mount('/p/x/sessions/s1?tab=activity');
     const list = await screen.findByRole('list', { name: 'Agent activity' });
-    const [child, continuation] = within(list).getAllByRole('listitem');
-    expect(child!.textContent).toContain('Child session');
-    expect(child!.textContent).toContain('Codex · Child of this session');
-    expect(within(child!).getByRole('link', { name: /Port allocation reviewed/ }).getAttribute('href')).toBe('/p/x/sessions/reviewer');
-    expect(continuation!.textContent).toContain('Continuation');
-    expect(within(continuation!).queryByRole('link')).toBeNull();
+    const [reviewer, continued, thread] = within(list).getAllByRole('listitem');
+    expect(reviewer!.textContent).toContain('Started by this session');
+    expect(within(reviewer!).getByRole('link', { name: /Port allocation reviewed/ }).getAttribute('href')).toBe('/p/x/sessions/reviewer');
+    expect(continued!.textContent).toContain('Continues this session');
+    expect(thread!.textContent).toContain('Sub-agent');
+    expect(within(thread!).queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /^Type(?::|$)/ })).toBeNull();
     expect(rawIdsInPage()).toEqual([]);
   });
 
-  it('names the parent and counts the children in the facts, and draws the family on the Lineage tab with the session marked', async () => {
+  it('names who started it and what it continues under the heading and in the facts, counts each kind of child, and draws the family with the session marked', async () => {
     server(routes({
-      '/api/projects/x/sessions/s1': () => detail({ launchParentSessionId: 'coordinator' }),
+      '/api/projects/x/sessions/s1/family': () => Response.json({ ...FAMILY, continues: { outside: false, sessionId: 'prior' }, continued: familySession('prior', 'First port fix attempt') }),
+      '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', startedBy: { outside: false, sessionId: 'coordinator' } }),
       '/api/projects/x/sessions/s1/invocations': () => Response.json({ rows: [{ keyId: 'sender', traceId: 'trace', spanId: 'span', keyLabel: 'Planner', serviceName: 'Dispatch service', agentName: 'Reviewer', startAt: NOW - MINUTE, endAt: NOW }], nextCursor: null }),
     }));
     mount('/p/x/sessions/s1?about=1');
-    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Launched by Release checks coordinated')).toBeTruthy();
+    const line = await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Started by Release checks coordinated');
+    expect((line as HTMLElement).querySelector('a')!.getAttribute('href')).toBe('/p/x/sessions/coordinator');
     const facts = await screen.findByRole('dialog', { name: 'About this session' });
-    const parent = await within(facts).findByRole('link', { name: 'Release checks coordinated' });
-    expect(parent.getAttribute('href')).toBe('/p/x/sessions/coordinator');
-    const children = within(facts).getByRole('link', { name: '2 sessions' });
-    fireEvent.click(children);
-    await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?tab=lineage'));
-    const lineage = await screen.findByRole('list', { name: 'Lineage' });
-    const lanes = within(lineage).getAllByRole('listitem');
+    expect((await within(facts).findByRole('link', { name: 'Release checks coordinated' })).getAttribute('href')).toBe('/p/x/sessions/coordinator');
+    expect((await within(facts).findByRole('link', { name: 'First port fix attempt' })).getAttribute('href')).toBe('/p/x/sessions/prior');
+    expect(facts.textContent).toContain('Ran inside it1 sub-agent');
+    // It started one session and another continues it: each counted as what it is.
+    expect(facts.textContent).toContain('Started1 session');
+    expect(facts.textContent).toContain('Continued by1 session');
+    fireEvent.click(within(facts).getAllByRole('link', { name: '1 session' })[0]!);
+    await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?tab=family'));
+    const family = await screen.findByRole('list', { name: 'Family' });
+    const lanes = within(family).getAllByRole('listitem');
     expect(lanes.map((lane) => lane.querySelector(':scope > div')!.textContent)).toEqual([
       expect.stringContaining('Release checks coordinated'),
       expect.stringContaining('Flaky test port collision fixed'),
       expect.stringContaining('Port allocation reviewed'),
       expect.stringContaining('Port fix continued'),
     ]);
-    expect(lanes[3]!.textContent).toContain('Continues Flaky test port collision fixed (compact continuation)');
-    expect(lanes[1]!.textContent).toContain('Launched by Release checks coordinated');
-    // Open sessions by the shared Live rule: recent activity reads Live, older reads as the fact Myco has.
+    expect(lanes[1]!.textContent).toContain('Started by Release checks coordinated');
+    expect(lanes[2]!.textContent).toContain('Started by it');
+    expect(lanes[3]!.textContent).toContain('Continues it');
     expect(lanes[0]!.textContent).toContain('– Live');
-    expect(lanes[3]!.textContent).toMatch(/Last active \d\d:\d\d · no end reported/);
-    const current = lineage.querySelector('[aria-current="true"]')!;
+    const also = screen.getByText((_, node) => node?.tagName === 'P' && node.textContent === 'This session also continues First port fix attempt.');
+    expect(also.querySelector('a')!.getAttribute('href')).toBe('/p/x/sessions/prior');
+    const current = family.querySelector('[aria-current="true"]')!;
     expect(current.textContent).toContain('This session');
     expect(within(current as HTMLElement).queryByRole('link')).toBeNull();
-    // The session's children are nested in its own item.
-    expect(within(lanes[1]!).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(lineage).getByRole('link', { name: 'Release checks coordinated' }).getAttribute('href')).toBe('/p/x/sessions/coordinator');
-    expect(lineage.querySelectorAll('[data-lane-track][aria-hidden="true"]')).toHaveLength(4);
-    const invocations = await screen.findByRole('region', { name: 'Session invocations' });
-    expect(invocations.textContent).toContain('Planner · Dispatch service · Reviewer');
-    expect(invocations.querySelectorAll('time')).toHaveLength(2);
+    expect(within(screen.getByRole('region', { name: 'Sub-agents inside this session' })).getByText(/Explore/)).toBeTruthy();
+    const reports = screen.getByRole('region', { name: 'Reports from launchers' });
+    expect((await within(reports).findByRole('region', { name: 'Session invocations' })).textContent).toContain('Planner · Dispatch service · Reviewer');
     expect(rawIdsInPage()).toEqual([]);
-    fireEvent.click(within(lineage).getByRole('link', { name: 'Port allocation reviewed' }));
+    fireEvent.click(within(family).getByRole('link', { name: 'Port allocation reviewed' }));
     await waitFor(() => expect(location()).toBe('/p/x/sessions/reviewer'));
   });
 
-  /** The Deployment's own lineage read over a family that outgrows its bound: `wide` children under `root`, and two under `s1` when `s1` is one of them. */
-  const wideLineage = async (root: string, wide: number, under: string | null) => {
-    const { db, sqlite } = sqliteEnv();
-    const add = (id: string, parent: string | null) => sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, title, launch_parent_session_id)
-      VALUES ('proj_1', ?, 'm1', 'tok_1', 1, 1, ?, ?)`, [id, `Session ${id}`, parent]);
-    add(root, null);
-    for (let i = 0; i < wide; i++) add(`c-${String(i).padStart(3, '0')}`, root);
-    if (under !== null) { add(under, root); add('g-1', under); add('g-2', under); }
-    return (await sessionLineage(db, { projectId: 'proj_1' }, under ?? root))!;
-  };
-
-  it('gives the children as a lower bound when the family read stops at its bound, including when none of the session\'s own fit', async () => {
-    const wide = await wideLineage('s1', 205, null);
-    expect(wide.truncated).toBe(true);
-    server(routes({ '/api/projects/x/sessions/s1/lineage': () => Response.json(wide) }));
+  it('reads the siblings only when asked, through the session\'s own family, counts children as a lower bound when more pages follow, and never counts a continuation as started', async () => {
+    const { requested } = server(routes({
+      '/api/projects/x/sessions/s1/family': (_init, url) => url!.searchParams.get('of') === 'coordinator'
+        ? Response.json({ ...FAMILY, of: 'coordinator', children: [{ relation: 'started_by', session: familySession('sibling', 'Docs updated') }], threads: null })
+        : Response.json({ ...FAMILY, cursor: 'next' }),
+    }));
+    mount('/p/x/sessions/s1?tab=family');
+    await screen.findByRole('list', { name: 'Family' });
+    expect(requested.some((path) => path.includes('of='))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Other sessions after Release checks coordinated' }));
+    const beside = await screen.findByRole('list', { name: 'Sessions beside this one' });
+    expect(within(beside).getByRole('link', { name: 'Docs updated' }).getAttribute('href')).toBe('/p/x/sessions/sibling');
+    expect(requested).toContain('/api/projects/x/sessions/s1/family?of=coordinator');
+    cleanup();
+    server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...FAMILY, cursor: 'next' }) }));
     mount('/p/x/sessions/s1?about=1');
     const facts = await screen.findByRole('dialog', { name: 'About this session' });
-    expect((await within(facts).findByRole('link', { name: '199+ sessions' })).getAttribute('href')).toBe('/p/x/sessions/s1?tab=lineage');
+    expect((await within(facts).findAllByRole('link', { name: '1 session or more' })).map((link) => link.getAttribute('href'))).toEqual(['/p/x/sessions/s1?tab=family', '/p/x/sessions/s1?tab=family']);
     cleanup();
-    const boundary = await wideLineage('r', 205, 's1');
-    expect([boundary.truncated, boundary.edges.some((edge) => edge.parentId === 's1')]).toEqual([true, false]);
-    server(routes({ '/api/projects/x/sessions/s1/lineage': () => Response.json(boundary) }));
+    // Only continuations: nothing is "Started", and the pager calls them sessions after it.
+    server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...FAMILY, children: [FAMILY.children[1]], cursor: 'next' }) }));
     mount('/p/x/sessions/s1?about=1');
-    const cut = await screen.findByRole('dialog', { name: 'About this session' });
-    expect(await within(cut).findByRole('link', { name: 'Not all counted' })).toBeTruthy();
-    expect(within(cut).getByRole('link', { name: 'Session r' })).toBeTruthy();
-    // On the Lineage tab the siblings past the first few fold behind Show all; the session itself always shows.
-    cleanup();
-    mount('/p/x/sessions/s1?tab=lineage');
-    const folded = await screen.findByRole('list', { name: 'Lineage' });
-    // This session leads its launcher's sessions, ahead of earlier siblings.
-    expect([within(folded).getAllByRole('listitem').length, within(folded).getAllByRole('listitem')[1]!.textContent]).toEqual([LINEAGE_SIBLINGS_SHOWN + 2, expect.stringContaining('This session')]);
-    fireEvent.click(screen.getByRole('button', { name: `Show all ${boundary.nodes.length} sessions` }));
-    expect(within(folded).getAllByRole('listitem')).toHaveLength(boundary.nodes.length);
-    // A session that continues one session and was launched by another is placed under its launcher, and still says what it continues.
-    cleanup();
-    const { db, sqlite } = sqliteEnv();
-    for (const [id, at, launcher, continues] of [['prev', 1, null, null], ['r', 2, null, null], ['s1', 3, 'r', 'prev']] as const) {
-      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, title, launch_parent_session_id, parent_session_id, parent_reason)
-        VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, ?, ?, ?, ?)`, [id, at, at, `Session ${id}`, launcher, continues, continues && 'resume']);
-    }
-    const both = (await sessionLineage(db, { projectId: 'proj_1' }, 's1'))!;
-    expect(both.nodes.find((node) => node.current)?.placedUnder).toMatchObject({ parentId: 'r', kind: 'launched' });
-    server(routes({ '/api/projects/x/sessions/s1/lineage': () => Response.json(both) }));
-    mount('/p/x/sessions/s1?tab=lineage');
-    const placed = (await screen.findByRole('list', { name: 'Lineage' })).querySelector('[aria-current="true"]')!;
-    expect(placed.closest('li')!.parentElement!.closest('li')!.textContent).toContain('Session r');
-    expect(placed.textContent).toContain('Continues Session prev');
+    const only = await screen.findByRole('dialog', { name: 'About this session' });
+    expect(await within(only).findByRole('link', { name: '1 session or more' })).toBeTruthy();
+    expect(only.textContent).toContain('Continued by1 session or more');
+    expect(only.textContent).not.toMatch(/Started\d/);
   });
 
-  it('shows a failed family read with a retry whether or not the session names a parent, and keeps loaded facts through a failed refresh', async () => {
+  it('shows a failed family read with a retry, and keeps loaded facts through a failed refresh', async () => {
     let fail = true;
-    server(routes({ '/api/projects/x/sessions/s1/lineage': () => fail ? new Response(null, { status: 500 }) : Response.json(LINEAGE) }));
+    server(routes({ '/api/projects/x/sessions/s1/family': () => fail ? new Response(null, { status: 500 }) : Response.json(FAMILY) }));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mount('/p/x/sessions/s1?about=1', client);
     const facts = await screen.findByRole('dialog', { name: 'About this session' });
     expect((await within(facts).findByText('Could not be read')).closest('[data-facts]')).not.toBeNull();
-    expect(within(facts).queryByText('Children')).toBeNull();
     fail = false;
     fireEvent.click(within(facts).getByRole('button', { name: 'Retry' }));
-    expect(await within(facts).findByRole('link', { name: '2 sessions' })).toBeTruthy();
+    expect(await within(facts).findAllByRole('link', { name: '1 session' })).toHaveLength(2);
     expect(within(facts).queryByText('Could not be read')).toBeNull();
     fail = true;
-    await act(async () => { await client.refetchQueries({ queryKey: ['session-lineage', 'x', 's1'] }); });
-    expect(await within(facts).findByText('Could not be read')).toBeTruthy();
-    expect(within(facts).getByRole('link', { name: '2 sessions' })).toBeTruthy();
+    await act(async () => { await client.refetchQueries({ queryKey: ['session-family', 'x', 's1'] }); });
+    // The failure reaches the screen, and the facts read before stay beside it.
+    expect(await within(facts).findByText('Couldn’t refresh the family; showing what was read before.')).toBeTruthy();
+    expect(within(facts).getAllByRole('link', { name: '1 session' })).toHaveLength(2);
     expect(within(facts).getByRole('link', { name: 'Release checks coordinated' })).toBeTruthy();
   });
 
-  it('shows a parent the Project does not hold without a link, says when the family is cut short, and says when a session has none', async () => {
+  it('keeps the loaded family through a failed "Show more", says the next page failed, and reads it on retry', async () => {
+    let fail = true;
     server(routes({
-      '/api/projects/x/sessions/s1/lineage': () => Response.json({
-        nodes: [lineageNode('gone', 0, { captured: false, label: null, agent: null, startedAt: null, endedAt: null }), lineageNode('s1', 1, { current: true, placedUnder: edge('gone', 's1') })],
-        edges: [edge('gone', 's1')], truncated: true,
-      }),
+      '/api/projects/x/sessions/s1/family': (_init, url) => url!.searchParams.get('cursor') === null ? Response.json({ ...FAMILY, cursor: 'next' })
+        : fail ? new Response(null, { status: 503 })
+        : Response.json({ ...FAMILY, children: [{ relation: 'started_by', session: familySession('later', 'Later check') }], cursor: null, threads: null }),
     }));
-    mount('/p/x/sessions/s1?tab=lineage');
-    const lineage = await screen.findByRole('list', { name: 'Lineage' });
-    expect(within(lineage).queryAllByRole('link')).toHaveLength(0);
-    expect(lineage.textContent).toContain('A session not captured here');
-    expect(lineage.textContent).toContain('Times not captured');
-    expect(screen.getByText('Only part of this family is shown: it reaches past what one page reads.')).toBeTruthy();
+    mount('/p/x/sessions/s1?tab=family');
+    await screen.findByRole('list', { name: 'Family' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByText('Couldn’t read more of the family.')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Family' })).getByRole('link', { name: 'Port allocation reviewed' })).toBeTruthy();
+    fail = false;
+    fireEvent.click(within(screen.getByText('Couldn’t read more of the family.').closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Retry' }));
+    expect(await within(screen.getByRole('list', { name: 'Family' })).findByRole('link', { name: 'Later check' })).toBeTruthy();
+    expect(screen.queryByText('Couldn’t read more of the family.')).toBeNull();
+  });
+
+  it('answers a lead outside this Project with the one marker and no link everywhere, and says when a session has no family', async () => {
+    server(routes({
+      '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', startedBy: { outside: true } }),
+      '/api/projects/x/sessions/s1/family': () => Response.json(OUTSIDE_FAMILY),
+    }));
+    mount('/p/x/sessions/s1?tab=family');
+    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Started by a session not in this Project')).toBeTruthy();
+    const family = await screen.findByRole('list', { name: 'Family' });
+    expect(within(family).queryAllByRole('link')).toHaveLength(0);
+    expect(family.textContent).toContain('A session not in this Project');
+    expect(family.textContent).toContain('Started by a session not in this Project');
     cleanup();
     mount('/p/x/sessions/s1?about=1');
-    expect(await within(await screen.findByRole('dialog', { name: 'About this session' })).findByText('A session not captured here')).toBeTruthy();
+    const facts = await screen.findByRole('dialog', { name: 'About this session' });
+    expect(await within(facts).findByText('a session not in this Project')).toBeTruthy();
     cleanup();
-    server(routes({ '/api/projects/x/sessions/s1/lineage': () => Response.json({ nodes: [lineageNode('s1', 0, { current: true })], edges: [], truncated: false }) }));
-    mount('/p/x/sessions/s1?tab=lineage');
-    expect(await screen.findByText('No parent or child sessions were recorded for this session.')).toBeTruthy();
-    // A launcher in another Project is never named: not in the lineage, and not on the page, whose heading is an ordinary prompt.
-    cleanup();
-    const elsewhere = { ...edge('lead', 's1'), parentProjectId: 'proj_2' };
-    server(routes({
-      '/api/projects/x/sessions/s1': () => detail({ title: null, label: 'Fix the flaky port test', launchParentSessionId: null }, { launch: { anotherProject: true, inHeading: false } }),
-      '/api/projects/x/sessions/s1/lineage': () => Response.json({ nodes: [lineageNode('lead', 0, { projectId: 'proj_2', label: 'Secret launcher' }),
-        lineageNode('s1', 1, { current: true, placedUnder: elsewhere })], edges: [elsewhere], truncated: false }),
-    }));
-    mount('/p/x/sessions/s1?tab=lineage');
-    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Launched by a session in another Project')).toBeTruthy();
-    expect((await screen.findByRole('list', { name: 'Lineage' })).textContent).toContain('A session in another Project');
-    expect(document.body.textContent).not.toContain('Secret launcher');
-    expect(screen.queryByText('Children')).toBeNull();
+    server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...OUTSIDE_FAMILY, startedBy: null, chainEnd: 'root', chainEndRelation: null }) }));
+    mount('/p/x/sessions/s1?tab=family');
+    expect(await screen.findByText('No session started this one, and none followed it.')).toBeTruthy();
   });
 
-  it('pages activity under its type filter, offers no failure rows or tool filter, and drops the filter when opening another tab', async () => {
-    const { requested } = server(routes({
-      '/api/projects/x/sessions/s1/activity': (_init, url) => {
-        if (url!.searchParams.get('type') === 'continuation') return activityPage([]);
-        return url!.searchParams.has('cursor')
-          ? activityPage([activityRow({ id: 'second', title: 'Second child' })])
-          : activityPage([activityRow()], 'next:page');
-      },
-    }));
-    mount('/p/x/sessions/s1?tab=activity&type=child_session&q=ignored-body');
-    await screen.findByRole('list', { name: 'Agent activity' });
-    expect(requested).toContain('/api/projects/x/sessions/s1/activity?limit=100&type=child_session');
-    expect(screen.getByText('Showing 1 activity events')).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /^Tool(?::|$)/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    await screen.findByText('Second child');
-    expect(requested).toContain('/api/projects/x/sessions/s1/activity?limit=100&type=child_session&cursor=next%3Apage');
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
-    fireEvent.click(screen.getByRole('combobox', { name: /^Type(?::|$)/ }));
-    expect(screen.queryByRole('option', { name: 'Failure' })).toBeNull();
-    fireEvent.click(await screen.findByRole('option', { name: 'Continuation' }));
-    await waitFor(() => expect(requested).toContain('/api/projects/x/sessions/s1/activity?limit=100&type=continuation'));
-    await screen.findByText('No agent activity in this session matches these filters.');
-    const activityReads = () => requested.filter(path => path.startsWith('/api/projects/x/sessions/s1/activity?'));
-    const beforeExit = activityReads();
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Plans' }));
-    await waitFor(() => expect(location()).toBe('/p/x/sessions/s1?tab=plans'));
-    expect(await screen.findByText('No plans were captured in this session.')).toBeTruthy();
-    expect(activityReads()).toEqual(beforeExit);
-  });
-
-  it('surfaces an activity read failure and retries into the unfiltered empty state', async () => {
+  it('surfaces a family read failure on Agent activity and retries into its empty state', async () => {
     let fail = true;
-    server(routes({ '/api/projects/x/sessions/s1/activity': () => fail ? new Response(null, { status: 503 }) : activityPage([]) }));
+    server(routes({ '/api/projects/x/sessions/s1/family': () => fail ? new Response(null, { status: 503 }) : Response.json({ ...OUTSIDE_FAMILY, startedBy: null, chainEnd: 'root', chainEndRelation: null }) }));
     mount('/p/x/sessions/s1?tab=activity');
     const alert = await screen.findByRole('alert');
-    expect(screen.queryByText(/^No child sessions or continuations/)).toBeNull();
     fail = false;
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('No child sessions or continuations are listed here. Open a turn in Conversation to see its sub-agent tool calls.')).toBeTruthy();
+    expect(await screen.findByText('This session started no session and ran no sub-agent Myco recorded. Open a turn in Conversation to see its tool calls.')).toBeTruthy();
   });
 
   it('says what came of the session: how many spores, one link from their tab, and each run with whether the Deployment holds a record of its reading', async () => {

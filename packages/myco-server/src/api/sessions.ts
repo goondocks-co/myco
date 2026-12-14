@@ -15,10 +15,6 @@ import {
   type sessions_SessionFilters as SessionFilters,
 } from '../read/catalog/sessions.js';
 import { activity_activityFeed as activityFeed, activity_CURSOR_REFUSAL as ACTIVITY_CURSOR_REFUSAL } from '../read/catalog/activity.js';
-import {
-  SESSION_ACTIVITY_TYPES,
-  type session_activity_SessionActivityType as SessionActivityType,
-} from '../read/catalog/session-activity.js';
 import { badRequest, instantParam, notFound, ok, resolveProjectScope, sessionInScope } from './scope.js';
 import { searchRepairRefusal } from '../core/search-repair.js';
 import { decodeCursor } from '../read/scope.js';
@@ -27,7 +23,7 @@ import {
   children_listContextInjections as listContextInjections,
 } from '../read/catalog/children.js';
 import { untitledReason } from '../db/sessions/title-work.js';
-import { sessionLaunch } from '../db/sessions/launch-parent.js';
+import { FAMILY_REFUSALS, sessionFamily } from '../read/family.js';
 import {
   turns_parseOrigins as parseOrigins,
   turns_sessionTurnContexts as sessionTurnContexts,
@@ -35,7 +31,6 @@ import {
 import { decodeTurnCursor, documentCounters, listSessionTurns } from '../read/document-catalog.js';
 import { TurnLocatorBuilding } from '../db/documents/locators.js';
 import { documentPromptTools, documentTurnCollection, documentTurnDetail, documentUnplacedRecords, TURN_COLLECTIONS, type TurnCollection } from '../content/session-turns.js';
-import { documentSessionActivity } from '../content/session-activity.js';
 import { sessionFiles } from '../read/session-files.js';
 import { RawResourceReader, RAW_CACHE_HEADERS } from '../core/raw-resources.js';
 import { titleSession } from '../core/titling.js';
@@ -53,7 +48,6 @@ import { endSession } from '../core/session-end.js';
 import { sessionOutcome } from '../db/runs/reads.js';
 import { projectStatistics } from '../db/sessions/statistics.js';
 import { sessionCommits } from '../read/session-commits.js';
-import { lineage_sessionLineage as sessionLineage } from '../read/catalog/lineage.js';
 import { listSessionArtifacts } from '../read/session-artifacts.js';
 import { resumeCommandFor } from '../core/resume-command.js';
 import { PROMPT_ORIGINS } from '../ingest/kinds.js';
@@ -172,7 +166,6 @@ export async function handleSession(env: ServerEnv, ctx: OwnerContext): Promise<
     setAside: await raw.setAsideCounts(sessionId),
     metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(env.db, scope, sessionId) },
     session, lifecycle: await sessionLifecycleState(env.db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), untitled: await untitledReason(env.db, scope.projectId, sessionId),
-    launch: await sessionLaunch(env.db, scope.projectId, sessionId),
     release: await getReleaseStatus(env.db, scope, 'session', sessionId), outcome: await sessionOutcome(env.db, scope, sessionId), projectId: scope.projectId,
   }, { headers: RAW_CACHE_HEADERS });
 }
@@ -230,33 +223,22 @@ export async function handleSessionArtifacts(env: ServerEnv, ctx: OwnerContext):
   return artifacts === null ? badRequest('malformed cursor') : ok(artifacts);
 }
 
-/** The session's family over both parent edges: its parents up to the roots, and what descends from them. */
-export async function handleSessionLineage(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
+/**
+ * The session's family, on the read the `myco_sessions` family collection answers: the chain above it and one page of
+ * one parent's direct children (`of`: the session or one above it), with a cursor bound to that Project, session and parent.
+ */
+export async function handleSessionFamily(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
   const sessionId = sessionIdParam(ctx.params.sessionId);
   if (sessionId === null) return notFound();
   const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
   if (scope === null) return notFound();
-  const visible = await resolveProjectSet(env.db, ctx.member, []);
-  if (visible === null) return notFound();
-  const lineage = await sessionLineage(env.db, scope, sessionId, visible, await sessionQuietBefore(env, ctx.now));
-  return lineage === null ? notFound() : ok(lineage);
-}
-
-/** The session's related sessions, narrowed by relationship type. */
-export async function handleSessionActivity(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null || !(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  const page = paging(ctx.url);
+  const page = paging(ctx.url, { decode: (cursor) => cursor, refusal: FAMILY_REFUSALS.invalid_cursor });
   if (page instanceof Response) return page;
-  const type = ctx.url.searchParams.get('type');
-  if (type !== null && !SESSION_ACTIVITY_TYPES.some(value => value === type)) return badRequest('unknown activity type');
-  if (ctx.url.searchParams.has('tool') || ctx.url.searchParams.has('failed')) return badRequest('tool outcomes are listed in turns');
-  const activity = await documentSessionActivity(env, scope, sessionId, {
-    ...page, type: type === null ? undefined : type as SessionActivityType,
-  });
-  return ok(activity);
+  const of = ctx.url.searchParams.get('of') ?? undefined;
+  const family = await sessionFamily(env.db, scope, sessionId, { ...page, of, quietBefore: await sessionQuietBefore(env, ctx.now) });
+  if (family === 'not_found') return notFound();
+  if (typeof family === 'string') return badRequest(FAMILY_REFUSALS[family]);
+  return ok(family);
 }
 
 /** A session's turns of the named origins; `order=desc` reads backward, and `turn` resolves a named prompt directly. */

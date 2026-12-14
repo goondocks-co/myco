@@ -9,7 +9,7 @@ import { documentPromptTools, documentTurnCollection, documentTurnDetail, docume
 import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
 import { documentBody } from '@myco-server-worker/content/session-pages.js';
-import { documentSessionActivity } from '@myco-server-worker/content/session-activity.js';
+import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import {
   sessions_listSessionSummaries as listSessionSummaries,
   sessions_getSession as getSession,
@@ -113,8 +113,7 @@ test('a published session reads its turns, a turn with its tools and their full 
     expect(typeof input === 'string' && input.length > 300_000 && JSON.parse(input).command === 'npm test', name).toBe(true);
     expect(await documentBody(env, 'project', 'session', 'tool-input', shell.toolCallId, { ...shell.locator, generation: shell.locator.generation + 1 }), name).toBe('stale');
 
-    const activity = await documentSessionActivity(env, scope, 'session', {});
-    expect(activity.rows, name).toEqual([]);
+    expect((await sessionFamily(db, scope, 'session', { quietBefore: null }) as SessionFamily).children, name).toEqual([]);
     const unplaced = await documentUnplacedRecords(env, scope, 'session', undefined);
     if (unplaced === null || unplaced === 'stale') throw new Error('unplaced records missing');
     expect(unplaced.rows.map((row) => [row.kind, row.label, row.failed]), name).toEqual([['tool', 'shell', false]]);
@@ -138,18 +137,6 @@ test('a published session reads its turns, a turn with its tools and their full 
     await db.prepare(`UPDATE turn_cards SET state='carded',card='Ran the flaky suite twice' WHERE project_id='project' AND session_id='session' AND turn_key=?`).bind(first).run();
     const hits = await searchProject(db, scope, { query: 'flaky', type: 'card', session_id: 'session', mode: 'fts' });
     expect(hits.hits.map((hit) => [hit.id, hit.turn?.prompt_id, hit.turn?.preview]), name).toEqual([[first, first, 'run the tests']]);
-
-    // Every related session is reached, a page at a time.
-    await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,launch_parent_session_id)
-      SELECT 'project','child'||value,'machine','token',value,value,'session' FROM json_each(?)`).bind(JSON.stringify(Array.from({ length: 60 }, (_, i) => i + 1))).run();
-    const related: string[] = [];
-    for (let cursor: string | undefined; ;) {
-      const read = await documentSessionActivity(env, scope, 'session', { type: 'child_session', limit: 50, cursor });
-      related.push(...read.rows.map((row) => row.id));
-      if (read.cursor === null) break;
-      cursor = read.cursor;
-    }
-    expect(new Set(related).size, name).toBe(60);
 
     // A steering prompt past the turn's first pages arrives with the children's continuation.
     await place(env, 'session', [...Array.from({ length: 6 }, (_, i): DocRecord => ({ k: 'reply', id: `large-${i}`, prompt_id: first, text: 'x'.repeat(240_000), created_at: 100 + i })),

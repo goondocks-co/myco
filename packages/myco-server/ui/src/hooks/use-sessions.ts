@@ -1,6 +1,7 @@
 import type { ReleaseStatus } from './use-release-provenance';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
+import type { RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';
 import { ApiError, fetchJson, postJson, SignedOutError } from '../lib/api';
 import { usePaged } from './use-paged';
 import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, SessionOutcome } from '../features/sessions/wire';
@@ -26,11 +27,11 @@ export interface SessionRow {
   endedBy: string | null;
   endedByLabel: string | null;
   originPath: string | null;
-  /** The session this one continues under a new id, and the continuation's recorded reason. */
-  parentSessionId: string | null;
+  /** The session that started this one, by its own start: a live session of this Project, or the marker for one that is not. */
+  startedBy: RelatedSession | null;
+  /** The session this one continues under a new id, the same way, and the continuation's recorded reason. */
+  continues: RelatedSession | null;
   parentReason: string | null;
-  /** The session that launched this one, as the launcher named it. */
-  launchParentSessionId: string | null;
   memberId: string | null;
   memberLabel: string | null;
   runtimeLabel: string | null;
@@ -66,8 +67,6 @@ export interface SessionResponse extends SessionEvidence {
   setAside?: Record<string, number>;
   /** Why the ended session has no title; null when it has one or is still open. */
   untitled?: UntitledReason | null;
-  /** Its launch as its page states it: a launcher in another Project, which is never named, and whether its heading already reads "Launched by …". */
-  launch?: { anotherProject: boolean; inHeading: boolean };
   counts: SessionCounts;
   /** How many files the agent's editing tools changed. */
   metrics?: { tools: ToolUsage[]; tokens: number | null; durationMs?: number | null };
@@ -784,81 +783,30 @@ export interface PromptAnswer {
   selection: Record<string, number>;
 }
 
-/** A session related to this one by a parent edge. */
-export interface SessionActivityRow {
-  id: string;
-  type: 'child_session' | 'continuation';
-  title: string;
-  detail: string;
-  at: number;
-  /** The related session a row opens; null for a session the Project does not hold. */
-  sessionId: string | null;
-  agent: string | null;
-}
+export type { FamilyRelation, FamilySession, FamilyThread, RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';
 
-/** What the session set off, filtered only by its structured metadata. */
-export function useSessionActivity(projectId: string, sessionId: string, filters: Readonly<Record<string, string>>) {
-  const params = new URLSearchParams({ limit: '100' });
-  for (const [key, value] of Object.entries(filters)) params.set(key, value);
-  const query = params.toString();
-  return usePaged<SessionActivityRow>(
-    ['session-activity', projectId, sessionId, query],
-    `${project(projectId)}/sessions/${seg(sessionId)}/activity?${query}`,
-    { freshness: 'still' },
-  );
-}
-
-/** How a child relates to its parent: started by it, or continuing its conversation under a new id. */
-export type LineageEdgeKind = 'launched' | 'continuation';
-
-export interface LineageEdge {
-  parentProjectId?: string;
-  childProjectId?: string;
-  source?: 'telemetry';
-  keyId?: string;
-  keyLabel?: string;
-  serviceName?: string | null;
-  parentId: string;
-  childId: string;
-  kind: LineageEdgeKind;
-  /** The continuation's recorded reason; null for a launch. */
-  reason: string | null;
-}
-
-/** One session of a lineage; `captured` is false for a parent named by a record that the Project holds no session for. */
-export interface LineageNode {
-  projectId?: string;
-  sessionId: string;
-  captured: boolean;
-  label: string | null;
-  /** The session's own title; null when untitled, whatever its label falls back to. */
-  title: string | null;
-  agent: string | null;
-  startedAt: number | null;
-  endedAt: number | null;
-  /** The session's last recorded activity; null for a session not captured here. */
-  lastActiveAt: number | null;
-  /** Generations below its root. */
-  depth: number;
-  /** The edge it is placed under; null for a root. */
-  placedUnder: LineageEdge | null;
-  current: boolean;
-}
-
-/** A session's family: its nodes in tree order, every edge between them, and whether a bound left sessions unread. */
-export interface SessionLineage {
-  nodes: LineageNode[];
-  edges: LineageEdge[];
-  reports?: LineageEdge[];
-  truncated: boolean;
-}
-
-export function useSessionLineage(projectId: string, sessionId: string) {
-  return useQuery({
-    queryKey: ['session-lineage', projectId, sessionId],
-    queryFn: ({ signal }) => fetchJson<SessionLineage>(`${project(projectId)}/sessions/${seg(sessionId)}/lineage`, signal),
+/** A session's family: the chain above it and the direct children of `of` (default the session), a page at a time. */
+export function useSessionFamily(projectId: string, sessionId: string, of?: string) {
+  const query = useInfiniteQuery({
+    queryKey: ['session-family', projectId, sessionId, of ?? null],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams();
+      if (of !== undefined) params.set('of', of);
+      if (pageParam !== null) params.set('cursor', pageParam);
+      const query = params.toString();
+      return fetchJson<SessionFamily>(`${project(projectId)}/sessions/${seg(sessionId)}/family${query === '' ? '' : `?${query}`}`, signal);
+    },
+    getNextPageParam: (last) => last.cursor ?? undefined,
     ...live('still'),
   });
+  const pages = query.data?.pages ?? [];
+  // A failure with pages already read keeps them: the caller shows them with a line naming what failed.
+  const failedOn: 'refresh' | 'more' | null = query.error === null || pages.length === 0 ? null : query.isFetchNextPageError ? 'more' : 'refresh';
+  return {
+    ...query, family: pages[0], children: pages.flatMap((page) => page.children), failedOn,
+    retry: () => { void (query.isFetchNextPageError ? query.fetchNextPage({ cancelRefetch: false }) : query.refetch()); },
+  };
 }
 
 interface SessionInvocation {

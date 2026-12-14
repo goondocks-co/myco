@@ -1,5 +1,6 @@
 import { readSessionDetail } from '../../db/sessions/publication.js';
 import { launcherTitles } from '../../db/sessions/browse.js';
+import { OUTSIDE_SESSION_WORDS, type RelatedSession } from '@goondocks/myco-shared/session-family';
 import {
   documentCountRows, existingProjectIds, heldSessionRows, importerOwnedSessions, projectExists, projectListRows, sessionCountsRow, sessionDurationRow,
   sessionHasTitle, sessionInProject, sessionLifecycleRow, sessionOnMachine, sessionsHoldingImportedPrompts,
@@ -18,6 +19,7 @@ import type { ReadScope as sessions_import_ReadScope } from "../scope.js";
 import { CAPTURE_RULE_BUNDLES as sessions_import_CAPTURE_RULE_BUNDLES } from "@goondocks/myco-shared/capture-rules-data";
 import { sourceTimestampsRecorded as sessions_import_sourceTimestampsRecorded } from "@goondocks/myco-shared/capture-rules";
 import { UNTITLED_SESSION_LABEL } from '@goondocks/myco-shared/prompt-text';
+import { relationsOf } from '../related-session.js';
 import { isInstructionOrigin } from '../extraction-origins.js';
 import { turnLead } from '../turn-lead.js';
 
@@ -32,7 +34,7 @@ interface sessions_ProjectRow {
   archivedBy: string | null;
 }
 
-/** A session and the facts that identify the run that produced it. `agent`, `branch`, `originPath` and `parentSessionId` are what separate a sandboxed headless run from a laptop run; a view without them cannot show which is which. */
+/** A session and the facts that identify the run that produced it. `agent`, `branch`, `originPath` and `startedBy` are what separate a sandboxed headless run from a laptop run; a view without them cannot show which is which. */
 interface sessions_SessionRow {
   sessionId: string;
   machineId: string | null;
@@ -49,11 +51,11 @@ interface sessions_SessionRow {
   endedBy: string | null;
   endedByLabel: string | null;
   originPath: string | null;
-  /** The session this one continues under a new id, and the continuation's recorded reason. */
-  parentSessionId: string | null;
+  /** The session that started this one, by its own start, as the family projection answers it: a live session of this Project, or the one marker. */
+  startedBy: RelatedSession | null;
+  /** The session this one continues under a new id, projected the same way, and the continuation's recorded reason. */
+  continues: RelatedSession | null;
   parentReason: string | null;
-  /** The session that launched this one, as the launcher named it; it may name a session this Project does not hold. */
-  launchParentSessionId: string | null;
   /** The member and runtime behind the credential that captured the session; null when the credential row is gone. */
   memberId: string | null;
   memberLabel: string | null;
@@ -112,6 +114,8 @@ interface sessions_LabelFallback {
   launched: boolean;
   /** That launcher's title, when it is titled, held and in the same Project. */
   by: string | null;
+  /** Whether that launcher is not a live session of the same Project: the label then names the marker. */
+  outside: boolean;
   /** The stored origin of the session's opening turn. */
   origin: string | null;
 }
@@ -119,8 +123,8 @@ interface sessions_LabelFallback {
 /** The fallback a read's `label_fallback` column holds; null for a titled session or a read without the column. */
 function sessions_labelFallback(stored: unknown): sessions_LabelFallback | null {
   if (typeof stored !== 'string') return null;
-  const parsed = JSON.parse(stored) as { launched: number | boolean; by: string | null; origin: string | null };
-  return { launched: parsed.launched === 1 || parsed.launched === true, by: parsed.by ?? null, origin: parsed.origin ?? null };
+  const parsed = JSON.parse(stored) as { launched: number | boolean; by: string | null; outside: number | boolean; origin: string | null };
+  return { launched: parsed.launched === 1 || parsed.launched === true, by: parsed.by ?? null, outside: parsed.outside === 1 || parsed.outside === true, origin: parsed.origin ?? null };
 }
 
 /** The longest label the fallback rule produces. */
@@ -142,12 +146,12 @@ function sessions_namedLabel(title: string | null, firstPrompt: string | null, a
 
 /**
  * The shared label for lists, detail, lineage, activity and related sessions. An untitled session whose row records a
- * launch parent reads "Launched by <launcher's title>", or "Launched by another agent" when that launcher is untitled,
- * deleted or in another Project. Another agent's instruction is never a fallback title: an opening turn of origin
+ * launch parent reads "Launched by <launcher's title>", "Launched by another agent" when that launcher is an untitled
+ * session of the Project, or "Launched by" the marker's words when it is not a live session there. Another agent's instruction is never a fallback title: an opening turn of origin
  * `agent_dispatch` is passed over, and a person's first prompt still stands in.
  */
 function sessions_sessionLabel(title: string | null, firstPrompt: string | null, agent: string | null, fallback: sessions_LabelFallback | null = null): string {
-  if ((title === null || title.trim() === '') && fallback?.launched === true) return `Launched by ${fallback.by ?? 'another agent'}`;
+  if ((title === null || title.trim() === '') && fallback?.launched === true) return `Launched by ${fallback.by ?? (fallback.outside ? OUTSIDE_SESSION_WORDS : 'another agent')}`;
   return sessions_namedLabel(title, fallback?.origin === 'agent_dispatch' ? null : firstPrompt, agent) ?? UNTITLED_SESSION_LABEL;
 }
 
@@ -176,8 +180,8 @@ function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietB
   const workingSince = open !== null && (row.ended_at == null || open > (row.ended_at as number)) ? open : null;
   const lead = sessions_openingLead(row);
   const opening = typeof row.opening_turn === 'string' ? JSON.parse(row.opening_turn) as sessions_OpeningTurn : null;
-  // The label reads only the launch parent the row records; the opening turn's origin may also come from a report.
-  const fallback: sessions_LabelFallback = { launched: row.recorded_launch_parent != null, by: sessions_text(row.launcher_title), origin: opening?.origin ?? null };
+  const relations = relationsOf(row);
+  const fallback: sessions_LabelFallback = { launched: relations.startedBy !== null, by: sessions_text(row.launcher_title), outside: relations.startedBy?.outside === true, origin: opening?.origin ?? null };
   return {
     sessionId: row.session_id as string,
     machineId: sessions_text(row.machine_id),
@@ -192,9 +196,8 @@ function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietB
     endedBy: sessions_text(row.ended_by),
     endedByLabel: sessions_text(row.ended_by_label),
     originPath: sessions_text(row.origin_path),
-    parentSessionId: sessions_text(row.parent_session_id),
-    parentReason: sessions_text(row.parent_reason),
-    launchParentSessionId: sessions_text(row.launch_parent_session_id),
+    ...relations,
+    parentReason: relations.continues === null ? null : sessions_text(row.parent_reason),
     memberId: sessions_text(row.member_id),
     memberLabel: sessions_text(row.member_label),
     runtimeLabel: null,
@@ -358,10 +361,11 @@ async function sessions_selectSessions(
  * in one statement keyed by primary key, so the page's own read never looks past its rows.
  */
 async function sessions_withLauncherTitles<T extends Record<string, unknown>>(db: sessions_import_RelationalStore, rows: T[], projectOf: (row: T) => string): Promise<T[]> {
-  const launched = rows.filter((row) => typeof row.recorded_launch_parent === 'string' && (row.title == null || String(row.title).trim() === ''));
+  // Only a launcher the projection resolved in the row's own Project is looked up.
+  const launched = rows.filter((row) => typeof row.started_by_session === 'string' && (row.title == null || String(row.title).trim() === ''));
   if (launched.length === 0) return rows;
-  const titles = await launcherTitles(db, launched.map((row) => [projectOf(row), row.recorded_launch_parent as string] as const));
-  return rows.map((row) => launched.includes(row) ? { ...row, launcher_title: titles.get(JSON.stringify([projectOf(row), row.recorded_launch_parent])) ?? null } : row);
+  const titles = await launcherTitles(db, launched.map((row) => [projectOf(row), row.started_by_session as string] as const));
+  return rows.map((row) => launched.includes(row) ? { ...row, launcher_title: titles.get(JSON.stringify([projectOf(row), row.started_by_session])) ?? null } : row);
 }
 
 const descending = (x: string, y: string): number => (x < y ? 1 : x === y ? 0 : -1);

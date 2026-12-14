@@ -52,7 +52,7 @@ const session = (over: Partial<TodaySession> & Pick<TodaySession, 'sessionId' | 
   agent: 'claude-code', startedAt: NOW - HOUR, firstReceivedAt: NOW - HOUR, lastReceivedAt: NOW - 30 * MINUTE, endedAt: NOW - 30 * MINUTE,
   memberId: ADMIN.member.id, memberLabel: 'Ada', runtimeLabel: 'Ada’s studio Mac', title: null, summary: null, label: 'A session',
   promptCount: 3, toolCallCount: 0, activityBuckets: [], machineId: 'studio', createdByTokenId: 'mt_abcdefgh', branch: 'main',
-  endedBy: null, endedByLabel: null, originPath: null, parentSessionId: null, parentReason: null, runtimeKind: 'cli', titledAt: null,
+  endedBy: null, endedByLabel: null, originPath: null, startedBy: null, continues: null, parentReason: null, runtimeKind: 'cli', titledAt: null,
   ...over,
 });
 const liveAsServed = <T extends { endedAt: number | null; lastReceivedAt: number }>(row: T) => ({ liveUntil: row.endedAt === null ? row.lastReceivedAt + IDLE_CLOSE : null, lastActiveAt: row.lastReceivedAt, ...row });

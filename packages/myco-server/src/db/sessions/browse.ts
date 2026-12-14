@@ -7,7 +7,7 @@ import { activityAt, occurredAt, presentedEndedAt, presentedCompletionAt, presen
 import { notTombstonedSql } from '../session-read-model.js';
 import { liveGenerationSql } from '../documents/live-generation.js';
 import { openingTurnSql, turnOriginSql } from '../documents/turn-origin.js';
-import { launchParentSql } from './launch-parent.js';
+import { familyRelationColumns } from './family-relations.js';
 
 /** The opening of a session's first user prompt as its document catalog keeps it, for the label of a session with no title. */
 export const firstPromptSql = (alias: string): string =>
@@ -20,14 +20,17 @@ const openingOriginSql = (session: string): string =>
 /**
  * What an untitled session's label falls back on besides its first prompt, as one JSON object; null for a titled
  * session. `launched`: the row itself records a launch parent; telemetry is not read. `by`: that launcher's title,
- * read by primary key in the same Project; null when it is untitled, deleted or elsewhere. `origin`: the stored origin
+ * read by primary key in the same Project; null when it is untitled, deleted or elsewhere. `outside`: that launcher is
+ * not a live session of the same Project. `origin`: the stored origin
  * of the opening turn. Only for statements already keyed to a bounded set of sessions; a session page reads its
  * launchers' titles after paging (`launcherTitles`).
  */
 export const labelFallbackSql = (session: string): string => `CASE WHEN ${session}.title IS NULL OR TRIM(${session}.title)='' THEN json_object(
-  'launched',${session}.launch_parent_session_id IS NOT NULL,
+  'launched',${session}.launch_parent_session_id IS NOT NULL AND ${session}.launch_parent_session_id<>${session}.session_id,
   'by',(SELECT NULLIF(TRIM(launcher.title),'') FROM sessions launcher WHERE launcher.project_id=${session}.project_id
-    AND launcher.session_id=${session}.launch_parent_session_id AND ${notTombstonedSql('launcher')}),
+    AND launcher.session_id=${session}.launch_parent_session_id AND launcher.session_id<>${session}.session_id AND ${notTombstonedSql('launcher')}),
+  'outside',NOT EXISTS(SELECT 1 FROM sessions launcher WHERE launcher.project_id=${session}.project_id
+    AND launcher.session_id=${session}.launch_parent_session_id AND launcher.session_id<>${session}.session_id AND ${notTombstonedSql('launcher')}),
   'origin',${openingOriginSql(session)}) END`;
 
 const LAUNCHER_TITLES = read<[pairs: string], { project_id: string; session_id: string; title: string | null }>({ name: 'sessionLaunchers.titles',
@@ -45,7 +48,7 @@ export async function launcherTitles(db: RelationalStore, pairs: readonly (reado
 
 /** An untitled session's opening turn as one JSON object, what its lead is composed from; null for a titled session. */
 const openingTurnColumn = (alias: string): string => `CASE WHEN ${alias}.title IS NULL OR TRIM(${alias}.title)='' THEN
-  (SELECT json_object('id',o.prompt_id,'origin',${turnOriginSql('o')},'claim',o.claim,'preview',o.preview,'facts',o.lead_facts,'launched',${launchParentSql(alias, 'any')} IS NOT NULL)
+  (SELECT json_object('id',o.prompt_id,'origin',${turnOriginSql('o')},'claim',o.claim,'preview',o.preview,'facts',o.lead_facts,'launched',${alias}.launch_parent_session_id IS NOT NULL)
     ${openingTurnSql('o', `${alias}.project_id`, `${alias}.session_id`, liveGenerationSql(`${alias}.project_id`, `${alias}.session_id`))}) END`;
 
 /** Presented conversation dates fall back to raw lifecycle dates. */
@@ -57,7 +60,7 @@ export const SESSION_OCCURRED_AT = occurredAt('s.');
 
 /** All joins land on primary keys, preserving the session row count. */
 export const sessionColumns = (quiet: string): string => `s.session_id, s.machine_id, s.created_by_token_id, s.first_received_at, s.last_received_at, ${activityAt('s.')} AS activity_at,
-     s.agent, s.branch, ${PRESENTED_STARTED_AT} AS started_at, ${presentedCompletionAt(quiet, 's.')} AS ended_at, s.origin_path, s.parent_session_id, s.parent_reason, ${launchParentSql('s', 'project')} AS launch_parent_session_id, s.launch_parent_session_id AS recorded_launch_parent,
+     s.agent, s.branch, ${PRESENTED_STARTED_AT} AS started_at, ${presentedCompletionAt(quiet, 's.')} AS ended_at, s.origin_path, s.parent_reason, ${familyRelationColumns('s')},
      s.title, s.summary, s.titled_at,s.title_through_turn_key,(SELECT title_through_turn_count FROM session_documents title_doc WHERE title_doc.project_id=s.project_id AND title_doc.session_id=s.session_id AND title_doc.state='live') AS title_through_turn_count,s.title_through_turn_revision,
      (SELECT ${titleTurnRevisionSql('title_doc')} FROM session_documents title_doc WHERE title_doc.project_id=s.project_id AND title_doc.session_id=s.session_id AND title_doc.state='live') AS last_turn_revision,
      (SELECT open_turn_key FROM session_documents title_doc WHERE title_doc.project_id=s.project_id AND title_doc.session_id=s.session_id AND title_doc.state='live') AS last_turn_key, s.ended_by, ${firstPromptSql('s')} AS first_prompt,

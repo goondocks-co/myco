@@ -304,7 +304,7 @@ test.describe('Sessions', () => {
         await watch.navigate(() => openTable(page, viewport));
         await watch.navigate(() => openSession(page));
         const tabs = page.getByRole('tablist', { name: 'What the session holds' });
-        await expect(tabs.getByRole('tab')).toHaveText(['Conversation', 'Agent activity', 'Outcomes', /^Spores/, /^Plans/, 'Files', 'Lineage']);
+        await expect(tabs.getByRole('tab')).toHaveText(['Conversation', 'Agent activity', 'Outcomes', /^Spores/, /^Plans/, 'Files', 'Family']);
 
         // Spores: every one the session produced, a row each, the type above its line and its status under it.
         await tabs.getByRole('tab', { name: 'Spores' }).click();
@@ -403,21 +403,11 @@ test.describe('Sessions', () => {
         const list = page.getByRole('list', { name: 'Agent activity' });
         const events = list.getByRole('listitem');
         await expect(events).toHaveCount(3);
-        await expect(events.filter({ hasText: 'Child of this session' })).toHaveCount(3);
-        await expect(events.filter({ hasText: 'Port allocation reviewed' })).toContainText('Child session');
+        await expect(events.filter({ hasText: 'Started by this session' })).toHaveCount(3);
         await expect(page.getByRole('searchbox')).toHaveCount(0);
-        await expect(page.getByRole('combobox', { name: /^Tool(?::|$)/ })).toHaveCount(0);
+        await expect(page.getByRole('combobox')).toHaveCount(0);
         await capture('session-activity-children');
 
-        await page.getByRole('combobox', { name: /^Type(?::|$)/ }).click();
-        await page.getByRole('option', { name: 'Continuation', exact: true }).click();
-        await expect(page).toHaveURL(/tab=activity&type=continuation$/);
-        await expect(page.getByText('No agent activity in this session matches these filters.')).toBeVisible();
-        await capture('session-activity-none-match');
-
-        await page.getByRole('button', { name: 'Clear search and filters' }).click();
-        await expect(page).toHaveURL(/\?tab=activity$/);
-        await expect(events).toHaveCount(3);
         await watch.navigate(async () => {
           await events.filter({ hasText: 'Port allocation reviewed' }).getByRole('link').click();
           await expect(page).toHaveURL(/\/sessions\/[^/?]+$/);
@@ -427,7 +417,7 @@ test.describe('Sessions', () => {
         await page.goto(new URL('/sessions', page.url()).href);
         await openSession(page, 'Checkout form validation messages rewritten');
         await tabs.getByRole('tab', { name: 'Agent activity' }).click();
-        await expect(page.getByText('No child sessions or continuations are listed here. Open a turn in Conversation to see its sub-agent tool calls.')).toBeVisible();
+        await expect(page.getByText('This session started no session and ran no sub-agent Myco recorded. Open a turn in Conversation to see its tool calls.')).toBeVisible();
         await capture('session-activity-empty');
         expectQuiet(watch);
       } finally {
@@ -437,7 +427,7 @@ test.describe('Sessions', () => {
   }
 
   for (const viewport of ['desktop', 'phone'] as const) {
-    test(`a session's lineage tab ${viewport}`, async ({ browser }) => {
+    test(`a session's family tab ${viewport}`, async ({ browser }) => {
       test.skip(!onFixture(), 'the sessions are the fixture’s');
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode: 'light', cookie: screensEnv('ownerCookie') });
       await page.route(/\/sessions\/[^/]+\/turns\/[^/?]+$/, async route => {
@@ -455,24 +445,27 @@ test.describe('Sessions', () => {
       try {
         await watch.navigate(() => openTable(page, viewport));
         await watch.navigate(() => openSession(page));
+        // Its lead was never captured here: the one marker, under the heading and in the facts, with no link.
+        await expect(page.locator('[data-started-by]')).toHaveText('Started by a session not in this Project');
+        await expect(page.locator('[data-started-by]').getByRole('link')).toHaveCount(0);
         const facts = (await openAbout(page)).locator('[data-facts]');
-        await expect(facts).toContainText('A session not captured here');
+        await expect(facts).toContainText('a session not in this Project');
         const tabs = page.getByRole('tablist', { name: 'What the session holds' });
         await facts.getByRole('link', { name: '3 sessions' }).click();
-        await expect(page).toHaveURL(/\?tab=lineage$/);
-        await expect(tabs.getByRole('tab', { name: 'Lineage' })).toHaveAttribute('aria-selected', 'true');
-        const lineage = page.getByRole('list', { name: 'Lineage' });
+        await expect(page).toHaveURL(/\?tab=family$/);
+        await expect(tabs.getByRole('tab', { name: 'Family' })).toHaveAttribute('aria-selected', 'true');
+        const lineage = page.getByRole('list', { name: 'Family' });
         await expect(lineage.getByRole('listitem')).toHaveCount(5);
         const current = lineage.locator('[aria-current="true"]');
         await expect(current).toContainText(OUTCOME_TITLE);
         await expect(current).toContainText('This session');
         await expect(current.getByRole('link')).toHaveCount(0);
-        await expect(lineage.getByText('A session not captured here', { exact: true })).toBeVisible();
+        await expect(lineage.getByText('A session not in this Project', { exact: true })).toBeVisible();
         await expect(lineage.getByRole('link')).toHaveText(['Port allocation reviewed', 'Ephemeral port test rewritten', 'Ephemeral port test finished']);
-        await expect(lineage.locator('li', { hasText: 'Ephemeral port test finished' }).last()).toContainText('Continues Ephemeral port test rewritten (compact continuation)');
+        await expect(lineage.locator('li', { hasText: 'Ephemeral port test finished' }).last()).toContainText('Started by it');
         const track = lineage.locator('[data-lane-track]').first();
         if (viewport === 'phone') await expect(track).toBeHidden(); else await expect(track).toBeVisible();
-        await capture('session-lineage');
+        await capture('session-family');
 
         await watch.navigate(async () => {
           await lineage.getByRole('link', { name: 'Port allocation reviewed' }).click();
@@ -484,9 +477,9 @@ test.describe('Sessions', () => {
 
         await page.goto(new URL('/sessions', page.url()).href);
         await openSession(page, 'Checkout form validation messages rewritten');
-        await tabs.getByRole('tab', { name: 'Lineage' }).click();
-        await expect(page.getByText('No parent or child sessions were recorded for this session.')).toBeVisible();
-        await capture('session-lineage-empty');
+        await tabs.getByRole('tab', { name: 'Family' }).click();
+        await expect(page.getByText('No session started this one, and none followed it.')).toBeVisible();
+        await capture('session-family-empty');
         expectQuiet(watch);
       } finally {
         await context.close();

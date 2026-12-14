@@ -1,5 +1,6 @@
 import { TURN_PAGES } from '../content/session-pages.js';
 import { TURN_COLLECTIONS } from '../content/session-turns.js';
+import { FAMILY_CHAIN_DEPTH, FAMILY_COLLECTION, FAMILY_PAGE_MAX } from '../read/family.js';
 import { OPTIONAL_TEXT_BOUNDS, MAX_SPORE_ID_CHARS, MAX_SPORE_TAG_CHARS, PROVENANCE_REF_MAX, COMMIT_REF_MIN_CHARS, COMMIT_REF_MAX_CHARS } from '../core/spore-input-contract.js';
 import { DEFAULT_SPORE_LIMIT, MAX_SPORE_CONTENT_BYTES, MAX_SPORE_LIMIT, SPORE_ORIGINS } from '../core/spores.js';
 import { MAX_MIN_SOURCES } from '../db/spores/origins.js';
@@ -342,7 +343,7 @@ const definitions: readonly ServedToolDefinition[] = [
   },
   {
     "name": "myco_sessions",
-    "description": `Read sessions and their conversations. list (default) returns {sessions,cursor}; pass cursor with the same filters for older pages. get requires id and returns metadata plus a paged turns list; get with id and prompt_id opens that turn's prompt, replies and tool summary through the shared conversation reader (at most ${TURN_PAGES} document pages). Grant keys read summaries only; prompt_id and collection require member authority. Turn locator repair answers turn_locator_building with retryable true. Continue a turn with collection and its matching cursors value; a collection answers {rows,cursor}. Lists take limit 1–${MAX_PAGE} (default 20). Example: {"op":"get","id":"session-id","prompt_id":"prompt-id"}.`,
+    "description": `Read sessions and their conversations. list (default) returns {sessions,cursor}; pass cursor with the same filters for older pages. get requires id and returns metadata plus a paged turns list; get with id and prompt_id opens that turn's prompt, replies and tool summary through the shared conversation reader (at most ${TURN_PAGES} document pages). get with id and collection "family" (no prompt_id) answers the session's family, the read its page shows: session, startedBy and continues (each a live session of this Project as {outside:false,sessionId}, or {outside:true} for one that is not, carrying nothing else), continued (the facts of the session it continues when it was also started by one, else null), chain (the sessions above it, nearest first, at most ${FAMILY_CHAIN_DEPTH}), chainEnd (root, outside, loop or depth), children (one page of the direct children of of, the session, one on its chain or the one it continues, by start; at most ${FAMILY_PAGE_MAX}), cursor (bound to this Project, session and of) and threads (sub-agents inside the session, never sessions). Summaries carry started_by and continues the same way. Launchers' telemetry reports decide no relation. Grant keys read summaries only, without family data; prompt_id and collection require member authority. Turn locator repair answers turn_locator_building with retryable true. Continue a turn with collection and its matching cursors value; a collection answers {rows,cursor}. Lists take limit 1–${MAX_PAGE} (default 20). Example: {"op":"get","id":"session-id","prompt_id":"prompt-id"}.`,
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -369,8 +370,9 @@ const definitions: readonly ServedToolDefinition[] = [
           "description": "Session id required for op: \"get\"."
         },
         "prompt_id": { "type": "string", "description": "For get: open this prompt in session id. Omit to list turns." },
-        "collection": { "type": "string", "enum": [...TURN_COLLECTIONS], "description": "For get with prompt_id: read a collection, passing its matching cursor from the turn or preceding collection page." },
-        "cursor": { "type": "string", "minLength": 1, "description": "For list: returned cursor, same filters. For get without prompt_id: turns.cursor. For get with prompt_id: requires collection and its matching cursor. Omit for the first page." },
+        "collection": { "type": "string", "enum": [...TURN_COLLECTIONS, FAMILY_COLLECTION], "description": "For get with prompt_id: read a turn collection, passing its matching cursor from the turn or preceding collection page. For get without prompt_id: family reads the session's family." },
+        "of": { "type": "string", "description": "For get with collection family: list the direct children of this session, the one read, one on its chain or the one it continues; default the session read." },
+        "cursor": { "type": "string", "minLength": 1, "description": "For list: returned cursor, same filters. For get without prompt_id: turns.cursor. For get with prompt_id: requires collection and its matching cursor. For collection family: the family's cursor, with the same id and of. Omit for the first page." },
         "plan": {
           "type": "string",
           "description": "Filter to the session linked to this plan id"

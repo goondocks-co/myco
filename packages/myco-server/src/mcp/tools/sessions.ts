@@ -21,6 +21,7 @@ import {
   type sessions_SessionRow as SessionRow,
 } from '../../read/catalog/sessions.js';
 import { failure, scopeOf, type ToolContext } from '../context.js';
+import { FAMILY_COLLECTION, FAMILY_REFUSALS, sessionFamily, type RelatedSession } from '../../read/family.js';
 import type { ToolInput } from '../validate.js';
 
 const DEFAULT_LIMIT = 20;
@@ -39,8 +40,9 @@ interface SessionSummary {
   prompt_count: number;
   turnCount: number;
   tool_count: number;
-  parent_session_id: string | null;
-  launch_parent_session_id: string | null;
+  /** The session that started this one and the one it continues, as the family projection answers them. */
+  started_by: RelatedSession | null;
+  continues: RelatedSession | null;
   /** What an untitled session's opening turn was when no person typed it; members only, as its turns are. */
   lead?: string | null;
 }
@@ -60,8 +62,8 @@ function summary(row: SessionRow, counts: { prompts: number; toolCalls: number; 
     prompt_count: counts.prompts,
     turnCount: counts.turns,
     tool_count: counts.toolCalls,
-    parent_session_id: row.parentSessionId,
-    launch_parent_session_id: row.launchParentSessionId,
+    started_by: row.startedBy,
+    continues: row.continues,
   };
 }
 
@@ -75,7 +77,7 @@ async function sessions(input: ToolInput, ctx: ToolContext): Promise<unknown> {
   if (ctx.principal.kind === 'grant' && (input.prompt_id !== undefined || input.collection !== undefined)) {
     const id = str(input.id);
     const next = id === undefined ? { op: 'list' } : { op: 'get', id };
-    return failure(`Not read: conversation turns; grant keys may read session summaries only. Next call: myco_sessions ${JSON.stringify(next)} without prompt_id or collection.`);
+    return failure(`Not read: conversation turns and session families; grant keys may read session summaries only. Next call: myco_sessions ${JSON.stringify(next)} without prompt_id or collection.`);
   }
 
   if (op === 'get') {
@@ -84,8 +86,14 @@ async function sessions(input: ToolInput, ctx: ToolContext): Promise<unknown> {
     const row = await getSession(db, scope, id, ctx.now, await sessionQuietBefore(ctx.env, ctx.now));
     if (row === null) return failure('Session not found');
     const promptId = str(input.prompt_id);
-    if (promptId === undefined && str(input.collection) !== undefined) return failure('collection requires prompt_id; call myco_sessions with op get and id to list its turns first.');
     const cursor = str(input.cursor);
+    if (promptId === undefined && str(input.collection) === FAMILY_COLLECTION) {
+      // The page's family route reads the same function with the same arguments.
+      const family = await sessionFamily(db, scope, id, { of: str(input.of), cursor, limit: typeof input.limit === 'number' ? input.limit : undefined,
+        quietBefore: await sessionQuietBefore(ctx.env, ctx.now) });
+      return typeof family === 'string' ? failure(FAMILY_REFUSALS[family]) : family;
+    }
+    if (promptId === undefined && str(input.collection) !== undefined) return failure('A turn collection requires prompt_id; call myco_sessions with op get and id to list its turns first, or collection family without prompt_id for its family.');
     if (promptId !== undefined) {
       const collection = str(input.collection);
       if (collection !== undefined) {

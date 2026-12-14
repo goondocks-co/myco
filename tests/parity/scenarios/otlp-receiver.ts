@@ -5,7 +5,7 @@ import { seedTelemetry } from '../upgrade-seed/telemetry.ts';
 
 /** The same administrator and OTLP contracts through both real front doors. */
 export const otlpReceiver: ParityScenario = {
-  name: 'OpenTelemetry: ingest-only key, immutable retry, standard lineage, revocation',
+  name: 'OpenTelemetry: ingest-only key, immutable retry, reports as detail, revocation',
   async run(target) {
     const lead = `otel-lead-${Date.now()}`,
       child = `otel-worker-${Date.now()}`;
@@ -28,19 +28,20 @@ export const otlpReceiver: ParityScenario = {
     expect((await post({ resourceSpans: false })).status).toBe(400);
     expect((await post({ resourceLogs: [] }, 'logs')).status).toBe(200);
     expect((await post({ resourceMetrics: [] }, 'metrics')).status).toBe(200);
-    const path = `/api/projects/${target.projectId}/sessions/${child}/lineage`;
+    const path = `/api/projects/${target.projectId}/sessions/${child}/family`;
     const turns = await owner<{
       rows: { promptId: string; origin: string }[];
     }>(target, turnListPath);
+    // A report never changes who spoke: the opening turn stays the person's.
     expect(turns.body.rows.find((row) => row.promptId === promptId)).toMatchObject({
-      origin: 'agent_dispatch',
+      origin: 'user',
     });
     const detail = await owner<{ prompt: { origin: string } }>(
       target,
       `${turnPath}/${promptId}`,
     );
     expect(detail.body.prompt).toMatchObject({
-      origin: 'agent_dispatch',
+      origin: 'user',
     });
     const listed = await owner<{ keys: { id: string; accepted: number; lastUsedAt: number | null }[] }>(
       target,
@@ -57,7 +58,7 @@ export const otlpReceiver: ParityScenario = {
       (await owner(target, `/api/telemetry/keys/${id}/revoke`, { method: 'POST', body: '{}' })).body,
     ).toEqual({ revoked: true });
     expect((await post({})).status).toBe(401);
-    expect((await owner<{ edges: unknown[] }>(target, path)).body.edges).toEqual([]);
+    expect((await owner(target, path)).body).toMatchObject({ startedBy: null, chain: [], chainEnd: 'root' });
     expect((await owner<{ rows: { origin: string }[] }>(target, turnListPath)).body.rows[0]!.origin).toBe('user');
     const launched = `otel-launched-${Date.now()}`;
     await event(target, launched, 'session.start', { agent: 'windsurf', launchParentSessionId: lead });

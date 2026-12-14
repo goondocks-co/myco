@@ -20,6 +20,17 @@ export function ReadUnavailable({ label, onRetry }: { label: string; onRetry: ()
   </div>;
 }
 
+/** Which part of a paged read failed while what it read before stays shown: its refresh, or its next page. */
+export type KeptReadFailure = 'refresh' | 'more';
+
+/** The line beside content kept through a failed refresh or a failed next page, with its retry. */
+export function ReadKept({ failed, label, onRetry }: { failed: KeptReadFailure; label: string; onRetry: () => void }) {
+  return <div role="alert" className="flex flex-wrap items-center gap-s2 t-small text-muted" data-read-kept={failed}>
+    <span>{failed === 'more' ? `Couldn’t read more of ${label}.` : `Couldn’t refresh ${label}; showing what was read before.`}</span>
+    <Button size="sm" variant="ghost" onClick={onRetry}>Retry</Button>
+  </div>;
+}
+
 /** A read's initial failure or retained data with a failed refresh, alongside its retry. */
 export function ReadState<T>({ data, pending, error, onRetry, label, children }: ReadStateProps<T>) {
   if (data === undefined) return pending

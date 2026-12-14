@@ -17,15 +17,15 @@ export async function seedTelemetry(target: RouteTarget, input: { lead: string; 
     expect(await response.json()).toEqual({});
   }
   const base = `/api/projects/${target.projectId}/sessions`;
-  const lineage = await untilPublished(target, async () => (await owner(target, `${base}/${input.child}/lineage`)).body,
-    family => family.edges.some((edge: { source?: string }) => edge.source === 'telemetry'));
-  expect(lineage.edges).toContainEqual(expect.objectContaining({ parentId: input.lead, childId: input.child, source: 'telemetry', keyLabel: 'parity sender', serviceName: 'dispatch-service' }));
-  expect((await owner(target, `${base}/${input.child}/invocations`)).body.rows)
-    .toEqual([expect.objectContaining({ agentName: 'worker', keyLabel: 'parity sender', matchedBy: 'exact' })]);
+  // A report is detail: it is listed as what the sender reported, and decides no relation.
+  const reported = await untilPublished(target, async () => (await owner(target, `${base}/${input.child}/invocations`)).body.rows,
+    (rows: unknown[]) => rows.length > 0);
+  expect(reported).toEqual([expect.objectContaining({ agentName: 'worker', keyLabel: 'parity sender', matchedBy: 'exact' })]);
+  expect((await owner(target, `${base}/${input.child}/family`)).body).toMatchObject({ startedBy: null, continues: null });
   if (input.capture !== undefined) {
     await event(target, input.capture.launched, 'session.start', { agent: 'windsurf', launchParentSessionId: input.lead }, input.at);
-    expect((await owner(target, `${base}/${input.capture.launched}/lineage`)).body.edges)
-      .toContainEqual(expect.objectContaining({ parentId: input.lead, childId: input.capture.launched, kind: 'launched' }));
+    expect((await owner(target, `${base}/${input.capture.launched}/family`)).body)
+      .toMatchObject({ startedBy: { outside: false, sessionId: input.lead }, chain: [expect.objectContaining({ relation: 'started_by', session: expect.objectContaining({ sessionId: input.lead }) })] });
     expect((await post(telemetryBatch([telemetrySpan(1, { trace: 2, conversation: input.capture.pending, at: input.at })]))).status).toBe(200);
     expect((await owner(target, '/api/wake', { method: 'POST', body: '{}' })).status).toBe(200);
     await event(target, input.capture.pending, 'session.start', { agent: 'codex', startedAt: input.at }, input.at);

@@ -239,7 +239,8 @@ test('erases session evidence and unlinks retained history in storage and portab
     });
     const expected = {
       git: 0, raw: 0,
-      parent: { parent_session_id: null, parent_reason: null, launch_parent_session_id: null },
+      // A surviving child keeps its own start fact; the family read never names the deleted session.
+      parent: { parent_session_id: S, parent_reason: 'resume', launch_parent_session_id: S },
       run: { session_ref: null, run_context: '{"execution":"direct"}', dispatch_spec: '{"params":{"mode":"owner"},"sessionDeleted":true}' },
       release: { source_session_id: null, evidence_json: '{"source":"session_start:commit:0"}' },
       title: { title_session: null }, memberships: countEvidence(e).memberships,
@@ -268,7 +269,6 @@ test('erases session evidence and unlinks retained history in storage and portab
         if (state !== 'before') {
           const exported = carried(text);
           expect(exported.some(({ t, r }) => t === 'knowledge_git_provenance' || (t === 'raw_resources' && r.kind !== 'blob') ||
-            (t === 'sessions' && r.session_id === 'child' && (r.parent_session_id || r.launch_parent_session_id)) ||
             (t === 'agent_runs' && (r.session_ref || JSON.parse(r.run_context ?? '{}').session_id || JSON.parse(r.dispatch_spec ?? '{}').params?.session_id)) ||
             (t === 'knowledge_release_state' && r.source_session_id)), state).toBe(false);
         }

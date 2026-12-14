@@ -14,7 +14,7 @@ import type { RelationalStore, ServerEnv } from './adapters.js';
 import type { ReadScope } from '../read/scope.js';
 import type { RunRow } from '../db/runs/lifecycle.js';
 import type { TaskInput } from './task-inputs.js';
-import { readSessionEdges } from '../db/activity/session-edges.js';
+import { newestRelatedSessions, type RelatedNewest } from '../read/family.js';
 import {
   readCuratedPlans, readOutcomeReporter, readPlanCandidates, readPlanHeld, readReportedOutcomes, stalePlanExists, writePlanDecision, type PlanCandidateRow,
 } from '../db/plans/resolution.js';
@@ -74,13 +74,20 @@ export const hasStalePlans = (db: RelationalStore, projectId: string, now: numbe
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+/** How each related session stands to the plan's session, in the words the curator reads. */
+const RELATED_WORDS: Readonly<Record<RelatedNewest['relation'], string>> = {
+  continues: 'continued by the plan’s session',
+  started: 'started by the plan’s session',
+  continued_by: 'continued the plan’s session',
+};
+
 /** One plan's evidence, each item with the id a decision cites it by. */
-function evidenceOf(plan: PlanCandidateRow, related: readonly { related: string | null; edge: string }[],
+function evidenceOf(plan: PlanCandidateRow, related: readonly RelatedNewest[],
   outcomes: readonly { session_id: string; kind: string; artifact_id: string; url: string }[]): Record<string, unknown>[] {
   const items: Record<string, unknown>[] = [];
   if (plan.progress_total !== null && plan.progress_total > 0) items.push({ id: 'progress', checked: plan.progress_done, total: plan.progress_total });
   items.push({ id: `session:${plan.session_id}`, relation: 'wrote the plan' });
-  for (const edge of related) if (edge.related !== null) items.push({ id: `session:${edge.related}`, relation: edge.edge === 'child' ? 'launched by the plan’s session' : edge.edge === 'continued_by' ? 'continued the plan’s session' : 'continued by the plan’s session' });
+  for (const edge of related) items.push({ id: `session:${edge.sessionId}`, relation: RELATED_WORDS[edge.relation] });
   for (const outcome of outcomes) items.push({ id: `${outcome.kind}:${outcome.artifact_id}`, url: outcome.url, session: outcome.session_id });
   return [...new Map(items.map((item) => [item.id as string, item])).values()];
 }
@@ -90,8 +97,9 @@ export async function buildPlanCurationInput(env: Pick<ServerEnv, 'db'>, project
   const { db } = env;
   const plans = await readPlanCandidates(db, projectId, now - PLAN_CURATION_STALE_MS, PLAN_CURATION_PLANS);
   if (plans.length === 0) return null;
-  const edges = await Promise.all(plans.map((plan) => readSessionEdges(db, { projectId, sessionId: plan.session_id, after: null, limit: PLAN_CURATION_RELATED_SESSIONS })));
-  const sessions = plans.map((plan, i) => [plan.session_id, ...edges[i]!.flatMap((edge) => (edge.related === null ? [] : [edge.related]))]);
+  // The newest related sessions: the latest work is what says whether a plan finished.
+  const edges = await Promise.all(plans.map((plan) => newestRelatedSessions(db, { projectId }, plan.session_id, PLAN_CURATION_RELATED_SESSIONS)));
+  const sessions = plans.map((plan, i) => [plan.session_id, ...edges[i]!.map((edge) => edge.sessionId)]);
   const outcomes = await readReportedOutcomes(db, projectId, plans.map((plan, i) => ({ sessions: sessions[i]!, since: plan.created_at })), PLAN_CURATION_OUTCOMES);
   const material = plans.map((plan, i) => ({
     plan_id: plan.plan_key, title: plan.title, status: plan.status, created: day(plan.created_at), last_edited: day(plan.updated_at), opening: plan.preview,

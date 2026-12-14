@@ -1,4 +1,6 @@
-const WITHHELD = new Set(['author', 'author_kind', 'authorKind', 'agent_id', 'agentId', 'member_id', 'memberId', 'member_label', 'memberLabel', 'ended_by_label', 'endedByLabel']);
+const WITHHELD = new Set(['author', 'author_kind', 'authorKind', 'agent_id', 'agentId', 'member_id', 'memberId', 'member_label', 'memberLabel', 'ended_by_label', 'endedByLabel',
+  // Family data: a grant reads session summaries without any related session.
+  'started_by', 'startedBy', 'continues']);
 const IDENTITY_FILTERS = ['agent_id', 'author', 'user'] as const;
 
 /** External responses omit identity columns at every nested projection and cross-link. */

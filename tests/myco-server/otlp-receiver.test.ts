@@ -21,7 +21,10 @@ import {
   TELEMETRY_SPANS_PER_TRACE,
   TELEMETRY_TEXT_BYTES,
 } from '@myco-server-worker/core/telemetry-policy.js';
-import { lineage_sessionLineage } from '@myco-server-worker/read/catalog/lineage.js';
+import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
+/** Where a session came from, as its family answers it. */
+const startedBy = async (db: Parameters<typeof sessionFamily>[0], projectId: string, sessionId: string) =>
+  ((await sessionFamily(db, { projectId }, sessionId, { quietBefore: null })) as SessionFamily).startedBy;
 import { uuid, publishFixture, memberPost } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ownerCookie, seedMemberRoleAccount, MEMBER_SUB } from './helpers/owner.js';
@@ -135,7 +138,7 @@ describe('OpenTelemetry receiver', () => {
     f.e.sqlite.close();
   });
 
-  it('keeps compact immutable spans, derives cross-Project lineage and invocation windows, and removes a revoked key’s assertions', async () => {
+  it('keeps compact immutable spans, lists a cross-Project report as detail with its invocation window, and removes a revoked key’s assertions', async () => {
     const f = await fixture();
     await f.start('lead');
     await f.start('worker /β', 'proj_2');
@@ -156,21 +159,10 @@ describe('OpenTelemetry receiver', () => {
       'must be discarded',
     );
     await reconcileTelemetry(f.e.db, NOW);
-    const lineage = await lineage_sessionLineage(f.e.db, { projectId: 'proj_2' }, 'worker /β', { all: true });
-    expect(lineage?.edges).toContainEqual(
-      expect.objectContaining({
-        parentId: 'lead',
-        childId: 'worker /β',
-        parentProjectId: 'proj_1',
-        source: 'telemetry',
-        serviceName: 'dispatch-service',
-      }),
-    );
-    // A launcher in another Project is never named, even to a viewer who may read that Project.
-    expect(lineage?.nodes.find((node) => node.sessionId === 'lead')).toMatchObject({ label: null, title: null });
-    const hidden = await lineage_sessionLineage(f.e.db, { projectId: 'proj_2' }, 'worker /β');
-    expect(JSON.stringify(hidden)).not.toContain('lead');
-    expect(hidden?.nodes.find((node) => !node.captured)?.label).toBeNull();
+    // A report decides no relation, and a launcher in another Project is never named.
+    const family = await sessionFamily(f.e.db, { projectId: 'proj_2' }, 'worker /β', { quietBefore: null });
+    expect(family).toMatchObject({ startedBy: null, chain: [] });
+    expect(JSON.stringify(family)).not.toContain('lead');
     const facts = await invocationsForSession(f.e.db, 'proj_2', 'worker /β');
     expect(facts.rows).toEqual([
       expect.objectContaining({ agentName: 'worker', startAt: NOW, endAt: NOW + 1000, matchedBy: 'exact' }),
@@ -192,7 +184,7 @@ describe('OpenTelemetry receiver', () => {
     expect(await (await f.owner(`/api/telemetry/keys/${f.id}/revoke`, {})).json()).toEqual({ revoked: true });
     expect((await f.send(body)).status).toBe(401);
     expect((await invocationsForSession(f.e.db, 'proj_2', 'worker /β')).rows).toEqual([]);
-    expect((await lineage_sessionLineage(f.e.db, { projectId: 'proj_2' }, 'worker /β'))?.edges).toEqual([]);
+    expect(await startedBy(f.e.db, 'proj_2', 'worker /β')).toBeNull();
     f.e.sqlite.close();
   });
 
@@ -227,9 +219,8 @@ describe('OpenTelemetry receiver', () => {
     await f.start('later', 'proj_1', { launchParentSessionId: 'captured-parent' });
     await reconcileTelemetry(f.e.db, NOW + 60_000);
     expect((await invocationsForSession(f.e.db, 'proj_1', 'later')).rows).toHaveLength(1);
-    expect((await lineage_sessionLineage(f.e.db, { projectId: 'proj_1' }, 'later'))?.edges).toEqual([
-      { parentId: 'captured-parent', childId: 'later', kind: 'launched', reason: null },
-    ]);
+    // The captured lead decides, and one never captured is the marker, naming nothing.
+    expect(await startedBy(f.e.db, 'proj_1', 'later')).toEqual({ outside: true });
     await pruneTelemetry(f.e.db, NOW + TELEMETRY_RETENTION_MS + 1, 500);
     expect((await invocationsForSession(f.e.db, 'proj_1', 'later')).rows).toEqual([]);
     f.e.sqlite.close();
@@ -255,17 +246,17 @@ describe('OpenTelemetry receiver', () => {
     await reconcileTelemetry(f.e.db, NOW + 1_000);
     expect((await invocationsForSession(f.e.db, 'proj_1', 'nearby')).rows).toEqual([]);
     const base = '/api/projects/proj_1/sessions/nearby';
-    const family = await (await f.owner(base + '/lineage')).json() as { edges: unknown[] };
+    const family = await (await f.owner(base + '/family')).json() as SessionFamily;
     const session = await (await f.owner(base)).json() as { personTurns: number };
     const turns = await (await f.owner(base + '/turns')).json() as { rows: { origin: string }[] };
     const detail = await (await f.owner(base + '/turns/' + promptId)).json() as { prompt: { origin: string } };
-    expect(family.edges).toEqual([]);
+    expect([family.startedBy, family.chain]).toEqual([null, []]);
     expect(session.personTurns).toBe(1);
     expect(turns.rows).toMatchObject([{ origin: 'user' }]);
     expect(detail.prompt.origin).toBe('user');
     f.e.sqlite.close();
   });
-  it('agrees on the opening speaker across the session page and myco_sessions until two parents are reported', async () => {
+  it('keeps the person as the opening speaker on the session page and in myco_sessions whatever launchers report', async () => {
     const f = await fixture();
     try {
       for (const id of ['lead', 'other-lead', 'worker']) await f.start(id);
@@ -273,23 +264,24 @@ describe('OpenTelemetry receiver', () => {
       await publishFixture(f.e, NOW);
       const issued = await issueMemberToken(f.e.db, { memberId: 'mem_machine_1', machineId: 'machine' }, NOW);
       const base = '/api/projects/proj_1/sessions/worker';
-      const read = async (parent: string | null, personTurns: number, origin: string) => {
-        expect(await (await f.owner(base)).json()).toMatchObject({ personTurns, session: { launchParentSessionId: parent } });
-        expect(await (await f.owner(base + '/turns?origins=user,agent_dispatch')).json()).toMatchObject({ rows: [{ origin }] });
+      const read = async () => {
+        expect(await (await f.owner(base)).json()).toMatchObject({ personTurns: 1, session: { startedBy: null } });
+        expect(await (await f.owner(base + '/turns?origins=user,agent_dispatch')).json()).toMatchObject({ rows: [{ origin: 'user' }] });
         const response = await f.server.handleRequest(memberPost(issued.token, { jsonrpc: '2.0', id: 1, method: 'tools/call',
           params: { name: 'myco_sessions', arguments: { project: 'proj_1', op: 'get', id: 'worker' } } }, '/mcp'), f.env);
         expect(await response.json()).toMatchObject({ result: { structuredContent: { result: {
-          launch_parent_session_id: parent, personTurns, turns: { rows: [{ origin }] },
+          started_by: null, personTurns: 1, turns: { rows: [{ origin: 'user' }] },
         } } } });
       };
+      await read();
       expect((await f.send(telemetryTrace('lead', 'worker'))).status).toBe(200);
       await reconcileTelemetry(f.e.db, NOW);
-      await read('lead', 0, 'agent_dispatch');
+      await read();
       const { key } = await (await f.owner('/api/telemetry/keys', { label: 'second sender' })).json() as { key: string };
       expect((await f.send(telemetryTrace('other-lead', 'worker'), '/v1/traces', { authorization: `Bearer ${key}` })).status).toBe(200);
       await reconcileTelemetry(f.e.db, NOW);
-      await read(null, 1, 'user');
-      expect(await (await f.owner(base + '/lineage')).json()).toMatchObject({ edges: [], reports: [{ parentId: 'lead' }, { parentId: 'other-lead' }] });
+      await read();
+      expect((await (await f.owner(base + '/invocations')).json() as { rows: unknown[] }).rows).toHaveLength(2);
     } finally { f.e.sqlite.close(); }
   });
   it('upgrades stored inferred facts away while retaining exact reports', async () => {
@@ -326,8 +318,6 @@ describe('OpenTelemetry receiver', () => {
     expect(projectChanges).toEqual([]);
     expect((await invocationsForSession(f.e.db, 'proj_1', 'exact-child')).rows).toMatchObject([{ matchedBy: 'exact' }]);
     expect((await invocationsForSession(f.e.db, 'proj_1', 'inferred-child')).rows).toEqual([]);
-    expect((await lineage_sessionLineage(f.e.db, { projectId: 'proj_1' }, 'inferred-child'))?.edges).toEqual([]);
-    expect((await lineage_sessionLineage(f.e.db, { projectId: 'proj_1' }, 'exact-child'))?.edges).toContainEqual(expect.objectContaining({ parentId: 'lead' }));
     f.e.sqlite.close();
   });
 
