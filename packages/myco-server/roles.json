@@ -1,0 +1,257 @@
+{
+  "roles": {
+    "composition": {
+      "files": [
+        "entry/**",
+        "index.ts",
+        "platform/**"
+      ],
+      "imports": [
+        "transport",
+        "use cases",
+        "projections",
+        "families",
+        "contracts and pure policy"
+      ]
+    },
+    "transport": {
+      "files": [
+        "api/**",
+        "auth/**",
+        "mcp/**",
+        "pipeline.ts",
+        "routes.ts"
+      ],
+      "imports": [
+        "use cases",
+        "projections",
+        "contracts and pure policy"
+      ],
+      "deferred": [
+        "families"
+      ]
+    },
+    "use cases": {
+      "files": [
+        "core/**",
+        "ingest/**"
+      ],
+      "imports": [
+        "projections",
+        "families",
+        "contracts and pure policy"
+      ],
+      "deferred": [
+        "transport"
+      ]
+    },
+    "projections": {
+      "files": [
+        "content/**",
+        "read/**"
+      ],
+      "imports": [
+        "families",
+        "contracts and pure policy"
+      ],
+      "deferred": [
+        "use cases"
+      ]
+    },
+    "families": {
+      "files": [
+        "auth/member-write-store.ts",
+        "auth/write-authority-store.ts",
+        "content/document-reader.ts",
+        "content/document-records.ts",
+        "content/document-writer.ts",
+        "content/session-pages.ts",
+        "db/**"
+      ],
+      "imports": [
+        "contracts and pure policy"
+      ],
+      "deferred": [
+        "use cases"
+      ]
+    },
+    "contracts and pure policy": {
+      "files": [
+        "auth/member-kind.ts",
+        "auth/member-write-refusal.ts",
+        "auth/owner/config.ts",
+        "auth/roles.ts",
+        "base64.ts",
+        "bytes.ts",
+        "constants.ts",
+        "content/document.ts",
+        "content/prompt-file-read.ts",
+        "content/tool-rollup.ts",
+        "content/transcript-diagnostic.ts",
+        "content/turn-myco-activity.ts",
+        "content/turn-source.ts",
+        "context.ts",
+        "core/adapters.ts",
+        "core/address.ts",
+        "core/blob-objects.ts",
+        "core/budget-policy.ts",
+        "core/completion/endpoint.ts",
+        "core/completion/provider.ts",
+        "core/content-budget.ts",
+        "core/context-timing.ts",
+        "core/cost/anthropic.ts",
+        "core/cost/breakdown.ts",
+        "core/cost/helpers.ts",
+        "core/cost/openai.ts",
+        "core/cost/openrouter.ts",
+        "core/cost/providers.ts",
+        "core/cost/resolver.ts",
+        "core/cost/types.ts",
+        "core/cost/worker.ts",
+        "core/declared.ts",
+        "core/embedding/policy.ts",
+        "core/embedding/provider-failure.ts",
+        "core/embedding/provider.ts",
+        "core/embedding/receipt-state.ts",
+        "core/embedding/task.ts",
+        "core/embedding/vectors.ts",
+        "core/execution-profile.ts",
+        "core/fleet-page.ts",
+        "core/github-refs.ts",
+        "core/jobs.ts",
+        "core/otlp.ts",
+        "core/ownership.ts",
+        "core/power.ts",
+        "core/provider-http.ts",
+        "core/reader-codes.ts",
+        "core/recovery-staging.ts",
+        "core/release-classify.ts",
+        "core/resume-command.ts",
+        "core/retired-format-release.ts",
+        "core/run-audit.ts",
+        "core/run-deadline.ts",
+        "core/run-material.ts",
+        "core/run-tool-contract.ts",
+        "core/runs.ts",
+        "core/search-presentation.ts",
+        "core/search-repair.ts",
+        "core/seeding-params.ts",
+        "core/serial-gate.ts",
+        "core/session-instructions.ts",
+        "core/settled.ts",
+        "core/stored-object.ts",
+        "core/task-catalogue.ts",
+        "core/telemetry-policy.ts",
+        "core/titling-params.ts",
+        "core/tool-catalogue.ts",
+        "core/tool-input.ts",
+        "core/turn-card-prompt.ts",
+        "core/turn-source.ts",
+        "core/wake-policy.ts",
+        "core/worker-lease.ts",
+        "db/project-id.ts",
+        "db/schema-vNEXT-attention.ts",
+        "db/schema-vNEXT-curation-answer.ts",
+        "db/schema-vNEXT-curation-undo.ts",
+        "db/schema-vNEXT-event-refs-session-index-retirement.ts",
+        "db/schema-vNEXT-github-app-projects.ts",
+        "db/schema-vNEXT-instruction-turn-index.ts",
+        "db/schema-vNEXT-machine-live-index-retirement.ts",
+        "db/schema-vNEXT-note-origin.ts",
+        "db/schema-vNEXT-project-remote-names.ts",
+        "db/schema-vNEXT-release-work-generation.ts",
+        "db/schema-vNEXT-remote-binders.ts",
+        "db/schema-vNEXT-repository-disconnects.ts",
+        "db/schema-vNEXT-retire-worker-contact-phase.ts",
+        "db/schema-vNEXT-retire-worker-tables.ts",
+        "db/schema-vNEXT-run-interruptions.ts",
+        "db/schema-vNEXT-runner-machine.ts",
+        "db/schema-vNEXT-runner-payer.ts",
+        "db/schema-vNEXT-runner-secret-health.ts",
+        "db/schema-vNEXT-session-activity.ts",
+        "db/schema-vNEXT-session-content.ts",
+        "db/schema-vNEXT-session-current.ts",
+        "db/schema-vNEXT-session-deletion-reach.ts",
+        "db/schema-vNEXT-session-packs.ts",
+        "db/schema-vNEXT-set-aside.ts",
+        "db/schema-vNEXT-settled-session-content.ts",
+        "db/schema-vNEXT-setup-completion.ts",
+        "db/schema-vNEXT-spend-expiry.ts",
+        "db/schema-vNEXT-telemetry-exact.ts",
+        "db/schema-vNEXT-telemetry.ts",
+        "db/schema-vNEXT-turn-lead.ts",
+        "db/schema-vNEXT-turn-order.ts",
+        "db/schema-vNEXT-unused-index-retirement.ts",
+        "db/schema-vNEXT-work-history.ts",
+        "db/sql-statements.ts",
+        "evals/**",
+        "hash.ts",
+        "ingest/body.ts",
+        "ingest/envelope.ts",
+        "ingest/kinds.ts",
+        "ingest/tool-outcome.ts",
+        "mcp/run-allowlist.ts",
+        "read/extraction-origins.ts",
+        "read/project-cursor.ts",
+        "read/scope.ts",
+        "read/turn-lead.ts",
+        "telemetry.ts"
+      ],
+      "imports": []
+    }
+  },
+  "rings": [
+    [
+      "api/access.ts",
+      "pipeline.ts",
+      "routes.ts"
+    ],
+    [
+      "core/archive-bundle.ts",
+      "core/event-content.ts"
+    ],
+    [
+      "core/direct-titling.ts",
+      "core/titling.ts"
+    ],
+    [
+      "core/injection.ts",
+      "core/spore-line.ts",
+      "read/catalog/embedding.ts"
+    ],
+    [
+      "core/jobs-run.ts",
+      "core/tick.ts",
+      "ingest/publish.ts"
+    ],
+    [
+      "core/raw-archive.ts",
+      "ingest/retention.ts"
+    ],
+    [
+      "platform/cloudflare/deployment-clock.ts",
+      "platform/cloudflare/env.ts"
+    ],
+    [
+      "mcp/context.ts",
+      "mcp/registry.ts",
+      "mcp/run-surface.ts",
+      "mcp/tools/agent.ts",
+      "mcp/tools/cortex.ts",
+      "mcp/tools/outcomes.ts",
+      "mcp/tools/plans.ts",
+      "mcp/tools/run-cards.ts",
+      "mcp/tools/run-curation.ts",
+      "mcp/tools/run-learning.ts",
+      "mcp/tools/run-map.ts",
+      "mcp/tools/run-plans.ts",
+      "mcp/tools/run-sessions.ts",
+      "mcp/tools/run-spores.ts",
+      "mcp/tools/run.ts",
+      "mcp/tools/search.ts",
+      "mcp/tools/sessions.ts",
+      "mcp/tools/skills.ts",
+      "mcp/tools/spores.ts"
+    ]
+  ]
+}

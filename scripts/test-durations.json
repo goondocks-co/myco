@@ -331,6 +331,7 @@
     "tests/meta/setup-no-real-services.test.ts": 127499,
     "tests/meta/shared-subpath-declarations.test.ts": 426,
     "tests/meta/sign-executable.test.ts": 120,
+    "tests/meta/source-roles.test.ts": 736,
     "tests/meta/source-test-placement.test.ts": 1888,
     "tests/meta/statement-prepare.test.ts": 11228,
     "tests/meta/table-declarations.test.ts": 9090,

@@ -1,0 +1,147 @@
+[
+  {
+    "file": "packages/myco-server/src/db/identity/setup.ts",
+    "rule": "families -> contracts and pure policy (ServerEnv)",
+    "reason": "Setup assembles progress from several environment services."
+  },
+  {
+    "file": "packages/myco-server/src/db/runs/fleet.ts",
+    "rule": "families -> contracts and pure policy (ServerEnv)",
+    "reason": "Fleet assembles runner availability and credentials with the environment."
+  },
+  {
+    "file": "packages/myco-server/src/db/embeddings/work.ts",
+    "rule": "families -> projections (type)",
+    "reason": "Embedding reconciliation shares the source row with semantic reads."
+  },
+  {
+    "file": "packages/myco-server/src/db/identity/link.ts",
+    "rule": "families -> transport (type)",
+    "reason": "Link redemption uses the dashboard member and refusal union declared with identity linking."
+  },
+  {
+    "file": "packages/myco-server/src/db/runs/claim.ts",
+    "rule": "families -> transport (value)",
+    "reason": "Claim maps the guarded write refusal to the runner credential error at the transaction boundary."
+  },
+  {
+    "file": "packages/myco-server/src/content/transcript-diagnostic.ts",
+    "rule": "contracts and pure policy -> use cases (type)",
+    "reason": "Transcript diagnostics report the publication refusal union from admission."
+  },
+  {
+    "file": "packages/myco-server/src/core/adapters.ts",
+    "rule": "contracts and pure policy -> use cases (type)",
+    "reason": "The environment exposes ports whose interfaces live beside their implementations."
+  },
+  {
+    "file": "packages/myco-server/src/core/recovery-staging.ts",
+    "rule": "contracts and pure policy -> use cases (type)",
+    "reason": "Staging manifests carry the omission union of the recovery inventory."
+  },
+  {
+    "file": "packages/myco-server/src/core/runs.ts",
+    "rule": "contracts and pure policy -> use cases (type)",
+    "reason": "Run contracts include admitted capabilities and dispatch limits."
+  },
+  {
+    "file": "packages/myco-server/src/context.ts",
+    "rule": "contracts and pure policy -> transport (type)",
+    "reason": "Request contexts carry principal types declared by the authenticators."
+  },
+  {
+    "file": "packages/myco-server/src/context.ts",
+    "rule": "contracts and pure policy -> families (type)",
+    "reason": "Run context carries the held lease row."
+  },
+  {
+    "file": "packages/myco-server/src/core/run-deadline.ts",
+    "rule": "contracts and pure policy -> families (type)",
+    "reason": "Deadline policy takes fields of the lifecycle row."
+  },
+  {
+    "file": "packages/myco-server/src/core/runs.ts",
+    "rule": "contracts and pure policy -> families (type)",
+    "reason": "Run contracts refer to bound statements, claim budgets and member write actors."
+  },
+  {
+    "file": "packages/myco/src/hooks/entry.ts",
+    "rule": "hook adapters -> CLI adapters (value)",
+    "reason": "The hook entry shares process launch and runtime pin selection with the command dispatcher."
+  },
+  {
+    "file": "packages/myco/src/mcp/stdio-bridge.ts",
+    "rule": "member policies and delivery -> CLI adapters (value)",
+    "reason": "The bridge reads project selection flags from the CLI parser."
+  },
+  {
+    "file": "packages/myco/src/member/automatic-update-state.ts",
+    "rule": "member policies and delivery -> operations (type)",
+    "reason": "Update state records the guarded installer outcome."
+  },
+  {
+    "file": "packages/myco/src/member/diagnostics.ts",
+    "rule": "member policies and delivery -> operations (type)",
+    "reason": "Diagnostics display the installer report."
+  },
+  {
+    "file": "packages/myco/src/symbionts/registry.ts",
+    "rule": "member policies and delivery -> operations (value)",
+    "reason": "The capture registry loads harness adapters that also own installation."
+  },
+  {
+    "file": "packages/myco/src/setup/observe.ts",
+    "rule": "operations -> CLI adapters (value)",
+    "reason": "Setup gathers machine observations through command helpers."
+  },
+  {
+    "file": "packages/myco/src/setup/observe.ts",
+    "rule": "operations -> CLI adapters (type)",
+    "reason": "Setup observations include the worker service contract."
+  },
+  {
+    "file": "packages/myco/src/setup/steps.ts",
+    "rule": "operations -> CLI adapters (value)",
+    "reason": "Setup dispatches login, cutover and runner registration commands."
+  },
+  {
+    "file": "packages/myco/src/setup/steps.ts",
+    "rule": "operations -> CLI adapters (type)",
+    "reason": "Sign-in steps carry the login command capture type."
+  },
+  {
+    "file": "packages/myco/src/symbionts/installer.ts",
+    "rule": "operations -> CLI adapters (value)",
+    "reason": "Installation builds client arguments with the command parser flags."
+  },
+  {
+    "file": "packages/myco/src/symbionts/member-hooks.ts",
+    "rule": "operations -> CLI adapters (value)",
+    "reason": "Hook installation shares the command flag vocabulary."
+  },
+  {
+    "file": "packages/myco/src/symbionts/logout-runtime.ts",
+    "rule": "operations -> CLI adapters (value)",
+    "reason": "Logout checks worker service state through the command module."
+  },
+  {
+    "file": "packages/myco/src/cli/doctor-capture.ts",
+    "rule": "CLI adapters -> contracts and pure policy (value)",
+    "reason": "Capture diagnostics use the default idle interval for titling."
+  },
+  {
+    "file": "packages/myco/src/cli/operator-telemetry.ts",
+    "rule": "CLI adapters -> contracts and pure policy (value)",
+    "reason": "Operator commands suppress server telemetry during local work."
+  },
+  {
+    "file": "packages/myco/src/cli/server.ts",
+    "rule": "CLI adapters -> composition (value)",
+    "reason": "The server command starts the native front door."
+  },
+  {
+    "file": "packages/myco/src/runner/loop.ts",
+    "rule": "runner -> contracts and pure policy (value)",
+    "reason": "The runner checks the server schema version."
+  }
+]

@@ -1,0 +1,10 @@
+{
+  "roles": {
+    "shared": {
+      "files": [
+        "**"
+      ],
+      "imports": []
+    }
+  }
+}

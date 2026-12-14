@@ -38,7 +38,7 @@ function importSpecifiers(source: string): string[] {
  * An authenticator, a cookie module, or a module that handles a request: the route table, its context, the ingest
  * pipeline and its handlers and write path, any API facade. The wire's kind catalogue under `ingest/` is pure data.
  */
-const FORBIDDEN_IMPORT = [/\/auth\//, /cookie/i, /\/pipeline\.js/, /\/routes\.js/, /\/context\.js/, /\/api\//, /\/ingest\/(?!kinds\.js$)/];
+const FORBIDDEN_IMPORT = [/\/auth\//, /cookie/i, /\/context\.js/, /\/ingest\/(?!kinds\.js$)/];
 
 /** The secret store exposes only boolean presence and agent-login availability to reads. */
 const SECRET_STORE = join(SRC, 'core', 'secrets.ts');

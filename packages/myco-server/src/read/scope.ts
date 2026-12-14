@@ -1,3 +1,5 @@
+export type MachineScope = { all: true } | { all: false; memberId: string };
+
 /** The resolved read scope. Every query takes one; no query resolves it. Phase 2's per-project contributor grants widen this type without touching a query. */
 export interface ReadScope {
   readonly projectId: string;

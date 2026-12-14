@@ -2,6 +2,19 @@
 
 `AGENTS.md` is canonical. This reference holds database and validation details for the changes named below.
 
+## Source roles
+
+The [server](../../packages/myco-server/roles.json), [dashboard](../../packages/myco-server/ui/roles.json),
+[member](../../packages/myco/roles.json) and [shared](../../packages/myco-shared/roles.json) role files govern imports.
+Match paths relative to `src/`. An exact file wins over the longest recursive `/**` prefix. Add a pattern only
+when the new file needs one. Keep a single winner. List a core module as policy only if its runtime imports
+stay within policy and shared code all the way down.
+
+Each role can import itself, shared code and its `imports`. The `types` list permits erased imports only.
+Pairs in `deferred` still need work. Fix violations at their source. For an unavoidable exception, copy the
+file and rule from the diagnostic into [the exception list](../../scripts/role-exceptions.json) with a sentence
+explaining the dependency. Remove it when the dependency goes. Run `npm test -- tests/meta/source-roles.test.ts`.
+
 ## Database operations
 
 The SQL and change-count boundary is enforced by `tests/meta/db-layer.test.ts`: use the kernel's
