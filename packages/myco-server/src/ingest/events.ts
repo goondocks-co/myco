@@ -1,3 +1,5 @@
+import { planSections } from '../core/search-sections.js';
+import { sectionWrites } from '../db/search/sections.js';
 import { uuidv5 } from '../hash.js';
 import { canonicalRecordId } from '@goondocks/myco-shared/record-identity';
 import { resolveToolDeliveries } from '../db/capture/tool-delivery-links.js';
@@ -285,6 +287,9 @@ export async function planEventWrite(
     : [startTurnFromEvent({ projectId: ctx.projectId, sessionId: e.sessionId, machineId: ctx.machineId, at: startedAt, eventId: e.eventId, nonce: write.nonce })];
   const incidental = [
     ...(plan.incidental ?? []),
+    ...(e.kind === 'plan' && typeof p.content === 'string' ? sectionWrites({
+      project: ctx.projectId, plan: p.planKey as string, event: e.eventId, hash: contentHash,
+    }, await planSections(p.planKey as string, typeof p.title === 'string' ? p.title : null, p.content)) : []),
     ...turnEnd,
     ...turnStart,
     ...await deliveryStatements(write, e, p),

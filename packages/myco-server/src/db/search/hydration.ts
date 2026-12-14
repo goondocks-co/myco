@@ -31,6 +31,8 @@ export interface TextRead { chars: number; word: string | null }
 /** A document read back with its record. A chunk names the plan it reads back for. */
 export interface HydratedDocument {
   doc_id: number;
+  section_key?: string;
+  section_heading?: string;
   kind: 'session' | 'plan' | 'spore' | 'card' | 'chunk';
   project_id: string;
   id: string;
@@ -99,6 +101,13 @@ const HYDRATE = [
           GROUP BY e.new_spore_id ORDER BY MAX(e.created_at) DESC,MAX(e.id) DESC LIMIT ${SPORE_SUCCESSOR_LIMIT})) AS successor_id, ${NO_TURN}
     FROM ${IDS} CROSS JOIN spores s ON s.project_id = d.project_id AND s.id = d.source_key ${sessionOf('s.session_id')}
     WHERE d.kind = 'spore' AND ${currentStatus('spore', 's.status')} AND ${admitted({ agent: 'se.agent', branch: 'se.branch', status: 's.status', session: 's.session_id', created: 's.created_at', liveSession: null })}` }),
+  read<Slots, HydratedDocument>({ name: 'searchHydration.sections', sql:
+    `SELECT d.doc_id, 'plan' AS kind, d.project_id, p.plan_key AS id, json_array(p.project_id, p.plan_key) AS plan, d.headline AS title, d.section_key, d.section_heading, NULL AS line, ${textOf('d.body')},
+      p.status, NULL AS observation_type, p.session_id, p.prompt_id, p.created_at, se.agent, p.created_at AS learned_at, p.superseded_by AS successor_id, ${NO_TURN}
+    FROM ${IDS} CROSS JOIN plans p ON p.project_id = d.project_id AND p.plan_key = d.section_plan ${sessionOf('p.session_id')}
+    CROSS JOIN search_documents h ON h.project_id=d.project_id AND h.kind='plan' AND h.source_key=p.plan_key
+    WHERE d.kind='chunk' AND h.section_state=1 AND p.status IN ('active','in_progress')
+      AND (p.blob_key IS NULL OR EXISTS (SELECT 1 FROM search_blob_refs r WHERE r.project_id=p.project_id AND r.plan_key=p.plan_key AND r.blob_key=p.blob_key)) AND ${currentStatus('plan', 'p.status')} AND ${admitted({ agent: 'se.agent', branch: 'se.branch', status: 'p.status', session: 'p.session_id', created: 'p.created_at', liveSession: 'p.session_id' })}` }),
   read<Slots, HydratedDocument>({ name: 'searchHydration.plans', sql:
     `SELECT d.doc_id, 'plan' AS kind, d.project_id, p.plan_key AS id, json_array(p.project_id, p.plan_key) AS plan, p.title, ${PLAN_LINE}, ${textOf('p.content')},
       p.status, NULL AS observation_type, p.session_id, p.prompt_id, p.created_at, se.agent, p.created_at AS learned_at, p.superseded_by AS successor_id, ${NO_TURN}

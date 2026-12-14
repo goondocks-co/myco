@@ -32,22 +32,23 @@ export async function readWindows(db: RelationalStore, windows: readonly WindowR
   };
 }
 
-const docPlans = read<[ids: string], { doc_id: number; plan: string }>({ name: 'searchDocuments.docPlans',
-  sql: `SELECT d.doc_id, json_array(d.project_id, d.source_key) AS plan FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value WHERE d.kind = 'plan'
+const docPlans = read<[ids: string, sections: number], { doc_id: number; plan: string }>({ name: 'searchDocuments.docPlans',
+  sql: `SELECT d.doc_id, json_array(d.project_id, d.source_key) AS plan FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value WHERE d.kind = 'plan' AND (?2=0 OR d.section_state IS NOT 1)
     UNION ALL SELECT d.doc_id, json_array(r.project_id, r.plan_key) AS plan FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value
-      CROSS JOIN search_blob_refs r ON r.project_id = d.project_id AND r.blob_key = d.blob_key WHERE d.kind = 'chunk'` });
+      CROSS JOIN search_blob_refs r ON r.project_id = d.project_id AND r.blob_key = d.blob_key WHERE d.kind = 'chunk'
+      AND (?2=0 OR NOT EXISTS (SELECT 1 FROM search_documents h WHERE h.project_id=r.project_id AND h.kind='plan' AND h.source_key=r.plan_key AND h.section_state=1))` });
 
 /** The plans each plan or chunk document of `ids` belongs to: a chunk belongs to every plan whose proved body it is part of. */
-export async function plansOfDocuments(db: RelationalStore, ids: readonly number[]): Promise<Map<number, string[]>> {
+export async function plansOfDocuments(db: RelationalStore, ids: readonly number[], sections = false): Promise<Map<number, string[]>> {
   const plans = new Map<number, string[]>();
   if (ids.length === 0) return plans;
-  const [rows] = await readSet(db, docPlans.bind(JSON.stringify(ids)));
+  const [rows] = await readSet(db, docPlans.bind(JSON.stringify(ids), sections ? 1 : 0));
   for (const row of rows) plans.set(Number(row.doc_id), [...(plans.get(Number(row.doc_id)) ?? []), JSON.stringify(JSON.parse(row.plan))]);
   return plans;
 }
 
 const ordering = read<[ids: string], { doc_id: number; record_at: number; kind: string; source_key: string }>({ name: 'searchDocuments.ordering',
-  sql: 'SELECT d.doc_id, d.record_at, d.kind, d.source_key FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value' });
+  sql: `SELECT d.doc_id, d.record_at, CASE WHEN d.section_plan IS NULL THEN d.kind ELSE 'section' END AS kind, COALESCE(d.section_key,d.source_key) AS source_key FROM json_each(?1) j CROSS JOIN search_documents d ON d.doc_id = j.value` });
 
 /** Each document's record instant and identity, which order documents of equal score: newest first, then by identity. */
 export async function documentOrdering(db: RelationalStore, ids: readonly number[]): Promise<Map<number, { at: number; key: string; kind: string }>> {
@@ -88,4 +89,24 @@ const namedProjects = read<[ids: string], { project_id: string }>({ name: 'searc
 export async function reachProjects(db: RelationalStore, named: readonly string[] | null): Promise<string[]> {
   const [rows] = await readSet(db, named === null ? visibleProjects.bind() : namedProjects.bind(JSON.stringify(named)));
   return rows.map((row) => row.project_id);
+}
+
+const semantic = read<[project: string, model: string, vectorIds: string, sections: number], { vector: string; doc_id: number }>({
+  name: 'searchDocuments.semantic',
+  sql: `SELECT r.id AS vector,d.doc_id FROM json_each(?3) j
+    CROSS JOIN embedding_receipts r ON r.project_id=?1 AND r.model_key=?2 AND r.id=j.value AND r.ready=1
+    CROSS JOIN embedding_versions v ON v.project_id=r.project_id AND v.type=r.type AND v.record_id=r.record_id AND v.revision=r.revision
+    CROSS JOIN search_documents d ON d.project_id=r.project_id AND d.kind=CASE r.type WHEN 'section' THEN 'chunk' ELSE r.type END
+      AND d.source_key=r.record_id
+    WHERE (r.type<>'section' OR d.section_plan IS NOT NULL)
+      AND (r.type<>'plan' OR ((?4=0 OR d.section_state IS NOT 1) AND EXISTS (
+        SELECT 1 FROM plans p WHERE p.project_id=d.project_id AND p.plan_key=d.source_key AND (p.content IS NOT NULL OR EXISTS (
+          SELECT 1 FROM search_blob_refs b WHERE b.project_id=p.project_id AND b.plan_key=p.plan_key AND b.blob_key=p.blob_key)))))`,
+});
+
+/** Current receipts enter the same document admission and presentation as word matches. */
+export async function semanticDocuments(db: RelationalStore, project: string, model: string, vectorIds: string[], sections: boolean) {
+  if (!vectorIds.length) return new Map<string, number>();
+  const [rows] = await readSet(db, semantic.bind(project, model, JSON.stringify(vectorIds), sections ? 1 : 0));
+  return new Map(rows.map(row => [row.vector, Number(row.doc_id)]));
 }

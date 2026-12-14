@@ -51,7 +51,22 @@ export const CURRENT_EMBEDDING_SOURCES: readonly Source[] = V86_EMBEDDING_SOURCE
   ? { ...source, prompt: 'NULL' }
   : source);
 
+export const SECTION_SOURCE: Source = {
+  table: 'search_documents', type: 'section', id: 'source_key', columns: 'headline, body',
+  title: 'headline', text: "headline || char(10) || body", blob: 'NULL', status: "''",
+  session: 'session_id', prompt: 'NULL', created: 'record_at', observation: "''", eligible: "kind='chunk' AND source_key=section_key",
+};
+
+const VECTOR_SOURCES = [...CURRENT_EMBEDDING_SOURCES, SECTION_SOURCE];
+
 /** A version's source is eligible, read through the source table's identity index. */
-export const eligibleEmbeddingSource = (row: string): string => `(${CURRENT_EMBEDDING_SOURCES.map((source) =>
+export const eligibleEmbeddingSource = (row: string, sources: readonly Source[] = VECTOR_SOURCES): string => `(${sources.map((source) =>
   `(${row}.type = '${source.type}' AND EXISTS (SELECT 1 FROM ${source.table}
     WHERE project_id = ${row}.project_id AND ${source.id} = ${row}.record_id AND (${source.eligible})))`).join(' OR ')})`;
+
+/** Eligibility frozen into the record-only due and retirement steps. */
+export const recordEligibility = (row: string) => eligibleEmbeddingSource(row, CURRENT_EMBEDDING_SOURCES);
+
+/** Title of a passed-over source for Health and model switching. */
+export const vectorSourceTitle = (row: string) => `CASE ${row}.type ${VECTOR_SOURCES.map(s =>
+  `WHEN '${s.type}' THEN (SELECT ${s.title} FROM ${s.table} WHERE project_id=${row}.project_id AND ${s.id}=${row}.record_id${s === SECTION_SOURCE ? " AND kind='chunk'" : ''})`).join(' ')} END`;

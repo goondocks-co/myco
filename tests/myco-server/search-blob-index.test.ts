@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { reconcileSearchIndex, SEARCH_CHUNK_BYTES, SEARCH_CHUNKS_PER_PASS, SEARCH_CLAIM_LEASE_MS, SEARCH_RETIRE_PER_PASS } from '@myco-server-worker/core/search-index.js';
+import { reconcileEmbedding } from '@myco-server-worker/core/embedding/reconcile.js';
+import { sqliteVectorStore } from '@myco-server-worker/platform/bun/vectors.js';
 import { searchDeployment } from '@myco-server-worker/core/search.js';
 import { claimSearchBlob, dueSearchBlob, pendingSearchBlobs, searchBacklog, searchBlobsDue } from '@myco-server-worker/db/search/blob-index.js';
 import { blobObjectKeySql } from '@myco-server-worker/core/blob-objects.js';
@@ -16,6 +18,28 @@ const found = async (f: SearchFixture, query: string) => (await f.search(query, 
 const body = (chunks: number, start: string, end: string, filler = 'filler ') => `${start} ${filler.repeat(Math.ceil(chunks * SEARCH_CHUNK_BYTES / new TextEncoder().encode(filler).length))} ${end}`;
 
 describe('indexing a plan body stored apart', () => {
+  it('passes over a lost body, keeps the plan searchable and continues with the next plan', async () => {
+    const f = fixture();
+    const key = await f.blob('lost', '## Retry\nKeep pending batches');
+    f.spilledPlan('a', 'lost', { over: { title: 'Reconnect' } });
+    await reconcileSearchIndex(f.db, f.bucket, Date.now());
+    await f.bucket.delete(key);
+    f.plan('b', '## Recovery\nDrain the queue');
+    await f.index();
+    expect(await found(f, 'Reconnect')).toEqual(['plan:a']);
+    expect((await f.search('Recovery')).hits[0]?.section?.heading).toBe('Recovery');
+    const context = { db: f.db, blobs: f.bucket, vectors: sqliteVectorStore(f.sqlite), provider: { modelKey: 'fixture', embed: async () => [1, 0] } };
+    expect(await reconcileEmbedding(context, 'search-a', Date.now())).toMatchObject({ phase: 'passed-over' });
+  });
+
+  it('finds parent and final headings even when neither has body text', async () => {
+    const f = fixture();
+    f.plan('launch', '## Rollback amberqueue\n### Steps\nPause processing\n## Retire bluefinch');
+    await f.index();
+    expect((await f.search('amberqueue')).hits[0]?.section?.heading).toBe('Rollback amberqueue');
+    expect((await f.search('bluefinch')).hits[0]?.section?.heading).toBe('Retire bluefinch');
+  });
+
   it('reads a body of several passes whole, with four-byte characters across every chunk end, and finds a phrase across a chunk end', async () => {
     const f = fixture();
     const text = body(SEARCH_CHUNKS_PER_PASS * 2 + 3, 'firstneedle', 'lastneedle', 'a😀 ');

@@ -1,7 +1,9 @@
+import { indexPlanSections } from '../search-index.js';
 import { embeddingProviderReady, recordEmbeddingProviderFailure, clearEmbeddingProviderHold } from './provider-state.js';
 import {
   claimReceiptDeletion,
   embeddingSource,
+  indexedPlan,
   journalSourceAttempt,
   nextDueSource,
   nextWriteType,
@@ -75,8 +77,10 @@ async function sourceText(blobs: BlobStore, source: EmbeddingSource & { object_k
   return text.slice(0, EMBEDDING_TEXT_CHARS);
 }
 
-const metadataOf = (s: EmbeddingSource): VectorMetadata => ({ type: s.type, record_id: s.record_id, revision: s.revision,
-  status: s.status, session_id: s.session_id, created_at: s.created_at, observation_type: s.observation_type,
+/** Current ranked search selects plan status in the vector store. Prompt recall and all-status history select by type. */
+const SECTIONED = 'sectioned';
+const metadataOf = (s: EmbeddingSource & { split?: number }): VectorMetadata => ({ type: s.type, record_id: s.record_id, revision: s.revision,
+  status: s.split ? SECTIONED : s.status, session_id: s.session_id, created_at: s.created_at, observation_type: s.observation_type,
   release_state: s.release_state, release_confidence: s.release_confidence });
 
 /** Every model whose vectors a step keeps. */
@@ -155,6 +159,7 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
     const type = VECTOR_TYPES[index];
     const selected = await nextDueSource(db, projectId, provider.modelKey, type!, now);
     if (selected === null) continue;
+    if (type === 'plan') await indexPlanSections(db, blobs, { project: projectId, plan: selected.record_id });
     const stale = selected.stale;
     const source = await embeddingSource(db, projectId, type!, selected.record_id, selected.revision);
     if (source === null) continue;
@@ -163,6 +168,16 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
       (index + 1) % VECTOR_TYPES.length);
     const phase = provider === context.building ? 'switch' : stale ? 'stale' : 'missing';
     const passOver = (modelKey: string, reason: string) => passOverSource(db, attempt, modelKey, reason).then((): EmbeddingStep => ({ phase: 'passed-over', processed: 1 }));
+    if (source.parent) {
+      const plan = await indexedPlan(db, projectId, provider.modelKey, source.parent, now);
+      if (plan) {
+        const [held] = await vectors.get(scope, [plan.id]);
+        if (held && held.metadata.status !== SECTIONED && await rejournalSourceAttempt(db, plan, RECEIPT.ready)) {
+          const updated = { ...held, metadata: { ...held.metadata, status: SECTIONED } };
+          await bounded(vectors.upsert(scope, [updated]).then(() => settleSourceWrite(db, plan)), limit, 'plan metadata write');
+        }
+      }
+    }
     let text: string;
     try { text = await sourceText(blobs,source); }
     catch (error) {

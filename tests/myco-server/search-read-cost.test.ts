@@ -12,6 +12,8 @@ import { pendingSearchBlobs, searchBacklog } from '@myco-server-worker/db/search
 import { SEARCH_WINDOW, SEARCH_MAX_TERMS, type SearchAnswer, type SearchOptions } from '@goondocks/myco-shared/search-types';
 import { SEARCH_WINDOWS_PER_READER } from '@myco-server-worker/db/search/result-windows.js';
 import { createProject } from '@myco-server-worker/db/storage/projects.js';
+import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
+import { memoryBlobStore } from './helpers/fixtures.js';
 import { schemaD1Root } from './helpers/schema-template.js';
 import { d1TwoScale, eachUnit, expectTwoScale, type CostCase, type CostRun } from './helpers/two-scale.js';
 
@@ -107,6 +109,42 @@ it('a search, its later pages and a search by time cost D1 the same as the recor
   const costs = await d1TwoScale({ sizes: SIZES, setup, grow, cases });
   expectTwoScale(costs);
   expect(costs.at(-1)!.writes).toEqual([0, 0]);
+}, 600_000);
+
+it('fused search and its continuation stay bounded as notes and plan sections grow together', async () => {
+  const hits = new Map<string, { id: string; score: number }[]>();
+  let cursor: string | undefined;
+  const page = async (db: RelationalStore, at: CostRun) => {
+    const answer = await searchDeployment({
+      ...envOf(db), embeddingProvider: async () => ({ modelKey: 'fixture', embed: async () => [1, 0] }),
+      vectors: { query: async (_, { filters, topK }) => (hits.get(String(filters?.type)) ?? []).slice(0, topK),
+        get: async () => [], upsert: async () => { throw new Error('read-only'); }, delete: async () => { throw new Error('read-only'); } },
+    }, { projectId: 'proj_0' }, { query: 'How do we drain the cobalt queue?', limit: 20, cursor }, 'member:fused-' + at.scale, NOW);
+    expect(answer.mode).toBe('semantic');
+    expect(answer.hits).toHaveLength(20);
+    expect(answer.nextCursor).toBeTruthy();
+    cursor = answer.nextCursor!;
+  };
+  expectTwoScale(await d1TwoScale({
+    sizes: [2000, 4000], setup,
+    grow: async (db, from, to) => {
+      cursor = undefined;
+      await eachUnit(db, from, to, `INSERT INTO spores(project_id,id,agent_id,session_id,observation_type,status,content,created_at)
+        SELECT 'proj_0','sp-'||i,'agent','s1','gotcha','active','cobalt queue '||i,1000000+i*1000 FROM n`);
+      await eachUnit(db, from / 10, to / 10, `INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at)
+        SELECT 'proj_0','guide-'||i,'s1','e-'||i,'m','Guide','## Phase '||i||char(10)||'Drain the cobalt queue.','h','active',1000+i,1,'t',1 FROM n`);
+      const blobs = memoryBlobStore();
+      for (let i = from; i < to; i += 10) await reconcileSearchIndex(db, blobs, NOW);
+      await db.prepare(`INSERT OR IGNORE INTO embedding_receipts(project_id,model_key,id,type,record_id,revision,ready,updated_at)
+        SELECT project_id,'fixture',record_id,type,record_id,revision,1,0 FROM embedding_versions WHERE project_id='proj_0' AND type IN ('spore','section')`).run();
+      for (const type of ['spore', 'section']) {
+        const rows = await db.prepare("SELECT source_key AS id FROM search_documents WHERE project_id='proj_0' AND kind=? ORDER BY doc_id").bind(type === 'section' ? 'chunk' : type).all<{ id: string }>();
+        expect(rows.results).toHaveLength(type === 'spore' ? to : to / 10);
+        hits.set(type, rows.results.map(({ id }, i) => ({ id, score: 0.9 - i / 1000 })));
+      }
+    },
+    cases: [{ name: 'fused first page', run: page }, { name: 'fused continuation', run: page }],
+  }));
 }, 600_000);
 
 it('the backlog a search and Health report, and a write the index follows, cost D1 the same as the plan bodies grow', async () => {

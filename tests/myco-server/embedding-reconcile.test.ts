@@ -1,3 +1,4 @@
+import { previewPromptItems } from '@myco-server-worker/core/injection.js';
 import { VECTOR_QUERY_LIMIT } from '@myco-server-worker/core/embedding/vectors.js';
 import { DIAGNOSTIC_PAYLOADS } from '../helpers/secret-corpus.ts';
 import { afterEach, expect, test } from 'bun:test';
@@ -55,13 +56,49 @@ test('deleted sessions are hidden by both searches while saved knowledge remains
   expect((await f.search('architecture')).hits.map((r) => r.id)).toEqual(['kept']);
 });
 
-test('a plan hit of a tombstoned session leaves the semantic results at once', async () => {
+test('plan sections keep unchanged vectors on edit and disappear with their session', async () => {
   const f = fixture();
-  f.insert('plans', { project_id: 'p', plan_key: 'plan-1', session_id: 's', event_id: 'e-plan', machine_id: 'm', token_id: 't', title: 'architecture plan', content: 'architecture plan body', content_hash: 'h', status: 'active', updated_by: 'm', created_at: 1, updated_at: 1, received_at: 1 });
-  for (let i = 0; i < 6; i++) await f.step();
-  expect((await f.search('architecture')).hits.map((r) => r.id)).toContain('plan-1');
+  f.insert('plans', { project_id: 'p', plan_key: 'plan-1', session_id: 's', event_id: 'e-plan', machine_id: 'm', token_id: 't', title: 'Operations', content: '## Start\nDrain the queue.\n## Stop\nunrelated', content_hash: 'h', status: 'active', updated_by: 'm', created_at: 1, updated_at: 1, received_at: 1 });
+  for (let i = 0; i < 4; i++) await f.step();
+  expect((await f.search('architecture')).hits.map(hit => hit.title)).toEqual(['Operations / Start']);
+  f.calls.length = 0;
+  f.sqlite.run("UPDATE plans SET event_id='edit', content_hash='new', content=replace(content,'unrelated','Pause the worker.')");
+  for (let i = 0; i < 4; i++) await f.step();
+  expect(f.calls.sort()).toEqual(['Operations\n## Start\nDrain the queue.\n## Stop\nPause the worker.', 'Operations / Stop\nPause the worker.']);
+  expect((await f.search('architecture')).hits.map(hit => hit.title).sort()).toEqual(['Operations / Start', 'Operations / Stop']);
   f.insert('session_tombstones', { project_id: 'p', session_id: 's', created_at: 2, created_by: 'operator' });
-  expect((await f.search('architecture')).hits.map((r) => r.id)).not.toContain('plan-1');
+  expect(await f.search('Operations', 'auto', { query: 'Operations', limit: 1 })).toMatchObject({ hits: [], nextCursor: null });
+});
+
+test('prompt preview still attaches a headed plan after section indexing', async () => {
+  const f = fixture();
+  for (const [i, status] of ['abandoned', 'in_progress', 'completed', 'active', 'active'].entries()) {
+    f.spore('note-' + i, 'Batch ' + i);
+    f.insert('plans', { project_id: 'p', plan_key: 'plan-' + i, session_id: 's', event_id: 'e', machine_id: 'm', token_id: 't',
+      title: 'Delivery ' + i, content: '## Retry\nKeep pending batches', content_hash: 'h', status, created_at: 1, updated_at: 1, received_at: 1 });
+  }
+  f.context.provider.embed = async text => {
+    if (text.startsWith('Batch')) return [1, 1 + Number(text[6]) / 100, 0];
+    if (!text.startsWith('Delivery')) return [1, 0, 0];
+    const i = Number(text['Delivery '.length]);
+    const x = 0.8 - i / 100, y = Math.sqrt(1 - x * x);
+    return [x, y * Math.cos(i / 5), y * Math.sin(i / 5)];
+  };
+  await f.index();
+  const preview = await previewPromptItems(f.db, { projectId: 'p' }, { enabled: true, maxPerPrompt: 7 }, true,
+    { prompt: 'Preserve pending batches while a disconnected member reconnects and retries delivery.', now: 10000 }, async () => f.context);
+  expect(preview.attached.map(item => item.id)).toContain('plan-1');
+});
+
+test('history finds both current and completed headed plans by meaning alone', async () => {
+  const f = fixture();
+  for (const status of ['active', 'completed']) f.insert('plans', { project_id: 'p', plan_key: status, session_id: 's', event_id: 'e', machine_id: 'm',
+    token_id: 't', title: 'Operations', content: '## Start\nDrain the queue.', content_hash: 'h', status, created_at: 1, updated_at: 1, received_at: 1 });
+  await f.index();
+  const query = 'architecture';
+  const history = await f.search(query, 'semantic', { query, type: 'plan', status: 'all' });
+  expect(history.hits.map(hit => hit.id).sort()).toEqual(['active', 'completed']);
+  expect(history.hits.every(hit => !hit.section)).toBe(true);
 });
 
 test('rebuilds a recovered empty index without changing source knowledge or another project', async () => {

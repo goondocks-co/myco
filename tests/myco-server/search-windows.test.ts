@@ -68,6 +68,7 @@ it(`ranks an old relevant note first and walks past ${SEARCH_WINDOW} matches to 
     const across = await walk((cursor) => searchAcross(env, { all: true }, options({ type: 'spore', ...(cursor === undefined ? {} : { cursor }) }), 'member:a', NOW));
     expect({ target, unique: new Set(across).size }).toEqual({ target, unique: SEARCH_WINDOW + 190 });
     const mixed = await walk((cursor) => searchDeployment(env, scope, options({ limit: 37, ...(cursor === undefined ? {} : { cursor }) }), 'member:a', NOW));
+    expect(mixed.at(-1)).toStartWith('session:');
     expect({ target, unique: new Set(mixed).size, kinds: [...new Set(mixed.map((key) => key.split(':')[0]))].sort() })
       .toEqual({ target, unique: SEARCH_WINDOW + 151, kinds: ['session', 'spore'] });
   });

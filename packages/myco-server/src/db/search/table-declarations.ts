@@ -23,7 +23,7 @@ export const SEARCH_TABLES: readonly TableDeclaration[] = [
     objects: [{ column: 'blob_key', family: 'blob', held: 'none', reason: 'Indexed excerpts identify their source content.' }],
     derivation: { inputs: ['sessions', 'turn_cards', 'spores', 'plans', 'session_tombstones'], by: { kind: 'catchup', projection: 'search_documents' } },
     export: { kind: 'approximate', loss: null },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['plans', 'sessions', 'spores', 'turn_cards'] }] },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['plans', 'sessions', 'spores', 'turn_cards', 'session_tombstones', 'search_blob_refs'] }] },
   },
   {
     table: 'search_documents_fts', owner: 'db/search/documents-schema.ts', key: [],

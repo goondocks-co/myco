@@ -6,7 +6,7 @@ import { switchVector } from '../embedding-switch/vectors.ts';
 import { fixtureLookup, type VectorIndexFile } from '../recall/lookup.ts';
 import vectorIndex from '../../fixtures/evals/recall/vectors.json';
 import vectorData from '../../fixtures/evals/recall/vectors.bin';
-import { wordVector } from './word-vectors.ts';
+import { REFUSED_INPUT, wordVector } from './word-vectors.ts';
 
 export type EmbeddingFixture = 'constant' | 'words' | 'switch' | 'recall' | 'completion';
 
@@ -21,6 +21,7 @@ export function embeddingBindings(kind: EmbeddingFixture): Pick<CloudflareBindin
       const dimensions = EMBEDDING_CATALOGUE['workers-ai'].models.find(row => row.id === model)?.dimensions;
       const [text] = input.text;
       if (dimensions === undefined || text === undefined || input.text.length !== 1) throw new Error('Unknown fixture embedding request');
+      if (text.includes(REFUSED_INPUT)) throw new Error('3010: Invalid input');
       const values = kind === 'recall' ? await lookup!.vectorFor(text)
         : kind === 'switch' ? switchVector(text, dimensions)
         : kind === 'constant' ? [1, 0] : wordVector(text, dimensions);

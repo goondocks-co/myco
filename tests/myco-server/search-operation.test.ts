@@ -27,7 +27,7 @@ describe('a word search', () => {
     expect(answer.hits.find(hit => hit.type === 'card')!.retrieve).toEqual({ tool: 'myco_sessions', input: { op: 'get', id: 's1' } });
     expect(answer).toMatchObject({ mode: 'fts', partial: false, nextCursor: null, coverage: { state: 'ready', pendingBlobs: 0, horizon: null } });
     expect(Object.keys(answer).sort()).toEqual(['asOf', 'coverage', 'hits', 'mode', 'nextCursor', 'partial', 'provider_unavailable']);
-    expect(ids(await f.search('cobalt cache', { mode: 'fts' }))).toEqual(['sp1', 't1', 'pl1']);
+    expect(ids(await f.search('cobalt cache', { mode: 'fts' }))).toEqual(['sp1', 'pl1', 't1']);
     expect(ids(await f.search('NOT NEAR', { mode: 'fts' }))).toEqual(['sp1']);
     expect(ids(await f.search('1.4', { mode: 'fts' }))).toEqual(['sp1']);
   });
@@ -108,7 +108,7 @@ describe('a word search', () => {
     f.spore('long-question', 'cobalt');
     const question = `${'Cobalt cobalt '.repeat(SEARCH_MAX_TERMS)}missing`;
     expect(await f.search(question, { mode: 'fts' })).toMatchObject({ hits: [] });
-    expect(await f.search(question, { mode: 'auto' })).toMatchObject({ hits: [] });
+    expect(ids(await f.search(question, { mode: 'auto' }))).toEqual(['long-question']);
     expect((await f.search('COBALT cobalt', { mode: 'fts' })).wordTruncation).toBeUndefined();
     expect((await f.search('cobalt missing', { mode: 'fts' })).hits).toEqual([]);
     const tooLong = await refusal(f.search('a'.repeat(SEARCH_QUERY_MAX_CHARS + 1), { mode: 'semantic' }));
@@ -126,10 +126,10 @@ describe('a word search', () => {
     const one = await f.search('quartz', { mode: 'fts' });
     const found = await f.search('cobalt alone', { mode: 'fts' });
     const any = await f.search('quartz zircon', { mode: 'fts', match: 'any' });
-    const fallback = await f.search('the cobalt quartz', { mode: 'semantic' });
+    const fallback = await f.search('the cobalt quartz', { mode: 'semantic', match: 'all' });
     expect([empty.hits, empty.note]).toEqual([[], 'No record holds all 2 searched words. Next call: myco_search with the same query and match: "any", or one subject per search.']);
     expect([one.hits, one.note, found.hits.map((hit) => hit.id), found.note, any.hits, any.note]).toEqual([[], undefined, ['sp'], undefined, [], undefined]);
-    expect([fallback.mode, fallback.hits, fallback.fallback_reason, fallback.note]).toEqual(['fts', [], 'provider_unavailable', empty.note]);
+    expect([fallback.mode, fallback.hits, fallback.fallback_reason, fallback.note]).toEqual(['fts', [], 'match_all', empty.note]);
   });
 });
 

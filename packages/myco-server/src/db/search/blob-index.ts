@@ -1,3 +1,4 @@
+import { SECTION_WORK } from './sections.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import type { ProjectSet } from '../../read/scope.js';
@@ -116,7 +117,7 @@ export async function retireSearchChunks(db: RelationalStore, blob: DueBlob, lim
 }
 
 const anyDue = read<[now: number], { found: number }>({ name: 'searchIndex.anyDue',
-  sql: `SELECT 1 AS found FROM search_blobs WHERE ${SEARCH_BLOB_WORK} AND due_at <= ?1 LIMIT 1` });
+  sql: `SELECT 1 AS found WHERE EXISTS (SELECT 1 FROM search_blobs WHERE ${SEARCH_BLOB_WORK} AND due_at <= ?1) OR EXISTS (SELECT 1 ${SECTION_WORK})` });
 
 /** Whether any blob is due for a pass now. */
 export async function searchBlobsDue(db: RelationalStore, now: number): Promise<boolean> {

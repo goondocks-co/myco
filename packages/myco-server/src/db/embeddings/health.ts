@@ -1,6 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { PassedOverSource } from './switch.js';
-import { CURRENT_EMBEDDING_SOURCES } from '../embedding-sources.js';
+import { vectorSourceTitle } from '../embedding-sources.js';
 import { read, readSet } from '../index.js';
 import { currentPassedOver } from './passed-over.js';
 
@@ -11,7 +11,7 @@ const pageSql = `SELECT project_id,type,record_id,model_key,reason,MAX(recorded_
 const readiness = read<[], { done: number }>({ name: 'embedding.healthReadiness', sql: "SELECT done FROM projection_catchup WHERE projection='passed_over' AND phase='failures'" });
 const count = read<[string, number], { n: number }>({ name: 'embedding.healthCount', sql: `SELECT COUNT(*) AS n FROM (SELECT DISTINCT project_id,type,record_id ${membership})` });
 const page = read<[string, number], PassedOverSource>({ name: 'embedding.healthPage', sql: `SELECT f.project_id AS projectId,p.name AS projectName,f.type,f.record_id AS recordId,f.model_key AS modelKey,f.reason,f.at AS recordedAt,
-  CASE f.type ${CURRENT_EMBEDDING_SOURCES.map(s => `WHEN '${s.type}' THEN (SELECT ${s.title} FROM ${s.table} WHERE project_id=f.project_id AND ${s.id}=f.record_id)`).join(' ')} END AS title
+  ${vectorSourceTitle('f')} AS title
   FROM (${pageSql}) f LEFT JOIN projects p ON p.project_id=f.project_id ORDER BY f.at DESC,f.record_id,f.project_id,f.type` });
 
 export async function passedOverHealth(db: RelationalStore, models: readonly string[], now: number):

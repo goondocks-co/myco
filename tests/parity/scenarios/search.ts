@@ -35,6 +35,8 @@ export const search: ParityScenario = {
     await post('prompt', { promptId: prompt, blob: key, origin: 'user' });
     await post('response', { responseId: response, promptId: prompt, blob: key });
     await post('plan', { planKey: plan, promptId: prompt, title: `${word} titleword`, blob: key, status: 'active' });
+    const guide = crypto.randomUUID();
+    await post('plan', { planKey: guide, title: 'Storage guide', content: '## Repair\nDrain the amberqueue before restart.\n## Setup\nEnable journals.', status: 'active' });
     // An ended session is quiet at once, so its card deadline is the turn's due instant rather than the idle close.
     await post('session.end', { endedAt: at });
     const spore = await saveSpore(target, `${word} advice`, target.projectId, 'decision');
@@ -55,12 +57,20 @@ export const search: ParityScenario = {
     expect(await searchFor(longQuestion, { mode: 'fts', type: 'spore' })).toMatchObject({ hits: [], wordTruncation: { actual: SEARCH_MAX_TERMS + 1, searched: SEARCH_MAX_TERMS } });
     expect(indexed.hits.map((r) => r.type).sort()).toEqual(['card', 'plan', 'session', 'spore']);
     expect({ ...await mcp(target, 'myco_search', { query: word, limit: 20 }) as unknown as SearchAnswer, asOf: 0 }).toEqual({ ...indexed, asOf: 0 });
-    expect((await searchFor(`${word} distantneedle`)).hits.map((r) => r.id).sort()).toEqual([prompt, plan].sort());
+    expect((await searchFor(`${word} distantneedle`, { match: 'all' })).hits.map((r) => r.id).sort()).toEqual([prompt, plan].sort());
     expect((await searchFor(word, { type: 'card' })).hits.map((r) => [r.type, r.id])).toEqual([['card', prompt]]);
-    expect((await searchFor('titleword distantneedle')).hits.map((r) => r.id)).toEqual([plan]);
+    expect((await searchFor('titleword distantneedle', { match: 'all' })).hits.map((r) => r.id)).toEqual([plan]);
     expect((await searchFor(word, { observation_type: 'decision' })).hits.map((r) => r.id)).toEqual([spore.id]);
     expect(await searchFor(word, { mode: 'semantic' })).toMatchObject({ hits: indexed.hits, mode: 'fts', provider_unavailable: true, fallback_reason: 'provider_unavailable' });
-    // Ranked matches page by cursor through every match once, on every store. Ids and times are the server's.
+    const question = `${longQuestion} amberqueue ${word}`;
+    const ranked = await searchFor(question);
+    expect(ranked.hits.slice(0, 3).map(hit => hit.type).sort()).toEqual(['plan', 'plan', 'spore']);
+    expect(ranked.hits.find(hit => hit.id === guide)).toMatchObject({
+      title: 'Storage guide / Repair', preview: 'Drain the amberqueue before restart.',
+      retrieve: { tool: 'myco_plans', input: { op: 'get', id: guide } },
+    });
+    const tool = await mcp(target, 'myco_search', { query: question, limit: 20 }) as unknown as SearchAnswer;
+    expect(tool.hits).toEqual(ranked.hits);
     const paged = `pagedword${stamp}`;
     const old = await saveSpore(target, `${paged} repair windows service absolute path`);
     for (let i = 0; i < 7; i += 1) await saveSpore(target, `${`${paged} `.repeat(1 + (i % 3))}body ${i}`);

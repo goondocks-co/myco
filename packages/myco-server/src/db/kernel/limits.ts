@@ -1,4 +1,4 @@
-const MAX_BIND_SLOTS = 100;
+export const MAX_BIND_SLOTS = 100;
 export const MAX_SQL_BYTES = 100_000;
 const MAX_LIKE_BYTES = 50;
 

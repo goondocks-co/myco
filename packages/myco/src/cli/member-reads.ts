@@ -16,6 +16,7 @@
  * Routing and the credential, its renewal included, are the member verbs'
  * shared reader's (`cli/deployment-reader.ts`).
  */
+import type { SearchAnswer, SearchResult } from '@goondocks/myco-shared/search-types';
 import { CONTENT_SNIPPET_CHARS } from '../constants.js';
 import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
@@ -34,8 +35,6 @@ export const SESSION_PREFIX_WINDOW = 100;
 export const STATS_RUN_WINDOW = 20;
 /** The member route that answers the Deployment's health: schema, the bytes this credential stored, the transcript retention window, and storage. */
 export const STATUS_READ_PATH = '/members/status';
-/** The share of the top score a `vectors` result must reach to be marked as passing the default threshold. */
-const VECTORS_RELATIVE_THRESHOLD = 0.5;
 
 /** A tool answer that reports a failure in its body rather than as an error: `{ ok: false, error }`. */
 function answeredFailure(value: unknown): string | null {
@@ -65,8 +64,11 @@ const iso = (ms: number | null | undefined): string => (typeof ms === 'number' &
 
 const sourceLine = (reader: DeploymentHandle): string => `Deployment: ${reader.serverUrl}  project: ${reader.projectId}`;
 
-interface SearchHit { id: string; type: string; title?: string; preview?: string; score: number }
-interface SearchAnswer { hits: SearchHit[]; mode: string; provider_unavailable: boolean; fallback_reason?: string }
+function sectionLabel(hit: SearchResult) {
+  if (!hit.section) return '';
+  const suffix = ` / ${hit.section.heading}`;
+  return ` ${hit.title}${hit.title.endsWith(suffix) ? '' : suffix} [${hit.id}]`;
+}
 
 async function runSearch(reader: DeploymentHandle, query: string, out: Out, err: Out): Promise<boolean> {
   const answer = await ask(reader, 'search', err, 'myco_search', { query, limit: SEARCH_LIMIT }) as SearchAnswer | null;
@@ -75,7 +77,7 @@ async function runSearch(reader: DeploymentHandle, query: string, out: Out, err:
   out(sourceLine(reader));
   out(`Mode: ${answer.mode}${answer.provider_unavailable ? ' (semantic search unavailable on this Deployment)' : ''}`);
   if (answer.hits.length === 0) out('  (no results)');
-  for (const hit of answer.hits) out(`  [${hit.type}] ${(hit.preview || hit.title || '').slice(0, CONTENT_SNIPPET_CHARS)}`);
+  for (const hit of answer.hits) out(`  [${hit.type}]${sectionLabel(hit)} ${(hit.preview || hit.title || '').slice(0, CONTENT_SNIPPET_CHARS)}`);
   return true;
 }
 
@@ -97,15 +99,10 @@ async function runVectors(reader: DeploymentHandle, query: string, out: Out, err
     out('(no results)');
     return true;
   }
-  const top = answer.hits[0].score;
-  out(`Top score: ${top.toFixed(4)}`);
-  out(`Default threshold (${VECTORS_RELATIVE_THRESHOLD}x): ${(top * VECTORS_RELATIVE_THRESHOLD).toFixed(4)}`);
-  out('');
-  out('  Sim     Ratio  Type       ID');
-  out('  ------  -----  ---------  ' + '-'.repeat(50));
-  for (const hit of answer.hits) {
-    const pass = hit.score >= top * VECTORS_RELATIVE_THRESHOLD ? '✓' : ' ';
-    out(`${pass} ${hit.score.toFixed(4)}  ${(top === 0 ? 0 : hit.score / top).toFixed(2)}   ${(hit.type ?? 'unknown').padEnd(9)}  ${hit.id.slice(0, 50)}`);
+  out('  Rank  Type       ID / Plan section');
+  for (const [index, hit] of answer.hits.entries()) {
+    const source = hit.section ? sectionLabel(hit).trimStart() : hit.id;
+    out(`  ${String(index + 1).padStart(4)}  ${hit.type.padEnd(9)}  ${source}`);
   }
   return true;
 }

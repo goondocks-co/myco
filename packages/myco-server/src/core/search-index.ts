@@ -1,3 +1,7 @@
+import { classify, emit } from '../telemetry.js';
+import { commit } from '../db/index.js';
+import { sectionWrites, waitingPlan } from '../db/search/sections.js';
+import { planSections } from './search-sections.js';
 import { SEARCH_QUERY_MAX_CHARS } from '@goondocks/myco-shared/search-types';
 import type { BlobStore, RelationalStore } from './adapters.js';
 import {
@@ -66,7 +70,7 @@ async function readRange(blobs: BlobStore, key: string, offset: number, size: nu
 /** One pass over the soonest due blob. Answers the chunk documents written or removed. */
 export async function reconcileSearchIndex(db: RelationalStore, blobs: BlobStore, now: number): Promise<number> {
   const blob = await dueSearchBlob(db, now);
-  if (blob === null) return 0;
+  if (blob === null) return Number(await indexPlanSections(db, blobs));
   if (blob.state === 'retiring') return (await retireSearchChunks(db, blob, SEARCH_RETIRE_PER_PASS)).removed;
   return indexPass(db, blobs, blob, now);
 }
@@ -86,4 +90,25 @@ async function indexPass(db: RelationalStore, blobs: BlobStore, blob: DueBlob, n
   return await commitSearchChunks(db, blob, claimed, {
     chunks: cut.chunks, nextByte: cut.nextByte, complete: cut.complete, recordAt: blob.received_at ?? now, facets: `p${hex(blob.project_id)} kchunk`,
   }) ?? 0;
+}
+
+/** One existing plan, or one published outside event capture, per search index pass. */
+export async function indexPlanSections(db: RelationalStore, blobs: BlobStore, key?: { project: string; plan: string }): Promise<boolean> {
+  const plan = await waitingPlan(db, key);
+  if (!plan) return false;
+  try {
+    let text = plan.content;
+    if (plan.object_key !== null) {
+      const blob = await blobs.get(plan.object_key, { range: { offset: 0, length: SEARCH_PASS_BYTES } });
+      if (blob === null) throw new Error('Indexed plan body missing');
+      if (blob.size > SEARCH_PASS_BYTES) await blob.body.cancel();
+      else text = new TextDecoder('utf-8', { fatal: true }).decode(await new Response(blob.body).arrayBuffer());
+    }
+    const pages = await planSections(plan.plan, plan.title, text ?? '');
+    await commit(db, ...sectionWrites(plan, pages));
+  } catch (error) {
+    emit({ kind: 'search_section_index_failed', projectId: plan.project, error_class: classify(error) });
+    await commit(db, ...sectionWrites(plan, []));
+  }
+  return true;
 }

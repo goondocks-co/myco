@@ -292,18 +292,25 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
     expect(legacyArtifacts()).toEqual([]);
   });
 
-  it('vectors names a word fallback instead of presenting its scores as similarities', async () => {
+  it('labels sections in search and vectors, shows rank and names a word fallback', async () => {
     const rig = await memberRig();
     join(rig);
-    const fetchWords: FetchLike = async (input, init) => {
+    let fallback = false;
+    const fetchSearch: FetchLike = async (input, init) => {
       const request = new Request(input, init);
       if (request.method !== 'POST' || new URL(request.url).pathname !== '/mcp') return rig.fetch(request);
       const wire: { id: number; method: string } = await request.clone().json();
       if (wire.method !== 'tools/call') return rig.fetch(request);
-      const result = { hits: [], mode: 'fts', provider_unavailable: false, fallback_reason: 'empty_semantic' };
+      const result = fallback ? { hits: [], mode: 'fts', provider_unavailable: false, fallback_reason: 'empty_semantic' }
+        : { hits: [{ id: 'guide', type: 'plan', title: 'Operations / Recovery', section: { id: 'r', heading: 'Recovery' }, preview: 'Restart the worker' }],
+          mode: 'semantic', provider_unavailable: false };
       return Response.json({ jsonrpc: '2.0', id: wire.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { result } } });
     };
-    const ran = await read('vectors', ['architecture'], fetchWords);
+    expect((await read('search', ['architecture'], fetchSearch)).stdout).toContain('Operations / Recovery [guide] Restart the worker');
+    const ranked = await read('vectors', ['architecture'], fetchSearch);
+    expect(ranked.stdout).toMatch(/Rank[\s\S]*1\s+plan\s+Operations \/ Recovery \[guide\]/);
+    fallback = true;
+    const ran = await read('vectors', ['architecture'], fetchSearch);
     expect(ran.ok).toBe(false);
     expect(ran.stderr).toContain('used word search (empty_semantic); use myco search "architecture"');
     expect(ran.stdout).not.toContain('Sim');

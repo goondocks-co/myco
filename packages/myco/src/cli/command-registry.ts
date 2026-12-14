@@ -89,8 +89,8 @@ export const COMMANDS: Record<string, CommandRegistration> = {
   vectors: {
     group: "Project intelligence (answered by the Deployment for this project)",
     usage: "<query>",
-    description: "Search by meaning with similarity scores",
-    help: "Usage: myco vectors <query> [--credential registry|env]\n\nSearch project intelligence by similarity.\n",
+    description: "Show results ranked by words and meaning",
+    help: "Usage: myco vectors <query> [--credential registry|env]\n\nList project intelligence ranked by words and meaning.\n",
     run: async args => { if (!await (await import('./member-dispatch.js')).runMemberVerb('vectors', args)) process.exitCode = 1; },
   },
   session: {

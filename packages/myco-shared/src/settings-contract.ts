@@ -289,7 +289,7 @@ export interface EmbeddingSwitchEstimate {
 export interface PassedOverSourceView {
   projectId: string;
   projectName: string | null;
-  /** `session`, `spore`, `plan` or `skill`. */
+  /** `session`, `spore`, `plan` or `section`. */
   type: string;
   title: string;
   reason: string;

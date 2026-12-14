@@ -2,11 +2,11 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { embeddingDueInsert, INPUT_REFUSAL_RETRY_MS } from '../embedding-due.js';
 import { currentEmbeddingSourceSql } from '../embedding-retirement.js';
 import { DELETION_RETRIES, RECEIPT } from '../../core/embedding/receipt-state.js';
-import type { VectorType } from '../../core/embedding/vectors.js';
+import { VECTOR_TYPES, type VectorType } from '../../core/embedding/vectors.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import type { embedding_EmbeddingSource as EmbeddingSource } from '../../read/catalog/embedding.js';
 import { binaryOrder } from '../../read/scope.js';
-import { eligibleEmbeddingSource } from '../embedding-sources.js';
+import { eligibleEmbeddingSource, embeddingSourceSelect, SECTION_SOURCE } from '../embedding-sources.js';
 import { commit, read, readSet, write } from '../index.js';
 import { SOURCE_STATE_RECONCILE } from './state.js';
 import type { CatchupFamily } from '../projections/family.js';
@@ -14,7 +14,7 @@ import type { CatchupFamily } from '../projections/family.js';
 /** Source identities one initialization page of a model reads. */
 const MODEL_INIT_PAGE = 256;
 /** The vector types embedding writes, in the order work rotates through them. */
-const TYPES = `('session','spore','plan')`;
+const TYPES = `(${VECTOR_TYPES.map(type => `'${type}'`).join(',')})`;
 /** The `model_key` of a failure no model can read past. */
 const ANY_MODEL = "''";
 const RECEIPT_READY = 1;
@@ -169,8 +169,8 @@ const journalReceipt = write<[string, string, string, string, string, string, nu
 const attemptAuthority = read<[string, string], { epoch: number; config: string }>({ name: 'embedding.attemptAuthority',
   sql: `SELECT COALESCE((SELECT epoch FROM embedding_models WHERE project_id=?1 AND model_key=?2),0) AS epoch,
     (SELECT value FROM schema_meta WHERE key='embedding_provider_revision') AS config` });
-const rejournal = write<[number, string, string, string, number], { id: string }>({ name: 'embedding.rejournal',
-  sql: 'UPDATE embedding_receipts SET updated_at=?1 WHERE project_id=?2 AND model_key=?3 AND id=?4 AND ready=0 AND attempt=?5 RETURNING id' });
+const rejournal = write<[number, string, string, string, number, number], { id: string }>({ name: 'embedding.rejournal',
+  sql: 'UPDATE embedding_receipts SET updated_at=?1 WHERE project_id=?2 AND model_key=?3 AND id=?4 AND ready=?6 AND attempt=?5 RETURNING id' });
 
 /** A source write's identity: its receipt and the source revision it read, with the instant its attempt starts. */
 interface SourceTarget { projectId: string; model: string; id: string; type: string; recordId: string; revision: string; at: number }
@@ -190,9 +190,22 @@ export async function journalSourceAttempt(db: RelationalStore, t: SourceTarget,
 }
 
 /** Re-journal just before the upsert; answers false when a newer attempt or a deletion claim holds the receipt now. */
-export async function rejournalSourceAttempt(db: RelationalStore, a: SourceAttempt): Promise<boolean> {
-  const [claimed] = await commit(db, rejournal.bind(a.at, a.projectId, a.model, a.id, a.seq));
+export async function rejournalSourceAttempt(db: RelationalStore, a: SourceAttempt, state: typeof RECEIPT.ready | typeof RECEIPT.journaled = RECEIPT.journaled): Promise<boolean> {
+  const [claimed] = await commit(db, rejournal.bind(a.at, a.projectId, a.model, a.id, a.seq, state));
   return claimed.results.length === 1;
+}
+
+const readyPlan = read<[string, string, string], { id: string; revision: string; attempt: number }>({
+  name: 'embedding.readyPlan',
+  sql: `SELECT r.id,r.revision,r.attempt FROM embedding_versions v JOIN embedding_receipts r ON r.project_id=v.project_id
+    AND r.type=v.type AND r.record_id=v.record_id AND r.revision=v.revision
+    WHERE v.project_id=?1 AND v.type='plan' AND v.record_id=?2 AND r.model_key=?3 AND r.ready=${RECEIPT_READY}`,
+});
+
+/** The first section can update the search metadata of an already indexed plan without withdrawing its receipt. */
+export async function indexedPlan(db: RelationalStore, projectId: string, model: string, recordId: string, at: number): Promise<SourceAttempt | null> {
+  const [[row], [authority]] = await readSet(db, readyPlan.bind(projectId, recordId, model), attemptAuthority.bind(projectId, model));
+  return row ? { projectId, model, recordId, type: 'plan', at, id: row.id, revision: row.revision, seq: row.attempt, ...authority! } : null;
 }
 
 const sameEpoch = (project: string, model: string, epoch: string) => `EXISTS(SELECT 1 FROM embedding_models WHERE project_id=${project} AND model_key=${model} AND epoch=${epoch})`;
@@ -500,11 +513,20 @@ export async function embeddingWakeAt(db: RelationalStore, projectId: string, wr
   return deadlines.length === 0 ? null : Math.min(...deadlines);
 }
 
-const sourceRow = read<[string, string, string, string], EmbeddingSource & { object_key: string | null }>({ name: 'embedding.source',
-  sql: `SELECT s.*,${registeredObjectKeySql('s.project_id', 's.blob_key')} AS object_key FROM embedding_sources s WHERE s.project_id=?1 AND s.type=?2 AND s.record_id=?3 AND s.revision=?4` });
+type WriteSource = EmbeddingSource & { object_key: string | null; split?: number; parent?: string | null };
+const sectionRow = read<[project: string, type: string, id: string, revision: string], WriteSource>({ name: 'embedding.section',
+  sql: `SELECT s.*,v.revision,'' AS release_state,'' AS release_confidence,NULL AS object_key,
+    (SELECT d.section_plan FROM search_documents d WHERE d.project_id=?1 AND d.kind='chunk' AND d.source_key=?3
+      AND d.doc_id=(SELECT MIN(h.doc_id) FROM search_documents h WHERE h.project_id=d.project_id AND h.section_plan=d.section_plan)) AS parent
+    FROM (${embeddingSourceSelect(SECTION_SOURCE)}) s JOIN embedding_versions v ON v.project_id=s.project_id AND v.type=s.type AND v.record_id=s.record_id
+    WHERE s.project_id=?1 AND s.type=?2 AND s.record_id=?3 AND v.revision=?4` });
+const sourceRow = read<[string, string, string, string], WriteSource>({ name: 'embedding.source',
+  sql: `SELECT s.*,${registeredObjectKeySql('s.project_id', 's.blob_key')} AS object_key,
+    s.type='plan' AND EXISTS (SELECT 1 FROM search_documents d WHERE d.project_id=s.project_id AND d.kind='plan'
+      AND d.source_key=s.record_id AND d.section_state=1) AS split FROM embedding_sources s WHERE s.project_id=?1 AND s.type=?2 AND s.record_id=?3 AND s.revision=?4` });
 
 /** One current source's text and metadata at the revision a due row names, or null once that revision is gone. */
-export async function embeddingSource(db: RelationalStore, projectId: string, type: string, recordId: string, revision: string): Promise<(EmbeddingSource & { object_key: string | null }) | null> {
-  const [[row]] = await readSet(db, sourceRow.bind(projectId, type, recordId, revision));
+export async function embeddingSource(db: RelationalStore, projectId: string, type: string, recordId: string, revision: string): Promise<WriteSource | null> {
+  const [[row]] = await readSet(db, (type === SECTION_SOURCE.type ? sectionRow : sourceRow).bind(projectId, type, recordId, revision));
   return row ?? null;
 }
