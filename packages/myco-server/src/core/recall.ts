@@ -39,7 +39,7 @@ import { INJECTION_LEAVES, InjectionFailure, emptyInjectionCounts, injectionLeav
 import type { embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
 import { INSTRUCTIONS_TEMPLATE_LEAF, settingTexts } from './settings.js';
 import { sha256Hex } from '../hash.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import type { SessionWriteAdmission } from '../ingest/projections.js';
 import type { Refusal } from '../telemetry.js';
 import { classify, emit, type ErrorClass } from '../telemetry.js';
@@ -139,7 +139,7 @@ type SessionRecordWrite = { outcome: 'recorded' } | { outcome: 'repeat' } | { ou
 /** Records that this session has been served `kind`, once per (project, session, kind). */
 export async function recordSessionInjection(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   sessionId: string,
   kind: string,
   now: number,
@@ -335,7 +335,7 @@ const harnessName = (value: unknown): string | null => (typeof value === 'string
  */
 export async function composePromptContext(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   leaves: RecallLeaves,
   capabilityOn: boolean,
   input: { sessionId: string; text: string; now: number; admission: SessionWriteAdmission; agent?: unknown } & Partial<AskNaming>,
@@ -429,7 +429,7 @@ export type SessionContextKind = SessionContextIdentity['kind'];
  */
 export async function composeSessionContext(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   leaves: RecallLeaves,
   capabilityOn: boolean,
   input: SessionContextRequest & { now: number },

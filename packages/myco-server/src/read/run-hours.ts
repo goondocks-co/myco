@@ -8,7 +8,7 @@ import { interruptedEndings } from '../db/runs/interruptions.js';
  * nothing here reads a run.
  */
 import type { RelationalStore } from '../core/adapters.js';
-import type { ProjectSet } from './scope.js';
+import type { ProjectFilter } from './scope.js';
 import { endedRuns, runHourWindow, type EndedRunPage, type RunHourRow, type RunOutcome, type RunResult } from '../db/runs/hour-reads.js';
 import { HOUR_MS } from '../db/runs/run-hours.js';
 
@@ -59,7 +59,7 @@ export function runWindow(name: RunWindow, now: number): { since: number; until:
   return { since: until - RUN_WINDOWS[name].hours * HOUR_MS, until };
 }
 
-export async function readRunHours(db: RelationalStore, set: ProjectSet, name: RunWindow, now: number): Promise<RunHoursAnswer> {
+export async function readRunHours(db: RelationalStore, set: ProjectFilter, name: RunWindow, now: number): Promise<RunHoursAnswer> {
   const { since, until } = runWindow(name, now);
   const span = until - since;
   const sliceMs = RUN_WINDOWS[name].sliceHours * HOUR_MS;
@@ -133,7 +133,7 @@ export interface FinishedRun {
  * A page of the runs that finished in the window, newest first, and the cursor of the next page; null when none is left.
  * A page that stopped at its inspection bound may list fewer rows than asked, none included, and still give a cursor.
  */
-export async function readFinishedRuns(db: RelationalStore, set: ProjectSet, page: EndedRunPage, includeSignIn = false) {
+export async function readFinishedRuns(db: RelationalStore, set: ProjectFilter, page: EndedRunPage, includeSignIn = false) {
   const { rows, next } = await endedRuns(db, set, page);
   const endings = await interruptedEndings(db, rows.map(row => ({ projectId: row.project_id, runId: row.id })));
   return {

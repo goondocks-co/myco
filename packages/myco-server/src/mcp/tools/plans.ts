@@ -16,7 +16,7 @@ import {
   type plans_PlanListItem as PlanListItem,
   type plans_ProjectPlanRow as ProjectPlanRow,
 } from '../../read/catalog/plans.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { processedBody } from '../../read/processed.js';
 import { failure, memberOf, scopeOf, type ToolContext } from '../context.js';
 import { PLAN_BODY_CALL } from '../definitions.js';
@@ -93,7 +93,7 @@ export async function handlePlans(input: ToolInput, ctx: ToolContext): Promise<u
   return { plans: page.rows.map(row => ({ ...summary(row), preview: row.preview })), has_more: page.cursor !== null, cursor: page.cursor, body_call: PLAN_BODY_CALL };
 }
 
-async function save(input: ToolInput, ctx: ToolContext, scope: ReadScope): Promise<unknown> {
+async function save(input: ToolInput, ctx: ToolContext, scope: ProjectKey): Promise<unknown> {
   const id = str(input.id);
   const content = str(input.content);
   const sessionId = str(input.session_id);

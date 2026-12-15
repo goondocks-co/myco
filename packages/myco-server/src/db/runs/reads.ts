@@ -24,7 +24,7 @@ import { runNotRetiring } from './evidence-schema.js';
 import { TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { contextValue } from '../run-context.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 
 /** The most runs a session's outcome lists. */
 export const OUTCOME_RUN_LIMIT = 20;
@@ -174,7 +174,7 @@ const sporesPerRun = read<[project: string, runs: string], RunCount>({ name: 'ru
 const workedPerRun = read<[project: string, runs: string], RunCount>({ name: 'runs.workedPerRun', sql: workedFromTotal(RUNS_IN) });
 
 /** What came of one session. The caller has found the session in the scope. */
-export async function sessionOutcome(db: RelationalStore, scope: ReadScope, sessionId: string): Promise<SessionOutcome> {
+export async function sessionOutcome(db: RelationalStore, scope: ProjectKey, sessionId: string): Promise<SessionOutcome> {
   const { projectId } = scope;
   const [runs, spores, total] = await readSet(db,
     sessionRuns.bind(sessionId, TITLE_WRITE_TOOL, projectId, OUTCOME_RUN_LIMIT),
@@ -210,7 +210,7 @@ export interface RunOutcomeCounts {
  * send in the batch it already makes, and the reading of their answers. A run absent from every answer wrote nothing
  * and read nothing the Deployment holds.
  */
-export function runOutcomeCounts(scope: ReadScope, runIds: readonly string[]): {
+export function runOutcomeCounts(scope: ProjectKey, runIds: readonly string[]): {
   statements: readonly [Bound<RunCount, 'read'>, Bound<RunCount, 'read'>, Bound<RunCount, 'read'>];
   read: (answers: readonly [RunCount[], RunCount[], RunCount[]]) => Map<string, RunOutcomeCounts>;
 } {
@@ -229,7 +229,7 @@ export function runOutcomeCounts(scope: ReadScope, runIds: readonly string[]): {
 }
 
 /** What one run read and what it produced. The caller has found the run in the scope. */
-export async function runReads(db: RelationalStore, scope: ReadScope, runId: string): Promise<RunReads> {
+export async function runReads(db: RelationalStore, scope: ProjectKey, runId: string): Promise<RunReads> {
   const { projectId } = scope;
   const [sessions, readTotal, spores, sporeTotal] = await readSet(db,
     runReadPage.bind(projectId, runId, RUN_READ_LIMIT), runReadTotal.bind(projectId, runId),

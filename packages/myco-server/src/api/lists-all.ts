@@ -22,7 +22,7 @@ import {
   plans_PLAN_STATUS_MESSAGE as PLAN_STATUS_MESSAGE,
   plans_WRITABLE_PLAN_STATUSES as WRITABLE_PLAN_STATUSES,
 } from '../read/catalog/plans.js';
-import type { ProjectSet } from '../read/scope.js';
+import type { ProjectFilter } from '../read/scope.js';
 import { decodeSessionsAcrossCursor, PROJECT_CURSOR_REFUSAL, SESSIONS_ACROSS_CURSOR_REFUSAL } from '../read/project-cursor.js';
 import { MAX_PAGE, OFFSET_REFUSAL } from './intelligence.js';
 import { searchRepairRefusal } from '../core/search-repair.js';
@@ -34,7 +34,7 @@ const clampLimit = (raw: string | null): number => {
 };
 
 /** The Projects this request covers, or the answer that refuses it. */
-async function projectSetOf(env: ServerEnv, ctx: OwnerContext): Promise<ProjectSet | Response> {
+async function projectSetOf(env: ServerEnv, ctx: OwnerContext): Promise<ProjectFilter | Response> {
   const named = projectSetParam(ctx.url);
   if (named instanceof Response) return named;
   return (await resolveProjectSet(env.db, ctx.member, named)) ?? notFound();

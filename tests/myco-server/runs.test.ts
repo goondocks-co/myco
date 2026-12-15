@@ -24,10 +24,10 @@ import { getState, mutateState, MUTATE_ATTEMPTS } from '@myco-server-worker/db/r
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import type { RelationalStore, PreparedStatement } from '@myco-server-worker/core/adapters.js';
 import { changingAt, storingCall } from './helpers/store-faults.js';
-import type { ReadScope } from '@myco-server-worker/read/scope.js';
+import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 
-const SCOPE: ReadScope = { projectId: 'proj_one' };
-const OTHER: ReadScope = { projectId: 'proj_two' };
+const SCOPE: ProjectKey = { projectId: 'proj_one' };
+const OTHER: ProjectKey = { projectId: 'proj_two' };
 const AGENT = 'agent_1';
 /** A millisecond clock, as every server timestamp is. */
 const NOW = 1_700_000_000_000;

@@ -2,7 +2,7 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { REPOSITORY_COMMIT_PATTERN, parseRepositoryCheckoutSpec, KNOWLEDGE_REPOSITORY_TASKS, knowledgeOnlyInstruction, type RepositoryCheckoutSpec, type RepositoryPin, type RepositoryFailure } from '@goondocks/myco-shared/repository';
 import { parseMapSourcePin, type MapSourcePin } from '@goondocks/myco-shared/canopy';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { renewingLeaseAuthority } from '../runners/lease-authority.js';
 import { commit, first, read, readSet, write, type BindValue, type Statement } from '../index.js';
 import { leaseShape, shapedStatements } from './statement-shapes.js';
@@ -40,7 +40,7 @@ export function repositoryPinOfRun(run: Pick<RunRow, 'runContext'>): RepositoryP
 }
 
 /** Pin once while the dispatched run is held; a repeat reads the first committed identity. */
-export async function pinRepositoryForRun(db: RelationalStore, scope: ReadScope, run: RunRow, pin: RepositoryPin, lease?: RunLease): Promise<RepositoryPin | null> {
+export async function pinRepositoryForRun(db: RelationalStore, scope: ProjectKey, run: RunRow, pin: RepositoryPin, lease?: RunLease): Promise<RepositoryPin | null> {
   repositoryPinOfRun(run);
   const result = await pinRunPreparation(db, scope, run, 'repository', pin, lease);
   return result === null ? null : result.committed ? pin : repositoryPinOfRun(result.row);
@@ -52,7 +52,7 @@ const knowledgeCheckoutHeld = shapedStatements<Statement<BindValue[], { checkout
 
 /** Pin a map run's repository and source input in one guarded write. */
 export async function pinMapRepositoryForRun(
-  db: RelationalStore, scope: ReadScope, run: RunRow, repository: RepositoryPin, source: MapSourcePin, lease: RunLease,
+  db: RelationalStore, scope: ProjectKey, run: RunRow, repository: RepositoryPin, source: MapSourcePin, lease: RunLease,
 ): Promise<{ committed: true } | { committed: false; row: RunRow } | null> {
   if (run.dispatchedBy === null) return null;
   const authority = renewingLeaseAuthority(lease.worker, lease.now, run.dispatchedBy, true);
@@ -80,14 +80,14 @@ export function mapSourcePinOfRun(run: Pick<RunRow, 'runContext'>): MapSourcePin
   return parseMapSourcePin(value);
 }
 
-export async function pinMapSourceForRun(db: RelationalStore, scope: ReadScope, run: RunRow, pin: MapSourcePin, lease?: RunLease): Promise<MapSourcePin | null> {
+export async function pinMapSourceForRun(db: RelationalStore, scope: ProjectKey, run: RunRow, pin: MapSourcePin, lease?: RunLease): Promise<MapSourcePin | null> {
   mapSourcePinOfRun(run);
   const result = await pinRunPreparation(db, scope, run, 'canopy', parseMapSourcePin(pin), lease);
   return result === null ? null : result.committed ? pin : mapSourcePinOfRun(result.row);
 }
 
 /** Each preparation value is written once under the held run's guard; repeats read the first pin. */
-async function pinRunPreparation(db: RelationalStore, scope: ReadScope, run: RunRow, key: 'repository' | 'canopy', value: RepositoryPin | MapSourcePin, lease?: RunLease): Promise<{ committed: true } | { committed: false; row: RunRow } | null> {
+async function pinRunPreparation(db: RelationalStore, scope: ProjectKey, run: RunRow, key: 'repository' | 'canopy', value: RepositoryPin | MapSourcePin, lease?: RunLease): Promise<{ committed: true } | { committed: false; row: RunRow } | null> {
   const path = `$.${key}`;
   const authority = lease === undefined
     ? { sql: `status = '${runStatus.key.running}' AND dispatched_by = ?`, params: [run.dispatchedBy] }
@@ -104,7 +104,7 @@ async function pinRunPreparation(db: RelationalStore, scope: ReadScope, run: Run
 }
 
 /** A held knowledge attempt records unavailable code access and continues with its original knowledge material. */
-export async function recordKnowledgeRepositoryUnavailable(db: RelationalStore, scope: ReadScope, run: RunRow,
+export async function recordKnowledgeRepositoryUnavailable(db: RelationalStore, scope: ProjectKey, run: RunRow,
   failure: RepositoryFailure, lease: RunLease): Promise<boolean> {
   if (run.dispatchedBy === null || !KNOWLEDGE_REPOSITORY_TASKS.includes(run.task ?? '')) return false;
   const authority = renewingLeaseAuthority(lease.worker, lease.now, run.dispatchedBy, true);

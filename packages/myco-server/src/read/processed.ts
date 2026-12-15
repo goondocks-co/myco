@@ -2,7 +2,7 @@ import { processed_processedField as processedField, type processed_ProcessedFie
 import type { ServerEnv, StoredObjectBody } from '../core/adapters.js';
 import { registeredObjectKeySql } from '../db/storage/registered-object-key.js';
 import { sha256HexOf, utf8 } from '../hash.js';
-import type { ReadScope } from './scope.js';
+import type { ProjectKey } from './scope.js';
 
 async function storedField(env: Pick<ServerEnv, 'blobs'>, row: ProcessedField): Promise<StoredObjectBody> {
   if (row.object_key === null) throw new Error('Processed body has no registered stored object');
@@ -12,10 +12,10 @@ async function storedField(env: Pick<ServerEnv, 'blobs'>, row: ProcessedField): 
 }
 
 /** A processed text field in its Project; an unclassified stored body is unavailable. */
-export function processedBody(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: ReadScope, kind: ProcessedTextKind, id: string): Promise<string | null> {
+export function processedBody(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: ProjectKey, kind: ProcessedTextKind, id: string): Promise<string | null> {
   return (db=>readProcessedBody({...env,db},scope,kind,id))(env.db);
 }
-async function readProcessedBody(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: ReadScope, kind: ProcessedTextKind, id: string): Promise<string | null> {
+async function readProcessedBody(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: ProjectKey, kind: ProcessedTextKind, id: string): Promise<string | null> {
   const row = await processedField(env, scope, kind, id);
   if (row === null) return null;
   if (row.text !== null && kind !== 'tool-output' && kind !== 'tool-input') return row.text;
@@ -32,7 +32,7 @@ async function readProcessedBody(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: Re
 }
 
 /** An attachment's complete bytes, admitted by its logical row and stored-field provenance. */
-export async function processedAttachment(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: ReadScope, id: string): Promise<(StoredObjectBody & { mediaType: string }) | null> {
+export async function processedAttachment(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: ProjectKey, id: string): Promise<(StoredObjectBody & { mediaType: string }) | null> {
   const row = await processedField(env, scope, 'attachment', id);
   if (row === null) return null;
   const object = await storedField(env, row);

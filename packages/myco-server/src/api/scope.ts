@@ -2,7 +2,7 @@ import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { RunnerSignInUnavailable } from '../auth/runners.js';
 import type { RelationalStore } from '../core/adapters.js';
 import type { DashboardMember } from '../auth/identity-link.js';
-import { MAX_NAMED_PROJECTS, type ProjectSet, type ReadScope } from '../read/scope.js';
+import { MAX_NAMED_PROJECTS, type ProjectFilter, type ProjectKey } from '../read/scope.js';
 import {
   sessions_existingProjects as existingProjects,
   sessions_listProjects as listProjects,
@@ -26,7 +26,7 @@ import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 type Principal = Pick<DashboardMember, 'id'>;
 
 /** The scope a project id resolves to for this principal, or null when there is no such project it may see. A project the principal does not hold is indistinguishable from one that does not exist. */
-export async function resolveProjectScope(db: RelationalStore, _principal: Principal, projectId: string): Promise<ReadScope | null> {
+export async function resolveProjectScope(db: RelationalStore, _principal: Principal, projectId: string): Promise<ProjectKey | null> {
   return (await projectExists(db, projectId)) ? { projectId } : null;
 }
 
@@ -39,7 +39,7 @@ export async function resolveProjectScope(db: RelationalStore, _principal: Princ
  * claimed, answer null: the same answer a Project the caller may not see gets,
  * so nothing about the Deployment's contents leaks through the difference.
  */
-export async function resolveTenancyArgument(db: RelationalStore, principal: Principal, named: string): Promise<ReadScope | null> {
+export async function resolveTenancyArgument(db: RelationalStore, principal: Principal, named: string): Promise<ProjectKey | null> {
   const direct = await resolveProjectScope(db, principal, named);
   if (direct !== null) return direct;
   const remote = normalizeRemote(named);
@@ -61,7 +61,7 @@ export async function listVisibleProjects(db: RelationalStore, _principal: Princ
  * ones it named. Null when a named id is not a Project it may see, which answers the same 404 a single Project's read
  * does. More ids than a read may bind is the caller's mistake, refused by `projectSetParam` before this runs.
  */
-export async function resolveProjectSet(db: RelationalStore, _principal: Principal, named: readonly string[]): Promise<ProjectSet | null> {
+export async function resolveProjectSet(db: RelationalStore, _principal: Principal, named: readonly string[]): Promise<ProjectFilter | null> {
   if (named.length === 0) return { all: true };
   const unique = [...new Set(named)];
   const held = await existingProjects(db, unique);

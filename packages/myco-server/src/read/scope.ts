@@ -1,17 +1,12 @@
 export type MachineScope = { all: true } | { all: false; memberId: string };
 
-/** The resolved read scope. Every query takes one; no query resolves it. Phase 2's per-project contributor grants widen this type without touching a query. */
-export interface ReadScope {
+/** The Project key for an internal query. It carries no authority. */
+export interface ProjectKey {
   readonly projectId: string;
 }
 
-/**
- * The Projects a read spanning more than one covers: every Project the caller may see, or the ones it named. Resolved
- * by `api/scope.ts` and never by a query. `all` is expressed in SQL over the `projects` table rather than as a list,
- * so it binds nothing and holds however many Projects a Deployment has; a named set is at most `MAX_NAMED_PROJECTS`
- * ids.
- */
-export type ProjectSet =
+/** The query filter covers the projects table or at most MAX_NAMED_PROJECTS explicit keys. */
+export type ProjectFilter =
   | { readonly all: true }
   | { readonly all: false; readonly projectIds: readonly string[] };
 

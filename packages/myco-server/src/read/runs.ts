@@ -7,7 +7,7 @@ import { heldPartition } from '../core/embedding/policy.js';
 import { recordedRunPayer, runAccounting } from './accounting.js';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
 import type { RelationalStore } from '../core/adapters.js';
-import { clampLimit, decodeCursor, keysetPage, MAX_PAGE, page, type Page, type ReadScope } from './scope.js';
+import { clampLimit, decodeCursor, keysetPage, MAX_PAGE, page, type Page, type ProjectKey } from './scope.js';
 import { runDetailRow, runIsVisible, runListRows, type RunListOrder } from '../db/runs/history.js';
 import { readSet } from '../db/index.js';
 import { attemptStepRows, canopyMapRecord, latestRunAttempts, runAttemptRecord, runCallEvents, runFailedCallEvents, type AttemptRecord, type RunStepRow } from '../db/runs/detail-pages.js';
@@ -374,7 +374,7 @@ export function phasesOf(raw: string | null): PhaseRow[] | null {
  * A project's runs, newest first (or, windowed, oldest first), one page at a time; `status` and `task` narrow the set before the cursor applies.
  * Each row carries what it came to, read for the page in one more round trip, and its machine's name as of `nowMs`.
  */
-export async function listRuns(db: RelationalStore, scope: ReadScope, nowMs: number, viewerId: string, opts: RunFilters = {}): Promise<Page<RunPageRow>> {
+export async function listRuns(db: RelationalStore, scope: ProjectKey, nowMs: number, viewerId: string, opts: RunFilters = {}): Promise<Page<RunPageRow>> {
   const windowed = opts.since !== undefined || opts.until !== undefined;
   const limit = clampLimit(opts.limit);
   const cursor = opts.cursor === undefined ? undefined : decodeCursor(opts.cursor);
@@ -444,7 +444,7 @@ function toToolCall(row: Record<string, unknown>): RunToolCallRow {
 }
 
 /** Calls admitted by the Deployment, oldest first, with totals covering the whole run. */
-async function runToolCallPage(db: RelationalStore, scope: ReadScope, runId: string, opts: { limit?: number; cursor?: string } = {}): Promise<{ rows: RunToolCallRow[]; total: number | null; failed: number | null; cursor: string | null }> {
+async function runToolCallPage(db: RelationalStore, scope: ProjectKey, runId: string, opts: { limit?: number; cursor?: string } = {}): Promise<{ rows: RunToolCallRow[]; total: number | null; failed: number | null; cursor: string | null }> {
   const k = keysetPage({ ...opts, limit: opts.limit ?? MAX_TOOL_CALLS });
   if (k === null) throw new Error('Malformed call cursor.');
   const [calls, head] = await Promise.all([
@@ -456,12 +456,12 @@ async function runToolCallPage(db: RelationalStore, scope: ReadScope, runId: str
 }
 
 /** A scoped run's admitted calls, or null when the Project holds no such run. */
-export async function getRunCalls(db: RelationalStore, scope: ReadScope, runId: string, opts: { limit?: number; cursor?: string } = {}): Promise<Awaited<ReturnType<typeof runToolCallPage>> | null> {
+export async function getRunCalls(db: RelationalStore, scope: ProjectKey, runId: string, opts: { limit?: number; cursor?: string } = {}): Promise<Awaited<ReturnType<typeof runToolCallPage>> | null> {
   return await runIsVisible(db, scope, runId) ? runToolCallPage(db, scope, runId, opts) : null;
 }
 
 /** One page of a run's calls for callers that only need the rows. */
-export async function runToolCalls(db: RelationalStore, scope: ReadScope, runId: string, limit = MAX_TOOL_CALLS): Promise<RunToolCallRow[]> {
+export async function runToolCalls(db: RelationalStore, scope: ProjectKey, runId: string, limit = MAX_TOOL_CALLS): Promise<RunToolCallRow[]> {
   return (await runToolCallPage(db, scope, runId, { limit })).rows;
 }
 
@@ -475,7 +475,7 @@ export interface RunRefusalRow {
 }
 
 /** A run's latest `limit` tool refusals, oldest first, and whether it holds more. */
-export async function listRunRefusals(db: RelationalStore, scope: ReadScope, runId: string, limit = RUN_REFUSALS_LIMIT): Promise<{ refusals: RunRefusalRow[]; hasMore: boolean }> {
+export async function listRunRefusals(db: RelationalStore, scope: ProjectKey, runId: string, limit = RUN_REFUSALS_LIMIT): Promise<{ refusals: RunRefusalRow[]; hasMore: boolean }> {
   const rows = await runFailedCallEvents(db, scope.projectId, runId, limit + 1);
   const refusals = rows.slice(0, limit).reverse().map((row) => {
     const failure = failureOf(RUN_CALL_FAILED, row.payload)!;
@@ -514,20 +514,20 @@ const attemptOf = (received: ReadonlyMap<string, number> | null, includeSignIn =
  * A run's latest `MAX_ATTEMPTS` attempts, oldest first, each with its step log's totals and how many of its steps the
  * Deployment holds, and how many attempts the run has in all.
  */
-export async function runAttempts(db: RelationalStore, scope: ReadScope, runId: string, includeSignIn = false): Promise<{ rows: RunAttemptRow[]; total: number | null }> {
+export async function runAttempts(db: RelationalStore, scope: ProjectKey, runId: string, includeSignIn = false): Promise<{ rows: RunAttemptRow[]; total: number | null }> {
   const latest = await latestRunAttempts(db, scope.projectId, runId, MAX_ATTEMPTS);
   const [received, head] = await Promise.all([attemptsReceived(db, scope, runId, latest.map((row) => row.attemptId)), runEvidenceHead(db, scope, runId)]);
   return { rows: latest.map(attemptOf(received, includeSignIn)).reverse(), total: head === null ? null : head.attempts };
 }
 
 /** One attempt of a run by its id, or null where the run has no such attempt. */
-async function runAttempt(db: RelationalStore, scope: ReadScope, runId: string, attemptId: string): Promise<RunAttemptRow | null> {
+async function runAttempt(db: RelationalStore, scope: ProjectKey, runId: string, attemptId: string): Promise<RunAttemptRow | null> {
   const row = await runAttemptRecord(db, scope.projectId, runId, attemptId);
   return row === null ? null : attemptOf(await attemptsReceived(db, scope, runId, [attemptId]))(row);
 }
 
 /** One page of an attempt's step log, in step order. */
-async function runStepPage(db: RelationalStore, scope: ReadScope, runId: string, attemptId: string, opts: { limit?: number; cursor?: string } = {}): Promise<RunStepPage> {
+async function runStepPage(db: RelationalStore, scope: ProjectKey, runId: string, attemptId: string, opts: { limit?: number; cursor?: string } = {}): Promise<RunStepPage> {
   const k = keysetPage({ ...opts, limit: opts.limit ?? MAX_PAGE });
   if (k === null) throw new Error('Malformed step cursor.');
   const results = await attemptStepRows(db, { project: scope.projectId, run: runId, attempt: attemptId, after: k.after, limit: k.limit + 1 });
@@ -536,14 +536,14 @@ async function runStepPage(db: RelationalStore, scope: ReadScope, runId: string,
 }
 
 /** A scoped run's step log for one attempt, or the latest when none is named; null when the Project holds no such run or attempt. */
-export async function getRunSteps(db: RelationalStore, scope: ReadScope, runId: string, attemptId: string | undefined, opts: { limit?: number; cursor?: string } = {}): Promise<RunStepPage | null> {
+export async function getRunSteps(db: RelationalStore, scope: ProjectKey, runId: string, attemptId: string | undefined, opts: { limit?: number; cursor?: string } = {}): Promise<RunStepPage | null> {
   if (!await runIsVisible(db, scope, runId)) return null;
   const chosen = attemptId === undefined ? (await runAttempts(db, scope, runId)).rows.at(-1) ?? null : await runAttempt(db, scope, runId, attemptId);
   return chosen === null ? null : runStepPage(db, scope, runId, chosen.attemptId, opts);
 }
 
 /** One run inside the scope with its phases and the calls it made, its machine named as of `nowMs`, or null — including when the run exists under another project. */
-export async function getRunDetail(db: RelationalStore, scope: ReadScope, runId: string, nowMs: number, viewerId: string, calls: { limit?: number; cursor?: string; includeSignIn?: boolean } = {}): Promise<RunDetail | null> {
+export async function getRunDetail(db: RelationalStore, scope: ProjectKey, runId: string, nowMs: number, viewerId: string, calls: { limit?: number; cursor?: string; includeSignIn?: boolean } = {}): Promise<RunDetail | null> {
   const [row, ownNames] = await Promise.all([runDetailRow(db, scope, runId), ownMachineNames(db, viewerId, nowMs)]);
   if (row === null) return null;
   const waits = row.status === runStatus.key.queued ? await queuedWaits(db, scope, [runId]) : null;

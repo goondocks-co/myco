@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { commit, read, readSet, write } from '../index.js';
 import { ensureAgentStatement } from './claim.js';
 
@@ -29,7 +29,7 @@ const stateInsert = write<[project: string, agent: string, key: string, value: s
 const stateUpdate = write<[value: string, now: number, project: string, agent: string, key: string, current: string], { landed: number }>({ name: 'runs.stateUpdate', sql:
   `UPDATE agent_state SET value = ?1, updated_at = ?2 WHERE project_id = ?3 AND agent_id = ?4 AND key = ?5 AND value IS ?6 RETURNING 1 AS landed` });
 
-export async function getState(db: RelationalStore, scope: ReadScope, agentId: string, key: string): Promise<StateRow | null> {
+export async function getState(db: RelationalStore, scope: ProjectKey, agentId: string, key: string): Promise<StateRow | null> {
   const [rows] = await readSet(db, stateRead.bind(scope.projectId, agentId, key));
   return rows[0] ?? null;
 }
@@ -43,7 +43,7 @@ export async function getState(db: RelationalStore, scope: ReadScope, agentId: s
  */
 export async function mutateState(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   agentId: string,
   key: string,
   mutate: (current: string | null) => string | null,

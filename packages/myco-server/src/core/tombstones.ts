@@ -9,12 +9,12 @@
  */
 import type { ServerEnv } from './adapters.js';
 import { acceptSessionDeletion, type DeletionProgress } from '../db/sessions/deletion.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { emit } from '../telemetry.js';
 
 /** Accepts a session's deletion and hands back its job's progress; null when the Project holds no such session. Accepting it again changes nothing. */
 export async function tombstoneSession(
-  env: Pick<ServerEnv, 'db'>, scope: ReadScope, sessionId: string, by: string, nowMs: number, reason?: string,
+  env: Pick<ServerEnv, 'db'>, scope: ProjectKey, sessionId: string, by: string, nowMs: number, reason?: string,
 ): Promise<DeletionProgress | null> {
   const progress = await acceptSessionDeletion(env.db, { projectId: scope.projectId, sessionId, by, ...(reason === undefined ? {} : { reason }), now: nowMs });
   if (progress !== null) emit({ kind: 'session_tombstoned', projectId: scope.projectId, sessionId, phase: progress.phase, state: progress.state });

@@ -29,7 +29,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { EXTRACTION_TASK, SEEDING_TASK, TITLING_TASK } from '../core/task-catalogue.js';
 import { EMBEDDING_TASK } from '../core/embedding/task.js';
-import type { ProjectSet } from './scope.js';
+import type { ProjectFilter } from './scope.js';
 
 /** What an outcome task produces, in the words the dashboard groups work by. */
 /** Each outcome task and the kind of work it is. */
@@ -179,12 +179,12 @@ function upkeepOf(rows: readonly Record<string, unknown>[]): Upkeep {
 }
 
 /** The search index's upkeep over the set's Projects and the window. */
-export async function readUpkeep(db: RelationalStore, set: ProjectSet, since: number, until: number): Promise<Upkeep> {
+export async function readUpkeep(db: RelationalStore, set: ProjectFilter, since: number, until: number): Promise<Upkeep> {
   return upkeepOf(await upkeepRows(db, set, since, until));
 }
 
 /** The rollups' answer for a supported UTC window, or null while they are still building. */
-async function summaryOf(db: RelationalStore, set: ProjectSet, window: UtcWindow, now: number): Promise<WorkOutcome[] | null> {
+async function summaryOf(db: RelationalStore, set: ProjectFilter, window: UtcWindow, now: number): Promise<WorkOutcome[] | null> {
   const read = await workSummary(db, set, window, window.until > now);
   if (!read.ready.history || !read.ready.admission) return null;
   const sessionsBy = new Map(read.sessions.map(row => [wordsKey(row.project_id, row.task), num(row.sessions)]));
@@ -281,7 +281,7 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
 }
 
 /** What the Deployment's runs produced in the set's Projects over the window, its end excluded. */
-export async function readWork(db: RelationalStore, set: ProjectSet, since: number, until: number, cursor?: TimelineCursor, now = Date.now(), { includeSignIn = false, includeRoutine = false } = {}): Promise<WorkAnswer> {
+export async function readWork(db: RelationalStore, set: ProjectFilter, since: number, until: number, cursor?: TimelineCursor, now = Date.now(), { includeSignIn = false, includeRoutine = false } = {}): Promise<WorkAnswer> {
   const window = supportedUtcWindow(since, until);
   const [summary, timeline, maps, upkeep, ready] = await Promise.all([
     window === null || cursor !== undefined ? Promise.resolve(null) : summaryOf(db, set, window, now),

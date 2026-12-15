@@ -2,7 +2,7 @@ import type { SearchBlobFailure } from '@goondocks/myco-shared/vocabulary';
 import { SECTION_WORK } from './sections.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
-import type { ProjectSet } from '../../read/scope.js';
+import type { ProjectFilter } from '../../read/scope.js';
 import { assertion, commit, read, readSet, refusalCode, refused, write, type Bound } from '../index.js';
 import { SEARCH_BLOB_WORK } from './blob-index-schema.js';
 import { allocateDocId, SEARCH_DOCUMENTS_PROJECTION } from './documents-schema.js';
@@ -139,7 +139,7 @@ const PENDING = {
 const WAITING_SINCE = read<[], { since: number | null }>({ name: 'searchIndex.waitingSince', sql: `SELECT MIN(pending_since) AS since FROM search_blobs WHERE state = 'pending'` });
 
 /** Plan bodies waiting for the index, in one Project, a set, or the whole Deployment: `building` until every existing body is counted. */
-export async function pendingSearchBlobs(db: RelationalStore, reach?: string | ProjectSet): Promise<number | 'building'> {
+export async function pendingSearchBlobs(db: RelationalStore, reach?: string | ProjectFilter): Promise<number | 'building'> {
   const count = reach === undefined ? PENDING.deployment.bind() : typeof reach === 'string' ? PENDING.project.bind(reach)
     : reach.all ? PENDING.all.bind() : PENDING.named.bind(JSON.stringify(reach.projectIds));
   const [ready, rows] = await readSet(db, READY.bind(), count);

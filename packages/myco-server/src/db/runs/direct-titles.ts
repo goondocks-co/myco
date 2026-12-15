@@ -5,7 +5,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import type { TitleSnapshot } from '../documents/titling-material.js';
 import { TITLING_MAX_ATTEMPTS } from '../../constants.js';
 import { DIRECT_TITLE_BUDGET_MS, DIRECT_TITLE_SETTLEMENT_MS, completionAccounting, DIRECT_CALL_WINDOW_MS, DIRECT_CALLS_PER_MINUTE, COMPLETION_TIMEOUT_MS, COMPLETION_ATTEMPTS, PROVIDER_FAULTS } from '../../core/completion/provider.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import type { RunRow } from './lifecycle.js';
 import { staleAfter } from '../../core/run-deadline.js';
 import { assertion, commit, refusalCode, refused, rows, write } from '../index.js';
@@ -108,7 +108,7 @@ const abandoned = write<[project: string, run: string, context: string | null, s
 });
 
 /** An execution without a result spends its session attempt and fails visibly at the title attempt limit. */
-export async function abandonDirectTitle(db: RelationalStore, scope: ReadScope, run: Pick<RunRow, 'id' | 'runContext' | 'startedAt'>, now: number): Promise<boolean> {
+export async function abandonDirectTitle(db: RelationalStore, scope: ProjectKey, run: Pick<RunRow, 'id' | 'runContext' | 'startedAt'>, now: number): Promise<boolean> {
   if (run.startedAt === null || now < staleAfter(run.startedAt, run.runContext)) return false;
   try {
     const result = await commit(db, abandonedGuard.bind(scope.projectId, run.id, run.runContext, run.startedAt),

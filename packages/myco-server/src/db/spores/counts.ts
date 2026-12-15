@@ -1,6 +1,6 @@
 import { USER_AGENT_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ProjectSet } from '../../read/scope.js';
+import type { ProjectFilter } from '../../read/scope.js';
 import { read, readSet, write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { changed, jsonKeys, trigger } from '../ddl.js';
@@ -129,7 +129,7 @@ const READY = read<[string, string], { done: number }>({ name: 'sporeCounts.read
 
 const sourceOf = (f: SporeCountFilters): Source =>
   f.sessionId !== undefined ? 'session' : f.fromDay !== undefined || f.toDay !== undefined ? 'daily' : 'counts';
-const reachOf = (scope: { projectId: string } | ProjectSet): { reach: Reach; first: string | null } =>
+const reachOf = (scope: { projectId: string } | ProjectFilter): { reach: Reach; first: string | null } =>
   'projectId' in scope ? { reach: 'project', first: scope.projectId }
     : scope.all ? { reach: 'all', first: null } : { reach: 'named', first: JSON.stringify(scope.projectIds) };
 const params = (first: string | null, f: SporeCountFilters, source: Source, withType = true): CountParams => [
@@ -139,7 +139,7 @@ const params = (first: string | null, f: SporeCountFilters, source: Source, with
 export type CountAnswer<T> = { state: 'ready'; value: T } | { state: 'building' };
 
 /** How many spores the filters admit, read from the counters; `building` until existing spores have been counted. */
-export async function sporeTotal(db: RelationalStore, scope: { projectId: string } | ProjectSet, f: SporeCountFilters): Promise<CountAnswer<number>> {
+export async function sporeTotal(db: RelationalStore, scope: { projectId: string } | ProjectFilter, f: SporeCountFilters): Promise<CountAnswer<number>> {
   const source = sourceOf(f);
   const { reach, first } = reachOf(scope);
   const [ready, total] = await readSet(db, READY.bind(SPORE_COUNT_PROJECTION, SPORE_COUNT_PHASE), TOTALS[`${reach}:${source}`]!.bind(...params(first, f, source)));
@@ -152,7 +152,7 @@ export interface SporeFacetCounts { type: Record<string, number>; project: Recor
  * The total and both facets beside a read across Projects, in one read set. Each facet drops its own filter: types count
  * over the named Projects whatever type is chosen, and Projects over every visible Project whatever Projects are named.
  */
-export async function sporeTotalAndFacets(db: RelationalStore, set: ProjectSet, f: SporeCountFilters):
+export async function sporeTotalAndFacets(db: RelationalStore, set: ProjectFilter, f: SporeCountFilters):
   Promise<CountAnswer<{ total: number; facets: SporeFacetCounts }>> {
   const source = sourceOf(f);
   const { reach, first } = reachOf(set);

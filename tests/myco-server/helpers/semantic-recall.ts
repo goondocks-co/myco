@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../../packages/myco-server/src/core/adapters.js';
-import type { ReadScope } from '../../../packages/myco-server/src/read/scope.js';
+import type { ProjectKey } from '../../../packages/myco-server/src/read/scope.js';
 import type {
   embedding_SemanticSearch as SemanticSearch,
   embedding_EmbeddingSource as EmbeddingSource,
@@ -14,7 +14,7 @@ import { vectorId, vectorMatches } from '../../../packages/myco-server/src/core/
  * and lets `vectorMatches` apply each query's own filter. A plan always scores
  * below every spore, which is the order the selector's drop rule assumes.
  */
-export function semanticRecall(db: RelationalStore, scope: ReadScope, options: { backgroundSpores?: boolean } = {}): () => Promise<SemanticSearch> {
+export function semanticRecall(db: RelationalStore, scope: ProjectKey, options: { backgroundSpores?: boolean } = {}): () => Promise<SemanticSearch> {
   return async () => {
     const modelKey = 'recall-fixture';
     const partition = { projectId: scope.projectId, modelKey };

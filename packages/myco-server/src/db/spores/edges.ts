@@ -1,7 +1,7 @@
 import { currentCurationEdgeSql } from './curation-history-sql.js';
 import { SPORE_SUCCESSOR_LIMIT } from './lineage-limit.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { readSet, read, rows, write } from '../index.js';
 import { jsonKeys } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
@@ -56,18 +56,18 @@ const eventPredecessors = read<[project: string, target: string, limit: number],
 
 type LineageRead = typeof successors;
 
-async function lineage(db: RelationalStore, scope: ReadScope, sporeId: string, limit: number, edge: LineageRead, event: LineageRead): Promise<string[]> {
+async function lineage(db: RelationalStore, scope: ProjectKey, sporeId: string, limit: number, edge: LineageRead, event: LineageRead): Promise<string[]> {
   const [ready, listed] = await readSet(db, edgesReady.bind(), edge.bind(scope.projectId, sporeId, limit));
   const ids = ready[0]?.done === 1 ? listed : await rows(db, event.bind(scope.projectId, sporeId, limit));
   return ids.map(row => row.id);
 }
 
 /** Every spore recorded as superseding this one, newest first. */
-export const listSupersedingSporeIds = (db: RelationalStore, scope: ReadScope, sporeId: string, limit = SPORE_SUCCESSOR_LIMIT): Promise<string[]> =>
+export const listSupersedingSporeIds = (db: RelationalStore, scope: ProjectKey, sporeId: string, limit = SPORE_SUCCESSOR_LIMIT): Promise<string[]> =>
   lineage(db, scope, sporeId, limit, successors, eventSuccessors);
 
 /** Every spore this one replaced, newest first: a supersede names one predecessor and a consolidate every source it merged. */
-export const listSupersededSporeIds = (db: RelationalStore, scope: ReadScope, sporeId: string, limit = 10): Promise<string[]> =>
+export const listSupersededSporeIds = (db: RelationalStore, scope: ProjectKey, sporeId: string, limit = 10): Promise<string[]> =>
   lineage(db, scope, sporeId, limit, predecessors, eventPredecessors);
 
 const recordedSuccessors = read<[project: string, source: string, limit: number], { id: string }>({
@@ -76,7 +76,7 @@ const recordedSuccessors = read<[project: string, source: string, limit: number]
     GROUP BY new_spore_id ORDER BY MAX(created_at) DESC,MAX(id) DESC LIMIT ?3`,
 });
 /** Every spore ever written from this one or recorded as replacing it, undone ones included, newest first, and whether there are more than the bound. */
-export async function listRecordedSuccessorIds(db: RelationalStore, scope: ReadScope, sporeId: string, limit = SPORE_SUCCESSOR_LIMIT): Promise<{ ids: string[]; more: boolean }> {
+export async function listRecordedSuccessorIds(db: RelationalStore, scope: ProjectKey, sporeId: string, limit = SPORE_SUCCESSOR_LIMIT): Promise<{ ids: string[]; more: boolean }> {
   const found = await rows(db, recordedSuccessors.bind(scope.projectId, sporeId, limit + 1));
   return { ids: found.slice(0, limit).map(row => row.id), more: found.length > limit };
 }
@@ -97,7 +97,7 @@ const eventSuccessorsOfMany = read<ManySlots, { source: string; ids: string }>({
 });
 
 /** The spores recorded as replacing each of `sporeIds`, newest first, in one read for a page; a spore replaced by none maps to []. */
-export async function listSupersedingSporeIdsOf(db: RelationalStore, scope: ReadScope, sporeIds: readonly string[], limit = SPORE_SUCCESSOR_LIMIT): Promise<Map<string, string[]>> {
+export async function listSupersedingSporeIdsOf(db: RelationalStore, scope: ProjectKey, sporeIds: readonly string[], limit = SPORE_SUCCESSOR_LIMIT): Promise<Map<string, string[]>> {
   if (sporeIds.length === 0) return new Map();
   const ids = JSON.stringify([...new Set(sporeIds)]);
   const [ready, listed] = await readSet(db, edgesReady.bind(), successorsOfMany.bind(scope.projectId, ids, limit));

@@ -12,7 +12,7 @@ import type { VectorMetadata as embedding_import_VectorMetadata } from "../../co
 import type { VectorStore as embedding_import_VectorStore } from "../../core/embedding/vectors.js";
 import type { VectorType as embedding_import_VectorType } from "../../core/embedding/vectors.js";
 import { inListChunks as embedding_import_inListChunks } from "../scope.js";
-import type { ReadScope as embedding_import_ReadScope } from "../scope.js";
+import type { ProjectKey as embedding_import_ReadScope } from "../scope.js";
 import { SEARCH_PREVIEW_CHARS as embedding_import_SEARCH_PREVIEW_CHARS } from "@goondocks/myco-shared/search-types";
 import type { SearchOptions as embedding_import_SearchOptions } from "@goondocks/myco-shared/search-types";
 import type { SearchResult as embedding_import_SearchResult } from "@goondocks/myco-shared/search-types";

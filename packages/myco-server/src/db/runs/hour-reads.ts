@@ -4,7 +4,7 @@
  * window, never the history a Deployment holds.
  */
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ProjectSet } from '../../read/scope.js';
+import type { ProjectFilter } from '../../read/scope.js';
 import { read, readSet } from '../index.js';
 import { runNotRetiring } from './evidence-schema.js';
 import type { RunResult as OutputResult } from './run-output.js';
@@ -20,7 +20,7 @@ export interface RunHourRow { hour: number; task: string; runner_id: string; har
 const visible = (all: boolean, column: string) => all
   ? `?1 IS NOT NULL AND EXISTS(SELECT 1 FROM projects vp WHERE vp.project_id=${column} AND vp.archived_at IS NULL)`
   : `${column} IN (SELECT value FROM json_each(?1))`;
-const setValue = (set: ProjectSet) => set.all ? '' : JSON.stringify(set.projectIds);
+const setValue = (set: ProjectFilter) => set.all ? '' : JSON.stringify(set.projectIds);
 
 const hours = [true, false].map((all) => read<[projects: string, since: number, until: number], RunHourRow>({ name: `runHours.window${all ? 'All' : 'Named'}`,
   sql: `SELECT hour,task,runner_id,harness,result,error_code,SUM(runs) AS runs,SUM(wait_ms) AS wait_ms FROM run_hour h
@@ -33,7 +33,7 @@ const runnerNames = read<[ids: string], { id: string; name: string }>({ name: 'r
  * they name; each runner's check-in hours from `checkinsSince`, the earliest hour check-ins are kept for, the waits in
  * the queue that ended from `checkinsSince` by the hours they began and ended, and the queued work still waiting.
  */
-export async function runHourWindow(db: RelationalStore, set: ProjectSet, { since, until, checkinsSince }: { since: number; until: number; checkinsSince: number }) {
+export async function runHourWindow(db: RelationalStore, set: ProjectFilter, { since, until, checkinsSince }: { since: number; until: number; checkinsSince: number }) {
   const projects = setValue(set);
   const [rows, phase, checkins, earliest, waits, waiting] = await readSet(db, hours[set.all ? 0 : 1]!.bind(projects, since, until), ready.bind(),
     ...contactHourReads(checkinsSince, until), ...waitHourReads(set, projects, checkinsSince, until));
@@ -107,7 +107,7 @@ export interface EndedRunPage { since: number; until: number; filters: EndedRunF
  * most `CANDIDATES_PER_ROW` x `limit` runs along it, so it costs the same however sparse they are; one that stops at
  * that bound may list fewer than `limit` rows, none included, and still continue.
  */
-export async function endedRuns(db: RelationalStore, set: ProjectSet, { since, until, filters, limit, cursor }: EndedRunPage): Promise<{ rows: EndedRunRow[]; next: EndedRunCursor | null }> {
+export async function endedRuns(db: RelationalStore, set: ProjectFilter, { since, until, filters, limit, cursor }: EndedRunPage): Promise<{ rows: EndedRunRow[]; next: EndedRunCursor | null }> {
   const values = FILTER_FIELDS.map(([field]) => filters[field] ?? null);
   const first = FILTER_FIELDS.find(([field]) => filters[field] !== undefined);
   const lead: Lead = first !== undefined ? first[1] : !set.all && set.projectIds.length === 1 ? 'project' : 'at';

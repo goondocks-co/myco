@@ -26,7 +26,7 @@ import type { grantRefusal } from '@goondocks/myco-shared/vocabulary';
 import { toBase64Url } from '../base64.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { sha256Hex } from '../hash.js';
-import type { Page, ReadScope } from '../read/scope.js';
+import type { Page, ProjectKey } from '../read/scope.js';
 import { grantPage } from '../db/identity/access-pages.js';
 import {
   expireGrantRows, grantByKeyHash, grantsExpiringRows, insertGrantWithAgent, liveGrantWindow, revokeGrantRow, rotateGrantRows, touchGrantRow,
@@ -84,7 +84,7 @@ const GRANT_AGENT_NAMES: GrantAgentNames = { fallbackName: GRANT_AGENT_FALLBACK_
 
 /** Mints a grant for the scope's Project, with its agent row. The key is answered once; only its digest is stored. */
 export async function issueExternalGrant(
-  db: RelationalStore, scope: ReadScope, label: string | null, createdBy: string, nowMs: number,
+  db: RelationalStore, scope: ProjectKey, label: string | null, createdBy: string, nowMs: number,
   ttlDays: number = KEY_DAYS.default,
 ): Promise<IssuedGrant> {
   const key = freshKey();
@@ -96,7 +96,7 @@ export async function issueExternalGrant(
 }
 
 /** One page of the scope's Project's grants, live and ended, newest first. Never a key or its digest. */
-export async function listExternalGrants(db: RelationalStore, scope: ReadScope, opts: { limit?: number; cursor?: string } = {}): Promise<Page<GrantRow>> {
+export async function listExternalGrants(db: RelationalStore, scope: ProjectKey, opts: { limit?: number; cursor?: string } = {}): Promise<Page<GrantRow>> {
   const { rows, cursor } = await grantPage(db, scope.projectId, opts);
   return {
     cursor,
@@ -133,7 +133,7 @@ export async function grantsExpiringBy(db: RelationalStore, nowMs: number, byMs:
  * one.
  */
 export async function rotateExternalGrant(
-  db: RelationalStore, scope: ReadScope, grantId: string, actor: string, nowMs: number,
+  db: RelationalStore, scope: ProjectKey, grantId: string, actor: string, nowMs: number,
 ): Promise<IssuedGrant | null> {
   const live = await liveGrantWindow(db, scope.projectId, grantId, nowMs);
   if (live === null) return null;
@@ -147,7 +147,7 @@ export async function rotateExternalGrant(
 }
 
 /** Revokes a live grant of the scope's Project, naming who. `revoked` is false when no live row of this Project matched. */
-export async function revokeExternalGrant(db: RelationalStore, scope: ReadScope, grantId: string, actor: string, nowMs: number): Promise<{ revoked: boolean }> {
+export async function revokeExternalGrant(db: RelationalStore, scope: ProjectKey, grantId: string, actor: string, nowMs: number): Promise<{ revoked: boolean }> {
   const revoked = await revokeGrantRow(db, { grant: grantId, project: scope.projectId, actor, now: nowMs });
   if (revoked) emit({ kind: 'grant_revoked', grantId, projectId: scope.projectId, actor });
   return { revoked };

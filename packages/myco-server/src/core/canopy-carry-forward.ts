@@ -8,7 +8,7 @@ import { mapSourcePinOfRun, repositoryPinOfRun } from '../db/runs/preparation.js
 import type { RunRow } from '../db/runs/lifecycle.js';
 import type { RunLease } from '../db/runs/leases.js';
 import { readCanopyMap } from '../read/canopy.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { INPUT_UNCHANGED } from '../db/schedule-entry.js';
 import { mapInputHash, readMapSettingsSnapshot } from './canopy.js';
 import { settleAttemptCostStatement } from './attempt-accounting.js';
@@ -18,7 +18,7 @@ import type { RelationalStore } from './adapters.js';
 export const MAX_MAP_CONTENT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Source preparation offers comparisons only for automatic, non-dry map attempts. */
-async function carrySource(db: RelationalStore, scope: ReadScope, run: RunRow, now: number) {
+async function carrySource(db: RelationalStore, scope: ProjectKey, run: RunRow, now: number) {
   if (run.task !== MAP_TASK || await scheduledMapPreparation(db, scope.projectId, run.id) === null) return null;
   let map;
   try { map = await readCanopyMap(db, scope); }
@@ -33,13 +33,13 @@ async function carrySource(db: RelationalStore, scope: ReadScope, run: RunRow, n
   return { map, repository, snapshot, comparison };
 }
 
-export async function mapRepositoryComparison(db: RelationalStore, scope: ReadScope, run: RunRow, now: number): Promise<RepositoryComparison | null> {
+export async function mapRepositoryComparison(db: RelationalStore, scope: ProjectKey, run: RunRow, now: number): Promise<RepositoryComparison | null> {
   return (await carrySource(db, scope, run, now))?.comparison ?? null;
 }
 
 /** The Deployment judges complete runner evidence and settles a map without starting a harness. */
 export async function carryMapForward(db: RelationalStore, options: {
-  scope: ReadScope; run: RunRow & { dispatchedBy: string }; evidence: unknown; lease: RunLease;
+  scope: ProjectKey; run: RunRow & { dispatchedBy: string }; evidence: unknown; lease: RunLease;
 }): Promise<boolean> {
   const { scope, run, lease } = options;
   const evidence = parseRepositoryChanges(options.evidence);

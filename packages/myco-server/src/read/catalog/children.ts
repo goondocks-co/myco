@@ -3,7 +3,7 @@ import { clampLimit as children_import_clampLimit, decodeCursor as children_impo
 import { attachmentChildRows, contextInjectionChildRows } from "../../db/sessions/session-children.js";
 import { page as children_import_page } from "../scope.js";
 import type { Page as children_import_Page } from "../scope.js";
-import type { ReadScope as children_import_ReadScope } from "../scope.js";
+import type { ProjectKey as children_import_ReadScope } from "../scope.js";
 
 /** Paging plus, for the tables that carry one, the prompt whose children the page is narrowed to; `idx_tool_calls_prompt` and `idx_attachments_prompt` serve the narrowed order. */
 interface children_ChildOptions { limit?: number; cursor?: string; promptId?: string }

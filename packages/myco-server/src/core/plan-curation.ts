@@ -12,7 +12,7 @@ import { currentPlan, planStatus } from '@goondocks/myco-shared/member-protocol'
  * decision changes the plan's status and resolution, never its body, and a status edit on the plans board replaces it.
  */
 import type { RelationalStore, ServerEnv } from './adapters.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import type { RunRow } from '../db/runs/lifecycle.js';
 import type { TaskInput } from './task-inputs.js';
 import { newestRelatedSessions, type RelatedNewest } from '../read/family.js';
@@ -206,7 +206,7 @@ function evidenceShapeFault(evidence: unknown): string | null {
  * decision citing no outcome of this plan or finished checklist, a supersession naming no later plan the Project
  * holds, or a plan edited since the run read it.
  */
-export async function resolveAssignedPlan(db: RelationalStore, scope: ReadScope, run: { runId: string; runContext: string | null }, offer: DecisionOffer, now: number): Promise<unknown> {
+export async function resolveAssignedPlan(db: RelationalStore, scope: ProjectKey, run: { runId: string; runContext: string | null }, offer: DecisionOffer, now: number): Promise<unknown> {
   const assignment = planCurationAssignment(run.runContext);
   if (assignment === null) return runRefusal({ what: 'plan decision', actual: 'this run carries no plan curation assignment', next: REPORT_NEXT });
   const pending = await undecided(db, scope.projectId, run.runId, assignment);
@@ -253,7 +253,7 @@ export async function resolveAssignedPlan(db: RelationalStore, scope: ReadScope,
  * Whether THIS run settled its assignment: every assigned plan holds this run's decision, was changed by another writer
  * after the run read it, or is gone; and every plan this run resolved cites its evidence.
  */
-export async function planCurationCompletedBy(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<boolean> {
+export async function planCurationCompletedBy(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   const assignment = planCurationAssignment(run.runContext);
   if (assignment === null) return false;
   const held = await readCuratedPlans(db, scope.projectId, assignment.plans.map((plan) => plan.key));

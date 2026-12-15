@@ -1,6 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ResolutionAction, SporeInsert, SporeProvenance, SporeRow, SporeStatus } from '../../core/spores.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { assertion, commitNamed, refusalCode, refusalDetail, write } from '../index.js';
 import { importAdmittedAssertion, importRefused, sporeInsertWrite } from './records.js';
 import { curationMergeHistory, curationResolutionHistory } from './curation-history.js';
@@ -103,7 +103,7 @@ function resolveOutcomeOf(detail: string, request: ResolveRequest, expected: str
 }
 
 /** Move a spore and record its event atomically; a replayed event id changes nothing. */
-export async function resolveSpore(db: RelationalStore, scope: ReadScope, request: ResolveRequest): Promise<ResolveOutcome> {
+export async function resolveSpore(db: RelationalStore, scope: ProjectKey, request: ResolveRequest): Promise<ResolveOutcome> {
   const { event, status, now, expect = {}, authority } = request;
   const imported = event.channel === 'import';
   const expected = expect.status ?? (imported ? status : 'active');
@@ -142,7 +142,7 @@ interface RestoreRequest {
  * Return a spore retired with no successor to the active set, recording its event, in the same commit a resolution makes: the spore must still be
  * retired at the revision the caller read, so a replaced spore, a restored one or one that moved since is refused as stale and nothing is written.
  */
-export function restoreSpore(db: RelationalStore, scope: ReadScope, request: RestoreRequest): Promise<ResolveOutcome> {
+export function restoreSpore(db: RelationalStore, scope: ProjectKey, request: RestoreRequest): Promise<ResolveOutcome> {
   const { event, now, revision, authority } = request;
   return resolveSpore(db, scope, {
     status: 'active', now, authority, expect: { status: 'obsolete', ...(revision === undefined ? {} : { revision }) },
@@ -206,7 +206,7 @@ function staleSourceFrom(detail: string, sources: readonly SporeSource[]): Stale
  * Record one wisdom spore and move every source to consolidated, each with its event, in one commit that lands only while every source is still active at
  * its expected revision. When one changed, nothing is stored and `stale` names the first source that changed, so the caller rereads it.
  */
-export async function consolidateSpores(db: RelationalStore, scope: ReadScope, request: ConsolidationRequest): Promise<ConsolidationOutcome> {
+export async function consolidateSpores(db: RelationalStore, scope: ProjectKey, request: ConsolidationRequest): Promise<ConsolidationOutcome> {
   const { wisdom, sources, event, now, authority } = request;
   const resolutions=sources.map(source=>({id:source.id,revision:source.revision??null,event:crypto.randomUUID()}));
   const encoded = JSON.stringify(resolutions);

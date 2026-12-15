@@ -1,6 +1,6 @@
 import { USER_AGENT_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { assertion, commitNamed, refusalCode, refusalDetail, write } from '../index.js';
 
 /**
@@ -69,7 +69,7 @@ const clearSpore = write<[project: string, id: string, actor: string, at: number
 });
 
 /** Erase one spore at the revision its caller read, or report it already erased, moved since it was read, or null when the Project does not hold it. */
-export async function eraseSpore(db: RelationalStore, scope: ReadScope, request: { id: string; actor: string; now: number; revision: number }): Promise<EraseOutcome> {
+export async function eraseSpore(db: RelationalStore, scope: ProjectKey, request: { id: string; actor: string; now: number; revision: number }): Promise<EraseOutcome> {
   const { id, actor, now, revision } = request;
   const project = scope.projectId;
   try {

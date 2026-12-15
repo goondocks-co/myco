@@ -1,7 +1,7 @@
 import { supersededColumnsSql } from './resolution.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { notTombstonedSql } from '../session-read-model.js';
-import { binaryOrder, type ProjectSet } from '../../read/scope.js';
+import { binaryOrder, type ProjectFilter } from '../../read/scope.js';
 import { read, readSet, type Bound } from '../index.js';
 
 /**
@@ -124,7 +124,7 @@ const TAGS = read<[keys: string], { project_id: string; plan_key: string; tag: s
 export type PlanPageRequest =
   | { scope: { projectId: string }; status?: string; after: PlanPageKey | null; limit: number }
   | { scope: { projectId: string; sessionId: string }; order: 'newest' | 'oldest'; status?: string; after: PlanPageKey | null; limit: number }
-  | { scope: ProjectSet; status?: string; since?: number; after: PlanPageKey | null; limit: number };
+  | { scope: ProjectFilter; status?: string; since?: number; after: PlanPageKey | null; limit: number };
 
 /** One plan page of at most `limit` + 1 rows, most recently edited first. A set naming one Project reads as that Project. */
 export async function readPlanPage(db: RelationalStore, request: PlanPageRequest): Promise<PlanListRow[]> {

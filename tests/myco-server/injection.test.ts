@@ -22,7 +22,7 @@ import { insertSpore } from '@myco-server-worker/db/spores/records.js';
 import { OBSERVATION_TYPES } from '@goondocks/myco-shared/member-protocol';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { inheritStoreContext } from '@myco-server-worker/core/adapters.js';
-import type { ReadScope } from '@myco-server-worker/read/scope.js';
+import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 import { semanticRecall } from './helpers/semantic-recall.js';
 import { receiptPlans } from '@myco-server-worker/db/context/served-plans.js';
 import { writePlanDecision } from '@myco-server-worker/db/plans/resolution.js';
@@ -37,8 +37,8 @@ import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 /** The admission a write by this rig's machine carries; a session no machine holds yet is writable. */
 const admit = (projectId: string, sessionId: string) => sessionWriteAdmission({ projectId, machineId: 'machine_1' }, sessionId);
 
-const SCOPE: ReadScope = { projectId: 'proj_one' };
-const OTHER: ReadScope = { projectId: 'proj_two' };
+const SCOPE: ProjectKey = { projectId: 'proj_one' };
+const OTHER: ProjectKey = { projectId: 'proj_two' };
 const AGENT = 'agent_1';
 const NOW = 1_700_000_000_000;
 const SESSION = 'sess_1';
@@ -61,7 +61,7 @@ const spore = (id: string, over: Partial<SporeInsert> = {}): SporeInsert => ({
   contentHash: null, properties: null, author: null, createdAt: NOW, ...over,
 });
 
-const select = (db: RelationalStore, over: Partial<{ leaves: InjectionLeaves; capabilityOn: boolean; scope: ReadScope; promptId: string; promptHash: string; prompt: string; sessionId: string; now: number }> = {}) =>
+const select = (db: RelationalStore, over: Partial<{ leaves: InjectionLeaves; capabilityOn: boolean; scope: ProjectKey; promptId: string; promptHash: string; prompt: string; sessionId: string; now: number }> = {}) =>
   selectSporesForPrompt(db, over.scope ?? SCOPE, over.leaves ?? ON, over.capabilityOn ?? true, {
     sessionId: over.sessionId ?? SESSION,
     admission: admit((over.scope ?? SCOPE).projectId, over.sessionId ?? SESSION),

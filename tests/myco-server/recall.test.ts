@@ -37,7 +37,7 @@ import { CURATE_LINE } from '@myco-server-worker/core/injection.js';
 import { type SporeInsert } from '@myco-server-worker/core/spores.js';
 import { insertSpore } from '@myco-server-worker/db/spores/records.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
-import type { ReadScope } from '@myco-server-worker/read/scope.js';
+import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 import { memberHeaders, noOutboundFetch, sqliteEnv } from './helpers/fixtures.js';
 import { semanticRecall } from './helpers/semantic-recall.js';
 import { indexFixture } from './helpers/vector-index.js';
@@ -58,8 +58,8 @@ import { WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 /** The admission a write by this rig's machine carries; a session no machine holds yet is writable. */
 const admit = (projectId: string, sessionId: string) => sessionWriteAdmission({ projectId, machineId: 'machine_1' }, sessionId);
 
-const SCOPE: ReadScope = { projectId: 'proj_one' };
-const OTHER: ReadScope = { projectId: 'proj_two' };
+const SCOPE: ProjectKey = { projectId: 'proj_one' };
+const OTHER: ProjectKey = { projectId: 'proj_two' };
 const AGENT = 'agent_1';
 const NOW = 1_700_000_000_000;
 const SESSION = 'sess_1';
@@ -156,7 +156,7 @@ const spore = (id: string, over: Partial<SporeInsert> = {}): SporeInsert => ({
 
 const compose = (
   db: RelationalStore,
-  over: Partial<{ leaves: RecallLeaves; capabilityOn: boolean; scope: ReadScope; sessionId: string; promptId: string; text: string; now: number }> = {},
+  over: Partial<{ leaves: RecallLeaves; capabilityOn: boolean; scope: ProjectKey; sessionId: string; promptId: string; text: string; now: number }> = {},
 ) => composePromptContext(db, over.scope ?? SCOPE, over.leaves ?? ON, over.capabilityOn ?? true, {
   sessionId: over.sessionId ?? SESSION,
   admission: admit((over.scope ?? SCOPE).projectId, over.sessionId ?? SESSION),
@@ -639,7 +639,7 @@ describe('the bound', () => {
 
 const forSession = (
   db: RelationalStore,
-  over: Partial<{ leaves: RecallLeaves; capabilityOn: boolean; scope: ReadScope; sessionId: string; kind: SessionContextKind; agentId: string; agentType: string; compaction: number; now: number }> = {},
+  over: Partial<{ leaves: RecallLeaves; capabilityOn: boolean; scope: ProjectKey; sessionId: string; kind: SessionContextKind; agentId: string; agentType: string; compaction: number; now: number }> = {},
 ) => composeSessionContext(db, over.scope ?? SCOPE, over.leaves ?? ON, over.capabilityOn ?? true, {
   sessionId: over.sessionId ?? SESSION,
   ...(over.kind === 'compact' ? { kind: 'compact' as const, compaction: over.compaction ?? 1 } : { kind: over.kind ?? 'start' }),

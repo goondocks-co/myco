@@ -3,12 +3,12 @@ import { recordServedPrompts } from '@myco-server-worker/db/runs/served.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { ensureAgent } from '@myco-server-worker/db/runs/state.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import type { ReadScope } from '@myco-server-worker/read/scope.js';
+import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 
 type Prompt = Parameters<typeof recordServedPrompts>[3][number];
 
 /** Seed card-model output and serve its prompts through the production ledger. */
-export async function prepareLearningSlice(db: RelationalStore, scope: ReadScope, runId: string, sessionId: string,
+export async function prepareLearningSlice(db: RelationalStore, scope: ProjectKey, runId: string, sessionId: string,
   prompts: readonly Prompt[], now: number): Promise<LearningAssignment> {
   await db.prepare(`INSERT OR IGNORE INTO learning_sessions(project_id,session_id,init_state) VALUES(?,?,'ready')`)
     .bind(scope.projectId, sessionId).run();
@@ -22,7 +22,7 @@ export async function prepareLearningSlice(db: RelationalStore, scope: ReadScope
 }
 
 /** Prepare a fixture slice whose completion can be delayed until after another write. */
-export async function preparePromptAcknowledgement(db: RelationalStore, scope: ReadScope, promptId: string): Promise<() => Promise<boolean>> {
+export async function preparePromptAcknowledgement(db: RelationalStore, scope: ProjectKey, promptId: string): Promise<() => Promise<boolean>> {
   const now = Date.now();
   const runId = crypto.randomUUID();
   await ensureAgent(db, { id: 'coverage-agent', name: 'Coverage', provider: null, model: null, enabled: true }, now);
@@ -35,6 +35,6 @@ export async function preparePromptAcknowledgement(db: RelationalStore, scope: R
   return async () => (await completeLearning(db, scope.projectId, row.sessionId, runId, assignment, '', now)).completed;
 }
 
-export async function markPromptProcessed(db: RelationalStore, scope: ReadScope, promptId: string): Promise<boolean> {
+export async function markPromptProcessed(db: RelationalStore, scope: ProjectKey, promptId: string): Promise<boolean> {
   return (await preparePromptAcknowledgement(db, scope, promptId))();
 }

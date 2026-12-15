@@ -24,7 +24,7 @@ import { authorize, memberSubject } from '../auth/authorization.js';
 import type { Classifier, Refusal } from '../telemetry.js';
 import { ensureAgent } from '../db/runs/state.js';
 import type { RelationalStore, ServerEnv } from './adapters.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 
 /** A member writes from a machine, or from the dashboard with none (`machineId: null`), where no session can be cited. */
 type SporePrincipal = { kind: 'member'; memberId: string; machineId: string | null } | { kind: 'grant'; grantId: string }
@@ -45,7 +45,7 @@ const writerOf = (ctx: SporeWriteContext) => {
   return p.kind === 'member' ? { agentId: USER_AGENT_ID, author: p.memberId }
     : p.kind === 'grant' ? { agentId: p.grantId, author: p.grantId } : { agentId: p.agentId, author: p.runId };
 };
-async function sessionOf(ctx: SporeWriteContext, scope: ReadScope, input: SporeWriteInput): Promise<{ ok: true; sessionId: string | null } | SporeWriteFailure> {
+async function sessionOf(ctx: SporeWriteContext, scope: ProjectKey, input: SporeWriteInput): Promise<{ ok: true; sessionId: string | null } | SporeWriteFailure> {
   const named = typeof input.session_id === 'string' && input.session_id.length > 0 ? input.session_id : undefined;
   const p = ctx.principal;
   if (p.kind === 'grant') return named === undefined ? { ok: true, sessionId: null } : failure(SESSION_NOT_FOUND);
@@ -60,7 +60,7 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v.leng
 const int = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) ? v : undefined);
 
 /** The session citation of a new spore, admitted for its principal. */
-async function sourceOf(input: SporeWriteInput, ctx: SporeWriteContext, scope: ReadScope): Promise<{ ok: true; sessionId: string | null; db: RelationalStore } | SporeWriteFailure> {
+async function sourceOf(input: SporeWriteInput, ctx: SporeWriteContext, scope: ProjectKey): Promise<{ ok: true; sessionId: string | null; db: RelationalStore } | SporeWriteFailure> {
   const promptId = str(input.prompt_id);
   if (ctx.principal.kind === 'run' && ctx.principal.task === EXTRACTION_TASK) {
     if (!(await dispatchedBeforeLedger(ctx.env.db, scope, ctx.principal.runId)) || (promptId === undefined && str(input.session_id) !== undefined)) {
@@ -125,7 +125,7 @@ function successorFailure(ctx: SporeWriteContext, state: string, newSporeId: str
 
 type ResolveInput = { sporeId: string; status: SporeStatus; action: ResolutionAction; newSporeId: string | null; reason: string | null; sessionId: string | null; provenance: SporeProvenance | null; expect: SporeExpectation; eventId?: string };
 
-async function resolve(ctx: SporeWriteContext, scope: ReadScope, input: ResolveInput): Promise<Settled> {
+async function resolve(ctx: SporeWriteContext, scope: ProjectKey, input: ResolveInput): Promise<Settled> {
   const by = writerOf(ctx);
   const { sporeId, status, action, newSporeId, reason, sessionId, provenance, expect, eventId } = input;
   const outcome = await resolveSpore(ctx.env.db, scope, {

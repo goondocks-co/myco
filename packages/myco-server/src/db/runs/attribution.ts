@@ -1,5 +1,5 @@
 import type { RelationalStore, RunResult } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import type { RunWrite } from './evidence.js';
 import { assertion, write, commit, refusalCode, refused, type Bound } from '../index.js';
 import { bindSlots } from '../kernel/limits.js';
@@ -35,7 +35,7 @@ const event = write<[string, string, string, string, number]>({ name: 'runs.attr
   VALUES(?1,?2,NULL,'run_write',?3,'written',NULL,?4,?5)` });
 
 /** A refused mutation rolls back its companions and records no attribution. */
-export async function commitAttributedWrite(db: RelationalStore, scope: ReadScope, change: AttributedMutation, attribution?: RunWrite,
+export async function commitAttributedWrite(db: RelationalStore, scope: ProjectKey, change: AttributedMutation, attribution?: RunWrite,
   after: readonly Bound[] = []): Promise<RunResult> {
   if (!mutations.has(change)) throw new Error('Attribution requires an admitted mutation definition');
   const statements = [change.guard, change.mutation, change.landed, ...(attribution === undefined ? [] : [event.bind(scope.projectId,

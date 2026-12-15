@@ -20,7 +20,7 @@ import {
   plans_WRITABLE_PLAN_STATUSES as WRITABLE_PLAN_STATUSES,
   type plans_ProjectPlanRow as ProjectPlanRow,
 } from '../read/catalog/plans.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import type { ServerEnv } from './adapters.js';
 
 /** What the `plan` events the tool emits say produced them. */
@@ -61,7 +61,7 @@ interface SavingMember { machineId: string; tokenId: string }
  * Creates or updates a plan as a capture event. A create names the prompt it came from; an update carries none, so the row keeps its own — a member's machine may not name a prompt another machine captured, and a plan is shared across them.
  */
 function createPlanSave(write:(env:ServerEnv,ctx:IngestContext,body:unknown)=>Promise<IngestResult>){
- return async function savePlan(env: ServerEnv, member: SavingMember, scope: ReadScope, input: SavePlanInput, nowMs: number): Promise<SavePlanOutcome> {
+ return async function savePlan(env: ServerEnv, member: SavingMember, scope: ProjectKey, input: SavePlanInput, nowMs: number): Promise<SavePlanOutcome> {
   if (input.content === undefined && input.id === undefined) return { ok: false, error: 'content is required when creating a new plan' };
   if (input.status !== undefined && !WRITABLE_PLAN_STATUSES.has(input.status)) return { ok: false, error: PLAN_STATUS_MESSAGE };
   if (input.sourcePath !== undefined && input.planKey !== undefined) return { ok: false, error: 'Pass either source_path or plan_key, not both' };
@@ -105,7 +105,7 @@ function createPlanSave(write:(env:ServerEnv,ctx:IngestContext,body:unknown)=>Pr
 export const savePlan=createPlanSave(ingestEvent);
 
 /** Sets a plan's status as an administrative edit by a member and answers the row as it stands; null when no such plan sits in the scope. */
-export async function changePlanStatus(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: ReadScope, planKey: string, status: string, by: string, nowMs: number): Promise<ProjectPlanRow | null> {
+export async function changePlanStatus(env: Pick<ServerEnv, 'db' | 'blobs'>, scope: ProjectKey, planKey: string, status: string, by: string, nowMs: number): Promise<ProjectPlanRow | null> {
   await writePlanStatus(env.db, { projectId: scope.projectId, planKey, status, by, now: nowMs });
   return getPlan(env.db, scope, planKey);
 }

@@ -2,7 +2,7 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_CONTEXT_SQL, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ClaimCandidate, QueuedRunRef } from '../../core/runs.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { BUDGET_WORKER_TASKS } from '../../core/budget-policy.js';
 import { PROFILE_HOLD_PREFIXES } from '@goondocks/myco-shared/run-holds';
 import { commit, read, readSet, write } from '../index.js';
@@ -77,7 +77,7 @@ const waits = read<[string, string], QueuedWait & { runKey: string }>({ name: 'r
   FROM json_each(?2) keys CROSS JOIN agent_runs r ON r.project_id=?1 AND r.id=keys.value AND r.status='${runStatus.key.queued}'
   LEFT JOIN task_runtime h ON h.project_id=r.project_id AND h.task=COALESCE(r.task,'') AND h.origin=${runOriginSql('r')}` });
 /** One Project-scoped statement over all requested canonical run keys. */
-export async function queuedWaits(db: RelationalStore, scope: ReadScope, runKeys: readonly string[]): Promise<Map<string, QueuedWait>> {
+export async function queuedWaits(db: RelationalStore, scope: ProjectKey, runKeys: readonly string[]): Promise<Map<string, QueuedWait>> {
   const [rows] = await readSet(db, waits.bind(scope.projectId, JSON.stringify(runKeys)));
   return new Map(rows.map(({ runKey, ...wait }) => [runKey, wait]));
 }
@@ -103,7 +103,7 @@ const queueHolder = write<[holder: string, quoteUsd: number | null, quoteAt: num
   WHERE project_id=?4 AND id=?5 AND status='${runStatus.key.queued}' AND (?6 IS NULL OR held_by=?6) AND (?1 NOT IN ('budget','admission_building') OR ${runOriginSql()}='automatic')
     AND (held_by IS NOT ?1 OR (?2 IS NOT NULL AND (${contextValue(BUDGET_QUOTE_USD_KEY)} IS NOT ?2 OR ${contextValue(BUDGET_QUOTE_AT_KEY)} IS NOT ?3)))` });
 /** A quote belongs to its run; the current waiting reason belongs to its task head. */
-export async function recordQueueHolder(db: RelationalStore, scope: ReadScope, runId: string, heldBy: string, detail?: { usd: number; at: number } | { from: string }): Promise<void> {
+export async function recordQueueHolder(db: RelationalStore, scope: ProjectKey, runId: string, heldBy: string, detail?: { usd: number; at: number } | { from: string }): Promise<void> {
   const quote = detail !== undefined && 'usd' in detail ? detail : undefined;
   if (quote !== undefined && (heldBy !== 'budget' || !Number.isFinite(quote.usd) || quote.usd < 0 || !Number.isSafeInteger(quote.at))) throw new Error('Invalid queued budget quote');
   if (storedQueueHold(heldBy) === null) return;
@@ -155,7 +155,7 @@ const failures = [false,true].map(guarded => [false,true].map(automatic => [fals
         ${quoted ? `AND ${contextValue(BUDGET_QUOTE_USD_KEY)} IS ? AND ${contextValue(BUDGET_QUOTE_USD_KEY)}>${effectiveBudgetSql()}` : ''}` : ''}
       RETURNING dispatched_by AS displaced` }))));
 /** Expiry observes the run's own hold, queue instant and budget quote in the same write. */
-export async function failQueuedRun(db: RelationalStore, scope: ReadScope, runId: string, now: number, error: string, errorCode: RunErrorCode,
+export async function failQueuedRun(db: RelationalStore, scope: ProjectKey, runId: string, now: number, error: string, errorCode: RunErrorCode,
   guard?: QueueFailureGuard) {
   const statement = failures[Number(guard !== undefined)]![Number(guard?.automatic === true)]![Number(guard?.quote !== undefined)]!;
   const [rows] = await commit(db, statement.bind(now,error,errorCode,scope.projectId,runId,

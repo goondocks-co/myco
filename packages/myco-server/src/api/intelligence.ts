@@ -24,7 +24,7 @@ import { getRun } from '../db/runs/lifecycle.js';
 import { TASK_WORDS, type RetainedTask } from '../core/task-catalogue.js';
 import { searchRepairRefusal } from '../core/search-repair.js';
 import { canonicalNamespace, decodeReleaseStatesCursor, listReleaseStates } from '../core/provenance.js';
-import { decodeCursor, type ReadScope } from '../read/scope.js';
+import { decodeCursor, type ProjectKey } from '../read/scope.js';
 
 /** The largest page this surface serves, whatever a caller asks for. */
 export const MAX_PAGE = 200;
@@ -86,7 +86,7 @@ export async function handleProjectSpores(env: ServerEnv, ctx: OwnerContext): Pr
  * replacement what it grew out of; its newest lifecycle event, naming who moved it, when and why; and the name of the task whose
  * run wrote it, when a run did. Null for a spore the Project does not hold.
  */
-export async function sporeArticle(env: ServerEnv, scope: ReadScope, sporeId: string) {
+export async function sporeArticle(env: ServerEnv, scope: ProjectKey, sporeId: string) {
   const spore = await getSpore(env.db, scope, sporeId);
   if (spore === null) return null;
   const [supersededBy, supersedes, resolution, authorRun] = await Promise.all([

@@ -5,7 +5,7 @@ import { requestedProfile, type ExecutionProfile } from '@goondocks/myco-shared/
 import type { RelationalStore } from '../../core/adapters.js';
 import type { MaterialRead } from '../../core/material-pages.js';
 import type { RunErrorCode } from '../../core/reader-codes.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { heldRuns } from './credential-runs.js';
 import { RUN_COLUMNS } from './run-columns.js';
 import { runDeadlineSql, SQL_NOW_MS } from '../../core/run-deadline.js';
@@ -72,7 +72,7 @@ const RUN_SELECT = `SELECT ${RUN_COLUMNS} FROM agent_runs WHERE project_id = ?1 
 const runRead = read<[project: string, run: string], RunRow>({ name: 'runs.getRun', sql: RUN_SELECT });
 
 /** One run a reader may reach: a run being retired is not found. */
-export async function getRun(db: RelationalStore, scope: ReadScope, runId: string): Promise<RunRow | null> {
+export async function getRun(db: RelationalStore, scope: ProjectKey, runId: string): Promise<RunRow | null> {
   const [rows] = await readSet(db, runRead.bind(scope.projectId, runId));
   return rows[0] ?? null;
 }
@@ -82,7 +82,7 @@ const workerExecution = read<[project: string, run: string, attempt: string], { 
     FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND status = '${runStatus.key.running}' AND dispatched_by = ?3` });
 
 /** Read the requested profile only for the dispatched attempt ending its lease. */
-export async function getWorkerExecution(db: RelationalStore, scope: ReadScope, runId: string, dispatchedBy: string): Promise<{ profile: ExecutionProfile | null; stored: boolean; fallbackAllowed: boolean }> {
+export async function getWorkerExecution(db: RelationalStore, scope: ProjectKey, runId: string, dispatchedBy: string): Promise<{ profile: ExecutionProfile | null; stored: boolean; fallbackAllowed: boolean }> {
   const [[row]] = await readSet(db, workerExecution.bind(scope.projectId, runId, dispatchedBy));
   return { profile: requestedProfile(row?.execution_overrides), stored: row?.stored === 1, fallbackAllowed: row?.fallbackAllowed === 1 };
 }
@@ -135,7 +135,7 @@ export interface RunCaller { tokenId: string; now: number; deadline: number; clo
 const remainingRead = read<[project: string, run: string], { remaining: number }>({ name: 'runs.remainingMs', sql: `SELECT MAX(0, ${runDeadlineSql()} - ${SQL_NOW_MS}) AS remaining FROM agent_runs WHERE project_id = ?1 AND id = ?2` });
 
 /** The current attempt's remaining authority, measured by the database clock. */
-export async function runRemainingMs(db: RelationalStore, scope: ReadScope, runId: string): Promise<number> {
+export async function runRemainingMs(db: RelationalStore, scope: ProjectKey, runId: string): Promise<number> {
   const [[row]] = await readSet(db, remainingRead.bind(scope.projectId, runId));
   if (row === undefined) throw new Error('launch holds no run');
   return row.remaining;
@@ -166,7 +166,7 @@ const failStale = write<[now: number, error: string, code: string, project: stri
   `UPDATE agent_runs SET status = '${runStatus.key.failed}', completed_at = ?1, error = ?2, error_code = ?3
    WHERE project_id = ?4 AND id = ?5 AND ${LIVE_RUN_STATUSES} RETURNING id` });
 
-export async function failStaleRun(db: RelationalStore, scope: ReadScope, runId: string, now: number, error: string, errorCode: RunErrorCode): Promise<boolean> {
+export async function failStaleRun(db: RelationalStore, scope: ProjectKey, runId: string, now: number, error: string, errorCode: RunErrorCode): Promise<boolean> {
   const [result] = await commit(db, failStale.bind(now, error, errorCode, scope.projectId, runId));
   return result.results.length === 1;
 }
@@ -187,7 +187,7 @@ const cancelWrite = write<[now: number, error: string, code: string, project: st
  * actor, live membership, Project and live status are checked by the update.
  */
 export async function cancelRun(
-  db: RelationalStore, scope: ReadScope, runId: string,
+  db: RelationalStore, scope: ProjectKey, runId: string,
   actor: { memberId: string; admin: boolean }, now: number,
 ): Promise<{ displaced: string | null } | null> {
   const [result] = await commit(db, cancelWrite.bind(now, 'Cancelled by a member', RUN_CANCELLED, scope.projectId, runId, actor.memberId, actor.admin ? 1 : 0));

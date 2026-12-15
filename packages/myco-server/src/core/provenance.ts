@@ -17,7 +17,7 @@
  * forever.
  */
 import type { RelationalStore } from './adapters.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { readLatestCheck, readReleaseState, readReleaseStatePage, readReleaseStates, readReleaseStatesAcross, type StoredReleaseState } from '../db/release/states.js';
 
 /** The namespaces a caller names. */
@@ -92,7 +92,7 @@ interface ReleaseStateWithSource extends ReleaseStateRow {
 const named = (row: StoredReleaseState): ReleaseStateRow => ({ ...row, namespace: canonicalNamespace(row.namespace) ?? row.namespace, propagating: row.propagating === 1 });
 
 export async function getReleaseState(
-  db: RelationalStore, scope: ReadScope, namespace: ReleaseNamespace, recordId: string,
+  db: RelationalStore, scope: ProjectKey, namespace: ReleaseNamespace, recordId: string,
 ): Promise<ReleaseStateWithSource | null> {
   const row = await readReleaseState(db, scope.projectId, namespace, recordId);
   return row === null ? null : { ...named(row), source: row.source };
@@ -105,7 +105,7 @@ export async function getReleaseState(
  * different answer from one whose state is unknown.
  */
 export async function getReleaseStatesForRecords(
-  db: RelationalStore, scope: ReadScope, namespace: ReleaseNamespace, recordIds: readonly string[],
+  db: RelationalStore, scope: ProjectKey, namespace: ReleaseNamespace, recordIds: readonly string[],
 ): Promise<Record<string, ReleaseStateRow>> {
   if (recordIds.length === 0) return {};
   const states = await readReleaseStates(db, scope.projectId, namespace, recordIds);
@@ -146,7 +146,7 @@ export function decodeReleaseStatesCursor(token: string): ReleaseStatesCursor | 
 
 /** One page of a Project's release states, newest checked first, continuing a listing with `cursor`. */
 export async function listReleaseStates(
-  db: RelationalStore, scope: ReadScope, o: { namespace?: ReleaseNamespace; state?: string; limit?: number; cursor?: ReleaseStatesCursor | null } = {},
+  db: RelationalStore, scope: ProjectKey, o: { namespace?: ReleaseNamespace; state?: string; limit?: number; cursor?: ReleaseStatesCursor | null } = {},
 ): Promise<{ states: ReleaseStateRow[]; nextCursor: string | null }> {
   const limit = Math.max(1, Math.min(o.limit ?? 100, MAX_RELEASE_LIST));
   const page = await readReleaseStatePage(db, scope.projectId, {
@@ -170,7 +170,7 @@ interface ReleaseStatus {
 }
 
 export async function getReleaseStatus(
-  db: RelationalStore, scope: ReadScope, namespace: ReleaseNamespace, recordId: string,
+  db: RelationalStore, scope: ProjectKey, namespace: ReleaseNamespace, recordId: string,
 ): Promise<ReleaseStatus | null> {
   const row = await getReleaseState(db, scope, namespace, recordId);
   if (row === null) return null;

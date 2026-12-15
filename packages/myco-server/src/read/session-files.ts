@@ -2,9 +2,9 @@ import type { RelationalStore } from '../core/adapters.js';
 import { sessionPathPage, type PathKind } from '../db/documents/session-paths.js';
 import { CARD_FILES_TURNS, sessionCardFields } from '../db/learning/card-files.js';
 import { readCard } from '@goondocks/myco-shared/turn-card';
-import { clampLimit, decodeCursor, encodeCursor, type ReadScope } from './scope.js';
+import { clampLimit, decodeCursor, encodeCursor, type ProjectKey } from './scope.js';
 
-export async function sessionFiles(db: RelationalStore, scope: ReadScope, sessionId: string,
+export async function sessionFiles(db: RelationalStore, scope: ProjectKey, sessionId: string,
   opts: { kind: PathKind; cursor?: string; limit?: number }) {
   const after = opts.cursor === undefined ? null : decodeCursor(opts.cursor);
   const limit = clampLimit(opts.limit);

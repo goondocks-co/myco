@@ -44,7 +44,7 @@ import { emit } from '../telemetry.js';
 import { agentProse, strictName, parseRunError, LATE_HARNESS_ERROR_NOTE, parseHarnessStop, harnessStopFromError, type HarnessStop } from '@goondocks/myco-shared/run-text';
 import { HARNESS_STOP_KEY, ENDED_NOTE_KEY } from '../db/run-context.js';
 import type { RelationalStore } from './adapters.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { listReports, runRecordedWrite, insertReport, type ReportInsert } from '../db/runs/evidence.js';
 import { sessionNamedByRun, type RunRow, getRun, type RunCaller } from '../db/runs/lifecycle.js';
 import { MAP_ACTION, MAP_TASK, MAP_UNCHANGED_ACTION } from '@goondocks/myco-shared/canopy';
@@ -73,9 +73,9 @@ interface RunCloseRule {
   /** The evidence this rule requires, in reader words. */
   description: readonly string[];
   /** Whether the row this run owed exists. Absent for a task whose product is the report itself. */
-  artifact?: (db: RelationalStore, scope: ReadScope, run: RunRow) => Promise<boolean>;
+  artifact?: (db: RelationalStore, scope: ProjectKey, run: RunRow) => Promise<boolean>;
   /** Whether the server's own read agrees with a skip. Absent where a skip is not accepted. */
-  skipHolds?: (db: RelationalStore, scope: ReadScope, run: RunRow) => Promise<boolean>;
+  skipHolds?: (db: RelationalStore, scope: ProjectKey, run: RunRow) => Promise<boolean>;
   /**
    * Set where an agent does the task: a report closes the run only with its audit (`core/run-audit.ts`). A run owes it
    * only where a worker's claim recorded its attempt (`owesAudit`), so a run claimed before attempts were recorded, or
@@ -116,36 +116,36 @@ export const SEEDING_REPORT_ACTION = 'seed';
  * `titled_by_run` column on the session would make the two one write and is the
  * long-run shape; the record is what holds the rule without a migration.
  */
-async function titleWrittenBy(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<boolean> {
+async function titleWrittenBy(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   const sessionId = sessionNamedByRun(run);
   if (sessionId === null) return false;
   return (await runRecordedWrite(db, scope, run.id, TITLE_WRITE_TOOL)) && (await sessionCarriesTitle(db, scope, sessionId));
 }
 
 /** Whether THIS run completed its learning slice. */
-export async function learningCompletedBy(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<boolean> {
+export async function learningCompletedBy(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   return runRecordedWrite(db, scope, run.id, LEARNING_TOOL);
 }
 
 /** Whether THIS run completed its card assignment. */
-export async function cardsWrittenBy(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<boolean> {
+export async function cardsWrittenBy(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   const held = assignmentOf<CardAssignment>(run.runContext, 'cards');
   return held !== null && await runRecordedWrite(db, scope, run.id, CARD_TOOL)
     && await runCardsFinished(db, scope.projectId, held.sessionId, run.id, held.assignment.turns);
 }
 
 /** Whether THIS run wrote a spore: the spore row's `author` column names the run. */
-async function sporesWrittenBy(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<boolean> {
+async function sporesWrittenBy(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   return sporeAuthoredBy(db, scope, run.id);
 }
 
 /** A seeding skip holds when the Project already holds enough active spores to count as seeded. */
-async function alreadySeeded(db: RelationalStore, scope: ReadScope): Promise<boolean> {
+async function alreadySeeded(db: RelationalStore, scope: ProjectKey): Promise<boolean> {
   return activeSporesAtLeast(db, scope.projectId, SEEDED_SPORE_FLOOR);
 }
 
 /** A titling skip holds when the session its dispatch named carries a title; a refresh exists to replace that title, so none holds for it. */
-async function titleStands(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<boolean> {
+async function titleStands(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   const sessionId = sessionNamedByRun(run);
   if (titlingParamsOf(run.runContext)?.mode === 'refresh') return false;
   return sessionId !== null && (await sessionCarriesTitle(db, scope, sessionId));
@@ -196,12 +196,12 @@ export interface RunCloseEvidence {
 }
 
 /** Whether this run's closing report owes its audit: its task's rule is audited and a worker's claim recorded its attempt. */
-async function owesAudit(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<boolean> {
+async function owesAudit(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   return closeRuleFor(run.task)?.audited === true && await runHasAttempt(db, scope, run.id);
 }
 
 /** Current persisted evidence under the task's close rule; null for an ungoverned task. */
-export async function readRunCloseEvidence(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<RunCloseEvidence | null> {
+export async function readRunCloseEvidence(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<RunCloseEvidence | null> {
   const rule = closeRuleFor(run.task);
   if (rule === undefined) return null;
   const evidence = (await listReports(db, scope, run.id)).reports.filter((report) => rule.reports.includes(report.action));
@@ -222,7 +222,7 @@ export async function readRunCloseEvidence(db: RelationalStore, scope: ReadScope
  * Why this run may not close as completed, or null when it may: no closing report, then no artifact or an unsupported
  * skip, then no audit on any closing report. Whatever the run wrote stays written; only the outcome is decided here.
  */
-export async function runCloseRefusal(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<string | null> {
+export async function runCloseRefusal(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<string | null> {
   const evidence = await readRunCloseEvidence(db, scope, run);
   if (evidence === null) return null;
   if (!evidence.hasReport) return RUN_CLOSE_ERROR;
@@ -262,7 +262,7 @@ export const MAX_REPORT_DETAILS_CHARS = 65_536;
  * are stored as agent prose (`agentProse`), so both doors store the same thing
  * for the same offer.
  */
-export async function recordReport(db: RelationalStore, scope: ReadScope, report: ReportOffer, caller?: RunCaller): Promise<ReportOutcome> {
+export async function recordReport(db: RelationalStore, scope: ProjectKey, report: ReportOffer, caller?: RunCaller): Promise<ReportOutcome> {
   const run = await getRun(db, scope, report.runId);
   if (run === null) return { recorded: false, reason: 'unheld' };
   // A report names its agent by an identifier, and its action from the task's own list; a task held to no rule takes none.
@@ -289,7 +289,7 @@ export async function recordReport(db: RelationalStore, scope: ReadScope, report
 
 /** Resolve a runtime ending against the task's persisted evidence. */
 export async function decideRunEnd(
-  db: RelationalStore, scope: ReadScope, run: RunRow, reportedStatus: FinishedRunStatus, error: string | null,
+  db: RelationalStore, scope: ProjectKey, run: RunRow, reportedStatus: FinishedRunStatus, error: string | null,
 ): Promise<{ status: FinishedRunStatus; unmet: string | null; endedNote: string | null }> {
   const harnessError = reportedStatus === runStatus.key.failed && parseRunError(error ?? '')?.stop === 'error' && closeRuleFor(run.task) !== undefined;
   if (reportedStatus !== runStatus.key.completed && !harnessError) return { status: reportedStatus, unmet: null, endedNote: null };

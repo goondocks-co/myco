@@ -21,7 +21,7 @@
  * repair; a batch is atomic by contract, so the pair commits or neither does.
  */
 import type { RelationalStore } from './adapters.js';
-import { decodeCursor, encodeCursor, MAX_PAGE, type ProjectSet, type ReadScope } from '../read/scope.js';
+import { decodeCursor, encodeCursor, MAX_PAGE, type ProjectFilter, type ProjectKey } from '../read/scope.js';
 import { decodeProjectCursor, encodeProjectCursor } from '../read/project-cursor.js';
 import { countEmbeddedCurrentSpores, readSporePage, type SporeBrowseFilters, type SporePageKey } from '../db/spores/browse.js';
 import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
@@ -211,7 +211,7 @@ export const sporeListWindow = (o: Pick<ListSporesOptions, 'since' | 'createdFro
  * continues from that row whatever is written after it, so no row repeats and none is skipped. Null for a cursor this
  * list did not issue.
  */
-export async function listSporePage(db: RelationalStore, scope: ReadScope, o: ListSporesOptions = {}): Promise<SporeListPage<SporeRow> | null> {
+export async function listSporePage(db: RelationalStore, scope: ProjectKey, o: ListSporesOptions = {}): Promise<SporeListPage<SporeRow> | null> {
   const after: SporePageKey | null = o.cursor === undefined ? null : decodeCursor(o.cursor);
   if (o.cursor !== undefined && after === null) return null;
   const limit = limitOf(o.limit);
@@ -231,7 +231,7 @@ export async function listSporePage(db: RelationalStore, scope: ReadScope, o: Li
  * the filter admits from the maintained origin counts; `building` while existing spores' origins are still being
  * derived. Null for a cursor this list did not issue.
  */
-export async function listSporeOriginPage(db: RelationalStore, scope: ReadScope, o: OriginFilter & { limit?: number; cursor?: string }):
+export async function listSporeOriginPage(db: RelationalStore, scope: ProjectKey, o: OriginFilter & { limit?: number; cursor?: string }):
   Promise<SporeListPage<SporeRow> | { building: true } | null> {
   const after: SporePageKey | null = o.cursor === undefined ? null : decodeCursor(o.cursor);
   if (o.cursor !== undefined && after === null) return null;
@@ -251,7 +251,7 @@ export async function listSporeOriginPage(db: RelationalStore, scope: ReadScope,
  * Project also carries `promptMemory`: how many of its current spores hold a vector, counted up to the minimum prompt-time
  * memory needs before it attaches any, and that minimum. Null for a cursor this list did not issue.
  */
-export async function listSporePageAcross(db: RelationalStore, set: ProjectSet, o: ListSporesOptions = {}):
+export async function listSporePageAcross(db: RelationalStore, set: ProjectFilter, o: ListSporesOptions = {}):
   Promise<(SporeListPage<SporeAcrossRow> & { facets?: SporeFacets; promptMemory?: PromptMemoryReadiness }) | null> {
   const after = o.cursor === undefined ? null : decodeProjectCursor(o.cursor);
   if (o.cursor !== undefined && after === null) return null;

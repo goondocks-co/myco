@@ -2,7 +2,7 @@ import type { RelationalStore as turns_import_RelationalStore } from "../../core
 import { PROMPT_ORIGINS as turns_import_PROMPT_ORIGINS } from "../../ingest/kinds.js";
 import { promptPlaced } from "../../db/documents/prompt-placement.js";
 import { subagentContextCounts } from "../../db/sessions/hook-placement.js";
-import type { ReadScope as turns_import_ReadScope } from "../scope.js";
+import type { ProjectKey as turns_import_ReadScope } from "../scope.js";
 import { hook_placement_sessionContextIdentities } from './hook-placement.js';
 
 /** The origin the list shows when the caller names none: what a person typed. */

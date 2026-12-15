@@ -26,7 +26,7 @@ import { runWriteStore } from '../core/run-write-store.js';
 import { credentialWriteStore, grantWriteStore } from '../auth/write-authority-store.js';
 import type { ServerEnv } from '../core/adapters.js';
 import type { GrantContext, RouteContext, RunContext } from '../context.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { resolveTenancyArgument } from '../api/scope.js';
 import { recordRunCall, recordRunReads, type RunCallFailure } from '../db/runs/evidence.js';
 import { sessionNamedByRun } from '../db/runs/lifecycle.js';
@@ -271,7 +271,7 @@ export const SESSION_NOT_FOUND = 'session_id not found';
  * cites the pull request or commit that produced the finding; naming any
  * session is the same one refusal.
  */
-export async function sessionOf(ctx: ToolContext, scope: ReadScope, input: ToolInput, tool: string): Promise<{ ok: true; sessionId: string | null } | ToolFailure> {
+export async function sessionOf(ctx: ToolContext, scope: ProjectKey, input: ToolInput, tool: string): Promise<{ ok: true; sessionId: string | null } | ToolFailure> {
   const named = typeof input.session_id === 'string' && input.session_id.length > 0 ? input.session_id : undefined;
   if (ctx.principal.kind === 'run') {
     const own = ctx.principal.sessionId;
@@ -293,7 +293,7 @@ export function namedProject(input: ToolInput): string | undefined {
 }
 
 /** The scope this call reads: a run's or a grant's own Project; for a member, the named Project when one is given and known, else the header Project; null when the named Project is not one the caller may see. */
-export async function scopeOf(ctx: ToolContext, input: ToolInput): Promise<ReadScope | null> {
+export async function scopeOf(ctx: ToolContext, input: ToolInput): Promise<ProjectKey | null> {
   if (ctx.principal.kind !== 'member') return { projectId: ctx.projectId };
   const named = namedProject(input);
   if (named === undefined) return { projectId: ctx.projectId };
