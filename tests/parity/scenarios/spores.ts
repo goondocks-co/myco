@@ -159,7 +159,7 @@ export const spores: ParityScenario = {
       const erased = await ownerRequest(target, `/api/projects/${target.projectId}/spores/${oldId}/erase`, erase);
       expect([erased.status, erased.body.status, erased.body.already]).toEqual([200, 'superseded', false]);
       expect((erased.body.not_erased as { what: string; ids: string[] }[]).map(({ what, ids }) => [what, ids]))
-        .toEqual([['merged_spores', [newId]], ['source_session', [session]], ['run_records', []], ['backups', []]]);
+        .toEqual([['merged_spores', [newId]], ['decision_reasons', []], ['source_session', [session]], ['run_records', []], ['backups', []]]);
       expect(await mcp({ op: 'get', id: oldId })).toMatchObject({ content: '', agent_line: null, status: 'superseded', superseded_by: [newId] });
       const words = await owner<{ hits: { id: string }[] }>(`/api/projects/${target.projectId}/search?q=${encodeURIComponent(`selector ${stamp}`)}&type=spore&mode=fts&status=all`);
       expect(words.body.hits.map(hit => hit.id)).not.toContain(oldId);
