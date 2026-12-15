@@ -121,6 +121,7 @@ describe('registry v1 → v2', () => {
     fs.writeFileSync(file, 'unreadable', { mode: 0o600 });
     const token = 'a'.repeat(43);
     writeV1(path.join(mycoHome, 'other'), { serverUrl: 'https://other.example', token });
+    expect(readRegistryEntry(path.join(mycoHome, 'other'), mycoHome)?.token).toBe(MYCO_TOKENS.member.format(token));
     expect(() => upgradeMemberTokens(mycoHome)).toThrow('Could not upgrade 1');
     expect(readDeploymentMembership('https://other.example', mycoHome)?.token).toBe(MYCO_TOKENS.member.format(token));
     expect(fs.readFileSync(file, 'utf8')).toBe('unreadable');

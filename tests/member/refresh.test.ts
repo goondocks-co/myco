@@ -89,7 +89,10 @@ describe('member token rotation', () => {
     const refused = readDeploymentMembership(SERVER_URL, mycoHome)!;
     expect(refused.refreshTerminal).toBe(true);
     expect(deliveryNotice(refused, Date.now())).toMatch(/update the Deployment.*myco update.*still refused.*myco login/i);
-    await update();
+    writeDeploymentMembership({ ...base, serverUrl: 'https://damaged.invalid', token: 'invalid' }, { mycoHome });
+    const prior = process.exitCode;
+    try { await update(); expect(process.exitCode).toBe(2); }
+    finally { process.exitCode = prior; }
     expect(readDeploymentMembership(SERVER_URL, mycoHome)).toMatchObject({
       token: rig.token, tokenId: rig.tokenId, refreshTerminal: false, expiresAt: rig.expiresAt,
     });

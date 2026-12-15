@@ -363,10 +363,10 @@ export function migrateRegistry(mycoHome: string = resolveMycoHome()): { upgrade
  * Publish each complete membership independently. The original stays authoritative
  * through the rename and a resumed pass skips every finished record.
  */
-function convertMemberTokens(mycoHome: string): number {
+function convertMemberTokens(mycoHome: string) {
   return withRegistryLock(() => {
     const unavailable = new Set<string>();
-    migrateRegistryLocked(mycoHome, unavailable);
+    const { upgraded } = migrateRegistryLocked(mycoHome, unavailable);
     const listed = membershipListing(mycoHome, true);
     for (const file of listed.unavailableFiles) unavailable.add(file);
     let failed = unavailable.size;
@@ -384,12 +384,12 @@ function convertMemberTokens(mycoHome: string): number {
         process.stderr.write(`myco: could not upgrade a Deployment membership (${(error as NodeJS.ErrnoException).code ?? 'write failed'})\n`);
       }
     }
-    return failed;
+    return { failed, upgraded, unavailable };
   }, mycoHome);
 }
 
 export function upgradeMemberTokens(mycoHome: string): void {
-  const failed = convertMemberTokens(mycoHome);
+  const { failed } = convertMemberTokens(mycoHome);
   if (failed) throw new Error(`Could not upgrade ${failed} Deployment membership(s). Check the registry with myco doctor and rerun myco update.`);
 }
 
@@ -971,8 +971,9 @@ function lookupRegistryEntry(root: string, mycoHome: string, opts: { upgrade?: b
   const conflict = bindingConflict(records);
   if (conflict) return { status: 'unavailable', conflict };
   if (opts.upgrade && records.some(({ binding }) => binding.version === 1)) {
-    const migrated = migrateRegistry(mycoHome);
-    return readRegistryEntryResult(root, mycoHome, { upgrade: migrated.upgraded > 0 });
+    const { upgraded, unavailable } = convertMemberTokens(mycoHome);
+    if (records.some(({ binding }) => unavailable.has(deploymentPath(binding.serverUrl, mycoHome)))) return { status: 'unavailable' };
+    return lookupRegistryEntry(root, mycoHome, { upgrade: upgraded > 0 });
   }
   if (records.some(({ binding }) => binding.version === 1 && !isEntry(binding))) {
     reportSkippedPrivateFile('registry entry', records[0].file, { reason: 'malformed', detail: 'not upgradable from v1' });
