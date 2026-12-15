@@ -446,7 +446,7 @@ function secretSetting(rule: ValueRule | undefined, value: string): boolean {
 }
 
 const ENV_NAME = /\b([A-Z_][A-Z0-9_]*)=/g;
-const ENV_VALUE = /(?:"([^"\r\n]*)"|'([^'\r\n]*)')(?!\w)|((?!\()[^\s"';,)\]}]+)/uy;
+const ENV_VALUE = /(?:"([^"\r\n]*)"|'([^'\r\n]*)')(?!\w)|((?!\()(?:(?!<\/)[^\s"';,)\]}])+)/uy;
 const LITERAL = /"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*)*"/y;
 /** A key stands where JSON puts one: after `{` or `,`, or first on its line (indented, or after a diff or quote marker). */
 const PRINTED_SETTING = new RegExp('(?:[{,]\\s*|^[ \\t]*(?:[+>-][ \\t]*)?)(' + LITERAL.source + ')\\s*:\\s*(' + LITERAL.source + ')', 'gm');
@@ -530,12 +530,14 @@ function detect(text: string, mark: Mark, prose: boolean): void {
 }
 
 /** Map increasing decoded UTF-16 boundaries to the original spelling of a JSON string. */
-function rawOffsets(raw: string) {
+function rawOffsets(raw: string, fragment = false) {
   let source = 0;
   let decoded = 0;
   return (offset: number) => {
     while (decoded < offset) {
-      source += raw[source] !== '\\' ? 1 : raw[source + 1] === 'u' ? 6 : 2;
+      const next = raw[source + 1];
+      if (raw[source] !== '\\' || (fragment && next !== '"' && next !== '\\')) source++;
+      else source += next === 'u' ? 6 : 2;
       decoded++;
     }
     return source;
@@ -544,7 +546,7 @@ function rawOffsets(raw: string) {
 
 
 type Span = { begin: number; end: number; keep: number; exact: boolean };
-type Mask = { exact: readonly string[]; replacement?: string; exactReplacement?: string; keepPrefix?: boolean; strict?: boolean };
+type Mask = { transcript?: boolean; exact: readonly string[]; replacement?: string; exactReplacement?: string; keepPrefix?: boolean; strict?: boolean };
 type Offset = (at: number) => number;
 type Emit = (begin: number, end: number, exact: boolean) => void;
 // Printable ASCII except double quote and backslash. A raw JSON escape consumes its whole spelling.
@@ -620,7 +622,13 @@ function flat(text: string, mask: Mask, assigned: boolean, emit: Emit): void {
 /** Recurse on decoded JSON strings through three layers, then use flat detection at the depth bound. */
 function scan(text: string, mask: Mask, min: number, depth: number, assigned: boolean, emit: Emit): void {
   if (text.length < min) return;
-  if (depth >= MAX_JSON_DEPTH || !jsonLine(text)) return flat(text, mask, assigned, emit);
+  if (depth >= MAX_JSON_DEPTH || !jsonLine(text)) {
+    if (depth !== 0 || !mask.transcript || !text.includes('\\')) return flat(text, mask, assigned, emit);
+    // A cut line still has escaped word breaks and quoted settings. Only quotes and backslashes shrink in the search copy.
+    const search = text.replace(/\\[\\nrt"]/g, pair => pair[1] === '"' || pair[1] === '\\' ? pair[1] : '\n\n');
+    const offset = search.length === text.length ? identity : rawOffsets(text, true);
+    return flat(search, mask, assigned, (begin, end, exact) => emit(offset(begin), offset(end), exact));
+  }
   let cursor = 0;
   let rule: ValueRule | undefined;
   while (cursor < text.length) {
@@ -683,8 +691,8 @@ function maskSecretShapes(input: string, mask: Mask): string {
 }
 
 /** Keep UTF-8 positions, non-ASCII characters and JSON escapes intact. */
-function maskCapturedSecrets(input: string, exact: readonly string[] = []): string {
-  return maskSecretShapes(input, { exact });
+function maskCapturedSecrets(input: string, exact: readonly string[] = [], transcript = false): string {
+  return maskSecretShapes(input, { exact, transcript });
 }
 
 function holdsSecret(text: string, context: 'file' | 'command'): boolean {
@@ -712,7 +720,7 @@ function runnerRecordFiles(home: string): string[] {
 }
 
 /** Only the masker sees these values. Neither the shared plugin nor the hook imports the runner. */
-function captureMask(home: string, active?: string, env = process.env): (input: string) => string {
+function captureMask(home: string, active?: string, env = process.env) {
   const code = env.MYCO_JOIN_CODE?.trim();
   const values = new Set([active, env.MYCO_MEMBER_TOKEN?.trim(), env.MYCO_RUN_TOKEN?.trim(), code, code?.split('#')[1]]);
   const dir = join(home, 'member', DEPLOYMENTS_DIRNAME);
@@ -730,7 +738,7 @@ function captureMask(home: string, active?: string, env = process.env): (input: 
     }
   }
   const exact = [...values].filter((value): value is string => !!value);
-  return input => maskCapturedSecrets(input, exact);
+  return (input: string, transcript = false) => maskCapturedSecrets(input, exact, transcript);
 }
 return captureMask;
 })();

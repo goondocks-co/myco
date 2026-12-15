@@ -33,7 +33,7 @@ import { pointerBehind, pointersOf, readSessionState, retryWaiting, turnsFileOf,
 import { HOLD_ENDS, MemberSpool, turnEndIdentity, turnEndSatisfied, type DrainEnd, type DrainOptions, type DrainResult, type PendingTurnEnd } from './spool.js';
 import { featureAdvertised } from './context-cache.js';
 import { writePrivateFileAtomic } from './store.js';
-import { shipSessionTranscripts, type ShipResult } from './transcript.js';
+import { shipSessionTranscripts, TAIL_IDLE_MS, type ShipResult } from './transcript.js';
 import { flushHeldCapture } from './held.js';
 import { attemptHeldMigrationForCapture } from './pending.js';
 import { migrateLegacySpool } from './spool-migration.js';
@@ -74,11 +74,7 @@ const EVENTS_CONTINUE: readonly DrainEnd[] = ['drained', 'acked', 'reslice', 'pr
 /** Transcript pass endings that belong to the session alone. */
 const TRANSCRIPTS_CONTINUE: readonly ShipResult['endedBy'][] = ['done', 'absent', 'refused', 'rejected', 'ordered', 'held'];
 
-/**
- * How long a session goes without a hook before what its transcript holds past its last turn's end ships anyway: a
- * harness that ended without its session's end hook (killed, crashed) leaves no turn to wait for.
- */
-export const TAIL_IDLE_MS = 15 * 60_000;
+export { TAIL_IDLE_MS } from './transcript.js';
 
 /**
  * Whether bytes past the last turn-end mark wait. A Deployment that takes `turn` events learns turn ends from hooks,

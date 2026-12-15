@@ -297,6 +297,8 @@ const readSlice = (file: string, offset: number, length: number): Buffer => {
   }
 };
 
+/** Quiet hooks release unmarked records. A quiet file releases even an unfinished last record. */
+export const TAIL_IDLE_MS = 15 * 60_000;
 const LF = 0x0a;
 
 /** A complete last JSON record needs no delimiter. A partial record waits for the harness to finish writing. */
@@ -311,7 +313,7 @@ function completeTail(bytes: Buffer): boolean {
 }
 
 /** Round a mid-write mark forward to its record end. Only an overlong line can cross a slice boundary. */
-function transcriptSlice(file: string, offset: number, size: number, mark?: TurnEndAt): Buffer {
+function transcriptSlice(file: string, offset: number, size: number, releaseTail: boolean, mark?: TurnEndAt): Buffer {
   const limit = Math.min(TRANSCRIPT_SLICE_BYTES, size - offset);
   const target = mark === undefined ? limit : Math.min(limit, mark.atSize - offset);
   let bytes = readSlice(file, offset, target);
@@ -323,7 +325,7 @@ function transcriptSlice(file: string, offset: number, size: number, mark?: Turn
     bytes = Buffer.concat([bytes, more]);
   }
   const end = bytes.lastIndexOf(LF) + 1;
-  if (offset + bytes.length === size && completeTail(bytes.subarray(end))) return bytes;
+  if (offset + bytes.length === size && (releaseTail || completeTail(bytes.subarray(end)))) return bytes;
   if (end === 0 && bytes.length === TRANSCRIPT_SLICE_BYTES && offset + bytes.length < size) return bytes;
   return bytes.subarray(0, end);
 }
@@ -378,7 +380,8 @@ export async function shipTranscriptSegments(
   const now = opts.now ?? Date.now;
   const slot = opts.slot ?? PRIMARY_SLOT;
   const { sessionId } = ctx;
-  let pointer = slotPointer(readSessionState(spool.dir, sessionId), slot);
+  const state = readSessionState(spool.dir, sessionId);
+  let pointer = slotPointer(state, slot);
   if (!pointer) return { shipped: 0, endedBy: 'absent' };
   assertMemberTranscriptDestination(pointer.path, spool.routing!, spool.mycoHome);
   if (pointer.refused !== undefined) return { shipped: 0, endedBy: 'rejected' };
@@ -429,11 +432,12 @@ export async function shipTranscriptSegments(
   let lastReslice = -1;
   let reminted = false;
   for (;;) {
-    let size: number;
-    try { size = fs.statSync(pointer.path).size; } catch (error) {
+    let stat: fs.Stats;
+    try { stat = fs.statSync(pointer.path); } catch (error) {
       const recorded = recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now(), error });
       return { shipped, endedBy: 'absent', lossPending: !recorded };
     }
+    const { size, mtimeMs } = stat;
     if (pointer.nextOffset >= size) return { shipped, endedBy: 'done' };
     if (opts.until !== undefined && now() >= opts.until) return { shipped, endedBy: 'budget' };
     if (!canStartRequest(budget, now())) return { shipped, endedBy: 'budget' };
@@ -442,9 +446,10 @@ export async function shipTranscriptSegments(
     // A segment includes at most the record containing the first outstanding mark.
     const transcriptId = pointer.transcriptId;
     const ahead = (opts.turnEnds ?? []).filter((mark) => mark.transcriptId === transcriptId && mark.atSize > offset).sort((a, b) => a.atSize - b.atSize);
-    if (opts.holdTail && !ahead.length) return { shipped, endedBy: 'held' };
+    const releaseTail = state.endedAt !== undefined || now() - mtimeMs >= TAIL_IDLE_MS;
+    if (opts.holdTail && !releaseTail && !ahead.length) return { shipped, endedBy: 'held' };
     let slice: Buffer;
-    try { slice = transcriptSlice(pointer.path, offset, size, ahead[0]); }
+    try { slice = transcriptSlice(pointer.path, offset, size, releaseTail, ahead[0]); }
     catch (error) {
       recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now(), error });
       throw error;

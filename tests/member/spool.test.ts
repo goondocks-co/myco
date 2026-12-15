@@ -1,6 +1,6 @@
 import { CAPTURE_SAMPLE, captureLeaks, GITHUB_PAT } from '../helpers/secret-corpus.ts';
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
-import { BOUNDS } from '@myco/member/envelope.js';
+import { blobKeyOf, BOUNDS } from '@myco/member/envelope.js';
 import { TRANSCRIPT_SLICE_BYTES } from '@myco/member/constants.js';
 import { TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -159,6 +159,22 @@ describe('member spool', () => {
     // Fully acknowledged: the file is gone and the high-water reset to 0.
     expect(fs.existsSync(path.join(spool.dir, 'sess-wire.jsonl'))).toBe(false);
     expect(readSessionState(spool.dir, 'sess-wire').highWater).toBe(0);
+  });
+
+  it('delivers an older unmasked record and its staged text under the masked digest', async () => {
+    const rig = await memberRig(), wire = recordingFetch(rig.fetch);
+    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const id = 'sess-older', text = ' '.repeat(300_000) + rig.token;
+    const event = promptEvent(ctxFor(spool, id), { promptId: mintId(), text, threadLabel: rig.token });
+    spool.append(id, event);
+    expect(event.blobSource!.sha256).toBe(blobKeyOf(Buffer.from(text)));
+    expect(spool.readRecords(id)[0]?.payload.threadLabel).toBe(rig.token);
+    expect((await spool.drainSession(id, clientFor(rig, wire.fetch), unboundedBudget())).acked).toBe(1);
+    const [blob, post] = wire.requests;
+    const mask = '*'.repeat(rig.token.length), key = blobKeyOf(Buffer.from(text.replace(rig.token, mask)));
+    expect(blob!.path).toBe('/blobs/' + key);
+    expect(blob!.body).toEndWith(mask);
+    expect(JSON.parse(post!.body!).payload).toMatchObject({ blob: key, threadLabel: mask });
   });
 
   it('advances the high-water on acked and on a refusal final for the record, logs refusals without payloads, and deletes the file only when all are acknowledged', async () => {
@@ -375,6 +391,28 @@ describe('member spool', () => {
     const lines = blobs.map(body => { const line = { offset, value: JSON.parse(body) }; offset += Buffer.byteLength(body); return line; });
     const events = await PARSERS[ctx.agent].parse({ lines, sessionId, transcriptId, now: Date.now(), recordScheme: 'source-record-v1', scheme: 'claude-v1' });
     expect(events.map(event => [event.kind, event.offset])).toEqual([['prompt', 0], ['prompt', prefix.length]]);
+  });
+
+  it('masks escaped breaks in a split record and releases the unfinished tail at session end', async () => {
+    const rig = await memberRig(), wire = recordingFetch(rig.fetch);
+    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const sessionId = 'sess-cut', file = path.join(mycoHome, 'cut.jsonl'), transcriptId = 'tx_' + 'd'.repeat(32);
+    const text = JSON.stringify({ text: 'output\n' + CAPTURE_SAMPLE }).slice(0, -2).padEnd(TRANSCRIPT_SLICE_BYTES) + '","tail":"\\t' + GITHUB_PAT;
+    fs.writeFileSync(file, text);
+    updateSessionState(spool.dir, sessionId, state => {
+      state.transcript = { path: file, transcriptId, inode: fs.statSync(file).ino, nextOffset: 0, parsedSize: 0 };
+    });
+    const ship = () => shipTranscriptSegments(ctxFor(spool, sessionId), spool, clientFor(rig, wire.fetch), unboundedBudget(), {
+      turnEnds: [{ transcriptId, atSize: text.length, at: Date.now() }],
+    });
+    expect(await ship()).toEqual({ shipped: 1, endedBy: 'held' });
+    updateSessionState(spool.dir, sessionId, state => { state.endedAt = Date.now(); });
+    expect(await ship()).toEqual({ shipped: 1, endedBy: 'done' });
+    const sent = wire.requests.filter(r => r.path.startsWith('/blobs/')).map(r => r.body).join('');
+    expect(captureLeaks(sent)).toEqual([]);
+    expect(Buffer.byteLength(sent)).toBe(Buffer.byteLength(text));
+    expect(sent).toEndWith('","tail":"\\t' + '*'.repeat(GITHUB_PAT.length));
+    expect(wire.requests.at(-1)!.headers[TURN_END_HEADER]).toBe('1');
   });
 
   it('the transcript-segment path ends its passes through the same policy: route_missing latches and names itself', async () => {

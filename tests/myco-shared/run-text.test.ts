@@ -219,6 +219,8 @@ it('agrees across plain and nested JSON exactly, retaining bytes and structure',
   const values = [...CAPTURE_KEYS, CAPTURE_EXACT, PRIVATE_BLOCK, block];
   const input = ['output', ...values.slice(0, -1), CAPTURE_EXACT + GITHUB_PAT, ...CAPTURE_VALUES.map(([before, value, after]) => before + value + (after ?? '')), block].join('\n');
   const mask = (text: string) => maskCapturedSecrets(text, [CAPTURE_EXACT]);
+  const placeholders = 'API_KEY=<your-key-here> API_KEY=${OTHER_KEY}';
+  expect(mask(placeholders)).toBe(placeholders);
   const plain = mask(input);
   const line = JSON.stringify({ output: input, next: [true, 3, null, 'keep'] }).replace('é', '\\u00e9');
   const masked = mask(line);

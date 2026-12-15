@@ -36,6 +36,6 @@ export function maskedBytes(bytes: Uint8Array, mediaType: string, mask: Mask, fo
   // An overlong record or a resumed upload may start or end inside a UTF-8 sequence.
   const encoding = isUtf8(buffer) ? 'utf8' : 'latin1';
   const input = buffer.toString(encoding);
-  const output = format === 'transcript' ? input.replace(/[^\n]+/g, line => mask(line)) : mask(input);
+  const output = format === 'transcript' ? input.replace(/[^\n]+/g, line => mask(line, true)) : mask(input);
   return output === input ? bytes : Buffer.from(output, encoding);
 }
