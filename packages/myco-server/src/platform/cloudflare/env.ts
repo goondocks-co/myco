@@ -32,7 +32,7 @@ import { configuredEmbeddingProvider, embeddingProviderFor, type EmbeddingPlatfo
 /** This Worker's embedding platform: the Cloudflare target, and Workers AI where the binding is declared. */
 function embeddingPlatform(bindings: Pick<CloudflareBindings, 'AI'>): EmbeddingPlatform {
   const ai = bindings.AI;
-  return { target: 'cloudflare', ...(ai === undefined ? {} : { bindingProvider: (selection) => cloudflareEmbeddingProvider(ai, selection) }) };
+  return { target: 'cloudflare', ...(ai === undefined ? {} : { bindingProvider: (selection, mask) => cloudflareEmbeddingProvider(ai, selection, mask) }) };
 }
 
 /** The edge's asset store, read through its binding. */
@@ -244,13 +244,13 @@ export function serverEnvFromBindings(bindings: CloudflareBindings, deferred?: D
   // `await …get()`, which is why the core takes a handle and not a string.
   const wrappingKey = wrappingKeyFromText(
     async () => bindings.SECRET_WRAP_KEY === undefined ? undefined : bindings.SECRET_WRAP_KEY.get(),
-    'SECRET_WRAP_KEY',
+    'SECRET_WRAP_KEY', undefined, bindings,
   );
   const outbound: ServerEnv['outbound'] = (input, init) => fetch(input, init);
   const db = deploymentStore(bindings);
   return {
     ...(bindings.VECTORIZE === undefined ? {} : { vectors: cloudflareVectorStore(bindings.VECTORIZE) }),
-    completionProvider: () => configuredCompletionProvider(db, wrappingKey, outbound, { target: 'cloudflare', ...(bindings.AI === undefined ? {} : { bindingProvider: (model) => cloudflareCompletionProvider(bindings.AI!, model) }) }),
+    completionProvider: () => configuredCompletionProvider(db, wrappingKey, outbound, { target: 'cloudflare', ...(bindings.AI === undefined ? {} : { bindingProvider: (model, mask) => cloudflareCompletionProvider(bindings.AI!, model, mask) }) }),
     embeddingProvider: () => configuredEmbeddingProvider(db, wrappingKey, outbound, embeddingPlatform(bindings)),
     embeddingProviderFor: (choice) => embeddingProviderFor(db, wrappingKey, outbound, embeddingPlatform(bindings), choice),
     embeddingPlatform: embeddingPlatform(bindings),

@@ -39,6 +39,8 @@ export const CAPTURE_VALUES = [
   ['<bash-stdout>PORT=3000\nAPI_KEY=', SETTINGS_VALUE, '</bash-stdout>'],
   ['postgres://', 'reader:' + UUID_KEY, '@host.invalid/db'],
 ] as const;
+export const CAPTURE_TEXT = ['check credentials', ...CAPTURE_KEYS].join('\n');
+export const MASKED_TEXT = ['check credentials', ...CAPTURE_KEYS.map(key => '*'.repeat(key.length))].join('\n');
 export const SETTINGS_LINE = JSON.stringify({ OPENAI_API_KEY: SETTINGS_VALUE });
 export const CAPTURE_SAMPLE = ['output', ...CAPTURE_KEYS, ...CAPTURE_VALUES.map(parts => parts.join('')), SETTINGS_LINE, PRIVATE_BLOCK].join('\n');
 export const captureLeaks = (text: string) =>

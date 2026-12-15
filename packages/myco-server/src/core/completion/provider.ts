@@ -1,3 +1,5 @@
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
+import type { CaptureMask } from '../adapters.js';
 import { QUICK_JOBS_DEFAULT_MODEL, type CompletionOutputLimit, type QuickJobsHold, type QuickJobsModelOption } from '@goondocks/myco-shared/settings-contract';
 
 /** One bounded, non-streaming OpenAI-shaped completion. */
@@ -50,10 +52,10 @@ export class CompletionUnavailable extends Error {
  * The schema format served by OpenAI-compatible endpoints. The output limit goes under `outputLimit`: `max_tokens`
  * unless a bundled provider's catalogue entry names `max_completion_tokens`.
  */
-export const completionInput = (request: CompletionRequest, outputLimit: CompletionOutputLimit = 'max_tokens') => ({
-  messages: request.messages, stream: false,
+export const completionInput = (request: CompletionRequest, outputLimit: CompletionOutputLimit = 'max_tokens', mask: CaptureMask = maskCapturedSecrets) => ({
+  messages: request.messages.map(message => ({ ...message, content: mask(message.content) })), stream: false,
   ...(outputLimit === 'max_tokens' ? { max_tokens: COMPLETION_OUTPUT_TOKENS } : { max_completion_tokens: COMPLETION_OUTPUT_TOKENS }),
-  ...(request.schema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: { name: 'response', strict: true, schema: request.schema } } }),
+  ...(request.schema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: { name: 'response', strict: true, schema: JSON.parse(mask(JSON.stringify(request.schema))) as Record<string, unknown> } } }),
 });
 
 /** Provider words and reasoning never become the answer or an error message. */

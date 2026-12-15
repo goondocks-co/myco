@@ -1,3 +1,7 @@
+import { captureMask } from '../core/capture-mask.js';
+import { prepareDerivedContent } from '../core/registered-content.js';
+import { blobRegistered } from '../db/storage/content-lifecycle.js';
+import { provePlans } from '../db/documents/session-rows.js';
 import { planSections } from '../core/search-sections.js';
 import { sectionWrites } from '../db/search/sections.js';
 import { uuidv5 } from '../hash.js';
@@ -15,7 +19,7 @@ import { searchBlobsDue } from '../db/search/blob-index.js';
 import { TRANSCRIPT_PARSE_ADAPTER } from '../constants.js';
 import { RecordSchemeError } from './record-scheme.js';
 import { checkRefusal, planKind, type KindPlan, type ReadRows, type WriteContext } from './projections.js';
-import { DOCUMENT_TEXT_FIELDS, documentText } from './document-text.js';
+import { DOCUMENT_TEXT_FIELDS, documentText, maskPayload } from './document-text.js';
 
 import {
   CONTEXT_DELIVERED_KIND,
@@ -200,7 +204,10 @@ export async function planEventWrite(
   if (!spec) return { ok: false, ...refusal(`unknown kind ${e.kind}`, 'unknown_kind') };
   const payload = parsePayload(spec, e.payload, requestClock, clockSource);
   if (!payload.ok) return payload;
-  const p = payload.value;
+  // Document-only events are admitted as text after their referenced bodies have been hydrated.
+  const deferred = spec.projection === 'raw' || (spec.projection !== 'plans' && DOCUMENT_EVENT_KINDS.includes(e.kind));
+  const mask = deferred ? null : await captureMask(env ?? { db });
+  const p = mask === null ? payload.value : maskPayload(mask, e.kind, payload.value);
   if (e.kind === 'session.start' && p.launchParentSessionId === e.sessionId) return { ok: false, ...refusal('launchParentSessionId must name a different session; nothing was stored. Next call: POST /events with a different launchParentSessionId or omit it.', 'invalid_field') };
 
   const write: WriteContext = {
@@ -231,17 +238,32 @@ export async function planEventWrite(
   const facts = captureFacts(spec, write, e, p, plan, charged);
   const textKeys = Object.keys(DOCUMENT_TEXT_FIELDS[e.kind] ?? {}).flatMap(field => typeof p[field] === 'string' ? [p[field] as string] : []);
   const overCeiling = e.payloadBytes.byteLength > EVENT_INLINE_PAYLOAD_BYTES;
+  const planProof: Bound[] = [];
+  let prepared = true;
   let eventBody: EventBody | undefined;
   if (textKeys.length > 0 || overCeiling) {
     const permitted = await first(db, eventAdmitted(spec, facts));
-    if (permitted !== null) {
+    prepared = permitted !== null;
+    if (prepared) {
       if (env === undefined) throw new StorageContractError('Document text or payload body admission requires a content store');
       for (const key of new Set(textKeys)) {
-        try { await documentText(env, ctx.projectId, key); }
+        let text: string;
+        try { text = await documentText(env, ctx.projectId, key); }
         catch (error) {
           if (!(error instanceof Error) || error.message !== 'content_text_invalid') throw error;
           return { ok: false, ...refusal('Referenced document text must be valid UTF-8', 'invalid_field') };
         }
+        if (spec.projection !== 'plans' || mask === null) continue;
+        const shared = mask(text);
+        if (shared === text) continue;
+        // The raw event retains the upload's digest and authority. Only the projected plan names the derived bytes.
+        const body = await prepareDerivedContent(env, {
+          projectId: ctx.projectId, sessionId: e.sessionId, eventId: e.eventId, envelopeHash: digest,
+          tokenId: ctx.tokenId, memberTokenId: ctx.tokenId, sourceKind: 'document', resourceId: 'plan:' + e.eventId,
+        }, shared, ctx.now);
+        plan = planKind(spec, { ctx: write, e, p: { ...p, blob: body.key }, contentHash: body.key, envelopeHash: digest });
+        planProof.push(blobRegistered.bind(ctx.projectId, body.key, body.generation, body.size),
+          provePlans.bind(ctx.projectId, JSON.stringify([{ key: p.planKey, id: e.eventId, blob: body.key }])));
       }
       // A refused or duplicate event never reaches here: only an event about to be stored puts bytes in the store.
       if (overCeiling) eventBody = await prepareEventBody(env, {
@@ -252,7 +274,7 @@ export async function planEventWrite(
   }
 
   const raw = rawEventInsert(spec, facts, {
-    kind: e.kind, channel: e.channel, payload: eventBody === undefined ? e.payloadJson : retainedEventPayload(e.payload),
+    prepared, kind: e.kind, channel: e.channel, payload: eventBody === undefined ? e.payloadJson : retainedEventPayload(e.payload),
     payloadFormat: eventBody === undefined ? 'inline' : 'blob', envelopeHash: digest, createdAt: e.createdAt, receivedAt: ctx.now,
     producerAdapter: e.producer.adapter, producerVersion: e.producer.version, blobKey: spilledKey(spec, p), payloadBytes: e.payloadBytes.byteLength,
     nonce: write.nonce, actor: write.actor,
@@ -286,6 +308,7 @@ export async function planEventWrite(
     ? []
     : [startTurnFromEvent({ projectId: ctx.projectId, sessionId: e.sessionId, machineId: ctx.machineId, at: startedAt, eventId: e.eventId, nonce: write.nonce })];
   const incidental = [
+    ...planProof,
     ...(plan.incidental ?? []),
     ...(e.kind === 'plan' && typeof p.content === 'string' ? sectionWrites({
       project: ctx.projectId, plan: p.planKey as string, event: e.eventId, hash: contentHash,

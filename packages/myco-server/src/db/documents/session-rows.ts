@@ -17,9 +17,9 @@ const savePlans = write<[project: string, session: string, token: string, now: n
   WHERE (plans.event_id=plans.plan_key OR EXISTS (SELECT 1 FROM events e WHERE e.project_id=plans.project_id
       AND e.event_id=plans.event_id AND e.producer_adapter='${TRANSCRIPT_PARSE_ADAPTER}'))
     AND plans.updated_by IS NULL AND plans.updated_at<excluded.updated_at AND plans.content_hash<>excluded.content_hash` });
-const provePlans = write<[project: string, plans: string]>({ name: 'documentRows.proveSpilledPlans', sql: `INSERT INTO processed_resources (project_id,kind,resource_id,blob_key,source_token_id,event_id)
+export const provePlans = write<[project: string, plans: string]>({ name: 'documentRows.proveSpilledPlans', sql: `INSERT INTO processed_resources (project_id,kind,resource_id,blob_key,source_token_id,event_id)
   SELECT ?1,'plan',p.plan_key,p.blob_key,p.token_id,p.event_id FROM json_each(?2) j
-    JOIN plans p ON p.project_id=?1 AND p.plan_key=json_extract(j.value,'$.key') AND p.blob_key=json_extract(j.value,'$.blob')
+    JOIN plans p ON p.project_id=?1 AND p.plan_key=json_extract(j.value,'$.key') AND p.blob_key=json_extract(j.value,'$.blob') AND p.event_id=json_extract(j.value,'$.id')
     JOIN blobs b ON b.project_id=p.project_id AND b.key=p.blob_key
   WHERE json_extract(j.value,'$.blob') IS NOT NULL ON CONFLICT DO NOTHING` });
 

@@ -98,7 +98,7 @@ export function serverEnvFromBunConfig(config: BunServerConfig): BunServerEnv {
   // The migrator, which runs before this process serves, keeps the unfenced store; everything served from here writes
   // only while the stamp is this build's and no maintenance claim is held.
   const db = fenceWrites(sqliteRelationalStore(config.sqlite));
-  const wrappingKey = wrappingKeyFromText(async () => config.SECRET_WRAP_KEY, 'SECRET_WRAP_KEY');
+  const wrappingKey = wrappingKeyFromText(async () => config.SECRET_WRAP_KEY, 'SECRET_WRAP_KEY', undefined, config);
   const pending = new Set<Promise<void>>();
   return {
     vectors: sqliteVectorStore(config.sqlite, config.native?.vec0),

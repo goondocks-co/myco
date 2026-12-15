@@ -1,3 +1,4 @@
+import { GITHUB_PAT } from '../helpers/secret-corpus.js';
 import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { offeredHarness } from './helpers/offered-harness.js';
@@ -299,13 +300,14 @@ describe('a map run a worker claimed', () => {
     await r.connect();
     const first = await r.claimMap();
     await r.pinCommit(first.id, COMMIT_A);
-    await r.call(first.runToken, 'myco_run_map', { op: 'write', artifact: ARTIFACT });
+    const annotated = (annotation: string) => ({ ...ARTIFACT, directories: [{ ...ARTIFACT.directories[0]!, annotation }] });
+    await r.call(first.runToken, 'myco_run_map', { op: 'write', artifact: annotated(GITHUB_PAT) });
     await r.call(first.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: MAP_ACTION, summary: 'mapped' });
     expect(await r.end(first.id)).toEqual({ ended: true, status: 'completed' });
 
     const second = await r.claimMap();
     await r.pinCommit(second.id, COMMIT_A);
-    expect(await r.call(second.runToken, 'myco_run_map', { op: 'get' })).toMatchObject({ commit: COMMIT_A, unchanged: true, map: { commit: COMMIT_A, artifact: ARTIFACT } });
+    expect(await r.call(second.runToken, 'myco_run_map', { op: 'get' })).toMatchObject({ commit: COMMIT_A, unchanged: true, map: { commit: COMMIT_A, artifact: annotated('*'.repeat(GITHUB_PAT.length)) } });
     await r.call(second.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: MAP_UNCHANGED_ACTION, summary: 'nothing moved' });
     expect(await r.end(second.id)).toEqual({ ended: true, status: 'completed' });
 

@@ -1,4 +1,5 @@
-import type { SecretWrappingKey } from '../core/adapters.js';
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
+import type { OwnerBindings, SecretWrappingKey } from '../core/adapters.js';
 import { fromBase64 } from '../base64.js';
 
 /**
@@ -30,9 +31,16 @@ export class WrappingKeyUnavailableError extends Error {
  * inputs, which would seal real credentials under material far weaker than
  * intended, and nothing downstream would report it.
  */
-export function wrappingKeyFromText(read: () => Promise<string | undefined>, source: string, version = INITIAL_KEY_VERSION): SecretWrappingKey {
+export function wrappingKeyFromText(read: () => Promise<string | undefined>, source: string, version = INITIAL_KEY_VERSION,
+  config: OwnerBindings & { RECOVERY_EXPORT_TOKEN?: string } = {}): SecretWrappingKey {
   let material: Promise<ArrayBuffer> | null = null;
   return {
+    async captureMask(exact) {
+      const values = new Set([...exact, await read(), config.GITHUB_CLIENT_SECRET, config.GITHUB_APP_PRIVATE_KEY,
+        config.SESSION_SECRET, config.RECOVERY_EXPORT_TOKEN]);
+      const held = [...values].filter((value): value is string => Boolean(value));
+      return text => maskCapturedSecrets(text, held);
+    },
     material() {
       material ??= (async () => {
         const text = await read();

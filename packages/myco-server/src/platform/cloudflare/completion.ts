@@ -1,3 +1,4 @@
+import type { CaptureMask } from '../../core/adapters.js';
 import { boundedCompletion, completionInput, type CompletionProvider } from '../../core/completion/provider.js';
 import type { CompletionRequest } from '../../core/completion/provider.js';
 
@@ -6,11 +7,11 @@ export interface CompletionBinding {
 }
 
 /** Workers AI accepts its schema directly beneath response_format. */
-export function cloudflareCompletionProvider(ai: CompletionBinding, model: string): CompletionProvider {
+export function cloudflareCompletionProvider(ai: CompletionBinding, model: string, mask?: CaptureMask): CompletionProvider {
   return { model, complete: (request: CompletionRequest) => boundedCompletion(signal => {
-    const input = completionInput(request);
-    return ai.run(model, { ...input, ...(request.schema === undefined ? {} : {
-      response_format: { type: 'json_schema', json_schema: request.schema },
+    const input = completionInput(request, undefined, mask);
+    return ai.run(model, { ...input, ...(input.response_format === undefined ? {} : {
+      response_format: { type: 'json_schema', json_schema: input.response_format.json_schema.schema },
     }) }, { signal });
   }, request.timeoutMs) };
 }

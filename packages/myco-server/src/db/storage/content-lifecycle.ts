@@ -47,7 +47,7 @@ const proof = write<[project: string, key: string, generation: string | null, so
   `INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?2,?9,?10,1) ON CONFLICT DO NOTHING` });
 const consumeAuthority = write<[reservation: string]>({ name: 'storage.consumeContentAuthority', sql: 'DELETE FROM blob_reservations WHERE reservation_id=?1' });
-const blobRegistered = assertion<[project: string, key: string, generation: string | null, size: number]>({ name: 'storage.contentRegistered', refusal: contentRegistrationGone,
+export const blobRegistered = assertion<[project: string, key: string, generation: string | null, size: number]>({ name: 'storage.contentRegistered', refusal: contentRegistrationGone,
   when: 'EXISTS(SELECT 1 FROM blobs WHERE project_id=?1 AND key=?2 AND generation IS ?3 AND size=?4)' });
 
 const creditBytes = write<[size: number, token: string, project: string, key: string, generation: string]>({ name: 'storage.creditUploadBytes', sql:

@@ -1,3 +1,6 @@
+import { GITHUB_PAT } from '../helpers/secret-corpus.js';
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
+import { promptKeyHash } from '@goondocks/myco-shared/prompt-identity';
 import { readFixtureRecords } from './helpers/fixtures.js';
 import { publishFixtureDocuments } from './helpers/fixtures.js';
 /**
@@ -24,7 +27,7 @@ import { DECLARED_SCHEMES, restoreSchemeDecisions, schemeGroupKey } from '@myco-
 import { BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
+import { sha256Hex, sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { registerBlob, sqliteD1 } from './helpers/d1.js';
 import { envelope, memberHeaders, sqliteEnv, uuid } from './helpers/fixtures.js';
@@ -100,6 +103,20 @@ describe('a transcript\'s prompt identity scheme', () => {
       { agent: 'codex', prompt_identity_scheme: DECLARED_SCHEMES.codex },
       { agent: null, prompt_identity_scheme: null },
     ]);
+  });
+
+  it('keeps both turn offsets and the prompt ask identity when a masked transcript spells a key with an escape', async () => {
+    const m = await member();
+    const prompt = 'check ' + GITHUB_PAT;
+    const opening = (id: string) => line({ type: 'turn_context', payload: { turn_id: id } });
+    const first = opening('first');
+    const before = first + codexUser(1, prompt).replace(GITHUB_PAT, '\\u0067' + GITHUB_PAT.slice(1)) + opening('second');
+    const upload = before.split('\n').map(row => maskCapturedSecrets(row)).join('\n');
+    await m.ship(1, TX, upload + codexUser(2, 'next'), 'codex');
+    await m.parse();
+    const prompts = (await readFixtureRecords(m.e.serverEnv, 'proj_1')).filter(row => row.k === 'prompt');
+    expect(prompts.map(row => row.src?.[1])).toEqual([utf8(first).length, utf8(before).length]);
+    expect(prompts[0]!.prompt_key_hash).toBe(await promptKeyHash(sha256Hex, maskCapturedSecrets(prompt)));
   });
 
   it('never changes, while the segment and parse writes to the same row still land', async () => {

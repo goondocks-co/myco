@@ -1,3 +1,5 @@
+import type { CaptureMask } from '../core/adapters.js';
+import { captureMask } from '../core/capture-mask.js';
 import { PublicationOwnershipBuilding } from '../db/documents/ownership.js';
 /**
  * The session document publisher.
@@ -125,6 +127,7 @@ interface Publication {
 /** Publishes due sessions, locates prompts, settles cards and retires superseded chunks within the wake budget. */
 export async function publishDocuments(env: Pick<ServerEnv, 'db' | 'blobs'>, now: number, limits: PassLimits): Promise<{ changed: number; more: boolean }> {
   const due = await dueSessions(env.db, now, PUBLISH_SESSIONS_PER_WAKE);
+  let mask: CaptureMask | undefined;
   let changed = 0;
   let more = due.length === PUBLISH_SESSIONS_PER_WAKE;
   let failure: unknown;
@@ -134,7 +137,8 @@ export async function publishDocuments(env: Pick<ServerEnv, 'db' | 'blobs'>, now
       break;
     }
     try {
-      const report = await new SessionPublication(env, ref.project_id, ref.session_id, now, limits).run(index === 0);
+      mask ??= await captureMask(env);
+      const report = await new SessionPublication(env, ref.project_id, ref.session_id, now, { ...limits, mask }).run(index === 0);
       changed += report.records;
       more ||= report.more;
       if (report.failure?.propagate) failure ??= report.failure.error;
@@ -260,7 +264,7 @@ class SessionPublication {
     private readonly projectId: string,
     private readonly sessionId: string,
     private readonly now: number,
-    private readonly limits: PassLimits,
+    private readonly limits: PassLimits & { mask: CaptureMask },
   ) {
     this.db = env.db;
   }
@@ -405,7 +409,7 @@ class SessionPublication {
             received_at: receipts.get(event.offset) ?? t.last_received_at,
             call: known ? { ordinal: 0, offset: event.callOffset ?? event.offset, origin: 'reported' } : null,
             outcome: { ordinal: 0, offset: event.outcomeOffset ?? event.offset, origin: event.outcomeOrigin ?? 'reported' },
-          });
+          }, this.limits.mask);
         }).filter((record): record is DocRecord => record !== null);
         const placed = await this.placedOf(publication, records);
         const rest = records.slice(placed);
@@ -533,10 +537,9 @@ class SessionPublication {
         let parentId: string | null = null;
         try {
           const payload = await hydratedPayload(content, this.projectId, row, payload => {
-            const header = row.kind === 'prompt' ? documentRecord(row.kind, payload, row.created_at, origin) : null;
-            parentId = header?.k === 'prompt' && typeof header.parent_prompt_id === 'string' ? header.parent_prompt_id : null;
+            parentId = row.kind === 'prompt' && typeof payload.parentPromptId === 'string' ? payload.parentPromptId : null;
           });
-          group.push({ consumed: ref, record: documentRecord(row.kind, payload, row.created_at, origin) });
+          group.push({ consumed: ref, record: documentRecord(row.kind, payload, row.created_at, origin, this.limits.mask) });
         } catch (error) {
           const outcome = publicationOutcome(error);
           const delay = Math.min(Math.max(row.retry_at - row.received_at, PUBLISH_BACKOFF_MIN_MS), PUBLISH_BACKOFF_MAX_MS);

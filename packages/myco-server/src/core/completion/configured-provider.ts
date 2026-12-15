@@ -1,9 +1,10 @@
+import { captureMask } from '../capture-mask.js';
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
 import {
   QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS, quickJobsProvider,
   type CompletionOutputLimit, type QuickJobs, type QuickJobsAnswerer, type QuickJobsHold, type QuickJobsProviderChoice, type QuickJobsProviderKey, type QuickJobsProviderSpec,
 } from '@goondocks/myco-shared/settings-contract';
-import type { OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
+import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
 import { storedSettings, type StoredSetting } from '../settings.js';
 import { openCompletionCredential, openProviderCredential, providerApiKeyState, providerKeyVerdict } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
@@ -11,7 +12,7 @@ import { boundedCompletion, catalogPrice, completionInput, CompletionUnavailable
 
 export interface CompletionPlatform {
   target: 'bun' | 'cloudflare';
-  bindingProvider?: (model: string) => CompletionProvider;
+  bindingProvider?: (model: string, mask: CaptureMask) => CompletionProvider;
 }
 
 /** The leaves the quick-jobs route reads: the bundled provider, the model, and an address of the owner's. */
@@ -120,12 +121,13 @@ export async function quickJobsHold(db: RelationalStore, key: SecretWrappingKey,
  * One OpenAI-shaped completion at `<base>/chat/completions`, carrying `credential` to that address and nowhere else, its
  * output limit named as the answerer takes it.
  */
-function chatCompletions(outbound: OutboundFetch, base: string, model: string, credential: string | null, outputLimit: CompletionOutputLimit = 'max_tokens'): CompletionProvider {
+function chatCompletions(outbound: OutboundFetch, base: string, model: string, credential: string | null,
+  { outputLimit, mask }: { outputLimit?: CompletionOutputLimit; mask: CaptureMask }): CompletionProvider {
   const post = providerHttp(outbound, (response, kind) => new CompletionUnavailable(kind, response.status));
   return {
     model,
     complete: (request) => boundedCompletion(async signal => {
-      const response = await post({ url: `${base.replace(/\/$/, '')}/chat/completions`, credential, signal, body: { model, ...completionInput(request, outputLimit) } });
+      const response = await post({ url: `${base.replace(/\/$/, '')}/chat/completions`, credential, signal, body: { model, ...completionInput(request, outputLimit, mask) } });
       try { return await response.json(); } catch { throw new CompletionUnavailable('invalid_response'); }
     }, request.timeoutMs),
   };
@@ -142,8 +144,9 @@ function chatCompletions(outbound: OutboundFetch, base: string, model: string, c
 export async function configuredCompletionProvider(db: RelationalStore, key: SecretWrappingKey, outbound: OutboundFetch, platform: CompletionPlatform): Promise<QuickJobsCompletion> {
   const route = await storedRoute(db, platform.target);
   if (route.answeredBy === 'runner') return null;
+  const mask = () => captureMask({ db, wrappingKey: key });
   if (route.answeredBy === 'included') {
-    const included = platform.bindingProvider?.(route.model);
+    const included = platform.bindingProvider?.(route.model, await mask());
     return included === undefined ? null : { ...included, price: catalogPrice(QUICK_JOBS_MODELS.find((option) => option.id === route.model)) };
   }
   if (route.answeredBy === 'provider') {
@@ -157,7 +160,7 @@ export async function configuredCompletionProvider(db: RelationalStore, key: Sec
     if (credential === null) return hold('none');
     const verdict = providerKeyVerdict(provider.slot, credentialKind(credential));
     if (verdict !== 'ready') return hold(verdict);
-    return { ...chatCompletions(outbound, provider.base, model, credential, provider.outputLimit), price: catalogPrice(provider.models.find((option) => option.id === model)) };
+    return { ...chatCompletions(outbound, provider.base, model, credential, { outputLimit: provider.outputLimit, mask: await mask() }), price: catalogPrice(provider.models.find((option) => option.id === model)) };
   }
-  return chatCompletions(outbound, route.base, route.model, await openCompletionCredential(db, key));
+  return chatCompletions(outbound, route.base, route.model, await openCompletionCredential(db, key), { mask: await mask() });
 }

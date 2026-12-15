@@ -1,3 +1,4 @@
+import { captureMask } from '../core/capture-mask.js';
 import { retainRenderedReceipts } from '../db/context/rendered.js';
 import { discardContextReceipt } from '../db/context/discard.js';
 /**
@@ -138,7 +139,7 @@ export async function handlePromptContext(env: ServerEnv, ctx: RouteContext): Pr
     settingsWriter(env.db).capabilityEnabled(ctx.projectId, 'cortex'),
   ]);
   const served = await composePromptContext(env.db, { projectId: ctx.projectId }, leaves, capabilityOn, {
-    sessionId, text, now: ctx.now, admission, agent: body.agent, ...naming,
+    sessionId, text: (await captureMask(env))(text), now: ctx.now, admission, agent: body.agent, ...naming,
   }, () => resolveSemanticSearch(env), env.platform?.classifyError, ctx.contextTimings);
   if (served.refusal !== undefined) return Response.json(refused(ctx, served.refusal));
   return Response.json({ persisted: true, ...served });

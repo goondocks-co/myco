@@ -1,3 +1,5 @@
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
+import type { CaptureMask } from '../adapters.js';
 import { diagnosticDetail, type RunDiagnosticCode } from '@goondocks/myco-shared/run-text';
 import { normalizedVector } from './vectors.js';
 
@@ -113,7 +115,10 @@ export function retryAfterMs(header: string | null, now: number): number | null 
   return asked === null ? null : Math.min(asked, RETRY_AFTER_MAX_MS);
 }
 
-export const embeddingText = (text: string): string => text.length <= EMBEDDING_TEXT_CHARS ? text : `${text.slice(0, EMBEDDING_TEXT_CHARS - 20)}\n[content truncated]`;
+export function embeddingText(input: string, mask: CaptureMask = maskCapturedSecrets): string {
+  const text = mask(input);
+  return text.length <= EMBEDDING_TEXT_CHARS ? text : `${text.slice(0, EMBEDDING_TEXT_CHARS - 20)}\n[content truncated]`;
+}
 
 export function embeddingValues(value: unknown): number[] {
   if (!Array.isArray(value) || value.some((v) => typeof v !== 'number')) throw new Error('embedding provider returned an invalid vector');
