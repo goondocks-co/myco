@@ -22,26 +22,43 @@ describe('raw capture privacy regression gate', () => {
       expect(await (await worker.fetch(memberPost(token.token, prompt), e.env)).json()).toMatchObject({ persisted: true });
       const named = envelope({ eventId: randomUUID(), kind: 'subagent.start', payload: { subagentId: randomUUID(), agentType: SERVER_VALUE } });
       expect(await (await worker.fetch(memberPost(token.token, named), e.env)).json()).toMatchObject({ persisted: true });
+      e.sqlite.run(`INSERT INTO session_injections (project_id, session_id, kind, created_at) VALUES ('proj_1', 'sess_1', ?, 5), ('proj_1', 'sess_1', ?, 5)`,
+        [`cortex:a ${SERVER_VALUE}`, `cortex:b ${SERVER_VALUE}`]);
       let key = btoa('a'.repeat(32));
       Object.assign(e.env, OWNER_ENV, { SECRET_WRAP_KEY: { get: async () => key }, AI: {}, VECTORIZE: {} });
       const save = async () => worker.fetch(await asOwnerPut(e.db, '/api/secrets/openai', { value: SERVER_VALUE }), e.env);
       const read = async (path: string) => (await worker.fetch(await asOwner(e.db, '/api/' + path), e.env)).json();
       expect((await save()).status).toBe(200);
       const sender = await (await worker.fetch(await asOwnerPost(e.db, '/api/telemetry/keys', { label: 'sender' }), e.env)).json() as { key: string };
+      const block = { sessionId: 'sess_1', kind: 'subagent', agentType: `c ${SERVER_VALUE}` };
+      expect(await (await worker.fetch(memberPost(token.token, block, '/context/session'), e.env)).json()).toMatchObject({ persisted: true });
+      expect(e.sqlite.query("SELECT kind FROM session_injections WHERE kind LIKE 'cortex:c%'").all()).toEqual([{ kind: `cortex:c ${MASKED_SERVER_VALUE}` }]);
+      // A name stored before it was masked is masked when read, and no page, key or cursor carries it.
+      for (const [child, field] of [['context-injections', 'kind'], ['unplaced', 'id']] as const) {
+        const shown: string[] = [];
+        for (let cursor: string | null = ''; cursor !== null;) {
+          const page = await read(`projects/proj_1/sessions/sess_1/${child}?limit=1${cursor && `&cursor=${encodeURIComponent(cursor)}`}`) as { rows: Record<string, string>[]; cursor: string | null };
+          expect(JSON.stringify(page)).not.toContain(SERVER_VALUE);
+          shown.push(...page.rows.map(row => row[field]!));
+          cursor = page.cursor;
+        }
+        expect(shown.filter(kind => kind.startsWith('cortex:'))).toEqual(['a', 'b', 'c'].map(name => `cortex:${name} ${MASKED_SERVER_VALUE}`));
+      }
       key = btoa('b'.repeat(32));
       const now = Date.now();
       expect(await publishFixtureDocuments(e.serverEnv, now)).toEqual({ held: 'unreadable_secrets', changed: 0, more: false });
       expect(await readFixtureRecords(e.serverEnv, 'proj_1')).toEqual([]);
-      const finding = expect.objectContaining({ kind: 'unreadable_secrets', slots: ['openai'], paused: expect.stringContaining('saves, prompt memory, run reports'), action: expect.stringContaining('Settings › Provider keys') });
+      const finding = expect.objectContaining({ kind: 'unreadable_secrets', slots: ['openai'], paused: expect.stringMatching(/^Capture, .*saves, prompt memory, run reports/), action: expect.stringContaining('Settings › Provider keys') });
       expect(await read('status')).toMatchObject({ findings: expect.arrayContaining([finding]) });
       expect(await read('attention')).toMatchObject({ items: expect.arrayContaining([finding]) });
       expect(await read('projects/proj_1/search?q=cobalt&mode=semantic')).toMatchObject({ mode: 'fts', provider_unavailable: true });
       expect(await e.serverEnv.completionProvider?.()).toMatchObject({ held: { reason: 'unreadable' } });
       // The family still opens; a label that cannot be masked is withheld.
       expect(await read('projects/proj_1/sessions/sess_1/family')).toMatchObject({ threads: { rows: [{ source: 'hook', label: null }] } });
+      expect(await read('projects/proj_1/sessions/sess_1/context-injections')).toMatchObject({ rows: ['cortex:', 'cortex:', 'cortex:'].map(kind => ({ kind })) });
       const saved = await worker.fetch(memberPost(token.token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_spores',
         arguments: { project: 'proj_1', op: 'save', type: 'gotcha', content: 'held text', agent_line: 'When a save waits, read why.' } } }, '/mcp'), e.env);
-      expect(await saved.json()).toMatchObject({ result: { isError: true, structuredContent: { result: { error: expect.stringMatching(/saves.* are paused.*Settings › Provider keys/s) } } } });
+      expect(await saved.json()).toMatchObject({ result: { isError: true, structuredContent: { result: { error: expect.stringMatching(/Capture, .*saves.* are paused.*Settings › Provider keys/s) } } } });
       const exported = await worker.fetch(new Request('https://s/v1/traces', { method: 'POST',
         headers: { authorization: `Bearer ${sender.key}`, 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' }, body: '{}' }), e.env);
       expect([exported.status, exported.headers.get('retry-after')]).toEqual([503, '60']);

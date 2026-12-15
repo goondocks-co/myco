@@ -20,7 +20,7 @@ import { machineBlockFor } from '../core/machine-settings.js';
 import type { ServerEnv } from '../core/adapters.js';
 import type { RouteContext } from '../context.js';
 import { composePromptContext, composeSessionContext, readRecallLeaves } from '../core/recall.js';
-import { parseSessionContextIdentity } from '@goondocks/myco-shared/recall';
+import { parseSessionContextIdentity, type SessionContextIdentity } from '@goondocks/myco-shared/recall';
 import { resolveSemanticSearch } from '../core/search.js';
 import { settingsWriter } from '../core/settings.js';
 import { classify, emit, refusal } from '../telemetry.js';
@@ -158,6 +158,14 @@ export async function handleDiscardContext(env: ServerEnv, ctx: RouteContext): P
   return Response.json({ persisted: true });
 }
 
+/** A sub-agent's block is recorded under its name, which every reader of the Project sees: the name is masked first, as a prompt's text is. */
+async function maskedIdentity(env: ServerEnv, identity: SessionContextIdentity): Promise<SessionContextIdentity> {
+  const { agentId, agentType } = identity;
+  if (identity.kind !== 'subagent' || (agentId === undefined && agentType === undefined)) return identity;
+  const mask = await captureMask(env);
+  return { ...identity, agentId: agentId && mask(agentId), agentType: agentType && mask(agentType) };
+}
+
 export async function handleSessionContext(env: ServerEnv, ctx: RouteContext): Promise<Response> {
   const body = parseBody(ctx.body);
   if (!body) return Response.json(refused(ctx, BAD_BODY));
@@ -200,12 +208,13 @@ export async function handleSessionContext(env: ServerEnv, ctx: RouteContext): P
     if (remote !== null && await recordProjectRemote(env.db, ctx.projectId, remote, ctx.now, ctx.memberId)) connectAfterBinding(env, ctx.projectId, ctx.now);
   }
 
+  const asked = await maskedIdentity(env, identity);
   const [leaves, capabilityOn] = await Promise.all([
     readRecallLeaves(env.db),
     settingsWriter(env.db).capabilityEnabled(ctx.projectId, 'cortex'),
   ]);
   const [served, machine] = await Promise.all([
-    composeSessionContext(env.db, { projectId: ctx.projectId }, leaves, capabilityOn, { sessionId: sessionId ?? '', ...identity, now: ctx.now },
+    composeSessionContext(env.db, { projectId: ctx.projectId }, leaves, capabilityOn, { sessionId: sessionId ?? '', ...asked, now: ctx.now },
       { ...(admission === null ? { preview: true as const } : { admission }), classifyError: env.platform?.classifyError }),
     // The machine's own settings, where the member asking claims it; a machine keeps them from its session start.
     machineBlockFor(env.db, ctx.memberId, ctx.machineId, ctx),

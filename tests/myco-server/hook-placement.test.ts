@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
+import { unmasked } from './helpers/d1.js';
 import {
   hook_placement_listUnplacedHookRecords as listUnplacedHookRecords,
 } from '@myco-server-worker/read/catalog/hook-placement.js';
@@ -43,7 +44,7 @@ describe('hook placement', () => {
     const found: string[] = [];
     let cursor: string | undefined;
     do {
-      const result = await listUnplacedHookRecords(f.db, scope, 's', { limit: 1, cursor });
+      const result = await listUnplacedHookRecords(unmasked(f.db), scope, 's', { limit: 1, cursor });
       found.push(...result.rows.map(row => row.id));
       cursor = result.cursor ?? undefined;
     } while (cursor !== undefined);
@@ -61,7 +62,7 @@ describe('hook placement', () => {
     f.sqlite.run(`INSERT INTO spore_injections(project_id,session_id,id,prompt_id,prompt_hash,spore_ids,created_at)
       VALUES ('proj_1',?,'last-lookup','parent','last','[]',3)`, [session]);
     expect(await sessionTurnContexts(f.db, scope, session)).toEqual({});
-    expect((await listUnplacedHookRecords(f.db, scope, session)).rows.map(row => row.id)).toEqual(['cortex:agent-one', 'cortex:agent-two']);
+    expect((await listUnplacedHookRecords(unmasked(f.db), scope, session)).rows.map(row => row.id)).toEqual(['cortex:agent-one', 'cortex:agent-two']);
   });
 
   it('lists session context and delivered plan reminders', async () => {
@@ -71,7 +72,7 @@ describe('hook placement', () => {
       VALUES ('proj_1','s','cortex:agent',?,NULL),('proj_1','s','plan-nudge',?,?)`, [now, now, now]);
     f.receipt('recent', null);
     f.sqlite.run("UPDATE spore_injections SET created_at = ? WHERE id = 'recent'", [now]);
-    expect((await listUnplacedHookRecords(f.db, scope, 's')).rows.map(row => row.id).sort()).toEqual(['cortex:agent', 'plan-nudge', 'recent']);
+    expect((await listUnplacedHookRecords(unmasked(f.db), scope, 's')).rows.map(row => row.id).sort()).toEqual(['cortex:agent', 'plan-nudge', 'recent']);
   });
 
   it('keeps a record that names no prompt apart from one naming a prompt the session does not hold, and places it when the prompt arrives', async () => {
@@ -79,7 +80,7 @@ describe('hook placement', () => {
     f.sqlite.run(`INSERT INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES ('proj_1','s','live',1,1)`);
     f.receipt('no-hint', null);
     f.receipt('late-prompt', 'arrives-later');
-    const placements = async () => Object.fromEntries((await listUnplacedHookRecords(f.db, scope, 's')).rows.map(row => [row.id, row.placement]));
+    const placements = async () => Object.fromEntries((await listUnplacedHookRecords(unmasked(f.db), scope, 's')).rows.map(row => [row.id, row.placement]));
     expect(await placements()).toEqual({ 'no-hint': 'unnamed', 'late-prompt': 'unavailable' });
     f.prompt('arrives-later');
     expect(await placements()).toEqual({ 'no-hint': 'unnamed' });

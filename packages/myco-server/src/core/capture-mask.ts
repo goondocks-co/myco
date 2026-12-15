@@ -22,7 +22,7 @@ export async function openCaptureMask(env: CaptureStore): Promise<CaptureMask | 
  * telemetry export all use. Masking needs every stored value, so each of these waits for all of them.
  */
 export const UNREADABLE_SECRETS: { paused: string; action: string } = {
-  paused: 'Session publishing, saves, prompt memory, run reports and telemetry are paused',
+  paused: 'Capture, session publishing, saves, prompt memory, run reports and telemetry are paused',
   action: 'In Settings › Provider keys, enter the key again, or remove it if nothing uses it.',
 };
 

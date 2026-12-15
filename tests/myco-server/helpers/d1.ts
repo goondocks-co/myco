@@ -151,5 +151,5 @@ export function seedCredential(
   return id;
 }
 
-/** What the family read takes, where no thread's label is asserted. */
-export const unlabelled = (db: RelationalStore) => ({ db, mask: async () => null });
+/** What a masked read takes, where the test asserts no masking. */
+export const unmasked = (db: RelationalStore) => ({ db, mask: async () => (text: string) => text });

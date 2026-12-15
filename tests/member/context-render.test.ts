@@ -1,3 +1,4 @@
+import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
 import { helperPass } from '@myco/member/helper-pass.js';
 import { PROMPT_CONTEXT_INLINE_CAP_MS, PROMPT_CONTEXT_TOOL_CAP_MS } from '@myco/member/prompt-context.js';
 import { publishFixture, readFixtureRecords } from '../myco-server/helpers/fixtures.js';
@@ -431,6 +432,9 @@ describe('a session start', () => {
     expect(first).toBe(projectLine('proj_1'));
     expect((await sub('a2')).stdout).toContain('Keep it small.');
     expect((await sub('a2')).stdout).toBe('');
+    // A name too long to keep is masked before it is cut, so no half of a key is recorded.
+    await sub(`${'a'.repeat(50)} ${AWS_KEY_ID}`);
+    expect(rig.env.sqlite.query(`SELECT kind FROM session_injections WHERE kind LIKE 'cortex:aaa%'`).all()).toEqual([{ kind: `cortex:${'a'.repeat(50)} ${'*'.repeat(13)}` }]);
   });
 });
 

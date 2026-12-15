@@ -181,6 +181,14 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
     jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_sessions', arguments: { project: PROJECT, op: 'get', id: session, collection: 'family' } },
   }));
   expect(await familyTool.json()).toMatchObject({ result: { structuredContent: { result: { threads: { rows: threads } } } } });
+  // The same name reaches the session by the block a sub-agent is served, recorded under that name.
+  const served = await post('/context/session', memberHeadersFor(uploader.token, PROJECT), JSON.stringify({ sessionId: session, kind: 'subagent', agentType: ['reviewer', AWS_KEY_ID, SERVER_VALUE].join(' ') }));
+  await expectPersisted(served, 'sub-agent context');
+  const context = 'cortex:' + ['reviewer', '*'.repeat(AWS_KEY_ID.length), MASKED_SERVER_VALUE].join(' ');
+  for (const [child, record] of [['context-injections', { kind: context }], ['unplaced', { id: context }]] as const) {
+    const read = await get('/api/projects/' + PROJECT + '/sessions/' + session + '/' + child, other.headers);
+    expect(await read.json()).toMatchObject({ rows: expect.arrayContaining([expect.objectContaining(record)]) });
+  }
   const captured = turns.rows.find(row => row.preview?.startsWith('check credentials'));
   const detail = await (await get(turnsPath + '/' + captured?.promptId, other.headers)).json() as { prompt: { text: string } };
   expect(detail.prompt.text).toBe(MASKED_TEXT);

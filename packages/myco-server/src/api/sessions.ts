@@ -174,11 +174,12 @@ export const handleSessionChildren = sessionCollection((query, projectId, sessio
   const filters = child === 'plans' ? planFilters(query, projectId, sessionId) : {};
   if (filters instanceof Response) return filters;
   return { child: child as keyof typeof CHILDREN, page: { ...page, ...filters } };
-}, ({ db, content, key }) => async (sessionId, { child, page }) => {
+}, ({ db, mask, content, key }) => async (sessionId, { child, page }) => {
   if (child === 'unplaced-records') {
     const rows = await documentUnplacedRecords(content, key, sessionId, page.cursor);
     return rows === null ? badRequest('malformed cursor') : rows === 'stale' ? staleCursor() : rows;
   }
+  if (child === 'unplaced' || child === 'context-injections') return CHILDREN[child]({ db, mask }, key, sessionId, page);
   return CHILDREN[child](db, key, sessionId, page);
 });
 

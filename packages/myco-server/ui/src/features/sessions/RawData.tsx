@@ -151,6 +151,7 @@ function contextLabel(record: ContextInjectionRow): string {
   if (kind === 'cortex') return 'At the session’s start';
   if (kind === 'plan-nudge') return 'A reminder to keep its plan';
   if (kind.startsWith('cortex-compact:')) return `After the conversation was compacted (${kind.slice('cortex-compact:'.length)})`;
+  if (kind === 'cortex:') return 'For a sub-agent';
   if (kind.startsWith('cortex:')) return `For a sub-agent (${kind.slice('cortex:'.length)})`;
   return kind;
 }

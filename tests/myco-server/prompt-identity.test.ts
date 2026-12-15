@@ -24,7 +24,7 @@ import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { RECEIPT_COLLISIONS_META_KEY } from '@myco-server-worker/db/schema.js';
 import { failingStatement } from './helpers/store-faults.js';
 import { applySchemaSteps } from './helpers/migrate.js';
-import { sqliteD1 } from './helpers/d1.js';
+import { sqliteD1, unmasked } from './helpers/d1.js';
 import { blobPost, envelope, memberHeaders, publishFixtureDocuments, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { semanticRecall } from './helpers/semantic-recall.js';
 import { schemaSqlite } from './helpers/schema-template.js';
@@ -249,7 +249,7 @@ describe('what outlives the answers', () => {
       semanticRecall(m.e.db, { projectId: 'proj_1' }));
     const deliver = (n: number, payload: Record<string, unknown>) =>
       ingestEvent(m.e.db, m.ctx, envelope({ eventId: uuid(300 + n), sessionId: SESSION, kind: 'context.delivered', createdAt: NOW, payload }));
-    const sessionLevel = async () => (await listContextInjections(m.e.db, { projectId: 'proj_1' }, SESSION)).rows
+    const sessionLevel = async () => (await listContextInjections(unmasked(m.e.db), { projectId: 'proj_1' }, SESSION)).rows
       .filter((row) => row.kind.startsWith('context:')).map(({ kind, delivery }) => ({ kind, delivery }));
     const prune = async () => {
       for (const table of ['prompt_context_answers', 'spore_injections', 'session_injections', 'session_prompts']) m.e.sqlite.run(`UPDATE ${table} SET created_at = created_at - ?`, [(PROMPT_ANSWER_RETENTION_DAYS + 1) * DAY]);

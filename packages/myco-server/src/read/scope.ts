@@ -1,3 +1,5 @@
+import type { CaptureMask, RelationalStore } from '../core/adapters.js';
+
 export type MachineScope = { all: true } | { all: false; memberId: string };
 
 /** The Project key for an internal query. It carries no authority. */
@@ -79,6 +81,9 @@ export function page<T>(rows: readonly T[], limit: number, key: (row: T) => { cr
   const last = key(out[out.length - 1]);
   return { rows: out, cursor: encodeCursor(last.createdAt, last.id) };
 }
+
+/** A store, and the mask for the names agents gave: null while a stored key cannot be opened. The caller hands the mask in, because no read opens a stored key. */
+export interface MaskedSource { db: RelationalStore; mask: () => Promise<CaptureMask | null> }
 
 /** SQLite BINARY collation orders UTF-8 bytes. */
 export function binaryOrder(a: string, b: string): number {
