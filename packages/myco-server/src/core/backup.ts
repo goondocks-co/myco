@@ -30,6 +30,7 @@ import { nextPackHolderTally, restorePackPage, type PackHolderTally } from './se
 import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from './session-pack-snapshot.js';
 import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
+import { endPendingExchanges } from './pending-exchanges.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID } from '../constants.js';
 import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/restored-authority.js';
 import { commit, commitNamed, refused, refusedByStore, type BindValue, type Bound } from '../db/index.js';
@@ -368,9 +369,21 @@ function restoreRows(lines: Iterable<string>, header: BackupHeader): {
   return { rows, tables, ...(notice === null ? {} : { retiredNotice: notice }) };
 }
 
-/** What a restore would touch, answered from a verified artifact without executing its rows. */
+/** The admitted rows by table as they land at `at`: portable, and with the exchanges the artifact may not keep open ended. */
+function arrivingRows(rows: Iterable<{ t: string; r: Row }>, header: BackupHeader, at: number): Map<string, Row[]> {
+  const byTable = new Map<string, Row[]>();
+  for (const { t, r } of rows) {
+    const held = byTable.get(t) ?? [];
+    held.push(t === 'device_requests' ? expireCarriedDeviceRequest(portableRow(t, r), at) : portableRow(t, r));
+    byTable.set(t, held);
+  }
+  endPendingExchanges(byTable, header.schemaVersion, at);
+  return byTable;
+}
+
+/** What a restore at `now` would touch, answered from a verified artifact without executing its rows. */
 export async function previewRestore(
-  db: RelationalStore, blobs: BlobStore, id: string, documents?: RestoreDocuments,
+  db: RelationalStore, blobs: BlobStore, id: string, documents?: Pick<RestoreDocuments, 'plan'>, now = Date.now(),
 ): Promise<{ header: BackupHeader; foreignLineage: boolean; authorityExcluded: ForeignAuthorityExclusion | null; tableKeys: string[]; tables: RestoreOutcome['tables']; retiredNotice?: string; documents?: DocumentRestoreSummary } | null> {
   const artifact = await readArtifact(db, blobs, id);
   if (artifact === null) return null;
@@ -384,9 +397,7 @@ export async function previewRestore(
   const authorityExcluded = foreignLineage
     ? { tables: FOREIGN_AUTHORITY_TABLES.filter((table) => tableKeys.has(table)), notice: FOREIGN_AUTHORITY_NOTICE }
     : null;
-  const byTable = new Map<string, Record<string, unknown>[]>();
-  for (const row of admitted.rows) byTable.set(row.t, [...(byTable.get(row.t) ?? []), row.r]);
-  const planned = documents === undefined ? undefined : (await documents.plan(byTable)).summary;
+  const planned = documents === undefined ? undefined : (await documents.plan(arrivingRows(admitted.rows, header, now))).summary;
   return { header, foreignLineage, authorityExcluded, tableKeys: [...tableKeys], tables: admitted.tables, ...(admitted.retiredNotice === undefined ? {} : { retiredNotice: admitted.retiredNotice }),
     ...(planned === undefined ? {} : { documents: planned }) };
 }
@@ -600,16 +611,10 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
   if (header.schemaVersion > stamped) throw new BackupSchemaError(header.schemaVersion, stamped);
 
   const restoredAt = opts.now ?? Date.now();
-  const byTable = new Map<string, Row[]>();
-  const ordinal = new WeakMap<Row, number>();
   const admitted = restoreRows(lines.slice(1), header);
-  for (const parsed of admitted.rows) {
-    const rows = byTable.get(parsed.t) ?? [];
-    const row = parsed.t === 'device_requests' ? expireCarriedDeviceRequest(portableRow(parsed.t, parsed.r), restoredAt) : portableRow(parsed.t, parsed.r);
-    ordinal.set(row, rows.length);
-    rows.push(row);
-    byTable.set(parsed.t, rows);
-  }
+  const byTable = arrivingRows(admitted.rows, header, restoredAt);
+  const ordinal = new WeakMap<Row, number>();
+  for (const rows of byTable.values()) rows.forEach((row, index) => ordinal.set(row, index));
   const artifactRows = new Map([...byTable].map(([table, rows]) => [table, rows.length]));
   const foreign = header.deploymentId !== live;
   if (foreign) revokeForeignAuthority(byTable, restoredAt);

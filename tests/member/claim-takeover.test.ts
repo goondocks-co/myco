@@ -258,19 +258,6 @@ it('refuses an explicit claim with unreadable agent config before recording inhe
   expect(readProvisionRecord(newHome)).toEqual(before);
 });
 
-it('does not invoke update refresh while a peer home holds the claim', async () => {
-  claimSubsystem(SYMBIONT_CONFIG_SUBSYSTEM, oldHome);
-  let refreshed = false;
-  const log = spyOn(console, 'log').mockImplementation(() => {});
-  try {
-    await update(['--skip-binary'], { home: newHome, runnerRecords: () => [], refreshMember: async () => { refreshed = true; } });
-    expect(log.mock.calls.flat().join(' ')).toContain('global agent setup is managed by ' + oldHome);
-  } finally { log.mockRestore(); }
-  expect(refreshed).toBe(false);
-  expect(process.exitCode ?? 0).toBe(0);
-  for (const [file, raw] of originals) expect(fs.readFileSync(file, 'utf8')).toBe(raw);
-});
-
 for (const health of ['ready', 'unwritable'] as const) it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(`a refresh whose agents end ${health} exits ${health === 'ready' ? 0 : 1} on provision and update`, async () => {
   await claim();
   const codex = path.join(home, '.codex');

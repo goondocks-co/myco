@@ -92,7 +92,7 @@ export type OrderedRecoveryWrite =
 
 type NamedRecoveryWrite =
   | { step: 'carriedState'; effect: 'expire' | 'release' }
-  | { step: 'forkTenant'; effect: 'fail' | 'rotate' | 'reconcile' }
+  | { step: 'forkTenant'; effect: 'fail' | 'rotate' | 'reconcile' | 'expire' }
   | { step: 'objectLifecycle' | 'orphanAudit'; effect: 'reset' }
   | { step: 'embeddingReset'; effect: 'clear' | 'reset' | 'reconcile' }
   | { step: 'restoreGeneration'; effect: 'rename' }

@@ -2,7 +2,7 @@ import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isProjectId } from './constants.js';
-import { deploymentKeyFor, deploymentUrl, listRegistryEntries, REGISTRY_VERSION, readDeploymentMembership, type RegistryEntry } from './registry.js';
+import { deploymentKeyFor, deploymentUrl, listRegistryEntries, membershipForUse, REGISTRY_VERSION, readDeploymentMembership, type RegistryEntry } from './registry.js';
 import { assertMemberPathContained, ensurePrivateFile, memberRoot, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
 /** The immutable destination of a member's Project state. */
@@ -43,10 +43,18 @@ export function pinSpoolDestination(dir: string, route: MemberRoutingIdentity): 
   pinMemberDestination(path.join(dir, ROUTING_FILE), memberRoutingIdentity(route), sameRoutingIdentity, 'Member spool');
 }
 
-/** Read a destination's current membership without consulting its repository's current binding. */
+/**
+ * The entry a delivery sends under: its destination's membership as the registry holds it for use, without consulting
+ * the repository's current binding. A read that only reports uses `routingEntry`, which writes nothing.
+ */
 export function liveRoutingEntry(entry: RegistryEntry, mycoHome: string): RegistryEntry {
-  const membership = readDeploymentMembership(entry.serverUrl, mycoHome);
-  return membership === null ? entry : { ...entry, ...membership, serverUrl: entry.serverUrl, projectId: entry.projectId, root: entry.root };
+  return heldRoutingEntry(entry, mycoHome) ?? entry;
+}
+
+/** `liveRoutingEntry`, or null once this home holds no membership of the destination. */
+export function heldRoutingEntry(entry: RegistryEntry, mycoHome: string): RegistryEntry | null {
+  const membership = membershipForUse(entry.serverUrl, mycoHome);
+  return membership === null ? null : { ...entry, ...membership, serverUrl: entry.serverUrl, projectId: entry.projectId, root: entry.root };
 }
 
 /** The membership for an immutable buffered destination, including one whose repository was rebound. */

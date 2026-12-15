@@ -105,7 +105,7 @@ const formatRetired = (err: BackupFormatRetiredError): Response =>
 /** What a restore would touch, the authority a foreign-lineage restore lands without, and whether this member may apply its rows. */
 export async function handleRestorePreview(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
   try {
-    const preview = await previewRestore(env.db, env.blobs, ctx.params.backupId, restoreDocuments(env));
+    const preview = await previewRestore(env.db, env.blobs, ctx.params.backupId, restoreDocuments(env), ctx.now);
     if (preview === null) return notFound();
     const admission = await restoreAdmission(env.db, { kind: 'member', memberId: ctx.member.id }, preview.tableKeys);
     const reasons = {

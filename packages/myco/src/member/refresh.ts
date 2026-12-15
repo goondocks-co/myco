@@ -62,7 +62,7 @@ export interface RefreshOptions {
   budget: RequestBudget;
   /** Dial whether or not the window is open — to learn whether a token a capture route refused still rotates. Never past a terminal refusal. */
   force?: boolean;
-  /** An explicit update can recheck a 401 after the Deployment has upgraded. */
+  /** Ask again about a plain 401, and about nothing else: an explicit update rechecks one after the Deployment has upgraded. */
   repair?: boolean;
   /** The Project the request names, when the caller works in one; a membership no project is bound to names none. */
   projectId?: string;
@@ -116,6 +116,10 @@ export function refreshDue(entry: RefreshWindow, now: number, build: string = bu
   return true;
 }
 
+/** Whether the last renewal answer was a plain 401, which a Deployment older than this machine gives too: the one refusal an explicit update asks about again. */
+export const renewalRefused = (held: Pick<RegistryEntry, 'refreshTerminal' | 'refreshTerminalReason' | 'nonRotating'>): boolean =>
+  held.refreshTerminal === true && held.refreshTerminalReason === 'unauthorized' && held.nonRotating !== true;
+
 /** The project root a credential may rotate: the registry entry's root, and nothing for an env-sourced credential. */
 export function refreshableRoot(credential: Pick<CredentialRecord, 'source' | 'root'>): string | null {
   return credential.source === 'registry' ? credential.root ?? null : null;
@@ -141,9 +145,8 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
   const mycoHome = opts.mycoHome ?? resolveMycoHome();
   const now = opts.now ?? Date.now;
   const build = buildIdentity();
-  const due = (held: DeploymentMembership): boolean =>
-    (opts.repair === true && held.refreshTerminal === true && held.refreshTerminalReason === 'unauthorized') ||
-    (opts.force === true && held.refreshTerminal !== true) || refreshDue(held, now(), build);
+  const due = (held: DeploymentMembership): boolean => opts.repair === true ? renewalRefused(held)
+    : (opts.force === true && held.refreshTerminal !== true) || refreshDue(held, now(), build);
   const before = membershipForUse(serverUrl, mycoHome);
   if (!before) return { status: 'no-entry', membership: null };
   if (before.nonRotating === true) return confirmNonRotating(serverUrl, before, mycoHome, now, opts);

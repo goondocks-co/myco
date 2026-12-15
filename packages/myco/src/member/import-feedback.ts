@@ -3,6 +3,9 @@ import type { RefusedEntry } from './spool.js';
 /** Minimum time between upload progress lines. */
 export const IMPORT_PROGRESS_MS = 5_000;
 
+/** An import stopped because the membership it was sending under left this machine. */
+export const MEMBERSHIP_UNAVAILABLE = 'membership-unavailable';
+
 export const importCause = (code: string, reason?: string): string =>
   IMPORT_STOP_WORDS[['body_cap', 'blob_cap', 'plan_cap', 'content_length'].includes(code) ? 'record_too_large' : code] ?? `${code}${reason === undefined ? '' : `: ${reason}`}; ask the operator to resolve this refusal, then run the command again`;
 
@@ -31,6 +34,7 @@ export function importRefusals(log: readonly RefusedEntry[], seen: number, sessi
 export const IMPORT_STOP_WORDS: Readonly<Record<string, string>> = {
   parked: "the Deployment's storage quota refused the upload; ask its operator to update the Deployment, then run the command again",
   unauthorized: 'this machine is not signed in to that Deployment; run myco login <address>, then run the command again',
+  [MEMBERSHIP_UNAVAILABLE]: 'this machine no longer holds a membership of that Deployment; run myco login <address>, then run the command again',
   route_missing: 'that Deployment does not offer import; ask its operator to update the Deployment, then run the command again',
   protocol: 'the Deployment and this machine use incompatible Myco versions; update both, then run the command again',
   retry: 'the request could not finish; check the connection and run the command again',

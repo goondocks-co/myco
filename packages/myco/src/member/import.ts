@@ -1,4 +1,4 @@
-import { importHttpCause, countImportCause, importCause, importProgress, importRefusals } from './import-feedback.js';
+import { importHttpCause, countImportCause, importCause, importProgress, importRefusals, MEMBERSHIP_UNAVAILABLE } from './import-feedback.js';
 import { memoizedRepositoryName } from '@myco/utils/git.js';
 import { defaultMembership } from './default-deployment.js';
 import { assertMemberTranscriptDestination, TranscriptDestinationError } from './transcript-routing.js';
@@ -48,6 +48,7 @@ import { unboundedBudget, type HookBudget } from './budget.js';
 import { resolveMemberProjectRoot } from './credential.js';
 import { sessionEndEvent, sessionStartEvent, type EnvelopeContext } from './envelope.js';
 import { deploymentUrl, listRegistryEntries, readRegistryEntryResult, type RegistryEntry } from './registry.js';
+import { heldRoutingEntry } from './routing.js';
 import { MemberSpool } from './capture-observations.js';
 import { legacySessionsToLeaveOut } from './legacy-ledger.js';
 import { readSessionState } from './session-state.js';
@@ -416,8 +417,14 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
       report.projects.push({ projectId, root: '', agents: [], endedBy: IMPORT_DEADLINE });
       break;
     }
-    const entry = [...bound.values()].find((e) => e.projectId === projectId);
-    if (entry === undefined) continue;
+    const binding = [...bound.values()].find((e) => e.projectId === projectId);
+    if (binding === undefined) continue;
+    const entry = heldRoutingEntry(binding, mycoHome);
+    if (entry === null) {
+      const stoppedBy = importCause(MEMBERSHIP_UNAVAILABLE);
+      report.projects.push({ projectId, root: binding.root ?? '', agents: [], endedBy: MEMBERSHIP_UNAVAILABLE, stoppedBy, causes: { [stoppedBy]: 1 } });
+      break;
+    }
     const tallies = new Map<string, AgentTally>();
     const tally = (agent: string): AgentTally => {
       const held = tallies.get(agent) ?? emptyTally(agent);
