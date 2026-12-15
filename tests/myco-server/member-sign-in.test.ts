@@ -100,6 +100,11 @@ describe('member sign-in', () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
 
+    const invalid = await post(e.db, '/auth/link', '9001', {}, 'https://evil.example');
+    invalid.headers.set('cookie', invalid.headers.get('cookie')!.replace(/\..{43}$/, '.' + 'a'.repeat(43)));
+    expect((await worker.fetch(invalid, env)).status).toBe(401);
+    expect(e.sourceKeys).toHaveLength(1);
+
     const crossOrigin = await worker.fetch(await post(e.db, '/auth/link', '9001', { key: 'k'.repeat(43) }, 'https://evil.example'), env);
     expect(crossOrigin.status).toBe(403);
 
@@ -123,7 +128,7 @@ describe('member sign-in', () => {
     expect({ status: revoked.status, body: await revoked.json() }).toEqual({ status: 403, body: { error: 'member_revoked' } });
 
     const malformed = await worker.fetch(await post(e.db, '/auth/link', '9005', { key: 'short' }), env);
-    expect(malformed.status).toBe(401);
+    expect(malformed.status).toBe(400);
   });
 
   it('mints a link only for a member credential, with an empty body, charging no quota, on a Deployment with no linked admin', async () => {

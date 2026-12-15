@@ -402,17 +402,7 @@ export function createServer(deps: ServerDeps) {
       }
       if (matched.route.auth === 'auth' && !(await env.sourceLimit.limit({ key: source })).success) return limited();
       const presented = readCookie(request.headers.get('cookie'));
-      if (matched.route.auth === 'session') {
-        if (presented === null || !MYCO_TOKENS.session.pattern.test(presented)) return anonymous();
-        if (matched.route.path === '/auth/link') {
-          if (!sameOrigin(request, url)) return forbidden();
-          const bounded = await boundedRequest(request, MAX_BODY_BYTES);
-          if (!bounded) return refuseOversized(MAX_BODY_BYTES);
-          const key = parseJsonObject(await bounded.clone().text())?.key;
-          if (typeof key !== 'string' || !MYCO_TOKENS.link.pattern.test(key)) return anonymous();
-          request = bounded;
-        }
-      }
+      if (matched.route.auth === 'session' && (presented === null || !MYCO_TOKENS.session.pattern.test(presented))) return anonymous();
       // One read answers both the Deployment's identity and its write fence: a sign-in or dashboard request while the
       // stamp differs or an operator holds a claim is refused up front, as a credential is, and retried.
       let deploymentId: string;
