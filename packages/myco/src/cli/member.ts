@@ -42,12 +42,14 @@ import { isSafeProjectRoot } from '../project-root.js';
 import { RUNTIME_HOME_FILENAME, defaultMycoHome, expandHome, readHomePin, resolveMycoHome, type ResolvedMycoHome } from '../paths/home.js';
 import { FORGET_SETTINGS_FOLDER_FLAG, SETTINGS_FOLDER_FLAG } from './flags.js';
 import { memberHomeFor, pinnedElsewhere, pinnedElsewhereRefusal, pinnedHomeLine, pinnedHomeRefusal } from '../member/home-for-folder.js';
-import { deadlineBudget, canStartRequest, clippedRequestBudget, unboundedBudget, type HookBudget } from '../member/budget.js';
+import { deadlineBudget, unboundedBudget, type HookBudget } from '../member/budget.js';
 import { CONNECT_TIMEOUT_CAP_MS, CREDENTIAL_FLAG, CREDENTIAL_SOURCES, deploymentScopedHeaders, isProjectId, memberHeaders, MEMBER_TOKEN_REFRESH_WINDOW_MS, SERVER_FLAG } from '../member/constants.js';
 import { adviseEnvironmentUpgrade, isMemberTokenShape, parseCredentialFlag, resolveCredential, resolveMemberProjectRoot } from '../member/credential.js';
 import { admitMemberServerUrl, memberServerDialUrl, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
 import { clearJoinRefusals } from '../member/join-code.js';
-import { refreshMembership, refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
+import { refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
+import { repairRefusedRenewals } from '../member/renewal-repair.js';
+import { RENEWAL_REPAIR_VERB } from '../member/refresh-setup.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
 import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, writeRegistryEntry, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
@@ -881,6 +883,7 @@ export function detectedProvisionLines(found: DetectedProvision): string[] {
  * from the recorded membership, or every agent installed on this machine when none is named. A connected folder's
  * binding names the Deployment; a member with no folder connected yet provisions for its one Deployment, or the one
  * `--server` names. No token is supplied or changed.
+ * `refreshed` hears which home a refresh is for once its arguments stand, then again with what the refresh did.
  */
 export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, refreshed?: (result: KeepCurrentResult | null, mycoHome: string) => void): boolean {
   const out = deps.stdout ?? ((l) => process.stdout.write(`${l}\n`));
@@ -930,6 +933,7 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
     let upgraded = true;
     try { upgradeMemberTokens(mycoHome); }
     catch (error) { upgraded = fail(error instanceof Error ? error.message : String(error)); }
+    refreshed?.(null, mycoHome);
     const checked = withMemberRepair(mycoHome, 'myco member provision --refresh', () => {
       const record = readProvisionRecord(mycoHome);
       if (record === null) {
@@ -1733,6 +1737,14 @@ export function runMcpHeaders(args: readonly string[], deps: MemberCliDeps = {})
   out(JSON.stringify(memberHeaders(record)));
 }
 
+/** Ask again about the renewals this home's Deployments refused, by `deadline`, and say what still needs the person. */
+async function repairRenewals(mycoHome: string, deadline: number, deps: MemberCliDeps): Promise<void> {
+  const out = deps.stdout ?? console.log;
+  const { refused, unchecked } = await repairRefusedRenewals(mycoHome, { fetch: deps.fetch, now: deps.now ?? Date.now, budget: deadlineBudget(deadline) });
+  for (const serverUrl of refused) out(refusedTokenAdvice(serverUrl));
+  for (const serverUrl of unchecked) out(`Token renewal for ${serverUrl} could not be checked this time. Run \`myco update\` again to check it.`);
+}
+
 interface MemberCommandRegistration {
   hidden?: boolean;
   help: string;
@@ -1887,24 +1899,20 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
                      a second account's; --forget-settings-folder removes Myco from one and stops setting it up. --refresh repairs agent setup and checks the member token for renewal.`,
     run: async (rest, deps) => {
       let refresh: { result: KeepCurrentResult | null; home: string } | undefined;
-      runProvision(rest, deps, (result, home) => { refresh = { result, home }; });
-      if (!refresh) return;
-      const now = deps.now ?? Date.now;
-      const deadline = now() + HARNESS_REPORT_WINDOW_MS;
-      const budget = deadlineBudget(deadline);
-      for (const held of listDeploymentMemberships(refresh.home)) {
-        if (!held.refreshTerminal || held.refreshTerminalReason !== 'unauthorized' || held.nonRotating) continue;
-        if (!canStartRequest(budget, now())) break;
-        const answer = await refreshMembership(held.serverUrl, {
-          mycoHome: refresh.home, repair: true, fetch: deps.fetch, now, budget: clippedRequestBudget(budget, now()),
-        });
-        if (answer.membership?.refreshTerminal && answer.membership.refreshTerminalReason === 'unauthorized') {
-          (deps.stdout ?? console.log)(refusedTokenAdvice(held.serverUrl));
-        }
+      let deadline = 0;
+      // Renewal is the membership's: it is repaired whatever the agent setup came to.
+      try { runProvision(rest, deps, (result, home) => { refresh = { result, home }; }); }
+      finally {
+        deadline = (deps.now ?? Date.now)() + HARNESS_REPORT_WINDOW_MS;
+        if (refresh) await repairRenewals(refresh.home, deadline, deps);
       }
-      await reportHarnesses(refresh.result, refresh.home, deadline, deps);
-      return;
+      if (refresh) await reportHarnesses(refresh.result, refresh.home, deadline, deps);
     },
+  },
+  [RENEWAL_REPAIR_VERB]: {
+    hidden: true,
+    help: '',
+    run: async (_rest, deps) => { await repairRenewals(homeFor(deps), (deps.now ?? Date.now)() + HARNESS_REPORT_WINDOW_MS, deps); },
   },
   'mcp-headers': {
     help: `  mcp-headers --credential registry|env --server <server-url>

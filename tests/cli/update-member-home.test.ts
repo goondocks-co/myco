@@ -1,5 +1,5 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
+import { defaultDeploymentPath, recordDefaultDeployment } from '@myco/member/default-deployment.js';
 /**
  * `myco update` in a member home refreshes the agents the member's provisioning recorded, for the Deployment it
  * recorded, and runs none of 1.4's machine-wide passes over it (#1478, #1499). A home with no record is told how to set
@@ -9,7 +9,9 @@ import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runProvision } from '@myco/cli/member.js';
+import { run as runMember, runProvision } from '@myco/cli/member.js';
+import { unboundedBudget } from '@myco/member/budget.js';
+import { refreshMembership } from '@myco/member/refresh.js';
 import { run } from '@myco/cli/update.js';
 import { readDeploymentMembership, writeDeploymentMembership } from '@myco/member/registry.js';
 import { readProvisionRecord, recordProvision } from '@myco/symbionts/member-provision-record.js';
@@ -37,11 +39,17 @@ afterEach(() => {
   fs.rmSync(agentHome, { recursive: true, force: true });
 });
 
+/** A Deployment that refuses the renewal, then answers it once it is updated too. */
+const refusedRenewal = (serverUrl: string) => refreshMembership(serverUrl, { mycoHome: home, force: true, budget: unboundedBudget(), fetch: async () => new Response(null, { status: 401 }) });
+const SUCCESSOR = MYCO_TOKENS.member.format('S'.repeat(43));
+const updatedDeployment = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => new Request(input, init).url.endsWith('/tokens/refresh')
+  ? Response.json({ refreshed: true, token: SUCCESSOR, tokenId: 'tok_successor', expiresAt: Date.now() + 86_400_000, refreshAfter: Date.now() + 43_200_000 }) : new Response(null, { status: 404 });
+
 async function update(args: string[] = [], env?: NodeJS.ProcessEnv): Promise<string> {
   const lines: string[] = [];
   const consoleLog = spyOn(console, 'log').mockImplementation((...args) => { lines.push(args.join(' ') + '\n'); });
   const log = spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true; });
-  try { await run(args, { resolveRefs: async () => null, refreshMember: async () => { if (!runProvision(['--refresh'], { mycoHome: home, cwd: agentHome, env })) throw new Error('refresh failed'); } }); } finally { log.mockRestore(); consoleLog.mockRestore(); }
+  try { await run(args, { resolveRefs: async () => null, repairRenewals: () => runMember(['repair-renewals'], { mycoHome: home, fetch: updatedDeployment }), refreshMember: async () => { if (!runProvision(['--refresh'], { mycoHome: home, cwd: agentHome, env })) throw new Error('refresh failed'); } }); } finally { log.mockRestore(); consoleLog.mockRestore(); }
   return lines.join('');
 }
 
@@ -80,7 +88,7 @@ it('explicit skip still refreshes agents and releases the binary lease before pr
   expect(fs.readFileSync(settings(), 'utf8')).toContain('--credential registry');
 });
 
-it('preserves global config and skill links under a peer claim until --claim explicitly transfers it', async () => {
+it('repairs a refused renewal but preserves global config and skill links under a peer claim until --claim explicitly transfers it', async () => {
   recordProvision(home, { version: '2.0.0-beta.0', serverUrl: 'https://myco.example', agents: ['claude-code'] });
   const peer = path.join(agentHome, 'peer-home');
   fs.mkdirSync(peer);
@@ -89,8 +97,10 @@ it('preserves global config and skill links under a peer claim until --claim exp
   fs.writeFileSync(settings(), bytes);
   const previousClaimsHome = process.env.MYCO_CLAIMS_HOME;
   process.env.MYCO_CLAIMS_HOME = path.join(home, 'fake-claims');
+  await refusedRenewal('https://myco.example');
   try {
     expect(await update(['--skip-binary'])).toContain(`global agent setup is managed by ${peer}`);
+    expect(readDeploymentMembership('https://myco.example', home)?.token).toBe(SUCCESSOR);
     expect(fs.readFileSync(settings(), 'utf8')).toBe(bytes);
     expect(fs.existsSync(path.join(agentHome, '.claude.json'))).toBe(false);
     expect(fs.existsSync(path.join(agentHome, '.claude', 'skills'))).toBe(false);
@@ -105,6 +115,22 @@ it('preserves global config and skill links under a peer claim until --claim exp
     if (previousClaimsHome === undefined) delete process.env.MYCO_CLAIMS_HOME; else process.env.MYCO_CLAIMS_HOME = previousClaimsHome;
     process.exitCode = 0;
   }
+});
+
+it('repairs refused renewals where no Deployment can be chosen for agent setup, and names one it had no time to ask', async () => {
+  const held = ['https://myco.example', 'https://two.example'];
+  fs.rmSync(defaultDeploymentPath(home));
+  member(held[1]!);
+  for (const serverUrl of held) await refusedRenewal(serverUrl);
+  let clock = Date.now();
+  const lines: string[] = [];
+  const prior = process.exitCode;
+  try {
+    await runMember(['provision', '--refresh'], { mycoHome: home, cwd: agentHome, now: () => clock, stdout: line => lines.push(line), stderr: () => {}, fetch: async (input, init) => { clock += 60_000; return updatedDeployment(input, init); } });
+  } finally { process.exitCode = prior ?? 0; }
+  const skipped = held.filter(serverUrl => readDeploymentMembership(serverUrl, home)?.token !== SUCCESSOR);
+  expect(skipped).toHaveLength(1);
+  expect(lines.filter(line => line.startsWith('Token renewal for'))).toEqual([expect.stringContaining(skipped[0]!)]);
 });
 
 it('sets up nothing where no provisioning is recorded, and says how, once', async () => {

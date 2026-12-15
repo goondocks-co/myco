@@ -14,7 +14,8 @@ import { claimSubsystem, readClaim, SYMBIONT_CONFIG_SUBSYSTEM } from '../member/
 import { resolveMycoPackageCheck } from '../upgrade/checker.js';
 import { updateBudget } from '../upgrade/update-budget.js';
 import { isDefaultMycoHome, resolveMycoHome } from '../paths/home.js';
-import { refreshMemberSetup } from '../member/refresh-setup.js';
+import { refreshMemberSetup, repairMemberRenewals } from '../member/refresh-setup.js';
+import { refusedRenewals } from '../member/renewal-repair.js';
 import { readRunnerUpdateState } from '../runner/update.js';
 import { isMemberHome } from '../member/home-role.js';
 import { getPluginVersion } from '../version.js';
@@ -63,6 +64,8 @@ export interface UpgradeDeps extends BinaryUpdateDeps {
   isMemberHome?: (home: string) => boolean;
   /** Refresh a member home's agent setup with the adopted binary. */
   refreshMember?: (binary: string, home: string) => Promise<void>;
+  /** Ask again, with the installed binary, about renewals a member home's Deployments refused. */
+  repairRenewals?: (binary: string, home: string) => Promise<void>;
   runnerRecords?: typeof listRunnerRecords;
   runRunner?: typeof import('./runner.js').run;
   runnerServiceInstalled?: (serverUrl: string, home: string) => boolean;
@@ -212,7 +215,9 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
       const owner = readClaim(SYMBIONT_CONFIG_SUBSYSTEM);
       if (owner !== null && owner.owner !== path.resolve(home)) {
         adviseEnvironmentUpgrade();
-        upgradeMemberTokens(home);
+        // The peer owns agent setup; this home still owns its memberships.
+        try { upgradeMemberTokens(home); }
+        finally { if (refusedRenewals(home).length > 0) await (deps.repairRenewals ?? repairMemberRenewals)(binaryUpdatePath(home, deps), home); }
         console.log(`Agents refreshed: no (global agent setup is managed by ${owner.owner}).`);
         return;
       }
