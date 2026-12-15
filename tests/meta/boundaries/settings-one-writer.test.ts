@@ -40,6 +40,8 @@ describe('settings one writer', () => {
         family + 'release-connection.ts',
       ])],
       [family + 'secret-rows.ts', new Set([moduleKey(join(SRC, 'core', 'secrets.ts'))])],
+      // A restore discards what it cannot open in a recovered copy; the operator is its only caller.
+      [family + 'recovery-credentials.ts', new Set([moduleKey(join(SRC, 'operator', 'recovery.ts'))])],
       [family + 'machines.ts', new Set([moduleKey(join(SRC, 'core', 'machine-settings.ts'))])],
       [family + 'runner-secret-health.ts', new Set([
         moduleKey(join(SRC, 'core', 'worker-claim.ts')),

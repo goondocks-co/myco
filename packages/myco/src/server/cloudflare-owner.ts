@@ -9,8 +9,8 @@
  * Nothing is written until the Deployment is recorded on this machine, answers GitHub sign-in, and runs this build's
  * schema: a link sign-in cannot confirm is a link nobody can use.
  */
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { setupFirstOwner } from '@myco-server-worker/core/first-owner.js';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
+import { setupFirstOwner } from '@goondocks/myco-server/deployment';
 import { assertWranglerReady, ensureCommandDir, peekCommandDir, operatorLogin, missingDeploymentRecordMessage, readDeploymentRecord, type CloudflareFetch, type OperatorLogin } from './cloudflare.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { cloudflareOperation } from './cloudflare-operation.js';

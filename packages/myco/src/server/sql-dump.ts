@@ -1,9 +1,7 @@
 import fs from 'node:fs';
 import { Database } from 'bun:sqlite';
 import { boundedMemoryChunks } from './stream-memory.js';
-import {
-  endStatements, feedStatements, identifierAt, newStatementScan, significantStatement,
-} from '@myco-server-worker/db/sql-statements.js';
+import { endStatements, feedStatements, identifierAt, newStatementScan, significantStatement } from '@goondocks/myco-server/recovery';
 
 export { identifierAt, significantStatement };
 

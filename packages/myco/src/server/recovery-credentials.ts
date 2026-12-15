@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { wrappingKeyFromText, WRAPPING_KEY_BYTES } from '@myco-server-worker/platform/wrapping-key.js';
+import { wrappingKeyFromText, WRAPPING_KEY_BYTES } from '@goondocks/myco-server/contract';
 import { readLocalSecrets, type LocalSecretName } from './local.js';
 
 const SESSION_SECRET_BYTES = 32;

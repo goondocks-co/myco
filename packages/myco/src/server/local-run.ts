@@ -13,18 +13,11 @@
  */
 import nodeFs from 'node:fs';
 const { mkdirSync } = nodeFs;
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import {
-  DEFAULT_PORT,
-  migrateOnly,
-  volumeMetaValue,
-  stampedSchemaVersion,
-  startDeployment,
-  type DeploymentOptions,
-  type StartedDeployment,
-} from '@myco-server-worker/platform/bun/server-main.js';
-import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
-import type { StaticAssets } from '@myco-server-worker/platform/bun/static.js';
+  DEFAULT_PORT, migrateOnly, volumeMetaValue, stampedSchemaVersion, startDeployment, type DeploymentOptions, type StartedDeployment,
+  type NativeSqlite, type StaticAssets,
+} from '@goondocks/myco-server/native';
 import { carriesNativeDeps, getLibsqlitePath, getVec0Path } from '../runtime/native-deps.js';
 import { BUNDLED_SERVER_UI } from '../server-ui-assets.generated.js';
 import { LocalVolume, volumeIdentity, type VolumeIdentity } from './local-volume.js';

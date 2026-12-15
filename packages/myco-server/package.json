@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./contract": "./src/operator/contract.ts",
+    "./deployment": "./src/operator/deployment.ts",
+    "./native": "./src/operator/native.ts",
+    "./hosted": "./src/operator/hosted.ts",
+    "./recovery": "./src/operator/recovery.ts"
+  },
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "npm run build:ui && wrangler deploy",

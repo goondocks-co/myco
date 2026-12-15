@@ -25,6 +25,7 @@ import {
   LocalDeploymentAbsent,
   LocalRecordUnreadable,
   createLocalDeployment,
+  localDeploymentId,
   localDeploymentPresent,
   readLocalRecord,
   removeLocalDeployment,
@@ -35,7 +36,6 @@ import { withLocalDiagnosticStore,withCloudflareDiagnosticStore,localUnplacedCon
 import { localServiceSpec, startLocalService, type LocalLifecycleDeps } from '../server/local-lifecycle.js';
 import { updateLocalService } from '../server/local-update.js';
 import { keptArtifacts } from '../server/local-artifacts.js';
-import { volumeMetaValue } from '@myco-server-worker/platform/bun/server-main.js';
 import { carriedNative, carriedNativeIfAny, runLocalDeployment } from '../server/local-run.js';
 import { requireNativeDeps } from '../runtime/native-deps.js';
 import { setupLocalOwner } from '../server/local-owner.js';
@@ -404,7 +404,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
         const removed = uninstallService(localSpec(), deps.local?.service);
         // Read while the volume is still there: what names these artifacts is the Deployment they were taken from.
         const kept = removeData
-          ? keptArtifacts(paths, volumeMetaValue(paths.databasePath, 'deployment_id', carriedNative()))
+          ? keptArtifacts(paths, localDeploymentId(paths, carriedNative()))
           : null;
         if (removeData) removeLocalDeployment(paths);
         // The service is what this stops. A Deployment someone started in a

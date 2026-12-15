@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { HostedRecoveryConfiguration } from '@myco-server-worker/core/recovery-staging.js';
+import type { HostedRecoveryConfiguration } from '@goondocks/myco-server/contract';
 import { VECTOR_INDEX_NAME } from './vector-config.js';
 
 /** The bucket a Deployment whose record names none has always used. */

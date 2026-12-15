@@ -3,23 +3,21 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { Database } from 'bun:sqlite';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { describeRecoveryCredentials, discardRecoveredCredentials, type RecoveryCredential } from '@myco-server-worker/db/settings/recovery-credentials.js';
+import {
+  sqliteRelationalStore, resetEmbeddingIndex, holdRecoveredSwitch, resetRecoveryLedger, assignRestoreGeneration, migrateOnly,
+  type NativeSqlite,
+} from '@goondocks/myco-server/native';
+import {
+  describeRecoveryCredentials, discardRecoveredCredentials, deploymentSecretStore, assertRecoveryTenantChoice, prepareRecoveredTenant,
+  type RecoveryCredential, type RecoveryTenantMode,
+} from '@goondocks/myco-server/recovery';
 import { holdCloudflareWrappingKey, readCloudflareWrappingKey, cloudflareWrappingKeyLine, cloudflareWrappingKeyPath } from './cloudflare-wrapping-key.js';
-import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
-import { resetEmbeddingIndex } from '@myco-server-worker/db/embeddings/work.js';
-import { holdRecoveredSwitch } from '@myco-server-worker/core/embedding/switch-store.js';
-import { resetRecoveryLedger } from '@myco-server-worker/core/object-release.js';
-import { assignRestoreGeneration } from '@myco-server-worker/db/storage/release-queue.js';
-import { migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
-import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
 import { atomicWriteFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { cloudflareResources } from './cloudflare-resources.js';
 import { copyRecoveryBundle, copyRecoveryObjects, preparedObjectKeys, restoredFleet, verifyRecoveryBundle, type RecoveryRetryPolicy } from './recovery-bundle.js';
 import { withRecoveryDatabaseCopy } from './recovery-copy.js';
 import { prepareRecoveryCredentials } from './recovery-credentials.js';
-import { assertRecoveryTenantChoice, prepareRecoveredTenant, type RecoveryTenantMode } from '@myco-server-worker/core/recovered-tenant.js';
 import { restoreCloudflareDatabase } from './cloudflare-recovery-database.js';
 import { stageCloudflareDeploy, stageCloudflareRecoveryBootstrap } from './cloudflare-stage.js';
 import {

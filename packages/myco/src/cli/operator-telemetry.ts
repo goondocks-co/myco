@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { setTelemetrySuppression } from '@myco-server-worker/telemetry.js';
+import { setTelemetrySuppression } from '@goondocks/myco-server/contract';
 
 const operatorCommand = new AsyncLocalStorage<boolean>();
 setTelemetrySuppression(() => operatorCommand.getStore() === true);

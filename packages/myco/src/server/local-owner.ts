@@ -1,12 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { Database } from 'bun:sqlite';
-import { setupFirstOwner } from '@myco-server-worker/core/first-owner.js';
-import { FIRST_MEMBER_KEY } from '@myco-server-worker/core/ownership.js';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { configureSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-library.js';
-import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
-import { linkedAdmin } from '@myco-server-worker/auth/identity-link.js';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import { setupFirstOwner, FIRST_MEMBER_KEY, linkedAdmin } from '@goondocks/myco-server/deployment';
+import { sqliteRelationalStore, configureSqliteLibrary, type NativeSqlite } from '@goondocks/myco-server/native';
+import type { RelationalStore } from '@goondocks/myco-server/contract';
 import { LocalVolume } from './local-volume.js';
 import { assertRecordServable, LOCAL_SECRET_NAMES, readLocalRecord, readLocalSecrets, type LocalDeploymentPaths } from './local.js';
 

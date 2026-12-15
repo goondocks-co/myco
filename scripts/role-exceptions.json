@@ -123,25 +123,5 @@
     "file": "packages/myco/src/symbionts/logout-runtime.ts",
     "rule": "operations -> CLI adapters (value)",
     "reason": "Logout checks worker service state through the command module."
-  },
-  {
-    "file": "packages/myco/src/cli/doctor-capture.ts",
-    "rule": "CLI adapters -> contracts and pure policy (value)",
-    "reason": "Capture diagnostics use the default idle interval for titling."
-  },
-  {
-    "file": "packages/myco/src/cli/operator-telemetry.ts",
-    "rule": "CLI adapters -> contracts and pure policy (value)",
-    "reason": "Operator commands suppress server telemetry during local work."
-  },
-  {
-    "file": "packages/myco/src/cli/server.ts",
-    "rule": "CLI adapters -> composition (value)",
-    "reason": "The server command starts the native front door."
-  },
-  {
-    "file": "packages/myco/src/runner/loop.ts",
-    "rule": "runner -> contracts and pure policy (value)",
-    "reason": "The runner checks the server schema version."
   }
 ]

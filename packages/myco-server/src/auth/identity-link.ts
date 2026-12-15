@@ -57,7 +57,6 @@ export interface DashboardMember {
   role: MemberRole;
 }
 
-export { linkedAdmin } from '../db/identity/link-policy.js';
 export { hasLinkedAdmin };
 
 /**

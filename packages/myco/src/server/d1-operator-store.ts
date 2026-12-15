@@ -2,7 +2,7 @@
  * The operator reaches D1 under its own login. Read batches use one API request;
  * writes remain individual statements carrying their own admission guards.
  */
-import type { PreparedStatement, RelationalStore, RunResult } from '@myco-server-worker/core/adapters.js';
+import type { PreparedStatement, RelationalStore, RunResult } from '@goondocks/myco-server/contract';
 import { queryD1Answer, queryD1ReadBatch, type D1QueryContext, type D1ReadQuery } from './cloudflare-d1-export.js';
 
 /** The operator's store over the Deployment's D1, reached with `context`'s login. */

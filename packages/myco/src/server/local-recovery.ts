@@ -1,19 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { discardRecoveredCredentials, type RecoveryCredential } from '@myco-server-worker/db/settings/recovery-credentials.js';
-import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
-import { discardRecoveredVectorPages } from '@myco-server-worker/db/embeddings/vector-pages.js';
-import { resetEmbeddingIndex } from '@myco-server-worker/db/embeddings/work.js';
-import { holdRecoveredSwitch } from '@myco-server-worker/core/embedding/switch-store.js';
-import { resetRecoveryLedger } from '@myco-server-worker/core/object-release.js';
-import { assignRestoreGeneration } from '@myco-server-worker/db/storage/release-queue.js';
-import { migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
-import { readSchemaVersion } from '@myco-server-worker/db/migrate.js';
-import { assertRecoveryTenantChoice, prepareRecoveredTenant, type RecoveryTenantMode } from '@myco-server-worker/core/recovered-tenant.js';
-import type { PrivateRecoveryCopy } from '@myco-server-worker/platform/bun/private-recovery-copy.js';
-import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
+import {
+  sqliteRelationalStore, discardRecoveredVectorPages, resetEmbeddingIndex, holdRecoveredSwitch, resetRecoveryLedger, assignRestoreGeneration,
+  migrateOnly, readSchemaVersion, type PrivateRecoveryCopy, type NativeSqlite,
+} from '@goondocks/myco-server/native';
+import {
+  discardRecoveredCredentials, deploymentSecretStore, assertRecoveryTenantChoice, prepareRecoveredTenant, type RecoveryCredential,
+  type RecoveryTenantMode,
+} from '@goondocks/myco-server/recovery';
 import { syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
 import { copyRecoveryBundle, preparedObjectKeys, restoredFleet } from './recovery-bundle.js';
 import { withRecoveryDatabaseCopy } from './recovery-copy.js';

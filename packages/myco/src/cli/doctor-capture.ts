@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '@myco-server-worker/constants.js';
+import { TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '@goondocks/myco-server/contract';
 import { TAIL_IDLE_MS } from '@myco/member/backlog.js';
 import { HELPER_DEADLINE_MS, HELPER_LINGER_MS } from '@myco/member/helper.js';
 import { CAPTURE_LOSS_FILE } from '@myco/member/capture-loss.js';

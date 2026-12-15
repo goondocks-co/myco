@@ -35,7 +35,7 @@
  *
  * Resolution: `node:*` and `bun:*` are built-ins; `@myco/*` and every other
  * `tsconfig.json` path alias that points inside `packages/` (the workspace
- * packages) are walked and literal-scanned like source; bare npm specifiers are
+ * packages) are walked and literal-scanned like source (`tests/helpers/import-closure.ts` resolves them); bare npm specifiers are
  * externals — named in the report, forbidden on an enforced leaf.
  *
  * Static source scan (node:fs), no daemon boot.
@@ -44,6 +44,7 @@ import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveSpecifier as resolveImport } from '../../helpers/import-closure.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SRC_ROOT = path.join(REPO_ROOT, 'packages', 'myco', 'src');
@@ -238,89 +239,11 @@ export function codeOf(source: string, file = 'module.ts'): string {
 // Resolution
 // ---------------------------------------------------------------------------
 
-interface AliasTable {
-  /** `@scope/*` → absolute dir (the `*` part is appended). */
-  prefixes: Record<string, string>;
-  /** `@scope/name` → absolute file (workspace packages mapped to one entry file). */
-  exact: Record<string, string>;
-}
-
-/**
- * `compilerOptions.paths` from the root tsconfig. Prefix aliases (`@myco/*`)
- * map a subtree; exact aliases map one specifier to one file — those that
- * point inside `packages/` are workspace source and are walked; those that
- * point into `node_modules` (react, react-router, …) are installed packages
- * and stay externals.
- */
-function loadAliases(): AliasTable {
-  const tsconfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tsconfig.json'), 'utf-8')) as {
-    compilerOptions?: { paths?: Record<string, string[]> };
-  };
-  const table: AliasTable = { prefixes: {}, exact: {} };
-  const nodeModulesSegment = `${path.sep}node_modules${path.sep}`;
-  for (const [key, targets] of Object.entries(tsconfig.compilerOptions?.paths ?? {})) {
-    if (targets.length === 0) continue;
-    if (key.endsWith('/*')) {
-      if (!targets[0].endsWith('/*')) continue;
-      table.prefixes[key.slice(0, -1)] = path.resolve(REPO_ROOT, targets[0].slice(0, -1));
-      continue;
-    }
-    const target = path.resolve(REPO_ROOT, targets[0]);
-    if (target.includes(nodeModulesSegment)) continue;
-    table.exact[key] = target;
-  }
-  return table;
-}
-
-const ALIASES = loadAliases();
-
-type Resolved =
-  | { kind: 'builtin'; specifier: string }
-  | { kind: 'external'; specifier: string }
-  | { kind: 'module'; file: string };
-
-/** Map a `.js`-suffixed (or bare) specifier to the TypeScript file on disk. */
-function resolveFile(base: string): string | null {
-  const candidates = [
-    base,
-    base.replace(/\.js$/, '.ts'),
-    base.replace(/\.js$/, '.tsx'),
-    `${base}.ts`,
-    `${base}.tsx`,
-    path.join(base, 'index.ts'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
-  }
-  return null;
-}
-
 const LEGACY_SQLITE_OWNERS = new Set(['member/legacy-backup.ts', 'member/legacy-import.ts', 'member/legacy-sources.ts']);
 
-function resolveSpecifier(fromFile: string, specifier: string): Resolved {
+function resolveSpecifier(fromFile: string, specifier: string): ReturnType<typeof resolveImport> {
   if (specifier === 'node:sqlite' || specifier === 'bun:sqlite' && !LEGACY_SQLITE_OWNERS.has(moduleKey(fromFile))) return { kind: 'external', specifier };
-  if (specifier.startsWith('node:') || specifier.startsWith('bun:')) {
-    return { kind: 'builtin', specifier };
-  }
-  const exact = ALIASES.exact[specifier];
-  if (exact) {
-    const file = resolveFile(exact);
-    if (!file) throw new Error(`${path.relative(REPO_ROOT, fromFile)}: unresolvable alias import ${specifier}`);
-    return { kind: 'module', file };
-  }
-  for (const [prefix, dir] of Object.entries(ALIASES.prefixes)) {
-    if (specifier.startsWith(prefix)) {
-      const file = resolveFile(path.join(dir, specifier.slice(prefix.length)));
-      if (!file) throw new Error(`${path.relative(REPO_ROOT, fromFile)}: unresolvable alias import ${specifier}`);
-      return { kind: 'module', file };
-    }
-  }
-  if (specifier.startsWith('.')) {
-    const file = resolveFile(path.resolve(path.dirname(fromFile), specifier));
-    if (!file) throw new Error(`${path.relative(REPO_ROOT, fromFile)}: unresolvable relative import ${specifier}`);
-    return { kind: 'module', file };
-  }
-  return { kind: 'external', specifier };
+  return resolveImport(fromFile, specifier);
 }
 
 // ---------------------------------------------------------------------------
@@ -568,10 +491,13 @@ describe('member seam boundary (transitive)', () => {
     });
   }
 
-  it('resolves @myco/* and the workspace packages through the root tsconfig', () => {
-    expect(ALIASES.prefixes['@myco/']).toBe(path.join(REPO_ROOT, 'packages', 'myco', 'src'));
-    expect(ALIASES.exact['@goondocks/myco-shared']).toBe(path.join(REPO_ROOT, 'packages', 'myco-shared', 'src', 'index.ts'));
-    expect(ALIASES.exact.react).toBeUndefined();
+  it('follows @myco/*, the workspace packages and the entries the server lists, and refuses any other server path', () => {
+    const from = path.join(SRC_ROOT, 'cli.ts');
+    expect(resolveSpecifier(from, '@myco/cli.js')).toEqual({ kind: 'module', file: from });
+    expect(resolveSpecifier(from, '@goondocks/myco-shared')).toEqual({ kind: 'module', file: path.join(REPO_ROOT, 'packages', 'myco-shared', 'src', 'index.ts') });
+    expect(resolveSpecifier(from, 'react')).toEqual({ kind: 'external', specifier: 'react' });
+    expect(resolveSpecifier(from, '@goondocks/myco-server/contract')).toEqual({ kind: 'module', file: path.join(REPO_ROOT, 'packages', 'myco-server', 'src', 'operator', 'contract.ts') });
+    expect(() => resolveSpecifier(from, '@goondocks/myco-server/db/index.js')).toThrow('not an entry');
   });
 
   it('scans literals in code, not in comments — regex- and string-aware, dead code included', () => {

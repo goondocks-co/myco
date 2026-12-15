@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { WRAPPING_KEY_BYTES, wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
+import { WRAPPING_KEY_BYTES, wrappingKeyFromText } from '@goondocks/myco-server/contract';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { readLocalSecrets } from './local.js';
 import { ensureCommandDir, peekCommandDir } from './cloudflare.js';

@@ -14,8 +14,9 @@
  * build machine's environment selects.
  *
  * Resolution: `node:*` and `bun:*` are built-ins; every `tsconfig.json` path
- * alias pointing inside `packages/` is walked like source; bare npm specifiers
- * are externals, named but not walked. A non-literal `import(expr)` names no
+ * alias pointing inside `packages/` is walked like source, and so is every entry
+ * the server package's `exports` map lists, whose other paths are refused; bare
+ * npm specifiers are externals, named but not walked. A non-literal `import(expr)` names no
  * module the walk can follow, so each one is counted and reported rather than
  * guessed at.
  */
@@ -110,6 +111,12 @@ export function packageAliases(root: string): AliasTable {
   return { exact: { ...ALIASES.exact, ...local.exact }, prefixes: { ...ALIASES.prefixes, ...local.prefixes } };
 }
 
+const SERVER_PACKAGE = '@goondocks/myco-server';
+const SERVER_ROOT = path.join(REPO_ROOT, 'packages', 'myco-server');
+const SERVER_ENTRIES = (JSON.parse(fs.readFileSync(path.join(SERVER_ROOT, 'package.json'), 'utf-8')) as {
+  exports?: Record<string, string>;
+}).exports ?? {};
+
 type Resolved =
   | { kind: 'builtin'; specifier: string }
   | { kind: 'external'; specifier: string }
@@ -139,6 +146,11 @@ export function resolveSpecifier(fromFile: string, specifier: string, aliases = 
     const file = resolveFile(path.join(dir, specifier.slice(prefix.length)));
     if (file === null) throw new Error(`${path.relative(REPO_ROOT, fromFile)}: unresolvable alias import ${specifier}`);
     return { kind: 'module', file };
+  }
+  if (specifier === SERVER_PACKAGE || specifier.startsWith(`${SERVER_PACKAGE}/`)) {
+    const entry = SERVER_ENTRIES[`.${specifier.slice(SERVER_PACKAGE.length)}`];
+    if (entry === undefined) throw new Error(`${path.relative(REPO_ROOT, fromFile)}: ${specifier} is not an entry of the server package's exports`);
+    return { kind: 'module', file: path.join(SERVER_ROOT, entry) };
   }
   if (specifier.startsWith('.')) {
     const file = resolveFile(path.resolve(path.dirname(fromFile), specifier));

@@ -489,8 +489,8 @@ try {
       () => run(process.execPath, ['--import', 'tsx', 'packages/myco/scripts/lint-skill-content.ts', '--strict']));
     await check('type-aware lint', 'lint: lint:types', 'Fix floating promises and incomplete switches; npm run lint:types',
       () => run(npm, ['run', 'lint:types']));
-    await check('product types', 'lint: tsc --noEmit', 'Fix the reported product type errors; npx tsc --noEmit',
-      () => run(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit']));
+    await check('product types', 'lint: tsc -p packages/myco', 'Fix the reported product type errors; npx tsc --noEmit -p packages/myco/tsconfig.json',
+      () => run(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '-p', 'packages/myco/tsconfig.json']));
     await check('test types', 'lint: typecheck:tests', 'Fix the reported test type errors; npm run typecheck:tests',
       () => run(npm, ['run', 'typecheck:tests']));
     await check('worker types', 'lint: check:workers', 'Fix the reported server type errors; npm run check:workers',

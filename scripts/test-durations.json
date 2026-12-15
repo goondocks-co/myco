@@ -245,6 +245,7 @@
     "tests/meta/boundaries/one-scheduler.test.ts": 1500,
     "tests/meta/boundaries/retired-settings.test.ts": 293,
     "tests/meta/boundaries/server-capability-readers.test.ts": 445,
+    "tests/meta/boundaries/server-entries-boundary.test.ts": 57,
     "tests/meta/boundaries/settings-one-writer.test.ts": 1745,
     "tests/meta/boundaries/stored-object-namespaces.test.ts": 403,
     "tests/meta/boundaries/supervisor-start-boundary.test.ts": 143784,

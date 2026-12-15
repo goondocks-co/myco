@@ -4,14 +4,13 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { BLOB_KEY_GRAMMAR } from '@myco-server-worker/ingest/kinds.js';
+import { BLOB_KEY_GRAMMAR, STAGING_FORMAT } from '@goondocks/myco-server/contract';
 
 export {
-  STAGING_FORMAT, STAGING_MANIFEST_FILE, STAGING_OBJECTS_DIRECTORY, STAGING_SCHEMA_FILE, STAGING_SQL_FILE,
-  type RecoveryFingerprint, type RecoveryStagingObject,
-} from '@myco-server-worker/core/recovery-staging.js';
-import { RECOVERY_OMISSION_REASONS } from '@myco-server-worker/core/recovery-objects.js';
-import { STAGING_FORMAT } from '@myco-server-worker/core/recovery-staging.js';
+  STAGING_FORMAT, STAGING_MANIFEST_FILE, STAGING_OBJECTS_DIRECTORY, STAGING_SCHEMA_FILE, STAGING_SQL_FILE, type RecoveryFingerprint,
+  type RecoveryStagingObject,
+} from '@goondocks/myco-server/contract';
+import { RECOVERY_OMISSION_REASONS } from '@goondocks/myco-server/recovery';
 
 export const recoveryOmissionSchema = z.object({ key: z.string().min(1), reason: z.enum(RECOVERY_OMISSION_REASONS) });
 

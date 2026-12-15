@@ -1,8 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { packSnapshotManifest, PackSnapshotError } from '@myco-server-worker/core/session-pack-snapshot.js';
-import { NEXT_SESSION_PACKS } from '@myco-server-worker/db/schema-vNEXT-session-packs.js';
-import { SESSION_PACK_FORMAT } from '@myco-server-worker/constants.js';
+import { packSnapshotManifest, PackSnapshotError, NEXT_SESSION_PACKS, SESSION_PACK_FORMAT } from '@goondocks/myco-server/recovery';
 
 const matches = `p.project_id=q.project_id AND p.source_kind='session-pack' AND p.source_id=q.source_id
   AND p.key=q.blob_key AND p.session_id=q.session_id AND p.digest=q.blob_key AND p.size=q.stored_bytes
