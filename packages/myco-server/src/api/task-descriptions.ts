@@ -3,7 +3,7 @@ import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
 import { readTaskDescriptions, readTaskNames, startableByHand } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';
-import { memberAllowance } from './harness.js';
+import { memberAllowance } from '../core/member-dispatch.js';
 import { badRequest, notFound, ok, projectSetParam, resolveProjectSet } from './scope.js';
 
 import type { ProjectFilter } from '../read/scope.js';
@@ -34,7 +34,7 @@ export async function handleTaskStartPreview(env: ServerEnv, ctx: OwnerContext):
   if (await resolveProjectSet(env.db, ctx.member, named) === null) return notFound();
   const [preview, allowance] = await Promise.all([
     readTaskStartPreview(env, named[0]!, task, ctx.member.id, ctx.now, isAdmin(ctx.member.role)),
-    memberAllowance(env, ctx, task),
+    memberAllowance(env, { actor: { memberId: ctx.member.id, authority: ctx.member.role }, now: ctx.now }, task),
   ]);
   return ok({ ...preview, allowance });
 }

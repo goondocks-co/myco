@@ -31,7 +31,7 @@ export const sporeWriteAction = {
   actions: ['edit', 'admin'], resolve: input => input.channel === 'import' ? 'admin' : 'edit',
 } satisfies AuthorizationDeclaration['action'];
 
-export const runDispatchAction = {
+const runDispatchAction = {
   actions: ['dispatch', 'admin'], resolve: input => input.fresh === true ? 'admin' : 'dispatch',
 } satisfies AuthorizationDeclaration['action'];
 
@@ -49,6 +49,8 @@ export const dashboardPolicies = {
   backups: httpPolicy({ kind: 'server' }, 'backup', 'admin', 'deployment'),
   machines: httpPolicy({ kind: 'self' }, 'machine', 'edit', 'machine'),
   machineSettings: httpPolicy({ kind: 'own' }, 'machine-settings', 'claimant.edit', 'machine'),
+  runs: httpPolicy({ kind: 'path' }, 'run', 'read', 'project'),
+  dispatch: httpPolicy({ kind: 'body', operation: 'dispatch' }, 'run', runDispatchAction, 'project'),
   runsCancel: httpPolicy({ kind: 'path' }, 'run', 'cancel', 'run'),
   transcripts: httpPolicy({ kind: 'path' }, 'raw-index', 'enumerate', 'raw'),
   raw: httpPolicy({ kind: 'path' }, 'raw', 'read', 'raw'),

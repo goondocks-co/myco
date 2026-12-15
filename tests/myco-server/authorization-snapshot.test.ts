@@ -9,17 +9,20 @@ import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { revokeCredentialAsMember } from '@myco-server-worker/auth/tokens.js';
+import { changingAtStatement } from './helpers/store-faults.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { readAuthorization } from '@myco-server-worker/db/auth/authorization.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import type { ToolContext } from '@myco-server-worker/mcp/context.js';
 import { withDocumentStores } from './helpers/document-stores.js';
-import { asOwnerPatch, asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
+import { asOwnerPost, asOwnerPatch, asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
-import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
+import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
+import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
+import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
 import { memberPost, memoryBlobStore, noOutboundFetch, recordingLimiter, sqliteEnv } from './helpers/fixtures.js';
@@ -87,7 +90,7 @@ describe('the request authorization snapshot', () => {
       async (input, port) => ({ input, id: await port.result() }));
     const decision = await authorizeOperation(db, detail.declaration, { kind: 'member', memberId: 'mem_lin' }, { params: { projectId: 'proj_1' } }, NOW);
     if (decision.kind !== 'authorized') throw new Error(decision.code);
-    const untrusted = { env, now: NOW, params: { projectId: 'proj_2' }, searchParams: new URLSearchParams('cursor=next&project=proj_2'), body: { project: 'proj_2' } };
+    const untrusted = { env, now: NOW, origin: 'https://s', params: { projectId: 'proj_2' }, searchParams: new URLSearchParams('cursor=next&project=proj_2'), body: { project: 'proj_2' } };
     const invoke = (admission: typeof decision) => detail.invoke(admission, untrusted, Date.now);
     expect(await invoke(decision)).toEqual({ input: { cursor: 'next' }, id: 'proj_1' });
     await expect(invoke({ ...decision })).rejects.toThrow('Wrong operation admission');
@@ -102,7 +105,7 @@ describe('the request authorization snapshot', () => {
       const decision = await authorizeOperation(db, rename.declaration, { kind: 'member', memberId: 'mem_ada', githubId: 'gh_mem_ada' },
         { params: { projectId: 'proj_1' } }, NOW);
       if (decision.kind !== 'authorized') throw new Error(decision.code);
-      return () => rename.invoke(decision, { env, now: NOW, params: {}, searchParams: new URLSearchParams(), body: {} }, Date.now);
+      return () => rename.invoke(decision, { env, now: NOW, origin: 'https://s', params: {}, searchParams: new URLSearchParams(), body: {} }, Date.now);
     };
     const stale = await admit();
     const demoted = await changeMemberRole(db, 'mem_owner', 'mem_ada', 'member', '0', NOW);
@@ -123,6 +126,29 @@ describe('the request authorization snapshot', () => {
     const response = await server.handleRequest(request, serverEnvFromBindings({ ...env, ...OWNER_ENV, MYCO_DB: raced }));
     expect([response.status, await response.json()]).toEqual([404, { error: 'not_found' }]);
     expect(await db.prepare("SELECT name FROM projects WHERE project_id='proj_1'").first()).toEqual({ name: 'a' });
+  });
+
+  it('cancels a run and retires its credential together, or neither when its requester has moved', async () => {
+    const { db, env, sqlite } = await people();
+    const now = Date.now(), scope = { projectId: 'proj_1' };
+    await ensureMember(db, HARNESS_MEMBER_ID, now, 'member', 'harness');
+    const { tokenId } = await issueMemberToken(db, { memberId: HARNESS_MEMBER_ID, machineId: 'machine_1' }, now);
+    sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','Myco','built-in',1,0)");
+    await recordDispatch(db, scope, { id: 'target', agentId: 'myco-agent', task: 'extract-curate', provider: null, model: null,
+      runContext: null, startedAt: now, dispatchedBy: tokenId });
+    const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: noOutboundFetch });
+    const cancel = async (store: RelationalStore) => server.handleRequest(await asOwnerPost(db, '/api/projects/proj_1/runs/target/cancel'),
+      serverEnvFromBindings({ ...env, ...OWNER_ENV, MYCO_DB: store }));
+    const moved = changingAtStatement(db, 'runs.cancel', () => sqlite.run(
+      "UPDATE agent_runs SET dispatch_spec=? WHERE project_id=? AND id='target'", [JSON.stringify({ actor: 'mem_lin' }), scope.projectId]));
+    expect([(await cancel(moved.store)).status, (await getRun(db, scope, 'target'))?.status, await live(db, tokenId)]).toEqual([404, 'pending', true]);
+
+    const raced = afterFirstRead(db, store => commit(store, ...membershipChange({
+      actorId: 'mem_owner', memberId: 'mem_machine_1', ...scope, via: 'add', revision: 0, now,
+    })), async store => (await getRun(store, scope, 'target'))?.status === 'failed');
+    const response = await cancel(raced);
+    expect([response.status, (await getRun(db, scope, 'target'))?.status, await live(db, tokenId)]).toEqual([200, 'failed', false]);
+    expect(await db.prepare("SELECT membership_revision AS revision FROM members WHERE id='mem_machine_1'").first()).toEqual({ revision: 1 });
   });
 
   it('carries a dashboard creation id without selecting an existing Project', async () => {

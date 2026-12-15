@@ -1,3 +1,8 @@
+import { dispatchForMember, type MemberDispatch } from '../core/member-dispatch.js';
+import { cancelRun } from '../db/runs/lifecycle.js';
+import { fleetWaits } from '../db/runs/fleet.js';
+import { drainAfterRelease } from '../core/release.js';
+import { dashboardPolicies } from './http-authorization.js';
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
 import { searchDeployment } from '../core/search.js';
 import type { SearchRequest } from '../core/search-query.js';
@@ -7,7 +12,7 @@ import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok } from '../api/scope.js';
-import { admittedFor, authorizedMemberStore, dashboardProject, projectKey, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedFor, authorizedMemberStore, dashboardProject, projectKey, projectsAction, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -47,13 +52,14 @@ const issuer = Symbol();
 
 interface SessionInput {
   env: Omit<ServerEnv, 'db'>;
+  origin: string;
   now: number;
   params: Record<string, string>;
   searchParams: URLSearchParams;
   body: Record<string, unknown>;
 }
 
-type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput) => Promise<Output>;
+type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
 
 class RegisteredOperation<D extends MemberDeclaration, Output extends OperationAnswer> {
   readonly #serve: Serve<Output>;
@@ -77,7 +83,7 @@ class RegisteredOperation<D extends MemberDeclaration, Output extends OperationA
     if (!admittedFor(decision, this.declaration) || decision.subject.kind !== this.subject || !decision.subject.memberId)
       throw new Error('Wrong operation admission');
     const db = authorizedMemberStore(decision, clock, onRefused);
-    return this.#serve(db, decision, decision.subject.memberId, input);
+    return this.#serve(db, decision, decision.subject.memberId, input, clock);
   }
 
   static registered(value: unknown, declaration: AuthorizationDeclaration): boolean {
@@ -142,7 +148,7 @@ type ProjectDeclaration = MemberDeclaration & {
 };
 
 export interface ProjectQuery {
-  params: Readonly<Record<'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'kind' | 'id', string>>;
+  params: Readonly<Record<'runId' | 'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'kind' | 'id', string>>;
   searchParams: URLSearchParams;
 }
 
@@ -151,9 +157,13 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
   const { scope, memberId } = dashboardProject(decision);
   const key = projectKey(scope);
   const content = { db, blobs: env.blobs };
+  const admin = dashboardAdmin(decision);
   const familyKey = { ...key, relation: scope.relation };
   return {
-    db, key, memberId, now, content,
+    db, key, memberId, now, content, admin,
+    fleetWaits: (tasks: readonly (string | null)[]) => fleetWaits({ ...env, db }, tasks, now, admin),
+    canCancel: (runId: string, startedBy: string | null) => projectsAction(decision.subject, dashboardPolicies.runsCancel,
+      { projectId: key.projectId, runId, requestedBy: startedBy ?? undefined }),
     blob: () => RawResourceReader.admittedBlob(content, decision),
     transcripts: (sessionId: string, options: TranscriptOptions) => RawResourceReader.transcriptPage(content, decision, sessionId, options),
     setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
@@ -174,11 +184,45 @@ export function projectRead<const D extends ProjectDeclaration, Input, Result>(
 ) {
   return new RegisteredOperation<D, Response>(issuer, declaration, 'member', async (db, decision, _memberId, transport) => {
     const bindings = readBindings(db, decision, transport);
-    const { params: { sessionId, child, promptId, planKey, sporeId, kind, id }, searchParams } = transport;
-    const input = decode({ params: { sessionId, child, promptId, planKey, sporeId, kind, id }, searchParams }, bindings.key.projectId);
+    const { params: { runId, sessionId, child, promptId, planKey, sporeId, kind, id }, searchParams } = transport;
+    const input = decode({ params: { runId, sessionId, child, promptId, planKey, sporeId, kind, id }, searchParams }, bindings.key.projectId);
     if (input instanceof Response) return input;
     const read = bind(bindings);
     const result = await read(input);
     return result instanceof Response ? result : present(result, input);
   }, answerSchema);
+}
+
+function dashboardAdmin({ subject }: Authorized) {
+  return subject.role === 'admin' || subject.role === 'owner';
+}
+
+/** Ends the admitted run. The queue it frees is drained through a store of its own. */
+export function cancelOperation(present: (runId: string | null) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.runsCancel, 'member', async (db, decision, memberId, { env, now }, clock) => {
+    const { runId } = decision.resource;
+    if (!runId) return present(null);
+    const key = projectKey(dashboardProject(decision).scope);
+    const cancelled = await cancelRun(db, key, runId, { memberId, admin: dashboardAdmin(decision) }, now);
+    if (!cancelled) return present(null);
+    // A later queue refusal cannot change the receipt of the committed cancellation.
+    await drainAfterRelease({ ...env, db: authorizedMemberStore(decision, clock) }, now);
+    return present(runId);
+  });
+}
+
+type DispatchFields = Record<'task' | 'timeoutSeconds' | 'dryRun' | 'fresh' | 'group' | 'continuation', unknown>;
+
+/** The route decodes every field but the Project and the spending authority, which the decision supplies. */
+export function dispatchOperation(decode: (fields: DispatchFields) => MemberDispatch | Response,
+  present: (result: Awaited<ReturnType<typeof dispatchForMember>>) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.dispatch, 'member', async (db, decision, memberId, transport) => {
+    const { env, origin, now, body: { task, timeoutSeconds, dryRun, fresh, group, continuation } } = transport;
+    const input = decode({ task, timeoutSeconds, dryRun, fresh, group, continuation });
+    if (input instanceof Response) return input;
+    const { scope } = dashboardProject(decision);
+    return present(await dispatchForMember({ ...env, db }, scope, {
+      actor: { memberId, authority: dashboardAdmin(decision) ? 'admin' : 'member' }, origin, now, fresh: decision.action === 'admin',
+    }, input));
+  });
 }

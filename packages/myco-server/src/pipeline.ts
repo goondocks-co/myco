@@ -449,7 +449,7 @@ export function createServer(deps: ServerDeps) {
           params: matched.params, query: url.searchParams, body, rawKind: 'raw' in matched.route ? matched.route.raw?.resource : undefined,
         }, now);
         if (authorization.kind === 'refused') return sessionRefusal(authorization, member?.id);
-        freshDispatch = authorization.resource.kind === 'run' && authorization.action === 'admin' && body.fresh === true;
+        freshDispatch = authorization.resource.kind === 'run' && authorization.action === 'admin' && matched.route.authorization.source.kind === 'body';
         const { subject } = authorization;
         const admittedMember = subject.memberId === undefined ? null : {
           id: subject.memberId, label: subject.label ?? null, role: subject.role === 'member' ? 'member' as const : 'admin' as const,
@@ -470,7 +470,7 @@ export function createServer(deps: ServerDeps) {
           } else {
             const operation = matched.route.handler;
             if (!isOperationHandler(operation, matched.route.authorization)) return forbiddenToMember();
-            response = await operation.invoke(authorization, { env, now, params: matched.params, searchParams: url.searchParams, body }, deps.now, refused);
+            response = await operation.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body }, deps.now, refused);
           }
           if (writeRefused && (response.status < 400 || writeRefused instanceof ProjectWriteRefused)) throw writeRefused;
           return response;
