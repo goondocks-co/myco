@@ -26,7 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "GET /api/projects/{projectId}/sessions/{sessionId}/transcript [handler]", "GET /api/projects/{projectId}/processed/{kind}/{id} [handler]", "GET /api/projects/{projectId}/blobs/{key} [handler]",
   "POST /api/projects/{projectId}/runs/{runId}/cancel [handler]", "POST /api/harness/dispatch [handler]", "GET /api/projects/{projectId}/runs [handler]",
   "GET /api/projects/{projectId}/runs/{runId} [handler]", "GET /api/projects/{projectId}/runs/{runId}/calls [handler]", "GET /api/projects/{projectId}/runs/{runId}/steps [handler]",
   "POST /api/projects/{projectId}/archive [handler]", "POST /api/projects/{projectId}/unarchive [handler]", "PATCH /api/projects/{projectId} [handler]",
@@ -505,8 +504,10 @@ describe('authorization registry and bypass boundary', () => {
   });
 
   it('serves raw resources through the uploader capability and keeps the pipeline and MCP dispatch tied to authorization', () => {
-    expect(read('api/blobs.ts')).toContain('RawResourceReader');
-    expect(read('api/sessions.ts')).toContain('RawResourceReader');
+    const bindings = read('auth/operation-handler.ts');
+    expect(bindings).toContain('RawResourceReader.admittedBlob');
+    expect(bindings).toContain('RawResourceReader.transcriptPage');
+    expect(bindings).toContain('RawResourceReader.sessionCounts');
     expect(read('core/raw-resources.ts')).toMatch(/authorize\(/);
     expect(read('pipeline.ts')).toContain('authorizeHttp');
     expect(read('mcp/server.ts')).toContain('authorizeTool');

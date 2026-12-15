@@ -14,8 +14,9 @@ import { taskRunFacts } from '@myco-server-worker/db/runs/task-facts.js';
 import { readSet } from '@myco-server-worker/db/index.js';
 import { pageSegments } from '@myco-server-worker/read/transcript.js';
 import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
-import { handleTranscript } from '@myco-server-worker/api/sessions.js';
-import { memoryBlobStore, sqliteEnv } from './helpers/fixtures.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
+import { asOwner, LINKED_SUB, OWNER_ENV } from './helpers/owner.js';
+import { memoryBlobStore, noOutboundFetch, sqliteEnv } from './helpers/fixtures.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root } from './helpers/schema-template.js';
 
@@ -33,7 +34,7 @@ beforeAll(async () => {
   );
   const d1 = await mf.getD1Database('DB');
   measured = measuredStore(d1);
-  await measured.db.prepare("INSERT INTO members(id,created_at) VALUES('owner',1)").run();
+  await measured.db.prepare("INSERT INTO members(id,created_at,github_id) VALUES('owner',1,?)").bind(LINKED_SUB).run();
   await measured.db
     .prepare(
       "INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('token','owner','machine','hash',1,9999999999999,'token',1),('token-next','owner','machine','hash-next',2,9999999999999,'token',1)",
@@ -240,20 +241,9 @@ test('raw segment pages cost the same as segments grow, continue past private pi
   expectFlat('raw');
   const native = sqliteEnv();
   try {
-    const url = new URL('https://local.invalid/api/projects/raw/sessions/s/transcript');
-    const response = await handleTranscript(
-      { ...native.serverEnv, db, blobs: memoryBlobStore() },
-      {
-        request: new Request(url),
-        url,
-        params: { projectId: 'raw', sessionId: 's' },
-        member: { id: 'owner', label: null, role: 'member' },
-        session: { aud: 'local-fixture', sub: 'fixture', login: 'fixture', iat: 1, exp: 9999999999999 },
-        config: { clientId: 'fixture', clientSecret: 'fixture', sessionSecret: 'fixture'.repeat(8) },
-        now: 100,
-        source: 'local-fixture',
-      },
-    );
+    const server = createServer({ now: Date.now, sourceOf: () => 'test', fetchImpl: noOutboundFetch });
+    const response = await server.handleRequest(await asOwner(db, '/api/projects/raw/sessions/s/transcript'),
+      { ...native.serverEnv, secrets: OWNER_ENV, db, blobs: memoryBlobStore() });
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(await response.json()).toMatchObject({ cursor: null, transcript: { transcriptId: 't', segmentsCursor: expect.any(String) } });

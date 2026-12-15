@@ -157,7 +157,10 @@ function resourceOf(declaration: AuthorizationDeclaration, subject: Authorizatio
         resource.requestedBy = typeof actor === 'string' ? actor : undefined;
       }
       break;
-    case 'raw': resource.uploader = project?.uploader === 1; break;
+    case 'raw':
+      resource.id = selectors.selection?.blob;
+      resource.uploader = project?.uploader === 1;
+      break;
     case 'project':
       if (declaration.action === 'append' && snapshot.liveCredential) resource.ownerMemberId = subject.memberId;
       break;

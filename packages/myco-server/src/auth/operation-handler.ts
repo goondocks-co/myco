@@ -1,4 +1,4 @@
-import { RawResourceReader } from '../core/raw-resources.js';
+import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
 import { searchDeployment } from '../core/search.js';
 import type { SearchRequest } from '../core/search-query.js';
 import { sessionFamily, type FamilyRequest } from '../read/family.js';
@@ -154,6 +154,8 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
   const familyKey = { ...key, relation: scope.relation };
   return {
     db, key, memberId, now, content,
+    blob: () => RawResourceReader.admittedBlob(content, decision),
+    transcripts: (sessionId: string, options: TranscriptOptions) => RawResourceReader.transcriptPage(content, decision, sessionId, options),
     setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
     family: (sessionId: string, options: FamilyRequest) => sessionFamily(db, familyKey, sessionId, options),
     search: (request: SearchRequest) => searchDeployment({ ...env, db }, key, request, `member:${memberId}`, now),

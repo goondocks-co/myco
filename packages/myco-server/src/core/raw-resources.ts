@@ -40,6 +40,20 @@ export class RawResourceReader {
     return this.forOperation(env, decision).setAsideCounts(sessionId);
   }
 
+  static async admittedBlob(env: Pick<ServerEnv, 'db' | 'blobs'>, decision: Authorized) {
+    const { resource, action } = decision;
+    if (resource.kind !== 'raw' || action !== 'read' || !resource.uploader || !resource.id) return null;
+    // Ownership and deletion may change between the decision and opening the object.
+    const blob = await this.forOperation(env, decision).blob(resource.id);
+    return blob && { key: resource.id, mediaType: blob.row.mediaType, size: blob.row.size, body: blob.body };
+  }
+
+  static transcriptPage(env: Pick<ServerEnv, 'db' | 'blobs'>, decision: Authorized,
+    sessionId: string, options: TranscriptOptions) {
+    if (decision.resource.kind !== 'raw-index' || decision.action !== 'enumerate') throw new Error('Expected a transcript admission');
+    return this.forOperation(env, decision).transcripts(sessionId, options);
+  }
+
   async allows(resource: RawResource, action: RawAction): Promise<boolean> {
     if (this.subject.kind !== 'member' || (action !== 'read' && action !== 'enumerate')) return false;
     const uploader = await memberAdmitted(this.env.db, this.scope.projectId, resource.kind, resource.id, this.subject.memberId);
@@ -99,7 +113,7 @@ export class RawResourceReader {
 
   async transcripts(
     sessionId: string,
-    opts: { limit?: number; cursor?: string; transcriptId?: string; segmentCursor?: string } = {},
+    opts: TranscriptOptions = {},
   ): Promise<RawTranscriptPage> {
     const limit = Math.min(clampLimit(opts.limit), RAW_TRANSCRIPT_PAGE);
     const rows = await listTranscripts(this.env.db, this.scope, sessionId, { after: opts.cursor, limit, transcriptId: opts.transcriptId });
@@ -121,6 +135,7 @@ export class RawResourceReader {
   }
 }
 
+export interface TranscriptOptions { limit?: number; cursor?: string; transcriptId?: string; segmentCursor?: string }
 type RawTranscript = TranscriptRow & { segments: readonly SegmentRow[]; segmentsCursor: string | null };
 interface RawTranscriptPage {
   transcripts: RawTranscript[];

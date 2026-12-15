@@ -33,7 +33,7 @@ import { decodeTurnCursor, documentCounters, listSessionTurns } from '../read/do
 import { TurnLocatorBuilding } from '../db/documents/locators.js';
 import { documentPromptTools, documentTurnCollection, documentTurnDetail, documentUnplacedRecords, TURN_COLLECTIONS, type TurnCollection } from '../content/session-turns.js';
 import { sessionFiles } from '../read/session-files.js';
-import { RawResourceReader, RAW_CACHE_HEADERS } from '../core/raw-resources.js';
+import { RAW_CACHE_HEADERS } from '../core/raw-resources.js';
 import { titleSession } from '../core/titling.js';
 import { sessionQuietBefore } from '../core/session-quiet.js';
 import { changePlanStatus } from '../core/plans.js';
@@ -329,26 +329,26 @@ export const handleProjectActivity = projectRead(dashboardPolicies.processed, ({
  * arrives beside the primary, so this answers an array. `transcript` remains
  * beside it, naming the primary, for a reader that wants the session's own.
  */
-export async function handleTranscript(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const { url } = ctx;
-  const held = await new RawResourceReader(env, scope, { kind: 'member', memberId: ctx.member.id }).transcripts(sessionId, {
-    cursor: url.searchParams.get('cursor') ?? undefined,
-    transcriptId: url.searchParams.get('transcriptId') ?? undefined,
-    segmentCursor: url.searchParams.get('segmentCursor') ?? undefined,
-  });
+export const handleTranscript = projectRead(dashboardPolicies.transcripts, query => {
+  const sessionId = sessionParam(query);
+  if (sessionId instanceof Response) return sessionId;
+  const { searchParams } = query;
+  return {
+    sessionId,
+    cursor: searchParams.get('cursor') ?? undefined,
+    transcriptId: searchParams.get('transcriptId') ?? undefined,
+    segmentCursor: searchParams.get('segmentCursor') ?? undefined,
+  };
+}, ({ transcripts }) => ({ sessionId, ...options }) => transcripts(sessionId, options), (held, input) => {
   const withSegments = held.transcripts;
-  if (withSegments.length === 0 && held.cursor === null && !url.searchParams.has('cursor') && !url.searchParams.has('segmentCursor'))
+  if (withSegments.length === 0 && held.cursor === null && input.cursor === undefined && input.segmentCursor === undefined)
     return Response.json({ error: 'not_found' }, { status: 404, headers: RAW_CACHE_HEADERS });
   const primary = withSegments.find((t) => t.role !== 'subagent') ?? withSegments[0]!;
   return Response.json(
     { transcript: primary ?? null, transcripts: withSegments, segments: primary?.segments ?? [], cursor: held.cursor },
     { headers: RAW_CACHE_HEADERS },
   );
-}
+});
 
 /**
  * Accepts a session's deletion: the tombstone hides it from every read at once
