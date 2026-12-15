@@ -1288,13 +1288,19 @@ describe('Connections', () => {
     const { sent } = server(base({
       '/api/telemetry/keys': (init) => (init?.method === 'POST'
         ? Response.json({ expiresAt: key.expiresAt, key: 'example-key', headers: 'Authorization=Bearer%20example-key', endpoint: 'https://myco.example' })
-        : Response.json({ endpoint: 'https://myco.example', keys: [{ ...key, revokedAt: revoked ? NOW : null }] })),
+        : Response.json({ endpoint: 'https://myco.example', keys: [
+          { ...key, revokedAt: revoked ? NOW : null },
+          { ...key, label: 'Previous sender', id: 'tk_prior', revokedAt: NOW, rotatedTo: key.id },
+          { ...key, label: 'Old sender', id: 'tk_expired', expiresAt: 1, revokedAt: 1 },
+        ] })),
       '/api/telemetry/keys/tk_build/rotate': () => Response.json({ expiresAt: key.expiresAt, headers: 'Authorization=Bearer%20replacement-key', endpoint: 'https://myco.example' }),
       '/api/telemetry/keys/tk_build/revoke': () => { revoked = true; return Response.json({ revoked: true }); },
     }));
     mount('/settings/connections');
     const row = await waitFor(() => connection('Build launcher'));
     expect(row.textContent).toContain(new Date(key.expiresAt).toLocaleString());
+    expect(connection('Previous sender').textContent).toContain('Rotated');
+    expect(within(connection('Old sender')).getByText('Expired')).toBeTruthy();
     expect(row.textContent).toContain('113 accepted, none rejected in the last day');
     expect(row.textContent).toContain('120 seconds');
     expect(within(row).getByText('Full')).toBeTruthy();

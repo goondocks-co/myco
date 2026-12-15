@@ -1,3 +1,4 @@
+import { forgetEndedKey } from './keys.js';
 import { retireTelemetryPartitions } from './partitions.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { commit, read, rows, write } from '../index.js';
@@ -43,6 +44,7 @@ export async function cleanRevokedTelemetry(db: RelationalStore): Promise<number
     counts.bind(key.id, TELEMETRY_RESOLUTION_PAGE),
     traces.bind(key.id, TELEMETRY_RESOLUTION_PAGE),
     finish.bind(key.id),
+    forgetEndedKey(key.id),
   );
   return removed.results.length;
 }

@@ -39,9 +39,9 @@ const successor = write<[id: string, hash: string, actor: string, now: number, p
     SELECT ?1,?2,label,?3,?4,ttl_days,?4+ttl_days*${KEY_DAY_MS} FROM telemetry_keys
     WHERE id=?5 AND ${liveTelemetryKey('?4')} RETURNING expires_at,ttl_days`,
 });
-const supersede = write<[prior: string, id: string, now: number]>({
+const supersede = write<[prior: string, id: string, now: number, actor: string]>({
   name: 'telemetryKeys.supersede',
-  sql: `UPDATE telemetry_keys SET rotated_to=?2 WHERE id=?1 AND ${liveTelemetryKey('?3')}
+  sql: `UPDATE telemetry_keys SET rotated_to=?2,revoked_at=?3,revoked_by=?4 WHERE id=?1 AND ${liveTelemetryKey('?3')}
     AND EXISTS(SELECT 1 FROM telemetry_keys WHERE id=?2)`,
 });
 const authenticate = read<[hash: string, now: number], { id: string }>({
@@ -52,9 +52,16 @@ const revoke = write<[id: string, actor: string, now: number], { id: string }>({
   name: 'telemetryKeys.revoke',
   sql: 'UPDATE telemetry_keys SET revoked_at=?3,revoked_by=?2 WHERE id=?1 AND revoked_at IS NULL RETURNING id',
 });
-const forget = write<[id: string], { id: string }>({
+const EXPIRY_ACTOR = 'expiry';
+const expire = write<[now: number, limit: number, actor: string], { id: string }>({
+  name: 'telemetryKeys.expire',
+  sql: `UPDATE telemetry_keys SET revoked_at=expires_at,revoked_by=?3 WHERE id IN (
+    SELECT id FROM telemetry_keys WHERE revoked_at IS NULL AND expires_at<=?1 ORDER BY expires_at,id LIMIT ?2
+  ) RETURNING id`,
+});
+const forget = write<[id: string, expiryActor: string | null], { id: string }>({
   name: 'telemetryKeys.forget',
-  sql: 'DELETE FROM telemetry_keys WHERE id=?1 AND revoked_at IS NOT NULL AND cleanup_done=1 RETURNING id',
+  sql: 'DELETE FROM telemetry_keys WHERE id=?1 AND revoked_at IS NOT NULL AND cleanup_done=1 AND (?2 IS NULL OR rotated_to IS NOT NULL OR revoked_by=?2) RETURNING id',
 });
 
 export const telemetryKeys = (db: RelationalStore, now: number) => rows(db, list.bind(now));
@@ -69,7 +76,7 @@ export async function insertTelemetryKey(
 
 export async function rotateTelemetryKey(db: RelationalStore, key: { prior: string; id: string; hash: string; actor: string; now: number }) {
   const [issued] = await commit(db, successor.bind(key.id, key.hash, key.actor, key.now, key.prior),
-    supersede.bind(key.prior, key.id, key.now));
+    supersede.bind(key.prior, key.id, key.now, key.actor));
   return issued.results[0] ?? null;
 }
 /** Ending authority changes only its key row; housekeeping owns bounded cleanup. */
@@ -79,6 +86,10 @@ export async function revokeTelemetryKey(
 ): Promise<boolean> {
   return (await first(db, revoke.bind(key.id, key.actor, key.now))) !== null;
 }
+export const expireTelemetryKeys = async (db: RelationalStore, now: number, limit: number) =>
+  (await rows(db, expire.bind(now, limit, EXPIRY_ACTOR))).length;
+export const forgetEndedKey = (id: string) => forget.bind(id, EXPIRY_ACTOR);
+
 export async function forgetTelemetryKey(db: RelationalStore, id: string): Promise<boolean> {
-  return (await first(db, forget.bind(id))) !== null;
+  return (await first(db, forget.bind(id, null))) !== null;
 }

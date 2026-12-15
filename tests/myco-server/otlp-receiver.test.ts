@@ -51,6 +51,7 @@ describe('OpenTelemetry receiver', () => {
       expect((await f.owner(path, { label: 'sender', expires_in_days: 0 })).status).toBe(400);
       const issued = await (await f.owner(path, { label: 'sender', expires_in_days: 1 })).json() as IssuedTelemetryKey;
       const send = (key: string) => f.send({}, '/v1/logs', { authorization: `Bearer ${key}` });
+      expect((await f.send(telemetryBatch([telemetrySpan(1)]), '/v1/traces', { authorization: `Bearer ${issued.key}` })).status).toBe(200);
       f.advance(NOW + 1000);
       const rotate = (id: string) => f.owner(`${path}/${id}/rotate`, {});
       const rotated = await (await rotate(issued.id)).json() as IssuedTelemetryKey;
@@ -58,13 +59,19 @@ describe('OpenTelemetry receiver', () => {
       expect((await rotate(issued.id)).status).toBe(404);
       expect((await send(issued.key)).status).toBe(401);
       expect((await send(rotated.key)).status).toBe(200);
+      const keys = async () => ((await (await f.owner(path)).json()) as TelemetryKeyList).keys;
+      expect((await keys()).find(k => k.id === issued.id)).toMatchObject({ rotatedTo: rotated.id, revokedAt: NOW + 1000, usedSpans: 1 });
+      while ((await runTelemetryWork(f.e.db, NOW + 1000)).more) {}
+      expect((await keys()).some(k => k.id === issued.id)).toBe(false);
       f.advance(rotated.expiresAt);
       expect((await send(rotated.key)).status).toBe(401);
       expect((await rotate(rotated.id)).status).toBe(404);
-      const list = (await (await f.owner(path)).json() as TelemetryKeyList).keys;
-      expect(list.find(k => k.id === issued.id)?.rotatedTo).toBe(rotated.id);
+      const list = await keys();
+      expect(list.find(k => k.id === rotated.id)?.expiresAt).toBe(rotated.expiresAt);
       expect(list.find(k => k.id === f.id)?.spanQuota).toBe(TELEMETRY_SPAN_LIMIT);
       expect(JSON.stringify(list)).not.toContain(rotated.key);
+      await runTelemetryWork(f.e.db, rotated.expiresAt);
+      expect((await keys()).map(k => k.id)).toEqual([f.id]);
     } finally { f.e.sqlite.close(); }
   });
 

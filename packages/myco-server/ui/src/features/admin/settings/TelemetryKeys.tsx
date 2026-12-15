@@ -30,9 +30,9 @@ export const telemetryEnvironment = (endpoint: string, header = 'Authorization=B
 
 /** Whether a key is reporting: revoked, full, quiet or reporting in the last day. */
 function telemetryStatus(key: TelemetryKey, now: number): { words: string; tone: Tone } {
-  if (key.revokedAt !== null) return { words: 'Revoked', tone: 'neutral' };
   if (key.rotatedTo !== null) return { words: 'Rotated', tone: 'neutral' };
-  if (key.expiresAt <= now) return { words: 'Expired', tone: 'warn' };
+  if (key.revokedAt !== null && key.revokedAt < key.expiresAt) return { words: 'Revoked', tone: 'neutral' };
+  if (!liveKey(key, now)) return { words: 'Expired', tone: 'warn' };
   if (key.quotaReached) return { words: 'Full', tone: 'warn' };
   if (key.lastUsedAt === null) return { words: 'Never used', tone: 'neutral' };
   return key.accepted > 0 ? { words: 'Reporting', tone: 'ok' } : { words: 'Quiet', tone: 'neutral' };
@@ -73,17 +73,17 @@ export function TelemetryRows({ endpoint, keys }: { endpoint: string; keys: read
           status={telemetryStatus(key, now)}
           note={<>
             <p>{key.expiresAt > now ? 'Expiry' : 'Expired'} {new Date(key.expiresAt).toLocaleString()} · {formatCount(key.ttlDays, 'day')}</p>
-            <p>{key.revokedAt !== null ? `Revoked ${agoWords(key.revokedAt, now)}` : key.lastUsedAt === null ? 'No report yet' : `Last report ${agoWords(key.lastUsedAt, now)}`}
+            <p>{!liveKey(key, now) ? (key.cleanupDone ? 'Reports removed' : 'Cleanup pending') : key.lastUsedAt === null ? 'No report yet' : `Last report ${agoWords(key.lastUsedAt, now)}`}
               {` · ${formatNumber(key.accepted)} accepted, ${rejectedWords(key.rejected)} in the last day`}</p>
             <p>{`${formatNumber(key.usedSpans)} of ${formatNumber(key.spanQuota)} reports kept · about ${formatNumber(key.dailySpans)} a day. Once ${formatNumber(key.spanQuota)} are kept, new reports are turned away until older ones are removed.`}</p>
             {key.clockSkewMs !== null && <p>{skewWords(key.clockSkewMs)}</p>}
           </>}
-          actions={key.revokedAt === null
+          actions={liveKey(key, now)
             ? <>
-              {liveKey(key, now) && <Button size="sm" onClick={() => setRotating(key)}>Rotate</Button>}
+              <Button size="sm" onClick={() => setRotating(key)}>Rotate</Button>
               <Button size="sm" variant="ghost" onClick={() => { revoke.reset(); setRevoking(key); }}>Remove</Button>
             </>
-            : <Button size="sm" variant="ghost" disabled={forget.isPending || !key.cleanupDone} onClick={() => forget.mutate(key.id)}>Remove record</Button>}
+            : key.cleanupDone && <Button size="sm" variant="ghost" disabled={forget.isPending} onClick={() => forget.mutate(key.id)}>Remove record</Button>}
         >
           {liveKey(key, now) && (
             <Disclosure summary="How a launcher uses this key">
@@ -141,7 +141,7 @@ export function TelemetryKeyForm({ prior, onDone }: { prior?: TelemetryKey; onDo
   return (
     <form className="flex flex-col gap-s3" onSubmit={(event) => { event.preventDefault(); issue.mutate(label.trim(), { onSuccess: setRevealed }); }}>
       {prior
-        ? <p>The current key stops working immediately. Save the new key in the launcher. It lasts {formatCount(prior.ttlDays, 'day')}.</p>
+        ? <p>The current key stops working immediately and its reports are removed in the background. Save the new key in the launcher. It lasts {formatCount(prior.ttlDays, 'day')}.</p>
         : <>
           <label className="t-small text-muted" htmlFor="telemetry-key-name">Name it after the launcher</label>
           <Input id="telemetry-key-name" required maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} />
