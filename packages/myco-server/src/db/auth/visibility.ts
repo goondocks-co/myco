@@ -1,7 +1,17 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import type { AuthorizationSubject } from '../../auth/policy.js';
 import { rawMemberResourceSql } from '../raw/resources.js';
 import { read } from '../index.js';
 import { projectRemoteName } from '../storage/project-remote-name.js';
+
+export type Relation = Readonly<{ kind: 'unrestricted' } | { kind: 'mine'; memberId: string; restriction?: string | null }
+  | { kind: 'bound'; projectId: string }>;
+
+export function relationFor(subject: AuthorizationSubject): Relation {
+  if (subject.projectId) return Object.freeze({ kind: 'bound', projectId: subject.projectId });
+  if (subject.role !== 'member' && !subject.boundProjectId) return Object.freeze({ kind: 'unrestricted' });
+  return Object.freeze({ kind: 'mine', memberId: subject.memberId!, restriction: subject.boundProjectId });
+}
 
 /** The caller and Project expressions belong to the enclosing statement. */
 export function visibleProjectSql(project: string, member: string, credential: string, grant: string, run: string, runId: string): string {

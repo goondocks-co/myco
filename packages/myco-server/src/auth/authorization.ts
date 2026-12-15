@@ -4,7 +4,7 @@ import { decideRunControl, isLiveRun } from '../api/run-admission.js';
 import { parseJsonObject } from '../api/scope.js';
 import { ALWAYS_ALLOWED } from '../mcp/run-allowlist.js';
 import type { HeldEvidence } from '../db/runs/credential-runs.js';
-import type { ProjectEvidence } from '../db/auth/visibility.js';
+import { relationFor, type Relation, type ProjectEvidence } from '../db/auth/visibility.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { protocolSnapshot, readAuthorization, type AuthorizationSnapshot } from '../db/auth/authorization.js';
 
@@ -22,8 +22,6 @@ export async function memberSubject(db: RelationalStore, memberId: string, trans
   return memberSubjectOf(await readAuthorization(db, { subjectMember: memberId }), memberId, transport);
 }
 
-type Relation = Readonly<{ kind: 'unrestricted' } | { kind: 'mine'; memberId: string; restriction?: string | null }
-  | { kind: 'bound'; projectId: string }>;
 type Destination = Readonly<Pick<ProjectEvidence, 'projectId' | 'archivedAt' | 'startRevision'>>;
 type Scope =
   | { kind: 'one'; project: Destination; relation: Relation }
@@ -120,12 +118,6 @@ function resourceOf(declaration: AuthorizationDeclaration, subject: Authorizatio
 
 const destination = ({ projectId, archivedAt, startRevision }: ProjectEvidence): Destination =>
   Object.freeze({ projectId, archivedAt, startRevision });
-
-function relationFor(subject: AuthorizationSubject): Relation {
-  if (subject.projectId) return Object.freeze({ kind: 'bound', projectId: subject.projectId });
-  if (subject.role !== 'member' && !subject.boundProjectId) return Object.freeze({ kind: 'unrestricted' });
-  return Object.freeze({ kind: 'mine', memberId: subject.memberId!, restriction: subject.boundProjectId });
-}
 
 function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationSubject, selectors: Selectors,
   snapshot: AuthorizationSnapshot, held?: HeldEvidence): Scope | Denial {

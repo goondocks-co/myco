@@ -8,7 +8,6 @@ import { sha256Hex } from '../hash.js';
 import { readBoundedBody } from '../ingest/body.js';
 import { authorizeHttp } from '../auth/http-authorization.js';
 import type { AuthorizationDeclaration } from '../auth/authorization.js';
-import { TELEMETRY_INGEST_POLICY } from '../auth/telemetry-policy.js';
 
 const denied = () =>
   Response.json(
@@ -28,7 +27,7 @@ export async function receiveTelemetry(
   request: Request,
   now: number,
   source: string,
-  declaration: AuthorizationDeclaration = TELEMETRY_INGEST_POLICY,
+  declaration: AuthorizationDeclaration,
 ): Promise<Response> {
   const presented = /^Bearer ([^\s]+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
   if (presented === undefined || !TELEMETRY_KEY_PATTERN.test(presented)) return denied();
