@@ -61,7 +61,7 @@ const BIND_PLACEHOLDER = /\?\d*/;
 const CLAUSE_WORD = /(?<![A-Za-z0-9_])(?:AND|OR|WHERE|SET|VALUES|JOIN|FROM|ON|IN)(?![A-Za-z0-9_])/;
 const FROZEN_SCHEMA = /^db\/schema-v\d+\.ts$/;
 const STORE_KINDS: ReadonlySet<BoundarySite['kind']> = new Set(['prepare', 'batch', 'exec', 'query', 'sqlite']);
-const BOUND_COMPILERS = new Set(['boundStatement', 'prepareBound', 'prepareClaimCompanion']);
+const BOUND_COMPILERS = new Set(['prepareBound', 'prepareClaimCompanion']);
 
 const namesType = (checker: ts.TypeChecker, type: ts.Type, name: string): boolean => {
   const awaited = checker.getAwaitedType(type) ?? type;
@@ -70,13 +70,21 @@ const namesType = (checker: ts.TypeChecker, type: ts.Type, name: string): boolea
   return awaited.getSymbol()?.name === name || awaited.aliasSymbol?.name === name;
 };
 
-/** A call that turns a Bound into a PreparedStatement, under its known names or any other by its signature. */
+/** A Bound taken apart into its text and values, which any driver can then run. */
+const opensBound = (checker: ts.TypeChecker, type: ts.Type): boolean => {
+  const opened = checker.getAwaitedType(type) ?? type;
+  return opened.isUnion() ? opened.types.some(member => opensBound(checker, member))
+    : opened.getProperty('sql') !== undefined && opened.getProperty('values') !== undefined;
+};
+
+/** A call that turns a Bound into a PreparedStatement or its text and values, under a known name or any other by its signature. */
 function compilesBound(call: ts.CallExpression, checker?: ts.TypeChecker): boolean {
   const callee = ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression;
   if (!ts.isIdentifier(callee)) return false;
   if (BOUND_COMPILERS.has(callee.text)) return true;
   const signature = checker?.getResolvedSignature(call);
-  return signature !== undefined && namesType(checker!, signature.getReturnType(), 'PreparedStatement')
+  return signature !== undefined
+    && (namesType(checker!, signature.getReturnType(), 'PreparedStatement') || opensBound(checker!, signature.getReturnType()))
     && signature.parameters.some(parameter => namesType(checker!, checker!.getTypeOfSymbol(parameter), 'Bound'));
 }
 
@@ -123,11 +131,27 @@ function storeCall(call: ts.CallExpression, method: string, receiver: ts.Express
   return (method === 'prepare' ? preparesStatement(call, receiver, checker) : storeReceiver(receiver, checker)) ? kind : undefined;
 }
 
+const isConcatenation = (node: ts.Node): node is ts.BinaryExpression => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+
+/** The fixed text of a string expression, with a space where an expression supplies the rest; undefined where it fixes none. */
+function fixedText(node: ts.Node): string | undefined {
+  if (ts.isParenthesizedExpression(node)) return fixedText(node.expression);
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => ` ${span.literal.text}`).join('');
+  if (!isConcatenation(node)) return undefined;
+  const left = fixedText(node.left), right = fixedText(node.right);
+  return left === undefined && right === undefined ? undefined : (left ?? ' ') + (right ?? ' ');
+}
+
+const readsAsSql = (text: string): boolean => STATEMENT_START.test(text) || (BIND_PLACEHOLDER.test(text) && CLAUSE_WORD.test(text))
+  || (/\bFROM\s+[A-Za-z_][A-Za-z_0-9]*\b/i.test(text) && /\bWHERE\b/i.test(text));
+
 /** AST nodes exclude comments and distinguish SQL-producing strings from regex literals. `excused` is one literal that is not SQL. */
 export function boundarySites(source: ts.SourceFile, checker?: ts.TypeChecker, excused?: ts.Node): BoundarySite[] {
   const sites: BoundarySite[] = [];
   const add = (node: ts.Node, kind: BoundarySite['kind']) => sites.push({ kind, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 });
-  const visit = (node: ts.Node): void => {
+  /** `counted` is set below a concatenation already reported as one site, until an operand that is not its text. */
+  const visit = (node: ts.Node, counted = false): void => {
     if (node === excused) return;
     if (loadsSqlite(node)) add(node, 'sqlite');
     if (ts.isCallExpression(node)) {
@@ -140,13 +164,11 @@ export function boundarySites(source: ts.SourceFile, checker?: ts.TypeChecker, e
         if (kind !== undefined) add(node, kind);
       }
     }
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) {
-      const text = ts.isTemplateExpression(node)
-        ? node.head.text + node.templateSpans.map(span => ` ${span.literal.text}`).join('') : node.text;
-      if (STATEMENT_START.test(text) || (BIND_PLACEHOLDER.test(text) && CLAUSE_WORD.test(text))
-        || (/\bFROM\s+[A-Za-z_][A-Za-z_0-9]*\b/i.test(text) && /\bWHERE\b/i.test(text))) add(node, 'sql');
-    }
-    ts.forEachChild(node, visit);
+    const text = ts.isParenthesizedExpression(node) ? undefined : fixedText(node);
+    const sql = !counted && text !== undefined && readsAsSql(text);
+    if (sql) add(node, 'sql');
+    const within = (counted || sql) && (isConcatenation(node) || ts.isParenthesizedExpression(node));
+    ts.forEachChild(node, child => visit(child, within));
   };
   visit(source);
   return sites;

@@ -23,6 +23,19 @@ it('GATE: only the common schema admission module can issue a D1 migration comma
   expect(issuers).toEqual(['cloudflare-schema.ts']);
 });
 
+/** The operator files whose code names `identifier`. */
+const naming = (identifier: string): string[] => fs.readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).filter((file) => {
+  let named = false;
+  const visit = (node: ts.Node): void => { named ||= ts.isIdentifier(node) && node.text === identifier; ts.forEachChild(node, visit); };
+  visit(ts.createSourceFile(file, fs.readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true));
+  return named;
+});
+
+it('GATE: only staging writes migration files, and only a hosted recovery fills the migration ledger', () => {
+  expect(naming('renderMigrationFiles')).toEqual(['cloudflare-stage.ts']);
+  expect(naming('fillMigrationLedgerSql')).toEqual(['cloudflare-recovery-database.ts']);
+});
+
 it('detects array and command-string bypasses while ignoring comments', () => {
   expect(migrationCommand("runner.run('npx', ['d1', 'migrations', 'apply', name])")).toBe(true);
   expect(migrationCommand("run('wrangler d1 migrations apply example')")).toBe(true);
