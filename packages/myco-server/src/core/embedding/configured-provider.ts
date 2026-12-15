@@ -68,7 +68,7 @@ export async function embeddingProviderFor(
   const { selection, reason } = await resolutionOf(db, wrappingKey, platform, stored);
   if (selection === null) return { provider: null, reason: reason ?? 'No embedding provider is chosen.' };
   const mask = await providerCaptureMask({ db, wrappingKey });
-  if (mask === null) return { provider: null, reason: 'Stored credentials are unreadable.' };
+  if (mask === null) return { provider: null, reason: 'Myco can’t read a stored key. Re-enter or remove it under Provider keys.' };
   if (selection.url === null) {
     const bound = platform.bindingProvider?.(selection, mask);
     return bound === undefined ? { provider: null, reason: 'Workers AI is not set up on this server.' } : { provider: bound, reason: null };

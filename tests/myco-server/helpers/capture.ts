@@ -2,7 +2,7 @@ import type { ContentStore, RelationalStore, ServerEnv } from '@myco-server-work
 import { ingestEvent as ingest, planEventWrite as plan, type IngestContext } from '@myco-server-worker/ingest/events.js';
 import { publishDocuments as publish } from '@myco-server-worker/ingest/publish.js';
 import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
-import { memoryBlobStore } from './fixtures.js';
+import { memoryBlobStore } from './memory-blob-store.js';
 
 /** Bare storage fixtures have no configured key. A fixture with sealed rows supplies its own handle. */
 type Fixture = ContentStore & Partial<Pick<ServerEnv, 'wrappingKey'>>;
