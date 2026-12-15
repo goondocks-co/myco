@@ -58,6 +58,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@goondocks/myco-server": "*",
     "@goondocks/myco-shared": "*",
     "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",

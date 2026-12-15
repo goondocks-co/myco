@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { getPluginVersion } from '../version.js';
 import { runCloudflareCommand, wranglerJson, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
 import { OPERATOR_AUTH_TIMEOUT_MS } from './cloudflare-read.js';

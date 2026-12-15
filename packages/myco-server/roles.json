@@ -14,6 +14,26 @@
         "contracts and pure policy"
       ]
     },
+    "server contract": {
+      "files": [
+        "operator/contract.ts"
+      ],
+      "imports": [
+        "contracts and pure policy"
+      ]
+    },
+    "operator entries": {
+      "files": [
+        "operator/**"
+      ],
+      "imports": [
+        "composition",
+        "use cases",
+        "projections",
+        "families",
+        "contracts and pure policy"
+      ]
+    },
     "transport": {
       "files": [
         "api/**",
@@ -201,6 +221,7 @@
         "ingest/kinds.ts",
         "ingest/tool-outcome.ts",
         "mcp/run-allowlist.ts",
+        "platform/wrapping-key.ts",
         "read/extraction-origins.ts",
         "read/project-cursor.ts",
         "read/scope.ts",

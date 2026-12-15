@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { LOCAL_SERVER_STOP } from '@goondocks/myco-shared/setup-guidance';
 import path from 'node:path';
 import { LifecycleLock, type LockHandle } from '@myco/utils/lifecycle-lock.js';
-import type { VolumeMetaKey } from '@myco-server-worker/platform/bun/server-main.js';
+import type { VolumeMetaKey } from '@goondocks/myco-server/native';
 import type { LocalDeploymentPaths } from './local.js';
 
 const BACKUP_ADMISSION_LOCK = '.backup.lock';

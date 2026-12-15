@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { recoveryOmissions, type RecoveryOmission } from '@myco-server-worker/core/recovery-objects.js';
+import { recoveryOmissions, type RecoveryOmission } from '@goondocks/myco-server/recovery';
 import path from 'node:path';
 import { createRecoveryBundle, fingerprintFile, snapshotObjectFacts, type RecoveryManifest } from './recovery-bundle.js';
 import {

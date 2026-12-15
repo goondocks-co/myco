@@ -1,5 +1,5 @@
 import { SECRET_SLOTS } from '@goondocks/myco-shared/secret-slots';
-import type { RecoveryCredential } from '@myco-server-worker/db/settings/recovery-credentials.js';
+import type { RecoveryCredential } from '@goondocks/myco-server/recovery';
 
 /** Names and re-entry locations for credentials omitted from a recovered Deployment. */
 export function recoveryCredentialLines(credentials: readonly RecoveryCredential[]): string[] {

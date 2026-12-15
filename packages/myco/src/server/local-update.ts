@@ -1,8 +1,6 @@
 import { Database } from 'bun:sqlite';
-import { configureSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-library.js';
-import { stampedSchemaVersion } from '@myco-server-worker/platform/bun/server-main.js';
-import { thinLearningUpgradeAdmission } from '@myco-server-worker/db/thin-learning-admission.js';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { configureSqliteLibrary, stampedSchemaVersion, thinLearningUpgradeAdmission } from '@goondocks/myco-server/native';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { assertRecordServable, peekLocalPaths, readLocalRecord, updateLocalDeployment } from './local.js';
 import { localServiceSpec, startLocalService, waitForLocalStop, type LocalPrepareDeps } from './local-lifecycle.js';
 import { assertServiceTargetHome, statusOfService, stopService, servicePaths, UNIT_NOT_HELD } from './service.js';

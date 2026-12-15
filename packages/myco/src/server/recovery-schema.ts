@@ -5,9 +5,8 @@
 import { z } from 'zod';
 
 export {
-  exportedTables, quoteIdentifier, recoverableVirtualTables, virtualTableRebuilds, SCHEMA_QUERY,
-  type RecoverySchemaObject,
-} from '@myco-server-worker/db/recovery/schema-catalogue.js';
+  exportedTables, quoteIdentifier, recoverableVirtualTables, virtualTableRebuilds, SCHEMA_QUERY, type RecoverySchemaObject,
+} from '@goondocks/myco-server/recovery';
 
 const schemaObject = z.object({
   type: z.enum(['table', 'index', 'view', 'trigger']), name: z.string().min(1), sql: z.string().min(1),

@@ -1,9 +1,9 @@
 import path from 'node:path';
-import { THIN_LEARNING_REMOVAL_VERSION, THIN_LEARNING_PAUSE_VERSION, thinLearningUpgradeAdmission } from '@myco-server-worker/db/thin-learning-admission.js';
-import { budgetMigration,budgetCompletionMessage } from '@myco-server-worker/db/meta/budget-activation.js';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { migrationFileName } from '@myco-server-worker/db/migrate.js';
+import {
+  THIN_LEARNING_REMOVAL_VERSION, THIN_LEARNING_PAUSE_VERSION, thinLearningUpgradeAdmission, budgetMigration, budgetCompletionMessage,
+  SCHEMA_STEPS, migrationFileName,
+} from '@goondocks/myco-server/hosted';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { cloudflareSchemaVersion, currentTimeTravelBookmark, runCloudflareCommand, queryCloudflareDatabase, queryCloudflareDatabaseBatch, runCloudflareStatement, D1_STATEMENT_TIMEOUT_MS, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { applyMigrationsPaced, isD1Overload, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type PacedApply, type StopEvidence } from './cloudflare-migration-pacing.js';

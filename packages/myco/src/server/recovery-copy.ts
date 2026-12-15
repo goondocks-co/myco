@@ -1,4 +1,4 @@
-import { withPrivateRecoveryCopy, type PrivateRecoveryCopy } from '@myco-server-worker/platform/bun/private-recovery-copy.js';
+import { withPrivateRecoveryCopy, type PrivateRecoveryCopy } from '@goondocks/myco-server/native';
 import { fingerprintFile } from './recovery-bundle.js';
 
 /** The recovery owner verifies a fresh private copy before granting migration authority. */

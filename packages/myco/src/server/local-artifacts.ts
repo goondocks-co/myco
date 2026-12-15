@@ -24,14 +24,12 @@ import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { selfExec } from '../runtime/self-exec.js';
 import { CommandCancelled, isCommandFailure, runOrThrow, systemRunner, type CommandRunner } from './runner.js';
-import { resolveLocalPaths, type LocalDeploymentPaths } from './local.js';
-import { volumeMetaValue } from '@myco-server-worker/platform/bun/server-main.js';
-import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
+import { localDeploymentId, resolveLocalPaths, type LocalDeploymentPaths } from './local.js';
+import type { NativeSqlite } from '@goondocks/myco-server/native';
 import {
-  settlementOf, type AttemptStage, type HoldSettlement, type ProducerRefusal, type RecoveryProducerPort, type RecoveryProducerStatus,
-  type StagingPrunePolicy, type StagingPruneReport, type StagingPruneRequest,
-} from '@myco-server-worker/core/recovery-producer.js';
-import { prunableStagings, type RetainedStaging } from '@myco-server-worker/core/staging-retention.js';
+  settlementOf, prunableStagings, type AttemptStage, type HoldSettlement, type ProducerRefusal, type RecoveryProducerPort,
+  type RecoveryProducerStatus, type StagingPrunePolicy, type StagingPruneReport, type StagingPruneRequest, type RetainedStaging,
+} from '@goondocks/myco-server/recovery';
 
 /** The directory holding one Deployment's automatic artifacts, beside the volume rather than inside it. */
 export const ARTIFACTS_DIRECTORY = 'local-recovery';
@@ -324,7 +322,7 @@ export class LocalArtifacts implements RecoveryProducerPort {
   private deploymentId(): string | null {
     if (this.deployment === null) {
       try {
-        this.deployment = volumeMetaValue(this.paths.databasePath, 'deployment_id', this.options.native);
+        this.deployment = localDeploymentId(this.paths, this.options.native);
       } catch { return null; }
     }
     return this.deployment;

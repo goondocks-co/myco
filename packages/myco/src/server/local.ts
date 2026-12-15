@@ -21,13 +21,9 @@ import path from 'node:path';
 import { resolveMycoHome } from '../paths/home.js';
 import { ensureServerLayout } from './layout.js';
 import { LocalVolume } from './local-volume.js';
-import { bootstrapDatabase, migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
-import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
-import { RECOVERY_CREDENTIAL_NAMES } from '@myco-server-worker/core/recovery-staging.js';
+import { bootstrapDatabase, migrateOnly, volumeMetaValue, type NativeSqlite } from '@goondocks/myco-server/native';
+import { RECOVERY_CREDENTIAL_NAMES, fromBase64, WRAPPING_KEY_BYTES, MIN_SESSION_SECRET_LENGTH } from '@goondocks/myco-server/contract';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
-import { fromBase64 } from '@myco-server-worker/base64.js';
-import { WRAPPING_KEY_BYTES } from '@myco-server-worker/platform/wrapping-key.js';
-import { MIN_SESSION_SECRET_LENGTH } from '@myco-server-worker/auth/owner/config.js';
 
 /** What a locally-run Deployment is, as its settings file holds it. */
 export interface LocalDeploymentRecord {
@@ -91,6 +87,11 @@ export function localDeploymentUrls(record: Pick<LocalDeploymentRecord, 'port' |
 /** Whether this machine holds a locally-run Deployment. */
 export function localDeploymentPresent(paths = resolveLocalPaths()): boolean {
   return existsSync(paths.recordFile);
+}
+
+/** The Deployment this machine's volume holds, read from the volume itself; null when there is none to read. */
+export function localDeploymentId(paths: LocalDeploymentPaths, native?: NativeSqlite): string | null {
+  return volumeMetaValue(paths.databasePath, 'deployment_id', native);
 }
 
 export function readLocalRecord(paths = resolveLocalPaths()): LocalDeploymentRecord {

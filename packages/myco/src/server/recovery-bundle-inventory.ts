@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { ARCHIVE_BUNDLE_ENTRIES, type BundleEntryIdentity } from '@myco-server-worker/core/archive-bundle.js';
+import { ARCHIVE_BUNDLE_ENTRIES, type BundleEntryIdentity } from '@goondocks/myco-server/recovery';
 
 export const RECOVERY_LOCATOR_PAGE_ROWS = 256;
 const INVENTORY_TABLE = 'recovery_bundle_locator_inventory';

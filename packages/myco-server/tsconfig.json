@@ -97,6 +97,7 @@
   ],
   "exclude": [
     "src/platform/bun/**",
+    "src/operator/**",
     "src/entry/bun.ts"
   ]
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { getPluginVersion } from '../version.js';
 import type { CloudflareOptions, DeploymentRecord } from './cloudflare.js';
 import { admitCloudflareUpgrade, applyCloudflareSchema, cloudflareRestoreCommand } from './cloudflare-schema.js';

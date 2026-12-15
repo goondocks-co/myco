@@ -60,7 +60,8 @@
         "operations",
         "runner",
         "operator",
-        "platform"
+        "platform",
+        "server contract"
       ]
     },
     "operations": {
@@ -87,7 +88,8 @@
         "member policies and delivery",
         "identity and paths",
         "operations",
-        "platform"
+        "platform",
+        "server contract"
       ]
     },
     "operator": {
@@ -100,12 +102,8 @@
         "member policies and delivery",
         "identity and paths",
         "platform",
-        "composition",
-        "transport",
-        "use cases",
-        "projections",
-        "families",
-        "contracts and pure policy"
+        "server contract",
+        "operator entries"
       ]
     },
     "platform": {
