@@ -1,7 +1,6 @@
-import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { z } from 'zod';
 import {
-  MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY, exportStartSql, operatorExportHold, SQL_NOW_MS, abortSql, refusalCode, refused,
+  MAINTENANCE_STATE_SQL, claimBlockersSql, claimLost, exportReservedBy, maintenanceClaimOf, releaseClaimSql, settleLapsedExportsSql, takeClaimSql,
 } from '@goondocks/myco-server/hosted';
 import {
   CloudflareAuthenticationError, cloudflareDatabaseHasTables, D1_STATEMENT_TIMEOUT_MS,
@@ -14,30 +13,16 @@ import { cloudflareClaimExit, closedCloudflareUpdate, CLOUDFLARE_UPDATE_COMMAND,
   MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export const CLOUDFLARE_STATUS_COMMAND = 'myco server status --target cloudflare';
-const CLAIM_NO_LONGER_HELD = refusalCode('claim_no_longer_held');
-const LEASE_SCHEMA = 33;
-const OPERATOR_HOLD_SCHEMA = 43;
-const RUNNER_LEASE_SCHEMA = 79;
 const CLAIM_WAIT_MS = 180_000;
 const CLAIM_POLL_MS = 3_000;
 const CLAIM_CONFIRM_MIN_MS = 5_000;
-const META_CLAIM = `(SELECT value FROM schema_meta WHERE key = '${MAINTENANCE_CLAIM_KEY}')`;
-const DEPLOYMENT_ID = "(SELECT value FROM schema_meta WHERE key = 'deployment_id')";
-const STAMP = "(SELECT value FROM schema_meta WHERE key = 'version')";
-const EXPORT_RESERVED = `EXISTS (SELECT 1 FROM schema_meta WHERE key = '${RECOVERY_EXPORT_START_KEY}')`;
-const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
-const ownedClaim = (owner: string) => `json_extract(${META_CLAIM}, '$.owner') = ${literal(owner)}`;
+const EXPORT_HOLDER = { operator: 'an operator backup', producer: 'the Deployment’s backup producer', unknown: 'an unknown owner' };
 
 export type MaintenanceDatabase = CloudflareOptions & { databaseName: string };
 const maintenanceRow = z.object({
   value: z.string().regex(/^[1-9][0-9]*$/).transform(Number).pipe(z.number().int().safe()),
   claim: z.string().nullable(),
   deploymentId: z.string().min(1).nullish(),
-});
-const claimValue = z.object({
-  owner: z.string().min(1),
-  operation: z.string().regex(/^[a-z]+(?:_[a-z]+)*$/),
-  claimed_at: z.number().int().nonnegative().max(8_640_000_000_000_000),
 });
 const claimBlocker = z.object({
   leases: z.number().int().nonnegative(),
@@ -65,7 +50,7 @@ export async function readCloudflareMaintenance(options: MaintenanceDatabase, ti
   try {
     rows = await queryCloudflareDatabase({
       ...options,
-      sql: `SELECT value, ${META_CLAIM} AS claim, ${DEPLOYMENT_ID} AS deploymentId FROM schema_meta WHERE key = 'version'`,
+      sql: MAINTENANCE_STATE_SQL,
       timeoutMs,
     });
   } catch (error) {
@@ -78,14 +63,9 @@ export async function readCloudflareMaintenance(options: MaintenanceDatabase, ti
   const row = answer.data[0]!;
   const state = { schema: row.value, deploymentId: row.deploymentId ?? null };
   if (row.claim === null) return { ...state, claim: null };
-  let value: unknown;
-  try { value = JSON.parse(row.claim); }
-  catch { throw new Error('D1 has an unreadable maintenance claim'); }
-  const claim = claimValue.safeParse(value);
-  if (!claim.success) throw new Error('D1 has an unreadable maintenance claim');
-  return { ...state, claim: {
-    owner: claim.data.owner, operation: claim.data.operation, since: new Date(claim.data.claimed_at).toISOString(),
-  } };
+  const claim = maintenanceClaimOf(row.claim);
+  if (claim === null) throw new Error('D1 has an unreadable maintenance claim');
+  return { ...state, claim: { owner: claim.owner, operation: claim.operation, since: new Date(claim.claimed_at).toISOString() } };
 }
 
 export function claimStampDisagrees(receipt: CloudflareUpdateReceipt, schema: number): boolean {
@@ -150,14 +130,6 @@ export async function requireClearCloudflareMaintenance(options: MaintenanceData
   return state;
 }
 
-function liveRunnerLeases(start: number): string {
-  if (start < LEASE_SCHEMA) return 'SELECT 1 WHERE 0';
-  const owner = start < RUNNER_LEASE_SCHEMA
-    ? "NULLIF(leased_by, '') IS NOT NULL"
-    : "(NULLIF(leased_runner_id, '') IS NOT NULL OR NULLIF(leased_by, '') IS NOT NULL)";
-  return `SELECT 1 FROM agent_runs WHERE status = '${runStatus.key.running}' AND ${owner} AND lease_expires_at > ${SQL_NOW_MS}`;
-}
-
 export function requireCloudflareUpdateDatabase(state: MaintenanceState, record: DeploymentRecord, receipt: CloudflareUpdateReceipt): void {
   if (state.deploymentId !== receipt.deploymentId || record.databaseId !== receipt.databaseId) {
     const next = state.claim?.owner === receipt.owner ? MANUAL_CLAIM_RECOVERY : `Run ${CLOUDFLARE_STATUS_COMMAND}.`;
@@ -168,20 +140,15 @@ export function requireCloudflareUpdateDatabase(state: MaintenanceState, record:
 export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, wait: {
   now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void; notTaken?: () => void;
 }): Promise<void> {
-  const liveLeases = liveRunnerLeases(receipt.start);
-  const insert = `INSERT INTO schema_meta (key,value)
-SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(receipt.owner)}, 'operation', 'update', 'claimed_at', ${SQL_NOW_MS})
-WHERE ${META_CLAIM} IS NULL AND ${STAMP} = ${literal(String(receipt.start))}
-AND ${DEPLOYMENT_ID} = ${literal(receipt.deploymentId)}
-AND NOT EXISTS (${liveLeases}) AND NOT ${EXPORT_RESERVED}
-RETURNING key,value`;
+  const insert = takeClaimSql({ owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId });
   const now = wait.now ?? Date.now;
   const sleep = wait.sleep ?? ((ms: number) => Bun.sleep(ms));
   const deadline = now() + CLAIM_WAIT_MS;
   const timeout = () => Math.max(1, Math.min(D1_STATEMENT_TIMEOUT_MS, deadline - now()));
-  if (receipt.start >= OPERATOR_HOLD_SCHEMA) {
+  const settleLapsed = settleLapsedExportsSql(receipt.start);
+  if (settleLapsed !== null) {
     try {
-      await queryCloudflareDatabase({ ...options, sql: exportStartSql.releaseLapsedOperator, timeoutMs: timeout() });
+      await queryCloudflareDatabase({ ...options, sql: settleLapsed, timeoutMs: timeout() });
     } catch (cause) {
       throw new Error(`D1 could not settle lapsed operator export reservations before taking the update claim. Run ${CLOUDFLARE_UPDATE_COMMAND}.`, { cause });
     }
@@ -213,14 +180,12 @@ RETURNING key,value`;
       if (failure !== undefined) throw new Error(`The claim request failed and D1 currently shows no claim. ${failure.message}. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
       if (now() >= deadline) break;
       const result = await queryCloudflareDatabase({ ...options,
-        sql: `SELECT (SELECT COUNT(*) FROM (${liveLeases})) AS leases, reservation, attempt, reserved_at FROM (${exportStartSql.refusal})`,
+        sql: claimBlockersSql(receipt.start),
         timeoutMs: timeout(),
       });
       const [blocker] = z.tuple([claimBlocker]).parse(result);
       if (blocker.reservation !== null) {
-        const attempt = blocker.attempt ?? '';
-        const holder = operatorExportHold(attempt) !== null ? 'an operator backup'
-          : attempt.startsWith('producer:') ? 'the Deployment’s backup producer' : 'an unknown owner';
+        const holder = EXPORT_HOLDER[exportReservedBy(blocker.attempt ?? '')];
         const at = new Date(blocker.reserved_at ?? NaN);
         const since = Number.isFinite(at.getTime()) ? ` since ${at.toISOString()}` : '';
         throw new Error(`A backup export start is reserved by ${holder}${since}. After the reservation settles, run ${CLOUDFLARE_UPDATE_COMMAND}.`);
@@ -240,9 +205,7 @@ export async function releaseCloudflareClaim(options: MaintenanceDatabase, recei
 }): Promise<void> {
   try {
     await queryCloudflareDatabase({ ...options, timeoutMs: D1_STATEMENT_TIMEOUT_MS,
-      sql: `DELETE FROM schema_meta WHERE key = '${MAINTENANCE_CLAIM_KEY}' AND ${ownedClaim(receipt.owner)}
-AND ${STAMP} = ${literal(String(completion.schema))} AND ${DEPLOYMENT_ID} = ${literal(receipt.deploymentId)}
-RETURNING key,value`,
+      sql: releaseClaimSql({ owner: receipt.owner, schema: completion.schema, deploymentId: receipt.deploymentId }),
     });
   } catch {
     // The read below settles an unacknowledged deletion.
@@ -258,10 +221,6 @@ RETURNING key,value`,
   if (state.claim !== null) refuseCloudflareClaim(state, 'claim release');
 }
 
-export function cloudflareClaimAssertion(owner: string): string {
-  return `SELECT CASE WHEN ${ownedClaim(owner)} THEN 1 ELSE ${abortSql(CLAIM_NO_LONGER_HELD)} END AS admitted`;
-}
-
 /** Keep the named SQLite refusal and the provider's retryable error code without exposing the claim token. */
 export function cloudflareGuardedError(cause: unknown, owner: string): Error {
   const redact = (value: string) => value.replaceAll(owner, '[redacted]');
@@ -269,7 +228,7 @@ export function cloudflareGuardedError(cause: unknown, owner: string): Error {
     const clean = new CommandFailed(cause.command, cause.args.map(redact), {
       ...cause.result, stdout: redact(cause.stdout), stderr: redact(cause.stderr),
     });
-    if (refused(clean, CLAIM_NO_LONGER_HELD)) return new CloudflareClaimLost();
+    if (claimLost(clean)) return new CloudflareClaimLost();
     if (cause instanceof CloudflareAuthenticationError && !cause.message.includes(owner)) return cause;
     return clean;
   }

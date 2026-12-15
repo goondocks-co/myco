@@ -5,7 +5,9 @@ import { admitThinLearningRemoval, thinLearningUpgradeAdmission, ThinLearningRef
 export const PRIVATE_RECOVERY_COPY_REQUIRED = 'private_recovery_copy_required';
 const RUNS_SCHEMA_VERSION = 7;
 
-export interface PrivateRecoveryCopy { readonly databasePath: string }
+declare const verifiedCopy: unique symbol;
+/** A verified private copy of a recovered database. Only `withPrivateRecoveryCopy` makes one, and only while its callback runs. */
+export interface PrivateRecoveryCopy { readonly databasePath: string; readonly [verifiedCopy]: true }
 const copies = new WeakMap<PrivateRecoveryCopy, { path: string; dev: number; ino: number }>();
 
 /** Only a newly copied, verified file receives a callback-scoped recovery identity. */
@@ -13,7 +15,7 @@ export async function withPrivateRecoveryCopy<T>(source: string, verify: (file: 
   const directory = fs.mkdtempSync(path.join(fs.realpathSync(path.dirname(source)), '.recovery-data-'));
   fs.chmodSync(directory, 0o700);
   const databasePath = path.join(directory, 'myco.sqlite');
-  const copy = Object.freeze({ databasePath });
+  const copy = Object.freeze({ databasePath }) as PrivateRecoveryCopy;
   try {
     fs.copyFileSync(source, databasePath, fs.constants.COPYFILE_EXCL);
     fs.chmodSync(databasePath, 0o600);

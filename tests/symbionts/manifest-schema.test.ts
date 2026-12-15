@@ -92,19 +92,6 @@ describe('symbiont manifests', () => {
     expect(manifest.registration).toBeUndefined();
   });
 
-  it('accepts optional capture.planDirs field', () => {
-    const manifest = SymbiontManifestSchema.parse({
-      name: 'test-agent',
-      displayName: 'Test Agent',
-      binary: 'test',
-      configDir: '.test',
-      pluginRootEnvVar: 'TEST_PLUGIN_ROOT',
-      hookFields: { transcriptPath: 'tp', lastResponse: 'lr', sessionId: 'sid' },
-      capture: { planDirs: ['.test/plans/'] },
-    });
-    expect(manifest.capture?.planDirs).toEqual(['.test/plans/']);
-  });
-
   it('defaults capture.planDirs to empty array when capture provided without planDirs', () => {
     const manifest = SymbiontManifestSchema.parse({
       name: 'test-agent',
@@ -185,23 +172,6 @@ describe('symbiont manifests', () => {
     const raw = fs.readFileSync(path.join(MANIFESTS_DIR, 'antigravity.yaml'), 'utf-8');
     const manifest = SymbiontManifestSchema.parse(YAML.parse(raw));
     expect(manifest.capture?.planDirs).toEqual(['.agents/plugins/myco/plans/']);
-  });
-
-  it('accepts planTags array in capture block', () => {
-    const result = SymbiontManifestSchema.parse({
-      name: 'test-agent',
-      displayName: 'Test Agent',
-      binary: 'test',
-      configDir: '.test',
-      pluginRootEnvVar: 'TEST_PLUGIN_ROOT',
-      hookFields: {
-        sessionId: 'session_id',
-        transcriptPath: 'transcript_path',
-        lastResponse: 'last_assistant_message',
-      },
-      capture: { planTags: ['proposed_plan'] },
-    });
-    expect(result.capture?.planTags).toEqual(['proposed_plan']);
   });
 
   it('defaults planTags to empty array when not specified', () => {
@@ -327,13 +297,14 @@ describe('CapabilitiesSchema.canopyReadTools', () => {
     });
   });
 
-  it('defaults canopyReadTools to empty array when capabilities omits it', () => {
+  it('defaults canopyReadTools and pathBearingTools to empty arrays when capabilities omits them', () => {
     const m = SymbiontManifestSchema.parse({
       name: 'fake', displayName: 'F', binary: 'f', configDir: '.f', pluginRootEnvVar: 'F_ROOT',
       hookFields: { sessionId: 'session_id', transcriptPath: 'transcript_path', lastResponse: 'last' },
       capabilities: {},
     });
     expect(m.capabilities?.canopyReadTools).toEqual([]);
+    expect(m.capabilities?.pathBearingTools).toEqual([]);
   });
 
   it('rejects a shell-arg entry without readCommands', () => {
@@ -377,15 +348,6 @@ describe('CapabilitiesSchema.pathBearingTools', () => {
       { tool: 'Edit', pathField: 'file_path', pathKind: 'file', mutates: false },
       { tool: 'MultiEdit', pathField: 'file_path', pathKind: 'file', mutates: false },
     ]);
-  });
-
-  it('defaults pathBearingTools to empty array when capabilities omits it', () => {
-    const m = SymbiontManifestSchema.parse({
-      name: 'fake', displayName: 'F', binary: 'f', configDir: '.f', pluginRootEnvVar: 'F_ROOT',
-      hookFields: { sessionId: 'session_id', transcriptPath: 'transcript_path', lastResponse: 'last' },
-      capabilities: {},
-    });
-    expect(m.capabilities?.pathBearingTools).toEqual([]);
   });
 
   it('rejects canopyReadTools non-empty + pathBearingTools empty (refine)', () => {

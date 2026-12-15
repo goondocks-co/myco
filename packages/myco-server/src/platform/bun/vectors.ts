@@ -1,5 +1,7 @@
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import { load } from 'sqlite-vec';
+import type { RelationalStore } from '../../core/adapters.js';
+import { first, read } from '../../db/index.js';
 import { PROJECT_ID_GRAMMAR } from '../../db/project-id.js';
 import { normalizedVector, validateStoredVectors, validateVectorReferences, validateVectorQuery, type StoredVector, type VectorMetadata, type VectorStore } from '../../core/embedding/vectors.js';
 
@@ -10,6 +12,11 @@ const decode = (row: Row): StoredVector => ({
   values: Array.from(new Float32Array(row.embedding.slice().buffer)),
   metadata: JSON.parse(row.metadata_json) as VectorMetadata,
 });
+
+const localVectors = read<[], { present: number }>({ name: 'nativeVectors.present',
+  sql: "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='local_vectors'" });
+/** Whether a volume carries vectors of its own, asked of its schema so the extension need not load. */
+export const holdsLocalVectors = async (db: RelationalStore): Promise<boolean> => await first(db, localVectors.bind()) !== null;
 
 /**
  * sqlite-vec ranks the filtered partition using native cosine distance.

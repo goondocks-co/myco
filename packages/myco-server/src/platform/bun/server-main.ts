@@ -24,6 +24,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { serve } from '../../entry/bun.js';
+import { SERVER_SCHEMA_VERSION } from '../../constants.js';
+import { ownerLinkState, type OwnerLinkState } from '../../core/first-owner.js';
+import { storedDeploymentId, storedSchemaVersion } from '../../db/meta/deployment.js';
 import { SCHEMA_STEPS } from '../../db/schema.js';
 import { budgetMigration,budgetCompletionMessage } from '../../db/meta/budget-activation.js';
 import { thinLearningUpgradeAdmission } from '../../db/thin-learning-admission.js';
@@ -36,7 +39,7 @@ import type { StaticAssets } from './static.js';
 import type { NativeSqlite } from './native.js';
 import type { BunServerEnv } from './env.js';
 import type { TrustedProxyConfig } from './source.js';
-import { openExistingDatabase } from './database.js';
+import { openExistingDatabase, withNativeStore } from './database.js';
 
 class StartupError extends Error {}
 
@@ -89,6 +92,20 @@ export interface StartedDeployment {
   env: BunServerEnv;
 }
 
+/** Answers each read an upgrade admission asks; one it refuses throws. */
+function settleAdmission(sqlite: Database, admission: Generator<string, void, Record<string, unknown>[]>): void {
+  let step = admission.next();
+  while (!step.done) step = admission.next(sqlite.query(step.value).all() as Record<string, unknown>[]);
+}
+
+/** Refuses an upgrade this volume cannot take yet, read while its Deployment still serves and before anything stops. */
+export function admitNativeUpgrade(databasePath: string, stamped: number, options: { native?: NativeSqlite; report: (line: string) => void }): void {
+  configureSqliteLibrary(options.native);
+  const sqlite = new Database(databasePath, { readonly: true });
+  try { settleAdmission(sqlite, thinLearningUpgradeAdmission(stamped, SCHEMA_STEPS.at(-1)!.version, options.report)); }
+  finally { sqlite.close(); }
+}
+
 /**
  * Bring the mounted volume's schema current, applying only the steps it is
  * behind.
@@ -126,10 +143,8 @@ export function migrateOnly(databasePath: string, native?: NativeSqlite, recover
 
     const target = SCHEMA_STEPS.at(-1)!.version;
     const report = (line: string) => console.warn(line);
-    const admission = recovery === undefined ? thinLearningUpgradeAdmission(stamped, target, report)
-      : recoveryCopyAdmission(recovery, databasePath, stamped, target, report);
-    let admitted = admission.next();
-    while (!admitted.done) admitted = admission.next(sqlite.query(admitted.value).all() as Record<string, unknown>[]);
+    settleAdmission(sqlite, recovery === undefined ? thinLearningUpgradeAdmission(stamped, target, report)
+      : recoveryCopyAdmission(recovery, databasePath, stamped, target, report));
 
     let applied = 0;
     for (const step of SCHEMA_STEPS) {
@@ -203,6 +218,18 @@ export function volumeMetaValue(databasePath: string, key: VolumeMetaKey, native
   } finally {
     sqlite.close();
   }
+}
+
+/** What a volume holds, as an inspection shows it: `owner` is null until the volume is at this build's schema. */
+export interface NativeInspection { version: number | null; deploymentId: string | null; owner: OwnerLinkState | null }
+
+/** Reads a volume's stamp and its first administrator over one open, so a volume replaced meanwhile cannot mix the two. */
+export function inspectNativeDeployment(databasePath: string, native?: NativeSqlite): Promise<NativeInspection> {
+  return withNativeStore(databasePath, { mode: 'read', native }, async db => {
+    const version = await storedSchemaVersion(db);
+    const deploymentId = await storedDeploymentId(db);
+    return { version, deploymentId, owner: deploymentId && version === SERVER_SCHEMA_VERSION ? await ownerLinkState(db) : null };
+  });
 }
 
 /** The schema step this volume is stamped at: 0 for a volume with no ledger yet. */

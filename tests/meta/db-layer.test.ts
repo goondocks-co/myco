@@ -1,10 +1,8 @@
 import { write } from '@myco-server-worker/db/index.js';
 import { expect, it } from 'bun:test';
-import { fileURLToPath } from 'node:url';
 import ts from 'typescript-v6';
-import { boundaryInventory, boundarySites, boundaryViolations, changeCountInventory, changeCountSites, changeCountViolations, gatedSites, staleStoreAllowances } from '../myco-server/helpers/db-boundary.js';
+import { boundaryInventory, boundarySites, boundaryViolations, changeCountInventory, changeCountSites, changeCountViolations, configurationLiteral, gatedSites, OPERATOR, SERVER, staleStoreAllowances } from '../myco-server/helpers/db-boundary.js';
 
-const ROOT = fileURLToPath(new URL('../../packages/myco-server/src', import.meta.url));
 const source = (text: string) => ts.createSourceFile('core/example.ts', text, ts.ScriptTarget.Latest, true);
 const inventory = (text: string) => new Map([['core/example.ts', boundarySites(source(text))]]);
 
@@ -16,12 +14,46 @@ function typedSource(text: string) {
   return { file, checker: program.getTypeChecker() };
 }
 
-it('keeps SQL producers and store execution inside db, naming every site outside it', () => {
-  expect(boundaryViolations(boundaryInventory(ROOT))).toEqual([]);
+it.each([['server', SERVER], ['operator', OPERATOR]])('keeps SQL producers and store execution in the %s inside db, naming every site outside it', (_, project) => {
+  expect(boundaryViolations(boundaryInventory(project))).toEqual([]);
 });
 
-it('names only allowances that still reach the store', () => {
-  expect(staleStoreAllowances(ROOT)).toEqual([]);
+it.each([['server', SERVER], ['operator', OPERATOR]])('names only %s allowances that still reach the store', (_, project) => {
+  expect(staleStoreAllowances(project)).toEqual([]);
+});
+
+it('counts every way to load a SQLite driver and every snapshot copy, but not an import of its types', () => {
+  for (const load of [`import { Database } from 'bun:sqlite'`, `export { Database } from 'bun:sqlite'`, `export * from 'node:sqlite'`, `import sqlite = require('bun:sqlite')`,
+    `const { Database } = await import('bun:sqlite')`, `const { Database } = require('bun:sqlite')`, `process.getBuiltinModule('node:sqlite')`]) {
+    expect(boundarySites(source(load)).map(site => site.kind), load).toEqual(['sqlite']);
+  }
+  for (const copy of ['VACUUM INTO ?', 'VACUUM main INTO ?', 'VACUUM "main" INTO ?', 'VACUUM [main] INTO ?']) {
+    expect(boundarySites(source(`const a = ${JSON.stringify(copy)};`)).map(site => site.kind), copy).toEqual(['sql']);
+  }
+  expect(boundarySites(source(`import type { Database } from 'bun:sqlite'; export type { Statement } from 'bun:sqlite'; type D = import('bun:sqlite').Database;`))).toEqual([]);
+});
+
+it('counts a native connection method through a narrowed handle, but not a statement or an unrelated method of that name', () => {
+  const { file, checker } = typedSource(`
+    declare module 'bun:sqlite' {
+      class Statement { run(): void; all(): unknown[] }
+      class Database { exec(sql: string): void; run(sql: string): void; query(sql: string): Statement; }
+    }
+    type Only<T, K extends keyof T> = { [P in K]: T[P] };
+    type Connection = import('bun:sqlite').Database;
+    declare const full: Connection, execOnly: Only<Connection, 'exec'>, runOnly: Only<Connection, 'run'>, queryOnly: Only<Connection, 'query'>;
+    full.query(text).all(); queryOnly.query(text); execOnly.exec(text);
+    runOnly.run(text); full['run'](text);
+    declare const held: import('bun:sqlite').Statement, router: { query(name: string): string; run(name: string): void };
+    held.run(); router.query(text); router.run(text);
+  `);
+  expect(boundarySites(file, checker).map(site => site.kind)).toEqual(['query', 'query', 'exec', 'exec', 'exec']);
+});
+
+it('excuses only the configuration literal in the template file', () => {
+  const file = source('export const WRANGLER_TEMPLATE = `FROM a WHERE b`; export const other = `FROM a WHERE b`; db.exec(text);');
+  expect(boundarySites(file, undefined, configurationLiteral('wrangler-template.ts', file)).map(site => site.kind)).toEqual(['sql', 'exec']);
+  expect(configurationLiteral('cloudflare.ts', file)).toBeUndefined();
 });
 
 it('counts direct store calls inside db but not SQL text, and leaves allowed and frozen files alone', () => {
@@ -56,7 +88,7 @@ it('counts a call compiling a Bound outside db under a known name or by its sign
 });
 
 it('keeps change-count reads to the store adapters', () => {
-  expect(changeCountViolations(changeCountInventory(ROOT))).toEqual([]);
+  expect(changeCountViolations(changeCountInventory(SERVER))).toEqual([]);
 });
 
 it('catches the ordinary spellings of a change-count read, and leaves unrelated changes and written results alone', () => {
@@ -124,7 +156,7 @@ it('reads a statement or a composed fragment as SQL, and a keyword in prose or c
   for (const text of words) expect(boundarySites(source(`const a = ${JSON.stringify(text)};`)), text).toEqual([]);
 });
 
-it('recognizes store aliases by their type and permits unrelated batch and exec methods', () => {
+it('recognizes store aliases by their type and permits unrelated batch, exec and prepare methods', () => {
   const text = `
     interface Store { prepare(sql: string): unknown; batch(items: unknown[]): void; }
     declare const connection: Store;
@@ -134,9 +166,14 @@ it('recognizes store aliases by their type and permits unrelated batch and exec 
     pattern.exec('ordinary text');
     declare const unrelated: { batch(): void };
     unrelated.batch();
+    declare const options: { prepare(record: string): string };
+    options.prepare('a record');
+    interface PreparedStatement { run(): void }
+    declare const narrowed: { prepare(sql: string): PreparedStatement };
+    narrowed.prepare(text);
   `;
   const { file, checker } = typedSource(text);
-  expect(boundarySites(file, checker).map(site => site.kind)).toEqual(['batch']);
+  expect(boundarySites(file, checker).map(site => site.kind)).toEqual(['batch', 'prepare']);
 });
 
 it('refuses SQL supplied by a bind-time composition callback', () => {

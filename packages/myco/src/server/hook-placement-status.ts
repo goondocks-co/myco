@@ -1,5 +1,4 @@
-import { Database } from 'bun:sqlite';
-import { sqliteRelationalStore, configureSqliteLibrary, type NativeSqlite } from '@goondocks/myco-server/native';
+import { withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
 import type { RelationalStore } from '@goondocks/myco-server/contract';
 import { CONTEXT_PLACEMENT_STATUS_DAYS, deliveriesNotPlaced, type DeliveriesNotPlaced } from '@goondocks/myco-server/deployment';
 import { LocalVolume } from './local-volume.js';
@@ -11,12 +10,7 @@ import { d1OperatorStore } from './d1-operator-store.js';
 
 /** Read under shared volume ownership, including while the native Deployment serves. */
 export async function withLocalDiagnosticStore<T>(paths:LocalDeploymentPaths,read:(db:RelationalStore)=>Promise<T>,native?:NativeSqlite):Promise<T>{
-  return new LocalVolume(paths).reading(async () => {
-    configureSqliteLibrary(native);
-    const sqlite = new Database(paths.databasePath, { readonly: true });
-    try { return await read(sqliteRelationalStore(sqlite)); }
-    finally { sqlite.close(); }
-  });
+  return new LocalVolume(paths).reading(() => withNativeStore(paths.databasePath, { mode: 'read', native }, read));
 }
 
 /** Read the hosted Deployment through its recorded database and the operator's existing login. */

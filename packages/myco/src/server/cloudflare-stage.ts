@@ -18,14 +18,13 @@ import nodeFs from 'node:fs';
 const { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } = nodeFs;
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { migrationFileName, renderMigrationFile, renderMigrationFiles, SCHEMA_STEPS } from '@goondocks/myco-server/hosted';
+import { claimedSql, renderMigrationFiles } from '@goondocks/myco-server/hosted';
 import { BUNDLED_SERVER_UI } from '../server-ui-assets.generated.js';
 import { BUNDLED_WORKER } from '../worker-bundle.generated.js';
 import { renderDeployConfig } from './deploy-config.js';
 import { deploymentRecordPath, type DeploymentRecord } from './cloudflare.js';
 import { withCloudflareOperation } from './cloudflare-operation.js';
 import { WRANGLER_TEMPLATE } from './wrangler-template.js';
-import { cloudflareClaimAssertion } from './cloudflare-maintenance.js';
 import type { CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export const DEPLOY_CONFIG_NAME = 'wrangler.deploy.toml';
@@ -96,9 +95,8 @@ export function stageCloudflareClaimedMigrations(record: DeploymentRecord, recei
     try {
       const migrations = path.join(temporary, 'migrations');
       mkdirSync(migrations, { mode: 0o700 });
-      const assertion = cloudflareClaimAssertion(receipt.owner);
-      for (const step of SCHEMA_STEPS.filter(step => step.version > receipt.start && step.version <= receipt.target)) {
-        writeFileSync(path.join(migrations, migrationFileName(step)), `${assertion};\n${renderMigrationFile(step)}`, { mode: 0o600 });
+      for (const { name, sql } of renderMigrationFiles({ after: receipt.start, through: receipt.target })) {
+        writeFileSync(path.join(migrations, name), claimedSql(receipt.owner, sql), { mode: 0o600 });
       }
       writeFileSync(path.join(temporary, configFile), JSON.stringify({
         account_id: record.accountId,

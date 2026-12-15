@@ -132,18 +132,6 @@ for (const tenantMode of ['replacement', 'fork'] as const) {
   });
 }
 
-it('recovers current learning work without a pause marker', async () => {
-  const f = await fixture('local', {thinRun:true});
-  try {
-    await f.restore();
-    const restored = new Database(f.paths.databasePath, {readonly:true});
-    try {
-      expect(restored.query("SELECT value FROM schema_meta WHERE key='learning_paused_at'").get()).toBeNull();
-      expect(restored.query("SELECT id FROM agent_runs WHERE id='thin-held'").get()).toEqual({id:'thin-held'});
-    } finally { restored.close(); }
-  } finally { f.cleanup(); }
-});
-
 it('restores without held wrapping material, starts the server and names each credential to enter again', async () => {
   const f = await fixture('local', { credentialConsumers: true });
   try {

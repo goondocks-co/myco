@@ -1,5 +1,4 @@
-import { Database } from 'bun:sqlite';
-import { sqliteRelationalStore, configureSqliteLibrary, type NativeSqlite } from '@goondocks/myco-server/native';
+import { withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
 import { readBudgetStatus } from '@goondocks/myco-server/deployment';
 import { budgetStatusLine, type BudgetStatus } from '@goondocks/myco-shared/budget-status';
 import { LocalVolume } from './local-volume.js';
@@ -9,12 +8,7 @@ import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { d1OperatorStore } from './d1-operator-store.js';
 
 export async function localBudgetStatus(paths: LocalDeploymentPaths,native?:NativeSqlite):Promise<BudgetStatus> {
-  return new LocalVolume(paths).reading(async()=>{
-    configureSqliteLibrary(native);
-    const sqlite=new Database(paths.databasePath,{readonly:true});
-    try { return await readBudgetStatus(sqliteRelationalStore(sqlite),Date.now()); }
-    finally {sqlite.close();}
-  });
+  return new LocalVolume(paths).reading(()=>withNativeStore(paths.databasePath,{mode:'read',native},db=>readBudgetStatus(db,Date.now())));
 }
 export async function cloudflareBudgetStatus(options:LifecycleOptions & {fetch?:CloudflareFetch}):Promise<BudgetStatus> {
   const record=readDeploymentRecord(options.mycoHome);

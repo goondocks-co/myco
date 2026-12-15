@@ -180,6 +180,11 @@ async function open(key: CryptoKey, row: SecretRow): Promise<string> {
   return checked.value;
 }
 
+/** Refuses a recovered copy whose sealed credentials the supplied key cannot open. */
+export async function assertStoredCredentialsOpen(db: RelationalStore, wrappingKey: SecretWrappingKey): Promise<void> {
+  if ((await deploymentSecretStore(db, wrappingKey).list()).some(secret => !secret.readable)) throw new Error('recovery wrapping key cannot open all stored credentials');
+}
+
 /** The store, over a relational store and the deployment's wrapping key. */
 export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWrappingKey): SecretStore {
   // The imported key is cached for the lifetime of this store rather than per call:

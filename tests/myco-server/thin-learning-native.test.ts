@@ -1,20 +1,11 @@
 import { expect, it, spyOn } from 'bun:test';
-import { withDocumentStores } from './helpers/document-stores.js';
-import { V104_STATEMENTS } from '@myco-server-worker/db/schema-v104.js';
-import { THIN_LEARNING_ADMISSION_SQL, admitThinLearningRemoval } from '@myco-server-worker/db/thin-learning-admission.js';
-import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
-import { sqliteEnv } from './helpers/fixtures.js';
+import { THIN_LEARNING_ADMISSION_SQL } from '@myco-server-worker/db/thin-learning-admission.js';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fingerprintFile } from '@myco/server/recovery-bundle.js';
-import { withRecoveryDatabaseCopy } from '@myco/server/recovery-copy.js';
-import { PRIVATE_RECOVERY_COPY_REQUIRED, withPrivateRecoveryCopy, type PrivateRecoveryCopy } from '@myco-server-worker/platform/bun/private-recovery-copy.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { schemaSqlite } from './helpers/schema-template.js';
-import {SERVER_SCHEMA_VERSION} from '@myco-server-worker/constants.js';
 import { migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
 import { THIN_LEARNING_UPGRADE_REMEDY, THIN_LEARNING_STEPPING_STONE_REQUIRED, THIN_LEARNING_STEPPING_STONE_REMEDY, THIN_LEARNING_RUNS_TABLE_SQL, thinLearningUpgradeAdmission } from '@myco-server-worker/db/thin-learning-admission.js';
 

@@ -1,8 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { Database } from 'bun:sqlite';
-import { setupFirstOwner, FIRST_MEMBER_KEY, linkedAdmin } from '@goondocks/myco-server/deployment';
-import { sqliteRelationalStore, configureSqliteLibrary, type NativeSqlite } from '@goondocks/myco-server/native';
-import type { RelationalStore } from '@goondocks/myco-server/contract';
+import { firstOwnerLinked, setupFirstOwner } from '@goondocks/myco-server/deployment';
+import { withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
 import { LocalVolume } from './local-volume.js';
 import { assertRecordServable, LOCAL_SECRET_NAMES, readLocalRecord, readLocalSecrets, type LocalDeploymentPaths } from './local.js';
 
@@ -22,48 +20,15 @@ export async function setupLocalOwner(paths: LocalDeploymentPaths, native: Nativ
     if (LOCAL_SECRET_NAMES.some((name) => !secrets[name])) {
       throw new Error('configure native sign-in with `myco server github-app --target local` before owner setup');
     }
-    configureSqliteLibrary(native);
-    const sqlite = new Database(paths.databasePath, { readwrite: true, create: false });
-    try {
-      sqlite.exec('PRAGMA foreign_keys = ON');
-      sqlite.exec('BEGIN IMMEDIATE');
-      try {
-        const db = sqliteRelationalStore(sqlite);
-        const link = await setupFirstOwner(db, Date.now(), 'native schema must match this binary before owner setup');
-        sqlite.exec('COMMIT');
-        return { memberId: link.memberId, url: `${origin}/link#${link.key}`, expiresAt: link.expiresAt };
-      } catch (error) {
-        sqlite.exec('ROLLBACK');
-        throw error;
-      }
-    } finally { sqlite.close(); }
+    const link = await withNativeStore(paths.databasePath, { mode: 'transaction', native },
+      db => setupFirstOwner(db, Date.now(), 'native schema must match this binary before owner setup'));
+    return { memberId: link.memberId, url: `${origin}/link#${link.key}`, expiresAt: link.expiresAt };
   });
-}
-
-export type OwnerState = 'none' | 'pending-link' | 'linked';
-
-/** The same live linked-admin predicate that ends the server's bootstrap. */
-export async function ownerLinked(db: RelationalStore): Promise<boolean> {
-  return await db.prepare(`SELECT 1 AS linked FROM members la WHERE ${linkedAdmin('la')} LIMIT 1`).first() !== null;
-}
-
-/** Read the first-owner receipt and live administrator state from an already-open volume. */
-export function localOwnerState(sqlite: Database): OwnerState {
-  if (sqlite.query(`SELECT 1 FROM members la WHERE ${linkedAdmin('la')} LIMIT 1`).get() !== null) return 'linked';
-  const pending = sqlite.query(`SELECT 1 FROM members m
-    WHERE m.id = (SELECT value FROM schema_meta WHERE key = ?)
-      AND m.role = 'admin' AND m.github_id IS NULL AND m.revoked_at IS NULL`).get(FIRST_MEMBER_KEY);
-  return pending === null ? 'none' : 'pending-link';
 }
 
 /** Shared read ownership coexists with the serving process and refuses volume replacement. */
 export async function localOwnerLinked(paths: LocalDeploymentPaths, native?: NativeSqlite): Promise<boolean> {
-  return new LocalVolume(paths).reading(async () => {
-    configureSqliteLibrary(native);
-    const sqlite = new Database(paths.databasePath, { readonly: true });
-    try { return await ownerLinked(sqliteRelationalStore(sqlite)); }
-    finally { sqlite.close(); }
-  });
+  return new LocalVolume(paths).reading(() => withNativeStore(paths.databasePath, { mode: 'read', native }, firstOwnerLinked));
 }
 
 export const OWNER_LINK_POLL_MS = 5_000;
@@ -89,12 +54,4 @@ export async function waitForOwnerLink(expiresAt: number, deps: OwnerLinkWaitDep
     if (deps.sleep !== undefined) await deps.sleep(ms);
     else await delay(ms, undefined, { signal: deps.signal });
   }
-}
-
-/** The latest unspent first-owner link's expiry, without exposing its bearer key. */
-export function localOwnerLinkExpiry(sqlite: Database): number | undefined {
-  const row = sqlite.query(`SELECT MAX(expires_at) AS expiresAt FROM identity_link_authorities
-    WHERE member_id = (SELECT value FROM schema_meta WHERE key = ?)
-      AND used_at IS NULL AND revoked_at IS NULL`).get(FIRST_MEMBER_KEY) as { expiresAt: number | null };
-  return row.expiresAt ?? undefined;
 }

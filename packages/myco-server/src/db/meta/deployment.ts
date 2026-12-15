@@ -6,6 +6,10 @@ const stampedVersion = read<[], { value: string }>({ name: 'meta.schemaVersion',
 const deploymentId = read<[], { value: string }>({ name: 'meta.deploymentId', sql: `SELECT value FROM schema_meta WHERE key='deployment_id'` });
 const readable = read<[], { readable: number }>({ name: 'meta.readProbe', sql: 'SELECT 1 AS readable' });
 
+/** The schema stamp and the names of a hosted database's own tables, for the provider path, which runs text. */
+export const HOSTED_STAMP_SQL = "SELECT value FROM schema_meta WHERE key = 'version'";
+export const HOSTED_TABLES_SQL = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name != 'd1_migrations'";
+
 /** The schema version the bound database carries, or null when it carries none. */
 export async function storedSchemaVersion(db: RelationalStore): Promise<number | null> {
   const [[row]] = await readSet(db, stampedVersion.bind());

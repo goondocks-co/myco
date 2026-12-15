@@ -10,14 +10,13 @@
  * schema: a link sign-in cannot confirm is a link nobody can use.
  */
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
-import { setupFirstOwner } from '@goondocks/myco-server/deployment';
+import { firstOwnerLinked, setupFirstOwner } from '@goondocks/myco-server/deployment';
 import { assertWranglerReady, ensureCommandDir, peekCommandDir, operatorLogin, missingDeploymentRecordMessage, readDeploymentRecord, type CloudflareFetch, type OperatorLogin } from './cloudflare.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { d1OperatorStore } from './d1-operator-store.js';
 import { signInConfigured } from './github-app.js';
 import { peekDeploymentRecord } from './cloudflare.js';
-import { ownerLinked } from './local-owner.js';
 
 /** Read the linked administrator through the operator store without migrating the local layout. */
 export async function cloudflareOwnerLinked(options: CloudflareOwnerOptions): Promise<boolean> {
@@ -26,7 +25,7 @@ export async function cloudflareOwnerLinked(options: CloudflareOwnerOptions): Pr
   const configDir = peekCommandDir(options.mycoHome);
   const runner = options.login ? options.runner : await assertWranglerReady({ runner: options.runner, cwd: configDir, mycoHome: options.mycoHome });
   const login = options.login ?? operatorLogin({ ...options, runner, configDir });
-  return ownerLinked(d1OperatorStore({ accountId: record.accountId, databaseId: record.databaseId, login, fetch: options.fetch, report: options.report }));
+  return firstOwnerLinked(d1OperatorStore({ accountId: record.accountId, databaseId: record.databaseId, login, fetch: options.fetch, report: options.report }));
 }
 
 export const CLOUDFLARE_SCHEMA_MISMATCH = `the Deployment must run this binary's schema (${SERVER_SCHEMA_VERSION}) before owner setup; run \`myco server update --target cloudflare\``;
