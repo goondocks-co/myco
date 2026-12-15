@@ -3,8 +3,8 @@ import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { importTableDump } from '@myco/server/sql-dump.js';
-import { buildSnapshotDatabase } from '@myco/server/recovery-snapshot.js';
+import { importExportedTables } from '@myco-server-worker/platform/bun/snapshot.js';
+import { buildSnapshotDatabase, exportText } from '@myco/server/recovery-snapshot.js';
 import { SCHEMA_QUERY, schemaObjects } from '@myco/server/recovery-schema.js';
 
 function work() {
@@ -22,7 +22,7 @@ function work() {
     const file = path.join(root, `dump-${Math.random().toString(36).slice(2)}.sql`);
     fs.writeFileSync(file, sql);
     const db = new Database(path.join(root, `built-${Math.random().toString(36).slice(2)}.sqlite`), { create: true });
-    try { await importTableDump(db, file); return db; } catch (error) { db.close(); throw error; }
+    try { await importExportedTables(db, exportText(file)); return db; } catch (error) { db.close(); throw error; }
   };
   return { root, outside, marker, importInto, cleanup: () => { fs.rmSync(root, { recursive: true, force: true }); } };
 }

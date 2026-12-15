@@ -24,4 +24,6 @@ export {
 export { NEXT_SESSION_PACKS } from '../db/schema-vNEXT-session-packs.js';
 export { describeRecoveryCredentials, type RecoveryCredential } from '../db/settings/recovery-credentials.js';
 export { endStatements, feedStatements, identifierAt, isSelectStatement, newStatementScan, significantStatement } from '../db/sql-statements.js';
-export { writeSnapshotImport } from '../platform/bun/snapshot.js';
+export {
+  buildRecoverySnapshot, openRecoverySnapshot, preparedObjects, writeSnapshotImport, type RecoverySnapshotFile,
+} from '../platform/bun/snapshot.js';

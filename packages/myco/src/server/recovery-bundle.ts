@@ -1,24 +1,18 @@
 import {
-  eventPayloadFieldSql, isArchivedEventMetadata, REGISTERED_BLOB_OBJECTS, blobReferenceColumn, kindFilter, referenceLabel,
-  verifyBundleArtifact, BACKUP_KEY_PREFIX, RECOVERY_OBJECT_INVENTORY, matchesInventoryObject, objectEligibilitySql, recoveryObjectColumns,
-  recoveryObjectFromRow, classifyRecoveryAbsence, recordMissingRecoveryObject, recoveryOmissions, reportRecoveryOmission,
-  type InventoryObject, type RecoveryObjectInventory, type RecoveryOmission,
+  BACKUP_KEY_PREFIX, classifyRecoveryAbsence, matchesInventoryObject, openRecoverySnapshot, preparedObjects, recordMissingRecoveryObject,
+  recoveryOmissions, reportRecoveryOmission, type InventoryObject, type RecoveryOmission, type RecoverySnapshotFile,
 } from '@goondocks/myco-server/recovery';
-import { BACKUP_COPY_STOPPED_NOTICE, RETIRED_BACKUP_TABLES, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
+import { BACKUP_COPY_STOPPED_NOTICE, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { Database } from 'bun:sqlite';
-import { diskBlobStore, sweepPartialObjects, sqliteRelationalStore } from '@goondocks/myco-server/native';
-import { SERVER_SCHEMA_VERSION, BLOB_KEY_GRAMMAR, RECOVERY_CREDENTIAL_NAMES, recordedFleet, type BlobStore } from '@goondocks/myco-server/contract';
+import { diskBlobStore, sweepPartialObjects } from '@goondocks/myco-server/native';
+import { BLOB_KEY_GRAMMAR, RECOVERY_CREDENTIAL_NAMES, recordedFleet } from '@goondocks/myco-server/contract';
 import { atomicWriteFileSync, syncDirectoryForDurability as syncDirectory } from '@myco/utils/atomic-write.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { RECOVERY_OBJECT_COPY_CONCURRENCY, refusedAccountCode, transientReadFailure } from './object-read.js';
 import { fingerprintSchema, recoveryOmissionSchema, STAGING_FORMAT } from './recovery-contract.js';
-import { quoteIdentifier } from './recovery-schema.js';
-import { recoveryBundleInventory } from './recovery-bundle-inventory.js';
-import { reportRecoveryPackClosure } from './recovery-pack-closure.js';
 
 const MANIFEST_FILE = 'recovery.json';
 const DATABASE_FILE = 'myco.sqlite';
@@ -85,84 +79,17 @@ export function credentialsReport(recorded: readonly string[]): string {
   return needed.length === 0 ? line : `${line}. Recovery also needs: ${needed.join(', ')}`;
 }
 
-/** Stream the same object rows that the hosted export reader inventories. */
-function* snapshotObjects(db: Database, entry: RecoveryObjectInventory): Generator<InventoryObject> {
-  const present = new Set(db.query<{ name: string }, [string]>('SELECT name FROM pragma_table_info(?)')
-    .all(entry.table).map(column => column.name));
-  if (present.size === 0 && snapshotSchemaVersion(db) < entry.sinceSchema) return;
-  const { required, optional } = recoveryObjectColumns(entry);
-  if (required.some(column => !present.has(column))) throw new Error(`recovery database is missing object columns in ${entry.table}`);
-  const columns = [...required, ...optional.filter(column => present.has(column))];
-  const predicate = objectEligibilitySql(entry);
-  const where = predicate === '' ? '' : ` WHERE ${predicate}`;
-  const order = entry.disposition === 'registered' ? `${entry.project}, ${entry.key}` : entry.key;
-  const statement = db.prepare<Record<string, unknown>, []>(
-    `SELECT ${columns.map(quoteIdentifier).join(', ')} FROM ${quoteIdentifier(entry.table)}${where} ORDER BY ${order}`);
-  try {
-    for (const row of statement.iterate()) {
-      const object = recoveryObjectFromRow(entry, column => row[column] ?? null);
-      if (object !== null) yield object;
-    }
-  } finally { statement.finalize(); }
-}
-
-function* registeredObjects(db: Database): Generator<RecoveryBlob & { source: string }> {
-  for (const entry of RECOVERY_OBJECT_INVENTORY) {
-    if (entry.disposition !== 'registered') continue;
-    for (const object of snapshotObjects(db, entry)) {
-      const { key, source, bytes, sha256 } = object;
-      if (bytes === null || sha256 === null) throw new Error(`recovery blob lacks a fingerprint: ${key}`);
-      yield { key, source, bytes, sha256 };
-    }
-  }
-}
-
-function directObjects(db: Database): InventoryObject[] {
-  return RECOVERY_OBJECT_INVENTORY.flatMap(entry => entry.disposition === 'carry' ? [...snapshotObjects(db, entry)] : []);
-}
-
-/** Every copied bundle must resolve each logical locator before a recovery artifact is complete. */
-export async function verifyCopiedBundleEntries(db: Database, store: BlobStore): Promise<void> {
-  if (db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='archive_bundles'").get() === null) return;
-  const physicalToArtifact = new Map([...registeredObjects(db)].map(row => [row.source,row.key]));
-  const blobs: BlobStore = {
-    head: key => physicalToArtifact.has(key) ? store.head(physicalToArtifact.get(key)!) : Promise.resolve(null),
-    get: (key,options) => physicalToArtifact.has(key) ? store.get(physicalToArtifact.get(key)!,options) : Promise.resolve(null),
-    put: () => { throw new Error('recovery verification cannot publish objects'); },
-    delete: () => { throw new Error('recovery verification cannot delete objects'); },
-    list: () => { throw new Error('recovery verification cannot list objects'); },
-  };
-  const relational = sqliteRelationalStore(db);
-  const inventory = recoveryBundleInventory(db);
-  try {
-    const statement = db.prepare<Record<string,unknown>, []>('SELECT * FROM archive_bundles ORDER BY id');
-    try {
-      for (const row of statement.iterate()) {
-        const project = row.project_id as string;
-        const id = row.id as number;
-        const proofs = db.query<Record<string,unknown>, [string,string,string]>(`SELECT * FROM registered_content_proofs
-          WHERE project_id=? AND (key=? OR key=?)`).all(project,row.archive_key as string,row.receipt_key as string);
-        const locators = inventory.forBundle(project,id);
-        if (locators.length > Number(row.entry_count)) throw new Error('content_bundle_entry_invalid');
-        await verifyBundleArtifact({db:relational,blobs},row as Parameters<typeof verifyBundleArtifact>[1],proofs,locators);
-      }
-    } finally { statement.finalize(); }
-  } finally { inventory.close(); }
-}
-
 /** The objects the snapshot needs, including the fingerprint facts each owning row records. */
 export function snapshotObjectFacts(file: string, report?: (line: string) => void): Map<string, Pick<InventoryObject, 'bytes' | 'sha256'>> {
-  const db = openSnapshot(file, report);
+  const snapshot = openRecoverySnapshot(file, report);
   try {
     const facts = new Map<string, Pick<InventoryObject, 'bytes' | 'sha256'>>();
-    for (const entry of RECOVERY_OBJECT_INVENTORY) {
-      for (const object of snapshotObjects(db, entry)) {
-        if (facts.has(object.key)) throw new Error(`recovery database has a duplicate object key: ${object.key}`);
-        facts.set(object.key, { bytes: object.bytes, sha256: object.sha256 });
-      }
+    for (const object of [...snapshot.registeredObjects(), ...snapshot.directObjects()]) {
+      if (facts.has(object.key)) throw new Error(`recovery database has a duplicate object key: ${object.key}`);
+      facts.set(object.key, { bytes: object.bytes, sha256: object.sha256 });
     }
     return facts;
-  } finally { db.close(); }
+  } finally { snapshot.close(); }
 }
 
 export class MissingRecoverySourceObject extends Error {}
@@ -280,147 +207,6 @@ function readManifest(root: string): RecoveryManifest | null {
 export function recoveryDatabaseHeld(destination: string): boolean {
   const status = readManifest(path.resolve(destination))?.status;
   return status === 'content' || status === 'complete';
-}
-
-/** Conservative snapshot acceptance boundary at the edge of the JSON safe-integer range. */
-const SAFE_INTEGER_LIMIT = 9_007_199_254_740_992;
-
-/**
- * Refuses a snapshot holding a number outside the contract Myco writes: an integer at or beyond the boundary in any
- * column, or a REAL in a column the snapshot's own schema declares with INTEGER affinity. Comparisons and counts run
- * inside SQLite, over schema-derived columns, without an absolute value.
- */
-function refuseUnsafeNumbers(db: Database): void {
-  const rows = <Row>(sql: string, parameter?: string): Row[] => {
-    const statement = db.prepare(sql);
-    try { return (parameter === undefined ? statement.all() : statement.all(parameter)) as Row[]; } finally { statement.finalize(); }
-  };
-  const tables = rows<{ name: string }>(
-    "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_stat*' ORDER BY name",
-  );
-  const findings: string[] = [];
-  for (const { name } of tables) {
-    const columns = rows<{ name: string; type: string }>('SELECT name, type FROM pragma_table_info(?)', name);
-    if (columns.length === 0) continue;
-    const counts = columns.map(({ name: column, type }) => {
-      const held = quoteIdentifier(column);
-      const unsafeInteger = `typeof(${held}) = 'integer' AND (${held} >= ${SAFE_INTEGER_LIMIT} OR ${held} <= -${SAFE_INTEGER_LIMIT})`;
-      const storedReal = /INT/i.test(type) ? ` OR typeof(${held}) = 'real'` : '';
-      return `COALESCE(SUM(CASE WHEN (${unsafeInteger})${storedReal} THEN 1 ELSE 0 END), 0) AS ${held}`;
-    });
-    const row = rows<Record<string, number>>(`SELECT ${counts.join(', ')} FROM ${quoteIdentifier(name)}`)[0]!;
-    for (const { name: column } of columns) {
-      const affected = row[column] ?? 0;
-      if (affected > 0) findings.push(`${name}.${column} (${affected} row${affected === 1 ? '' : 's'})`);
-    }
-  }
-  if (findings.length > 0) {
-    throw new Error(`recovery snapshot holds numbers Myco does not write and a provider export cannot carry: ${findings.join(', ')}`
-      + '. Investigate and correct these values at their source deliberately; capturing the snapshot again leaves them unchanged.');
-  }
-}
-
-function snapshotReferences(schemaVersion: number) {
-  const references = REGISTERED_BLOB_OBJECTS.blobHolders.map(ref=>({table:ref.table,sinceSchema:ref.sinceSchema,
-      column:blobReferenceColumn(ref,'r'),scope:kindFilter(ref),label:referenceLabel(ref),onMissing:ref.onMissing}));
-  if(schemaVersion<117)for(const field of ['blob','outputBlob'])references.push({
-      table:'events',sinceSchema:75,column:eventPayloadFieldSql(field,'r.'),
-      scope:" AND kind IN ('prompt','response','tool.use','tool.failure')",label:`events.payload.${field}`,onMissing:'report',
-    });
-  return references;
-}
-
-function openSnapshot(file: string, report?: (line: string) => void): Database {
-  const db = new Database(file, { readonly: true, create: false });
-  try {
-    const integrity = db.query<{ integrity_check: string }, []>('PRAGMA integrity_check').all();
-    if (integrity.length !== 1 || integrity[0]?.integrity_check !== 'ok') throw new Error('recovery database failed its integrity check');
-    if (db.query('PRAGMA foreign_key_check').get() !== null) throw new Error('recovery database has broken foreign keys');
-    refuseUnsafeNumbers(db);
-    const schemaVersion = snapshotSchemaVersion(db);
-    const references = snapshotReferences(schemaVersion);
-    for (const ref of references) {
-      if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(ref.table) === null) {
-        if (schemaVersion >= ref.sinceSchema) throw new Error(`recovery database is missing reference table ${ref.table}`);
-        continue;
-      }
-      if (ref.onMissing === 'report') continue;
-      if (db.query(`SELECT 1 FROM ${ref.table} r WHERE ${ref.column} IS NOT NULL${ref.scope}
-        AND NOT EXISTS (SELECT 1 FROM blobs b WHERE b.project_id = r.project_id AND b.key = ${ref.column}) LIMIT 1`).get() !== null) {
-        throw new Error(`recovery database is missing a blob referenced by ${ref.label}`);
-      }
-    }
-    if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'archive_bundles'").get() !== null) {
-      if (db.query(`SELECT 1 FROM registered_content_proofs p LEFT JOIN blobs b
-          ON b.project_id = p.project_id AND b.key = p.key
-        WHERE b.key IS NULL OR b.generation IS NOT p.generation
-          OR b.key IS NOT p.digest OR b.size IS NOT p.size OR p.durable <> 1 LIMIT 1`).get() !== null) {
-        throw new Error('recovery database has a content proof inconsistent with its registered object');
-      }
-      if (db.query(`SELECT 1 FROM archive_bundles a WHERE a.version <> 1 OR a.digest IS NOT a.archive_key
-        OR a.entry_count < 1 OR a.size < 1
-        OR NOT EXISTS (SELECT 1 FROM events e WHERE e.project_id=a.project_id AND e.event_id=a.event_id
-          AND e.session_id=a.session_id AND e.token_id=a.token_id AND e.envelope_hash=a.envelope_hash)
-        OR NOT EXISTS (SELECT 1 FROM registered_content_proofs p
-          WHERE p.project_id=a.project_id AND p.key=a.archive_key AND p.source_kind='bundle'
-            AND p.source_id=a.archive_key AND p.event_id=a.event_id AND p.envelope_hash=a.envelope_hash
-            AND p.session_id=a.session_id AND p.digest=a.archive_key AND p.size=a.size AND p.durable=1)
-        OR NOT EXISTS (SELECT 1 FROM registered_content_proofs p
-          WHERE p.project_id=a.project_id AND p.key=a.receipt_key AND p.source_kind='receipt'
-            AND p.source_id='bundle:' || a.archive_key AND p.event_id=a.event_id
-            AND p.envelope_hash=a.envelope_hash AND p.session_id=a.session_id
-            AND p.digest=a.receipt_key AND p.durable=1) LIMIT 1`).get() !== null) {
-        throw new Error('recovery database has an archive bundle without verified body and receipt');
-      }
-      const archivedEvents = db.prepare<{ payload: string; invalid_locator: number | null }, []>(`
-        SELECT e.payload, (a.id IS NULL
-          OR a.session_id IS NOT e.session_id OR a.token_id IS NOT e.token_id
-          OR e.bundle_entry < 0 OR e.bundle_entry >= a.entry_count) AS invalid_locator
-        FROM events e LEFT JOIN archive_bundles a ON a.project_id=e.project_id AND a.id=e.bundle_id
-        WHERE e.payload_format='archived'`);
-      try {
-        for (const event of archivedEvents.iterate()) {
-          if (event.invalid_locator) throw new Error('recovery database has an archived event without its source bundle');
-          if (!isArchivedEventMetadata(event.payload)) throw new Error('recovery database has invalid archived event metadata');
-        }
-      } finally { archivedEvents.finalize(); }
-      if (db.query(`SELECT 1 FROM raw_archive_refs r WHERE r.disposition = 'archived'
-        AND (r.archive_key IS NULL OR r.receipt_key IS NULL OR r.digest IS NOT r.archive_key
-          OR NOT EXISTS (SELECT 1 FROM registered_content_proofs p WHERE p.project_id=r.project_id
-            AND p.key=r.archive_key AND p.source_kind=r.source_kind AND p.source_id=r.source_id
-            AND p.session_id=r.session_id AND p.digest=r.archive_key AND p.size=r.size AND p.durable=1)
-          OR NOT EXISTS (SELECT 1 FROM registered_content_proofs p WHERE p.project_id=r.project_id
-            AND p.key=r.receipt_key AND p.source_kind='receipt'
-            AND p.source_id=r.source_kind || ':' || r.source_id AND p.session_id=r.session_id
-            AND p.digest=r.receipt_key AND p.durable=1)) LIMIT 1`).get() !== null) {
-        throw new Error('recovery database has a raw archive without verified body and receipt');
-      }
-
-    }
-    if (report !== undefined) reportRecoveryPackClosure(db, schemaVersion, report);
-    return db;
-  } catch (error) { db.close(); throw error; }
-}
-
-function snapshotSchemaVersion(db: Database): number {
-  return Number(db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'version'").get()?.value);
-}
-
-function snapshotFacts(db: Database) {
-  const deploymentId = db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'deployment_id'").get()?.value;
-  const schemaVersion = snapshotSchemaVersion(db);
-  if (!deploymentId || !Number.isSafeInteger(schemaVersion) || schemaVersion < 1 || schemaVersion > SERVER_SCHEMA_VERSION) {
-    throw new Error('recovery database has no supported Deployment identity and schema');
-  }
-  const counts = db.query<{ blobCount: number; blobBytes: number }, []>('SELECT COUNT(*) AS blobCount, COALESCE(SUM(size), 0) AS blobBytes FROM blobs').get()!;
-  const danglingEventBlobs = snapshotReferences(schemaVersion).flatMap(ref => {
-    if (ref.onMissing !== 'report' || db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(ref.table) === null) return [];
-    return db.query<{ kind: string; count: number }, []>(`SELECT r.kind,COUNT(*) count FROM ${ref.table} r
-      WHERE ${ref.column} IS NOT NULL${ref.scope}
-        AND NOT EXISTS (SELECT 1 FROM blobs b WHERE b.project_id=r.project_id AND b.key=${ref.column}) GROUP BY r.kind ORDER BY r.kind`).all()
-      .map(row => ({ table: ref.table, column: ref.label, ...row }));
-  });
-  return { deploymentId, schemaVersion, ...counts, ...(danglingEventBlobs.length === 0 ? {} : { danglingEventBlobs }) };
 }
 
 function assertOwnedDirectory(root: string): void {
@@ -715,13 +501,12 @@ function assertBoundIdentity(bound: RecoveryHoldBound, reading: RecoveryHoldRead
  * holds for the initial capture, every resume and the completed artifact. A live reading admits the hold before
  * anything is captured; it says nothing about bytes already taken.
  */
-function assertSnapshotHold(db: Database, facts: { deploymentId: string; schemaVersion: number }, held: { token: string; bound: RecoveryHoldBound } | null): void {
+function assertSnapshotHold(snapshot: RecoverySnapshotFile, facts: { deploymentId: string; schemaVersion: number }, held: { token: string; bound: RecoveryHoldBound } | null): void {
   if (held === null) return;
   if (facts.deploymentId !== held.bound.source.deploymentId || facts.schemaVersion !== held.bound.source.schemaVersion) {
     throw new Error('this snapshot is not of the Deployment its recovery hold was bound to; capture into a new directory');
   }
-  const row = db.query<{ holder: string | null; released_at: number | null }, [string]>(
-    'SELECT holder, released_at FROM recovery_holds WHERE token = ?').get(held.token) ?? null;
+  const row = snapshot.hold(held.token);
   if (row === null) throw new Error("this snapshot carries no recovery hold of this backup's own token; capture into a new directory");
   if (row.holder !== 'operator') throw new Error("this snapshot's own recovery hold is not an operator hold; capture into a new directory");
   if (row.released_at !== null) throw new Error("this snapshot was taken after its own recovery hold was released; capture into a new directory");
@@ -1021,12 +806,12 @@ async function writeRecoveryBundle(
         }
         throw error;
       }
-      const db = openSnapshot(incoming);
+      const taken = openRecoverySnapshot(incoming);
       let facts;
       try {
-        facts = snapshotFacts(db);
-        assertSnapshotHold(db, facts, held);
-      } finally { db.close(); }
+        facts = taken.facts();
+        assertSnapshotHold(taken, facts, held);
+      } finally { taken.close(); }
       const snapshot = snapshotSchema.parse({ ...captured, ...facts, database: await fingerprintFile(incoming), capturedAt: seed?.snapshot?.capturedAt ?? new Date().toISOString() });
       fs.chmodSync(incoming, OWNER_FILE_MODE);
       syncFile(incoming);
@@ -1042,12 +827,12 @@ async function writeRecoveryBundle(
     const store = diskBlobStore(path.join(root, 'blobs'));
     ensureContentDirectory(workDir);
     ensureContentDirectory(path.join(root, 'blobs'), manifest.status === 'complete');
-    const db = openSnapshot(databasePath, report);
+    const opened = openRecoverySnapshot(databasePath, report);
     try {
-      const facts = snapshotFacts(db);
+      const facts = opened.facts();
       if (facts.deploymentId !== snapshot.deploymentId || facts.schemaVersion !== snapshot.schemaVersion
         || facts.blobCount !== snapshot.blobCount || facts.blobBytes !== snapshot.blobBytes) throw new Error('recovery manifest does not describe its database');
-      assertSnapshotHold(db, facts, held);
+      assertSnapshotHold(opened, facts, held);
       if (facts.danglingEventBlobs !== undefined) {
         manifest = { ...manifest, snapshot: { ...snapshot, danglingEventBlobs: facts.danglingEventBlobs } };
         writeManifest(root, manifest);
@@ -1099,7 +884,7 @@ async function writeRecoveryBundle(
         syncFile(file);
         return { key: blob.key, sha256: blob.sha256 ?? (await fingerprintFile(file)).sha256, bytes: stored.size };
       };
-      const objects = directObjects(db);
+      const objects = opened.directObjects();
       const expected = new Map(objects.map(object => [object.key, object]));
       if (expected.size !== objects.length) throw new Error('recovery object coverage has duplicate catalogued keys');
       const backups = objects.filter(object => object.key.startsWith(BACKUP_KEY_PREFIX));
@@ -1127,9 +912,9 @@ async function writeRecoveryBundle(
         if (!complete) report(BACKUP_COPY_STOPPED_NOTICE);
         throw error;
       });
-      await continuable(copyRecoveryContent(registeredObjects(db), snapshot.blobCount, copyObject,
+      await continuable(copyRecoveryContent(opened.registeredObjects(), snapshot.blobCount, copyObject,
         copyProgress('blob', snapshot.blobCount), progressNow, readConcurrency));
-      await verifyCopiedBundleEntries(db,store);
+      await opened.verifyBundles(store);
       if (manifest.format === 'myco-recovery/2' && receipts !== null) {
         const catalogued = manifest;
         const omissions = new Map(recoveryOmissions(expected, new Set(receipts.keys()), catalogued.uncopiedObjects, complete)
@@ -1164,7 +949,7 @@ async function writeRecoveryBundle(
           ? undefined : [...omissions.values()] };
 
       }
-    } finally { db.close(); }
+    } finally { opened.close(); }
     fs.rmSync(workDir, { recursive: true, force: true });
     await sweepPartialObjects(path.join(root, 'blobs'));
     if (manifest.status !== 'complete') {
@@ -1203,20 +988,8 @@ export async function verifyRecoveryBundle(directory: string, report: (line: str
 /** Copy or resume a verified snapshot through the same owner that captures Deployment artifacts. */
 async function completeRecoverySource(source: string, report: (line: string) => void): Promise<{ manifest: RecoveryManifest; retiredNotice: string | null }> {
   const manifest = await verifyRecoveryBundle(source, report);
-  const database = path.join(source, DATABASE_FILE);
-  const db = openSnapshot(database);
-  try {
-    const releaseStatePresent = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_release_state'").get() !== null;
-    const counts = Object.fromEntries([...RETIRED_BACKUP_TABLES].map(([table, kind]) => {
-      const present = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
-      const held = present !== null && db.query<{ n: number }, []>(`SELECT EXISTS(SELECT 1 FROM "${table}") AS n`).get()!.n !== 0;
-      if (held || !releaseStatePresent) return [table, held ? 1 : 0];
-      const namespaces = [table, ...(kind.namespaces ?? [])];
-      const released = db.query<{ n: number }, string[]>(`SELECT EXISTS(SELECT 1 FROM knowledge_release_state WHERE namespace IN (${namespaces.map(() => '?').join(', ')})) AS n`).get(...namespaces)!.n;
-      return [table, released];
-    }));
-    return { manifest, retiredNotice: retiredBackupNotice(counts) };
-  } finally { db.close(); }
+  const snapshot = openRecoverySnapshot(path.join(source, DATABASE_FILE));
+  try { return { manifest, retiredNotice: retiredBackupNotice(snapshot.retiredTables()) }; } finally { snapshot.close(); }
 }
 
 /** Copy or resume a verified snapshot through the same owner that captures Deployment artifacts. */
@@ -1251,12 +1024,7 @@ export interface RecoveryObjectDestination {
  * copy decides where the destination holds each blob; a row outside the stored grammar refuses.
  */
 export function preparedObjectKeys(file: string): Map<string, { objectKey: string; bytes: number }> {
-  const db = new Database(file, { readonly: true, create: false });
-  try {
-    const keys = new Map<string, { objectKey: string; bytes: number }>();
-    for (const row of registeredObjects(db)) keys.set(row.key, { objectKey: row.source, bytes: row.bytes });
-    return keys;
-  } finally { db.close(); }
+  return new Map(preparedObjects(file).map((row) => [row.key, { objectKey: row.source, bytes: row.bytes }]));
 }
 
 /**
@@ -1315,9 +1083,9 @@ export async function copyRecoveryObjects(
     if (wasAbsent) result.copied++;
     else result.reused++;
   };
-  const db = openSnapshot(path.join(source, DATABASE_FILE));
+  const snapshot = openRecoverySnapshot(path.join(source, DATABASE_FILE));
   try {
-    const registered = [...registeredObjects(db)];
+    const registered = [...snapshot.registeredObjects()];
     const unmatched = registered.filter((row) => objectKeys.get(row.key)?.bytes !== row.bytes).length;
     if (unmatched > 0 || objectKeys.size !== registered.length) {
       throw new Error('prepared recovery database does not register the artifact\'s blobs; no object was written');
@@ -1329,7 +1097,7 @@ export async function copyRecoveryObjects(
     const total = registered.length + (manifest.format === 'myco-recovery/2' ? manifest.backupObjects.length : 0);
     await copyRecoveryContent(transfers(), total, copy, processed => report(`Copying stored object ${processed} of ${total}`),
       options.progressNow ?? (() => performance.now()), copyConcurrency);
-  } finally { db.close(); }
+  } finally { snapshot.close(); }
   if (!sameFingerprint(await fingerprintFile(path.join(source, DATABASE_FILE)), manifest.snapshot!.database)) {
     throw new Error('source recovery database changed during object transfer');
   }

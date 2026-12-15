@@ -42,15 +42,6 @@ export const SERVER: BoundaryProject = { root: join(PACKAGES, 'myco-server/src')
 /** The operator's side of a Deployment: it reaches the server through declared entries and states no SQL of its own. */
 export const OPERATOR: BoundaryProject = { root: join(PACKAGES, 'myco/src/server'), config: join(PACKAGES, 'myco/tsconfig.json') };
 
-/** Operator files that may hold a boundary site: each is code still to move into the server. */
-export const OPERATOR_ALLOWED = new Map<string, string>([
-  ['recovery-bundle.ts', 'To move: checks a captured snapshot'],
-  ['recovery-bundle-inventory.ts', 'To move: locator index over a snapshot'],
-  ['recovery-pack-closure.ts', 'To move: session-pack findings over a snapshot'],
-  ['recovery-snapshot.ts', 'To move: builds a snapshot from an export'],
-  ['sql-dump.ts', 'To move: runs an export one checked statement at a time'],
-]);
-
 /** Provider configuration whose words read as a clause. Only this constant's literal is excused; the rest of its file is gated. */
 export const CONFIGURATION_LITERAL = { file: 'wrangler-template.ts', name: 'WRANGLER_TEMPLATE' } as const;
 
@@ -206,18 +197,16 @@ export function configurationLiteral(key: string, file: ts.SourceFile): ts.Node 
 export function boundaryInventory(project: BoundaryProject): Map<string, BoundarySite[]> {
   const { files, checker } = sourceProgram(project);
   return new Map([...files].map(([key, file]) => {
-    if (project !== OPERATOR) return [key, gatedSites(key, boundarySites(file, checker))];
-    return [key, OPERATOR_ALLOWED.has(key) ? [] : boundarySites(file, checker, configurationLiteral(key, file))];
+    return [key, project === OPERATOR ? boundarySites(file, checker, configurationLiteral(key, file)) : gatedSites(key, boundarySites(file, checker))];
   }));
 }
 
 /** An allowed file that no longer reaches the store has outlived its reason. */
-export function staleStoreAllowances(project: BoundaryProject): string[] {
-  const { files, checker } = sourceProgram(project);
-  const operator = project === OPERATOR;
-  return [...(operator ? OPERATOR_ALLOWED : DB_STORE_ALLOWED).keys()].filter(key => {
+export function staleStoreAllowances(): string[] {
+  const { files, checker } = sourceProgram(SERVER);
+  return [...DB_STORE_ALLOWED.keys()].filter(key => {
     const file = files.get(key);
-    return file === undefined || !boundarySites(file, checker).some(site => operator || STORE_KINDS.has(site.kind));
+    return file === undefined || !boundarySites(file, checker).some(site => STORE_KINDS.has(site.kind));
   });
 }
 

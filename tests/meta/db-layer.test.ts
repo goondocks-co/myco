@@ -18,8 +18,8 @@ it.each([['server', SERVER], ['operator', OPERATOR]])('keeps SQL producers and s
   expect(boundaryViolations(boundaryInventory(project))).toEqual([]);
 });
 
-it.each([['server', SERVER], ['operator', OPERATOR]])('names only %s allowances that still reach the store', (_, project) => {
-  expect(staleStoreAllowances(project)).toEqual([]);
+it('names only allowances that still reach the store', () => {
+  expect(staleStoreAllowances()).toEqual([]);
 });
 
 it('counts every way to load a SQLite driver and every snapshot copy, but not an import of its types', () => {

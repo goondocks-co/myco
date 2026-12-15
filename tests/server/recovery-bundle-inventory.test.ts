@@ -6,8 +6,10 @@ import { Database, type SQLQueryBindings, type Statement } from 'bun:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recoveryBundleInventory, RECOVERY_LOCATOR_PAGE_ROWS } from '@myco/server/recovery-bundle-inventory.js';
-import { verifyCopiedBundleEntries } from '@myco/server/recovery-bundle.js';
+import { verifySnapshotBundles } from '@myco-server-worker/core/snapshot-bundles.js';
+import { bundleLocators, RECOVERY_LOCATOR_PAGE_ROWS } from '@myco-server-worker/db/recovery/snapshot-bundles.js';
+import { nativeDatabaseFile } from '@myco-server-worker/platform/bun/snapshot.js';
+import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { ingestEvent } from '../myco-server/helpers/capture.js';
 import { registeredObjectKeySql } from '@myco-server-worker/db/storage/registered-object-key.js';
 import { sqliteEnv, envelope, uuid } from '../myco-server/helpers/fixtures.js';
@@ -76,7 +78,7 @@ it('operator recovery examines each historical identity once and searches its te
       return (f.sqlite.query(`SELECT ${registeredObjectKeySql('?', '?')} AS key`).get(project!, digest!) as { key: string }).key;
     };
     try {
-      await verifyCopiedBundleEntries(snapshot, { ...f.bucket,
+      await verifySnapshotBundles(nativeDatabaseFile(snapshot), sqliteRelationalStore(snapshot), { ...f.bucket,
         head: key => f.bucket.head(sourceKey(key)), get: (key, options) => f.bucket.get(sourceKey(key), options) });
     } finally { reads.stop(); }
     for (const table of ['events']) {
@@ -108,7 +110,7 @@ it('the recovery inventory refuses dangling locators and releases its temporary 
     f.sqlite.prepare(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
       created_at,received_at,payload_bytes,bundle_id,bundle_entry) VALUES('proj_1',?,'sess_dangling','t','response',
       'cli','{}',?,0,0,2,9999,0)`).run(uuid(1), '0'.repeat(64));
-    expect(() => recoveryBundleInventory(f.sqlite)).toThrow('event_content_reference_invalid');
+    expect(() => bundleLocators(nativeDatabaseFile(f.sqlite))).toThrow('event_content_reference_invalid');
     expect(f.sqlite.query("SELECT name FROM sqlite_temp_master WHERE type='table'").all()).toEqual([]);
   } finally { f.sqlite.close(); }
 });
@@ -127,7 +129,7 @@ it('operator recovery refuses a bundle outside the bounded entry format',async()
       const [project,digest]=key.split('/');
       return (f.sqlite.query(`SELECT ${registeredObjectKeySql('?', '?')} AS key`).get(project!,digest!) as {key:string}).key;
     };
-    await expect(verifyCopiedBundleEntries(f.sqlite,{...f.bucket,head:key=>f.bucket.head(sourceKey(key)),
+    await expect(verifySnapshotBundles(nativeDatabaseFile(f.sqlite),f.db,{...f.bucket,head:key=>f.bucket.head(sourceKey(key)),
       get:(key,options)=>f.bucket.get(sourceKey(key),options)})).rejects.toThrow('event_content_reference_invalid');
     expect(f.sqlite.query("SELECT name FROM sqlite_temp_master WHERE type='table'").all()).toEqual([]);
   } finally {f.sqlite.close();}
