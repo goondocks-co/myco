@@ -5,7 +5,7 @@ import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
 import { DEVICE_TTL_MS } from '@myco-server-worker/auth/device.js';
 import { issueEnrollmentAuthority, listInvitations } from '@myco-server-worker/auth/enrollment.js';
 import { issueIdentityLinkAuthority, previewIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
-import { backupArtifact, createBackup, deploymentId } from '@myco-server-worker/core/backup.js';
+import { backupArtifact, createBackup, deploymentId, previewRestore } from '@myco-server-worker/core/backup.js';
 import { NEXT_TOKEN_KINDS } from '@myco-server-worker/db/schema-vNEXT-token-kinds.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { ENROLLMENT_RETENTION_MS, reclaimFinishedAuthorities } from '@myco-server-worker/db/identity/authority-retention.js';
@@ -89,8 +89,12 @@ describe('exchanges a backup adds to a recovered copy', () => {
           "SELECT machine_id,decision,expires_at FROM device_requests WHERE machine_id<>'approved_machine' ORDER BY machine_id",
           'SELECT * FROM device_decision_audit ORDER BY request_id'].map(sql => r.e.sqlite.query(sql).all());
 
+        source.e.sqlite.run("UPDATE schema_meta SET value = ? WHERE key = 'version'", [schemaVersion]);
         const saved = await createBackup(source.e.db, source.e.bucket, { producer: 'before', now: NOW });
-        const text = (await backupArtifact(source.e.db, source.e.bucket, saved.id))!.text.replace(/^.*/, header => JSON.stringify({ ...JSON.parse(header), schemaVersion }));
+        const { text } = (await backupArtifact(source.e.db, source.e.bucket, saved.id))!;
+        let planned: unknown;
+        await previewRestore(source.e.db, source.e.bucket, saved.id, { plan: async (rows) => { planned = rows.get('enrollment_authorities')!.find(row => row.id === invitation.id)!.revoked_at; return { summary: { convert: 0, merge: 0 }, decisions: [] }; } }, NOW);
+        expect(planned).toBe(open ? null : NOW);
         await restoreArtifact(copy.e.db, { text, authorization: { kind: 'recovery' }, now: NOW });
 
         expect((await listInvitations(copy.e.db, NOW)).rows.map(row => row.id)).toEqual(open ? expect.arrayContaining([invitation.id]) : []);
