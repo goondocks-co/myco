@@ -31,7 +31,9 @@ function fixture() {
   const tool = (name: string, body: string) => fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
   for (const name of ['bash', 'dirname', 'uname', 'sed']) fs.symlinkSync(resolveTestTool(name)!, path.join(bin, name));
   tool('node', 'if [ "$1" = "--version" ]; then echo v22.0.0; else exec "' + resolveTestTool('node') + '" "$@"; fi');
-  for (const name of ['bun', 'clang', 'gcc', 'curl', 'unzip', 'x86_64-w64-mingw32-gcc']) tool(name, 'echo 1.4.0');
+  const bunVersion = (version: string) => tool('bun', `if [ "$1" = "--version" ]; then echo ${version}; else exec "${process.execPath}" "$@"; fi`);
+  bunVersion('1.4.0');
+  for (const name of ['clang', 'gcc', 'curl', 'unzip', 'x86_64-w64-mingw32-gcc']) tool(name, 'echo 1.4.0');
   tool('npm', 'exec "' + resolveTestTool('node') + '" "' + path.join(root, 'fake-npm.cjs') + '" "$@"');
   fs.writeFileSync(path.join(root, 'fake-npm.cjs'), `
 const fs=require('fs'),path=require('path');
@@ -55,7 +57,7 @@ process.exit(Number(process.env.MYCO_FIXTURE_NPM_EXIT ?? 0));
   const run = (args: string[] = []) => spawnSync(resolveTestTool('node')!, ['scripts/ensure-deps.ts', ...args], { cwd: root, env, encoding: 'utf8' });
   const make = (args: string[]) => spawnSync(resolveTestTool('make')!, args, { cwd: root, env, encoding: 'utf8' });
   const calls = () => fs.existsSync(path.join(root, 'calls')) ? fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
-  return { root, bin, write, tool, run, make, calls, lock, env };
+  return { bunVersion, root, bin, write, tool, run, make, calls, lock, env };
 }
 
 describe('dependency preparation', () => {
@@ -196,7 +198,7 @@ describe('dependency preparation', () => {
 
   it('prints one Bun notice across dashboard and recursive Make preparation and keeps the recipe quiet', () => {
     const f = fixture();
-    f.tool('bun', 'echo 1.4.3');
+    f.bunVersion('1.4.3');
     fs.appendFileSync(path.join(f.root, 'Makefile'), '\nprepare-build:\n\t@node scripts/ensure-deps.ts --ui\nsource-build:\n\t@$(MAKE) install\n');
     const result = f.make(['source-build']);
     expect(result.status, result.stderr).toBe(0);

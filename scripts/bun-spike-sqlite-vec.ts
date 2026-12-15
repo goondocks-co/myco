@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Phase 0 de-risk: prove bun:sqlite + sqlite-vec loadExtension works on darwin-arm64.
  *

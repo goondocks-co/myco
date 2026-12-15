@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { execFileSync } from 'node:child_process';
 import { scanFixture } from './fixture-redaction.ts';
 

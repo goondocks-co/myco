@@ -1,4 +1,3 @@
-// @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +6,7 @@ import { releaseKey } from '../packages/myco/scripts/release-policy.mjs';
 
 const [version, ...extra] = process.argv.slice(2);
 if (!releaseKey(version ?? '') || extra.length) {
-  throw new Error('usage: tsx scripts/prepare-plugin-release.ts <major.minor.patch[-alpha.N|-beta.N|-rc.N]>');
+  throw new Error('usage: node scripts/prepare-plugin-release.ts <major.minor.patch[-alpha.N|-beta.N|-rc.N]>');
 }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginVersionFile = path.join(root, 'packages/myco/plugin-version.json');

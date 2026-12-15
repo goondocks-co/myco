@@ -1,4 +1,3 @@
-// @ts-nocheck
 // What a pull request runs and what only the full run does. A pull request sets MYCO_TEST_SCOPE=pr; the full run
 // (nightly, the full-ci label, a release tag) sets MYCO_TEST_SCOPE=full and runs everything. A file is listed here
 // only to move it to the full run: scripts/check-test-shards.ts proves each one is still covered by the full plan.

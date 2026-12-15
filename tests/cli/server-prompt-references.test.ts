@@ -1,4 +1,4 @@
-// @ts-nocheck
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { fakeWranglerRunner } from '../server/helpers/wrangler.js';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -17,7 +17,8 @@ let root: string;
 let previous: Record<string, string | undefined>;
 let cwd: string;
 let sqlite: Database;
-let log: ReturnType<typeof spyOn>;
+const captureLog = () => spyOn(console, 'log').mockImplementation(() => {});
+let log: ReturnType<typeof captureLog>;
 let fetchSpy: ReturnType<typeof spyOn>;
 let reads: string[];
 let failRead: boolean;
@@ -57,7 +58,7 @@ beforeEach(() => {
   reads = [];
   failRead = false;
   loginStartedAfterStatus = false;
-  fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+  fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(globalFetchDouble(async (input, init) => {
     const url = String(input);
     if (url.endsWith('/health')) return new Response('ok');
     expect(url).toBe(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/d1/database/${DB}/query`);
@@ -69,8 +70,8 @@ beforeEach(() => {
     const result = sqlite.transaction(() => queries.map(({ sql, params = [] }) =>
       ({ success: true, results: sqlite.query(sql).all(...params), meta: { changes: 0 } })))();
     return Response.json({ success: true, result });
-  });
-  log = spyOn(console, 'log').mockImplementation(() => {});
+  }));
+  log = captureLog();
   writeDeploymentRecord({ accountId: ACCOUNT, workerName: 'myco-server', databaseName: 'myco-server', databaseId: DB, bucketName: 'b', versionId: DB, deployedAt: '2026-10-20T00:00:00Z' });
 });
 afterEach(() => {

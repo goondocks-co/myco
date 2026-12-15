@@ -110,7 +110,7 @@ describe('the Deployment leaves a member is answered', () => {
     const platform = recordingPlatform();
     const globalsBefore = new Set(Object.getOwnPropertyNames(globalThis));
     const ok = await login([`https://s/join#${issued.key}`, '--root', checkout], {
-      fetch: rig.fetch as unknown as typeof fetch, mycoHome, machineId: 'machine_leaves', stdout: () => {}, stderr: () => {},
+      fetch: rig.fetch as typeof fetch, mycoHome, machineId: 'machine_leaves', stdout: () => {}, stderr: () => {},
       agents: () => ['claude-code', 'codex', 'opencode'],
       worker: {
         home: userHome, platform: 'darwin' as const, binaryPath: path.join(userHome, '.myco', 'bin', 'myco'),

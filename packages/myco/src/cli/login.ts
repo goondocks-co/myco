@@ -18,7 +18,6 @@ import { deploymentUrl, listRegistryEntries } from '../member/registry.js';
 import { detectedProvisionLines, provisionDetectedAgents, recordNoAgents, MemberRepairBusyError } from './member.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { legacyCaptureGuidance } from '@myco/cli/legacy-capture.js';
-import type { FetchLike } from '../member/transport.js';
 
 export const LOGIN_HELP = `Usage: myco login <server-url-or-invite-link>
 
@@ -68,7 +67,7 @@ export interface LoginDeps {
   /** Deferral leaves the agent choice unrecorded for a later provisioning step. */
   provision?: 'now' | 'defer';
   setupCapture?: { connectsProject: boolean; deferHistory: (history: SignInHistory) => void };
-  fetch?: FetchLike;
+  fetch?: typeof fetch;
   now?: () => number;
   cwd?: string;
   mycoHome?: string;
@@ -156,7 +155,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const machineId = deps.machineId ?? getMachineId();
   const runtimeLabel = runtimeLabelOf((deps.hostname ?? hostname)());
   const exchange = 'key' in code
-    ? await exchangeJoinCode(code, { fetch: deps.fetch as typeof fetch | undefined, machineId, runtimeKind: 'persistent', runtimeLabel })
+    ? await exchangeJoinCode(code, { fetch: deps.fetch, machineId, runtimeKind: 'persistent', runtimeLabel })
     : await deviceLogin(code.serverUrl, { machineId, machineName: (deps.hostname ?? hostname)(), os: (deps.os ?? platform)() },
       { fetch: deps.fetch, stdout: out, sleep: deps.sleep, clock: deps.clock });
   if (!exchange.ok) {

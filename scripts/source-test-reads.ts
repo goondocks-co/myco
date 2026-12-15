@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep, posix as path } from 'node:path';
 import ts from 'typescript-v6';
@@ -22,7 +21,7 @@ function sourcePath(file: string, scan: boolean): boolean {
   if (!withinSource || /(?:^|\/)(?:fixtures?|migrations?|dist|node_modules|build)\//.test(file) || /\.generated\./.test(file)) return false;
   const ext = path.extname(file);
   const alternatives = /\{([^{}]+)\}$/.exec(file)?.[1]?.split(',') ?? [];
-  return SOURCE_FILE.test(file) || alternatives.some((part: any) => SOURCE_FILE.test('.' + part))
+  return SOURCE_FILE.test(file) || alternatives.some(part => SOURCE_FILE.test('.' + part))
     || (scan && (!ext || ext === '.*')) || file.endsWith('/' + UNKNOWN);
 }
 
@@ -67,12 +66,12 @@ export function sourceReads(file: string, text: string): Array<{ call: string; t
   // An artificial root keeps path calculations independent of the host and the test's cwd.
   const base = '/checkout';
   const here = path.join(base, path.dirname(file));
-  function value(node: ts.Expression | undefined, seen: any = new Set<ts.Expression>()): string {
+  function value(node: ts.Expression | undefined, seen = new Set<ts.Expression>()): string {
     if (!node || seen.has(node)) return UNKNOWN;
     const next = new Set([...seen, node]);
     const part = (element: ts.Expression | undefined) => value(element, next);
     if (ts.isStringLiteralLike(node)) return node.text.replaceAll('\\', '/');
-    if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map((span: any) => part(span.expression) + span.literal.text).join('');
+    if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => part(span.expression) + span.literal.text).join('');
     if (ts.isBinaryExpression(node)) {
       if (node.operatorToken.kind === ts.SyntaxKind.PlusToken) return part(node.left) + part(node.right);
       if (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
@@ -112,7 +111,7 @@ export function sourceReads(file: string, text: string): Array<{ call: string; t
     return UNKNOWN;
   }
 
-  const findings: any[] = [];
+  const findings = [];
   for (const node of calls) {
     const name = nameOf(node.expression);
     const call = name && (aliases.get(name) ?? name);
@@ -124,7 +123,7 @@ export function sourceReads(file: string, text: string): Array<{ call: string; t
     const [first, second] = node.arguments;
     const options = glob ? first : second;
     const cwd = options && ts.isObjectLiteralExpression(options)
-      ? options.properties.find((prop: any): prop is ts.PropertyAssignment => ts.isPropertyAssignment(prop) && prop.name.getText(tree) === 'cwd')?.initializer
+      ? options.properties.find((prop): prop is ts.PropertyAssignment => ts.isPropertyAssignment(prop) && prop.name.getText(tree) === 'cwd')?.initializer
       : undefined;
     const owner = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
     const globExpr = owner && ts.isIdentifier(owner) ? bindings.get(owner.text) : owner;
@@ -133,7 +132,7 @@ export function sourceReads(file: string, text: string): Array<{ call: string; t
     const input = glob ? (pattern ?? cwd ?? first) : first;
     if (!input) continue;
     const scanBase = cwd ?? (glob && pattern && first && !ts.isObjectLiteralExpression(first) ? first : undefined);
-    const paths = ts.isArrayLiteralExpression(input) ? input.elements.map((item: any) => value(item)) : [value(input)];
+    const paths = ts.isArrayLiteralExpression(input) ? input.elements.map(item => value(item)) : [value(input)];
     for (const candidate of paths) {
       const directory = value(scanBase);
       const resolved = path.resolve(base, directory === UNKNOWN ? '' : directory, candidate);
@@ -154,7 +153,7 @@ const allowances = new Map([
 
 export function misplacedSourceReads(root: string): string[] {
   const pending = new Set(allowances.keys());
-  const problems: any[] = [];
+  const problems = [];
   const directories = new Map<string, boolean>();
   function hasSource(target: string): boolean {
     const dir = target.replace(/\/(?:<dynamic>|[^/]*[*?{}][^/]*)(?:\/.*)?$/, '');
@@ -163,7 +162,7 @@ export function misplacedSourceReads(root: string): string[] {
     const absolute = join(root, dir);
     // Keep unknown paths visible. An existing config file or config-only directory can be ruled out.
     const stat = statSync(absolute, { throwIfNoEntry: false });
-    const hasCode = stat === undefined || (stat.isDirectory() && readdirSync(absolute, { recursive: true, withFileTypes: true }).some((entry: any) =>
+    const hasCode = stat === undefined || (stat.isDirectory() && readdirSync(absolute, { recursive: true, withFileTypes: true }).some(entry =>
       entry.isFile() && sourcePath(relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'), false)));
     directories.set(dir, hasCode);
     return hasCode;
@@ -180,5 +179,5 @@ export function misplacedSourceReads(root: string): string[] {
       problems.push(`${file}:${line} ${call} reads ${target} — move the source-reading test to tests/meta.`);
     }
   }
-  return [...problems, ...[...pending].map((key: any) => `Stale source-read allowance: ${key}`)].sort();
+  return [...problems, ...[...pending].map(key => `Stale source-read allowance: ${key}`)].sort();
 }

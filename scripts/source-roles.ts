@@ -1,4 +1,3 @@
-// @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript-v6';
@@ -50,10 +49,10 @@ interface Table {
 }
 
 function placement(file: string, table: Table) {
-  const matches = Object.entries(table.roles).flatMap(([name, role]: any) => role.files
-    .filter((pattern: any) => pattern === file || (pattern.endsWith('**') && file.startsWith(pattern.slice(0, -2))))
-    .map((pattern: any) => ({ name, role, rank: pattern.endsWith('**') ? pattern.length : Infinity })))
-    .sort((a: any, b: any) => b.rank - a.rank);
+  const matches = Object.entries(table.roles).flatMap(([name, role]) => role.files
+    .filter(pattern => pattern === file || (pattern.endsWith('**') && file.startsWith(pattern.slice(0, -2))))
+    .map(pattern => ({ name, role, rank: pattern.endsWith('**') ? pattern.length : Infinity })))
+    .sort((a, b) => b.rank - a.rank);
   const [best, second] = matches;
   if (!best) throw new Error(`${file}: no source role`);
   if (best.rank === second?.rank) throw new Error(`${file}: equally specific roles ${best.name} and ${second.name}`);
@@ -91,12 +90,12 @@ function rings(graph: Map<string, string[]>) {
 }
 
 export function roleViolations() {
-  const tables = new Map(packages.map((pkg: any) => [`packages/${pkg}/src/`,
+  const tables = new Map(packages.map(pkg => [`packages/${pkg}/src/`,
     JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'packages', pkg, 'roles.json'), 'utf8')) as Table]));
-  const placed = new Map([...tables].flatMap(([prefix, table]: any) => {
+  const placed = new Map([...tables].flatMap(([prefix, table]) => {
     const root = path.join(REPO_ROOT, prefix);
     const aliases = packageAliases(path.dirname(root));
-    return filesUnder(root, /\.[cm]?[jt]sx?$/).map((file: any) => {
+    return filesUnder(root, /\.[cm]?[jt]sx?$/).map(file => {
       const key = moduleKey(file);
       return [key, { ...placement(key.slice(prefix.length), table), ...imports(file, aliases) }] as const;
     });
@@ -113,8 +112,8 @@ export function roleViolations() {
       findings.get(key)!.push(target);
     };
     if (file.startsWith(server)) {
-      runtime.set(file.slice(server.length), [...edges].filter(([to, value]: any) => value && to.startsWith(server))
-        .map(([to]: any) => to.slice(server.length)));
+      runtime.set(file.slice(server.length), [...edges].filter(([to, value]) => value && to.startsWith(server))
+        .map(([to]) => to.slice(server.length)));
       if (environment && (name === 'families' || file.startsWith(server + 'db/'))) {
         report('contracts and pure policy', 'ServerEnv', 'take only the required ports');
       }
@@ -136,10 +135,10 @@ export function roleViolations() {
     if (!findings.delete(key)) errors.push(`Stale exception: ${key}`);
   }
   for (const [rule, targets] of findings) errors.push(`${rule} forbidden import: ${targets.join(', ')}`);
-  const known = new Set(tables.get(server)!.rings!.map((group: any) => group.sort().join(', ')));
+  const known = new Set(tables.get(server)!.rings!.map(group => group.sort().join(', ')));
   for (const group of rings(runtime)) {
     const key = group.join(', ');
-    if (group.some((file: any) => file.startsWith('db/') || placed.get(server + file)?.name === 'families')) {
+    if (group.some(file => file.startsWith('db/') || placed.get(server + file)?.name === 'families')) {
       errors.push(`Database family in runtime ring: ${key}`);
     }
     if (!known.delete(key)) errors.push(`New runtime ring: ${key}`);

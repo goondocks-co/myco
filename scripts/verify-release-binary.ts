@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
@@ -9,7 +8,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const [binaryArgument, version] = process.argv.slice(2);
-assert(binaryArgument && version, 'usage: tsx scripts/verify-release-binary.ts <binary> <version>');
+assert(binaryArgument && version, 'usage: node scripts/verify-release-binary.ts <binary> <version>');
 const binary = path.resolve(binaryArgument);
 const scratch = fs.mkdtempSync(path.join(tmpdir(), 'myco-release-binary-'));
 const home = path.join(scratch, 'home');
@@ -34,8 +33,10 @@ try {
   const reservation = createServer();
   reservation.listen(0, '127.0.0.1');
   await once(reservation, 'listening');
-  const port = reservation.address().port;
-  await new Promise((resolve: any, reject: any) => reservation.close((error: any) => error ? reject(error) : resolve()));
+  const address = reservation.address();
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
+  const port = address.port;
+  await new Promise<void>((resolve, reject) => reservation.close((error) => error ? reject(error) : resolve()));
   execFileSync(binary, ['server', 'create', '--target', 'local', '--port', String(port)], {
     ...options, stdio: 'pipe', timeout: 60_000,
   });
@@ -43,9 +44,9 @@ try {
     ...options, stdio: ['ignore', 'pipe', 'pipe'],
   });
   exited = once(server, 'exit');
-  exited.catch((error: any) => { spawnError = error; });
-  server.stdout.on('data', (chunk: any) => { output += chunk; });
-  server.stderr.on('data', (chunk: any) => { output += chunk; });
+  exited.catch((error) => { spawnError = error; });
+  server.stdout.on('data', (chunk) => { output += chunk; });
+  server.stderr.on('data', (chunk) => { output += chunk; });
   let healthy = false;
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
@@ -54,8 +55,8 @@ try {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_000) });
       if (response.ok) { healthy = true; break; }
-    } catch (error: any) {
-      if (!(error instanceof TypeError) && error.name !== 'TimeoutError') throw error;
+    } catch (error) {
+      if (!(error instanceof TypeError) && (!(error instanceof Error) || error.name !== 'TimeoutError')) throw error;
     }
     await delay(100);
   }

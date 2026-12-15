@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 export interface Shard { index: number; count: number }
 
@@ -6,11 +5,11 @@ export const DEFAULT_TEST_TIMEOUT_MS: number = 30_000;
 const MAX_SHARDS = 256;
 export const PARITY_PLAN_PREFIX: string = '[myco-parity-plan] ';
 /** Fill execution groups in input order within duration and worker limits. */
-export function groupByDuration(items: any, budgetMs: any, weight: any, maxItems: any = Infinity) {
+export function groupByDuration<T>(items: T[], budgetMs: number, weight: (item: T) => number, maxItems = Infinity) {
   if (!Number.isFinite(budgetMs) || budgetMs <= 0) throw new Error('Group budget must be positive and finite');
   if (maxItems !== Infinity && (!Number.isSafeInteger(maxItems) || maxItems <= 0)) throw new Error('Group item limit must be a positive integer');
-  const groups: any[] = [];
-  let group: any[] = [];
+  const groups = [];
+  let group = [];
   let elapsed = 0;
   for (const item of items) {
     const duration = weight(item);
@@ -28,9 +27,9 @@ export function groupByDuration(items: any, budgetMs: any, weight: any, maxItems
 }
 
 /** Select one intact group from an already assigned shard. */
-export function selectGroup(groups: any, label: any) {
+export function selectGroup<T extends { label: string }>(groups: T[], label: string | undefined) {
   if (label === undefined) return groups;
-  const selected = groups.filter((group: any) => group.label === label);
+  const selected = groups.filter((group) => group.label === label);
   if (selected.length === 0) throw new Error(`Group ${label} is not in the selected shard`);
   return selected;
 }
@@ -46,18 +45,18 @@ export function parseShard(value: string | undefined): Shard {
 }
 
 /** Assign whole items by estimated duration, retaining their original execution order. */
-export function selectShard(items: any, shard: any, weight: any = () => 1) {
-  const loads = Array(shard.count).fill(0);
-  const assignments = new Map();
-  items.map((item: any, index: any) => ({ index, weight: weight(item) }))
-    .sort((a: any, b: any) => b.weight - a.weight || a.index - b.index)
-    .forEach(({ index, weight: duration }: any) => {
+export function selectShard<T>(items: T[], shard: Shard, weight: (item: T) => number = () => 1) {
+  const loads = Array<number>(shard.count).fill(0);
+  const assignments = new Map<number, number>();
+  items.map((item, index) => ({ index, weight: weight(item) }))
+    .sort((a, b) => b.weight - a.weight || a.index - b.index)
+    .forEach(({ index, weight: duration }) => {
       if (!Number.isFinite(duration) || duration <= 0) throw new Error('Shard weights must be positive and finite');
       const destination = loads.indexOf(Math.min(...loads));
       assignments.set(index, destination + 1);
       loads[destination] += duration;
     });
-  const selected = items.filter((_: any, index: any) => assignments.get(index) === shard.index);
+  const selected = items.filter((_, index) => assignments.get(index) === shard.index);
   if (selected.length === 0) throw new Error(`Shard ${shard.index}/${shard.count} contains no tests`);
   return selected;
 }

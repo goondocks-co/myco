@@ -1,5 +1,4 @@
 import { MYCO_TOKENS } from '../packages/myco-shared/src/secret-shapes.ts';
-// @ts-nocheck
 import { spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -9,14 +8,14 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const READY_ATTEMPTS = 45;
 const READY_INTERVAL_MS = 2_000;
 
-function docker(...args: any[]) {
+function docker(...args: string[]) {
   const result = spawnSync('docker', args, { encoding: 'utf8', timeout: 120_000 });
   const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
   if (result.status !== 0) throw new Error(`docker ${args[0]} failed: ${output}`);
   return args[0] === 'logs' ? output : result.stdout.trim();
 }
 
-async function ready(container: any) {
+async function ready(container: string) {
   for (let attempt = 0; attempt < READY_ATTEMPTS; attempt += 1) {
     try {
       const response = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(3_000) });
@@ -25,19 +24,19 @@ async function ready(container: any) {
     if (docker('inspect', '--format', '{{.State.Running}}', container) === 'false') {
       throw new Error(`${container} stopped before readiness:\n${docker('logs', container)}`);
     }
-    await new Promise((resolve: any) => setTimeout(resolve, READY_INTERVAL_MS));
+    await new Promise((resolve) => setTimeout(resolve, READY_INTERVAL_MS));
   }
   throw new Error(`${container} did not become ready:\n${docker('logs', container)}`);
 }
 
-function cookie(secret: any, sub: any, aud: any) {
+function cookie(secret: string, sub: string, aud: string) {
   const now = Date.now();
   const body = MYCO_TOKENS.session.prefix + Buffer.from(JSON.stringify({ aud, sub, login: 'container-smoke', iat: now, exp: now + 3_600_000, typ: 'session' })).toString('base64url');
   const signature = createHmac('sha256', secret).update(body).digest('base64url');
   return `__Host-myco_session=${body}.${signature}`;
 }
 
-async function request(path: any, options: any, status: any) {
+async function request(path: string, options: RequestInit, status: number) {
   const response = await fetch(`${BASE}${path}`, { ...options, signal: AbortSignal.timeout(10_000) });
   if (response.status !== status) {
     throw new Error(`${options?.method ?? 'GET'} ${path}: HTTP ${response.status}, expected ${status}: ${await response.text()}`);
@@ -64,29 +63,34 @@ async function main() {
   const sub = String(Date.now());
   const body = `container persistence fixture ${suffix}\n`;
   const key = createHash('sha256').update(body).digest('hex');
-  let owner;
+  let owner: { cookie: string };
   const member = { authorization: `Bearer ${token}`, 'x-myco-project': projectId, 'x-myco-protocol': '1' };
-  const start = (name: any, selectedImage: any) => docker('run', '-d', '--name', name, '-v', `${mount}:/data`,
+  const start = (name: string, selectedImage: string) => docker('run', '-d', '--name', name, '-v', `${mount}:/data`,
     '-p', `127.0.0.1:${PORT}:${PORT}`, '-e', `MYCO_PORT=${PORT}`, '-e', 'MYCO_BIND=all',
     '-e', `SESSION_SECRET=${secret}`, '-e', 'GITHUB_CLIENT_ID=container-smoke',
     '-e', 'GITHUB_CLIENT_SECRET=container-smoke-secret', selectedImage);
-  const event = (kind: any, payload: any) => ({ eventId: randomUUID(), sessionId, kind, createdAt: Date.now(), channel: 'cli',
+  const event = (kind: string, payload: unknown) => ({ eventId: randomUUID(), sessionId, kind, createdAt: Date.now(), channel: 'cli',
     producer: { adapter: 'container-smoke', version: '1' }, payload });
-  const postEvent = async (kind: any, payload: any) => {
+  const postEvent = async (kind: string, payload: unknown) => {
     const response = await request('/events', { method: 'POST', headers: { ...member, 'content-type': 'application/json' },
       body: JSON.stringify(event(kind, payload)) }, 200);
     const result = await response.json();
-    if (result.persisted !== true) throw new Error(`${kind} was not persisted: ${JSON.stringify(result)}`);
+    if (!result || typeof result !== 'object' || !('persisted' in result) || result.persisted !== true) throw new Error(`${kind} was not persisted: ${JSON.stringify(result)}`);
   };
   const snapshot = async () => {
     const session = await (await request(`/api/projects/${projectId}/sessions/${sessionId}`, { headers: owner }, 200)).json();
     const attachments = await (await request(`/api/projects/${projectId}/sessions/${sessionId}/attachments`, { headers: owner }, 200)).json();
     const blob = await (await request(`/api/projects/${projectId}/blobs/${key}`, { headers: owner }, 200)).text();
-    return { sessionId: session.session?.sessionId, projectId: session.projectId,
+    if (!session || typeof session !== 'object' || !('projectId' in session) || !('session' in session)
+      || !session.session || typeof session.session !== 'object' || !('sessionId' in session.session)
+      || !attachments || typeof attachments !== 'object' || !('rows' in attachments) || !Array.isArray(attachments.rows)) {
+      throw new Error('Invalid session or attachment response');
+    }
+    return { sessionId: session.session.sessionId, projectId: session.projectId,
       attachments: attachments.rows, blob };
   };
 
-  const containers = new Set();
+  const containers = new Set<string>();
   let failure;
   if (!dataDir) docker('volume', 'create', volume);
   try {
@@ -120,7 +124,7 @@ async function main() {
     const bytes = Buffer.from(body);
     const stored = await (await request(`/blobs/${key}`, { method: 'POST',
       headers: { ...member, 'content-type': 'text/plain', 'content-length': String(bytes.length) }, body: bytes }, 200)).json();
-    if (stored.persisted !== true && stored.stored !== true) throw new Error(`blob was not persisted: ${JSON.stringify(stored)}`);
+    if (!stored || typeof stored !== 'object' || (!('persisted' in stored) || stored.persisted !== true) && (!('stored' in stored) || stored.stored !== true)) throw new Error(`blob was not persisted: ${JSON.stringify(stored)}`);
     await postEvent('session.start', { agent: 'codex', startedAt: Date.now() });
     await postEvent('attachment', { attachmentId: randomUUID(), blob: key, description: 'mounted volume fixture' });
     const before = await snapshot();
@@ -138,26 +142,26 @@ async function main() {
       throw new Error(`mounted volume contents changed across replacement: ${JSON.stringify({ before, after })}`);
     }
     process.stdout.write(`container replacement preserved ${sessionId}, attachment, and ${key} bytes\n`);
-  } catch (error: any) {
+  } catch (error) {
     failure = error;
     throw error;
   } finally {
-    const cleanupErrors: any[] = [];
+    const cleanupErrors: unknown[] = [];
     for (const container of containers) {
-      try { docker('rm', '-f', container); } catch (error: any) { cleanupErrors.push(error); }
+      try { docker('rm', '-f', container); } catch (error) { cleanupErrors.push(error); }
     }
     if (!dataDir) {
-      try { docker('volume', 'rm', volume); } catch (error: any) { cleanupErrors.push(error); }
+      try { docker('volume', 'rm', volume); } catch (error) { cleanupErrors.push(error); }
     }
     if (cleanupErrors.length) {
       const errors = [...(failure ? [failure] : []), ...cleanupErrors];
       throw new AggregateError(errors,
-        `container smoke and cleanup failed: ${errors.map((error: any) => error.message).join('; ')}`);
+        `container smoke and cleanup failed: ${errors.map((error) => error instanceof Error ? error.message : String(error)).join('; ')}`);
     }
   }
 }
 
-main().catch((error: any) => {
-  process.stderr.write(`${error.message}\n`);
+main().catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
 });

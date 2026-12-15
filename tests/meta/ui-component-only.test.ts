@@ -125,7 +125,7 @@ describe('the component-only ratchet', () => {
 
   it('keeps the baseline at the current counts, so a fixed violation cannot come back', () => {
     const { stale } = compare(countTree(), readBaseline());
-    expect(stale, 'counts fell: run `tsx scripts/ui-component-ratchet.ts --write` and commit the baseline').toEqual([]);
+    expect(stale, 'counts fell: run `node scripts/ui-component-ratchet.ts --write` and commit the baseline').toEqual([]);
   });
 });
 

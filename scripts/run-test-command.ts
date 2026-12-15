@@ -1,13 +1,12 @@
 #!/usr/bin/env node
-// @ts-nocheck
 import { spawn } from 'node:child_process';
 import { createTestTempRun, finishTestTempRun } from './test-temp-root.ts';
 import { sandboxTestHome } from './test-environment.ts';
 import { registerTestProcess, stopTestProcessGroup } from './test-process-tree.ts';
 
 const run = createTestTempRun();
-let child;
-function stopTree(signal: any) {
+let child: import('node:child_process').ChildProcess | undefined;
+function stopTree(signal: NodeJS.Signals) {
   if (!child?.pid) return;
   stopTestProcessGroup(child.pid, signal);
 }
@@ -17,13 +16,13 @@ const [command, ...args] = process.argv.slice(2);
 if (!command) throw new Error('A test command is required');
 child = spawn(command, args, { env: process.env, stdio: 'inherit', detached: process.platform !== 'win32' });
 if (child.pid) registerTestProcess(child, run.root);
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(signal, () => {
     stopTree(signal);
     setTimeout(() => stopTree('SIGKILL'), 1000).unref();
   });
 }
-child.on('error', (error: any) => { throw error; });
-child.on('exit', (code: any, signal: any) => {
+child.on('error', (error) => { throw error; });
+child.on('exit', (code, signal) => {
   process.exitCode = code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
 });

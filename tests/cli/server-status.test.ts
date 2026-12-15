@@ -1,4 +1,4 @@
-// @ts-nocheck
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { installStorageReadKey } from '@myco/server/storage-read-key.js';
 import { R2_FIXTURE_KEY, signedFixtureR2 } from '../server/helpers/r2.js';
 import { fakeWranglerRunner } from '../server/helpers/wrangler.js';
@@ -96,7 +96,7 @@ const runner: CommandRunner = fakeWranglerRunner({
   },
 });
 
-const fetchD1 =async(_input,init)=>{
+const fetchD1:typeof fetch=globalFetchDouble(async(_input,init)=>{
   type Query = {sql:string;params?:unknown[]};
   const body=JSON.parse(String(init?.body)) as Query | {batch:Query[]};
   const queries='batch' in body?body.batch:[body];
@@ -108,7 +108,7 @@ const fetchD1 =async(_input,init)=>{
     return {success:true,results:rows,meta:{changes:0}};
   }))();
   return Response.json({success:true,result});
-};
+});
 
 beforeEach(() => {
   budgetDb=budgetD1Database();

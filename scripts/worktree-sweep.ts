@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-nocheck
 // Retires worktrees and branches whose pull request has already merged.
 //
 // Cleanup done as the last step of a lane is unreliable: a lane that dies
@@ -27,7 +26,7 @@
 // while the sweep runs. State is read at execution time rather than from a
 // precomputed plan for the same reason.
 //
-//   tsx scripts/worktree-sweep.ts [--dry-run] [--keep <branch>]...
+//   node scripts/worktree-sweep.ts [--dry-run] [--keep <branch>]...
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -46,14 +45,14 @@ for (let i = 0; i < args.length; i += 1) {
   if (args[i] === '--keep' && args[i + 1]) keep.add(args[i + 1]);
 }
 
-function git(...a: any[]) {
+function git(...a: string[]) {
   return execFileSync('git', a, { encoding: 'utf8' }).trim();
 }
 
 /** Worktrees as `git worktree list --porcelain` reports them, main checkout first. */
 function worktrees() {
-  const out: any[] = [];
-  let cur: any = null;
+  const out = [];
+  let cur: { path: string; branch: string | null } | null = null;
   for (const line of git('worktree', 'list', '--porcelain').split('\n')) {
     if (line.startsWith('worktree ')) {
       cur = { path: line.slice('worktree '.length), branch: null };
@@ -72,11 +71,17 @@ function prStates() {
     ['pr', 'list', '--state', 'all', '--limit', '500', '--json', 'number,state,headRefName'],
     { encoding: 'utf8' },
   );
-  const byBranch = new Map();
-  for (const pr of JSON.parse(raw)) {
+  const byBranch = new Map<string, { state: string; number: number }>();
+  const results: unknown = JSON.parse(raw);
+  if (!Array.isArray(results)) throw new Error('Expected a pull request list');
+  for (const pr of results as unknown[]) {
+    if (!pr || typeof pr !== 'object' || !('headRefName' in pr) || typeof pr.headRefName !== 'string'
+      || !('state' in pr) || typeof pr.state !== 'string' || !('number' in pr) || typeof pr.number !== 'number') {
+      throw new Error('Invalid pull request record');
+    }
     // An open pull request on a branch outranks any earlier merged one.
     const held = byBranch.get(pr.headRefName);
-    if (!held || pr.state === 'OPEN') byBranch.set(pr.headRefName, pr);
+    if (!held || pr.state === 'OPEN') byBranch.set(pr.headRefName, { state: pr.state, number: pr.number });
   }
   return byBranch;
 }
@@ -87,7 +92,7 @@ function prStates() {
  * locally but left on the remote is the accumulation this sweep exists to
  * prevent, just moved somewhere less visible.
  */
-function deleteBranch(branch: any) {
+function deleteBranch(branch: string) {
   execFileSync('git', ['branch', '-D', branch], { stdio: 'ignore' });
   try {
     execFileSync('git', ['push', 'origin', '--delete', branch], { stdio: 'ignore' });
@@ -99,10 +104,10 @@ function deleteBranch(branch: any) {
 }
 
 /** Untracked build output is not work; tracked edits and stashes are. */
-function isClean(path: any) {
+function isClean(path: string) {
   const status = execFileSync('git', ['-C', path, 'status', '--porcelain'], { encoding: 'utf8' })
     .split('\n')
-    .filter((l: any) => l.trim() && !l.startsWith('?? '));
+    .filter((l) => l.trim() && !l.startsWith('?? '));
   if (status.length > 0) return false;
   const stash = execFileSync('git', ['-C', path, 'stash', 'list'], { encoding: 'utf8' }).trim();
   return stash === '';
@@ -110,8 +115,8 @@ function isClean(path: any) {
 
 const prs = prStates();
 const [mainCheckout, ...rest] = worktrees();
-const retire: any[] = [];
-const held: any[] = [];
+const retire = [];
+const held = [];
 
 for (const wt of rest) {
   if (!wt.branch) {
@@ -139,7 +144,7 @@ for (const wt of rest) {
     held.push([wt.branch, 'uncommitted work']);
     continue;
   }
-  retire.push({ ...wt, pr: pr.number });
+  retire.push({ ...wt, branch: wt.branch, pr: pr.number });
 }
 
 for (const [name, why] of held) console.log(`  held    ${name} — ${why}`);
@@ -158,19 +163,19 @@ if (!dryRun && retire.length > 0) execFileSync('git', ['worktree', 'prune'], { s
 
 // Local branches whose pull request merged but that never had a worktree, or
 // whose worktree was removed by hand, accumulate the same way.
-const live = new Set(worktrees().map((w: any) => w.branch).filter(Boolean));
+const live = new Set(worktrees().map((w) => w.branch).filter(Boolean));
 const staleBranches = git('for-each-ref', '--format=%(refname:short)', 'refs/heads/')
   .split('\n')
-  .filter((b: any) => b && !keep.has(b) && !live.has(b))
-  .filter((b: any) => prs.get(b)?.state === 'MERGED');
+  .filter((b) => b && !keep.has(b) && !live.has(b))
+  .filter((b) => prs.get(b)?.state === 'MERGED');
 
 for (const b of staleBranches) {
   if (dryRun) {
-    console.log(`  would delete branch ${b} (#${prs.get(b).number})`);
+    console.log(`  would delete branch ${b} (#${prs.get(b)!.number})`);
     continue;
   }
   deleteBranch(b);
-  console.log(`  deleted branch ${b} (#${prs.get(b).number})`);
+  console.log(`  deleted branch ${b} (#${prs.get(b)!.number})`);
 }
 
 const n = retire.length + staleBranches.length;

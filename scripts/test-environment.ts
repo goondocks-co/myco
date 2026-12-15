@@ -1,4 +1,3 @@
-// @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
 import { sandboxPath } from './test-tool-path.ts';
@@ -28,16 +27,16 @@ export function sandboxTestHome(root: string): string {
 
 export const CHILD_HOME_NAMES: readonly string[] = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'MYCO_HOME', 'MYCO_LAUNCH_AGENTS_DIR', 'MYCO_TEAM_HOME'];
 
-function canonical(candidate: any, links: any = 0) {
+function canonical(candidate: string, links = 0) {
   if (links > 64) throw new Error('TEST SAFETY: child path has a symlink cycle');
   let current = path.resolve(candidate);
-  const suffix: any[] = [];
+  const suffix = [];
   while (!fs.existsSync(current)) {
     try {
       if (fs.lstatSync(current).isSymbolicLink()) {
         return canonical(path.resolve(path.dirname(current), fs.readlinkSync(current), ...suffix), links + 1);
       }
-    } catch (error: any) { if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error; }
+    } catch (error) { if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
     suffix.unshift(path.basename(current));
     const parent = path.dirname(current);
     if (parent === current) throw new Error('TEST SAFETY: child home has no existing ancestor');
@@ -60,7 +59,7 @@ export function assertSandboxChildEnv(root: string, env: NodeJS.ProcessEnv): voi
 export function sandboxChildEnv(root: string, overrides: NodeJS.ProcessEnv = {}, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   if (process.env.MYCO_TEST_RUN_ROOT) assertTestPath(process.env.MYCO_TEST_RUN_ROOT, root, 'child fixture root');
   const home = overrides.HOME ?? root;
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...base, TMPDIR: root, TEMP: root, TMP: root,
     HOME: home, USERPROFILE: home,
     CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
@@ -78,7 +77,7 @@ export function sandboxChildEnv(root: string, overrides: NodeJS.ProcessEnv = {},
 export function bindSandboxChildHome(root: string, overrides: NodeJS.ProcessEnv = {}): () => void {
   const env = sandboxChildEnv(root, overrides);
   const names = [...CHILD_HOME_NAMES, 'TMPDIR', 'TEMP', 'TMP', 'MYCO_TEST_CHILD_ROOT'];
-  const saved = Object.fromEntries(names.map((name: any) => [name, process.env[name]]));
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   for (const name of names) process.env[name] = env[name];
   return () => {
     for (const name of names) {

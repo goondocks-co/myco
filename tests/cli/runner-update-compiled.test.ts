@@ -1,5 +1,4 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-// @ts-nocheck
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,7 +39,7 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
       let finishDownload: (() => void) | undefined;
       let report: Record<string, unknown> | undefined;
       let requested = trigger === 'dashboard';
-      const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async request => {
+      const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async (request): Promise<Response> => {
         const url = new URL(request.url);
         if (url.pathname === '/releases') {
           expect(request.headers.get('authorization')).toBeNull();

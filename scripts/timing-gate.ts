@@ -1,4 +1,3 @@
-// @ts-nocheck
 import fs from 'node:fs';
 
 /** True when a breached timing limit should report and pass: pull requests set MYCO_TIMING_GATES=report. */
@@ -7,7 +6,7 @@ export function timingGateReports(env: NodeJS.ProcessEnv = process.env): boolean
 }
 
 /** True when an 80% per-test near-miss should be listed and not fail the job. Unset enforces. */
-export function testHeadroomReports(env: any = process.env) {
+export function testHeadroomReports(env = process.env) {
   return env.MYCO_TEST_HEADROOM === 'report';
 }
 

@@ -38,11 +38,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - name: Require the canonical CI aggregate on main
         if: github.event_name == 'push'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: tsx scripts/require-release-ci.ts
+        run: node scripts/require-release-ci.ts
       - name: Dry-run admission
         if: github.event_name != 'push'
         run: echo 'Dry run verifies release artifacts; publication requires the exact-SHA main CI aggregate.'
@@ -232,7 +235,7 @@ jobs:
         env:
           VERSION: ${{ needs.validate-tag.outputs.version }}
           TAG_PREFIX: ${{ needs.validate-tag.outputs.tag_prefix }}
-        run: tsx scripts/sync-package-versions.ts --target "$TAG_PREFIX" --version "$VERSION"
+        run: node scripts/sync-package-versions.ts --target "$TAG_PREFIX" --version "$VERSION"
 
       # The target's sqlite-vec native extension must be present in
       # node_modules for the per-target entry's import to resolve. npm ci on
@@ -320,7 +323,7 @@ jobs:
         env:
           VERSION: ${{ needs.validate-tag.outputs.version }}
           TAG_PREFIX: ${{ needs.validate-tag.outputs.tag_prefix }}
-        run: tsx scripts/sync-package-versions.ts --target "$TAG_PREFIX" --version "$VERSION"
+        run: node scripts/sync-package-versions.ts --target "$TAG_PREFIX" --version "$VERSION"
 
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
@@ -383,7 +386,7 @@ jobs:
         if: needs.validate-tag.outputs.tag_prefix == 'myco'
         env:
           VERSION: ${{ needs.validate-tag.outputs.version }}
-        run: tsx scripts/verify-release-binary.ts packages/myco-linux-x64/bin/myco "$VERSION"
+        run: node scripts/verify-release-binary.ts packages/myco-linux-x64/bin/myco "$VERSION"
 
       # Stage raw binaries into a flat directory with canonical asset names so
       # upload-artifact has a single directory to root from, eliminating the

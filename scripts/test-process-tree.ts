@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,7 +7,7 @@ const REGISTRY_NAME = '.test-processes';
 const PROCESS_QUERY_TIMEOUT_MS = 15_000;
 const PROCESS_EXIT_TIMEOUT_MS = 10_000;
 
-function windowsProcess(pid: any, action: any = '$p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()') {
+function windowsProcess(pid: number, action = '$p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()') {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('Test process PID must be positive');
   const command = `$ErrorActionPreference = 'Stop'; try { $p = [System.Diagnostics.Process]::GetProcessById(${pid}) } catch [System.ArgumentException] { exit 0 }; try { $null = $p.Handle; ${action} } finally { $p.Dispose() }`;
   const result = spawnSync(process.env.MYCO_TEST_PWSH_EXECUTABLE ?? 'pwsh', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
@@ -17,7 +16,7 @@ function windowsProcess(pid: any, action: any = '$p.StartTime.ToUniversalTime().
   return result.stdout.trim();
 }
 
-function windowsIdentity(pid: any) {
+function windowsIdentity(pid: number) {
   const identity = windowsProcess(pid);
   if (identity && !/^\d+$/.test(identity)) throw new Error('Invalid Windows test process identity');
   return identity || null;
@@ -32,7 +31,7 @@ export function useTestProcessIdentityReader(reader?: (pid: number) => string | 
 }
 
 // Registration either records the live child or stops that child before failing.
-export function registerTestProcess(child: { pid?: number; kill(signal: NodeJS.Signals): unknown }, root: string = process.env.MYCO_TEST_RUN_ROOT): void {
+export function registerTestProcess(child: { pid?: number; kill(signal: NodeJS.Signals): unknown }, root: string | undefined = process.env.MYCO_TEST_RUN_ROOT): void {
   if (process.platform !== 'win32' || !child.pid) return;
   const pid = child.pid;
   try {
@@ -40,7 +39,7 @@ export function registerTestProcess(child: { pid?: number; kill(signal: NodeJS.S
     const identity = identityReader(pid);
     if (identity === null) {
       try { process.kill(pid, 0); }
-      catch (error: any) { if (error.code === 'ESRCH') return; throw error; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return; throw error; }
       throw new Error(`Cannot register live Windows test process PID ${pid}`);
     }
     const dir = path.join(root, REGISTRY_NAME);
@@ -49,39 +48,41 @@ export function registerTestProcess(child: { pid?: number; kill(signal: NodeJS.S
     const temporary = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(temporary, JSON.stringify({ pid, identity }));
     fs.renameSync(temporary, file);
-  } catch (error: any) {
+  } catch (error) {
     child.kill('SIGKILL');
     throw error;
   }
 }
 
-export function stopRegisteredTestProcesses(root: string = process.env.MYCO_TEST_RUN_ROOT): void {
+export function stopRegisteredTestProcesses(root: string | undefined = process.env.MYCO_TEST_RUN_ROOT): void {
   if (process.platform === 'win32') {
+    if (!root) throw new Error('Test process cleanup requires a run root');
     const dir = path.join(root, REGISTRY_NAME);
-    let files;
-    try { files = fs.readdirSync(dir).filter((name: any) => name.endsWith('.json')); }
-    catch (error: any) { if (error.code !== 'ENOENT') throw error; files = []; }
-    const errors: any[] = [];
+    let files: string[];
+    try { files = fs.readdirSync(dir).filter((name) => name.endsWith('.json')); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; files = []; }
+    const errors = [];
     for (const file of files) {
       try {
-        const record = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
-        if (!/^\d+$/.test(record.identity)) throw new Error('Invalid registered Windows process identity');
+        const record: unknown = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+        if (!record || typeof record !== 'object' || !('pid' in record) || typeof record.pid !== 'number'
+          || !('identity' in record) || typeof record.identity !== 'string' || !/^\d+$/.test(record.identity)) throw new Error('Invalid registered Windows process identity');
         // Handle acquisition precedes identity validation and termination.
         windowsProcess(record.pid, `if ($p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -eq '${record.identity}') { $p.Kill($true); if (!$p.WaitForExit(${PROCESS_EXIT_TIMEOUT_MS})) { throw 'Test process did not exit' } }`);
-      } catch (error: any) { errors.push(error); }
+      } catch (error) { errors.push(error); }
     }
     if (errors.length) throw new AggregateError(errors, 'Windows test process cleanup failed');
     return;
   }
 }
 
-export function stopTestProcessGroup(pid: number, signal: NodeJS.Signals, root: string = process.env.MYCO_TEST_RUN_ROOT): void {
+export function stopTestProcessGroup(pid: number, signal: NodeJS.Signals, root: string | undefined = process.env.MYCO_TEST_RUN_ROOT): void {
   if (process.platform === 'win32') return stopRegisteredTestProcesses(root);
   try { process.kill(-pid, signal); }
-  catch (error: any) { if (error.code !== 'ESRCH') throw error; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
 }
 
-function processSample(pid: any, field: any, override: any) {
+function processSample(pid: number, field: 'rss' | 'state' | 'pgid' | 'command', override?: string) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('Test process PID must be positive');
   const native = process.platform === 'darwin' && !override;
   const command = override ?? (native ? testExecHelper('process-info', 'test-process-info.c', ['-lproc']) : 'ps');
@@ -128,7 +129,7 @@ export function readTestProcessTable(): Map<number, { ppid: number; pgid: number
   const result = spawnSync(command, args, { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Test process table failed (exit ${result.status}): ${result.stderr}`);
-  const table = new Map();
+  const table: ReturnType<typeof readTestProcessTable> = new Map();
   for (const line of result.stdout.split('\n')) {
     const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/);
     if (match) table.set(Number(match[1]), { ppid: Number(match[2]), pgid: Number(match[3]), started: match[4].replace(/\s+/g, ' ') });
@@ -138,10 +139,10 @@ export function readTestProcessTable(): Map<number, { ppid: number; pgid: number
 
 export function readTestProcessCommands(pids: number[]): string {
   const table = readTestProcessTable();
-  return pids.flatMap((pid: any) => {
+  return pids.flatMap((pid) => {
     const row = table.get(pid);
     if (!row) return [];
-    const args = processSample(pid, 'command');
+    const args = processSample(pid, 'command')!;
     const command = process.platform === 'darwin' ? args.replace(/^\d+\s*/, '') : args;
     return [`${pid} ${row.ppid} ${row.pgid} ${command}`];
   }).join('\n');

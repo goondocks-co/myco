@@ -10,7 +10,8 @@ export MYCO_BUN_NOTICE_SHOWN := 1
 .PHONY: deps
 deps:
 	@command -v node >/dev/null 2>&1 || { echo 'Myco: Node.js $(NODE_ENGINE) with npm is required. Install from https://nodejs.org/.' >&2; exit 1; }
-	@MYCO_BUN_NOTICE_SHOWN="$(BUN_NOTICE_SHOWN_ON_ENTRY)" node scripts/ensure-deps.ts $(if $(filter source-build-windows,$(MAKECMDGOALS)),--target=windows-x64)$(if $(filter source-build-windows-arm64,$(MAKECMDGOALS)),--target=windows-arm64)
+	@command -v bun >/dev/null 2>&1 || { echo 'Myco: bun is required. Install Bun: curl -fsSL https://bun.sh/install | bash' >&2; exit 1; }
+	@MYCO_BUN_NOTICE_SHOWN="$(BUN_NOTICE_SHOWN_ON_ENTRY)" bun --no-env-file scripts/ensure-deps.ts $(if $(filter source-build-windows,$(MAKECMDGOALS)),--target=windows-x64)$(if $(filter source-build-windows-arm64,$(MAKECMDGOALS)),--target=windows-arm64)
 
 build: check-fast
 	$(MAKE) build-only
@@ -59,7 +60,7 @@ source-deploy:
 	@node --import tsx scripts/source-deploy.ts
 
 worktree-sweep: deps
-	@node scripts/worktree-sweep.ts $(ARGS)
+	@bun --no-env-file scripts/worktree-sweep.ts $(ARGS)
 
 
 # Cross-compile the same member/server product for a Windows development machine.

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,39 +13,39 @@ if (!Number.isSafeInteger(CLEANUP_RETRIES) || CLEANUP_RETRIES < 0) throw new Err
 const CLEANUP_RETRY_DELAY_MS = 100;
 const cleanupWait = new Int32Array(new SharedArrayBuffer(4));
 
-function ownerPid(root: any) {
+function ownerPid(root: string) {
   try {
     const pid = Number(fs.readFileSync(path.join(root, '.owner'), 'utf8').trim());
     return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch (error: any) {
-    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EISDIR'].includes(error.code)) return null;
-    if (typeof error.code === 'string') {
-      console.warn(`[run-bun-tests] cannot read temp-root owner ${root} (${error.code}): ${error.message}`);
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return null;
+    if (typeof (error as NodeJS.ErrnoException).code === 'string') {
+      console.warn(`[run-bun-tests] cannot read temp-root owner ${root} (${(error as NodeJS.ErrnoException).code}): ${error instanceof Error ? error.message : String(error)}`);
       return null;
     }
     throw error;
   }
 }
 
-function alive(pid: any) {
+function alive(pid: number) {
   try { process.kill(pid, 0); return true; }
-  catch (error: any) {
-    if (error.code === 'ESRCH') return false;
-    if (error.code === 'EPERM') return true;
-    console.warn(`[run-bun-tests] cannot judge temp-root owner PID ${pid} (${error.code ?? 'unknown'}): ${error.message}`);
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') return true;
+    console.warn(`[run-bun-tests] cannot judge temp-root owner PID ${pid} (${(error as NodeJS.ErrnoException).code ?? 'unknown'}): ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }
 
 // Retired roots leave the leak-scan namespace before their owner marker is removed.
-function removeRunRoot(root: any) {
+function removeRunRoot(root: string) {
   const retired = path.join(path.dirname(root), `.mt-cleanup-${process.pid}-${path.basename(root)}`);
   const target = RETIRED_NAME.test(path.basename(root)) ? root : retired;
   if (target !== root) {
     for (let attempt = 0; ; attempt += 1) {
       try { fs.renameSync(root, target); break; }
-      catch (error: any) {
-        if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES'].includes(error.code) || attempt >= CLEANUP_RETRIES) throw error;
+      catch (error) {
+        if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '') || attempt >= CLEANUP_RETRIES) throw error;
         Atomics.wait(cleanupWait, 0, 0, (attempt + 1) * CLEANUP_RETRY_DELAY_MS);
       }
     }
@@ -67,8 +66,8 @@ export function sweepStaleRunRoots(parent: string): number {
       if (pid === null || alive(pid) !== false) continue;
       removeRunRoot(root);
       swept += 1;
-    } catch (error: any) {
-      if (error.code === 'ENOENT') continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw error;
     }
   }
@@ -83,15 +82,15 @@ export function systemTempDirectories(): string[] {
   if (process.platform === 'darwin') {
     dirs.push(execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim());
   }
-  return [...new Set(dirs.map((dir: any) => fs.realpathSync(dir)))];
+  return [...new Set(dirs.map((dir) => fs.realpathSync(dir)))];
 }
 
 export function snapshotTestTemps(directories: string[]): Map<string, Set<string>> {
-  return new Map(directories.map((dir: any) => [dir, new Set(fs.readdirSync(dir).filter((name: any) => TEST_NAME.test(name)))]));
+  return new Map(directories.map((dir) => [dir, new Set(fs.readdirSync(dir).filter((name) => TEST_NAME.test(name)))]));
 }
 
 export function newTestTemps(before: Map<string, Set<string>>, startedAt: number, root: string): string[] {
-  const leaks: any[] = [];
+  const leaks = [];
   for (const [dir, names] of before) {
     for (const name of fs.readdirSync(dir)) {
       if (!TEST_NAME.test(name) || names.has(name)) continue;
@@ -99,14 +98,14 @@ export function newTestTemps(before: Map<string, Set<string>>, startedAt: number
       if (entry === root) continue;
       let stat;
       try { stat = fs.lstatSync(entry); }
-      catch (error: any) { if (error.code === 'ENOENT') continue; throw error; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
       if (stat.birthtimeMs > 0 && stat.birthtimeMs < startedAt) continue;
       // A live sibling runner's root belongs to that runner's process tree.
       const pid = ROOT_NAME.test(name) ? ownerPid(entry) : null;
       if (pid !== null && pid !== process.pid && alive(pid)) continue;
       // A sibling may retire between the directory listing and the owner read.
       try { fs.lstatSync(entry); }
-      catch (error: any) { if (error.code === 'ENOENT') continue; throw error; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
       leaks.push(entry);
     }
   }
@@ -138,7 +137,7 @@ export function createTestTempRun({ parent = os.tmpdir(), directories = systemTe
       try {
         const leaks = newTestTemps(before, startedAt, root);
         for (const dir of directories) {
-          const left = leaks.filter((entry: any) => path.dirname(entry) === dir);
+          const left = leaks.filter((entry) => path.dirname(entry) === dir);
           console.log(`[run-bun-tests] temp entries left in ${dir}: ${left.length}${left.length ? ` (${left.join(', ')})` : ''}`);
         }
         if (leaks.length) console.error(`[run-bun-tests] ${strict ? 'FAIL' : 'WARN'}: new test temp entries outside the run root (creator unknown)`);
@@ -146,10 +145,10 @@ export function createTestTempRun({ parent = os.tmpdir(), directories = systemTe
       } finally {
         try {
           removeRunRoot(root);
-        } catch (error: any) {
-          if (process.platform === 'win32' && error.code === 'EBUSY') {
+        } catch (error) {
+          if (process.platform === 'win32' && error instanceof Error && 'code' in error && error.code === 'EBUSY' && 'path' in error && typeof error.path === 'string') {
             try { console.error(`[run-bun-tests] locked file ${error.path}: ${describeWindowsFileLock(error.path)}`); }
-            catch (inspectionError: any) { console.error(`[run-bun-tests] file-lock inspection failed: ${inspectionError}`); }
+            catch (inspectionError) { console.error(`[run-bun-tests] file-lock inspection failed: ${inspectionError}`); }
           }
           throw error;
         }
@@ -167,7 +166,7 @@ export function finishTestTempRun(run: { finish(): string[]; strict?: boolean },
     } finally {
       if (run.finish().length > 0 && run.strict && !process.exitCode) process.exitCode = 1;
     }
-  } catch (error: any) {
+  } catch (error) {
     process.exitCode ||= 1;
     throw error;
   }

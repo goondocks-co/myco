@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { execFileSync } from 'node:child_process';
 import { strict as assert } from 'node:assert';
 import { resolve } from 'node:path';
@@ -7,7 +6,7 @@ import { SOURCE_VERSION_PATTERN } from '../packages/myco/scripts/install-marker-
 
 const root = process.cwd();
 const binary = process.argv[2];
-assert(binary, 'Usage: tsx scripts/check-clean-build.ts <binary>');
+assert(binary, 'Usage: node scripts/check-clean-build.ts <binary>');
 const version = execFileSync(resolve(root, binary), ['--version'], { cwd: tmpdir(), encoding: 'utf8' }).trim();
 console.log(`[check-clean-build] version ${version}`);
 const status = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' });

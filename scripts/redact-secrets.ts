@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Redaction for text the test runner writes where others read it: hang
 // diagnostics land in CI artifacts, and `ps` and `lsof` print whole command
 // lines. A value that looks like a credential is replaced before the text is

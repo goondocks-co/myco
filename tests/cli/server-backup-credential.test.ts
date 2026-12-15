@@ -252,7 +252,7 @@ it('refuses a recorded operator export without changing its bytes or starting a 
 it('persists intent before an unanswered start and blocks another probe or full export', async () => {
   record();
   const file = exportRecordPath(ensureCommandDir(root), DATABASE);
-  const fetchImpl = Object.assign(async () => {
+  const fetchImpl: typeof fetch = Object.assign(async () => {
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ purpose: 'credential-probe', bookmark: null });
     throw new Error(TOKEN);
   }, { preconnect: () => {} });
@@ -288,7 +288,7 @@ it.each([0, D1_EXPORT_CANCEL_MARGIN_MS + 1])('follows a recorded probe aged %s m
   const now = Date.now();
   const file = savedProbe('held-bookmark', now - age);
   const bookmarks: Array<string | null> = [];
-  const fetchImpl = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
+  const fetchImpl: typeof fetch = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
     expect(String(url)).toBe(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/d1/database/${DATABASE}/export`);
     expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${TOKEN}`);
     const body = JSON.parse(String(init?.body));
@@ -314,7 +314,7 @@ it.each([401, 403])('keeps a recorded probe when its resumed poll is refused wit
   const file = savedProbe(BOOKMARK, now - D1_EXPORT_CANCEL_MARGIN_MS - 1);
   const before = fs.readFileSync(file, 'utf8');
   const bookmarks: unknown[] = [];
-  const fetchImpl = Object.assign(async (_url: RequestInfo | URL, init?: RequestInit) => {
+  const fetchImpl: typeof fetch = Object.assign(async (_url: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body));
     bookmarks.push(body.current_bookmark);
     expect(body.dump_options).toEqual({ no_data: true, tables: ['schema_meta'] });
@@ -359,7 +359,7 @@ it('keeps an over-budget probe recorded and words the wait without blaming permi
   record();
   let requests = 0;
   const waits: number[] = [];
-  const fetchImpl = Object.assign(async () => {
+  const fetchImpl: typeof fetch = Object.assign(async () => {
     requests += 1;
     return Response.json({ success: true, result: { at_bookmark: BOOKMARK } });
   }, { preconnect: () => {} });

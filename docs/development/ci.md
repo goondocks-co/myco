@@ -139,7 +139,7 @@ runs remove the dashboard's own React copies from
 `packages/myco-server/ui/node_modules`, which `ensure-deps` accepts. The final
 `check:pr:` line is always the last line it prints.
 
-`tsx scripts/check-test-shards.ts` audits the workflow's actual matrix against
+`node scripts/check-test-shards.ts` audits the workflow's actual matrix against
 test discovery and the full parity catalogue. Every test file and scenario must
 appear exactly once, and the aggregate gate must depend on every job. Run this
 audit without other tests running in the checkout.

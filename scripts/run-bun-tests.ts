@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-nocheck
 // Drives `bun test` in two passes: non-tsx tests (pure Node environment) and
 // tsx tests (jsdom via an explicit preload). Honors MYCO_TEST_PROFILE=fast |
 // integration to match the former vitest-side configuration.
@@ -48,12 +47,17 @@ const BUNDLE_DIR = path.join(REPO, 'target', 'test-bundles', `node-env-${path.ba
 process.env.MYCO_TEST_RUN_PARENT_TMPDIR = PARENT_TMPDIR;
 
 /** Kills the running group's process tree; null between groups. */
-let killActiveGroup: any = null;
-let runReportDir: any = null;
+type SharedGroup = typeof NO_ISOLATE_NODE_GROUPS[number];
+type JUnitFailure = ReturnType<typeof parseJunitFailures>[number];
+interface Deadline { at: number; budget: string }
+interface PhaseReport { label: string; file: string; log: string }
+interface PhaseResult { status: number; wedged: boolean; overBudget: boolean; evidenceError: unknown; streamFailure: boolean; where: string }
+let killActiveGroup: ((signal: NodeJS.Signals) => void) | null = null;
+let runReportDir: string | null = null;
 let interrupted = false;
 let observedFailure = false;
-let reportFailurePersistenceError: any = null;
-let inspectActiveStreamTails: any = null;
+let reportFailurePersistenceError: unknown = null;
+let inspectActiveStreamTails: (() => void) | null = null;
 // However the runner exits (the end of the run, a signal, an uncaught error),
 // the group it was running dies with it and the root goes.
 process.on('exit', () => {
@@ -72,16 +76,16 @@ process.on('exit', () => {
         const outcome = process.exitCode ? (interrupted && !observedFailure ? 'interrupted' : 'failed') : 'success';
         pruneRunReports(path.dirname(runReportDir), runReportDir, outcome);
         publishReportOutcome(runReportDir, outcome);
-      } catch (error: any) {
+      } catch (error) {
         process.exitCode ||= 1;
-        console.error(`[run-bun-tests] FAIL: cannot finalize report lifecycle: ${error.message}`);
+        console.error(`[run-bun-tests] FAIL: cannot finalize report lifecycle: ${error instanceof Error ? error.message : String(error)}`);
         try { publishReportOutcome(runReportDir, 'failed'); }
-        catch (statusError: any) { console.error(`[run-bun-tests] FAIL: cannot record failed report: ${statusError.message}`); }
+        catch (statusError) { console.error(`[run-bun-tests] FAIL: cannot record failed report: ${statusError instanceof Error ? statusError.message : String(statusError)}`); }
       }
     }
   }
 });
-for (const [signal, number] of [['SIGINT', 2], ['SIGTERM', 15], ['SIGHUP', 1]]) {
+for (const [signal, number] of [['SIGINT', 2], ['SIGTERM', 15], ['SIGHUP', 1]] as const) {
   process.on(signal, () => { interrupted = true; process.exit(128 + number); });
 }
 
@@ -212,7 +216,6 @@ function groupDeadline() {
   return { at: own, budget: `its ${GROUP_BUDGET_MS}ms group budget` };
 }
 
-
 function resolveBunExecutable() {
   const extensions = process.platform === 'win32'
     ? ['', ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';')]
@@ -269,11 +272,11 @@ const forwardedArgs = process.argv.slice(2);
 const selectionFile = process.env.MYCO_TEST_SELECTION_FILE;
 delete process.env.MYCO_TEST_SELECTION_FILE;
 const selection = selectionFile === undefined ? null
-  : new Set(fs.readFileSync(selectionFile, 'utf8').split('\n').map((line: any) => line.trim()).filter(Boolean));
-if (selection !== null && forwardedArgs.some((arg: any) => !arg.startsWith('-'))) {
+  : new Set(fs.readFileSync(selectionFile, 'utf8').split('\n').map((line) => line.trim()).filter(Boolean));
+if (selection !== null && forwardedArgs.some((arg) => !arg.startsWith('-'))) {
   throw new Error('[run-bun-tests] MYCO_TEST_SELECTION_FILE selects the files; pass no test targets with it');
 }
-const inSelection = (file: any) => selection === null || selection.has(file);
+const inSelection = (file: string) => selection === null || selection.has(file);
 // Bound the isolate workers started by one node phase.
 const ISOLATED_NODE_CHUNK_SIZE = Number(process.env.MYCO_RUNNER_ISOLATED_CHUNK_SIZE ?? 3);
 
@@ -343,7 +346,7 @@ for (const target of new Set([
   ...SAFE_NODE_BUNDLE_GROUPS,
   ...NO_ISOLATE_NODE_TARGETS,
   ...SOLO_NODE_FILES,
-  ...NO_ISOLATE_NODE_GROUPS.flatMap((group: any) => group.targets),
+  ...NO_ISOLATE_NODE_GROUPS.flatMap((group) => group.targets),
 ])) {
   if (!fs.existsSync(path.join(REPO, target))) {
     throw new Error(`[run-bun-tests] Configured test target does not exist: ${target}`);
@@ -367,9 +370,9 @@ const VALUE_FLAGS = new Set([
   '--shard',
 ]);
 
-function parseForwardedArgs(args: any) {
-  const options: any[] = [];
-  const targets: any[] = [];
+function parseForwardedArgs(args: string[]) {
+  const options = [];
+  const targets = [];
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -389,11 +392,11 @@ function parseForwardedArgs(args: any) {
   return { options, targets };
 }
 
-function isTestFile(file: any) {
+function isTestFile(file: string) {
   return /\.(test|spec)\.[cm]?[jt]sx?$/.test(file);
 }
 
-function findTests(dir: any, out: any = []) {
+function findTests(dir: string, out: string[] = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) findTests(full, out);
@@ -402,7 +405,7 @@ function findTests(dir: any, out: any = []) {
   return out;
 }
 
-function findTsxTests(dir: any, out: any = []) {
+function findTsxTests(dir: string, out: string[] = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) findTsxTests(full, out);
@@ -411,8 +414,8 @@ function findTsxTests(dir: any, out: any = []) {
   return out;
 }
 
-function relativeUnique(files: any) {
-  return [...new Set(files.map((f: any) => path.relative(REPO, f)))].sort();
+function relativeUnique(files: string[]) {
+  return [...new Set(files.map((f) => path.relative(REPO, f)))].sort();
 }
 
 const testScope = process.env.MYCO_TEST_SCOPE ?? '';
@@ -422,35 +425,35 @@ delete process.env.MYCO_TIMING_GATES;
 delete process.env.MYCO_TEST_HEADROOM;
 
 // A file a shard does not run in this CI scope: the build job owns it, or the full run does.
-function leftToAnotherCiJob(file: any) {
+function leftToAnotherCiJob(file: string) {
   if (testScope === '') return false;
   return BUILD_JOB_FILES.includes(file) || (testScope === 'pr' && HEAVY_AND_SCALE_SUITES.includes(file));
 }
 
-function isFastExcluded(file: any) {
-  return FAST_EXCLUDES.some((excluded: any) => {
+function isFastExcluded(file: string) {
+  return FAST_EXCLUDES.some((excluded) => {
     if (file === excluded) return true;
     return excluded.endsWith('/') && file.startsWith(excluded);
   });
 }
 
-function groupKeyForTestFile(file: any) {
+function groupKeyForTestFile(file: string) {
   const parts = file.split('/');
   if (parts.length <= 2) return 'tests/root';
   return parts.slice(0, Math.min(3, parts.length - 1)).join('/');
 }
 
-function bundleSlug(key: any) {
+function bundleSlug(key: string) {
   return key.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'root';
 }
 
-function writeNodeBundleTargets(files: any) {
+function writeNodeBundleTargets(files: string[]) {
   if (process.env.MYCO_TEST_BUNDLE_NODE === '0') {
     return files;
   }
 
-  const groups = new Map();
-  const isolated: any[] = [];
+  const groups = new Map<string, string[]>();
+  const isolated = [];
 
   for (const file of files) {
     const key = groupKeyForTestFile(file);
@@ -461,15 +464,15 @@ function writeNodeBundleTargets(files: any) {
       continue;
     }
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(file);
+    groups.get(key)!.push(file);
   }
 
   fs.mkdirSync(BUNDLE_DIR, { recursive: true });
 
-  const bundledTargets: any[] = [];
+  const bundledTargets = [];
   let bundledFileCount = 0;
 
-  for (const [key, groupFiles] of [...groups.entries()].sort(([a]: any, [b]: any) => a.localeCompare(b))) {
+  for (const [key, groupFiles] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (groupFiles.length < 2 || estimate(groupFiles) > isolatedNodeBudgetMs) {
       isolated.push(...groupFiles);
       continue;
@@ -480,7 +483,7 @@ function writeNodeBundleTargets(files: any) {
     const absoluteBundle = path.join(REPO, relativeBundle);
     const imports = groupFiles
       .sort()
-      .map((file: any) => `import '../../../${file}';`)
+      .map((file) => `import '../../../${file}';`)
       .join('\n');
     fs.writeFileSync(absoluteBundle, `${imports}\n`);
     bundledTargets.push(relativeBundle);
@@ -504,8 +507,8 @@ function writeNodeBundleTargets(files: any) {
 // Files that call mock.module() must run with per-file isolation; the
 // checks below enforce that instead of trusting the hand-maintained
 // group lists.
-const moduleMockCache = new Map();
-function fileHasModuleMock(file: any) {
+const moduleMockCache = new Map<string, boolean>();
+function fileHasModuleMock(file: string) {
   if (!moduleMockCache.has(file)) {
     let hasMock = false;
     try {
@@ -516,33 +519,33 @@ function fileHasModuleMock(file: any) {
   return moduleMockCache.get(file);
 }
 
-function soloNodeProcessReason(file: any) {
+function soloNodeProcessReason(file: string) {
   if (SOLO_NODE_FILES.includes(file)) return SOLO_NODE_REASON_LISTED_FILE;
   if (fileHasModuleMock(file)) return SOLO_NODE_REASON_MODULE_MOCK;
   return null;
 }
 
-function fileRequiresSoloNodeProcess(file: any) {
+function fileRequiresSoloNodeProcess(file: string) {
   return soloNodeProcessReason(file) !== null;
 }
 
-function listedSoloNodeReason(file: any) {
+function listedSoloNodeReason(file: string) {
   return soloNodeProcessReason(file) ?? SOLO_NODE_REASON_LISTED_FILE;
 }
 
-function formatSoloNodeReasonSummary(files: any) {
-  const reasonCounts = new Map();
+function formatSoloNodeReasonSummary(files: string[]) {
+  const reasonCounts = new Map<string, number>();
   for (const file of files) {
     const reason = listedSoloNodeReason(file);
     reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
   }
   return [...reasonCounts.entries()]
-    .sort(([left]: any, [right]: any) => left.localeCompare(right))
-    .map(([reason, count]: any) => `${count} ${reason}`)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([reason, count]) => `${count} ${reason}`)
     .join(', ');
 }
 
-function assertNoModuleMocksInSharedFiles(sharedFiles: any) {
+function assertNoModuleMocksInSharedFiles(sharedFiles: string[]) {
   const offenders = sharedFiles.filter(fileHasModuleMock);
   if (offenders.length === 0) return;
   console.error(
@@ -556,25 +559,25 @@ function assertNoModuleMocksInSharedFiles(sharedFiles: any) {
   process.exit(1);
 }
 
-function targetCoversFile(target: any, file: any) {
+function targetCoversFile(target: string, file: string) {
   if (file === target) return true;
   return !target.endsWith('.ts') && file.startsWith(`${target}/`);
 }
 
-function isCoveredByNoIsolateTarget(file: any) {
-  return NO_ISOLATE_NODE_TARGETS.some((target: any) => targetCoversFile(target, file))
-    || NO_ISOLATE_NODE_GROUPS.some((group: any) => group.targets.some((target: any) => targetCoversFile(target, file)));
+function isCoveredByNoIsolateTarget(file: string) {
+  return NO_ISOLATE_NODE_TARGETS.some((target) => targetCoversFile(target, file))
+    || NO_ISOLATE_NODE_GROUPS.some((group) => group.targets.some((target) => targetCoversFile(target, file)));
 }
 
-function targetHasFiles(target: any, files: any) {
-  return files.some((file: any) => targetCoversFile(target, file));
+function targetHasFiles(target: string, files: string[]) {
+  return files.some((file) => targetCoversFile(target, file));
 }
 
-function groupHasFiles(group: any, files: any) {
-  return group.targets.some((target: any) => targetHasFiles(target, files));
+function groupHasFiles(group: SharedGroup, files: string[]) {
+  return group.targets.some((target) => targetHasFiles(target, files));
 }
 
-function noIsolateArgsForFiles(files: any, options: any) {
+function noIsolateArgsForFiles(files: string[], options: string[]) {
   return [
     ...options,
     ...files,
@@ -588,12 +591,12 @@ const SPLIT_NO_ISOLATE_TARGETS = new Set([
   'tests/myco-server',
 ]);
 
-function noIsolatePhasesForTarget(target: any, files: any, options: any) {
+function noIsolatePhasesForTarget(target: string, files: string[], options: string[]) {
   const covered = sharedTargetFiles(target, files);
   const runs = SPLIT_NO_ISOLATE_TARGETS.has(target)
-    ? groupByDuration(covered, isolatedNodeBudgetMs, (file: any) => durations.files[file] ?? DEFAULT_FILE_DURATION_MS)
+    ? groupByDuration(covered, isolatedNodeBudgetMs, (file) => durations.files[file] ?? DEFAULT_FILE_DURATION_MS)
     : [covered];
-  return runs.map((run: any, index: any) => ({
+  return runs.map((run, index) => ({
     label: runs.length === 1 ? `node env shared ${bundleSlug(target)}` : `node env shared ${bundleSlug(target)}-${index + 1}`,
     args: noIsolateArgsForFiles(run, options),
     isolate: false,
@@ -605,7 +608,7 @@ function noIsolatePhasesForTarget(target: any, files: any, options: any) {
 // already excluded solo / process-sensitive files, so a file listed in both a
 // group and SOLO_NODE_FILES can never leak back into a shared (no-isolate)
 // process. Keeps the emitted set identical to the partition accounting.
-function noIsolatePhaseForGroup(group: any, sharedFiles: any, options: any) {
+function noIsolatePhaseForGroup(group: SharedGroup, sharedFiles: string[], options: string[]) {
   return {
     label: `node env shared ${group.label}`,
     args: noIsolateArgsForFiles(sharedGroupFiles(group, sharedFiles), options),
@@ -613,7 +616,7 @@ function noIsolatePhaseForGroup(group: any, sharedFiles: any, options: any) {
   };
 }
 
-function soloNodePhaseForFile(file: any, options: any) {
+function soloNodePhaseForFile(file: string, options: string[]) {
   return {
     label: `node env solo ${bundleSlug(file.replace(/^tests\//, '').replace(/\.test\.ts$/, ''))}`,
     args: [...options, file, "--path-ignore-patterns=**/*.test.tsx"],
@@ -621,15 +624,15 @@ function soloNodePhaseForFile(file: any, options: any) {
   };
 }
 
-function sharedTargetFiles(target: any, files: any) {
-  return files.filter((file: any) => targetCoversFile(target, file));
+function sharedTargetFiles(target: string, files: string[]) {
+  return files.filter((file) => targetCoversFile(target, file));
 }
 
-function sharedGroupFiles(group: any, files: any) {
-  return files.filter((file: any) => group.targets.some((target: any) => targetCoversFile(target, file)));
+function sharedGroupFiles(group: SharedGroup, files: string[]) {
+  return files.filter((file) => group.targets.some((target) => targetCoversFile(target, file)));
 }
 
-function sharedFileCount(targets: any, groups: any, files: any) {
+function sharedFileCount(targets: string[], groups: SharedGroup[], files: string[]) {
   const covered = new Set();
   for (const target of targets) {
     for (const file of sharedTargetFiles(target, files)) covered.add(file);
@@ -640,33 +643,33 @@ function sharedFileCount(targets: any, groups: any, files: any) {
   return covered.size;
 }
 
-function findSharedTargets(files: any) {
-  return NO_ISOLATE_NODE_TARGETS.filter((target: any) => targetHasFiles(target, files));
+function findSharedTargets(files: string[]) {
+  return NO_ISOLATE_NODE_TARGETS.filter((target) => targetHasFiles(target, files));
 }
 
-function findSharedGroups(files: any) {
-  return NO_ISOLATE_NODE_GROUPS.filter((group: any) => groupHasFiles(group, files));
+function findSharedGroups(files: string[]) {
+  return NO_ISOLATE_NODE_GROUPS.filter((group) => groupHasFiles(group, files));
 }
 
-function buildNoIsolatePhases(targets: any, groups: any, sharedFiles: any, options: any) {
+function buildNoIsolatePhases(targets: string[], groups: SharedGroup[], sharedFiles: string[], options: string[]) {
   return [
-    ...targets.flatMap((target: any) => noIsolatePhasesForTarget(target, sharedFiles, options)),
-    ...groups.map((group: any) => noIsolatePhaseForGroup(group, sharedFiles, options)),
+    ...targets.flatMap((target) => noIsolatePhasesForTarget(target, sharedFiles, options)),
+    ...groups.map((group) => noIsolatePhaseForGroup(group, sharedFiles, options)),
   ];
 }
 
-function buildIsolatedNodePhases(targets: any, options: any) {
+function buildIsolatedNodePhases(targets: string[], options: string[]) {
   if (targets.length === 0) return [];
 
   const chunks = groupByDuration(targets, isolatedNodeBudgetMs,
-    (target: any) => estimate(bundledFiles(target)), ISOLATED_NODE_CHUNK_SIZE);
+    (target) => estimate(bundledFiles(target)), ISOLATED_NODE_CHUNK_SIZE);
   if (chunks.length > 1) {
     console.log(
       `[run-bun-tests] isolated node env: ${targets.length} targets across ${chunks.length} chunks`,
     );
   }
 
-  return chunks.map((chunk: any, index: any) => ({
+  return chunks.map((chunk, index) => ({
     label: chunks.length === 1 ? 'node env isolated' : `node env isolated ${index + 1}`,
     args: [...options, ...chunk],
     isolate: true,
@@ -674,13 +677,13 @@ function buildIsolatedNodePhases(targets: any, options: any) {
 }
 
 function fastIgnoreArgs() {
-  return FAST_EXCLUDES.map((p: any) => `--path-ignore-patterns=${p}**`);
+  return FAST_EXCLUDES.map((p) => `--path-ignore-patterns=${p}**`);
 }
 
-function expandTargets(targets: any) {
-  const nonDom: any[] = [];
-  const dom: any[] = [];
-  const passthrough: any[] = [];
+function expandTargets(targets: string[]) {
+  const nonDom = [];
+  const dom = [];
+  const passthrough = [];
 
   for (const target of targets) {
     const full = path.resolve(REPO, target);
@@ -706,7 +709,6 @@ function expandTargets(targets: any) {
 }
 
 
-
 /** Return isolated proof files, node isolation groups and optional DOM arguments. */
 function buildArgs() {
   const { options, targets } = parseForwardedArgs(forwardedArgs);
@@ -721,12 +723,12 @@ function buildArgs() {
     }
 
     const nonDomTargets = [...expanded.nonDom, ...expanded.passthrough];
-    const soloTargets = nonDomTargets.filter((file: any) => fileRequiresSoloNodeProcess(file));
+    const soloTargets = nonDomTargets.filter((file) => fileRequiresSoloNodeProcess(file));
     const soloTargetSet = new Set(soloTargets);
-    const isolatedTargets = nonDomTargets.filter((file: any) => !soloTargetSet.has(file));
+    const isolatedTargets = nonDomTargets.filter((file) => !soloTargetSet.has(file));
     return {
       nonDomPhases: [
-        ...soloTargets.map((file: any) => soloNodePhaseForFile(file, options)),
+        ...soloTargets.map((file) => soloNodePhaseForFile(file, options)),
         ...(isolatedTargets.length > 0 ? [{
           label: 'node env',
           args: [...options, ...isolatedTargets, "--path-ignore-patterns=**/*.test.tsx"],
@@ -740,18 +742,18 @@ function buildArgs() {
   if (profile !== 'integration') {
     const allTests = relativeUnique(findTests(path.join(REPO, 'tests'))).filter(inSelection);
     const nodeFiles = allTests
-      .filter((file: any) => !file.endsWith('.test.tsx'))
-      .filter((file: any) => profile !== 'fast' || !isFastExcluded(file))
-      .filter((file: any) => !leftToAnotherCiJob(file));
+      .filter((file) => !file.endsWith('.test.tsx'))
+      .filter((file) => profile !== 'fast' || !isFastExcluded(file))
+      .filter((file) => !leftToAnotherCiJob(file));
     const nonDomFiles = nodeFiles;
     const soloFiles = relativeUnique([
       ...SOLO_NODE_FILES,
       ...nonDomFiles.filter(fileRequiresSoloNodeProcess),
-    ]).filter((file: any) => nonDomFiles.includes(file));
+    ]).filter((file) => nonDomFiles.includes(file));
     const soloFileSet = new Set(soloFiles);
-    const sharedFiles = nonDomFiles.filter((file: any) => !soloFileSet.has(file) && isCoveredByNoIsolateTarget(file));
+    const sharedFiles = nonDomFiles.filter((file) => !soloFileSet.has(file) && isCoveredByNoIsolateTarget(file));
     const isolatedFiles = nonDomFiles.filter(
-      (file: any) => !isCoveredByNoIsolateTarget(file) && !soloFileSet.has(file),
+      (file) => !isCoveredByNoIsolateTarget(file) && !soloFileSet.has(file),
     );
     assertNoModuleMocksInSharedFiles(sharedFiles);
 
@@ -777,7 +779,7 @@ function buildArgs() {
     return {
       nonDomPhases: [
         ...buildNoIsolatePhases(sharedTargets, sharedGroups, sharedFiles, options),
-        ...soloFiles.map((file: any) => soloNodePhaseForFile(file, options)),
+        ...soloFiles.map((file) => soloNodePhaseForFile(file, options)),
         ...buildIsolatedNodePhases(isolatedTargets, options),
       ],
       dom: tsxFiles.length > 0 ? [...options, ...tsxFiles] : null,
@@ -823,7 +825,7 @@ const REPORT_OUTCOME_FILE = '.runner-outcome.json';
 const SUCCESS_REPORT_RETAIN = 3;
 const INTERRUPTED_REPORT_RETAIN = 2;
 
-function publishReportOutcome(dir: any, status: any) {
+function publishReportOutcome(dir: string, status: string) {
   const temporary = path.join(dir, `${REPORT_OUTCOME_FILE}.${process.pid}.tmp`);
   try {
     fs.writeFileSync(temporary, JSON.stringify({ status, finishedAt: Date.now() }));
@@ -838,61 +840,68 @@ function recordObservedFailure() {
   observedFailure = true;
   if (!runReportDir) return;
   try { publishReportOutcome(runReportDir, 'failed'); }
-  catch (error: any) {
+  catch (error) {
     reportFailurePersistenceError = error;
     process.exitCode ||= 1;
-    console.error(`[run-bun-tests] FAIL: cannot persist failed report ${runReportDir}: ${error.message}`);
+    console.error(`[run-bun-tests] FAIL: cannot persist failed report ${runReportDir}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-function ownerIsGone(pid: any) {
+function ownerIsGone(pid: number) {
   try { process.kill(pid, 0); return false; }
-  catch (error: any) { return error.code === 'ESRCH'; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
 }
 
-function warnReportMetadata(dir: any, field: any, error: any) {
-  const reason = error instanceof SyntaxError ? 'invalid JSON' : (typeof error?.code === 'string' ? error.code : 'invalid shape');
+function warnReportMetadata(dir: string, field: string, error: unknown) {
+  const reason = error instanceof SyntaxError ? 'invalid JSON' : (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'invalid shape');
   console.warn(`[run-bun-tests] WARN: preserving report ${dir}: ${field} ${reason}`);
 }
 
-function pruneRunReports(parent: any, current: any, currentOutcome: any = null) {
-  const candidates = { success: [], interrupted: [] };
+function isReportOutcome(value: unknown): value is { status: string; finishedAt: number } {
+  return !!value && typeof value === 'object' && 'status' in value && typeof value.status === 'string'
+    && ['success', 'failed', 'interrupted'].includes(value.status)
+    && 'finishedAt' in value && typeof value.finishedAt === 'number' && Number.isFinite(value.finishedAt);
+}
+
+function pruneRunReports(parent: string, current: string, currentOutcome: string | null = null) {
+  const candidates: Record<'success' | 'interrupted', { dir: string; time: number }[]> = { success: [], interrupted: [] };
   for (const name of fs.readdirSync(parent)) {
     if (!/^run-[A-Za-z0-9]{6}$/.test(name)) continue;
     const dir = path.join(parent, name);
     if (dir === current) continue;
     try { if (!fs.lstatSync(dir).isDirectory()) continue; }
-    catch (error: any) { if (error.code === 'ENOENT') continue; throw error; }
-    let owner;
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+    let owner: unknown;
     try { owner = JSON.parse(fs.readFileSync(path.join(dir, REPORT_OWNER_FILE), 'utf8')); }
-    catch (error: any) {
-      if (error.code !== 'ENOENT') warnReportMetadata(dir, 'owner', error);
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') warnReportMetadata(dir, 'owner', error);
       continue;
     }
-    if (!owner || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 || !Number.isFinite(owner.createdAt)) {
+    if (!owner || typeof owner !== 'object' || !('pid' in owner) || typeof owner.pid !== 'number'
+      || !('createdAt' in owner) || typeof owner.createdAt !== 'number' || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 || !Number.isFinite(owner.createdAt)) {
       warnReportMetadata(dir, 'owner', null);
       continue;
     }
     if (!ownerIsGone(owner.pid)) continue;
-    let outcome;
+    let outcome: unknown;
     try { outcome = JSON.parse(fs.readFileSync(path.join(dir, REPORT_OUTCOME_FILE), 'utf8')); }
-    catch (error: any) {
-      if (error.code !== 'ENOENT') { warnReportMetadata(dir, 'outcome', error); continue; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { warnReportMetadata(dir, 'outcome', error); continue; }
     }
-    if (outcome !== undefined && (!outcome || !['success', 'failed', 'interrupted'].includes(outcome.status) || !Number.isFinite(outcome.finishedAt))) {
+    if (outcome !== undefined && !isReportOutcome(outcome)) {
       warnReportMetadata(dir, 'outcome', null);
       continue;
     }
     const status = outcome?.status ?? 'interrupted';
-    if (!(status in candidates)) continue;
+    if (status !== 'success' && status !== 'interrupted') continue;
     candidates[status].push({ dir, time: outcome?.finishedAt ?? owner.createdAt });
   }
-  for (const [status, keep] of [['success', SUCCESS_REPORT_RETAIN], ['interrupted', INTERRUPTED_REPORT_RETAIN]]) {
-    const ordered = candidates[status].sort((a: any, b: any) => b.time - a.time || b.dir.localeCompare(a.dir));
+  for (const [status, keep] of [['success', SUCCESS_REPORT_RETAIN], ['interrupted', INTERRUPTED_REPORT_RETAIN]] as const) {
+    const ordered = candidates[status].sort((a, b) => b.time - a.time || b.dir.localeCompare(a.dir));
     // The current terminal run consumes one slot of its retention class.
     for (const { dir } of ordered.slice(keep - Number(currentOutcome === status))) {
       try { fs.rmSync(dir, { recursive: true, force: true }); }
-      catch (error: any) { if (error.code !== 'ENOENT') throw error; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
   }
 }
@@ -902,27 +911,27 @@ const RUN_REPORT_DIR = fs.mkdtempSync(path.join(REPORT_DIR, 'run-'));
 fs.writeFileSync(path.join(RUN_REPORT_DIR, REPORT_OWNER_FILE), JSON.stringify({ pid: process.pid, createdAt: Date.now() }), { flag: 'wx' });
 runReportDir = RUN_REPORT_DIR;
 pruneRunReports(REPORT_DIR, RUN_REPORT_DIR);
-function reportPath(label: any) {
+function reportPath(label: string) {
   return path.join(RUN_REPORT_DIR, `${bundleSlug(label)}.junit.xml`);
 }
-function logPath(label: any) {
+function logPath(label: string) {
   return path.join(RUN_REPORT_DIR, `${bundleSlug(label)}.log`);
 }
-function hangPath(label: any) {
+function hangPath(label: string) {
   return path.join(RUN_REPORT_DIR, `${bundleSlug(label)}.hang.txt`);
 }
 
 // Groups killed at their wall-clock budget, in run order.
-const overBudgetGroups: any[] = [];
+const overBudgetGroups: { label: string; files: string[]; budget: string; where: string | null; hangFile: string | null }[] = [];
 
 /**
  * Replace a killed group's JUnit report with one failed testcase per test
  * file, so the aggregate and the failure summary count the group as failed
  * even though bun never wrote its own report.
  */
-function writeOverBudgetJunit(reportFile: any, label: any, files: any, message: any) {
-  const esc = (s: any) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const cases = files.map((file: any) => `    <testcase name="${esc(file)}" classname="${esc(label)}" file="${esc(file)}">\n      <failure type="GroupBudgetExceeded" message="${esc(message)}" />\n    </testcase>`);
+function writeOverBudgetJunit(reportFile: string, label: string, files: string[], message: string) {
+  const esc = (s: unknown) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const cases = files.map((file) => `    <testcase name="${esc(file)}" classname="${esc(label)}" file="${esc(file)}">\n      <failure type="GroupBudgetExceeded" message="${esc(message)}" />\n    </testcase>`);
   fs.writeFileSync(reportFile, [
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<testsuites name="${esc(label)}" tests="${files.length}" failures="${files.length}">`,
@@ -949,8 +958,8 @@ function readProcessTable() {
  * every descendant of a member that left the group. A wrapper that has exited
  * is absent, so a process that later reuses its pid is not mistaken for it.
  */
-function groupTreeIn(table: any, pgid: any) {
-  const pids = new Set([...table].filter(([, row]: any) => row.pgid === pgid).map(([pid]: any) => pid));
+function groupTreeIn(table: ReturnType<typeof readTestProcessTable>, pgid: number) {
+  const pids = new Set([...table].filter(([, row]) => row.pgid === pgid).map(([pid]) => pid));
   for (let grew = true; grew;) {
     grew = false;
     for (const [pid, row] of table) {
@@ -961,7 +970,7 @@ function groupTreeIn(table: any, pgid: any) {
 }
 
 /** Run a diagnostic command with a hard timeout and return what it printed. */
-function diagnostic(command: any, args: any) {
+function diagnostic(command: string, args: string[]) {
   const result = spawnSync(command, args, { encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024 });
   if (result.error) return `(${command} unavailable: ${result.error.message})\n`;
   return `${result.stdout ?? ''}${result.stderr ?? ''}`;
@@ -973,11 +982,11 @@ function diagnostic(command: any, args: any) {
  * its open files. The report names the pids so the evidence is readable
  * after the tree is killed.
  */
-function captureHangDiagnostics(pids: any, hangFile: any, heading: any) {
+function captureHangDiagnostics(pids: number[], hangFile: string, heading: string) {
   const sections = [`${heading}\n`, `pids: ${pids.join(' ')}\n`];
   if (pids.length > 0) {
     try { sections.push('\n--- process arguments\n', readTestProcessCommands(pids)); }
-    catch (error: any) { sections.push(`\n(process arguments unavailable: ${error.message})\n`); }
+    catch (error) { sections.push(`\n(process arguments unavailable: ${error instanceof Error ? error.message : String(error)})\n`); }
   }
   for (const pid of pids) {
     sections.push(`\n=== pid ${pid}\n`);
@@ -987,7 +996,7 @@ function captureHangDiagnostics(pids: any, hangFile: any, heading: any) {
     } else if (process.platform === 'linux') {
       for (const entry of ['status', 'wchan', 'stack', 'syscall']) {
         let text;
-        try { text = fs.readFileSync(`/proc/${pid}/${entry}`, 'utf8'); } catch (error: any) { text = `(${error.code ?? error.message})`; }
+        try { text = fs.readFileSync(`/proc/${pid}/${entry}`, 'utf8'); } catch (error) { text = `(${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))})`; }
         sections.push(`--- /proc/${pid}/${entry}\n${text}\n`);
       }
     }
@@ -998,22 +1007,21 @@ function captureHangDiagnostics(pids: any, hangFile: any, heading: any) {
   return text;
 }
 
-
-function reportInfrastructureRetry(file: any, signature: any) {
+function reportInfrastructureRetry(file: string, signature: string) {
   const line = `${infrastructureRetrySummary(file, signature)}\n`;
   process.stderr.write(`[run-bun-tests] ${line}`);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, line);
 }
 
 /** Rerun one file by itself. The caller decides whether this result replaces the phase. */
-async function runFileOnce(file: any, preloads: any, isolate: any, deadline: any) {
+async function runFileOnce(file: string, preloads: string[], isolate: boolean, deadline: Deadline) {
   const slug = bundleSlug(`retry-${file}`);
   const reportFile = path.join(RUN_REPORT_DIR, `${slug}.junit.xml`);
   const teeFile = path.join(RUN_REPORT_DIR, `${slug}.log`);
   fs.writeFileSync(teeFile, '');
   const args = [
     'test',
-    ...preloads.flatMap((preload: any) => ['--preload', preload]),
+    ...preloads.flatMap((preload) => ['--preload', preload]),
     ...(isolate ? ['--isolate'] : []),
     '--timeout', String(DEFAULT_TEST_TIMEOUT_MS),
     '--reporter=junit',
@@ -1029,16 +1037,16 @@ async function runFileOnce(file: any, preloads: any, isolate: any, deadline: any
  * `error:` lines removed. Returns null when the log has more `(fail)` lines than JUnit
  * failures, which the report does not account for.
  */
-function logWithoutRetriedMarkers(log: any, faults: any, junitFailureCount: any) {
+function logWithoutRetriedMarkers(log: string, faults: { signature: string }[], junitFailureCount: number) {
   const lines = log.split('\n');
-  const failLines = lines.filter((line: any) => /^\(fail\)\s+/.test(stripVTControlCharacters(line)));
+  const failLines = lines.filter((line) => /^\(fail\)\s+/.test(stripVTControlCharacters(line)));
   if (failLines.length > junitFailureCount) return null;
-  const signatures = faults.map((fault: any) => fault.signature);
-  return lines.filter((line: any) => {
+  const signatures = faults.map((fault) => fault.signature);
+  return lines.filter((line) => {
     const plain = stripVTControlCharacters(line);
     if (/^\(fail\)\s+/.test(plain)) return false;
     if (/^\s*[1-9]\d*\s+fail\b/.test(plain)) return false;
-    if (/^error:\s+\S/.test(plain) && signatures.some((signature: any) => plain.includes(signature))) return false;
+    if (/^error:\s+\S/.test(plain) && signatures.some((signature) => plain.includes(signature))) return false;
     return true;
   }).join('\n');
 }
@@ -1048,23 +1056,23 @@ function logWithoutRetriedMarkers(log: any, faults: any, junitFailureCount: any)
  * and the log carries no error that JUnit does not. Returns true when every rerun passed
  * and the phase artifacts show that pass. Any other failure is left where it was.
  */
-async function rerunInfrastructureFaults(label: any, phaseFiles: any, teeFile: any, reportFile: any, preloads: any, isolate: any, deadline: any, seenFailure: any) {
+async function rerunInfrastructureFaults(label: string, phaseFiles: string[], teeFile: string, reportFile: string, preloads: string[], isolate: boolean, deadline: Deadline, seenFailure: boolean) {
   let log = '';
   try { log = fs.readFileSync(teeFile, 'utf8'); } catch { return false; }
   if (logHasUncarriedError(log)) return false;
-  let junitFailures: any[] = [];
+  let junitFailures: JUnitFailure[] = [];
   try { junitFailures = parseFailuresFromJunit(reportFile); } catch { junitFailures = []; }
-  const failures = junitFailures.map((failure: any) => ({
+  const failures = junitFailures.map((failure) => ({
     file: failure.file || (phaseFiles.length === 1 ? phaseFiles[0] : ''),
     body: failure.body,
   }));
-  if (failures.length === 0 || failures.some((failure: any) => !failure.file)) return false;
+  if (failures.length === 0 || failures.some((failure) => !failure.file)) return false;
   const retry = retryableInfrastructureFaults({ failures });
-  const failedFiles = new Set(failures.map((failure: any) => failure.file));
-  const retriedFiles = new Set(retry.map((fault: any) => fault.file));
-  const covered = failedFiles.size > 0 && [...failedFiles].every((file: any) => retriedFiles.has(file));
+  const failedFiles = new Set(failures.map((failure) => failure.file));
+  const retriedFiles = new Set(retry.map((fault) => fault.file));
+  const covered = failedFiles.size > 0 && [...failedFiles].every((file) => retriedFiles.has(file));
   if (!covered) return false;
-  const passingLogs: any[] = [];
+  const passingLogs = [];
   let report = '';
   try { report = fs.readFileSync(reportFile, 'utf8'); } catch { return false; }
   for (const fault of retry) {
@@ -1079,8 +1087,8 @@ async function rerunInfrastructureFaults(label: any, phaseFiles: any, teeFile: a
     } catch { return false; }
     if (rerun.status !== 0 || rerun.wedged || rerun.overBudget || outputHasFailureMarker(rerunLog)) return false;
     try { report = replaceFileSuites(report, fault.file, rerunReport); }
-    catch (error: any) {
-      console.error(`[run-bun-tests] FAIL: ${label} infrastructure retry could not replace its report: ${error.message}`);
+    catch (error) {
+      console.error(`[run-bun-tests] FAIL: ${label} infrastructure retry could not replace its report: ${error instanceof Error ? error.message : String(error)}`);
       return false;
     }
     passingLogs.push(rerunLog);
@@ -1096,8 +1104,8 @@ async function rerunInfrastructureFaults(label: any, phaseFiles: any, teeFile: a
   try {
     fs.writeFileSync(reportFile, report);
     fs.writeFileSync(teeFile, combined);
-  } catch (error: any) {
-    console.error(`[run-bun-tests] FAIL: ${label} infrastructure retry could not replace its report: ${error.message}`);
+  } catch (error) {
+    console.error(`[run-bun-tests] FAIL: ${label} infrastructure retry could not replace its report: ${error instanceof Error ? error.message : String(error)}`);
     return false;
   }
   observedFailure = seenFailure;
@@ -1105,7 +1113,7 @@ async function rerunInfrastructureFaults(label: any, phaseFiles: any, teeFile: a
   return true;
 }
 
-async function runPhase(label: any, extraArgs: any, preloads: any, { isolate, files }: any) {
+async function runPhase(label: string, extraArgs: string[], preloads: string[], { isolate, files }: { isolate: boolean; files: string[] }) {
   if (extraArgs === null || extraArgs.length === 0) return 0;
     const seenFailure = observedFailure;
     console.log(`\n=== bun test (${label}) ===`);
@@ -1118,7 +1126,7 @@ async function runPhase(label: any, extraArgs: any, preloads: any, { isolate, fi
     // reporter drops (file-load errors, unhandled rejections, etc.).
     const args = [
       'test',
-      ...preloads.flatMap((preload: any) => ['--preload', preload]),
+      ...preloads.flatMap((preload) => ['--preload', preload]),
       ...(isolate ? ['--isolate'] : []),
       // Default per-test timeout, raised from bun's 5s. The suite creates real
       // vault schemas and reads real files per test, and shared CI runners
@@ -1129,7 +1137,7 @@ async function runPhase(label: any, extraArgs: any, preloads: any, { isolate, fi
       // comments gate keeps them honest), so this budget masks nothing but
       // runner load; a genuinely hung test still fails, just at 30s. An
       // explicit --timeout from the caller wins.
-      ...(extraArgs.some((a: any) => a === '--timeout' || a.startsWith('--timeout=')) ? [] : ['--timeout', String(DEFAULT_TEST_TIMEOUT_MS)]),
+      ...(extraArgs.some((a) => a === '--timeout' || a.startsWith('--timeout=')) ? [] : ['--timeout', String(DEFAULT_TEST_TIMEOUT_MS)]),
       '--reporter=junit',
       `--reporter-outfile=${reportFile}`,
       ...extraArgs,
@@ -1193,12 +1201,12 @@ async function runPhase(label: any, extraArgs: any, preloads: any, { isolate, fi
  * path. `file` (a separate attribute Bun emits) is the source path —
  * useful for jumping to the failing file.
  */
-function parseFailuresFromJunit(file: any) {
+function parseFailuresFromJunit(file: string) {
   return parseJunitFailures(fs.readFileSync(file, 'utf8'));
 }
 
-function parseJunitFailures(xml: any) {
-  const failures: any[] = [];
+function parseJunitFailures(xml: string) {
+  const failures = [];
   const pairedTestcasePattern =
     /<testcase\b([^>]*?)(?<!\/)\s*>([\s\S]*?)<\/testcase>/g;
   for (const match of xml.matchAll(pairedTestcasePattern)) {
@@ -1228,20 +1236,20 @@ function parseJunitFailures(xml: any) {
 }
 
 /** Run a command directly, tee its output, and enforce quiet and wall-clock budgets. */
-async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, label: any, { deadline, hangFile }: any) {
+async function runWithTeeAndHeartbeat(command: string, args: string[], teeFile: string, label: string, { deadline, hangFile }: { deadline: Deadline; hangFile: string }): Promise<PhaseResult> {
   const startMs = Date.now();
   process.stderr.write(`[run-bun-tests] STARTING ${label}\n`);
 
-  return new Promise((resolve: any) => {
-    let evidenceError: any = null;
+  return new Promise((resolve) => {
+    let evidenceError: unknown = null;
     let streamFailure = false;
-    function appendEvidence(text: any) {
+    function appendEvidence(text: string) {
       if (evidenceError) return;
       try { fs.appendFileSync(teeFile, text); }
-      catch (error: any) {
+      catch (error) {
         evidenceError = error;
         recordObservedFailure();
-        process.stderr.write(`[run-bun-tests] FAIL: cannot append mandatory log ${teeFile}: ${error.message}\n`);
+        process.stderr.write(`[run-bun-tests] FAIL: cannot append mandatory log ${teeFile}: ${error instanceof Error ? error.message : String(error)}\n`);
       }
     }
     // POSIX phase termination signals the detached process group and its workers.
@@ -1253,25 +1261,26 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
       detached: true,
     });
 
-    killActiveGroup = (signal: any) => killPhaseTree(signal);
+    killActiveGroup = (signal) => killPhaseTree(signal);
     if (child.pid) registerTestProcess(child, tempRun.root);
 
     let killedForHang = false;
     let killedForBudget = false;
     /** The SIGKILL that follows a kill; the group settles only once it has been sent. */
-    let escalation: any = null;
+    let escalation: Promise<void> | null = null;
     /**
      * The processes this group spawned, as captured when it was found stuck:
      * pid to start time. A captured process stays a target wherever it has
      * moved since, including a descendant reparented when its parent died.
      */
-    let captured: any = null;
+    let captured: Map<number, string> | null = null;
     // Signals only processes this group spawned: every captured process that
     // is still the same process (same pid, same start time), every process in
     // the group's tree now, and the process group while one of them belongs to
     // it. A pid reused by an unrelated process is never signalled, and a
     // process group id cannot be reused while a member lives.
-    function killPhaseTree(signal: any) {
+    function killPhaseTree(signal: NodeJS.Signals) {
+      if (!child.pid) return;
       if (process.platform === 'win32') {
         stopTestProcessGroup(child.pid, signal);
         return;
@@ -1286,17 +1295,17 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
       for (const [pid, started] of captured ?? []) {
         if (table.get(pid)?.started === started) targets.add(pid);
       }
-      if ([...targets].some((pid: any) => table.get(pid)?.pgid === child.pid)) {
+      if ([...targets].some((pid) => table.get(pid)?.pgid === child.pid)) {
         try { process.kill(-child.pid, signal); } catch { /* already gone */ }
       }
       for (const pid of targets) {
         try { process.kill(pid, signal); } catch { /* already gone */ }
       }
     }
-    function reportAndKill(heading: any) {
+    function reportAndKill(heading: string) {
       const table = readProcessTable();
-      const pids = table === null ? [] : [...groupTreeIn(table, child.pid)].sort((a: any, b: any) => a - b);
-      captured = table === null ? null : new Map(pids.map((pid: any) => [pid, table.get(pid).started]));
+      const pids = table === null || !child.pid ? [] : [...groupTreeIn(table, child.pid)].sort((a, b) => a - b);
+      captured = table === null ? null : new Map(pids.map((pid) => [pid, table.get(pid)!.started]));
       process.stderr.write(`${heading}\n[run-bun-tests] sampling ${pids.length} process(es) of ${label} into ${hangFile}\n`);
       const diagnostics = captureHangDiagnostics(pids, hangFile, heading);
       appendEvidence(`${heading}\n${diagnostics}`);
@@ -1304,7 +1313,7 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
       // Escalate shortly after, in case anything ignored SIGTERM. The timer is
       // held, and the group waits for it, so the runner never moves on or exits
       // with a captured process still alive.
-      escalation = new Promise((done: any) => { setTimeout(() => { killPhaseTree('SIGKILL'); done(); }, 2000); });
+      escalation = new Promise((done) => { setTimeout(() => { killPhaseTree('SIGKILL'); done(); }, 2000); });
     }
 
     let lastNonEmptyLine = '';
@@ -1312,8 +1321,8 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
     let lastTestProgressMs = lastOutputMs;
     // Where Bun is: the file whose header it printed last and the last test it
     // reported in that file. Server logs a test prints are not a test's name.
-    let runningFile: any = null;
-    let lastTest: any = null;
+    let runningFile: string | null = null;
+    let lastTest: string | null = null;
     function where() {
       if (runningFile === null) return 'before Bun named a test file';
       if (lastTest === null) return `in ${runningFile}, with no test of it reported yet`;
@@ -1324,7 +1333,7 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
     let stdoutTail = '';
     let stderrTail = '';
 
-    function ingest(chunk: any, stream: any, tailRef: any) {
+    function ingest(chunk: Buffer, stream: NodeJS.WritableStream, tailRef: { value: string }) {
       const text = chunk.toString();
       // Mirror to terminal verbatim — preserves ANSI/formatting for
       // anyone watching the live log.
@@ -1361,8 +1370,8 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
       }
     }
     inspectActiveStreamTails = inspectStreamTails;
-    child.stdout.on('data', (c: any) => ingest(c, process.stdout, stdoutRef));
-    child.stderr.on('data', (c: any) => ingest(c, process.stderr, stderrRef));
+    child.stdout.on('data', (c) => ingest(c, process.stdout, stdoutRef));
+    child.stderr.on('data', (c) => ingest(c, process.stderr, stderrRef));
 
     function checkDeadlines() {
       if (killedForHang || killedForBudget) return;
@@ -1397,15 +1406,15 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
     // process open.
     watchdog.unref?.();
 
-    child.on('error', (err: any) => {
+    child.on('error', (err) => {
       clearInterval(watchdog);
       clearTimeout(budgetTimer);
       process.stderr.write(`[run-bun-tests] FAILED TO SPAWN ${label}: ${err?.message ?? err}\n`);
-      resolve({ status: 1, wedged: false, overBudget: false, where: where() });
+      resolve({ status: 1, wedged: false, overBudget: false, evidenceError, streamFailure, where: where() });
     });
 
     let settled = false;
-    function settle(code: any) {
+    function settle(code: number | null) {
       if (settled) return;
       if (process.platform !== 'win32' && child.pid) stopTestProcessGroup(child.pid, 'SIGKILL');
       settled = true;
@@ -1425,13 +1434,13 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
       if (streamFailure) process.stderr.write(`[run-bun-tests] FAIL: ${label} stream reported a failure or error\n`);
       const outcome = { status: exit || evidenceError || streamFailure || reportFailurePersistenceError ? (exit || 1) : 0, wedged: killedForHang, overBudget: killedForBudget, evidenceError, streamFailure, where: where() };
       if (escalation === null) resolve(outcome);
-      else escalation.then(() => resolve(outcome));
+      else resolve(escalation.then(() => outcome));
     }
     child.on('close', settle);
     // After a kill, a process outside the tree that inherited the group's
     // pipes could hold them open and withhold 'close'; the group settles once
     // its own wrapper has exited and the pipes have had a moment to drain.
-    child.on('exit', (code: any) => {
+    child.on('exit', (code) => {
       if (!killedForHang && !killedForBudget) return;
       setTimeout(() => {
         if (settled) return;
@@ -1443,7 +1452,7 @@ async function runWithTeeAndHeartbeat(command: any, args: any, teeFile: any, lab
   });
 }
 
-function decodeXmlEntities(input: any) {
+function decodeXmlEntities(input: string) {
   return input
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -1463,7 +1472,7 @@ function decodeXmlEntities(input: any) {
  *      that Bun summarizes as `N error` but never emits as a `<failure>`
  *      node in the JUnit XML.
  */
-function parseFailuresFromLog(file: any) {
+function parseFailuresFromLog(file: string) {
   if (!fs.existsSync(file)) return [];
   let text;
   try {
@@ -1471,7 +1480,7 @@ function parseFailuresFromLog(file: any) {
   } catch {
     return [];
   }
-  const failures: any[] = [];
+  const failures = [];
   const lines = text.split('\n');
 
   for (let i = 0; i < lines.length; i++) {
@@ -1511,13 +1520,13 @@ function parseFailuresFromLog(file: any) {
  *   - Tee'd log for file-load / uncaught / rejection errors that JUnit
  *     drops. Deduped by visible identity so the same test isn't listed twice.
  */
-function printFailureSummary(phaseStatuses: any) {
-  const allEntries: any[] = [];
+function printFailureSummary(phaseStatuses: PhaseReport[]) {
+  const allEntries = [];
   for (const { label, file: junitFile, log: logFile } of phaseStatuses) {
     // 1. JUnit-sourced asserted failures with file:line metadata. Collect the
     //    set of (file, line) pairs they already cover so log-sourced errors
     //    at the same location aren't duplicated.
-    let junitFailures: any[] = [];
+    let junitFailures: JUnitFailure[] = [];
     try { junitFailures = parseFailuresFromJunit(junitFile); }
     catch { /* evidence error is reported by evaluatePhaseEvidence */ }
     const junitFailureLocations = new Set();
@@ -1555,7 +1564,7 @@ function printFailureSummary(phaseStatuses: any) {
       // Dedupe `(fail)` markers against JUnit by test-path tail.
       if (f.kind === 'fail') {
         const tail = f.name.split(' > ').pop()?.trim() ?? '';
-        const alreadyInJunit = junitFailures.some((jf: any) => jf.name === tail);
+        const alreadyInJunit = junitFailures.some((jf) => jf.name === tail);
         if (alreadyInJunit) continue;
       }
       allEntries.push({
@@ -1591,7 +1600,7 @@ function printOverBudgetSummary() {
   }
 }
 
-function formatJunitEntry(label: any, f: any) {
+function formatJunitEntry(label: string, f: JUnitFailure) {
   const suite = f.classname ? `${f.classname} > ` : '';
   const loc = f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : '';
   const msg = f.message ? `\n  ${f.message.split('\n')[0].trim()}` : '';
@@ -1628,44 +1637,44 @@ if (!['all', 'node', 'dom'].includes(testKind)) throw new Error(`Unknown test ki
 const shard = parseShard(process.env.MYCO_TEST_SHARD);
 const groupLabel = process.env.MYCO_TEST_GROUP;
 delete process.env.MYCO_TEST_GROUP;
-const durations = JSON.parse(fs.readFileSync(path.join(REPO, 'scripts/test-durations.json'), 'utf8'));
+const durations: { files: Record<string, number> } = JSON.parse(fs.readFileSync(path.join(REPO, 'scripts/test-durations.json'), 'utf8'));
 const DEFAULT_FILE_DURATION_MS = 100;
-const workflow = parseYaml(fs.readFileSync(path.join(REPO, '.github/workflows/ci.yml'), 'utf8'));
+const workflow: { jobs: { tests: { 'timeout-minutes': number; strategy: { matrix: { include: { kind: string; shard: string }[] } } } } } = parseYaml(fs.readFileSync(path.join(REPO, '.github/workflows/ci.yml'), 'utf8'));
 const isolatedNodeBudgetMs = nodeGroupBudget(workflow.jobs.tests['timeout-minutes'] * 60_000);
-const testFiles = (args: any) => args.filter((arg: any) => !arg.startsWith('-') && /[._]test\.tsx?$/.test(arg));
-const bundledFiles = (file: any) => (file.startsWith('target/test-bundles/')
-  ? [...fs.readFileSync(path.join(REPO, file), 'utf8').matchAll(/import '\.\.\/\.\.\/\.\.\/(.*?)';/g)].map((match: any) => match[1])
+const testFiles = (args: string[]) => args.filter((arg) => !arg.startsWith('-') && /[._]test\.tsx?$/.test(arg));
+const bundledFiles = (file: string) => (file.startsWith('target/test-bundles/')
+  ? [...fs.readFileSync(path.join(REPO, file), 'utf8').matchAll(/import '\.\.\/\.\.\/\.\.\/(.*?)';/g)].map((match) => match[1])
   : [file]);
-const sourceFiles = (args: any) => testFiles(args).flatMap(bundledFiles);
+const sourceFiles = (args: string[]) => testFiles(args).flatMap(bundledFiles);
 // The files a group runs, named however they were passed: every argument
 // that is a file on disk, with generated bundles expanded to their sources.
-const groupFiles = (args: any) => args
-  .filter((arg: any) => !arg.startsWith('-') && fs.statSync(path.resolve(REPO, arg), { throwIfNoEntry: false })?.isFile())
+const groupFiles = (args: string[]) => args
+  .filter((arg) => !arg.startsWith('-') && fs.statSync(path.resolve(REPO, arg), { throwIfNoEntry: false })?.isFile())
   .flatMap(bundledFiles);
-const estimate = (files: any) => Math.max(1, files.reduce((sum: any, file: any) => sum + (durations.files[file] ?? DEFAULT_FILE_DURATION_MS), 0));
+const estimate = (files: string[]) => Math.max(1, files.reduce((sum, file) => sum + (durations.files[file] ?? DEFAULT_FILE_DURATION_MS), 0));
 const built = buildArgs();
 const candidates = [
-  ...built.nonDomPhases.map((phase: any) => ({ ...phase, kind: phase.kind ?? 'node' })),
-  ...(built.dom === null ? [] : testFiles(built.dom).map((file: any) => ({
+  ...built.nonDomPhases.map((phase) => ({ ...phase, kind: 'node' })),
+  ...(built.dom === null ? [] : testFiles(built.dom).map((file) => ({
     label: file, args: [file], isolate: true, kind: 'dom',
   }))),
 ];
-const selectPhases = (kind: any, selection: any, label: any) => selectGroup(
-  selectShard(candidates.filter((phase: any) => kind === 'all' || phase.kind === kind), selection, (phase: any) => estimate(sourceFiles(phase.args))),
+const selectPhases = (kind: string, selection: ReturnType<typeof parseShard>, label?: string) => selectGroup(
+  selectShard(candidates.filter((phase) => kind === 'all' || phase.kind === kind), selection, (phase) => estimate(sourceFiles(phase.args))),
   label,
 );
 const selected = selectPhases(testKind, shard, groupLabel);
-const nonDomPhases = selected.filter((phase: any) => phase.kind !== 'dom');
-const selectedDomFiles = selected.filter((phase: any) => phase.kind === 'dom').flatMap((phase: any) => phase.args);
+const nonDomPhases = selected.filter((phase) => phase.kind !== 'dom');
+const selectedDomFiles = selected.filter((phase) => phase.kind === 'dom').flatMap((phase) => phase.args);
 const dom = selectedDomFiles.length > 0
-  ? [...built.dom.filter((arg: any) => !testFiles([arg]).length), ...selectedDomFiles]
+  ? [...built.dom!.filter((arg) => !testFiles([arg]).length), ...selectedDomFiles]
   : null;
-const phaseManifest = (phases: any) => phases.map((phase: any) => ({ label: phase.label, files: sourceFiles(phase.args), estimatedMs: estimate(sourceFiles(phase.args)) }));
+const phaseManifest = (phases: typeof candidates) => phases.map((phase) => ({ label: phase.label, files: sourceFiles(phase.args), estimatedMs: estimate(sourceFiles(phase.args)) }));
 const manifest = phaseManifest(selected);
-fs.writeFileSync(path.join(RUN_REPORT_DIR, 'bundle-sources.json'), JSON.stringify(Object.fromEntries(selected.flatMap((phase: any) =>
-  testFiles(phase.args).filter((file: any) => file.startsWith('target/test-bundles/')).map((file: any) => [file, bundledFiles(file)]),
+fs.writeFileSync(path.join(RUN_REPORT_DIR, 'bundle-sources.json'), JSON.stringify(Object.fromEntries(selected.flatMap((phase) =>
+  testFiles(phase.args).filter((file) => file.startsWith('target/test-bundles/')).map((file) => [file, bundledFiles(file)]),
 ))) + '\n');
-console.log(`[run-bun-tests] ${testKind} shard ${shard.index}/${shard.count}: ${selected.length} groups, estimated ${Math.round(manifest.reduce((sum: any, phase: any) => sum + phase.estimatedMs, 0) / 1000)}s`);
+console.log(`[run-bun-tests] ${testKind} shard ${shard.index}/${shard.count}: ${selected.length} groups, estimated ${Math.round(manifest.reduce((sum, phase) => sum + phase.estimatedMs, 0) / 1000)}s`);
 if (process.env.MYCO_RUNNER_PLAN_FILE) {
   fs.writeFileSync(process.env.MYCO_RUNNER_PLAN_FILE, JSON.stringify(manifest, null, 2) + '\n');
 }
@@ -1674,7 +1683,7 @@ if (process.env.MYCO_RUNNER_MATRIX_PLAN_FILE) {
   if (process.env.MYCO_RUNNER_DRY_RUN !== '1') throw new Error('Matrix plans require dry-run mode');
   const matrix = {
     full: phaseManifest(selectPhases('all', { index: 1, count: 1 })),
-    ordinary: workflow.jobs.tests.strategy.matrix.include.map(({ kind, shard }: any) => ({
+    ordinary: workflow.jobs.tests.strategy.matrix.include.map(({ kind, shard }) => ({
       kind, shard, phases: phaseManifest(selectPhases(kind, parseShard(shard))),
     })),
 
@@ -1688,7 +1697,7 @@ if (process.env.MYCO_RUNNER_MATRIX_PLAN_FILE) {
 // run twice (once solo, once in the shared no-isolate process it was moved out
 // of).
 if (process.env.MYCO_RUNNER_DRY_RUN === '1') {
-  const seen = new Map();
+  const seen = new Map<string, number>();
   for (const phase of [...nonDomPhases, ...(dom ? [{ label: 'jsdom', args: dom, isolate: true }] : [])]) {
     const files = sourceFiles(phase.args);
     console.log(`[dry-run] ${phase.isolate ? 'isolate' : 'shared '} ${phase.label}: ${files.length} file(s)`);
@@ -1697,7 +1706,7 @@ if (process.env.MYCO_RUNNER_DRY_RUN === '1') {
       seen.set(file, (seen.get(file) ?? 0) + 1);
     }
   }
-  const duplicated = [...seen.entries()].filter(([, count]: any) => count > 1);
+  const duplicated = [...seen.entries()].filter(([, count]) => count > 1);
   if (duplicated.length > 0) {
     console.error(`[dry-run] FAIL — files scheduled in more than one phase:`);
     for (const [file, count] of duplicated) console.error(`  ${count}× ${file}`);
@@ -1707,7 +1716,7 @@ if (process.env.MYCO_RUNNER_DRY_RUN === '1') {
   process.exit(0);
 }
 
-const phaseReports: any[] = [];
+const phaseReports = [];
 const NODE_PRELOAD = './tests/setup/sandbox-preload.ts';
 const DOM_PRELOADS = ['./tests/setup/jsdom.ts', NODE_PRELOAD];
 
@@ -1738,7 +1747,7 @@ if (dom !== null) {
   });
 }
 
-function readJunitEvidence(file: any) {
+function readJunitEvidence(file: string) {
   const xml = fs.readFileSync(file, 'utf8');
   const parser = new SaxesParser();
   let root = '';
@@ -1748,8 +1757,8 @@ function readJunitEvidence(file: any) {
   let caseCount = 0;
   let declaredFailures = 0;
   let failureNodes = 0;
-  parser.on('error', (error: any) => { throw error; });
-  parser.on('opentag', ({ name, attributes }: any) => {
+  parser.on('error', (error) => { throw error; });
+  parser.on('opentag', ({ name, attributes }) => {
     if (!root) root = name;
     if (name === 'testsuite') {
       suiteCount += 1;
@@ -1766,7 +1775,7 @@ function readJunitEvidence(file: any) {
     if (name === 'testcase') caseCount += 1;
     if (name === 'failure' || name === 'error') failureNodes += 1;
   });
-  parser.on('closetag', ({ name }: any) => { if (name === 'testsuite') suiteDepth -= 1; });
+  parser.on('closetag', ({ name }) => { if (name === 'testsuite') suiteDepth -= 1; });
   parser.write(xml).close();
   if (!['testsuites', 'testsuite'].includes(root) || suiteCount === 0) throw new Error('missing JUnit testsuite');
   if (declaredTests === 0 || caseCount === 0) throw new Error('JUnit records zero executed tests');
@@ -1774,26 +1783,26 @@ function readJunitEvidence(file: any) {
   return Math.max(declaredFailures, failureNodes);
 }
 
-function outputHasFailureMarker(text: any) {
+function outputHasFailureMarker(text: string) {
   const log = stripVTControlCharacters(text);
   return /^\s*[1-9]\d*\s+(?:fail|error)\b/m.test(log)
     || /^\(fail\)\s+/m.test(log)
     || /^error:\s+\S/m.test(log);
 }
 
-function readLogEvidence(file: any) {
+function readLogEvidence(file: string) {
   return outputHasFailureMarker(fs.readFileSync(file, 'utf8'));
 }
 
-function evaluatePhaseEvidence(reports: any) {
+function evaluatePhaseEvidence(reports: PhaseReport[]) {
   let failures = 0;
-  const invalid: any[] = [];
+  const invalid = [];
   for (const { label, file, log } of reports) {
     try { failures += readJunitEvidence(file); }
-    catch (error: any) { invalid.push(`${label} JUnit ${file}: ${error.message}`); }
+    catch (error) { invalid.push(`${label} JUnit ${file}: ${error instanceof Error ? error.message : String(error)}`); }
     try {
       if (readLogEvidence(log)) invalid.push(`${label} log ${log}: Bun reported a failure or error`);
-    } catch (error: any) { invalid.push(`${label} log ${log}: ${error.message}`); }
+    } catch (error) { invalid.push(`${label} log ${log}: ${error instanceof Error ? error.message : String(error)}`); }
   }
   return { failures, invalid };
 }

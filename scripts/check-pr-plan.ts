@@ -1,4 +1,3 @@
-// @ts-nocheck
 // What `npm run check:pr` runs for a set of changed paths, kept apart from running it so it can be read and tested.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,8 +15,9 @@ export interface ConsumerRow {
   ciOnly?: string;
   requires?: string[];
 }
+interface ConsumerInputs { changed: string[]; tests: string[]; windowsTests: string[] }
+type SelectedConsumer = ConsumerRow & { reasons: string[] };
 export interface BuildStep { cwd: string; command: string; from: string }
-
 
 /** A pattern is an exact path, or a directory prefix ending in `/**`. */
 export function pathMatches(pattern: string, file: string): boolean {
@@ -114,7 +114,7 @@ export const CONSUMERS: ConsumerRow[] = [
   {
     name: 'dashboard screens',
     ci: 'ui-screens: Playwright dashboard checks',
-    when: { paths: [...DASHBOARD_SCREEN_DIRS.map((dir: any) => `${dir}**`), 'packages/myco-shared/**'] },
+    when: { paths: [...DASHBOARD_SCREEN_DIRS.map((dir) => `${dir}**`), 'packages/myco-shared/**'] },
     check: 'screens',
     requires: ['chromium'],
   },
@@ -169,31 +169,29 @@ export const CONSUMERS: ConsumerRow[] = [
   {
     name: 'Darwin release recipe',
     ci: 'darwin-release-build and darwin-release-verify',
-    when: { changed: (paths: any) => requiresDarwinRecipe('pull_request', paths) },
+    when: { changed: (paths) => requiresDarwinRecipe('pull_request', paths) },
     ciOnly: 'it cross-compiles and signs a release distribution',
   },
 ];
 
 /** The test files the windows-native job's steps name on their `npm test --` lines. */
 export function windowsJobTests(root: string): string[] {
-  const workflow = parseYaml(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
-  const steps = workflow.jobs['windows-native'].steps.filter((step: any) => /^npm test --/.test(step.run ?? ''));
+  const workflow: { jobs: Record<string, { steps: { run?: string }[] }> } = parseYaml(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const steps = workflow.jobs['windows-native'].steps.filter((step) => /^npm test --/.test(step.run ?? ''));
   if (!steps.length) throw new Error('.github/workflows/ci.yml has no windows-native step that runs npm test');
-  return [...new Set(steps.flatMap((step: any) => String(step.run ?? '').split(/\s+/).filter((word: any) => /^tests\/.*\.test\.tsx?$/.test(word))))];
+  return [...new Set(steps.flatMap((step) => String(step.run ?? '').split(/\s+/).filter((word) => /^tests\/.*\.test\.tsx?$/.test(word))))];
 }
 
 /**
  * The rows a change selects, each with the paths or tests that selected it.
- * @param {{ changed: string[], tests: string[], windowsTests: string[] }} input changed paths, the reached test files
- *   (changed and importing), and the windows-native job's test files
  */
-export function selectConsumers({ changed, tests, windowsTests }: { changed: string[]; tests: string[]; windowsTests: string[] }): Array<ConsumerRow & { reasons: string[] }> {
-  const selected: any[] = [];
+export function selectConsumers({ changed, tests, windowsTests }: ConsumerInputs): SelectedConsumer[] {
+  const selected = [];
   for (const row of CONSUMERS) {
-    const reasons: any[] = [];
-    for (const pattern of row.when.paths ?? []) reasons.push(...changed.filter((file: any) => pathMatches(pattern, file)));
+    const reasons = [];
+    for (const pattern of row.when.paths ?? []) reasons.push(...changed.filter((file) => pathMatches(pattern, file)));
     const watched = row.when.tests === 'windows-native' ? windowsTests : row.when.tests ?? [];
-    reasons.push(...tests.filter((file: any) => watched.includes(file)));
+    reasons.push(...tests.filter((file) => watched.includes(file)));
     if (row.when.changed?.(changed)) reasons.push(...changed);
     if (reasons.length) selected.push({ ...row, reasons: [...new Set(reasons)].sort() });
   }
@@ -202,17 +200,16 @@ export function selectConsumers({ changed, tests, windowsTests }: { changed: str
 
 /**
  * The selected rows that run here, and what the final line names as not run: a CI-only row, or a row missing a tool.
- * @param {{ changed: string[], tests: string[], windowsTests: string[], hasTool: (name: string) => boolean }} input
  */
-export function planConsumers({ hasTool, ...input }: { changed: string[]; tests: string[]; windowsTests: string[]; hasTool: (name: string) => boolean }): {
-  rows: Array<ConsumerRow & { reasons: string[] }>;
+export function planConsumers({ hasTool, ...input }: ConsumerInputs & { hasTool: (name: string) => boolean }): {
+  rows: SelectedConsumer[];
   notRun: Array<{ what: string; why: string }>;
   screenFiles: string[];
 } {
-  const runnable: any[] = [];
-  const notRun: any[] = [];
+  const runnable = [];
+  const notRun = [];
   for (const row of selectConsumers(input)) {
-    const missing = (row.requires ?? []).filter((tool: any) => !hasTool(tool));
+    const missing = (row.requires ?? []).filter((tool) => !hasTool(tool));
     if (row.ciOnly) notRun.push({ what: `${row.name} [${row.ci}]`, why: `CI only: ${row.ciOnly}` });
     else if (missing.length) notRun.push({ what: `${row.name} [${row.ci}]`, why: `${missing.join(', ')} not installed` });
     else runnable.push(row);
@@ -224,17 +221,16 @@ export function planConsumers({ hasTool, ...input }: { changed: string[]; tests:
 
 /** The test files a row's `tests` patterns name, among the files present. */
 export function rowTestFiles(row: ConsumerRow, files: string[]): string[] {
-  return files.filter((file: any) => /\.test\.tsx?$/.test(file) && (row.tests ?? []).some((pattern: any) => pathMatches(pattern, file)));
+  return files.filter((file) => /\.test\.tsx?$/.test(file) && (row.tests ?? []).some((pattern) => pathMatches(pattern, file)));
 }
 
 /**
  * Runs each failing item again by itself, one after another. An item that fails again stays failed; one that passes is
  * reported as having failed in its shard and passed when run again, so it is named on the final line, not hidden.
- * @param {{ failing: Iterable<string>, runAlone: (item: string) => Promise<boolean> }} input
  */
 export async function retryAlone({ failing, runAlone }: { failing: Iterable<string>; runAlone: (item: string) => Promise<boolean> }): Promise<{ confirmed: string[]; passedOnRerun: string[] }> {
-  const confirmed: any[] = [];
-  const passedOnRerun: any[] = [];
+  const confirmed: string[] = [];
+  const passedOnRerun: string[] = [];
   for (const item of failing) ((await runAlone(item)) ? passedOnRerun : confirmed).push(item);
   return { confirmed, passedOnRerun };
 }
@@ -242,11 +238,10 @@ export async function retryAlone({ failing, runAlone }: { failing: Iterable<stri
 /**
  * Waits for every lane to settle. The first lane to reject cancels the rest, which then settle too; nothing is left
  * running when this returns, so the summary printed after it is the last line.
- * @returns {Promise<unknown[]>} the reasons lanes rejected with, first rejection first
  */
-export async function settleLanes(lanes: Array<Promise<unknown> | unknown>, cancel: (reason: unknown) => void): Promise<unknown[]> {
-  const reasons: any[] = [];
-  await Promise.all(lanes.map((lane: any) => Promise.resolve(lane).catch((reason: any) => {
+export async function settleLanes(lanes: unknown[], cancel: (reason: unknown) => void): Promise<unknown[]> {
+  const reasons: unknown[] = [];
+  await Promise.all(lanes.map((lane) => Promise.resolve(lane).catch((reason) => {
     if (!reasons.length) cancel(reason);
     reasons.push(reason);
   })));
@@ -262,18 +257,18 @@ const EXECUTABLE_SCRIPTS = new Set(['build:binary', 'build:verify']);
  * that led to it.
  */
 export function buildSteps(root: string): BuildStep[] {
-  const packages = new Map();
-  const readPackage = (dir: any) => JSON.parse(fs.readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
+  const packages = new Map<string, string>();
+  const readPackage = (dir: string): { name: string; scripts?: Record<string, string> } => JSON.parse(fs.readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
   for (const name of fs.readdirSync(path.join(root, 'packages'))) {
     const dir = `packages/${name}`;
     if (fs.existsSync(path.join(root, dir, 'package.json'))) packages.set(readPackage(dir).name, dir);
   }
-  const steps: any[] = [];
-  const expand = (dir: any, script: any, trail: any) => {
+  const steps: BuildStep[] = [];
+  const expand = (dir: string, script: string, trail: string[]) => {
     const text = readPackage(dir).scripts?.[script];
     if (text === undefined) throw new Error(`${dir || '.'}/package.json has no ${script} script`);
     let cwd = dir;
-    for (const part of text.split('&&').map((one: any) => one.trim())) {
+    for (const part of text.split('&&').map((one) => one.trim())) {
       const run = part.match(/^npm run ([\w:-]+)(?:\s+(?:-w|--workspace)\s+(\S+))?$/);
       const cd = part.match(/^cd (\S+)$/);
       if (run) {
@@ -311,6 +306,6 @@ export function parseArgs(argv: string[], cpus: number): { skipImporters: boolea
 /** The final line: counts, what failed in its shard and passed when run again, and anything not run here and why. */
 export function summaryLine({ passed, failed, seconds, base, notRun, passedOnRerun = [] }: { passed: number; failed: number; seconds: number; base: string; notRun: Array<{ what: string; why: string }>; passedOnRerun?: string[] }): string {
   const rerun = passedOnRerun.length ? `; failed in its shard, passed when run again: ${passedOnRerun.join(', ')}` : '';
-  const tail = notRun.length ? `; not run here: ${notRun.map(({ what, why }: any) => `${what} (${why})`).join('; ')}` : '';
+  const tail = notRun.length ? `; not run here: ${notRun.map(({ what, why }) => `${what} (${why})`).join('; ')}` : '';
   return `check:pr: ${passed} passed, ${failed} failed in ${seconds} s (base ${base.slice(0, 9)})${rerun}${tail}`;
 }

@@ -503,7 +503,7 @@ describe('member-only remove', () => {
     const marker = path.join(home, 'install.json');
     const failure = Object.assign(new Error('marker read failed'), { code: 'EIO' });
     const read = fs.readFileSync;
-    const fault = spyOn(fs, 'readFileSync').mockImplementation((file: any, ...args: any[]) => {
+    const fault = spyOn(fs, 'readFileSync').mockImplementation((file: fs.PathOrFileDescriptor, ...args: unknown[]) => {
       if (String(file) === marker) throw failure;
       return Reflect.apply(read, fs, [file, ...args]);
     });

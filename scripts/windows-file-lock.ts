@@ -1,7 +1,6 @@
-// @ts-nocheck
 import { spawnSync } from 'node:child_process';
 
-export function describeWindowsFileLock(file: any) {
+export function describeWindowsFileLock(file: string) {
   const literal = `'${file.replaceAll("'", "''")}'`;
   const command = `$ErrorActionPreference = 'Stop'; Add-Type @'
 using System;

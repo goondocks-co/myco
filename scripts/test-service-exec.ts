@@ -1,4 +1,3 @@
-// @ts-nocheck
 import liveFs from 'node:fs';
 const fs = { ...liveFs, promises: { ...liveFs.promises } };
 import path from 'node:path';
@@ -9,7 +8,15 @@ import { sandboxChildEnv, assertTestPath } from './test-environment.ts';
 import { syncBuiltinESMExports } from 'node:module';
 import { PassThrough } from 'node:stream';
 
-const nativeSpawnSync = globalThis.Bun ? Bun.spawnSync.bind(Bun) : cp.spawnSync.bind(cp);
+const nodeSpawnSync = cp.spawnSync.bind(cp);
+const bunSpawnSync = globalThis.Bun?.spawnSync.bind(Bun);
+function nativeSpawnSync(command: string[], env: NodeJS.ProcessEnv) {
+  if (bunSpawnSync) {
+    const { exitCode, stderr } = bunSpawnSync(command, { env });
+    return { status: exitCode, stderr, error: undefined };
+  }
+  return nodeSpawnSync(command[0], command.slice(1), { env });
+}
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.dirname(HERE);
 const MANAGERS = new Set(['launchctl', 'systemctl', 'schtasks']);
@@ -17,34 +24,34 @@ const GUARD_ENV = 'MYCO_TEST_SERVICE_GUARD_DIR';
 const GUARD_STATUS = 97;
 const EXECUTION_BOUNDARY_PROBE = '/usr/bin/true';
 const guardedCommands = new WeakSet();
-const toolDirectories = new Map();
-const journals = new Set();
+const toolDirectories = new Map<string, string>();
+const journals = new Set<string>();
 
-function inside(root: any, candidate: any) {
+function inside(root: string, candidate: string) {
   const relative = path.relative(fs.realpathSync(root), fs.realpathSync(candidate));
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-function executable(command: any, env: any, cwd: any) {
+function executable(command: string, env: NodeJS.ProcessEnv, cwd: string) {
   const candidates = /[/\\]/.test(command)
     ? [path.resolve(cwd, command)]
-    : (env.PATH ?? '').split(path.delimiter).map((dir: any) => path.join(dir, command));
+    : (env.PATH ?? '').split(path.delimiter).map((dir) => path.join(dir, command));
   for (const candidate of candidates) {
     try { fs.accessSync(candidate, fs.constants.X_OK); return fs.realpathSync(candidate); }
-    catch (error: any) { if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) throw error; }
+    catch (error) { if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
   }
   return null;
 }
 
-function refuse(dir: any, name: any) {
+function refuse(dir: string, name: string) {
   fs.appendFileSync(path.join(dir, 'denials'), `${name}\n`);
   throw new Error(`TEST SAFETY: real service-manager execution refused (${name})`);
 }
 
 // Quoted arguments are data; command substitutions retain their execution positions.
-function inspectShell(script: any, check: any, expansionsOnly: any = false) {
-  let index = 0, word = '', started = false, quoted = false, command = true, redirect = null, wrapper = null, wrapperArgument = false;
-  const heredocs: any[] = [];
+function inspectShell(script: string, check: (word: string) => void, expansionsOnly = false) {
+  let index = 0, word = '', started = false, quoted = false, command = true, redirect: { heredoc: boolean; stripTabs: boolean } | null = null, wrapper: string | null = null, wrapperArgument = false;
+  const heredocs: { delimiter: string; stripTabs: boolean; expand: boolean }[] = [];
   const finish = () => {
     if (!started) return;
     if (redirect) {
@@ -63,7 +70,7 @@ function inspectShell(script: any, check: any, expansionsOnly: any = false) {
     }
     word = ''; started = false; quoted = false;
   };
-  const substitution = (delimiter: any) => {
+  const substitution = (delimiter: string) => {
     const start = index;
     let depth = 1, quote = null;
     for (; index < script.length; index++) {
@@ -135,11 +142,11 @@ function inspectShell(script: any, check: any, expansionsOnly: any = false) {
 export function assertServiceCommand(cmd: string[], env: NodeJS.ProcessEnv, cwd: string = process.cwd()): void {
   const dir = env[GUARD_ENV];
   if (!dir || !cmd.length) return;
-  const check = (command: any) => {
+  const check = (command: string) => {
     const target = executable(command, env, cwd);
     const name = path.basename(target ?? command).replace(/\.exe$/i, '').toLowerCase();
     if (!MANAGERS.has(name)) return;
-    if (target && !inside(dir, target) && inside(env.MYCO_TEST_RUN_ROOT, target)) return;
+    if (target && !inside(dir, target) && inside(env.MYCO_TEST_RUN_ROOT!, target)) return;
     refuse(dir, name);
   };
   check(cmd[0]);
@@ -148,13 +155,13 @@ export function assertServiceCommand(cmd: string[], env: NodeJS.ProcessEnv, cwd:
   }
   const shell = ['sh', 'bash', 'zsh', 'dash'].includes(path.basename(cmd[0]));
   if (shell) {
-    const index = cmd.findIndex((arg: any) => /^-[a-z]*c/.test(arg));
+    const index = cmd.findIndex((arg) => /^-[a-z]*c/.test(arg));
     let script = index < 0 ? null : cmd[index + 1];
     if (index < 0) {
-      const file = cmd.slice(1).find((arg: any) => !arg.startsWith('-'));
+      const file = cmd.slice(1).find((arg) => !arg.startsWith('-'));
       if (file) {
         try { script = fs.readFileSync(path.resolve(cwd, file), 'utf8'); }
-        catch (error: any) { if (!['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)) throw error; }
+        catch (error) { if (!['ENOENT', 'ENOTDIR', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
       }
     }
     if (script) inspectShell(script, check);
@@ -165,7 +172,7 @@ export function assertServiceCommand(cmd: string[], env: NodeJS.ProcessEnv, cwd:
 export function serviceGuardEnvironment(root: string, incoming: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   if (process.env.MYCO_TEST_RUN_ROOT) {
     let owned = false;
-    try { owned = inside(process.env.MYCO_TEST_RUN_ROOT, root); } catch (error: any) { if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error; }
+    try { owned = inside(process.env.MYCO_TEST_RUN_ROOT, root); } catch (error) { if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
     if (!owned) throw new Error('TEST SAFETY: service guard root is outside the test temp root');
   }
   const dir = path.join(root, '.service-exec-guard');
@@ -195,9 +202,9 @@ export function guardedServicePath(env: NodeJS.ProcessEnv): string | undefined {
   const dir = env[GUARD_ENV];
   if (!dir) return env.PATH;
   const incoming = (env.PATH ?? '').split(path.delimiter).filter(Boolean);
-  const owned = incoming.filter((candidate: any) => {
-    try { return inside(env.MYCO_TEST_RUN_ROOT, candidate) && candidate !== dir; }
-    catch (error: any) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false; throw error; }
+  const owned = incoming.filter((candidate) => {
+    try { return inside(env.MYCO_TEST_RUN_ROOT!, candidate) && candidate !== dir; }
+    catch (error) { if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return false; throw error; }
   });
   return [...new Set([...owned, dir, ...incoming])].join(path.delimiter);
 }
@@ -223,10 +230,10 @@ export function consumeServiceExecDenials(dir: string): string {
 }
 
 // Fixture cleanup cannot erase an unacknowledged service-execution attempt.
-function assertServiceCleanup(candidate: any) {
+function assertServiceCleanup(candidate: liveFs.PathLike) {
   let file = path.resolve(typeof candidate === 'string' ? candidate : Buffer.isBuffer(candidate) ? candidate.toString() : fileURLToPath(candidate));
-  try { file = fs.realpathSync(file); } catch (error: any) { if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error; }
-  const covered: any[] = [];
+  try { file = fs.realpathSync(file); } catch (error) { if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
+  const covered = [];
   for (const dir of journals) {
     const relative = path.relative(file, dir);
     if ((relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) || file === path.join(dir, 'denials')) {
@@ -235,33 +242,38 @@ function assertServiceCleanup(candidate: any) {
   }
   return covered;
 }
-for (const name of ['rm', 'rmdir', 'unlink', 'rename']) {
-  const sync = liveFs[`${name}Sync`];
-  liveFs[`${name}Sync`] = function (candidate: any, ...args: any[]) {
+const operations = ['rm', 'rmdir', 'unlink', 'rename'] as const;
+type Operation = typeof operations[number];
+type Cleanup = (candidate: liveFs.PathLike, ...args: unknown[]) => unknown;
+const cleanup = liveFs as Record<Operation | `${Operation}Sync`, Cleanup>;
+const asyncCleanup = liveFs.promises as Record<Operation, Cleanup>;
+for (const name of operations) {
+  const sync = cleanup[`${name}Sync`];
+  cleanup[`${name}Sync`] = function (candidate, ...args: unknown[]) {
     const covered = assertServiceCleanup(candidate);
     const result = sync.call(this, candidate, ...args);
     for (const dir of covered) journals.delete(dir);
     return result;
   };
-  const callback = liveFs[name];
-  liveFs[name] = function (candidate: any, ...args: any[]) {
+  const callback = cleanup[name];
+  cleanup[name] = function (candidate, ...args: unknown[]) {
     let covered;
     try { covered = assertServiceCleanup(candidate); }
-    catch (error: any) {
+    catch (error) {
       const handler = args.at(-1);
       if (typeof handler !== 'function') throw error;
       process.nextTick(handler, error);
       return;
     }
     const handler = args.at(-1);
-    if (typeof handler === 'function') args[args.length - 1] = function (error: any, ...values: any[]) {
+    if (typeof handler === 'function') args[args.length - 1] = function (error: unknown, ...values: unknown[]) {
       if (!error) for (const dir of covered) journals.delete(dir);
       return handler(error, ...values);
     };
     return callback.call(this, candidate, ...args);
   };
-  const promise = liveFs.promises[name];
-  liveFs.promises[name] = async function (candidate: any, ...args: any[]) {
+  const promise = asyncCleanup[name];
+  asyncCleanup[name] = async function (candidate, ...args: unknown[]) {
     const covered = assertServiceCleanup(candidate);
     const result = await promise.call(this, candidate, ...args);
     for (const dir of covered) journals.delete(dir);
@@ -269,13 +281,13 @@ for (const name of ['rm', 'rmdir', 'unlink', 'rename']) {
   };
 }
 
-function builtHelper(dir: any, name: any, source: any, libraries: any, env: any) {
+function builtHelper(dir: string, name: string, source: string, libraries: string[], env: NodeJS.ProcessEnv) {
   const binary = path.join(dir, name);
   if (!fs.existsSync(binary)) {
     const staging = `${binary}.${process.pid}.${Math.random().toString(36).slice(2)}`;
     const command = ['cc', path.join(HERE, source), '-O2', '-o', staging, ...libraries];
-    const result = globalThis.Bun ? nativeSpawnSync(command, { env }) : nativeSpawnSync(command[0], command.slice(1), { env });
-    if ((result.exitCode ?? result.status) !== 0) {
+    const result = nativeSpawnSync(command, env);
+    if (result.status !== 0) {
       fs.rmSync(staging, { force: true });
       throw new Error(`TEST SAFETY: could not build the service-exec sandbox: ${result.error?.message ?? ''} ${result.stderr?.toString() ?? ''}`);
     }
@@ -285,21 +297,21 @@ function builtHelper(dir: any, name: any, source: any, libraries: any, env: any)
 }
 
 export function testExecHelper(name: string, source: string, libraries: string[] = []): string {
-  return builtHelper(process.env[GUARD_ENV], name, source, libraries, process.env);
+  return builtHelper(process.env[GUARD_ENV]!, name, source, libraries, process.env);
 }
 
-function assertLaunchable(cmd: any, env: any, cwd: any) {
-  const fail = (code: any = 'ENOENT') => {
+function assertLaunchable(cmd: string[], env: NodeJS.ProcessEnv, cwd: string) {
+  const fail = (code = 'ENOENT') => {
     const error = new Error(`spawn ${cmd[0]} ${code}`);
     Object.assign(error, { code, errno: code === 'ENOENT' ? -2 : -13, syscall: `spawn ${cmd[0]}`, path: cmd[0], spawnargs: cmd.slice(1) });
     throw error;
   };
   const target = executable(cmd[0], env, cwd);
-  if (!target) fail();
+  if (!target) return fail();
   if (!fs.statSync(target).isFile()) fail('EACCES');
   let fd;
   try { fd = fs.openSync(target, 'r'); }
-  catch (error: any) { if (['EACCES', 'EPERM'].includes(error.code)) return; throw error; }
+  catch (error) { if (['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return; throw error; }
   const prefix = Buffer.alloc(4096);
   let size;
   try { size = fs.readSync(fd, prefix, 0, prefix.length, 0); } finally { fs.closeSync(fd); }
@@ -311,13 +323,13 @@ function assertLaunchable(cmd: any, env: any, cwd: any) {
 
 // A lookup by name answers from the folders the test run owns, whatever PATH the caller composed:
 // a program installed on this machine is then as absent as on a machine without it.
-function lookupInsideRun(cmd: any, env: any, cwd: any) {
+function lookupInsideRun(cmd: string[], env: NodeJS.ProcessEnv, cwd: string) {
   if (path.basename(cmd[0]) !== 'which' || guardedCommands.has(cmd)) return cmd;
   const program = executable(cmd[0], env, cwd);
   if (!program) return cmd;
-  env.PATH = (env.PATH ?? '').split(path.delimiter).filter((dir: any) => {
-    try { return dir !== '' && inside(env.MYCO_TEST_RUN_ROOT, dir); }
-    catch (error: any) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false; throw error; }
+  env.PATH = (env.PATH ?? '').split(path.delimiter).filter((dir) => {
+    try { return dir !== '' && inside(env.MYCO_TEST_RUN_ROOT!, dir); }
+    catch (error) { if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return false; throw error; }
   }).join(path.delimiter);
   return [program, ...cmd.slice(1)];
 }
@@ -328,49 +340,52 @@ export function sandboxServiceChild(cmd: string[], env: NodeJS.ProcessEnv, cwd: 
   assertServiceCommand(cmd, env, cwd);
   if (guardedCommands.has(cmd) || !['darwin', 'linux'].includes(process.platform)) return cmd;
   assertLaunchable(cmd, env, cwd);
-  const guarded = (command: any) => { Object.freeze(command); guardedCommands.add(command); return command; };
+  const guarded = (command: string[]) => { Object.freeze(command); guardedCommands.add(command); return command; };
   if (process.platform === 'darwin') {
-    const targets = [...extraDenied, ...['launchctl', 'systemctl'].flatMap((name: any) => ['/bin', '/sbin', '/usr/bin', '/usr/sbin'].map((dir: any) => path.join(dir, name)))];
-    const probe = builtHelper(env[GUARD_ENV], 'sandbox-check', 'test-sandbox-check.c', ['-lsandbox'], env);
-    const result = globalThis.Bun ? nativeSpawnSync([probe, ...targets], { env }) : nativeSpawnSync(probe, targets, { env });
-    if ((result.exitCode ?? result.status) === 0) return cmd;
-    const profile = `(version 1)(allow default)(deny process-exec ${targets.map((target: any) => `(literal ${JSON.stringify(target)})`).join(' ')})`;
+    const targets = [...extraDenied, ...['launchctl', 'systemctl'].flatMap((name) => ['/bin', '/sbin', '/usr/bin', '/usr/sbin'].map((dir) => path.join(dir, name)))];
+    const probe = builtHelper(env[GUARD_ENV]!, 'sandbox-check', 'test-sandbox-check.c', ['-lsandbox'], env);
+    const result = nativeSpawnSync([probe, ...targets], env);
+    if (result.status === 0) return cmd;
+    const profile = `(version 1)(allow default)(deny process-exec ${targets.map((target) => `(literal ${JSON.stringify(target)})`).join(' ')})`;
     return guarded(['/usr/bin/sandbox-exec', '-p', profile, ...cmd]);
   }
   if (process.platform === 'linux') {
     const dir = env[GUARD_ENV];
-    const binary = builtHelper(dir, 'exec-sandbox', 'test-exec-sandbox.c', [], env);
+    const binary = builtHelper(dir!, 'exec-sandbox', 'test-exec-sandbox.c', [], env);
     const directories = [env.MYCO_TEST_RUN_ROOT, REPO, '/usr/lib/git-core', '/usr/lib/gcc', '/usr/libexec/gcc'];
-    const tools = [env.MYCO_TEST_SERVICE_TOOL_DIR, ...(env.PATH ?? '').split(path.delimiter)].filter(Boolean).flatMap((dir: any) => {
+    const tools = [env.MYCO_TEST_SERVICE_TOOL_DIR, ...(env.PATH ?? '').split(path.delimiter)].filter((value): value is string => !!value).flatMap((dir) => {
       try {
-        if (!inside(env.MYCO_TEST_RUN_ROOT, dir)) return [];
-        return fs.readdirSync(dir).map((name: any) => path.join(dir, name)).filter((candidate: any) => fs.statSync(candidate).isFile());
+        if (!inside(env.MYCO_TEST_RUN_ROOT!, dir)) return [];
+        return fs.readdirSync(dir).map((name) => path.join(dir, name)).filter((candidate) => fs.statSync(candidate).isFile());
       }
-      catch (error: any) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return []; throw error; }
+      catch (error) { if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return []; throw error; }
     });
     const loaders = ['/lib64/ld-linux-x86-64.so.2', '/lib/ld-linux-aarch64.so.1', '/lib/ld-linux-armhf.so.3', '/lib/ld-linux.so.2'];
-    const paths = [...directories, ...tools, ...loaders, executable(cmd[0], env, cwd)].filter(Boolean).flatMap((candidate: any) => {
+    const paths = [...directories, ...tools, ...loaders, executable(cmd[0], env, cwd)].filter((value): value is string => !!value).flatMap((candidate) => {
       try {
         const target = fs.realpathSync(candidate);
         return MANAGERS.has(path.basename(target)) || extraDenied.includes(target) ? [] : [target];
-      } catch (error: any) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return []; throw error; }
+      } catch (error) { if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return []; throw error; }
     });
-    return guarded([binary, ...[...new Set(paths)].flatMap((target: any) => ['--allow', target]), '--', ...cmd]);
+    return guarded([binary, ...[...new Set(paths)].flatMap((target) => ['--allow', target]), '--', ...cmd]);
   }
   return cmd;
 }
 
 // Node descendants retain the execution boundary when they replace their environment.
 if (!globalThis.Bun) {
-  const originals = Object.fromEntries(['spawn', 'spawnSync', 'execFile', 'execFileSync', 'fork', 'exec', 'execSync'].map((name: any) => [name, cp[name]]));
-  for (const name of Object.keys(originals)) {
-    cp[name] = function (...args: any[]) {
+  const operations = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'fork', 'exec', 'execSync'] as const;
+  const processes = cp as Record<typeof operations[number], (...args: unknown[]) => unknown>;
+  const originals = Object.fromEntries(operations.map((name) => [name, processes[name]]));
+  for (const name of operations) {
+    processes[name] = function (...args: unknown[]) {
       if (!process.env[GUARD_ENV]) return originals[name].apply(this, args);
       const shell = name === 'exec' || name === 'execSync';
       const index = shell ? 1 : Array.isArray(args[1]) ? 2 : 1;
       const options = args[index];
-      const object = options !== null && typeof options === 'object' ? options : {};
+      const object: cp.ForkOptions & { shell?: boolean | string } = options !== null && typeof options === 'object' ? options : {};
       const root = process.env.MYCO_TEST_CHILD_ROOT ?? process.env.MYCO_TEST_RUN_ROOT;
+      if (!root) throw new Error('Missing test run root');
       const overrides = object.env ?? process.env;
       const env = sandboxChildEnv(root, { ...overrides, HOME: overrides.HOME ?? process.env.HOME, PATH: overrides.PATH ?? process.env.PATH }, {});
       for (const name of ['TMPDIR', 'TEMP', 'TMP']) assertTestPath(root, env[name], name);
@@ -380,26 +395,27 @@ if (!globalThis.Bun) {
       env.NODE_OPTIONS = process.env.NODE_OPTIONS;
       const cwd = object.cwd ? fileURLToPathIfNeeded(object.cwd) : process.cwd();
       const forkArgs = [...(object.execArgv ?? process.execArgv)];
-      if (name === 'fork' && object.execArgv === undefined && process._eval !== undefined) {
-        const index = forkArgs.indexOf(process._eval);
+      const evalSource = (process as NodeJS.Process & { _eval?: string })._eval;
+      if (name === 'fork' && object.execArgv === undefined && evalSource !== undefined) {
+        const index = forkArgs.indexOf(evalSource);
         if (index > 0) forkArgs.splice(index - 1, 2);
       }
+      const program = args[0] as string;
       const direct = name === 'fork' ? [object.execPath ?? process.execPath, ...forkArgs]
-        : [args[0], ...(Array.isArray(args[1]) ? args[1] : [])];
+        : [program, ...(Array.isArray(args[1]) ? args[1] : [])];
       const useShell = shell || (name !== 'fork' && object.shell);
       const defaultShell = process.platform === 'win32' ? process.env.ComSpec ?? 'cmd.exe' : '/bin/sh';
       const shellPath = typeof object.shell === 'string' ? object.shell : defaultShell;
-      const script = shell ? args[0] : direct.join(' ');
+      const script = shell ? program : direct.join(' ');
       const cmd = useShell ? [shellPath, ...(process.platform === 'win32' ? ['/d', '/s', '/c'] : ['-c']), script] : direct;
       assertServiceCommand(direct, env, cwd);
       let guarded;
       try { guarded = sandboxServiceChild(cmd, env, cwd); }
-      catch (error: any) {
-        if (!['ENOENT', 'EACCES'].includes(error.code)) throw error;
+      catch (error) {
+        if (!['ENOENT', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
         if (['spawnSync'].includes(name)) return { error, status: null, signal: null, pid: 0, stdout: null, stderr: null, output: null };
         if (name.endsWith('Sync')) throw error;
-        const child = new cp.ChildProcess();
-        child.stdout = new PassThrough(); child.stderr = new PassThrough();
+        const child = Object.assign(new cp.ChildProcess(), { stdout: new PassThrough(), stderr: new PassThrough() });
         const callback = typeof options === 'function' ? options : args[index + 1];
         process.nextTick(() => {
           if (typeof callback === 'function') callback(error, '', '');
@@ -432,8 +448,8 @@ if (!globalThis.Bun) {
     const dir = process.env[GUARD_ENV];
     if (!dir) return;
     try { assertNoServiceExecutions(dir); }
-    catch (error: any) { process.stderr.write(`${error.message}\n`); process.exitCode = GUARD_STATUS; }
+    catch (error) { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); process.exitCode = GUARD_STATUS; }
   });
 }
 
-function fileURLToPathIfNeeded(value: any) { return typeof value === 'string' ? value : fileURLToPath(value); }
+function fileURLToPathIfNeeded(value: string | URL) { return typeof value === 'string' ? value : fileURLToPath(value); }

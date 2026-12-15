@@ -23,7 +23,7 @@ for (const file of [...new Glob('scenarios/*.ts').scanSync({ cwd: import.meta.di
     if (isScenario(value) && !scenarios.includes(value)) scenarios.push(value);
   }
 }
-const repeatedNames = scenarios.map((scenario: any) => scenario.name).filter((name: any, index: any, names: any) => names.indexOf(name) !== index);
+const repeatedNames = scenarios.map((scenario) => scenario.name).filter((name, index, names) => names.indexOf(name) !== index);
 if (repeatedNames.length > 0) {
   throw new Error(`Parity scenarios share a name, and weights, shards and the smoke list are keyed by name: ${repeatedNames.join('; ')}. Give each scenario a name of its own.`);
 }
@@ -32,16 +32,16 @@ if (!process.env.MYCO_PARITY) {
   test.skip('parity scenarios (run via npm run test:parity)', () => {});
 } else {
   const weights: Record<string, number> = durations.parity;
-  const plan = (shard: string | undefined) => selectShard(scenarios, parseShard(shard), (scenario: any) => weights[scenario.name] ?? DEFAULT_SCENARIO_DURATION_MS);
-  const smoke = scenarios.filter((scenario: any) => PARITY_SMOKE_SCENARIOS.includes(scenario.name));
+  const plan = (shard: string | undefined) => selectShard(scenarios, parseShard(shard), (scenario) => weights[scenario.name] ?? DEFAULT_SCENARIO_DURATION_MS);
+  const smoke = scenarios.filter((scenario) => PARITY_SMOKE_SCENARIOS.includes(scenario.name));
   if (smoke.length !== PARITY_SMOKE_SCENARIOS.length) throw new Error(`Parity smoke names ${PARITY_SMOKE_SCENARIOS.length} scenarios but ${smoke.length} exist`);
-  const only = process.env.MYCO_PARITY_ONLY?.split(',').filter(Boolean), selected = (process.env.MYCO_PARITY_SCOPE === 'smoke' ? smoke : plan(process.env.MYCO_PARITY_SHARD)).filter((scenario: any) => only === undefined || only.some((part: any) => scenario.name.includes(part)));
+  const only = process.env.MYCO_PARITY_ONLY?.split(',').filter(Boolean), selected = (process.env.MYCO_PARITY_SCOPE === 'smoke' ? smoke : plan(process.env.MYCO_PARITY_SHARD)).filter((scenario) => only === undefined || only.some((part) => scenario.name.includes(part)));
   if (process.env.MYCO_PARITY_PLAN === '1') {
     const selectors: string[] | undefined = process.env.MYCO_PARITY_PLAN_MATRIX === undefined ? undefined : JSON.parse(process.env.MYCO_PARITY_PLAN_MATRIX);
-    if (selectors !== undefined && (!Array.isArray(selectors) || !selectors.every((value: any) => typeof value === 'string'))) throw new Error('Invalid parity matrix selectors');
-    const names = (shard: string | undefined) => plan(shard).map((scenario: any) => scenario.name);
-    console.log(PARITY_PLAN_PREFIX + JSON.stringify(selectors === undefined ? selected.map((scenario: any) => scenario.name) : {
-      full: names(undefined), shards: selectors.map((shard: any) => ({ shard, scenarios: names(shard) })),
+    if (selectors !== undefined && (!Array.isArray(selectors) || !selectors.every(value => typeof value === 'string'))) throw new Error('Invalid parity matrix selectors');
+    const names = (shard: string | undefined) => plan(shard).map(scenario => scenario.name);
+    console.log(PARITY_PLAN_PREFIX + JSON.stringify(selectors === undefined ? selected.map(scenario => scenario.name) : {
+      full: names(undefined), shards: selectors.map(shard => ({ shard, scenarios: names(shard) })),
     }));
     test.skip('parity shard manifest', () => {});
   } else {
@@ -50,16 +50,16 @@ if (!process.env.MYCO_PARITY) {
     // extensions. A host that has none fails only the scenarios that need one, and says why.
     let sqliteVecRefusal: string | null = null;
     afterAll(stopCloudflareRuntime);
-    try { configureSqliteLibrary(); } catch (error: any) { sqliteVecRefusal = error instanceof Error ? error.message : String(error); }
+    try { configureSqliteLibrary(); } catch (error) { sqliteVecRefusal = error instanceof Error ? error.message : String(error); }
     const boots = [
       { name: 'selfhosted' as const, boot: (scenario?: ParityScenario) => bootSelfhosted({ stopRace: scenario?.dedicated?.stopRace === true, embeddingFixture:scenario?.dedicated?.selfhosted?.embeddingRuntime===true||scenario?.dedicated?.cloudflare?.embeddingFixture===true, latestSchemaUpgrade: scenario?.dedicated?.latestSchemaUpgrade === true }) },
       { name: 'cloudflare' as const, boot: (scenario?: ParityScenario) => bootCloudflare({ ...scenario?.dedicated?.cloudflare, stopRace: scenario?.dedicated?.stopRace, latestSchemaUpgrade: scenario?.dedicated?.latestSchemaUpgrade === true }) },
     ];
-    const shared = selected.filter((scenario: any) => scenario.dedicated === undefined);
-    const dedicated = selected.filter((scenario: any) => scenario.dedicated !== undefined);
-    for (const { name, boot } of boots.filter((entry: any) => process.env.MYCO_PARITY_TARGET === undefined || entry.name === process.env.MYCO_PARITY_TARGET)) {
-      const targetShared = shared.filter((scenario: any) => scenarioCoversTarget(scenario, name));
-      const targetDedicated = dedicated.filter((scenario: any) => scenarioCoversTarget(scenario, name));
+    const shared = selected.filter((scenario) => scenario.dedicated === undefined);
+    const dedicated = selected.filter((scenario) => scenario.dedicated !== undefined);
+    for (const { name, boot } of boots.filter((entry) => process.env.MYCO_PARITY_TARGET === undefined || entry.name === process.env.MYCO_PARITY_TARGET)) {
+      const targetShared = shared.filter((scenario) => scenarioCoversTarget(scenario, name));
+      const targetDedicated = dedicated.filter((scenario) => scenarioCoversTarget(scenario, name));
       if (targetShared.length > 0) {
         describe(`[${name}]`, () => {
           let target: ParityTarget | null = null;

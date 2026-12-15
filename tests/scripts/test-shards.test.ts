@@ -19,7 +19,7 @@ describe('test shard selection', () => {
     const workflow = parseYaml(fs.readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'));
     const budget = nodeGroupBudget(workflow.jobs.tests['timeout-minutes'] * 60_000);
     const files = fs.readdirSync(new URL('../setup/', import.meta.url))
-      .filter((file: any) => file.endsWith('.test.ts')).map((file: any) => `tests/setup/${file}`).sort();
+      .filter(file => file.endsWith('.test.ts')).map(file => `tests/setup/${file}`).sort();
     const weights: Record<string, number> = durations.files;
     const weight = (file: string) => weights[file] ?? 1;
     const beforeJourneys = 'tests/setup/journeys-small.test.ts';
@@ -31,11 +31,11 @@ describe('test shard selection', () => {
       expect(groupByDuration(targets, budget, weight, 3)).toEqual(groups);
       for (const group of groups) {
         expect(group.length).toBeLessThanOrEqual(3);
-        expect(group.reduce((total: any, file: any) => total + weight(file), 0)).toBeLessThanOrEqual(budget);
+        expect(group.reduce((total, file) => total + weight(file), 0)).toBeLessThanOrEqual(budget);
       }
       const legacy = 'tests/setup/journeys-legacy.test.ts';
       const local = 'tests/setup/create-sigkill-resume-local.test.ts';
-      const journeys = groups.find((group: any) => group.includes(legacy));
+      const journeys = groups.find(group => group.includes(legacy));
       expect(journeys).toContain(legacy);
       expect(journeys).not.toContain(local);
     }
@@ -45,7 +45,7 @@ describe('test shard selection', () => {
     const budget = nodeGroupBudget(900_000);
     const weights: Record<string, number> = { small: 1, oversized: budget + 1, exact: budget };
     const targets = ['small', 'oversized', 'small', 'exact', 'small'];
-    const groups = groupByDuration(targets, budget, (file: any) => weights[file]!);
+    const groups = groupByDuration(targets, budget, file => weights[file]!);
     expect(groups).toEqual([['small'], ['oversized'], ['small'], ['exact'], ['small']]);
     const oversized = { label: 'oversized group', files: ['oversized'], estimatedMs: weights.oversized! };
     expect(() => assertNodeShardHeadroom([[oversized], [], [], [], []], 900_000, weights, nodeWorkload)).toThrow('split the group: oversized');
@@ -58,18 +58,18 @@ describe('test shard selection', () => {
 
   test('caps node shards at eleven minutes of measured work within the job timeout', () => {
     const weights: Record<string, number> = { first: 220_000, second: 220_000, third: 220_000 };
-    const groups = Object.entries(weights).map(([file, estimatedMs]: any) => ({ label: file, files: [file], estimatedMs }));
+    const groups = Object.entries(weights).map(([file, estimatedMs]) => ({ label: file, files: [file], estimatedMs }));
     const plans = [groups, ...Array.from({ length: 7 }, () => [])];
     expect(() => assertNodeShardHeadroom(plans, 900_000, weights, { runs: [] })).not.toThrow();
     const excessive: Record<string, number> = { ...weights, third: weights.third! + 1 };
-    const over = [groups.map((group: any) => ({ ...group, estimatedMs: excessive[group.label]! })), ...plans.slice(1)];
+    const over = [groups.map(group => ({ ...group, estimatedMs: excessive[group.label]! })), ...plans.slice(1)];
     expect(() => assertNodeShardHeadroom(over, 900_000, excessive, { runs: [] })).toThrow('with headroom');
   });
 
   test('retains recorded node process wall time when splitting a file into balancing units', () => {
     for (const [index, sample] of nodeDurationSamples(nodeWorkload).entries()) {
-      const elapsed = nodeWorkload.runs[index]!.shards.flatMap((shard: any) => shard.groups).reduce((sum: any, group: any) => sum + group.milliseconds, 0);
-      expect(Object.values(sample.files).reduce((sum: any, milliseconds: any) => sum + milliseconds, 0)).toBeCloseTo(elapsed, 5);
+      const elapsed = nodeWorkload.runs[index]!.shards.flatMap(shard => shard.groups).reduce((sum, group) => sum + group.milliseconds, 0);
+      expect(Object.values(sample.files).reduce((sum, milliseconds) => sum + milliseconds, 0)).toBeCloseTo(elapsed, 5);
     }
   });
 
@@ -96,9 +96,9 @@ describe('test shard selection', () => {
       weights[scenario.name] ?? scenario.milliseconds;
     for (const workload of [parityWorkload, completeParityWorkload]) {
       for (const scenario of workload.scenarios) expect(weight(scenario)).toBeGreaterThan(0);
-      const projected = Array.from({ length: count }, (_: any, index: any) => {
+      const projected = Array.from({ length: count }, (_, index) => {
         const shard = selectShard(workload.scenarios, { index: index + 1, count }, weight);
-        return shard.reduce((total: any, scenario: any) => total + Math.max(scenario.milliseconds, weight(scenario)), workload.sharedTargetAllowanceMs);
+        return shard.reduce((total, scenario) => total + Math.max(scenario.milliseconds, weight(scenario)), workload.sharedTargetAllowanceMs);
       });
       expect(Math.max(...projected), workload.source).toBeLessThanOrEqual(budget - workload.requiredHeadroomMs);
     }
@@ -121,7 +121,7 @@ describe('test shard selection', () => {
       { label: 'first', files: ['a', 'b'], weight: 100 },
       { label: 'second', files: ['c'], weight: 50 },
     ];
-    const shard = selectShard(groups, parseShard('1/2'), (group: any) => group.weight);
+    const shard = selectShard(groups, parseShard('1/2'), (group) => group.weight);
     expect(selectGroup(shard, 'first')).toEqual([groups[0]]);
     expect(selectGroup(shard, undefined)).toBe(shard);
     expect(() => selectGroup(shard, 'second')).toThrow('not in the selected shard');
@@ -129,10 +129,10 @@ describe('test shard selection', () => {
   });
   test('partitions uneven work exactly once while preserving order and whole groups', () => {
     const groups = [1, 100, 2, 40, 3, 20, 4, 10];
-    const partitions = [1, 2, 3].map((index: any) => selectShard(groups, { index, count: 3 }, (weight: any) => weight));
-    expect(partitions.flat().sort((a: any, b: any) => a - b)).toEqual([...groups].sort((a: any, b: any) => a - b));
-    for (const partition of partitions) expect(partition).toEqual(groups.filter((group: any) => partition.includes(group)));
-    expect(Math.max(...partitions.map((partition: any) => partition.reduce((sum: any, weight: any) => sum + weight, 0)))).toBe(100);
+    const partitions = [1, 2, 3].map((index) => selectShard(groups, { index, count: 3 }, (weight) => weight));
+    expect(partitions.flat().sort((a, b) => a - b)).toEqual([...groups].sort((a, b) => a - b));
+    for (const partition of partitions) expect(partition).toEqual(groups.filter((group) => partition.includes(group)));
+    expect(Math.max(...partitions.map((partition) => partition.reduce((sum, weight) => sum + weight, 0)))).toBe(100);
     expect(selectShard(groups, parseShard(undefined))).toEqual(groups);
   });
 
@@ -152,12 +152,12 @@ test('rejects the recorded main lineage case before the parent-column split', ()
 
 test('gates recorded per-test CI timings against their own declared timeout', () => {
   const root = path.resolve(import.meta.dir, '../..');
-  expect(() => assertTestCaseHeadroom(nodeWorkloadFixture.testRuns, (test: any) => declaredTestTimeout(root, test))).not.toThrow();
+  expect(() => assertTestCaseHeadroom(nodeWorkloadFixture.testRuns, test => declaredTestTimeout(root, test))).not.toThrow();
   const test = nodeWorkloadFixture.testRuns[0]!.tests[2]!;
   const timeoutMs = declaredTestTimeout(root, test);
   expect(timeoutMs).toBe(120_000);
-  expect(() => assertTestCaseHeadroom([{ source: 'boundary', tests: [{ ...test, milliseconds: timeoutMs * 0.8 }] }], (value: any) => declaredTestTimeout(root, value))).not.toThrow();
-  expect(() => assertTestCaseHeadroom([{ source: 'overrun', tests: [{ ...test, milliseconds: timeoutMs * 0.8 + 1 }] }], (value: any) => declaredTestTimeout(root, value))).toThrow('80%');
+  expect(() => assertTestCaseHeadroom([{ source: 'boundary', tests: [{ ...test, milliseconds: timeoutMs * 0.8 }] }], value => declaredTestTimeout(root, value))).not.toThrow();
+  expect(() => assertTestCaseHeadroom([{ source: 'overrun', tests: [{ ...test, milliseconds: timeoutMs * 0.8 + 1 }] }], value => declaredTestTimeout(root, value))).toThrow('80%');
   expect(() => declaredTestTimeout(root, { ...test, name: 'unrecorded test' })).toThrow('matching its recorded name');
 });
 
@@ -216,7 +216,7 @@ test('transfers an introduced split duration floor once and preserves measured f
 });
 
 test('rebaselines only weights measured in every green main run', () => {
-  const workload: NodeWorkload = { runs: [70, 80, 100].map((milliseconds: any, index: any) => ({
+  const workload: NodeWorkload = { runs: [70, 80, 100].map((milliseconds, index) => ({
     source: `main ${index}`, shardCount: 1, shards: [{ shard: 1, groups: [
       { label: 'measured', milliseconds: milliseconds + 10, files: { stale: milliseconds, measured: 10 } },
       ...(index === 0 ? [{ label: 'partial', milliseconds: 70, files: { partial: 70 } }] : []),
@@ -229,18 +229,18 @@ test('rebaselines only weights measured in every green main run', () => {
 
 
 test('replays a five-shard recording against a six-shard plan', () => {
-  const shards = Array.from({ length: 5 }, (_: any, index: any) => ({
+  const shards = Array.from({ length: 5 }, (_, index) => ({
     shard: index + 1,
-    groups: Array.from({ length: 2 }, (_: any, group: any) => ({
+    groups: Array.from({ length: 2 }, (_, group) => ({
       label: `recorded ${index + 1}-${group}`, milliseconds: 100, files: { [`file-${index + 1}-${group}`]: 100 },
     })),
   }));
   const workload: NodeWorkload = { runs: [{ source: 'five-shard recording', shardCount: 5, shards }] };
-  const groups = shards.flatMap((shard: any) => shard.groups.map((group: any) => ({
+  const groups = shards.flatMap(shard => shard.groups.map(group => ({
     label: group.label, files: Object.keys(group.files), estimatedMs: group.milliseconds,
   })));
-  const plans = Array.from({ length: 6 }, (_: any, index: any) => selectShard(groups, { index: index + 1, count: 6 }, (group: any) => group.estimatedMs));
-  expect(nodeDurationSamples(workload)[0]!.files).toEqual(Object.fromEntries(groups.map((group: any) => [group.files[0]!, 100])));
+  const plans = Array.from({ length: 6 }, (_, index) => selectShard(groups, { index: index + 1, count: 6 }, group => group.estimatedMs));
+  expect(nodeDurationSamples(workload)[0]!.files).toEqual(Object.fromEntries(groups.map(group => [group.files[0]!, 100])));
   expect(() => assertNodeShardHeadroom(plans, 900_000, recordedNodeDurations(workload), workload)).not.toThrow();
 });
 
@@ -263,9 +263,9 @@ it('unresolved', () => {}, unknownTimeout);
     const report = path.join(root, 'cases.xml');
     const run = spawnSync(process.execPath, ['test', './cases.test.ts', '--reporter=junit', '--reporter-outfile', report], { cwd: root, encoding: 'utf8' });
     expect({ status: run.status, error: run.stderr }).toEqual({ status: 0, error: expect.any(String) });
-    const cases = testDurationSamples(fs.readFileSync(report, 'utf8')).map((test: any) => ({ ...test, file: 'cases.test.ts' }));
+    const cases = testDurationSamples(fs.readFileSync(report, 'utf8')).map(test => ({ ...test, file: 'cases.test.ts' }));
     expect(cases).toHaveLength(5);
-    expect(cases.slice(0, 4).map((test: any) => declaredTestTimeout(root, test))).toEqual([90000, 45000, 45000, 70000]);
+    expect(cases.slice(0, 4).map(test => declaredTestTimeout(root, test))).toEqual([90000, 45000, 45000, 70000]);
     expect(() => declaredTestTimeout(root, cases[4]!)).toThrow('cannot resolve');
     expect(() => declaredTestTimeout(root, { ...cases[0]!, classname: 'missing' })).toThrow('matching its recorded name');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }

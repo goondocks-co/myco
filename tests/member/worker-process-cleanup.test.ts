@@ -188,7 +188,7 @@ await Promise.all([pending, lines.return()]);
 await started.exit;
 `);
     const stopping = new AbortController();
-    const owner = spawnOwnedGroup('node', ['--import', 'tsx', script], { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_NO_WARNINGS: '1' } }, stopping.signal);
+    const owner = spawnOwnedGroup('node', ['--disable-warning=DEP0205', '--import', 'tsx', script], { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] }, stopping.signal);
     let errors = '';
     owner.child.stderr?.on('data', (chunk: Buffer) => { errors += chunk.toString(); });
     try {

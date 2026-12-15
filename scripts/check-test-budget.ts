@@ -1,13 +1,12 @@
-// @ts-nocheck
 // The pull request gate stays inside one runner-time budget, and the test suite does not grow while it is
 // already larger than the product. Usage: npm run check:test-budget, or
-// tsx scripts/check-test-budget.ts [base-ref]   (base: $BASE_SHA, else origin/main)
+// node scripts/check-test-budget.ts [base-ref]   (base: $BASE_SHA, else origin/main)
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { recordedNodeDurations } from './node-test-durations.ts';
+import { recordedNodeDurations, type NodeWorkload } from './node-test-durations.ts';
 
 export interface PlannedPhase { files?: string[]; estimatedMs?: number }
 export interface PlannedShard { kind: string; phases?: PlannedPhase[] }
@@ -24,7 +23,6 @@ export interface BudgetCheck {
   skipPlan?: boolean;
 }
 
-
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 
@@ -40,8 +38,8 @@ export function roundUpFiveMinutes(milliseconds: number): number {
 
 /** Node files in a shard-planner matrix. DOM phases are not included. */
 export function nodePlanFiles(matrix: PlannedMatrix): string[] {
-  const shards = (matrix?.ordinary ?? []).filter((entry: any) => entry.kind === 'node');
-  return shards.flatMap((shard: any) => (shard.phases ?? []).flatMap((phase: any) => phase.files ?? []));
+  const shards = (matrix?.ordinary ?? []).filter((entry) => entry.kind === 'node');
+  return shards.flatMap((shard) => (shard.phases ?? []).flatMap((phase) => phase.files ?? []));
 }
 
 /**
@@ -49,7 +47,7 @@ export function nodePlanFiles(matrix: PlannedMatrix): string[] {
  * A file with no recorded time is charged at least `floor`. `atFloor` names those files.
  */
 export function chargeNodeFiles(files: string[], declared: Record<string, number>, recorded: Record<string, number>, floor: number = UNRECORDED_PR_FILE_FLOOR_MS): { total: number; atFloor: string[] } {
-  const atFloor: any[] = [];
+  const atFloor = [];
   let total = 0;
   for (const file of files) {
     const declaredMs = declared?.[file];
@@ -99,7 +97,7 @@ export function countLines(text: string): number {
   if (text.length === 0) return 0;
   let lines = 0;
   let start = 0;
-  const consider = (line: any) => {
+  const consider = (line: string) => {
     const trimmed = line.trim();
     if (trimmed === '' || trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*') || trimmed.startsWith('*/')) return;
     lines += 1;
@@ -132,12 +130,12 @@ export function ratioRefusal(before: LineCounts, after: LineCounts): string {
     + `(${added} test lines added). Make room by deleting test code.`;
 }
 
-function git(repo: any, args: any, options: any = {}) {
-  return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], ...options });
+function git(repo: string, args: string[]) {
+  return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
 /** Bytes of a git command. Bun's execFileSync rejects the `buffer` encoding Node accepts. */
-function gitBytes(repo: any, args: any, input: any) {
+function gitBytes(repo: string, args: string[], input: string | Buffer) {
   const result = spawnSync('git', ['-C', repo, ...args], { input, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
   if (result.status !== 0) {
     const detail = Buffer.isBuffer(result.stderr) ? result.stderr.toString('utf8') : String(result.stderr ?? result.error?.message ?? '');
@@ -149,10 +147,10 @@ function gitBytes(repo: any, args: any, input: any) {
 /** Test and product line counts at one git revision. Generated product files are excluded. */
 export function lineCountsAt(repo: string, revision: string): LineCounts {
   const names = git(repo, ['ls-tree', '-r', '--name-only', revision]).split('\n').filter(Boolean);
-  const wanted = names.filter((file: any) => isTestLineFile(file) || isProductLineFile(file));
+  const wanted = names.filter((file) => isTestLineFile(file) || isProductLineFile(file));
   const counts = { test: 0, product: 0 };
   if (wanted.length === 0) return counts;
-  const output = gitBytes(repo, ['cat-file', '--batch'], `${wanted.map((file: any) => `${revision}:${file}`).join('\n')}\n`);
+  const output = gitBytes(repo, ['cat-file', '--batch'], `${wanted.map((file) => `${revision}:${file}`).join('\n')}\n`);
   let offset = 0;
   for (const file of wanted) {
     const headerEnd = output.indexOf(0x0a, offset);
@@ -170,7 +168,7 @@ export function lineCountsAt(repo: string, revision: string): LineCounts {
   return counts;
 }
 
-function pullRequestPlan(repo: any) {
+function pullRequestPlan(repo: string): PlannedMatrix {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-test-budget-'));
   const planFile = path.join(directory, 'plan.json');
   try {
@@ -196,27 +194,24 @@ function pullRequestPlan(repo: any) {
   }
 }
 
-function mergeBase(repo: any, base: any) {
+function mergeBase(repo: string, base: string) {
   try {
     return git(repo, ['merge-base', base, 'HEAD']).trim();
-  } catch (error: any) {
-    throw new Error(`Cannot find the merge base of ${base} and HEAD. Fetch it first (\`git fetch origin main\`), or pass the base ref. ${error.stderr ?? error.message}`);
+  } catch (error) {
+    throw new Error(`Cannot find the merge base of ${base} and HEAD. Fetch it first (\`git fetch origin main\`), or pass the base ref. ${error instanceof Error && 'stderr' in error && error.stderr != null ? error.stderr : error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-/**
- * Check one repository. `plan` skips the shard planner. Returns refusal strings; an empty list is a pass.
- * @param {{ repo?: string, base?: string, plan?: object, budgetMs?: number, skipRatio?: boolean, skipPlan?: boolean }} options
- */
-function weightsIn(repo: any) {
-  const declared = JSON.parse(fs.readFileSync(path.join(repo, 'scripts/test-durations.json'), 'utf8')).files ?? {};
-  const workload = JSON.parse(fs.readFileSync(path.join(repo, 'tests/fixtures/runner/node-ci-durations.json'), 'utf8'));
+function weightsIn(repo: string) {
+  const declared: Record<string, number> = JSON.parse(fs.readFileSync(path.join(repo, 'scripts/test-durations.json'), 'utf8')).files ?? {};
+  const workload: NodeWorkload = JSON.parse(fs.readFileSync(path.join(repo, 'tests/fixtures/runner/node-ci-durations.json'), 'utf8'));
   return { declared, recorded: recordedNodeDurations(workload) };
 }
 
+/** Returns refusals for one repository. An explicit plan skips the shard planner. */
 export function checkTestBudget(options: BudgetCheck = {}): string[] {
   const repo = options.repo ?? repoRoot;
-  const refusals: any[] = [];
+  const refusals = [];
   if (!options.skipPlan) {
     const matrix = options.plan ?? pullRequestPlan(repo);
     const weights = options.declared && options.recorded ? { declared: options.declared, recorded: options.recorded } : weightsIn(repo);
@@ -245,8 +240,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let refusals;
   try {
     refusals = checkTestBudget({ repo: repoRoot, base });
-  } catch (error: any) {
-    console.error(error.message);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
     process.exit(2);
   }
   if (refusals.length > 0) {

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-nocheck
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,20 +34,20 @@ const PACKAGE_TARGETS = [
 function usage() {
   return [
     'Usage:',
-    '  tsx scripts/sync-package-versions.ts',
-    '  tsx scripts/sync-package-versions.ts --target <tag-prefix> --version <version>',
+    '  node scripts/sync-package-versions.ts',
+    '  node scripts/sync-package-versions.ts --target <tag-prefix> --version <version>',
     '',
     'Without arguments, syncs every known package from explicit env vars or latest git tags.',
     'With --target/--version, syncs only the package family for the release tag.',
   ].join('\n');
 }
 
-function readArg(name: any) {
+function readArg(name: string) {
   const exact = process.argv.indexOf(name);
   if (exact !== -1) return process.argv[exact + 1] ?? '';
 
   const prefix = `${name}=`;
-  const match = process.argv.find((arg: any) => arg.startsWith(prefix));
+  const match = process.argv.find((arg) => arg.startsWith(prefix));
   return match ? match.slice(prefix.length) : '';
 }
 
@@ -61,7 +60,7 @@ function releaseTargetFromArgs() {
     throw new Error(`--target and --version must be provided together\n\n${usage()}`);
   }
 
-  const target = PACKAGE_TARGETS.find((candidate: any) => candidate.tagPrefix === tagPrefix);
+  const target = PACKAGE_TARGETS.find((candidate) => candidate.tagPrefix === tagPrefix);
   if (!target) {
     throw new Error(`Unknown target: ${tagPrefix}\n\n${usage()}`);
   }
@@ -69,15 +68,15 @@ function releaseTargetFromArgs() {
   return { target, version };
 }
 
-function readJson(filePath: any) {
+function readJson(filePath: string) {
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
 }
 
-function writeJson(filePath: any, value: any) {
+function writeJson(filePath: string, value: unknown) {
   fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
 }
 
-function listTags(pattern: any) {
+function listTags(pattern: string) {
   // `--sort=-version:refname` without a prerelease-suffix config sorts
   // `v0.22.0-beta.5` ABOVE `v0.22.0`, which is the opposite of semver: a
   // release is higher than any of its prereleases. `versionsort.suffix` tells
@@ -98,11 +97,11 @@ function listTags(pattern: any) {
   return output ? output.split('\n').filter(Boolean) : [];
 }
 
-function versionFromTag(tag: any, prefix: any) {
+function versionFromTag(tag: string, prefix: string | null) {
   return prefix ? tag.replace(`${prefix}/v`, '') : tag.replace(/^v/, '');
 }
 
-function resolveVersion(target: any) {
+function resolveVersion(target: typeof PACKAGE_TARGETS[number]) {
   const explicit = process.env[target.envKey]?.trim();
   if (explicit) return explicit;
 
@@ -120,7 +119,7 @@ function resolveVersion(target: any) {
 function syncTargetVersions() {
   const releaseTarget = releaseTargetFromArgs();
   const targets = releaseTarget ? [releaseTarget.target] : PACKAGE_TARGETS;
-  const applied: any[] = [];
+  const applied = [];
 
   for (const target of targets) {
     const nextVersion = releaseTarget ? releaseTarget.version : resolveVersion(target);

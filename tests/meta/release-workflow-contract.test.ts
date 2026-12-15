@@ -138,7 +138,7 @@ test('main and PR darwin builds sign and verify raw release binaries', () => {
   const steps = hook.steps;
   const compile = steps.findIndex((step: { run?: string }) => step.run?.includes('npm run build:binary'));
   const gate = steps.findIndex((step: { run?: string }) => step.run?.includes('scripts/verify-darwin-distribution.sh'));
-  const version = steps.findIndex((step: { run?: string }) => step.run === 'tsx scripts/sync-package-versions.ts --target myco --version 0.0.0-ci');
+  const version = steps.findIndex((step: { run?: string }) => step.run === 'node scripts/sync-package-versions.ts --target myco --version 0.0.0-ci');
   expect(version).toBeGreaterThanOrEqual(0);
   expect(version).toBeLessThan(compile);
   expect(steps[version].if).toBe("matrix.target == 'darwin-arm64'");
@@ -174,7 +174,7 @@ function assertCrossCompiledDarwin(workflow: typeof ci): void {
   expect(verify.steps[gate].run).toContain('0.0.0-ci target/darwin-release/myco-darwin-arm64 target/darwin-release/SHA256SUMS native');
   expect(workflow.jobs.build.outputs.darwin_distribution_required).toBe('${{ steps.darwin-inputs.outputs.required }}');
   expect(workflow.jobs.build.steps.some((step: { run?: string; id?: string }) =>
-    step.id === 'darwin-inputs' && step.run === 'tsx scripts/darwin-release-inputs.ts')).toBe(true);
+    step.id === 'darwin-inputs' && step.run === 'node scripts/darwin-release-inputs.ts')).toBe(true);
 }
 
 test('CI cross-compiles on Linux and invokes the release signing entry point on macOS before staging and executing', () => {
@@ -218,7 +218,7 @@ function assertPublication(workflow: typeof release): void {
   assertFailureIsTerminal(gate);
   expect(gate).not.toHaveProperty('if');
   const invocation = gate.steps.find((step: { run?: string }) => step.run?.includes('scripts/require-release-ci.ts'));
-  expect(invocation.run).toBe('tsx scripts/require-release-ci.ts');
+  expect(invocation.run).toBe('node scripts/require-release-ci.ts');
   expect(invocation.if).toBe("github.event_name == 'push'");
   for (const job of ['create-release']) {
     expect(workflow.jobs[job].needs).toContain('require-ci');
@@ -592,7 +592,7 @@ test('release verifies versioned build output after staging and delegates the su
   const stage = build.findIndex((step: { name?: string }) => step.name === 'Verify platform binaries');
   const verify = build.findIndex((step: { run?: string }) => step.run === 'npm run build:verify -w @goondocks/myco');
   const distribution = build.findIndex((step: { name?: string }) => step.name === 'Stage raw binaries into flat release-binaries/ dir (myco)');
-  const smoke = build.findIndex((step: { run?: string }) => step.run === 'tsx scripts/verify-release-binary.ts packages/myco-linux-x64/bin/myco "$VERSION"');
+  const smoke = build.findIndex((step: { run?: string }) => step.run === 'node scripts/verify-release-binary.ts packages/myco-linux-x64/bin/myco "$VERSION"');
   expect(verify).toBeGreaterThan(stage);
   expect(stage).toBeGreaterThanOrEqual(0);
   expect(distribution).toBeGreaterThan(verify);

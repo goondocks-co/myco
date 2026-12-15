@@ -1,10 +1,8 @@
-// @ts-nocheck
 // A failed test file is rerun once when its own JUnit failure is only an infrastructure fault.
 import { stripVTControlCharacters } from 'node:util';
 
 export interface InfrastructureFailure { file?: string; body?: string }
 export interface InfrastructureRetry { file: string; signature: string }
-
 
 const MINIFLARE_PROXY = /miniflare|proxy\.worker|workerd/i;
 const DEVALUE = /(?:^|[/\\])devalue(?:[/\\]|\b)|node_modules[/\\]devalue|\bdevalue\b/i;
@@ -13,7 +11,7 @@ const INTERNAL_ASSERTION = /AssertionError|internal assertion/i;
 /** The signature a retry reports, or null when the text is not only an infrastructure fault. */
 export function infrastructureFaultSignature(text: string): string | null {
   const log = stripVTControlCharacters(text);
-  const signatures: any[] = [];
+  const signatures = [];
   if (MINIFLARE_PROXY.test(log) && INTERNAL_ASSERTION.test(log)) signatures.push('miniflare proxy assertion');
   if (DEVALUE.test(log) && INTERNAL_ASSERTION.test(log)) signatures.push('devalue internal assertion');
   if (log.includes('TypeError: Unable to connect')) signatures.push('TypeError: Unable to connect');
@@ -22,7 +20,7 @@ export function infrastructureFaultSignature(text: string): string | null {
   return signatures[0];
 }
 
-function hasUnrelatedFailure(log: any) {
+function hasUnrelatedFailure(log: string) {
   return /(?:^|\n)[^\n]*\bExpected:/.test(log)
     || /(?:^|\n)[^\n]*\bReceived:/.test(log)
     || /(?:^|\n)error:\s+expect\(/.test(log);
@@ -32,7 +30,7 @@ function hasUnrelatedFailure(log: any) {
 export function failureStackInFile(text: string, file: string): boolean {
   const base = file.split(/[/\\]/).pop();
   if (!base) return false;
-  const quoted = (value: any) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const quoted = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = new RegExp(`(?:^|\\n)\\s*at [^\\n]*(?:${quoted(file)}|${quoted(base)}):\\d+`);
   return pattern.test(stripVTControlCharacters(text));
 }
@@ -42,19 +40,19 @@ export function failureStackInFile(text: string, file: string): boolean {
  * `failures` are `{ file, body }`. A log is never read here.
  */
 export function retryableInfrastructureFaults({ failures }: { failures: InfrastructureFailure[] }): InfrastructureRetry[] {
-  const grouped = new Map();
+  const grouped = new Map<string, string[]>();
   for (const failure of failures) {
     if (!failure.file) continue;
     const bodies = grouped.get(failure.file) ?? [];
     bodies.push(failure.body ?? '');
     grouped.set(failure.file, bodies);
   }
-  const retry: any[] = [];
+  const retry = [];
   for (const [file, bodies] of grouped) {
-    const signatures = bodies.map((body: any) => infrastructureFaultSignature(body));
-    if (signatures.some((signature: any) => !signature)) continue;
-    if (bodies.some((body: any) => !failureStackInFile(body, file))) continue;
-    retry.push({ file, signature: signatures[0] });
+    const signatures = bodies.map((body) => infrastructureFaultSignature(body));
+    if (signatures.some((signature) => !signature)) continue;
+    if (bodies.some((body) => !failureStackInFile(body, file))) continue;
+    retry.push({ file, signature: signatures[0]! });
   }
   return retry;
 }
@@ -76,7 +74,7 @@ export function replaceFileSuites(xml: string, file: string, rerunXml: string): 
   if (!replacement?.length) throw new Error('retry report has no testsuite');
   const base = file.split(/[/\\]/).pop();
   let replaced = 0;
-  const next = xml.replace(/<testsuite\b[^>]*>[\s\S]*?<\/testsuite>/g, (suite: any) => {
+  const next = xml.replace(/<testsuite\b[^>]*>[\s\S]*?<\/testsuite>/g, (suite) => {
     const attr = suite.match(/\bfile="([^"]*)"/)?.[1] ?? '';
     const matches = attr === file || attr === base || (base && (attr.endsWith(`/${base}`) || attr.endsWith(`\\${base}`)));
     if (!matches) return suite;

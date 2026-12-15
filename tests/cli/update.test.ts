@@ -1,7 +1,6 @@
 import { claimSubsystem, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { readAutomaticUpdate } from '@myco/member/automatic-update-state.js';
-// @ts-nocheck
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -336,9 +335,9 @@ it('checks a source build for the release without announcing replacement or chan
   await run(['--check'], { home, currentVersion: sourceVersion,
     checkFn: async (current, channel, installed) => {
       expect(current).toBe(sourceVersion);
-      return resolveMycoPackageCheck(current, channel, installed, (async () => Response.json(['1.4.99', '2.0.0-alpha.3'].map(version => ({
+      return resolveMycoPackageCheck(current, channel, installed, globalFetchDouble(async () => Response.json(['1.4.99', '2.0.0-alpha.3'].map(version => ({
         tag_name: `myco/v${version}`, prerelease: version.includes('-'), assets: [{ name: assetName(resolveTargetTriple()) }, { name: 'SHA256SUMS' }],
-      })))) as unknown as typeof fetch);
+      })))));
     },
   });
   expect(output.join('\n')).toContain('Update available:');
@@ -408,8 +407,8 @@ it('keeps a source build when stable has no eligible 2.x release and explains ch
   const before = fs.readFileSync(path.join(home, 'install.json'));
   await run([], {
     home, currentVersion: sourceVersion, isMemberHome: () => false,
-    fetch: (async () => Response.json([{ tag_name: 'myco/v1.4.99', prerelease: false, assets: [] },
-      { tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [{ name: assetName(resolveTargetTriple()) }, { name: 'SHA256SUMS' }] }])) as unknown as typeof fetch,
+    fetch: globalFetchDouble(async () => Response.json([{ tag_name: 'myco/v1.4.99', prerelease: false, assets: [] },
+      { tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [{ name: assetName(resolveTargetTriple()) }, { name: 'SHA256SUMS' }] }])),
     probeVersion: file => fs.readFileSync(file, 'utf8'),
     stageBinary: async () => { throw new Error('ineligible release reached staging'); },
   });
@@ -563,7 +562,7 @@ it('checks the marker channel when the installation preferences are damaged and 
   expect(await updateBinary('manual', {}, { home, cwd: home, currentVersion: '2.0.0-alpha.1',
     resolveRefs: async channel => { selected = channel; return null; },
   })).toMatchObject({ kind: 'already-current' });
-  expect(selected).toBe('alpha');
+  expect<string | null>(selected).toBe('alpha');
   expect(readUpdateChannelPreference(home)).toMatchObject({ channel: null, error: expect.any(String) });
 });
 

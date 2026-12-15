@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Download the last N green full runs (the nightly) that ran the current node matrix, replace the recorded
 // runs, and merge those times into scripts/test-durations.json. Only a full run measures every file: a main push
 // leaves out the heavy and scale suites, so their weights would never be measured again.
@@ -8,48 +7,51 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkTestBudget } from './check-test-budget.ts';
-import { canRebaselineNodeDurations } from './node-test-durations.ts';
+import { canRebaselineNodeDurations, type NodeWorkload } from './node-test-durations.ts';
 import { testsMatrixInclude, workloadRun } from './node-report-workload.ts';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const count = Number(process.argv[2] ?? 3);
 if (!Number.isSafeInteger(count) || count < 1) throw new Error('refresh count must be a positive integer');
 
-function gh(args: any) {
+function gh(args: string[]) {
   return execFileSync('gh', args, { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
 
-const listed = JSON.parse(gh(['run', 'list', '--branch', 'main', '--workflow', 'nightly.yml', '--status', 'success', '--limit', '40', '--json', 'databaseId,url,displayTitle']));
+const listed: unknown = JSON.parse(gh(['run', 'list', '--branch', 'main', '--workflow', 'nightly.yml', '--status', 'success', '--limit', '40', '--json', 'databaseId,url,displayTitle']));
 const include = testsMatrixInclude(fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8'));
-const nodeSlots = include.filter((entry: any) => entry.kind === 'node').length;
-const chosen: any[] = [];
-for (const run of listed) {
+const nodeSlots = include.filter((entry) => entry.kind === 'node').length;
+if (!Array.isArray(listed)) throw new Error('Expected a workflow run list');
+const chosen: { databaseId: number; url: string }[] = [];
+for (const run of listed as unknown[]) {
+  if (!run || typeof run !== 'object' || !('databaseId' in run) || typeof run.databaseId !== 'number'
+    || !('url' in run) || typeof run.url !== 'string') throw new Error('Invalid workflow run');
   if (chosen.length >= count) break;
   const names = gh(['api', '--paginate', `repos/goondocks-co/myco/actions/runs/${run.databaseId}/artifacts`, '--jq', '.artifacts[].name']);
-  const nodeArtifacts = names.split('\n').filter((name: any) => /^test-reports-node-\d+$/.test(name));
+  const nodeArtifacts = names.split('\n').filter((name) => /^test-reports-node-\d+$/.test(name));
   if (nodeArtifacts.length !== nodeSlots) continue;
-  chosen.push(run);
+  chosen.push({ databaseId: run.databaseId, url: run.url });
 }
 if (chosen.length < count) throw new Error(`found ${chosen.length} green full runs with ${nodeSlots} node shards; need ${count}`);
 
 const downloadRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'node-duration-refresh-'));
 try {
-  const runs: any[] = [];
+  const runs = [];
   for (const run of chosen) {
     const dest = path.join(downloadRoot, String(run.databaseId));
     fs.mkdirSync(dest);
     gh(['run', 'download', String(run.databaseId), '--pattern', 'test-reports-node-*', '--dir', dest]);
     runs.push(workloadRun(dest, run.url, include));
-    console.log(`recorded ${run.databaseId}: ${runs.at(-1).shards.length} node shards`);
+    console.log(`recorded ${run.databaseId}: ${runs.at(-1)!.shards.length} node shards`);
   }
   const fixturePath = path.join(repo, 'tests/fixtures/runner/node-ci-durations.json');
-  const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+  const fixture: NodeWorkload = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
   fixture.runs = runs;
   fs.writeFileSync(fixturePath, `${JSON.stringify(fixture)}\n`);
   execFileSync(process.execPath, ['scripts/node-test-durations.ts', 'tests/fixtures/runner/node-ci-durations.json'], { cwd: repo, stdio: 'inherit' });
   const provenancePath = path.join(repo, 'scripts/test-duration-sources.json');
-  const sources = JSON.parse(fs.readFileSync(provenancePath, 'utf8'));
-  const ids = chosen.map((run: any) => run.databaseId).join(', ');
+  const sources: string[] = JSON.parse(fs.readFileSync(provenancePath, 'utf8'));
+  const ids = chosen.map((run) => run.databaseId).join(', ');
   const policy = canRebaselineNodeDurations(fixture)
     ? 'Caps old weights at 1.5x the slowest recorded time for files measured in every run.'
     : 'Keeps the max of the recorded time and the previous weight.';

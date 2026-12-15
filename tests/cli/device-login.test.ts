@@ -1,5 +1,5 @@
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-// @ts-nocheck
 import { describe, expect, it } from 'bun:test';
 import { deviceLogin } from '@myco/cli/device-login.js';
 import { normalizeMemberServerAddress } from '@myco/member/server-url.js';
@@ -30,7 +30,7 @@ describe('terminal device sign-in', () => {
       const lines: string[] = [];
       const result = await deviceLogin('https://s', { machineId: 'fresh', machineName: 'Laptop', os: 'linux' }, {
         stdout: line => lines.push(line), sleep: async () => { throw new Error('must not poll'); },
-        fetch: async () => { calls++; return Response.json({ error }, { status }); },
+        fetch: globalFetchDouble(async () => { calls++; return Response.json({ error }, { status }); }),
       });
       expect(result).toMatchObject({ ok: false, code, reason: expect.stringContaining(words) });
       expect(calls).toBe(1);
@@ -39,7 +39,7 @@ describe('terminal device sign-in', () => {
         const errors: string[] = [];
         expect(await run(['https://s', '--no-agents'], { machineId: 'fresh', hostname: () => 'Laptop',
           stderr: line => errors.push(line), stdout: line => lines.push(line),
-          fetch: async () => Response.json({ error }, { status }),
+          fetch: globalFetchDouble(async () => Response.json({ error }, { status })),
         })).toBe(false);
         expect(errors).toEqual(['myco login: https://s has no owner yet, so nobody can approve this machine. Whoever created it finishes with myco setup on the machine that created it, then run myco setup --join https://s. (no_owner)']);
       }
@@ -60,7 +60,7 @@ describe('terminal device sign-in', () => {
     const sleeps: number[] = [];
     const requests: Request[] = [];
     const replies = [Response.json(START), Response.json({ error: 'authorization_pending' }, { status: 400 }), Response.json({ error: 'slow_down', interval: 10 }, { status: 400 }), Response.json(ANSWER)];
-    const fetchImpl = async (input, init) => { requests.push(new Request(input, init)); return replies.shift()!; };
+    const fetchImpl: typeof fetch = globalFetchDouble(async (input, init) => { requests.push(new Request(input, init)); return replies.shift()!; });
     expect(await deviceLogin('https://s', { machineId: 'device', machineName: 'Laptop', os: 'linux' }, {
       fetch: fetchImpl, stdout: line => out.push(line), sleep: async ms => { sleeps.push(ms); },
     })).toMatchObject({ ok: true, answer: ANSWER });
@@ -82,7 +82,7 @@ describe('terminal device sign-in', () => {
       const sleeps: number[] = [];
       const replies = [Response.json(START), reply, Response.json({ error: 'authorization_pending' }, { status: 400 }), Response.json(ANSWER)];
       expect(await deviceLogin('https://s', { machineId: 'device', machineName: 'Laptop', os: 'linux' }, {
-        stdout: () => {}, sleep: async ms => { sleeps.push(ms); }, fetch: async () => replies.shift()!,
+        stdout: () => {}, sleep: async ms => { sleeps.push(ms); }, fetch: globalFetchDouble(async () => replies.shift()!),
       })).toMatchObject({ ok: true });
       expect(sleeps).toEqual([5000, 10000, 10000]);
     }
@@ -95,13 +95,13 @@ describe('terminal device sign-in', () => {
         let now = 0;
         const sleeps: number[] = [];
         expect(await deviceLogin('https://s', { machineId: 'device', machineName: 'Laptop', os: 'linux' }, {
-          stdout: () => {}, clock: () => now, sleep: async ms => { sleeps.push(ms); now += ms; }, fetch: async () => {
+          stdout: () => {}, clock: () => now, sleep: async ms => { sleeps.push(ms); now += ms; }, fetch: globalFetchDouble(async () => {
             calls++;
             if (calls === 1) return Response.json(START);
             if (calls === 3 && recover) return Response.json(ANSWER);
             if (network) throw new Error(SECRET);
             return new Response(SECRET, { status: 503 });
-          },
+          }),
         })).toMatchObject(recover ? { ok: true } : { ok: false, code: 'unreachable' });
         expect(calls).toBe(3);
         expect(sleeps).toEqual([5000, 10000]);
@@ -112,7 +112,7 @@ describe('terminal device sign-in', () => {
   it('explains expiry or prior use when a swept request returns invalid_grant', async () => {
     const replies = [Response.json(START), Response.json({ error: 'invalid_grant' }, { status: 400 })];
     expect(await deviceLogin('https://s', { machineId: 'device', machineName: 'Laptop', os: 'linux' }, {
-      stdout: () => {}, sleep: async () => {}, fetch: async () => replies.shift()!,
+      stdout: () => {}, sleep: async () => {}, fetch: globalFetchDouble(async () => replies.shift()!),
     })).toEqual({ ok: false, code: 'invalid_grant', reason: 'sign-in has expired or was already used; run myco login again' });
   });
 
@@ -121,7 +121,7 @@ describe('terminal device sign-in', () => {
       let started = false;
       let pollNow = 0;
       const result = await deviceLogin('https://s', { machineId: 'device', machineName: 'Laptop', os: 'linux' }, {
-        stdout: () => {}, clock: () => pollNow, sleep: async ms => { pollNow += ms; }, fetch: async () => { if (!started) { started = true; return Response.json(START); } return response; },
+        stdout: () => {}, clock: () => pollNow, sleep: async ms => { pollNow += ms; }, fetch: globalFetchDouble(async () => { if (!started) { started = true; return Response.json(START); } return response; }),
       });
       expect(result.ok).toBe(false);
       expect(JSON.stringify(result)).not.toContain(SECRET);
@@ -129,14 +129,14 @@ describe('terminal device sign-in', () => {
     let now = 0;
     for (const reply of [new Response(SECRET), Response.json(null)]) {
       expect(await deviceLogin('https://s', { machineId: 'device', machineName: 'Laptop', os: 'linux' }, {
-        stdout: () => {}, fetch: async () => reply,
+        stdout: () => {}, fetch: globalFetchDouble(async () => reply),
       })).toMatchObject({ ok: false, code: 'unreadable' });
     }
     expect(await deviceLogin('https://s', { machineId: 'device', machineName: 'Laptop', os: 'linux' }, {
-      stdout: () => {}, fetch: async () => { throw new Error(SECRET); },
+      stdout: () => {}, fetch: globalFetchDouble(async () => { throw new Error(SECRET); }),
     })).toMatchObject({ ok: false, code: 'unreachable', reason: 'could not complete sign-in with the Deployment' });
     expect(await deviceLogin('https://s', { machineId: 'device', machineName: 'Laptop', os: 'linux' }, {
-      stdout: () => {}, clock: () => now, sleep: async ms => { now += ms; }, fetch: async () => Response.json({ ...START, expires_in: 5 }),
+      stdout: () => {}, clock: () => now, sleep: async ms => { now += ms; }, fetch: globalFetchDouble(async () => Response.json({ ...START, expires_in: 5 })),
     })).toMatchObject({ ok: false, code: 'expired_token' });
   });
 
@@ -151,7 +151,7 @@ describe('terminal device sign-in', () => {
       const env = { ...e.serverEnv, secrets: OWNER_ENV };
       const out: string[] = [];
       const err: string[] = [];
-      const fetchImpl = async (input, init) => {
+      const fetchImpl: typeof fetch = globalFetchDouble(async (input, init) => {
         const request = new Request(input, init);
         const response = await server.handleRequest(request, env);
         if (new URL(request.url).pathname === '/auth/device/start') {
@@ -162,7 +162,7 @@ describe('terminal device sign-in', () => {
           expect(approval.status).toBe(200);
         }
         return response;
-      };
+      });
       try {
         const platform = recordingPlatform();
         expect(await run([address, '--no-agents', '--root', home], { mycoHome: home, cwd: home, machineId: 'cli_device', hostname: () => 'CLI laptop', os: () => 'linux',
@@ -183,7 +183,7 @@ describe('terminal device sign-in', () => {
   it('myco login refuses public HTTP before any network call or credential write', async () => {
     let dialed = false;
     const error: string[] = [];
-    expect(await run(['http://public.example'], { stderr: line => error.push(line), fetch: async () => { dialed = true; throw new Error('unexpected'); } })).toBe(false);
+    expect(await run(['http://public.example'], { stderr: line => error.push(line), fetch: globalFetchDouble(async () => { dialed = true; throw new Error('unexpected'); }) })).toBe(false);
     expect(dialed).toBe(false);
     expect(error.join('\n')).toContain('loopback');
   });

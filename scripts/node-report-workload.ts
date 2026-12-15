@@ -1,5 +1,4 @@
-// @ts-nocheck
-// Turn a node shard's test-report artifacts into the workload groups node-test-durations.mjs records.
+// Turn a node shard's test-report artifacts into the workload groups node-test-durations.ts records.
 import fs from 'node:fs';
 import path from 'node:path';
 import { SaxesParser } from 'saxes';
@@ -15,7 +14,7 @@ const PHASE_OUTCOME = /\[run-bun-tests\] (FINISHED|KILLED \((?:over budget|wedge
 export function phaseOutcome(log: string): { label: string; milliseconds: number; killed: boolean } | null {
   const outcomes = [...log.matchAll(PHASE_OUTCOME)];
   if (outcomes.length === 0) return null;
-  const outcome = outcomes.at(-1);
+  const outcome = outcomes.at(-1)!;
   const milliseconds = Number(outcome[3]);
   if (!(milliseconds > 0)) return null;
   return { label: outcome[2], milliseconds, killed: outcome[1].startsWith('KILLED') };
@@ -23,10 +22,10 @@ export function phaseOutcome(log: string): { label: string; milliseconds: number
 
 /** Per-test JUnit times. Used to weight a file after it is split. */
 export function caseMilliseconds(xml: string): { file: string; name: string; milliseconds: number }[] {
-  const cases: any[] = [];
+  const cases: ReturnType<typeof caseMilliseconds> = [];
   const parser = new SaxesParser();
-  parser.on('error', (error: any) => { throw error; });
-  parser.on('opentag', ({ name, attributes }: any) => {
+  parser.on('error', (error) => { throw error; });
+  parser.on('opentag', ({ name, attributes }) => {
     if (name !== 'testcase' || !attributes.file?.startsWith('tests/')) return;
     const seconds = Number(attributes.time);
     cases.push({ file: attributes.file, name: attributes.name ?? '', milliseconds: (Number.isFinite(seconds) && seconds > 0 ? seconds : 0) * 1000 });
@@ -37,10 +36,10 @@ export function caseMilliseconds(xml: string): { file: string; name: string; mil
 
 /** Milliseconds of each file-level JUnit suite. Nested describes are not added again. */
 export function fileSuiteMilliseconds(xml: string): Record<string, number> {
-  const files = {};
+  const files: Record<string, number> = {};
   const parser = new SaxesParser();
-  parser.on('error', (error: any) => { throw error; });
-  parser.on('opentag', ({ name, attributes }: any) => {
+  parser.on('error', (error) => { throw error; });
+  parser.on('opentag', ({ name, attributes }) => {
     if (name !== 'testsuite' || attributes.name !== attributes.file || !attributes.file?.startsWith('tests/')) return;
     if (attributes.file in files) return;
     const seconds = Number(attributes.time);
@@ -56,21 +55,21 @@ export function phaseGroup(log: string, xml: string): { label: string; milliseco
   if (!outcome) throw new Error('phase log has no FINISHED or KILLED line');
   const { label, milliseconds } = outcome;
   let files = fileSuiteMilliseconds(xml);
-  const recorded = Object.values(files).reduce((sum: any, time: any) => sum + time, 0);
+  const recorded = Object.values(files).reduce((sum, time) => sum + time, 0);
   if (!(recorded > 0)) {
-    const grouped = [...log.matchAll(/^::group::(tests\/\S+):$/gm)].map((match: any) => match[1]);
+    const grouped = [...log.matchAll(/^::group::(tests\/\S+):$/gm)].map((match) => match[1]);
     const names = [...new Set(grouped.length > 0 ? grouped : Object.keys(files))];
     if (names.length === 0) throw new Error(`${label}: phase recorded no test file`);
-    files = Object.fromEntries(names.map((file: any) => [file, milliseconds / names.length]));
+    files = Object.fromEntries(names.map((file) => [file, milliseconds / names.length]));
   }
   return { label, milliseconds, files };
 }
 
-function runDirectories(directory: any, found: any = []) {
+function runDirectories(directory: string, found: { full: string, mtimeMs: number }[] = []) {
   for (const name of fs.readdirSync(directory)) {
     const full = path.join(directory, name);
     let stat;
-    try { stat = fs.statSync(full); } catch (error: any) { if (error.code === 'ENOENT') continue; throw error; }
+    try { stat = fs.statSync(full); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
     if (!stat.isDirectory()) continue;
     if (/^run-/.test(name)) found.push({ full, mtimeMs: stat.mtimeMs });
     else runDirectories(full, found);
@@ -78,10 +77,10 @@ function runDirectories(directory: any, found: any = []) {
   return found;
 }
 
-function newestRunDirectory(directory: any) {
+function newestRunDirectory(directory: string) {
   const found = runDirectories(directory);
   if (found.length === 0) return null;
-  found.sort((left: any, right: any) => right.mtimeMs - left.mtimeMs || right.full.localeCompare(left.full));
+  found.sort((left, right) => right.mtimeMs - left.mtimeMs || right.full.localeCompare(left.full));
   return found[0].full;
 }
 
@@ -91,15 +90,15 @@ export function artifactGroups(artifactDirectory: string): {
   killed: { label: string; milliseconds: number }[];
   reports: string[];
 } {
-  const killed: any[] = [];
-  const reports: any[] = [];
+  const killed: ReturnType<typeof artifactGroups>['killed'] = [];
+  const reports = [];
   const runDirectory = newestRunDirectory(artifactDirectory);
   if (!runDirectory) {
     reports.push(`${path.basename(artifactDirectory)}: no run directory`);
     return { groups: [], killed, reports };
   }
-  const groups: any[] = [];
-  for (const name of fs.readdirSync(runDirectory).filter((file: any) => file.endsWith('.log')).sort()) {
+  const groups = [];
+  for (const name of fs.readdirSync(runDirectory).filter((file) => file.endsWith('.log')).sort()) {
     const log = fs.readFileSync(path.join(runDirectory, name), 'utf8');
     const xmlPath = path.join(runDirectory, name.replace(/\.log$/, '.junit.xml'));
     if (!fs.existsSync(xmlPath)) {
@@ -111,7 +110,7 @@ export function artifactGroups(artifactDirectory: string): {
     }
     try {
       groups.push(phaseGroup(log, fs.readFileSync(xmlPath, 'utf8')));
-    } catch (error: any) {
+    } catch (error) {
       reports.push(error instanceof Error ? error.message : String(error));
     }
   }
@@ -146,26 +145,26 @@ export function workloadRun(downloadDirectory: string, source: string, include: 
   shardCount: number;
   shards: { shard: number; groups: { label: string; milliseconds: number; files: Record<string, number> }[] }[];
 } {
-  const artifactNames = fs.readdirSync(downloadDirectory).filter((name: any) => /^test-reports-node-\d+$/.test(name)).sort((left: any, right: any) => Number(left.slice(18)) - Number(right.slice(18)));
+  const artifactNames = fs.readdirSync(downloadDirectory).filter((name) => /^test-reports-node-\d+$/.test(name)).sort((left, right) => Number(left.slice(18)) - Number(right.slice(18)));
   if (artifactNames.length === 0) throw new Error(`${source}: no node test-report artifacts`);
-  const shards = artifactNames.map((name: any) => {
-    const indexed = nodeArtifactShard(name, include);
+  const shards = artifactNames.map((name) => {
+    const indexed = nodeArtifactShard(name, include)!;
     const read = artifactGroups(path.join(downloadDirectory, name));
     if (read.killed.length > 0 || read.reports.length > 0) {
-      const detail = [...read.killed.map((item: any) => `${item.label} was killed`), ...read.reports].join('; ');
+      const detail = [...read.killed.map((item) => `${item.label} was killed`), ...read.reports].join('; ');
       throw new Error(`${source}: ${detail}`);
     }
     return { ...indexed, groups: read.groups };
   });
   const shardCount = shards[0].shardCount;
-  if (shards.some((shard: any) => shard.shardCount !== shardCount)) throw new Error(`${source}: mixed node shard counts`);
-  const present = shards.map((shard: any) => shard.shard).sort((left: any, right: any) => left - right);
-  const expected = Array.from({ length: shardCount }, (_: any, index: any) => index + 1);
+  if (shards.some((shard) => shard.shardCount !== shardCount)) throw new Error(`${source}: mixed node shard counts`);
+  const present = shards.map((shard) => shard.shard).sort((left, right) => left - right);
+  const expected = Array.from({ length: shardCount }, (_, index) => index + 1);
   if (present.join() !== expected.join()) throw new Error(`${source}: node artifacts do not cover shards 1..${shardCount}`);
   return {
     source,
     shardCount,
-    shards: shards.sort((left: any, right: any) => left.shard - right.shard).map(({ shard, groups }: any) => ({ shard, groups })),
+    shards: shards.sort((left, right) => left.shard - right.shard).map(({ shard, groups }) => ({ shard, groups })),
   };
 }
 
@@ -175,9 +174,9 @@ export function durationDrift(groups: { label: string; milliseconds: number; fil
   groups: { label: string; milliseconds: number }[];
   groupBudget: number;
 } {
-  const files: any[] = [];
+  const files = [];
   for (const group of groups) {
-    const recorded = Object.values(group.files).reduce((sum: any, time: any) => sum + time, 0);
+    const recorded = Object.values(group.files).reduce((sum, time) => sum + time, 0);
     if (!(recorded > 0)) throw new Error(`${group.label}: group needs positive recorded duration`);
     const scale = group.milliseconds / recorded;
     for (const [file, time] of Object.entries(group.files)) {
@@ -186,14 +185,14 @@ export function durationDrift(groups: { label: string; milliseconds: number; fil
       if (!(weight > 0) || milliseconds > weight * factor) files.push({ file, milliseconds, weight: weight ?? null });
     }
   }
-  files.sort((left: any, right: any) => (right.milliseconds / (right.weight || right.milliseconds)) - (left.milliseconds / (left.weight || left.milliseconds)) || left.file.localeCompare(right.file));
-  const overBudget = groups.filter((group: any) => group.milliseconds > groupBudget)
-    .map((group: any) => ({ label: group.label, milliseconds: group.milliseconds }))
-    .sort((left: any, right: any) => right.milliseconds - left.milliseconds || left.label.localeCompare(right.label));
+  files.sort((left, right) => (right.milliseconds / (right.weight || right.milliseconds)) - (left.milliseconds / (left.weight || left.milliseconds)) || left.file.localeCompare(right.file));
+  const overBudget = groups.filter((group) => group.milliseconds > groupBudget)
+    .map((group) => ({ label: group.label, milliseconds: group.milliseconds }))
+    .sort((left, right) => right.milliseconds - left.milliseconds || left.label.localeCompare(right.label));
   return { files, groups: overBudget, groupBudget };
 }
 
-function seconds(milliseconds: any) {
+function seconds(milliseconds: number) {
   return Math.round(milliseconds / 1000);
 }
 
@@ -213,7 +212,7 @@ export function driftSummary(drift: {
     return lines.join('\n');
   }
   for (const file of drift.files) {
-    const weight = file.weight > 0 ? `${seconds(file.weight)}s weight` : 'no weight';
+    const weight = file.weight !== null && file.weight > 0 ? `${seconds(file.weight)}s weight` : 'no weight';
     lines.push(`- \`${file.file}\` ran ${seconds(file.milliseconds)}s against a ${weight}`);
   }
   for (const group of drift.groups) {

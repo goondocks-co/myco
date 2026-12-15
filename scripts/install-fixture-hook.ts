@@ -1,17 +1,16 @@
-// @ts-nocheck
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const git = (...args: any[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 
-function statIfPresent(file: any) {
+function statIfPresent(file: string) {
   try {
     return lstatSync(file);
-  } catch (error: any) {
-    if (error.code === 'ENOENT') return undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
 }
@@ -47,7 +46,7 @@ try {
     chmodSync(destination, 0o755);
     console.log(`${name} hook installed.`);
   }
-} catch (error: any) {
-  console.error(`Hook installation failed: ${error.message}`);
+} catch (error) {
+  console.error(`Hook installation failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
 }

@@ -49,7 +49,7 @@ describe('myco login', () => {
     runner: platform.runner,
   });
   const deps = (rig: ReturnType<typeof unjoinedRig>, worker = workerDeps()) => ({
-    fetch: rig.fetch as unknown as typeof fetch,
+    fetch: rig.fetch as typeof fetch,
     mycoHome: home,
     machineId: 'machine_person',
     stdout: (l: string) => out.push(l),
@@ -88,7 +88,7 @@ describe('myco login', () => {
   it('records the first Deployment it signs in to as the one new repositories join, and moves it only with --default (#1547)', async () => {
     // Three Deployments, each its own store: a machine joins each once, as a member of that one.
     const at = { s: unjoinedRig(), t: unjoinedRig(), u: unjoinedRig() };
-    const fetchAll = ((input: RequestInfo | URL, init?: RequestInit) => at[new URL(new Request(input, init).url).host as 's' | 't' | 'u'].fetch(input as never, init)) as unknown as typeof fetch;
+    const fetchAll = ((input: RequestInfo | URL, init?: RequestInit) => at[new URL(new Request(input, init).url).host as 's' | 't' | 'u'].fetch(input as never, init)) as typeof fetch;
     const rig = { ...at.s, fetch: fetchAll } as ReturnType<typeof unjoinedRig>;
     const link = async (host: 's' | 't' | 'u') => `https://${host}/join#${(await issueEnrollmentAuthority(at[host].env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projectId: null })).key}`;
     expect(await run([await link('s')], deps(rig))).toBe(true);
@@ -189,7 +189,7 @@ describe('myco login', () => {
   it('names every refusal it can make on the link alone, without reaching the Deployment', async () => {
     const rig = unjoinedRig();
     let calls = 0;
-    const counting = ((input: string | URL | Request, init?: RequestInit) => { calls += 1; return rig.fetch(input, init); }) as unknown as typeof fetch;
+    const counting = ((input: string | URL | Request, init?: RequestInit) => { calls += 1; return rig.fetch(input, init); }) as typeof fetch;
     const cases: Array<[string[], string]> = [
       [['not a host'], 'must be https'],
       [[`http://myco.example.com/join#${'k'.repeat(43)}`], 'must be https'],

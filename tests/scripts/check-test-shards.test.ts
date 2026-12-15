@@ -194,7 +194,7 @@ it('requires the live per-test CI gate even after a failed test step', () => {
   const workflow = parse(fs.readFileSync('.github/workflows/ci.yml', 'utf8'));
   const jobs = JSON.parse(fs.readFileSync('scripts/test-durations.json', 'utf8')).jobs;
   expect(() => auditJobHeadroom(workflow, jobs)).not.toThrow();
-  const command = 'tsx scripts/check-test-shards.ts --test-reports target/test-reports';
+  const command = 'node scripts/check-test-shards.ts --test-reports target/test-reports';
   const step = workflow.jobs.tests.steps.find((value: { run?: string }) => value.run === command);
   step.if = "matrix.kind == 'node'";
   expect(() => auditJobHeadroom(workflow, jobs)).toThrow('missing always() live per-test');
