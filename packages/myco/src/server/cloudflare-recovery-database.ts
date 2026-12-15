@@ -1,13 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
-import { MIGRATION_LEDGER_SQL, MIGRATION_LEDGER_TABLE, fillMigrationLedgerSql, isMigrationFile } from '@goondocks/myco-server/hosted';
+import { storedSchemaVersion } from '@goondocks/myco-server/deployment';
+import {
+  IMPORT_IDENTITY_SQL, IMPORT_PARTS_SQL, IMPORT_TABLES_SQL, MIGRATION_LEDGER_SQL, MIGRATION_LEDGER_TABLE, fillMigrationLedgerSql,
+  importIdentityOf, importUnderway, isMigrationFile,
+} from '@goondocks/myco-server/hosted';
+import { readDatabaseFile } from '@goondocks/myco-server/native';
 import { decimalBytes } from '@myco/utils/quantities.js';
 import { D1_STATEMENT_TIMEOUT_MS, importCloudflareDatabase, queryCloudflareDatabase, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
 import { applyCloudflareSchema } from './cloudflare-schema.js';
-import { D1_IMPORT_FILE_BYTES, RECOVERY_FINGERPRINT_KEY, RECOVERY_PART_TABLE, writeRecoverySql } from './recovery-sql.js';
+import { D1_IMPORT_FILE_BYTES, writeRecoverySql } from './recovery-sql.js';
 
 const rows = z.array(z.object({ key: z.string(), value: z.string() }));
 const tables = z.array(z.object({ name: z.string() }));
@@ -23,20 +27,14 @@ export async function restoreCloudflareDatabase(options: CloudflareOptions & {
 }): Promise<{ schemaVersion: number; imported: boolean }> {
   if (options.databaseName !== options.record.databaseName) throw new Error('recovery database does not match the operation record');
   if (!/^[a-f0-9]{64}$/.test(options.sourceFingerprint)) throw new Error('invalid recovery source fingerprint');
-  const source = new Database(options.databasePath, { readonly: true, create: false });
-  let sourceVersion: number;
-  try {
-    sourceVersion = Number(source.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key='version'").get()?.value);
-  } finally { source.close(); }
-  if (!Number.isSafeInteger(sourceVersion) || sourceVersion < 1 || sourceVersion > SERVER_SCHEMA_VERSION) {
+  const sourceVersion = await readDatabaseFile(options.databasePath, storedSchemaVersion);
+  if (sourceVersion === null || !Number.isSafeInteger(sourceVersion) || sourceVersion < 1 || sourceVersion > SERVER_SCHEMA_VERSION) {
     throw new Error('recovery database has no supported schema version');
   }
   const query = (sql: string) => queryCloudflareDatabase({ ...options, sql, timeoutMs: D1_STATEMENT_TIMEOUT_MS });
-  const names = tables.parse(await query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'"));
+  const names = tables.parse(await query(IMPORT_TABLES_SQL)).map((row) => row.name);
   const readIdentity = async () => {
-    const metadata = rows.parse(await query(`SELECT key,value FROM schema_meta WHERE key IN ('version','${RECOVERY_FINGERPRINT_KEY}')`));
-    const fingerprint = metadata.find((row) => row.key === RECOVERY_FINGERPRINT_KEY)?.value;
-    const version = Number(metadata.find((row) => row.key === 'version')?.value);
+    const { fingerprint, version } = importIdentityOf(rows.parse(await query(IMPORT_IDENTITY_SQL)));
     if (fingerprint !== options.sourceFingerprint) throw new Error('destination database has no matching completed recovery import; its data was not changed');
     if (!Number.isSafeInteger(version) || version < sourceVersion || version > SERVER_SCHEMA_VERSION) {
       throw new Error('destination recovery schema is outside the supported migration window');
@@ -45,14 +43,14 @@ export async function restoreCloudflareDatabase(options: CloudflareOptions & {
   };
   // A destination holding the part table is an import in progress; its rows say which parts committed.
   let committed: Map<number, string> | undefined;
-  if (names.some((row) => row.name === RECOVERY_PART_TABLE)) {
-    const facts = committedParts.parse(await query(`SELECT part,source,sha256 FROM ${RECOVERY_PART_TABLE} ORDER BY part`));
+  if (importUnderway(names)) {
+    const facts = committedParts.parse(await query(IMPORT_PARTS_SQL));
     if (facts.some((fact) => fact.source !== options.sourceFingerprint)) {
       throw new Error('destination database holds a partial recovery import of another snapshot; its data was not changed');
     }
     committed = new Map(facts.map((fact) => [fact.part, fact.sha256]));
   } else if (names.length > 0) {
-    if (!names.some((row) => row.name === 'schema_meta')) throw new Error('recovery requires an empty destination database; its data was not changed');
+    if (!names.includes('schema_meta')) throw new Error('recovery requires an empty destination database; its data was not changed');
     await readIdentity();
   }
   const temporary = fs.mkdtempSync(path.join(options.configDir, '.recovery-import-'));
@@ -79,7 +77,7 @@ export async function restoreCloudflareDatabase(options: CloudflareOptions & {
     }
     await applyCloudflareSchema({ ...options, prepare: async (admitted) => {
       const ledgerFile = path.join(temporary, 'ledger.sql');
-      if (names.some((row) => row.name === MIGRATION_LEDGER_TABLE)) {
+      if (names.includes(MIGRATION_LEDGER_TABLE)) {
         const existing = tables.parse(await query(MIGRATION_LEDGER_SQL));
         if (existing.some((row) => !isMigrationFile(row.name))) throw new Error('destination has an unknown migration ledger entry');
       }

@@ -42,6 +42,8 @@ it('reads a raw handle only where it is wrapped, migrated or checked before serv
     'platform/cloudflare/deployment-store.ts: MYCO_DB',
     // The self-hosted wrap site, and the stamp check that reads before anything serves.
     'platform/bun/env.ts: bun:sqlite', 'platform/bun/env.ts: sqliteRelationalStore', 'platform/bun/database.ts: bun:sqlite', 'platform/bun/database.ts: sqliteRelationalStore',
+    // Files no Deployment serves, opened to read a recovery snapshot.
+    'platform/bun/snapshot.ts: bun:sqlite',
     // The process entry that opens the handle, the migrator and bootstrap, and the vector index and store checks, which are their own ports.
     'entry/bun.ts: bun:sqlite', 'platform/bun/server-main.ts: bun:sqlite', 'platform/bun/sqlite-library.ts: bun:sqlite', 'platform/bun/sqlite.ts: bun:sqlite',
     'platform/bun/store-maintenance.ts: bun:sqlite', 'platform/bun/vectors.ts: bun:sqlite',

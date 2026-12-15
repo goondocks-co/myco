@@ -5,6 +5,7 @@
  */
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, rows } from '../index.js';
+import type { DatabaseFile } from './database-file.js';
 
 export interface RecoverySchemaObject {
   type: 'table' | 'index' | 'view' | 'trigger';
@@ -21,10 +22,15 @@ export const SCHEMA_QUERY = `SELECT m.type, m.name, m.sql, t.type AS storage FRO
 
 const catalogue = read<[], RecoverySchemaObject>({ name: 'recovery.schemaCatalogue', sql: SCHEMA_QUERY });
 
+const schemaObject = ({ type, name, sql, storage }: RecoverySchemaObject): RecoverySchemaObject => ({ type, name, sql, storage });
+
 /** The schema objects a Deployment holds, as one read of its own catalogue. This module issues that read. */
 export async function captureSchema(db: RelationalStore): Promise<RecoverySchemaObject[]> {
-  return (await rows(db, catalogue.bind())).map((row) => ({ type: row.type, name: row.name, sql: row.sql, storage: row.storage }));
+  return (await rows(db, catalogue.bind())).map(schemaObject);
 }
+
+/** The same objects as a snapshot file holds them. */
+export const snapshotSchema = (file: DatabaseFile): RecoverySchemaObject[] => file.all(catalogue.bind()).map(schemaObject);
 
 export const quoteIdentifier = (name: string): string => '"' + name.replaceAll('"', '""') + '"';
 

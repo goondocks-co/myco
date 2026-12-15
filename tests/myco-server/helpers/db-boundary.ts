@@ -13,6 +13,7 @@ export const INFRASTRUCTURE = new Map<string, string>([
   ['platform/bun/sqlite.ts', 'Native RelationalStore adapter'],
   ['platform/bun/vectors.ts', 'Native vector storage adapter'],
   ['platform/bun/database.ts', 'Native SQLite connection configuration'],
+  ['platform/bun/snapshot.ts', 'Native reads of a database file no Deployment serves'],
   ['platform/bun/sqlite-library.ts', 'Chooses the SQLite library a connection loads'],
   ['platform/bun/server-main.ts', 'Native volume startup and schema migration'],
   ['platform/bun/store-maintenance.ts', 'Native integrity and planner maintenance adapter'],
@@ -43,8 +44,6 @@ export const OPERATOR: BoundaryProject = { root: join(PACKAGES, 'myco/src/server
 
 /** Operator files that may hold a boundary site: each is code still to move into the server. */
 export const OPERATOR_ALLOWED = new Map<string, string>([
-  ['cloudflare-recovery-database.ts', 'To move: hosted import progress'],
-  ['recovery-sql.ts', 'To move: writes the hosted import'],
   ['recovery-bundle.ts', 'To move: checks a captured snapshot'],
   ['recovery-bundle-inventory.ts', 'To move: locator index over a snapshot'],
   ['recovery-pack-closure.ts', 'To move: session-pack findings over a snapshot'],
@@ -71,7 +70,7 @@ const BIND_PLACEHOLDER = /\?\d*/;
 const CLAUSE_WORD = /(?<![A-Za-z0-9_])(?:AND|OR|WHERE|SET|VALUES|JOIN|FROM|ON|IN)(?![A-Za-z0-9_])/;
 const FROZEN_SCHEMA = /^db\/schema-v\d+\.ts$/;
 const STORE_KINDS: ReadonlySet<BoundarySite['kind']> = new Set(['prepare', 'batch', 'exec', 'query', 'sqlite']);
-const BOUND_COMPILERS = new Set(['prepareBound', 'prepareClaimCompanion']);
+const BOUND_COMPILERS = new Set(['boundStatement', 'prepareBound', 'prepareClaimCompanion']);
 
 const namesType = (checker: ts.TypeChecker, type: ts.Type, name: string): boolean => {
   const awaited = checker.getAwaitedType(type) ?? type;

@@ -89,9 +89,15 @@ const refusalSql = ({ when, refusal, detail, with: inputs, from }: RefusalOption
 export const assertion = <Params extends readonly unknown[]>(options: StatementOptions | RefusalOptions): Statement<Params, unknown, 'assertion'> =>
   define('assertion', 'sql' in options ? options : { name: options.name, sql: refusalSql(options) });
 
-/** Internal compilation keeps prepared-statement identity within the supplied store's decorators. */
-export function prepareBound(db: RelationalStore, bound: Bound): PreparedStatement {
+/** The text and values of one Bound, for the adapter that runs it on a driver rather than a store. */
+export function boundStatement(bound: Bound): { sql: string; values: readonly BindValue[] } {
   const held = bindings.get(bound);
   if (held === undefined) throw new Error('execution requires a Bound created by a statement definition');
-  return db.prepare(held.sql).bind(...held.values.map(value => value instanceof Uint8Array ? new Uint8Array(value) : value));
+  return { sql: held.sql, values: held.values.map(value => value instanceof Uint8Array ? new Uint8Array(value) : value) };
+}
+
+/** Internal compilation keeps prepared-statement identity within the supplied store's decorators. */
+export function prepareBound(db: RelationalStore, bound: Bound): PreparedStatement {
+  const { sql, values } = boundStatement(bound);
+  return db.prepare(sql).bind(...values);
 }
