@@ -20,7 +20,7 @@ import { renderMap } from '@goondocks/myco-shared/canopy';
 import { readCanopyMap } from '../../read/canopy.js';
 import { sessions_listProjects as listProjects } from '../../read/catalog/sessions.js';
 import { instructionsTemplate } from '../../core/settings.js';
-import { failure, scopeOf, type ToolContext } from '../context.js';
+import { failure, scopeOf, type ProtocolContext, type ToolContext } from '../context.js';
 import type { ToolInput } from '../validate.js';
 import { PROMPT_PREVIEW_MAX_CHARS, previewPromptItems } from '../../core/injection.js';
 import { readRecallLeaves } from '../../core/recall.js';
@@ -84,7 +84,7 @@ export async function handleCortexCanopyMap(input: ToolInput, ctx: ToolContext):
 }
 
 /** Every Project of the Deployment with its last activity; `active` when something arrived in the last seven days. */
-export async function handleCortexProjectsActivity(_input: ToolInput, ctx: ToolContext): Promise<unknown> {
+export async function handleCortexProjectsActivity(_input: ToolInput, ctx: ProtocolContext): Promise<unknown> {
   const projects = await listProjects(ctx.env.db);
   return {
     projects: projects.map((p) => ({

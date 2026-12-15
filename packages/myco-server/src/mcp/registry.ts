@@ -11,7 +11,7 @@
  * of them serves this registry and the Cortex payload alike.
  */
 import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
-import type { ToolContext } from './context.js';
+import type { ToolContext, ProtocolContext } from './context.js';
 import { handleAgent } from './tools/agent.js';
 import { handleCortexCanopyMap, handleCortexInstructions, handleCortexProjectsActivity, handleCortexPromptPreview, storageToolOperation } from './tools/cortex.js';
 import { decisionStateTool } from './tools/decision.js';
@@ -29,6 +29,7 @@ type PolicyAction = AuthorizationDeclaration['action'];
 type WriteAction = Exclude<PolicyAction, 'read'>;
 type Policy<A extends PolicyAction> = AuthorizationDeclaration & { transport: 'mcp'; action: A };
 export type RegistryEntry =
+  | { projectless: true; handler: (input: ToolInput, ctx: ProtocolContext) => Promise<unknown>; authorization: Policy<'read'>; textFields?: never }
   | { handler: ToolHandler; authorization: Policy<'read'>; textFields?: readonly string[] }
   | { handler: ToolHandler; authorization: Policy<WriteAction>; textFields: readonly string[] }
   | { notServed: string; authorization: Policy<'never'> };
@@ -67,7 +68,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       instructions: served(handleCortexInstructions, 'processed', 'read', ['member', 'grant']),
       canopy_map: served(handleCortexCanopyMap, 'processed', 'read', ['member']),
       prompt_preview: served(handleCortexPromptPreview, 'processed', 'read', ['member']),
-      projects_activity: { handler: handleCortexProjectsActivity, authorization: { ...toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), resolver: 'deployment' } },
+      projects_activity: { projectless: true, handler: handleCortexProjectsActivity, authorization: { ...toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), resolver: 'deployment' } },
       storage: { handler: storageToolOperation, textFields: [], authorization: { ...toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), resolver: 'deployment' } },
       decision_models: { handler: decisionStateTool, textFields: [], authorization: { ...toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), resolver: 'deployment' } },
       ...notServed('myco_cortex'),

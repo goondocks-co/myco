@@ -8,7 +8,6 @@ import { commitNamed, read, type Bound } from '../index.js';
 export interface MemberAuthorityRow { id: string; label: string | null; github_id: string | null; role_revision: string; membership_revision: string; owner_revision: string; role: string; revoked_at: number | null; owner: string | null }
 interface CredentialAuthorityRow { member_id: string; owner: string | null }
 interface MachineClaimRow { machine_id: string; member_id: string; owner: string | null }
-interface RunAuthorityRow { id: string; dispatch_spec: string | null }
 
 const deployment = read<[], { value: string }>({ name: 'authz.deployment', sql: "SELECT value FROM schema_meta WHERE key='deployment_id'" });
 const ownership = read<[], { member_id: string | null }>({ name: 'authz.ownership', sql: 'SELECT member_id FROM deployment_ownership WHERE id=1' });
@@ -29,18 +28,15 @@ const directive = read<[machine: string, member: string], { value: string }>({
   name: 'authz.directive', sql: `SELECT s.value FROM machine_settings s JOIN machine_claims c ON c.machine_id=s.machine_id
     WHERE s.machine_id=?1 AND c.member_id=?2 AND s.leaf='capture.connect_roots'`,
 });
-const project = read<[project: string], { present: number }>({ name: 'authz.project', sql: 'SELECT 1 AS present FROM projects WHERE project_id=?1' });
 const credential = read<[token: string], CredentialAuthorityRow>({
   name: 'authz.credential',
   sql: 'SELECT c.member_id,o.member_id AS owner FROM member_credentials c LEFT JOIN deployment_ownership o ON o.id=1 WHERE c.id=?1',
 });
-const uploader = read<[token: string], { member_id: string }>({ name: 'authz.uploader', sql: 'SELECT member_id FROM member_credentials WHERE id=?1' });
 const machines = read<[ids: string], MachineClaimRow>({
   name: 'authz.machines',
   sql: 'SELECT mc.machine_id,mc.member_id,o.member_id AS owner FROM machine_claims mc LEFT JOIN deployment_ownership o ON o.id=1 WHERE mc.machine_id IN (SELECT value FROM json_each(?1))',
 });
 const runner = read<[runner: string], { id: string }>({ name: 'authz.runner', sql: 'SELECT id FROM runners WHERE id=?1' });
-const run = read<[project: string, run: string], RunAuthorityRow>({ name: 'authz.run', sql: 'SELECT id,dispatch_spec FROM agent_runs WHERE project_id=?1 AND id=?2' });
 const linkedAdminPresent = read<[], { present: number }>({ name: 'authz.linkedAdminPresent', sql: `SELECT 1 AS present FROM members la WHERE ${linkedAdmin('la')} LIMIT 1` });
 
 /** What one request must know to be decided; each named part adds one bounded read to the set. */
@@ -56,12 +52,9 @@ export interface AuthorizationQuery {
   selection?: ProjectSelection;
   worker?: RunnerQuery;
   lease?: LeaseQuery;
-  project?: string;
   credential?: string;
-  uploader?: string;
   machines?: readonly string[];
   runner?: string;
-  run?: { projectId: string; runId: string };
   linkedAdminPresent?: boolean;
 }
 
@@ -79,12 +72,9 @@ export interface AuthorizationSnapshot {
   directive: string | null;
   worker: RunnerEvidence | null;
   lease: { current: number; observed: number; foreignAttempt: number } | null;
-  projectExists: boolean;
   credential: CredentialAuthorityRow | null;
-  uploaderMemberId: string | null;
   machineClaims: MachineClaimRow[];
   runnerId: string | null;
-  run: RunAuthorityRow | null;
   linkedAdminPresent: boolean;
 }
 
@@ -108,12 +98,9 @@ export async function readAuthorization(db: RelationalStore, query: Authorizatio
     directive: when(query.selection?.directive === undefined ? undefined : directive.bind(query.selection.directive.machine, query.subjectMember ?? '')),
     worker: when(query.worker === undefined ? undefined : runnerEvidence(query.worker)),
     lease: when(query.lease === undefined ? undefined : leaseEvidence(query.lease)),
-    project: when(query.project === undefined ? undefined : project.bind(query.project)),
     credential: when(query.credential === undefined ? undefined : credential.bind(query.credential)),
-    uploader: when(query.uploader === undefined ? undefined : uploader.bind(query.uploader)),
     machines: when(query.machines === undefined ? undefined : machines.bind(JSON.stringify(query.machines))),
     runner: when(query.runner === undefined ? undefined : runner.bind(query.runner)),
-    run: when(query.run === undefined ? undefined : run.bind(query.run.projectId, query.run.runId)),
     linkedAdminPresent: when(query.linkedAdminPresent === true ? linkedAdminPresent.bind() : undefined),
   });
   const deploymentId = result.deployment.results[0]?.value;
@@ -133,12 +120,9 @@ export async function readAuthorization(db: RelationalStore, query: Authorizatio
     credentialLive: single(result.liveCredential) !== null,
     grant: single(result.grant) === null ? null : { projectId: single(result.grant)!.project_id },
     heldRuns: result.heldRuns[0]?.results ?? [],
-    projectExists: single(result.project) !== null,
     credential: single(result.credential),
-    uploaderMemberId: single(result.uploader)?.member_id ?? null,
     machineClaims: result.machines[0]?.results ?? [],
     runnerId: single(result.runner)?.id ?? null,
-    run: single(result.run),
     linkedAdminPresent: single(result.linkedAdminPresent) !== null,
   };
 }
@@ -147,6 +131,6 @@ export function protocolSnapshot(): AuthorizationSnapshot {
   return {
     deploymentId: 'protocol', subjectMember: null, targetMember: null, ownership: null, credentialLive: false,
     grant: null, heldRuns: [], liveCredential: null, projects: [], directive: null, worker: null, lease: null,
-    projectExists: false, credential: null, uploaderMemberId: null, machineClaims: [], runnerId: null, run: null, linkedAdminPresent: false,
+    credential: null, machineClaims: [], runnerId: null, linkedAdminPresent: false,
   };
 }

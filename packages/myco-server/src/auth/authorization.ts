@@ -458,6 +458,7 @@ export async function operationProjection(db: RelationalStore, principal: Princi
   const snapshot = await readAuthorization(db, identityQuery(principal, now));
   const held = liveHeld(snapshot, now);
   const subject = subjectOf(principal, 'mcp', snapshot, held);
+  if (!subject.live) return null;
   return (declaration: AuthorizationDeclaration, tool: NonNullable<Selectors['tool']>) => workAllowed(held, tool) &&
     projectsAction(subject, declaration, { projectId: subject.projectId, runId: subject.runId, tokenId: subject.tokenId, attempt: subject.attempt });
 }

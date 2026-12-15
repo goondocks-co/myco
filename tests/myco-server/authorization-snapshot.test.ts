@@ -9,7 +9,14 @@ import { readAuthorization } from '@myco-server-worker/db/auth/authorization.js'
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import type { ToolContext } from '@myco-server-worker/mcp/context.js';
-import { sqliteEnv } from './helpers/fixtures.js';
+import { withDocumentStores } from './helpers/document-stores.js';
+import { asOwner, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
+import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
+import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
+import { commit } from '@myco-server-worker/db/index.js';
+import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
+import { memberPost, memoryBlobStore, noOutboundFetch, recordingLimiter, sqliteEnv } from './helpers/fixtures.js';
 
 const NOW = 1_800_000_000_000;
 
@@ -44,7 +51,7 @@ describe('the request authorization snapshot', () => {
   it('answers identity, subject, owner and resource together', async () => {
     const { db } = await people();
     const token = await issueMemberToken(db, { memberId: 'mem_lin', machineId: 'machine_1' }, NOW);
-    const snapshot = await readAuthorization(db, { subjectMember: 'mem_lin', targetMember: 'mem_owner', ownership: true, credential: token.tokenId, project: 'proj_1', liveCredential: { tokenId: token.tokenId, memberId: 'mem_lin', now: NOW } });
+    const snapshot = await readAuthorization(db, { subjectMember: 'mem_lin', targetMember: 'mem_owner', ownership: true, credential: token.tokenId, selection: { ids: ['proj_1'] }, liveCredential: { tokenId: token.tokenId, memberId: 'mem_lin', now: NOW } });
     expect(snapshot.deploymentId).toBe(await deploymentIdentity(db));
     expect(snapshot.subjectMember).toMatchObject({ id: 'mem_lin', role: 'member', owner: 'mem_owner' });
     expect(snapshot.targetMember?.id).toBe('mem_owner');
@@ -81,10 +88,10 @@ describe('the request authorization snapshot', () => {
     const token = await issueMemberToken(db, { memberId: 'mem_lin', machineId: 'machine_1' }, NOW);
     const ctx = (now: number, tokenId = token.tokenId): ToolContext => ({ env: serverEnv, projectId: 'proj_1', now, principal: { kind: 'member', memberId: 'mem_lin', machineId: 'machine_1', tokenId } });
     const list = TOOL_REGISTRY.myco_spores.ops.list.authorization;
-    expect(await authorizeTool(ctx(NOW), list, { op: 'list' } as never)).toBe(true);
-    expect(await authorizeTool(ctx(NOW, 'tok_other'), list, { op: 'list' } as never)).toBe(false);
+    await expect(authorizeTool(ctx(NOW), list, { op: 'list' }, 'myco_spores', 'list')).resolves.toMatchObject({ kind: 'authorized' });
+    await expect(authorizeTool(ctx(NOW, 'tok_other'), list, { op: 'list' }, 'myco_spores', 'list')).rejects.toMatchObject({ code: 'unknown_tool' });
     await db.prepare('UPDATE member_credentials SET revoked_at = ? WHERE id = ?').bind(NOW, token.tokenId).run();
-    expect(await authorizeTool(ctx(NOW), list, { op: 'list' } as never)).toBe(false);
+    await expect(authorizeTool(ctx(NOW), list, { op: 'list' }, 'myco_spores', 'list')).rejects.toMatchObject({ code: 'unknown_tool' });
   });
 
   it('decides an HTTP request and returns the live subject it was decided on', async () => {
@@ -128,3 +135,40 @@ describe('a snapshot that goes stale before its write', () => {
     expect(await live(db, target.tokenId)).toBe(false);
   });
 });
+
+it('admits the same live member and Project through dashboard, wire and tool operations on both stores', async () => {
+  await withDocumentStores(async (db, target) => {
+    const now = Date.now();
+    await ensureMember(db, 'mem_reader', now, 'member');
+    await ensureMember(db, 'mem_admin', now, 'admin');
+    await db.prepare("UPDATE members SET github_id=? WHERE id='mem_reader'").bind(MEMBER_SUB).run();
+    const { token } = await issueMemberToken(db, { memberId: 'mem_reader', machineId: 'machine' }, now);
+    const server = createServer({ now: () => now, sourceOf: () => '127.0.0.1', fetchImpl: noOutboundFetch });
+    const configured = serverEnvFromBindings({ ...OWNER_ENV, MYCO_DB: db, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter(), BUCKET: memoryBlobStore() });
+    const env = { ...configured, platform: { ...configured.platform, name: target === 'native' ? 'bun' as const : 'cloudflare' as const } };
+    const request = (req: Request) => server.handleRequest(req, env);
+    const dashboard = async (path: string) => request(await asOwner(db, path, MEMBER_SUB));
+    const post = (path: string, body: unknown, project = 'other') => request(memberPost(token, body, path, { [PROJECT_HEADER]: project }));
+    const call = async (name: string, args: object) => {
+      const response = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+      return (await response.json() as any).result.structuredContent.result;
+    };
+    const saved = await post('/spores/save', { id: 'visible', observationType: 'gotcha', content: 'cobalt', agentLine: 'Check cobalt.' });
+    expect(await saved.json()).toMatchObject({ persisted: true });
+    await commit(db, ...membershipChange({ actorId: 'mem_admin', memberId: 'mem_reader', projectId: 'project', via: 'add', revision: 0, now }));
+    const list = { spores: [{ id: 'visible' }] };
+    expect(await (await post('/spores/list', {})).json()).toMatchObject(list);
+    expect(await call('myco_spores', { op: 'list' })).toMatchObject(list);
+    const hits = { hits: [{ id: 'visible' }] };
+    expect(await (await dashboard('/api/projects/other/search?q=cobalt&mode=fts')).json()).toMatchObject(hits);
+    expect(await call('myco_search', { project: 'other', query: 'cobalt', mode: 'fts' })).toMatchObject(hits);
+    expect((await dashboard('/api/sessions?project=project&project=other')).status).toBe(200);
+    for (const path of ['/api/projects/absent/search?q=cobalt', '/api/sessions?project=project&project=absent']) {
+      const response = await dashboard(path);
+      expect([response.status, await response.json()]).toEqual([404, { error: 'not_found' }]);
+    }
+    const absent = await post('/spores/list', {}, 'absent');
+    expect([absent.status, await absent.json()]).toEqual([200, { persisted: false, code: 'no_project', reason: 'Project not found' }]);
+    expect(await call('myco_spores', { op: 'list', project: 'absent' })).toEqual({ ok: false, code: 'invalid_input', error: 'Project not found' });
+  });
+}, 120_000);

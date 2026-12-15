@@ -65,7 +65,7 @@ export const grants: ParityScenario = {
 
     // Another Project, read or written, is one refusal; a retired spelling of the tenancy key is refused by name.
     const foreign = await asGrant(key, 'tools/call', { name: 'myco_spores', arguments: { op: 'list', project: `elsewhere-${stamp}` } });
-    expect(foreign.body.error).toEqual({ code: -32000, message: 'Unknown tool: myco_spores', data: { code: 'unknown_tool' } });
+    expect(foreign.body.result.structuredContent.result).toEqual({ ok: false, code: 'invalid_input', error: 'Project not found' });
     const misspelled = await asGrant(key, 'tools/call', { name: 'myco_spores', arguments: { op: 'list', project_id: target.projectId } });
     const spelled = misspelled.body.result;
     expect([spelled?.isError, spelled?.structuredContent?.result?.code, String(spelled?.structuredContent?.result?.error).includes("'project_id'")]).toEqual([true, 'invalid_input', true]);
