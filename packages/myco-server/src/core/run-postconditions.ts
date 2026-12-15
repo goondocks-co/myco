@@ -249,6 +249,7 @@ type ReportOutcome =
 type ReportOffer = Omit<ReportInsert, 'audit'> & { audit: unknown };
 
 /** The most characters a report's summary and its details are stored with, on either door a run reports through. */
+export const REPORT_TEXT_FIELDS = ['summary', 'details', 'audit'] as const;
 export const MAX_REPORT_SUMMARY_CHARS = 4_096;
 export const MAX_REPORT_DETAILS_CHARS = 65_536;
 

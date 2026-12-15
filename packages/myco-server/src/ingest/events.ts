@@ -1,3 +1,8 @@
+import { planTextRefusal } from '@goondocks/myco-shared/member-protocol';
+import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
+import { prepareDerivedContent } from '../core/registered-content.js';
+import { blobRegistered, contentRegistration } from '../db/storage/content-lifecycle.js';
+import { provePlans, proveAttachments } from '../db/documents/session-rows.js';
 import { planSections } from '../core/search-sections.js';
 import { sectionWrites } from '../db/search/sections.js';
 import { uuidv5 } from '../hash.js';
@@ -5,7 +10,7 @@ import { canonicalRecordId } from '@goondocks/myco-shared/record-identity';
 import { resolveToolDeliveries } from '../db/capture/tool-delivery-links.js';
 import { DOCUMENT_EVENT_KINDS } from '../db/document-tables.js';
 
-import type { RelationalStore, ServerEnv } from '../core/adapters.js';
+import type { ServerEnv } from '../core/adapters.js';
 import type { RouteContext } from '../context.js';
 import { sha256Hex, sha256HexOf, utf8 } from '../hash.js';
 import { emit, refusal, StorageContractError, TokenRevokedError, type Classifier, type Refusal } from '../telemetry.js';
@@ -15,7 +20,7 @@ import { searchBlobsDue } from '../db/search/blob-index.js';
 import { TRANSCRIPT_PARSE_ADAPTER } from '../constants.js';
 import { RecordSchemeError } from './record-scheme.js';
 import { checkRefusal, planKind, type KindPlan, type ReadRows, type WriteContext } from './projections.js';
-import { DOCUMENT_TEXT_FIELDS, documentText } from './document-text.js';
+import { DOCUMENT_TEXT_FIELDS, carriesText, documentText, maskPayload, textAttachment } from './document-text.js';
 
 import {
   CONTEXT_DELIVERED_KIND,
@@ -133,15 +138,14 @@ async function deliveryStatements(ctx: WriteContext, e: CaptureEnvelope, p: Payl
 
 /** Stores one event in a single transaction. The raw insert carries every admission precondition — the credential still live (`credentialLive`; never a volume: capture is not refused for the bytes a credential has stored), the shared checks derived from the catalogue and the kind's declared identities (session identity, the continued rows the kind names, referenced blobs present, referenced prompts owned by this machine — in that order) and the kind's own — so a refused event leaves no row and no count; the byte count, the session receipt, and the kind's projections apply only to the raw row this request wrote, named by a per-request nonce; same-batch reads decide the response. A stored event is read through its session's machine, so a duplicate or a conflict is answered only to the machine that wrote it and another machine's event id is refused like any other unstored one. */
 export async function ingestEvent(
-  db: RelationalStore,
+  env: CaptureEnv,
   ctx: IngestContext,
   body: unknown,
-  env?: Pick<ServerEnv, 'db' | 'blobs'>,
 ): Promise<IngestResult> {
-  const planned = await planEventWrite(db, ctx, body, env);
+  const planned = await planEventWrite(env, ctx, body);
   if (!planned.ok) return refused(ctx, planned);
   try {
-    const results = await commit(db, ...planned.write.statements);
+    const results = await commit(env.db, ...planned.write.statements);
     return planned.write.interpret(results);
   } finally {
     await planned.write.settleBody?.();
@@ -176,11 +180,11 @@ function captureFacts(spec: KindSpec, write: WriteContext, e: CaptureEnvelope, p
 }
 
 export async function planEventWrite(
-  db: RelationalStore,
+  env: CaptureEnv,
   ctx: IngestContext,
   body: unknown,
-  env?: Pick<ServerEnv, 'db' | 'blobs'>,
 ): Promise<PlannedWrite> {
+  const { db } = env;
   const requestClock = ctx.sentAt ?? ctx.now;
   const clockSource = ctx.sentAt === undefined ? 'server' : 'member';
   const parsed = parseEnvelope(body, requestClock, clockSource);
@@ -200,7 +204,10 @@ export async function planEventWrite(
   if (!spec) return { ok: false, ...refusal(`unknown kind ${e.kind}`, 'unknown_kind') };
   const payload = parsePayload(spec, e.payload, requestClock, clockSource);
   if (!payload.ok) return payload;
-  const p = payload.value;
+  // Document-only events are admitted as text after their referenced bodies have been hydrated.
+  const deferred = spec.projection === 'raw' || (spec.projection !== 'plans' && DOCUMENT_EVENT_KINDS.includes(e.kind));
+  let mask = deferred || !carriesText(e.kind, payload.value) ? null : await captureMask(env);
+  const p = mask === null ? payload.value : maskPayload(mask, e.kind, payload.value);
   if (e.kind === 'session.start' && p.launchParentSessionId === e.sessionId) return { ok: false, ...refusal('launchParentSessionId must name a different session; nothing was stored. Next call: POST /events with a different launchParentSessionId or omit it.', 'invalid_field') };
 
   const write: WriteContext = {
@@ -231,17 +238,45 @@ export async function planEventWrite(
   const facts = captureFacts(spec, write, e, p, plan, charged);
   const textKeys = Object.keys(DOCUMENT_TEXT_FIELDS[e.kind] ?? {}).flatMap(field => typeof p[field] === 'string' ? [p[field] as string] : []);
   const overCeiling = e.payloadBytes.byteLength > EVENT_INLINE_PAYLOAD_BYTES;
+  const attachment = spec.projection === 'attachments';
+  if (attachment) textKeys.push(p.blob as string);
+  const bodyProof: Bound[] = [];
+  let prepared = true;
   let eventBody: EventBody | undefined;
   if (textKeys.length > 0 || overCeiling) {
     const permitted = await first(db, eventAdmitted(spec, facts));
-    if (permitted !== null) {
-      if (env === undefined) throw new StorageContractError('Document text or payload body admission requires a content store');
+    prepared = permitted !== null;
+    if (prepared) {
       for (const key of new Set(textKeys)) {
-        try { await documentText(env, ctx.projectId, key); }
+        const registered = await contentRegistration(db, ctx.projectId, key);
+        if (registered === null) throw new StorageContractError('Admitted capture body is missing');
+        if (spec.projection === 'plans') {
+          const limit = planTextRefusal(registered.size);
+          if (limit) return { ok: false, ...refusal(limit.reason, limit.code) };
+        }
+        if (attachment) {
+          bodyProof.push(blobRegistered.bind(ctx.projectId, key, registered.generation, registered.size));
+          if (!textAttachment(registered.media_type)) continue;
+        }
+        let text: string;
+        try { text = await documentText(env, ctx.projectId, key, registered); }
         catch (error) {
           if (!(error instanceof Error) || error.message !== 'content_text_invalid') throw error;
           return { ok: false, ...refusal('Referenced document text must be valid UTF-8', 'invalid_field') };
         }
+        if (spec.projection !== 'plans' && !attachment) continue;
+        mask ??= await captureMask(env);
+        const shared = mask(text);
+        if (shared === text) continue;
+        // The raw event retains the upload's digest and authority. Only the projected record names the derived bytes.
+        const body = await prepareDerivedContent(env, {
+          projectId: ctx.projectId, sessionId: e.sessionId, eventId: e.eventId, envelopeHash: digest,
+          tokenId: ctx.tokenId, memberTokenId: ctx.tokenId, sourceKind: 'document', resourceId: e.kind + ':' + e.eventId,
+        }, shared, ctx.now);
+        plan = planKind(spec, { ctx: write, e, p: { ...p, blob: body.key }, contentHash: body.key, envelopeHash: digest });
+        const proof = attachment ? proveAttachments : provePlans;
+        bodyProof.push(blobRegistered.bind(ctx.projectId, body.key, body.generation, body.size),
+          proof.bind(ctx.projectId, JSON.stringify([{ key: attachment ? p.attachmentId : p.planKey, id: e.eventId, blob: body.key }])));
       }
       // A refused or duplicate event never reaches here: only an event about to be stored puts bytes in the store.
       if (overCeiling) eventBody = await prepareEventBody(env, {
@@ -252,7 +287,7 @@ export async function planEventWrite(
   }
 
   const raw = rawEventInsert(spec, facts, {
-    kind: e.kind, channel: e.channel, payload: eventBody === undefined ? e.payloadJson : retainedEventPayload(e.payload),
+    prepared, kind: e.kind, channel: e.channel, payload: eventBody === undefined ? e.payloadJson : retainedEventPayload(e.payload),
     payloadFormat: eventBody === undefined ? 'inline' : 'blob', envelopeHash: digest, createdAt: e.createdAt, receivedAt: ctx.now,
     producerAdapter: e.producer.adapter, producerVersion: e.producer.version, blobKey: spilledKey(spec, p), payloadBytes: e.payloadBytes.byteLength,
     nonce: write.nonce, actor: write.actor,
@@ -286,6 +321,7 @@ export async function planEventWrite(
     ? []
     : [startTurnFromEvent({ projectId: ctx.projectId, sessionId: e.sessionId, machineId: ctx.machineId, at: startedAt, eventId: e.eventId, nonce: write.nonce })];
   const incidental = [
+    ...bodyProof,
     ...(plan.incidental ?? []),
     ...(e.kind === 'plan' && typeof p.content === 'string' ? sectionWrites({
       project: ctx.projectId, plan: p.planKey as string, event: e.eventId, hash: contentHash,
@@ -382,7 +418,7 @@ export async function handleEvents(env: ServerEnv, ctx: RouteContext): Promise<R
   } catch {
     return Response.json(refused(ctx, refusal('body must be JSON', 'parse')));
   }
-  const result = await ingestEvent(env.db, ctx, parsed, env);
+  const result = await ingestEvent(env, ctx, parsed);
   const envelope = parsed as {
     kind?: unknown;
     sessionId?: unknown;

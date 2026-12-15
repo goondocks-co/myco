@@ -14,7 +14,7 @@ import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { untilUnits } from '../../lib/format';
-import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, UPKEEP_ADDRESS } from '../../routes/nav';
+import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import type { MachineHarnessHealth, AttentionItem, AttentionKind, CaptureRow, HeldState, OutcomeKind, TodaySession, TodaySpore, UncapturedReason, UncapturedRootItem, WorkRun } from './wire';
@@ -337,6 +337,12 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action: null,
       };
     }
+    case 'unreadable_secrets':
+      return {
+        title: 'Session publication is paused',
+        detail: 'Myco can’t read these stored keys — ' + item.slots.join(', ') + '. ' + item.action,
+        action: { label: 'Open Provider keys', to: STORED_KEYS_ADDRESS },
+      };
     case 'quick_jobs_held': {
       const words = quickJobsHoldWords(item.hold);
       return {
@@ -436,6 +442,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   member_naming_failed: 'member names',
   run_body_stuck: 'saved run text',
   schema_mismatch: 'the database',
+  unreadable_secrets: 'stored keys',
   quick_jobs_held: 'quick jobs',
   harness_needs_repair: 'installed agents',
   harness_capture_silent: 'agent capture',

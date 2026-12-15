@@ -1,5 +1,5 @@
 import { withDocumentStores, captureDocumentSession } from './helpers/document-stores.js';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { publishDocuments } from './helpers/capture.js';
 /**
  * A session's lifecycle at its two projections: an end on any channel applies
  * only when it is not older than the newest captured human turn, a newer human
@@ -10,7 +10,7 @@ import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
 import { describe, expect, it } from 'bun:test';
 import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 import { LIFECYCLE_PHASE } from '@myco-server-worker/db/documents/lifecycle.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { sqliteD1, seededSqlite, seedCredential } from './helpers/d1.js';
 import { envelope, uuid, memoryBlobStore } from './helpers/fixtures.js';
 

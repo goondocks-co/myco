@@ -1,3 +1,4 @@
+import { SERVER_VALUE, MASKED_SERVER_VALUE } from '../helpers/secret-corpus.js';
 /**
  * What a session reports it created, through `myco_outcomes` and the session page's read.
  *
@@ -55,6 +56,14 @@ async function rig() {
 }
 
 describe('myco_outcomes report', () => {
+  it('stores only masked artifact names and URL parameters', async () => {
+    const r = await rig();
+    r.env.SESSION_SECRET = SERVER_VALUE;
+    await r.start(r.t1.token, 's_mine');
+    await r.report(r.t1.token, { artifact_id: SERVER_VALUE, url: PR + '?label=' + SERVER_VALUE });
+    expect(r.rows()).toMatchObject([{ artifact_id: MASKED_SERVER_VALUE, url: PR + '?label=' + MASKED_SERVER_VALUE }]);
+  });
+
   it('records an artifact once, answers the same report again unchanged, and refuses the same artifact under another url', async () => {
     const r = await rig();
     await r.start(r.t1.token, 's_mine');

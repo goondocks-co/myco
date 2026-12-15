@@ -9,7 +9,7 @@
  * afterwards is the row as it then reads: a turn or a deletion landing between
  * the read and the write is reported, never papered over.
  */
-import type { RelationalStore } from './adapters.js';
+import type { CaptureEnv } from './capture-mask.js';
 import { ingestEvent } from '../ingest/events.js';
 import type { ReadScope } from '../read/scope.js';
 import { sessions_sessionLifecycle as sessionLifecycle } from '../read/catalog/sessions.js';
@@ -29,13 +29,14 @@ type EndSessionOutcome =
   | { outcome: 'open'; endedAt: null };
 
 /** End an open session as member `by`, or answer null for a session the Project does not hold or has deleted, before or during the write. Rejects with the ingest refusal when the write does not land for any other reason. */
-export async function endSession(db: RelationalStore, scope: ReadScope, sessionId: string, now: number, by: string): Promise<EndSessionOutcome | null> {
+export async function endSession(env: CaptureEnv, scope: ReadScope, sessionId: string, now: number, by: string): Promise<EndSessionOutcome | null> {
   // The lifecycle columns, never the presented dates: a session shown as finished is still open to an end.
+  const { db } = env;
   const before = await sessionLifecycle(db, scope, sessionId);
   if (before === null) return null;
   if (before.endedAt !== null) return { outcome: 'already_ended', endedAt: before.endedAt };
   if (before.machineId === null) throw new Error('the session names no machine, so no end can be attributed to it');
-  const result = await ingestEvent(db, { projectId: scope.projectId, machineId: before.machineId, tokenId: before.createdByTokenId, bodyBytes: 0, now, writeOrigin: 'server', actor: by }, {
+  const result = await ingestEvent(env, { projectId: scope.projectId, machineId: before.machineId, tokenId: before.createdByTokenId, bodyBytes: 0, now, writeOrigin: 'server', actor: by }, {
     eventId: crypto.randomUUID(), sessionId, kind: 'session.end', createdAt: now, channel: 'http', producer: OWNER_END_PRODUCER, payload: { endedAt: now },
   });
   const after = await sessionLifecycle(db, scope, sessionId);

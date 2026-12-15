@@ -1,3 +1,4 @@
+import { captureMask } from './capture-mask.js';
 import { emit, classify } from '../telemetry.js';
 
 import type { ServerEnv } from './adapters.js';
@@ -61,7 +62,7 @@ export async function executeDirectTitle(env: ServerEnv, provider: CompletionPro
       }); } catch (error) { unknownAttempts++; throw error; }
       if (result.usage === null) unknownAttempts++;
       else usage = { input: usage.input + result.usage.input, output: usage.output + result.usage.output };
-      answer = validated(result.text);
+      answer = validated((await captureMask(env))(result.text));
       if (answer !== null) break;
     }
     if (answer === null) throw new CompletionUnavailable('invalid_answer');

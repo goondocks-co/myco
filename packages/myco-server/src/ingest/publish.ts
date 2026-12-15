@@ -1,3 +1,6 @@
+import { SecretOpenError } from '../core/secrets.js';
+import type { CaptureMask } from '../core/adapters.js';
+import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
 import { PublicationOwnershipBuilding } from '../db/documents/ownership.js';
 /**
  * The session document publisher.
@@ -58,7 +61,7 @@ import {
 } from './parse.js';
 import { promptOwners, type ParserState } from './parsers/index.js';
 import { admittedDocumentEvent, sourceReceipts, RecordRefused, type PublicationRefusal } from './document-admission.js';
-import { DOCUMENT_TEXT_FIELDS, documentText } from './document-text.js';
+import { DOCUMENT_TEXT_FIELDS, documentText, maskPayload } from './document-text.js';
 import { UnknownPluginFormat } from './parsers/plugin-events.js';
 import { isPromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 
@@ -122,9 +125,16 @@ interface Publication {
   setAside?: SetAsideCounts;
 }
 
+interface PublicationPass {
+  changed: number;
+  more: boolean;
+  held?: 'unreadable_secrets';
+}
+
 /** Publishes due sessions, locates prompts, settles cards and retires superseded chunks within the wake budget. */
-export async function publishDocuments(env: Pick<ServerEnv, 'db' | 'blobs'>, now: number, limits: PassLimits): Promise<{ changed: number; more: boolean }> {
+export async function publishDocuments(env: CaptureEnv, now: number, limits: PassLimits): Promise<PublicationPass> {
   const due = await dueSessions(env.db, now, PUBLISH_SESSIONS_PER_WAKE);
+  let mask: CaptureMask | undefined;
   let changed = 0;
   let more = due.length === PUBLISH_SESSIONS_PER_WAKE;
   let failure: unknown;
@@ -134,11 +144,16 @@ export async function publishDocuments(env: Pick<ServerEnv, 'db' | 'blobs'>, now
       break;
     }
     try {
-      const report = await new SessionPublication(env, ref.project_id, ref.session_id, now, limits).run(index === 0);
+      mask ??= await captureMask(env);
+      const report = await new SessionPublication(env, ref.project_id, ref.session_id, now, { ...limits, mask }).run(index === 0);
       changed += report.records;
       more ||= report.more;
       if (report.failure?.propagate) failure ??= report.failure.error;
     } catch (error) {
+      if (error instanceof SecretOpenError) {
+        emit({ kind: 'unreadable_secrets' });
+        return { changed, more: false, held: 'unreadable_secrets' };
+      }
       if (error instanceof PublicationDependenciesBuilding) {
         emit({ kind: 'document_publication_dependencies_building', projectId: ref.project_id, sessionId: ref.session_id });
         await deferFailedPublication(env.db, ref, now);
@@ -190,7 +205,7 @@ async function deferFailedSession(db: RelationalStore, ref: DueSession, failure:
 }
 
 /** The transcript-parse job publishes documents within the wake's declared job budget. */
-export async function runPublishWake(env: ServerEnv, now: number): Promise<{ changed: number; more: boolean; continueAfterMs?: number }> {
+export async function runPublishWake(env: ServerEnv, now: number): Promise<PublicationPass> {
   const report = await publishDocuments(env, now, { calls: env.platform.jobBudget.calls, deadline: Date.now() + env.platform.jobBudget.wallMs, clock: Date.now });
   return report;
 }
@@ -260,7 +275,7 @@ class SessionPublication {
     private readonly projectId: string,
     private readonly sessionId: string,
     private readonly now: number,
-    private readonly limits: PassLimits,
+    private readonly limits: PassLimits & { mask: CaptureMask },
   ) {
     this.db = env.db;
   }
@@ -397,6 +412,7 @@ class SessionPublication {
       publish: async (window) => {
         const records = window.events.map((event) => {
           const admitted = admittedDocumentEvent(event, this.now);
+          if (admitted === null) return null;
           const known = typeof admitted.payload.toolName === 'string' && admitted.payload.toolName !== 'unknown';
           return documentRecord(admitted.kind, admitted.payload, admitted.createdAt, {
             src: [t.transcript_id, event.offset, event.sourceEnd ?? window.to],
@@ -533,10 +549,9 @@ class SessionPublication {
         let parentId: string | null = null;
         try {
           const payload = await hydratedPayload(content, this.projectId, row, payload => {
-            const header = row.kind === 'prompt' ? documentRecord(row.kind, payload, row.created_at, origin) : null;
-            parentId = header?.k === 'prompt' && typeof header.parent_prompt_id === 'string' ? header.parent_prompt_id : null;
+            parentId = row.kind === 'prompt' && typeof payload.parentPromptId === 'string' ? payload.parentPromptId : null;
           });
-          group.push({ consumed: ref, record: documentRecord(row.kind, payload, row.created_at, origin) });
+          group.push({ consumed: ref, record: documentRecord(row.kind, maskPayload(this.limits.mask, row.kind, payload), row.created_at, origin) });
         } catch (error) {
           const outcome = publicationOutcome(error);
           const delay = Math.min(Math.max(row.retry_at - row.received_at, PUBLISH_BACKOFF_MIN_MS), PUBLISH_BACKOFF_MAX_MS);

@@ -1,8 +1,8 @@
 import { Database } from 'bun:sqlite';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import type { BlobStore, RelationalStore } from '@myco-server-worker/core/adapters.js';
+import type { BlobStore, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './capture.js';
 import { SERVER_PROTOCOL, TRANSCRIPT_PARSE_ADAPTER } from '@myco-server-worker/constants.js';
 const TRANSCRIPT_PRODUCER = { adapter: TRANSCRIPT_PARSE_ADAPTER, version: String(SERVER_PROTOCOL) };
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
@@ -78,10 +78,19 @@ export async function withDocumentStores(run: DocumentRun, through = Infinity): 
 
 /** Transcript fixtures use the upload and capture writers on the selected store. */
 export async function captureDocumentTranscript(db:RelationalStore,blobs:BlobStore,session:string,transcript:string,text:string,now:number,baseOffset=0,agent='cursor',projectId='project'){
-  await ensureMember(db,'member',now,'member');
-  const issued=await issueMemberToken(db,{memberId:'member',machineId:'machine'},now);
   const configured=serverEnvFromBindings({MYCO_DB:db,BUCKET:blobs,SOURCE_LIMIT:recordingLimiter(),TOKEN_LIMIT:recordingLimiter()});
   const env={...configured,blobs,platform:{...configured.platform,name:storeTargets.get(db)==='native'?'bun' as const:'cloudflare' as const}};
+  await captureTranscriptIn(env, { projectId, session, transcript, text, now, baseOffset, agent });
+  return env;
+}
+
+export async function captureTranscriptIn(env: ServerEnv, input: {
+  projectId: string; session: string; transcript: string; text: string; now: number; baseOffset: number; agent: string;
+}) {
+  const { db } = env;
+  const { projectId, session, transcript, text, now, baseOffset, agent } = input;
+  await ensureMember(db,'member',now,'member');
+  const issued=await issueMemberToken(db,{memberId:'member',machineId:'machine'},now);
   const key=await sha256Hex(text),bytes=new TextEncoder().encode(text);
   const response=await handleBlob(env,new Request('http://127.0.0.1/blobs/'+key,{method:'PUT',headers:{'content-type':'text/plain'},body:bytes}),
     {projectId,machineId:'machine',tokenId:issued.tokenId,now,clock:()=>now,contentLength:bytes.length,params:{key}});
@@ -90,7 +99,6 @@ export async function captureDocumentTranscript(db:RelationalStore,blobs:BlobSto
     envelope({eventId:crypto.randomUUID(),sessionId:session,kind:'transcript.segment',createdAt:now,
       payload:{transcriptId:transcript,agent,blob:key,baseOffset,length:bytes.length,originPath:'fixture.jsonl',role:'primary'}}),env);
   if(!result.persisted)throw new Error(JSON.stringify(result));
-  return env;
 }
 
 /** Captured facts use the admitted ingest writer on either relational adapter. */

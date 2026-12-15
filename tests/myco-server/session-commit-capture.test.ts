@@ -3,7 +3,7 @@
  * point, converging in any delivery order; anything but a full SHA writes nothing.
  */
 import { describe, expect, it } from 'bun:test';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { seededSqlite, seedCredential, sqliteD1 } from './helpers/d1.js';
 import { envelope, uuid } from './helpers/fixtures.js';
 import { GIT_STATUS_UNREADABLE } from '@myco-server-worker/ingest/projections.js';

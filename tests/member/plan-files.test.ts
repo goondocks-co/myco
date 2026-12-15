@@ -1,3 +1,4 @@
+import { MAX_PLAN_TEXT_BYTES } from '@goondocks/myco-shared/member-protocol';
 /**
  * The member's plan-file channel: which tool calls count as a plan write, how a
  * path is keyed, and what the capture and the Stop backstop send.
@@ -7,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { planKeyForPath, type EnvelopeContext } from '@myco/member/envelope.js';
-import { isInPlanDirectory, normalizePlanPath, planBackstop, planFileCapture, planFilePath, planWritePath, readPlanFile, MAX_PLAN_FILE_BYTES } from '@myco/member/plan-files.js';
+import { isInPlanDirectory, normalizePlanPath, planBackstop, planFileCapture, planFilePath, planWritePath, readPlanFile } from '@myco/member/plan-files.js';
 import { emptySessionState } from '@myco/member/session-state.js';
 import { sha256Text } from '@myco/member/text.js';
 
@@ -68,7 +69,7 @@ describe('plan file capture', () => {
     const payload = planFileCapture(ctx(), emptySessionState(), 'proj_1', root, plain).events[0]!.envelope.payload as Record<string, unknown>;
     expect(payload.title).toBe('no-heading');
     const huge = path.join(root, '.claude/plans/huge.md');
-    fs.writeFileSync(huge, 'x'.repeat(MAX_PLAN_FILE_BYTES + 1));
+    fs.writeFileSync(huge, 'x'.repeat(MAX_PLAN_TEXT_BYTES + 1));
     const lines: string[] = [];
     const origErr = process.stderr.write.bind(process.stderr);
     (process.stderr as unknown as { write: (c: unknown) => boolean }).write = ((c: unknown) => { lines.push(String(c)); return true; }) as never;
@@ -77,7 +78,7 @@ describe('plan file capture', () => {
       const first = planFileCapture(ctx(), state, 'proj_1', root, huge);
       expect(first.events).toEqual([]);
       first.record(state);
-      expect(state.planPaths['.claude/plans/huge.md']?.hash).toBe(`oversize:${MAX_PLAN_FILE_BYTES + 1}`);
+      expect(state.planPaths['.claude/plans/huge.md']?.hash).toBe(`oversize:${MAX_PLAN_TEXT_BYTES + 1}`);
       expect(lines.join('')).toContain('over the');
       // Said once: the receipt stands until the file changes size.
       lines.length = 0;

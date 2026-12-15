@@ -17,7 +17,7 @@ import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
 import { blobOnlyInDeletedSessions } from '@myco-server-worker/db/raw/resources.js';
 import { credentialEvents } from '@myco-server-worker/db/credentials/activity.js';
 import { machineActivity } from '@myco-server-worker/read/machines.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { searchWords as searchProject } from './helpers/search-fixture.js';
 import { plans_pageProjectPlans as pageProjectPlans } from '@myco-server-worker/read/catalog/plans.js';
 import { plans_getPlan as getPlan } from '@myco-server-worker/read/catalog/plans.js';

@@ -1,4 +1,6 @@
-import { DIAGNOSTIC_PAYLOADS } from '../helpers/secret-corpus.ts';
+import { searchDeployment } from './helpers/search-fixture.js';
+import { sqliteVectorStore } from '@myco-server-worker/platform/bun/vectors.js';
+import { CAPTURE_TEXT, MASKED_TEXT, GITHUB_PAT, DIAGNOSTIC_PAYLOADS } from '../helpers/secret-corpus.ts';
 import type { OutboundFetch } from '@myco-server-worker/core/adapters.js';
 import { afterEach, expect, test } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -41,7 +43,11 @@ test('self-hosted Ollama uses its configured protocol without fixed-provider cre
   await f.secrets.put('openai', 'fixed-provider-credential', 'operator', 1);
   let request: Request | undefined;
   const client = (await configuredEmbeddingProvider(f.db, f.key, (url, init) => { request = new Request(url, init); return Promise.resolve(Response.json({ embeddings: [[1, 0]] })); }, BUN_EMBEDDING_PLATFORM))!;
-  expect(await client.embed('project architecture')).toEqual([1, 0]);
+  expect(await client.embed(CAPTURE_TEXT + '\nfixed-provider-credential')).toEqual([1, 0]);
+  expect(await request!.json()).toMatchObject({ input: [MASKED_TEXT + '\n' + '*'.repeat('fixed-provider-credential'.length)] });
+  await searchDeployment({ ...f.serverEnv, vectors: sqliteVectorStore(f.sqlite), embeddingProvider: async () => client },
+    { projectId: 'proj_1' }, { query: 'rotation ' + GITHUB_PAT, mode: 'semantic' }, 'member:test');
+  expect(await request!.json()).toMatchObject({ input: ['rotation ' + '*'.repeat(GITHUB_PAT.length)] });
   expect(request!.url).toBe('http://models:11434/api/embed');
   expect(request!.headers.get('authorization')).toBeNull();
 });

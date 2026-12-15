@@ -1,3 +1,4 @@
+import { CAPTURE_TEXT, MASKED_TEXT } from '../../helpers/secret-corpus.js';
 import { expect } from 'bun:test';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
 import { sha256Hex, sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
@@ -40,7 +41,8 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
     return eventId;
   };
   await event('session.start', { agent: 'claude-code', startedAt: now });
-  const rawText = `${JSON.stringify({ type: 'user', promptId: crypto.randomUUID(), message: { content: 'processed prompt' }, privateEnvelope: 'retained raw bytes', timestamp: new Date(now).toISOString() })}\n`;
+  const rawText = `${JSON.stringify({ type: 'user', promptId: crypto.randomUUID(), message: { content: 'processed prompt' }, privateEnvelope: 'retained raw bytes', timestamp: new Date(now).toISOString() })}\n`
+    + JSON.stringify({ type: 'user', promptId: crypto.randomUUID(), message: { content: CAPTURE_TEXT }, timestamp: new Date(now + 1).toISOString() }) + '\n';
   const raw = await upload(uploader, rawText);
   await expectPersisted(raw.response, 'raw blob');
   const transcriptId = `tx_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -133,8 +135,9 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
     assertPrivateCache(response);
   }
 
-  const processed = 'shared processed body '.repeat(15_000);
-  const spilled = await upload(uploader, processed);
+  const prefix = 'shared processed body '.repeat(15_000);
+  const processed = prefix + MASKED_TEXT;
+  const spilled = await upload(uploader, prefix + CAPTURE_TEXT);
   await expectPersisted(spilled.response, 'processed spill');
   const promptId = crypto.randomUUID();
   const responseId = crypto.randomUUID();
@@ -146,6 +149,9 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
   await event('plan', { planKey, promptId, title: 'shared spilled plan', blob: spilled.key });
   await event('plan', { planKey: inlinePlanKey, promptId, content: 'shared inline plan' });
   await event('tool.use', { toolCallId, promptId, toolName: 'Read', blob: spilled.key, outputBlob: spilled.key, success: true });
+  const textId = crypto.randomUUID();
+  await event('attachment', { attachmentId: textId, blob: spilled.key });
+  expect(await (await get('/api/projects/' + PROJECT + '/processed/attachment/' + textId, other.headers)).text()).toBe(processed);
   const attachments: Array<{ attachmentId: string; key: string; mediaType: string; bytes: Uint8Array<ArrayBuffer> }> = [];
   for (const [mediaType, bytes] of [
     ['image/png', ATTACHMENT_PNG],
@@ -158,6 +164,11 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
     attachments.push({ attachmentId, key: attachment.key, mediaType, bytes });
   }
   await documentsPublished(target, session, PROJECT, requestFetch);
+  const turnsPath = '/api/projects/' + PROJECT + '/sessions/' + session + '/turns';
+  const turns = await (await get(turnsPath, other.headers)).json() as { rows: { promptId: string; preview: string }[] };
+  const captured = turns.rows.find(row => row.preview?.startsWith('check credentials'));
+  const detail = await (await get(turnsPath + '/' + captured?.promptId, other.headers)).json() as { prompt: { text: string } };
+  expect(detail.prompt.text).toBe(MASKED_TEXT);
   const turnResponse = await get(`/api/projects/${PROJECT}/sessions/${session}/turns/${promptId}`, other.headers);
   expect(turnResponse.status).toBe(200);
   type Locator = { generation: number; owner: string; page: number; revision: string };

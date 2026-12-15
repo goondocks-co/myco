@@ -1,3 +1,4 @@
+import { CAPTURE_TEXT, MASKED_TEXT } from '../../helpers/secret-corpus.js';
 import { expect } from 'bun:test';
 import type { ParityScenario } from '../harness.ts';
 import { cardSession, learningSettings } from '../clients/capture.ts';
@@ -23,7 +24,7 @@ export const extractionCoverage: ParityScenario = {
     await event(target, session, 'prompt', { promptId: late, text: 'Late material to extract', origin: 'user' }, Date.now() - 3_500_000);
     await event(target, session, 'session.end', { endedAt: Date.now() });
     await publishedTurns(target, session, rows => rows.length === 2);
-    expect(await runTool(target, first, 'myco_run_learning', { op: 'complete', handoff: 'Read the late material next.' })).toEqual({ completed: true, covered: 1 });
+    expect(await runTool(target, first, 'myco_run_learning', { op: 'complete', handoff: CAPTURE_TEXT })).toEqual({ completed: true, covered: 1 });
     expect(await runTool(target, first, 'myco_run_learning', { op: 'complete' })).toMatchObject({ ok: false });
     await report(target, first, 'extract', 'Covered the served card.');
     expect(await endRun(target, first)).toMatchObject({ ended: true });
@@ -31,6 +32,7 @@ export const extractionCoverage: ParityScenario = {
     const second = await takeRun(target);
     expect(second.task).toBe('extract-curate');
     const next = await runTool<any>(target, second, 'myco_run_learning', { op: 'material' });
+    expect(next.handoff).toBe(MASKED_TEXT);
     expect(next.cards).toHaveLength(1);
     expect(next.cards[0].card).toContain('Late material');
     expect(await runTool(target, second, 'myco_run_learning', { op: 'complete' })).toEqual({ completed: true, covered: 1 });

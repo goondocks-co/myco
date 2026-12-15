@@ -13,7 +13,7 @@ import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js
 import { decodeUncapturedCursor, getUncaptured, listUncaptured } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
 import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { sessionQuietBefore } from '@myco-server-worker/core/session-quiet.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import {
   sessions_getSession as getSession,

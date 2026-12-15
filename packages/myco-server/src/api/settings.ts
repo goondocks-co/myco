@@ -68,9 +68,13 @@ const malformed = (leaf: string, reason: string): Response =>
 const RECOVERY_REARM_MS = 5_000;
 
 /** A saved setting keeps its success response when the work that follows it fails. */
-async function followUp(env: ServerEnv, kind: 'recovery_stop_deferred' | 'recovery_wake_deferred' | 'idle_close_wake_deferred', work: () => Promise<void>): Promise<void> {
+async function followUp(env: ServerEnv, kind: 'recovery_stop_deferred' | 'recovery_wake_deferred' | 'idle_close_wake_deferred' | 'publication_wake_deferred', work: () => Promise<void>): Promise<void> {
   try { await within(work, RECOVERY_REARM_MS, Date.now); }
   catch (error) { emit({ kind, ...failureTelemetry(error, env.platform.classifyError) }); }
+}
+
+async function rearmPublication(env: ServerEnv): Promise<void> {
+  if (env.wake !== undefined) await followUp(env, 'publication_wake_deferred', env.wake);
 }
 
 async function rearmRecovery(env: ServerEnv): Promise<void> {
@@ -511,6 +515,7 @@ export async function handleSetSecret(env: ServerEnv, ctx: OwnerContext): Promis
     if (error instanceof SecretValueError) return malformed(slot, error.reason);
     throw error;
   }
+  await rearmPublication(env);
   // The answer is the description, so a caller that just wrote a value learns only
   // what every other reader may learn about it.
   const description: SecretDescription = await deploymentSecretStore(env.db, env.wrappingKey).describe(ctx.params.name);
@@ -526,6 +531,8 @@ export async function handleSetSecret(env: ServerEnv, ctx: OwnerContext): Promis
  */
 export async function handleDeleteSecret(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
   if (!(SECRET_SLOTS as readonly string[]).includes(ctx.params.name)) return notFound();
-  return ok(await deploymentSecretStore(env.db, env.wrappingKey).delete(ctx.params.name, ctx.member.id, ctx.now));
+  const result = await deploymentSecretStore(env.db, env.wrappingKey).delete(ctx.params.name, ctx.member.id, ctx.now);
+  await rearmPublication(env);
+  return ok(result);
 }
 

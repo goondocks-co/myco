@@ -1,3 +1,7 @@
+import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
+import { utf8, sha256Hex } from '@myco-server-worker/hash.js';
+import { CAPTURE_TEXT, MASKED_TEXT, SERVER_VALUE } from '../helpers/secret-corpus.js';
+import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { toolReply } from '../helpers/served-answer.js';
 import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { publishFixture } from './helpers/fixtures.js';
@@ -49,7 +53,7 @@ import type { ServedTool } from '@myco-server-worker/core/tool-catalogue.js';
 import { NO_OP, TOOL_REGISTRY, opOf } from '@myco-server-worker/mcp/registry.js';
 import { runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
 import { NO_LIVE_RUN, RUN_PROJECT_MISMATCH, RUN_SCOPE } from '@myco-server-worker/pipeline.js';
-import { envelope, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
+import { blobPost, envelope, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatementCall } from './helpers/store-faults.js';
 
 /** The Project every fixture request names in its header, and the one a write falls back to here. */
@@ -89,6 +93,37 @@ async function setup() {
 const NO_PLANS = { plans: [], has_more: false, cursor: null, body_call: PLAN_BODY_CALL };
 
 describe('POST /mcp', () => {
+  it('shares and indexes only masked notes and plans from member routes and tools', async () => {
+    const { env, t1, t2, call, sqlite, db } = await setup();
+    const wrap = btoa('w'.repeat(32));
+    env.SECRET_WRAP_KEY = { get: async () => wrap };
+    env.SESSION_SECRET = 'synthetic session signing material';
+    const key = wrappingKeyFromText(async () => wrap, 'test');
+    await deploymentSecretStore(db, key).put('openai', SERVER_VALUE, 'operator', 1);
+    const values = [SERVER_VALUE, wrap, env.SESSION_SECRET];
+    const content = [CAPTURE_TEXT, ...values].join('\n');
+    const expected = [MASKED_TEXT, ...values.map(value => '*'.repeat(utf8(value).length))].join('\n');
+    const save = (path: string, data: unknown) => worker.fetch(new Request('https://s/' + path, {
+      method: 'POST', headers: memberHeaders(t1.token), body: JSON.stringify(data),
+    }), env).then(jsonBody);
+    const note = await save('spores/save', { id: 'note', observationType: 'gotcha', content, agentLine: 'Check credentials.' });
+    expect(note).toMatchObject({ persisted: true, spore: { content: expected } });
+    const saved = (await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content })).result;
+    expect((await call(t2.token, 'myco_spores', { op: 'get', id: saved.id })).result.content).toBe(expected);
+    const first = crypto.randomUUID();
+    expect(await save('events', envelope({ kind: 'plan', sessionId: 'writing', payload: { planKey: first, content } }))).toMatchObject({ persisted: true });
+    const plan = (await call(t1.token, 'myco_plans', { op: 'save', session_id: 'writing', plan_key: 'second', content })).result;
+    const spilled = crypto.randomUUID();
+    const blob = await sha256Hex(content);
+    expect((await worker.fetch(blobPost(t1.token, blob, utf8(content)), env)).status).toBe(200);
+    expect(await save('events', envelope({ eventId: crypto.randomUUID(), kind: 'plan', sessionId: 'writing', payload: { planKey: spilled, blob } })))
+      .toMatchObject({ persisted: true });
+    for (const id of [first, plan.id, spilled]) expect((await call(t2.token, 'myco_plans', { op: 'get', id })).result.content).toBe(expected);
+    const indexed = sqlite.query('SELECT body FROM search_documents WHERE project_id=?').all(FIXTURE_PROJECT) as { body: string }[];
+    expect(indexed.filter(row => row.body?.trim() === expected)).toHaveLength(4);
+    sqlite.close();
+  });
+
   it('authenticates projectless discovery without creating a project', async () => {
     const { env, t1, sqlite } = await setup();
     const before = sqlite.query('SELECT COUNT(*) AS count FROM projects').get();

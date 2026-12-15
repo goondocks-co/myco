@@ -4,7 +4,7 @@ import type { RunnerSecretAvailability, RunnerSecretVersion } from '../db/settin
 import type { StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { putSecret, removeRetiredSecrets, removeSecret, recordSecretDeletion, recordRunnerKeyRemoval } from '../db/settings/secret-writes.js';
 import { HARNESS_CREDENTIALS, credentialEnvFor, credentialKind, type HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
-import type { RelationalStore, SecretWrappingKey } from './adapters.js';
+import type { CaptureMask, RelationalStore, SecretWrappingKey } from './adapters.js';
 import { emit } from '../telemetry.js';
 import { fromBase64, toBase64 } from '../base64.js';
 
@@ -95,6 +95,8 @@ export class SecretOpenError extends Error {
 }
 
 export interface SecretStore {
+  /** One operation's text filter over the current sealed slots and server configuration. */
+  captureMask(): Promise<CaptureMask>;
   /** Seal `value` under the deployment's wrapping key and record who stored it, as `normalizeSecretValue` shapes it; throws `SecretValueError` for a value it refuses. */
   put(name: string, value: string, actor: string, nowMs: number): Promise<void>;
   /**
@@ -221,6 +223,16 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     return putSecret.bind(name, ciphertext, iv, await wrappingKey.version(), nowMs, actor);
   };
   return {
+    async captureMask() {
+      try {
+        const values = await Promise.all((await listSecrets(db)).map(openRow));
+        return await wrappingKey.captureMask(values);
+      } catch (error) {
+        if (error instanceof SecretValueError) throw new SecretOpenError();
+        throw error;
+      }
+    },
+
     async put(name, raw, actor, nowMs) {
       await commit(db, await preparePut(name, raw, actor, nowMs));
     },

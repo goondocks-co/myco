@@ -17,7 +17,7 @@ import { drainObjectReleases } from '@myco-server-worker/core/object-release.js'
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { captureDocumentSession, captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import { count, envelope, memoryBlobStore, sqliteEnv, uuid } from './helpers/fixtures.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
 import { EVENT_INLINE_PAYLOAD_BYTES } from '@myco-server-worker/ingest/event-payload.js';
 import { latestRestore } from '@myco-server-worker/core/restore-job.js';

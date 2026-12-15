@@ -62,7 +62,7 @@ export function keyUsedBy(name: string, uses: KeyUses): string[] {
 /** Why quick jobs, which chose this key's provider, cannot use the key stored here; null where they can or chose none. */
 export function quickJobsHeldOn(name: string, quickJobs: QuickJobs | null): string | null {
   const hold = quickJobs?.answeredBy === 'provider' ? quickJobs.hold : undefined;
-  if (hold === undefined || hold.reason === 'not_offered') return null;
+  if (hold === undefined || !('provider' in hold)) return null;
   return quickJobs!.providers.find((provider) => provider.id === hold.provider.id)?.slot === name ? quickJobsHoldWords(hold).reason : null;
 }
 

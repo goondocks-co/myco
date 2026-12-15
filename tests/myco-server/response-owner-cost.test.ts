@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { planEventWrite } from '@myco-server-worker/ingest/events.js';
+import { planEventWrite } from './helpers/capture.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';

@@ -1,3 +1,4 @@
+import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
 import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 import { rereadTranscripts } from './helpers/reread.js';
 import { insertSwitch,pauseSwitch,resumeSwitch,deleteSwitch } from '@myco-server-worker/core/embedding/switch-store.js';
@@ -299,7 +300,7 @@ test('secret changes fence in-flight failures and invalidate holds on insert, up
   try {
     await f.db.prepare("INSERT INTO projects(project_id,name,created_at) VALUES('p','p',1)").run();
       await plans(f.db,1);
-    const secrets=deploymentSecretStore(f.db,{material:async()=>new ArrayBuffer(32),version:async()=>1});
+    const secrets=deploymentSecretStore(f.db,wrappingKeyFromText(async () => btoa('w'.repeat(32)), 'test'));
     let calls=0;
     const c=context(f.db,async()=>{
       if(++calls===1) {

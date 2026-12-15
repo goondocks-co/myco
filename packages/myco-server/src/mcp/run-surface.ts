@@ -36,7 +36,7 @@ import { narrowDefinitions } from './external.js';
 import { TOOL_DEFINITIONS, type ToolDefinition } from './definitions.js';
 import { RUN_DEFINITIONS, RUN_PROJECT_DESCRIPTION } from './run-definitions.js';
 import { toolPolicy, type RegistryEntry, type ToolHandler } from './registry.js';
-import type { Action } from '../auth/authorization.js';
+import { REPORT_TEXT_FIELDS } from '../core/run-postconditions.js';
 import { handleRun } from './tools/run.js';
 import { handleRunMap } from './tools/run-map.js';
 import { handleRunSessions } from './tools/run-sessions.js';
@@ -46,19 +46,18 @@ import { handleRunCards } from './tools/run-cards.js';
 import { handleRunLearning } from './tools/run-learning.js';
 import { handleRunPlans } from './tools/run-plans.js';
 
-/** The handlers for the run-only tools, keyed as the served registry is. */
-const runOperation = (handler: ToolHandler, action: Action): RegistryEntry => ({
-  handler,
-  authorization: toolPolicy('run', action, ['run']),
-});
+const runOperation = (handler: ToolHandler, ...op: ['read', (readonly string[])?] | ['execute', readonly string[]]): RegistryEntry =>
+  op[0] === 'read'
+    ? { handler, authorization: toolPolicy('run', op[0], ['run']), textFields: op[1] }
+    : { handler, authorization: toolPolicy('run', op[0], ['run']), textFields: op[1] };
 
 export const RUN_TOOL_REGISTRY: Record<string, { defaultOp: string; ops: Record<string, RegistryEntry> }> = {
   myco_run: {
     defaultOp: 'report',
     ops: {
-      report: runOperation(handleRun, 'execute'),
-      state_get: runOperation(handleRun, 'read'),
-      state_set: runOperation(handleRun, 'execute'),
+      report: runOperation(handleRun, 'execute', REPORT_TEXT_FIELDS),
+      state_get: runOperation(handleRun, 'read', ['key']),
+      state_set: runOperation(handleRun, 'execute', ['key', 'value']),
     },
   },
   myco_run_spores: { defaultOp: 'list', ops: { list: runOperation(handleRunSpores, 'read'), get: runOperation(handleRunSpores, 'read') } },
@@ -67,25 +66,25 @@ export const RUN_TOOL_REGISTRY: Record<string, { defaultOp: string; ops: Record<
     ops: {
       list: runOperation(handleRunSessions, 'read'),
       material: runOperation(handleRunSessions, 'read'),
-      title: runOperation(handleRunSessions, 'execute'),
+      title: runOperation(handleRunSessions, 'execute', ['title', 'summary']),
     },
   },
-  myco_run_map: { defaultOp: 'get', ops: { get: runOperation(handleRunMap, 'read'), write: runOperation(handleRunMap, 'execute') } },
+  myco_run_map: { defaultOp: 'get', ops: { get: runOperation(handleRunMap, 'read'), write: runOperation(handleRunMap, 'execute', ['artifact']) } },
   myco_run_curation: {
     defaultOp: 'answer',
-    ops: { answer: runOperation(handleRunCuration, 'execute') },
+    ops: { answer: runOperation(handleRunCuration, 'execute', ['notes', 'retire', 'reason']) },
   },
-  myco_run_plans: { defaultOp: 'resolve', ops: { resolve: runOperation(handleRunPlans, 'execute') } },
+  myco_run_plans: { defaultOp: 'resolve', ops: { resolve: runOperation(handleRunPlans, 'execute', ['note', 'evidence']) } },
   myco_run_cards: {
     defaultOp: 'material',
-    ops: { material: runOperation(handleRunCards, 'read'), get: runOperation(handleRunCards, 'read'), write: runOperation(handleRunCards, 'execute') },
+    ops: { material: runOperation(handleRunCards, 'read'), get: runOperation(handleRunCards, 'read'), write: runOperation(handleRunCards, 'execute', ['cards']) },
   },
   myco_run_learning: {
     defaultOp: 'material',
     ops: {
       material: runOperation(handleRunLearning, 'read'),
       get: runOperation(handleRunLearning, 'read'),
-      complete: runOperation(handleRunLearning, 'execute'),
+      complete: runOperation(handleRunLearning, 'execute', ['handoff']),
     },
   },
 };

@@ -1,3 +1,4 @@
+import type { CaptureMask } from '../../core/adapters.js';
 import { embeddingText, embeddingValues, workersAiFailure, EmbeddingUnavailable, EMBEDDING_TIMEOUT_MS, type EmbeddingProvider } from '../../core/embedding/provider.js';
 import type { EmbeddingSelection } from '../../core/embedding/policy.js';
 import { EMBEDDING_CATALOGUE } from '@goondocks/myco-shared/settings-contract';
@@ -10,13 +11,13 @@ export interface EmbeddingBinding {
 }
 
 /** The Workers AI binding computing vectors with the selected model, partitioned under the selection's identity. */
-export function cloudflareEmbeddingProvider(ai: EmbeddingBinding, selection: Pick<EmbeddingSelection, 'model' | 'modelKey'>): EmbeddingProvider {
+export function cloudflareEmbeddingProvider(ai: EmbeddingBinding, selection: Pick<EmbeddingSelection, 'model' | 'modelKey'>, mask?: CaptureMask): EmbeddingProvider {
   return {
     modelKey: selection.modelKey,
     async embed(text) {
       let result: unknown;
       const signal = AbortSignal.timeout(EMBEDDING_TIMEOUT_MS);
-      try { result = await ai.run(selection.model, { text: [embeddingText(text)] }, { signal }); }
+      try { result = await ai.run(selection.model, { text: [embeddingText(text, mask)] }, { signal }); }
       catch (error) { throw new EmbeddingUnavailable('embedding provider could not be reached', workersAiFailure(error, signal.aborted, Date.now())); }
       return embeddingValues((result as { data?: unknown[] })?.data?.[0]);
     },

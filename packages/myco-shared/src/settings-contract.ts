@@ -73,10 +73,11 @@ export interface QuickJobs {
 /**
  * A chosen bundled provider that cannot answer, and why. A held choice does nothing: no call leaves, no other answerer
  * takes its work, and the work stays due until the key can answer or an admin chooses again. `not_offered`: the stored
- * provider is not one Myco offers; every other reason is the provider's key, as `QuickJobsProviderKey` says.
+ * provider is not one Myco offers. An unreadable store holds every provider until its keys can be opened.
  */
 export type QuickJobsHold =
   | { reason: 'not_offered' }
+  | { reason: 'unreadable'; store: true }
   | { reason: Exclude<QuickJobsProviderKey, 'ready'>; provider: { id: string; label: string } };
 
 /**

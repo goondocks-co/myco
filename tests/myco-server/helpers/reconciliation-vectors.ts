@@ -1,5 +1,6 @@
 import { commit } from '@myco-server-worker/db/index.js';
-import { ingestEvent, type IngestContext, type IngestResult } from '@myco-server-worker/ingest/events.js';
+import { type IngestContext, type IngestResult } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './capture.js';
 import { connectedRoot, connectMachineRoot, disconnectMachineRoot } from '@myco-server-worker/core/machine-settings.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { resolveEmbedding } from '@myco-server-worker/core/embedding/policy.js';

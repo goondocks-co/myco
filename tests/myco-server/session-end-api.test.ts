@@ -9,7 +9,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { takeTitleRequests } from '@myco-server-worker/db/sessions/title-work.js';
 import { SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import { endSession } from '@myco-server-worker/core/session-end.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { publishFixture, count, envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
@@ -62,7 +62,7 @@ describe('ending a session as a person', () => {
     const db = interleaving(r.db, async () => {
       expect(await ingestEvent(r.db, ctx, envelope({ eventId: uuid(7), sessionId: 's1', createdAt: NOW + 1, payload: { promptId: uuid(8), text: 'still here', origin: 'user' } }))).toMatchObject({ persisted: true });
     });
-    expect(await endSession(db, { projectId: 'proj_1' }, 's1', NOW, 'mem_1')).toEqual({ outcome: 'open', endedAt: null });
+    expect(await endSession({ ...r.serverEnv, db }, { projectId: 'proj_1' }, 's1', NOW, 'mem_1')).toEqual({ outcome: 'open', endedAt: null });
     expect(r.row('s1')).toMatchObject({ endedAt: null, endedBy: null, requestedAt: null });
     expect(count(r.sqlite, 'events')).toBe(2);
   });
@@ -73,7 +73,7 @@ describe('ending a session as a person', () => {
     const db = interleaving(r.db, async () => {
       r.sqlite.run(`INSERT INTO session_tombstones (project_id, session_id, reason, created_at, created_by) VALUES ('proj_1', 's1', NULL, ?, 'mem_1')`, [NOW]);
     });
-    expect(await endSession(db, { projectId: 'proj_1' }, 's1', NOW, 'mem_1')).toBeNull();
+    expect(await endSession({ ...r.serverEnv, db }, { projectId: 'proj_1' }, 's1', NOW, 'mem_1')).toBeNull();
     expect(count(r.sqlite, 'events')).toBe(0);
     expect(r.row('s1')?.endedAt).toBeNull();
   });

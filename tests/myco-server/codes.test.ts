@@ -1,3 +1,4 @@
+import { MAX_PLAN_TEXT_BYTES } from '@goondocks/myco-shared/member-protocol';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { describe, it, expect } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
@@ -81,6 +82,15 @@ const DRIVERS: Record<Classifier, (r: Rig) => Promise<Response>> = {
   parse: (r) => r.fetch(memberPost(r.t1.token, 'not json')),
   body_cap: (r) => r.fetch(memberPost(r.t1.token, 'x'.repeat(MAX_BODY_BYTES + 1))),
   blob_cap: (r) => r.fetch(new Request(`https://s/blobs/${'a'.repeat(64)}`, { method: 'POST', headers: memberHeaders(r.t1.token, { 'content-type': 'text/plain', 'content-length': String(MAX_BLOB_BYTES + 1) }), body: new Uint8Array(8) })),
+  plan_cap: async (r) => {
+    const blob = await r.upload(new Uint8Array(MAX_PLAN_TEXT_BYTES + 1));
+    const response = await r.post(r.t1.token, { kind: 'plan', payload: { planKey: uuid(3), blob } });
+    const { reason } = await json(response.clone());
+    expect(reason).toContain(String(MAX_PLAN_TEXT_BYTES + 1));
+    expect(reason).toContain(String(MAX_PLAN_TEXT_BYTES));
+    expect(reason).toContain('transcript');
+    return response;
+  },
   content_length: (r) => {
     const body = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array([1])); c.close(); } });
     return r.fetch(new Request(`https://s/blobs/${'a'.repeat(64)}`, { method: 'POST', body, headers: memberHeaders(r.t1.token, { 'content-type': 'text/plain' }), duplex: 'half' } as any));

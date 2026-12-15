@@ -3,7 +3,7 @@ import { completeLearning } from '@myco-server-worker/core/learning-sessions.js'
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { ensureAgent } from '@myco-server-worker/db/runs/state.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
@@ -12,7 +12,7 @@ import { tombstoneSession } from './helpers/session-deletion.js';
 import { createBackup, backupArtifact } from '@myco-server-worker/core/backup.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { publishDocuments } from './helpers/capture.js';
 import { extractionSqlEnv as sqliteEnv, assertExtractionSql } from './helpers/extraction-sql.js';
 
 /** The destination registers every blob the source holds, as a restore requires: a backup carries no blob bytes. */

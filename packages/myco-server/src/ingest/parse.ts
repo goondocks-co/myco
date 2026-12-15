@@ -1,3 +1,4 @@
+import type { CaptureMask } from '../core/adapters.js';
 import { publicationFailureTotals } from '../db/documents/failure-head.js';
 import { publicationPinsReady } from '../db/documents/pins.js';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
@@ -17,7 +18,7 @@ import { isBlock, withoutPrompts, type DerivedEvent, type ParsedLine, type Parse
 
 import type { TranscriptRole } from '@goondocks/myco-shared/member-protocol';
 
-import { segmentsToRead, splitCompleteLines } from './segments.js';
+import { transcriptRecord, segmentsToRead, splitCompleteLines } from './segments.js';
 
 import { parseSegments, type ParseSegment } from '../db/transcripts/parse-segments.js';
 
@@ -243,27 +244,6 @@ async function skipUnheld(db: RelationalStore, target: ParseTarget, parser: NonN
     }
 }
 
-/**
- * The unterminated tail of the held bytes, when it is a whole record: the
- * line it holds (null for one the formats skip, such as blank space or a
- * non-object), or null when it does not parse and so is still being written.
- */
-function finalRecord(bytes: Uint8Array, offset: number): {
-    line: ParsedLine | null;
-} | null {
-    const text = new TextDecoder('utf-8').decode(bytes).trim();
-    if (text === '')
-        return { line: null };
-    let value: unknown;
-    try {
-        value = JSON.parse(text);
-    }
-    catch {
-        return null;
-    }
-    return { line: value !== null && typeof value === 'object' && !Array.isArray(value) ? { value: value as Record<string, unknown>, offset } : null };
-}
-
 /** The bytes of one segment from `from` on, by the stored object its registered blob names, or null when nothing registers or stores them. */
 async function segmentBytes(env: Pick<ServerEnv, 'blobs'>, objectKey: string | null, from: number): Promise<Uint8Array | null> {
     if (objectKey === null)
@@ -317,7 +297,7 @@ interface PassReport {
  * cursor to the byte past the last complete line — but only over events that
  * landed.
  */
-export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: ParseTarget, now: number, limits: PassLimits): Promise<PassReport> {
+export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: ParseTarget, now: number, limits: PassLimits & { mask: CaptureMask }): Promise<PassReport> {
     const startingStatements = remainingInvocationBudget(env.db)?.statements;
     const statementRoom = () => {
         const remaining = remainingInvocationBudget(env.db)?.statements;
@@ -410,7 +390,8 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     }
     const readChunks = chunks.length;
     chunks = [];
-    let split: ReturnType<typeof splitCompleteLines> | null = splitCompleteLines(joined, readOffset);
+    const { mask } = limits;
+    let split: ReturnType<typeof splitCompleteLines> | null = splitCompleteLines(joined, readOffset, mask);
     const { malformedOffsets } = split;
     if (malformedOffsets.length > TRANSCRIPT_PARSE_MALFORMED_LIMIT) {
         await stop(env.db, target, 'parse', now, undefined, { branch: 'malformed_lines', offset: malformedOffsets[0]!, lineKind: 'unknown' });
@@ -420,7 +401,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
         emit({ kind: 'transcript_lines_unreadable', projectId: target.projectId, transcriptId: target.transcriptId, lines: malformedOffsets.length });
     // A valid last record needs no newline. An incomplete tail stays at the frontier until it grows or the session ends.
     const heldEnd = readOffset + joined.length;
-    const tail = heldEnd === target.size ? finalRecord(joined.subarray(split.nextOffset - readOffset), split.nextOffset) : null;
+    const tail = heldEnd === target.size ? transcriptRecord(joined.subarray(split.nextOffset - readOffset), split.nextOffset, mask) : null;
     const endDue = transcriptEndDue(target.sessionEndedAt, target.lastReceivedAt ?? now);
     const truncatedAt = heldEnd === target.size && tail === null && endDue !== null && endDue <= now ? split.nextOffset : null;
     let windowLines: ParsedLine[] | null = tail?.line === undefined || tail.line === null ? split.lines : [...split.lines, tail.line];

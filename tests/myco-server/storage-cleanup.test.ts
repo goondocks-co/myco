@@ -7,7 +7,7 @@ import { cleanupCandidate } from '@myco-server-worker/core/storage-cleanup.js';
 import { eventContent,eventArchiveStatements,prepareArchive } from '@myco-server-worker/core/event-content.js';
 import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
 
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { LIFECYCLE_PHASE,presentedDatesAfterPublication } from '@myco-server-worker/db/documents/lifecycle.js';
 import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';

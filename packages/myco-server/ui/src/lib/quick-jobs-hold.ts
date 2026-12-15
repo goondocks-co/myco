@@ -20,6 +20,9 @@ export function quickJobsHoldWords(hold: QuickJobsHold): HoldWords {
   if (hold.reason === 'not_offered') {
     return { reason: 'The stored provider is not one Myco offers.', fix: 'Choose who answers under Settings › Models.', to: QUICK_JOBS_ADDRESS, action: 'Choose who answers' };
   }
+  if ('store' in hold) {
+    return { reason: 'Myco can’t read all the stored keys.', fix: 'Re-enter or remove unreadable keys.', to: STORED_KEYS_ADDRESS, action: 'Open Provider keys' };
+  }
   const label = hold.provider.label;
   const needs = `Quick jobs need ${article(label)} ${label} API key.`;
   const keys = { to: STORED_KEYS_ADDRESS, action: 'Open Provider keys' };

@@ -1,9 +1,10 @@
+import { providerCaptureMask } from '../capture-mask.js';
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
 import {
   QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS, quickJobsProvider,
   type CompletionOutputLimit, type QuickJobs, type QuickJobsAnswerer, type QuickJobsHold, type QuickJobsProviderChoice, type QuickJobsProviderKey, type QuickJobsProviderSpec,
 } from '@goondocks/myco-shared/settings-contract';
-import type { OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
+import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
 import { storedSettings, type StoredSetting } from '../settings.js';
 import { openCompletionCredential, openProviderCredential, providerApiKeyState, providerKeyVerdict } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
@@ -11,7 +12,7 @@ import { boundedCompletion, catalogPrice, completionInput, CompletionUnavailable
 
 export interface CompletionPlatform {
   target: 'bun' | 'cloudflare';
-  bindingProvider?: (model: string) => CompletionProvider;
+  bindingProvider?: (model: string, mask: CaptureMask) => CompletionProvider;
 }
 
 /** The leaves the quick-jobs route reads: the bundled provider, the model, and an address of the owner's. */
@@ -120,12 +121,13 @@ export async function quickJobsHold(db: RelationalStore, key: SecretWrappingKey,
  * One OpenAI-shaped completion at `<base>/chat/completions`, carrying `credential` to that address and nowhere else, its
  * output limit named as the answerer takes it.
  */
-function chatCompletions(outbound: OutboundFetch, base: string, model: string, credential: string | null, outputLimit: CompletionOutputLimit = 'max_tokens'): CompletionProvider {
+function chatCompletions(outbound: OutboundFetch, base: string, model: string, credential: string | null,
+  { outputLimit, mask }: { outputLimit?: CompletionOutputLimit; mask: CaptureMask }): CompletionProvider {
   const post = providerHttp(outbound, (response, kind) => new CompletionUnavailable(kind, response.status));
   return {
     model,
     complete: (request) => boundedCompletion(async signal => {
-      const response = await post({ url: `${base.replace(/\/$/, '')}/chat/completions`, credential, signal, body: { model, ...completionInput(request, outputLimit) } });
+      const response = await post({ url: `${base.replace(/\/$/, '')}/chat/completions`, credential, signal, body: { model, ...completionInput(request, outputLimit, mask) } });
       try { return await response.json(); } catch { throw new CompletionUnavailable('invalid_response'); }
     }, request.timeoutMs),
   };
@@ -133,7 +135,7 @@ function chatCompletions(outbound: OutboundFetch, base: string, model: string, c
 
 /**
  * The model and endpoint selected by Deployment settings, or `null` where a runner's agent answers. A bundled provider
- * reads only its own Provider keys slot, and an address only the single-turn slot. A chosen provider that cannot
+ * receives only its own Provider keys slot, and an address only the single-turn slot. A chosen provider that cannot
  * answer — a provider Myco does not offer, or no API key it takes — is held: decided here, before any call is reserved
  * or any title claimed, so no request leaves and no runner takes its work. The stored value's kind is judged again at
  * this boundary, so a subscription token is never sent to a provider's API whatever slot holds it. The answerer
@@ -141,14 +143,18 @@ function chatCompletions(outbound: OutboundFetch, base: string, model: string, c
  */
 export async function configuredCompletionProvider(db: RelationalStore, key: SecretWrappingKey, outbound: OutboundFetch, platform: CompletionPlatform): Promise<QuickJobsCompletion> {
   const route = await storedRoute(db, platform.target);
-  if (route.answeredBy === 'runner') return null;
-  if (route.answeredBy === 'included') {
-    const included = platform.bindingProvider?.(route.model);
-    return included === undefined ? null : { ...included, price: catalogPrice(QUICK_JOBS_MODELS.find((option) => option.id === route.model)) };
-  }
+  if (route.answeredBy === 'runner' || (route.answeredBy === 'included' && platform.bindingProvider === undefined)) return null;
   if (route.answeredBy === 'provider') {
     const held = await providerHold(db, key, route.provider);
     if (held !== null) return { held };
+  }
+  const mask = await providerCaptureMask({ db, wrappingKey: key });
+  if (mask === null) return { held: { reason: 'unreadable', store: true } };
+  if (route.answeredBy === 'included') {
+    const included = platform.bindingProvider?.(route.model, mask);
+    return included === undefined ? null : { ...included, price: catalogPrice(QUICK_JOBS_MODELS.find((option) => option.id === route.model)) };
+  }
+  if (route.answeredBy === 'provider') {
     const provider = route.provider!;
     const model = route.model!;
     const hold = (reason: QuickJobsProviderKey): QuickJobsHeld => ({ held: { reason: reason as Exclude<QuickJobsProviderKey, 'ready'>, provider: { id: provider.id, label: provider.label } } });
@@ -157,7 +163,7 @@ export async function configuredCompletionProvider(db: RelationalStore, key: Sec
     if (credential === null) return hold('none');
     const verdict = providerKeyVerdict(provider.slot, credentialKind(credential));
     if (verdict !== 'ready') return hold(verdict);
-    return { ...chatCompletions(outbound, provider.base, model, credential, provider.outputLimit), price: catalogPrice(provider.models.find((option) => option.id === model)) };
+    return { ...chatCompletions(outbound, provider.base, model, credential, { outputLimit: provider.outputLimit, mask }), price: catalogPrice(provider.models.find((option) => option.id === model)) };
   }
-  return chatCompletions(outbound, route.base, route.model, await openCompletionCredential(db, key));
+  return chatCompletions(outbound, route.base, route.model, await openCompletionCredential(db, key), { mask });
 }

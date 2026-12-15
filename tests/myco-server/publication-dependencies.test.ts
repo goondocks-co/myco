@@ -11,9 +11,10 @@ import { continueWakeStatement, DEPENDENCY_PHASE, DEPENDENCY_WAKE_PAGE, inspectP
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { handleBlob } from '@myco-server-worker/ingest/blobs.js';
-import { publishDocuments, PUBLISH_BACKOFF_MAX_MS } from '@myco-server-worker/ingest/publish.js';
+import { PUBLISH_BACKOFF_MAX_MS } from '@myco-server-worker/ingest/publish.js';
+import { publishDocuments } from './helpers/capture.js';
 import { readPage } from '@myco-server-worker/content/document-reader.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { withDocumentStores } from './helpers/document-stores.js';

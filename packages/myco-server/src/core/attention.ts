@@ -1,3 +1,4 @@
+import { unreadableSecrets } from './capture-mask.js';
 import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
 /**
  * Needs you: what on this Deployment an administrator should act on, now.
@@ -93,6 +94,7 @@ export type AttentionItem =
   | { kind: 'member_naming_failed'; tone: 'warn'; members: MemberNamingFailure[]; hasMore: boolean }
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: StuckRunBody[]; hasMore: boolean }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
+  | NonNullable<Awaited<ReturnType<typeof unreadableSecrets>>>
   | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
   | { kind: 'harness_needs_repair'; tone: 'bad'; machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number }
   | { kind: 'harness_capture_silent'; tone: 'warn'; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
@@ -128,6 +130,13 @@ const RULES: readonly Rule[] = [
       const result = await repositoriesNeeded(env, { all: true });
       if (result.overflow) throw new Error('Repository notices exceed the dashboard read limit');
       return result.projects.map(requirement => ({ kind: 'repository_missing' as const, tone: 'warn' as const, ...requirement }));
+    },
+  },
+  {
+    kind: 'unreadable_secrets',
+    async read(env) {
+      const finding = await unreadableSecrets(env);
+      return finding === null ? [] : [finding];
     },
   },
   {

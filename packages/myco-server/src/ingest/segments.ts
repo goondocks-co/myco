@@ -1,3 +1,5 @@
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
+import type { CaptureMask } from '../core/adapters.js';
 /**
  * Turning a transcript's stored bytes back into whole lines.
  *
@@ -31,6 +33,17 @@ interface SplitResult {
 
 const decoder = new TextDecoder('utf-8');
 
+/** Mask a whole record before parsers shorten or retain any field. Invalid JSON may be an unfinished tail. */
+export function transcriptRecord(bytes: Uint8Array, offset: number, mask: CaptureMask): { line: ParsedLine | null } | null {
+  const text = decoder.decode(bytes).trim();
+  if (text === '') return { line: null };
+  const safe = mask(text);
+  let value: unknown;
+  try { value = JSON.parse(safe); }
+  catch { return null; }
+  return { line: value !== null && typeof value === 'object' && !Array.isArray(value) ? { value: value as Record<string, unknown>, offset } : null };
+}
+
 /**
  * The complete lines in `bytes`, each carrying its absolute byte offset.
  *
@@ -39,7 +52,7 @@ const decoder = new TextDecoder('utf-8');
  * A line that is not JSON at all is reported through `malformed` so the caller
  * can stop the transcript loudly rather than silently dropping rows.
  */
-export function splitCompleteLines(bytes: Uint8Array, baseOffset: number): SplitResult {
+export function splitCompleteLines(bytes: Uint8Array, baseOffset: number, mask: CaptureMask = maskCapturedSecrets): SplitResult {
   const lines: ParsedLine[] = [];
   const malformedOffsets: number[] = [];
   let offset = baseOffset;
@@ -48,15 +61,9 @@ export function splitCompleteLines(bytes: Uint8Array, baseOffset: number): Split
   for (let i = 0; i < bytes.length; i += 1) {
     if (bytes[i] !== 0x0a) continue;
     const raw = bytes.subarray(start, i);
-    const text = decoder.decode(raw).trim();
-    if (text !== '') {
-      try {
-        const value: unknown = JSON.parse(text);
-        if (value !== null && typeof value === 'object' && !Array.isArray(value)) lines.push({ value: value as Record<string, unknown>, offset });
-      } catch {
-        malformedOffsets.push(offset);
-      }
-    }
+    const record = transcriptRecord(raw, offset, mask);
+    if (record === null) malformedOffsets.push(offset);
+    else if (record.line !== null) lines.push(record.line);
     offset += raw.length + 1;
     start = i + 1;
   }

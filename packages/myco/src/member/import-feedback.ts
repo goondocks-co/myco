@@ -4,7 +4,7 @@ import type { RefusedEntry } from './spool.js';
 export const IMPORT_PROGRESS_MS = 5_000;
 
 export const importCause = (code: string, reason?: string): string =>
-  IMPORT_STOP_WORDS[['body_cap', 'blob_cap', 'content_length'].includes(code) ? 'record_too_large' : code] ?? `${code}${reason === undefined ? '' : `: ${reason}`}; ask the operator to resolve this refusal, then run the command again`;
+  IMPORT_STOP_WORDS[['body_cap', 'blob_cap', 'plan_cap', 'content_length'].includes(code) ? 'record_too_large' : code] ?? `${code}${reason === undefined ? '' : `: ${reason}`}; ask the operator to resolve this refusal, then run the command again`;
 
 /** Counts records or session steps by their recovery cause. */
 export function countImportCause(causes: Record<string, number>, cause: string): void {

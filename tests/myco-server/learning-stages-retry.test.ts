@@ -7,7 +7,7 @@ import { storedCardFields } from '@goondocks/myco-shared/turn-card';
 import { expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { MATERIAL_CHANGED } from '@myco-server-worker/core/material-pages.js';
 import { readLearningStatus } from '@myco-server-worker/core/learning-sessions.js';
 import { withDocumentStores } from './helpers/document-stores.js';

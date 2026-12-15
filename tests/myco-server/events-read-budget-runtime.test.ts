@@ -3,12 +3,12 @@ import { recordProvisionedHarnessReport } from '@myco-server-worker/core/harness
 import { ownerCookie, OWNER_ENV } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { AUTOMATIC_HEADER } from '@goondocks/myco-shared/live-marks';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { publishDocuments } from './helpers/capture.js';
 import { memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { preparePromptAcknowledgement } from './helpers/extraction.js';
 import { expect, it } from 'bun:test';
-import { planEventWrite } from '@myco-server-worker/ingest/events.js';
+import { planEventWrite } from './helpers/capture.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { handleBlob, type BlobResult } from '@myco-server-worker/ingest/blobs.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';

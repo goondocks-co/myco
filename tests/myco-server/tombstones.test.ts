@@ -16,7 +16,7 @@ import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { KINDS } from '@myco-server-worker/ingest/kinds.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { isTombstoned } from '@myco-server-worker/db/sessions/tombstones.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 import { freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';

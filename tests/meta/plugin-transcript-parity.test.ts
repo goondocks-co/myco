@@ -59,11 +59,11 @@ async function rig() {
   const issued = await issueMemberToken(serverEnv.db, { memberId: 'mem_machine_1', machineId: MACHINE }, NOW);
   sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
               VALUES (?, ?, ?, ?, ?, ?)`, [PROJECT, SESSION, MACHINE, issued.tokenId, NOW, NOW]);
-  return { sqlite, env: { db: serverEnv.db, blobs: serverEnv.blobs }, tokenId: issued.tokenId };
+  return { sqlite, env: serverEnv, tokenId: issued.tokenId };
 }
 
 /** Store the bytes as one segment and run the parse over them, as a shipped transcript would be. */
-async function parseArm(sqlite: Database, env: { db: unknown; blobs: { put: (k: string, v: ReadableStream) => Promise<unknown> } }, tokenId: string, agent: string, text: string): Promise<void> {
+async function parseArm(sqlite: Database, env: Awaited<ReturnType<typeof rig>>['env'], tokenId: string, agent: string, text: string): Promise<void> {
   const bytes = utf8(text);
   const key = await sha256HexOf(bytes);
   const objectKey = registerBlob(sqlite, { projectId: PROJECT, key, size: bytes.length, tokenId, receivedAt: NOW });
@@ -74,7 +74,7 @@ async function parseArm(sqlite: Database, env: { db: unknown; blobs: { put: (k: 
   sqlite.run(`INSERT INTO transcript_segments (project_id, transcript_id, base_offset, length, blob_key, event_id, created_at, received_at, token_id)
               VALUES (?, ?, 0, ?, ?, 'seg', ?, ?, ?)`, [PROJECT, TRANSCRIPT, bytes.length, key, NOW, NOW, tokenId]);
 
-  await publishDocuments(env as never,NOW,{ calls: Number.POSITIVE_INFINITY, deadline: Number.POSITIVE_INFINITY, clock: () => 0, completeFile: true });
+  await publishDocuments(env,NOW,{ calls: Number.POSITIVE_INFINITY, deadline: Number.POSITIVE_INFINITY, clock: () => 0, completeFile: true });
 }
 
 const count = (sqlite: Database, table: string): number => {
@@ -85,7 +85,7 @@ const count = (sqlite: Database, table: string): number => {
 describe('native plugin transcripts land one row per fact', () => {
   it('writes one prompt row under the id the member minted, not a derived one', async () => {
     const { sqlite, env, tokenId } = await rig();
-    await parseArm(sqlite, env as never, tokenId, 'opencode', TRANSCRIPT_TEXT);
+    await parseArm(sqlite, env, tokenId, 'opencode', TRANSCRIPT_TEXT);
 
     const prompts = sqlite.query(`SELECT prompt_id FROM session_prompts WHERE project_id = ?`).all(PROJECT) as { prompt_id: string }[];
     expect(prompts.map((p) => p.prompt_id)).toEqual([MINTED_PROMPT]);
@@ -99,7 +99,7 @@ describe('native plugin transcripts land one row per fact', () => {
    */
   it('writes one events row per fact and raises no projection conflict', async () => {
     const { sqlite, env, tokenId } = await rig();
-    await parseArm(sqlite, env as never, tokenId, 'opencode', TRANSCRIPT_TEXT);
+    await parseArm(sqlite, env, tokenId, 'opencode', TRANSCRIPT_TEXT);
 
     expect(count(sqlite, 'events')).toBe(0);
     expect(count(sqlite, 'prompt_batches')).toBe(1);
@@ -109,10 +109,10 @@ describe('native plugin transcripts land one row per fact', () => {
 
   it('re-parsing the same bytes changes nothing, so a resumed pass cannot double a turn', async () => {
     const { sqlite, env, tokenId } = await rig();
-    await parseArm(sqlite, env as never, tokenId, 'opencode', TRANSCRIPT_TEXT);
+    await parseArm(sqlite, env, tokenId, 'opencode', TRANSCRIPT_TEXT);
     const before = count(sqlite, 'events');
-    await rereadTranscripts((env as {db:import('@myco-server-worker/core/adapters.js').RelationalStore}).db,{projectId:PROJECT,sessionId:SESSION});
-    await publishDocuments(env as never,NOW,{ calls: Number.POSITIVE_INFINITY, deadline: Number.POSITIVE_INFINITY, clock: () => 0, completeFile: true });
+    await rereadTranscripts(env.db,{projectId:PROJECT,sessionId:SESSION});
+    await publishDocuments(env,NOW,{ calls: Number.POSITIVE_INFINITY, deadline: Number.POSITIVE_INFINITY, clock: () => 0, completeFile: true });
     expect(count(sqlite, 'events')).toBe(before);
     expect(count(sqlite, 'prompt_batches')).toBe(1);
   });

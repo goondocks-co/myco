@@ -171,6 +171,8 @@ export interface OwnerBindings {
   SESSION_SECRET?: string;
 }
 
+export type CaptureMask = (text: string) => string;
+
 /**
  * The key Deployment-held secrets are sealed under.
  *
@@ -185,6 +187,8 @@ export interface OwnerBindings {
  * interface exists to create.
  */
 export interface SecretWrappingKey {
+  /** Bind configured secrets to a text filter without exposing those values to the caller. */
+  captureMask(exact: readonly string[]): Promise<CaptureMask>;
   /** Raw key material for AES-256-GCM. Throws by name when the deployment has none configured. */
   material(): Promise<ArrayBuffer>;
   /**

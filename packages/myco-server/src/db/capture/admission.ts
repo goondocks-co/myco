@@ -63,6 +63,8 @@ export interface CaptureFacts {
 
 /** The raw event row as stored. */
 export interface RawEvent {
+  /** A body that failed pre-admission cannot be published if its authority changes before commit. */
+  prepared: boolean;
   kind: string; channel: string; payload: string; payloadFormat: 'inline' | 'blob'; envelopeHash: string; createdAt: number; receivedAt: number;
   producerAdapter: string; producerVersion: string; blobKey: string | null; payloadBytes: number; nonce: string; actor: string | null;
 }
@@ -147,7 +149,7 @@ const BY_KIND: ReadonlyMap<string, KindStatements> = new Map(KINDS.map((spec): [
   const raw = new Slots<Label>();
   const values = RAW_COLUMNS.map(column => INTEGER_COLUMNS.has(column) ? `CAST(${raw.at(RAW_LABELS[column])} AS INTEGER)` : raw.at(RAW_LABELS[column]));
   const rawSql = `INSERT INTO events (${RAW_COLUMNS.join(',')})
-      SELECT ${values.join(', ')} WHERE ${[...admissionSql(raw, spec), bodySql(raw)].map(condition => `(${condition})`).join(' AND ')}
+      SELECT ${values.join(', ')} WHERE ${[...admissionSql(raw, spec), bodySql(raw), raw.at('prepared') + '=1'].map(condition => `(${condition})`).join(' AND ')}
       ON CONFLICT(project_id,event_id) DO NOTHING`;
   const admitted = new Slots<Label>();
   const admittedSql = `SELECT 1 AS admitted WHERE ${admissionSql(admitted, spec).map(condition => `(${condition})`).join(' AND ')}
@@ -200,7 +202,7 @@ export function rawEventInsert(spec: KindSpec, facts: CaptureFacts, event: RawEv
   const { raw, slots } = { raw: statementsOf(spec).raw, slots: statementsOf(spec).slots.raw };
   return raw.bind(...slots.values({
     ...admissionValues(spec, facts),
-    kind: event.kind, channel: event.channel, payload: event.payload, payloadFormat: event.payloadFormat, envelopeHash: event.envelopeHash,
+    prepared: flag(event.prepared), kind: event.kind, channel: event.channel, payload: event.payload, payloadFormat: event.payloadFormat, envelopeHash: event.envelopeHash,
     createdAt: integer(event.createdAt), receivedAt: integer(event.receivedAt), producerAdapter: event.producerAdapter, producerVersion: event.producerVersion,
     blobKey: event.blobKey, payloadBytes: integer(event.payloadBytes), nonce: event.nonce, actor: event.actor,
     bodyMode: body === null ? 0 : body.reservation === null ? 1 : 2,

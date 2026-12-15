@@ -1,3 +1,4 @@
+import { SERVER_VALUE, MASKED_SERVER_VALUE } from '../helpers/secret-corpus.js';
 /**
  * A run's report through the container's route is held to the same rule as the
  * MCP tool: an action the run's task cannot close under is refused, naming the
@@ -25,11 +26,12 @@ async function runningRun() {
   await recordDispatch(f.db, { projectId: 'proj_1' }, { id: 'run_1', agentId: 'myco-agent', task: TASK, provider: null, model: null,
     runContext: JSON.stringify({ timeoutSeconds: 120 }), startedAt: now, dispatchedBy: holder.tokenId, dryRun: true });
   f.sqlite.run("UPDATE agent_runs SET status = 'running' WHERE id = 'run_1'");
+  f.env.SESSION_SECRET = SERVER_VALUE;
   const report = async (action: string) => {
-    const response = await worker.fetch(memberPost(holder.token, { runId: 'run_1', agentId: 'myco-agent', action, summary: 'done' }, '/runs/report'), f.env);
+    const response = await worker.fetch(memberPost(holder.token, { runId: 'run_1', agentId: 'myco-agent', action, summary: SERVER_VALUE, details: SERVER_VALUE, audit: { steps: ['checked'], reasoning: SERVER_VALUE } }, '/runs/report'), f.env);
     return await response.json() as Record<string, unknown>;
   };
-  const reports = () => f.sqlite.query("SELECT action FROM agent_reports WHERE run_id = 'run_1'").all();
+  const reports = () => f.sqlite.query("SELECT action,summary,details,json_extract(audit,'$.reasoning') AS reasoning FROM agent_reports WHERE run_id = 'run_1'").all();
   return { f, report, reports };
 }
 
@@ -51,7 +53,7 @@ describe('a report on the run route', () => {
     try {
       const [action] = acceptedActions(TASK)!;
       expect(await report(action!)).toMatchObject({ persisted: true, recorded: true });
-      expect(reports()).toEqual([{ action }]);
+      expect(reports()).toEqual([{ action, summary: MASKED_SERVER_VALUE, details: MASKED_SERVER_VALUE, reasoning: MASKED_SERVER_VALUE }]);
     } finally { f.sqlite.close(); }
   });
 });

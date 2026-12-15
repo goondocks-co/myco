@@ -99,6 +99,37 @@ const SURFACES = [
 ];
 
 describe('handler arguments', () => {
+  it('classifies every write input that can carry text in the shared tool schema', () => {
+    const references: Record<string, string[]> = {
+      myco_plans: ['id', 'session', 'session_id', 'plan_key', 'status', 'prompt_id', 'cursor'],
+      myco_spores: ['id', 'status', 'agent_id', 'origin', 'cursor', 'old_spore_id', 'new_spore_id', 'expect_status',
+        'source_spore_ids', 'session_id', 'prompt_id', 'provenance_kind'],
+      myco_outcomes: ['kind', 'session_id', 'cursor'],
+      myco_run: ['action', 'version'],
+      myco_run_curation: ['keep'],
+      myco_run_plans: ['plan_id', 'decision', 'superseded_by'],
+      myco_run_cards: ['turn_key', 'cursor', 'revision'],
+      myco_run_learning: ['turn_key', 'cursor', 'revision'],
+    };
+    // Each schema covers all its operations. Exclude only the inputs specific to a sibling.
+    const sporeBody = ['content', 'consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'provenance_ref'];
+    const siblings: Record<string, string[]> = {
+      'myco_spores.save': ['consolidated_content', 'reason'], 'myco_spores.consolidate': ['content', 'provenance_ref'],
+      'myco_spores.supersede': sporeBody, 'myco_spores.obsolete': sporeBody,
+      'myco_run.report': ['key', 'value'], 'myco_run.state_set': ['summary', 'details', 'audit'],
+    };
+    for (const { registry, definitions } of SURFACES) for (const { name, inputSchema } of definitions) {
+      const ids = new Set(['op', PROJECT_PIVOT, ...references[name] ?? []]);
+      const prose = Object.entries(inputSchema.properties).filter(([, p]) =>
+        !['number', 'integer', 'boolean'].includes(String(p.type))).map(([key]) => key).filter(key => !ids.has(key));
+      for (const [op, entry] of Object.entries(registry[name]!.ops)) {
+        if (!('handler' in entry) || entry.authorization.action === 'read') continue;
+        const other = siblings[name + '.' + op] ?? [];
+        expect({ name, op, fields: new Set(entry.textFields) }).toEqual({ name, op, fields: new Set(prose.filter(key => !other.includes(key))) });
+      }
+    }
+  });
+
   it('serves a handler for every defined tool, and no tool the definitions do not carry', () => {
     for (const { what, registry, definitions } of SURFACES) {
       expect({ what, tools: new Set(Object.keys(registry)) }).toEqual({ what, tools: new Set(definitions.map((d) => d.name)) });

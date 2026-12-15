@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './capture.js';
 import { TELEMETRY_RETENTION_MS } from '@myco-server-worker/core/telemetry-policy.js';
 import { seedCredential } from './d1.js';
 import { sqliteEnv, envelope, noOutboundFetch, uuid } from './fixtures.js';

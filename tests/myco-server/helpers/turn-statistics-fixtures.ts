@@ -1,14 +1,14 @@
 import type { BlobStore, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { ingestEvent } from './capture.js';
+import { publishDocuments } from './capture.js';
 import { PROMPT_ORIGINS } from '@myco-server-worker/ingest/kinds.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { documentTurnDetail } from '@myco-server-worker/content/session-turns.js';
 import { listCatalogTurns } from '@myco-server-worker/read/document-catalog.js';
 import { handleSessions } from '@myco-server-worker/mcp/tools/sessions.js';
 import { SessionDocument } from '@myco-server-worker/content/session-pages.js';
-import { captureDocumentTranscript } from './document-stores.js';
+import { captureTranscriptIn } from './document-stores.js';
 import { envelope, readFixtureRecords, recordingLimiter, uuid } from './fixtures.js';
 import { issueMemberToken } from './member-token.js';
 
@@ -64,14 +64,15 @@ async function publishAll(env: ServerEnv): Promise<void> {
 }
 
 /** Captures every fixture session into `projectId` through the member ingest and transcript writers and publishes it. */
-export async function publishTurnStatisticsFixtures(db: RelationalStore, blobs: BlobStore, projectId = 'project'): Promise<ServerEnv> {
+export async function publishTurnStatisticsFixtures(db: RelationalStore, blobs: BlobStore, projectId = 'project', wrappingKey?: ServerEnv['wrappingKey']): Promise<ServerEnv> {
   await ensureMember(db, 'member', CAPTURED, 'member');
   const issued = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, CAPTURED);
   const ctx = { projectId, machineId: 'machine', tokenId: issued.tokenId, bodyBytes: 1, now: CAPTURED };
   const env = storeEnv(db, blobs);
+  if (wrappingKey !== undefined) env.wrappingKey = wrappingKey;
   let event = 10_000, at = 0;
   const ingest = async (sessionId: string, [kind, payload, createdAt]: Event, at: number) => {
-    const result = await ingestEvent(db, ctx, envelope({ eventId: uuid(event++), sessionId, kind, payload, createdAt: createdAt ?? at }), { db, blobs });
+    const result = await ingestEvent(db, ctx, envelope({ eventId: uuid(event++), sessionId, kind, payload, createdAt: createdAt ?? at }), env);
     if (!result.persisted) throw new Error(`fixture capture refused: ${JSON.stringify(result)}`);
   };
   for (const sessionId of FIXTURE_SESSIONS) await ingest(sessionId, ['session.start', { agent: 'claude-code', startedAt: 900 }], 900);
@@ -80,7 +81,7 @@ export async function publishTurnStatisticsFixtures(db: RelationalStore, blobs: 
     for (const one of events) await ingest(sessionId, one, at += 100);
     await publishAll(env);
   }
-  await captureDocumentTranscript(db, blobs, 'transcript', `tx_${'7'.repeat(32)}`, TRANSCRIPT, CAPTURED, 0, 'claude-code', projectId);
+  await captureTranscriptIn(env, { projectId, session: 'transcript', transcript: `tx_${'7'.repeat(32)}`, text: TRANSCRIPT, now: CAPTURED, baseOffset: 0, agent: 'claude-code' });
   await publishAll(env);
   return env;
 }

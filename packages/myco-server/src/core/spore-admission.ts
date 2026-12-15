@@ -1,3 +1,4 @@
+import { captureMask, maskFields } from './capture-mask.js';
 import { admitAgentLine, agentLineNotation, agentLineTaskState } from './agent-line.js';
 import { OPTIONAL_TEXT_BOUNDS, MAX_SPORE_ID_CHARS, MAX_SPORE_TAG_CHARS, MAX_FILE_PATH_CHARS, PROVENANCE_REF_MAX, COMMIT_REF_MIN_CHARS, COMMIT_REF_MAX_CHARS } from './spore-input-contract.js';
 import { runRefusal } from './run-tool-contract.js';
@@ -159,7 +160,10 @@ function sporeMetadataError(input: SporeWriteInput): string | null {
 }
 
 export async function writeSpore(input: SporeWriteInput, ctx: SporeWriteContext): Promise<unknown> {
-  const result = await admittedSporeWrite(input, ctx);
+  const result = await admittedSporeWrite(maskFields(await captureMask(ctx.env), input, [
+    'content', 'consolidated_content', 'agent_line', 'context', 'tags', 'properties', 'file_path', 'reason',
+    'provenance_ref', 'type', 'observation_type', 'content_hash',
+  ]), ctx);
   if (ctx.principal.kind !== 'run' || result === null || typeof result !== 'object' || !('ok' in result) || result.ok !== false || !('error' in result)) return result;
   const { repairCall, ...refused } = result as SporeWriteFailure;
   const stale = result.error === 'stale';

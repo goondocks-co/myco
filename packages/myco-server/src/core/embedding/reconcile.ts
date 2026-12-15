@@ -19,7 +19,7 @@ import {
 /** The `model_key` of a passed-over source no model can read. */
 export const ANY_MODEL = '';
 import type { BlobStore, RelationalStore } from '../adapters.js';
-import { EMBEDDING_TEXT_CHARS, VECTOR_WRITE_TIMEOUT_MS, inputRefusal, type EmbeddingProvider } from './provider.js';
+import { VECTOR_WRITE_TIMEOUT_MS, inputRefusal, type EmbeddingProvider } from './provider.js';
 import { VECTOR_TYPES, vectorId, type VectorMetadata, type VectorStore, type VectorType } from './vectors.js';
 import type { embedding_EmbeddingSource as EmbeddingSource } from '../../read/catalog/embedding.js';
 import { reconcileHubness } from './hubness.js';
@@ -57,7 +57,7 @@ function decoded(decoder: TextDecoder, value?: Uint8Array): string {
 }
 
 /**
- * Blob-backed plans use a bounded text prefix for their embedding. Full text remains in the search index. A body that
+ * The provider masks the complete plan before bounding its embedding input. A body that
  * is not stored, or whose bytes are not text, is unreadable; a read that fails is an error like any other.
  */
 async function sourceText(blobs: BlobStore, source: EmbeddingSource & { object_key: string | null }): Promise<string> {
@@ -68,13 +68,13 @@ async function sourceText(blobs: BlobStore, source: EmbeddingSource & { object_k
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let text = source.text;
   try {
-    while (text.length < EMBEDDING_TEXT_CHARS) {
+    while (true) {
       const { done, value } = await reader.read();
       text += decoded(decoder, done ? undefined : value);
       if (done) break;
     }
   } finally { await reader.cancel(); reader.releaseLock(); }
-  return text.slice(0, EMBEDDING_TEXT_CHARS);
+  return text;
 }
 
 /** Current ranked search selects plan status in the vector store. Prompt recall and all-status history select by type. */

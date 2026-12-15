@@ -1,4 +1,5 @@
-import type { OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
+import { providerCaptureMask } from '../capture-mask.js';
+import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
 import type { DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import { EMBEDDING_CATALOGUE } from '@goondocks/myco-shared/settings-contract';
 import { storedEmbedding } from '../settings.js';
@@ -10,7 +11,7 @@ import { resolveEmbedding, type EmbeddingResolution, type EmbeddingSelection, ty
 /** What the platform contributes to embedding: its target, and the provider its own binding serves a model through, where it has one. */
 export interface EmbeddingPlatform {
   target: DeploymentTarget;
-  bindingProvider?: (selection: EmbeddingSelection) => EmbeddingProvider;
+  bindingProvider?: (selection: EmbeddingSelection, mask: CaptureMask) => EmbeddingProvider;
 }
 
 /** The provider an embedding choice resolves to, or why it cannot compute vectors on this Deployment now. */
@@ -32,7 +33,7 @@ export async function embeddingResolution(db: RelationalStore, wrappingKey: Secr
 }
 
 /** A provider reached over HTTP. A credential travels only to its provider's own fixed endpoint. */
-function httpEmbeddingProvider(selection: EmbeddingSelection & { url: string }, credential: string | null, outbound: OutboundFetch): EmbeddingProvider {
+function httpEmbeddingProvider(selection: EmbeddingSelection & { url: string }, credential: string | null, outbound: OutboundFetch, mask: CaptureMask): EmbeddingProvider {
   const ollama = EMBEDDING_CATALOGUE[selection.provider].api === 'ollama';
   const post = providerHttp(outbound, async (response, kind) => {
     if (kind === 'redirect') return new EmbeddingUnavailable(`embedding provider refused redirect (HTTP ${response.status})`, { kind, status: response.status });
@@ -46,7 +47,7 @@ function httpEmbeddingProvider(selection: EmbeddingSelection & { url: string }, 
       const signal = AbortSignal.timeout(EMBEDDING_TIMEOUT_MS);
       let response: Response;
       try {
-        response = await post({ url: selection.url, credential, signal, body: { model: selection.model, input: [embeddingText(text)] } });
+        response = await post({ url: selection.url, credential, signal, body: { model: selection.model, input: [embeddingText(text, mask)] } });
       } catch (error) {
         if (error instanceof EmbeddingUnavailable) throw error;
         if (signal.aborted) throw new EmbeddingUnavailable('embedding provider timed out', { kind: 'timeout' });
@@ -66,15 +67,17 @@ export async function embeddingProviderFor(
 ): Promise<EmbeddingProviderAnswer> {
   const { selection, reason } = await resolutionOf(db, wrappingKey, platform, stored);
   if (selection === null) return { provider: null, reason: reason ?? 'No embedding provider is chosen.' };
+  const mask = await providerCaptureMask({ db, wrappingKey });
+  if (mask === null) return { provider: null, reason: 'Myco can’t read a stored key. Re-enter or remove it under Provider keys.' };
   if (selection.url === null) {
-    const bound = platform.bindingProvider?.(selection);
+    const bound = platform.bindingProvider?.(selection, mask);
     return bound === undefined ? { provider: null, reason: 'Workers AI is not set up on this server.' } : { provider: bound, reason: null };
   }
   const credential = selection.credential === null ? null : await openProviderCredential(db, wrappingKey, selection.credential);
   if (selection.credential !== null && credential === null) {
     return { provider: null, reason: `No ${EMBEDDING_CATALOGUE[selection.provider].label} key is stored. Add one under Provider keys.` };
   }
-  return { provider: httpEmbeddingProvider({ ...selection, url: selection.url }, credential, outbound), reason: null };
+  return { provider: httpEmbeddingProvider({ ...selection, url: selection.url }, credential, outbound, mask), reason: null };
 }
 
 /** The provider the embedding policy selects on this Deployment, or null when semantic search is off. */
