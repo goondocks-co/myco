@@ -67,7 +67,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       canopy_map: served(handleCortexCanopyMap, 'processed', 'read', ['member']),
       prompt_preview: served(handleCortexPromptPreview, 'processed', 'read', ['member']),
       projects_activity: { handler: handleCortexProjectsActivity, authorization: { ...toolPolicy('directory', 'read', ['member']), resolver: 'deployment' } },
-      storage: { handler: storageToolOperation, authorization: { ...toolPolicy('settings', 'admin.read', ['member']), resolver: 'deployment' } },
+      storage: { handler: storageToolOperation, textFields: [], authorization: { ...toolPolicy('settings', 'admin.read', ['member']), resolver: 'deployment' } },
       ...notServed('myco_cortex'),
     },
   },
