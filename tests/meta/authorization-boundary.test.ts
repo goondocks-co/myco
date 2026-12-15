@@ -272,7 +272,10 @@ describe('authorization registry and bypass boundary', () => {
     expect(throughBarrel("export * from '../platform/bun/sqlite.js'")).toHaveLength(1);
     expect(throughBarrel("export const later = () => import('../platform/cloudflare/env.js')")).toContainEqual(expect.stringContaining('sessions.ts -> ../platform/cloudflare/env.js'));
     expect(throughBarrel("export const later = name => require(name)")).toHaveLength(1);
-    expect(throughBarrel("export let shared: RelationalStore")).toHaveLength(1);
+    for (const body of [
+      "import('../pipeline.js').then(m => m.createServer)", "import.meta.require('../platform/bun/sqlite.js')", 'import.meta.require(name)',
+      'export let shared', 'var held: any', 'const held: { db?: RelationalStore } = {}', 'const stores = new Map<string, RelationalStore>()',
+    ]) expect(throughBarrel(body), body).not.toEqual([]);
     expect(throughBarrel("import type { ServerEnv } from '../platform/cloudflare/env.js'; import './access.js'; export const id = x => x")).toEqual([]);
   });
 

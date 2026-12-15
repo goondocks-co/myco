@@ -68,13 +68,9 @@ const SIGNAL = /^SIG[A-Z0-9]{1,12}$/;
 const isCode = <T extends string>(codes: readonly T[], value: string): value is T => (codes as readonly string[]).includes(value);
 
 type Patterns = ReadonlyMap<string, ReadonlyArray<{ code: PatternedDiagnosticCode; pattern: RegExp }>>;
-let compiled: Patterns | null = null;
-
-/** Each harness's patterns, in the order its manifest declares them, compiled on first use. */
-function patterns(): Patterns {
-  compiled ??= new Map(RUNNER_HARNESSES.map((harness) => [harness.id, harness.diagnostics.map(({ code, pattern }) => ({ code: code as PatternedDiagnosticCode, pattern: new RegExp(pattern, 'i') }))]));
-  return compiled;
-}
+const patterns: Patterns = new Map(RUNNER_HARNESSES.map(harness => [
+  harness.id, harness.diagnostics.map(({ code, pattern }) => ({ code: code as PatternedDiagnosticCode, pattern: new RegExp(pattern, 'i') })),
+]));
 
 /**
  * Words that say a process crashed — a fault, a panic, an unhandled exception, memory gone — read before any
@@ -101,7 +97,7 @@ export function errorLines(words: string): string {
 
 /** The reason a harness's error lines are read as by its manifest's patterns; null where none matches or the harness is unknown. */
 export function patternedDiagnostic(harnessId: string | null, words: string): PatternedDiagnosticCode | null {
-  const declared = harnessId === null ? undefined : patterns().get(harnessId);
+  const declared = harnessId === null ? undefined : patterns.get(harnessId);
   if (declared === undefined) return null;
   const read = errorLines(words);
   return declared.find(({ pattern }) => pattern.test(read))?.code ?? null;

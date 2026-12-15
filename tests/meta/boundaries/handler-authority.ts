@@ -13,27 +13,56 @@ const restricted = new Map([
   ['mcp/run-surface.ts', ['RUN_TOOL_REGISTRY']],
 ]);
 
+const mutable = new Set(['telemetry.ts:telemetrySuppressed', 'db/runs/attributed-writes.ts:knowledgeSlot']);
+const storeType = /\b(?:RelationalStore|ServerEnv|BlobStore|D1Database|R2Bucket)\b/;
+const ambient = new Set(['globalThis', 'Bun', 'process', 'Deno', 'eval', 'Function', 'self', 'global']);
+
+// A weak key or function argument requires an injected store. Neither yields one.
+function holdsStore(node: ts.Node): boolean {
+  if (ts.isParameter(node)) return false;
+  if (ts.isIdentifier(node)) return storeType.test(node.text);
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && node.typeName.text === 'WeakMap')
+    return !!node.typeArguments?.[1] && holdsStore(node.typeArguments[1]);
+  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'WeakMap')
+    return !!node.typeArguments?.[1] && holdsStore(node.typeArguments[1]);
+  if (ts.isFunctionLike(node)) return !!node.type && holdsStore(node.type)
+    && !node.parameters.some(parameter => parameter.type && holdsStore(parameter.type));
+  return ts.forEachChild(node, child => holdsStore(child) || undefined) ?? false;
+}
+
+function sharedBinding(file: string, text: string): string | undefined {
+  if (!/\b(?:let|var)\b/.test(text) && !storeType.test(text)) return;
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  for (const statement of tree.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const variable of statement.declarationList.declarations) {
+      const name = variable.name.getText(tree);
+      if (!(statement.declarationList.flags & ts.NodeFlags.Const) && !mutable.has(`${path.relative(ROOT, file)}:${name}`))
+        return `mutable binding ${name}`;
+      if (storeType.test(variable.getText(tree)) && holdsStore(variable)) return `shared binding ${name}`;
+    }
+  }
+}
+
 export function authorityPaths(entries: string[], overrides: Record<string, string> = {}) {
   const failures = new Map<string, string>();
   const graph = closureOf(entries.map(name => path.resolve(ROOT, name)), {
     aliases: packageAliases(path.dirname(ROOT)),
     source(file, source) {
       const text = overrides[path.relative(ROOT, file)] ?? source;
-      if (/^(?:export )?(?:let|var) /m.test(text)) {
-        const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-        for (const statement of tree.statements) {
-          if (!ts.isVariableStatement(statement) || statement.declarationList.flags & ts.NodeFlags.Const) continue;
-          for (const variable of statement.declarationList.declarations) {
-            if (variable.type && /\b(?:RelationalStore|ServerEnv|BlobStore|D1Database|R2Bucket)\b/.test(variable.type.getText(tree)))
-              failures.set(moduleKey(file), 'shared binding');
-          }
-        }
-      }
-      if (/\b(globalThis|Bun|process|Deno|require|eval)\b/.test(text)) {
+      const binding = sharedBinding(file, text);
+      if (binding) failures.set(moduleKey(file), binding);
+      if (/\b(globalThis|Bun|process|Deno|require|eval|Function|self|global)\b/.test(text)) {
         const tree = ts.createSourceFile(file, codeOf(text, file), ts.ScriptTarget.Latest, true);
         function visit(node: ts.Node) {
+          if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) {
+            const access = node.parent;
+            if (ts.isPropertyAccessExpression(access) && access.name.text === 'require'
+              || ts.isElementAccessExpression(access) && (!ts.isStringLiteral(access.argumentExpression) || access.argumentExpression.text === 'require'))
+              failures.set(moduleKey(file), 'import.meta.require');
+          }
           if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
-            && (['globalThis', 'Bun', 'process', 'Deno', 'eval'].includes(node.text)
+            && (ambient.has(node.text)
               || node.text === 'require' && !ts.isCallExpression(node.parent))) failures.set(moduleKey(file), node.text);
           ts.forEachChild(node, visit);
         }
