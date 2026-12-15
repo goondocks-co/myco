@@ -111,14 +111,22 @@ describe('handler arguments', () => {
       myco_run_cards: ['turn_key', 'cursor', 'revision'],
       myco_run_learning: ['turn_key', 'cursor', 'revision'],
     };
+    // Each schema covers all its operations. Exclude only the inputs specific to a sibling.
+    const sporeBody = ['content', 'consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'provenance_ref'];
+    const siblings: Record<string, string[]> = {
+      'myco_spores.save': ['consolidated_content', 'reason'], 'myco_spores.consolidate': ['content', 'provenance_ref'],
+      'myco_spores.supersede': sporeBody, 'myco_spores.obsolete': sporeBody,
+      'myco_run.report': ['key', 'value'], 'myco_run.state_set': ['summary', 'details', 'audit'],
+    };
     for (const { registry, definitions } of SURFACES) for (const { name, inputSchema } of definitions) {
-      const writes = Object.values(registry[name]!.ops).filter(entry => 'handler' in entry && entry.authorization.action !== 'read');
-      if (!writes.length) continue;
-      const fields = new Set(writes.flatMap(entry => 'textFields' in entry ? entry.textFields ?? [] : []));
       const ids = new Set(['op', PROJECT_PIVOT, ...references[name] ?? []]);
       const prose = Object.entries(inputSchema.properties).filter(([, p]) =>
         !['number', 'integer', 'boolean'].includes(String(p.type))).map(([key]) => key).filter(key => !ids.has(key));
-      expect({ name, fields }).toEqual({ name, fields: new Set(prose) });
+      for (const [op, entry] of Object.entries(registry[name]!.ops)) {
+        if (!('handler' in entry) || entry.authorization.action === 'read') continue;
+        const other = siblings[name + '.' + op] ?? [];
+        expect({ name, op, fields: new Set(entry.textFields) }).toEqual({ name, op, fields: new Set(prose.filter(key => !other.includes(key))) });
+      }
     }
   });
 
