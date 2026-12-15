@@ -3,10 +3,9 @@ import { SPORE_ERASE_KEPT_WORDS } from '@goondocks/myco-shared/spore-erase-words
 import type { SporeEraseAnswer } from '@goondocks/myco-shared/spore-erase-contract';
 import type { Refusal } from '@goondocks/myco-shared/contract';
 import { sporeEraseKept, type SporeEraseKept, type SporeEraseRefusal } from '@goondocks/myco-shared/vocabulary';
-import type { RelationalStore, ServerEnv } from './adapters.js';
-import { memberWriteStore, MemberWriteRefused } from '../auth/member-write-store.js';
-import { listSupersedingSporeIds } from '../db/spores/edges.js';
-import { eraseSpore, type EraseOutcome } from '../db/spores/erase.js';
+import type { ServerEnv } from './adapters.js';
+import { writeSpore, type SporeEraseResult } from './spore-admission.js';
+import { listRecordedSuccessorIds } from '../db/spores/edges.js';
 import { getSpore } from '../db/spores/records.js';
 import { sessions_projectHoldsSession as projectHoldsSession } from '../read/catalog/sessions.js';
 
@@ -22,39 +21,23 @@ export function sporeEraseTarget(id: unknown, revision: unknown): { id: string; 
   return { id, revision };
 }
 
-/** The records that can still hold the text: those the server can name, then the ones it cannot list by spore. */
+/** Every kind of record that can still hold the text, with the ones the server can name. */
 async function notErased({ env, projectId, id }: SporeEraseRequest): Promise<SporeEraseAnswer['not_erased']> {
   const scope = { projectId };
-  const [successors, spore] = await Promise.all([listSupersedingSporeIds(env.db, scope, id), getSpore(env.db, scope, id)]);
+  const [successors, spore] = await Promise.all([listRecordedSuccessorIds(env.db, scope, id), getSpore(env.db, scope, id)]);
   const session = spore?.sessionId ?? null;
-  const held: Record<SporeEraseKept, string[] | null> = {
-    merged_spores: successors.length === 0 ? null : successors,
-    source_session: session !== null && await projectHoldsSession(env.db, scope, session) ? [session] : null,
-    run_records: [],
-    backups: [],
+  const named: Partial<Record<SporeEraseKept, string[]>> = {
+    merged_spores: successors.ids,
+    source_session: session !== null && await projectHoldsSession(env.db, scope, session) ? [session] : [],
   };
-  return sporeEraseKept.values.flatMap(what => {
-    const ids = held[what];
-    return ids === null ? [] : [{ what, ids, next: SPORE_ERASE_KEPT_WORDS[what] }];
-  });
-}
-
-/** The erase write, made under the administrator's authority as the store holds it when the write lands. */
-export async function eraseSporeWords(db: RelationalStore, request: { projectId: string; memberId: string; id: string; revision: number; now: number }): Promise<EraseOutcome | 'not_admin'> {
-  const { projectId, memberId, id, revision, now } = request;
-  try {
-    return await eraseSpore(memberWriteStore(db, memberId, 'admin'), { projectId }, { id, revision, actor: memberId, now });
-  } catch (error) {
-    if (error instanceof MemberWriteRefused) return 'not_admin';
-    throw error;
-  }
+  return sporeEraseKept.values.map(what => ({ what, ids: named[what] ?? [], more: what === 'merged_spores' && successors.more, next: SPORE_ERASE_KEPT_WORDS[what] }));
 }
 
 /** Erase one spore for an administrator; a second erase answers the first and changes nothing. */
 export async function answerSporeErase(request: SporeEraseRequest): Promise<SporeEraseAnswer | Refusal<SporeEraseRefusal>> {
   const { env, projectId, memberId, now, id } = request;
   if (memberId === null) return eraseRefused('not_admin', 'Only the owner or an administrator can erase a spore. Nothing was erased.');
-  const outcome = await eraseSporeWords(env.db, { projectId, memberId, id, revision: request.revision, now });
+  const outcome = await writeSpore({ op: 'erase', id, expect_revision: request.revision }, { env, projectId, now, principal: { kind: 'member', memberId, machineId: null } }) as SporeEraseResult;
   if (outcome === 'not_admin') return eraseRefused('not_admin', 'Only the owner or an administrator can erase a spore. Nothing was erased.');
   if (outcome === null) return eraseRefused('spore_not_found', 'This Project holds no spore with that id. Nothing was erased.');
   if ('stale' in outcome) return eraseRefused('spore_changed',

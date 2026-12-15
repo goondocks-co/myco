@@ -5,6 +5,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, write, type BindValue, type Bound } from '../index.js';
 import { bundleHeld } from '../storage/blob-held.js';
+import { heldAgreesSql } from './erased-text.js';
 import { restoredTableStatements } from './restored-columns.js';
 
 const COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -21,7 +22,7 @@ export async function heldByKeyCount(db: RelationalStore, table: string, keys: r
   const statement = counts(table, `${keys.join(',')}|${extra.join(',')}`, name => read<BindValue[], { n: number }>({ name, sql:
     `SELECT COUNT(*) AS n FROM json_each(?) j WHERE EXISTS (SELECT 1 FROM ${table} t
       WHERE ${keys.map((key) => `t.${key} = json_extract(j.value, '$.${key}')`).join(' AND ')}
-        ${extra.map((column) => `AND t.${column} IS json_extract(j.value, '$.${column}')`).join(' ')})` }));
+        ${extra.map((column) => `AND ${heldAgreesSql(table, 't', column, `json_extract(j.value, '$.${column}')`)}`).join(' ')})` }));
   const columns = [...keys, ...extra];
   const held = await first(db, statement.bind(JSON.stringify(rows.map((row) => Object.fromEntries(columns.map((column) => [column, row[column] ?? null]))))));
   return held?.n ?? 0;

@@ -12,8 +12,8 @@ const answer = z.strictObject({
   erased_by: z.nullable(z.string()),
   /** True when it was erased before this call, which then changed nothing. */
   already: z.boolean(),
-  /** What this did not reach, how to remove it there, and the records it names where the server knows them. */
-  not_erased: z.array(z.strictObject({ what: z.enum(sporeEraseKept.values), ids: z.array(z.string()), next: z.string() })),
+  /** What this did not reach, how to remove it there, the records the server can name, and whether there are more of them than it names. */
+  not_erased: z.array(z.strictObject({ what: z.enum(sporeEraseKept.values), ids: z.array(z.string()), more: z.boolean(), next: z.string() })),
 });
 
 const statuses: Record<SporeEraseRefusal, number> = { spore_not_found: 404, spore_changed: 409, not_admin: 403, id_required: 400, revision_required: 400 };

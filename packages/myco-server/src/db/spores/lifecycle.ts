@@ -43,12 +43,12 @@ const RESOLUTION_REFUSED = refusalCode('spore_resolution_refused');
 const CONSOLIDATION_SOURCES_CHANGED = refusalCode('spore_consolidation_sources_changed');
 
 type ResolveSlots = [project: string, event: string, spore: string, expected: string, activeToo: number, revision: number | null, grant: string | null,
-  successor: string | null, successorActive: number, status: string];
+  successor: string | null, successorActive: number];
 
 const SOURCE_AS_EXPECTED = `(status=?4 OR (?5=1 AND status='active')) AND (?6 IS NULL OR revision=?6)`;
 const EVENT_HELD = `EXISTS (SELECT 1 FROM resolution_events WHERE project_id=?1 AND id=?2)`;
-/** An erased spore has no words to return to the active set. */
-const SOURCE_ERASED = `(?10='active' AND EXISTS (SELECT 1 FROM source WHERE erased_at IS NOT NULL))`;
+/** An erased spore takes no further resolution, whatever status it names: each would record new text about it. */
+const SOURCE_ERASED = `EXISTS (SELECT 1 FROM source WHERE erased_at IS NOT NULL)`;
 const SUCCESSOR_BAD = `(?9=1 AND ?8 IS NOT NULL AND (?8=?3 OR NOT EXISTS (SELECT 1 FROM target WHERE status='active')))`;
 
 const resolveAdmitted = assertion<ResolveSlots>({
@@ -65,11 +65,12 @@ const resolveAdmitted = assertion<ResolveSlots>({
     ELSE 'stale:'||(SELECT status FROM source)||':'||(SELECT revision FROM source) END`,
 });
 
+/** An event that names an erased successor, which only imported history can, keeps no reason: its words could be the erased spore's. */
 const insertEvent = write<[project: string, id: string, agent: string, spore: string, action: string, successor: string | null, reason: string | null, session: string | null,
   author: string | null, provenanceKind: string | null, provenanceRef: string | null, at: number]>({
   name: 'sporeLifecycle.insertEvent',
   sql: `INSERT INTO resolution_events (project_id,id,agent_id,spore_id,action,new_spore_id,reason,session_id,author,provenance_kind,provenance_ref,created_at)
-    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)`,
+    VALUES (?1,?2,?3,?4,?5,?6,CASE WHEN EXISTS (SELECT 1 FROM spores WHERE project_id=?1 AND id=?6 AND erased_at IS NOT NULL) THEN NULL ELSE ?7 END,?8,?9,?10,?11,?12)`,
 });
 
 const moveSource = write<[status: string, at: number, project: string, id: string], { id: string }>({
@@ -111,7 +112,7 @@ export async function resolveSpore(db: RelationalStore, scope: ReadScope, reques
     await commitNamed(db, {
       imported: imported ? [importAdmittedAssertion()] : [],
       admitted: resolveAdmitted.bind(scope.projectId, event.id, event.sporeId, expected, imported ? 1 : 0, expect.revision ?? null, grantOf(authority),
-        event.newSporeId, imported ? 0 : 1, status),
+        event.newSporeId, imported ? 0 : 1),
       event: insertEvent.bind(scope.projectId, event.id, event.agentId, event.sporeId, event.action, event.newSporeId, event.reason, event.sessionId,
         event.author, event.provenance?.kind ?? null, event.provenance?.ref ?? null, event.createdAt),
       history: !imported && expected==='active' && event.newSporeId!==null && (event.action==='consolidate'||event.action==='supersede')

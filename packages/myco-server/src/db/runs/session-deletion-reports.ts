@@ -5,6 +5,8 @@ import type { DeletionPhase, RecordedCandidate } from '../sessions/deletion-phas
 import { referenceMatch, runInstructionSessionSql, runTargetDeletedSql, SESSION_REDACTIONS } from '../sessions/deletion-references.js';
 
 const reportsErased = "summary='',details=NULL,audit=NULL";
+/** The columns an erase clears of a report, and whether row `alias` has been cleared. */
+export const REPORT_TEXT = { columns: ['summary', 'details', 'audit'], erased: (alias: string) => `(${alias}.summary='' AND ${alias}.details IS NULL AND ${alias}.audit IS NULL)` };
 const bodies = "'report_details','report_audit'";
 const hasInline = (alias = '') => `(${alias}summary<>'' OR ${alias}details IS NOT NULL OR ${alias}audit IS NOT NULL)`;
 const REPORT_TEXT_INDEX = 'idx_agent_reports_session_content';
@@ -24,6 +26,19 @@ const removeBodies = write<[keys: string]>({
 const redactReports = write<[keys: string], { removed: number }>({
   name: 'deletion.eraseReportText', sql: `UPDATE agent_reports SET ${reportsErased} WHERE id IN (${reportKeys}) RETURNING 0 AS removed`,
 });
+
+/**
+ * The SQL that erases the reports of the runs `runs` selects as `(project_id,run_id)`: a moved text's blob becomes a release
+ * candidate before its reference goes, and the text still held in the row is cleared. `inputs` is a leading `WITH` clause.
+ */
+export function runReportErasureSql(inputs: string, runs: string, now: string, cutoff: string): { candidates: string; bodies: string; reports: string } {
+  const moved = `body_kind IN (${bodies}) AND (project_id,run_id) IN (${runs})`;
+  return {
+    candidates: `${inputs} ${holderReleaseCandidatesSql(`(SELECT DISTINCT project_id,key FROM run_bodies WHERE ${moved}) held JOIN blobs b USING(project_id,key)`, now, cutoff)}`,
+    bodies: `${inputs} DELETE FROM run_bodies WHERE ${moved}`,
+    reports: `${inputs} UPDATE agent_reports SET ${reportsErased} WHERE (project_id,run_id) IN (${runs}) AND ${hasInline()}`,
+  };
+}
 
 export function dedicatedRunReportsPhase(): DeletionPhase {
   const references = SESSION_REDACTIONS.get('agent_runs')!;

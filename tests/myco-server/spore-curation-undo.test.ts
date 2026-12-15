@@ -8,7 +8,11 @@ import { answerSporeErase } from '@myco-server-worker/core/spore-erase.js';
 import { readCurationCoverage } from '@myco-server-worker/db/spores/curation-answer.js';
 import { latestSporeResolution } from '@myco-server-worker/db/spores/resolutions.js';
 import { listSupersedingSporeIds,listSupersededSporeIds } from '@myco-server-worker/db/spores/edges.js';
-import { endLeasedRun } from '@myco-server-worker/core/harness.js';
+import { backupArtifact,createBackup } from '@myco-server-worker/core/backup.js';
+import { restoreArtifact } from './helpers/restore-artifact.js';
+import { offeredHarness } from './helpers/offered-harness.js';
+import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
+import { claimNextRun,dispatchTask,endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { searchDeployment } from './helpers/search-fixture.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_CURATION_UNDO } from '@myco-server-worker/db/schema-vNEXT-curation-undo.js';
@@ -305,27 +309,65 @@ test('a curation whose output a later curation retired is undone only after that
   }finally{f.sqlite.close();}
 });
 
-test('erasing a curated spore clears its words from the curation’s records, and its curation can no longer be undone',async()=>{
+/** A merge, a retirement and a kept note under one reason that quotes the kept note, with everything stored about it readable as one text. */
+async function decided(){
+  const f=await fixture();await f.enable();
+  for(const [i,id] of ['decision-a','decision-b','gotcha-d','gotcha-k'].entries())await f.add(id,[1,0],10+i,'heliotrope '+id);
+  await f.discover();const claim=await f.poll();if(!claim.claimed)throw new Error('not claimed');
+  const applied=await f.call(claim.run.runToken,'myco_run_curation',{...keepAnswer(['gotcha-k']),reason:'Only gotcha-k says saffron.',notes:[note(['decision-a','decision-b'],'The marigold guidance.')],
+    retire:[{id:'gotcha-d',reason:'Saffron covers the primrose rule.',made_unnecessary_by:'new:0'}]}) as {notes:{id:string}[]};
+  f.sqlite.run(`INSERT INTO agent_reports(project_id,run_id,agent_id,action,summary,details,created_at)
+    SELECT project_id,id,agent_id,'curate','Kept the saffron note.','{"why":"saffron"}',? FROM agent_runs WHERE id=?`,[f.now,claim.run.id]);
+  const backup=async()=>(await backupArtifact(f.db,f.bucket,(await createBackup(f.db,f.bucket,{producer:'test',now:f.now+20})).id))!.text;
+  const erase=async(id:string)=>answerSporeErase({env:f.env,projectId:'proj_1',id,revision:(await getSpore(f.db,scope,id))!.revision,memberId:'mem_machine_1',now:f.now+3});
+  return {f,unit:claim.run.id,merged:applied.notes[0]!.id,backup,erase};
+}
+/** An artifact's rows without the instructions a run was already given, which keep their text until the run's own retention. */
+const kept=(artifact:string)=>artifact.split('\n').filter(line=>!line.startsWith('{"t":"agent_runs"')).join('\n');
+const events=(f:Awaited<ReturnType<typeof fixture>>)=>f.sqlite.query('SELECT id,spore_id,new_spore_id,action,author,created_at FROM resolution_events ORDER BY id').all();
+
+test('erasing a note a curation only kept clears every text of that decision, keeps who did what and when, and ends its undo',async()=>{
+  const {f,unit,backup,erase}=await decided();
+  try{
+    const before=await backup(),recorded=events(f);
+    for(const word of ['saffron','Saffron','primrose'])expect(before).toContain(word);
+    expect(await erase('gotcha-k')).toMatchObject({spore:'gotcha-k',status:'obsolete'});
+    const after=kept(await backup());
+    for(const word of ['saffron','Saffron','primrose','heliotrope gotcha-k'])expect(after).not.toContain(word);
+    for(const word of ['heliotrope decision-a','heliotrope gotcha-d','The marigold guidance.'])expect(after).toContain(word);
+    expect(events(f)).toEqual(expect.arrayContaining(recorded as object[]));
+    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:unit,actor:'mem_worker',now:f.now+10}))
+      .toMatchObject({ok:false,refusal:{code:'note_erased',message:expect.stringContaining('can no longer be undone')}});
+    expect((await getSpore(f.db,scope,'decision-a'))!.status).toBe('consolidated');
+  }finally{f.sqlite.close();}
+});
+
+test('a restore that lands a decision after one of its notes was erased stores none of its text',async()=>{
+  const {f,unit,backup,erase}=await decided();
+  try{
+    const text=await backup(),recorded=events(f);
+    await erase('gotcha-k');
+    f.sqlite.run('PRAGMA foreign_keys=OFF');for(const table of ['spore_curation_unit_members','spore_curation_units','spore_curation_answers','spore_curation_work','resolution_events','agent_reports'])f.sqlite.run(`DELETE FROM ${table}`);
+    f.sqlite.run('PRAGMA foreign_keys=ON');
+    const restore=()=>restoreArtifact(f.db,{authorization:{kind:'recovery'},text,blobs:f.bucket,now:f.now+30});
+    expect((await restore()).tables.agent_reports).toMatchObject({inserted:1});
+    expect((await restore()).tables.agent_reports).toEqual({rows:1,inserted:0});
+    expect(events(f)).toEqual(recorded);
+    const after=kept(await backup());
+    for(const word of ['saffron','Saffron','primrose','heliotrope gotcha-k'])expect(after).not.toContain(word);
+    expect((await sporeCurationUndo(f.db,scope,'decision-a'))!).toMatchObject({unit:{id:unit},blocker:{code:'note_erased'}});
+  }finally{f.sqlite.close();}
+});
+
+test.each(['assignment','requested preview'])('an %s prepared before one of its notes was erased is not handed out with that note',async kind=>{
   const f=await fixture();
   try{
-    await f.enable();
-    const ids=['decision-a','decision-b','gotcha-d'];
-    for(const [i,id] of ids.entries())await f.add(id,[1,0],10+i,'heliotrope '+id);
-    await f.discover();const claim=await f.poll();if(!claim.claimed)throw new Error('not claimed');
-    const applied=await f.call(claim.run.runToken,'myco_run_curation',{...keepAnswer([]),notes:[note(['decision-a','decision-b'],'The marigold guidance.')],
-      retire:[{id:'gotcha-d',reason:'The primrose rule covers it.',made_unnecessary_by:'new:0'}]}) as {notes:{id:string}[]};
-    const merged=applied.notes[0]!.id;
-    const held=()=>JSON.stringify([f.sqlite.query('SELECT * FROM spore_curation_answers').all(),f.sqlite.query('SELECT * FROM spore_curation_unit_members').all(),
-      f.sqlite.query('SELECT * FROM resolution_events').all(),f.sqlite.query('SELECT * FROM spores').all()]);
-    const erase=async(id:string)=>answerSporeErase({env:f.env,projectId:'proj_1',id,revision:(await getSpore(f.db,scope,id))!.revision,memberId:'mem_machine_1',now:f.now+3});
-    expect(held()).toContain('marigold');expect(held()).toContain('primrose');
-    expect(await erase(merged)).toMatchObject({spore:merged,status:'obsolete'});
-    expect(held()).not.toContain('marigold');
-    expect((await sporeCurationUndo(f.db,scope,merged))!.blocker).toBeNull();
-    expect(await erase('gotcha-d')).toMatchObject({status:'obsolete'});expect(await erase('decision-a')).toMatchObject({status:'consolidated'});
-    expect(held()).not.toContain('primrose');expect(held()).not.toContain('heliotrope decision-a');expect(held()).toContain('heliotrope decision-b');
-    const before=held();
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:claim.run.id,actor:'mem_worker',now:f.now+10})).toMatchObject({ok:false,refusal:{code:'note_erased'}});
-    expect(held()).toBe(before);
+    await f.enable();for(const id of ['one','two','three'])await f.add(id,[1,0],f.now,'heliotrope '+id);await f.discover();
+    if(kind==='requested preview')await dispatchTask(f.env,'curate-spores','proj_1',{serverUrl:'https://fixture.test',actor:'mem_worker',options:{dryRun:true}},f.now);
+    const raced=changingAtStatement(f.db,'curation.claimedMembersCurrent',()=>answerSporeErase({env:f.env,projectId:'proj_1',id:'one',revision:0,memberId:'mem_machine_1',now:f.now}));
+    const claim=await claimNextRun({...f.env,db:raced.store},{principal:f.principal,harnesses:[offeredHarness('claude-code')],capabilities:WORKER_CAPABILITIES,now:f.now});
+    expect(raced.landed()).toBe(true);
+    expect(JSON.stringify(claim)).not.toContain('heliotrope one');
+    expect(JSON.stringify(f.sqlite.query('SELECT * FROM agent_runs').all())).not.toContain('heliotrope one');
   }finally{f.sqlite.close();}
 });

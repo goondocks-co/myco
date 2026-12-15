@@ -5,6 +5,7 @@
  */
 import type { RelationalStore } from '../../core/adapters.js';
 import { commit, constraintRefused, first, read, write, type BindValue, type Bound } from '../index.js';
+import { heldAgreesSql } from './erased-text.js';
 import { restoredTableStatements } from './restored-columns.js';
 import type { RestoreOwner } from './restore-inserts.js';
 
@@ -37,7 +38,7 @@ export async function claimRestoreTable(db: RelationalStore, table: string, hash
 function rowsMatchSql(table: string, columns: readonly string[], keys: readonly string[]): string {
   if (![...columns, ...keys].every(column => COLUMN.test(column)) || keys.length === 0) throw new Error(`restored ${table} rows name a column outside the store grammar`);
   const mismatch = columns.map((column) =>
-    `(json_type(expected.value, '$.${column}') IS NOT NULL AND held.${column} IS NOT json_extract(expected.value, '$.${column}'))`);
+    `(json_type(expected.value, '$.${column}') IS NOT NULL AND NOT ${heldAgreesSql(table, 'held', column, `json_extract(expected.value, '$.${column}')`)})`);
   return `NOT EXISTS (SELECT 1 FROM json_each(?) AS expected
     LEFT JOIN ${table} AS held ON ${keys.map(key => `held.${key} = json_extract(expected.value, '$.${key}')`).join(' AND ')}
     WHERE held.${keys[0]} IS NULL OR ${mismatch.join(' OR ')})`;

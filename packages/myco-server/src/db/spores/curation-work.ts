@@ -1,6 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { curationChangeSql } from '../curation-changes.js';
-import { commitNamed, first, read, write, type Bound } from '../index.js';
+import { CLAIM_SELECTION_REFUSED } from '../runs/claim-refusals.js';
+import { assertion, commitNamed, first, read, write, type Bound } from '../index.js';
 
 /** One curation assignment: the row a run holds, and the commit that settles it. */
 export interface CurationMember { id: string; revision: number }
@@ -9,6 +10,18 @@ export interface CurationWork {
   failures: number; run_id: string | null; decision: string | null; write_refusal: string | null;
 }
 export type CurationSeedMember = CurationMember & { closeness: number };
+
+/** An assignment's members in slot `members` beside what the Project holds of each now. */
+export const heldMembersSql = (project: string, members: string): string => `SELECT json_extract(j.value,'$.id') AS id,json_extract(j.value,'$.revision') AS expected,s.status,s.revision
+    FROM json_each(${members}) j LEFT JOIN spores s ON s.project_id=${project} AND s.id=json_extract(j.value,'$.id')`;
+/** A held member that is gone, retired or changed since it was assigned. */
+export const MEMBER_MOVED = "(status IS NULL OR status<>'active' OR revision<>expected)";
+
+/** A claim hands out its members' words only while every one of them is still as it was read. */
+export const claimedMembersCurrent = assertion<[project: string, members: string]>({
+  name: 'curation.claimedMembersCurrent', refusal: CLAIM_SELECTION_REFUSED,
+  with: `WITH held AS (${heldMembersSql('?1', '?2')})`, when: `NOT EXISTS (SELECT 1 FROM held WHERE ${MEMBER_MOVED})`,
+});
 
 const workRow = read<[project: string, key: string], CurationWork>({ name: 'curation.work', sql: 'SELECT * FROM spore_curation_work WHERE project_id=?1 AND cluster_key=?2' });
 export const readCurationWork = (db: RelationalStore, project: string, key: string): Promise<CurationWork | null> => first(db, workRow.bind(project, key));

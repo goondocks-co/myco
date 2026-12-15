@@ -35,7 +35,7 @@ import { RunWriteExpired } from '../core/run-write-store.js';
 import { isServedTool, NO_OP, PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.js';
 import { emit } from '../telemetry.js';
 import { principalFields, recordRunToolCall, refusalOf, type ToolContext, type ProtocolContext } from './context.js';
-import { TOOL_DEFINITIONS, definitionOf, type ToolDefinition } from './definitions.js';
+import { TOOL_DEFINITIONS, definitionOf, offeringOps, type ToolDefinition } from './definitions.js';
 import { externalDefinitions, isExternalCall } from './external.js';
 import { entryFor, opOf, type RegistryEntry } from './registry.js';
 import { isRunCall, runDefinitions, RUN_TOOL_REGISTRY } from './run-surface.js';
@@ -222,7 +222,7 @@ function filterDefinitions(surface: Surface, allowed: (name: string, op: string)
     const permitted = ops.filter((op) => allowed(definition.name, op));
     if (permitted.length === 0) return [];
     if (permitted.length === ops.length) return [definition];
-    return [{ ...definition, inputSchema: { ...definition.inputSchema, properties: { ...definition.inputSchema.properties, op: { ...property, enum: permitted } } } }];
+    return [offeringOps(definition, permitted)];
   });
 }
 

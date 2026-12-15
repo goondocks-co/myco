@@ -70,6 +70,17 @@ export const listSupersedingSporeIds = (db: RelationalStore, scope: ReadScope, s
 export const listSupersededSporeIds = (db: RelationalStore, scope: ReadScope, sporeId: string, limit = 10): Promise<string[]> =>
   lineage(db, scope, sporeId, limit, predecessors, eventPredecessors);
 
+const recordedSuccessors = read<[project: string, source: string, limit: number], { id: string }>({
+  name: 'sporeEdges.recordedSuccessors',
+  sql: `SELECT new_spore_id AS id FROM resolution_events INDEXED BY idx_resolution_events_spore WHERE project_id=?1 AND spore_id=?2 AND action IN ('supersede','consolidate') AND new_spore_id IS NOT NULL
+    GROUP BY new_spore_id ORDER BY MAX(created_at) DESC,MAX(id) DESC LIMIT ?3`,
+});
+/** Every spore ever written from this one or recorded as replacing it, undone ones included, newest first, and whether there are more than the bound. */
+export async function listRecordedSuccessorIds(db: RelationalStore, scope: ReadScope, sporeId: string, limit = SPORE_SUCCESSOR_LIMIT): Promise<{ ids: string[]; more: boolean }> {
+  const found = await rows(db, recordedSuccessors.bind(scope.projectId, sporeId, limit + 1));
+  return { ids: found.slice(0, limit).map(row => row.id), more: found.length > limit };
+}
+
 type ManySlots = [project: string, sources: string, limit: number];
 /** Each named spore's successors from the edges, newest first: per spore its own distinct successors, never its events. */
 const successorsOfMany = read<ManySlots, { source: string; ids: string }>({

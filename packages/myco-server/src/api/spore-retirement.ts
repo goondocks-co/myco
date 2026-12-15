@@ -16,17 +16,15 @@ import { sporeArticle } from './intelligence.js';
 const SPORE_CHANGED = 'spore_changed';
 /** The spore was replaced or merged, so it reads its replacement and has nothing to restore. */
 const SPORE_REPLACED = 'spore_replaced';
-/** The spore was erased, so it has no words to restore. */
-const ERASED = 'spore_erased';
 const REPLACED_STATUSES: ReadonlySet<string> = new Set(['superseded', 'consolidated']);
 
 const CHANGED_MESSAGE = 'This spore changed after the page showed it, and nothing was changed. Reload the page and try again.';
 const REPLACED_MESSAGE = 'This spore was replaced, so it cannot be restored, and nothing was changed. Read what replaced it instead.';
-const ERASED_MESSAGE = 'This spore was erased, so it cannot be restored, and nothing was changed.';
+const ERASED_MESSAGE = 'This spore was erased, so it cannot be retired or restored, and nothing was changed.';
 const REVISION_REQUIRED = 'revision is required: send the revision of the spore the page showed.';
 const REASON_REQUIRED = 'A reason is required to retire a spore, and nothing was changed. Say why it no longer holds.';
 
-type Outcome = Record<string, unknown> & { ok?: false; error?: unknown; status?: unknown; revision?: unknown };
+type Outcome = Record<string, unknown> & { ok?: false; error?: unknown; code?: unknown; status?: unknown; revision?: unknown };
 
 interface ChangeRequest { scope: ReadScope; sporeId: string; body: Record<string, unknown>; revision: number }
 
@@ -47,7 +45,7 @@ async function requestOf(env: ServerEnv, ctx: OwnerContext): Promise<ChangeReque
 async function answer(env: ServerEnv, scope: ReadScope, sporeId: string, outcome: Outcome, change: 'retire' | 'restore'): Promise<Response> {
   if (outcome.ok === false) {
     if (outcome.error === 'spore_id not found') return notFound();
-    if (outcome.error === SPORE_ERASED) return Response.json({ error: ERASED, message: ERASED_MESSAGE }, { status: 409 });
+    if (outcome.code === SPORE_ERASED) return Response.json({ error: SPORE_ERASED, message: ERASED_MESSAGE }, { status: 409 });
     if (outcome.error !== 'stale') return badRequest(String(outcome.reason ?? outcome.error));
     const replaced = change === 'restore' && typeof outcome.status === 'string' && REPLACED_STATUSES.has(outcome.status);
     return Response.json({ error: replaced ? SPORE_REPLACED : SPORE_CHANGED, message: replaced ? REPLACED_MESSAGE : CHANGED_MESSAGE,

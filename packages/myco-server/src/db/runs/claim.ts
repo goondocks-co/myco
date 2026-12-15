@@ -24,6 +24,7 @@ function concurrencyParams(projectId: string, task: string | null, runId: string
 
 import { assertion, commit, read, readSet, refusalCode, refused, write, type Bound } from '../index.js';
 import { CLAIM_SELECTION_REFUSED } from './claim-refusals.js';
+import { claimedMembersCurrent, type CurationMember } from '../spores/curation-work.js';
 import { prepareBound } from '../kernel/statement.js';
 import type { RelationalStore, PreparedStatement } from '../../core/adapters.js';
 import type { ReadScope } from '../../read/scope.js';
@@ -530,6 +531,7 @@ export function workerClaimAssertions(form: ClaimForm, claim: WorkerClaim, admis
   const { definition, authority } = claimBinding(form, claim, admission);
   const session = quietSession(claim.input);
   const candidate = form.kind === 'queued' ? form.candidate : form.pull;
+  const curation = claim.input?.context?.curation as { members: readonly CurationMember[] } | undefined;
   return [
     ...(claim.login?.observedChoice === undefined ? [] : [
       admitPayerChoice.bind(claim.worker.runnerId, `$."${claim.harness}"`, claim.login.observedChoice),
@@ -537,6 +539,7 @@ export function workerClaimAssertions(form: ClaimForm, claim: WorkerClaim, admis
     claimRunnerAuthority.bind(claim.worker.credentialId, claim.worker.runnerId),
     runInputSessionAvailable(candidate.projectId, candidate.task, JSON.stringify(claim.input?.context ?? {}), form.kind === 'queued' ? form.candidate.dispatchSpec : null),
     definition.guard.bind(...authority),
+    ...(curation === undefined ? [] : [claimedMembersCurrent.bind(candidate.projectId, JSON.stringify(curation.members))]),
     ...(session === null ? [] : [claim.input?.context?.assignment && (claim.input.context.assignment as { kind: string }).kind === 'cards'
       ? cardClaimAdmission.bind(candidate.projectId, session, claim.now) : learningClaimAdmission.bind(candidate.projectId, session, candidate.id, claim.now)]),
   ];

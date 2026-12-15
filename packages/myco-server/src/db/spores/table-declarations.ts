@@ -65,6 +65,13 @@ export const SPORES_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'none' },
   },
   {
+    table: 'spore_curation_decision_notes', owner: 'db/spores', key: ['project_id', 'spore_id', 'cluster_key', 'run_id'],
+    nature: 'derived', scope: { kind: 'project' },
+    derivation: { inputs: ['spore_curation_work', 'spore_curation_answers'], by: { kind: 'trigger' } },
+    export: { kind: 'carry', apply: { write: 'insert' } },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
     table: 'spore_curation_owners', owner: 'db/spores', key: ['project_id', 'spore_id'],
     nature: 'primary', scope: { kind: 'project' },
     export: { kind: 'carry', apply: { write: 'insert' } },

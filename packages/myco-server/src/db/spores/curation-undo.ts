@@ -42,15 +42,15 @@ const laterUnit=(column:string):string=>`(SELECT ${column} FROM spore_curation_u
   AND ${completeKnowledgeSql('later.after_json')} AND ${sameSporeStateSql(knowledgeStateSql('later.after_json'),sporeKnowledgeSql('s'))}
   AND u.created_at>=(SELECT created_at FROM spore_curation_units own WHERE own.project_id=m.project_id AND own.id=m.unit_id) ORDER BY u.created_at DESC,u.id LIMIT 1)`;
 const conflictSql=(project:string,unit:string):string=>`SELECT detail FROM (
-  SELECT 0 AS priority,m.spore_id AS note,json_object('code',CASE WHEN s.id IS NULL THEN 'note_missing' WHEN s.erased_at IS NOT NULL THEN 'note_erased'
+  SELECT 0 AS priority,m.spore_id AS note,json_object('code',CASE WHEN s.id IS NULL THEN 'note_missing'
       WHEN NOT ${completeKnowledgeSql('m.after_json')} THEN 'history_incomplete' ELSE 'note_changed' END,
     'noteId',m.spore_id,'label',${labelSql('m.after_json','m.spore_id','s.agent_line')},'field',${differentField},
     'actual',json_extract(${currentKnowledge},'$."'||${differentField}||'"'),
     'expected',json_extract(${expectedKnowledge},'$."'||${differentField}||'"'),
     'laterUnitId',${laterUnit('u.id')},'laterNoteId',${laterUnit(`CASE WHEN u.kind='resolution' THEN later.spore_id ELSE COALESCE((SELECT o.spore_id FROM spore_curation_unit_members o INDEXED BY ${UNIT_MEMBERS} WHERE o.project_id=u.project_id AND o.unit_id=u.id AND o.role IN ('output','target') ORDER BY o.role LIMIT 1),later.spore_id) END`)}) AS detail
   FROM spore_curation_unit_members m INDEXED BY ${UNIT_MEMBERS} LEFT JOIN spores s ON s.project_id=m.project_id AND s.id=m.spore_id
-  WHERE m.project_id=${project} AND m.unit_id=${unit} AND m.role<>'target' AND NOT(m.role='output' AND (s.id IS NULL OR (s.erased_at IS NOT NULL AND s.status='obsolete' AND NOT ${usedLater})))
-    AND (s.id IS NULL OR s.erased_at IS NOT NULL OR NOT ${completeKnowledgeSql('m.after_json')} OR NOT ${sameSporeStateSql(expectedKnowledge,currentKnowledge)})
+  WHERE m.project_id=${project} AND m.unit_id=${unit} AND m.role<>'target' AND NOT(m.role='output' AND s.id IS NULL)
+    AND (s.id IS NULL OR NOT ${completeKnowledgeSql('m.after_json')} OR NOT ${sameSporeStateSql(expectedKnowledge,currentKnowledge)})
   UNION ALL
   SELECT 1,e.spore_id,json_object('code','incoming_resolution','noteId',e.spore_id,'label',COALESCE(NULLIF(s.agent_line,''),s.id),
     'outputId',o.spore_id,'outputLabel',${labelSql('o.after_json','o.spore_id')},'relation',e.action,
