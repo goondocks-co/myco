@@ -18,6 +18,7 @@ import { invocationsForSession } from '@myco-server-worker/core/telemetry-invoca
 import { pruneTelemetry } from '@myco-server-worker/db/telemetry/retention.js';
 import {
   TELEMETRY_SPAN_LIMIT,
+  TELEMETRY_HOUR_MS,
   TELEMETRY_BODY_BYTES,
   TELEMETRY_INVOCATIONS_PER_PAGE,
   TELEMETRY_MATCH_WAIT_MS,
@@ -44,25 +45,33 @@ import {
 const NOW = 1_800_000_000_000;
 
 describe('OpenTelemetry receiver', () => {
-  it('rotates once for the chosen term, then refuses both intake and rotation at the deadline', async () => {
+  it('ends intake on rotation and expiry and retains both senders’ reports until normal retention', async () => {
     const f = await fixture();
     try {
       const path = '/api/telemetry/keys';
       expect((await f.owner(path, { label: 'sender', expires_in_days: 0 })).status).toBe(400);
       const issued = await (await f.owner(path, { label: 'sender', expires_in_days: 1 })).json() as IssuedTelemetryKey;
-      const send = (key: string) => f.send({}, '/v1/logs', { authorization: `Bearer ${key}` });
-      expect((await f.send(telemetryBatch([telemetrySpan(1)]), '/v1/traces', { authorization: `Bearer ${issued.key}` })).status).toBe(200);
-      f.advance(NOW + 1000);
+      await f.start('worker');
+      const batch = telemetryBatch([telemetrySpan(1, { conversation: 'worker', operation: 'invoke_agent' })]);
+      const send = (key: string) => f.send(batch, '/v1/traces', { authorization: `Bearer ${key}` });
+      const reports = async () => (await invocationsForSession(f.e.db, 'proj_1', 'worker')).rows.map(row => row.keyId).sort();
+      expect((await send(issued.key)).status).toBe(200);
+      await runTelemetryWork(f.e.db, NOW);
+      expect(await reports()).toEqual([issued.id]);
+      const rotatedAt = NOW + 1000;
+      f.advance(rotatedAt);
       const rotate = (id: string) => f.owner(`${path}/${id}/rotate`, {});
       const rotated = await (await rotate(issued.id)).json() as IssuedTelemetryKey;
-      expect(rotated).toMatchObject({ expiresAt: NOW + 1000 + KEY_DAY_MS, ttlDays: 1 });
+      expect(rotated).toMatchObject({ expiresAt: rotatedAt + KEY_DAY_MS, ttlDays: 1 });
       expect((await rotate(issued.id)).status).toBe(404);
       expect((await send(issued.key)).status).toBe(401);
       expect((await send(rotated.key)).status).toBe(200);
       const keys = async () => ((await (await f.owner(path)).json()) as TelemetryKeyList).keys;
-      expect((await keys()).find(k => k.id === issued.id)).toMatchObject({ rotatedTo: rotated.id, revokedAt: NOW + 1000, usedSpans: 1 });
-      while ((await runTelemetryWork(f.e.db, NOW + 1000)).more) {}
-      expect((await keys()).some(k => k.id === issued.id)).toBe(false);
+      expect((await runTelemetryWork(f.e.db, rotatedAt)).more).toBe(false);
+      expect(await reports()).toEqual([issued.id, rotated.id].sort());
+      expect((await keys()).find(k => k.id === issued.id)).toMatchObject({
+        rotatedTo: rotated.id, revokedAt: null, expiresAt: rotatedAt, usedSpans: 1, accepted: 1,
+      });
       f.advance(rotated.expiresAt);
       expect((await send(rotated.key)).status).toBe(401);
       expect((await rotate(rotated.id)).status).toBe(404);
@@ -70,8 +79,19 @@ describe('OpenTelemetry receiver', () => {
       expect(list.find(k => k.id === rotated.id)?.expiresAt).toBe(rotated.expiresAt);
       expect(list.find(k => k.id === f.id)?.spanQuota).toBe(TELEMETRY_SPAN_LIMIT);
       expect(JSON.stringify(list)).not.toContain(rotated.key);
-      await runTelemetryWork(f.e.db, rotated.expiresAt);
+      const afterCounts = rotated.expiresAt + TELEMETRY_HOUR_MS;
+      f.advance(afterCounts);
+      expect((await runTelemetryWork(f.e.db, afterCounts)).more).toBe(false);
+      expect((await keys()).find(k => k.id === rotated.id)).toMatchObject({ accepted: 0, usedSpans: 1 });
+      expect(await reports()).toEqual([issued.id, rotated.id].sort());
+      const afterReports = rotatedAt + TELEMETRY_RETENTION_MS + 1;
+      f.advance(afterReports);
+      await runTelemetryWork(f.e.db, afterReports);
+      expect(await reports()).toEqual([]);
       expect((await keys()).map(k => k.id)).toEqual([f.id]);
+      const replacement = await (await rotate(f.id)).json() as IssuedTelemetryKey;
+      await runTelemetryWork(f.e.db, afterReports);
+      expect((await keys()).map(k => k.id)).toEqual([replacement.id]);
     } finally { f.e.sqlite.close(); }
   });
 
@@ -225,6 +245,8 @@ describe('OpenTelemetry receiver', () => {
     expect((await f.send(body)).status).toBe(401);
     expect((await invocationsForSession(f.e.db, 'proj_2', 'worker /β')).rows).toEqual([]);
     expect(await startedBy(f.e.db, 'proj_2', 'worker /β')).toBeNull();
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    expect(((await (await f.owner('/api/telemetry/keys')).json()) as TelemetryKeyList).keys).toEqual([]);
     f.e.sqlite.close();
   });
 

@@ -34,6 +34,7 @@ export const telemetryKeysOperation = ownerOperation(telemetryKeyContract.list, 
     );
     return {
       endpoint: ctx.url.origin,
+      retentionDays: TELEMETRY_RETENTION_DAYS,
       keys: (await telemetryKeys(env.db, ctx.now)).map((row) => ({
         id: row.id,
         label: row.label,

@@ -166,7 +166,7 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/decision-models': () => Response.json({ answering: null, askedAgain: null, why: 'No decision model answers: no TypeSafe key is stored.', providers: [], thresholds: [], spend: { since: NOW, rows: [] } }),
   '/api/titling-backfill': () => Response.json(TITLING),
   '/api/runners/agents': () => Response.json(ONE_RUNNER),
-  '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', keys: [] }),
+  '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', retentionDays: 30, keys: [] }),
   '/api/repositories': () => Response.json({ repositories: [], cursor: null }),
   '/api/github-app/remote-projects': () => Response.json({ remotes: [], next: null }),
   ...extra,
@@ -1288,10 +1288,10 @@ describe('Connections', () => {
     const { sent } = server(base({
       '/api/telemetry/keys': (init) => (init?.method === 'POST'
         ? Response.json({ expiresAt: key.expiresAt, key: 'example-key', headers: 'Authorization=Bearer%20example-key', endpoint: 'https://myco.example' })
-        : Response.json({ endpoint: 'https://myco.example', keys: [
+        : Response.json({ endpoint: 'https://myco.example', retentionDays: 30, keys: [
           { ...key, revokedAt: revoked ? NOW : null },
-          { ...key, label: 'Previous sender', id: 'tk_prior', revokedAt: NOW, rotatedTo: key.id },
-          { ...key, label: 'Old sender', id: 'tk_expired', expiresAt: 1, revokedAt: 1 },
+          { ...key, label: 'Previous sender', id: 'tk_prior', expiresAt: 1000, rotatedTo: key.id },
+          { ...key, label: 'Old sender', id: 'tk_expired', expiresAt: 1 },
         ] })),
       '/api/telemetry/keys/tk_build/rotate': () => Response.json({ expiresAt: key.expiresAt, headers: 'Authorization=Bearer%20replacement-key', endpoint: 'https://myco.example' }),
       '/api/telemetry/keys/tk_build/revoke': () => { revoked = true; return Response.json({ revoked: true }); },
@@ -1299,7 +1299,9 @@ describe('Connections', () => {
     mount('/settings/connections');
     const row = await waitFor(() => connection('Build launcher'));
     expect(row.textContent).toContain(new Date(key.expiresAt).toLocaleString());
-    expect(connection('Previous sender').textContent).toContain('Rotated');
+    expect(connection('Previous sender').textContent).toContain(`Rotated ${new Date(1000).toLocaleString()}`);
+    expect(connection('Old sender').textContent).toContain('30 days');
+    expect(within(connection('Old sender')).getByRole('button', { name: 'Remove' })).toBeTruthy();
     expect(within(connection('Old sender')).getByText('Expired')).toBeTruthy();
     expect(row.textContent).toContain('113 accepted, none rejected in the last day');
     expect(row.textContent).toContain('120 seconds');
@@ -1315,12 +1317,13 @@ describe('Connections', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(document.body.textContent).not.toContain('example-key'));
     fireEvent.click(within(connection('Build launcher')).getByRole('button', { name: 'Rotate' }));
+    expect((await screen.findByRole('dialog')).textContent).toContain('Existing reports keep their normal retention');
     fireEvent.click(await screen.findByRole('button', { name: 'Rotate key' }));
     await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain('Bearer%20replacement-key'));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(document.body.textContent).not.toContain('replacement-key'));
     fireEvent.click(within(connection('Build launcher')).getByRole('button', { name: 'Remove' }));
-    expect((await screen.findByRole('dialog')).textContent).toContain('what it already reported is removed');
+    expect((await screen.findByRole('dialog')).textContent).toContain('deletes its existing reports');
     fireEvent.click(screen.getByRole('button', { name: 'Remove key' }));
     await waitFor(() => expect(revoked).toBe(true));
     expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual(['POST /api/telemetry/keys', 'POST /api/telemetry/keys/tk_build/rotate', 'POST /api/telemetry/keys/tk_build/revoke']);

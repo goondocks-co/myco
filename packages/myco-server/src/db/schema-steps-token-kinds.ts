@@ -20,17 +20,25 @@ export const TOKEN_KINDS_STEP: SchemaStep = {
     'ALTER TABLE telemetry_keys ADD COLUMN rotated_to TEXT',
     `UPDATE telemetry_keys SET expires_at=${cutover}+${lifetime} WHERE expires_at=0`,
     'CREATE INDEX IF NOT EXISTS idx_telemetry_key_expiry ON telemetry_keys(expires_at,id) WHERE revoked_at IS NULL',
+    'CREATE INDEX IF NOT EXISTS idx_telemetry_empty_key_expiry ON telemetry_keys(expires_at,id) WHERE revoked_at IS NULL AND spans=0',
     scheduleExpiry('(SELECT MIN(expires_at) FROM telemetry_keys WHERE revoked_at IS NULL)'),
     `CREATE TRIGGER IF NOT EXISTS telemetry_key_default_expiry AFTER INSERT ON telemetry_keys BEGIN
         UPDATE telemetry_keys SET expires_at=NEW.created_at+${lifetime} WHERE id=NEW.id AND NEW.expires_at=0;
         ${scheduleExpiry('(SELECT expires_at FROM telemetry_keys WHERE id=NEW.id AND revoked_at IS NULL)')};
+      END`,
+    `CREATE TRIGGER IF NOT EXISTS telemetry_key_rotated AFTER UPDATE OF rotated_to ON telemetry_keys
+      WHEN NEW.rotated_to IS NOT NULL AND NEW.spans=0 BEGIN
+        ${scheduleExpiry('NEW.expires_at')};
       END`,
     ...['enrollment_authorities', 'identity_link_authorities'].map(table =>
       `UPDATE ${table} SET revoked_at=${cutover} WHERE revoked_at IS NULL AND used_at IS NULL AND expires_at>${cutover}`),
     `UPDATE device_requests SET expires_at=${cutover} WHERE expires_at>${cutover} AND decision IS NOT 'denied'
       AND NOT EXISTS (SELECT 1 FROM enrollment_authorities a WHERE a.id=device_requests.id AND a.used_at IS NOT NULL)`,
   ],
-  deploymentIndexes: [{ index: 'idx_telemetry_key_expiry', read: 'Housekeeping seeks the next key deadline and bounds expiry by page.' }],
+  deploymentIndexes: [
+    { index: 'idx_telemetry_key_expiry', read: 'Issuance and intake count only keys whose intake window is open.' },
+    { index: 'idx_telemetry_empty_key_expiry', read: 'Housekeeping seeks empty keys by end date while retained reports age out.' },
+  ],
   reaches: [
     ...changing(['telemetry_totals'], 'The work deadline includes the earliest key expiry.'),
     ...changing(['schema_meta', 'telemetry_keys'], 'Existing keys expire from one recorded upgrade instant.'),

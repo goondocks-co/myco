@@ -1,5 +1,6 @@
+import { retireEmptyKeys } from './keys.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import { TELEMETRY_DAY_MS, TELEMETRY_RETENTION_MS } from '../../core/telemetry-policy.js';
+import { TELEMETRY_DAY_MS, TELEMETRY_HOUR_MS, TELEMETRY_RETENTION_MS } from '../../core/telemetry-policy.js';
 import { commit, read, rows, write } from '../index.js';
 import { retireTelemetryPartitions } from './partitions.js';
 
@@ -25,11 +26,11 @@ export async function pruneTelemetry(db: RelationalStore, now: number, limit: nu
   const [removed] = await commit(
     db,
     spans.bind(now - TELEMETRY_RETENTION_MS, limit),
-    counts.bind(Math.floor((now - TELEMETRY_DAY_MS) / 3_600_000), limit),
+    counts.bind(Math.floor((now - TELEMETRY_DAY_MS) / TELEMETRY_HOUR_MS), limit),
   );
   await retireTelemetryPartitions(db, { limit });
-  await commit(db, traces.bind(limit));
-  return removed.results.length;
+  const [, retired] = await commit(db, traces.bind(limit), retireEmptyKeys(now, limit));
+  return removed.results.length + retired.results.length;
 }
 const pending = read<[before: number, hour: number], { due: number }>({
   name: 'telemetryRetention.due',
@@ -40,6 +41,6 @@ export const telemetryRetentionDue = async (db: RelationalStore, now: number): P
   (
     await rows(
       db,
-      pending.bind(now - TELEMETRY_RETENTION_MS, Math.floor((now - TELEMETRY_DAY_MS) / 3_600_000)),
+      pending.bind(now - TELEMETRY_RETENTION_MS, Math.floor((now - TELEMETRY_DAY_MS) / TELEMETRY_HOUR_MS)),
     )
   ).length > 0;

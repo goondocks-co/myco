@@ -18,7 +18,7 @@ function answers(object: typeof z.object | typeof z.strictObject) {
     usedSpans: z.number(), spanQuota: z.number(), dailySpans: z.number(), quotaReached: z.boolean(),
     clockSkewMs: z.nullable(z.number()), accepted: z.number(), rejected: z.number(), logs: z.number(), metrics: z.number(),
   });
-  return { issued, list: object({ endpoint: z.string(), keys: z.array(key) }) };
+  return { issued, list: object({ endpoint: z.string(), retentionDays: z.int(), keys: z.array(key) }) };
 }
 
 export const telemetryKeyContract = answers(z.strictObject);

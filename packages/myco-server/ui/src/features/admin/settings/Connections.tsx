@@ -48,7 +48,7 @@ export function Connections() {
         <div id={TELEMETRY_ANCHOR} className="scroll-mt-s6" />
         {telemetry.isPending ? <LoadingState label="Loading telemetry keys" />
           : telemetry.isError ? <ErrorState error={telemetry.error} onRetry={() => void telemetry.refetch()} />
-          : <TelemetryRows endpoint={telemetry.data.endpoint} keys={telemetry.data.keys} />}
+          : <TelemetryRows {...telemetry.data} />}
         <div className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-center sm:justify-between sm:gap-s6">
           <p className="max-w-measure t-small text-muted">Add a model key, an agent that reads one project from outside, or a launcher that reports activity.</p>
           <Button variant="primary" className="shrink-0" onClick={() => setAdding(true)}>Add a connection</Button>

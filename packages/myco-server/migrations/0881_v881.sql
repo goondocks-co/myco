@@ -15,11 +15,18 @@ UPDATE telemetry_keys SET expires_at=(SELECT CAST(value AS INTEGER) FROM schema_
 
 CREATE INDEX IF NOT EXISTS idx_telemetry_key_expiry ON telemetry_keys(expires_at,id) WHERE revoked_at IS NULL;
 
+CREATE INDEX IF NOT EXISTS idx_telemetry_empty_key_expiry ON telemetry_keys(expires_at,id) WHERE revoked_at IS NULL AND spans=0;
+
 UPDATE telemetry_totals SET work_due=(SELECT MIN(expires_at) FROM telemetry_keys WHERE revoked_at IS NULL) WHERE id=1 AND ((SELECT MIN(expires_at) FROM telemetry_keys WHERE revoked_at IS NULL)) IS NOT NULL AND (work_due IS NULL OR work_due>(SELECT MIN(expires_at) FROM telemetry_keys WHERE revoked_at IS NULL));
 
 CREATE TRIGGER IF NOT EXISTS telemetry_key_default_expiry AFTER INSERT ON telemetry_keys BEGIN
         UPDATE telemetry_keys SET expires_at=NEW.created_at+7776000000 WHERE id=NEW.id AND NEW.expires_at=0;
         UPDATE telemetry_totals SET work_due=(SELECT expires_at FROM telemetry_keys WHERE id=NEW.id AND revoked_at IS NULL) WHERE id=1 AND ((SELECT expires_at FROM telemetry_keys WHERE id=NEW.id AND revoked_at IS NULL)) IS NOT NULL AND (work_due IS NULL OR work_due>(SELECT expires_at FROM telemetry_keys WHERE id=NEW.id AND revoked_at IS NULL));
+      END;
+
+CREATE TRIGGER IF NOT EXISTS telemetry_key_rotated AFTER UPDATE OF rotated_to ON telemetry_keys
+      WHEN NEW.rotated_to IS NOT NULL AND NEW.spans=0 BEGIN
+        UPDATE telemetry_totals SET work_due=NEW.expires_at WHERE id=1 AND (NEW.expires_at) IS NOT NULL AND (work_due IS NULL OR work_due>NEW.expires_at);
       END;
 
 UPDATE enrollment_authorities SET revoked_at=(SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key='token_kinds_at') WHERE revoked_at IS NULL AND used_at IS NULL AND expires_at>(SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key='token_kinds_at');

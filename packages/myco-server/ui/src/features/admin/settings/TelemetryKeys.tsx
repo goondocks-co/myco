@@ -28,10 +28,10 @@ export function useTelemetryKeys() {
 export const telemetryEnvironment = (endpoint: string, header = 'Authorization=Bearer%20<the key>'): string =>
   [`OTEL_EXPORTER_OTLP_ENDPOINT=${endpoint}`, `OTEL_EXPORTER_OTLP_HEADERS="${header}"`, 'OTEL_EXPORTER_OTLP_PROTOCOL=http/json'].join('\n');
 
-/** Whether a key is reporting: revoked, full, quiet or reporting in the last day. */
+/** Ended keys show how intake stopped, even when they still have reports. */
 function telemetryStatus(key: TelemetryKey, now: number): { words: string; tone: Tone } {
+  if (key.revokedAt !== null) return { words: 'Revoked', tone: 'neutral' };
   if (key.rotatedTo !== null) return { words: 'Rotated', tone: 'neutral' };
-  if (key.revokedAt !== null && key.revokedAt < key.expiresAt) return { words: 'Revoked', tone: 'neutral' };
   if (!liveKey(key, now)) return { words: 'Expired', tone: 'warn' };
   if (key.quotaReached) return { words: 'Full', tone: 'warn' };
   if (key.lastUsedAt === null) return { words: 'Never used', tone: 'neutral' };
@@ -50,11 +50,14 @@ export function skewWords(skewMs: number): string {
 
 const rejectedWords = (n: number): string => (n === 0 ? 'none rejected' : `${formatNumber(n)} rejected`);
 
-/**
- * One row per telemetry key: what it is for, when it last reported and how much was accepted, how a launcher uses it,
- * and Remove. A revoked key keeps its record until its reports are cleaned up.
- */
-export function TelemetryRows({ endpoint, keys }: { endpoint: string; keys: readonly TelemetryKey[] }) {
+function keyEnd(key: TelemetryKey, now: number): string {
+  if (key.revokedAt !== null) return `Removal requested ${new Date(key.revokedAt).toLocaleString()}`;
+  const date = new Date(key.expiresAt).toLocaleString();
+  if (key.rotatedTo !== null) return `Rotated ${date}`;
+  return `${key.expiresAt > now ? 'Expiry' : 'Expired'} ${date} · ${formatCount(key.ttlDays, 'day')}`;
+}
+
+export function TelemetryRows({ endpoint, keys, retentionDays }: TelemetryKeyList) {
   const client = useQueryClient();
   const refresh = () => client.invalidateQueries({ queryKey: QUERY });
   const revoke = useMutation({ mutationFn: (id: string) => postJson(`${PATH}/${encodeURIComponent(id)}/revoke`), onSuccess: refresh });
@@ -72,15 +75,16 @@ export function TelemetryRows({ endpoint, keys }: { endpoint: string; keys: read
           use="A launcher that reports which session started which, and when. Optional: a launcher that names its own session when it starts another needs no key."
           status={telemetryStatus(key, now)}
           note={<>
-            <p>{key.expiresAt > now ? 'Expiry' : 'Expired'} {new Date(key.expiresAt).toLocaleString()} · {formatCount(key.ttlDays, 'day')}</p>
-            <p>{!liveKey(key, now) ? (key.cleanupDone ? 'Reports removed' : 'Cleanup pending') : key.lastUsedAt === null ? 'No report yet' : `Last report ${agoWords(key.lastUsedAt, now)}`}
+            <p>{keyEnd(key, now)}</p>
+            <p>{key.revokedAt !== null ? (key.cleanupDone ? 'Reports removed' : 'Cleanup pending') : key.lastUsedAt === null ? 'No report yet' : `Last report ${agoWords(key.lastUsedAt, now)}`}
               {` · ${formatNumber(key.accepted)} accepted, ${rejectedWords(key.rejected)} in the last day`}</p>
-            <p>{`${formatNumber(key.usedSpans)} of ${formatNumber(key.spanQuota)} reports kept · about ${formatNumber(key.dailySpans)} a day. Once ${formatNumber(key.spanQuota)} are kept, new reports are turned away until older ones are removed.`}</p>
+            {key.revokedAt === null && <p>Rotation and expiry stop new reports. Existing reports stay for up to {formatCount(retentionDays, 'day')} from receipt. The key disappears when its data ages out.</p>}
+            {liveKey(key, now) && <p>{`${formatNumber(key.usedSpans)} of ${formatNumber(key.spanQuota)} reports kept · about ${formatNumber(key.dailySpans)} a day. Once ${formatNumber(key.spanQuota)} are kept, new reports are turned away until older ones are removed.`}</p>}
             {key.clockSkewMs !== null && <p>{skewWords(key.clockSkewMs)}</p>}
           </>}
-          actions={liveKey(key, now)
+          actions={key.revokedAt === null
             ? <>
-              <Button size="sm" onClick={() => setRotating(key)}>Rotate</Button>
+              {liveKey(key, now) && <Button size="sm" onClick={() => setRotating(key)}>Rotate</Button>}
               <Button size="sm" variant="ghost" onClick={() => { revoke.reset(); setRevoking(key); }}>Remove</Button>
             </>
             : key.cleanupDone && <Button size="sm" variant="ghost" disabled={forget.isPending} onClick={() => forget.mutate(key.id)}>Remove record</Button>}
@@ -104,7 +108,7 @@ export function TelemetryRows({ endpoint, keys }: { endpoint: string; keys: read
       <ConfirmDialog
         open={revoking !== null}
         title="Remove this telemetry key?"
-        description="Reports from that launcher are refused from now on, and what it already reported is removed in the background. Sessions and everything else Myco learned stay."
+        description="This key stops accepting reports. Myco deletes its existing reports in the background, then removes the key record. Sessions and other keys stay."
         confirmLabel="Remove key"
         onOpenChange={(open) => { if (!open) setRevoking(null); }}
         onConfirm={() => { if (revoking !== null) revoke.mutate(revoking.id, { onSuccess: () => setRevoking(null) }); }}
@@ -141,7 +145,7 @@ export function TelemetryKeyForm({ prior, onDone }: { prior?: TelemetryKey; onDo
   return (
     <form className="flex flex-col gap-s3" onSubmit={(event) => { event.preventDefault(); issue.mutate(label.trim(), { onSuccess: setRevealed }); }}>
       {prior
-        ? <p>The current key stops working immediately and its reports are removed in the background. Save the new key in the launcher. It lasts {formatCount(prior.ttlDays, 'day')}.</p>
+        ? <p>The current key stops working immediately. Existing reports keep their normal retention period. Save the new key in the launcher. It lasts {formatCount(prior.ttlDays, 'day')}.</p>
         : <>
           <label className="t-small text-muted" htmlFor="telemetry-key-name">Name it after the launcher</label>
           <Input id="telemetry-key-name" required maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} />
