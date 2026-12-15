@@ -471,7 +471,8 @@ export function createServer(deps: ServerDeps) {
           } else {
             const operation = matched.route.handler;
             if (!isOperationHandler(operation, matched.route.authorization)) return forbiddenToMember();
-            response = await operation.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body, form: decoded.form }, deps.now, refused);
+            response = await operation.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body, form: decoded.form,
+              ifMatch: bounded.headers.get('if-match') ?? undefined }, deps.now, refused);
           }
           if (writeRefused && (response.status < 400 || writeRefused instanceof ProjectWriteRefused)) throw writeRefused;
           return response;

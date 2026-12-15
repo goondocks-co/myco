@@ -35,7 +35,8 @@ import { interruptedEndings } from '../db/runs/interruptions.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CURATION_TASK } from './task-catalogue.js';
 import { repositoryFailureStreaks, type RepositoryFailureStreak } from '../db/runs/repository-failures.js';
-import { repositoriesNeeded } from '../read/repository-requirements.js';
+import { projectRepositoryNeeded, repositoriesNeeded } from '../read/repository-requirements.js';
+import type { ProjectKey } from '../read/scope.js';
 import type { ServerEnv } from './adapters.js';
 import { CAPABILITY_HOLDS } from '@goondocks/myco-shared/run-holds';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
@@ -313,8 +314,20 @@ export async function readAttention(env: ServerEnv, now: number): Promise<Attent
   return { items, unavailable, storage: await storage.then(storageSummary, () => null) };
 }
 
+/** What one Project needs an administrator for: a repository it has not connected, and its repository failures. */
+export async function readProjectAttention(env: ServerEnv, scope: ProjectKey, now: number): Promise<AttentionAnswer> {
+  const requirement = await projectRepositoryNeeded(env, scope);
+  const streaks = await readRepositoryAttention(env, scope.projectId);
+  const failures = await repositoryFailuresRetrying(env, streaks, now);
+  return {
+    items: [...(requirement === null ? [] : [{ kind: 'repository_missing', tone: 'warn', ...requirement } as const]),
+      ...failures.map(streak => ({ kind: 'repository_preparation_failed', tone: 'warn', ...streak } as const))],
+    unavailable: [], storage: null,
+  };
+}
+
 /** Repository notices follow the configured normal interval unless their reason requires back-off. */
-export async function readRepositoryAttention(env: ServerEnv, projectId?: string): Promise<RepositoryFailureStreak[]> {
+async function readRepositoryAttention(env: ServerEnv, projectId?: string): Promise<RepositoryFailureStreak[]> {
   const failures = await repositoryFailureStreaks(env.db, projectId);
   if (failures.length === 0) return [];
   const tasks = scheduledTasks((await scheduleLeaves(env)).overrides);

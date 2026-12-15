@@ -8,7 +8,8 @@
  */
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
-import { settingRevisionRoute, writerFor } from './settings.js';
+import { settingRevisionRoute } from './settings.js';
+import { writerFor } from '../core/settings-writer.js';
 import { titlingBackfillProgress } from '../core/titling.js';
 import { TITLING_TASK } from '../core/task-catalogue.js';
 import { badRequest, ok, readJsonObject } from './scope.js';

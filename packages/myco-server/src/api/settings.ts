@@ -1,15 +1,16 @@
 import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
 import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
-import { INTERVAL_SETTING, stopDisabledRecovery } from '../core/recovery-schedule.js';
+import { IDLE_CLOSE_LEAF, rearmPublication, writerFor } from '../core/settings-writer.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { deploymentOperation, projectCommand, projectRead, type CommandRequest } from '../auth/operation-handler.js';
 import { machineBlockFor } from '../core/machine-settings.js';
 import type { CredentialContext } from '../context.js';
 import type { OwnerContext } from '../context.js';
 import { emptyBodyRoute } from '../auth/members.js';
-import { classify, emit, failureTelemetry } from '../telemetry.js';
-import { within } from '../core/recovery-inventory.js';
+import { classify, emit } from '../telemetry.js';
 import { isAdmin } from '../auth/roles.js';
-import { badRequest, notFound, ok, readJsonObject, resolveProjectScope } from './scope.js';
+import { notFound, ok, readJsonObject } from './scope.js';
 import { SecretValueError, deploymentSecretStore, type SecretDescription } from '../core/secrets.js';
 import { SECRET_SLOT_NAMES } from '@goondocks/myco-shared/secret-slots';
 import {
@@ -21,6 +22,7 @@ import {
   settingsWriter,
   taskOverridesMetadata,
   type SettingsRefusal,
+  type SettingsResult,
   RETIRED_LEAVES,
   QUICK_JOBS_CHOICE_LEAVES,
 } from '../core/settings.js';
@@ -63,41 +65,6 @@ const refused = (r: SettingsRefusal): Response => Response.json({ applied: false
 /** A malformed request, in the same shape as every other refusal here. */
 const malformed = (leaf: string, reason: string): Response =>
   Response.json({ applied: false, reason: settingsWriteRefusal.key.malformed, leaf, detail: reason }, { status: 400 });
-
-/** The time a saved backup setting waits for each follow-up operation before the schedule reconciles it. */
-const RECOVERY_REARM_MS = 5_000;
-
-/** A saved setting keeps its success response when the work that follows it fails. */
-async function followUp(env: ServerEnv, kind: 'recovery_stop_deferred' | 'recovery_wake_deferred' | 'idle_close_wake_deferred' | 'publication_wake_deferred', work: () => Promise<void>): Promise<void> {
-  try { await within(work, RECOVERY_REARM_MS, Date.now); }
-  catch (error) { emit({ kind, ...failureTelemetry(error, env.platform.classifyError) }); }
-}
-
-async function rearmPublication(env: ServerEnv): Promise<void> {
-  if (env.wake !== undefined) await followUp(env, 'publication_wake_deferred', env.wake);
-}
-
-async function rearmRecovery(env: ServerEnv): Promise<void> {
-  await followUp(env, 'recovery_stop_deferred', () => stopDisabledRecovery(env, Date.now()));
-  const wake = env.wake;
-  if (wake !== undefined) await followUp(env, 'recovery_wake_deferred', wake);
-}
-
-/** A saved idle close wakes the catch-up, so the rebuild of session deadlines starts now rather than at the next tick. */
-async function wakeForRebuild(env: ServerEnv): Promise<void> {
-  const wake = env.wake;
-  if (wake !== undefined) await followUp(env, 'idle_close_wake_deferred', wake);
-}
-
-const IDLE_CLOSE_LEAF = 'agent.titling_idle_close_minutes';
-
-/** The writer for this request, judging writes against this Deployment's target. The route's admin role is asserted inside every commit by the store the pipeline hands this module. */
-export function writerFor(env: ServerEnv) {
-  return settingsWriter(env.db, { target: env.platform.name, rearm: async ({ leaf }) => {
-    if (leaf === INTERVAL_SETTING) await rearmRecovery(env);
-    else if (leaf === IDLE_CLOSE_LEAF) await wakeForRebuild(env);
-  } });
-}
 
 /**
  * The longest credential this surface accepts.
@@ -306,20 +273,24 @@ const revisionRequired = (leaf: string, shape: string): Response => Response.jso
 
 type RevisionHandler<Revision> = (env: ServerEnv, ctx: OwnerContext, revision: Revision) => Promise<Response>;
 
-function withRevision<Revision>(leaf: string | ((ctx: OwnerContext) => string), read: (text: string) => Revision | null,
-  handler: RevisionHandler<Revision>, shape = ONE_REVISION): (env: ServerEnv, ctx: OwnerContext) => Promise<Response> {
-  return async (env, ctx) => {
-    const name = typeof leaf === 'string' ? leaf : leaf(ctx);
-    const text = ctx.request.headers.get('if-match');
-    if (text === null) return revisionRequired(name, shape);
-    const revision = read(text);
-    return revision === null ? invalidRevision(name, shape) : handler(env, ctx, revision);
-  };
+/** The revision a request was made against, or the answer that says how to send one. */
+function revisionOf<Revision>(leaf: string, text: string | null | undefined, read: (text: string) => Revision | null, shape: string): Revision | Response {
+  if (text == null) return revisionRequired(leaf, shape);
+  return read(text) ?? invalidRevision(leaf, shape);
 }
 
+const withRevision = <Revision>(leaf: string, read: (text: string) => Revision | null, handler: RevisionHandler<Revision>, shape = ONE_REVISION) =>
+  async (env: ServerEnv, ctx: OwnerContext): Promise<Response> => {
+    const revision = revisionOf(leaf, ctx.request.headers.get('if-match'), read, shape);
+    return revision instanceof Response ? revision : handler(env, ctx, revision);
+  };
+
 /** Settings mutation routes refuse a change that does not carry the revision the editor read. */
-export const settingRevisionRoute = (leaf: string | ((ctx: OwnerContext) => string), handler: RevisionHandler<number>) =>
-  withRevision(leaf, expectedSettingRevision, handler);
+export const settingRevisionRoute = (leaf: string, handler: RevisionHandler<number>) => withRevision(leaf, expectedSettingRevision, handler);
+
+const leafRevision = (leaf: string, { ifMatch }: CommandRequest) => revisionOf(leaf, ifMatch, expectedSettingRevision, ONE_REVISION);
+
+const settingsAnswer = (result: SettingsResult): Response => result.applied ? ok({ applied: true }) : refused(result.refusal);
 
 function expectedEmbeddingRevisions(text: string): Record<string, number> | null {
   let revisions: unknown;
@@ -329,17 +300,13 @@ function expectedEmbeddingRevisions(text: string): Record<string, number> | null
     ? null : expected as Record<string, number>;
 }
 
-/** Set one Deployment leaf. */
-export const handleSetSetting = settingRevisionRoute(ctx => ctx.params.leaf, async (env, ctx, revision) => {
-  const body = await readJsonObject(ctx.request);
-  if (body === null || !('value' in body)) return malformed(ctx.params.leaf, 'body must be a JSON object carrying a value');
-
-  const writer = writerFor(env);
-  const result = typeof body.project_id === 'string'
-    ? await writer.setProjectLeaf(body.project_id, ctx.params.leaf, body.value, ctx.member.id, ctx.now, revision)
-    : await writer.setLeaf(ctx.params.leaf, body.value, ctx.member.id, ctx.now, revision);
-  return result.applied ? ok({ applied: true }) : refused(result.refusal);
-});
+/** Set one leaf, of the Project the body names or of the Deployment. */
+export const handleSetSetting = deploymentOperation('setLeaf', request => {
+  const { params: { leaf }, fields } = request;
+  const revision = leafRevision(leaf, request);
+  if (revision instanceof Response) return revision;
+  return 'value' in fields ? { leaf, value: fields.value, revision } : malformed(leaf, 'body must be a JSON object carrying a value');
+}, settingsAnswer);
 
 /** The embedding choice a request body names: a provider, and its model and endpoint where the body carries them. */
 const choiceOf = (body: Record<string, unknown>) =>
@@ -404,10 +371,11 @@ export async function handleResumeEmbeddingSwitch(env: ServerEnv, ctx: OwnerCont
 }
 
 /** Clear one configured leaf so its built-in value applies. */
-export const handleResetSetting = settingRevisionRoute(ctx => ctx.params.leaf, async (env, ctx, revision) => {
-  const result = await writerFor(env).resetLeaf(ctx.params.leaf, ctx.member.id, ctx.now, revision);
-  return result.applied ? ok({ applied: true }) : refused(result.refusal);
-});
+export const handleResetSetting = deploymentOperation('resetLeaf', request => {
+  const { leaf } = request.params;
+  const revision = leafRevision(leaf, request);
+  return revision instanceof Response ? revision : { leaf, revision };
+}, settingsAnswer);
 
 const QUICK_JOBS_REVISIONS = `an object of every quick-jobs revision, such as {${QUICK_JOBS_CHOICE_LEAVES.map(leaf => `"${leaf}":0`).join(',')}}`;
 
@@ -463,23 +431,16 @@ export const handleSetTaskTier = settingRevisionRoute('agent.tasks', async (env,
 });
 
 /** Every capability's effective admission for this Project, including defaults. */
-export async function handleProjectCapabilities(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  return ok(await projectSettingsEditor(env.db, ctx.params.projectId));
-}
+export const handleProjectCapabilities = projectRead(dashboardPolicies.processed, () => undefined,
+  ({ db, key }) => () => projectSettingsEditor(db, key.projectId));
 
 /** Admit or withdraw one capability for one Project. */
-export const handleSetProjectCapability = settingRevisionRoute(ctx => `project.${ctx.params.capability}`, async (env, ctx, revision) => {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const body = await readJsonObject(ctx.request);
-  if (body === null || typeof body.enabled !== 'boolean') return malformed(`project.${ctx.params.capability}`, 'body must carry a boolean `enabled`');
-
-  const result = await writerFor(env)
-    .setCapability(ctx.params.projectId, ctx.params.capability, body.enabled, ctx.member.id, ctx.now, revision);
-  return result.applied ? ok({ applied: true }) : refused(result.refusal);
-});
+export const handleSetProjectCapability = projectCommand('setCapability', request => {
+  const { params: { capability }, fields: { enabled } } = request;
+  const revision = leafRevision(`project.${capability}`, request);
+  if (revision instanceof Response) return revision;
+  return typeof enabled === 'boolean' ? { capability, enabled, revision } : malformed(`project.${capability}`, 'body must carry a boolean `enabled`');
+}, settingsAnswer);
 
 /**
  * What is configured, never what it is.

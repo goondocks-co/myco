@@ -26,11 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /api/transcripts/reread [handler]", "GET /api/transcripts/reread/{jobId} [handler]", "GET /api/attention [handler]", "PUT /api/settings/{leaf} [handler]",
-  "DELETE /api/settings/{leaf} [handler]", "GET /api/projects/{projectId}/capabilities [handler]", "GET /api/projects/{projectId}/repository [handler]",
-  "GET /api/projects/{projectId}/repository/remote [handler]", "POST /api/projects/{projectId}/repository/remote [handler]", "PUT /api/projects/{projectId}/repository [handler]",
-  "DELETE /api/projects/{projectId}/repository [handler]", "GET /api/projects/{projectId}/release-provenance [handler]", "PUT /api/projects/{projectId}/release-provenance [handler]",
-  "POST /api/projects/{projectId}/release-provenance/check [handler]", "PUT /api/projects/{projectId}/capabilities/{capability} [handler]",
   "GET /api/sessions [handler]", "GET /api/spores [handler]", "GET /api/plans [handler]", "GET /api/search [handler]", "GET /api/tasks/names [handler]", "GET /api/tasks/start [handler]",
   "GET /api/tasks [handler]", "GET /api/work [handler]", "GET /api/work/now [handler]", "GET /api/runs/hours [handler]", "GET /api/runs/finished [handler]",
   "GET /api/runners [handler]", "GET /api/runners/removed [handler]", "GET /api/runners/{runnerId}/runs [handler]", "POST /members/projects/list [credential]", "POST /members/status [credential]",

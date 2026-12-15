@@ -10,4 +10,4 @@ const { answer, statuses } = sporeEraseContract;
 export const sporeEraseOperation = projectCommand('eraseSpore', ({ params, fields }) => {
   const target = sporeEraseTarget(params.sporeId, fields.revision);
   return isRefusal(target) ? refusalResponse(statuses, target) : target;
-}, result => isRefusal(result) ? refusalResponse(statuses, result) : Response.json(result), answer);
+}, result => isRefusal(result) ? refusalResponse(statuses, result) : Response.json(result), { answerSchema: answer });
