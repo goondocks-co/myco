@@ -1,4 +1,4 @@
-import { expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,13 +6,15 @@ import { copyRecoveryBundle, verifyRecoveryBundle } from '@myco/server/recovery-
 import { materializeRecoveryStaging } from '@myco/server/recovery-materialize.js';
 import { SCHEMA_QUERY, schemaObjects } from '@myco/server/recovery-schema.js';
 import { exportedTables } from '@myco/server/recovery-snapshot.js';
-import { STAGING_FORMAT } from '@myco/server/recovery-contract.js';
 import { quote, stagingFixture as fixture } from './helpers/recovery-staging.js';
 
-it('materializes a staging into a verified artifact that preserves rows, schema and object bytes', async () => {
-  const f = fixture();
-  try {
-    const manifest = await f.materialize();
+describe('materializing a complete staging', () => {
+  let f: ReturnType<typeof fixture>;
+  let manifest: Awaited<ReturnType<typeof materializeRecoveryStaging>>;
+  beforeAll(async () => { f = fixture(); manifest = await f.materialize(); });
+  afterAll(() => f.cleanup());
+
+  it('preserves rows, schema and object bytes in the verified artifact', async () => {
     expect(manifest.format).toBe('myco-recovery/2');
     expect(manifest.status).toBe('complete');
     expect(manifest.snapshot!.credentialsRequired).toEqual(['MYCO_WRAP_KEY']);
@@ -42,7 +44,32 @@ it('materializes a staging into a verified artifact that preserves rows, schema 
     // A sequence high-water mark survives, so new rows do not collide with recovered ones.
     const resumed = new Database(path.join(copy, 'myco.sqlite'));
     try { expect(resumed.query("INSERT INTO recovery_fixture(body) VALUES('next') RETURNING id").get()).toEqual({ id: 72 }); } finally { resumed.close(); }
-  } finally { f.cleanup(); }
+  });
+
+  it('refuses an overlapping destination', async () => {
+    await expect(f.materialize(path.join(f.staging, 'inside'))).rejects.toThrow('must not overlap');
+  });
+
+  it('refuses a symlinked staging directory', async () => {
+    const link = path.join(f.root, 'linked-staging');
+    fs.symlinkSync(f.staging, link);
+    await expect(materializeRecoveryStaging({ staging: link, destination: path.join(f.root, 'from-link') }))
+      .rejects.toThrow('must be a directory, not a symlink');
+  });
+
+  it('refuses a symlinked schema capture', async () => {
+    const staging = path.join(f.root, 'linked-schema');
+    fs.cpSync(f.staging, staging, { recursive: true });
+    fs.rmSync(path.join(staging, 'schema.json'));
+    fs.symlinkSync(path.join(f.root, 'elsewhere.json'), path.join(staging, 'schema.json'));
+    await expect(materializeRecoveryStaging({ staging, destination: path.join(f.root, 'from-schema') })).rejects.toThrow('must be a regular file');
+  });
+
+  it('refuses a staging for another Deployment', async () => {
+    f.write({ ...f.manifest, source: { target: 'cloudflare', locator: 'other-account/other-database/other-bucket' } });
+    try { await expect(f.materialize()).rejects.toThrow('belongs to another Deployment'); }
+    finally { f.write(); }
+  });
 });
 
 it('refuses a raw staging, an incomplete staging and a malformed inventory', async () => {
@@ -97,27 +124,5 @@ it('refuses a missing object, an altered object and a mismatched inventory entry
     await expect(f.materialize(path.join(f.root, 'wrong-size'))).rejects.toThrow('different size than its snapshot');
     f.write({ ...f.manifest, objects: [f.manifest.objects[1]!] });
     await expect(f.materialize(path.join(f.root, 'missing-entry'))).rejects.toThrow('recovery object coverage does not match its database');
-  } finally { f.cleanup(); }
-});
-
-it('refuses an overlapping destination, a symlinked staging and a staging for another Deployment', async () => {
-  const f = fixture();
-  try {
-    await expect(materializeRecoveryStaging({ staging: f.staging, destination: path.join(f.staging, 'inside') }))
-      .rejects.toThrow('must not overlap');
-    const link = path.join(f.root, 'linked-staging');
-    fs.symlinkSync(f.staging, link);
-    await expect(materializeRecoveryStaging({ staging: link, destination: path.join(f.root, 'from-link') }))
-      .rejects.toThrow('must be a directory, not a symlink');
-    fs.rmSync(path.join(f.staging, 'schema.json'));
-    fs.symlinkSync(path.join(f.root, 'elsewhere.json'), path.join(f.staging, 'schema.json'));
-    await expect(f.materialize()).rejects.toThrow('must be a regular file');
-
-    const second = fixture();
-    try {
-      await second.materialize();
-      second.write({ ...second.manifest, source: { target: 'cloudflare', locator: 'other-account/other-database/other-bucket' } });
-      await expect(second.materialize()).rejects.toThrow('belongs to another Deployment');
-    } finally { second.cleanup(); }
   } finally { f.cleanup(); }
 });

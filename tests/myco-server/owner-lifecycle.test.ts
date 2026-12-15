@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
@@ -12,7 +11,8 @@ import { BACKUP_FORMAT, createBackup } from '@myco-server-worker/core/backup.js'
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
-import { schemaSqlite } from './helpers/schema-template.js';
+import { schemaSqlite } from './helpers/schema-image.js';
+import { applySchemaSteps } from './helpers/migrate.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 
 const OWNER = 'mem_machine_1';
@@ -238,9 +238,8 @@ describe('owner bootstrap and migration gates', () => {
     { name: 'missing linked account', rows: [[OWNER, 'admin', null, null]], proposal: null },
     { name: 'linked plain member', rows: [[OWNER, 'member', '583231', null]], proposal: null },
   ])('$name migration preserves exact rights and proposes without choosing', async ({ rows, proposal }) => {
-    const sqlite = new Database(':memory:');
+    const sqlite = schemaSqlite({ through: 72, foreignKeys: false });
     try {
-      for (const step of SCHEMA_STEPS.filter(s => s.version < 73)) for (const sql of step.statements) sqlite.exec(sql);
       for (const [id, role, github, revoked] of rows) sqlite.run('INSERT INTO members (id,role,github_id,revoked_at,created_at) VALUES (?,?,?,?,0)', [id!, role!, github!, revoked!]);
       const before = sqlite.query('SELECT id,role,github_id,revoked_at FROM members ORDER BY id').all();
       for (const sql of SCHEMA_STEPS.find(s => s.version === 73)!.statements) sqlite.exec(sql);
@@ -252,23 +251,20 @@ describe('owner bootstrap and migration gates', () => {
     } finally { sqlite.close(); }
   });
 
-  it('fresh link completion atomically records the owner and audit, while an existing unlinked store only proposes', async () => {
-    for (const fresh of [true, false]) {
-      const sqlite = new Database(':memory:');
-      try {
-        const seed = () => sqlite.run('INSERT INTO members (id,role,created_at) VALUES (?,\'admin\',0)', [OWNER]);
-        for (const step of SCHEMA_STEPS.filter(s => s.version < 73)) for (const sql of step.statements) sqlite.exec(sql);
-        if (!fresh) seed();
-        for (const sql of SCHEMA_STEPS.find(s => s.version === 73)!.statements) sqlite.exec(sql);
-        if (fresh) seed();
-        for (const step of SCHEMA_STEPS.filter(s => s.version > 73)) for (const sql of step.statements) sqlite.exec(sql);
-        const db = sqliteRelationalStore(sqlite);
-        const key = (await issueIdentityLinkAuthority(db, OWNER, NOW))!;
-        expect(await spendIdentityLinkAuthority(db, key.key, '583231', NOW + 1)).toMatchObject({ ok: true });
-        expect(await ownershipPreview(db)).toMatchObject({ ownerMemberId: fresh ? OWNER : null, revision: fresh ? '1' : '0', proposalMemberId: fresh ? null : OWNER });
-        expect(sqlite.query('SELECT COUNT(*) AS n FROM deployment_ownership_audit').get()).toEqual({ n: fresh ? 1 : 0 });
-      } finally { sqlite.close(); }
-    }
+  it.each([
+    { name: 'fresh link completion atomically records the owner and audit', fresh: true },
+    { name: 'link completion on an existing unlinked store only proposes', fresh: false },
+  ])('$name', async ({ fresh }) => {
+    const sqlite = schemaSqlite({ foreignKeys: false, through: fresh ? undefined : 72 });
+    try {
+      sqlite.run("INSERT INTO members (id,role,created_at) VALUES (?,'admin',0)", [OWNER]);
+      const db = sqliteRelationalStore(sqlite);
+      if (!fresh) await applySchemaSteps(db);
+      const key = (await issueIdentityLinkAuthority(db, OWNER, NOW))!;
+      expect(await spendIdentityLinkAuthority(db, key.key, '583231', NOW + 1)).toMatchObject({ ok: true });
+      expect(await ownershipPreview(db)).toMatchObject({ ownerMemberId: fresh ? OWNER : null, revision: fresh ? '1' : '0', proposalMemberId: fresh ? null : OWNER });
+      expect(sqlite.query('SELECT COUNT(*) AS n FROM deployment_ownership_audit').get()).toEqual({ n: fresh ? 1 : 0 });
+    } finally { sqlite.close(); }
   });
 
   it('capture never chooses or promotes an owner', async () => {
