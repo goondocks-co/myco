@@ -6,8 +6,12 @@ import { archiveProject, renameProject } from '../db/storage/s2a3.js';
 import { plans_planInSession as planInSession } from '../read/catalog/plans.js';
 import { sessions_sessionInScope as sessionInScope } from '../read/catalog/sessions.js';
 import { emit } from '../telemetry.js';
+import { connectByPerson } from './github-app-connect.js';
 import { changePlanStatus } from './plans.js';
+import { releaseProvenance, type ReleaseProvenanceWrite } from './release-provenance.js';
+import { projectRepositories, type RepositoryConnectionWrite } from './repositories.js';
 import { endSession } from './session-end.js';
+import { writerFor } from './settings-writer.js';
 import { SPORE_ERASED, writeSpore } from './spore-admission.js';
 import { sporeArticle } from './spore-article.js';
 import { undoSporeCuration } from './spore-curation-undo.js';
@@ -100,6 +104,29 @@ export const projectCommands = {
 
   restoreSpore: (actor: ProjectActor, { sporeId, revision }: { sporeId: string; revision: number }) =>
     changeSpore(actor, sporeId, { op: 'restore', id: sporeId, expect_revision: revision }),
+
+  setCapability: ({ env, scope, memberId, now }: ProjectActor, { capability, enabled, revision }: { capability: string; enabled: boolean; revision: number }) =>
+    writerFor(env).setCapability(projectKey(scope).projectId, capability, enabled, memberId, now, revision),
+
+  saveRepository: ({ env, scope, memberId, now }: ProjectActor, input: RepositoryConnectionWrite) =>
+    projectRepositories(env).save(projectKey(scope).projectId, input, memberId, now),
+
+  connectRepository: ({ env, scope, memberId, now }: ProjectActor) => connectByPerson(env, now, projectKey(scope).projectId, memberId),
+
+  removeRepository: ({ env, scope, memberId, now }: ProjectActor, revision: string) =>
+    projectRepositories(env).remove(projectKey(scope).projectId, revision, memberId, now),
+
+  saveReleaseTracking: ({ env, scope, memberId, now }: ProjectActor, input: ReleaseProvenanceWrite) =>
+    releaseProvenance(env.db).save(projectKey(scope).projectId, input, memberId, now),
+
+  /** Asks for a check on the next tick and wakes the Deployment; the check itself runs in the job, inside its budget. Null while tracking is off. */
+  async requestReleaseCheck({ env, scope, now }: ProjectActor) {
+    const { projectId } = projectKey(scope);
+    const tracking = releaseProvenance(env.db);
+    if (!await tracking.requestCheck(projectId, now)) return null;
+    await env.wake?.().catch(() => undefined);
+    return tracking.describe(projectId);
+  },
 
   eraseSpore: ({ env, scope, memberId, now }: ProjectActor, target: { id: string; revision: number }) =>
     answerSporeErase({ env, ...projectKey(scope), ...target, memberId, now }),

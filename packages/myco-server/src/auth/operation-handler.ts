@@ -1,5 +1,9 @@
 import { dispatchForMember, type MemberDispatch } from '../core/member-dispatch.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
+import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
+import { githubAppConfigured } from '../core/github-app.js';
+import { remoteMatch } from '../core/github-app-connect.js';
+import { projectRepositories } from '../core/repositories.js';
 import { cancelRun } from '../db/runs/lifecycle.js';
 import { fleetWaits } from '../db/runs/fleet.js';
 import { drainAfterRelease } from '../core/release.js';
@@ -59,6 +63,7 @@ interface SessionInput {
   searchParams: URLSearchParams;
   body: Record<string, unknown>;
   form: BodyForm;
+  ifMatch?: string;
 }
 
 type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
@@ -148,11 +153,11 @@ type ProjectDeclaration = MemberDeclaration & {
   subjects: readonly ['member'];
 };
 
-type ChildParams = Readonly<Record<'runId' | 'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'grantId' | 'unitId' | 'kind' | 'id', string>>;
+type ChildParams = Readonly<Record<'runId' | 'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'grantId' | 'unitId' | 'leaf' | 'capability' | 'jobId' | 'kind' | 'id', string>>;
 
 /** Every path segment a Project's child may be named by. The Project's own segment stays with the decision. */
-const childParams = ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, kind, id }: Record<string, string>): ChildParams =>
-  ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, kind, id });
+const childParams = ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, leaf, capability, jobId, kind, id }: Record<string, string>): ChildParams =>
+  ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, leaf, capability, jobId, kind, id });
 
 export interface ProjectQuery {
   params: ChildParams;
@@ -166,6 +171,7 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
   const content = { db, blobs: env.blobs };
   const admin = dashboardAdmin(decision);
   const familyKey = { ...key, relation: scope.relation };
+  const repositories = projectRepositories({ ...env, db });
   return {
     db, key, memberId, now, content, admin,
     fleetWaits: (tasks: readonly (string | null)[]) => fleetWaits({ ...env, db }, tasks, now, admin),
@@ -175,6 +181,10 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
     transcripts: (sessionId: string, options: TranscriptOptions) => RawResourceReader.transcriptPage(content, decision, sessionId, options),
     setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
     family: (sessionId: string, options: FamilyRequest) => sessionFamily(db, familyKey, sessionId, options),
+    repository: async () => ({
+      repository: await repositories.describe(key.projectId), disconnected: await repositories.disconnected(key.projectId), appConfigured: githubAppConfigured(env),
+    }),
+    repositoryRemote: async () => await repositories.describe(key.projectId) !== null ? null : remoteMatch({ ...env, db }, now, key.projectId),
     search: (request: SearchRequest) => searchDeployment({ ...env, db }, key, request, `member:${memberId}`, now),
   };
 }
@@ -214,32 +224,98 @@ const commandPolicies = {
   retireSpore: dashboardPolicies.projects,
   restoreSpore: dashboardPolicies.projects,
   eraseSpore: dashboardPolicies.sporeErase,
+  setCapability: dashboardPolicies.projects,
+  saveRepository: dashboardPolicies.projectConnections,
+  connectRepository: dashboardPolicies.projectConnections,
+  removeRepository: dashboardPolicies.projectConnections,
+  saveReleaseTracking: dashboardPolicies.projectConnections,
+  requestReleaseCheck: dashboardPolicies.projectConnections,
 } as const satisfies Record<ProjectCommand, ProjectDeclaration>;
 
 const commands: { readonly [N in ProjectCommand]: (actor: ProjectActor, input: CommandInput<N>) => Promise<CommandResult<N>> } = projectCommands;
 
-/** `form` tells an object body from other JSON and from text that is not JSON. */
+/** Every body field a command may read. A Project named in a body is the decision's to admit, so it never arrives here. */
+const COMMAND_FIELDS = [
+  'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'enabled', 'agent', 'sessionId',
+  'installationId', 'repositoryId', 'branch', 'url', 'username', 'credential', 'githubRepo',
+  'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups',
+] as const;
+
+/** `form` tells an object body from other JSON and from text that is not JSON. A field the body leaves out is absent. */
 export interface CommandRequest {
   params: ChildParams;
   form: BodyForm;
-  fields: Readonly<Partial<Record<'name' | 'label' | 'expires_in_days' | 'reason' | 'status' | 'revision', unknown>>>;
+  fields: Readonly<Partial<Record<typeof COMMAND_FIELDS[number], unknown>>>;
+  ifMatch?: string;
+}
+
+const commandRequest = ({ params, form, body, ifMatch }: SessionInput): CommandRequest => ({
+  params: childParams(params), form, ifMatch,
+  fields: Object.fromEntries(COMMAND_FIELDS.filter(name => Object.hasOwn(body, name)).map(name => [name, body[name]])),
+});
+
+interface CommandAnswers {
+  /** Words the owner's own refusals; it throws on what it does not know. */
+  refuse?: (error: unknown) => Response;
+  answerSchema?: ObjectSchema;
+}
+
+async function answered<Result>(run: () => Promise<Result>, present: (result: Result) => Response, refuse?: (error: unknown) => Response) {
+  let result: Result;
+  try { result = await run(); }
+  catch (error) {
+    if (!refuse) throw error;
+    return refuse(error);
+  }
+  return present(result);
 }
 
 /** The route names a command, which brings its own policy, and only decodes the ask and words the answer. */
 export function projectCommand<const N extends ProjectCommand>(
   name: N,
-  decode: (request: CommandRequest) => CommandInput<N> | Response,
+  decode: (request: CommandRequest, projectId: string) => CommandInput<N> | Response,
   present: (result: CommandResult<N>, facts: { projectId: string; memberId: string; input: CommandInput<N> }) => Response,
-  answerSchema?: ObjectSchema,
+  { refuse, answerSchema }: CommandAnswers = {},
 ) {
   const run = commands[name];
   return new RegisteredOperation<(typeof commandPolicies)[N], Response>(issuer, commandPolicies[name], 'member', async (db, decision, memberId, transport) => {
-    const { env, origin, now, form, body: { name, label, expires_in_days, reason, status, revision } } = transport;
-    const input = decode({ params: childParams(transport.params), form, fields: { name, label, expires_in_days, reason, status, revision } });
-    if (input instanceof Response) return input;
+    const { env, origin, now } = transport;
     const { scope } = dashboardProject(decision);
-    const result = await run({ env: { ...env, db }, scope, memberId, origin, now }, input);
-    return present(result, { projectId: projectKey(scope).projectId, memberId, input });
+    const { projectId } = projectKey(scope);
+    const input = decode(commandRequest(transport), projectId);
+    if (input instanceof Response) return input;
+    return answered(() => run({ env: { ...env, db }, scope, memberId, origin, now }, input), result => present(result, { projectId, memberId, input }), refuse);
+  }, answerSchema);
+}
+
+type DeploymentOperations = typeof deploymentOperations;
+type DeploymentOperation = keyof DeploymentOperations;
+type DeploymentInput<N extends DeploymentOperation> = Parameters<DeploymentOperations[N]> extends [unknown, infer Input] ? Input : undefined;
+type DeploymentResult<N extends DeploymentOperation> = Awaited<ReturnType<DeploymentOperations[N]>>;
+
+const deploymentPolicies = {
+  attention: dashboardPolicies.attention,
+  setLeaf: dashboardPolicies.setting,
+  resetLeaf: dashboardPolicies.settingReset,
+  reread: dashboardPolicies.reread,
+  rereadJob: dashboardPolicies.settings,
+} as const satisfies Record<DeploymentOperation, MemberDeclaration>;
+
+const operations: { readonly [N in DeploymentOperation]: (actor: DeploymentActor, input: DeploymentInput<N>) => Promise<DeploymentResult<N>> } = deploymentOperations;
+
+/** The same for an operation on the Deployment. `target` says whether the decision admitted one Project of it instead. */
+export function deploymentOperation<const N extends DeploymentOperation>(
+  name: N,
+  decode: (request: CommandRequest, target: 'project' | 'deployment') => DeploymentInput<N> | Response,
+  present: (result: DeploymentResult<N>) => Response,
+  { refuse, answerSchema }: CommandAnswers = {},
+) {
+  const run = operations[name];
+  return new RegisteredOperation<(typeof deploymentPolicies)[N], Response>(issuer, deploymentPolicies[name], 'member', async (db, decision, memberId, transport) => {
+    const scope = decision.scope.kind === 'server' ? null : dashboardProject(decision).scope;
+    const input = decode(commandRequest(transport), scope === null ? 'deployment' : 'project');
+    if (input instanceof Response) return input;
+    return answered(() => run({ env: { ...transport.env, db }, scope, memberId, now: transport.now }, input), present, refuse);
   }, answerSchema);
 }
 

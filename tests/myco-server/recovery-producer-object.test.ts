@@ -28,7 +28,8 @@ import { SCHEDULED_BY } from '@myco-server-worker/core/recovery-admission.js';
 import { recoveryAttemptDue, recoveryScheduleOf } from '@myco-server-worker/core/recovery-schedule.js';
 import { newInventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
 import { CLOSED_OPERATOR_EXPORT_BOUND_MS } from '@myco-server-worker/db/recovery/export-start.js';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
+import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
 import { schemaD1Root } from './helpers/schema-template.js';
 
 const durableValues = new WeakMap<Database, Map<string, unknown>>();
@@ -108,6 +109,14 @@ function envOverProducer(producer: RecoveryProducer) {
     pendingStagingPrunes: async () => 0,
     pruneStagings: async () => ({ releasedFiles: 0, releasedStagings: 0, refused: null, pending: 0 }),
   } };
+}
+
+/** An administrator clears "Back up every" at the revision the page read. */
+async function clearBackupInterval(env: ServerEnv, now: number): Promise<Response> {
+  const params = { leaf: 'backup.auto_interval_hours' };
+  const decision = await authorizeOperation(env.db, handleResetSetting.declaration, { kind: 'member', memberId: 'mem_machine_1' }, { params }, now);
+  if (decision.kind !== 'authorized') throw new Error(decision.code);
+  return handleResetSetting.invoke(decision, { env, now, origin: 'https://s', params, searchParams: new URLSearchParams(), body: {}, form: 'text', ifMatch: '1' }, () => now);
 }
 
 const admission = (holdToken: string): RecoveryAdmission => ({
@@ -1064,7 +1073,7 @@ it('clearing Back up every stops an admitted hosted attempt before another conti
     await producer.admit({ ...admission(token), startedBy: SCHEDULED_BY });
     fixture.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('backup.auto_interval_hours','168',1,'mem_machine_1')");
     const env = envOverProducer(producer);
-    const response = await handleResetSetting(env, { request: new Request('https://s/api/settings/backup.auto_interval_hours', { method: 'DELETE', headers: { 'if-match': '1' } }), params: { leaf: 'backup.auto_interval_hours' }, member: { id: 'mem_machine_1' }, now: Date.now() } as never);
+    const response = await clearBackupInterval(env, Date.now());
     expect(response.status).toBe(200);
     expect((await producer.status()).error).toBe('backup_disabled');
     expect(await producer.continue()).toMatchObject({ stage: 'idle', nextInMs: null, sourcePaused: false });
@@ -1106,7 +1115,7 @@ it('returns a saved backup setting after follow-up failures and reconciles the s
     let wakes = 0;
     const refused = { ...env, recovery: { ...env.recovery, stopAttempt: async () => { throw new Error('private-producer-refusal'); } },
       wake: async () => { wakes++; throw new Error('private-wake-refusal'); } };
-    const response = await handleResetSetting(refused, { request: new Request('https://s/api/settings/backup.auto_interval_hours', { method: 'DELETE', headers: { 'if-match': '1' } }), params: { leaf: 'backup.auto_interval_hours' }, member: { id: 'mem_machine_1' }, now: Date.now() } as never);
+    const response = await clearBackupInterval(refused, Date.now());
     expect(response.status).toBe(200);
     expect(await jsonBody(response)).toEqual({ applied: true });
     expect(fixture.sqlite.query("SELECT value FROM deployment_settings WHERE leaf='backup.auto_interval_hours'").get()).toBeNull();
@@ -1137,7 +1146,7 @@ it('bounds a blocked post-save stop and lets a later clock tick settle the sched
     const blocked = { ...env, recovery: { ...env.recovery, stopAttempt: () => new Promise<void>(() => {}) },
       wake: async () => { woke = true; } };
     const started = Date.now();
-    const response = await handleResetSetting(blocked, { request: new Request('https://s/api/settings/backup.auto_interval_hours', { method: 'DELETE', headers: { 'if-match': '1' } }), params: { leaf: 'backup.auto_interval_hours' }, member: { id: 'mem_machine_1' }, now: started } as never);
+    const response = await clearBackupInterval(blocked, started);
     expect(response.status).toBe(200);
     expect(Date.now() - started).toBeLessThan(8_000);
     expect(woke).toBe(true);

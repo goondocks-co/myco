@@ -684,3 +684,15 @@ it('writes and reads the Project daily curation limit through admitted Settings'
   expect(await json(await worker.fetch(await asOwner(e.db,'/api/projects/proj_1/capabilities'),e.all))).toMatchObject({settings:{'agent.spore_curation.daily_runs':20}});
   expect(await json(await worker.fetch(await asOwner(e.db,'/api/projects/proj_2/capabilities'),e.all))).toMatchObject({settings:{'agent.spore_curation.daily_runs':5}});
 });
+
+it('refuses a write for a Project that does not exist and a Deployment reset that names a Project, changing no setting', async () => {
+  const e = env();
+  const daily = '/api/settings/agent.spore_curation.daily_runs', template = '/api/settings/instructions.template';
+  for (const [path, body] of [[daily, { project_id: 'proj_1', value: 7 }], [template, { value: 'kept' }]] as const) expect((await worker.fetch(await put(e.db, path, body), e.all)).status).toBe(200);
+  const stored = () => ['deployment_settings', 'project_settings'].map(table => e.sqlite.query(`SELECT leaf, value FROM ${table}`).all());
+  const before = stored();
+  expect((await worker.fetch(await put(e.db, daily, { project_id: 'absent', value: 3 }), e.all)).status).toBe(404);
+  expect((await worker.fetch(await remove(e.db, `${template}?project_id=proj_1`), e.all)).status).toBe(400);
+  expect((await worker.fetch(new Request(await remove(e.db, template), { body: '{"project_id":"proj_1"}' }), e.all)).status).toBe(400);
+  expect(stored()).toEqual(before);
+});
