@@ -5,4 +5,4 @@ while read -r _ sha _; do [ "$sha" = 0000000000000000000000000000000000000000 ] 
 [ "$pushes" = 1 ] || exit 0
 BASE_SHA=$(git merge-base HEAD origin/main) || exit 0
 export BASE_SHA
-node --import tsx scripts/check-test-budget.ts && node --import tsx scripts/check-test-additions.ts origin/main
+npm run --silent check:test-budget && npm run --silent check:test-additions
