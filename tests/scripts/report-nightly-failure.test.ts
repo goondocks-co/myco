@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { NIGHTLY_ISSUE_TITLE, reportNightlyFailure } from '../../scripts/report-nightly-failure.mjs';
+import { NIGHTLY_ISSUE_TITLE, reportNightlyFailure } from '../../scripts/report-nightly-failure.ts';
 
 const SHA = 'a'.repeat(40);
 const RUN_URL = 'https://github.com/org/repo/actions/runs/42';

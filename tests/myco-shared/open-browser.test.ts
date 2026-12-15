@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 it('a missing browser opener leaves the caller running', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-missing-opener-'));

@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { readTestPeakRssKiB, rssKiB } from '../../scripts/test-process-tree.mjs';
+import { readTestPeakRssKiB, rssKiB } from '../../scripts/test-process-tree.ts';
 
 it('normalizes byte and KiB RSS samples to the same unit', () => {
   expect(rssKiB(64 * 1024 ** 2, 'bytes')).toBe(64 * 1024);

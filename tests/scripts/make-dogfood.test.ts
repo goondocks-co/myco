@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const source = path.resolve('Makefile');
 it('finishes checks before building even under make -j', () => {

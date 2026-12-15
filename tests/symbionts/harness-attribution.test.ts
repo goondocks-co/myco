@@ -16,7 +16,7 @@ import { reportHarnesses } from '@myco/cli/member-keep-current.js';
 import { recordProvision, holdHookTrust, readProvisionRecord } from '@myco/symbionts/member-provision-record.js';
 import { HARNESS_HEALTH_FEATURE, HARNESS_DEPLOYMENT_ACTIVITY_FEATURE, HARNESS_ACTIVITY_RETENTION_MS } from '@goondocks/myco-shared/harness-health';
 import { MEMBER_SESSION_STATE_RETENTION_MS } from '@myco/member/constants.js';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const A = '11111111-1111-1111-1111-111111111111';
 const B = '22222222-2222-2222-2222-222222222222';

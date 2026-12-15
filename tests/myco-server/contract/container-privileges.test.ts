@@ -16,7 +16,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from '../..
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sandboxChildEnv } from '../../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../../scripts/test-environment.ts';
 
 const SERVER = fileURLToPath(new URL('../../../packages/myco-server/', import.meta.url));
 const dockerfile = (): string => readFileSync(`${SERVER}Dockerfile`, 'utf8');
@@ -65,7 +65,7 @@ esac
 `, { mode: 0o700 });
       const preload = path.join(root, 'fetch.mjs');
       writeFileSync(preload, "globalThis.fetch = async () => { throw new Error('fixture listener absent'); };\n");
-      const smoke = fileURLToPath(new URL('../../../scripts/smoke-container-persistence.mjs', import.meta.url));
+      const smoke = fileURLToPath(new URL('../../../scripts/smoke-container-persistence.ts', import.meta.url));
       const env = sandboxChildEnv(root, { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
       const child = spawnSync('node', ['--import', preload, smoke, 'fixture-image'], { env, encoding: 'utf8' });
       expect(child.status).toBe(1);

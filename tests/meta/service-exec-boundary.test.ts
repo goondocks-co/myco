@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readTestProcessRssKiB, readTestProcessTable, readTestProcessGroupId } from '../../scripts/test-process-tree.mjs';
-import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.mjs';
-import { assertServiceCommand, sandboxServiceChild, assertNoServiceExecutions, assertAllServiceExecutions, consumeServiceExecDenials } from '../../scripts/test-service-exec.mjs';
+import { readTestProcessRssKiB, readTestProcessTable, readTestProcessGroupId } from '../../scripts/test-process-tree.ts';
+import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.ts';
+import { assertServiceCommand, sandboxServiceChild, assertNoServiceExecutions, assertAllServiceExecutions, consumeServiceExecDenials } from '../../scripts/test-service-exec.ts';
 
 const roots: string[] = [];
 const fresh = () => {

@@ -13,7 +13,7 @@ import { placeExecutable } from '../../packages/myco/src/install/place-binary.js
 import { runnerProgramVersion } from '../../packages/myco/src/runner/program.js';
 import { acquireInstallationLease, beginBinaryPublication, publishAdoptedMarker } from '../../packages/myco/src/install/adoption.js';
 import { updateBinary, type BinaryUpdateDeps } from '../../packages/myco/src/upgrade/guarded-binary.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { stageBinary, createBinaryUpdateDeps } from '../../packages/myco/src/upgrade/apply-binary.js';
 import type { ServiceSpec } from '../../packages/myco/src/server/service.js';
 

@@ -1,4 +1,4 @@
-import { readTestProcessState } from '../../scripts/test-process-tree.mjs';
+import { readTestProcessState } from '../../scripts/test-process-tree.ts';
 
 /**
  * Whether `pid` is a live process. An exited orphan awaiting the platform's reaper counts as gone, and a process

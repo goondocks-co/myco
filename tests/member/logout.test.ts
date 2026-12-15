@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { logoutJournalPath } from '@myco/member/logout.js';
 import { logoutDeployment, type LogoutRuntimeDeps } from '@myco/symbionts/logout-runtime.js';
 import { run as logoutCli } from '@myco/cli/logout.js';

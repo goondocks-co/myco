@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { readTestPeakRssKiB } from '../../../scripts/test-process-tree.mjs';
+import { readTestPeakRssKiB } from '../../../scripts/test-process-tree.ts';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { exportD1 } from '@myco/server/cloudflare-d1-export.js';

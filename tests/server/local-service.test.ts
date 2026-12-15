@@ -11,8 +11,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readTestProcessGroupId } from '../../scripts/test-process-tree.mjs';
-import { testExecHelper } from '../../scripts/test-service-exec.mjs';
+import { readTestProcessGroupId } from '../../scripts/test-process-tree.ts';
+import { testExecHelper } from '../../scripts/test-service-exec.ts';
 
 import {
   SERVER_UNIT,

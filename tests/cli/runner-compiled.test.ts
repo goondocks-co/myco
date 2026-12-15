@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { getLibsqlitePath, getVec0Path } from '@myco/runtime/native-deps.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-runner-compiled-'));

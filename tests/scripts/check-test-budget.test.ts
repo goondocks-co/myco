@@ -3,11 +3,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { failureStackInFile, infrastructureFaultSignature, infrastructureRetrySummary, logHasUncarriedError, retryableInfrastructureFaults } from '../../scripts/infrastructure-faults.mjs';
+import { failureStackInFile, infrastructureFaultSignature, infrastructureRetrySummary, logHasUncarriedError, retryableInfrastructureFaults } from '../../scripts/infrastructure-faults.ts';
 import {
   assertRunnerBudget, checkTestBudget, formatRatio, lineCountsAt,
   PR_NODE_RUNNER_BUDGET_MS, ratioRefusal, ratioRoseAboveOne, UNRECORDED_PR_FILE_FLOOR_MS,
-} from '../../scripts/check-test-budget.mjs';
+} from '../../scripts/check-test-budget.ts';
 
 const SAMPLES: [string, string | null][] = [
   [`AssertionError [ERR_ASSERTION]: false == true\n    at Socket.connect (node_modules/miniflare/dist/src/workers/shared/proxy.worker.js:12:5)\n`, 'miniflare proxy assertion'],

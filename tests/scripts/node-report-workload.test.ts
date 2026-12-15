@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { artifactGroups, driftSummary, durationDrift, fileSuiteMilliseconds, phaseGroup } from '../../scripts/node-report-workload.mjs';
+import { artifactGroups, driftSummary, durationDrift, fileSuiteMilliseconds, phaseGroup } from '../../scripts/node-report-workload.ts';
 
 const sample = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/runner/node-report-sample');
 

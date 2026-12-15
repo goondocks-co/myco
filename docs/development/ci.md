@@ -1,7 +1,7 @@
 The CI workflow has two scopes, and the `check` job is the one required result of both.
 
 **Every pull request and main push:** lint and types, the native build, 17 Node test shards, two DOM test shards,
-a parity smoke (`scripts/ci-scopes.mjs`), a small UI smoke, a Windows smoke, hook startup checks and container checks.
+a parity smoke (`scripts/ci-scopes.ts`), a small UI smoke, a Windows smoke, hook startup checks and container checks.
 Pull requests that change `packages/myco-server/ui/` or `tests/ui-screens/` run every dashboard screen in two
 Playwright shards, as the full run does. The local `check:pr` uses the same path rule when it runs dashboard screens.
 The smoke includes both populated schema upgrades. Its seed coverage includes tables created by one upgrade step
@@ -9,14 +9,14 @@ and changed by a later one.
 Manual publish dry runs invoke this same CI scope, including the smoke on both stores, before a tag exists.
 Darwin release-recipe build and verification jobs run when build or release inputs change. The build job also runs
 `npm run check:test-budget`. That fails a change whose pull request plan is over the node runner budget in
-`scripts/check-test-budget.mjs`, or whose test-to-product line ratio rises while the ratio is above 1.0. Each plan
+`scripts/check-test-budget.ts`, or whose test-to-product line ratio rises while the ratio is above 1.0. Each plan
 file is charged at the larger of its declared weight and its recorded CI time, and a file with no recorded time is
 charged at least the floor beside that budget. The ratio counts non-blank, non-comment lines. Make room for
 the runner budget by deleting or demoting tests, and for the ratio by deleting test code. Never raise the budget.
 
 **The full run** (nightly on main through `.github/workflows/nightly.yml`, a `full-ci` pull request label, or a release
 tag through `publish.yml`) adds the full Windows contract list, all eight parity shards, every dashboard screen, and
-the heavy and scale suites listed in `scripts/ci-scopes.mjs`: nested `bun test` or binary processes, whole setup
+the heavy and scale suites listed in `scripts/ci-scopes.ts`: nested `bun test` or binary processes, whole setup
 journeys, SIGKILL and resume, recovery and restore, D1 scale and cost, and native lifecycle suites that spawn a
 server. A pull request keeps one fast critical-flow test for each of those areas. In CI, parity beyond the smoke runs only
 in the full run.
@@ -35,7 +35,7 @@ that rerun is the result. The step summary names the file and the signature. Any
 The `check` job requires every job that belongs to the scope to succeed, including every matrix entry.
 Superseded pull request runs are cancelled; pushes to main are not cancelled.
 
-Each Node shard owns whole phases from `scripts/run-bun-tests.mjs`. Shared-process
+Each Node shard owns whole phases from `scripts/run-bun-tests.ts`. Shared-process
 groups, isolated chunks, and solo files retain their isolation boundaries. DOM
 files retain Bun's per-file isolation. Each parity shard boots its own self-hosted
 and Cloudflare targets and runs its selected scenarios against both.
@@ -115,7 +115,7 @@ gate; this is the developer's early look.
 - the build job's dashboard bundle and every generator `npm run build` runs, in a
   scratch copy, failing with the command whose output is not committed;
 - the type checks, the shard audit, and the consumer rows in
-  `scripts/check-pr-plan.mjs`: checks that read a change without importing it,
+  `scripts/check-pr-plan.ts`: checks that read a change without importing it,
   each naming the CI job it stands in for. A row lists the tools its tests probe
   for (PowerShell, a C compiler, shellcheck, Python, Chromium); when one is
   missing, the row runs nothing and the final line names it as not run, with the
@@ -139,7 +139,7 @@ runs remove the dashboard's own React copies from
 `packages/myco-server/ui/node_modules`, which `ensure-deps` accepts. The final
 `check:pr:` line is always the last line it prints.
 
-`node scripts/check-test-shards.mjs` audits the workflow's actual matrix against
+`tsx scripts/check-test-shards.ts` audits the workflow's actual matrix against
 test discovery and the full parity catalogue. Every test file and scenario must
 appear exactly once, and the aggregate gate must depend on every job. Run this
 audit without other tests running in the checkout.

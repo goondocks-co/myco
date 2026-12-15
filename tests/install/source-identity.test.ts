@@ -14,7 +14,7 @@ import { checkAutomaticUpdate, checkInstallation } from '@myco/cli/doctor-member
 import { runStatus, runExport } from '@myco/cli/member.js';
 import { homeReport } from '@myco/cli/member-doctor.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
 const version = '0.0.0-dev+2.0.0-alpha.1-4-g12345678.bfixture1';
 const next = version.replace('bfixture1', 'bfixture2');

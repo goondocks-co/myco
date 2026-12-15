@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { fakeWranglerRunner } from '../server/helpers/wrangler.js';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';

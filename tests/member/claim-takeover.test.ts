@@ -14,7 +14,7 @@ import { claimSubsystem, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsyste
 import { loadManifests } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { hookCommands } from '@myco/symbionts/member-hooks.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { memberRig } from './helpers/server.js';
 
 const AGENTS = ['claude-code', 'codex', 'cursor', 'cline', 'opencode'];

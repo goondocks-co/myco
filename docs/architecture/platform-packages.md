@@ -49,7 +49,7 @@ dispatches run its build, signing and verification recipe without publication.
 Only myco/v* release tags and the manual version input are admitted. The internal
 myco-shared workspace is built by normal repository builds and has no release tag
 trigger or dispatch choice. Git plugin versions use plugin-version.json and
-scripts/prepare-plugin-release.mjs independently of binary version stamping.
+scripts/prepare-plugin-release.ts independently of binary version stamping.
 
 ## Installation and updates
 

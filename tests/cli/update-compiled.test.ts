@@ -5,7 +5,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-update-compiled-'));
 const from = '2.0.0-alpha.2';

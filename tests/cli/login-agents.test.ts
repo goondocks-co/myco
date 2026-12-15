@@ -51,7 +51,7 @@ describe('myco login sets up the agents on this machine', () => {
 
   const platform = recordingPlatform();
   const deps = (rig: ReturnType<typeof unjoinedRig>, extra: Record<string, unknown> = {}) => ({
-    fetch: rig.fetch as typeof fetch, mycoHome: home, machineId: 'machine_person', cwd: root,
+    fetch: rig.fetch as unknown as typeof fetch, mycoHome: home, machineId: 'machine_person', cwd: root,
     stdout: (l: string) => out.push(l), stderr: (l: string) => err.push(l),
     worker: {
       home, platform: 'darwin' as const, binaryPath: path.join(home, 'bin', 'myco'), detect: () => [], harnessDirs: () => [],

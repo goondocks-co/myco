@@ -49,7 +49,7 @@ function setup() {
 }
 
 function install(root: string) {
-  return run(root, 'node', ['scripts/install-fixture-hook.mjs']);
+  return run(root, 'node', ['scripts/install-fixture-hook.ts']);
 }
 
 function commit(root: string, ...args: string[]) {

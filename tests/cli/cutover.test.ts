@@ -70,7 +70,7 @@ describe('myco cutover', () => {
   });
 
   it.each([false, true])('restores the exact 1.x executable after replacement (retained slot %s)', async (retained) => {
-    const { sandboxChildEnv } = await import('../../scripts/test-environment.mjs');
+    const { sandboxChildEnv } = await import('../../scripts/test-environment.ts');
     const stable = path.join(m.legacyHome, 'bin', 'myco');
     const slot = path.join(m.legacyHome, 'bin', 'versions', '1.4.8', 'myco');
     const old = '#!/bin/sh\necho 1.4.8\n';
@@ -1144,13 +1144,13 @@ describe('asking a home\'s daemon to exit', () => {
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
     fs.writeFileSync(statePath, JSON.stringify({ pid: 111, port: 45_678 }));
     const asked: string[] = [];
-    const answering = (pid: number): typeof fetch => (async (input: string | URL | Request, init?: RequestInit) => {
+    const answering = (pid: number) => (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       asked.push(`${init?.method ?? 'GET'} ${url}`);
       if (url.endsWith('/api/shutdown')) { pid = -1; return new Response('', { status: 202 }); }
       if (pid < 0) throw new Error('gone');
       return Response.json({ myco: true, pid });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
     expect(await stopHomeDaemon(home, answering(222))).toBe('not-this-home');
     expect(asked.some((a) => a.startsWith('POST'))).toBe(false);
     expect(asked[0]).toBe('GET http://127.0.0.1:45678/health');

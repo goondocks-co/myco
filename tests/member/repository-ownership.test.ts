@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { repositoryMycoEntries } from '@myco/symbionts/repository-entries.js';
 import { ensureGitIgnored } from '@myco/utils/git-exclude.js';
 

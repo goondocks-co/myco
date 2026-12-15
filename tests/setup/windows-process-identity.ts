@@ -1,5 +1,5 @@
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { useTestProcessIdentityReader } from '../../scripts/test-process-tree.mjs';
+import { useTestProcessIdentityReader } from '../../scripts/test-process-tree.ts';
 
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const ERROR_INVALID_PARAMETER = 87;

@@ -1,4 +1,4 @@
-import { readTestProcessGroupId } from '../../scripts/test-process-tree.mjs';
+import { readTestProcessGroupId } from '../../scripts/test-process-tree.ts';
 import { describe, expect, it } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';

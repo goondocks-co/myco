@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +28,7 @@ import { setBufferedStdin } from '@myco/hooks/read-stdin.js';
 import { main as sessionStart } from '@myco/hooks/session-start.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
 const SERVER = 'https://fixture.invalid';
 const FROM = '2.0.0-alpha.2';

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.ts';
 
 const repo = path.resolve(import.meta.dir, '../..');
 const target = `${process.platform}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;

@@ -42,7 +42,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-ci.mjs
+        run: tsx scripts/require-release-ci.ts
       - name: Dry-run admission
         if: github.event_name != 'push'
         run: echo 'Dry run verifies release artifacts; publication requires the exact-SHA main CI aggregate.'
@@ -138,7 +138,7 @@ jobs:
           node --input-type=module -e '
             import fs from "node:fs";
             const { version } = JSON.parse(fs.readFileSync("packages/myco/plugin-version.json", "utf8"));
-            if (version !== process.env.VERSION) throw new Error("Commit the matching Git plugin bundle with scripts/prepare-plugin-release.mjs before tagging");
+            if (version !== process.env.VERSION) throw new Error("Commit the matching Git plugin bundle with scripts/prepare-plugin-release.ts before tagging");
           '
 
   # Per-target libsqlite3 compile, gated on myco tags only.
@@ -232,7 +232,7 @@ jobs:
         env:
           VERSION: ${{ needs.validate-tag.outputs.version }}
           TAG_PREFIX: ${{ needs.validate-tag.outputs.tag_prefix }}
-        run: node scripts/sync-package-versions.mjs --target "$TAG_PREFIX" --version "$VERSION"
+        run: tsx scripts/sync-package-versions.ts --target "$TAG_PREFIX" --version "$VERSION"
 
       # The target's sqlite-vec native extension must be present in
       # node_modules for the per-target entry's import to resolve. npm ci on
@@ -320,7 +320,7 @@ jobs:
         env:
           VERSION: ${{ needs.validate-tag.outputs.version }}
           TAG_PREFIX: ${{ needs.validate-tag.outputs.tag_prefix }}
-        run: node scripts/sync-package-versions.mjs --target "$TAG_PREFIX" --version "$VERSION"
+        run: tsx scripts/sync-package-versions.ts --target "$TAG_PREFIX" --version "$VERSION"
 
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
@@ -383,7 +383,7 @@ jobs:
         if: needs.validate-tag.outputs.tag_prefix == 'myco'
         env:
           VERSION: ${{ needs.validate-tag.outputs.version }}
-        run: node scripts/verify-release-binary.mjs packages/myco-linux-x64/bin/myco "$VERSION"
+        run: tsx scripts/verify-release-binary.ts packages/myco-linux-x64/bin/myco "$VERSION"
 
       # Stage raw binaries into a flat directory with canonical asset names so
       # upload-artifact has a single directory to root from, eliminating the

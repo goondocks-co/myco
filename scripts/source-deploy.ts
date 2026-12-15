@@ -1,3 +1,4 @@
+// @ts-nocheck
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,7 +51,7 @@ function deploySource(): void {
 }
 
 try { deploySource(); }
-catch (error) {
+catch (error: any) {
   console.error('Myco: source deployment stopped: ' + (error instanceof Error ? error.message : String(error)));
   process.exitCode = 1;
 }

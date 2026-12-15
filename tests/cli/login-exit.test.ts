@@ -11,7 +11,7 @@ import { OWNER_ENV, ownerCookie } from '../myco-server/helpers/owner.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { REGISTRY_VERSION, writeRegistryEntry, withRegistryLock, logoutBindings, removeDeploymentForLogout, membershipTokenDigest, readDeploymentMembership } from '@myco/member/registry.js';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const EXIT_WINDOW_MS = 5_000;

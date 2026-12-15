@@ -26,7 +26,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { managedBinaryPath } from '../../packages/myco/scripts/managed-paths.mjs';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import crypto from 'node:crypto';

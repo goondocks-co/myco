@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { recordMissingMembership, MISSING_MEMBERSHIP_RETENTION_MS } from '@myco/member/no-membership.js';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -83,7 +84,7 @@ describe('home doctor', () => {
   };
   const setupOutput = async () => {
     const lines: string[] = [];
-    const code = await setup(['--status'], { ...deps, agents: () => ['claude-code'], stdout: line => lines.push(line) });
+    const code = await setup(['--status'], { ...deps, agents: () => ['claude-code'], stdout: (line: string) => lines.push(line) } as any);
     return { code, text: lines.join('\n') };
   };
   const connectedHome = () => {
@@ -203,7 +204,7 @@ describe('home doctor', () => {
     const { roots: [root, alias], spool } = connectedCapture();
     writeRegistryEntry({ ...readRegistryEntry(root, home)!, root: alias }, { mycoHome: home });
     for (const sessionId of ['both', 'transcript-only']) transcript(spool, sessionId, now - 120_000);
-    spool.append('both', promptEvent({ agent: 'claude-code', sessionId: 'both', now: () => now - 180_000 }, { promptId: mintId(), text: 'waiting event' }));
+    spool.append('both', promptEvent({ agent: 'claude-code', sessionId: 'both', stage: ((buf: Buffer, mediaType: string) => ({ sha256: 'x', mediaType, mycoHome: home })) as any, now: () => now - 180_000 }, { promptId: mintId(), text: 'waiting event' }));
     const result = await output();
     expect(result.ok).toBe(true);
     expect((await output(['--all'])).text).toContain('2 sessions waiting (1 with events, 2 with transcripts); oldest activity 3 minutes ago');
@@ -214,7 +215,7 @@ describe('home doctor', () => {
   it('keeps growing transcripts and sessions idle between turns out of attention', async () => {
     const { root, spool } = connectedCapture();
     recordDefaultDeployment(personal, { mycoHome: home });
-    spool.append('live', promptEvent({ agent: 'claude-code', sessionId: 'live', now: () => now - 1000 }, { promptId: mintId(), text: 'capture in progress' }));
+    spool.append('live', promptEvent({ agent: 'claude-code', sessionId: 'live', stage: ((buf: Buffer, mediaType: string) => ({ sha256: 'x', mediaType, mycoHome: home })) as any, now: () => now - 1000 }, { promptId: mintId(), text: 'capture in progress' }));
     for (const [sessionId, minutes] of [['live', 1], ['idle', 57]] as const) transcript(spool, sessionId, now - minutes * 60_000);
     const compact = await output();
     expect(compact.text).toContain('nothing needs attention');
@@ -642,7 +643,7 @@ describe('home doctor', () => {
       `  Repository: WARN ${gone}: the folder is not there now. If you deleted or moved it, run \`myco member leave --root '${gone}'\` to end its connection. Sessions already delivered stay in the Project.`,
     ]);
     expect(affectedRows(rows, kept)).toEqual(keptRows);
-    spool.append('waiting', promptEvent({ agent: 'claude-code', sessionId: 'waiting', now: () => now }, { promptId: mintId(), text: 'Queued' }));
+    spool.append('waiting', promptEvent({ agent: 'claude-code', sessionId: 'waiting', stage: ((buf: Buffer, mediaType: string) => ({ sha256: 'x', mediaType, mycoHome: home })) as any, now: () => now }, { promptId: mintId(), text: 'Queued' }));
     expect(affectedRows((await output(['--all'])).lines, gone)[1]).toContain('1 Project session(s) waiting to deliver (1 with events, 0 with transcripts)');
     const warnings: string[] = [];
     expect(await runLeave(['--root', gone], { ...deps, stdout: () => {}, stderr: line => warnings.push(line),

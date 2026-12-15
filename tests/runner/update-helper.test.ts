@@ -12,7 +12,7 @@ import { placeExecutable } from '../../packages/myco/src/install/place-binary.js
 import type { ServiceSpec } from '../../packages/myco/src/server/service.js';
 import { withManagedMemberHarnesses } from '@myco/cli/member.js';
 import { recordProvision } from '@myco/symbionts/member-provision-record.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { updateBinary } from '@myco/upgrade/guarded-binary.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';

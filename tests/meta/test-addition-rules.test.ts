@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { isProductFile, isTestFile, statementFindings } from '../../scripts/test-addition-rules.mjs';
+import { isProductFile, isTestFile, statementFindings } from '../../scripts/test-addition-rules.ts';
 
 const NO_FACTS = { productTables: () => new Set<string>(), productFiles: new Set<string>() };
 const makePath = (...parts: string[]) => parts.join('/');

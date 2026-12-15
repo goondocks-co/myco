@@ -5,7 +5,7 @@ import path from 'node:path';
 import { main } from '@myco/cli/daemon-guard.js';
 import { versionDir } from '@myco/install/managed-binary.js';
 import { getPluginVersion } from '@myco/version.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { legacyFixtureHome } from '../setup/fixtures/legacy-home.ts';
 
 let root: string;

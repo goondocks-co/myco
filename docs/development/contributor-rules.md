@@ -137,7 +137,7 @@ Keep credentials out of output and copies. Keep real session identifiers and abs
 Keep edits within the assigned ownership scope. Coordinate shared operations before changing another area's
 module; new SQL still belongs in a file named for its operation, not its implementation lane.
 In `scripts/test-durations.json`, edit only weights belonging to your changes. Current weight and shard policy
-is in [CI](ci.md); run `node scripts/check-test-shards.mjs` after test catalogue changes.
+is in [CI](ci.md); run `tsx scripts/check-test-shards.ts` after test catalogue changes.
 
 Run `npm run check:pr` once on the final commit and paste its whole final line in the report. It includes importing
 tests, generated consumers and the selected self-hosted parity shards. The Cloudflare parity target is CI-only

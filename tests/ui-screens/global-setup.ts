@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCREENS_ENV, type LaunchInfo } from './env.ts';
-import { registerTestProcess } from '../../scripts/test-process-tree.mjs';
+import { registerTestProcess } from '../../scripts/test-process-tree.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAUNCH_TIMEOUT_MS = 120_000;

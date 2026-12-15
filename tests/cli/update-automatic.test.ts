@@ -9,7 +9,7 @@ import { attemptAutomaticUpdate, readAutomaticUpdate } from '@myco/member/automa
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { checkAutomaticUpdate } from '@myco/cli/doctor-member.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
 const originalVersion = getPluginVersion();
 let root: string;

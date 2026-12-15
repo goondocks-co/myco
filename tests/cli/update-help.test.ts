@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-update-help-'));
 const cli = path.resolve('packages/myco/src/cli.ts');

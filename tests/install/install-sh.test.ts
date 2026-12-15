@@ -25,7 +25,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { sandboxChildEnv, assertTestPath, resolveTestTool } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv, assertTestPath, resolveTestTool } from '../../scripts/test-environment.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

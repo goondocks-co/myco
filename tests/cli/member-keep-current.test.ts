@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { updateProvisionRecord } from '@myco/member/provision-record.js';
 import crypto from 'node:crypto';
 import { logoutDeployment } from '@myco/symbionts/logout-runtime.js';

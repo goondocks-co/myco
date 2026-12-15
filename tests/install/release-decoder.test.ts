@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.ts';
 import { selectChannelRelease } from '../../packages/myco/scripts/release-policy.mjs';
 import { resolveTargetTriple } from '../../packages/myco/src/upgrade/release-assets.js';
 

@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertTestPath, sandboxChildEnv } from '../../../scripts/test-environment.mjs';
+import { assertTestPath, sandboxChildEnv } from '../../../scripts/test-environment.ts';
 
 const LEGACY_SCHEMA = fs.readFileSync(new URL('../../fixtures/legacy/vault-v76.sql', import.meta.url), 'utf8');
 const LEGACY_SECONDS = 1_700_000_000;

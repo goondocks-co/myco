@@ -2,10 +2,10 @@ import { TEST_TEMP_ROOT } from './temp-root.js';
 import './windows-process-identity.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CHILD_HOME_NAMES, assertSandboxChildEnv, assertTestPath } from '../../scripts/test-environment.mjs';
-import { registerTestProcess } from '../../scripts/test-process-tree.mjs';
+import { CHILD_HOME_NAMES, assertSandboxChildEnv, assertTestPath } from '../../scripts/test-environment.ts';
+import { registerTestProcess } from '../../scripts/test-process-tree.ts';
 import { afterAll } from 'bun:test';
-import { serviceGuardEnvironment, guardedServicePath, sandboxServiceChild, assertAllServiceExecutions } from '../../scripts/test-service-exec.mjs';
+import { serviceGuardEnvironment, guardedServicePath, sandboxServiceChild, assertAllServiceExecutions } from '../../scripts/test-service-exec.ts';
 
 const TEMP_ENV_NAMES = ['TMPDIR', 'TEMP', 'TMP'];
 function tempEnvironment(env: NodeJS.ProcessEnv = process.env, cwd: string | URL = process.cwd()): NodeJS.ProcessEnv {

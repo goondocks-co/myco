@@ -1,5 +1,5 @@
 import { afterAll } from 'bun:test';
-import { createTestTempRun, finishTestTempRun } from '../../scripts/test-temp-root.mjs';
+import { createTestTempRun, finishTestTempRun } from '../../scripts/test-temp-root.ts';
 import { installTestTempFence } from './filesystem-fence.js';
 
 // Establish temp ownership before any sandbox or fixture resolves os.tmpdir().

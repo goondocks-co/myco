@@ -10,7 +10,7 @@ import { placeExecutable } from '@myco/install/place-binary.js';
 import { writeAutomaticUpdatePreference, writeInstallMarker, versionDir } from '@myco/install/managed-binary.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { REPAIR_LOCK } from '@myco/member/keep-current-lock.js';
-import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const from = '2.0.0-alpha.2';
 const to = '2.0.0-alpha.3';

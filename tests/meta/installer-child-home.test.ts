@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CHILD_HOME_NAMES, sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { CHILD_HOME_NAMES, sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-installer-child-'));
 const sibling = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-installer-outside-'));

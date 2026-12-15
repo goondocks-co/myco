@@ -14,7 +14,7 @@ import { deploymentKeyFor, listDeploymentMemberships, writeDeploymentMembership,
 import { LEGACY_HISTORY_MAX_EVENTS, LEGACY_HISTORY_PATH } from '@goondocks/myco-shared/member-protocol';
 import { legacyCaptureGuidance } from '@myco/cli/legacy-capture.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
 let root: string;
 let restore: () => void;

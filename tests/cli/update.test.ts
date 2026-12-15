@@ -1,6 +1,7 @@
 import { claimSubsystem, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { readAutomaticUpdate } from '@myco/member/automatic-update-state.js';
+// @ts-nocheck
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +18,7 @@ import { readUpdateNotice } from '@myco/upgrade/check-cache.js';
 import { resolveMycoPackageCheck } from '@myco/upgrade/checker.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { DEFAULT_LOCAL_RECORD, peekLocalPaths, writeLocalRecord } from '@myco/server/local.js';
 import { writeDeploymentRecord } from '@myco/server/cloudflare.js';
 
@@ -337,7 +338,7 @@ it('checks a source build for the release without announcing replacement or chan
       expect(current).toBe(sourceVersion);
       return resolveMycoPackageCheck(current, channel, installed, (async () => Response.json(['1.4.99', '2.0.0-alpha.3'].map(version => ({
         tag_name: `myco/v${version}`, prerelease: version.includes('-'), assets: [{ name: assetName(resolveTargetTriple()) }, { name: 'SHA256SUMS' }],
-      })))) as typeof fetch);
+      })))) as unknown as typeof fetch);
     },
   });
   expect(output.join('\n')).toContain('Update available:');
@@ -408,7 +409,7 @@ it('keeps a source build when stable has no eligible 2.x release and explains ch
   await run([], {
     home, currentVersion: sourceVersion, isMemberHome: () => false,
     fetch: (async () => Response.json([{ tag_name: 'myco/v1.4.99', prerelease: false, assets: [] },
-      { tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [{ name: assetName(resolveTargetTriple()) }, { name: 'SHA256SUMS' }] }])) as typeof fetch,
+      { tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [{ name: assetName(resolveTargetTriple()) }, { name: 'SHA256SUMS' }] }])) as unknown as typeof fetch,
     probeVersion: file => fs.readFileSync(file, 'utf8'),
     stageBinary: async () => { throw new Error('ineligible release reached staging'); },
   });

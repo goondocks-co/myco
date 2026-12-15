@@ -51,7 +51,7 @@ const runner: CommandRunner = fakeWranglerRunner({ async run(_command, args, opt
   return { code: 0, stdout: '', stderr: '' };
 } });
 async function drive(args: string[], secret = SECRET) {
-  const fetchImpl: typeof fetch = Object.assign(async (input: RequestInfo | URL) => {
+  const fetchImpl = Object.assign(async (input: RequestInfo | URL) => {
     if (String(input) === 'https://api.github.com/app') return Response.json({ ...APP_RESPONSE, client_id: 'existing-client', owner: { id: 4242, login: 'fixture-user', type: 'User' } });
     expect(String(input)).toBe(`${URL_}/auth/login`);
     return installed ? new Response(null, { status: 302, headers: { location: `https://github.com/login/oauth/authorize?client_id=existing-client&redirect_uri=${encodeURIComponent(`${URL_}/auth/callback`)}` } })

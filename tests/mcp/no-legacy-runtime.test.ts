@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { legacyFixtureHome } from '../setup/fixtures/legacy-home.ts';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 for (const command of ['mcp', 'tool']) for (const kind of ['empty', 'member', 'legacy']) it(`credential-less ${command} refuses a ${kind} home without spawning any process`, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-no-legacy-runtime-'));

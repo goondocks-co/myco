@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { NativeArtifactCache } from '@myco/runtime/artifact-files.js';
 import { placeExecutable } from '@myco/install/place-binary.js';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const SRC = path.resolve(import.meta.dir, '../../packages/myco/src');
 const bytes = Buffer.from('embedded native artifact');

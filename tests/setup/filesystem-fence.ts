@@ -3,7 +3,7 @@ import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { protectedAgentPaths } from './protected-agent-paths.js';
-import { systemTempDirectories } from '../../scripts/test-temp-root.mjs';
+import { systemTempDirectories } from '../../scripts/test-temp-root.ts';
 
 // Fence mutations to the operating-system account home.
 // The in-process fence does not cover already-existing hard-link aliases

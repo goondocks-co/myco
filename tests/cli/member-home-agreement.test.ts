@@ -61,8 +61,8 @@ describe('the home a pinned repository uses', () => {
   const serving = (rig: ReturnType<typeof unjoinedRig>, elsewhere: string[]) => (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     if (url.origin !== 'https://s') { elsewhere.push(url.origin); return new Response(null, { status: 599 }); }
-    return (rig.fetch as typeof fetch)(input, init);
-  }) as typeof fetch;
+    return (rig.fetch as unknown as typeof fetch)(input, init);
+  }) as unknown as typeof fetch;
   const invite = async (rig: ReturnType<typeof unjoinedRig>, projectId?: string) =>
     `https://s/join#${(await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', ...(projectId === undefined ? {} : { projectId }) })).key}`;
   const gitRepo = (dir: string) => { fs.mkdirSync(dir, { recursive: true }); execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' }); return dir; };
@@ -143,7 +143,7 @@ describe('the home a pinned repository uses', () => {
   it('redeems a sandbox join code into the home the folder resolves to', async () => {
     const rig = unjoinedRig();
     const env = { HOME: userHome, [ENV_JOIN_CODE]: await invite(rig, 'proj_1') };
-    await ensureJoinedFromCode({ env, root: repo, fetch: rig.fetch as typeof fetch, machineId: 'machine_sandbox' });
+    await ensureJoinedFromCode({ env, root: repo, fetch: rig.fetch as unknown as typeof fetch, machineId: 'machine_sandbox' });
     expect(readRegistryEntry(repo, pinnedHome)?.projectId).toBe('proj_1');
     expect(fs.existsSync(path.join(userHome, '.myco', 'member'))).toBe(false);
   });
@@ -155,7 +155,7 @@ describe('the home a pinned repository uses', () => {
     const inHome = gitRepo(path.join(userHome, 'code', 'app'));
     expect(memberHomeFor(inHome)).toMatchObject({ home: machineHome, source: 'machine-pin' });
     const rig = unjoinedRig();
-    expect(await login([await invite(rig), '--no-agents'], { fetch: rig.fetch as typeof fetch, machineId: 'machine_person', cwd: inHome, ...io })).toBe(true);
+    expect(await login([await invite(rig), '--no-agents'], { fetch: rig.fetch as unknown as typeof fetch, machineId: 'machine_person', cwd: inHome, ...io })).toBe(true);
     expect(out.join('\n')).not.toContain('is pinned to it by');
     expect(listDeploymentMemberships(machineHome).map((m) => m.serverUrl)).toEqual(['https://s']);
   });

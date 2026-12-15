@@ -1,6 +1,6 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { deviceRefusal, type DeviceRefusal } from '@goondocks/myco-shared/member-protocol';
-import { credentialFetch, CredentialRedirectError } from '../member/transport.js';
+import { credentialFetch, CredentialRedirectError, type FetchLike } from '../member/transport.js';
 import { memberServerDialUrl } from '@myco/member/server-url.js';
 import { START_SLOW_DOWN } from '@goondocks/myco-shared/setup-guidance';
 
@@ -46,7 +46,7 @@ export interface DeviceGrant {
 }
 
 export interface DeviceFlowDeps {
-  fetch?: typeof fetch;
+  fetch?: FetchLike;
   stdout: (line: string) => void;
   sleep?: (ms: number) => Promise<void>;
   clock?: () => number;

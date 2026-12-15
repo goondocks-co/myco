@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { CONSUMERS, buildSteps, parseArgs, planConsumers, retryAlone, rowTestFiles, settleLanes, summaryLine, windowsJobTests } from '../../scripts/check-pr-plan.mjs';
-import { imageInputs } from '../../scripts/check-pr-image.mjs';
-import { affectedTests } from '../../scripts/pr-test-selection.mjs';
+import { CONSUMERS, buildSteps, parseArgs, planConsumers, retryAlone, rowTestFiles, settleLanes, summaryLine, windowsJobTests } from '../../scripts/check-pr-plan.ts';
+import { imageInputs } from '../../scripts/check-pr-image.ts';
+import { affectedTests } from '../../scripts/pr-test-selection.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const windowsTests = windowsJobTests(REPO);
@@ -39,7 +39,7 @@ test.each([
   [['docs/install.ps1', 'docs/a.md'], [], ['installer and source install', 'docs site'], ['installer under Windows PowerShell 5.1 (CI only: it runs on Windows PowerShell 5.1)']],
   [[under('tests/parity/scenarios')], ['tests/member/rbac-routing-smoke.test.ts', windowsTests[0]!], ['compiled repository routing', 'parity (self-hosted)'],
     ['Windows contracts (CI only: it runs on Windows)', 'parity (Cloudflare target) (CI only: it boots the Cloudflare target)']],
-  [['scripts/smoke-container-persistence.mjs', under('tests/ui-screens')], [], ['test runner consumers', 'dashboard screens (all)'], [IMAGE_BUILD, 'Darwin release recipe (CI only: it cross-compiles and signs a release distribution)']],
+  [['scripts/smoke-container-persistence.ts', under('tests/ui-screens')], [], ['test runner consumers', 'dashboard screens (all)'], [IMAGE_BUILD, 'Darwin release recipe (CI only: it cross-compiles and signs a release distribution)']],
 ])('check:pr changing %j, reaching %j, runs %j and names %j as not run', (changed, tests, runs, notRun) => {
   expect(names(changed, tests)).toEqual({ runs, notRun });
 });
@@ -113,7 +113,7 @@ test('the runner plans only the files a selection file lists, in the full run\'s
   fs.writeFileSync(path.join(dir, 'selection.txt'), `${chosen.join('\n')}\n`);
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^MYCO_(TEST|RUNNER)_/.test(key))), TMPDIR: dir, MYCO_RUNNER_DRY_RUN: '1',
     MYCO_TEST_SELECTION_FILE: path.join(dir, 'selection.txt'), MYCO_RUNNER_PLAN_FILE: path.join(dir, 'plan.json'), MYCO_RUNNER_REPORT_DIR: path.join(dir, 'reports') };
-  const runner = (args: string[]) => spawnSync('node', ['scripts/run-bun-tests.mjs', ...args], { cwd: REPO, encoding: 'utf8', env });
+  const runner = (args: string[]) => spawnSync('node', ['scripts/run-bun-tests.ts', ...args], { cwd: REPO, encoding: 'utf8', env });
   expect(((planned) => [planned.status, planned.stderr.includes('FAIL')])(runner([]))).toEqual([0, false]);
   const phases = JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8')) as Array<{ label: string; files: string[] }>;
   expect([phases.flatMap((phase) => phase.files).sort(), phases.find((phase) => phase.files.includes(chosen[0]!))?.label]).toEqual([chosen, 'node env shared tests-myco-shared']);

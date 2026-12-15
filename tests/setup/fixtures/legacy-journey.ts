@@ -2,7 +2,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { sandboxChildEnv, bindSandboxChildHome } from '../../../scripts/test-environment.mjs';
+import { sandboxChildEnv, bindSandboxChildHome } from '../../../scripts/test-environment.ts';
 import { createBunHandler } from '@myco-server-worker/entry/bun.js';
 import { readDeploymentMembership, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';

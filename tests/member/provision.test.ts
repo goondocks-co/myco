@@ -22,7 +22,7 @@ import { enumerateTranscripts, sessionIdFromTranscriptPath } from '@myco/symbion
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
 import { hookCommands } from '@myco/symbionts/member-hooks.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { holdHookTrust, recordProvision, reconcileProvisionAgents, provisionRecordPath, readProvisionRecord, readProvisionRecordStrict } from '@myco/symbionts/member-provision-record.js';
 
 const TOKEN = 'A'.repeat(43);

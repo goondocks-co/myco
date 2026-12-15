@@ -123,7 +123,7 @@ describe('the join paths', () => {
       if (shipping && String(args[0]) === history) throw new TypeError('fixture history read failed');
       return open(...args);
     }) as typeof fs.openSync);
-    const deps = { fetch: deployment as typeof fetch, mycoHome: home, cwd: root, machineId: 'machine_person', stdout: (line: string) => lines.push(line), stderr: (line: string) => lines.push(line) };
+    const deps = { fetch: deployment as unknown as typeof fetch, mycoHome: home, cwd: root, machineId: 'machine_person', stdout: (line: string) => lines.push(line), stderr: (line: string) => lines.push(line) };
     try {
       const invitation = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', ...(verb === 'login' ? { projectId: 'proj_1' } : {}) });
       expect(await login([`https://s/join#${invitation.key}`, '--no-agents', ...(verb === 'login' ? ['--root', root] : [])], deps)).toBe(true);

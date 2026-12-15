@@ -27,7 +27,7 @@ import { afterAll, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { compare, countSource, countTree, readBaseline, RULES, sourceFiles, UI_SRC } from '../../scripts/ui-component-ratchet.mjs';
+import { compare, countSource, countTree, readBaseline, RULES, sourceFiles, UI_SRC } from '../../scripts/ui-component-ratchet.ts';
 
 /** One of every violation, each form counted once, with what the counter must find. */
 const PLANTED = [
@@ -125,7 +125,7 @@ describe('the component-only ratchet', () => {
 
   it('keeps the baseline at the current counts, so a fixed violation cannot come back', () => {
     const { stale } = compare(countTree(), readBaseline());
-    expect(stale, 'counts fell: run `node scripts/ui-component-ratchet.mjs --write` and commit the baseline').toEqual([]);
+    expect(stale, 'counts fell: run `tsx scripts/ui-component-ratchet.ts --write` and commit the baseline').toEqual([]);
   });
 });
 

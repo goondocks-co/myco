@@ -37,14 +37,14 @@ describe('runner credential rotation', () => {
     };
     await withRunnerLock(SERVER, (lock) => publishRunnerRecord(lock, record), home);
   };
-  const rotatingFetch = (handler: (call: Call) => Response | Promise<Response>): typeof fetch =>
+  const rotatingFetch = (handler: (call: Call) => Response | Promise<Response>) =>
     (async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       expect(new URL(request.url).pathname).toBe('/runners/rotate');
       const call = { body: await request.json() as Call['body'], authorization: request.headers.get('authorization') };
       calls.push(call);
       return handler(call);
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
   const rotated = (n: number): Response => Response.json({ persisted: true, rotated: true, credentialId: `rc_${n}`, expiresAt: NOW + 7 * DAY_MS, refreshAfter: NOW + 5 * DAY_MS });
   const opts = (fetchImpl: typeof fetch, extra = {}) => ({ mycoHome: home, fetch: fetchImpl, now: () => NOW, ...extra });
 

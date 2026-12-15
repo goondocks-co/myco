@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { run } from '@myco/cli/setup.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { legacyJourney, LEGACY_URLS } from './fixtures/legacy-journey.js';

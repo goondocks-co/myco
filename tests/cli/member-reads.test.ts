@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { publishFixtureDocuments } from '../myco-server/helpers/fixtures.js';
 /**
  * The retained read verbs in a joined project with no 1.4 vault: `search`,

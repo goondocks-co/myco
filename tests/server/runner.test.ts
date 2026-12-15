@@ -8,8 +8,8 @@ import { describe, expect, it } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "../support/fenced-fs.mjs";
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readTestProcessGroupId } from '../../scripts/test-process-tree.mjs';
-import { testExecHelper } from '../../scripts/test-service-exec.mjs';
+import { readTestProcessGroupId } from '../../scripts/test-process-tree.ts';
+import { testExecHelper } from '../../scripts/test-service-exec.ts';
 import {
   CommandCancelled, CommandFailed, commandFailureDetail, CommandTimedOut, isCommandFailure, processTreeEndOfSignal,
   processTreeEndOfTaskkill, systemRunner, WorkingDirectoryMissing,

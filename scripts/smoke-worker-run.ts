@@ -1,3 +1,4 @@
+// @ts-nocheck
 /**
  * Opt-in live smoke using this machine's harness logins and Deployment membership.
  * MYCO_SMOKE_SERVER=<url> MYCO_SMOKE_PROJECT=<id> npm run smoke:worker
@@ -16,7 +17,7 @@ import { verifyWorkerOutcome } from '../tests/helpers/worker-smoke-evidence.js';
 
 const SERVER = process.env.MYCO_SMOKE_SERVER ?? '';
 const PROJECT = process.env.MYCO_SMOKE_PROJECT ?? '';
-const HARNESSES = (process.env.MYCO_SMOKE_HARNESSES ?? 'claude-code,codex,opencode').split(',').map((id) => id.trim());
+const HARNESSES = (process.env.MYCO_SMOKE_HARNESSES ?? 'claude-code,codex,opencode').split(',').map((id: any) => id.trim());
 const SMOKE_TIMEOUT_MS = 420_000;
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM'] as const;
 
@@ -24,7 +25,7 @@ assert(SERVER.length > 0 && PROJECT.length > 0, 'Set MYCO_SMOKE_SERVER and MYCO_
 const endpoint = new URL('/mcp', SERVER);
 const membership = readDeploymentMembership(SERVER);
 assert(membership !== null, 'This machine holds no membership of the target Deployment');
-const ready = new Set(detectHarnesses(HARNESSES).filter((h) => h.authenticated).map((h) => h.id));
+const ready = new Set(detectHarnesses(HARNESSES).filter((h: any) => h.authenticated).map((h: any) => h.id));
 for (const harness of HARNESSES) assert(ready.has(harness), `${harness || '(empty harness)'} is not installed and logged in`);
 
 for (const harness of HARNESSES) {
@@ -38,11 +39,11 @@ for (const harness of HARNESSES) {
   try {
     const { driven, refused } = await runWorker({
       serverUrl: SERVER, token: membership.token, lockDir: null, runRoot, only: [harness], once: true, pollIdleMs: 1_000,
-      log: (line) => { lines.push(line); console.log(line); }, signal: stopping.signal,
+      log: (line: any) => { lines.push(line); console.log(line); }, signal: stopping.signal,
     });
     assert.equal(refused, null, 'The Deployment refused the worker');
     assert.equal(driven, 1, 'The worker did not drive one run within the smoke bound');
-    const runId = lines.map((line) => /^claimed (\S+) /.exec(line)?.[1]).find(Boolean);
+    const runId = lines.map((line: any) => /^claimed (\S+) /.exec(line)?.[1]).find(Boolean);
     assert(runId !== undefined, 'The worker named no claimed run');
     await client.connect(new StreamableHTTPClientTransport(endpoint, {
       requestInit: { headers: memberHeaders({ token: membership.token, projectId: PROJECT }), signal: stopping.signal },

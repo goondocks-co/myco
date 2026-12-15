@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { installRoots } from '../../scripts/ensure-deps.mjs';
-import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.mjs';
+import { installRoots } from '../../scripts/ensure-deps.ts';
+import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.ts';
 
 const repo = path.resolve(import.meta.dir, '../..');
 const roots: string[] = [];
@@ -21,7 +21,7 @@ function fixture() {
     fs.writeFileSync(file, JSON.stringify(value));
   };
   fs.mkdirSync(path.join(root, 'scripts'));
-  fs.copyFileSync(path.join(repo, 'scripts/ensure-deps.mjs'), path.join(root, 'scripts/ensure-deps.mjs'));
+  fs.copyFileSync(path.join(repo, 'scripts/ensure-deps.ts'), path.join(root, 'scripts/ensure-deps.ts'));
   fs.copyFileSync(path.join(repo, 'Makefile'), path.join(root, 'Makefile'));
   write('packages/myco/package.json', { engines: { node: '>=20' } });
   fs.mkdirSync(path.join(root, 'packages/myco/scripts'));
@@ -52,7 +52,7 @@ process.exit(Number(process.env.MYCO_FIXTURE_NPM_EXIT ?? 0));
     write(path.join(directory, 'node_modules/.package-lock.json'), { lockfileVersion: 3, packages: { 'node_modules/fixture': lock.packages['node_modules/fixture'] } });
   }
   const env = sandboxChildEnv(root, { PATH: bin, CC: '', MYCO_BUN_NOTICE_SHOWN: '' });
-  const run = (args: string[] = []) => spawnSync(resolveTestTool('node')!, ['scripts/ensure-deps.mjs', ...args], { cwd: root, env, encoding: 'utf8' });
+  const run = (args: string[] = []) => spawnSync(resolveTestTool('node')!, ['scripts/ensure-deps.ts', ...args], { cwd: root, env, encoding: 'utf8' });
   const make = (args: string[]) => spawnSync(resolveTestTool('make')!, args, { cwd: root, env, encoding: 'utf8' });
   const calls = () => fs.existsSync(path.join(root, 'calls')) ? fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
   return { root, bin, write, tool, run, make, calls, lock, env };
@@ -197,11 +197,11 @@ describe('dependency preparation', () => {
   it('prints one Bun notice across dashboard and recursive Make preparation and keeps the recipe quiet', () => {
     const f = fixture();
     f.tool('bun', 'echo 1.4.3');
-    fs.appendFileSync(path.join(f.root, 'Makefile'), '\nprepare-build:\n\t@node scripts/ensure-deps.mjs --ui\nsource-build:\n\t@$(MAKE) install\n');
+    fs.appendFileSync(path.join(f.root, 'Makefile'), '\nprepare-build:\n\t@node scripts/ensure-deps.ts --ui\nsource-build:\n\t@$(MAKE) install\n');
     const result = f.make(['source-build']);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr.match(/Notice: Bun/g)).toHaveLength(1);
-    expect(result.stdout).not.toContain('node scripts/ensure-deps.mjs');
+    expect(result.stdout).not.toContain('node scripts/ensure-deps.ts');
     expect(f.calls()).toEqual([]);
   });
 

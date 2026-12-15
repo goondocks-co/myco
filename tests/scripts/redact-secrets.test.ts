@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { redactSecrets } from '../../scripts/redact-secrets.mjs';
+import { redactSecrets } from '../../scripts/redact-secrets.ts';
 
 test('redacts a flag value, an Authorization header and a URL credential', () => {
   expect(redactSecrets('bun test --token abc123')).toBe('bun test --token <redacted>');

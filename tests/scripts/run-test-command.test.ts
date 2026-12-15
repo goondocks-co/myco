@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { useTestProcessIdentityReader } from '../../scripts/test-process-tree.mjs';
+import { useTestProcessIdentityReader } from '../../scripts/test-process-tree.ts';
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-command-gate-'));
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -63,7 +63,7 @@ describe('non-Bun test command temp boundary', () => {
         fs.writeFileSync(${JSON.stringify(ready)}, 'ready');
         const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)})) clearInterval(timer); }, 20);
       `;
-      const wrapper = spawn('node', ['scripts/run-test-command.mjs', 'node', '-e', script], {
+      const wrapper = spawn('node', ['scripts/run-test-command.ts', 'node', '-e', script], {
         env: { ...process.env, CI: mode.ci, MYCO_TEST_STRICT_TEMP: mode.strict, TMPDIR: parent, TEMP: parent, TMP: parent },
         stdio: ['ignore', 'ignore', 'pipe'],
       });
@@ -115,7 +115,7 @@ describe('non-Bun test command temp boundary', () => {
         fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify(file));
         const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(held)})) clearInterval(timer); }, 20);
       `;
-      const args = ['scripts/run-test-command.mjs', 'node', '-e', script];
+      const args = ['scripts/run-test-command.ts', 'node', '-e', script];
       const wrapper = spawn('node', args, { env: { ...process.env, MYCO_TEST_CLEANUP_RETRIES: mutation ? '10' : '30', TMPDIR: parent, TEMP: parent, TMP: parent }, stdio: ['ignore', 'pipe', 'pipe'] });
       let stderr = '';
       wrapper.stderr!.on('data', (chunk) => { stderr += chunk; });
@@ -154,7 +154,7 @@ describe('non-Bun test command temp boundary', () => {
         if (${escape}) fs.writeFileSync(path.join(path.dirname(root), 'myco-command-escaped'), 'retain');
         console.log('TEMP_PROBE ' + JSON.stringify({ root, home: os.homedir(), codex: process.env.CODEX_HOME, claude: process.env.CLAUDE_CONFIG_DIR }));
       `;
-      const result = spawnSync('node', ['scripts/run-test-command.mjs', 'node', '-e', script], {
+      const result = spawnSync('node', ['scripts/run-test-command.ts', 'node', '-e', script], {
         env: { ...process.env, MYCO_TEST_STRICT_TEMP: '1', TMPDIR: parent, TEMP: parent, TMP: parent }, encoding: 'utf8',
       });
       expect({ status: result.status, stderr: result.stderr }).toEqual({ status: escape ? 1 : 0, stderr: escape ? expect.stringContaining('FAIL: new test temp entries outside') : '' });
@@ -177,7 +177,7 @@ describe('non-Bun test command temp boundary', () => {
         return original(pid, signal);
       };
     `);
-    const result = spawnSync('node', ['--import', pathToFileURL(preload).href, 'scripts/run-test-command.mjs', 'node', '-e', '0'], {
+    const result = spawnSync('node', ['--import', pathToFileURL(preload).href, 'scripts/run-test-command.ts', 'node', '-e', '0'], {
       env: { ...process.env, TMPDIR: parent, TEMP: parent, TMP: parent }, encoding: 'utf8',
     });
     expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 1, stderr: expect.stringContaining('fixture signal refused') });
@@ -195,7 +195,7 @@ describe('non-Bun test command temp boundary', () => {
       cp.spawnSync = (command, args) => args.at(-1).includes('.Kill(') ? { status: 5, stdout: '', stderr: 'fixture kill refused' } : { status: 0, stdout: '123456', stderr: '' };
       syncBuiltinESMExports();
     `);
-    const result = spawnSync('node', ['--import', pathToFileURL(preload).href, 'scripts/run-test-command.mjs', 'node', '-e', '0'], {
+    const result = spawnSync('node', ['--import', pathToFileURL(preload).href, 'scripts/run-test-command.ts', 'node', '-e', '0'], {
       env: { ...process.env, TMPDIR: parent, TEMP: parent, TMP: parent }, encoding: 'utf8',
     });
     expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 1, stderr: expect.stringContaining('fixture kill refused') });
@@ -211,7 +211,7 @@ describe('non-Bun test command temp boundary', () => {
       child.once('message', () => require('node:fs').writeFileSync(${JSON.stringify(ready)}, JSON.stringify([process.pid, child.pid])));
       setInterval(()=>{},1000);
     `;
-    const wrapper = spawn('node', ['scripts/run-test-command.mjs', 'node', '-e', script], {
+    const wrapper = spawn('node', ['scripts/run-test-command.ts', 'node', '-e', script], {
       env: { ...process.env, TMPDIR: parent, TEMP: parent, TMP: parent }, stdio: ['ignore', 'ignore', 'pipe'],
     });
     let stderr = '';
@@ -237,7 +237,7 @@ describe('non-Bun test command temp boundary', () => {
   it('stops a registered Windows descendant after its parent exits and refuses a reused PID', () => {
     const root = fs.mkdtempSync(path.join(scratch, 'windows-registry-'));
     const preload = path.join(root, 'simulate.mjs');
-    const module = new URL('../../scripts/test-process-tree.mjs', import.meta.url).href;
+    const module = new URL('../../scripts/test-process-tree.ts', import.meta.url).href;
     fs.writeFileSync(preload, `
       import cp from 'node:child_process';
       import { syncBuiltinESMExports } from 'node:module';
@@ -271,7 +271,7 @@ describe('non-Bun test command temp boundary', () => {
     it(`stops a fresh Windows child when registration is ${fault}`, () => {
       const root = fs.mkdtempSync(path.join(scratch, 'registration-fault-'));
       const file = path.join(root, 'probe.mjs');
-      const module = new URL('../../scripts/test-process-tree.mjs', import.meta.url).href;
+      const module = new URL('../../scripts/test-process-tree.ts', import.meta.url).href;
       fs.writeFileSync(file, `
         import cp from 'node:child_process';
         import { syncBuiltinESMExports } from 'node:module';
@@ -293,7 +293,7 @@ describe('non-Bun test command temp boundary', () => {
   it.skipIf(process.platform !== 'win32')('ends a registered native Windows child after the command exits', async () => {
     const parent = fs.mkdtempSync(path.join(scratch, 'native-windows-'));
     const ready = path.join(parent, 'child.pid');
-    const module = new URL('../../scripts/test-process-tree.mjs', import.meta.url).href;
+    const module = new URL('../../scripts/test-process-tree.ts', import.meta.url).href;
     const script = `
       const cp = require('node:child_process');
       const fs = require('node:fs');
@@ -304,7 +304,7 @@ describe('non-Bun test command temp boundary', () => {
         child.unref();
       });
     `;
-    const wrapper = spawn('node', ['scripts/run-test-command.mjs', 'node', '-e', script], {
+    const wrapper = spawn('node', ['scripts/run-test-command.ts', 'node', '-e', script], {
       env: { ...process.env, TMPDIR: parent, TEMP: parent, TMP: parent }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stderr = '';

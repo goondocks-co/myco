@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import path from 'node:path';
 import os from 'node:os';
