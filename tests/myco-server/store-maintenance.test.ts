@@ -33,6 +33,8 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 
 const HOUR = 3_600_000;
+/** A port that can say nothing of the store's size now. */
+const UNMEASURED = { limitedBy: 'disk' as const, measure: async () => [] };
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
@@ -127,6 +129,7 @@ function gatedPort(exclusivity: Exclusivity = { kind: 'serving-owner', holder: '
   const port: StoreMaintenancePort = {
     support: { optimize: { supported: true, label: 'test' }, integrity: { supported: false, reason: 'not on this target' } },
     exclusivity,
+    ...UNMEASURED,
     run: async (check) => { calls.push(check); await gate; return result; },
   };
   return { port, calls, release };
@@ -243,6 +246,7 @@ it('optimize records the bytes recorded blobs hold beside the port\'s measuremen
   const both: StoreMaintenancePort = {
     support: { optimize: { supported: true, label: 'test' }, integrity: { supported: true, label: 'test' } },
     exclusivity: D1_LIKE,
+    ...UNMEASURED,
     run: async () => ({ findings: [], measurements: [{ name: 'size', state: 'measured', value: 4096, unit: 'bytes' }] }),
   };
   const fixture = sqliteEnv();
@@ -330,6 +334,7 @@ function pendingIntegrity() {
   const port: StoreMaintenancePort = {
     support: { optimize: { supported: false, reason: 'not in this test' }, integrity: { supported: true, label: 'test' } },
     exclusivity: { kind: 'serving-owner', holder: 'this-process' },
+    ...UNMEASURED,
     run: async (check) => { calls.push(check); await gate; return { findings: [], measurements: [] }; },
   };
   return { port, calls, release };
@@ -456,7 +461,8 @@ it('adds codes beside text in stored and freshly run maintenance outcomes', asyn
     const port = {
       support: { optimize: { supported: false as const, reason: 'not supported here' }, integrity: { supported: true as const, label: 'Checks records' } },
       exclusivity: { kind: 'platform-limit' as const, statementLimitMs: 100, statements: { optimize: 1, integrity: 1 } },
-      run: async () => ({ findings: ['original store finding'], measurements: [{ name: 'size' as const, state: 'unavailable' as const, reason: 'original measurement reason' }] }),
+      ...UNMEASURED,
+    run: async () => ({ findings: ['original store finding'], measurements: [{ name: 'size' as const, state: 'unavailable' as const, reason: 'original measurement reason' }] }),
     };
     const env = { ...fixture.serverEnv, storeMaintenance: port };
     const result = await runMaintenance(env, 'integrity', 'owner', 1);
@@ -481,6 +487,7 @@ it('adds codes beside text in stored and freshly run maintenance outcomes', asyn
   const port: StoreMaintenancePort = {
     support: { optimize: { supported: true, label: 'test' }, integrity: { supported: true, label: 'test' } },
     exclusivity: D1_LIKE,
+    ...UNMEASURED,
     run: async () => ({ findings: [], measurements: [{ name: 'size', state: 'measured', value: 4096, unit: 'bytes' }] }),
   };
   try {

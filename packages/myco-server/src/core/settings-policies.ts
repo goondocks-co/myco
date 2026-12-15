@@ -19,6 +19,7 @@ import {
   DEPLOYMENT_TARGETS, EMBEDDING_CATALOGUE, embeddingProvidersFor,
   type DeploymentTarget, type EffectiveSetting, type EmbeddingChoices, type EmbeddingProviderChoice, type SettingSource, type SettingState,
 } from '@goondocks/myco-shared/settings-contract';
+import { STORAGE_UNKNOWN_WORDS } from '@goondocks/myco-shared/storage-terms';
 import { CONFIGURABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import type { ServerEnv } from './adapters.js';
 import {
@@ -45,6 +46,7 @@ import { scheduledIntervalHours } from './recovery-schedule.js';
 import { keptStagings } from './staging-retention.js';
 import { backupRetentionPolicy } from './backup-retention.js';
 import { cadenceOf, MAINTENANCE_CHECKS, MAINTENANCE_SETTINGS } from './store-maintenance.js';
+import { STORAGE_PLAN_SETTING, statedStoragePlan } from './storage-report.js';
 import { importPolicy, sporeImportEnabled } from './import-policy.js';
 import { RAW_RETENTION_DEFAULT_DAYS, transcriptRetentionFact } from '../ingest/retention.js';
 import { autoCreateProjects } from '../db/storage/projects.js';
@@ -238,6 +240,19 @@ const maintenance: SettingPolicy = {
   },
 };
 
+const storage: SettingPolicy = {
+  id: 'storage',
+  owners: ['core/storage-report.ts'],
+  leaves: [STORAGE_PLAN_SETTING],
+  async resolve(env) {
+    if (env.platform.name !== 'cloudflare') return { [STORAGE_PLAN_SETTING]: { effective: null, state: 'not-applicable', appliesTo: ['cloudflare'],
+      reason: 'This server’s database is limited by its disk, not by a plan.' } };
+    const plan = await statedStoragePlan(env);
+    return { [STORAGE_PLAN_SETTING]: { effective: plan, appliesTo: ['cloudflare'], meanwhile: 'The database’s limit is not known',
+      ...(plan === null ? { reason: STORAGE_UNKNOWN_WORDS.plan_not_stated } : {}) } };
+  },
+};
+
 const capture: SettingPolicy = {
   id: 'capture',
   owners: ['db/storage/projects.ts', 'core/import-policy.ts'],
@@ -386,7 +401,7 @@ export const SETTING_POLICIES: readonly SettingPolicy[] = [
   { id:'budget', owners:['core/settings.ts'], leaves:[BUDGET_LEAF], async resolve(env) {
     return { [BUDGET_LEAF]:{effective:await dailyBudget(env.db)} };
   } },
-  scheduling, titling, limits, workers, context, codeMap, releases, records, backups, maintenance, capture, singleTurn, embedding, executionProfiles, taskOverrides,
+  scheduling, titling, limits, workers, context, codeMap, releases, records, backups, maintenance, storage, capture, singleTurn, embedding, executionProfiles, taskOverrides,
 ];
 
 /** The live leaves: every Deployment leaf not retired. */

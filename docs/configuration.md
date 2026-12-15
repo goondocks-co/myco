@@ -4,7 +4,7 @@ An administrator changes server settings in the dashboard. Each member sets thei
 
 ## Settings
 
-**Settings** has six sections for the whole server. The first five hold the few things an administrator decides; everything else is under **Advanced**, with defaults that work untouched.
+**Settings** has seven sections for the whole server. The first six hold the few things an administrator decides; everything else is under **Advanced**, with defaults that work untouched.
 
 ### Myco’s work
 
@@ -37,6 +37,14 @@ Runners use agents already signed in on their machines. Registering a runner is 
 ### Connections
 
 One list of everything Myco holds a credential for: **GitHub** (whether this server's App works, **Test**, and a link to **Repositories**, where it is set up), each stored model key, and each telemetry key. Each row says what it is for, whether it works and since when, and its actions. **Add a connection** first asks what kind (a model key, a launcher that reports activity, or an agent that reads one project from outside) and then shows only that kind's fields. A telemetry key's row shows how a launcher uses it; see [Telemetry from a launcher](agents.md#telemetry-from-a-launcher-opentelemetry).
+
+### Storage
+
+How full this server's database is: its size now, how much it grows a day, and about when it would reach its limit from that size at that rate. Thirty days before that date, Health's **What needs you** says so.
+
+On a Cloudflare server the limit comes from your plan, which Cloudflare does not tell Myco: choose **Workers Free** or **Workers Paid** under **Cloudflare plan**. Until you do, the limit shows as unknown. Workers Free also limits the rows a database may read and write in a day. On your own server the limit is what the disk allows with the space free on it now, and no daily limit applies.
+
+**What holds the space** is told by kind of record and by project. Those figures are estimates: once a day Myco reads up to 500 rows of each table and works out the rest, and the page says when it last did. If an estimate adds up to more than the database held, the page says it is not reliable and gives no shares. A new server shows growth after a week. Nothing on this page deletes or moves anything.
 
 ### Advanced
 

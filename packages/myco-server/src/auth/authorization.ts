@@ -4,7 +4,7 @@ import { readAuthorization, type AuthorizationSnapshot, type MemberAuthorityRow 
 
 export const SUBJECT_KINDS = ['public', 'account', 'enrollment', 'member', 'run', 'grant', 'runner', 'runner-registration', 'internal', 'telemetry'] as const;
 export type SubjectKind = typeof SUBJECT_KINDS[number];
-export const ACTIONS = ['read', 'enumerate', 'append', 'bootstrap', 'edit', 'status', 'admin', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'never'] as const;
+export const ACTIONS = ['read', 'enumerate', 'append', 'bootstrap', 'edit', 'status', 'admin', 'admin.read', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'never'] as const;
 export type Action = typeof ACTIONS[number];
 export const RESOURCE_KINDS = ['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'telemetry'] as const;
 export type ResourceKind = typeof RESOURCE_KINDS[number];
@@ -63,7 +63,7 @@ export const RESOURCE_RESOLVERS: Readonly<Record<ResourceKind, readonly Authoriz
 };
 
 export const RESOURCE_ACTIONS: Readonly<Record<ResourceKind, readonly Action[]>> = {
-  telemetry: ['append'], protocol: ['protocol', 'never'], settings: ['read', 'admin'], secret: ['admin'],
+  telemetry: ['append'], protocol: ['protocol', 'never'], settings: ['read', 'admin', 'admin.read'], secret: ['admin'],
   directory: ['read'], member: ['read', 'admin', 'owner', 'bootstrap'], credential: ['read', 'edit', 'admin'],
   machine: ['read', 'edit', 'capture'], 'machine-settings': ['claimant.read', 'claimant.edit', 'capture'],
   project: ['read', 'create', 'admin'], processed: ['read', 'admin', 'capture'],
@@ -109,6 +109,8 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
   if (resource.kind === 'enrollment' && (resource.grantedRole === 'owner' || resource.grantedRole === 'admin') && subject.role !== 'owner') return false;
   if (action === 'owner') return subject.transport === 'http' && subject.role === 'owner';
   if (action === 'bootstrap') return subject.transport === 'http' && admin && resource.bootstrapAllowed === true && resource.ownerMemberId === subject.memberId;
+  // An administrator reads what they run the server by through a tool as on the dashboard; changing it stays on the dashboard.
+  if (action === 'admin.read') return admin;
   if (action === 'admin') return subject.transport === 'http' && admin && (resource.protectedOwner !== true || subject.role === 'owner');
   if (action === 'claimant.read' || action === 'claimant.edit') return resource.claimantMemberId === subject.memberId;
   if (resource.kind === 'raw-index') return action === 'enumerate';

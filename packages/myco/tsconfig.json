@@ -22,6 +22,8 @@
       "@goondocks/myco-shared/search-types": ["../myco-shared/src/search-types.ts"],
       "@goondocks/myco-shared/contract": ["../myco-shared/src/contract.ts"],
       "@goondocks/myco-shared/search-contract": ["../myco-shared/src/search-contract.ts"],
+      "@goondocks/myco-shared/storage-contract": ["../myco-shared/src/storage-contract.ts"],
+      "@goondocks/myco-shared/storage-terms": ["../myco-shared/src/storage-terms.ts"],
       "@goondocks/myco-shared/report-order": ["../myco-shared/src/report-order.ts"],
       "@goondocks/myco-shared/runner-update": ["../myco-shared/src/runner-update.ts"],
       "@goondocks/myco-shared/raw-claims": ["../myco-shared/src/raw-claims.ts"],

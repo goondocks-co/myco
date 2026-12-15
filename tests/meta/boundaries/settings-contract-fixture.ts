@@ -35,6 +35,7 @@ import { agentRunRetention, JOB_IMPLEMENTATIONS } from '@myco-server-worker/core
 import { recoveryScheduleOf } from '@myco-server-worker/core/recovery-schedule.js';
 import { retentionDecision } from '@myco-server-worker/core/backup-retention.js';
 import { maintenanceDue } from '@myco-server-worker/core/store-maintenance.js';
+import { readStorage } from '@myco-server-worker/core/storage-report.js';
 import { sporeImportEnabled } from '@myco-server-worker/core/import-policy.js';
 import { handleImportPlan } from '@myco-server-worker/api/import.js';
 import { handleMemberStatus } from '@myco-server-worker/api/status.js';
@@ -345,6 +346,9 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
       [interval, { consumer: at('core/store-maintenance.ts', maintenanceDue), setup: () => [[toggle, true]], value: () => 24, invalid: () => 24.5, observe } satisfies BehaviorCase],
     ];
   })),
+  'storage.plan': {
+    consumer: at('core/storage-report.ts', readStorage), notOn: ['bun'], value: () => 'paid', invalid: () => 'enterprise', observe: async (r) => (await readStorage(r.env, NOW)).limit,
+  },
   'capture.auto_create_projects': {
     consumer: at('db/storage/projects.ts', mayCreateProjects), value: () => false, invalid: () => 0, observe: (r) => mayCreateProjects(r.env.db, MEMBER_PRINCIPAL.id),
   },

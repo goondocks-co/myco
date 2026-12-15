@@ -99,6 +99,9 @@ export function switchRefusalText(err: unknown): string {
 }
 
 /** One mutation per settings act. A mutation that carries a secret keeps no copy once it has answered. */
+/** The other reads one setting's value changes. */
+const readsMovedBy = (leaf: string): string[] => leaf === 'storage.plan' ? ['storage', 'attention', 'setup-progress'] : [];
+
 export function useSettingsActions() {
   const client = useQueryClient();
   const refresh = (...keys: string[]) => Promise.all(keys.map((k) => client.invalidateQueries({ queryKey: [k] })));
@@ -116,13 +119,13 @@ export function useSettingsActions() {
       mutationFn: (v: { leaf: string; value: unknown; revision?: number }) => putJson<{ applied: true }>(`/api/settings/${encodeURIComponent(v.leaf)}`, { value: v.value }, revisionFor(v.leaf, v.revision)),
       // Where titling stands reads the scheduling switch and the task overrides, so it is read again with the settings.
       onError: onConflict,
-      onSuccess: () => refresh('settings', 'titling-backfill', 'tasks'),
+      onSuccess: (_, { leaf }) => refresh('settings', 'titling-backfill', 'tasks', ...readsMovedBy(leaf)),
     }),
     resetLeaf: useMutation({
       gcTime: 0,
       mutationFn: (v: { leaf: string; revision?: number }) => deleteJson<{ applied: true }>(`/api/settings/${encodeURIComponent(v.leaf)}`, revisionFor(v.leaf, v.revision)),
       onError: onConflict,
-      onSuccess: () => refresh('settings', 'titling-backfill', 'tasks'),
+      onSuccess: (_, { leaf }) => refresh('settings', 'titling-backfill', 'tasks', ...readsMovedBy(leaf)),
     }),
     /**
      * Chooses who answers quick jobs in one write, against every revision the page read: a bundled provider by its id,

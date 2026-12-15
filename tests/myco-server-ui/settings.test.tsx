@@ -1,11 +1,13 @@
 /**
- * Settings: what the server holds for every member, in six sections, each
+ * Settings: what the server holds for every member, in seven sections, each
  * change written to its own leaf, the provider keys never shown after they are
  * stored, titling imported sessions as a switch, the short lists of people,
  * machines and repositories leading to their pages, and everything else folded
  * under Advanced.
  */
 import { dashboardMe } from '../helpers/dashboard-permissions';
+import { hostedStorage } from '../helpers/storage-answer';
+import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { beforeAll, afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -160,6 +162,7 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/github-app': () => Response.json(SETUP),
   '/api/settings': () => Response.json(leaves({ 'cortex.digest.inject_on_session_start': { value: true, updatedBy: ADA, updatedAt: NOW - 2 * 3_600_000 } })),
   '/api/secrets': () => Response.json(secrets(true)),
+  '/api/storage': () => Response.json(hostedStorage(NOW)),
   '/api/titling-backfill': () => Response.json(TITLING),
   '/api/runners/agents': () => Response.json(ONE_RUNNER),
   '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', keys: [] }),
@@ -232,7 +235,7 @@ const SECTION_LABEL = Object.fromEntries(SETTINGS_SECTIONS.map((s) => [s.id, s.l
 /** The groups Models shows through its own steps rather than as a card of fields: quick jobs and the agent. */
 const OWN_GROUPS = groupsOf('models').filter((g) => g.id !== 'embedding');
 
-describe('Settings, in six sections', () => {
+describe('Settings, in seven sections', () => {
   it('names tasks in user words and offers a repair for a stored invalid tier', async () => {
     const { sent } = server(base({
       '/api/settings': () => Response.json({
@@ -399,8 +402,8 @@ describe('Settings, in six sections', () => {
     mount('/settings');
     const nav = await sectionsNav();
     const links = within(nav).getAllByRole('link');
-    expect(links.map((a) => a.textContent)).toEqual(['Myco’s work', 'People and machines', 'Repositories', 'Models', 'Connections', 'Advanced']);
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/settings', '/settings/people', '/settings/repositories', '/settings/models', '/settings/connections', '/settings/advanced']);
+    expect(links.map((a) => a.textContent)).toEqual(['Myco’s work', 'People and machines', 'Repositories', 'Models', 'Connections', 'Storage', 'Advanced']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/settings', '/settings/people', '/settings/repositories', '/settings/models', '/settings/connections', '/settings/storage', '/settings/advanced']);
     expect(links[0]!.getAttribute('aria-current')).toBe('page');
     // The strip never wraps: it scrolls in its own box.
     expect(nav.className).toContain('overflow-x-auto');
@@ -408,6 +411,33 @@ describe('Settings, in six sections', () => {
     expect(location()).toBe('/settings/advanced');
     expect(await group('Backups')).toBeTruthy();
     expect(screen.queryByRole('group', { name: 'Should Myco work on its own?' })).toBeNull();
+  });
+
+  it('shows how full the database is, says why a figure is unknown, and dates what it shows when a refresh fails', async () => {
+    let answer = hostedStorage(NOW);
+    let fail = false;
+    server(base({ '/api/storage': () => fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json(answer), '/api/settings/storage.plan': () => Response.json({ applied: true }) }));
+    mount('/settings/storage');
+    await screen.findByRole('region', { name: 'How full is the database?' });
+    const now = () => screen.getByRole('region', { name: 'How full is the database?' });
+    expect(now().textContent).toContain('420 MB');
+    expect(now().textContent).toContain('3 MB a day');
+    expect(now().textContent).toContain('Limit unknown. Cloudflare does not tell this server which plan it is on.');
+    expect(screen.getByRole('group', { name: 'Space by kind of record' }).textContent).toContain('Captured eventsAbout 210 MB · 50%SearchSome of its tables are not counted.At least about 105 MB · 25%');
+    expect(screen.getByRole('group', { name: 'Space by project' }).textContent).toContain('Project XAbout 252 MB · 60%');
+    expect(screen.getByRole('group', { name: 'Rows a day' }).textContent).toContain('Rows readLimit Unknown · used today Unknown');
+    fail = true;
+    fireEvent.click(within(await group('Which plan is this server on?')).getByRole('combobox', { name: /^Cloudflare plan/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Workers Free' }));
+    // The plan is saved, but the figures beside it are the earlier ones: they are dated, with a way to read them again.
+    const kept = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-read-stale]'); if (found === null) throw new Error('not said yet'); return found; });
+    expect(kept.textContent).toContain(`from ${dateTimeWords(NOW)}`);
+    fail = false;
+    answer = { ...answer, plan: 'free', size: { state: 'known', value: 499_960_000 }, limit: { state: 'known', value: 500_000_000 }, reachesLimit: { state: 'estimated', at: NOW + 1000 } };
+    fireEvent.click(within(kept).getByRole('button'));
+    await waitFor(() => expect(now().textContent).toContain('of 500 MB; 40 KB left'));
+    expect(document.querySelector('[data-read-stale]')).toBeNull();
+    expect(now().textContent).toContain('Reaches its limitAround');
   });
 
   it('renders a control for every catalogued leaf across the sections, and names who saved a configured one, never by id', async () => {

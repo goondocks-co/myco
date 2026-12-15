@@ -83,6 +83,7 @@ import { handlePlansAcross, handleSessionsAcross, handleSporesAcross } from './a
 import { handleTaskDescriptions, handleTaskNames, handleTaskStartPreview } from './api/task-descriptions.js';
 import { handlePresence, handleWork, handleWorkNow } from './api/work.js';
 import { handleAttention } from './api/attention.js';
+import { storageOperation } from './api/storage-report.js';
 import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT } from './constants.js';
 import { handleJoin } from './auth/join.js';
 import { handleRefresh } from './auth/refresh.js';
@@ -197,6 +198,7 @@ const ROUTE_DECLARATIONS: readonly Route[] = [
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/wake', auth: 'session', authority: 'admin', handler: handleWake },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/storage-cleanup', auth: 'session', authority: 'admin', handler: handleStorageCleanup },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'PATCH', path: '/api/storage-cleanup', auth: 'session', authority: 'admin', handler: handleSetStorageCleanup },
+  { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/storage', auth: 'session', authority: 'admin', handler: storageOperation },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/maintenance', auth: 'session', authority: 'admin', handler: handleMaintenanceStatus },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/maintenance/{check}/run', pattern: /^\/api\/maintenance\/(?<check>[a-z]{1,32})\/run$/, auth: 'session', authority: 'admin', handler: handleRunMaintenance },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/titling-backfill', auth: 'session', authority: 'admin', handler: handleTitlingBackfill },

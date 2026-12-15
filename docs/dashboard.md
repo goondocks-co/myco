@@ -107,13 +107,14 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 
 ### Settings
 
-**Settings** holds everything that applies to the whole server, in six sections:
+**Settings** holds everything that applies to the whole server, in seven sections:
 
 - Myco's work
 - People and machines
 - Repositories
 - Models
 - Connections
+- Storage
 - Advanced
 
 [Configuration](configuration.md) walks through each one.
@@ -122,7 +123,7 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 
 **Health** answers two questions about the server itself:
 
-- **Is the server well?** One answer, **Yes**, **Needs attention** or **No**, with a sentence saying why, over five lines: **Sessions arriving** (when capture was last received, from whom and for which project; quiet after a day without any), **Learning from them** (when learning last completed, what waits, and whether it is moving, held or failing), **Somewhere to run** (runners that can do Myco's work now, of how many, and runs held for a reason you can change), **Within budget** (what counts against the daily budget now, or Not applied) and **Database and storage** (answering, at the expected version, with its storage set up; it also reflects a store check that found a problem and a failed or overdue automatic backup). Each line takes the worst of its facts, including failures Myco is still retrying. The answer is **No** when any line is No, **Needs attention** when any line needs attention, is unknown or could not be read, and **Yes** only when every line is Yes.
+- **Is the server well?** One answer, **Yes**, **Needs attention** or **No**, with a sentence saying why, over five lines: **Sessions arriving** (when capture was last received, from whom and for which project; quiet after a day without any), **Learning from them** (when learning last completed, what waits, and whether it is moving, held or failing), **Somewhere to run** (runners that can do Myco's work now, of how many, and runs held for a reason you can change), **Within budget** (what counts against the daily budget now, or Not applied) and **Database and storage** (answering, at the expected version, with its storage set up, and how full it is, unknown until its size and limit are; it also reflects a store check that found a problem and a failed or overdue automatic backup). Each line takes the worst of its facts, including failures Myco is still retrying. The answer is **No** when any line is No, **Needs attention** when any line needs attention, is unknown or could not be read, and **Yes** only when every line is Yes.
 - **What needs you:** each thing waiting for an administrator, with a way to finish it and, where Myco has one, a way to decline it: dismiss it, never ask again, or turn the capability off for that project. A store check that found a problem, a stored key that was rejected and a failed automatic backup appear here too.
 
 **Download diagnostics** at the foot of Health writes one file describing the server, with no keys and no captured content, to attach to an issue.

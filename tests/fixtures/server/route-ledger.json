@@ -113,6 +113,7 @@
   "session:admin GET /api/runners/agents",
   "session:admin GET /api/runners/check",
   "session:admin GET /api/secrets",
+  "session:admin GET /api/storage",
   "session:admin GET /api/storage-cleanup",
   "session:admin GET /api/telemetry/keys",
   "session:admin GET /api/titling-backfill",

@@ -121,6 +121,10 @@ export interface MaintenanceProgress {
 export interface StoreMaintenancePort {
   support: Readonly<Record<MaintenanceCheck, CheckSupport>>;
   exclusivity: Exclusivity;
+  /** What ends the store's growth: the plan an administrator states, or the disk under it. */
+  limitedBy: 'plan' | 'disk';
+  /** The store as it is now, at a cost that does not grow with it. */
+  measure(): Promise<StoreMeasurement[]>;
   /** `progress` receives the coverage so far and everything found so far, which it records together. */
   run(check: MaintenanceCheck, progress?: (value: MaintenanceProgress, found: BoundedFindings) => Promise<void>): Promise<PortResult>;
 }

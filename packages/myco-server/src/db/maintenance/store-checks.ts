@@ -20,11 +20,18 @@ const optimize = write<[], unknown>({ name: 'maintenance.optimizeStore', sql: 'P
 const quick = read<[table: string], { quick_check: string }>({ name: 'maintenance.quickCheckTable', sql:
   'SELECT quick_check FROM pragma_quick_check(?)' });
 const foreign = write<[], { table: string; rowid: number | null; parent: string }>({ name: 'maintenance.foreignKeyCheck', sql: 'PRAGMA foreign_key_check' });
+const sized = read<[], { one: number }>({ name: 'maintenance.storeSize', sql: 'SELECT 1 AS one' });
 const sizeOf = (meta: object) => (meta as { size_after?: number }).size_after;
 
 export const QUICK_CHECK_BATCH = 16;
 export const TABLE_DISCOVERY_STATEMENTS = 1;
 const FOREIGN_KEY_STATEMENTS = 1;
+
+/** The store's size now, from the figure its adapter reports with any answer; no table is read. */
+export async function storeSize(db: RelationalStore): Promise<number | undefined> {
+  const [result] = await commit(db, sized.bind());
+  return sizeOf(result.meta);
+}
 
 /** Runs the planner's own upkeep and answers the store's size afterwards. */
 export async function optimizeStore(db: RelationalStore): Promise<number | undefined> {

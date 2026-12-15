@@ -18,6 +18,7 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 | `canopy_map` | the repository map |
 | `projects_activity` | which projects are still active |
 | `prompt_preview` | what memory one prompt would attach, and why |
+| `storage` | administrators only: how full the server's database is, what holds the space, and when it would reach its limit |
 
 `instructions` is the one to reach for. It is also how you learn the project id to pass as `project` on a write.
 

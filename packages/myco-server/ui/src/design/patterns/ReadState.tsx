@@ -9,6 +9,8 @@ export interface ReadStateProps<T> {
   error: unknown;
   onRetry: () => void;
   label: string;
+  /** When the answer shown was read, in words, said beside a failed refresh. */
+  readAt?: (data: T) => string;
   children: (data: T) => ReactNode;
 }
 
@@ -32,13 +34,13 @@ export function ReadKept({ failed, label, onRetry }: { failed: KeptReadFailure; 
 }
 
 /** A read's initial failure or retained data with a failed refresh, alongside its retry. */
-export function ReadState<T>({ data, pending, error, onRetry, label, children }: ReadStateProps<T>) {
+export function ReadState<T>({ data, pending, error, onRetry, label, readAt, children }: ReadStateProps<T>) {
   if (data === undefined) return pending
     ? <LoadingState label={`Reading ${label}`} count={2} />
     : <ErrorState error={error} onRetry={onRetry}><p>Couldn’t read {label}.</p></ErrorState>;
   return <>
     {Boolean(error) && <div role="alert" className="flex flex-wrap items-center gap-s2 t-small text-muted" data-read-stale="">
-      <span>Showing the last successful {label} read. Couldn’t refresh it.</span>
+      <span>Showing the last successful {label} read{readAt === undefined ? '' : `, from ${readAt(data)}`}. Couldn’t refresh it.</span>
       {errorWords(error).retry && <Button size="sm" variant="ghost" onClick={onRetry}>{errorWords(error).retryLabel ?? 'Retry'}</Button>}
     </div>}
     {children(data)}

@@ -71,3 +71,15 @@ export const credentialPurpose = vocabulary('person', 'sandbox', 'run');
 export const membershipUpgradePhase = vocabulary('fresh', 'pending', 'running', 'complete');
 export const membershipUpgradeSource = vocabulary('sessions', 'spores', 'plans', 'machine_settings', 'project_remotes', 'member_credentials', 'enrollment_authorities');
 export const membershipUpgradeRefusal = vocabulary('membership_claim_lost', 'membership_page_changed', 'membership_restore_ahead');
+
+/** The hosted plans a server's database can be on, as the administrator states them. */
+export const storagePlan = vocabulary('free', 'paid');
+export type StoragePlan = typeof storagePlan.values[number];
+/** The kinds of record the database's space is told in. */
+export const storageKind = vocabulary('capture', 'conversations', 'files', 'knowledge', 'search', 'work', 'other');
+export type StorageKind = typeof storageKind.values[number];
+/** Why a storage figure is not known. */
+export const storageUnknown = vocabulary(
+  'not_recorded_yet', 'sample_unfinished', 'size_not_reported', 'plan_not_stated', 'disk_not_readable', 'history_too_short', 'not_growing', 'years_away', 'usage_not_readable',
+);
+export type StorageUnknown = typeof storageUnknown.values[number];

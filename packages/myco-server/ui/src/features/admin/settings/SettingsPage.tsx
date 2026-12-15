@@ -13,6 +13,7 @@ import { GITHUB_ANCHOR } from './GitHubApp';
 import { MycosWork } from './MycosWork';
 import { PEOPLE_ANCHORS, PeopleAndMachines, SIGN_IN_ANCHOR } from './PeopleAndMachines';
 import { QuickJobs } from './QuickJobs';
+import { StorageSection } from './StorageSection';
 import { PROJECTS_ANCHOR, Repositories } from './Repositories';
 import { TELEMETRY_ANCHOR } from './TelemetryKeys';
 import type { LeafRow, SettingsAnswer } from './wire';
@@ -103,7 +104,7 @@ export function useSettingsRedirect(): string | null {
 const READS_SETTINGS: ReadonlySet<SettingsSectionId> = new Set(['work', 'models', 'advanced']);
 
 /**
- * Settings: what this server holds for every member, in six sections, each at
+ * Settings: what this server holds for every member, in seven sections, each at
  * its own address. Every change saves as it is made and says who made it. A member who is not an admin reads People and
  * machines alone.
  */
@@ -111,7 +112,7 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
   const admin = useIsAdmin();
   const settings = useSettings({ enabled: READS_SETTINGS.has(section) });
   // Connections scrolls to its anchor itself, once its lists have loaded.
-  useAnchorScroll(section === 'people' || section === 'repositories' || (section !== 'connections' && !settings.isPending));
+  useAnchorScroll(section === 'people' || section === 'repositories' || section === 'storage' || (section !== 'connections' && !settings.isPending));
 
   const tabs = SETTINGS_SECTIONS.filter((s) => admin || s.id === 'people').map((s) => ({ to: s.to, label: s.label, active: s.id === section }));
   return (
@@ -125,6 +126,7 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
       {section === 'people' ? <PeopleAndMachines />
         : section === 'repositories' ? <Repositories />
         : section === 'connections' ? <Connections />
+        : section === 'storage' ? <StorageSection />
         : section === 'advanced' && settings.isError ? <AdvancedSection answer={null} rows={new Map()} unread={<ErrorState error={settings.error} onRetry={() => void settings.refetch()} />} />
         : settings.isPending ? <LoadingState label="Loading settings" />
         : settings.isError ? <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />

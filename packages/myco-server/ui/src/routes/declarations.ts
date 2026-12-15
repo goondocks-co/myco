@@ -25,6 +25,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'repositories', label: 'Repositories', to: `${SETTINGS_PATH}/repositories` },
   { id: 'models', label: 'Models', to: `${SETTINGS_PATH}/models` },
   { id: 'connections', label: 'Connections', to: `${SETTINGS_PATH}/connections` },
+  { id: 'storage', label: 'Storage', to: `${SETTINGS_PATH}/storage` },
   { id: 'advanced', label: 'Advanced', to: `${SETTINGS_PATH}/advanced` },
 ] as const;
 /** Settings sections that no longer have a tab, each leading to the section that holds its settings now. */

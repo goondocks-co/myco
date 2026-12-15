@@ -8,7 +8,7 @@ import { useProjects } from '../../../hooks/use-projects';
 import { useStatus } from '../../../hooks/use-status';
 import { useNow } from '../../../hooks/use-today';
 import { cn } from '../../../lib/cn';
-import { BACKUPS_ADDRESS, HEALTH_ANCHORS, MEASURES_PATH, UPKEEP_ADDRESS, WORK_SUFFIX } from '../../../routes/nav';
+import { BACKUPS_ADDRESS, HEALTH_ANCHORS, MEASURES_PATH, STORAGE_ADDRESS, UPKEEP_ADDRESS, WORK_SUFFIX } from '../../../routes/nav';
 import { NeedsYouPanel } from '../../today/NeedsYou';
 import { needsItems } from '../../today/server-items';
 import { AdminPage, useAnchorScroll } from '../AdminFrame';
@@ -66,7 +66,7 @@ export function HealthPage() {
           <a className={cn(buttonVariants({ size: 'sm' }), 'shrink-0')} href="/api/diagnostics" download data-testid="download-diagnostics">Download diagnostics</a>
         </Card>
         <p className="t-small text-muted" data-health-moved="">
-          Backups and upkeep are in Settings › Advanced: <Link to={BACKUPS_ADDRESS}>Backups</Link>, <Link to={UPKEEP_ADDRESS}>Upkeep</Link>. How much Myco is used is on <Link to={MEASURES_PATH}>Is Myco helping?</Link>
+          Backups and upkeep are in Settings › Advanced: <Link to={BACKUPS_ADDRESS}>Backups</Link>, <Link to={UPKEEP_ADDRESS}>Upkeep</Link>. How full the database is, and what holds the space, is on <Link to={STORAGE_ADDRESS}>Storage</Link>. How much Myco is used is on <Link to={MEASURES_PATH}>Is Myco helping?</Link>
         </p>
       </div>
     </AdminPage>
