@@ -4,6 +4,7 @@ import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { backupSnapshot, BackupApplyError } from '@myco-server-worker/core/backup.js';
+import { restoreFailure } from '@myco-server-worker/core/restore-job.js';
 import { commit, refusalCode, refusalDetail } from '@myco-server-worker/db/index.js';
 import { enrollmentMint, memberIdentityInsert } from '@myco-server-worker/db/identity/enrollment.js';
 import { membershipChange, upgradeProjectMemberships } from '@myco-server-worker/db/identity/project-memberships.js';
@@ -82,7 +83,7 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
   expect(await read(target)).toEqual(expected);
   await restore(earlier);
   await change({ ...remove, projectId: 'proj_other', revision: 3, startRevision: 3 });
-  await expect(restore(await snapshot(db))).rejects.toMatchObject({ code: 'membership_restore_ahead',
+  expect(await restore(await snapshot(db)).catch(restoreFailure)).toEqual({ code: 'membership_restore_ahead',
     message: 'The backup contains membership changes beyond this server’s history. Restore into a new server, or restore a backup taken on this server after the rewind.' });
   expect(await read(target)).toEqual(expected);
 

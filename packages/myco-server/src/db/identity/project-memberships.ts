@@ -195,7 +195,7 @@ export async function membershipRestore(...args: Parameters<typeof admitMembersh
 const phase = membershipUpgradePhase.key;
 const sources = membershipUpgradeSource.values;
 const { membership_claim_lost: lost, membership_page_changed: moved } = membershipUpgradeRefusal.key;
-class MembershipUpgradeRefused extends Error {
+export class MembershipUpgradeRefused extends Error {
   constructor(readonly code: typeof lost | typeof moved) {
     super(code === lost ? 'Resume the membership upgrade with its original maintenance claim.'
       : 'Membership upgrade progress or evidence changed. Reload the checkpoint before continuing.');

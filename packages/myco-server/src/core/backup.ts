@@ -149,7 +149,7 @@ export class BackupApplyError extends Error {
     this.name = 'BackupApplyError';
   }
 }
-class BackupMembershipAheadError extends BackupApplyError {
+export class BackupMembershipAheadError extends BackupApplyError {
   readonly code;
   constructor(table: string, refusal: MembershipRestoreAhead) {
     super(table, refusal.message, refusal);
