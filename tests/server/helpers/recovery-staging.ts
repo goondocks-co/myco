@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { materializeRecoveryStaging } from '@myco/server/recovery-materialize.js';
-import { schemaObjects } from '@myco/server/recovery-schema.js';
+import { recoverySchemaObjects } from '@goondocks/myco-shared/recovery-schema-contract';
 import { SCHEMA_QUERY, exportedTables } from '@myco-server-worker/db/recovery/schema-catalogue.js';
 import { STAGING_FORMAT } from '@myco/server/recovery-contract.js';
 import { sqliteEnv } from '../../myco-server/helpers/fixtures.js';
@@ -53,7 +53,7 @@ export function stagingFixture(seed: (db: Database) => void = () => {}) {
   source.sqlite.run('INSERT INTO recovery_fixture VALUES (3, ?, ?)', [body, bytes]);
   seed(source.sqlite);
 
-  const schema = schemaObjects.parse(source.sqlite.query(SCHEMA_QUERY).all());
+  const schema = recoverySchemaObjects.parse(source.sqlite.query(SCHEMA_QUERY).all());
   const sql = ['PRAGMA defer_foreign_keys=TRUE;'];
   for (const table of exportedTables(schema)) {
     if (table === 'sqlite_sequence') sql.push('DELETE FROM sqlite_sequence;');

@@ -4,6 +4,8 @@
  * What the rows mean belongs to `db/recovery`.
  */
 import { Database } from 'bun:sqlite';
+import { closeSync, openSync, rmSync } from 'node:fs';
+import type { RecoverySchemaObject } from '@goondocks/myco-shared/recovery-schema-contract';
 import type { BlobStore } from '../../core/adapters.js';
 import type { InventoryObject } from '../../core/recovery-objects.js';
 import { verifySnapshotBundles } from '../../core/snapshot-bundles.js';
@@ -11,10 +13,10 @@ import type { BindValue, Bound } from '../../db/index.js';
 import { boundStatement } from '../../db/kernel/statement.js';
 import type { DatabaseFile } from '../../db/recovery/database-file.js';
 import { admitExportStatement, assertDeclaredSchemaObject } from '../../db/recovery/export-statements.js';
-import { writeHostedImport, type HostedImport, type HostedImportOptions, type ImportParts } from '../../db/recovery/hosted-import.js';
-import { recoverableVirtualTables, snapshotSchema, virtualTableRebuilds, type RecoverySchemaObject } from '../../db/recovery/schema-catalogue.js';
+import { checkHostedImportOptions, writeHostedImport, type HostedImport, type HostedImportOptions, type ImportParts } from '../../db/recovery/hosted-import.js';
+import { recoverableVirtualTables, snapshotSchema, virtualTableRebuilds } from '../../db/recovery/schema-catalogue.js';
 import { checkSnapshot, retiredTablesHeld, snapshotFacts, snapshotHold, type SnapshotFacts, type SnapshotHold } from '../../db/recovery/snapshot-check.js';
-import { directObjects, registeredObjects, type RegisteredObject } from '../../db/recovery/snapshot-objects.js';
+import { directObjects, inventoryObjects, registeredObjects, type RegisteredObject } from '../../db/recovery/snapshot-objects.js';
 import { reportSnapshotPacks } from '../../db/recovery/snapshot-packs.js';
 import { endStatements, feedStatements, newStatementScan } from '../../db/sql-statements.js';
 import { sqliteRelationalStore } from './sqlite.js';
@@ -48,6 +50,8 @@ export interface RecoverySnapshotFile {
   facts(): SnapshotFacts;
   /** The recovery hold the snapshot carries for `token`, as it stood at capture. */
   hold(token: string): SnapshotHold | null;
+  /** Every object it names, streamed in inventory order. */
+  objects(): Iterable<InventoryObject>;
   /** The objects its blob register holds, streamed. */
   registeredObjects(): Iterable<RegisteredObject>;
   /** The objects stored outside the register. */
@@ -73,6 +77,7 @@ export function openRecoverySnapshot(file: string, report?: (line: string) => vo
   return {
     facts: () => snapshotFacts(held),
     hold: (token) => snapshotHold(held, token),
+    objects: () => inventoryObjects(held),
     registeredObjects: () => registeredObjects(held),
     directObjects: () => directObjects(held),
     verifyBundles: (artifact) => verifySnapshotBundles(held, sqliteRelationalStore(sqlite), artifact),
@@ -81,10 +86,10 @@ export function openRecoverySnapshot(file: string, report?: (line: string) => vo
   };
 }
 
-/** The objects a prepared restore database registers, read without the checks its artifact already passed. */
-export function preparedObjects(file: string): RegisteredObject[] {
+/** Streams the objects a prepared restore database registers, read without the checks its artifact already passed. */
+export function* preparedObjects(file: string): Generator<RegisteredObject> {
   const sqlite = new Database(file, { readonly: true, create: false });
-  try { return [...registeredObjects(nativeDatabaseFile(sqlite))]; } finally { sqlite.close(); }
+  try { yield* registeredObjects(nativeDatabaseFile(sqlite)); } finally { sqlite.close(); }
 }
 
 /** Runs one statement, and only one: SQLite compiles the first statement, so text after it never executes. */
@@ -103,11 +108,19 @@ export async function importExportedTables(sqlite: Database, text: AsyncIterable
 
 /**
  * Builds the snapshot at `file` from an export's text, then creates every non-table object `schema` declares and
- * refuses a result whose own schema differs from it. One transaction: a refusal leaves no partially built database.
+ * refuses a result whose own schema differs from it. `file` must not exist: what it already held would pass the schema
+ * comparison. A refusal removes the file this call created and no other.
  */
 export async function buildRecoverySnapshot(file: string, text: AsyncIterable<string>, schema: readonly RecoverySchemaObject[]): Promise<void> {
   const virtual = recoverableVirtualTables(schema);
-  const sqlite = new Database(file, { create: true });
+  closeSync(openSync(file, 'wx', 0o600));
+  try { await fillSnapshot(file, text, schema, virtual); } catch (error) { rmSync(file, { force: true }); throw error; }
+}
+
+async function fillSnapshot(
+  file: string, text: AsyncIterable<string>, schema: readonly RecoverySchemaObject[], virtual: readonly RecoverySchemaObject[],
+): Promise<void> {
+  const sqlite = new Database(file, { readwrite: true, create: false });
   const create = (row: RecoverySchemaObject): void => { assertDeclaredSchemaObject(row); runOneStatement(sqlite, row.sql); };
   try {
     sqlite.exec('BEGIN');
@@ -124,6 +137,7 @@ export async function buildRecoverySnapshot(file: string, text: AsyncIterable<st
 
 /** Writes the hosted import of the closed snapshot at `file`, in one read of it, with every integer exact. */
 export function writeSnapshotImport(file: string, out: ImportParts, options: HostedImportOptions = {}): HostedImport {
+  checkHostedImportOptions(options);
   const sqlite = new Database(file, { readonly: true, create: false, safeIntegers: true });
   try {
     sqlite.exec('BEGIN');

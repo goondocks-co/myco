@@ -27,9 +27,10 @@ export async function verifySnapshotBundles(file: DatabaseFile, db: RelationalSt
   const locators = bundleLocators(file);
   try {
     for (const bundle of snapshotBundles(file)) {
+      const proofs = bundleProofs(file, bundle);
       const named = locators.forBundle(bundle.project_id, bundle.id);
       if (named.length > Number(bundle.entry_count)) throw new Error('content_bundle_entry_invalid');
-      await verifyBundleArtifact({ db, blobs }, bundle, bundleProofs(file, bundle), named);
+      await verifyBundleArtifact({ db, blobs }, bundle, proofs, named);
     }
   } finally { locators.close(); }
 }

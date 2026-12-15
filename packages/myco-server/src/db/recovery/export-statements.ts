@@ -2,8 +2,8 @@
  * What an untrusted export may say: the statement forms a provider's ordinary-table export carries, and a captured
  * schema object that declares exactly what it is recorded as. Everything else is refused before SQLite reads it.
  */
+import type { RecoverySchemaObject } from '@goondocks/myco-shared/recovery-schema-contract';
 import { identifierAt, significantStatement } from '../sql-statements.js';
-import type { RecoverySchemaObject } from './schema-catalogue.js';
 
 const TABLE_FORM = /^(?:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?|INSERT\s+INTO\s+)/i;
 const SEQUENCE_RESET = /^DELETE\s+FROM\s+(?:"sqlite_sequence"|sqlite_sequence)\s*;?\s*$/i;

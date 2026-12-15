@@ -8,21 +8,36 @@ import { SERVER_SCHEMA_VERSION } from '../../constants.js';
 import { REGISTERED_BLOB_OBJECTS, blobReferenceColumn, kindFilter, referenceLabel } from '../../core/blob-references.js';
 import { composedStatements } from '../composed-statements.js';
 import { eventPayloadFieldSql, isArchivedEventMetadata } from '../document-tables.js';
-import { read } from '../index.js';
+import { MAX_SQL_BYTES, read } from '../index.js';
 import { storedId } from '../meta/deployment.js';
 import type { DatabaseFile } from './database-file.js';
 import { quoteIdentifier } from './schema-catalogue.js';
 import { snapshotVersion } from './snapshot-objects.js';
 
-const tableNamed = read<[table: string], { ok: number }>({ name: 'snapshotFile.table', sql: "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?" });
+const tableNamed = read<[table: string], { ok: number }>({ name: 'snapshotFile.table', sql: "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?1" });
 export const holdsTable = (file: DatabaseFile, table: string): boolean => file.first(tableNamed.bind(table)) !== null;
 
 /** Conservative snapshot acceptance boundary at the edge of the JSON safe-integer range. */
 const SAFE_INTEGER_LIMIT = 9_007_199_254_740_992;
 const numberedTables = read<[], { name: string }>({ name: 'snapshotFile.numberTables',
   sql: "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_stat*' ORDER BY name" });
-const typedColumns = read<[table: string], { name: string; type: string }>({ name: 'snapshotFile.columnTypes', sql: 'SELECT name, type FROM pragma_table_info(?)' });
+const typedColumns = read<[table: string], { name: string; type: string }>({ name: 'snapshotFile.columnTypes', sql: 'SELECT name, type FROM pragma_table_info(?1)' });
 const unsafeNumbers = composedStatements<Record<string, number>, 'read'>('snapshotFile.unsafeNumbers');
+
+/** Splits one table's count projections into statements the kernel accepts, in column order. */
+function countStatements(table: string, counts: readonly string[]): string[] {
+  const size = (text: string) => new TextEncoder().encode(text).byteLength;
+  const from = ` FROM ${quoteIdentifier(table)}`;
+  const groups: string[][] = [[]];
+  let held = 0;
+  for (const count of counts) {
+    const added = size(count) + 2;
+    if (held > 0 && held + added + size(`SELECT ${from}`) > MAX_SQL_BYTES) { groups.push([]); held = 0; }
+    groups.at(-1)!.push(count);
+    held += added;
+  }
+  return groups.map(group => `SELECT ${group.join(', ')}${from}`);
+}
 
 /**
  * Refuses a snapshot holding a number outside the contract Myco writes: an integer at or beyond the boundary in any
@@ -40,10 +55,10 @@ function refuseUnsafeNumbers(file: DatabaseFile): void {
       const storedReal = /INT/i.test(type) ? ` OR typeof(${held}) = 'real'` : '';
       return `COALESCE(SUM(CASE WHEN (${unsafeInteger})${storedReal} THEN 1 ELSE 0 END), 0) AS ${held}`;
     });
-    const sql = `SELECT ${counts.join(', ')} FROM ${quoteIdentifier(table)}`;
-    const row = file.first(unsafeNumbers(sql, name => read({ name, sql })).bind())!;
+    const affectedRows = new Map(countStatements(table, counts)
+      .flatMap(sql => Object.entries(file.first(unsafeNumbers(sql, name => read({ name, sql })).bind())!)));
     for (const { name: column } of columns) {
-      const affected = row[column] ?? 0;
+      const affected = affectedRows.get(column) ?? 0;
       if (affected > 0) findings.push(`${table}.${column} (${affected} row${affected === 1 ? '' : 's'})`);
     }
   }
@@ -149,16 +164,17 @@ export function snapshotFacts(file: DatabaseFile): SnapshotFacts {
   if (!deploymentId || !Number.isSafeInteger(schemaVersion) || schemaVersion < 1 || schemaVersion > SERVER_SCHEMA_VERSION) {
     throw new Error('recovery database has no supported Deployment identity and schema');
   }
+  const totals = file.first(registeredTotals.bind())!;
   const danglingEventBlobs = snapshotReferences(schemaVersion).flatMap(ref => {
     if (ref.onMissing !== 'report' || !holdsTable(file, ref.table)) return [];
     const sql = `SELECT r.kind,COUNT(*) count ${unregistered(ref)} GROUP BY r.kind ORDER BY r.kind`;
     return file.all(missingByKind(sql, name => read({ name, sql })).bind()).map(row => ({ table: ref.table, column: ref.label, ...row }));
   });
-  return { deploymentId, schemaVersion, ...file.first(registeredTotals.bind())!, ...(danglingEventBlobs.length === 0 ? {} : { danglingEventBlobs }) };
+  return { deploymentId, schemaVersion, ...totals, ...(danglingEventBlobs.length === 0 ? {} : { danglingEventBlobs }) };
 }
 
 export interface SnapshotHold { holder: string | null; released_at: number | null }
-const holdRow = read<[token: string], SnapshotHold>({ name: 'snapshotFile.hold', sql: 'SELECT holder, released_at FROM recovery_holds WHERE token = ?' });
+const holdRow = read<[token: string], SnapshotHold>({ name: 'snapshotFile.hold', sql: 'SELECT holder, released_at FROM recovery_holds WHERE token = ?1' });
 /** The recovery hold the snapshot itself carries for `token`, frozen as it stood at capture. */
 export const snapshotHold = (file: DatabaseFile, token: string): SnapshotHold | null => file.first(holdRow.bind(token));
 
@@ -173,7 +189,7 @@ export function retiredTablesHeld(file: DatabaseFile): Record<string, number> {
     if (holdsTable(file, table) && file.first(tableHasRows(rows, name => read({ name, sql: rows })).bind())!.held !== 0) return [table, 1];
     if (!releaseStates) return [table, 0];
     const namespaces = [table, ...(kind.namespaces ?? [])];
-    const states = `SELECT EXISTS(SELECT 1 FROM knowledge_release_state WHERE namespace IN (${namespaces.map(() => '?').join(', ')})) AS held`;
+    const states = `SELECT EXISTS(SELECT 1 FROM knowledge_release_state WHERE namespace IN (${namespaces.map((_, index) => `?${index + 1}`).join(', ')})) AS held`;
     return [table, file.first(releaseStateHeld(states, name => read({ name, sql: states })).bind(...namespaces))!.held];
   }));
 }

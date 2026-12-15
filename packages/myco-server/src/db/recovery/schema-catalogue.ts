@@ -1,18 +1,12 @@
 /**
  * The schema facts recovery reads from a Deployment: which objects it holds, which of them an ordinary-table export
- * carries, and which virtual tables can be rebuilt. One owner for both targets; the reader that parses a captured
- * schema keeps its own validation.
+ * carries, and which virtual tables can be rebuilt. One owner for both targets; a schema read from outside a serving
+ * Deployment is parsed by the one shared contract.
  */
+import { recoverySchemaObjects, type RecoverySchemaObject } from '@goondocks/myco-shared/recovery-schema-contract';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, rows } from '../index.js';
 import type { DatabaseFile } from './database-file.js';
-
-export interface RecoverySchemaObject {
-  type: 'table' | 'index' | 'view' | 'trigger';
-  name: string;
-  sql: string;
-  storage: 'table' | 'virtual' | 'view' | null;
-}
 
 export const SCHEMA_QUERY = `SELECT m.type, m.name, m.sql, t.type AS storage FROM sqlite_master m
   LEFT JOIN pragma_table_list t ON t.schema = 'main' AND t.name = m.name
@@ -29,8 +23,8 @@ export async function captureSchema(db: RelationalStore): Promise<RecoverySchema
   return (await rows(db, catalogue.bind())).map(schemaObject);
 }
 
-/** The same objects as a snapshot file holds them. */
-export const snapshotSchema = (file: DatabaseFile): RecoverySchemaObject[] => file.all(catalogue.bind()).map(schemaObject);
+/** The same objects as a snapshot file holds them, refused where one is not a schema object recovery can name. */
+export const snapshotSchema = (file: DatabaseFile): RecoverySchemaObject[] => recoverySchemaObjects.parse(file.all(catalogue.bind()));
 
 export const quoteIdentifier = (name: string): string => '"' + name.replaceAll('"', '""') + '"';
 

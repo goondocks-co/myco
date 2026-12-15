@@ -28,9 +28,9 @@ const unmatchedProof = read<[], { ok: number }>({ name: 'snapshotFile.unmatchedP
   ) LIMIT 1` });
 // Stale packs may have retired only a prefix of their directory.
 const sealedPacks = read<[format: number], Record<string, unknown>>({ name: 'snapshotFile.sealedPacks', sql: `SELECT * FROM session_packs s
-  WHERE stale=0 AND state<>'producing' AND format_version=? AND ${outsideDeletion('s')}` });
+  WHERE stale=0 AND state<>'producing' AND format_version=?1 AND ${outsideDeletion('s')}` });
 const packParts = read<[project: string, pack: string], Record<string, unknown>>({ name: 'snapshotFile.packParts',
-  sql: 'SELECT * FROM session_pack_parts WHERE (project_id,pack_id)=(?,?)' });
+  sql: 'SELECT * FROM session_pack_parts WHERE (project_id,pack_id)=(?1,?2)' });
 
 const sha256 = (text: string): string => {
   const hash = new SHA256();

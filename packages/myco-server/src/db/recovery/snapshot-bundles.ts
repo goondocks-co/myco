@@ -6,11 +6,12 @@ import type { DatabaseFile } from './database-file.js';
 
 export const RECOVERY_LOCATOR_PAGE_ROWS = 256;
 const INVENTORY_TABLE = 'temp.recovery_bundle_locator_inventory';
+/** A damaged snapshot can hold no envelope hash; the null reaches verification, where no entry matches it. */
 type LocatorRow = { project_id: string; event_id: string; envelope_hash: string; token_id: string };
 
 const locatorPage = read<[project: string, event: string, limit: number], LocatorRow & { bundle_id: number | null; bundle_entry: number | null }>({
   name: 'snapshotFile.locators', sql: `SELECT project_id,event_id,bundle_id,bundle_entry,envelope_hash,token_id
-  FROM events WHERE (project_id,event_id)>(?,?) ORDER BY project_id,event_id LIMIT ?` });
+  FROM events WHERE (project_id,event_id)>(?1,?2) ORDER BY project_id,event_id LIMIT ?3` });
 // The temporary table exists only while a snapshot is verified, so its statements are defined when first asked for.
 const inventoryWrites = composedStatements<never, 'write'>('snapshotFile.locatorInventoryWrite');
 const inventoryReads = composedStatements<LocatorRow & { entry: number }, 'read'>('snapshotFile.locatorInventoryRead');
@@ -21,10 +22,10 @@ const lookup = (sql: string) => inventoryReads(sql, name => read({ name, sql }))
 export function bundleLocators(file: DatabaseFile): { forBundle(projectId: string, bundleId: number): BundleEntryIdentity[]; close(): void } {
   file.run(change(`CREATE TABLE ${INVENTORY_TABLE} (
     project_id TEXT NOT NULL,bundle_id INTEGER NOT NULL,event_id TEXT NOT NULL,entry INTEGER NOT NULL,
-    envelope_hash TEXT NOT NULL,token_id TEXT NOT NULL,PRIMARY KEY(project_id,bundle_id,event_id)) WITHOUT ROWID`).bind());
+    envelope_hash TEXT,token_id TEXT NOT NULL,PRIMARY KEY(project_id,bundle_id,event_id)) WITHOUT ROWID`).bind());
   const close = () => file.run(change(`DROP TABLE ${INVENTORY_TABLE}`).bind());
   try {
-    const insert = change(`INSERT INTO ${INVENTORY_TABLE}(project_id,bundle_id,event_id,entry,envelope_hash,token_id) VALUES(?,?,?,?,?,?)`);
+    const insert = change(`INSERT INTO ${INVENTORY_TABLE}(project_id,bundle_id,event_id,entry,envelope_hash,token_id) VALUES(?1,?2,?3,?4,?5,?6)`);
     file.together(() => {
       for (let project = '', event = ''; ;) {
         const page = file.all(locatorPage.bind(project, event, RECOVERY_LOCATOR_PAGE_ROWS));
@@ -43,7 +44,7 @@ export function bundleLocators(file: DatabaseFile): { forBundle(projectId: strin
     if (file.first(lookup(`SELECT i.* FROM ${INVENTORY_TABLE} i LEFT JOIN archive_bundles a
       ON a.id=i.bundle_id AND a.project_id=i.project_id WHERE a.id IS NULL LIMIT 1`).bind()) !== null) throw new Error('event_content_reference_invalid');
   } catch (error) { close(); throw error; }
-  const ofBundle = lookup(`SELECT * FROM ${INVENTORY_TABLE} WHERE project_id=? AND bundle_id=? ORDER BY event_id LIMIT ?`);
+  const ofBundle = lookup(`SELECT * FROM ${INVENTORY_TABLE} WHERE project_id=?1 AND bundle_id=?2 ORDER BY event_id LIMIT ?3`);
   return {
     forBundle: (projectId, bundleId) => file.all(ofBundle.bind(projectId, bundleId, ARCHIVE_BUNDLE_ENTRIES + 1)).map(row => ({
       projectId: row.project_id, entry: row.entry, kind: 'event', resourceId: row.event_id, tokenId: row.token_id,
@@ -59,7 +60,7 @@ export interface SnapshotBundle {
 }
 const bundles = read<[], SnapshotBundle>({ name: 'snapshotFile.bundles', sql: 'SELECT * FROM archive_bundles ORDER BY id' });
 const proofs = read<[project: string, archiveKey: string, receiptKey: string], Record<string, unknown>>({ name: 'snapshotFile.bundleProofs',
-  sql: 'SELECT * FROM registered_content_proofs WHERE project_id=? AND (key=? OR key=?)' });
+  sql: 'SELECT * FROM registered_content_proofs WHERE project_id=?1 AND (key=?2 OR key=?3)' });
 
 export const snapshotBundles = (file: DatabaseFile): Iterable<SnapshotBundle> => file.each(bundles.bind());
 export const bundleProofs = (file: DatabaseFile, bundle: SnapshotBundle): Record<string, unknown>[] =>

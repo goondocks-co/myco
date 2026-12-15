@@ -4,8 +4,9 @@
  */
 import { composedStatements } from '../composed-statements.js';
 import { read } from '../index.js';
+import type { RecoverySchemaObject } from '@goondocks/myco-shared/recovery-schema-contract';
 import type { DatabaseFile } from './database-file.js';
-import { quoteIdentifier as identifier, recoverableVirtualTables, snapshotSchema, virtualTableRebuilds, type RecoverySchemaObject } from './schema-catalogue.js';
+import { quoteIdentifier as identifier, recoverableVirtualTables, snapshotSchema, virtualTableRebuilds } from './schema-catalogue.js';
 
 const MAX_STATEMENT_BYTES = 90_000;
 const VALUE_CHUNK_BYTES = 16_000;
@@ -50,6 +51,12 @@ export interface HostedImportOptions {
   partBytes?: number;
 }
 
+/** Refuses options no import could use. The caller asks before it touches a file. */
+export function checkHostedImportOptions({ sourceFingerprint, partBytes }: HostedImportOptions): void {
+  if (sourceFingerprint !== undefined && !/^[a-f0-9]{64}$/.test(sourceFingerprint)) throw new Error('invalid recovery source fingerprint');
+  if (partBytes !== undefined && (!Number.isSafeInteger(partBytes) || partBytes < 1)) throw new Error('invalid recovery part size');
+}
+
 export interface HostedImport {
   tables: number;
   rows: number;
@@ -59,11 +66,11 @@ export interface HostedImport {
 }
 
 const foreignKeys = read<[table: string], { table: string; on_delete: string }>({ name: 'recovery.importForeignKeys',
-  sql: 'SELECT "table",on_delete FROM pragma_foreign_key_list(?)' });
+  sql: 'SELECT "table",on_delete FROM pragma_foreign_key_list(?1)' });
 const storedColumns = read<[table: string], { name: string }>({ name: 'recovery.importColumns',
-  sql: 'SELECT name FROM pragma_table_xinfo(?) WHERE hidden=0 ORDER BY cid' });
+  sql: 'SELECT name FROM pragma_table_xinfo(?1) WHERE hidden=0 ORDER BY cid' });
 const hasRowid = read<[table: string], { ok: number }>({ name: 'recovery.importHasRowid',
-  sql: "SELECT 1 AS ok FROM pragma_table_list WHERE schema='main' AND name=? AND wr=0" });
+  sql: "SELECT 1 AS ok FROM pragma_table_list WHERE schema='main' AND name=?1 AND wr=0" });
 const hasSequences = read<[], { ok: number }>({ name: 'recovery.importHasSequences', sql: "SELECT 1 AS ok FROM sqlite_master WHERE name='sqlite_sequence'" });
 const tableRows = composedStatements<Record<string, unknown>, 'read'>('recovery.importRows');
 const everyRow = (sql: string) => tableRows(sql, (name) => read({ name, sql })).bind();
@@ -110,8 +117,6 @@ function ifNotExists(sql: string): string {
  */
 export function writeHostedImport(source: DatabaseFile, hex: (bytes: Uint8Array) => string, out: ImportParts, options: HostedImportOptions): HostedImport {
   const { sourceFingerprint, partBytes = PART_BYTES } = options;
-  if (sourceFingerprint !== undefined && !/^[a-f0-9]{64}$/.test(sourceFingerprint)) throw new Error('invalid recovery source fingerprint');
-  if (!Number.isSafeInteger(partBytes) || partBytes < 1) throw new Error('invalid recovery part size');
   const encoder = new TextEncoder();
   const schema = snapshotSchema(source);
   if (schema.some((row) => row.name === VALUE_TABLE || row.name === PART_TABLE)) throw new Error('recovery snapshot uses a reserved recovery table');

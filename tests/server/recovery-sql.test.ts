@@ -130,3 +130,19 @@ it('converges to the source when a committed part is sent again and when a part 
     expect(contents(replayed)).toEqual(contents(source));
   } finally { once.close(); repeated.close(); replayed.close(); source.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+it('refuses unusable options and a schema object without a name before it writes a part', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-refused-'));
+  const file = path.join(root, 'source.sqlite'), output = path.join(root, 'sql');
+  try {
+    const source = new Database(file);
+    source.exec('CREATE TABLE ""(v); INSERT INTO "" VALUES(1)');
+    source.close();
+    expect(() => writeRecoverySql(file, output)).toThrow(/"path": \[\s*0,\s*"name"\s*\]/);
+    expect(fs.readdirSync(root)).toEqual(['source.sqlite']);
+    // Neither the destination nor the missing snapshot is looked at first.
+    fs.mkdirSync(output);
+    expect(() => writeRecoverySql(path.join(root, 'absent.sqlite'), output, undefined, 0)).toThrow('invalid recovery part size');
+    expect(() => writeRecoverySql(path.join(root, 'absent.sqlite'), output, 'not a digest')).toThrow('invalid recovery source fingerprint');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

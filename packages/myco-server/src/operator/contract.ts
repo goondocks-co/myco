@@ -1,4 +1,5 @@
 /** Values and types the operator, the runner and the CLI share with the Deployment: light enough for a caller that needs one number. */
+export { recoverySchemaObjects, type RecoverySchemaObject } from '@goondocks/myco-shared/recovery-schema-contract';
 export { MIN_SESSION_SECRET_LENGTH } from '../auth/owner/config.js';
 export { fromBase64 } from '../base64.js';
 export { SERVER_SCHEMA_VERSION, TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '../constants.js';

@@ -10,6 +10,7 @@ export {
 } from '../core/recovery-producer.js';
 export { assertStoredCredentialsOpen } from '../core/secrets.js';
 export { prunableStagings, type RetainedStaging } from '../core/staging-retention.js';
+export { checkHostedImportOptions } from '../db/recovery/hosted-import.js';
 export { acquireRecoveryHold, openRecoveryHold, readRecoveryHold, releaseOperatorHold } from '../db/recovery/holds.js';
 export { restoreUploadFailed } from '../db/recovery/restore-jobs.js';
 export { SCHEMA_QUERY, exportedTables, recoverableVirtualTables } from '../db/recovery/schema-catalogue.js';

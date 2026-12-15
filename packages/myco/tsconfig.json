@@ -28,6 +28,7 @@
       "@goondocks/myco-shared/decision-contract": ["../myco-shared/src/decision-contract.ts"],
       "@goondocks/myco-shared/decision-words": ["../myco-shared/src/decision-words.ts"],
       "@goondocks/myco-shared/search-contract": ["../myco-shared/src/search-contract.ts"],
+      "@goondocks/myco-shared/recovery-schema-contract": ["../myco-shared/src/recovery-schema-contract.ts"],
       "@goondocks/myco-shared/storage-contract": ["../myco-shared/src/storage-contract.ts"],
       "@goondocks/myco-shared/storage-terms": ["../myco-shared/src/storage-terms.ts"],
       "@goondocks/myco-shared/report-order": ["../myco-shared/src/report-order.ts"],

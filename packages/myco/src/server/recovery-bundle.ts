@@ -84,7 +84,7 @@ export function snapshotObjectFacts(file: string, report?: (line: string) => voi
   const snapshot = openRecoverySnapshot(file, report);
   try {
     const facts = new Map<string, Pick<InventoryObject, 'bytes' | 'sha256'>>();
-    for (const object of [...snapshot.registeredObjects(), ...snapshot.directObjects()]) {
+    for (const object of snapshot.objects()) {
       if (facts.has(object.key)) throw new Error(`recovery database has a duplicate object key: ${object.key}`);
       facts.set(object.key, { bytes: object.bytes, sha256: object.sha256 });
     }
@@ -1024,7 +1024,9 @@ export interface RecoveryObjectDestination {
  * copy decides where the destination holds each blob; a row outside the stored grammar refuses.
  */
 export function preparedObjectKeys(file: string): Map<string, { objectKey: string; bytes: number }> {
-  return new Map(preparedObjects(file).map((row) => [row.key, { objectKey: row.source, bytes: row.bytes }]));
+  const keys = new Map<string, { objectKey: string; bytes: number }>();
+  for (const row of preparedObjects(file)) keys.set(row.key, { objectKey: row.source, bytes: row.bytes });
+  return keys;
 }
 
 /**

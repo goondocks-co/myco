@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createHash, type Hash } from 'node:crypto';
 import path from 'node:path';
-import { writeSnapshotImport } from '@goondocks/myco-server/recovery';
+import { checkHostedImportOptions, writeSnapshotImport } from '@goondocks/myco-server/recovery';
 import { syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
 
 /**
@@ -18,6 +18,7 @@ export interface RecoverySql { tables: number; rows: number; statements: number;
  * appears only once every part is whole and flushed.
  */
 export function writeRecoverySql(databasePath: string, destination: string, sourceFingerprint?: string, partBytes?: number): RecoverySql {
+  checkHostedImportOptions({ sourceFingerprint, partBytes });
   if (fs.existsSync(destination)) throw new Error('recovery SQL destination already exists');
   const partial = destination + '.partial';
   const name = (part: number) => `snapshot-${String(part).padStart(4, '0')}.sql`;

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { importExportedTables } from '@myco-server-worker/platform/bun/snapshot.js';
 import { buildSnapshotDatabase, exportText } from '@myco/server/recovery-snapshot.js';
-import { schemaObjects } from '@myco/server/recovery-schema.js';
+import { recoverySchemaObjects } from '@goondocks/myco-shared/recovery-schema-contract';
 import { SCHEMA_QUERY } from '@myco-server-worker/db/recovery/schema-catalogue.js';
 
 function work() {
@@ -85,7 +85,7 @@ it('refuses a captured schema object whose statement disagrees with it, and neve
     source.exec('CREATE INDEX IF NOT EXISTS idx_rows_body ON "rows" (body)');
     source.exec("CREATE VIRTUAL TABLE rows_fts USING fts5(body,content='rows',content_rowid='id')");
     source.exec("CREATE VIRTUAL TABLE rows_terms USING fts5vocab(rows_fts,'row')");
-    const schema = schemaObjects.parse(source.query(SCHEMA_QUERY).all());
+    const schema = recoverySchemaObjects.parse(source.query(SCHEMA_QUERY).all());
     source.close();
     const dump = path.join(w.root, 'schema-dump.sql');
     fs.writeFileSync(dump, 'CREATE TABLE "rows" (id INTEGER PRIMARY KEY, body TEXT);\nINSERT INTO "rows" VALUES(1,\'finding\');\n');
@@ -113,5 +113,26 @@ it('refuses a captured schema object whose statement disagrees with it, and neve
     fs.rmSync(built, { force: true });
     await expect(buildSnapshotDatabase(built, dump, renamed)).rejects.toThrow('names idx_rows_body');
     expect(w.marker()).toBe('untouched');
+  } finally { w.cleanup(); }
+});
+
+it('builds only a database it created: an existing one is refused untouched, and a failed build leaves none', async () => {
+  const w = work();
+  try {
+    const file = path.join(w.root, 'held.sqlite'), dump = path.join(w.root, 'rows.sql');
+    const definition = 'CREATE TABLE "rows" (id INTEGER PRIMARY KEY)';
+    const held = new Database(file, { create: true });
+    held.exec(`${definition}; INSERT INTO "rows" VALUES(1)`);
+    const schema = recoverySchemaObjects.parse(held.query(SCHEMA_QUERY).all());
+    held.close();
+    const before = fs.readFileSync(file);
+    fs.writeFileSync(dump, 'CREATE TABLE IF NOT EXISTS "rows" (id INTEGER PRIMARY KEY);\nINSERT INTO "rows" VALUES(2);\n');
+    await expect(buildSnapshotDatabase(file, dump, schema)).rejects.toThrow('EEXIST');
+    expect(fs.readFileSync(file)).toEqual(before);
+
+    const fresh = path.join(w.root, 'fresh.sqlite');
+    fs.writeFileSync(dump, `${definition};\nDROP TABLE "rows";\n`);
+    await expect(buildSnapshotDatabase(fresh, dump, schema)).rejects.toThrow('refuses DROP');
+    expect(fs.existsSync(fresh)).toBe(false);
   } finally { w.cleanup(); }
 });

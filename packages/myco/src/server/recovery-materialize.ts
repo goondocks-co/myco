@@ -14,7 +14,7 @@ import {
   STAGING_SQL_FILE, type RecoveryFingerprint, type RecoveryStagingManifest, type RecoveryStagingObject,
 } from './recovery-contract.js';
 import { buildSnapshotDatabase } from './recovery-snapshot.js';
-import { schemaObjects } from './recovery-schema.js';
+import { recoverySchemaObjects } from '@goondocks/myco-server/contract';
 
 /** The canonical path a caller named, with every existing component resolved. */
 function canonical(target: string): string {
@@ -116,7 +116,7 @@ export async function materializeRecoveryStaging(options: MaterializeOptions): P
     source: { ...manifest.source, receipt: stagingIdentity(manifest) },
     snapshot: async (file, workDir) => {
       const sql = await pinStagedFile(sqlFile, path.join(workDir, 'staged-d1.sql'), manifest.database, 'SQL export');
-      const schema = schemaObjects.parse(JSON.parse(fs.readFileSync(
+      const schema = recoverySchemaObjects.parse(JSON.parse(fs.readFileSync(
         await pinStagedFile(schemaFile, path.join(workDir, 'staged-schema.json'), manifest.schema, 'schema capture'), 'utf8')));
       report('Reconstructing the snapshot from the staged export');
       await buildSnapshotDatabase(file, sql, schema);
