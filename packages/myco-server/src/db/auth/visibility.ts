@@ -1,12 +1,14 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { rawMemberResourceSql } from '../raw/resources.js';
 import { read } from '../index.js';
 import { projectRemoteName } from '../storage/project-remote-name.js';
 
 /** The caller and Project expressions belong to the enclosing statement. */
-export function visibleProjectSql(project: string, member: string, credential: string, grant: string, run: string): string {
+export function visibleProjectSql(project: string, member: string, credential: string, grant: string, run: string, runId: string): string {
   return `CASE
     WHEN ${grant} IS NOT NULL THEN EXISTS (SELECT 1 FROM external_grants g WHERE g.id=${grant} AND g.project_id=${project})
-    WHEN ${run} IS NOT NULL THEN EXISTS (SELECT 1 FROM agent_runs r WHERE r.dispatched_by=${run} AND r.project_id=${project})
+    WHEN ${run} IS NOT NULL THEN EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id=${project} AND r.id=${runId}
+      AND r.dispatched_by=${run} AND r.status='${runStatus.key.running}')
     ELSE EXISTS (SELECT 1 FROM members m WHERE m.id=${member} AND m.revoked_at IS NULL)
       AND (${credential} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c WHERE c.id=${credential} AND c.member_id=${member}
         AND c.binding_ended_at IS NULL AND (c.bound_project_id IS NULL OR c.bound_project_id=${project}))) END`;
@@ -15,6 +17,7 @@ export function visibleProjectSql(project: string, member: string, credential: s
 export interface ProjectSelection {
   ids: readonly string[];
   remote?: string | null;
+  runId?: string;
   blob?: string;
   cancel?: string;
   directive?: { machine: string; root: string };
@@ -39,7 +42,7 @@ const holder = `(SELECT r.project_id FROM uncaptured_roots u JOIN project_remote
 
 const selected = read<[ids: string, remote: string | null, member: string | null, token: string | null, grant: string | null,
   run: string | null, blob: string | null, cancel: string | null, machine: string | null, root: string | null,
-  ownerMachine: string | null, ownerRoot: string | null], ProjectEvidence>({
+  ownerMachine: string | null, ownerRoot: string | null, runId: string | null], ProjectEvidence>({
   name: 'authz.selected',
   sql: `WITH keys AS (SELECT DISTINCT value FROM json_each(?1)),
     targets AS (SELECT CASE WHEN ?2 IS NULL THEN k.value ELSE COALESCE(${direct},${address}) END AS id FROM keys k
@@ -50,12 +53,12 @@ const selected = read<[ids: string, remote: string | null, member: string | null
     FROM targets t CROSS JOIN projects visible ON visible.project_id=t.id
     LEFT JOIN project_memberships pm ON pm.member_id=?3 AND pm.project_id=visible.project_id
     LEFT JOIN agent_runs a ON ?8 IS NOT NULL AND a.project_id=visible.project_id AND a.id=?8
-    WHERE ${visibleProjectSql('visible.project_id', '?3', '?4', '?5', '?6')}`,
+    WHERE ${visibleProjectSql('visible.project_id', '?3', '?4', '?5', '?6', '?13')}`,
 });
 
 export function selectedProjects(selection: ProjectSelection, member?: string, token?: string, grant?: string, run?: string) {
   const { ids, remote, blob, cancel, directive, uncaptured } = selection;
   return selected.bind(JSON.stringify(ids.length ? ids : [null]), remote ? projectRemoteName(remote) : null,
     member ?? null, token ?? null, grant ?? null, run ?? null, blob ?? null, cancel ?? null,
-    directive?.machine ?? null, directive?.root ?? null, uncaptured?.machine ?? null, uncaptured?.root ?? null);
+    directive?.machine ?? null, directive?.root ?? null, uncaptured?.machine ?? null, uncaptured?.root ?? null, selection.runId ?? null);
 }

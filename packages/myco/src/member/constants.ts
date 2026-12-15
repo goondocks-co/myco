@@ -14,7 +14,7 @@ export { MEMBER_TOKEN_REFRESH_WINDOW_MS, LINEAGE_REPLAYED_CODE, MEMBER_PROTOCOL,
  * credential's lifetime byte ceiling; the member parks on it, and the parked
  * capture drains once the Deployment is updated.
  */
-export const RETIRED_SERVER_CODES = ['quota', 'route_retired'] as const;
+export const RETIRED_SERVER_CODES = ['quota', 'route_retired', 'project_mismatch'] as const;
 
 /**
  * Every stable `code` a server answer can carry: the worker's refusal
@@ -30,7 +30,7 @@ export const MEMBER_CODES = [
   'refresh_too_early', 'lineage_expired', 'stale', 'non_rotating', 'link_requires_admin',
   ...joinRefusal.values,
   'project_archived',
-  'run_scope', 'no_run', 'project_mismatch',
+  'run_scope', 'no_run',
   // #1147 — transcript-first ingest
   'session_tombstoned', 'transcript_replaced', 'record_identity_scheme_unsupported',
   // #1151 — worker mode

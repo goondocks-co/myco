@@ -68,6 +68,7 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
   };
   const one = (id: string, remote?: string | null): Selectors => ({
     ...selectors, projectId: id, selection: { ids: [id], remote,
+      runId: principal.kind === 'run' ? principal.runId : undefined,
       blob: resolver === 'raw' && input.rawKind === 'blob' ? params.key : undefined,
       cancel: resolver === 'run' ? params.runId : undefined },
   });

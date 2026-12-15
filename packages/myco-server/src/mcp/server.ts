@@ -260,9 +260,9 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   if ('notServed' in entry) throw unknownTool(name);
   const projectId = decision.resource.projectId;
   if ('projectless' in entry) {
-    if (decision.scope.kind !== 'set' || ctx.principal.kind !== 'member') throw unknownTool(name);
+    if (decision.scope.kind !== 'set') throw unknownTool(name);
     admitted?.({ tool: name as AnyTool, op });
-    return { tool: name as AnyTool, op, result: await entry.handler(input, { ...ctx, principal: ctx.principal, projectId: null }) };
+    return { tool: name as AnyTool, op, result: await entry.handler(input, ctx) };
   }
   if (projectId === undefined) throw unknownTool(name);
   const scoped: ToolContext = { ...ctx, projectId };

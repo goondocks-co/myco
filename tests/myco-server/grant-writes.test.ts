@@ -118,7 +118,7 @@ describe('an External Agent grant writes as itself', () => {
     const before = stored();
     for (const projectId of ['proj_2', 'proj_nowhere']) {
       const foreign = await callAs(grant.key, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x', project: projectId });
-      expect({ projectId, error: foreign.error }).toEqual({ projectId, error: { code: -32000, message: 'Unknown tool: myco_spores', data: { code: 'unknown_tool' } } });
+      expect(foreign.result).toEqual({ ok: false, code: 'invalid_input', error: 'Project not found' });
     }
     expect(stored()).toEqual(before);
 
