@@ -2,7 +2,7 @@
  * The inventory pass over a staged export: what it verifies before it decodes, what it resumes, what it refuses,
  * and that the identity it answers belongs to the bytes it verified.
  *
- * The object set it answers is held to the canonical owner: the same SQL imported by `importTableDump` into a real
+ * The object set it answers is held to the canonical owner: the same SQL imported by `importExportedTables` into a real
  * database, read back by `snapshotObjectFacts`.
  */
 import { expect, it } from 'bun:test';

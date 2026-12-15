@@ -15,6 +15,18 @@ Pairs in `deferred` still need work. Fix violations at their source. For an unav
 file and rule from the diagnostic into [the exception list](../../scripts/role-exceptions.json) with a sentence
 explaining the dependency. Remove it when the dependency goes. Run `npm test -- tests/meta/source-roles.test.ts`.
 
+The member package reaches the server through the five entries in `packages/myco-server/src/operator/`, which the
+server's `exports` map lists; any other path fails to resolve. Entries hold named re-exports only, and only names the
+member package uses.
+
+| Entry | Holds |
+|---|---|
+| `contract` | Light values and types the runner and command line share with a Deployment |
+| `deployment` | Operations over either target's store: the first administrator and status reads |
+| `hosted` | Statement text and answers for the hosted database |
+| `native` | A Deployment in a local volume: create, migrate, serve and open it |
+| `recovery` | Snapshots, holds, staging and credentials for recovery |
+
 ## Adding or changing an operation
 
 1. Define request and answer schemas with `zod/mini` in the browser-safe shared package. Use `contract.ts`
@@ -40,6 +52,8 @@ explaining the dependency. Remove it when the dependency goes. Run `npm test -- 
 The SQL and change-count boundary is enforced by `tests/meta/db-layer.test.ts`: use the kernel's
 `read`/`write`/`assertion`/`commit`/`readSet` definitions inside `db/`, returning `Bound` from family code.
 Keep existing boundary allowances shrinking; remove one only after its entire file is migrated.
+The operator's files in `packages/myco/src/server` have none: a statement they need belongs to a family in `db/`, and
+opening a database file belongs to the native adapters in `platform/bun/`.
 
 - Decide outcomes from a returned row or a named assertion. Match structured errors rather than fragments of messages authored by Myco.
 - Fence with an assertion when the whole batch must refuse, or a conditional write with `RETURNING` when a per-row no-op is correct. New code uses neither guard tables nor fence tables nor `WeakSet` brands.

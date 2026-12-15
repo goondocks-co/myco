@@ -13,6 +13,7 @@ export const INFRASTRUCTURE = new Map<string, string>([
   ['platform/bun/sqlite.ts', 'Native RelationalStore adapter'],
   ['platform/bun/vectors.ts', 'Native vector storage adapter'],
   ['platform/bun/database.ts', 'Native SQLite connection configuration'],
+  ['platform/bun/snapshot.ts', 'Native reads of a database file no Deployment serves'],
   ['platform/bun/sqlite-library.ts', 'Chooses the SQLite library a connection loads'],
   ['platform/bun/server-main.ts', 'Native volume startup and schema migration'],
   ['platform/bun/store-maintenance.ts', 'Native integrity and planner maintenance adapter'],
@@ -40,17 +41,6 @@ const PACKAGES = fileURLToPath(new URL('../../../packages', import.meta.url));
 export const SERVER: BoundaryProject = { root: join(PACKAGES, 'myco-server/src'), config: join(PACKAGES, 'myco-server/tsconfig.json') };
 /** The operator's side of a Deployment: it reaches the server through declared entries and states no SQL of its own. */
 export const OPERATOR: BoundaryProject = { root: join(PACKAGES, 'myco/src/server'), config: join(PACKAGES, 'myco/tsconfig.json') };
-
-/** Operator files that may hold a boundary site: each is code still to move into the server. */
-export const OPERATOR_ALLOWED = new Map<string, string>([
-  ['cloudflare-recovery-database.ts', 'To move: hosted import progress'],
-  ['recovery-sql.ts', 'To move: writes the hosted import'],
-  ['recovery-bundle.ts', 'To move: checks a captured snapshot'],
-  ['recovery-bundle-inventory.ts', 'To move: locator index over a snapshot'],
-  ['recovery-pack-closure.ts', 'To move: session-pack findings over a snapshot'],
-  ['recovery-snapshot.ts', 'To move: builds a snapshot from an export'],
-  ['sql-dump.ts', 'To move: runs an export one checked statement at a time'],
-]);
 
 /** Provider configuration whose words read as a clause. Only this constant's literal is excused; the rest of its file is gated. */
 export const CONFIGURATION_LITERAL = { file: 'wrangler-template.ts', name: 'WRANGLER_TEMPLATE' } as const;
@@ -80,13 +70,21 @@ const namesType = (checker: ts.TypeChecker, type: ts.Type, name: string): boolea
   return awaited.getSymbol()?.name === name || awaited.aliasSymbol?.name === name;
 };
 
-/** A call that turns a Bound into a PreparedStatement, under its known names or any other by its signature. */
+/** A Bound taken apart into its text and values, which any driver can then run. */
+const opensBound = (checker: ts.TypeChecker, type: ts.Type): boolean => {
+  const opened = checker.getAwaitedType(type) ?? type;
+  return opened.isUnion() ? opened.types.some(member => opensBound(checker, member))
+    : opened.getProperty('sql') !== undefined && opened.getProperty('values') !== undefined;
+};
+
+/** A call that turns a Bound into a PreparedStatement or its text and values, under a known name or any other by its signature. */
 function compilesBound(call: ts.CallExpression, checker?: ts.TypeChecker): boolean {
   const callee = ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression;
   if (!ts.isIdentifier(callee)) return false;
   if (BOUND_COMPILERS.has(callee.text)) return true;
   const signature = checker?.getResolvedSignature(call);
-  return signature !== undefined && namesType(checker!, signature.getReturnType(), 'PreparedStatement')
+  return signature !== undefined
+    && (namesType(checker!, signature.getReturnType(), 'PreparedStatement') || opensBound(checker!, signature.getReturnType()))
     && signature.parameters.some(parameter => namesType(checker!, checker!.getTypeOfSymbol(parameter), 'Bound'));
 }
 
@@ -133,11 +131,27 @@ function storeCall(call: ts.CallExpression, method: string, receiver: ts.Express
   return (method === 'prepare' ? preparesStatement(call, receiver, checker) : storeReceiver(receiver, checker)) ? kind : undefined;
 }
 
+const isConcatenation = (node: ts.Node): node is ts.BinaryExpression => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+
+/** The fixed text of a string expression, with a space where an expression supplies the rest; undefined where it fixes none. */
+function fixedText(node: ts.Node): string | undefined {
+  if (ts.isParenthesizedExpression(node)) return fixedText(node.expression);
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => ` ${span.literal.text}`).join('');
+  if (!isConcatenation(node)) return undefined;
+  const left = fixedText(node.left), right = fixedText(node.right);
+  return left === undefined && right === undefined ? undefined : (left ?? ' ') + (right ?? ' ');
+}
+
+const readsAsSql = (text: string): boolean => STATEMENT_START.test(text) || (BIND_PLACEHOLDER.test(text) && CLAUSE_WORD.test(text))
+  || (/\bFROM\s+[A-Za-z_][A-Za-z_0-9]*\b/i.test(text) && /\bWHERE\b/i.test(text));
+
 /** AST nodes exclude comments and distinguish SQL-producing strings from regex literals. `excused` is one literal that is not SQL. */
 export function boundarySites(source: ts.SourceFile, checker?: ts.TypeChecker, excused?: ts.Node): BoundarySite[] {
   const sites: BoundarySite[] = [];
   const add = (node: ts.Node, kind: BoundarySite['kind']) => sites.push({ kind, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 });
-  const visit = (node: ts.Node): void => {
+  /** `counted` is set below a concatenation already reported as one site, until an operand that is not its text. */
+  const visit = (node: ts.Node, counted = false): void => {
     if (node === excused) return;
     if (loadsSqlite(node)) add(node, 'sqlite');
     if (ts.isCallExpression(node)) {
@@ -150,13 +164,11 @@ export function boundarySites(source: ts.SourceFile, checker?: ts.TypeChecker, e
         if (kind !== undefined) add(node, kind);
       }
     }
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) {
-      const text = ts.isTemplateExpression(node)
-        ? node.head.text + node.templateSpans.map(span => ` ${span.literal.text}`).join('') : node.text;
-      if (STATEMENT_START.test(text) || (BIND_PLACEHOLDER.test(text) && CLAUSE_WORD.test(text))
-        || (/\bFROM\s+[A-Za-z_][A-Za-z_0-9]*\b/i.test(text) && /\bWHERE\b/i.test(text))) add(node, 'sql');
-    }
-    ts.forEachChild(node, visit);
+    const text = ts.isParenthesizedExpression(node) ? undefined : fixedText(node);
+    const sql = !counted && text !== undefined && readsAsSql(text);
+    if (sql) add(node, 'sql');
+    const within = (counted || sql) && (isConcatenation(node) || ts.isParenthesizedExpression(node));
+    ts.forEachChild(node, child => visit(child, within));
   };
   visit(source);
   return sites;
@@ -207,18 +219,16 @@ export function configurationLiteral(key: string, file: ts.SourceFile): ts.Node 
 export function boundaryInventory(project: BoundaryProject): Map<string, BoundarySite[]> {
   const { files, checker } = sourceProgram(project);
   return new Map([...files].map(([key, file]) => {
-    if (project !== OPERATOR) return [key, gatedSites(key, boundarySites(file, checker))];
-    return [key, OPERATOR_ALLOWED.has(key) ? [] : boundarySites(file, checker, configurationLiteral(key, file))];
+    return [key, project === OPERATOR ? boundarySites(file, checker, configurationLiteral(key, file)) : gatedSites(key, boundarySites(file, checker))];
   }));
 }
 
 /** An allowed file that no longer reaches the store has outlived its reason. */
-export function staleStoreAllowances(project: BoundaryProject): string[] {
-  const { files, checker } = sourceProgram(project);
-  const operator = project === OPERATOR;
-  return [...(operator ? OPERATOR_ALLOWED : DB_STORE_ALLOWED).keys()].filter(key => {
+export function staleStoreAllowances(): string[] {
+  const { files, checker } = sourceProgram(SERVER);
+  return [...DB_STORE_ALLOWED.keys()].filter(key => {
     const file = files.get(key);
-    return file === undefined || !boundarySites(file, checker).some(site => operator || STORE_KINDS.has(site.kind));
+    return file === undefined || !boundarySites(file, checker).some(site => STORE_KINDS.has(site.kind));
   });
 }
 

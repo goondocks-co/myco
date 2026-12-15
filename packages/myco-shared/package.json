@@ -156,6 +156,7 @@
       "types": "./dist/member-protocol.d.ts"
     },
     "./storage-terms": { "import": "./dist/storage-terms.js", "types": "./dist/storage-terms.d.ts" },
+    "./recovery-schema-contract": { "import": "./dist/recovery-schema-contract.js", "types": "./dist/recovery-schema-contract.d.ts" },
     "./storage-contract": { "import": "./dist/storage-contract.js", "types": "./dist/storage-contract.d.ts" },
     "./vocabulary": { "import": "./dist/vocabulary.js", "types": "./dist/vocabulary.d.ts" },
     "./run-control": {

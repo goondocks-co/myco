@@ -14,13 +14,13 @@ import {
 } from './cloudflare.js';
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { renderDeployConfig } from './deploy-config.js';
-import { HOSTED_RECOVERY_CREDENTIAL_NAMES } from '@goondocks/myco-server/contract';
+import { HOSTED_RECOVERY_CREDENTIAL_NAMES, recoverySchemaObjects } from '@goondocks/myco-server/contract';
+import { SCHEMA_QUERY, exportedTables } from '@goondocks/myco-server/recovery';
 import { recoveryConfigurationOf } from './cloudflare-resources.js';
 import {
   CaptureRefusedBeforeSnapshot, createRecoveryBundle, MissingRecoverySourceObject, recoveryDatabaseHeld, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
 } from './recovery-bundle.js';
-import { assertRecoverableSchema, buildSnapshotDatabase, exportedTables } from './recovery-snapshot.js';
-import { schemaObjects, SCHEMA_QUERY } from './recovery-schema.js';
+import { assertRecoverableSchema, buildSnapshotDatabase } from './recovery-snapshot.js';
 import { backupStorageReadKey, type StorageKeyPrompt } from './storage-read-key.js';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { withCloudflareOperation } from './cloudflare-operation.js';
@@ -245,7 +245,7 @@ export async function backupCloudflareDeployment(
       // Read after this backup's own hold is open: a producer that opened its hold first is found here.
       const producing = z.array(z.object({ token: z.string(), acquired_at: z.number() })).parse(await read(recoveryHoldSql.open('producer')));
       if (producing.length > 0) throw new ProducerExporting(producing[0]!.acquired_at);
-      const before = schemaObjects.parse(await read(SCHEMA_QUERY));
+      const before = recoverySchemaObjects.parse(await read(SCHEMA_QUERY));
       const tables = exportedTables(before);
       if (tables.length === 0) throw new Error('D1 holds no ordinary tables to recover');
       assertRecoverableSchema(before);
@@ -266,7 +266,7 @@ export async function backupCloudflareDeployment(
         throw error;
       }
       if (start !== null) await reservation.release(exportContext, start);
-      const after = schemaObjects.parse(await read(SCHEMA_QUERY));
+      const after = recoverySchemaObjects.parse(await read(SCHEMA_QUERY));
       if (JSON.stringify(before) !== JSON.stringify(after)
         || JSON.stringify(record) !== JSON.stringify(readDeploymentRecord(options.mycoHome))) {
         throw new Error('Deployment schema or configuration changed during its snapshot; retry');

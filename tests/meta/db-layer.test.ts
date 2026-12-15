@@ -18,8 +18,8 @@ it.each([['server', SERVER], ['operator', OPERATOR]])('keeps SQL producers and s
   expect(boundaryViolations(boundaryInventory(project))).toEqual([]);
 });
 
-it.each([['server', SERVER], ['operator', OPERATOR]])('names only %s allowances that still reach the store', (_, project) => {
-  expect(staleStoreAllowances(project)).toEqual([]);
+it('names only allowances that still reach the store', () => {
+  expect(staleStoreAllowances()).toEqual([]);
 });
 
 it('counts every way to load a SQLite driver and every snapshot copy, but not an import of its types', () => {
@@ -85,6 +85,20 @@ it('counts a call compiling a Bound outside db under a known name or by its sign
   `;
   const { file, checker } = typedSource(text);
   expect(boundarySites(file, checker).map(site => site.line)).toEqual([10, 12, 13, 14]);
+});
+
+it('counts a call opening a Bound into its text and values, whatever it is named', () => {
+  const { file, checker } = typedSource(`
+    interface Bound { name: string }
+    declare function renamed(bound: Bound): { sql: string; values: readonly unknown[] };
+    declare function described(bound: Bound): { name: string };
+    declare function composed(text: string): { sql: string; values: readonly unknown[] };
+    declare const held: Bound;
+    renamed(held);
+    described(held);
+    composed('x');
+  `);
+  expect(boundarySites(file, checker)).toEqual([{ kind: 'compile', line: 7 }]);
 });
 
 it('keeps change-count reads to the store adapters', () => {
@@ -154,6 +168,14 @@ it('reads a statement or a composed fragment as SQL, and a keyword in prose or c
   const words = ["DELETE", "delete", "update names columns it may not set", "Run now or later?", "Create a project?"];
   for (const text of sql) expect(boundarySites(source(`const a = ${JSON.stringify(text)};`)).map(site => site.kind), text).toEqual(['sql']);
   for (const text of words) expect(boundarySites(source(`const a = ${JSON.stringify(text)};`)), text).toEqual([]);
+});
+
+it('reads a concatenation as the text it fixes, counting it once and its other operands by themselves', () => {
+  const kinds = (text: string) => boundarySites(source(text)).map(site => site.kind);
+  expect(kinds(`query({ ...options, sql: "SELECT " + column + " FROM blobs" });`)).toEqual(['sql']);
+  expect(kinds(`const a = ("SEL" + "ECT id") + (\` FROM \${table}\`);`)).toEqual(['sql']);
+  expect(kinds(`const a = "DELETE FROM " + pick("SELECT id FROM runs") + db.exec(text);`)).toEqual(['sql', 'sql', 'exec']);
+  expect(kinds(`const a = "Chosen " + count + " files"; const b = first + second;`)).toEqual([]);
 });
 
 it('recognizes store aliases by their type and permits unrelated batch, exec and prepare methods', () => {

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { copyRecoveryBundle, verifyRecoveryBundle } from '@myco/server/recovery-bundle.js';
 import { materializeRecoveryStaging } from '@myco/server/recovery-materialize.js';
-import { SCHEMA_QUERY, schemaObjects } from '@myco/server/recovery-schema.js';
-import { exportedTables } from '@myco/server/recovery-snapshot.js';
+import { recoverySchemaObjects } from '@goondocks/myco-shared/recovery-schema-contract';
+import { SCHEMA_QUERY, exportedTables } from '@myco-server-worker/db/recovery/schema-catalogue.js';
 import { quote, stagingFixture as fixture } from './helpers/recovery-staging.js';
 
 describe('materializing a complete staging', () => {
@@ -25,8 +25,8 @@ describe('materializing a complete staging', () => {
     // Content and schema, not only counts: every exported table matches the source row for row.
     const recovered = new Database(path.join(f.destination, 'myco.sqlite'), { readonly: true });
     try {
-      const schema = schemaObjects.parse(f.source.sqlite.query(SCHEMA_QUERY).all());
-      expect(schemaObjects.parse(recovered.query(SCHEMA_QUERY).all())).toEqual(schema);
+      const schema = recoverySchemaObjects.parse(f.source.sqlite.query(SCHEMA_QUERY).all());
+      expect(recoverySchemaObjects.parse(recovered.query(SCHEMA_QUERY).all())).toEqual(schema);
       for (const table of exportedTables(schema)) {
         const rows = (db: Database) => JSON.stringify(db.query(`SELECT * FROM ${quote(table)}`).all());
         expect(rows(recovered)).toBe(rows(f.source.sqlite));
