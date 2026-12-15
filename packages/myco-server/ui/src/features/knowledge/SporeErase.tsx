@@ -15,7 +15,7 @@ export function ErasedNote({ spore, now }: { spore: SporeFields; now: number }) 
   return (
     <div role="note" className="flex flex-col gap-s1 rounded-card border border-line bg-surface-2 px-s4 py-s3" data-spore-erased="">
       <p className="t-small font-medium text-ink">Erased by {nameOf(spore.erasedBy ?? null) ?? 'an administrator'}, {dateTimeWords(spore.erasedAt, now)}.</p>
-      <p className="t-small text-ink-2">Its words were cleared for good, with the reasons recorded about it. Its type, creation date and what it replaced or was replaced by stay here. Records it names can still repeat the text.</p>
+      <p className="t-small text-ink-2">Its words were cleared for good, with the reasons in its own history. Its type, creation date and what it replaced or was replaced by stay here. Other records can still repeat the text.</p>
     </div>
   );
 }

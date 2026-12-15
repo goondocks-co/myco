@@ -547,7 +547,7 @@ describe('a spore’s article', () => {
         return Response.json({ spore: 'gotcha-1a2b3c4d', status: 'superseded', revision: revision + 1, erased_at: NOW - MINUTE, erased_by: 'mem_q3Vb8xRk2LmT7wYz', already: false, not_erased: [] });
       }
       if (url.pathname === path) return sent.length > 0 ? new Response(null, { status: 500 })
-        : article({ revision, content: 'heliotrope is the password', agentLine: 'Use heliotrope.', filePath: 'heliotrope.md' }, { supersededBy: [other.id], supersedes: [] });
+        : article({ revision, content: 'heliotrope is the password', agentLine: 'Use heliotrope.', filePath: 'heliotrope.md', properties: '{"w":"heliotrope"}', contentHash: 'heliotrope' }, { supersededBy: [other.id], supersedes: [] });
       return routes[url.pathname]?.() ?? new Response(null, { status: 404 });
     }) as typeof fetch;
     const client = mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
@@ -555,7 +555,7 @@ describe('a spore’s article', () => {
     await screen.findByText('Flaky test port collision fixed');
     fireEvent.click(await screen.findByRole('button', { name: 'Erase' }));
     const dialog = await screen.findByRole('dialog', { name: 'Erase this spore?' });
-    for (const warning of ['This can’t be undone.', 'A current spore is retired by this.', 'The session it was learned from', 'Records of Myco’s runs', 'Backups and recovery copies']) expect(dialog.textContent).toContain(warning);
+    for (const warning of ['This can’t be undone.', 'A current spore is retired by this.', 'The explanation of a curation decision it took part in', 'The session it was learned from', 'Records of Myco’s runs', 'Backups and recovery copies']) expect(dialog.textContent).toContain(warning);
 
     revision = 4;
     await act(() => client.invalidateQueries({ queryKey: ['spore'] }));
@@ -569,6 +569,9 @@ describe('a spore’s article', () => {
     await waitFor(() => expect(document.querySelector('[data-spore-erased]')?.textContent).toContain(`Erased by Ada, ${dateTimeWords(NOW - MINUTE, NOW)}.`));
     expect(sent).toEqual([[`${path}/erase`, { revision: 4 }]]);
     expect(document.querySelector('[data-spore-status]')?.textContent).toBe('Replaced, erased');
+    const cached = client.getQueryData(['spore', MYCO, 'gotcha-1a2b3c4d']);
+    expect(cached).toMatchObject({ spore: { properties: null, contentHash: null } });
+    expect(JSON.stringify(cached)).not.toContain('heliotrope');
     const page = document.querySelector('[data-spore-article]') as HTMLElement;
     for (const words of ['heliotrope', 'Flaky test port collision fixed']) expect(page.textContent).not.toContain(words);
     expect(within(page).getByRole('list', { name: 'What replaced it' }).querySelector('a')?.getAttribute('href')).toBe(`/p/${MYCO}/spores/${other.id}`);

@@ -110,7 +110,7 @@ export function useChangeSpore(projectId: string, sporeId: string) {
 const erasedArticle = (held: SporeArticleAnswer, erased: SporeEraseAnswer): SporeArticleAnswer => ({
   ...held, resolution: null,
   spore: {
-    ...held.spore, content: '', agentLine: null, context: null, tags: null, filePath: null,
+    ...held.spore, content: '', agentLine: null, context: null, tags: null, filePath: null, properties: null, contentHash: null,
     status: erased.status, revision: erased.revision, updatedAt: erased.erased_at, erasedAt: erased.erased_at, erasedBy: erased.erased_by,
   },
 });
