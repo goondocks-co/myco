@@ -1,3 +1,4 @@
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
 import type { familyRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../core/adapters.js';
 import type {
@@ -140,7 +141,8 @@ export async function sessionFamily(db: RelationalStore, scope: ProjectKey, sess
     children,
     cursor: more && last !== undefined ? encodeFamilyCursor(scope.projectId, sessionId, of, { at: last.at, sessionId: last.session_id }) : null,
     threads: threads === null ? null : {
-      rows: threads.slice(0, FAMILY_THREADS_SHOWN).map((row) => ({ id: row.thread_id, source: row.source, label: row.label, at: row.at })),
+      // A hook thread's label comes from its raw event, which only the uploader may read unmasked.
+      rows: threads.slice(0, FAMILY_THREADS_SHOWN).map((row) => ({ id: row.thread_id, source: row.source, label: row.label === null ? null : maskCapturedSecrets(row.label), at: row.at })),
       more: threads.length > FAMILY_THREADS_SHOWN,
     },
   };

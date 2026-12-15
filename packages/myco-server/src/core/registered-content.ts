@@ -44,6 +44,7 @@ export async function readVerifiedContentText(env:Pick<ContentStore,'blobs'>,phy
   const decoder=new TextDecoder('utf-8',{fatal:true}),parts:string[]=[];
   let invalid: TypeError | undefined;
   const decode=(bytes?:Uint8Array,stream=false)=>{
+    if(invalid!==undefined)return '';
     try{return decoder.decode(bytes,{stream});}
     catch(error){if(!(error instanceof TypeError))throw error;invalid=error;return '';}
   };

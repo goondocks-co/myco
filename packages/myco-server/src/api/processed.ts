@@ -3,10 +3,10 @@ import { dashboardPolicies } from '../auth/http-authorization.js';
 import { processedAttachment, processedBody } from '../read/processed.js';
 import { processed_isProcessedBodyKind as isProcessedBodyKind } from '../read/catalog/processed.js';
 import { bundleContentEnv } from '../core/archive-bundle.js';
+import { imageAttachment } from '../ingest/document-text.js';
 import { notFound, sessionInScope } from './scope.js';
 import { documentBody, isDocumentBodyKind } from '../content/session-pages.js';
 
-const ATTACHMENT_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const PROCESSED_SECURITY = {
   'content-security-policy': "default-src 'none'; sandbox",
   'x-frame-options': 'DENY',
@@ -40,7 +40,7 @@ export const handleProcessedBody = projectRead(dashboardPolicies.processed, ({ p
 }, (body, { id }) => {
   if (body === null) return notFound();
   if (typeof body === 'string') return new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8', ...PROCESSED_SECURITY } });
-  const image = ATTACHMENT_IMAGES.has(body.mediaType);
+  const image = imageAttachment(body.mediaType);
   return new Response(body.body, { headers: {
     ...PROCESSED_SECURITY,
     'content-type': image ? body.mediaType : 'application/octet-stream',

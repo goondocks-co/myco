@@ -29,7 +29,11 @@ export function carriesText(kind: string, payload: Payload): boolean {
   return textFields.get(kind)?.some(field => payload[field] !== undefined && payload[field] !== null && payload[field] !== '') ?? false;
 }
 
-/** The stored media type determines whether an attachment contains text. */
+/** The attachments served as images. Any other attachment downloads, and may hold text. */
+const ATTACHMENT_IMAGES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+export const imageAttachment = (mediaType: string): boolean => ATTACHMENT_IMAGES.has(mediaType);
+
+/** Whether the stored media type declares text, which must then decode. Other types are text when their bytes are valid UTF-8. */
 export function textAttachment(mediaType: string): boolean {
   const type = mediaType.split(';', 1)[0]!;
   return type.startsWith('text/') || /^(?:application\/(?:json|xml|javascript|x-ndjson|yaml|x-yaml|toml|x-www-form-urlencoded)|[\w.-]+\/[\w.+-]+\+(?:json|xml))$/.test(type);
