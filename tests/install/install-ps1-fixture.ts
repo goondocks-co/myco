@@ -1,4 +1,4 @@
-import { expect } from 'bun:test'; import { spawnSync } from 'node:child_process'; import fs from 'node:fs'; import crypto from 'node:crypto'; import path from 'node:path'; import os from 'node:os'; import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { expect } from 'bun:test'; import { spawnSync } from 'node:child_process'; import fs from 'node:fs'; import crypto from 'node:crypto'; import path from 'node:path'; import os from 'node:os'; import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 let root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-install-pwsh-'));
 const installRoot = () => (fs.existsSync(root) ? root : (root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-install-pwsh-'))));

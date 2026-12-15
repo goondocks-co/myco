@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { nestedRunnerEnvKeys } from '../../scripts/check-test-shards.mjs';
+import { nestedRunnerEnvKeys } from '../../scripts/check-test-shards.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const STDIN_FIXTURE = 'tests/fixtures/runner/stdin_read_test.ts';
@@ -14,7 +14,7 @@ function run(args: string[], reports: string, env: Record<string, string> = {}) 
   const childEnv = { ...process.env, ...env };
   for (const key of nestedRunnerEnvKeys) delete childEnv[key];
   childEnv.MYCO_RUNNER_REPORT_DIR = reports;
-  const result = spawnSync(process.execPath, ['scripts/run-bun-tests.mjs', ...args], {
+  const result = spawnSync(process.execPath, ['scripts/run-bun-tests.ts', ...args], {
     cwd: REPO, encoding: 'utf8', timeout: 60_000, env: childEnv,
   });
   return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };

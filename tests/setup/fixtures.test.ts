@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assertSandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { assertSandboxChildEnv } from '../../scripts/test-environment.ts';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { fleetReports, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';

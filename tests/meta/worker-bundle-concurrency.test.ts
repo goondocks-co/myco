@@ -52,7 +52,7 @@ syncBuiltinESMExports();`);
       catch (error) { if (error.message !== 'injected output failure') throw error; }
       if (fs.readFileSync(output, 'utf8') !== 'previous complete module') throw new Error('published a partial module');
     ` : `import { emitWorkerBundle } from ${JSON.stringify(moduleUrl)}; emitWorkerBundle(process.argv[1], 'fixture');`;
-    const child = spawn('node', ['--import', pathToFileURL(preload).href, '--import', 'tsx', '--input-type=module', '-e',
+    const child = spawn('node', ['--import', pathToFileURL(preload).href, '--input-type=module', '-e',
       script,
       path.join(root, `${role}.generated.ts`)], {
       cwd: REPO_ROOT,

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { systemTempDirectories } from '../../scripts/test-temp-root.mjs';
+import { systemTempDirectories } from '../../scripts/test-temp-root.ts';
 import { installTestTempFence } from '../setup/filesystem-fence.js';
 
 const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-temp-fence-'));

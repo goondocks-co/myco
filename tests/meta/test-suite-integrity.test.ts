@@ -1,7 +1,7 @@
 /**
  * Meta gate: the test suite runs everything it contains, and nothing narrows it.
  *
- * `scripts/run-bun-tests.mjs` discovers tests by walking `tests/` and nothing
+ * `scripts/run-bun-tests.ts` discovers tests by walking `tests/` and nothing
  * else, so a `*.test.ts` authored anywhere under `packages/` or `scripts/` is
  * silently never executed — it typechecks, it looks like coverage in review, and
  * it never runs in CI. Two such files shipped with the Team Host residency work

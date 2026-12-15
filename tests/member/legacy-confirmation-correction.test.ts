@@ -9,7 +9,7 @@ import { readCutoverState, writeCutoverState } from '@myco/member/legacy-migrati
 import { registryKeyFor, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { legacyCaptureGuidance, legacyMovedNotice } from '@myco/cli/legacy-capture.js';
 import { LEGACY_HISTORY_PATH, PROTOCOL_HEADER } from '@goondocks/myco-shared/member-protocol';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
 let root: string;
 let restore: () => void;

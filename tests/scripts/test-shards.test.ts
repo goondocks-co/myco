@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { groupByDuration, parseShard, selectGroup, selectShard } from '../../scripts/test-shards.mjs';
+import { groupByDuration, parseShard, selectGroup, selectShard } from '../../scripts/test-shards.ts';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,7 +9,7 @@ import durations from '../../scripts/test-durations.json';
 import parityWorkload from '../fixtures/runner/parity-ci-9777180d.json';
 import completeParityWorkload from '../fixtures/runner/parity-ci-f2c7ecc5.json';
 import nodeWorkloadFixture from '../fixtures/runner/node-ci-durations.json';
-import { mergeNodeDurationWeights, assertTestCaseHeadroom, declaredTestTimeout, testDurationSamples, assertNodeShardHeadroom, nodeDurationSamples, nodeGroupBudget, recordedNodeDurations, type NodeGroup, type NodeWorkload } from '../../scripts/node-test-durations.mjs';
+import { mergeNodeDurationWeights, assertTestCaseHeadroom, declaredTestTimeout, testDurationSamples, assertNodeShardHeadroom, nodeDurationSamples, nodeGroupBudget, recordedNodeDurations, type NodeGroup, type NodeWorkload } from '../../scripts/node-test-durations.ts';
 
 const nodeWorkload: NodeWorkload = nodeWorkloadFixture;
 
@@ -106,7 +106,7 @@ describe('test shard selection', () => {
   test('applies the group selector only to the runner that receives it', () => {
     const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-group-selection-'));
     try {
-      const result = spawnSync('node', ['scripts/run-bun-tests.mjs', 'tests/fixtures/runner/group_selection_test.ts'], {
+      const result = spawnSync('node', ['scripts/run-bun-tests.ts', 'tests/fixtures/runner/group_selection_test.ts'], {
         env: { ...process.env, MYCO_TEST_KIND: 'node', MYCO_TEST_SHARD: '1/1', MYCO_TEST_GROUP: 'node env', MYCO_RUNNER_REPORT_DIR: reports },
         encoding: 'utf8', timeout: 30_000,
       });
@@ -164,19 +164,19 @@ test('gates recorded per-test CI timings against their own declared timeout', ()
 test('the CI per-test command rejects an overrun from actual JUnit evidence', () => {
   const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'per-test-evidence-'));
   try {
-    expect(spawnSync('node', ['scripts/check-test-shards.mjs', '--test-reports'], { encoding: 'utf8' }).status).not.toBe(0);
+    expect(spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports'], { encoding: 'utf8' }).status).not.toBe(0);
     const test = nodeWorkloadFixture.testRuns[0]!.tests[2]!;
     const xml = `<testsuite>
       <testcase file="${test.file}" name="${test.file}" classname="node env"><failure type="GroupBudgetExceeded" /></testcase>
       <testcase file="${test.file}" name="${test.name}" line="${test.line}" time="97" /></testsuite>`;
     expect(testDurationSamples(xml)[0]!.milliseconds).toBe(97_000);
     fs.writeFileSync(path.join(reports, 'run.junit.xml'), xml);
-    const run = () => spawnSync('node', ['scripts/check-test-shards.mjs', '--test-reports', reports], { encoding: 'utf8' });
+    const run = () => spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports', reports], { encoding: 'utf8' });
     const overrun = run();
     expect(overrun.status).not.toBe(0);
     expect(overrun.stderr).toContain('80% of its 120000ms test timeout');
     expect(overrun.stderr).toContain('Split the variants or raise the declared timeout.');
-    const reported = spawnSync('node', ['scripts/check-test-shards.mjs', '--test-reports', reports], {
+    const reported = spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports', reports], {
       encoding: 'utf8',
       env: { ...process.env, MYCO_TIMING_GATES: 'enforce', MYCO_TEST_HEADROOM: 'report', GITHUB_STEP_SUMMARY: path.join(reports, 'summary.md') },
     });
@@ -189,7 +189,7 @@ test('the CI per-test command rejects an overrun from actual JUnit evidence', ()
     expect(fs.readFileSync(path.join(reports, 'summary.md'), 'utf8')).toContain('Split the variants or raise the declared timeout.');
     const timingEnv: NodeJS.ProcessEnv = { ...process.env, MYCO_TIMING_GATES: 'report' };
     delete timingEnv.MYCO_TEST_HEADROOM;
-    const timingOnly = spawnSync('node', ['scripts/check-test-shards.mjs', '--test-reports', reports], {
+    const timingOnly = spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports', reports], {
       encoding: 'utf8',
       env: timingEnv,
     });

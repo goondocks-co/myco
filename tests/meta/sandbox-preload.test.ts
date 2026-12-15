@@ -1,4 +1,4 @@
-import { assertTestPath } from '../../scripts/test-environment.mjs';
+import { assertTestPath } from '../../scripts/test-environment.ts';
 import { afterAll, describe, expect, it } from 'bun:test';
 import os from 'node:os';
 import fs from 'node:fs';

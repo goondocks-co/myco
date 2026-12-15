@@ -11,7 +11,7 @@ import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { installWorkerService, workerServiceUnit } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
 import { legacyFixtureHome } from '../setup/fixtures/legacy-home.ts';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { resolveLocalPaths } from '@myco/server/local.js';
 import { spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -503,7 +503,7 @@ describe('member-only remove', () => {
     const marker = path.join(home, 'install.json');
     const failure = Object.assign(new Error('marker read failed'), { code: 'EIO' });
     const read = fs.readFileSync;
-    const fault = spyOn(fs, 'readFileSync').mockImplementation((file, ...args) => {
+    const fault = spyOn(fs, 'readFileSync').mockImplementation((file: fs.PathOrFileDescriptor, ...args: unknown[]) => {
       if (String(file) === marker) throw failure;
       return Reflect.apply(read, fs, [file, ...args]);
     });

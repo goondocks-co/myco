@@ -12,7 +12,7 @@ import { runRole } from '@myco/cli/member-role.js';
 import { MEMBER_HELP, run as runMember } from '@myco/cli/member.js';
 import type { MemberVerbDeps } from '@myco/cli/deployment-reader.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
-import { deploymentPath, REGISTRY_VERSION, writeDeploymentMembership } from '@myco/member/registry.js';
+import { deploymentPath, writeDeploymentMembership } from '@myco/member/registry.js';
 
 const TOKEN = MYCO_TOKENS.member.format('a'.repeat(43));
 const PREVIEW: RawClaimPreview = { revision: 'raw-r1', complete: true, projects: [{ projectId: 'proj_old', name: 'Archive', kinds: [{ kind: 'transcript', count: 2, oldestAt: 1_790_000_000_000, newestAt: 1_790_000_100_000 }] }] };
@@ -62,7 +62,7 @@ describe('member raw-claims CLI', () => {
     expect(MEMBER_HELP).toContain('raw-claims');
   });
 
-  it.each([['--apply'], ['--revision', 'raw-r1'], ['--apply', '--revision'], ['--apply', '--revision', '--token'], ['--token', TOKEN]])('refuses unreviewed or credential-bearing arguments %j without dialing', async (...args) => {
+  it.each([['--apply'], ['--revision', 'raw-r1'], ['--apply', '--revision'], ['--apply', '--revision', '--token'], ['--token', TOKEN]].map(args => ({ args })))('refuses unreviewed or credential-bearing arguments %j without dialing', async ({ args }) => {
     const f = fixture();
     expect(await runRawClaims(['--credential', 'env', ...args], f.deps)).toBe(false);
     expect(f.requests).toHaveLength(0);
@@ -109,7 +109,7 @@ describe('explicit ownership CLI', () => {
     expect(f.requests.at(-1)).toEqual({ method: 'POST', path: '/members/ownership', body: { ownerMemberId: 'mem_selected', revision: 'ownership-r1' }, project: null });
   });
 
-  it.each([['--owner', 'mem_selected'], ['--revision', 'ownership-r1']])('requires both explicit owner and revision', async (...args) => {
+  it.each([['--owner', 'mem_selected'], ['--revision', 'ownership-r1']].map(args => ({ args })))('requires both explicit owner and revision', async ({ args }) => {
     const f = fixture();
     expect(await runOwnership(['--credential', 'env', ...args], f.deps)).toBe(false);
     expect(f.requests).toHaveLength(0);
@@ -129,7 +129,9 @@ describe('explicit ownership CLI', () => {
       f.deps.fetch = async (input, init) => {
         const response = await fetch(input, init);
         if (new Request(input, init).method === 'POST') return response;
-        return Response.json({ ...await response.json(), ownerMemberId: 'mem_selected', proposalMemberId: null });
+        const preview = await response.json();
+        if (!preview || typeof preview !== 'object') throw new Error('Expected an ownership preview');
+        return Response.json({ ...preview, ownerMemberId: 'mem_selected', proposalMemberId: null });
       };
       expect(await runOwnership(['--credential', 'env', '--owner', selected, '--revision', 'ownership-r1'], f.deps)).toBe(selected === 'mem_selected');
       expect(f.requests.map((request) => request.method)).toEqual(selected === 'mem_selected' ? ['GET', 'POST'] : ['GET']);
@@ -178,7 +180,7 @@ describe('Deployment credential selection', () => {
     const now = Date.now();
     const requests: Array<{ path: string; token: string | null; project: string | null }> = [];
     try {
-      writeDeploymentMembership({ version: REGISTRY_VERSION, serverUrl, token: TOKEN, machineId: 'machine_owner', joinedAt: now, updatedAt: now, expiresAt: now + 604_800_000 }, { mycoHome: home });
+      writeDeploymentMembership({ serverUrl, token: TOKEN, machineId: 'machine_owner', joinedAt: now, updatedAt: now, expiresAt: now + 604_800_000 }, { mycoHome: home });
       recordDefaultDeployment(serverUrl, { mycoHome: home });
       const deps: MemberVerbDeps = { cwd: home, mycoHome: home, env: {}, stdout: () => undefined, stderr: () => undefined, fetch: async (input, init) => {
         const request = new Request(input, init);
@@ -201,7 +203,7 @@ describe('Deployment credential selection', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-raw-claim-registry-'));
     const serverUrl = 'https://raw-claims.invalid';
     try {
-      writeDeploymentMembership({ version: REGISTRY_VERSION, serverUrl, token: TOKEN, machineId: 'machine_owner', joinedAt: Date.now(), updatedAt: Date.now(), expiresAt: Date.now() + 604_800_000 }, { mycoHome: home });
+      writeDeploymentMembership({ serverUrl, token: TOKEN, machineId: 'machine_owner', joinedAt: Date.now(), updatedAt: Date.now(), expiresAt: Date.now() + 604_800_000 }, { mycoHome: home });
       const deps = { ...f.deps, mycoHome: home, cwd: home, env: {} };
       expect(await runRawClaims([], deps)).toBe(false);
       expect(f.requests).toHaveLength(0);

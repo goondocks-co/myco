@@ -20,7 +20,7 @@ import { run as setup } from '@myco/cli/setup.js';
 import { recordProvision, readProvisionRecord, provisionRecordPath } from '@myco/symbionts/member-provision-record.js';
 import { deploymentPath, readDeploymentMembership, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { getPluginVersion } from '@myco/version.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { ownerDeployment, ACCOUNT } from './fixtures/owner-deployment.js';
 
 const SERVER = 'https://agents.example';

@@ -81,7 +81,7 @@ A deploy runs entirely out of `~/.myco/server/cloudflare/deploy/`, which the bin
 
 ## Changing the Worker
 
-Any change under `packages/myco-server/src/` changes the bundle. It is **generated, not committed**: `codegen` (in `packages/myco/package.json`), `prelint` and `pretypecheck:tests` (in `package.json`), and test-runner startup (`scripts/run-bun-tests.mjs`) build it so a fresh clone has it before typechecking or tests run. Regeneration is skipped when every input is older than the module, so those steps are free on an unchanged tree.
+Any change under `packages/myco-server/src/` changes the bundle. It is **generated, not committed**: `codegen` (in `packages/myco/package.json`), `prelint` and `pretypecheck:tests` (in `package.json`), and test-runner startup (`scripts/run-bun-tests.ts`) build it so a fresh clone has it before typechecking or tests run. Regeneration is skipped when every input is older than the module, so those steps are free on an unchanged tree.
 
 The generated module records the wrangler version that built it, and that is compared to the lockfile before the staleness check — a bundler bump fails on the next command rather than the next command that happens to rebuild. Run `npm ci` if it fires.
 

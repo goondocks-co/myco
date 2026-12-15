@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../scripts/test-environment.mjs';
-import { assertNoServiceExecutions, consumeServiceExecDenials } from '../../scripts/test-service-exec.mjs';
+import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../scripts/test-environment.ts';
+import { assertNoServiceExecutions, consumeServiceExecDenials } from '../../scripts/test-service-exec.ts';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) {

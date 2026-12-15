@@ -4,8 +4,8 @@ import { runScenario, scenarioCoversTarget, type ParityScenario, type ParityTarg
 import { bootSelfhosted } from './targets/selfhosted.ts';
 import { bootCloudflare, stopCloudflareRuntime } from './targets/cloudflare.ts';
 import { configureSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-library.js';
-import { PARITY_PLAN_PREFIX, parseShard, selectShard } from '../../scripts/test-shards.mjs';
-import { PARITY_SMOKE_SCENARIOS } from '../../scripts/ci-scopes.mjs';
+import { PARITY_PLAN_PREFIX, parseShard, selectShard } from '../../scripts/test-shards.ts';
+import { PARITY_SMOKE_SCENARIOS } from '../../scripts/ci-scopes.ts';
 import durations from '../../scripts/test-durations.json';
 
 const DEFAULT_SCENARIO_DURATION_MS = 15_000;

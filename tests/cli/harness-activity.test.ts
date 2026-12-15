@@ -349,7 +349,7 @@ it('a worker admission beginning during the scan invalidates the activity snapsh
   if (source.kind !== 'sqlite') throw new Error('SQLite source required');
   const query = Database.prototype.query;
   let inserted = false;
-  const read = spyOn(Database.prototype, 'query').mockImplementation(function (sql, ...args) {
+  const read = spyOn(Database.prototype, 'query').mockImplementation(function (this: Database, sql: string) {
     if (sql === source.query && !inserted) {
       inserted = true;
       const release = ledger.begin('opencode');
@@ -357,8 +357,8 @@ it('a worker admission beginning during the scan invalidates the activity snapsh
       ledger.record('opencode', WORKER);
       release();
     }
-    return query.call(this, sql, ...args);
-  });
+    return query.call(this, sql);
+  } as typeof query);
   try { expect(() => harnessRanAt(opencodeManifest(), mycoHome)).toThrow('changed during activity inspection'); } finally { read.mockRestore(); db.close(); }
 });
 
@@ -513,9 +513,9 @@ it.skipIf(process.platform === 'win32')('unreadable session evidence surfaces an
   readdir.mockImplementation(() => { throw Object.assign(new Error('unreadable'), { code: 'EACCES' }); });
   try { expect(() => harnessRanAt(manifest, mycoHome)).toThrow('unreadable'); } finally { readdir.mockRestore(); }
   const lstat = fs.lstatSync;
-  const stat = spyOn(fs, 'lstatSync').mockImplementation((file, ...args) => {
+  const stat = spyOn(fs, 'lstatSync').mockImplementation((file: fs.PathLike, ...args: unknown[]) => {
     if (file === user) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
-    return lstat(file, ...args);
+    return Reflect.apply(lstat, fs, [file, ...args]);
   });
   try { expect(harnessRanAt(manifest, mycoHome)).toBeUndefined(); } finally { stat.mockRestore(); }
   fs.unlinkSync(user);

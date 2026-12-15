@@ -8,7 +8,7 @@ import { RUNNER_CONTACT_PATH } from '@myco/runner/runner-routes.js';
 import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
 import { STUB_PROFILE, stubProfileHarness } from '../helpers/stub-profile-harness.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
 const answer = (body: Record<string, unknown>) => Response.json(body, {
   headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE },

@@ -1,3 +1,4 @@
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { updateProvisionRecord } from '@myco/member/provision-record.js';
 import crypto from 'node:crypto';
 import { logoutDeployment } from '@myco/symbionts/logout-runtime.js';
@@ -321,7 +322,8 @@ it('healthy passes preserve bytes inode and mtime of every harness file across a
   for (const manifest of loadManifests()) {
     const reg = manifest.registration;
     const targets = [reg?.globalHooksTarget, reg?.globalSettingsTarget, ...(Array.isArray(reg?.globalMcpTarget) ? reg.globalMcpTarget : [reg?.globalMcpTarget])];
-    for (const target of targets) {
+    for (const entry of targets) {
+      const target = typeof entry === 'string' ? entry : entry?.path;
       if (target === undefined || !/\.(json|toml)$/.test(target)) continue;
       const file = expandHome(target);
       if (fs.existsSync(file)) continue;
@@ -611,7 +613,7 @@ for (const agent of ['claude-code', 'codex']) it(`keeps ${agent}'s tools held by
     expect(checks[0].detail).toContain('use other.myco.example');
     expect(checks.map(check => check.detail).join(' ')).not.toContain('member provision');
     const lines: string[] = [];
-    await setup(['--status'], { mycoHome: home, cwd: agentHome, agents: () => [agent], stdout: line => lines.push(line), stderr: line => { throw new Error(line); }, fetch: async () => { throw new Error('no network in status'); } });
+    await setup(['--status'], { mycoHome: home, cwd: agentHome, agents: () => [agent], stdout: line => lines.push(line), stderr: line => { throw new Error(line); }, fetch: globalFetchDouble(async () => { throw new Error('no network in status'); }) });
     expect(lines.join('\n')).toContain(checks[0].detail);
     expect(lines.filter(line => line.includes('Agent hooks:')).join('\n')).not.toContain('member provision');
     expect(fs.readFileSync(target, 'utf8')).toContain(OTHER_SERVER);
@@ -852,7 +854,7 @@ for (const agent of ['claude-code', 'codex']) for (const surface of ['hooks', 'm
   expect(setupChecks(home).some(check => check.toolsDeployment !== undefined)).toBe(false);
   const result = keepCurrent(home, { binaryFound: () => true });
   if (surface === 'mcp') expect(result?.harnesses[0].state).toBe('repair_failed');
-  else expect(['ready', 'trust_required']).toContain(result?.harnesses[0].state);
+  else expect(['ready', 'trust_required']).toContain(result!.harnesses[0].state);
   expect(result?.harnesses[0].toolsDeployment).toBeUndefined();
   if (surface === 'mcp') {
     if (agent === 'codex') expect(parseToml(fs.readFileSync(target, 'utf8')).mcp_servers).toEqual(parseToml(before.toString()).mcp_servers);

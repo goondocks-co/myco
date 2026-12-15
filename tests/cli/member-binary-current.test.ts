@@ -1,3 +1,4 @@
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +28,7 @@ import { setBufferedStdin } from '@myco/hooks/read-stdin.js';
 import { main as sessionStart } from '@myco/hooks/session-start.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
 const SERVER = 'https://fixture.invalid';
 const FROM = '2.0.0-alpha.2';
@@ -266,11 +267,11 @@ it('does not stage when release discovery exhausts the shared deadline', async (
 });
 
 it('passes the remaining deadline to actual network requests', async () => {
-  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(globalFetchDouble(async (_input, init) => {
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(init?.signal?.aborted).toBe(false);
     return new Response('fixture');
-  });
+  }));
   try {
     const budget = updateBudget({ deadline: clock + 2000, now });
     await budget.fetch('https://fixture.invalid');

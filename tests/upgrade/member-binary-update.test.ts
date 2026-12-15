@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { run } from '../../packages/myco/src/cli/upgrade.js';
 import { writeInstallMarker } from '../../packages/myco/src/install/managed-binary.js';
 

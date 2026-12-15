@@ -1,4 +1,4 @@
-import { readTestProcessGroupId } from '../../scripts/test-process-tree.mjs';
+import { readTestProcessGroupId } from '../../scripts/test-process-tree.ts';
 import { describe, expect, it } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
@@ -188,7 +188,7 @@ await Promise.all([pending, lines.return()]);
 await started.exit;
 `);
     const stopping = new AbortController();
-    const owner = spawnOwnedGroup('node', ['--import', 'tsx', script], { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] }, stopping.signal);
+    const owner = spawnOwnedGroup('node', ['--disable-warning=DEP0205', '--import', 'tsx', script], { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] }, stopping.signal);
     let errors = '';
     owner.child.stderr?.on('data', (chunk: Buffer) => { errors += chunk.toString(); });
     try {

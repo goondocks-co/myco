@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { run, parseSetupOptions } from '@myco/cli/setup.js';
 import { run as login } from '@myco/cli/login.js';
 import { runRunnerService } from '@myco/cli/runner-service.js';

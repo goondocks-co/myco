@@ -1,7 +1,7 @@
 import { TEST_TEMP_ROOT } from './temp-root.js';
 import './temp-subprocesses.js';
 import os from 'node:os';
-import { sandboxTestHome } from '../../scripts/test-environment.mjs';
+import { sandboxTestHome } from '../../scripts/test-environment.ts';
 
 // Fixture roots define the temporary boundary, independently of the harness's enclosing scratchpad.
 process.env.MYCO_TEMPORARY_FOLDERS = TEST_TEMP_ROOT;

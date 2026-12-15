@@ -11,7 +11,7 @@ import { identifyLegacyExecutable } from '@myco/cli/cutover-executable.js';
 import { run as remove } from '@myco/cli/remove.js';
 import { validSourceInstallMarker } from '../../packages/myco/scripts/install-marker-schema.mjs';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { sandboxChildEnv, bindSandboxChildHome, resolveTestTool } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv, bindSandboxChildHome, resolveTestTool } from '../../scripts/test-environment.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-source-marker-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));

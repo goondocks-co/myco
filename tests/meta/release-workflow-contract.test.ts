@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import YAML from 'yaml';
-import { latestExactCiRun, releaseCiDecision } from '../../scripts/require-release-ci.mjs';
-import { requiresDarwinRecipe } from '../../scripts/darwin-release-inputs.mjs';
+import { latestExactCiRun, releaseCiDecision } from '../../scripts/require-release-ci.ts';
+import { requiresDarwinRecipe } from '../../scripts/darwin-release-inputs.ts';
 import { RELEASE_TARGETS } from '../../packages/myco/scripts/release-targets.mjs';
 
 const ci = YAML.parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
@@ -138,7 +138,7 @@ test('main and PR darwin builds sign and verify raw release binaries', () => {
   const steps = hook.steps;
   const compile = steps.findIndex((step: { run?: string }) => step.run?.includes('npm run build:binary'));
   const gate = steps.findIndex((step: { run?: string }) => step.run?.includes('scripts/verify-darwin-distribution.sh'));
-  const version = steps.findIndex((step: { run?: string }) => step.run === 'node scripts/sync-package-versions.mjs --target myco --version 0.0.0-ci');
+  const version = steps.findIndex((step: { run?: string }) => step.run === 'node scripts/sync-package-versions.ts --target myco --version 0.0.0-ci');
   expect(version).toBeGreaterThanOrEqual(0);
   expect(version).toBeLessThan(compile);
   expect(steps[version].if).toBe("matrix.target == 'darwin-arm64'");
@@ -174,7 +174,7 @@ function assertCrossCompiledDarwin(workflow: typeof ci): void {
   expect(verify.steps[gate].run).toContain('0.0.0-ci target/darwin-release/myco-darwin-arm64 target/darwin-release/SHA256SUMS native');
   expect(workflow.jobs.build.outputs.darwin_distribution_required).toBe('${{ steps.darwin-inputs.outputs.required }}');
   expect(workflow.jobs.build.steps.some((step: { run?: string; id?: string }) =>
-    step.id === 'darwin-inputs' && step.run === 'node scripts/darwin-release-inputs.mjs')).toBe(true);
+    step.id === 'darwin-inputs' && step.run === 'node scripts/darwin-release-inputs.ts')).toBe(true);
 }
 
 test('CI cross-compiles on Linux and invokes the release signing entry point on macOS before staging and executing', () => {
@@ -217,8 +217,8 @@ function assertPublication(workflow: typeof release): void {
   const gate = workflow.jobs['require-ci'];
   assertFailureIsTerminal(gate);
   expect(gate).not.toHaveProperty('if');
-  const invocation = gate.steps.find((step: { run?: string }) => step.run?.includes('scripts/require-release-ci.mjs'));
-  expect(invocation.run).toBe('node scripts/require-release-ci.mjs');
+  const invocation = gate.steps.find((step: { run?: string }) => step.run?.includes('scripts/require-release-ci.ts'));
+  expect(invocation.run).toBe('node scripts/require-release-ci.ts');
   expect(invocation.if).toBe("github.event_name == 'push'");
   for (const job of ['create-release']) {
     expect(workflow.jobs[job].needs).toContain('require-ci');
@@ -329,7 +329,7 @@ test('every publication path requires a successful exact-SHA CI gate', () => {
   for (const mutation of ['job', 'step', ' || true', ' || :', '\nset +e\n', 'conditional']) {
     const mutant = structuredClone(release);
     const gate = mutant.jobs['require-ci'];
-    const step = gate.steps.find((candidate: { run?: string }) => candidate.run?.includes('require-release-ci.mjs'));
+    const step = gate.steps.find((candidate: { run?: string }) => candidate.run?.includes('require-release-ci.ts'));
     if (mutation === 'job') gate['continue-on-error'] = true;
     else if (mutation === 'step') step['continue-on-error'] = true;
     else if (mutation === 'conditional') step.if += ' && false';
@@ -415,7 +415,7 @@ globalThis.fetch = async (input, options) => {
 function releaseCli(scenario: 'page-two' | 'api-error' | 'hostile-link' | 'extra-link') {
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
   if (head.status !== 0) throw new Error(`cannot resolve test commit: ${head.stderr}`);
-  const child = spawnSync('node', ['--import', `data:text/javascript,${encodeURIComponent(releaseCliPreload)}`, 'scripts/require-release-ci.mjs'], {
+  const child = spawnSync('node', ['--import', `data:text/javascript,${encodeURIComponent(releaseCliPreload)}`, 'scripts/require-release-ci.ts'], {
     env: {
       ...process.env,
       GITHUB_REPOSITORY: 'goondocks/myco', GITHUB_TOKEN: 'fixture-token',
@@ -453,8 +453,8 @@ test('release CLI refuses a next page beyond the reported job count', () => {
 
 test('CI runs the real container preservation and destructive-image gates', () => {
   const workflow = ci.jobs['self-hosted-container'];
-  expect(workflow.steps.some((step: { run?: string }) => step.run?.includes('scripts/smoke-container-persistence.mjs'))).toBe(true);
-  expect(workflow.steps.some((step: { run?: string }) => step.run?.includes('scripts/test-container-persistence-mutations.mjs'))).toBe(true);
+  expect(workflow.steps.some((step: { run?: string }) => step.run?.includes('scripts/smoke-container-persistence.ts'))).toBe(true);
+  expect(workflow.steps.some((step: { run?: string }) => step.run?.includes('scripts/test-container-persistence-mutations.ts'))).toBe(true);
 });
 
 
@@ -539,7 +539,7 @@ test('release-relevant PRs and supplied manual versions run the full distributio
   for (const job of ['validate-tag', 'compile-libsqlite3', 'cross-compile', 'sign-darwin', 'build', 'verify-darwin']) {
     expect(release.jobs[job].if ?? '').not.toMatch(/github\.event_name|dry_run/);
   }
-  const requireCi = release.jobs['require-ci'].steps.find((step: { run?: string }) => step.run?.includes('require-release-ci.mjs'));
+  const requireCi = release.jobs['require-ci'].steps.find((step: { run?: string }) => step.run?.includes('require-release-ci.ts'));
   expect(requireCi.if).toBe("github.event_name == 'push'");
   const extract = release.jobs['validate-tag'].steps.find((step: { id?: string }) => step.id === 'extract');
   expect(extract.env.DRY_RUN_VERSION).toBe("${{ inputs.version || '2.0.0-alpha.1' }}");
@@ -574,7 +574,7 @@ test('release-relevant PRs and supplied manual versions run the full distributio
 test('release verifies versioned build output after staging and delegates the suite to canonical CI', () => {
   const build = release.jobs.build.steps;
   expect(build.some((step: { run?: string }) => /npm (?:test|run lint)\b/.test(step.run ?? ''))).toBe(false);
-  const sync = build.findIndex((step: { run?: string }) => step.run?.includes('sync-package-versions.mjs'));
+  const sync = build.findIndex((step: { run?: string }) => step.run?.includes('sync-package-versions.ts'));
   const generate = build.findIndex((step: { run?: string }) => step.run?.includes('gen-plugin-bundle.ts'));
   expect(generate).toBeGreaterThan(sync);
   expect(sync).toBeGreaterThanOrEqual(0);
@@ -592,7 +592,7 @@ test('release verifies versioned build output after staging and delegates the su
   const stage = build.findIndex((step: { name?: string }) => step.name === 'Verify platform binaries');
   const verify = build.findIndex((step: { run?: string }) => step.run === 'npm run build:verify -w @goondocks/myco');
   const distribution = build.findIndex((step: { name?: string }) => step.name === 'Stage raw binaries into flat release-binaries/ dir (myco)');
-  const smoke = build.findIndex((step: { run?: string }) => step.run === 'node scripts/verify-release-binary.mjs packages/myco-linux-x64/bin/myco "$VERSION"');
+  const smoke = build.findIndex((step: { run?: string }) => step.run === 'node scripts/verify-release-binary.ts packages/myco-linux-x64/bin/myco "$VERSION"');
   expect(verify).toBeGreaterThan(stage);
   expect(stage).toBeGreaterThanOrEqual(0);
   expect(distribution).toBeGreaterThan(verify);
@@ -602,7 +602,7 @@ test('release verifies versioned build output after staging and delegates the su
   expect(build[smoke].env.VERSION).toBe('${{ needs.validate-tag.outputs.version }}');
   assertPublication(release);
   const compile = release.jobs['cross-compile'].steps;
-  const compileSync = compile.findIndex((step: { run?: string }) => step.run?.includes('sync-package-versions.mjs'));
+  const compileSync = compile.findIndex((step: { run?: string }) => step.run?.includes('sync-package-versions.ts'));
   const codegen = compile.findIndex((step: { run?: string }) => step.run === 'npm run codegen -w @goondocks/myco');
   const binary = compile.findIndex((step: { run?: string }) => step.run?.includes('npm run build:binary'));
   expect(codegen).toBeGreaterThan(compileSync);
@@ -614,7 +614,7 @@ test('release verifies versioned build output after staging and delegates the su
 test('Git plugin versions survive npm sync, and preparation updates every committed client and marketplace', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'myco-release-codegen-'));
   try {
-    for (const file of ['scripts/sync-package-versions.mjs', 'scripts/prepare-plugin-release.mjs',
+    for (const file of ['scripts/sync-package-versions.ts', 'scripts/prepare-plugin-release.ts',
       'packages/myco/package.json', 'packages/myco/plugin-version.json', 'packages/myco/scripts/release-policy.mjs', 'packages/myco/scripts/install-marker-schema.mjs',
       'packages/myco/scripts/gen-plugin-bundle.ts', 'packages/myco/scripts/codegen-bundle.mjs',
       'packages/myco/src/plugins/spec.ts', 'packages/myco/skills', 'packages/myco/evals', 'packages/myco-server/src/core/retired-format-release.ts']) {
@@ -626,11 +626,11 @@ test('Git plugin versions survive npm sync, and preparation updates every commit
     const generate = (check = false) => spawnSync('node', ['--import', 'tsx',
       'packages/myco/scripts/gen-plugin-bundle.ts', ...(check ? ['--check'] : [])], { cwd: scratch, encoding: 'utf8' });
     expect(generate().status).toBe(0);
-    const sync = spawnSync('node', ['scripts/sync-package-versions.mjs', '--target', 'myco', '--version', '2.0.0-alpha.1'],
+    const sync = spawnSync('node', ['scripts/sync-package-versions.ts', '--target', 'myco', '--version', '2.0.0-alpha.1'],
       { cwd: scratch, encoding: 'utf8' });
     expect(sync.status, sync.stderr).toBe(0);
     expect(generate(true).status).toBe(0);
-    const prepare = (version: string) => spawnSync('node', ['scripts/prepare-plugin-release.mjs', version], { cwd: scratch, encoding: 'utf8' });
+    const prepare = (version: string) => spawnSync('node', ['scripts/prepare-plugin-release.ts', version], { cwd: scratch, encoding: 'utf8' });
     const retiredFormat = join(scratch, 'packages/myco-server/src/core/retired-format-release.ts');
     const lastReading = () => /LAST_RELEASE_RESTORING_RETIRED_FORMAT: string \| null = (.+);/.exec(readFileSync(retiredFormat, 'utf8'))?.[1];
     fs.writeFileSync(retiredFormat, readFileSync(retiredFormat, 'utf8').replace(/(LAST_RELEASE_RESTORING_RETIRED_FORMAT: string \| null = ).+;/, '$1null;'));

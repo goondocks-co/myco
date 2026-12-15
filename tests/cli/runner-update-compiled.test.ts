@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { readRunnerUpdateState } from '@myco/runner/update.js';
 import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
@@ -39,7 +39,7 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
       let finishDownload: (() => void) | undefined;
       let report: Record<string, unknown> | undefined;
       let requested = trigger === 'dashboard';
-      const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async request => {
+      const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async (request): Promise<Response> => {
         const url = new URL(request.url);
         if (url.pathname === '/releases') {
           expect(request.headers.get('authorization')).toBeNull();

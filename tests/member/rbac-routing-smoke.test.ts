@@ -19,7 +19,7 @@ import { mcpProjectFolder } from '@myco/cli/flags.js';
 import { readRegistryEntry } from '@myco/member/registry.js';
 import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const PROJECT = 'proj_routing_same';
 const SESSION = 'sess_routing_same';

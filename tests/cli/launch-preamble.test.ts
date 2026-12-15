@@ -104,6 +104,7 @@ function makeHarness(opts: {
 
   const existing = new Set(opts.existing ?? []);
   h.deps = {
+    readFd0: () => Buffer.alloc(0),
     execPath: opts.execPath ?? '/usr/local/bin/myco',
     cwd: () => h.cwd,
     chdir: (dir: string) => { chdirCalls.push(dir); h.cwd = dir; },

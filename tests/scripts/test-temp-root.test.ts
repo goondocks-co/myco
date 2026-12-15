@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createTestTempRun, newTestTemps, snapshotTestTemps, sweepStaleRunRoots, systemTempDirectories } from '../../scripts/test-temp-root.mjs';
+import { createTestTempRun, newTestTemps, snapshotTestTemps, sweepStaleRunRoots, systemTempDirectories } from '../../scripts/test-temp-root.ts';
 
 const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-temp-snapshot-'));
 afterAll(() => fs.rmSync(parent, { recursive: true, force: true }));

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { legacyFixtureHome } from '../setup/fixtures/legacy-home.ts';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-retired-verbs-'));
 const legacy = legacyFixtureHome(root);

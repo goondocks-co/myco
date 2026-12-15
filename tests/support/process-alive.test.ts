@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from '../support/fenced-fs.mjs'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processAlive } from './process-alive.js';
-import { readTestProcessState } from '../../scripts/test-process-tree.mjs';
+import { readTestProcessState } from '../../scripts/test-process-tree.ts';
 import { removeWhenTestsEnd } from './remove-when-tests-end.js';
 
 describe('processAlive', () => {

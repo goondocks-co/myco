@@ -1,3 +1,4 @@
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * `myco runner register` — what a person sees and what lands on disk.
@@ -34,7 +35,7 @@ describe('myco runner register', () => {
     it(`explains start refusal ${error} without polling`, async () => {
       const exit = await run(['register', SERVER, '--name', NAME], {
         mycoHome: home, hostname: () => 'Laptop', machineId: 'new_runner', stdout: line => out.push(line), stderr: line => err.push(line),
-        fetch: async (input) => { calls.push({ path: new URL(String(input)).pathname, body: {}, authorization: null }); return Response.json({ error }, { status }); },
+        fetch: globalFetchDouble(async (input) => { calls.push({ path: new URL(String(input)).pathname, body: {}, authorization: null }); return Response.json({ error }, { status }); }),
       });
       expect(exit).toBe(false);
       expect(err.join(' ')).toContain(words);
@@ -239,7 +240,7 @@ describe('myco runner register', () => {
 
     it('keeps it when the Deployment cannot be reached, staging the replacement beside it', async () => {
       await acknowledged();
-      const offline = (async () => { throw new Error('offline'); }) as typeof fetch;
+      const offline = globalFetchDouble(async () => { throw new Error('offline'); });
       expect(await run(['register', SERVER, '--name', 'earlier', '--replace'], deps(offline))).toBe(false);
       const record = readRunnerRecord(SERVER, home)!;
       expect(record).toMatchObject({ token: OLD_BEARER, runnerId: 'run_0', name: 'earlier' });

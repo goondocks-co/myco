@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sandboxPath } from '../../scripts/test-environment.mjs';
+import { sandboxPath } from '../../scripts/test-environment.ts';
 
 describe('test temp boundary', () => {
   it('keeps the PowerShell executable beside its runtime assets through repeated sandboxing', () => {
@@ -39,14 +39,14 @@ describe('test temp boundary', () => {
       expect(pkg.scripts.pretest).toBeUndefined();
       const scripts = Object.entries(pkg.scripts).filter(([name]) => name === 'test' || name.startsWith('test:'));
       expect(scripts.length).toBeGreaterThan(0);
-      for (const [name, command] of scripts) expect({ name, command }).toEqual({ name, command: expect.stringContaining(name === 'test:screens' ? 'scripts/run-test-command.mjs' : 'scripts/run-bun-tests.mjs') });
+      for (const [name, command] of scripts) expect({ name, command }).toEqual({ name, command: expect.stringContaining(name === 'test:screens' ? 'scripts/run-test-command.ts' : 'scripts/run-bun-tests.ts') });
     }
     const ci = fs.readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     expect(ci).not.toMatch(/\bbun test\b/);
-    expect(ci).toContain('node scripts/run-test-command.mjs node scripts/check-test-shards.mjs');
-    const audit = fs.readFileSync(new URL('../../scripts/check-test-shards.mjs', import.meta.url), 'utf8');
+    expect(ci).toContain('node scripts/run-test-command.ts node scripts/check-test-shards.ts');
+    const audit = fs.readFileSync(new URL('../../scripts/check-test-shards.ts', import.meta.url), 'utf8');
     expect(audit).not.toMatch(/\['bun', 'test'/);
-    expect(audit).toContain("['node', 'scripts/run-bun-tests.mjs', 'tests/parity/parity.test.ts']");
+    expect(audit).toContain("['node', 'scripts/run-bun-tests.ts', 'tests/parity/parity.test.ts']");
     expect(ci).toContain('PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/target/playwright-browsers');
     expect(ci).toContain('path: target/playwright-browsers');
     const screens = fs.readFileSync(new URL('../ui-screens/global-setup.ts', import.meta.url), 'utf8');

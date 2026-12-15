@@ -1,3 +1,4 @@
+import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
@@ -123,10 +124,10 @@ describe('explicit runner service opt-in', () => {
     const completed = new Promise<void>(resolve => { finish = resolve; });
     const updater = runnerUpdater(SERVER, { ...status, update: {
       targetTriple: () => 'linux-arm64',
-      fetch: (async () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: [
+      fetch: globalFetchDouble(async () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: [
         { name: 'myco-linux-arm64', browser_download_url: 'https://fixture.invalid/binary' },
         { name: 'SHA256SUMS', browser_download_url: 'https://fixture.invalid/sums' },
-      ] }])) as typeof fetch,
+      ] }])),
       stage: async ({ home, platform, refs }) => {
         started(); await completed;
         const file = versionBinaryPath(home, platform, refs.targetVersion);
@@ -171,11 +172,11 @@ describe('explicit runner service opt-in', () => {
         return platform.runner(command, args);
       };
       expect(await run(['update', '--now', '--server', SERVER], { ...scoped, runner, version: '2.0.0-alpha.1',
-        update: { fetch: (async () => {
+        update: { fetch: globalFetchDouble(async () => {
           expect(events).toContain('stop');
           expect(workerHolder(scoped.lockDir, SERVER)?.pid).toBe(process.pid);
           events.push('check'); return Response.json([]);
-        }) as typeof fetch },
+        }) },
       })).toBe(true);
       expect(events).toContain('check');
       expect(platform.running.size).toBe(1);
@@ -203,10 +204,10 @@ describe('explicit runner service opt-in', () => {
       }
       return result;
     };
-    const fetch_ = (async () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: [
+    const fetch_ = globalFetchDouble(async () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: [
       { name: asset, browser_download_url: 'https://fixture.invalid/binary' },
       { name: 'SHA256SUMS', browser_download_url: 'https://fixture.invalid/sums' },
-    ] }])) as typeof fetch;
+    ] }]));
     const update = { fetch: fetch_, targetTriple: () => 'linux-arm64' as const, probe: () => ({ runs: true as const }),
       stageDeps: { download: async (url: string, dest: string) => {
         expect(workerHolder(scoped.lockDir, SERVER)?.pid).toBe(process.pid);
@@ -221,10 +222,10 @@ describe('explicit runner service opt-in', () => {
     expect(fs.readFileSync(scoped.binaryPath, 'utf8')).toBe(candidate);
     expect(readRunnerUpdateState(mycoHome).lastResults?.[SERVER]?.result).toBe('updated');
     expect(platform.running.size).toBe(1);
-    const newer = (async () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [
+    const newer = globalFetchDouble(async () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [
       { name: asset, browser_download_url: 'https://fixture.invalid/binary' },
       { name: 'SHA256SUMS', browser_download_url: 'https://fixture.invalid/sums' },
-    ] }])) as typeof fetch;
+    ] }]));
     expect(await run(['update', '--now', '--server', SERVER], { ...scoped, runner, version: '2.0.0-alpha.2',
       update: { ...update, fetch: newer, stageDeps: { ...update.stageDeps, computeSha256: async () => 'b'.repeat(64) } },
     })).toBe(false);
@@ -557,7 +558,7 @@ describe('explicit runner service opt-in', () => {
   ] as const)('retains the runner record after %s', async (_label, reply, words) => {
     await enroll();
     const before = readRunnerRecord(SERVER, mycoHome);
-    expect(await run(['uninstall'], { ...deps(), fetch: (async () => reply()) as typeof fetch })).toBe(true);
+    expect(await run(['uninstall'], { ...deps(), fetch: globalFetchDouble(async () => reply()) })).toBe(true);
     expect(readRunnerRecord(SERVER, mycoHome)).toEqual(before);
     expect(output.join('\n')).toContain(words);
   });
@@ -686,10 +687,10 @@ describe('explicit runner service opt-in', () => {
 
   it('tells a running runner to register again when its credential disappears', async () => {
     await enroll();
-    const fetch = (async () => {
+    const fetch = globalFetchDouble(async () => {
       fs.unlinkSync(runnerRecordPath(SERVER, mycoHome));
       return Response.json({ error: 'unauthorized' }, { status: 401 });
-    }) as typeof globalThis.fetch;
+    });
     expect(await run(['run', '--server', SERVER], { ...deps(), fetch, signal: AbortSignal.timeout(2000) })).toBe(false);
     expect(errors).toEqual([`myco runner run: ${SERVER} does not accept this runner's credential; register it afresh with \`myco runner register ${SERVER} --replace\``]);
   });

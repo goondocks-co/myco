@@ -19,7 +19,7 @@ import { provisionGlobally } from '@myco/cli/member.js';
 import { homeReport } from '@myco/cli/member-doctor.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { resolveManagedBinaryPath } from '@myco/symbionts/installer.js';
 import { readVaultContent } from '@myco/member/legacy-backup.js';
 import { legacyCaptureGuidance } from '@myco/cli/legacy-capture.js';

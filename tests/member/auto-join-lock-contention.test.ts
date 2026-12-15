@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { autoJoinHold, LEFT_ALONE } from '@myco/member/auto-join-hook.js';
 import { isLeft, leftForConnection, markLeft, rootKeyFor } from '@myco/member/auto-join.js';
 import { acquireRegistryLock, writeDeploymentMembership } from '@myco/member/registry.js';

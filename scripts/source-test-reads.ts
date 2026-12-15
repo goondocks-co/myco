@@ -1,8 +1,8 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep, posix as path } from 'node:path';
 import ts from 'typescript-v6';
-import { PRODUCT_ROOT } from './test-addition-rules.mjs';
-import { SERVER_GATES_TEST } from './pr-test-selection.mjs';
+import { PRODUCT_ROOT } from './test-addition-rules.ts';
+import { SERVER_GATES_TEST } from './pr-test-selection.ts';
 
 const TEST_FILE = /(?:[._](?:test|spec)|\.(?:screens|browser))\.[cm]?[jt]sx?$/;
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|css|sh|ps1|py|c|h|rs|sql|ts\.snippet)$/;

@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { seededSqlite } from '../myco-server/helpers/d1.js';
 import { createRecoveryBundle } from '@myco/server/recovery-bundle.js';
 import { cloudflareResources, recoveryConfigurationOf } from '@myco/server/cloudflare-resources.js';

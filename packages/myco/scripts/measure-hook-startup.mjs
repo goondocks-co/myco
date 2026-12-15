@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { reportTimingBreach, timingGateReports } from '../../../scripts/timing-gate.mjs';
+import { reportTimingBreach, timingGateReports } from '../../../scripts/timing-gate.ts';
 
 const args = process.argv.slice(2);
 const binary = args[0];

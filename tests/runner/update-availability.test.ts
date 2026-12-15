@@ -13,7 +13,7 @@ import { runWorker } from '@myco/runner/loop.js';
 import { RUNNER_REQUEST_TIMEOUT_MS } from '@myco/runner/request.js';
 import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-update-availability-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));

@@ -21,7 +21,7 @@ import { resolveCredential } from '@myco/member/credential.js';
 import { clientRootDestination } from '@myco/mcp/client-roots.js';
 import { checkMemberMcpResolution } from '@myco/cli/doctor-member.js';
 import { CREDENTIAL_FLAG, PROJECT_HEADER } from '@myco/member/constants.js';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { MCP_ROOT_FLAG, MCP_CLIENT_ROOTS_FLAG, mcpHasExplicitRoot, mcpProjectFolder } from '@myco/cli/flags.js';
 import { runStatus, runExport, runMcpHeaders } from '@myco/cli/member.js';
 import { logoutDeployment } from '@myco/symbionts/logout-runtime.js';

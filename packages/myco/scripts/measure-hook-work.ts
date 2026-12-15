@@ -24,7 +24,7 @@ import { LifecycleLock } from '../src/utils/lifecycle-lock.ts';
 import { GIT_AT_TURN_END_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import { cacheDeploymentFeatures } from '../src/member/context-cache.ts';
 import { helperPaths } from '../src/member/helper.ts';
-import { reportTimingBreach, timingGateReports } from '../../../scripts/timing-gate.mjs';
+import { reportTimingBreach, timingGateReports } from '../../../scripts/timing-gate.ts';
 
 const args = process.argv.slice(2);
 const binary = args[0];

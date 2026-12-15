@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { renderReleaseSelector, renderPowerShellReleaseSelector, selectChannelRelease } from '../../packages/myco/scripts/release-policy.mjs';
 import { fetchMycoReleases, resolveMycoBinaryUpdateRefs } from '../../packages/myco/src/upgrade/release-resolver.js';
 import { resolveMycoPackageCheck } from '../../packages/myco/src/upgrade/checker.js';

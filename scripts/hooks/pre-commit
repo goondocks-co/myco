@@ -1,2 +1,2 @@
 #!/bin/sh
-exec node --import tsx scripts/check-fixture-redaction.ts
+exec npm run --silent check:fixtures

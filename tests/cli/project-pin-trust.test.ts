@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { MEMBER_COMMANDS, runJoin } from '@myco/cli/member.js';
 import { mintMemberToken } from '@myco-server-worker/auth/tokens.js';
 

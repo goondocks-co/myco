@@ -18,7 +18,7 @@ import { readProvisionRecord } from '@myco/symbionts/member-provision-record.js'
 import { loadManifests } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { hookCommands } from '@myco/symbionts/member-hooks.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { memberRig, type MemberRig } from './helpers/server.js';
 import { recordingPlatform } from './helpers/service-platform.js';
 

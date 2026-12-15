@@ -9,7 +9,7 @@ import { detectedProvisionLines, provisionDetectedAgents } from '@myco/cli/membe
 import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 import { readProvisionRecord } from '@myco/symbionts/member-provision-record.js';
 import { detectMachineInstalledSymbionts } from '@myco/symbionts/detect.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.mjs';
+import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
 let scratch: string;
 let home: string;

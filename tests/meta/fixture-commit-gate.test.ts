@@ -37,9 +37,10 @@ function setup() {
   ROOTS.push(root);
   mkdirSync(path.join(root, 'scripts/hooks'), { recursive: true });
   mkdirSync(path.join(root, 'tests/fixtures'), { recursive: true });
-  for (const file of ['fixture-redaction.ts', 'check-fixture-redaction.ts', 'install-fixture-hook.mjs', 'hooks/pre-commit']) {
+  for (const file of ['fixture-redaction.ts', 'check-fixture-redaction.ts', 'install-fixture-hook.ts', 'hooks/pre-commit']) {
     copyFileSync(path.join(REPO_ROOT, 'scripts', file), path.join(root, 'scripts', file));
   }
+  copyFileSync(path.join(REPO_ROOT, 'package.json'), path.join(root, 'package.json'));
   symlinkSync(path.join(REPO_ROOT, 'node_modules'), path.join(root, 'node_modules'), 'junction');
   git(root, 'init', '-q');
   git(root, 'config', 'user.name', 'Fixture Test');
@@ -49,7 +50,7 @@ function setup() {
 }
 
 function install(root: string) {
-  return run(root, 'node', ['scripts/install-fixture-hook.mjs']);
+  return run(root, 'node', ['scripts/install-fixture-hook.ts']);
 }
 
 function commit(root: string, ...args: string[]) {
@@ -118,7 +119,7 @@ describe('fixture pre-commit gate', () => {
     const root = setup();
     expect(install(root).status).toBe(0);
     fixture(root, SAFE);
-    git(root, 'add', 'scripts', 'tests');
+    git(root, 'add', 'scripts', 'tests', 'package.json');
     expect(commit(root).status).toBe(0);
     const linked = path.join(root, 'linked');
     git(root, 'worktree', 'add', '-qb', 'linked', linked);
@@ -130,13 +131,23 @@ describe('fixture pre-commit gate', () => {
     expect(commit(root, '--allow-empty').status).toBe(0);
   });
 
+  it('upgrades a shipped hook to run the checkout fixture command', () => {
+    const root = setup();
+    writeFileSync(path.join(root, '.git/hooks/pre-commit'), '#!/bin/sh\nexec node --import tsx scripts/check-fixture-redaction.ts\n', { mode: 0o755 });
+    writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { 'check:fixtures': 'echo fixture-command && exit 1' } }));
+    expect(install(root).status).toBe(0);
+    const rejected = commit(root, '--allow-empty');
+    expect(rejected.status).not.toBe(0);
+    expect(rejected.output).toContain('fixture-command');
+  });
+
   it('preserves existing and custom hooks and refuses installation over them', () => {
     const root = setup();
     const hook = path.join(root, '.git/hooks/pre-commit');
-    const content = '#!/bin/sh\nexit 23\n';
+    const content = '#!/bin/sh\necho local-edit >&2\nexec node --import tsx scripts/check-fixture-redaction.ts\n';
     writeFileSync(hook, content, { mode: 0o755 });
     expect(install(root).status).not.toBe(0);
-    expect(readFileSync(hook, 'utf8')).toBe(content);
+    expect(commit(root, '--allow-empty').output).toContain('local-edit');
     git(root, 'config', 'core.hooksPath', 'custom-hooks');
     expect(install(root).status).not.toBe(0);
     expect(git(root, 'config', 'core.hooksPath')).toBe('custom-hooks');

@@ -4,7 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readTestProcessRssKiB } from '../../scripts/test-process-tree.mjs';
+import { readTestProcessRssKiB } from '../../scripts/test-process-tree.ts';
 import { fetchD1Download } from '@myco/server/d1-download.js';
 
 const MAX_RSS_MIB = 1536;

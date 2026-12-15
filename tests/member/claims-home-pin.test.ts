@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sandboxChildEnv } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 it('a pinned home reads global symbiont ownership from the machine’s shared claims area', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-claims-pin-'));

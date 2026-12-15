@@ -70,7 +70,7 @@ describe('myco cutover', () => {
   });
 
   it.each([false, true])('restores the exact 1.x executable after replacement (retained slot %s)', async (retained) => {
-    const { sandboxChildEnv } = await import('../../scripts/test-environment.mjs');
+    const { sandboxChildEnv } = await import('../../scripts/test-environment.ts');
     const stable = path.join(m.legacyHome, 'bin', 'myco');
     const slot = path.join(m.legacyHome, 'bin', 'versions', '1.4.8', 'myco');
     const old = '#!/bin/sh\necho 1.4.8\n';

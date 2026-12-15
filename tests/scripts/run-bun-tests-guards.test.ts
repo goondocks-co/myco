@@ -1,5 +1,5 @@
-import { testDurationSamples } from '../../scripts/node-test-durations.mjs';
-import { readTestProcessTable } from '../../scripts/test-process-tree.mjs';
+import { testDurationSamples } from '../../scripts/node-test-durations.ts';
+import { readTestProcessTable } from '../../scripts/test-process-tree.ts';
 /**
  * Two guards of the test runner, each driven through the real runner:
  *   - a test group never reads the runner's stdin, so a test that reads fd 0
@@ -47,7 +47,7 @@ function runRunner(
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^MYCO_(TEST|RUNNER)_/.test(key)));
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = spawn('node', ['scripts/run-bun-tests.mjs', ...(target ? [target] : []), ...args], {
+    const child = spawn('node', ['scripts/run-bun-tests.ts', ...(target ? [target] : []), ...args], {
       cwd: REPO, env: { ...inherited, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
     });
     onSpawn(child);
@@ -456,11 +456,11 @@ describe('run-bun-tests guards', () => {
     const cases = fs.readdirSync(reports, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.junit.xml'))
       .flatMap(file => testDurationSamples(fs.readFileSync(path.join(reports, file), 'utf8')));
     expect(cases.some(test => test.file.startsWith('target/test-bundles/'))).toBe(true);
-    const audit = spawnSync('node', ['scripts/check-test-shards.mjs', '--test-reports', reports], { cwd: REPO, encoding: 'utf8' });
+    const audit = spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports', reports], { cwd: REPO, encoding: 'utf8' });
     expect({ status: audit.status, error: audit.stderr }).toEqual({ status: 0, error: '' });
     expect(audit.stdout).toMatch(/Per-test headroom: [1-9]\d* recorded cases within limit/);
     for (const run of fs.readdirSync(reports)) fs.rmSync(path.join(reports, run, 'bundle-sources.json'));
-    expect(spawnSync('node', ['scripts/check-test-shards.mjs', '--test-reports', reports], { cwd: REPO }).status).not.toBe(0);
+    expect(spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports', reports], { cwd: REPO }).status).not.toBe(0);
   }), RUN_BOUND_MS + 10_000);
 
   test.skipIf(process.platform === 'win32')('ends fixture children when writing their PID receipt fails', () => withReportDir(async (reports) => {
@@ -619,7 +619,7 @@ describe('run-bun-tests temp containment', () => {
       };
       syncBuiltinESMExports();
     `);
-    const result = spawnSync('node', ['--import', pathToFileURL(preload).href, 'scripts/run-bun-tests.mjs', STDIN_FIXTURE], {
+    const result = spawnSync('node', ['--import', pathToFileURL(preload).href, 'scripts/run-bun-tests.ts', STDIN_FIXTURE], {
       env: { ...process.env, ...tempDirEnv(tempDir), MYCO_RUNNER_REPORT_DIR: reports, MYCO_TEST_SHARD: '1/1', MYCO_TEST_KIND: 'all' }, encoding: 'utf8',
     });
     expect({ status: result.status, output: result.stderr }).toEqual({ status: 1, output: expect.stringContaining('fixture Bun cleanup refused') });

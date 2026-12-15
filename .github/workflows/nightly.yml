@@ -34,4 +34,4 @@ jobs:
           node-version: 22
       - env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/report-nightly-failure.mjs
+        run: node scripts/report-nightly-failure.ts

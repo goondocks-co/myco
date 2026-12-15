@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import { parse } from 'yaml';
-import { assertCoverage, assertJobHeadroom, auditJobHeadroom } from '../../scripts/check-test-shards.mjs';
+import { assertCoverage, assertJobHeadroom, auditJobHeadroom } from '../../scripts/check-test-shards.ts';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +27,7 @@ it('refuses eroded work margin and cold-install headroom at their measured bound
 
 it('measures commands and multi-step work, refusing overruns and preserving child failures', () => {
   const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'job-headroom-'));
-  const invoke = (...args: string[]) => spawnSync('node', ['scripts/check-test-shards.mjs', ...args], {
+  const invoke = (...args: string[]) => spawnSync('node', ['scripts/check-test-shards.ts', ...args], {
     env: { ...process.env, MYCO_RUNNER_REPORT_DIR: reports }, encoding: 'utf8',
   });
   try {
@@ -140,7 +140,7 @@ it('--measure rejects work above the live timeout share', () => {
   try {
     const preload = path.join(reports, 'clock.mjs');
     fs.writeFileSync(preload, "import { performance } from 'node:perf_hooks'; let calls = 0; Object.defineProperty(performance, 'now', { value: () => calls++ ? 1100000 : 0 });");
-    const result = spawnSync('node', ['--import', preload, 'scripts/check-test-shards.mjs', '--measure', 'ui-screens', '--', 'node', '-e', ''], {
+    const result = spawnSync('node', ['--import', preload, 'scripts/check-test-shards.ts', '--measure', 'ui-screens', '--', 'node', '-e', ''], {
       env: { ...process.env, MYCO_RUNNER_REPORT_DIR: reports }, encoding: 'utf8',
     });
     expect(result.status).not.toBe(0);
@@ -154,12 +154,12 @@ it('--measure reports an overrun instead of failing when the run reports timing,
     const preload = path.join(reports, 'clock.mjs');
     fs.writeFileSync(preload, "import { performance } from 'node:perf_hooks'; let calls = 0; Object.defineProperty(performance, 'now', { value: () => calls++ ? 900 * 60_000 : 0 });");
     const env = { ...process.env, MYCO_RUNNER_REPORT_DIR: reports, MYCO_TIMING_GATES: 'report', GITHUB_STEP_SUMMARY: path.join(reports, 'summary.md') };
-    const overrun = spawnSync('node', ['--import', preload, 'scripts/check-test-shards.mjs', '--measure', 'ui-screens', '--', 'node', '-e', ''], { env, encoding: 'utf8' });
+    const overrun = spawnSync('node', ['--import', preload, 'scripts/check-test-shards.ts', '--measure', 'ui-screens', '--', 'node', '-e', ''], { env, encoding: 'utf8' });
     expect(overrun.status).toBe(0);
     expect(overrun.stdout).toContain('::warning');
     expect(overrun.stdout).toContain('50%');
     expect(fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toContain('Timing limit exceeded');
-    const failedChild = spawnSync('node', ['scripts/check-test-shards.mjs', '--measure', 'ui-screens', '--', 'node', '-e', 'process.exit(7)'], { env, encoding: 'utf8' });
+    const failedChild = spawnSync('node', ['scripts/check-test-shards.ts', '--measure', 'ui-screens', '--', 'node', '-e', 'process.exit(7)'], { env, encoding: 'utf8' });
     expect(failedChild.status).toBe(7);
   } finally { fs.rmSync(reports, { recursive: true, force: true }); }
 });
@@ -194,7 +194,7 @@ it('requires the live per-test CI gate even after a failed test step', () => {
   const workflow = parse(fs.readFileSync('.github/workflows/ci.yml', 'utf8'));
   const jobs = JSON.parse(fs.readFileSync('scripts/test-durations.json', 'utf8')).jobs;
   expect(() => auditJobHeadroom(workflow, jobs)).not.toThrow();
-  const command = 'node scripts/check-test-shards.mjs --test-reports target/test-reports';
+  const command = 'node scripts/check-test-shards.ts --test-reports target/test-reports';
   const step = workflow.jobs.tests.steps.find((value: { run?: string }) => value.run === command);
   step.if = "matrix.kind == 'node'";
   expect(() => auditJobHeadroom(workflow, jobs)).toThrow('missing always() live per-test');

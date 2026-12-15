@@ -7,7 +7,7 @@ import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { CutoverBackup } from '@myco/member/cutover-backup.js';
 import { identifyLegacyExecutable, LEGACY_EXECUTABLE_RECORD } from '@myco/cli/cutover-executable.js';
 import type { MycoUnit } from '@myco/member/legacy-unit-files.js';
-import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.mjs';
+import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.ts';
 
 const PWSH = resolveTestTool('pwsh', process.env.PATH ?? '') ?? '';
 const SHELL_TEST_TIMEOUT_MS = 60_000;
