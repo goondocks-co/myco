@@ -39,6 +39,10 @@ const defaultWait = (ms: number): Promise<void> => new Promise((resolve) => setT
 export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelperDeps = {}): Promise<void> {
   const now = deps.now ?? Date.now;
   const wait = deps.wait ?? defaultWait;
+  /**
+   * `cannot_tell` is never an exit. Before the handoff it is waited out and then refused with the installed binary
+   * unchanged; in probation it rolls nothing back, and the service state and authenticated contact decide.
+   */
   const presence = deps.presence ?? presenceOf;
   const stop = deps.stop ?? ((spec, platform) => stopService(spec, { platform }));
   const start = deps.start ?? ((spec, platform) => startService(spec, { platform }));

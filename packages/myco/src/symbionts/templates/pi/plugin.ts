@@ -1677,13 +1677,11 @@ const AGENT = "pi";
 const MYCO_TOOL_TIMEOUT_MS = 10000;
 /** The most one tool command may answer. */
 const MYCO_TOOL_MAX_BYTES = 10 * 1024 * 1024;
-/** How many closing stderr lines of a tool command that gave no result are passed on. */
-const MYCO_TOOL_STDERR_LINES = 5;
 
 interface ListedTool {
   name: string;
   description?: string;
-  inputSchema?: { properties?: Record<string, { description?: string }>; required?: string[] };
+  inputSchema?: { properties?: Record<string, boolean | { description?: string }> };
 }
 
 /**
@@ -1697,7 +1695,7 @@ function deriveSessionId(transcriptPath: string): string {
   return underscore === -1 ? base : base.slice(underscore + 1);
 }
 
-/** What one `myco tool` command answered. */
+/** What one `myco tool` command answered. A union local to this file, which stands alone and imports nothing of Myco's. */
 type ToolAnswer =
   | { kind: "answered"; result: unknown }
   /** Myco ran and refused, in its own words. */
@@ -1713,39 +1711,56 @@ const STOPPED: Readonly<Record<string, string>> = {
   ENOBUFS: `it answered more than ${MYCO_TOOL_MAX_BYTES / (1024 * 1024)} MB`,
 };
 
-/** The one way this extension runs a `myco tool` command: bounded, and decoded whatever status it exits with. */
+/**
+ * The one way this extension runs a `myco tool` command: bounded, and decoded whatever status it exits with. Its stderr
+ * is for a person at a terminal and is not read; a launch that throws is an answer like any other.
+ */
 function runMycoTool(directory: string, args: readonly string[]): ToolAnswer {
-  const run = spawnSync(resolveMycoBinary(directory), ["tool", ...args, "--json", "--credential", MYCO_CREDENTIAL_SOURCE], {
-    cwd: directory,
-    timeout: MYCO_TOOL_TIMEOUT_MS,
-    maxBuffer: MYCO_TOOL_MAX_BYTES,
-    encoding: "utf-8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const answer = readToolRun(run);
-  if (answer.kind !== "answered") {
-    const said = (run.stderr ?? "").split("\n").map((line) => line.trim().replace(/^\[myco\]\s*/, "")).filter(Boolean);
-    for (const line of said.slice(-MYCO_TOOL_STDERR_LINES)) noteOnce(`tool-said-${line}`, line);
+  let run: SpawnSyncReturns<string>;
+  try {
+    run = spawnSync(resolveMycoBinary(directory), ["tool", ...args, "--json", "--credential", MYCO_CREDENTIAL_SOURCE], {
+      cwd: directory,
+      timeout: MYCO_TOOL_TIMEOUT_MS,
+      maxBuffer: MYCO_TOOL_MAX_BYTES,
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch (error) {
+    return { kind: "not_started", reason: errorCode(error) };
   }
-  return answer;
-}
-
-/** A finished run as an answer: the spawn's own failure first, then whatever it printed. */
-function readToolRun(run: SpawnSyncReturns<string>): ToolAnswer {
   if (run.error) {
-    const code = (run.error as NodeJS.ErrnoException).code ?? "unknown";
+    const code = errorCode(run.error);
     return Object.hasOwn(STOPPED, code) ? { kind: "unreadable", reason: STOPPED[code] } : { kind: "not_started", reason: code };
   }
-  return decodeToolAnswer(run.stdout) ?? { kind: "unreadable", reason: `it exited ${run.status ?? run.signal} without an answer in the expected form` };
+  return decodeToolAnswer(run) ?? { kind: "unreadable", reason: `it exited ${run.status ?? run.signal} without an answer in the expected form` };
 }
 
-/** The envelope `myco tool` prints, on success and on refusal alike, or null for anything else. */
-function decodeToolAnswer(stdout: string): ToolAnswer | null {
-  let envelope: { ok?: unknown; result?: unknown; error?: { message?: unknown } | null } | null;
-  try { envelope = JSON.parse(stdout); } catch { return null; }
-  if (envelope?.ok === true) return { kind: "answered", result: envelope.result };
-  const message = envelope?.ok === false ? envelope.error?.message : undefined;
-  return typeof message === "string" ? { kind: "refused", message } : null;
+const errorCode = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? "unknown";
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+const isOptionalString = (value: unknown): boolean => value === undefined || typeof value === "string";
+
+/**
+ * The envelope `myco tool` prints, or null for anything else: a result from a command that succeeded, or a refusal
+ * carrying a code and words. A code this file does not know keeps its words.
+ */
+function decodeToolAnswer(run: SpawnSyncReturns<string>): ToolAnswer | null {
+  let envelope: unknown;
+  try { envelope = JSON.parse(run.stdout); } catch { return null; }
+  if (!isRecord(envelope)) return null;
+  if (envelope.ok === true) return run.status === 0 && Object.hasOwn(envelope, "result") ? { kind: "answered", result: envelope.result } : null;
+  const refusal = envelope.ok === false && isRecord(envelope.error) ? envelope.error : null;
+  return refusal !== null && isText(refusal.code) && isText(refusal.message) ? { kind: "refused", message: refusal.message } : null;
+}
+
+/** Whether a listed element carries a name, and the optional fields this file reads in the form it reads them. */
+function isListedTool(value: unknown): value is ListedTool {
+  if (!isRecord(value) || !isText(value.name) || !isOptionalString(value.description)) return false;
+  if (value.inputSchema === undefined) return true;
+  if (!isRecord(value.inputSchema)) return false;
+  const properties = value.inputSchema.properties;
+  return properties === undefined || (isRecord(properties) && Object.values(properties).every((property) =>
+    typeof property === "boolean" || (isRecord(property) && isOptionalString(property.description))));
 }
 
 /** What a person is told of an answer that carries no result. */
@@ -1766,10 +1781,9 @@ function failureWords(failure: Exclude<ToolAnswer, { kind: "answered" }>): strin
  */
 function listMycoTools(directory: string): ListedTool[] | null {
   const answer = runMycoTool(directory, ["list"]);
-  const listed: ToolAnswer = answer.kind === "answered" && !Array.isArray(answer.result)
-    ? { kind: "unreadable", reason: "it listed no tools in the expected form" } : answer;
-  if (listed.kind === "answered") return listed.result as ListedTool[];
-  noteOnce(`tools-unlisted-${directory}`, `Myco's tools are not available in this session yet, and the next session start tries again: ${failureWords(listed)}`);
+  if (answer.kind === "answered" && Array.isArray(answer.result) && answer.result.every(isListedTool)) return answer.result;
+  const failure = answer.kind === "answered" ? { kind: "unreadable" as const, reason: "its list of tools is not in the expected form" } : answer;
+  noteOnce(`tools-unlisted-${directory}`, `Myco's tools are not available in this session yet, and the next session start tries again: ${failureWords(failure)}`);
   return null;
 }
 
@@ -1789,7 +1803,7 @@ function schemaFor(tool: ListedTool) {
   const properties = tool.inputSchema?.properties ?? {};
   const shape: Record<string, ReturnType<typeof Type.Optional>> = {};
   for (const [key, prop] of Object.entries(properties)) {
-    shape[key] = Type.Optional(Type.Any({ description: prop?.description }));
+    shape[key] = Type.Optional(Type.Any({ description: typeof prop === "boolean" ? undefined : prop.description }));
   }
   return Type.Object(shape);
 }
@@ -1815,13 +1829,11 @@ export default function (pi: any) {
   const registerTools = (): void => {
     if (registered) return;
     const listed = listMycoTools(directory);
-    // A binary that could not answer leaves the tools unregistered and the
-    // next session start tries again; latching on the attempt would disable
-    // Myco's tools for the life of the process over one transient failure.
+    // Every listed tool is read before any is registered, and only a whole list registers: anything else leaves the
+    // next session start to try again.
     if (listed === null || listed.length === 0) return;
     registered = true;
     for (const tool of listed) {
-      if (!tool?.name) continue;
       pi.registerTool({
         name: tool.name,
         label: tool.name,

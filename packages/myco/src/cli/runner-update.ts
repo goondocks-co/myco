@@ -161,7 +161,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
       await runRunnerUpdateHelper(runnerUpdateStatePath(home), {
         ...deps.updateHelper,
         now: deps.updateHelper?.now ?? deps.now,
-        // This command owns the handoff it applies, so its own process is not one to wait for.
+        // This command owns the handoff it applies, so its own id is never waited for; `cannot_tell` of any other passes to the helper as it is.
         presence: pid => pid === process.pid ? 'absent' : (deps.updateHelper?.presence ?? presenceOf)(pid),
         stop: spec => stopService(spec, options),
         stopped: () => !workerServiceStatus(target, options).running,

@@ -3,8 +3,8 @@ import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
 /**
  * Whether a process this user started is still running under `pid`.
  *
- * A permission refusal means the id now belongs to a process of another user, so the one asked about is gone. Any other
- * refusal says nothing either way.
+ * Only the system's own "no such process" answers `absent`. A permission refusal answers `cannot_tell`: the id usually
+ * belongs to another user's process by then, and a running process this user may not signal is refused the same way.
  */
 export function presenceOf(pid: number): ProcessPresence {
   try {
@@ -12,6 +12,6 @@ export function presenceOf(pid: number): ProcessPresence {
     return 'present';
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return code === 'ESRCH' || code === 'EPERM' ? 'absent' : 'cannot_tell';
+    return code === 'ESRCH' ? 'absent' : 'cannot_tell';
   }
 }

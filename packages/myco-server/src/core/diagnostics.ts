@@ -33,7 +33,7 @@ import { pendingTranscripts } from '../ingest/parse.js';
 import { DEFERRED_JOBS, SERVER_JOBS, WAKE_CONTINUATIONS } from './jobs.js';
 import { CLASSIFIERS } from '../telemetry.js';
 import { missingSporeVectors, type MissingSporeVectors } from '../db/embeddings/calibration.js';
-import { resolveSemanticSearch } from './search.js';
+import type { EmbeddingProviderAnswer } from './embedding/configured-provider.js';
 
 const DEPLOYMENT_BUNDLE_VERSION = 1;
 
@@ -155,7 +155,7 @@ interface DeploymentDiagnostics {
   /**
    * Each Project with spores left out of relevance calibration under the configured embedding model while the vector
    * store does not return their vectors, as the embedding run reports them. `unavailable` when the configured
-   * embedding model could not be read. Null when the store could not be questioned, no embedding model is configured,
+   * embedding model, or a stored key it needs, could not be read. Null when the store could not be questioned, no embedding model is configured,
    * or a Project's count is not ready.
    */
   missingSporeVectors: MissingAcross;
@@ -280,12 +280,13 @@ export async function deploymentDiagnostics(env: ServerEnv, now: number): Promis
 }
 
 async function missingAcross(env: ServerEnv, projects: ProjectRow[], now: number): Promise<MissingAcross> {
-  let semantic: Awaited<ReturnType<typeof resolveSemanticSearch>>;
-  try { semantic = await resolveSemanticSearch(env); } catch { return { state: 'unavailable' }; }
-  if (semantic === null) return null;
+  if (env.vectors === undefined || env.embeddingProviderFor === undefined) return null;
+  let configured: EmbeddingProviderAnswer;
+  try { configured = await env.embeddingProviderFor(); } catch { return { state: 'unavailable' }; }
+  if (configured.provider === null) return configured.absence === 'key_unreadable' ? { state: 'unavailable' } : null;
   const found: Array<{ projectId: string } & MissingSporeVectors> = [];
   for (const { projectId } of projects) {
-    const missing = await missingSporeVectors(env.db, projectId, semantic.provider.modelKey, now);
+    const missing = await missingSporeVectors(env.db, projectId, configured.provider.modelKey, now);
     if (missing === null) return null;
     if (missing.rewriting + missing.waiting + missing.abandoned > 0) found.push({ projectId, ...missing });
   }

@@ -1,9 +1,10 @@
 import { providerCaptureMask } from '../capture-mask.js';
 import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
+import type { EmbeddingAbsence } from '@goondocks/myco-shared/vocabulary';
 import type { DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import { EMBEDDING_CATALOGUE } from '@goondocks/myco-shared/settings-contract';
 import { storedEmbedding } from '../settings.js';
-import { openProviderCredential, providerCredentialReady } from '../provider-credentials.js';
+import { openProviderCredential, providerApiKeyState, providerCredentialReady } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
 import { embeddingText, embeddingValues, failureDetail, retryAfterMs, EmbeddingUnavailable, EMBEDDING_TIMEOUT_MS, type EmbeddingProvider } from './provider.js';
 import { resolveEmbedding, type EmbeddingResolution, type EmbeddingSelection, type StoredEmbedding } from './policy.js';
@@ -14,12 +15,15 @@ export interface EmbeddingPlatform {
   bindingProvider?: (selection: EmbeddingSelection, mask: CaptureMask) => EmbeddingProvider;
 }
 
-/** The provider an embedding choice resolves to, or why it cannot compute vectors on this Deployment now. */
-export type EmbeddingProviderAnswer = { provider: EmbeddingProvider; reason: null } | { provider: null; reason: string };
+/** The provider an embedding choice resolves to, or why it cannot compute vectors on this Deployment now: `absence` decides, `reason` is for a person. */
+export type EmbeddingProviderAnswer = { provider: EmbeddingProvider; reason: null } | { provider: null; absence: EmbeddingAbsence; reason: string };
+
+/** The key slot an embedding choice names, or null when it needs none. */
+const slotOf = (stored: StoredEmbedding, target: DeploymentTarget) => resolveEmbedding(stored, target).selection?.credential ?? null;
 
 /** What an embedding choice resolves to on this Deployment, judged against the credentials and binding it has. */
 async function resolutionOf(db: RelationalStore, wrappingKey: SecretWrappingKey, platform: EmbeddingPlatform, stored: StoredEmbedding): Promise<EmbeddingResolution> {
-  const slot = resolveEmbedding(stored, platform.target).selection?.credential ?? null;
+  const slot = slotOf(stored, platform.target);
   const ready = slot !== null && await providerCredentialReady(db, wrappingKey, slot);
   return resolveEmbedding(stored, platform.target, {
     workersAi: platform.bindingProvider !== undefined,
@@ -61,26 +65,31 @@ function httpEmbeddingProvider(selection: EmbeddingSelection & { url: string }, 
   };
 }
 
-/** The provider an embedding choice resolves to on this Deployment, or why there is none. */
+/** The provider an embedding choice resolves to on this Deployment, or why there is none; with no choice named, the stored one. */
 export async function embeddingProviderFor(
-  db: RelationalStore, wrappingKey: SecretWrappingKey, outbound: OutboundFetch, platform: EmbeddingPlatform, stored: StoredEmbedding,
+  db: RelationalStore, wrappingKey: SecretWrappingKey, outbound: OutboundFetch, platform: EmbeddingPlatform, choice?: StoredEmbedding,
 ): Promise<EmbeddingProviderAnswer> {
+  const stored = choice ?? await storedEmbedding(db);
   const { selection, reason } = await resolutionOf(db, wrappingKey, platform, stored);
-  if (selection === null) return { provider: null, reason: reason ?? 'No embedding provider is chosen.' };
+  if (selection === null) {
+    const slot = slotOf(stored, platform.target);
+    const unreadable = slot !== null && await providerApiKeyState(db, wrappingKey, slot) === 'unreadable';
+    return { provider: null, absence: unreadable ? 'key_unreadable' : 'not_configured', reason: reason ?? 'No embedding provider is chosen.' };
+  }
   const mask = await providerCaptureMask({ db, wrappingKey });
-  if (mask === null) return { provider: null, reason: 'Myco can’t read a stored key. Re-enter or remove it under Provider keys.' };
+  if (mask === null) return { provider: null, absence: 'key_unreadable', reason: 'Myco can’t read a stored key. Re-enter or remove it under Provider keys.' };
   if (selection.url === null) {
     const bound = platform.bindingProvider?.(selection, mask);
-    return bound === undefined ? { provider: null, reason: 'Workers AI is not set up on this server.' } : { provider: bound, reason: null };
+    return bound === undefined ? { provider: null, absence: 'not_configured', reason: 'Workers AI is not set up on this server.' } : { provider: bound, reason: null };
   }
   const credential = selection.credential === null ? null : await openProviderCredential(db, wrappingKey, selection.credential);
   if (selection.credential !== null && credential === null) {
-    return { provider: null, reason: `No ${EMBEDDING_CATALOGUE[selection.provider].label} key is stored. Add one under Provider keys.` };
+    return { provider: null, absence: 'not_configured', reason: `No ${EMBEDDING_CATALOGUE[selection.provider].label} key is stored. Add one under Provider keys.` };
   }
   return { provider: httpEmbeddingProvider({ ...selection, url: selection.url }, credential, outbound, mask), reason: null };
 }
 
 /** The provider the embedding policy selects on this Deployment, or null when semantic search is off. */
 export async function configuredEmbeddingProvider(db: RelationalStore, wrappingKey: SecretWrappingKey, outbound: OutboundFetch, platform: EmbeddingPlatform): Promise<EmbeddingProvider | null> {
-  return (await embeddingProviderFor(db, wrappingKey, outbound, platform, await storedEmbedding(db))).provider;
+  return (await embeddingProviderFor(db, wrappingKey, outbound, platform)).provider;
 }

@@ -101,8 +101,8 @@ describe('runner release handoff', () => {
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
   });
 
-  it.skipIf(process.getuid?.() === 0)('recovers a handoff whose caller is gone and whose process id another user now holds', async () => {
-    const f = fixture('orphan-reused-pid');
+  it('takes over a handoff only once the system says its caller is gone, not while it refuses to say', async () => {
+    const f = fixture('orphan-unreadable-owner');
     const installed: string[] = [];
     const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
       currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), platform: 'linux', log: () => {}, deps: {
@@ -112,10 +112,16 @@ describe('runner release handoff', () => {
     });
     controller.queueManual();
     expect(await controller.idle('caller')).toBe('restart');
-    // The init process runs as another user.
-    withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'placing', ownerPid: 1 }); });
-    expect(await controller.idle()).toBe('hold');
-    expect(installed).toHaveLength(1);
+    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'placing'; });
+    let refusal = 'EPERM';
+    const kill = spyOn(process, 'kill').mockImplementation(() => { throw Object.assign(new Error(refusal), { code: refusal }); });
+    try {
+      expect(await controller.idle()).toBe('hold');
+      expect(installed).toHaveLength(0);
+      refusal = 'ESRCH';
+      expect(await controller.idle()).toBe('hold');
+      expect(installed).toHaveLength(1);
+    } finally { kill.mockRestore(); }
   });
 
   it('refuses an invalid macOS signature and an incorrect --version', () => {

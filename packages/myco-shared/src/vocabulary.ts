@@ -63,6 +63,9 @@ export type ContentLimit = typeof contentLimit.values[number];
 /** Why a pass over a stored body indexed nothing: the store holds no such object, or its bytes could not be read as text. */
 export const searchBlobFailure = vocabulary('blob_missing', 'blob_unreadable');
 export type SearchBlobFailure = typeof searchBlobFailure.values[number];
+/** Why an embedding choice has no provider: nothing usable is set up, or a stored key this server holds cannot be read. */
+export const embeddingAbsence = vocabulary('not_configured', 'key_unreadable');
+export type EmbeddingAbsence = typeof embeddingAbsence.values[number];
 /** Why automatic recovery starts nothing now. */
 export const recoveryIdle = vocabulary(
   'backup_unsupported', 'backup_off', 'backup_not_ready', 'backup_export_credential_missing', 'backup_in_progress',

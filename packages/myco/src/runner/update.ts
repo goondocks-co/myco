@@ -781,6 +781,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     if (abandoned) cleanupGuardian();
     return abandoned;
   };
+  /** A guardian takes over a handoff that records none only when its owner is `absent`; `cannot_tell` takes nothing over. */
   const presence = deps.presence ?? presenceOf;
   const recoverGuardian = (tx: RunnerUpdateTransaction): void => {
     try {

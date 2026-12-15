@@ -1169,7 +1169,7 @@ async function restoreTable(context: TablePassContext, table: string, all: Row[]
         const observed = applied.observation.results[0];
         if (observed !== undefined) outcome.publicationRequeued = (outcome.publicationRequeued ?? 0) + observed.queued;
       } catch (error) {
-        if (error instanceof RestoreAuthorizationError || error instanceof BackupApplyError || refused(error, RESTORE_JOB_MOVED)) throw error;
+        if (invocationSpent(error) || error instanceof RestoreAuthorizationError || error instanceof BackupApplyError || refused(error, RESTORE_JOB_MOVED)) throw error;
         throw restoreRefusal(table, error);
       }
     }
@@ -1223,6 +1223,7 @@ export const invocationSpent = (error: unknown): error is ContentLimitReached =>
  * lost connection) is thrown as it is, so the job tries the same unit again instead of ending.
  */
 function restoreRefusal(table: string, error: unknown): Error {
+  if (invocationSpent(error)) return error;
   if (error instanceof BackupApplyError || error instanceof RestoreAuthorizationError) return error;
   if (error instanceof MembershipRestoreAhead) return new BackupMembershipAheadError(table, error);
   if (error instanceof MembershipRestoreConflict || refused(error, MEMBERSHIP_RESTORE_CONFLICT) || refused(error, COUNTER_MISMATCH))
@@ -1304,7 +1305,7 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
         ? (await commit(db, restoreSelectsOwner.bind(), ...statements)).slice(1)
         : await commit(db, ...statements);
     } catch (err) {
-      if (err instanceof RestoreAuthorizationError || refused(err, RESTORE_JOB_MOVED)) throw err;
+      if (invocationSpent(err) || err instanceof RestoreAuthorizationError || refused(err, RESTORE_JOB_MOVED)) throw err;
       if (ordered && restoredRowsDisagree(err)) {
         counted(inserted, { skipped: interleavedWrite(at, rows.length) });
         return pending.length;

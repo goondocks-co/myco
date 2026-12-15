@@ -167,7 +167,7 @@ describe('what an owner can do with a restore', () => {
   it('goes on after a pass that met a content limit once it had moved, and counts one that had not, whatever words the limit carries', async () => {
     const f = await destination();
     const accepted = await acceptUploadedRestore(f.serverEnv, await artifactOf(45), { allowForeignLineage: true, memberId: OWNER, now: NOW });
-    const reworded = () => Object.assign(new ContentLimitReached('content_statement_budget_exhausted'), { message: 'no room is left for another statement' });
+    const reworded = () => Object.assign(new ContentLimitReached('content_statement_budget_exhausted'), { message: 'statement budget exhausted while checking JSON path' });
     const limited = { ...f.serverEnv, db: failing(f.db, /INTO agent_reports/, reworded) };
     expect(await advanceRestore(limited, NOW, 2_000)).toMatchObject({ job: null, more: true });
     expect((await restoreJobProgress(f.serverEnv, accepted.id))?.retrying).toBeNull();

@@ -1,6 +1,7 @@
 import type { restoreAuthorizationRefusal } from '@goondocks/myco-shared/vocabulary';
 import { authorize, deploymentIdentity, memberSubject } from '../auth/authorization.js';
 import type { RelationalStore } from './adapters.js';
+import { ContentLimitReached } from './content-budget.js';
 import { guardedStore } from '../db/kernel/guarded-store.js';
 import { deploymentOwned, restoreAuthorityHolds } from '../db/recovery/restore-guards.js';
 
@@ -48,6 +49,7 @@ export async function authorizeRestore(db: RelationalStore, actor: RestoreAuthor
     before: () => [restoreAuthorityHolds(memberId, admission.requiresOwner ? 'owner' : 'admin')],
     covers: 'every',
     refusal: async error => {
+      if (error instanceof ContentLimitReached) throw error;
       const current = await restoreAdmission(db, actor, tableNames);
       if (!current.allowed) throw new RestoreAuthorizationError(current.code);
       throw error;

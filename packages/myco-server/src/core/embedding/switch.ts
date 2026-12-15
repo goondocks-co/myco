@@ -61,7 +61,7 @@ const guarded = (provider: EmbeddingProvider): EmbeddingProvider => ({
 });
 
 /** The answer of a server that cannot resolve another model's provider. */
-const CANNOT_BUILD = { provider: null, reason: 'This server cannot build search with another model.' } as const;
+const CANNOT_BUILD = { provider: null, absence: 'not_configured', reason: 'This server cannot build search with another model.' } as const;
 
 /** Every model whose vectors a switch keeps: the one it builds and the one search used when it started. */
 const retainedBy = (sw: EmbeddingSwitch | null): string[] =>

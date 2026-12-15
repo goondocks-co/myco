@@ -17,6 +17,8 @@ import {
   acquireOperatorHold, inspectOperatorHold, openOperatorHold, openHoldForAdmission, recoveryHoldRelease, settleOperatorHold, settleOpenHold,
 } from '@myco-server-worker/core/recovery-hold.js';
 import { count, sqliteEnv } from './helpers/fixtures.js';
+import { failingStatement } from './helpers/store-faults.js';
+import { handleStartRecoveryExport } from '@myco-server-worker/api/recovery.js';
 import { registerBlob } from './helpers/d1.js';
 
 /** The statement every release before step 43 ran: it names no holder and sets no discriminator. */
@@ -143,6 +145,13 @@ describe('the operator hold a full backup takes', () => {
     await acquireOperatorHold(e.serverEnv, 'op-1', 10);
     expect(await openHoldForAdmission({ ...e.serverEnv, recovery: producer([]) }, 11)).toEqual({ deferred: 10 });
     expect(await openRecoveryHold(e.db, 'producer')).toBeNull();
+    // An owner's start whose read of that hold alone fails is refused as unverified, and starts nothing.
+    let admissions = 0;
+    const refusing: RecoveryProducerPort = { ...producer([]), admit: async () => { admissions += 1; throw new Error('this test admits nothing'); } };
+    const unread = failingStatement(e.db, 'recovery.deferringOperatorHold');
+    const started = await handleStartRecoveryExport({ ...e.serverEnv, db: unread.store, recovery: refusing } as never, { member: { id: 'mem_machine_1' }, now: 11 } as never);
+    expect({ status: started.status, error: (await started.json() as { error: string }).error }).toEqual({ status: 503, error: 'recovery_hold_unverified' });
+    expect([unread.failures(), admissions, row(e, 'op-1')?.released_at]).toEqual([1, 0, null]);
     // A day on, an operator hold never released no longer holds back this Deployment's own exports.
     const admitted = await openHoldForAdmission({ ...e.serverEnv, recovery: producer([]) }, 10 + OPERATOR_HOLD_DEFERS_MS + 1);
     expect(admitted).toHaveProperty('token');

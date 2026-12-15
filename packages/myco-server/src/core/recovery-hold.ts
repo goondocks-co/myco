@@ -47,7 +47,10 @@ export async function settleOpenHold(env: Pick<ServerEnv, 'db' | 'recovery'>, no
   return settlement;
 }
 
-/** Whether an operator's backup defers this Deployment's own export now: one observed, none, or a read that failed. */
+/**
+ * Whether an operator's backup defers this Deployment's own export now: one observed, none, or a read that failed.
+ * A union local to this server's own callers, each of which handles every state; it is stored and sent nowhere.
+ */
 type DeferringHold = { state: 'observed'; acquiredAt: number } | { state: 'absent' } | { state: 'unavailable' };
 
 /** The one read of the operator hold an automatic export waits for. A failed read is its own answer, never "none". */

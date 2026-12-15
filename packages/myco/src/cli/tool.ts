@@ -3,7 +3,8 @@ import { StreamableHTTPClientTransport, type Client } from '@modelcontextprotoco
 import { credentialRequiredError } from '@myco/mcp/credential-refusal.js';
 import { declaredCredentialSource, deploymentTransport, resolveDeploymentUpstream, withoutCredentialFlag } from '@myco/mcp/deployment-upstream.js';
 import { requireToolResult, withMcpClient as withTransportClient, type ToolCallError, type ToolCallOutcome } from '@myco/mcp/client-call.js';
-import { CREDENTIAL_FLAG, type CredentialSource } from '@myco/member/constants.js';
+import type { CredentialSource } from '@myco/member/constants.js';
+import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL } from '@myco/member/credential.js';
 
 /** CLI client of the member's Deployment MCP surface. */
 
@@ -98,8 +99,8 @@ export async function run(args: string[], _vaultDir: string): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const result = called.value;
-    await writeEnvelope({ ok: true, tool, result });
+    // A tool that answered nothing is an explicit null, so every success carries a result.
+    await writeEnvelope({ ok: true, tool, result: called.value ?? null });
     return;
   }
 
@@ -107,9 +108,15 @@ export async function run(args: string[], _vaultDir: string): Promise<void> {
   process.exitCode = 1;
 }
 
+/** What to do when no credential resolves, naming no path, server or value: this envelope is shown inside an agent. */
+const NO_CREDENTIAL: Readonly<Record<CredentialSource, string>> = {
+  registry: 'This project has no usable Myco connection on this machine. Run `myco member status` in the project to see why; `myco member join` connects it.',
+  env: `The Myco connection this environment supplies is missing or not usable. Check ${ENV_SERVER_URL}, ${ENV_MEMBER_TOKEN} and ${ENV_PROJECT}.`,
+};
+
 async function transportFor(source: CredentialSource): Promise<{ ok: true; transport: StreamableHTTPClientTransport } | { ok: false; error: ToolCliError }> {
   const upstream = resolveDeploymentUpstream(source, { cwd: process.cwd(), env: process.env, invokedBy: 'tool' });
-  if (!upstream) return { ok: false, error: { code: 'credential_unavailable', message: `No member credential resolves for ${CREDENTIAL_FLAG} ${source}; the reason is on stderr.` } };
+  if (!upstream) return { ok: false, error: { code: 'credential_unavailable', message: NO_CREDENTIAL[source] } };
   return { ok: true, transport: deploymentTransport(upstream) };
 }
 
