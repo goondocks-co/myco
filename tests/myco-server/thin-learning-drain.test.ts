@@ -13,9 +13,9 @@ import { fingerprintFile } from '@myco/server/recovery-bundle.js';
 import { withRecoveryDatabaseCopy } from '@myco/server/recovery-copy.js';
 import { PRIVATE_RECOVERY_COPY_REQUIRED, withPrivateRecoveryCopy, type PrivateRecoveryCopy } from '@myco-server-worker/platform/bun/private-recovery-copy.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import {SERVER_SCHEMA_VERSION} from '@myco-server-worker/constants.js';
+import { prepareRecoveredDeployment } from '@myco-server-worker/platform/bun/recovered-deployment.js';
 import { migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
-import { THIN_LEARNING_UPGRADE_REMEDY, THIN_LEARNING_STEPPING_STONE_REQUIRED, THIN_LEARNING_STEPPING_STONE_REMEDY, THIN_LEARNING_RUNS_TABLE_SQL, thinLearningUpgradeAdmission } from '@myco-server-worker/db/thin-learning-admission.js';
+import { THIN_LEARNING_UPGRADE_REMEDY } from '@myco-server-worker/db/thin-learning-admission.js';
 
 it('admits only drained pre-pause extraction on native and D1, including equal and unknown dispatch boundaries', async () => {
   await withDocumentStores(async db => {
@@ -110,7 +110,7 @@ it('refuses recovery authority forged for a live path, borrowed from a private c
     for (const step of SCHEMA_STEPS.filter(step=>step.version<=101)) for (const sql of step.statements) db.exec(sql);
     db.close();
     const fingerprint = await fingerprintFile(source);
-    expect(()=>migrateOnly(source,undefined,{databasePath:source})).toThrow(PRIVATE_RECOVERY_COPY_REQUIRED);
+    expect(()=>migrateOnly(source,undefined,{databasePath:source} as PrivateRecoveryCopy)).toThrow(PRIVATE_RECOVERY_COPY_REQUIRED);
     let expired: PrivateRecoveryCopy | undefined;
     await withRecoveryDatabaseCopy(source,fingerprint,async copy=>{
       expired=copy;
@@ -136,6 +136,26 @@ it('refuses recovery authority forged for a live path, borrowed from a private c
     expect(used).toBe(false);
     expect(await fingerprintFile(source)).toEqual(fingerprint);
   } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
+
+it('prepares no database but a verified private copy, writing nothing to the one it refuses', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prepare-authority-'));
+  const live = path.join(root, 'live.sqlite');
+  const seeded = sqliteEnv().sqlite;
+  try {
+    seeded.run(`INSERT INTO embedding_switches(slot,id,provider,model,model_key,from_model_key,estimated_tokens,estimated_sources,progressed_at,state,retry_at,started_at,started_by,updated_at)
+      VALUES('deployment','sw','openai','m','new','old',1,1,1,'building',5,1,'owner',1)`);
+    fs.writeFileSync(live, seeded.serialize());
+    const before = await fingerprintFile(live);
+    const prepare = (copy: PrivateRecoveryCopy) => prepareRecoveredDeployment(copy, { tenantMode: 'replacement', source: 'local', destination: 'local', credentials: 'discard' });
+    await expect(prepare({ databasePath: live } as PrivateRecoveryCopy)).rejects.toThrow(PRIVATE_RECOVERY_COPY_REQUIRED);
+    await withRecoveryDatabaseCopy(live, before, async copy => {
+      fs.unlinkSync(copy.databasePath);
+      fs.linkSync(live, copy.databasePath);
+      await expect(prepare(copy)).rejects.toThrow(PRIVATE_RECOVERY_COPY_REQUIRED);
+    });
+    expect(await fingerprintFile(live)).toEqual(before);
+  } finally { seeded.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 async function checkDrained(db: import('@myco-server-worker/core/adapters.js').RelationalStore) {
