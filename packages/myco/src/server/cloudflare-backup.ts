@@ -15,12 +15,13 @@ import {
 import type { LifecycleOptions } from './cloudflare-lifecycle.js';
 import { renderDeployConfig } from './deploy-config.js';
 import { HOSTED_RECOVERY_CREDENTIAL_NAMES } from '@goondocks/myco-server/contract';
+import { SCHEMA_QUERY, exportedTables } from '@goondocks/myco-server/recovery';
 import { recoveryConfigurationOf } from './cloudflare-resources.js';
 import {
   CaptureRefusedBeforeSnapshot, createRecoveryBundle, MissingRecoverySourceObject, recoveryDatabaseHeld, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy,
 } from './recovery-bundle.js';
-import { assertRecoverableSchema, buildSnapshotDatabase, exportedTables } from './recovery-snapshot.js';
-import { schemaObjects, SCHEMA_QUERY } from './recovery-schema.js';
+import { assertRecoverableSchema, buildSnapshotDatabase } from './recovery-snapshot.js';
+import { schemaObjects } from './recovery-schema.js';
 import { backupStorageReadKey, type StorageKeyPrompt } from './storage-read-key.js';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { withCloudflareOperation } from './cloudflare-operation.js';

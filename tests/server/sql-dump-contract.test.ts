@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { importExportedTables } from '@myco-server-worker/platform/bun/snapshot.js';
 import { buildSnapshotDatabase, exportText } from '@myco/server/recovery-snapshot.js';
-import { SCHEMA_QUERY, schemaObjects } from '@myco/server/recovery-schema.js';
+import { schemaObjects } from '@myco/server/recovery-schema.js';
+import { SCHEMA_QUERY } from '@myco-server-worker/db/recovery/schema-catalogue.js';
 
 function work() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-sql-contract-'));

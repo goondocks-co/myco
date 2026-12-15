@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { copyRecoveryBundle, verifyRecoveryBundle } from '@myco/server/recovery-bundle.js';
 import { materializeRecoveryStaging } from '@myco/server/recovery-materialize.js';
-import { SCHEMA_QUERY, schemaObjects } from '@myco/server/recovery-schema.js';
-import { exportedTables } from '@myco/server/recovery-snapshot.js';
+import { schemaObjects } from '@myco/server/recovery-schema.js';
+import { SCHEMA_QUERY, exportedTables } from '@myco-server-worker/db/recovery/schema-catalogue.js';
 import { quote, stagingFixture as fixture } from './helpers/recovery-staging.js';
 
 describe('materializing a complete staging', () => {

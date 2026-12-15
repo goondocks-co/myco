@@ -8,5 +8,4 @@ export {
   DEFAULT_PORT, admitNativeUpgrade, bootstrapDatabase, inspectNativeDeployment, migrateOnly, stampedSchemaVersion, startDeployment,
   volumeMetaValue, type DeploymentOptions, type StartedDeployment, type VolumeMetaKey,
 } from '../platform/bun/server-main.js';
-export { sqliteRelationalStore } from '../platform/bun/sqlite.js';
 export type { StaticAssets } from '../platform/bun/static.js';

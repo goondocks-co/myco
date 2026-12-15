@@ -3,11 +3,9 @@
  * standalone database. The Cloudflare backup and staging materialization both build their snapshot here.
  */
 import fs from 'node:fs';
-import { buildRecoverySnapshot } from '@goondocks/myco-server/recovery';
-import { recoverableVirtualTables, type schemaObjects } from './recovery-schema.js';
+import { buildRecoverySnapshot, recoverableVirtualTables } from '@goondocks/myco-server/recovery';
+import type { schemaObjects } from './recovery-schema.js';
 import { boundedMemoryChunks } from './stream-memory.js';
-
-export { exportedTables } from './recovery-schema.js';
 
 export type RecoverySchemaObjects = ReturnType<typeof schemaObjects.parse>;
 
