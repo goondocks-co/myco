@@ -79,6 +79,9 @@ myco tool call myco_outcomes --credential registry --json --input '{"op":"report
 ```
 
 In CI, set `MYCO_SERVER_URL`, `MYCO_MEMBER_TOKEN` and `MYCO_PROJECT` (all three) and pass `--credential env` instead.
+When upgrading to typed credentials, have the Deployment operator reissue the non-rotating member token
+with `token:mint --non-rotating` and replace `MYCO_MEMBER_TOKEN` in the calling environment.
+The ordinary machine update upgrades stored memberships only.
 
 A 2.0 Deployment does not serve plan deletion or the `myco_cortex` operations `digest`, `canopy_entry`, `notifications` and `maintenance_summary`. The code map is one map per project.
 

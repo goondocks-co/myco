@@ -1,3 +1,5 @@
+import { adviseEnvironmentUpgrade } from '../member/credential.js';
+import { upgradeMemberTokens } from '../member/registry.js';
 /** `myco update` resolves, verifies and adopts a binary within the selected channel. */
 
 import path from 'node:path';
@@ -199,13 +201,17 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
   const channel: ReleaseChannel = (channelArg as ReleaseChannel | undefined) ?? effectiveUpdateChannel(home);
   const memberHome = () => (deps.isMemberHome ?? isMemberHome)(home);
 
+  if (isCheck) adviseEnvironmentUpgrade();
   const refresh = async (): Promise<void> => {
     if (!memberHome()) {
+      adviseEnvironmentUpgrade();
       console.log('Agents refreshed: no (this home is not a member machine).');
       return;
     }
     const owner = readClaim(SYMBIONT_CONFIG_SUBSYSTEM);
     if (owner !== null && owner.owner !== path.resolve(home)) {
+      adviseEnvironmentUpgrade();
+      upgradeMemberTokens(home);
       console.log(`Agents refreshed: no (global agent setup is managed by ${owner.owner}).`);
       return;
     }

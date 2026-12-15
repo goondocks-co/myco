@@ -1,3 +1,4 @@
+import { MYCO_TOKENS, RANDOM_TOKEN_PATTERN } from '@goondocks/myco-shared/secret-shapes';
 import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
 /**
  * The member registry, in two parts.
@@ -358,6 +359,41 @@ export function migrateRegistry(mycoHome: string = resolveMycoHome()): { upgrade
   return withRegistryLock(() => migrateRegistryLocked(mycoHome), mycoHome);
 }
 
+/**
+ * Publish each complete membership independently. The original stays authoritative
+ * through the rename and a resumed pass skips every finished record.
+ */
+export function upgradeMemberTokens(mycoHome: string): void {
+  withRegistryLock(() => {
+    migrateRegistryLocked(mycoHome);
+    const listed = membershipListing(mycoHome, true);
+    let failed = listed.unavailableEntries;
+    for (const held of listed.memberships) {
+      if (MYCO_TOKENS.member.pattern.test(held.token)) continue;
+      if (!RANDOM_TOKEN_PATTERN.test(held.token)) {
+        failed++;
+        continue;
+      }
+      const token = MYCO_TOKENS.member.format(held.token);
+      try {
+        writePrivateFileAtomic(deploymentPath(held.serverUrl, mycoHome), JSON.stringify({ ...held, token }, null, 2) + '\n');
+      } catch (error) {
+        failed++;
+        process.stderr.write(`myco: could not upgrade a Deployment membership (${(error as NodeJS.ErrnoException).code ?? 'write failed'})\n`);
+      }
+    }
+    if (failed) throw new Error(`Could not upgrade ${failed} Deployment membership(s). Check the registry with myco doctor and rerun myco update.`);
+  }, mycoHome);
+}
+
+/** Credential use can resume an interrupted installation even with no bound Projects. */
+export function membershipForUse(serverUrl: string, mycoHome: string): DeploymentMembership | null {
+  const held = readDeploymentMembership(serverUrl, mycoHome);
+  if (!held || !RANDOM_TOKEN_PATTERN.test(held.token)) return held;
+  upgradeMemberTokens(mycoHome);
+  return readDeploymentMembership(serverUrl, mycoHome);
+}
+
 /** Caller holds the registry lock. */
 function migrateRegistryLocked(mycoHome: string): { upgraded: number; consolidated: number } {
   const dir = projectsDir(mycoHome);
@@ -380,7 +416,9 @@ function migrateRegistryLocked(mycoHome: string): { upgraded: number; consolidat
   }
   for (const entry of byDeployment.values()) {
     // Existing memberships remain authoritative while v1 bindings are split.
-    if (readDeploymentMembership(entry.serverUrl, mycoHome) !== null) continue;
+    const held = readDeploymentMembershipResult(entry.serverUrl, mycoHome);
+    if (held.status === 'unavailable') throw new Error('Cannot consolidate an unreadable Deployment membership');
+    if (held.status === 'present') continue;
     const { membership } = decompose(entry);
     writePrivateFileAtomic(deploymentPath(entry.serverUrl, mycoHome), `${JSON.stringify(membership, null, 2)}\n`);
   }
@@ -867,6 +905,13 @@ export function listRegistryEntriesResult(mycoHome: string = resolveMycoHome()):
 
 /** A binding distinguishes proven absence from unavailable state; upgrading is explicit. */
 export function readRegistryEntryResult(root: string, mycoHome: string = resolveMycoHome(), opts: { upgrade?: boolean } = {}): RegistryEntryResult {
+  const result = lookupRegistryEntry(root, mycoHome, opts);
+  if (!opts.upgrade || result.status !== 'present' || !RANDOM_TOKEN_PATTERN.test(result.entry.token)) return result;
+  upgradeMemberTokens(mycoHome);
+  return lookupRegistryEntry(root, mycoHome, {});
+}
+
+function lookupRegistryEntry(root: string, mycoHome: string, opts: { upgrade?: boolean }): RegistryEntryResult {
   let identity: string;
   try { identity = canonicalRootIdentity(root); } catch { return { status: 'unavailable' }; }
   const directFile = path.join(projectsDir(mycoHome), `${legacyRegistryKey(identity)}.json`);
@@ -1036,5 +1081,7 @@ export function removeDeploymentForLogout(serverUrl: string, tokenDigest: string
 
 /** A journal may identify a credential without retaining its secret. */
 export function membershipTokenDigest(membership: DeploymentMembership): string {
-  return crypto.createHash('sha256').update(membership.token).digest('hex');
+  const { member } = MYCO_TOKENS;
+  const input = member.pattern.test(membership.token) ? member.digestInput(membership.token) : membership.token;
+  return crypto.createHash('sha256').update(input).digest('hex');
 }

@@ -50,7 +50,7 @@ export type MemberCode = (typeof MEMBER_CODES)[number];
 
 
 /** Why a credential's rotation became terminal: `replayed` for a lineage the Deployment revoked on replay, `refused` for any other final answer. */
-export type RefreshTerminalReason = 'replayed' | 'refused';
+export type RefreshTerminalReason = 'replayed' | 'refused' | 'unauthorized';
 
 /** Whether a value is one of the codes above. A code read back from disk is a string until this says otherwise. */
 export function isMemberCode(value: unknown): value is MemberCode {

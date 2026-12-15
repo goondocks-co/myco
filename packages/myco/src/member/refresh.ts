@@ -39,7 +39,7 @@ import {
 import { rejoinHint } from './delivery-notice.js';
 import type { CredentialRecord } from './credential.js';
 import {
-  acquireRegistryLock, readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, TOKEN_SCOPED_FIELDS, type DeploymentMembership, type RegistryEntry,
+  acquireRegistryLock, membershipForUse, readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, TOKEN_SCOPED_FIELDS, type DeploymentMembership, type RegistryEntry,
 } from './registry.js';
 import { refreshCredential, type ClientRecord, type FetchLike } from './transport.js';
 import { assertDeploymentTokenPair } from './token-pairing.js';
@@ -62,6 +62,8 @@ export interface RefreshOptions {
   budget: RequestBudget;
   /** Dial whether or not the window is open — to learn whether a token a capture route refused still rotates. Never past a terminal refusal. */
   force?: boolean;
+  /** An explicit update can recheck a 401 after the Deployment has upgraded. */
+  repair?: boolean;
   /** The Project the request names, when the caller works in one; a membership no project is bound to names none. */
   projectId?: string;
 }
@@ -139,8 +141,10 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
   const mycoHome = opts.mycoHome ?? resolveMycoHome();
   const now = opts.now ?? Date.now;
   const build = buildIdentity();
-  const due = (held: RefreshWindow): boolean => (opts.force === true && held.refreshTerminal !== true) || refreshDue(held, now(), build);
-  const before = readDeploymentMembership(serverUrl, mycoHome);
+  const due = (held: DeploymentMembership): boolean =>
+    (opts.repair === true && held.refreshTerminal === true && held.refreshTerminalReason === 'unauthorized') ||
+    (opts.force === true && held.refreshTerminal !== true) || refreshDue(held, now(), build);
+  const before = membershipForUse(serverUrl, mycoHome);
   if (!before) return { status: 'no-entry', membership: null };
   if (before.nonRotating === true) return confirmNonRotating(serverUrl, before, mycoHome, now, opts);
   if (!due(before)) return { status: 'not-due', membership: before };
@@ -194,7 +198,8 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
         }
         if (outcome.refreshAfter !== undefined) {
           // A window announced is a token that still rotates: any terminal refusal recorded against it no longer holds.
-          return { status: outcome.code === 'refresh_too_early' ? 'too-early' : 'terminal', membership: write({ refreshAfter: outcome.refreshAfter, refreshTerminal: false }) };
+          return { status: outcome.code === 'refresh_too_early' ? 'too-early' : 'terminal', membership: write({ refreshAfter: outcome.refreshAfter, refreshTerminal: false,
+            ...(held.refreshTerminal && outcome.code === 'refresh_too_early' ? { expiresAt: outcome.refreshAfter + MEMBER_TOKEN_REFRESH_WINDOW_MS } : {}) }) };
         }
         if (outcome.code === 'lineage_expired') {
           stderr(`this machine was inactive too long, or its credential ended — capture stops reaching the server at ${new Date(held.expiresAt ?? now()).toISOString()}; ${rejoinHint(held.serverUrl)}`);
@@ -204,11 +209,11 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
         return { status: 'terminal', membership: write({ refreshTerminal: true, refreshTerminalBy: build, refreshTerminalReason: 'refused' }) };
       }
       case 'unauthorized':
-        stderr(outcome.replayed === true ? `this machine's credential was used from two places and has been revoked for safety — ${rejoinHint(held.serverUrl)}` : `member token refused — ${rejoinHint(held.serverUrl)}`);
+        stderr(outcome.replayed === true ? `this machine's credential was used from two places and has been revoked for safety — ${rejoinHint(held.serverUrl)}` : `member token refused — if the Deployment needs an update, upgrade it and rerun myco update. Otherwise, ${rejoinHint(held.serverUrl)}`);
         // The token no longer authenticates anywhere, so its life ended now, whatever expiry it was issued with.
         return {
           status: 'unauthorized',
-          membership: write({ refreshTerminal: true, refreshTerminalBy: build, refreshTerminalReason: outcome.replayed === true ? 'replayed' : 'refused', expiresAt: Math.min(held.expiresAt ?? now(), now()) }),
+          membership: write({ refreshTerminal: true, refreshTerminalBy: build, refreshTerminalReason: outcome.replayed === true ? 'replayed' : 'unauthorized', expiresAt: Math.min(held.expiresAt ?? now(), now()) }),
         };
       case 'route_missing': {
         const noticedAt = held.routeMissingNoticedAt ?? 0;
