@@ -44,7 +44,7 @@ const MEMBER_ACTIONS: Readonly<Partial<Record<ResourceKind, readonly Action[]>>>
   spore: ['read', 'edit'], raw: ['read', 'enumerate'], 'raw-index': ['enumerate'], run: ['read'],
 };
 const PRIVILEGED_HTTP: Readonly<Partial<Record<ResourceKind, readonly Action[]>>> = {
-  settings: ['admin'], secret: ['admin'], credential: ['admin'],
+  settings: ['admin'], secret: ['admin'], credential: ['admin'], spore: ['admin'],
   project: ['admin'], processed: ['admin'], grant: ['admin'], enrollment: ['admin'], backup: ['admin'], run: ['admin'], member: ['admin', 'bootstrap'],
   runner: ['admin'],
 };
@@ -340,9 +340,9 @@ describe('Deployment authorization policy', () => {
       expect((await authorizeHttp(e.serverEnv, memberDeclaration, { kind: 'member', memberId: owner.memberId! }, memberInput, 100)).kind === 'authorized').toBe(true);
       expect((await authorizeHttp(e.serverEnv, credentialDeclaration, { kind: 'member', memberId: owner.memberId! }, credentialInput, 100)).kind === 'authorized').toBe(true);
       const sibling = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, 100);
-      expect((await listCredentials(e.db, 100, await credentialListScope(e.serverEnv, admin))).rows.map(row => row.id)).toEqual([sibling.tokenId]);
-      expect((await listCredentials(e.db, 100, await credentialListScope(e.serverEnv, owner))).rows.map(row => row.id).sort()).toEqual([credential.tokenId, sibling.tokenId].sort());
-      await expect(credentialListScope(e.serverEnv, { ...admin, live: false })).rejects.toThrow('Credential collection access refused');
+      expect((await listCredentials(e.db, 100, credentialListScope(admin))).rows.map(row => row.id)).toEqual([sibling.tokenId]);
+      expect((await listCredentials(e.db, 100, credentialListScope(owner))).rows.map(row => row.id).sort()).toEqual([credential.tokenId, sibling.tokenId].sort());
+      expect(() => credentialListScope({ ...admin, live: false })).toThrow('Credential collection access refused');
       expect((await authorizeHttp(e.serverEnv, memberDeclaration, { kind: 'member', memberId: owner.memberId! }, { params: { memberId: 'missing' } }, 100)).kind === 'authorized').toBe(false);
       expect((await authorizeHttp(e.serverEnv, credentialDeclaration, { kind: 'member', memberId: owner.memberId! }, { params: { id: 'missing' } }, 100)).kind === 'authorized').toBe(false);
     } finally { e.sqlite.close(); }

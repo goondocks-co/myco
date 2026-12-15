@@ -19,10 +19,14 @@ const lease = (attempt: boolean) => {
   const authority = renewingLeaseAuthority({ kind: 'runner', runnerId: '', credentialId: '' }, 0, attempt ? '' : undefined);
   return read<unknown[], LeaseEvidence>({
     name: attempt ? 'authz.attempt' : 'authz.lease',
-    sql: `SELECT EXISTS(SELECT 1 FROM agent_runs WHERE project_id=? AND id=? AND ${authority.sql}) AS current,
-      EXISTS(SELECT 1 FROM agent_run_attempts WHERE project_id=? AND run_id=? AND attempt_id=? AND runner_id=?) AS observed,
-      EXISTS(SELECT 1 FROM agent_runs WHERE dispatched_by=? AND id=? AND leased_runner_id=? AND project_id<>?) AS foreignAttempt
-      FROM projects WHERE project_id=?`,
+    sql: `WITH evidence AS (
+      SELECT EXISTS(SELECT 1 FROM agent_runs WHERE project_id=? AND id=? AND ${authority.sql}) AS current,
+        EXISTS(SELECT 1 FROM agent_run_attempts WHERE project_id=? AND run_id=? AND attempt_id=? AND runner_id=?) AS observed
+      FROM projects WHERE project_id=?)
+      SELECT current,observed,CASE WHEN current OR observed THEN 0 ELSE ${attempt
+        ? 'EXISTS(SELECT 1 FROM agent_run_attempts WHERE runner_id=? AND run_id=? AND project_id<>? AND attempt_id=?)'
+        : 'EXISTS(SELECT 1 FROM agent_runs WHERE leased_runner_id=? AND id=? AND project_id<>? AND lease_expires_at>?)'}
+      END AS foreignAttempt FROM evidence`,
   });
 };
 const byAttempt = lease(true);
@@ -30,5 +34,5 @@ const byRun = lease(false);
 export function leaseEvidence({ worker, projectId, runId, attempt }: LeaseQuery) {
   const { params } = renewingLeaseAuthority(worker, worker.now, attempt);
   return (attempt === undefined ? byRun : byAttempt).bind(projectId, runId, ...params,
-    projectId, runId, attempt ?? null, worker.runnerId, attempt ?? null, runId, worker.runnerId, projectId, projectId);
+    projectId, runId, attempt ?? null, worker.runnerId, projectId, worker.runnerId, runId, projectId, attempt ?? worker.now);
 }

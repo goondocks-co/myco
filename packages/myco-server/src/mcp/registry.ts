@@ -42,8 +42,9 @@ interface ToolEntry {
 
 export { NO_OP };
 
-export function toolPolicy<A extends PolicyAction>(source: AuthorizationDeclaration['source'], resource: ResourceKind, action: A, subjects: readonly SubjectKind[] = ['member', 'grant', 'run']): Policy<A> {
-  return { source, subjects, transport: 'mcp', resource, resolver: resource === 'run' ? 'run' : resource === 'protocol' ? 'protocol' : 'project', action };
+type ToolSource = Extract<AuthorizationDeclaration['source'], { kind: 'argumentThenHeader' | 'heldRun' | 'server' | 'set' }> | { kind: 'none' };
+export function toolPolicy<A extends PolicyAction>(source: ToolSource, resource: ResourceKind, action: A, subjects: readonly SubjectKind[] = ['member', 'grant', 'run']): Policy<A> {
+  return { source, subjects, transport: 'mcp', resource, resolver: source.kind === 'heldRun' ? 'run' : source.kind === 'none' ? 'protocol' : source.kind === 'argumentThenHeader' ? 'project' : 'deployment', action };
 }
 
 const served = (handler: ToolHandler, resource: ResourceKind, action: 'read' = 'read', subjects?: readonly SubjectKind[]): RegistryEntry =>
@@ -68,9 +69,9 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       instructions: served(handleCortexInstructions, 'processed', 'read', ['member', 'grant']),
       canopy_map: served(handleCortexCanopyMap, 'processed', 'read', ['member']),
       prompt_preview: served(handleCortexPromptPreview, 'processed', 'read', ['member']),
-      projects_activity: { projectless: true, handler: handleCortexProjectsActivity, authorization: { ...toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), resolver: 'deployment' } },
-      storage: { handler: storageToolOperation, textFields: [], authorization: { ...toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), resolver: 'deployment' } },
-      decision_models: { handler: decisionStateTool, textFields: [], authorization: { ...toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), resolver: 'deployment' } },
+      projects_activity: { projectless: true, handler: handleCortexProjectsActivity, authorization: toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']) },
+      storage: { handler: storageToolOperation, textFields: [], authorization: toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']) },
+      decision_models: { handler: decisionStateTool, textFields: [], authorization: toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']) },
       ...notServed('myco_cortex'),
     },
   },

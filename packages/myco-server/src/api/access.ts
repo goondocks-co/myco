@@ -1,6 +1,6 @@
 import { isSystemMember } from '../auth/member-kind.js';
 import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
+import type { Admitted, OwnerContext } from '../context.js';
 import { ENROLLMENT_TTL_MS, EnrollmentAuthorizationError, issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } from '../auth/enrollment.js';
 import { ADMIN_IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority, memberLinkState } from '../auth/identity-link.js';
 import { listMembers, memberState, revokeMember } from '../auth/members-admin.js';
@@ -123,12 +123,12 @@ export async function handleRevokeInvitation(env: ServerEnv, ctx: OwnerContext):
  * The Deployment's credentials, paginated under the individual credential read policy.
  * `token_hash` is never selected.
  */
-export async function handleCredentials(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
+export async function handleCredentials(env: ServerEnv, ctx: Admitted<OwnerContext>): Promise<Response> {
   const page = paging(ctx.url);
   if (page instanceof Response) return page;
   const purpose = ctx.url.searchParams.get('purpose');
   if (purpose !== null && purpose !== 'run' && purpose !== 'member') return badRequest('purpose must be run or member');
-  const own = await credentialListScope(env, { memberId: ctx.member.id });
+  const own = credentialListScope(ctx.subject);
   return ok(await listCredentials(env.db, ctx.now, { ...page, ...(purpose === null ? {} : { purpose }), ...own }));
 }
 

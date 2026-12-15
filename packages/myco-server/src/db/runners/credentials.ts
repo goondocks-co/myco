@@ -52,12 +52,6 @@ const authRead = read<[digest: string], RunnerAuthRow>({ name: 'runners.authenti
 /** One read: the schema version, the credential for the digest and its runner. */
 export const runnerAuthRow = (db: RelationalStore, digest: string): Promise<RunnerAuthRow | null> => first(db, authRead.bind(digest));
 
-const authorityRead = (expiry: RunnerExpiry) => read<[credential: string, runner: string, now: number], { id: string }>({ name: `runners.subjectAuthority${expiry === 'live' ? 'Live' : 'Lapsed'}`,
-  sql: `SELECT c.id FROM runner_credentials c WHERE c.id = ?1 AND c.runner_id = ?2 AND ${runnerCredentialAuthority('c', '?3', expiry)}` });
-const authorityReads: Readonly<Record<RunnerExpiry, ReturnType<typeof authorityRead>>> = { live: authorityRead('live'), lapsed: authorityRead('lapsed') };
-export const runnerCredentialHoldsAuthority = async (db: RelationalStore, credentialId: string, runnerId: string, now: number, expiry: RunnerExpiry): Promise<boolean> =>
-  await first(db, authorityReads[expiry].bind(credentialId, runnerId, now)) !== null;
-
 /** A runner-admitted mutation lost its credential's authority; the JSON path SQLite reports stops the batch. */
 export const RUNNER_WRITE_REFUSED = '$[myco_runner_write_refused]';
 export const runnerWriteRefused = refusalCode('myco_runner_write_refused');

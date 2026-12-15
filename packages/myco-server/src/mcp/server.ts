@@ -255,12 +255,9 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   validateInput(definition, input);
   const entry = surface.entryFor(name, op);
   if (entry === undefined) throw new ToolError('invalid_input', `Unknown op '${op}' for tool ${name}`);
-  if ('notServed' in entry) {
-    throw new ToolError('not_served', entry.notServed === 'never'
-      ? `${name} op '${op}' is not offered by a Deployment`
-      : `${name} op '${op}' is not yet served by this Deployment (${entry.notServed})`);
-  }
-  const decision = await authorizeTool(ctx, entry.authorization, input, name as AnyTool, op);
+  const decision = await authorizeTool(ctx, entry.authorization, input, name as AnyTool, op,
+    'notServed' in entry ? entry.notServed : undefined);
+  if ('notServed' in entry) throw unknownTool(name);
   const projectId = decision.resource.projectId;
   if ('projectless' in entry) {
     if (decision.scope.kind !== 'set' || ctx.principal.kind !== 'member') throw unknownTool(name);

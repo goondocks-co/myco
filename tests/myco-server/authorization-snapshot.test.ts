@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
+import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
@@ -10,7 +11,7 @@ import type { PreparedStatement, RelationalStore } from '@myco-server-worker/cor
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import type { ToolContext } from '@myco-server-worker/mcp/context.js';
 import { withDocumentStores } from './helpers/document-stores.js';
-import { asOwner, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
+import { asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
@@ -149,8 +150,9 @@ it('admits the same live member and Project through dashboard, wire and tool ope
     const request = (req: Request) => server.handleRequest(req, env);
     const dashboard = async (path: string) => request(await asOwner(db, path, MEMBER_SUB));
     const post = (path: string, body: unknown, project = 'other') => request(memberPost(token, body, path, { [PROJECT_HEADER]: project }));
-    const call = async (name: string, args: object) => {
-      const response = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    const call = async (name: string, args: object, bearer = token) => {
+      const envelope = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } };
+      const response = await request(memberPost(bearer, envelope, '/mcp', { [PROJECT_HEADER]: 'other' }));
       return (await response.json() as any).result.structuredContent.result;
     };
     const saved = await post('/spores/save', { id: 'visible', observationType: 'gotcha', content: 'cobalt', agentLine: 'Check cobalt.' });
@@ -167,8 +169,20 @@ it('admits the same live member and Project through dashboard, wire and tool ope
       const response = await dashboard(path);
       expect([response.status, await response.json()]).toEqual([404, { error: 'not_found' }]);
     }
+    const denied = await post('/spores/save', { id: 'old', channel: 'import', content: 'previous', observationType: 'gotcha' }, 'absent');
+    expect(await denied.json()).toMatchObject({ persisted: false, code: 'not_admin' });
     const absent = await post('/spores/list', {}, 'absent');
     expect([absent.status, await absent.json()]).toEqual([200, { persisted: false, code: 'no_project', reason: 'Project not found' }]);
-    expect(await call('myco_spores', { op: 'list', project: 'absent' })).toEqual({ ok: false, code: 'invalid_input', error: 'Project not found' });
+    const missing = { ok: false, code: 'invalid_input', error: 'Project not found' };
+    expect(await call('myco_spores', { op: 'list', project: 'absent' })).toEqual(missing);
+    expect(await call('myco_spores', { op: 'save', type: 'gotcha', content: 'unaddressed' }))
+      .toMatchObject({ ok: false, code: 'invalid_input', error: expect.stringContaining("Missing required argument 'project'") });
+    const grant = await issueExternalGrant(db, { projectId: 'other' }, 'review', 'mem_admin', now);
+    expect(await call('myco_spores', { op: 'list' }, grant.key)).toMatchObject(list);
+    expect(await call('myco_spores', { op: 'list', project: 'project' }, grant.key)).toEqual(missing);
+    await db.prepare("UPDATE members SET github_id=? WHERE id='mem_admin'").bind(LINKED_SUB).run();
+    const reset = await asOwner(db, '/api/settings/instructions.template', LINKED_SUB);
+    reset.headers.set('origin', 'https://s');
+    expect((await request(new Request(reset, { method: 'DELETE', body: JSON.stringify({ project_id: 'other' }) }))).status).toBe(400);
   });
 }, 120_000);

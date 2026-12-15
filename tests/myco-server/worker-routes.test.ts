@@ -69,6 +69,8 @@ describe('the worker control plane', () => {
     const unreadable = await worker.fetch(new Request('https://s/worker/lease', { method: 'POST', headers: memberHeaders(runnerToken), body: 'not json' }), r.e.env);
     expect(await jsonBody(unreadable)).toEqual({ persisted: false, code: 'parse', reason: expect.any(String) });
 
+    expect(await r.json(post(runnerToken, '/worker/lease', { projectId: 'missing', runId: 'run_absent' })))
+      .toEqual({ status: 200, body: { persisted: false, code: 'no_project', reason: 'Project not found' } });
     expect(await r.json(post(runnerToken, '/worker/lease', { projectId: 'proj_1', runId: 'run_absent' })))
       .toEqual({ status: 200, body: { persisted: true, held: false, reason: expect.any(String) } });
     expect(await r.json(post(runnerToken, '/worker/end', { projectId: 'proj_1', runId: 'run_absent', status: 'failed' })))

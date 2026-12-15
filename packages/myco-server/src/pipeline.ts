@@ -1,5 +1,6 @@
 import { isProjectId, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import { MACHINE_UPDATE_HEADER, machineUpdateReport, parseMachineSettingsRevision, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
+import { SPORE_IMPORT_NOT_ADMIN } from './core/import-policy.js';
 import { machineBlockFor } from './core/machine-settings.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
@@ -440,7 +441,7 @@ export function createServer(deps: ServerDeps) {
         const admittedMember = subject.memberId === undefined ? null : {
           id: subject.memberId, label: subject.label ?? null, role: subject.role === 'member' ? 'member' as const : 'admin' as const,
         };
-        if (matched.route.authority === 'account') return await matched.route.handler(env, { ...context, member: admittedMember });
+        if (matched.route.authority === 'account') return await matched.route.handler(env, { ...context, subject, member: admittedMember });
         if (!admittedMember) return forbiddenToMember();
         if (!automaticRequest(bounded)) await stampRequest(env.db, now);
         // A device decision asserts live authority in its own SQL and answers a lost race as 409.
@@ -450,7 +451,7 @@ export function createServer(deps: ServerDeps) {
         const guarded = writeAuthority !== null
           ? { ...env, db: memberWriteStore(env.db, admittedMember.id, writeAuthority, () => { writeRefused = true; }) }
           : env;
-        const response = await matched.route.handler(guarded, { ...context, member: admittedMember });
+        const response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
         if (writeRefused && response.status < 400) throw new MemberWriteRefused();
         return response;
       } catch (err) {
@@ -669,9 +670,15 @@ export function createServer(deps: ServerDeps) {
       if (decision.kind === 'refused') {
         switch (decision.code) {
           case 'no_project': return refuse(auth, shapeOf(route), decision.message, 'no_project');
+          case 'spore_import': return refuse(auth, shapeOf(route), SPORE_IMPORT_NOT_ADMIN.reason, SPORE_IMPORT_NOT_ADMIN.classifier);
           case 'project_archived': return refuse(auth, shapeOf(route), PROJECT_ARCHIVED, 'project_archived');
           case 'bootstrap': return refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin');
-          default: return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+          case 'malformed': case 'no_selector': case 'write_target': case 'lookup_miss':
+          case 'not_found': case 'ended': case 'unserved': case 'not_admin':
+          case 'fresh_needs_admin': case 'not_owner': case 'owner_pending': case 'member_revoked':
+          case 'not_claimant': case 'credential_edit': case 'no_run': case 'run_scope':
+          case 'runner_removed':
+            return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
         }
       }
       if (decision.scope.kind !== 'register') return null;

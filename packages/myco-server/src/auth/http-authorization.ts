@@ -1,17 +1,14 @@
 import type { ServerEnv } from '../core/adapters.js';
 import { badRequest, notFound } from '../api/scope.js';
 import { forbiddenToMember } from './roles.js';
-import { authorize, authorizeOperation, memberSubjectOf, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject, type Action, type RESOURCE_ACTIONS, type RESOURCE_RESOLVERS } from './authorization.js';
+import { authorizeOperation, projectsAction, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject, type Action, type RESOURCE_ACTIONS, type RESOURCE_RESOLVERS } from './authorization.js';
 import type { Principal, AdmittedInput, Denial } from './operation-input.js';
-import { readAuthorization } from '../db/auth/authorization.js';
 
 export function httpPolicy<const S extends Exclude<AuthorizationDeclaration['source'], { kind: 'argumentThenHeader' }>, R extends AuthorizationDeclaration['resource']>(
   source: S, resource: R, action: typeof RESOURCE_ACTIONS[NoInfer<R>][number] | (Exclude<AuthorizationDeclaration['action'], Action> & { actions: readonly (typeof RESOURCE_ACTIONS[NoInfer<R>][number])[] }),
   resolver: typeof RESOURCE_RESOLVERS[NoInfer<R>][number], subjects: AuthorizationDeclaration['subjects'] = ['member']) {
   return { source, resource, action, resolver, subjects, transport: 'http' as const };
 }
-
-export const RUN_CANCEL_POLICY = httpPolicy({ kind: 'path' }, 'run', 'cancel', 'run');
 
 export const invitationAction = {
   actions: ['admin', 'owner'],
@@ -26,23 +23,35 @@ export const memberRevocationAction = {
   actions: ['admin', 'owner'], resolve: (_input, resource) => resource === undefined ? null : resource.grantedRole === 'admin' || resource.grantedRole === 'owner' ? 'owner' : 'admin',
 } satisfies AuthorizationDeclaration['action'];
 
+export const sporeWriteAction = {
+  actions: ['edit', 'admin'], resolve: input => input.channel === 'import' ? 'admin' : 'edit',
+} satisfies AuthorizationDeclaration['action'];
+
 export const runDispatchAction = {
   actions: ['dispatch', 'admin'], resolve: input => input.fresh === true ? 'admin' : 'dispatch',
 } satisfies AuthorizationDeclaration['action'];
 
-/** A member's identity, read with the resource in one snapshot; a subject that is not a member arrives resolved. */
-export type HttpPrincipal = AuthorizationSubject | { memberId: string };
-const isResolved = (principal: HttpPrincipal): principal is AuthorizationSubject => 'kind' in principal;
+export const dashboardPolicies = {
+  runners: httpPolicy({ kind: 'server' }, 'runner', 'admin', 'runner'),
+  settings: httpPolicy({ kind: 'server' }, 'settings', 'admin', 'deployment'),
+  keys: httpPolicy({ kind: 'server' }, 'secret', 'admin', 'deployment'),
+  people: httpPolicy({ kind: 'server' }, 'member', 'admin', 'member'),
+  roles: httpPolicy({ kind: 'server' }, 'member', 'owner', 'member'),
+  projects: httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project'),
+  backups: httpPolicy({ kind: 'server' }, 'backup', 'admin', 'deployment'),
+  machines: httpPolicy({ kind: 'self' }, 'machine', 'edit', 'machine'),
+  machineSettings: httpPolicy({ kind: 'own' }, 'machine-settings', 'claimant.edit', 'machine'),
+  runsCancel: httpPolicy({ kind: 'path' }, 'run', 'cancel', 'run'),
+  raw: httpPolicy({ kind: 'path' }, 'raw', 'read', 'raw'),
+  credentials: httpPolicy({ kind: 'own' }, 'credential', 'read', 'credential'),
+} as const;
 
-/** Credential collections apply the individual read policy before pagination. */
-export async function credentialListScope(env: ServerEnv, principal: HttpPrincipal): Promise<{ memberId?: string; excludedMemberId?: string }> {
-  const snapshot = await readAuthorization(env.db, { ...(isResolved(principal) ? {} : { subjectMember: principal.memberId }), ownership: true });
-  const subject = isResolved(principal) ? principal : memberSubjectOf(snapshot, principal.memberId, 'http');
-  const resource: AuthorizationResource = { kind: 'credential', deploymentId: snapshot.deploymentId, exists: true };
-  if (!authorize(subject, 'read', { ...resource, ownerMemberId: subject.memberId })) throw new Error('Credential collection access refused');
-  if (!authorize(subject, 'read', resource)) return { memberId: subject.memberId };
-  const owner = snapshot.ownership?.memberId;
-  return owner && !authorize(subject, 'read', { ...resource, protectedOwner: true, ownerMemberId: owner }) ? { excludedMemberId: owner } : {};
+export function credentialListScope(subject: AuthorizationSubject): { memberId?: string; excludedMemberId?: string } {
+  const can = (evidence: Partial<AuthorizationResource>) => projectsAction(subject, dashboardPolicies.credentials, evidence);
+  if (!can({ ownerMemberId: subject.memberId })) throw new Error('Credential collection access refused');
+  if (!can({})) return { memberId: subject.memberId };
+  const owner = subject.ownerId;
+  return owner && !can({ protectedOwner: true, ownerMemberId: owner }) ? { excludedMemberId: owner } : {};
 }
 
 export function authorizeHttp(env: ServerEnv | undefined, declaration: AuthorizationDeclaration | undefined, principal: Principal, input: AdmittedInput, now: number) {
@@ -58,6 +67,9 @@ export function sessionRefusal(refusal: Denial, memberId?: string): Response {
     case 'not_owner': return Response.json({ error: refusal.code }, { status: 403 });
     case 'credential_edit': return Response.json({ revoked: false, revokedBy: memberId });
     case 'not_claimant': return Response.json({ applied: false, reason: 'forbidden', detail: 'only the member this machine belongs to reaches its settings' }, { status: 403 });
-    default: return notFound();
+    case 'no_selector': case 'write_target': case 'no_project': case 'lookup_miss':
+    case 'not_found': case 'spore_import': case 'bootstrap': case 'no_run':
+    case 'run_scope': case 'project_archived': case 'runner_removed':
+      return notFound();
   }
 }

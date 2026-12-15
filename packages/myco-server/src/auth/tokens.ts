@@ -14,7 +14,7 @@ import { sha256Hex } from '../hash.js';
 import { emit, SchemaMismatchError, TokenRevokedError, type Classifier } from '../telemetry.js';
 import { fenceOf, refuseWhenFenced } from '../db/meta/write-fence.js';
 import type { DashboardMember } from './identity-link.js';
-import { authorize, credentialResourceOf, machineResourcesOf, memberSubjectOf } from './authorization.js';
+import { authorize, credentialResourceOf, machineResourcesOf, memberSubjectOf } from './policy.js';
 import { readAuthorization } from '../db/auth/authorization.js';
 import { authenticationRow, credentialIssuedAt, credentialRevokedBy, releasedHarnessCredential, replayedCredentialRow } from '../db/identity/credential-auth.js';
 

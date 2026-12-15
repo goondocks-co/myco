@@ -1,6 +1,6 @@
 import type { Refusal } from '@goondocks/myco-shared/contract';
 import { MAX_REMOTE_CHARS, PROJECT_ID_PATTERN, isProjectId, normalizeRemote, vocabulary } from '@goondocks/myco-shared/member-protocol';
-import type { AuthorizationDeclaration } from './authorization.js';
+import type { AuthorizationDeclaration } from './policy.js';
 import type { AuthorizationQuery } from '../db/auth/authorization.js';
 import type { ProjectSelection } from '../db/auth/visibility.js';
 import { HARNESS_MEMBER_ID, MEMBER_ID } from '../constants.js';
@@ -9,10 +9,9 @@ import { isWriteOp, PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.j
 import { MAX_NAMED_PROJECTS } from '../read/scope.js';
 import { startableByHand } from '../read/task-descriptions.js';
 
-export const placementIntent = vocabulary('machineResolve', 'joinCreate', 'dashboardCreate', 'connect');
 export const denial = vocabulary('malformed', 'no_selector', 'write_target', 'no_project', 'lookup_miss', 'not_found',
   'ended', 'unserved', 'not_admin', 'fresh_needs_admin', 'not_owner', 'owner_pending', 'member_revoked',
-  'not_claimant', 'bootstrap', 'credential_edit', 'no_run', 'run_scope', 'project_archived', 'runner_removed');
+  'not_claimant', 'spore_import', 'bootstrap', 'credential_edit', 'no_run', 'run_scope', 'project_archived', 'runner_removed');
 export type Denial = Refusal<keyof typeof denial.key> & { removedAt?: number | null };
 export const deny = (code: Denial['code'], message: string = code): Denial =>
   ({ kind: 'refused', code, message: code === 'no_project' ? 'Project not found' : message });
@@ -47,6 +46,13 @@ export interface Selectors {
   tool?: AdmittedInput['tool'];
   capture?: boolean;
   register?: boolean;
+}
+
+const RUN_ID_SHAPE = /^[A-Za-z0-9._-]{1,128}$/;
+export function namedWorkerRun(value: Record<string, unknown>): { projectId: string; runId: string } | null {
+  const projectId = typeof value.projectId === 'string' && PROJECT_ID_PATTERN.test(value.projectId) ? value.projectId : null;
+  const runId = typeof value.runId === 'string' && RUN_ID_SHAPE.test(value.runId) ? value.runId : null;
+  return projectId === null || runId === null ? null : { projectId, runId };
 }
 
 export function selectorsOf(declaration: AuthorizationDeclaration, principal: Principal, input: AdmittedInput): Selectors | Denial {
@@ -115,7 +121,7 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       return typeof body.projectId === 'string' && typeof body.sessionId === 'string' ? one(body.projectId) : selectors;
     }
     case 'server':
-      if (source.selector === 'forbidProject' && Object.hasOwn(body, 'project_id')) return deny('malformed', 'a Deployment reset takes no project_id');
+      if (source.selector === 'forbidProject' && (Object.hasOwn(body, 'project_id') || query?.has('project_id'))) return deny('malformed', 'a Deployment reset takes no project_id');
       return source.selector === 'requireTenancy' ? tenancy() : selectors;
     case 'self':
       if (!source.target) return selectors;
@@ -135,8 +141,7 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       return selectors;
     }
     case 'heldRun': return tool ? tenancy() : { ...selectors, projectId, control: input.path };
-    case 'lease': return typeof body.projectId === 'string' && PROJECT_ID_PATTERN.test(body.projectId) && typeof body.runId === 'string'
-      ? { ...selectors, projectId: body.projectId } : selectors;
+    case 'lease': return { ...selectors, projectId: namedWorkerRun(body)?.projectId };
     case 'none': return principal.kind === 'run' ? { ...selectors, projectId } : selectors;
     case 'runnerClaim':
     case 'own': return selectors;
@@ -154,7 +159,7 @@ export function identityQuery(principal: Principal, now: number): AuthorizationQ
       return { heldRuns: principal.tokenId, capability: gate?.kind === 'capability' ? gate.capability : undefined,
         liveCredential: { tokenId: principal.tokenId, memberId: HARNESS_MEMBER_ID, now } };
     }
-    default: return {};
+    case 'account': case 'enrollment': case 'public': case 'runner-registration': case 'telemetry': return {};
   }
 }
 
