@@ -30,6 +30,7 @@ import { nextPackHolderTally, restorePackPage, type PackHolderTally } from './se
 import { portableSnapshotPacks, isSessionPackProof, snapshotPackReader } from './session-pack-snapshot.js';
 import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type ImportSessionNote } from '@goondocks/myco-shared/backup-words';
 import { expireCarriedDeviceRequest } from '../auth/device.js';
+import { endPendingExchanges } from './pending-exchanges.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID } from '../constants.js';
 import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/restored-authority.js';
 import { commit, commitNamed, refused, refusedByStore, type BindValue, type Bound } from '../db/index.js';
@@ -611,6 +612,7 @@ async function prepareRestore(db: RelationalStore, opts: RestoreOptions, scope: 
     byTable.set(parsed.t, rows);
   }
   const artifactRows = new Map([...byTable].map(([table, rows]) => [table, rows.length]));
+  endPendingExchanges(byTable, header.schemaVersion, restoredAt);
   const foreign = header.deploymentId !== live;
   if (foreign) revokeForeignAuthority(byTable, restoredAt);
 
