@@ -341,7 +341,7 @@ export async function* turnOver(
 function runServerOf(spec: RunSpec): RunServer {
   const config = JSON.parse(readFileSync(spec.mcpConfigPath, 'utf8')) as { mcpServers: Record<string, RunServer> };
   const { url, headers } = config.mcpServers[MCP_SERVER_NAME]!;
-  return { url, headers };
+  return { url, headers, mycoHome: spec.mycoHome };
 }
 
 /** The run's server, as a session names it to the agent. */

@@ -172,7 +172,7 @@ export async function openDeploymentRequests(source: CredentialSource, deps: Mem
     const read = readDeploymentMembershipResult(serverUrl, home);
     return read.status === 'present' && read.membership.refreshTerminal === true;
   }, allowRenewal);
-  const client = (at: { serverUrl: string; token: string }) => new ServerClient(at, deps.fetch ?? globalThis.fetch);
+  const client = (at: { serverUrl: string; token: string }) => new ServerClient(at, deps.fetch ?? globalThis.fetch, { mycoHome: home ?? homeOf(deps) });
   return { ok: true, value: {
     serverUrl: serverUrl.replace(/\/+$/, ''),
     get: (path) => credential.run((at) => requestRoute(client(at), budget, 'GET', path)),
@@ -229,8 +229,9 @@ export async function openDeployment(source: CredentialSource, deps: MemberVerbD
   const budget = budgetOf(deps);
   const credential = renewedCredential(record, source, () => credentialFor(source, deps), () => renew(deps, true), () => renewalEnded(deps), deps.renew !== false);
 
-  const transport = (at: CredentialRecord) => deploymentTransport(upstreamOf(at, source), {}, deps.fetch);
-  const client = (at: CredentialRecord) => new ServerClient({ serverUrl: at.serverUrl, token: at.token, projectId: at.projectId }, fetchImpl);
+  const mycoHome = homeOf(deps);
+  const transport = (at: CredentialRecord) => deploymentTransport(upstreamOf(at, source, mycoHome), {}, deps.fetch);
+  const client = (at: CredentialRecord) => new ServerClient({ serverUrl: at.serverUrl, token: at.token, projectId: at.projectId }, fetchImpl, { mycoHome });
   return {
     serverUrl: record.serverUrl.replace(/\/+$/, ''),
     projectId: record.projectId,

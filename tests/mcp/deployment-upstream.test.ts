@@ -12,8 +12,9 @@ describe('deployment upstream', () => {
   const token = 'A'.repeat(43);
 
   it('resolves the env triplet to the Deployment\'s /mcp and /health with the member headers', () => {
-    const upstream = resolveDeploymentUpstream('env', { env: { [ENV_SERVER_URL]: 'https://srv.example/', [ENV_MEMBER_TOKEN]: token, [ENV_PROJECT]: 'proj_1' } });
+    const upstream = resolveDeploymentUpstream('env', { mycoHome: 'selected', env: { [ENV_SERVER_URL]: 'https://srv.example/', [ENV_MEMBER_TOKEN]: token, [ENV_PROJECT]: 'proj_1' } });
     expect(upstream).toEqual({
+      mycoHome: 'selected',
       mcpUrl: new URL('https://srv.example/mcp'),
       healthUrl: new URL('https://srv.example/health'),
       headers: { authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(MEMBER_PROTOCOL), [PROJECT_HEADER]: 'proj_1' },

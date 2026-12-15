@@ -6,11 +6,12 @@
  * run's credential lists exactly the tools the run is allowed, so a driver that
  * has to recognise the run's tools by name compares against this list.
  */
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { maskedTransport } from '../../mcp/masked-transport.js';
 import { withMcpClient } from '../../mcp/client-call.js';
 
 /** Where the run's server is, and the headers that carry the run's credential. */
 export interface RunServer {
+  mycoHome?: string;
   url: string;
   headers: Record<string, string>;
 }
@@ -24,7 +25,7 @@ export type RunTools = { ok: true; names: ReadonlySet<string> } | { ok: false; r
  * failure then.
  */
 export async function listRunTools(server: RunServer, signal: AbortSignal): Promise<RunTools> {
-  const transport = new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers } });
+  const transport = maskedTransport(new URL(server.url), server.headers, server.mycoHome);
   const listed = await withMcpClient(transport, async (client, options) => new Set((await client.listTools(undefined, options)).tools.map((tool) => tool.name)), { signal });
   return listed.ok ? { ok: true, names: listed.value } : { ok: false, reason: `${listed.error.code}: ${listed.error.message}` };
 }

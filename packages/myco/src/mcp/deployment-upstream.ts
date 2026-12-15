@@ -12,7 +12,9 @@ import { memberServerDialUrl } from '@myco/member/server-url.js';
  * the one writer of the registry entry, and a bridge that meets a stale token
  * re-reads the entry the next time it rebuilds its upstream.
  */
-import { StreamableHTTPClientTransport, type FetchLike } from '@modelcontextprotocol/client';
+import { memberHomeFor } from '../member/home-for-folder.js';
+import { maskedTransport } from './masked-transport.js';
+import type { StreamableHTTPClientTransport, FetchLike } from '@modelcontextprotocol/client';
 import { deploymentScopedHeaders, memberHeaders, type CredentialSource } from '../member/constants.js';
 import { deploymentUrl } from '../member/registry.js';
 import { soleDeploymentMembership } from '../member/token-pairing.js';
@@ -28,6 +30,7 @@ export function deploymentHeaders(record: Pick<CredentialRecord, 'token' | 'proj
 }
 
 export interface DeploymentUpstream {
+  mycoHome: string;
   mcpUrl: URL;
   healthUrl: URL;
   headers: Record<string, string>;
@@ -42,26 +45,27 @@ export function resolveDeploymentUpstream(
   source: CredentialSource,
   opts: CredentialOptions = {},
 ): DeploymentUpstream | null {
-  const record = resolveCredential(source, opts);
-  return record === null ? null : upstreamOf(record, source);
+  const mycoHome = opts.mycoHome ?? memberHomeFor(opts.cwd ?? process.cwd(), opts.env).home;
+  const record = resolveCredential(source, { ...opts, mycoHome });
+  return record === null ? null : upstreamOf(record, source, mycoHome);
 }
 
 /** The Deployment upstream a resolved credential record names. */
-export function upstreamOf(record: CredentialRecord, source: CredentialSource): DeploymentUpstream {
-  return upstreamWithHeaders(record.serverUrl, deploymentHeaders(record), source, record.projectId);
+export function upstreamOf(record: CredentialRecord, source: CredentialSource, mycoHome: string): DeploymentUpstream {
+  return upstreamWithHeaders(record.serverUrl, deploymentHeaders(record), source, mycoHome, record.projectId);
 }
 
 /** A context-free client can reach only the sole readable Deployment, carrying no Project header. */
 export function soleDeploymentUpstream(mycoHome: string): DeploymentUpstream | null {
   const membership = soleDeploymentMembership(mycoHome);
   if (membership === null) return null;
-  return upstreamWithHeaders(membership.serverUrl, deploymentScopedHeaders(membership), 'registry');
+  return upstreamWithHeaders(membership.serverUrl, deploymentScopedHeaders(membership), 'registry', mycoHome);
 }
 
-function upstreamWithHeaders(serverUrl: string, headers: Record<string, string>, source: CredentialSource, projectId?: string): DeploymentUpstream {
+function upstreamWithHeaders(serverUrl: string, headers: Record<string, string>, source: CredentialSource, mycoHome: string, projectId?: string): DeploymentUpstream {
   const base = deploymentUrl(serverUrl);
   return {
-    serverUrl: base, projectId, source, headers,
+    serverUrl: base, projectId, source, headers, mycoHome,
     mcpUrl: new URL(memberServerDialUrl(`${base}${MCP_PATH}`)),
     healthUrl: new URL(memberServerDialUrl(`${base}${HEALTH_PATH}`)),
   };
@@ -73,10 +77,7 @@ export function deploymentTransport(
   extraHeaders: Record<string, string> = {},
   fetchImpl?: FetchLike,
 ): StreamableHTTPClientTransport {
-  return new StreamableHTTPClientTransport(upstream.mcpUrl, {
-    requestInit: { headers: { ...upstream.headers, ...extraHeaders } },
-    ...(fetchImpl === undefined ? {} : { fetch: fetchImpl }),
-  });
+  return maskedTransport(upstream.mcpUrl, { ...upstream.headers, ...extraHeaders }, upstream.mycoHome, fetchImpl);
 }
 
 /** True when the Deployment answers its health route. */
