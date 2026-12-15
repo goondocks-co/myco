@@ -52,7 +52,7 @@ export const deviceLoginFlow: ParityScenario = {
     const before = await count();
     expect(await (await decide(device)).json() as Record<string, unknown>).toEqual({ approved: true });
     const substituted = await post(target, '/members/join', { key: device.device_code, machineId: 'substituted_machine' });
-    expect(await substituted.json()).toMatchObject({ joined: false, code: 'identity_claimed' });
+    expect(await substituted.json()).toMatchObject({ joined: false, code: 'enrollment_unknown' });
     await Bun.sleep(5000);
     const joined = await poll(device);
     expect(joined).toMatchObject({ joined: true, memberId: member.id, role: 'member', projectId: null });

@@ -61,7 +61,6 @@ describe('a stored Deployment secret', () => {
     const other = await issueMemberToken(e.db, MEMBER, issuedAt);
     const fixtures = await memberRouteFixtures(e.sqlite, issuedAt, { otherTokenId: other.tokenId, machinelessToken: machineless.token });
     const leaked: string[] = [];
-    const refused: string[] = [];
     for (const r of ROUTES.filter((x) => x.auth === 'member')) {
       const route = `${r.method} ${r.path}`;
       // One credential per route: a route that revokes or rotates the credential it was sent leaves the next route its own.
@@ -69,10 +68,10 @@ describe('a stored Deployment secret', () => {
       const fixture = fixtures[route];
       expect({ route, fixture: fixture !== undefined }).toEqual({ route, fixture: true });
       const res = await worker.fetch(fixture!.wellFormed(token), bindings);
-      if (res.status === 401) refused.push(route);
+      const requiresRunOrRunner = r.path.startsWith('/runs/') || r.path.startsWith('/worker/');
+      expect(res.status === 401, route).toBe(requiresRunOrRunner);
       if (leaks(await res.text())) leaked.push(route);
     }
-    expect(refused).toEqual([]);
     expect(leaked).toEqual([]);
     e.sqlite.close();
   });

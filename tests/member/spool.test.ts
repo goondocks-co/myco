@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { CAPTURE_SAMPLE, captureLeaks, GITHUB_PAT } from '../helpers/secret-corpus.ts';
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 import { blobKeyOf, BOUNDS } from '@myco/member/envelope.js';
@@ -164,14 +165,15 @@ describe('member spool', () => {
   it('delivers an older unmasked record and its staged text under the masked digest', async () => {
     const rig = await memberRig(), wire = recordingFetch(rig.fetch);
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const id = 'sess-older', text = ' '.repeat(300_000) + rig.token;
-    const event = promptEvent(ctxFor(spool, id), { promptId: mintId(), text, threadLabel: rig.token });
+    const bare = MYCO_TOKENS.member.digestInput(rig.token);
+    const id = 'sess-older', text = ' '.repeat(300_000) + bare;
+    const event = promptEvent(ctxFor(spool, id), { promptId: mintId(), text, threadLabel: bare });
     spool.append(id, event);
     expect(event.blobSource!.sha256).toBe(blobKeyOf(Buffer.from(text)));
-    expect(spool.readRecords(id)[0]?.payload.threadLabel).toBe(rig.token);
+    expect(spool.readRecords(id)[0]?.payload.threadLabel).toBe(bare);
     expect((await spool.drainSession(id, clientFor(rig, wire.fetch), unboundedBudget())).acked).toBe(1);
     const [blob, post] = wire.requests;
-    const mask = '*'.repeat(rig.token.length), key = blobKeyOf(Buffer.from(text.replace(rig.token, mask)));
+    const mask = '*'.repeat(bare.length), key = blobKeyOf(Buffer.from(text.replace(bare, mask)));
     expect(blob!.path).toBe('/blobs/' + key);
     expect(blob!.body).toEndWith(mask);
     expect(JSON.parse(post!.body!).payload).toMatchObject({ blob: key, threadLabel: mask });

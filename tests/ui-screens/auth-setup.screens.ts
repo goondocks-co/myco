@@ -1,20 +1,22 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { baseUrl, setAppearance } from './checks';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 
+const ownerLink = `/link#${MYCO_TOKENS.link.format('x'.repeat(43))}`;
 const scenarios = [
   { name: 'device-unclaimed', url: '/device?code=BCDF-2345', state: 'unclaimed', words: 'myco setup' },
   { name: 'device-unlinked', url: '/device', state: 'unlinked', words: 'Ask an owner or admin' },
-  { name: 'owner-link-expired', url: '/link#xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', state: 'unclaimed', words: 'This owner link has expired' },
+  { name: 'owner-link-expired', url: ownerLink, state: 'unclaimed', words: 'This owner link has expired' },
   { name: 'owner-link-missing', url: '/link', state: 'unclaimed', words: 'myco setup' },
   { name: 'member-link-missing', url: '/link', state: 'unlinked', words: 'Ask an admin of this server' },
   { name: 'not-a-member', url: '/projects', state: 'unlinked', words: 'Ask an owner or admin' },
   { name: 'owner-unclaimed', url: '/projects', state: 'unclaimed', words: 'myco setup' },
   { name: 'signed-out', url: '/projects', state: 'signed-out', words: 'Sign in with GitHub' },
   { name: 'sign-in-unconfigured', url: '/projects', state: 'unconfigured', words: 'myco setup' },
-  { name: 'link-unconfigured', url: '/link#xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', state: 'unconfigured', words: 'myco setup' },
+  { name: 'link-unconfigured', url: ownerLink, state: 'unconfigured', words: 'myco setup' },
   { name: 'projects-empty', url: '/projects', state: 'active', words: 'Get started' },
   { name: 'device-prefill', url: '/device?code=BCDF-2345', state: 'active', words: 'Approve this machine' },
 ] as const;

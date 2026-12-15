@@ -92,7 +92,7 @@ describe('member token rotation', () => {
     writeDeploymentMembership({ ...base, serverUrl: 'https://damaged.invalid', token: 'invalid' }, { mycoHome });
     const prior = process.exitCode;
     try { await update(); expect(process.exitCode).toBe(2); }
-    finally { process.exitCode = prior; }
+    finally { process.exitCode = prior ?? 0; }
     expect(readDeploymentMembership(SERVER_URL, mycoHome)).toMatchObject({
       token: rig.token, tokenId: rig.tokenId, refreshTerminal: false, expiresAt: rig.expiresAt,
     });
