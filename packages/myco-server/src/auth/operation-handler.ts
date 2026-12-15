@@ -90,26 +90,27 @@ export function operationHandler<const D extends MemberDeclaration, K extends Me
   });
 }
 
-export function sessionFields(operation: SessionOperation, query: URLSearchParams, body: Record<string, unknown>): OperationFields | Response {
+export function sessionFields(operation: SessionOperation, searchParams: URLSearchParams, body: Record<string, unknown>): OperationFields | Response {
   const data: OperationFields = {};
+  const decode: Record<Field, () => Response | void> = {
+    cursor() { data.cursor = searchParams.get('cursor') ?? undefined; },
+    limit() {
+      const raw = searchParams.get('limit');
+      if (raw !== null && !/^[0-9]+$/.test(raw)) return badRequest('limit must be a positive integer');
+      if (raw !== null) data.limit = Number(raw);
+    },
+    status() {
+      if (body.status !== undefined && typeof body.status !== 'string') return badRequest('status must be a string');
+      data.status = body.status;
+    },
+    revision() {
+      if (body.revision !== undefined && typeof body.revision !== 'number') return badRequest('revision must be a number');
+      data.revision = body.revision;
+    },
+  };
   for (const key of operation.keys) {
-    switch (key) {
-      case 'cursor': data.cursor = query.get(key) ?? undefined; break;
-      case 'limit': {
-        const raw = query.get(key);
-        if (raw !== null && !/^[0-9]+$/.test(raw)) return badRequest('limit must be a positive integer');
-        if (raw !== null) data.limit = Number(raw);
-        break;
-      }
-      case 'status':
-        if (body.status !== undefined && typeof body.status !== 'string') return badRequest('status must be a string');
-        data.status = body.status;
-        break;
-      case 'revision':
-        if (body.revision !== undefined && typeof body.revision !== 'number') return badRequest('revision must be a number');
-        data.revision = body.revision;
-        break;
-    }
+    const refusal = decode[key]();
+    if (refusal) return refusal;
   }
   return data;
 }
