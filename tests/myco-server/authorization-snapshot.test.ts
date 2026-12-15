@@ -78,7 +78,7 @@ describe('the request authorization snapshot', () => {
 
   it('decides an HTTP request and returns the live subject it was decided on', async () => {
     const { db, serverEnv } = await people();
-    const policy = httpPolicy('member', 'owner', 'member');
+    const policy = httpPolicy({ kind: 'server' }, 'member', 'owner', 'member');
     const owner = await httpAuthorizationDecision(serverEnv, policy, { memberId: 'mem_owner' }, { params: { memberId: 'mem_lin' } });
     expect(owner).toMatchObject({ allowed: true, subject: { role: 'owner', live: true }, resource: { ownerMemberId: 'mem_lin' } });
     const member = await httpAuthorizationDecision(serverEnv, policy, { memberId: 'mem_lin' }, { params: { memberId: 'mem_ada' } });

@@ -27,7 +27,7 @@ import type { AuthorizationDeclaration, Action, ResourceKind, SubjectKind } from
 export type ToolHandler = (input: ToolInput, ctx: ToolContext) => Promise<unknown>;
 type PolicyAction = AuthorizationDeclaration['action'];
 type WriteAction = Exclude<PolicyAction, 'read'>;
-type Policy<A extends PolicyAction> = AuthorizationDeclaration & { action: A };
+type Policy<A extends PolicyAction> = AuthorizationDeclaration & { transport: 'mcp'; action: A };
 export type RegistryEntry =
   | { handler: ToolHandler; authorization: Policy<'read'>; textFields?: readonly string[] }
   | { handler: ToolHandler; authorization: Policy<WriteAction>; textFields: readonly string[] }
@@ -41,15 +41,15 @@ interface ToolEntry {
 
 export { NO_OP };
 
-export function toolPolicy<A extends PolicyAction>(resource: ResourceKind, action: A, subjects: readonly SubjectKind[] = ['member', 'grant', 'run']): Policy<A> {
-  return { subjects, transport: 'mcp', resource, resolver: resource === 'run' ? 'run' : resource === 'protocol' ? 'protocol' : 'project', action };
+export function toolPolicy<A extends PolicyAction>(source: AuthorizationDeclaration['source'], resource: ResourceKind, action: A, subjects: readonly SubjectKind[] = ['member', 'grant', 'run']): Policy<A> {
+  return { source, subjects, transport: 'mcp', resource, resolver: resource === 'run' ? 'run' : resource === 'protocol' ? 'protocol' : 'project', action };
 }
 
 const served = (handler: ToolHandler, resource: ResourceKind, action: 'read' = 'read', subjects?: readonly SubjectKind[]): RegistryEntry =>
-  ({ handler, authorization: toolPolicy(resource, action, subjects) });
+  ({ handler, authorization: toolPolicy({ kind: 'argumentThenHeader' }, resource, action, subjects) });
 
 const write = (handler: ToolHandler, resource: ResourceKind, action: WriteAction, textFields: readonly string[], subjects?: readonly SubjectKind[]): RegistryEntry =>
-  ({ handler, authorization: toolPolicy(resource, action, subjects), textFields });
+  ({ handler, authorization: toolPolicy({ kind: 'argumentThenHeader' }, resource, action, subjects), textFields });
 
 const planSaveAction: AuthorizationDeclaration['action'] = {
   actions: ['status', 'capture'],
@@ -57,7 +57,7 @@ const planSaveAction: AuthorizationDeclaration['action'] = {
 };
 /** The catalogue's unserved ops for one tool, as registry entries; the issue it names rides the answer. */
 const notServed = (tool: ServedTool): Record<string, RegistryEntry> =>
-  Object.fromEntries(Object.entries(UNSERVED_OPS[tool] ?? {}).map(([op, by]) => [op, { notServed: by, authorization: toolPolicy('protocol', 'never', ['member']) }]));
+  Object.fromEntries(Object.entries(UNSERVED_OPS[tool] ?? {}).map(([op, by]) => [op, { notServed: by, authorization: toolPolicy({ kind: 'none' }, 'protocol', 'never', ['member']) }]));
 
 export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
   myco_search: { defaultOp: null, ops: { [NO_OP]: served(searchToolOperation, 'processed') } },
@@ -67,9 +67,9 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       instructions: served(handleCortexInstructions, 'processed', 'read', ['member', 'grant']),
       canopy_map: served(handleCortexCanopyMap, 'processed', 'read', ['member']),
       prompt_preview: served(handleCortexPromptPreview, 'processed', 'read', ['member']),
-      projects_activity: { handler: handleCortexProjectsActivity, authorization: { ...toolPolicy('directory', 'read', ['member']), resolver: 'deployment' } },
-      storage: { handler: storageToolOperation, textFields: [], authorization: { ...toolPolicy('settings', 'admin.read', ['member']), resolver: 'deployment' } },
-      decision_models: { handler: decisionStateTool, textFields: [], authorization: { ...toolPolicy('settings', 'admin.read', ['member']), resolver: 'deployment' } },
+      projects_activity: { handler: handleCortexProjectsActivity, authorization: { ...toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), resolver: 'deployment' } },
+      storage: { handler: storageToolOperation, textFields: [], authorization: { ...toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), resolver: 'deployment' } },
+      decision_models: { handler: decisionStateTool, textFields: [], authorization: { ...toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), resolver: 'deployment' } },
       ...notServed('myco_cortex'),
     },
   },

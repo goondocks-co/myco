@@ -89,7 +89,7 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
 describe('Deployment authorization policy', () => {
   it('admits only members to source-specific legacy completion reads', () => {
     const route = ROUTES.find(route => route.path === '/import/legacy-history');
-    expect(route?.authorization).toEqual({ resource: 'processed', action: 'read', resolver: 'project', subjects: ['member'], transport: 'http' });
+    expect(route?.authorization).toMatchObject({ resource: 'processed', action: 'read', resolver: 'project', subjects: ['member'], transport: 'http' });
     expect(route).toMatchObject({ auth: 'member', capture: false, createProject: false });
     for (const [actor, subject] of Object.entries(SUBJECTS)) {
       expect({ actor, allowed: authorizeDeclaration(subject, route?.authorization, {}, resource('processed')) }).toEqual({ actor, allowed: ['owner', 'admin', 'member'].includes(actor) });
@@ -105,7 +105,7 @@ describe('Deployment authorization policy', () => {
     ] as const;
     for (const [path, kind, action, resolver, subjects] of rows) {
       const declaration = ROUTES.find(route => route.method === 'POST' && route.path === path)?.authorization;
-      expect(declaration).toEqual({ resource: kind, action, resolver, subjects: [...subjects], transport: 'http' });
+      expect(declaration).toMatchObject({ resource: kind, action, resolver, subjects: [...subjects], transport: 'http' });
       for (const [actor, subject] of Object.entries(SUBJECTS)) {
         const resolved = { ...resource(kind), grantedRole: subject.role ?? 'member' };
         const expected = path.startsWith('/auth/') ? actor === 'enrollment' : ['owner', 'admin', 'member'].includes(actor);
@@ -140,7 +140,7 @@ describe('Deployment authorization policy', () => {
     ];
     for (const [method, path, kind, action, resolver, subjects, admitted] of rows) {
       const declaration = ROUTES.find(route => route.method === method && route.path === path)?.authorization;
-      expect({ path, declaration }).toEqual({ path, declaration: { resource: kind, action, resolver, subjects: [...subjects], transport: 'http' } });
+      expect({ path, declaration }).toMatchObject({ path, declaration: { resource: kind, action, resolver, subjects: [...subjects], transport: 'http' } });
       for (const [actor, subject] of Object.entries(SUBJECTS)) {
         const resolved = resource(kind);
         expect({ path, actor, allowed: authorizeDeclaration(subject, declaration, {}, resolved) }).toEqual({ path, actor, allowed: admitted.includes(actor) });
@@ -324,8 +324,8 @@ describe('Deployment authorization policy', () => {
       const owner = await memberSubject(e.db, 'mem_machine_1', 'http');
       expect(admin.role).toBe('admin');
       expect(owner.role).toBe('owner');
-      const memberDeclaration: AuthorizationDeclaration = { subjects: ['member'], transport: 'http', resource: 'member', resolver: 'member', action: 'admin' };
-      const credentialDeclaration: AuthorizationDeclaration = { subjects: ['member'], transport: 'http', resource: 'credential', resolver: 'credential', action: 'edit' };
+      const memberDeclaration: AuthorizationDeclaration = { source: { kind: 'server' }, subjects: ['member'], transport: 'http', resource: 'member', resolver: 'member', action: 'admin' };
+      const credentialDeclaration: AuthorizationDeclaration = { source: { kind: 'self' }, subjects: ['member'], transport: 'http', resource: 'credential', resolver: 'credential', action: 'edit' };
       const memberInput = { params: { memberId: 'mem_machine_1' } };
       const credentialInput = { params: { id: credential.tokenId } };
       expect((await httpAuthorizationDecision(e.serverEnv, memberDeclaration, admin, memberInput)).resource).toMatchObject({ exists: true, protectedOwner: true });
@@ -345,7 +345,7 @@ describe('Deployment authorization policy', () => {
   });
 
   it('refuses unknown actions, resources, subjects and undeclared or incompatible declarations', () => {
-    const valid: AuthorizationDeclaration = { subjects: ['member'], transport: 'http', resource: 'processed', resolver: 'project', action: 'read' };
+    const valid: AuthorizationDeclaration = { source: { kind: 'path' }, subjects: ['member'], transport: 'http', resource: 'processed', resolver: 'project', action: 'read' };
     expect(authorizeDeclaration(SUBJECTS.member, valid, {}, resource('processed'))).toBe(true);
     expect(authorizeDeclaration(SUBJECTS.member, undefined, {}, resource('processed'))).toBe(false);
     expect(authorizeDeclaration(SUBJECTS.member, { ...valid, transport: 'mcp' }, {}, resource('processed'))).toBe(false);
@@ -362,7 +362,7 @@ describe('Deployment authorization policy', () => {
   });
 
   it('finite dynamic action declarations refuse unresolved and undeclared resolutions', () => {
-    const declaration: AuthorizationDeclaration = { subjects: ['member'], transport: 'http', resource: 'plan', resolver: 'project', action: { actions: ['read', 'edit'], resolve: (input) => input.op === 'get' ? 'read' : input.op === 'save' ? 'edit' : input.op === 'escalate' ? 'admin' : null } };
+    const declaration: AuthorizationDeclaration = { source: { kind: 'path' }, subjects: ['member'], transport: 'http', resource: 'plan', resolver: 'project', action: { actions: ['read', 'edit'], resolve: (input) => input.op === 'get' ? 'read' : input.op === 'save' ? 'edit' : input.op === 'escalate' ? 'admin' : null } };
     expect(declaredAction(declaration, { op: 'get' })).toBe('read');
     expect(declaredAction(declaration, { op: 'save' })).toBe('edit');
     expect(declaredAction(declaration, { op: 'unknown' })).toBeNull();

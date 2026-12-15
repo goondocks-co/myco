@@ -2,31 +2,33 @@ import type { ServerEnv } from '../core/adapters.js';
 import { RawResourceReader } from '../core/raw-resources.js';
 import { parseJsonObject } from '../api/scope.js';
 import { MEMBER_ID } from '../constants.js';
-import { authorize, authorizeDeclaration, credentialResourceOf, declaredAction, enrollmentResourceOf, machineResourcesOf, memberSubjectOf, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject } from './authorization.js';
+import { authorize, authorizeDeclaration, credentialResourceOf, declaredAction, enrollmentResourceOf, machineResourcesOf, memberSubjectOf, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject, type Action, type RESOURCE_ACTIONS, type RESOURCE_RESOLVERS } from './authorization.js';
 import { readAuthorization, type AuthorizationQuery, type AuthorizationSnapshot } from '../db/auth/authorization.js';
 
-export function httpPolicy(resource: AuthorizationDeclaration['resource'], action: AuthorizationDeclaration['action'], resolver: AuthorizationDeclaration['resolver'], subjects: AuthorizationDeclaration['subjects'] = ['member']): AuthorizationDeclaration {
-  return { resource, action, resolver, subjects, transport: 'http' };
+export function httpPolicy<const S extends Exclude<AuthorizationDeclaration['source'], { kind: 'argumentThenHeader' }>, R extends AuthorizationDeclaration['resource']>(
+  source: S, resource: R, action: typeof RESOURCE_ACTIONS[NoInfer<R>][number] | (Exclude<AuthorizationDeclaration['action'], Action> & { actions: readonly (typeof RESOURCE_ACTIONS[NoInfer<R>][number])[] }),
+  resolver: typeof RESOURCE_RESOLVERS[NoInfer<R>][number], subjects: AuthorizationDeclaration['subjects'] = ['member']) {
+  return { source, resource, action, resolver, subjects, transport: 'http' as const };
 }
 
-export const RUN_CANCEL_POLICY = httpPolicy('run', 'cancel', 'run');
+export const RUN_CANCEL_POLICY = httpPolicy({ kind: 'path' }, 'run', 'cancel', 'run');
 
-export const invitationAction: AuthorizationDeclaration['action'] = {
+export const invitationAction = {
   actions: ['admin', 'owner'],
   resolve: (input, resource) => {
     if (input.role !== undefined && input.role !== 'member' && input.role !== 'admin') return null;
     if (resource?.grantedRole === 'admin' || resource?.grantedRole === 'owner' || input.role === 'admin') return 'owner';
     return input.memberId !== undefined && resource === undefined ? null : 'admin';
   },
-};
+} satisfies AuthorizationDeclaration['action'];
 
-export const memberRevocationAction: AuthorizationDeclaration['action'] = {
+export const memberRevocationAction = {
   actions: ['admin', 'owner'], resolve: (_input, resource) => resource === undefined ? null : resource.grantedRole === 'admin' || resource.grantedRole === 'owner' ? 'owner' : 'admin',
-};
+} satisfies AuthorizationDeclaration['action'];
 
-export const runDispatchAction: AuthorizationDeclaration['action'] = {
+export const runDispatchAction = {
   actions: ['dispatch', 'admin'], resolve: input => input.fresh === true ? 'admin' : 'dispatch',
-};
+} satisfies AuthorizationDeclaration['action'];
 
 /** A member's identity, read with the resource in one snapshot; a subject that is not a member arrives resolved. */
 export type HttpPrincipal = AuthorizationSubject | { memberId: string };

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript-v6';
-import { ACTIONS, RESOURCE_ACTIONS, RESOURCE_KINDS, RESOURCE_RESOLVERS, SUBJECT_KINDS, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
+import { ACTIONS, supportsAction, RESOURCE_KINDS, RESOURCE_RESOLVERS, SUBJECT_KINDS, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
 import { ROUTES, RETIRED_ROUTES } from '@myco-server-worker/routes.js';
 import { NO_OP, TOOL_REGISTRY, type RegistryEntry } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
@@ -162,7 +162,7 @@ function validDeclaration(where: string, declaration: AuthorizationDeclaration |
   expect(actions.length).toBeGreaterThan(0);
   expect(new Set(actions).size).toBe(actions.length);
   for (const action of actions) {
-    expect({ where, action, known: ACTIONS.includes(action), valid: RESOURCE_ACTIONS[declaration.resource].includes(action) })
+    expect({ where, action, known: ACTIONS.includes(action), valid: supportsAction(declaration.resource, action) })
       .toEqual({ where, action, known: true, valid: true });
   }
   if (typeof declaration.action !== 'string') expect(typeof declaration.action.resolve).toBe('function');

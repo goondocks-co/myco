@@ -45,24 +45,38 @@ export interface AuthorizationResource {
   targetRevoked?: boolean;
 }
 
+export type AuthorizationSource =
+  | { kind: 'path' } | { kind: 'query' } | { kind: 'own' } | { kind: 'none' }
+  | { kind: 'body'; operation: 'dispatch' | 'enrollment' | 'lookup' }
+  | { kind: 'oneOrServer'; selector: 'attention' | 'reread' | 'setting' }
+  | { kind: 'set'; selector: 'namedOrMine' | 'mine' }
+  | { kind: 'header'; operation: 'existing' | 'register' }
+  | { kind: 'argumentThenHeader' }
+  | { kind: 'place'; intent: 'machineResolve' | 'joinCreate' | 'dashboardCreate' | 'connect' }
+  | { kind: 'self'; target?: 'bootstrapHeader' }
+  | { kind: 'server'; selector?: 'forbidProject' | 'requireTenancy' }
+  | { kind: 'heldRun' } | { kind: 'runnerClaim' }
+  | { kind: 'lease'; evidence: 'current' | 'observedAttempt' };
+
 export interface AuthorizationDeclaration {
+  readonly source: AuthorizationSource;
   subjects: readonly SubjectKind[];
   transport: Transport;
   resource: ResourceKind;
   resolver: 'deployment' | 'project' | 'machine' | 'credential' | 'member' | 'run' | 'raw' | 'protocol' | 'enrollment' | 'self-enrollment' | 'runner';
-  action: Action | { actions: readonly Action[]; resolve(input: Record<string, unknown>, resource?: AuthorizationResource): Action | null };
+  action: Action | { actions: readonly [Action, ...Action[]]; resolve(input: Record<string, unknown>, resource?: AuthorizationResource): Action | null };
 }
 
-export const RESOURCE_RESOLVERS: Readonly<Record<ResourceKind, readonly AuthorizationDeclaration['resolver'][]>> = {
+export const RESOURCE_RESOLVERS = {
   telemetry: ['deployment'], protocol: ['protocol'], settings: ['deployment', 'project'], secret: ['deployment', 'project'],
   directory: ['deployment'], member: ['member', 'deployment'], credential: ['credential', 'deployment', 'machine'],
   machine: ['machine', 'deployment'], 'machine-settings': ['machine'], project: ['project', 'deployment'],
   processed: ['project', 'deployment'], plan: ['project', 'deployment'], spore: ['project', 'deployment'],
   raw: ['raw', 'project', 'deployment'], 'raw-index': ['raw'], run: ['run', 'project', 'deployment'], grant: ['project'], enrollment: ['deployment', 'enrollment', 'self-enrollment'], backup: ['deployment'],
   queue: ['deployment'], runner: ['runner', 'deployment'],
-};
+} as const satisfies Record<ResourceKind, readonly AuthorizationDeclaration['resolver'][]>;
 
-export const RESOURCE_ACTIONS: Readonly<Record<ResourceKind, readonly Action[]>> = {
+export const RESOURCE_ACTIONS = {
   telemetry: ['append'], protocol: ['protocol', 'never'], settings: ['read', 'admin', 'admin.read'], secret: ['admin'],
   directory: ['read'], member: ['read', 'admin', 'owner', 'bootstrap'], credential: ['read', 'edit', 'admin'],
   machine: ['read', 'edit', 'capture'], 'machine-settings': ['claimant.read', 'claimant.edit', 'capture'],
@@ -70,12 +84,17 @@ export const RESOURCE_ACTIONS: Readonly<Record<ResourceKind, readonly Action[]>>
   plan: ['read', 'edit', 'status', 'capture'], spore: ['read', 'edit'], raw: ['read', 'enumerate', 'append', 'owner'], 'raw-index': ['enumerate'],
   run: ['read', 'dispatch', 'admin', 'cancel', 'execute'], grant: ['admin'], enrollment: ['protocol', 'admin', 'owner', 'enroll.self'], backup: ['admin'],
   queue: ['claim', 'lease'], runner: ['read', 'edit', 'admin'],
-};
+} as const satisfies Record<ResourceKind, readonly Action[]>;
+
+export function supportsAction(kind: ResourceKind, action: Action): boolean {
+  const actions: readonly Action[] | undefined = RESOURCE_ACTIONS[kind];
+  return actions?.includes(action) === true;
+}
 
 /** The policy receives only identities and resource evidence resolved by the serving store. */
 export function authorize(subject: AuthorizationSubject, action: Action, resource: AuthorizationResource): boolean {
   if (subject.live !== true || resource.exists !== true || !subject.deploymentId || subject.deploymentId !== resource.deploymentId) return false;
-  if (!SUBJECT_KINDS.includes(subject.kind) || !RESOURCE_ACTIONS[resource.kind]?.includes(action)) return false;
+  if (!SUBJECT_KINDS.includes(subject.kind) || !supportsAction(resource.kind, action)) return false;
   if (subject.transport !== 'http' && subject.transport !== 'mcp') return false;
   if (action === 'never') return false;
   if (subject.kind === 'telemetry') return subject.transport === 'http' && resource.kind === 'telemetry' && action === 'append';
@@ -140,7 +159,7 @@ export function declaredAction(declaration: AuthorizationDeclaration, input: Rec
 
 export function authorizeDeclaration(subject: AuthorizationSubject, declaration: AuthorizationDeclaration | undefined, input: Record<string, unknown>, resource: AuthorizationResource): boolean {
   if (declaration === undefined || declaration.transport !== subject.transport || !declaration.subjects.includes(subject.kind)
-    || declaration.resource !== resource.kind || !RESOURCE_RESOLVERS[declaration.resource]?.includes(declaration.resolver)) return false;
+    || declaration.resource !== resource.kind || !(RESOURCE_RESOLVERS[declaration.resource] as readonly AuthorizationDeclaration['resolver'][])?.includes(declaration.resolver)) return false;
   const action = declaredAction(declaration, input, resource);
   return action !== null && authorize(subject, action, resource);
 }
