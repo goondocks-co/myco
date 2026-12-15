@@ -33,6 +33,7 @@ export const runDispatchAction = {
 
 export const dashboardPolicies = {
   runners: httpPolicy({ kind: 'server' }, 'runner', 'admin', 'runner'),
+  telemetryKey: httpPolicy({ kind: 'path', parameter: 'keyId' }, 'settings', 'admin', 'deployment'),
   settings: httpPolicy({ kind: 'server' }, 'settings', 'admin', 'deployment'),
   keys: httpPolicy({ kind: 'server' }, 'secret', 'admin', 'deployment'),
   people: httpPolicy({ kind: 'server' }, 'member', 'admin', 'member'),

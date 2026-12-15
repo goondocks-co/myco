@@ -127,8 +127,9 @@ describe('pipeline (via the deployed entry)', () => {
   it('rate-limits anonymous failures by source and never refuses an authenticated member by source', async () => {
     const token = mintMemberToken();
     const env = await envFor(token, { sourceLimit: 2 });
-    expect((await worker.fetch(post(), env)).status).toBe(401);
-    expect((await worker.fetch(post(mintMemberToken()), env)).status).toBe(401);
+    const random = MYCO_TOKENS.member.digestInput(token);
+    expect((await worker.fetch(post(random), env)).status).toBe(401);
+    expect((await worker.fetch(post(MYCO_TOKENS.run.format(random)), env)).status).toBe(401);
     const exhausted = await worker.fetch(post(mintMemberToken()), env);
     expect(exhausted.status).toBe(429);
     expect(exhausted.headers.get('retry-after')).toBeTruthy();

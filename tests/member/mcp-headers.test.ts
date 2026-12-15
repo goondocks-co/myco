@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * `myco member mcp-headers --credential registry|env --server <url>` prints the
  * member headers a remote MCP entry's headers helper asks for (Codex
@@ -17,8 +18,8 @@ import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { tempMycoHome } from './helpers/server.js';
 
-const TOKEN = 'A'.repeat(43);
-const ROTATED = 'B'.repeat(43);
+const TOKEN = MYCO_TOKENS.member.format('A'.repeat(43));
+const ROTATED = MYCO_TOKENS.member.format('B'.repeat(43));
 let mycoHome: string;
 let root: string;
 beforeEach(() => {

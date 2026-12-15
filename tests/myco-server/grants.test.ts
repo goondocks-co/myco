@@ -1,3 +1,4 @@
+import { KEY_DAYS } from '@goondocks/myco-shared/key-lifetime';
 /**
  * External Agent grants: a Project's own credential class. Minted, rotated and
  * revoked by any member with attribution; the row names the Project and
@@ -9,7 +10,7 @@ import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import {
   authenticateGrant, expireGrants, GRANT_AGENT_FALLBACK_NAME, GRANT_AGENT_SOURCE, GRANT_EXPIRY_ACTOR,
-  GRANT_KEY_PATTERN, GRANT_TOUCH_INTERVAL_MS, GRANT_TTL_DAYS_DEFAULT, GRANT_TTL_DAYS_MAX,
+  GRANT_KEY_PATTERN, GRANT_TOUCH_INTERVAL_MS,
   issueExternalGrant, rotateExternalGrant, touchGrant,
 } from '@myco-server-worker/auth/grants.js';
 import { ensureGrantAgent } from '@myco-server-worker/db/identity/grants.js';
@@ -59,7 +60,7 @@ describe('external grants', () => {
     const defaulted = await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/grants', {}), env);
     const { id, expiresAt } = await defaulted.json() as { id: string; expiresAt: number };
     const created = (e.sqlite.query(`SELECT created_at FROM external_grants WHERE id = ?`).get(id) as { created_at: number }).created_at;
-    expect(expiresAt - created).toBe(GRANT_TTL_DAYS_DEFAULT * DAY_MS);
+    expect(expiresAt - created).toBe(KEY_DAYS.default * DAY_MS);
 
     const named = await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/grants', { expires_in_days: 7 }), env);
     const week = await named.json() as { id: string; expiresAt: number };
@@ -67,7 +68,7 @@ describe('external grants', () => {
     expect(week.expiresAt - weekCreated).toBe(7 * DAY_MS);
 
     const before = e.sqlite.query(`SELECT COUNT(*) AS c FROM external_grants`).get();
-    for (const bad of [0, -1, GRANT_TTL_DAYS_MAX + 1, 1.5, '30', null]) {
+    for (const bad of [0, -1, KEY_DAYS.max + 1, 1.5, '30', null]) {
       const refused = await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/grants', { expires_in_days: bad }), env);
       expect({ bad, status: refused.status }).toEqual({ bad, status: 400 });
     }

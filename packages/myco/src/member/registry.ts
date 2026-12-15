@@ -365,9 +365,11 @@ export function migrateRegistry(mycoHome: string = resolveMycoHome()): { upgrade
  */
 export function upgradeMemberTokens(mycoHome: string): void {
   withRegistryLock(() => {
-    migrateRegistryLocked(mycoHome);
+    const unavailable = new Set<string>();
+    migrateRegistryLocked(mycoHome, unavailable);
     const listed = membershipListing(mycoHome, true);
-    let failed = listed.unavailableEntries;
+    for (const file of listed.unavailableFiles) unavailable.add(file);
+    let failed = unavailable.size;
     for (const held of listed.memberships) {
       if (MYCO_TOKENS.member.pattern.test(held.token)) continue;
       if (!RANDOM_TOKEN_PATTERN.test(held.token)) {
@@ -395,7 +397,7 @@ export function membershipForUse(serverUrl: string, mycoHome: string): Deploymen
 }
 
 /** Caller holds the registry lock. */
-function migrateRegistryLocked(mycoHome: string): { upgraded: number; consolidated: number } {
+function migrateRegistryLocked(mycoHome: string, unavailable?: Set<string>): { upgraded: number; consolidated: number } {
   const dir = projectsDir(mycoHome);
   const legacy: Array<{ file: string; entry: RegistryEntry }> = [];
   for (const name of fs.readdirSync(dir).sort()) {
@@ -417,20 +419,28 @@ function migrateRegistryLocked(mycoHome: string): { upgraded: number; consolidat
   for (const entry of byDeployment.values()) {
     // Existing memberships remain authoritative while v1 bindings are split.
     const held = readDeploymentMembershipResult(entry.serverUrl, mycoHome);
-    if (held.status === 'unavailable') throw new Error('Cannot consolidate an unreadable Deployment membership');
+    if (held.status === 'unavailable') {
+      if (!unavailable) throw new Error('Cannot consolidate an unreadable Deployment membership');
+      unavailable.add(deploymentPath(entry.serverUrl, mycoHome));
+      byDeployment.delete(deploymentKeyFor(entry.serverUrl));
+      continue;
+    }
     if (held.status === 'present') continue;
     const { membership } = decompose(entry);
     writePrivateFileAtomic(deploymentPath(entry.serverUrl, mycoHome), `${JSON.stringify(membership, null, 2)}\n`);
   }
+  let upgraded = 0;
   for (const { file, entry } of legacy) {
+    if (!byDeployment.has(deploymentKeyFor(entry.serverUrl))) continue;
     const { binding } = decompose(entry);
     writePrivateFileAtomic(file, `${JSON.stringify({ ...binding, version: REGISTRY_VERSION }, null, 2)}\n`);
+    upgraded++;
   }
-  const consolidated = legacy.length - byDeployment.size;
+  const consolidated = upgraded - byDeployment.size;
   if (consolidated > 0) {
-    process.stderr.write(`myco: consolidated ${legacy.length} project credentials into ${byDeployment.size} deployment membership(s); a credential is now held once per deployment\n`);
+    process.stderr.write(`myco: consolidated ${upgraded} project credentials into ${byDeployment.size} deployment membership(s); a credential is now held once per deployment\n`);
   }
-  return { upgraded: legacy.length, consolidated };
+  return { upgraded, consolidated };
 }
 
 /** The entry for `root`, or null when absent, loose-moded, malformed, keyed on another root, or naming a Deployment this machine holds no membership for (one stderr line for the latter four). */

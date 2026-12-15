@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * L4 — the registry splits into Deployment memberships and Project Bindings, and
  * every v1 entry already on disk is upgraded in place.
@@ -12,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { canonicalRootIdentity } from '@myco/utils/git-files.js';
 import {
-  deploymentPath, deploymentsDir, listRegistryEntries, migrateRegistry, projectsDir, readDeploymentMembership,
+  deploymentPath, deploymentsDir, listRegistryEntries, migrateRegistry, upgradeMemberTokens, projectsDir, readDeploymentMembership,
   readRegistryEntry, registryEntryPath, registryKeyFor, removeRegistryEntry, writeDeploymentMembership, writeRegistryEntry, REGISTRY_VERSION, BINDING_FORMAT_VERSION, TOKEN_SCOPED_FIELDS, type RegistryEntry,
 } from '@myco/member/registry.js';
 import { ensureMemberDir } from '@myco/member/store.js';
@@ -92,6 +93,20 @@ describe('registry v1 → v2', () => {
     expect(stderrLines.join('')).toContain('consolidated 3 project credentials into 1 deployment membership');
     // All three roots still resolve, and all three now share the one credential.
     expect(listRegistryEntries(mycoHome).map((e) => e.token)).toEqual(['newest', 'newest', 'newest']);
+  });
+
+  it('upgrades independent memberships while preserving an unreadable destination and its original binding', () => {
+    const root = path.join(mycoHome, 'blocked');
+    const before = writeV1(root);
+    ensureMemberDir(deploymentsDir(mycoHome), mycoHome);
+    const file = deploymentPath('https://s.example', mycoHome);
+    fs.writeFileSync(file, 'unreadable', { mode: 0o600 });
+    const token = 'a'.repeat(43);
+    writeV1(path.join(mycoHome, 'other'), { serverUrl: 'https://other.example', token });
+    expect(() => upgradeMemberTokens(mycoHome)).toThrow('Could not upgrade 1');
+    expect(readDeploymentMembership('https://other.example', mycoHome)?.token).toBe(MYCO_TOKENS.member.format(token));
+    expect(fs.readFileSync(file, 'utf8')).toBe('unreadable');
+    expect(read(registryEntryPath(root, mycoHome))).toEqual(before);
   });
 
   it('keeps separate memberships for separate Deployments', () => {

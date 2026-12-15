@@ -1,3 +1,4 @@
+import { liveTelemetryCount, liveTelemetryKey } from './keys.js';
 import { telemetryKeyUseSql } from './key-use.js';
 import { workStatus } from './work.js';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -6,9 +7,9 @@ import { TELEMETRY_SPAN_LIMIT, TELEMETRY_SPANS_PER_TRACE } from '../../core/tele
 import { assertion, commit, read, rows, write, refusalCode, refused } from '../index.js';
 
 const keyEnded = refusalCode('telemetry_key_ended');
-const liveKey = assertion<[key: string]>({
+const liveKey = assertion<[key: string, now: number]>({
   name: 'telemetryIngest.liveKey',
-  when: 'EXISTS(SELECT 1 FROM telemetry_keys WHERE id=?1 AND revoked_at IS NULL)',
+  when: `EXISTS(SELECT 1 FROM telemetry_keys WHERE id=?1 AND ${liveTelemetryKey('?2')})`,
   refusal: keyEnded,
 });
 const held = read<[payload: string, key: string], { trace_id: string; span_id: string }>({
@@ -49,12 +50,12 @@ const insert = write<
     SELECT ${Object.values(fields)
       .map((field) => `json_extract(value,'$.${field}')`)
       .join(',')},?2,?3,?6 FROM ranked
-    WHERE rank+held<=?5 LIMIT MAX(0,MIN(?4-(SELECT spans FROM telemetry_totals WHERE id=1),CAST(?4/MAX(1,(SELECT COUNT(*) FROM telemetry_keys WHERE revoked_at IS NULL)) AS INTEGER)-(SELECT spans FROM telemetry_keys WHERE id=?2)))
+    WHERE rank+held<=?5 LIMIT MAX(0,MIN(?4-(SELECT spans FROM telemetry_totals WHERE id=1),CAST(?4/MAX(1,${liveTelemetryCount('?3')}) AS INTEGER)-(SELECT spans FROM telemetry_keys WHERE id=?2)))
     ON CONFLICT(key_id,trace_id,span_id) DO NOTHING RETURNING trace_id,span_id,(SELECT wake_revision FROM telemetry_totals WHERE id=1) AS before_wake`,
 });
-const usage = read<[key: string], { spans: number; quota: number }>({
+const usage = read<[key: string, now: number], { spans: number; quota: number }>({
   name: 'telemetryIngest.usage',
-  sql: `SELECT spans,CAST(${TELEMETRY_SPAN_LIMIT}/MAX(1,(SELECT COUNT(*) FROM telemetry_keys WHERE revoked_at IS NULL)) AS INTEGER) AS quota FROM telemetry_keys WHERE id=?1`,
+  sql: `SELECT spans,CAST(${TELEMETRY_SPAN_LIMIT}/MAX(1,${liveTelemetryCount('?2')}) AS INTEGER) AS quota FROM telemetry_keys WHERE id=?1`,
 });
 const touch = write<[key: string, now: number]>({
   name: 'telemetryIngest.touch',
@@ -91,7 +92,7 @@ export async function storeTelemetrySpans(
   const already = await rows(db, held.bind(payload, request.key));
   const [, saved, state] = await commit(
     db,
-    liveKey.bind(request.key),
+    liveKey.bind(request.key, request.now),
     insert.bind(
       payload,
       request.key,
@@ -103,7 +104,7 @@ export async function storeTelemetrySpans(
     workStatus.bind(),
   );
   const accepted = new Set([...already, ...saved.results].map((row) => `${row.trace_id}/${row.span_id}`));
-  const current = (await rows(db, usage.bind(request.key)))[0]!;
+  const current = (await rows(db, usage.bind(request.key, request.now)))[0]!;
   return {
     accepted: request.spans.filter((span) => accepted.has(`${span.traceId}/${span.spanId}`)).length,
     retained: saved.results.length,
@@ -127,7 +128,7 @@ export async function countTelemetry(
   if (!(request.accepted || request.rejected || request.logs || request.metrics)) return;
   await commit(
     db,
-    liveKey.bind(request.key),
+    liveKey.bind(request.key, request.now),
     touch.bind(request.key, request.now),
     count.bind(
       request.key,

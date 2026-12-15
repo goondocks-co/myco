@@ -81,7 +81,9 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
     return name === undefined ? deny('no_selector') : one(name, normalizeRemote(name));
   };
   switch (source.kind) {
-    case 'path': return params.projectId === undefined ? deny('no_project') : one(params.projectId);
+    case 'path':
+      if (source.parameter === 'keyId') return params.keyId ? selectors : deny('not_found');
+      return params.projectId === undefined ? deny('no_project') : one(params.projectId);
     case 'header':
       selectors.register = source.operation === 'register';
       return projectId === undefined ? deny('no_selector') : one(projectId);

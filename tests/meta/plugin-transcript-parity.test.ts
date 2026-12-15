@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { rereadTranscripts } from '../myco-server/helpers/reread.js';
 /**
  * One row per fact for the agents whose transcript Myco's own plugin writes.
@@ -133,7 +134,7 @@ describe('the hook path itself, end to end', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hookarm-'));
     Object.assign(process.env, {
       MYCO_SERVER_URL: 'https://example.invalid',
-      MYCO_MEMBER_TOKEN: 'A'.repeat(43),
+      MYCO_MEMBER_TOKEN: MYCO_TOKENS.member.format('A'.repeat(43)),
       MYCO_PROJECT: PROJECT,
       MYCO_HOME: home,
     });

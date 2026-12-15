@@ -21,6 +21,8 @@
       "@myco-server-worker/*": ["./packages/myco-server/src/*"],
       "@goondocks/myco-shared/search-types": ["./packages/myco-shared/src/search-types.ts"],
       "@goondocks/myco-shared/contract": ["./packages/myco-shared/src/contract.ts"],
+      "@goondocks/myco-shared/key-lifetime": ["./packages/myco-shared/src/key-lifetime.ts"],
+      "@goondocks/myco-shared/telemetry-key-contract": ["./packages/myco-shared/src/telemetry-key-contract.ts"],
       "@goondocks/myco-shared/spore-erase-contract": ["./packages/myco-shared/src/spore-erase-contract.ts"],
       "@goondocks/myco-shared/spore-erase-words": ["./packages/myco-shared/src/spore-erase-words.ts"],
       "@goondocks/myco-shared/decision-contract": ["./packages/myco-shared/src/decision-contract.ts"],

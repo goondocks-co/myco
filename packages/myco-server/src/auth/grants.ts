@@ -1,3 +1,4 @@
+import { KEY_DAYS, keyExpiry } from '@goondocks/myco-shared/key-lifetime';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import type { grantRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
@@ -42,12 +43,6 @@ export const GRANT_LABEL_PATTERN = new RegExp(`^[\\x20-\\x7E]{1,${GRANT_LABEL_MA
 /** How often `last_used_at` moves; the throttle lives in the statement. */
 export const GRANT_TOUCH_INTERVAL_MS = 60_000;
 
-const DAY_MS = 86_400_000;
-/** The window a grant lives for when the caller names none. */
-export const GRANT_TTL_DAYS_DEFAULT = 90;
-/** The bounds a named window is held to. */
-export const GRANT_TTL_DAYS_MIN = 1;
-export const GRANT_TTL_DAYS_MAX = 365;
 /** What `revoked_by` names on a grant the expiry job ended; every other value in that column is a member id. */
 export const GRANT_EXPIRY_ACTOR = 'expiry';
 /** The `agents.source` a grant's row carries, distinguishing it from the harness's own built-in agents. */
@@ -90,11 +85,11 @@ const GRANT_AGENT_NAMES: GrantAgentNames = { fallbackName: GRANT_AGENT_FALLBACK_
 /** Mints a grant for the scope's Project, with its agent row. The key is answered once; only its digest is stored. */
 export async function issueExternalGrant(
   db: RelationalStore, scope: ReadScope, label: string | null, createdBy: string, nowMs: number,
-  ttlDays: number = GRANT_TTL_DAYS_DEFAULT,
+  ttlDays: number = KEY_DAYS.default,
 ): Promise<IssuedGrant> {
   const key = freshKey();
   const id = freshId();
-  const expiresAt = nowMs + ttlDays * DAY_MS;
+  const expiresAt = keyExpiry(nowMs, ttlDays);
   await insertGrantWithAgent(db, { id, project: scope.projectId, keyHash: await sha256Hex(key), label, createdBy, now: nowMs, expiresAt }, GRANT_AGENT_NAMES);
   emit({ kind: 'grant_issued', grantId: id, projectId: scope.projectId, createdBy, expiresAt });
   return { key, id, expiresAt };

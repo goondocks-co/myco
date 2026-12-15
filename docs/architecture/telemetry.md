@@ -2,8 +2,10 @@
 
 An administrator creates a named key under **Settings → Connections → Add a connection**.
 The dashboard shows the endpoint base and the OTLP header list `Authorization=Bearer%20<key>` once.
-Keys contain 256 random bits; only SHA-256 digests are stored. A key accepts ingestion and grants no reads.
-At most eight keys are live. Revoked records remain until their bounded cleanup finishes and an administrator removes them.
+Keys contain 256 random bits. Myco stores the SHA-256 digest of the full prefixed key. A key accepts ingestion and grants no reads.
+A key lives for 1 to 365 days, defaulting to 90. The upgrade gives existing keys 90 days from its database clock.
+Rotation ends the old key immediately and starts a replacement with the same name and lifetime. Rotation and
+expiry preserve reports until normal retention or explicit removal. At most eight keys are live. Revoked records remain until their bounded cleanup finishes and an administrator removes them.
 
 ## Wire contract
 
@@ -11,8 +13,8 @@ Send uncompressed OTLP/HTTP JSON to `POST /v1/traces`, `/v1/logs` or `/v1/metric
 Batch below **1 MiB**; the worked sender's ordinary batches are far smaller. The bound counts streamed bytes,
 including requests without Content-Length. Logs and metrics are validated and discarded without durable counters.
 
-Unsupported paths, methods, content types and content encodings are refused before any limiter.
-Missing, wrong or revoked keys receive 401; malformed bodies receive 400; over-limit bodies receive 413.
+The source limit applies before key validation on each ingestion route. Missing, wrong, rotated, expired or
+revoked keys receive 401. Malformed bodies receive 400 and over-limit bodies receive 413.
 The source bucket bounds unauthenticated traffic. The authenticated per-key bucket admits 300 requests/minute
 before the shared Deployment bucket of 600 requests/minute. Both use the existing rate-limit bindings and
 write no D1 rows. Exhausted buckets answer 429 with `Retry-After: 60`. No ingest answer redirects.

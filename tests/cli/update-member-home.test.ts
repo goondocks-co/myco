@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 /**
  * `myco update` in a member home refreshes the agents the member's provisioning recorded, for the Deployment it
@@ -10,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runProvision } from '@myco/cli/member.js';
 import { run } from '@myco/cli/update.js';
-import { writeDeploymentMembership } from '@myco/member/registry.js';
+import { readDeploymentMembership, writeDeploymentMembership } from '@myco/member/registry.js';
 import { readProvisionRecord, recordProvision } from '@myco/symbionts/member-provision-record.js';
 import { getPluginVersion } from '@myco/version.js';
 import { claimSubsystem, readClaim, resolveClaimsHome, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
@@ -36,11 +37,11 @@ afterEach(() => {
   fs.rmSync(agentHome, { recursive: true, force: true });
 });
 
-async function update(args: string[] = []): Promise<string> {
+async function update(args: string[] = [], env?: NodeJS.ProcessEnv): Promise<string> {
   const lines: string[] = [];
   const consoleLog = spyOn(console, 'log').mockImplementation((...args) => { lines.push(args.join(' ') + '\n'); });
   const log = spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true; });
-  try { await run(args, { resolveRefs: async () => null, refreshMember: async () => { if (!runProvision(['--refresh'], { mycoHome: home, cwd: agentHome })) throw new Error('refresh failed'); } }); } finally { log.mockRestore(); consoleLog.mockRestore(); }
+  try { await run(args, { resolveRefs: async () => null, refreshMember: async () => { if (!runProvision(['--refresh'], { mycoHome: home, cwd: agentHome, env })) throw new Error('refresh failed'); } }); } finally { log.mockRestore(); consoleLog.mockRestore(); }
   return lines.join('');
 }
 
@@ -54,7 +55,12 @@ it('sets up again the agents provisioning recorded, with this build, and writes 
 
 it('explicit skip still refreshes agents and releases the binary lease before provisioning', async () => {
   recordProvision(home, { version: '2.0.0-beta.0', serverUrl: 'https://myco.example', agents: ['claude-code'] });
-  const said = await update(['--skip-binary']);
+  const bare = 'e'.repeat(43);
+  const said = await update(['--skip-binary'], { MYCO_MEMBER_TOKEN: bare });
+  expect(said).toContain('token:mint --non-rotating');
+  expect(said).toContain('replace MYCO_MEMBER_TOKEN');
+  expect(said).not.toContain(bare);
+  expect(readDeploymentMembership('https://myco.example', home)?.token).toBe(MYCO_TOKENS.member.format('A'.repeat(43)));
   expect(said).toContain('binary update skipped (--skip-binary requested)');
   expect(said).toContain('Capture is set up for Claude Code.');
   expect(fs.readFileSync(settings(), 'utf8')).toContain('--credential registry');

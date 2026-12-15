@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import { Database } from 'bun:sqlite';
@@ -378,7 +379,7 @@ describe('runner journey (d)', () => {
     const fetchImpl = fakeFetch(async (input, init) => {
       const route = new globalThis.URL(new Request(input, init).url).pathname;
       if (route === '/auth/login') throw new Error('runner setup must not probe member sign-in');
-      if (route === '/auth/runner/start') { starts++; return Response.json({ device_code: 'd'.repeat(43), user_code: 'BCDF-2345', expires_in: 600, interval: 1 }); }
+      if (route === '/auth/runner/start') { starts++; return Response.json({ device_code: MYCO_TOKENS.registration.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 1 }); }
       if (route === '/auth/runner/poll') return Response.json({ registered: true, runnerId: 'rn_setup_enrolled', name: 'mini', deploymentId: 'fixture-deployment' });
       return configuredFetch(input, init);
     });

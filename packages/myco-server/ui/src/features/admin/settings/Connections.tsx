@@ -18,7 +18,7 @@ import { TelemetryKeyForm, TelemetryRows, useTelemetryKeys } from './TelemetryKe
 /** The kinds of connection a person can add, each with only its own fields. */
 const KINDS = [
   { id: 'key', label: 'A model key', detail: 'A key for an AI account, used where you choose it: agent work, quick jobs, search or decision models.' },
-  { id: 'launcher', label: 'A launcher that reports activity', detail: 'A tool that starts agents and reports which session started which.' },
+  { id: 'launcher', label: 'A launcher that reports activity', detail: 'A tool that starts agents and reports which session started which. Choose how long its key lasts.' },
   { id: 'project', label: 'An agent that reads one project from outside', detail: 'A key for one project, made in that project’s settings.' },
 ] as const;
 type Kind = (typeof KINDS)[number]['id'];

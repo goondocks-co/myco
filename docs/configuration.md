@@ -38,7 +38,7 @@ Runners use agents already signed in on their machines. Registering a runner is 
 
 ### Connections
 
-One list of everything Myco holds a credential for: **GitHub** (whether this server's App works, **Test**, and a link to **Repositories**, where it is set up), each stored model key, and each telemetry key. Each row says what it is for, whether it works and since when, and its actions. **Add a connection** first asks what kind (a model key, a launcher that reports activity, or an agent that reads one project from outside) and then shows only that kind's fields. A telemetry key's row shows how a launcher uses it; see [Telemetry from a launcher](agents.md#telemetry-from-a-launcher-opentelemetry).
+One list of everything Myco holds a credential for: **GitHub** (whether this server's App works, **Test**, and a link to **Repositories**, where it is set up), each stored model key, and each telemetry key. Each row says what it is for, whether it works and since when, and its actions. **Add a connection** first asks what kind (a model key, a launcher that reports activity, or an agent that reads one project from outside) and then shows only that kind's fields. A telemetry key's row shows its expiry date, how to rotate a live key and how a launcher uses it. See [Telemetry from a launcher](agents.md#telemetry-from-a-launcher-opentelemetry).
 
 ### Storage
 

@@ -298,7 +298,7 @@ it('receiver no-ops write nothing and idle work reads one flag as live keys grow
             );
           expect((await reject(store, receipt)).status).toBe(200);
           expect((await reject(db, receipt + 1)).status).toBe(200);
-          expect((await telemetryKeys(store)).find((held) => held.id === 'http-0')?.last_used_at).toBe(receipt);
+          expect((await telemetryKeys(store, receipt)).find((held) => held.id === 'http-0')?.last_used_at).toBe(receipt);
         },
       },
       {

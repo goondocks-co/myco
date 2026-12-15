@@ -1284,15 +1284,17 @@ describe('Connections', () => {
 
   it('shows what a telemetry key reported and how a launcher uses it, shows a new key’s header once, and removes one only once confirmed', async () => {
     let revoked = false;
-    const key = { id: 'tk_build', label: 'routr on mbp', lastUsedAt: NOW, revokedAt: null, usedSpans: 100, spanQuota: 100, dailySpans: 3, clockSkewMs: 120_000, quotaReached: true, cleanupDone: false, accepted: 113, rejected: 0 };
+    const key = { id: 'tk_build', ttlDays: 90, rotatedTo: null, expiresAt: Date.now() + 86400000, label: 'Build launcher', lastUsedAt: NOW, revokedAt: null, usedSpans: 100, spanQuota: 100, dailySpans: 3, clockSkewMs: 120_000, quotaReached: true, cleanupDone: false, accepted: 113, rejected: 0 };
     const { sent } = server(base({
       '/api/telemetry/keys': (init) => (init?.method === 'POST'
-        ? Response.json({ key: 'example-key', headers: 'Authorization=Bearer%20example-key', endpoint: 'https://myco.example' })
+        ? Response.json({ expiresAt: key.expiresAt, key: 'example-key', headers: 'Authorization=Bearer%20example-key', endpoint: 'https://myco.example' })
         : Response.json({ endpoint: 'https://myco.example', keys: [{ ...key, revokedAt: revoked ? NOW : null }] })),
+      '/api/telemetry/keys/tk_build/rotate': () => Response.json({ expiresAt: key.expiresAt, headers: 'Authorization=Bearer%20replacement-key', endpoint: 'https://myco.example' }),
       '/api/telemetry/keys/tk_build/revoke': () => { revoked = true; return Response.json({ revoked: true }); },
     }));
     mount('/settings/connections');
-    const row = await waitFor(() => connection('routr on mbp'));
+    const row = await waitFor(() => connection('Build launcher'));
+    expect(row.textContent).toContain(new Date(key.expiresAt).toLocaleString());
     expect(row.textContent).toContain('113 accepted, none rejected in the last day');
     expect(row.textContent).toContain('120 seconds');
     expect(within(row).getByText('Full')).toBeTruthy();
@@ -1300,16 +1302,22 @@ describe('Connections', () => {
     expect(row.querySelector('[data-telemetry-usage]')?.textContent).toContain('OTEL_EXPORTER_OTLP_ENDPOINT=https://myco.example');
     fireEvent.click(screen.getByRole('button', { name: 'Add a connection' }));
     fireEvent.click(await screen.findByRole('button', { name: /^A launcher that reports activity/ }));
+    expect((screen.getByLabelText(/Lifetime in days/) as HTMLInputElement).value).toBe('90');
     fireEvent.change(screen.getByLabelText('Name it after the launcher'), { target: { value: 'My sender' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
     expect((await screen.findByRole('dialog')).textContent).toContain('OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20example-key"');
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(document.body.textContent).not.toContain('example-key'));
-    fireEvent.click(within(connection('routr on mbp')).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(connection('Build launcher')).getByRole('button', { name: 'Rotate' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Rotate key' }));
+    await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain('Bearer%20replacement-key'));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(document.body.textContent).not.toContain('replacement-key'));
+    fireEvent.click(within(connection('Build launcher')).getByRole('button', { name: 'Remove' }));
     expect((await screen.findByRole('dialog')).textContent).toContain('what it already reported is removed');
     fireEvent.click(screen.getByRole('button', { name: 'Remove key' }));
     await waitFor(() => expect(revoked).toBe(true));
-    expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual(['POST /api/telemetry/keys', 'POST /api/telemetry/keys/tk_build/revoke']);
+    expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual(['POST /api/telemetry/keys', 'POST /api/telemetry/keys/tk_build/rotate', 'POST /api/telemetry/keys/tk_build/revoke']);
   });
 });
 

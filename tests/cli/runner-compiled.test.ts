@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterAll, beforeAll, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +30,7 @@ for (const mode of ['member-only', 'runner-only', 'both']) {
     expect(spawnSync('git', ['init', '-q'], { cwd, env }).status).toBe(0);
     expect(invoke('prepare', mode).status).toBe(0);
     for (const args of [
-      ['login', 'https://compiled.invalid/join#' + 'i'.repeat(43), '--no-agents'],
+      ['login', 'https://compiled.invalid/join#' + MYCO_TOKENS.invitation.format('i'.repeat(43)), '--no-agents'],
       ['login', 'https://compiled.invalid', '--no-agents'], ['join'], ['join', '--no-worker'], ['join', '--provision', 'codex'], ['provision'],
     ]) {
       const result = invoke(...args);

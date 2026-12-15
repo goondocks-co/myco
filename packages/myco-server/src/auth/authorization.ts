@@ -159,6 +159,7 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
     if ((project?.projectId ?? projectId) !== held.projectId) return deny('no_project');
     return { kind: 'heldRun', run: Object.freeze(held) };
   }
+  if (source.kind === 'path' && source.parameter === 'keyId') return { kind: 'server' };
   if (source.kind === 'none' || source.kind === 'self' || source.kind === 'server') return { kind: source.kind };
   if (!project) {
     if (source.kind === 'oneOrServer' || source.kind === 'body' && source.operation === 'enrollment') return { kind: 'server' };
