@@ -13,6 +13,8 @@ const changed = refusalCode(membershipUpgradeRefusal.key.membership_page_changed
 // Narrow identity pages fit one JSON bind. A single settings map can itself name 256 Projects.
 const PAGE = 128;
 const SETTINGS_PAGE = 1;
+// Each lineage or code adds a separate revocation statement to the page transaction.
+const REVOCATION_PAGE = 32;
 
 export interface RestoredEvidence {
   schemaVersion: number;
@@ -29,16 +31,18 @@ export interface RestoredEvidence {
 }
 
 const deleted = 'EXISTS (SELECT 1 FROM session_tombstones t WHERE (t.project_id,t.session_id)=(s.project_id,s.session_id))';
-const uploader = (token: string) => ({
+const owner = "COALESCE(c.member_id,CASE WHEN r.provenance='recorded' THEN r.owner_member_id END)";
+const uploader = (token: 'created_by_token_id' | 'token_id') => ({
   join: `LEFT JOIN member_credentials c ON c.id=s.${token}
     LEFT JOIN raw_credentials r ON r.token_id=s.${token}
-    LEFT JOIN machine_claims mc ON mc.machine_id=COALESCE(c.machine_id,s.machine_id)`,
+    LEFT JOIN machine_claims mc ON mc.machine_id=c.machine_id
+    LEFT JOIN machine_claims origin ON origin.machine_id=NULLIF(s.machine_id,'')`,
   fields: {
-    member: 'COALESCE(c.member_id,r.owner_member_id)',
-    conflict: `(r.token_id IS NOT NULL AND (r.provenance<>'recorded' OR r.owner_member_id IS NULL
-      OR (c.id IS NOT NULL AND r.owner_member_id<>c.member_id)))
-      OR (c.machine_id IS NOT NULL AND s.machine_id IS NOT NULL AND c.machine_id<>s.machine_id)
-      OR (mc.member_id IS NOT NULL AND mc.member_id<>COALESCE(c.member_id,r.owner_member_id))`,
+    member: owner,
+    conflict: `(c.id IS NOT NULL AND r.owner_member_id IS NOT NULL AND r.owner_member_id<>c.member_id)
+      OR (mc.member_id IS NOT NULL AND mc.member_id<>${owner})
+      OR (origin.member_id IS NOT NULL AND origin.member_id<>${owner})
+      ${token === 'created_by_token_id' ? 'OR (c.machine_id IS NOT NULL AND s.machine_id IS NOT NULL AND c.machine_id<>s.machine_id)' : ''}`,
   },
 });
 
@@ -57,9 +61,9 @@ export interface Fact extends Row {
 }
 
 function selection(table: Source, keys: string[], columns: string[], options: {
-  join?: string; fields?: Record<string, string>; ignored?: string;
+  limit?: number; join?: string; fields?: Record<string, string>; ignored?: string;
 } = {}) {
-  const limit = table === source.machine_settings ? SETTINGS_PAGE : PAGE;
+  const limit = options.limit ?? PAGE;
   const order = keys.join(',');
   const select = `SELECT json_array(${order}) AS cursor FROM ${table}`;
   const name = `placement.${table.replaceAll('_', '')}`;
@@ -91,7 +95,7 @@ const sources = {
   plans: selection(source.plans, ['project_id','plan_key'], ['token_id','machine_id','session_id'],
     { ...uploader('token_id'), ignored: deleted }),
   machine_settings: selection(source.machine_settings, ['machine_id','leaf'], ['value'], {
-    join: 'LEFT JOIN machine_claims mc ON mc.machine_id=s.machine_id',
+    limit: SETTINGS_PAGE, join: 'LEFT JOIN machine_claims mc ON mc.machine_id=s.machine_id',
     fields: {
       member: 'mc.member_id',
       value: `CASE WHEN s.leaf='${roots}' AND json_valid(s.value) THEN
@@ -101,10 +105,10 @@ const sources = {
   }),
   project_remotes: selection(source.project_remotes, ['remote'], ['bound_by','project_id'], { fields: { member: 's.bound_by' } }),
   member_credentials: selection(source.member_credentials, ['id'], ['member_id','lineage_root','issued_at'], {
-    ignored: 's.revoked_at IS NOT NULL OR s.purpose IS NOT NULL',
+    limit: REVOCATION_PAGE, ignored: 's.revoked_at IS NOT NULL OR s.purpose IS NOT NULL',
   }),
   enrollment_authorities: selection(source.enrollment_authorities, ['id'], ['created_at','member_id','project_id'], {
-    ignored: 's.revoked_at IS NOT NULL OR s.used_at IS NOT NULL OR s.purpose IS NOT NULL',
+    limit: REVOCATION_PAGE, ignored: 's.revoked_at IS NOT NULL OR s.used_at IS NOT NULL OR s.purpose IS NOT NULL',
   }),
 } satisfies Record<Source, ReturnType<typeof selection>>;
 
@@ -125,9 +129,11 @@ function restoredOwner(fact: Fact, restore: RestoredEvidence) {
   const token = fact.created_by_token_id ?? fact.token_id;
   if (token === undefined) return true;
   const credential = restore.credentials.get(token), raw = restore.raw.get(token);
-  return !!(credential || raw) && (!credential || (credential.id === token && credential.member_id === fact.member
-    && (credential.machine_id == null || fact.machine_id == null || credential.machine_id === fact.machine_id)))
-    && (!raw || (raw.token_id === token && raw.provenance === 'recorded' && raw.owner_member_id === fact.member));
+  if (raw && raw.token_id !== token) return false;
+  if (!credential) return raw?.provenance === 'recorded' && raw.owner_member_id === fact.member;
+  return credential.id === token && credential.member_id === fact.member
+    && (raw?.owner_member_id == null || raw.owner_member_id === fact.member)
+    && (fact.created_by_token_id === undefined || credential.machine_id == null || fact.machine_id == null || credential.machine_id === fact.machine_id);
 }
 
 function assignments(value: string | null) {

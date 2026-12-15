@@ -106,11 +106,19 @@ async function placement(db: RelationalStore, target: RelationalStore) {
   await sql("UPDATE projects SET archived_at=1,archived_by=? WHERE project_id='five'", actorId);
   await sql(`INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES
     ('a','five',1,?),('b','none',1,'revoked'),('c','none',1,NULL)`, memberId);
+  const person = await issueMemberToken(db, { memberId: machine, machineId: null }, now);
+  await sql("INSERT INTO raw_credentials VALUES (?,NULL,'ambiguous')", person.tokenId);
+  const sessions = 'INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)';
+  await sql(`${sessions} VALUES ('one','prior',NULL,?1,1,1),('three','last',NULL,?1,1,1)`, person.tokenId);
   const text = await snapshot(db);
   await migrate(target);
   await take(target);
   expect(await upgradeProjectMemberships(target, claim)).toMatchObject({ phase: 'fresh', generation: 0 });
   await target.prepare("DELETE FROM schema_meta WHERE key='maintenance_claim'").run();
+  const prior = { actorId: machine, memberId: machine, projectId: 'one', now: 1 };
+  await commit(target, memberIdentityInsert.bind(machine, machine, now, 'member'),
+    ...membershipChange({ ...prior, via: 'create', revision: 0, name: 'One' }),
+    ...membershipChange({ ...prior, via: 'leave', revision: 1, startRevision: 1 }));
   await restoreArtifact(target, { text, authorization: { kind: 'recovery' }, allowForeignLineage: true, now });
   await target.prepare("INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES ('local','none',1,?)").bind(memberId).run();
   const tables = new Map<string, Record<string, unknown>[]>();
@@ -120,29 +128,38 @@ async function placement(db: RelationalStore, target: RelationalStore) {
   }
   const by = (table: string, field: string) => new Map(tables.get(table)!.map(row => [String(row[field]), row]));
   const restore = { schemaVersion: through, artifactHash: await sha256Hex(text), foreign: true, inserted: tables,
-    members: by('members', 'id'), projects: by('projects', 'project_id'), credentials: new Map(), raw: new Map(), insertedCredentialIds: new Set<string>() };
+    members: by('members', 'id'), projects: by('projects', 'project_id'), credentials: by('member_credentials', 'id'),
+    raw: by('raw_credentials', 'token_id'), insertedCredentialIds: new Set([person.tokenId]) };
   const restoring = { ...claim, operation: 'restore' };
   await take(target, restoring);
   expect(await upgradeProjectMemberships(target, restoring, { restore: { ...restore, schemaVersion: NEXT_PROJECT_MEMBERSHIP } }))
     .toMatchObject({ phase: 'fresh' });
-  expect(await upgradeProjectMemberships(target, restoring, { restore })).toMatchObject({ people: 1, projects: 1, phase: 'complete' });
-  expect((await read(target)).current).toMatchObject([{ member_id: memberId, project_id: 'five' }]);
+  expect(await upgradeProjectMemberships(target, restoring, { restore })).toMatchObject({ people: 2, projects: 2, phase: 'complete' });
+  const placed = await read(target);
+  expect(placed.history).toContainEqual(expect.objectContaining({ member_id: machine, project_id: 'one', kind: 'end' }));
+  expect(placed.current).toMatchObject([{ member_id: machine, project_id: 'three' }, { member_id: memberId, project_id: 'five' }]);
   expect(await target.prepare('SELECT revoked_at,revoked_by FROM members WHERE id=?').bind(memberId).first())
     .toEqual({ revoked_at: now, revoked_by: FOREIGN_LINEAGE_REVOKER });
 
   const { tokenId } = await issueMemberToken(db, { memberId, machineId: 'm' }, now);
-  await issueMemberToken(db, { memberId, machineId: 'm' }, now, { predecessorId: tokenId, lineageRoot: tokenId, lineageStartedAt: now });
+  const next = (predecessorId: string) => issueMemberToken(db, { memberId, machineId: 'm' }, now, { predecessorId, lineageRoot: tokenId, lineageStartedAt: now });
+  await next((await next(tokenId)).tokenId);
   await issueMemberToken(db, { memberId: run, machineId: null }, now);
   const modern = await issueMemberToken(db, { memberId, machineId: null }, now);
   await sql("INSERT INTO raw_credentials VALUES ('ambiguous',?,'ambiguous'),('pruned',?,'recorded')", machine, actorId);
-  await sql(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
+  await sql(`WITH RECURSIVE page(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM page WHERE n<124)
+    ${sessions} SELECT 'one','s'||n,'m',?,1,1 FROM page`, tokenId);
+  await sql(`${sessions}
     VALUES ('one','s','m',?,1,1),('none','deleted','m',?,1,1),('none','unknown','x','ambiguous',1,1)`, tokenId, tokenId);
   await sql("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES ('none','deleted',2,?)", actorId);
+  await sql("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('agent','Agent','built-in',1,1)");
   await sql(`INSERT INTO spores(project_id,id,agent_id,author,observation_type,content,created_at,session_id)
-    VALUES ('two','n','user',?,'gotcha','sample',1,NULL),('none','d','user',?,'gotcha','sample',1,'deleted')`, machine, machine);
+    VALUES ('two','n','user',?,'gotcha','sample',1,NULL),('none','d','user',?,'gotcha','sample',1,'deleted'),
+      ('none','auto','agent',?,'gotcha','sample',1,NULL),('one','grant','user','idle','gotcha','sample',1,NULL)`, machine, machine, actorId);
   await sql(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content_hash,status,created_at,updated_at,token_id,received_at)
-    VALUES ('three','plan','s3','e','a','hash','active',1,1,'pruned',1)`);
-  await sql("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES ('other',?,1)", machine);
+    VALUES ('three','plan','s3','e','a','hash','active',1,1,'pruned',1),
+      ('two','edited','s2','e2','first','hash','active',1,1,?,1)`, tokenId);
+  await sql("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES ('other',?1,1),('first',?2,1),('m',?2,1)", machine, memberId);
   await sql(`INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by)
     VALUES ('other','capture.auto_join_roots','[]',1,?1),('other','capture.connect_roots','{"aaaaaaaaaaaaaaaa":"four","bbbbbbbbbbbbbbbb":"","cccccccccccccccc":"five"}',1,?1)`, actorId);
   await sql(`INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,project_id,used_at) VALUES
@@ -150,12 +167,12 @@ async function placement(db: RelationalStore, target: RelationalStore) {
   await sql("INSERT INTO runners(id,name,created_at) VALUES ('rn_test','Runner',1)");
   await sql("INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root) VALUES ('rc_test','rn_test','r',1,1,9999,'rc_test')");
   await sql("INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at) VALUES ('t','t','Test',?,1)", actorId);
-  await sql("INSERT INTO external_grants(id,project_id,key_hash,created_by,created_at) VALUES ('g','one','g',?,1)", actorId);
+  await sql("INSERT INTO external_grants(id,project_id,key_hash,created_by,created_at) VALUES ('idle','one','g',?,1)", actorId);
   await migrate(db);
   await sql("UPDATE member_credentials SET purpose='person' WHERE id=?", modern.tokenId);
   await sql("UPDATE enrollment_authorities SET purpose='invite' WHERE id='new'");
   await take(db);
-  const partial = await upgradeProjectMemberships(db, claim, { pages: 4 });
+  const partial = await upgradeProjectMemberships(db, claim, { pages: 5 });
   expect(partial).toMatchObject({ phase: 'running', source: 'machine_settings', people: 3, projects: 3, unresolved: 1 });
   const other = { ...claim, owner: 'other' };
   await take(db, other);
@@ -163,12 +180,13 @@ async function placement(db: RelationalStore, target: RelationalStore) {
   await take(db);
   const done = await upgradeProjectMemberships(db, claim);
   expect(done).toMatchObject({ phase: 'complete', generation: partial.generation, people: 3, projects: 5,
-    ended_credentials: 2, ended_codes: 2, unresolved: 2 });
+    ended_credentials: 4, ended_codes: 2, unresolved: 2 });
   expect(await upgradeProjectMemberships(db, claim)).toEqual(done);
   expect((await db.prepare('SELECT source,source_key FROM project_membership_upgrade_review ORDER BY source').all()).results)
     .toEqual([{ source: 'project_remotes', source_key: '["c"]' }, { source: 'sessions', source_key: '["none","unknown"]' }]);
   expect((await db.prepare('SELECT project_id,member_id FROM project_memberships ORDER BY project_id,member_id').all()).results)
-    .toEqual([['five',machine],['five',memberId],['four',machine],['one',memberId],['three',actorId],['two',machine]].map(([project_id,member_id]) => ({ project_id, member_id })));
+    .toEqual([['five',machine],['five',memberId],['four',machine],['one',machine],['one',memberId],
+      ['three',actorId],['three',machine],['two',machine],['two',memberId]].map(([project_id,member_id]) => ({ project_id, member_id })));
   expect((await db.prepare('SELECT member_id FROM member_credentials WHERE revoked_at IS NULL ORDER BY member_id').all()).results)
     .toEqual([{ member_id: run }, { member_id: memberId }]);
   expect((await db.prepare('SELECT id FROM enrollment_authorities WHERE revoked_at IS NULL ORDER BY id').all()).results)

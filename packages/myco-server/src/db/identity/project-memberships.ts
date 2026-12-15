@@ -228,7 +228,7 @@ async function evidencePage(db: RelationalStore, table: Progress['source'], afte
   const guards: Bound[] = facts.length ? [spec.agrees.bind(selected, JSON.stringify(facts))] : [];
   const candidates: Candidate[] = [], pairs: ProvenPair[] = [], codes: string[] = [];
   const candidateKeys: Key[] = [];
-  const lineages = new Map<string, string>();
+  const lineages = new Map<string, string[]>();
   const unresolved = new Set<Key>();
   for (const [index, text] of facts.entries()) {
     const fact = JSON.parse(text) as Fact;
@@ -239,7 +239,10 @@ async function evidencePage(db: RelationalStore, table: Progress['source'], afte
       continue;
     }
     if (table === source.member_credentials) {
-      if (!isSystemMember(fact.member_id!)) lineages.set(fact.lineage_root!, fact.id!);
+      if (!isSystemMember(fact.member_id!)) {
+        const root = fact.lineage_root!;
+        lineages.set(root, [...(lineages.get(root) ?? []), fact.id!]);
+      }
       continue;
     }
     if (table === source.enrollment_authorities) {
@@ -319,18 +322,18 @@ const checkpoint = write<[source: string, after: string | null, complete: number
     WHERE id=1`,
 });
 
-// A rotating lineage holds the active token and at most one banked successor.
-const ACTIVE_PER_ROOT = 2;
-const liveTokens = `SELECT c.id,(c.purpose IS NULL AND ${personMemberSql('c.member_id')}) AS eligible
-    FROM json_each(?1) j CROSS JOIN member_credentials c INDEXED BY idx_member_credentials_live_lineage
-    ON c.lineage_root=j.value AND c.revoked_at IS NULL LIMIT ?2`;
-const liveLineages = read<[roots: string, limit: number], { id: string; eligible: number }>({
-  name: 'placement.liveLineages', sql: liveTokens,
+// Cap live rows per root so a page reads at most 32 bounded lineages, including one overflow probe each.
+const LINEAGE_LIMIT = 128;
+const liveTokens = `(SELECT CASE WHEN count(*)<=${LINEAGE_LIMIT} THEN json_group_array(CASE WHEN eligible THEN id END) END
+  FROM (SELECT c.id,(c.purpose IS NULL AND ${personMemberSql('c.member_id')}) AS eligible
+    FROM member_credentials c INDEXED BY idx_member_credentials_live_lineage
+    WHERE c.lineage_root=j.value AND c.revoked_at IS NULL ORDER BY c.rowid LIMIT ${LINEAGE_LIMIT + 1}))`;
+const liveLineages = read<[roots: string], { root: string; tokens: string | null }>({
+  name: 'placement.liveLineages', sql: `SELECT j.value AS root,${liveTokens} AS tokens FROM json_each(?1) j ORDER BY j.key`,
 });
-const sameLineages = assertion<[roots: string, limit: number, tokens: string]>({
+const sameLineages = assertion<[roots: string, tokens: string]>({
   name: 'placement.sameLineages', refusal: refusalCode(moved),
-  when: `(SELECT json_group_array(id) FROM (SELECT id FROM (${liveTokens}) WHERE eligible ORDER BY id))=?3
-    AND NOT EXISTS (SELECT 1 FROM (${liveTokens}) WHERE NOT eligible)`,
+  when: `NOT EXISTS (SELECT 1 FROM json_each(?1) j WHERE ${liveTokens} IS NOT json_extract(?2,'$['||j.key||']'))`,
 });
 
 /** Runs on the lifecycle store, under the maintenance claim held across schema application and handoff. */
@@ -371,17 +374,24 @@ export async function upgradeProjectMemberships(store: RelationalStore, claim: M
       const pairs = JSON.stringify(page.pairs);
       statements.push(...membershipUpgrade(page.pairs, p.started_at), tally.bind(pairs, p.generation), remember.bind(pairs, p.generation));
     }
-    if (page.unresolved.length) statements.push(review.bind(p.generation, p.source, JSON.stringify(page.unresolved)));
     let ended = 0;
     if (page.lineages.size) {
-      const maximum = page.lineages.size * ACTIVE_PER_ROOT;
       const roots = JSON.stringify([...page.lineages.keys()]);
-      const tokens = await rows(db, liveLineages.bind(roots, maximum + 1));
-      if (tokens.length > maximum || tokens.some(t => !t.eligible || (restore && !restore.insertedCredentialIds.has(t.id)))) throw new MembershipUpgradeRefused(moved);
-      statements.push(sameLineages.bind(roots, maximum + 1, JSON.stringify(tokens.map(token => token.id).sort())));
-      ended = tokens.length;
-      for (const token of page.lineages.values()) statements.push(revokeLineageWrite(p.started_at, UPGRADE_ACTOR, token));
+      const live = await rows(db, liveLineages.bind(roots));
+      statements.push(sameLineages.bind(roots, JSON.stringify(live.map(row => row.tokens))));
+      for (const { root, tokens } of live) {
+        const selected = page.lineages.get(root)!;
+        if (tokens === null) {
+          page.unresolved.push(...selected.map(id => [id]));
+          continue;
+        }
+        const ids = JSON.parse(tokens) as (string | null)[];
+        if (ids.some(id => id === null || (restore && !restore.insertedCredentialIds.has(id)))) throw new MembershipUpgradeRefused(moved);
+        ended += ids.length;
+        statements.push(revokeLineageWrite(p.started_at, UPGRADE_ACTOR, selected[0]!));
+      }
     }
+    if (page.unresolved.length) statements.push(review.bind(p.generation, p.source, JSON.stringify(page.unresolved)));
     for (const code of page.codes) statements.push(enrollmentRevoke.bind(p.started_at, UPGRADE_ACTOR, code));
     const next = page.cursor ? p.source : sources[sources.indexOf(p.source) + 1];
     await commit(db, ...statements, checkpoint.bind(next ?? p.source, page.cursor, next ? null : Date.now(), ended, page.codes.length, page.unresolved.length));
