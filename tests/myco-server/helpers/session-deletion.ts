@@ -1,7 +1,7 @@
 import { deletionProgress, advanceSessionDeletions } from '@myco-server-worker/db/sessions/deletion.js';
 import { tombstoneSession as acceptSessionDeletion } from '@myco-server-worker/core/tombstones.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
-import type { ReadScope } from '@myco-server-worker/read/scope.js';
+import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 
 /** Runs every deletion job forward until none has work a wake would take. */
 export async function drainSessionDeletions(env: Pick<ServerEnv, 'db'> & Partial<Pick<ServerEnv, 'blobs'>>, now: number): Promise<void> {
@@ -13,7 +13,7 @@ export async function drainSessionDeletions(env: Pick<ServerEnv, 'db'> & Partial
 }
 
 /** Accepts a deletion and runs its job to the end: the outcome a caller reads off the finished job. */
-export async function tombstoneSession(env: Pick<ServerEnv, 'db'> & Partial<Pick<ServerEnv, 'blobs'>>, scope: ReadScope, sessionId: string, by: string, nowMs: number, reason?: string) {
+export async function tombstoneSession(env: Pick<ServerEnv, 'db'> & Partial<Pick<ServerEnv, 'blobs'>>, scope: ProjectKey, sessionId: string, by: string, nowMs: number, reason?: string) {
   const accepted = await acceptSessionDeletion(env, scope, sessionId, by, nowMs, reason);
   if (accepted === null) return { applied: false, removed: 0, blobsFreed: 0, blobsLeft: 0 };
   await drainSessionDeletions(env, nowMs);

@@ -15,7 +15,7 @@
  */
 import type { RelationalStore } from './adapters.js';
 import { heldSessionCount, insertReportedArtifact, reportedArtifact, restoreArtifactStatement } from '../db/sessions/artifacts.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 
 export const ARTIFACT_KINDS = ['pr', 'issue', 'tag', 'release', 'deploy'] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
@@ -94,7 +94,7 @@ type ReportOutcome =
   | { outcome: 'no_session' };
 
 /** Record one reported artifact once it is admitted, or answer the one already reported under the same session, kind and id. */
-export async function reportSessionArtifact(db: RelationalStore, scope: ReadScope, report: ArtifactReport): Promise<ReportOutcome> {
+export async function reportSessionArtifact(db: RelationalStore, scope: ProjectKey, report: ArtifactReport): Promise<ReportOutcome> {
   const admitted = admitArtifact(report, 'report');
   if (!admitted.ok) return { outcome: 'refused', reason: admitted.reason };
   const { kind, artifactId, url } = admitted.artifact;

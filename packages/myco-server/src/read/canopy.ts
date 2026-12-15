@@ -1,10 +1,10 @@
 import { parseMapArtifact, renderMap, type StoredMap } from '@goondocks/myco-shared/canopy';
 import type { RelationalStore } from '../core/adapters.js';
 import { readCanopyMapRow } from '../db/canopy/map.js';
-import type { ReadScope } from './scope.js';
+import type { ProjectKey } from './scope.js';
 
 /** The project's current map; markdown is rendered from its canonical artifact and source identity. */
-export async function readCanopyMap(db: RelationalStore, scope: ReadScope): Promise<StoredMap | null> {
+export async function readCanopyMap(db: RelationalStore, scope: ProjectKey): Promise<StoredMap | null> {
   const row = await readCanopyMapRow(db, scope.projectId);
   if (row === null) return null;
   const artifact = parseMapArtifact(JSON.parse(row.artifact));

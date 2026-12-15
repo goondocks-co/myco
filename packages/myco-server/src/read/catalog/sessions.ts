@@ -14,8 +14,8 @@ import {
   WORKING_CAP_MS as sessions_import_WORKING_CAP_MS,
 } from "../../db/sessions/browse.js";
 import type { Page as sessions_import_Page } from "../scope.js";
-import type { ProjectSet as sessions_import_ProjectSet } from "../scope.js";
-import type { ReadScope as sessions_import_ReadScope } from "../scope.js";
+import type { ProjectFilter as sessions_import_ProjectSet } from "../scope.js";
+import type { ProjectKey as sessions_import_ReadScope } from "../scope.js";
 import { CAPTURE_RULE_BUNDLES as sessions_import_CAPTURE_RULE_BUNDLES } from "@goondocks/myco-shared/capture-rules-data";
 import { sourceTimestampsRecorded as sessions_import_sourceTimestampsRecorded } from "@goondocks/myco-shared/capture-rules";
 import { UNTITLED_SESSION_LABEL } from '@goondocks/myco-shared/prompt-text';

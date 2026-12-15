@@ -8,7 +8,7 @@
  */
 import type { ServerEnv } from './adapters.js';
 import { embedding_semanticSearch as semanticSearch } from '../read/catalog/embedding.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { resolveSemanticSearch, sporesSharingWords } from './search.js';
 import { SPORE_PREVIEW_CHARS } from './spores.js';
 import { listSporesByIds } from '../db/spores/records.js';
@@ -29,7 +29,7 @@ const MATCH_WORD_MIN_CHARS = 4;
 /** One neighbour: enough to supersede it or consolidate it, and to judge whether to. */
 interface NearMatch { id: string; revision: number; observation_type: string; agent_line: string }
 
-async function semanticNeighbours(env: ServerEnv, scope: ReadScope, line: string, limit: number): Promise<string[]> {
+async function semanticNeighbours(env: ServerEnv, scope: ProjectKey, line: string, limit: number): Promise<string[]> {
   try {
     const semantic = await resolveSemanticSearch(env);
     if (semantic === null) return [];
@@ -44,7 +44,7 @@ function matchWords(line: string): string[] {
 }
 
 /** The closest active spores to a saved one, closest first. A failure reads as no neighbours: the spore has landed, and its id must still reach the run. */
-export async function nearSpores(env: ServerEnv, scope: ReadScope, savedId: string, line: string, limit = NEAR_MATCH_LIMIT): Promise<NearMatch[]> {
+export async function nearSpores(env: ServerEnv, scope: ProjectKey, savedId: string, line: string, limit = NEAR_MATCH_LIMIT): Promise<NearMatch[]> {
   try {
     const close = (await semanticNeighbours(env, scope, line, limit)).filter((id) => id !== savedId);
     const words = (await sporesSharingWords(env, scope, matchWords(line), { limit: limit + 1, window: NEAR_MATCH_WINDOW })).filter((id) => id !== savedId);

@@ -27,6 +27,7 @@ const REFUSALS: Record<AccessRefusal, string | null> = {
   [revokeMemberRefusal.key.last_member]: 'This is the last member with a connected account; the server would be left with nobody who can sign in.',
   [revokeMemberRefusal.key.last_admin]: 'This is the only admin who can sign in; add or link another admin first.',
   [revokeMemberRefusal.key.already_revoked]: 'Already removed.',
+  [revokeMemberRefusal.key.revision_conflict]: 'Something changed while this was open. Try again.',
   [identityLinkRefusal.key.member_revoked]: 'That member has been removed.',
   [identityLinkRefusal.key.member_linked]: 'That member already has a GitHub account connected. Changing it needs the server operator.',
   member_is_runtime: 'That is Myco’s own account; nobody signs in as it.',

@@ -20,7 +20,7 @@ import { bodyFailureHeld, clearBodyFailure, recordBodyFailure, type BodyIdentity
 import { REPORT_BODY_DUE, RUN_BODY_DUE, RUN_BODY_INLINE_BYTES, runNotRetiring } from './evidence-schema.js';
 import { listReports, type ReportRow } from './evidence.js';
 import { storedAudit } from '../../core/run-audit.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 
 const RUN_BODY_UNAVAILABLE = 'run_body_unavailable';
 /** A body settles for a day before it moves, so an attempt that is still being read never pays for a blob fetch. */
@@ -189,7 +189,7 @@ const bodyRef = read<[project: string, run: string, kind: string, item: number],
    LEFT JOIN blobs bl ON bl.project_id = b.project_id AND bl.key = b.key
    WHERE r.project_id = ?1 AND r.id = ?2 AND ${runNotRetiring('r.project_id', 'r.id')}` });
 
-async function resolveBody(env: ContentStore, scope: ReadScope, runId: string, kind: RunBodyKind, item: number): Promise<string | null> {
+async function resolveBody(env: ContentStore, scope: ProjectKey, runId: string, kind: RunBodyKind, item: number): Promise<string | null> {
   const [[ref]] = await readSet(env.db, bodyRef.bind(scope.projectId, runId, kind, item));
   if (ref === undefined) throw new RunNotFound(runId);
   if (ref.key === null) return null;
@@ -199,12 +199,12 @@ async function resolveBody(env: ContentStore, scope: ReadScope, runId: string, k
 }
 
 /** A run's instruction resolved through its verified copy; null means the run holds no instruction. */
-export async function runInstructionBody(env: ContentStore, scope: ReadScope, runId: string): Promise<string | null> {
+export async function runInstructionBody(env: ContentStore, scope: ProjectKey, runId: string): Promise<string | null> {
   return resolveBody(env, scope, runId, 'instruction', 0);
 }
 
 /** A run's latest reports with every moved body resolved through its verified copy, and whether it holds more than are listed. */
-export async function listReportsWithBodies(env: ContentStore, scope: ReadScope, runId: string): Promise<{ reports: ReportRow[]; hasMore: boolean }> {
+export async function listReportsWithBodies(env: ContentStore, scope: ProjectKey, runId: string): Promise<{ reports: ReportRow[]; hasMore: boolean }> {
   const { reports, hasMore } = await listReports(env.db, scope, runId);
   return { hasMore, reports: await Promise.all(reports.map(async (report) => {
     const details = report.detailsMoved ? await resolveBody(env, scope, runId, 'report_details', report.id) : report.details;

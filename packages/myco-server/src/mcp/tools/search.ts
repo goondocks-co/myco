@@ -4,7 +4,7 @@ import { SEARCH_REFUSAL_STATUS, SEARCH_TOOL_LIMIT } from '@goondocks/myco-shared
 import { toolOperation } from '../operation.js';
 import { searchDeployment } from '../../core/search.js';
 import { searchRequest, type SearchRequest } from '../../core/search-query.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { failure, scopeOf, type ToolContext } from '../context.js';
 
 /** Who continues a search's later pages: the member, the grant or the run that asked. */
@@ -13,7 +13,7 @@ function readerOf(ctx: ToolContext): string {
   return principal.kind === 'member' ? `member:${principal.memberId}` : principal.kind === 'grant' ? `grant:${principal.grantId}` : `run:${principal.runId}`;
 }
 
-type ToolSearch = { scope: ReadScope; request: SearchRequest };
+type ToolSearch = { scope: ProjectKey; request: SearchRequest };
 
 export const searchToolOperation = toolOperation(searchContract.options, searchContract.answer, SEARCH_REFUSAL_STATUS)(
   async (input, ctx) => {

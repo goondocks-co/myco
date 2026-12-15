@@ -4,7 +4,7 @@ import type {
   FamilyChainEnd, FamilyChild, FamilyRelation, FamilySession, RelatedSession, SessionFamily,
 } from '@goondocks/myco-shared/session-family';
 import { fromBase64, toBase64Url } from '../base64.js';
-import { binaryOrder, type ReadScope } from './scope.js';
+import { binaryOrder, type ProjectKey } from './scope.js';
 import {
   familyChain, familyChildren, familySession, familyThreads, newestFamilyChildren,
   type FamilyChainRow, type FamilyChildRow, type FamilySessionRow,
@@ -99,7 +99,7 @@ const byStart = (a: FamilyChildRow, b: FamilyChildRow): number => a.at - b.at ||
  * The family of `sessionId` in its Project: the chain above it and one page of one parent's direct children. Reads one
  * statement for the chain and two bounded statements for the page, whatever the family's size.
  */
-export async function sessionFamily(db: RelationalStore, scope: ReadScope, sessionId: string, request: FamilyRequest): Promise<SessionFamily | FamilyRefusal> {
+export async function sessionFamily(db: RelationalStore, scope: ProjectKey, sessionId: string, request: FamilyRequest): Promise<SessionFamily | FamilyRefusal> {
   const rows = await familyChain(db, scope.projectId, sessionId, request.quietBefore);
   const anchor = rows.find((row) => row.depth === 0);
   if (anchor === undefined) return 'not_found';
@@ -153,7 +153,7 @@ export interface RelatedNewest { sessionId: string; relation: 'continues' | 'sta
  * The `limit` newest sessions related to `sessionId` in its Project: the live session it continues, and the newest of
  * what it started and what continues it, ordered by start, newest first. Three statements, each reading its own rows.
  */
-export async function newestRelatedSessions(db: RelationalStore, scope: ReadScope, sessionId: string, limit: number): Promise<RelatedNewest[]> {
+export async function newestRelatedSessions(db: RelationalStore, scope: ProjectKey, sessionId: string, limit: number): Promise<RelatedNewest[]> {
   const anchor = await familySession(db, scope.projectId, sessionId, null);
   if (anchor === null) return [];
   const { continues } = relationsOf(anchor);

@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { first, read } from '../index.js';
 import { authorKindSql } from './browse.js';
 
@@ -20,5 +20,5 @@ const latest = read<[project: string, spore: string], SporeResolution>({
 });
 
 /** The newest lifecycle event a spore holds, events at the same instant ordered as they were committed; null for one that never moved. */
-export const latestSporeResolution = (db: RelationalStore, scope: ReadScope, sporeId: string): Promise<SporeResolution | null> =>
+export const latestSporeResolution = (db: RelationalStore, scope: ProjectKey, sporeId: string): Promise<SporeResolution | null> =>
   first(db, latest.bind(scope.projectId, sporeId));

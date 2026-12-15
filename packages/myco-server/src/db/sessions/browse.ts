@@ -1,7 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { titleTurnRevisionSql } from './title-coverage.js';
 import { sessionMaterialReadySql } from './material.js';
-import type { ProjectSet } from '../../read/scope.js';
+import type { ProjectFilter } from '../../read/scope.js';
 import { read, readSet, type BindValue, type Statement } from '../index.js';
 import { activityAt, occurredAt, presentedEndedAt, presentedCompletionAt, presentedLive, presentedOpen, presentedStartedAt } from '../session-dates.js';
 import { notTombstonedSql } from '../session-read-model.js';
@@ -123,7 +123,7 @@ interface SessionPageKey { createdAt: number; projectId?: string; id: string }
 
 interface SessionPageRequest {
   /** One Project, or a set of Projects read across. */
-  scope: { projectId: string } | ProjectSet;
+  scope: { projectId: string } | ProjectFilter;
   filters: SessionBrowseFilters;
   /** Whether the page lists the sessions active in a window that opens at the filters' start instant. */
   active: boolean;

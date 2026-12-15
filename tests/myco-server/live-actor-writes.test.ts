@@ -2,6 +2,9 @@ import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from '@myco-server-worker/core/run-d
 import { indexFixture } from './helpers/vector-index.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
+import { commit } from '@myco-server-worker/db/index.js';
+import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
+import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie, settingsRevisionHeaders } from './helpers/owner.js';
@@ -111,23 +114,39 @@ async function raced(options: {
 }
 
 describe('live authority at administrative writes', () => {
-  for (const operation of ['owner bootstrap', 'member revoke'] as const) {
-    it(`${operation}: late admin demotion preserves its writer's refusal`, async () => {
+  const demote = (f: Fixture) => f.sqlite.run("UPDATE members SET role='member' WHERE id=?", [ADMIN]);
+  it('owner bootstrap preserves a late revision conflict on demotion', async () => {
+    const { f, response, unchanged, landed } = await raced({
+      owned: false, change: demote,
+      request: f => send(f, { name: 'owner bootstrap', method: 'POST', path: '/api/ownership', body: { revision: '0', ownerMemberId: OWNER } }),
+    });
+    try {
+      expect(landed).toBe(true);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: 'revision_conflict' });
+      unchanged();
+    } finally { f.sqlite.close(); }
+  });
+
+  for (const [name, change, status, error] of [
+    ['another revocation', (f: Fixture) => revokeMember(f.db, MEMBER, OWNER, Date.now()), 409, 'already_revoked'],
+    ['a change to the acting admin’s Projects', (f: Fixture) => commit(f.db, ...membershipChange({
+      actorId: OWNER, memberId: ADMIN, projectId: 'proj_1', via: 'add', revision: 0, now: Date.now(),
+    })), 409, 'revision_conflict'],
+    ['admin demotion', demote, 403, 'not_admin'],
+  ] as const) {
+    it(`member revocation reports the refusal after ${name}`, async () => {
       const { f, response, unchanged, landed } = await raced({
-        owned: operation !== 'owner bootstrap',
-        request: f => send(f, {
-          name: operation, method: 'POST',
-          path: operation === 'owner bootstrap' ? '/api/ownership' : `/api/members/${MEMBER}/revoke`,
-          body: operation === 'owner bootstrap' ? { revision: '0', ownerMemberId: OWNER } : {},
-        }),
-        change: f => f.sqlite.run("UPDATE members SET role='member' WHERE id=?", [ADMIN]),
+        request: f => send(f, { name: 'member revoke', method: 'POST', path: `/api/members/${MEMBER}/revoke`, body: {} }),
+        change,
       });
       try {
         expect(landed).toBe(true);
-        expect(response.status).toBe(409);
-        expect(await response.json() as Record<string, unknown>).toEqual({ error: operation === 'owner bootstrap' ? 'revision_conflict' : 'last_admin' });
+        expect(response.status).toBe(status);
+        expect(await response.json()).toMatchObject({ error });
         unchanged();
-        expect(f.sqlite.query('SELECT revoked_at FROM members WHERE id=?').get(MEMBER)).toEqual({ revoked_at: null });
+        expect(f.sqlite.query('SELECT revoked_by FROM members WHERE id=?').get(MEMBER))
+          .toEqual({ revoked_by: error === 'already_revoked' ? OWNER : null });
       } finally { f.sqlite.close(); }
     });
   }

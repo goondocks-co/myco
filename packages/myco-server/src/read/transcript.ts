@@ -1,7 +1,7 @@
 import type { RelationalStore } from '../core/adapters.js';
 import { readSet, rows } from '../db/index.js';
 import { archivedSegmentsPage, heldByIdentity, heldBySessionPage, hotSegmentsPage, sessionsHoldingTranscript, transcriptsOfRole, type TranscriptPageRow } from '../db/transcripts/reads.js';
-import { binaryOrder,clampLimit,decodeCursor,encodeCursor,page,type Page,type ReadScope } from './scope.js';
+import { binaryOrder,clampLimit,decodeCursor,encodeCursor,page,type Page,type ProjectKey } from './scope.js';
 import { parseDiagnostic, setAsideCounts, type ParseDiagnostic, type SetAsideCounts } from '../content/transcript-diagnostic.js';
 
 export interface TranscriptRow {
@@ -48,7 +48,7 @@ const HELD_PAGE = 200;
  * renamed, which must not be re-derived, or a rotation, which is history worth importing. Only the head digest tells those
  * two apart. Sessions are paged to their end, so a rename is never mistaken for a rotation.
  */
-export async function heldTranscriptsFor(db: RelationalStore, scope: ReadScope, sessionIds: readonly string[], transcriptIds: readonly string[]): Promise<HeldTranscript[]> {
+export async function heldTranscriptsFor(db: RelationalStore, scope: ProjectKey, sessionIds: readonly string[], transcriptIds: readonly string[]): Promise<HeldTranscript[]> {
   const held = new Map<string, HeldTranscript>();
   const keep = (row: { transcript_id: string; session_id: string; size: number; head_hash: string | null; role: string }) =>
     held.set(row.transcript_id, { transcriptId: row.transcript_id, sessionId: row.session_id, size: row.size, headHash: row.head_hash, role: row.role });
@@ -67,7 +67,7 @@ export async function heldTranscriptsFor(db: RelationalStore, scope: ReadScope, 
 }
 
 /** Which of these sessions hold a transcript: an existence answer, so it costs one index probe per session whatever each session holds. */
-export async function sessionsWithTranscript(db: RelationalStore, scope: ReadScope, sessionIds: readonly string[], options: { machineId?: string; nonEmpty?: true } = {}): Promise<Set<string>> {
+export async function sessionsWithTranscript(db: RelationalStore, scope: ProjectKey, sessionIds: readonly string[], options: { machineId?: string; nonEmpty?: true } = {}): Promise<Set<string>> {
   if (sessionIds.length === 0) return new Set();
   const held = await rows(db, sessionsHoldingTranscript.bind(scope.projectId, JSON.stringify(sessionIds), options.machineId ?? null, options.nonEmpty === true ? 1 : 0));
   return new Set(held.map(row => row.session_id));
@@ -112,7 +112,7 @@ export const transcriptCursor = (row: TranscriptRow): string => encodeCursor(row
  * A page of a session's transcripts, the primary first and each role ordered by id, so a reader sees the same order on
  * every target and every call. Reads `limit + 1` rows so the caller knows whether another page follows.
  */
-export async function listTranscripts(db: RelationalStore, scope: ReadScope, sessionId: string, paging: { after?: string; limit: number; transcriptId?: string }): Promise<TranscriptRow[]> {
+export async function listTranscripts(db: RelationalStore, scope: ProjectKey, sessionId: string, paging: { after?: string; limit: number; transcriptId?: string }): Promise<TranscriptRow[]> {
   const after = paging.after === undefined ? null : decodeCursor(paging.after);
   if (paging.after !== undefined && (after === null || (after.createdAt !== 0 && after.createdAt !== 1))) return [];
   const startRole = after?.createdAt ?? 0;
@@ -125,12 +125,12 @@ export async function listTranscripts(db: RelationalStore, scope: ReadScope, ses
 }
 
 /** Hot and archived segment sources each seek and bound their complete order before merging. */
-export async function pageSegments(db: RelationalStore, scope: ReadScope, transcriptId: string, opts: { limit?: number; cursor?: string } = {}): Promise<Page<SegmentRow>> {
+export async function pageSegments(db: RelationalStore, scope: ProjectKey, transcriptId: string, opts: { limit?: number; cursor?: string } = {}): Promise<Page<SegmentRow>> {
   return (await pageSegmentsAcross(db, scope, [transcriptId], opts))[0]!;
 }
 
 /** The same page for several transcripts, read in one store round trip. */
-export async function pageSegmentsAcross(db: RelationalStore, scope: ReadScope, transcriptIds: readonly string[], opts: { limit?: number; cursor?: string } = {}): Promise<Page<SegmentRow>[]> {
+export async function pageSegmentsAcross(db: RelationalStore, scope: ProjectKey, transcriptIds: readonly string[], opts: { limit?: number; cursor?: string } = {}): Promise<Page<SegmentRow>[]> {
   const limit = clampLimit(opts.limit), after = opts.cursor === undefined ? null : decodeCursor(opts.cursor);
   if (opts.cursor !== undefined && after === null) return transcriptIds.map(() => ({ rows: [], cursor: null }));
   const fromOffset = after?.createdAt ?? -1, afterId = after?.id ?? '';

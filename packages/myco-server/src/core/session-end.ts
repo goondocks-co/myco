@@ -11,7 +11,7 @@
  */
 import type { CaptureEnv } from './capture-mask.js';
 import { ingestEvent } from '../ingest/events.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { sessions_sessionLifecycle as sessionLifecycle } from '../read/catalog/sessions.js';
 import { SERVER_PROTOCOL } from '../constants.js';
 
@@ -29,7 +29,7 @@ type EndSessionOutcome =
   | { outcome: 'open'; endedAt: null };
 
 /** End an open session as member `by`, or answer null for a session the Project does not hold or has deleted, before or during the write. Rejects with the ingest refusal when the write does not land for any other reason. */
-export async function endSession(env: CaptureEnv, scope: ReadScope, sessionId: string, now: number, by: string): Promise<EndSessionOutcome | null> {
+export async function endSession(env: CaptureEnv, scope: ProjectKey, sessionId: string, now: number, by: string): Promise<EndSessionOutcome | null> {
   // The lifecycle columns, never the presented dates: a session shown as finished is still open to an end.
   const { db } = env;
   const before = await sessionLifecycle(db, scope, sessionId);

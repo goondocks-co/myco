@@ -44,8 +44,10 @@ interface ToolEntry {
 export { NO_OP };
 
 type ToolSource = Extract<AuthorizationDeclaration['source'], { kind: 'argumentThenHeader' | 'heldRun' | 'server' | 'set' }> | { kind: 'none' };
-export function toolPolicy<A extends PolicyAction>(source: ToolSource, resource: ResourceKind, action: A, subjects: readonly SubjectKind[] = ['member', 'grant', 'run']): Policy<A> {
-  return { source, subjects, transport: 'mcp', resource, resolver: source.kind === 'heldRun' ? 'run' : source.kind === 'none' ? 'protocol' : source.kind === 'argumentThenHeader' ? 'project' : 'deployment', action };
+export function toolPolicy<const S extends ToolSource, R extends ResourceKind, const A extends PolicyAction,
+  const K extends readonly SubjectKind[] = readonly ['member', 'grant', 'run']>(
+  source: S, resource: R, action: A, subjects?: K) {
+  return { source, subjects: (subjects ?? ['member', 'grant', 'run']) as K, transport: 'mcp', resource, resolver: source.kind === 'heldRun' ? 'run' : source.kind === 'none' ? 'protocol' : source.kind === 'argumentThenHeader' ? 'project' : 'deployment', action } as const;
 }
 
 const served = (handler: ToolHandler, resource: ResourceKind, action: 'read' = 'read', subjects?: readonly SubjectKind[]): RegistryEntry =>

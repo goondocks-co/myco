@@ -15,7 +15,7 @@ import { settingTexts } from './settings.js';
 import { type SporeRow } from './spores.js';
 import { listSporesByIds } from '../db/spores/records.js';
 import { plans_getPlan as getPlan, type plans_ProjectPlanSummary as PlanRow } from '../read/catalog/plans.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { distributionStats, PLAN_MIN_CALIBRATION, SPORE_MIN_CALIBRATION, selectRelevantPlans, selectRelevantSpores, type PlanCalibration, type SporeScoring } from '@goondocks/myco-shared/relevance';
 import {
   embedding_semanticHits as semanticHits,
@@ -270,7 +270,7 @@ export function renderInjectionContext(items: readonly InjectionItem[], more: bo
  */
 export async function selectSporesForPrompt(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   leaves: InjectionLeaves,
   capabilityOn: boolean,
   input: { sessionId: string; promptHash: string; prompt: string; now: number; admission: SessionWriteAdmission } & Partial<AskNaming>,
@@ -336,7 +336,7 @@ type PromptChoice = { skipped: InjectionSkip; counts: InjectionCounts; judged?: 
  */
 async function choosePromptItems(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   leaves: InjectionLeaves,
   capabilityOn: boolean,
   input: { sessionId: string | null; prompt: string; now: number },
@@ -457,7 +457,7 @@ export interface PromptPreview {
  */
 export async function previewPromptItems(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   leaves: InjectionLeaves,
   capabilityOn: boolean,
   input: { prompt: string; now: number },

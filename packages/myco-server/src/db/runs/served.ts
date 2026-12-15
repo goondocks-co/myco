@@ -5,7 +5,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { boundWriteGuardStore } from '../kernel/guarded-store.js';
 import { notTombstonedSql } from '../session-read-model.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { LEDGER_ENABLED_AT } from '../schema-v95.js';
 import { assertion, commit, read, readSet, refusalCode, refused, write } from '../index.js';
 
@@ -29,7 +29,7 @@ const servedIdentities = read<[string, string, string | null, string], { promptI
 
 /** Commit the entire bounded body page before its caller can answer it. */
 export async function recordServedPrompts(
-  db: RelationalStore, scope: ReadScope, runId: string, rows: readonly PromptMaterial[], now: number, instanceId: string | null = null,
+  db: RelationalStore, scope: ProjectKey, runId: string, rows: readonly PromptMaterial[], now: number, instanceId: string | null = null,
 ): Promise<ServedPrompt[]> {
   if (rows.length === 0) return [];
   const items = JSON.stringify([...new Map(rows.map(({ promptId, sessionId }) => [promptId, { promptId, sessionId, servedId: crypto.randomUUID() }])).values()]);
@@ -51,7 +51,7 @@ const servedRecordRead = read<[string, string, string, string], { promptId: stri
 
 /** The serving identity of each named prompt in one session of a run: one keyed probe per prompt, independent of how much the run holds. */
 export async function servedRecords(
-  db: RelationalStore, scope: ReadScope, runId: string, sessionId: string, promptIds: readonly string[],
+  db: RelationalStore, scope: ProjectKey, runId: string, sessionId: string, promptIds: readonly string[],
 ): Promise<Map<string, string>> {
   if (promptIds.length === 0) return new Map();
   const [held] = await commit(db, servedRecordRead.bind(scope.projectId, runId, sessionId, JSON.stringify([...new Set(promptIds)])));
@@ -63,7 +63,7 @@ const predatesLedger = read<[string, string, string], { old: number }>({ name: '
     WHERE r.project_id = ? AND r.id = ? AND COALESCE(r.queued_at, r.started_at) < CAST(m.value AS INTEGER)` });
 
 /** Whether the dispatch predates the Deployment's durable ledger boundary. */
-export async function dispatchedBeforeLedger(db: RelationalStore, scope: ReadScope, runId: string): Promise<boolean> {
+export async function dispatchedBeforeLedger(db: RelationalStore, scope: ProjectKey, runId: string): Promise<boolean> {
   return (await commit(db, predatesLedger.bind(LEDGER_ENABLED_AT, scope.projectId, runId)))[0].results.length > 0;
 }
 
@@ -83,7 +83,7 @@ export class ServedSessionRefused extends Error {
 
 /** Admit a citation and keep its run, Project and surviving session bound to every mutation. */
 export async function servedSessionStore(
-  db: RelationalStore, scope: ReadScope, runId: string, sessionId: string,
+  db: RelationalStore, scope: ProjectKey, runId: string, sessionId: string,
 ): Promise<RelationalStore | null> {
   const params = [scope.projectId, runId, sessionId] as const;
   const [served] = await readSet(db, servedSession.bind(...params));

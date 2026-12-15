@@ -13,10 +13,12 @@ export interface VisibilitySubject {
 export type Relation = Readonly<{ kind: 'unrestricted' } | { kind: 'mine'; memberId: string; restriction?: string | null }
   | { kind: 'bound'; projectId: string }>;
 
-export function relationFor(subject: VisibilitySubject): Relation {
+export function relationFor(subject: VisibilitySubject & { live: boolean }): Relation {
+  if (!subject.live) throw new Error('Expected a live subject');
   if (subject.projectId) return Object.freeze({ kind: 'bound', projectId: subject.projectId });
-  if (subject.role !== 'member' && !subject.boundProjectId) return Object.freeze({ kind: 'unrestricted' });
-  return Object.freeze({ kind: 'mine', memberId: subject.memberId!, restriction: subject.boundProjectId });
+  if (!subject.memberId || !subject.role) throw new Error('Expected a member relation');
+  if ((subject.role === 'owner' || subject.role === 'admin') && !subject.boundProjectId) return Object.freeze({ kind: 'unrestricted' });
+  return Object.freeze({ kind: 'mine', memberId: subject.memberId, restriction: subject.boundProjectId });
 }
 
 /** The caller and Project expressions belong to the enclosing statement. */

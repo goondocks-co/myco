@@ -6,7 +6,7 @@ import type { CardMarks } from '../core/turn-cards.js';
 import type { ToolRollup } from '../content/tool-rollup.js';
 import { PROMPT_ORIGINS } from '../ingest/kinds.js';
 import type { RelationalStore } from '../core/adapters.js';
-import { clampLimit, decodeCursor, page, type Page, type ReadScope } from './scope.js';
+import { clampLimit, decodeCursor, page, type Page, type ProjectKey } from './scope.js';
 import { documentCountersRow, liveDocumentHasInstruction, turnAnchor } from '../db/documents/catalog-reads.js';
 import { promptLocator } from '../db/documents/prompt-locator.js';
 import { turnPageRows, type OriginScope, type OriginView, type TurnPageKey } from '../db/documents/turn-pages.js';
@@ -61,7 +61,7 @@ export function decodeTurnCursor(cursor: string, filter?: TurnOptions['filter'])
   return ordinal === null || ordinal.createdAt < 0 ? null : { createdAt: time.createdAt, ord: ordinal.createdAt, id: ordinal.id };
 }
 
-export async function listCatalogTurns(db: RelationalStore, scope: ReadScope, sessionId: string,
+export async function listCatalogTurns(db: RelationalStore, scope: ProjectKey, sessionId: string,
   opts: TurnOptions, originView: OriginView = 'captured'): Promise<Page<CatalogTurnRow>> {
   const limit = clampLimit(opts.limit);
   const direction = opts.order ?? 'ASC';
@@ -113,7 +113,7 @@ export async function listCatalogTurns(db: RelationalStore, scope: ReadScope, se
 }
 
 /** Session display turns apply captured launch lineage. */
-export const listSessionTurns = (db: RelationalStore, scope: ReadScope, sessionId: string, opts: TurnOptions): Promise<Page<CatalogTurnRow>> =>
+export const listSessionTurns = (db: RelationalStore, scope: ProjectKey, sessionId: string, opts: TurnOptions): Promise<Page<CatalogTurnRow>> =>
   listCatalogTurns(db, scope, sessionId, opts, 'launch');
 
 interface DocumentCounters {
@@ -139,7 +139,7 @@ interface DocumentCounters {
 }
 
 /** A session's document counters and attachment count, or null while it has no live document. */
-export async function documentCounters(db: RelationalStore, scope: ReadScope, sessionId: string): Promise<DocumentCounters | null> {
+export async function documentCounters(db: RelationalStore, scope: ProjectKey, sessionId: string): Promise<DocumentCounters | null> {
   const row = await documentCountersRow(db, scope.projectId, sessionId);
   return row === null ? null : {
     toolEvidenceReady: Number(row.tool_evidence_ready) === 1, nestedToolCalls: Number(row.nested_tools), turns: Number(row.turns), userTurns: Number(row.user_turns),

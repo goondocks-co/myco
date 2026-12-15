@@ -7,7 +7,7 @@
  */
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { SPORE_ERASED, writeSpore } from '../core/spore-admission.js';
 import { badRequest, notFound, ok, parseJsonObject, resolveProjectScope } from './scope.js';
 import { sporeArticle } from './intelligence.js';
@@ -26,7 +26,7 @@ const REASON_REQUIRED = 'A reason is required to retire a spore, and nothing was
 
 type Outcome = Record<string, unknown> & { ok?: false; error?: unknown; code?: unknown; status?: unknown; revision?: unknown };
 
-interface ChangeRequest { scope: ReadScope; sporeId: string; body: Record<string, unknown>; revision: number }
+interface ChangeRequest { scope: ProjectKey; sporeId: string; body: Record<string, unknown>; revision: number }
 
 /** The Project, the spore and the revision the page read, or the answer that refuses the request. */
 async function requestOf(env: ServerEnv, ctx: OwnerContext): Promise<ChangeRequest | Response> {
@@ -42,7 +42,7 @@ async function requestOf(env: ServerEnv, ctx: OwnerContext): Promise<ChangeReque
  * The write's outcome as the dashboard reads it: the spore as it stands, or the refusal a person can act on. A restore of a replaced spore is
  * refused as replaced; every other stale spore, a retirement's included, changed after the page read it.
  */
-async function answer(env: ServerEnv, scope: ReadScope, sporeId: string, outcome: Outcome, change: 'retire' | 'restore'): Promise<Response> {
+async function answer(env: ServerEnv, scope: ProjectKey, sporeId: string, outcome: Outcome, change: 'retire' | 'restore'): Promise<Response> {
   if (outcome.ok === false) {
     if (outcome.error === 'spore_id not found') return notFound();
     if (outcome.code === SPORE_ERASED) return Response.json({ error: SPORE_ERASED, message: ERASED_MESSAGE }, { status: 409 });

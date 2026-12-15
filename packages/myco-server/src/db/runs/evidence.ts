@@ -2,7 +2,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { storedAudit, type RunAudit } from '../../core/run-audit.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { emit } from '../../telemetry.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { commit, read, rows, write, type BindValue, type Statement } from '../index.js';
 import { shapedStatements } from './statement-shapes.js';
 import { runCallerGuard } from './claim.js';
@@ -35,7 +35,7 @@ const reportsRead = read<[string, string, number], ReportRead>({ name: 'runs.rep
    FROM agent_reports WHERE project_id = ? AND run_id = ? ORDER BY created_at DESC, id DESC LIMIT ?` });
 
 /** A run's latest `RUN_REPORTS_LIMIT` reports, oldest first, and whether it holds more; a moved body is flagged and answered null. */
-export async function listReports(db: RelationalStore, scope: ReadScope, runId: string): Promise<{ reports: ReportRow[]; hasMore: boolean }> {
+export async function listReports(db: RelationalStore, scope: ProjectKey, runId: string): Promise<{ reports: ReportRow[]; hasMore: boolean }> {
   const [rows] = await commit(db, reportsRead.bind(scope.projectId, runId, RUN_REPORTS_LIMIT + 1));
   const reports = rows.results.slice(0, RUN_REPORTS_LIMIT).reverse().map((row) => ({ ...row, audit: storedAudit(row.audit), detailsMoved: Number(row.detailsMoved) === 1, auditMoved: Number(row.auditMoved) === 1 }));
   return { reports, hasMore: rows.results.length > RUN_REPORTS_LIMIT };
@@ -54,7 +54,7 @@ export interface ReportInsert {
 const reportInsert = shapedStatements<Statement<BindValue[], { id: number }, 'write'>>();
 
 /** Bind one report to an existing Project run and registered agent. */
-export function reportInsertWrite(scope: ReadScope, report: ReportInsert, caller?: RunCaller) {
+export function reportInsertWrite(scope: ProjectKey, report: ReportInsert, caller?: RunCaller) {
   const guard = runCallerGuard(caller);
   const statement = reportInsert(caller === undefined ? 'Any' : 'Caller', shape => write<BindValue[], { id: number }>({ name: `runs.insertReport${shape}`, sql:
     `INSERT INTO agent_reports (project_id, run_id, agent_id, action, summary, details, audit, created_at)
@@ -65,7 +65,7 @@ export function reportInsertWrite(scope: ReadScope, report: ReportInsert, caller
     scope.projectId, report.runId, ...guard.params, report.agentId);
 }
 
-export async function insertReport(db: RelationalStore, scope: ReadScope, report: ReportInsert, caller?: RunCaller): Promise<boolean> {
+export async function insertReport(db: RelationalStore, scope: ProjectKey, report: ReportInsert, caller?: RunCaller): Promise<boolean> {
   return (await rows(db, reportInsertWrite(scope, report, caller))).length === 1;
 }
 
@@ -123,7 +123,7 @@ export interface RunCallFailure {
  */
 export async function recordRunCall(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   call: { runId: string; toolName: string; op: string | null; durationMs: number | null; recordedAt: number; failure?: RunCallFailure; result?: RunCallResult | null },
 ): Promise<void> {
   const failure = call.failure === undefined ? undefined : { code: call.failure.code, message: call.failure.message.slice(0, RUN_CALL_FAILURE_CHARS) };
@@ -157,7 +157,7 @@ const recordedWrite = read<[string, string, string], { one: number }>({ name: 'r
   `SELECT 1 AS one FROM agent_run_events WHERE project_id = ? AND run_id = ? AND event_type = '${RUN_WRITE_EVENT}' AND tool_name = ? LIMIT 1` });
 
 /** Whether this run recorded a landed write through the named tool: one seek of the run's landed writes. */
-export async function runRecordedWrite(db: RelationalStore, scope: ReadScope, runId: string, toolName: string): Promise<boolean> {
+export async function runRecordedWrite(db: RelationalStore, scope: ProjectKey, runId: string, toolName: string): Promise<boolean> {
   return (await commit(db, recordedWrite.bind(scope.projectId, runId, toolName)))[0].results.length > 0;
 }
 
@@ -170,7 +170,7 @@ export interface RunWrite {
 }
 
 /** Record attribution for a write whose domain row already names its run. */
-export async function recordRunWrite(db: RelationalStore, scope: ReadScope, write: RunWrite): Promise<void> {
+export async function recordRunWrite(db: RelationalStore, scope: ProjectKey, write: RunWrite): Promise<void> {
   await recordRunEvents(db, scope, [{
     runId: write.runId, phaseName: null, eventType: RUN_WRITE_EVENT, toolName: write.toolName,
     outcome: 'written', durationMs: null,
@@ -202,7 +202,7 @@ const runReadsInsert = write<[string, string, string, string, number, number], {
  */
 export async function recordRunReads(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   read: { runId: string; tokenId: string; sessionIds: readonly string[]; receivedAt: number },
 ): Promise<number> {
   const sessionIds = [...new Set(read.sessionIds)].slice(0, MAX_RUN_READS);
@@ -228,7 +228,7 @@ const runEventInsert = write<[project: string, run: string, phase: string | null
         WHERE EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?) RETURNING 1 AS landed` });
 
 /** Record a burst of run events in one batch; each row lands independently through its own EXISTS guard, and a row naming a run this Project does not hold writes nothing. Answers how many landed. */
-async function recordRunEvents(db: RelationalStore, scope: ReadScope, events: readonly RunEventRowInsert[]): Promise<number> {
+async function recordRunEvents(db: RelationalStore, scope: ProjectKey, events: readonly RunEventRowInsert[]): Promise<number> {
   const results = await commit(db, ...events.map((event) => runEventInsert.bind(scope.projectId, event.runId, event.phaseName, event.eventType, event.toolName, event.outcome, event.durationMs, event.payload, event.recordedAt,
     scope.projectId, event.runId)));
   return results.reduce((landed, result) => landed + result.results.length, 0);
@@ -244,14 +244,14 @@ const attemptHeadRead = read<[string, string, string], { ready: number; attemptI
    FROM json_each(?3) a LEFT JOIN attempt_head h ON h.project_id = ?1 AND h.run_id = ?2 AND h.attempt_id = a.value` });
 
 /** A run's kept counters; null while the catch-up is counting a run's history. */
-export async function runEvidenceHead(db: RelationalStore, scope: ReadScope, runId: string): Promise<RunEvidenceHead | null> {
+export async function runEvidenceHead(db: RelationalStore, scope: ProjectKey, runId: string): Promise<RunEvidenceHead | null> {
   const row = (await commit(db, headRead.bind(scope.projectId, runId)))[0].results[0];
   if (row === undefined || Number(row.ready) !== 1) return null;
   return { attempts: Number(row.attempts ?? 0), calls: Number(row.calls ?? 0), failed: Number(row.failed ?? 0) };
 }
 
 /** Steps received per attempt; absent attempts hold none. Null while the catch-up is counting. */
-export async function attemptsReceived(db: RelationalStore, scope: ReadScope, runId: string, attemptIds: readonly string[]): Promise<Map<string, number> | null> {
+export async function attemptsReceived(db: RelationalStore, scope: ProjectKey, runId: string, attemptIds: readonly string[]): Promise<Map<string, number> | null> {
   if (attemptIds.length === 0) return new Map();
   const rows = (await commit(db, attemptHeadRead.bind(scope.projectId, runId, JSON.stringify(attemptIds))))[0].results;
   if (rows.some(row => Number(row.ready) !== 1)) return null;

@@ -1,6 +1,6 @@
 import { retiringPlansSql } from './retirement.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ProjectSet } from '../../read/scope.js';
+import type { ProjectFilter } from '../../read/scope.js';
 import { read, readSet, write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import type { CountAnswer } from '../spores/counts.js';
@@ -74,7 +74,7 @@ const BY_STATUS = {
 };
 
 /** How many plans of each status the Projects hold, from the counters. Project and named totals withhold readiness during retirement; all-Project totals omit retiring Projects. */
-export async function planStatusTotals(db: RelationalStore, scope: { projectId: string } | ProjectSet): Promise<CountAnswer<Record<string, number>>> {
+export async function planStatusTotals(db: RelationalStore, scope: { projectId: string } | ProjectFilter): Promise<CountAnswer<Record<string, number>>> {
   const ready = 'projectId' in scope ? READY.project.bind(scope.projectId) : scope.all ? READY.all.bind() : READY.named.bind(JSON.stringify(scope.projectIds));
   const counts = 'projectId' in scope ? BY_STATUS.project.bind(scope.projectId)
     : scope.all ? BY_STATUS.all.bind() : BY_STATUS.named.bind(JSON.stringify(scope.projectIds));

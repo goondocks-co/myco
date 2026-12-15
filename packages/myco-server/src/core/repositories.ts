@@ -2,17 +2,17 @@ import { REMOTE_CONNECTION_ACTOR } from '@goondocks/myco-shared/github-app-setup
 import { repositoryConnection, repositoryDisconnect, saveRepository, removeRepository, type ConnectionAuthor, type ConnectionRow } from '../db/storage/repository-connection.js';
 import { repositoryBranch, RepositoryInputError } from '@goondocks/myco-shared/repository';
 import type { RelationalStore, ServerEnv } from './adapters.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { githubAppConfigured, githubAppProjects } from './github-app.js';
 
 /** Configured source identity, read from storage alone. */
-export async function repositoryIdentity(db: RelationalStore, scope: ReadScope): Promise<{ url: string; branch: string } | null> {
+export async function repositoryIdentity(db: RelationalStore, scope: ProjectKey): Promise<{ url: string; branch: string } | null> {
   const row = await repositoryConnection(db, scope.projectId);
   return row === null ? null : { url: row.url, branch: row.branch };
 }
 
 /** Whether a source-reading task can be handed out: a connection is stored and the App key is configured. GitHub is not asked. */
-export async function repositoryReady(env: Pick<ServerEnv, 'db' | 'secrets'>, scope: ReadScope): Promise<'ready' | 'missing' | 'unconfigured'> {
+export async function repositoryReady(env: Pick<ServerEnv, 'db' | 'secrets'>, scope: ProjectKey): Promise<'ready' | 'missing' | 'unconfigured'> {
   if (await repositoryConnection(env.db, scope.projectId) === null) return 'missing';
   return githubAppConfigured(env) ? 'ready' : 'unconfigured';
 }

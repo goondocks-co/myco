@@ -1,7 +1,7 @@
 import type { ServerEnv as processed_import_ServerEnv } from "../../core/adapters.js";
 import { PROCESSED_FIELDS as processed_import_PROCESSED_FIELDS } from "../../db/processed-resources.js";
 import { processedFieldRow, type ProcessedFieldRow } from "../../db/documents/processed-fields.js";
-import type { ReadScope as processed_import_ReadScope } from "../scope.js";
+import type { ProjectKey as processed_import_ReadScope } from "../scope.js";
 
 type processed_ProcessedBodyKind = keyof typeof processed_import_PROCESSED_FIELDS;
 

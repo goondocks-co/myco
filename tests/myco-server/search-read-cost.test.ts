@@ -6,7 +6,7 @@
 import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { MAX_NAMED_PROJECTS, type ProjectSet } from '@myco-server-worker/read/scope.js';
+import { MAX_NAMED_PROJECTS, type ProjectFilter } from '@myco-server-worker/read/scope.js';
 import { sporesSharingWords } from '@myco-server-worker/core/search.js';
 import { searchAcross, searchDeployment } from './helpers/search-fixture.js';
 import { pendingSearchBlobs, searchBacklog } from '@myco-server-worker/db/search/blob-index.js';
@@ -22,8 +22,8 @@ const PROJECTS = ['proj_0', 'proj_1', 'proj_2'];
 /** Units of the corpus: each adds a matching spore, plan, session and turn card to the first Project. */
 const SIZES = [SEARCH_WINDOW + 100, (SEARCH_WINDOW + 100) * 10] as const;
 const NOW = 1_800_000_000_000;
-const ALL: ProjectSet = { all: true };
-const NAMED: ProjectSet = { all: false, projectIds: ['proj_0', 'proj_1'] };
+const ALL: ProjectFilter = { all: true };
+const NAMED: ProjectFilter = { all: false, projectIds: ['proj_0', 'proj_1'] };
 const envOf = (db: RelationalStore) => ({ db }) as unknown as ServerEnv;
 type Ask = (db: RelationalStore, opts: SearchOptions, reader?: string) => Promise<SearchAnswer>;
 const REACHES: Record<string, Ask> = {
@@ -175,7 +175,7 @@ it('D1 answers a search naming the most Projects and words with every filter, an
     compatibilityDate: '2026-08-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
   try {
     const db = await mf.getD1Database('DB') as unknown as RelationalStore;
-    const most: ProjectSet = { all: false, projectIds: Array.from({ length: MAX_NAMED_PROJECTS }, (_, i) => `proj_${i.toString(16).padStart(32, 'a')}`) };
+    const most: ProjectFilter = { all: false, projectIds: Array.from({ length: MAX_NAMED_PROJECTS }, (_, i) => `proj_${i.toString(16).padStart(32, 'a')}`) };
     for (const projectId of most.projectIds) await createProject(db, projectId, projectId, 1);
     const opts: SearchOptions = {
       query: Array.from({ length: 256 }, (_, i) => String.fromCharCode(0x4e00 + i)).join(' ').padEnd(512, ' '), mode: 'fts', status: 'active', session_id: 's', observation_type: 'gotcha',

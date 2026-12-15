@@ -4,7 +4,7 @@ import { isReasoningTier, OFFERABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, type R
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { POWER_STATE_DEPTH, type PowerState } from '../core/power.js';
 import { sessions_listProjects as listProjects } from './catalog/sessions.js';
-import type { ProjectSet } from './scope.js';
+import type { ProjectFilter } from './scope.js';
 import type { ServerEnv } from '../core/adapters.js';
 import { readMapSettings } from '../core/canopy.js';
 import { fixedTaskHarness, resolveExecutionProfile, taskOverride, taskTierRefusal } from '../core/execution-profile.js';
@@ -121,7 +121,7 @@ export function descriptionProfile(task: string, settings: ReadonlyMap<string, s
 }
 
 /** Capability and admission gates for the Projects covered by this read. */
-async function availabilityNotes(env: ServerEnv, set: ProjectSet): Promise<Map<string, string | null>> {
+async function availabilityNotes(env: ServerEnv, set: ProjectFilter): Promise<Map<string, string | null>> {
   const ids = set.all ? (await listProjects(env.db)).map((project) => project.projectId) : set.projectIds;
   const required = [...new Set(RETAINED_TASKS.map(capabilityOf).filter((capability) => capability !== null))];
   const enabled = await enabledCapabilities(env.db, required);
@@ -145,7 +145,7 @@ async function availabilityNotes(env: ServerEnv, set: ProjectSet): Promise<Map<s
 export const readTaskNames = () => RETAINED_TASKS.map((task) => ({ task, name: TASK_WORDS[task].name }));
 
 /** Every task the Deployment can run, under its effective settings. */
-export async function readTaskDescriptions(env: ServerEnv, set: ProjectSet): Promise<TaskDescription[]> {
+export async function readTaskDescriptions(env: ServerEnv, set: ProjectFilter): Promise<TaskDescription[]> {
   const [settings, leaves, mapSettings, availability] = await Promise.all([
     claimSettings(env),
     scheduleLeaves(env), readMapSettings(env.db), availabilityNotes(env, set),

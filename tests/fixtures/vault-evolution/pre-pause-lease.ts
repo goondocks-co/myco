@@ -1,8 +1,8 @@
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import type { ReadScope } from '@myco-server-worker/read/scope.js';
+import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 import type { LeaseOwner } from '@myco-server-worker/db/runs/leases.js';
 
-export async function oldRequeueLapsedLease(db: RelationalStore, scope: ReadScope, runId: string, owner: LeaseOwner | null, now: number): Promise<boolean> {
+export async function oldRequeueLapsedLease(db: RelationalStore, scope: ProjectKey, runId: string, owner: LeaseOwner | null, now: number): Promise<boolean> {
   const named = owner === null ? 'leased_by IS NULL AND leased_runner_id IS NULL'
     : owner.kind === 'member' ? 'leased_by = ? AND leased_runner_id IS NULL' : 'leased_by IS NULL AND leased_runner_id = ? AND leased_runner_credential_id = ?';
   const params = owner === null ? [] : owner.kind === 'member' ? [owner.leasedBy] : [owner.runnerId, owner.credentialId];

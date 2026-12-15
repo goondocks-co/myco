@@ -5,7 +5,7 @@ import { type RunWrite } from '../db/runs/evidence.js';
 import { CANOPY_DEFAULT_EXCLUDE_PATTERNS, MAP_TASK, parseMapArtifact, type MapSettings, type MapSourcePin, type StoredMap } from '@goondocks/myco-shared/canopy';
 import type { RepositoryPin } from '@goondocks/myco-shared/repository';
 import type { RelationalStore } from './adapters.js';
-import type { ReadScope } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import { readCanopyMap } from '../read/canopy.js';
 import { capturedSinceMapPass } from '../db/canopy/map.js';
 import { sha256Hex } from '../hash.js';
@@ -49,7 +49,7 @@ export async function mapInputHash(settings: MapSettings, repository: Repository
  * commit under the Deployment's exclusions, and the map revision the run
  * succeeds. Written once; a repeat answers the pin already held.
  */
-export async function pinMapRepositoryAtCommit(db: RelationalStore, scope: ReadScope, run: RunRow, repository: RepositoryPin, lease: RunLease): Promise<RepositoryPin | null> {
+export async function pinMapRepositoryAtCommit(db: RelationalStore, scope: ProjectKey, run: RunRow, repository: RepositoryPin, lease: RunLease): Promise<RepositoryPin | null> {
   let candidate = repositoryPinOfRun(run) ?? repository;
   for (let attempt = 0; attempt < MAX_MAP_PIN_ATTEMPTS; attempt++) {
     const current = await readCanopyMap(db, scope);
@@ -74,7 +74,7 @@ export async function pinMapRepositoryAtCommit(db: RelationalStore, scope: ReadS
  * the run started: the commit it read is pinned after its start. A stored map
  * with no completed run behind it counts from its generation.
  */
-export async function capturedSinceMap(db: RelationalStore, scope: ReadScope): Promise<boolean> {
+export async function capturedSinceMap(db: RelationalStore, scope: ProjectKey): Promise<boolean> {
   return capturedSinceMapPass(db, scope.projectId, MAP_TASK);
 }
 
@@ -84,7 +84,7 @@ export function mapInputUnchanged(current: StoredMap | null, source: MapSourcePi
 }
 
 /** Publish one map against the revision and committed source the held run prepared. */
-export async function writeCanopyMap(db: RelationalStore, scope: ReadScope, run: RunRow, value: unknown, now: number, attribution?: RunWrite): Promise<boolean> {
+export async function writeCanopyMap(db: RelationalStore, scope: ProjectKey, run: RunRow, value: unknown, now: number, attribution?: RunWrite): Promise<boolean> {
   const source = mapSourcePinOfRun(run);
   const repository = repositoryPinOfRun(run);
   if (run.task !== MAP_TASK || run.status !== runStatus.key.running || run.dryRun === 1 || source === null || repository === null) return false;
@@ -100,7 +100,7 @@ export async function writeCanopyMap(db: RelationalStore, scope: ReadScope, run:
 }
 
 /** A run owes a stored map or a verified no-change pass over the same admitted source. */
-export async function canopyMapWrittenBy(db: RelationalStore, scope: ReadScope, run: RunRow): Promise<boolean> {
+export async function canopyMapWrittenBy(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   const current = await readCanopyMap(db, scope);
   const source = mapSourcePinOfRun(run);
   const repository = repositoryPinOfRun(run);

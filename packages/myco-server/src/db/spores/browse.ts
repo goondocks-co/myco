@@ -1,6 +1,6 @@
 import { USER_AGENT_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import { binaryOrder, type ProjectSet } from '../../read/scope.js';
+import { binaryOrder, type ProjectFilter } from '../../read/scope.js';
 import { first, read, readSet, type BindValue, type Statement } from '../index.js';
 import { ACTIVE_MODELS_INDEX, sporeCuratedSql, sporeSourcesSql } from './origin-sql.js';
 
@@ -125,7 +125,7 @@ function variant(scope: Scope, flags: ReadonlySet<Flag>): Variant {
  * set, and merges them in the order across Projects: the work is the set's pages, whatever other Projects hold.
  */
 export async function readSporePage(db: RelationalStore, request: {
-  scope: { projectId: string } | ProjectSet; filters: SporeBrowseFilters; after: SporePageKey | null; limit: number;
+  scope: { projectId: string } | ProjectFilter; filters: SporeBrowseFilters; after: SporePageKey | null; limit: number;
 }): Promise<Record<string, unknown>[]> {
   const { scope, filters: f, after, limit } = request;
   const values: Record<string, BindValue> = {

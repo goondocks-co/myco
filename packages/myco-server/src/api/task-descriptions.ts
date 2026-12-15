@@ -6,10 +6,10 @@ import { readTaskStartPreview } from '../read/task-start.js';
 import { memberAllowance } from './harness.js';
 import { badRequest, notFound, ok, projectSetParam, resolveProjectSet } from './scope.js';
 
-import type { ProjectSet } from '../read/scope.js';
+import type { ProjectFilter } from '../read/scope.js';
 
 /** Both task reads use the caller's resolved Projects. */
-const taskRead = (read: (env: ServerEnv, set: ProjectSet) => unknown | Promise<unknown>) => async (env: ServerEnv, ctx: OwnerContext): Promise<Response> => {
+const taskRead = (read: (env: ServerEnv, set: ProjectFilter) => unknown | Promise<unknown>) => async (env: ServerEnv, ctx: OwnerContext): Promise<Response> => {
   const named = projectSetParam(ctx.url);
   if (named instanceof Response) return named;
   const set = await resolveProjectSet(env.db, ctx.member, named);

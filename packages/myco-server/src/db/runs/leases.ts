@@ -2,7 +2,7 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { MAX_CONSECUTIVE_INTERRUPTION_ATTEMPTS } from '@goondocks/myco-shared/run-control';
 import { subjectInterruptions, SUBJECT_INTERRUPTED, SUBJECT_INTERRUPTED_REPEATED } from './interruptions.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { renewingLeaseAuthority } from '../runners/lease-authority.js';
 import type { WorkerPrincipal } from '../../core/worker-lease.js';
 import { runDeadlineSql } from '../../core/run-deadline.js';
@@ -17,7 +17,7 @@ const leaseExpiry = shapedStatements<Statement<BindValue[], { expiresAt: number 
 
 /** Extend a lease the caller still holds, recording when it was last renewed. Null says the lease is gone: swept, or the run ended. */
 export async function renewRunLeaseExpiry(
-  db: RelationalStore, scope: ReadScope, runId: string, worker: WorkerPrincipal, expiresAt: number, now: number, dispatchedBy?: string, contact?: Bound | null,
+  db: RelationalStore, scope: ProjectKey, runId: string, worker: WorkerPrincipal, expiresAt: number, now: number, dispatchedBy?: string, contact?: Bound | null,
 ): Promise<number | null> {
   const authority = renewingLeaseAuthority(worker, now, dispatchedBy, true);
   const deadline = runDeadlineSql();
@@ -30,14 +30,14 @@ export async function renewRunLeaseExpiry(
 
 /** Extend a held lease through the shared renewal and report whether it landed. */
 export async function renewRunLease(
-  db: RelationalStore, scope: ReadScope, runId: string, worker: WorkerPrincipal, expiresAt: number, now: number, dispatchedBy?: string,
+  db: RelationalStore, scope: ProjectKey, runId: string, worker: WorkerPrincipal, expiresAt: number, now: number, dispatchedBy?: string,
 ): Promise<boolean> {
   return await renewRunLeaseExpiry(db, scope, runId, worker, expiresAt, now, dispatchedBy) !== null;
 }
 
 /** Read the expiry only while the authenticated worker still holds this attempt. */
 export async function workerRunLeaseExpiry(
-  db: RelationalStore, scope: ReadScope, runId: string, worker: WorkerPrincipal, now: number, dispatchedBy?: string,
+  db: RelationalStore, scope: ProjectKey, runId: string, worker: WorkerPrincipal, now: number, dispatchedBy?: string,
 ): Promise<number | null> {
   const authority = renewingLeaseAuthority(worker, now, dispatchedBy, true);
   const definition = leaseExpiry(leaseShape(dispatchedBy), shape => read<BindValue[], { expiresAt: number }>({ name: `runs.leaseExpiry${shape}`, sql:
@@ -93,7 +93,7 @@ const settleMember = write<[...SettleBase, leasedBy: string, attempt: string | n
 const settleRunner = write<[...SettleBase, runner: string, credential: string, attempt: string | null, at: number], { id: string }>({ name: 'runs.settleLapsedRunner', sql: settleSet('leased_by IS NULL AND leased_runner_id = ?4 AND leased_runner_credential_id = ?5', 6, 7) });
 
 /** Settle an expired attempt under its exact owner and attempt identity; subject runs end instead of requeuing. */
-export async function settleLapsedLease(db: RelationalStore, scope: ReadScope, runId: string, owner: LeaseOwner | null, attemptId: string | null, now: number): Promise<boolean> {
+export async function settleLapsedLease(db: RelationalStore, scope: ProjectKey, runId: string, owner: LeaseOwner | null, attemptId: string | null, now: number): Promise<boolean> {
   const [result] = await commit(db, owner === null ? settleNoOwner.bind(now, scope.projectId, runId, attemptId, now)
     : owner.kind === 'member' ? settleMember.bind(now, scope.projectId, runId, owner.leasedBy, attemptId, now)
       : settleRunner.bind(now, scope.projectId, runId, owner.runnerId, owner.credentialId, attemptId, now));

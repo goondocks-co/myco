@@ -4,7 +4,7 @@
  * that added it ran (`SERVED_PROMPTS_COUNTED_FROM`): a run queued before then reads as not recorded, never as none.
  */
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { trigger } from '../ddl.js';
 import { first, read } from '../index.js';
 
@@ -34,7 +34,7 @@ const promptsRead = read<[project: string, run: string, key: string], { prompts:
    WHERE r.project_id = ?1 AND r.id = ?2` });
 
 /** The distinct prompts Myco served the run; null for a run queued before the count began, or one the scope does not hold. */
-export async function servedPromptCount(db: RelationalStore, scope: ReadScope, runId: string): Promise<number | null> {
+export async function servedPromptCount(db: RelationalStore, scope: ProjectKey, runId: string): Promise<number | null> {
   const row = await first(db, promptsRead.bind(scope.projectId, runId, SERVED_PROMPTS_COUNTED_FROM));
   return row === null || row.prompts === null ? null : Number(row.prompts);
 }

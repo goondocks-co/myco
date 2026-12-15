@@ -1,7 +1,7 @@
 import { PROJECT_ID_PATTERN, pastPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import { PLAN_STATUSES } from '../../ingest/kinds.js';
-import { clampLimit, decodeCursor, encodeCursor, type Page, type ProjectSet, type ReadScope } from '../scope.js';
+import { clampLimit, decodeCursor, encodeCursor, type Page, type ProjectFilter, type ProjectKey } from '../scope.js';
 import { readPlanPage, readPlanTags, type PlanListRow, type PlanPageKey } from '../../db/plans/browse.js';
 import { planInSession, readPlanDetail, readPlanSummary } from '../../db/plans/detail.js';
 import { planStatusTotals } from '../../db/plans/counts.js';
@@ -121,7 +121,7 @@ interface plans_ProjectPlanOptions { status?: string; sessionId?: string; limit?
  * list, so a reader already past it does not see it again and a reader not yet at it does not reach it on later pages;
  * a fresh first page shows it. Every unedited plan keeps its place, so later pages neither repeat nor drop one.
  */
-async function plans_pageProjectPlans(db: RelationalStore, scope: ReadScope, opts: plans_ProjectPlanOptions = {}): Promise<Page<plans_PlanListItem> | null> {
+async function plans_pageProjectPlans(db: RelationalStore, scope: ProjectKey, opts: plans_ProjectPlanOptions = {}): Promise<Page<plans_PlanListItem> | null> {
   const limit = clampLimit(opts.limit);
   const key = opts.cursor === undefined ? null : decodeCursor(opts.cursor);
   if (opts.cursor !== undefined && key === null) return null;
@@ -142,7 +142,7 @@ type plans_SessionPlanRow = plans_PlanListItem & { orderedAt: number };
  * empty page for a cursor this list did not issue. A plan edited while a reader pages moves to the end, so a reader
  * already past it reads it again there; every unedited plan keeps its place.
  */
-async function plans_pageSessionPlans(db: RelationalStore, scope: ReadScope, sessionId: string,
+async function plans_pageSessionPlans(db: RelationalStore, scope: ProjectKey, sessionId: string,
   opts: { status?: string; limit?: number; cursor?: string } = {}): Promise<Page<plans_SessionPlanRow>> {
   const limit = clampLimit(opts.limit);
   const key = opts.cursor === undefined ? null : decodeCursor(opts.cursor);
@@ -187,7 +187,7 @@ function plans_decodeAcrossCursor(text: string): PlanPageKey | null {
  * the last edit; null for a cursor this list did not issue. Plans order by the edit, the Project and the plan, so plans
  * of two Projects sharing an instant and a key each keep their own place across a page boundary.
  */
-async function plans_pagePlansAcross(db: RelationalStore, set: ProjectSet,
+async function plans_pagePlansAcross(db: RelationalStore, set: ProjectFilter,
   opts: { status?: string; since?: number; limit?: number; cursor?: string } = {}): Promise<Page<plans_PlanAcrossRow> | null> {
   const limit = clampLimit(opts.limit);
   const after = opts.cursor === undefined ? null : plans_decodeAcrossCursor(opts.cursor);
@@ -206,10 +206,10 @@ async function plans_pagePlansAcross(db: RelationalStore, set: ProjectSet,
  */
 const plans_planTotals = planStatusTotals;
 
-function plans_getPlan(db: RelationalStore, scope: ReadScope, planKey: string, options: { summary: true }): Promise<plans_ProjectPlanSummary | null>;
-function plans_getPlan(db: RelationalStore, scope: ReadScope, planKey: string): Promise<plans_ProjectPlanRow | null>;
+function plans_getPlan(db: RelationalStore, scope: ProjectKey, planKey: string, options: { summary: true }): Promise<plans_ProjectPlanSummary | null>;
+function plans_getPlan(db: RelationalStore, scope: ProjectKey, planKey: string): Promise<plans_ProjectPlanRow | null>;
 /** One plan in full with its tags, or its bounded summary; null when the Project holds no such plan. */
-async function plans_getPlan(db: RelationalStore, scope: ReadScope, planKey: string, options: { summary?: boolean } = {}): Promise<plans_ProjectPlanSummary | plans_ProjectPlanRow | null> {
+async function plans_getPlan(db: RelationalStore, scope: ProjectKey, planKey: string, options: { summary?: boolean } = {}): Promise<plans_ProjectPlanSummary | plans_ProjectPlanRow | null> {
   if (options.summary) {
     const row = await readPlanSummary(db, scope.projectId, planKey);
     return row === null ? null : { planKey: row.plan_key, title: row.title, status: row.status, sessionId: row.session_id, contentHash: row.content_hash };
@@ -226,7 +226,7 @@ async function plans_getPlan(db: RelationalStore, scope: ReadScope, planKey: str
 }
 
 /** True when the plan sits in the session inside the scope. */
-const plans_planInSession = (db: RelationalStore, scope: ReadScope, sessionId: string, planKey: string): Promise<boolean> =>
+const plans_planInSession = (db: RelationalStore, scope: ProjectKey, sessionId: string, planKey: string): Promise<boolean> =>
   planInSession(db, scope.projectId, sessionId, planKey);
 
 export {

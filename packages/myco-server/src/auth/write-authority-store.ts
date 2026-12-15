@@ -15,11 +15,14 @@ export class GrantEndedError extends Error {
 interface CredentialWriter { tokenId: string; memberId: string; clock: () => number }
 interface GrantWriter { grantId: string; projectId: string; clock: () => number }
 
+export function credentialRefusal(error: unknown, tokenId: string): TokenRevokedError | null {
+  return refused(error, CREDENTIAL_ENDED) ? new TokenRevokedError(tokenId) : null;
+}
+
 /** Every write through this store commits only while the credential and its member still hold. */
 export function credentialWriteStore(db: RelationalStore, writer: CredentialWriter): RelationalStore {
   return boundWriteGuardStore(db, () => credentialWriteAuthority.bind(writer.tokenId, writer.memberId, writer.clock()), error => {
-    if (refused(error, CREDENTIAL_ENDED)) throw new TokenRevokedError(writer.tokenId);
-    throw error;
+    throw credentialRefusal(error, writer.tokenId) ?? error;
   });
 }
 

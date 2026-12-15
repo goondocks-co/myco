@@ -11,7 +11,7 @@ import { subjectCompletionAt } from './interruptions.js';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { INPUT_UNCHANGED } from '../schedule-entry.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope, ProjectSet } from '../../read/scope.js';
+import type { ProjectKey, ProjectFilter } from '../../read/scope.js';
 import { EMBEDDING_TASK } from '../../core/embedding/task.js';
 import { producedSql, ROUTINE_WORK_TASKS, runResultSql, WORK_TASKS } from './run-output.js';
 import { costProvenanceValue } from '../run-accounting.js';
@@ -40,9 +40,9 @@ const TASKS_JSON = JSON.stringify(WORK_TASKS);
 const setIn = (all: boolean, column: string) => all
   ? `${column} IN (SELECT project_id FROM projects WHERE archived_at IS NULL AND ?1 IS NOT NULL)`
   : `${column} IN (SELECT value FROM json_each(?1))`;
-const setValue = (set: ProjectSet) => set.all ? '' : JSON.stringify(set.projectIds);
+const setValue = (set: ProjectFilter) => set.all ? '' : JSON.stringify(set.projectIds);
 const bySet = <T>(build: (all: boolean, tag: string) => T): [T, T] => [build(true, 'All'), build(false, 'Named')];
-const forSet = <T>(pair: [T, T], set: ProjectSet): T => pair[set.all ? 0 : 1];
+const forSet = <T>(pair: [T, T], set: ProjectFilter): T => pair[set.all ? 0 : 1];
 
 const readiness = read<[], { history: number; admission: number }>({ name: 'runs.workReadiness', sql: `SELECT ${WORK_HISTORY_READY_SQL} AS history,${RUN_ADMISSION_READY_SQL} AS admission` });
 /** Whether the rollups cover history yet: a timeline read answers `building` until they do, never a partial page. */
@@ -87,7 +87,7 @@ const running = bySet((all, tag) => read<[string, string], Row>({ name: `runs.wo
   GROUP BY r.project_id,r.task,r.status` }));
 
 /** Full-window counts by Project, task and status from the rollups, read in one snapshot; `liveNow` adds running and queued work. */
-export async function workSummary(db: RelationalStore, set: ProjectSet, window: UtcWindow, liveNow: boolean) {
+export async function workSummary(db: RelationalStore, set: ProjectFilter, window: UtcWindow, liveNow: boolean) {
   const arg = setValue(set);
   const [ready, dailyRows, sessionRows, headRows, queuedRows, runningRows] = await readSet(db,
     readiness.bind(),
@@ -121,7 +121,7 @@ export interface TimelineCursor { at: number; projectId: string; id: string }
 export const WORK_TIMELINE_PAGE = SCOPE_PAGE - 1;
 
 /** One keyset page of the runs that published output or failed, newest first. Bounded by the page however wide the range. */
-export async function workTimeline(db: RelationalStore, set: ProjectSet, since: number, until: number, cursor: TimelineCursor | undefined, includeRoutine: boolean): Promise<{ rows: Row[]; hasMore: boolean }> {
+export async function workTimeline(db: RelationalStore, set: ProjectFilter, since: number, until: number, cursor: TimelineCursor | undefined, includeRoutine: boolean): Promise<{ rows: Row[]; hasMore: boolean }> {
   const single = !set.all && set.projectIds.length === 1;
   const statement = (single ? timelines.project : set.all ? timelines.all : timelines.named)[Number(cursor !== undefined)]!;
   const arg = single ? set.projectIds[0]! : setValue(set);
@@ -134,7 +134,7 @@ const maps = bySet((all, tag) => read<[string], Row>({ name: `runs.workMaps${tag
       AND json_extract(source.run_context,'$.repository.commit') IS NOT NULL
       AND json_extract(source.run_context,'$.repository.commit')<>m.repository_commit) AS carried_forward
   FROM canopy_maps m WHERE ${setIn(all, 'm.project_id')}` }));
-export async function currentMaps(db: RelationalStore, set: ProjectSet): Promise<Row[]> {
+export async function currentMaps(db: RelationalStore, set: ProjectFilter): Promise<Row[]> {
   const [rows] = await readSet(db, forSet(maps, set).bind(setValue(set)));
   return rows;
 }
@@ -148,7 +148,7 @@ const upkeep = bySet((all, tag) => read<[string, string, number, number], Row>({
       (SELECT MAX(r.started_at) FROM agent_runs r WHERE r.project_id=p.project_id AND r.task=?2 AND r.status='${runStatus.key.completed}') AS last_success,
       (SELECT COUNT(*) FROM agent_runs r WHERE r.project_id=p.project_id AND r.task=?2 AND r.status='${runStatus.key.failed}' AND r.started_at>=?3 AND r.started_at<?4) AS failed_in_window
     FROM projects p WHERE ${setIn(all, 'p.project_id')}) u` }));
-export async function upkeepRows(db: RelationalStore, set: ProjectSet, since: number, until: number): Promise<Row[]> {
+export async function upkeepRows(db: RelationalStore, set: ProjectFilter, since: number, until: number): Promise<Row[]> {
   const [rows] = await readSet(db, forSet(upkeep, set).bind(setValue(set), EMBEDDING_TASK, since, until));
   return rows;
 }
@@ -246,7 +246,7 @@ const pageStatements = Array.from({ length: 1 << FILTERS.length }, (_, mask) => 
  * One page of a Project's runs, newest first, on the entry order or, for a windowed read, on the effective-time order;
  * a windowed read may instead go oldest first.
  */
-export async function runListRows(db: RelationalStore, scope: ReadScope, filters: RunListFilters, limit: number, cursor?: RunListCursor): Promise<Row[]> {
+export async function runListRows(db: RelationalStore, scope: ProjectKey, filters: RunListFilters, limit: number, cursor?: RunListCursor): Promise<Row[]> {
   const mask = FILTERS.reduce((bits, [key], bit) => filters[key] === undefined ? bits : bits | (1 << bit), 0);
   const windowed = filters.since !== undefined || filters.until !== undefined;
   const statement = pageStatements[mask]![!windowed ? 'entry' : filters.order === 'oldest' ? 'windowedOldest' : 'windowed'][Number(cursor !== undefined)]!;
@@ -258,11 +258,11 @@ export async function runListRows(db: RelationalStore, scope: ReadScope, filters
 const detail = read<[string, string], Row>({ name: 'runs.detailRow', sql: `SELECT ${DETAIL_COLUMNS} FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND ${runNotRetiring('?1', '?2')}` });
 const visible = read<[string, string], { one: number }>({ name: 'runs.visible', sql: `SELECT 1 AS one FROM agent_runs WHERE project_id = ?1 AND id = ?2 AND ${runNotRetiring('?1', '?2')}` });
 /** Whether a reader may reach this run: it exists in the Project and is not being retired. */
-export async function runIsVisible(db: RelationalStore, scope: ReadScope, runId: string): Promise<boolean> {
+export async function runIsVisible(db: RelationalStore, scope: ProjectKey, runId: string): Promise<boolean> {
   const [rows] = await readSet(db, visible.bind(scope.projectId, runId));
   return rows.length === 1;
 }
-export async function runDetailRow(db: RelationalStore, scope: ReadScope, runId: string): Promise<Row | null> {
+export async function runDetailRow(db: RelationalStore, scope: ProjectKey, runId: string): Promise<Row | null> {
   const [rows] = await readSet(db, detail.bind(scope.projectId, runId));
   return rows[0] ?? null;
 }

@@ -15,7 +15,7 @@
 import type { StepPage } from '@goondocks/myco-shared/worker-steps';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { WorkerPrincipal } from '../../core/worker-lease.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { commit, read, write } from '../index.js';
 
 /** What storing a page answered: how many of its steps were new, or why the page is refused. */
@@ -50,7 +50,7 @@ const attemptExists = read<[string, string], { one: number }>({ name: 'runs.hasA
 
 /** Store one page of an attempt's step log; its received count moves in the same batch. */
 export async function storeStepPage(
-  db: RelationalStore, scope: ReadScope, runId: string, page: StepPage, worker: WorkerPrincipal, now: number,
+  db: RelationalStore, scope: ProjectKey, runId: string, page: StepPage, worker: WorkerPrincipal, now: number,
 ): Promise<StepPageOutcome> {
   const attempt = (await commit(db, attemptOwnerRead.bind(scope.projectId, runId, page.attemptId)))[0].results[0] ?? null;
   if (attempt?.runnerId !== worker.runnerId) return { stored: false, reason: STEP_ATTEMPT_UNHELD };
@@ -66,6 +66,6 @@ export async function storeStepPage(
 }
 
 /** Whether a worker's claim of this run recorded its attempt: the cutoff at which a run's report owes its audit. */
-export async function runHasAttempt(db: RelationalStore, scope: ReadScope, runId: string): Promise<boolean> {
+export async function runHasAttempt(db: RelationalStore, scope: ProjectKey, runId: string): Promise<boolean> {
   return (await commit(db, attemptExists.bind(scope.projectId, runId)))[0].results.length > 0;
 }

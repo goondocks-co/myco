@@ -6,7 +6,7 @@ import { composedStatements } from '../composed-statements.js';
 import { commit, write, type BindValue, type Bound } from '../index.js';
 import type { RunErrorCode } from '../../core/reader-codes.js';
 import { workerLeaseAuthority } from '../runners/lease-authority.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { contextValue } from '../run-context.js';
 import { runCallerGuard } from './claim.js';
 import type { RunLease } from './leases.js';
@@ -59,7 +59,7 @@ export interface RunUpdateOptions {
  * that close or a write of their own, and both are the ending being described
  * rather than a change of it.
  */
-export function runUpdateStatement(scope: ReadScope, runId: string, update: RunUpdate, options: RunUpdateOptions = {}): Bound<{ id: string }, 'write'> | null {
+export function runUpdateStatement(scope: ProjectKey, runId: string, update: RunUpdate, options: RunUpdateOptions = {}): Bound<{ id: string }, 'write'> | null {
   const { lease, errorCode = 'run_failed', context, caller } = options;
   if ('status' in update && !terminalRun(update.status)) throw new Error('run updates require a terminal status');
   const columns = RUN_UPDATE_COLUMNS.filter((c) => c in update);
@@ -94,7 +94,7 @@ export function runUpdateStatement(scope: ReadScope, runId: string, update: RunU
 
 /** Apply the shared update statement and return how many rows changed. */
 export async function applyRunUpdate(
-  db: RelationalStore, scope: ReadScope, runId: string, update: RunUpdate,
+  db: RelationalStore, scope: ProjectKey, runId: string, update: RunUpdate,
   lease?: RunLease & { dispatchedBy: string }, errorCode: RunErrorCode = 'run_failed',
   context?: Readonly<Record<string, string>>, caller?: RunCaller,
 ): Promise<number> {

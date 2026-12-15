@@ -14,7 +14,7 @@ import { MAX_SPORE_LIMIT } from '../core/spores.js';
 import { listSporesByIds } from '../db/spores/records.js';
 import { sourceTimestampsRecorded } from '@goondocks/myco-shared/capture-rules';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
-import { encodeCursor, type Page, type ReadScope } from '../read/scope.js';
+import { encodeCursor, type Page, type ProjectKey } from '../read/scope.js';
 import {
   plans_getPlan as getPlan,
   plans_progressOf as progressOf,
@@ -139,7 +139,7 @@ function toolSummary(tools: readonly Located[], complete: boolean, harness: stri
 }
 
 /** The first page of attachments and context answers recorded for each of these prompts, and the context last served for each. */
-async function hookRecords(db: RelationalStore, scope: ReadScope, sessionId: string, promptIds: readonly string[]) {
+async function hookRecords(db: RelationalStore, scope: ProjectKey, sessionId: string, promptIds: readonly string[]) {
   const { attachments, answers, receipts } = await hookRecordPages(db, scope.projectId, sessionId, promptIds);
   const grouped = <T>(rows: readonly Record<string, unknown>[], map: (row: Record<string, unknown>) => T) => {
     const out = new Map<string, { rows: T[]; cursor: string | null; last: Record<string, unknown> | null }>(promptIds.map((id) => [id, { rows: [], cursor: null, last: null }]));
@@ -191,7 +191,7 @@ async function hookRecords(db: RelationalStore, scope: ReadScope, sessionId: str
 }
 
 /** The editorial fields of the canonical plans these appearances belong to. */
-async function canonicalPlans(db: RelationalStore, scope: ReadScope, keys: readonly string[]) {
+async function canonicalPlans(db: RelationalStore, scope: ProjectKey, keys: readonly string[]) {
   const out = new Map<string, ProjectPlanRow>();
   for (const key of keys) {
     const plan = await getPlan(db, scope, key);
@@ -238,7 +238,7 @@ interface TurnWindow { generation: number; records: Located[]; next: number | nu
  * Builds the body of any prompt the window holds, its steering prompts nested within it, from the window's records and
  * the hook records of every prompt in it. Collections the window does not finish continue from the page after it.
  */
-async function windowBodies(env: ContentStore, scope: ReadScope, sessionId: string, window: TurnWindow) {
+async function windowBodies(env: ContentStore, scope: ProjectKey, sessionId: string, window: TurnWindow) {
   const prompts = window.records.filter(({ record }) => record.k === 'prompt');
   const [hooks, agent, canonical] = await Promise.all([
     hookRecords(env.db, scope, sessionId, prompts.map(({ record }) => record.id)),
@@ -279,7 +279,7 @@ const turnChild = (body: DocumentTurnDetail): DocumentTurnChild => ({
  * first page when it records none or found no page holding it, and the turn's last page for its closing replies and
  * plans. The pages between are reached through the collection cursors.
  */
-export async function documentTurnDetail(env: ContentStore, scope: ReadScope, sessionId: string, promptId: string): Promise<DocumentTurnDetail | null> {
+export async function documentTurnDetail(env: ContentStore, scope: ProjectKey, sessionId: string, promptId: string): Promise<DocumentTurnDetail | null> {
   const first = await promptLocator(env.db, scope.projectId, sessionId, promptId);
   if (first === null) return null;
   const doc = await SessionDocument.open(env, scope.projectId, sessionId);
@@ -329,7 +329,7 @@ export async function documentTurnDetail(env: ContentStore, scope: ReadScope, se
 }
 
 /** One prompt's tool calls in source order, a turn's pages at a time; the cursor names the next page. */
-export async function documentPromptTools(env: ContentStore, scope: ReadScope, sessionId: string, promptId: string,
+export async function documentPromptTools(env: ContentStore, scope: ProjectKey, sessionId: string, promptId: string,
   cursor: string | undefined): Promise<(Page<ToolCallWireRow> & SkippedRecords) | 'stale' | null> {
   const turn = (await promptLocator(env.db, scope.projectId, sessionId, promptId))?.turn;
   if (turn === undefined) return null;
@@ -345,7 +345,7 @@ export async function documentPromptTools(env: ContentStore, scope: ReadScope, s
 }
 
 /** A turn collection's continuation: later pages of the turn for its records, or the next hook rows. */
-export async function documentTurnCollection(env: ContentStore, scope: ReadScope, sessionId: string, promptId: string,
+export async function documentTurnCollection(env: ContentStore, scope: ProjectKey, sessionId: string, promptId: string,
   collection: TurnCollection, cursor: string | undefined): Promise<(Page<unknown> & SkippedRecords) | 'stale' | null> {
   if (collection === 'attachments' || collection === 'answers') return hookCollection(env.db, scope, sessionId, promptId, collection, cursor);
   const turn = (await promptLocator(env.db, scope.projectId, sessionId, promptId))?.turn;
@@ -370,7 +370,7 @@ export async function documentTurnCollection(env: ContentStore, scope: ReadScope
   return { rows: window.prompts.filter(({ record }) => record.parent_prompt_id === promptId).map((child) => turnChild(window.body(child, 1))), ...page };
 }
 
-async function hookCollection(db: RelationalStore, scope: ReadScope, sessionId: string, promptId: string, collection: 'attachments' | 'answers',
+async function hookCollection(db: RelationalStore, scope: ProjectKey, sessionId: string, promptId: string, collection: 'attachments' | 'answers',
   cursor: string | undefined): Promise<Page<unknown> | null> {
   const after = cursor === undefined ? null : /^(-?[0-9]+):(.+)$/.exec(cursor);
   if (cursor !== undefined && after === null) return null;
@@ -392,7 +392,7 @@ async function hookCollection(db: RelationalStore, scope: ReadScope, sessionId: 
 interface UnplacedDocumentRecord { key: string; kind: string; id: string; promptHint: string | null; label: string; createdAt: number; failed: boolean }
 
 /** The records no turn holds, from the session's own pages in page order, a few pages a request; the cursor names the next page. */
-export async function documentUnplacedRecords(env: ContentStore, scope: ReadScope, sessionId: string,
+export async function documentUnplacedRecords(env: ContentStore, scope: ProjectKey, sessionId: string,
   cursor: string | undefined): Promise<(Page<UnplacedDocumentRecord> & SkippedRecords) | 'stale' | null> {
   const doc = await SessionDocument.open(env, scope.projectId, sessionId);
   if (doc === null) return { rows: [], cursor: null };

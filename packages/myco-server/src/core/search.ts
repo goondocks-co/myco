@@ -4,7 +4,7 @@ import {
 } from '@goondocks/myco-shared/search-types';
 import { fuseWindow } from './search-fusion.js';
 import type { ServerEnv } from './adapters.js';
-import type { ProjectSet, ReadScope } from '../read/scope.js';
+import type { ProjectFilter, ProjectKey } from '../read/scope.js';
 import { type embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
 import { EmbeddingUnavailable } from './embedding/provider.js';
 import { pendingSearchBlobs } from '../db/search/blob-index.js';
@@ -29,7 +29,7 @@ export async function resolveSemanticSearch(env: ServerEnv): Promise<SemanticSea
 type SearchReader = string;
 
 /** Both front doors ask for the same ranking. A fused continuation uses its held order and never embeds again. */
-export async function searchDeployment(env: ServerEnv, scope: ReadScope, request: SearchRequest, reader: SearchReader, now = Date.now()) {
+export async function searchDeployment(env: ServerEnv, scope: ProjectKey, request: SearchRequest, reader: SearchReader, now = Date.now()) {
   const search: WordSearch = { env, projects: [scope.projectId], reach: `project:${scope.projectId}`, request, reader, now,
     coverage: await coverageOf(env, scope.projectId) };
   if (request.mode !== 'fts' && request.order === 'relevance') {
@@ -54,7 +54,7 @@ export async function searchDeployment(env: ServerEnv, scope: ReadScope, request
 }
 
 /** A search across Projects: every Project accepting capture, or the ones named; always words alone. */
-export async function searchAcross(env: ServerEnv, set: ProjectSet, request: SearchRequest, reader: SearchReader, now = Date.now()) {
+export async function searchAcross(env: ServerEnv, set: ProjectFilter, request: SearchRequest, reader: SearchReader, now = Date.now()) {
   if (request.mode === 'semantic') return refuseSearch('invalid_query', 'semantic search reads one project; across projects send mode auto or fts');
   const projects = await reachProjects(env.db, set.all ? null : set.projectIds);
   const answer = await wordSearch({ env, projects, reach: set.all ? 'all' : `named:${[...set.projectIds].sort().join(',')}`, request, reader, now, coverage: await coverageOf(env, set) });
@@ -62,7 +62,7 @@ export async function searchAcross(env: ServerEnv, set: ProjectSet, request: Sea
   return { ...answer, mode: 'fts' as const, provider_unavailable: false as const };
 }
 
-async function coverageOf(env: ServerEnv, reach: string | ProjectSet): Promise<SearchCoverage> {
+async function coverageOf(env: ServerEnv, reach: string | ProjectFilter): Promise<SearchCoverage> {
   const [state, pendingBlobs] = await Promise.all([searchIndexReadiness(env.db), pendingSearchBlobs(env.db, reach)]);
   return { state, pendingBlobs, horizon: null };
 }
@@ -270,7 +270,7 @@ class InvalidNearMatchSearch extends Error {
 /**
  * The active spores of one Project sharing `words`, with common-word candidate admission and no stored first page.
  */
-export async function sporesSharingWords(env: ServerEnv, scope: ReadScope, words: readonly string[], options: { limit: number; window: number; now?: number }): Promise<string[]> {
+export async function sporesSharingWords(env: ServerEnv, scope: ProjectKey, words: readonly string[], options: { limit: number; window: number; now?: number }): Promise<string[]> {
   const kept = words.filter((word) => !SEARCH_STOPWORDS.includes(word));
   if (kept.length === 0) return [];
   const request = searchRequest({ query: kept.join(' '), type: 'spore', status: 'active', match: 'any', mode: 'fts', limit: options.limit });

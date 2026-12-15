@@ -189,9 +189,14 @@ export function runtimeImportNames(source: string, file: string): Map<string, Se
       || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
       && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
       let access: ts.Node = node;
-      while (ts.isAwaitExpression(access.parent) || ts.isParenthesizedExpression(access.parent)) access = access.parent;
+      let awaited = false;
+      while (ts.isAwaitExpression(access.parent) || ts.isParenthesizedExpression(access.parent)) {
+        if (ts.isAwaitExpression(access.parent)) awaited = true;
+        access = access.parent;
+      }
       const parent = access.parent;
-      const imported = ts.isPropertyAccessExpression(parent) ? [parent.name.text]
+      const imported = node.expression.kind === ts.SyntaxKind.ImportKeyword && !awaited ? ['*']
+        : ts.isPropertyAccessExpression(parent) ? [parent.name.text]
         : ts.isElementAccessExpression(parent) && ts.isStringLiteral(parent.argumentExpression) ? [parent.argumentExpression.text]
         : ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)
           ? parent.name.elements.map(element => element.dotDotDotToken ? '*' : (element.propertyName ?? element.name).getText(tree))
@@ -244,6 +249,8 @@ export function entryFiles(root: string, patterns: readonly string[]): string[] 
  * call is reached — unfollowed. `source` may rewrite a module's text before it is scanned.
  */
 export interface ClosureOptions {
+  aliases?: AliasTable;
+  inspect?: (file: string, source: string, specifier: string, resolved: Resolved) => void;
   staticOnly?: boolean;
   source?: (file: string, text: string) => string;
   /** A module this answers true for is reached and recorded, but the walk goes no further into it. */
@@ -280,7 +287,8 @@ export function closureOf(entries: readonly string[], opts: ClosureOptions = {})
     const edges = runtimeEdges(text, file);
     if (!opts.staticOnly && edges.unknowableDynamic > 0) closure.unknowable.set(moduleKey(file), edges.unknowableDynamic);
     for (const specifier of opts.staticOnly ? staticSpecifiers(text, file) : edges.specifiers) {
-      const resolved = resolveSpecifier(file, specifier);
+      const resolved = resolveSpecifier(file, specifier, opts.aliases);
+      opts.inspect?.(file, text, specifier, resolved);
       if (resolved.kind === 'builtin') continue;
       if (resolved.kind === 'external') {
         if (!closure.externals.has(resolved.specifier)) closure.externals.set(resolved.specifier, moduleKey(file));

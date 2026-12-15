@@ -5,7 +5,7 @@
  */
 import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { MAX_NAMED_PROJECTS, type ProjectSet } from '@myco-server-worker/read/scope.js';
+import { MAX_NAMED_PROJECTS, type ProjectFilter } from '@myco-server-worker/read/scope.js';
 import { sessions_listProjects as listProjects, sessions_listSessionsAcross as listSessionsAcross } from '@myco-server-worker/read/catalog/sessions.js';
 import { listSporePageAcross } from '@myco-server-worker/core/spores.js';
 import { encodeProjectCursor } from '@myco-server-worker/read/project-cursor.js';
@@ -120,7 +120,7 @@ it('Today reads and an actor\'s task entries cost D1 the same as the Deployment\
 }, 180_000);
 
 it('answers every across-Projects read naming the most Projects a read may and every filter it takes, on both stores', async () => {
-  const most: ProjectSet = { all: false, projectIds: Array.from({ length: MAX_NAMED_PROJECTS }, (_, i) => `proj_${i}`) };
+  const most: ProjectFilter = { all: false, projectIds: Array.from({ length: MAX_NAMED_PROJECTS }, (_, i) => `proj_${i}`) };
   await withDocumentStores(async (db, target) => {
     for (const projectId of most.projectIds) await createProject(db, projectId, projectId, 1);
     await db.prepare("INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('a', 'a', 'built-in', 1, 0)").run();

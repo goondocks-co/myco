@@ -14,14 +14,14 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { getSpore, insertSpore } from '@myco-server-worker/db/spores/records.js';
 import { listSupersededSporeIds, listSupersedingSporeIds } from '@myco-server-worker/db/spores/edges.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import type { ReadScope } from '@myco-server-worker/read/scope.js';
+import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 
-const SCOPE: ReadScope = { projectId: 'proj_one' };
-const OTHER: ReadScope = { projectId: 'proj_two' };
+const SCOPE: ProjectKey = { projectId: 'proj_one' };
+const OTHER: ProjectKey = { projectId: 'proj_two' };
 const AGENT = 'agent_1';
 const NOW = 1_700_000_000_000;
 /** The ids one page of the list holds. */
-const listed = async (db: RelationalStore, scope: ReadScope, o: ListSporesOptions = {}) => (await listSporePage(db, scope, o))!.rows.map((s) => s.id);
+const listed = async (db: RelationalStore, scope: ProjectKey, o: ListSporesOptions = {}) => (await listSporePage(db, scope, o))!.rows.map((s) => s.id);
 /** An edit as a writer of a spore's body makes one: the body changes and the revision moves. */
 const edit = (db: RelationalStore, id: string, content: string) => db.prepare(`UPDATE spores SET content = ?, revision = revision + 1, updated_at = ?
   WHERE project_id = ? AND id = ? AND content <> ?`).bind(content, NOW, SCOPE.projectId, id, content).run();

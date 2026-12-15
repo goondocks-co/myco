@@ -2,7 +2,7 @@ import { sporeLearnedAtSql } from '../search/spore-dates.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { importEnabledChecks, SPORE_IMPORT_ENABLED_LEAF, SPORE_IMPORT_ON } from '../../core/import-policy.js';
 import { MAX_SPORE_LIMIT, type SporeInsert, type SporeRow } from '../../core/spores.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { assertion, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
 import { leafOnSql } from '../settings/admission.js';
 import { SPORE_COLUMNS, SPORE_READ_COLUMNS } from './browse.js';
@@ -47,27 +47,27 @@ const sporesWithSourceByIds = read<[project: string, ids: string], SporeWithSour
 /** A spore's point read, for a batch that decides from it beside other rows. */
 export const sporeReadStatement = (project: string, id: string): Bound<SporeWithSource, 'read'> => sporeById.bind(project, id);
 const authored = read<[project: string, author: string], { one: number }>({ name: 'spores.authoredBy', sql: 'SELECT 1 AS one FROM spores WHERE project_id=?1 AND author=?2 LIMIT 1' });
-const insertSlots = (scope: ReadScope, row: SporeInsert): InsertSlots => [scope.projectId, row.id, row.agentId, row.sessionId, row.observationType, row.status ?? 'active', row.content, row.context, row.importance ?? 5, row.filePath, row.tags, row.contentHash, row.properties, row.author,
+const insertSlots = (scope: ProjectKey, row: SporeInsert): InsertSlots => [scope.projectId, row.id, row.agentId, row.sessionId, row.observationType, row.status ?? 'active', row.content, row.context, row.importance ?? 5, row.filePath, row.tags, row.contentHash, row.properties, row.author,
   row.provenance?.kind ?? null, row.provenance?.ref ?? null, row.agentLine ?? null, row.createdAt, row.observedAt ?? null, row.updatedAt ?? null];
 
 /** The insert a consolidation commits beside its source moves: an id already held aborts that commit. */
-export const sporeInsertWrite = (scope: ReadScope, row: SporeInsert): Bound<SporeRow, 'write'> => insertRow.bind(...insertSlots(scope, row));
+export const sporeInsertWrite = (scope: ProjectKey, row: SporeInsert): Bound<SporeRow, 'write'> => insertRow.bind(...insertSlots(scope, row));
 
 /**
  * Writes one spore and returns it, or null when the Project already holds a spore under that id, which is left as it is.
  *
  * `RETURNING` rather than a read-back: 1.4 selects the row again after inserting it, which is free against a local file and a second round trip against a Deployment.
  */
-export async function insertSpore(db: RelationalStore, scope: ReadScope, row: SporeInsert): Promise<SporeRow | null> {
+export async function insertSpore(db: RelationalStore, scope: ProjectKey, row: SporeInsert): Promise<SporeRow | null> {
   const insert = insertUnlessHeld.bind(...insertSlots(scope, row));
   if (row.channel !== 'import') return first(db, insert);
   return (await commitNamed(db, { imported: importAdmittedAssertion(), insert })).insert.results[0] ?? null;
 }
 
-export const getSpore = (db: RelationalStore, scope: ReadScope, id: string): Promise<SporeWithSource | null> => first(db, sporeById.bind(scope.projectId, id));
+export const getSpore = (db: RelationalStore, scope: ProjectKey, id: string): Promise<SporeWithSource | null> => first(db, sporeById.bind(scope.projectId, id));
 
 /** Fill absent import provenance only when the original spore and its stored source agree. */
-export async function repairImportedSporeSource(db: RelationalStore, scope: ReadScope, row: Pick<SporeInsert, 'id' | 'author' | 'agentId' | 'content' | 'sessionId'> & { createdAt?: number }): Promise<'restored' | 'kept' | 'pending'> {
+export async function repairImportedSporeSource(db: RelationalStore, scope: ProjectKey, row: Pick<SporeInsert, 'id' | 'author' | 'agentId' | 'content' | 'sessionId'> & { createdAt?: number }): Promise<'restored' | 'kept' | 'pending'> {
   if (row.sessionId === null) return 'restored';
   await commitNamed(db, { imported: importAdmittedAssertion(), repair: repairSource.bind(row.sessionId, scope.projectId, row.id, row.author, row.agentId, row.content, row.createdAt ?? null) });
   const held = await getSpore(db, scope, row.id);
@@ -78,13 +78,13 @@ export async function repairImportedSporeSource(db: RelationalStore, scope: Read
 }
 
 /** The named spores of this Project, in the store's own order. Ids the Project does not hold are absent: a reader hydrating a record kept past a spore is told what is still there. */
-export const listSporesByIds = (db: RelationalStore, scope: ReadScope, ids: readonly string[]): Promise<SporeRow[]> =>
+export const listSporesByIds = (db: RelationalStore, scope: ProjectKey, ids: readonly string[]): Promise<SporeRow[]> =>
   rows(db, sporesByIds.bind(scope.projectId, JSON.stringify([...new Set(ids)].slice(0, MAX_SPORE_LIMIT))));
 
 /** The named spores of this Project with the time their source session started, keyed by id. */
-export async function sporesWithSourceById(db: RelationalStore, scope: ReadScope, ids: readonly string[]): Promise<Map<string, SporeWithSource>> {
+export async function sporesWithSourceById(db: RelationalStore, scope: ProjectKey, ids: readonly string[]): Promise<Map<string, SporeWithSource>> {
   return new Map((await rows(db, sporesWithSourceByIds.bind(scope.projectId, JSON.stringify([...new Set(ids)].slice(0, MAX_SPORE_LIMIT))))).map(spore => [spore.id, spore]));
 }
 
 /** Whether this author — a run id, a member id or a grant id — wrote at least one spore in this Project. */
-export const sporeAuthoredBy = async (db: RelationalStore, scope: ReadScope, author: string): Promise<boolean> => await first(db, authored.bind(scope.projectId, author)) !== null;
+export const sporeAuthoredBy = async (db: RelationalStore, scope: ProjectKey, author: string): Promise<boolean> => await first(db, authored.bind(scope.projectId, author)) !== null;

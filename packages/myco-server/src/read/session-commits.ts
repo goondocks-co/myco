@@ -13,7 +13,7 @@
 import type { RelationalStore } from '../core/adapters.js';
 import { getReleaseState, sameReleaseEvidence, sourcePoint, type CapturePoint, type Cleanliness } from '../core/provenance.js';
 import { readSessionObservations } from '../db/release/states.js';
-import type { ReadScope } from './scope.js';
+import type { ProjectKey } from './scope.js';
 
 /** Whether tracked files differed from the commit: `unreadable` when the member could not tell. */
 type CommitChanges = 'none' | 'uncommitted' | 'unreadable';
@@ -54,7 +54,7 @@ interface SessionCommits {
 const POINT_ORDER: Record<CapturePoint, number> = { session_start: 0, turn_end: 1, session_end: 2 };
 
 /** The session's commit observations and its release state. `idx_fk_knowledge_git_provenance_project_id_session_id` serves the read. */
-export async function sessionCommits(db: RelationalStore, scope: ReadScope, sessionId: string): Promise<SessionCommits> {
+export async function sessionCommits(db: RelationalStore, scope: ProjectKey, sessionId: string): Promise<SessionCommits> {
   const rows = (await readSessionObservations(db, scope.projectId, sessionId)).sort((a, b) => a.capturedAt - b.capturedAt || POINT_ORDER[a.point] - POINT_ORDER[b.point]);
   const standing = rows.filter((row) => row.point !== 'session_start').at(-1) ?? rows.at(-1);
   const state = await getReleaseState(db, scope, 'session', sessionId);

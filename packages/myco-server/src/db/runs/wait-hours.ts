@@ -19,7 +19,7 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { trigger, type Trigger } from '../ddl.js';
 import { read, write, type Bound } from '../index.js';
-import type { ProjectSet } from '../../read/scope.js';
+import type { ProjectFilter } from '../../read/scope.js';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { HOUR_MS } from './run-hours.js';
 import { queueEnteredSql } from './queue-stay.js';
@@ -92,7 +92,7 @@ export const REQUEUED_INDEX = `CREATE INDEX IF NOT EXISTS idx_agent_runs_requeue
  * whether a machine took them, and the queued work still waiting now, one row per Project, task and origin, from the
  * queue's own counters.
  */
-export function waitHourReads(set: ProjectSet, projects: string, since: number, until: number): [Bound<WaitHourRow, 'read'>, Bound<StillWaitingRow, 'read'>] {
+export function waitHourReads(set: ProjectFilter, projects: string, since: number, until: number): [Bound<WaitHourRow, 'read'>, Bound<StillWaitingRow, 'read'>] {
   const index = set.all ? 0 : 1;
   return [ended[index]!.bind(projects, since, until), waiting[index]!.bind(projects)];
 }

@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ReadScope } from '../scope.js';
+import type { ProjectKey } from '../scope.js';
 import { readActivityPage, type ActivityKey } from '../../db/activity/feed.js';
 import { ACTIVITY_KINDS, type ActivityKind } from '../../db/activity/schema.js';
 import { sessions_labelFallback, sessions_sessionLabel } from './sessions.js';
@@ -54,7 +54,7 @@ function activity_decodeCursor(text: string): ActivityKey | null {
  * shows it. Every unedited record keeps its place, so later pages neither repeat nor drop one. A session's line
  * carries the label the session list shows; a deleted session and its plans are not listed.
  */
-async function activity_activityFeed(db: RelationalStore, scope: ReadScope, opts: { limit?: number; cursor?: string } = {}): Promise<activity_FeedPage | null> {
+async function activity_activityFeed(db: RelationalStore, scope: ProjectKey, opts: { limit?: number; cursor?: string } = {}): Promise<activity_FeedPage | null> {
   const { limit: requested } = opts;
   const limit = requested === undefined || !Number.isSafeInteger(requested) || requested < 1 ? activity_DEFAULT_FEED : Math.min(requested, activity_MAX_FEED);
   const after = opts.cursor === undefined ? null : activity_decodeCursor(opts.cursor);

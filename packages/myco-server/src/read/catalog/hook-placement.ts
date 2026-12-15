@@ -4,7 +4,7 @@ import { subagentContextKinds, unplacedHookRows } from '../../db/sessions/hook-p
 import { binaryOrder as hook_placement_import_binaryOrder } from "../scope.js";
 import { clampLimit as hook_placement_import_clampLimit, decodeCursor as hook_placement_import_decodeCursor } from "../scope.js";
 import { page as hook_placement_import_page } from "../scope.js";
-import type { ReadScope as hook_placement_import_ReadScope } from "../scope.js";
+import type { ProjectKey as hook_placement_import_ReadScope } from "../scope.js";
 
 /** The session's sub-agent context records with their canonical sub-agent ids, as the JSON array the placement reads bind. */
 async function hook_placement_sessionContextIdentities(db: hook_placement_import_RelationalStore, scope: hook_placement_import_ReadScope, sessionId: string): Promise<string> {

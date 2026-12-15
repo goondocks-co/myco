@@ -4,7 +4,7 @@ import type { ServerEnv } from '../core/adapters.js';
 import { admissionForTask, RETAINED_TASKS } from '../core/task-catalogue.js';
 import { projectsNeedingRepository } from '../db/storage/repository-notices.js';
 import { scheduleLeaves, scheduledTasks } from '../core/schedule-rules.js';
-import type { ProjectSet, ReadScope } from './scope.js';
+import type { ProjectFilter, ProjectKey } from './scope.js';
 
 /** Maximum repository notices in one dashboard read. */
 const MAX_REPOSITORY_NOTICES = 100;
@@ -20,7 +20,7 @@ interface RepositoryRequirement { projectId: string; codeMap?: boolean }
 interface RepositoryRequirements { projects: RepositoryRequirement[]; overflow: boolean }
 
 /** Explicit code intent or an effectively enabled code schedule, scoped and credential-blind. */
-export async function repositoriesNeeded(env: ServerEnv, scope: ProjectSet): Promise<RepositoryRequirements> {
+export async function repositoriesNeeded(env: ServerEnv, scope: ProjectFilter): Promise<RepositoryRequirements> {
   if (CODE_CAPABILITIES.length === 0) return { projects: [], overflow: false };
   const leaves = await scheduleLeaves(env);
   const scheduledCapabilities = new Set<string>(leaves.enabled ? scheduledTasks(leaves.overrides).flatMap(({ task }) => {
@@ -34,6 +34,6 @@ export async function repositoriesNeeded(env: ServerEnv, scope: ProjectSet): Pro
 }
 
 /** One project's notice uses its primary-key scope, independently of the dashboard list's cap. */
-export async function projectRepositoryNeeded(env: ServerEnv, scope: ReadScope): Promise<RepositoryRequirement | null> {
+export async function projectRepositoryNeeded(env: ServerEnv, scope: ProjectKey): Promise<RepositoryRequirement | null> {
   return (await repositoriesNeeded(env, { all: false, projectIds: [scope.projectId] })).projects[0] ?? null;
 }

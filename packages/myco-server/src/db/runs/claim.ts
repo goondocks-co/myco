@@ -27,7 +27,7 @@ import { CLAIM_SELECTION_REFUSED } from './claim-refusals.js';
 import { claimedMembersCurrent, type CurationMember } from '../spores/curation-work.js';
 import { prepareBound } from '../kernel/statement.js';
 import type { RelationalStore, PreparedStatement } from '../../core/adapters.js';
-import type { ReadScope } from '../../read/scope.js';
+import type { ProjectKey } from '../../read/scope.js';
 import { memberWriteStore, type MemberWriteActor } from '../../auth/member-write-store.js';
 import { runOriginSql, DISPATCH_ACTOR_SQL } from '../run-context.js';
 import { admissionForTask, CURATION_TASK, isCurationPreview } from '../../core/task-catalogue.js';
@@ -73,7 +73,7 @@ function actorCeilingParams(runId: string, ceiling: ActorCeiling | undefined): (
 const projectAdmissionWhereSql = (preview = '0'): string => ` AND ${PROJECT_WORK_SQL} AND (? IS NULL OR ${preview} OR ${CAPABILITY_ON_SQL})`;
 const PROJECT_ADMISSION_WHERE = projectAdmissionWhereSql();
 
-function projectAdmissionParams(scope: ReadScope, capability?: string | null): (string | null)[] {
+function projectAdmissionParams(scope: ProjectKey, capability?: string | null): (string | null)[] {
   return [scope.projectId, capability ?? null, scope.projectId, capability ?? null];
 }
 
@@ -116,7 +116,7 @@ async function writeDispatchRecord(db: RelationalStore, statement: Bound, admiss
 
 export const NO_LIMITS: DispatchLimits = { concurrent_runs: null, task_concurrent_runs: null, task_runs_per_hour: null, fleet: null };
 
-function admissionParams(scope: ReadScope, task: string | null, runId: string, admission: WriteAdmission | undefined): (string | number | null)[] {
+function admissionParams(scope: ProjectKey, task: string | null, runId: string, admission: WriteAdmission | undefined): (string | number | null)[] {
   const l = admission?.limits ?? NO_LIMITS;
   const hourStart = (admission?.now ?? 0) - 3_600_000;
   const single = admission?.singleFlight === true ? task : null;
@@ -144,14 +144,14 @@ const RUNNING_SQL = `SELECT id, task, started_at AS startedAt, resumed_at AS res
      AND COALESCE(resumed_at, started_at) > ?
    ORDER BY COALESCE(resumed_at, started_at) DESC LIMIT 1`;
 
-export async function recordDispatch(db: RelationalStore, scope: ReadScope, record: DispatchRecord, admission?: WriteAdmission): Promise<boolean> {
+export async function recordDispatch(db: RelationalStore, scope: ProjectKey, record: DispatchRecord, admission?: WriteAdmission): Promise<boolean> {
   const statement = recordDispatchWrite.bind(scope.projectId, record.id, record.agentId, record.task, record.instruction ?? null, record.provider, record.model, record.dryRun === true ? 1 : 0, record.startedAt, record.runContext, record.dispatchedBy, record.dispatchSpec ?? null, record.dispatchSpec ?? null, scope.projectId, record.id, ...admissionParams(scope, record.task, record.id, admission));
   return writeDispatchRecord(db, statement, admission, [runInputSessionAvailable(scope.projectId, record.task, record.runContext, record.dispatchSpec ?? null)]);
 }
 
 export async function claimRun(
   db: RelationalStore,
-  scope: ReadScope,
+  scope: ProjectKey,
   row: RunInsert,
   guard: { taskName: string; admission: RunAdmissionGate; dispatchedOnly?: boolean; embeddingConfigured?: boolean; caller?: RunCaller },
   _now: number,
@@ -190,7 +190,7 @@ export async function claimRun(
   return failedClaim();
 }
 
-export async function getRunningRunForTask(db: RelationalStore, scope: ReadScope, taskName: string, maxAgeSeconds: number, now: number): Promise<RunningRunRef | null> {
+export async function getRunningRunForTask(db: RelationalStore, scope: ProjectKey, taskName: string, maxAgeSeconds: number, now: number): Promise<RunningRunRef | null> {
   const floor = now - maxAgeSeconds * 1000;
   const [rows] = await readSet(db, runningTaskRead.bind(scope.projectId, taskName, floor));
   return rows[0] ?? null;
@@ -226,7 +226,7 @@ const RECORD_QUEUED_SQL = `INSERT INTO agent_runs
    WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)
    AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND task = ? AND ${IN_FLIGHT_RUN_STATUSES}))${ACTOR_CEILING_WHERE}${PROJECT_ADMISSION_WHERE} RETURNING id`;
 
-export async function recordQueued(db: RelationalStore, scope: ReadScope, record: QueuedRecord, options: { singleFlight?: boolean; ceiling?: ActorCeiling; actor?: MemberWriteActor; setup?: Bound[] } = {}): Promise<boolean> {
+export async function recordQueued(db: RelationalStore, scope: ProjectKey, record: QueuedRecord, options: { singleFlight?: boolean; ceiling?: ActorCeiling; actor?: MemberWriteActor; setup?: Bound[] } = {}): Promise<boolean> {
   const gate = admissionForTask(record.task);
   const statement = queueRecordWrite.bind(scope.projectId, record.id, record.agentId, record.task, record.instruction ?? null, record.provider, record.model, record.dryRun === true ? 1 : 0, record.queuedAt, storedQueueHold(record.heldBy), record.dispatchSpec, record.runContext ?? null, record.dispatchSpec, scope.projectId, record.id, options.singleFlight === true ? record.task : null, scope.projectId, record.task, ...actorCeilingParams(record.id, options.ceiling), ...projectAdmissionParams(scope, gate?.kind === 'capability' && !(isCurationPreview(record.task, { dryRun: record.dryRun }) && options.actor?.authority === 'admin') ? gate.capability : null));
   return writeDispatchRecord(db, statement, options, [runInputSessionAvailable(scope.projectId, record.task, record.runContext ?? null, record.dispatchSpec)]);
@@ -237,7 +237,7 @@ const LAUNCH_QUEUED_SQL = `UPDATE agent_runs
        provider = COALESCE(?, provider), model = COALESCE(?, model), held_by = NULL
  WHERE project_id = ? AND id = ? AND status = '${runStatus.key.queued}' AND task = ?${ADMISSION_WHERE} RETURNING id`;
 
-export async function launchQueued(db: RelationalStore, scope: ReadScope, runId: string, launch: { task: string; dispatchedBy: string; startedAt: number; runContext: string | null; instruction?: string | null; provider: string | null; model: string | null }, admission?: WriteAdmission): Promise<boolean> {
+export async function launchQueued(db: RelationalStore, scope: ProjectKey, runId: string, launch: { task: string; dispatchedBy: string; startedAt: number; runContext: string | null; instruction?: string | null; provider: string | null; model: string | null }, admission?: WriteAdmission): Promise<boolean> {
   const statement = launchQueuedWrite.bind(launch.dispatchedBy, launch.startedAt, launch.runContext, launch.instruction ?? null, launch.provider, launch.model, scope.projectId, runId, launch.task, ...admissionParams(scope, launch.task, runId, admission));
   return writeDispatchRecord(db, statement, admission, [queuedSessionAvailable.bind(scope.projectId, runId), runInputSessionAvailable(scope.projectId, launch.task, launch.runContext)]);
 }
@@ -248,19 +248,19 @@ const RETURN_TO_QUEUE_SQL = `UPDATE agent_runs
  WHERE project_id = ? AND id = ? AND status = '${runStatus.key.pending}' RETURNING id`;
 
 export async function returnToQueue(
-  db: RelationalStore, scope: ReadScope, runId: string,
+  db: RelationalStore, scope: ProjectKey, runId: string,
   hold: { heldBy: string; dispatchSpec: string; credential: string | null; now: number },
 ): Promise<boolean> {
   const result = (await commit(db, returnQueuedWrite.bind(storedQueueHold(hold.heldBy), hold.dispatchSpec, hold.credential, hold.now, scope.projectId, runId)))[0];
   return result.results.length === 1;
 }
 
-export async function restoreDispatchCredential(db: RelationalStore, scope: ReadScope, runId: string, tokenId: string): Promise<boolean> {
+export async function restoreDispatchCredential(db: RelationalStore, scope: ProjectKey, runId: string, tokenId: string): Promise<boolean> {
   const result = (await commit(db, dispatchCredentialWrite.bind(tokenId, scope.projectId, runId)))[0];
   return result.results.length === 1;
 }
 
-export async function skipQueued(db: RelationalStore, scope: ReadScope, runId: string, now: number, reason: string): Promise<QueuedRunEnd> {
+export async function skipQueued(db: RelationalStore, scope: ProjectKey, runId: string, now: number, reason: string): Promise<QueuedRunEnd> {
   const row = ((await commit(db, skipQueuedWrite.bind(now, skipContext(reason), scope.projectId, runId, reason === DELETED_RUN_SKIP ? 1 : 0)))[0].results[0] ?? null);
   return { applied: row !== null, displaced: row?.displaced ?? null };
 }
@@ -302,7 +302,7 @@ function runnerClaimGate(worker: WorkerPrincipal, now: number): { sql: string; p
 }
 
 export function claimedInputWrite(
-  db: RelationalStore, scope: ReadScope, runId: string, dispatchedBy: string, input: ClaimedInput,
+  db: RelationalStore, scope: ProjectKey, runId: string, dispatchedBy: string, input: ClaimedInput,
 ): Bound {
   return claimInputWrite.bind(input.instruction, JSON.stringify({ ...input.context, input_hash: input.inputHash, counts: input.counts, checkout: input.repository ?? null, preparationTimeoutMs: input.repository === undefined ? 0 : REPOSITORY_PREPARATION_TIMEOUT_MS }), scope.projectId, runId, dispatchedBy);
 }
@@ -311,7 +311,7 @@ export async function markRecordedLaunch(db: RelationalStore, runId: string): Pr
   (await commit(db, recordLaunchWrite.bind(runId)))[0];
 }
 
-export async function lastTaskEntryAt(db: RelationalStore, scope: ReadScope, task: string, actor?: string): Promise<number | null> {
+export async function lastTaskEntryAt(db: RelationalStore, scope: ProjectKey, task: string, actor?: string): Promise<number | null> {
   const queries = actor === undefined
     ? [lastTaskEntries[0]!.bind(scope.projectId, task), lastTaskEntries[1]!.bind(scope.projectId, task, skipContext(INPUT_UNCHANGED))]
     : [...new Set([actor, UNATTRIBUTED_DISPATCH_ACTOR])].map(held => actorTaskEntry.bind(scope.projectId, task, held));
@@ -321,7 +321,7 @@ export async function lastTaskEntryAt(db: RelationalStore, scope: ReadScope, tas
 }
 
 export function lastTaskEntryQueries(
-  scope: ReadScope,
+  scope: ProjectKey,
   task: string,
   actor?: string,
   columns?: { project: string; task: string },
@@ -378,7 +378,7 @@ export function taskEntriesSql(project = '?', task = '?', actor?: string): strin
     AND COALESCE(queued_at,started_at)>=? ${actor === undefined ? '' : `AND ${SCHEDULE_ACTOR_SQL} IN (?, '')`}`;
 }
 
-export async function taskEntriesSince(db: RelationalStore, scope: ReadScope, task: string, sinceMs: number, actor?: string): Promise<number> {
+export async function taskEntriesSince(db: RelationalStore, scope: ProjectKey, task: string, sinceMs: number, actor?: string): Promise<number> {
   const row = ((await readSet(db, projectTaskEntries[Number(actor !== undefined)]!.bind(scope.projectId, task, sinceMs, ...(actor === undefined ? [] : [actor]))))[0][0] ?? null);
   return row?.c ?? 0;
 }
@@ -387,11 +387,11 @@ export async function hasLiveTaskRunAnywhere(db: RelationalStore, task: string):
   return (((await readSet(db, liveTaskAnywhereRead.bind(task)))[0][0] ?? null)) !== null;
 }
 
-export async function hasLiveTaskRun(db: RelationalStore, scope: ReadScope, task: string): Promise<boolean> {
+export async function hasLiveTaskRun(db: RelationalStore, scope: ProjectKey, task: string): Promise<boolean> {
   return (((await readSet(db, liveTaskRead.bind(scope.projectId, task)))[0][0] ?? null)) !== null;
 }
 
-export async function recordSkipped(db: RelationalStore, scope: ReadScope, record: { id: string; agentId: string; task: string; reason: string; at: number }): Promise<void> {
+export async function recordSkipped(db: RelationalStore, scope: ProjectKey, record: { id: string; agentId: string; task: string; reason: string; at: number }): Promise<void> {
   (await commit(db, skippedRunWrite.bind(scope.projectId, record.id, record.agentId, record.task, record.at, record.at, skipContext(record.reason), scope.projectId, record.id)))[0];
 }
 

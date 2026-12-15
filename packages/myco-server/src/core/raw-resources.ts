@@ -2,7 +2,7 @@ import { blobOnlyInDeletedSessions, memberAdmitted, membersAdmittedAmong, type R
 import { sessionSetAsideCounts } from '../db/documents/set-aside.js';
 import type { ServerEnv } from './adapters.js';
 import { getBlob, type BlobRow } from '../read/blobs.js';
-import { clampLimit, inListChunks, type ReadScope } from '../read/scope.js';
+import { clampLimit, inListChunks, type ProjectKey } from '../read/scope.js';
 import { listTranscripts, pageSegmentsAcross, transcriptCursor, type TranscriptRow, type SegmentRow } from '../read/transcript.js';
 import { authorize, memberSubject } from '../auth/authorization.js';
 import { eventContent } from './event-content.js';
@@ -23,7 +23,7 @@ export class RawResourceReader {
   private readonly contentEnv: Pick<ServerEnv, 'db' | 'blobs'>;
   constructor(
     private readonly env: Pick<ServerEnv, 'db' | 'blobs'>,
-    private readonly scope: ReadScope,
+    private readonly scope: ProjectKey,
     private readonly subject: RawSubject,
   ) {
     this.contentEnv = bundleContentEnv(env);
