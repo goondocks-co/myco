@@ -1,4 +1,3 @@
-import { captureMask, maskFields } from '../core/capture-mask.js';
 import { AGENT_LINE_MAX_CHARS } from '../core/injection.js';
 import { AGENT_LINE_NOTATION_RULES, AGENT_LINE_RULE, TASK_STATE_RULE } from '../core/agent-line.js';
 import { EXTRACTION_TASK, SEEDING_TASK } from '../core/task-catalogue.js';
@@ -51,8 +50,8 @@ const RUN_TEXT_FIELDS = ['notes', 'reason', 'retire', 'note', 'evidence', 'hando
 
 /** The handlers for the run-only tools, keyed as the served registry is. */
 const runOperation = (handler: ToolHandler, action: Action): RegistryEntry => ({
-  handler: action === 'read' ? handler : async (input, ctx) => handler(
-    RUN_TEXT_FIELDS.some(field => input[field] !== undefined) ? maskFields(await captureMask(ctx.env), input, RUN_TEXT_FIELDS) : input, ctx),
+  handler,
+  textFields: action === 'read' ? undefined : RUN_TEXT_FIELDS,
   authorization: toolPolicy('run', action, ['run']),
 });
 

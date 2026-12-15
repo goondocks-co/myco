@@ -103,12 +103,16 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
     return { token: started.candidate as string, runnerId: approved.runnerId as string };
   };
   let sessions = 0;
-  /** One queued title-summary run, as a session's end asks for one. */
-  const queueTitling = async () => {
+  const publishForTitle = async () => {
     const id = `s${++sessions}`;
     e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, branch, started_at, ended_at) VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, 'claude-code', 'main', ?, ?)`, [id, now - 10_000, now, now - 10_000, now]);
     e.sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,? AS session_id,? AS prompt_id,? AS event_id,'add a retry to the runner' AS text,'user' AS origin,? AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`, [id, `p_${id}`, `e_${id}`, `h_${id}`, now - 5000, now - 5000, now - 5000]);
     await publishFixture(e);
+    return id;
+  };
+  /** One queued title-summary run, as a session's end asks for one. */
+  const queueTitling = async (published?: string) => {
+    const id = published ?? await publishForTitle();
     expect((await titleSession(e.serverEnv, { projectId: 'proj_1', sessionId: id, now, origin: 'https://s' })).outcome).toBe('queued');
     return id;
   };
@@ -119,7 +123,7 @@ function rig(options: { onSql?: (sql: string) => void; deploymentId?: string } =
     memberHeaders(token, { [PROJECT_HEADER]: 'proj_1' })));
   const row = (sql: string, ...params: unknown[]) => e.sqlite.query(sql).get(...(params as never[])) as Json | null;
   return {
-    e, env, post, asSession, asRunner, json, start, poll, register, queueTitling, claim, asRun, row,
+    e, env, post, asSession, asRunner, json, start, poll, register, publishForTitle, queueTitling, claim, asRun, row,
     now: () => now, advance: (ms: number) => { now += ms; }, at: (instant: number) => { now = instant; },
     arm: (fn: ((sql: string) => void) | undefined) => { hook = fn; },
     failFleetReads: () => {
@@ -1601,9 +1605,10 @@ describe('runner agent sign-in choice', () => {
         r.e.sqlite.run('UPDATE runners SET credential_choices = ? WHERE id = ?', [JSON.stringify({ [agent]: 'stored' }), runnerId]);
         if (state !== 'missing') await deploymentSecretStore(r.e.db, r.e.serverEnv.wrappingKey)
           .put('anthropic', state === 'incompatible' ? 'sk-ant-oat-fixture' : 'sk-ant-api-fixture', OWNER, r.now());
+        const session = await r.publishForTitle();
         if (state === 'unreadable') r.e.sqlite.run("UPDATE deployment_secrets SET ciphertext = 'corrupt'");
         const offers = [{ ...offeredHarness(agent), authenticated: true }];
-        await r.queueTitling();
+        await r.queueTitling(session);
         expect(await r.json(r.asRunner(token, '/worker/claim', { harnesses: offers, capabilities: WORKER_CAPABILITIES })))
           .toMatchObject({ claimed: false, reason: 'no_harness' });
         const held = `credential_unavailable:${agent}`;
@@ -1716,9 +1721,10 @@ describe('runner agent sign-in choice', () => {
       // A member's Get started holds only their own steps: nothing about the Deployment's runners.
       expect((await r.json(r.asSession('/api/setup', {}, MEMBER_SUB, 'GET'))).steps.map((step: { id: string }) => step.id)).toEqual(['machine', 'project-capture']);
       const own = await r.register('own-mini');
+      const session = await r.publishForTitle();
       const decrypt = spyOn(crypto.subtle, 'decrypt');
       try {
-        await r.queueTitling();
+        await r.queueTitling(session);
         const claimed = await r.claim(own.token);
         expect(claimed.claimed).toBe(true);
         expect(claimed.run.credentialEnv).toEqual({});

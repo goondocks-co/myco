@@ -140,7 +140,7 @@ export async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
   const provider = { modelKey: 'fixture-model', embed: async () => [1, 0] };
   await reconcileEmbedding({ db: source.db, blobs: source.bucket, provider,
     vectors: target === 'local' ? sqliteVectorStore(source.sqlite) : cloudflareVectorStore(indexFixture()) }, 'proj_1', 1000);
-  if (turnStatistics) await publishTurnStatisticsFixtures(source.db, source.bucket, 'proj_1');
+  if (turnStatistics) await publishTurnStatisticsFixtures(source.db, source.bucket, 'proj_1', key);
   const carriedToken = authority ? await issueMemberToken(source.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now()) : null;
   if (authority) seedRecoveryAuthority(source.sqlite);
   if(learningSource!==null) {

@@ -24,7 +24,7 @@ import type { ToolInput } from './validate.js';
 import type { AuthorizationDeclaration, Action, ResourceKind, SubjectKind } from '../auth/authorization.js';
 
 export type ToolHandler = (input: ToolInput, ctx: ToolContext) => Promise<unknown>;
-export type RegistryEntry = ({ handler: ToolHandler } | { notServed: string }) & { authorization: AuthorizationDeclaration };
+export type RegistryEntry = ({ handler: ToolHandler; textFields?: readonly string[] } | { notServed: string }) & { authorization: AuthorizationDeclaration };
 
 interface ToolEntry {
   /** The op a call without one runs; null for a tool with no op concept. */
