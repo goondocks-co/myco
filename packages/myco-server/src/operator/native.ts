@@ -5,7 +5,7 @@ export type { NativeSqlite } from '../platform/bun/native.js';
 export { withPrivateRecoveryCopy, type PrivateRecoveryCopy } from '../platform/bun/private-recovery-copy.js';
 export { prepareRecoveredDeployment } from '../platform/bun/recovered-deployment.js';
 export {
-  DEFAULT_PORT, admitNativeUpgrade, bootstrapDatabase, migrateOnly, nativeDeploymentStamp, stampedSchemaVersion, startDeployment,
+  DEFAULT_PORT, admitNativeUpgrade, bootstrapDatabase, inspectNativeDeployment, migrateOnly, stampedSchemaVersion, startDeployment,
   volumeMetaValue, type DeploymentOptions, type StartedDeployment, type VolumeMetaKey,
 } from '../platform/bun/server-main.js';
 export { sqliteRelationalStore } from '../platform/bun/sqlite.js';

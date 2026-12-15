@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isProcessAlive } from '@goondocks/myco-shared';
 import { homedir } from 'node:os';
-import { nativeDeploymentStamp, withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
-import { ownerLinkState, type OwnerLinkState } from '@goondocks/myco-server/deployment';
+import { inspectNativeDeployment, type NativeSqlite } from '@goondocks/myco-server/native';
+import type { OwnerLinkState } from '@goondocks/myco-server/deployment';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { readLockHolder } from '@myco/utils/lifecycle-lock.js';
 import { createLocalDeployment, localSecretNames, localStorageKeysReady, LOCAL_STORAGE_KEYS_MISSING, LOCAL_DATABASE_MISSING, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalRecord, assertRecordServable } from './local.js';
@@ -96,13 +96,11 @@ export async function inspectLocal(home: string, deps: LocalLifecycleDeps = {}):
     if (!fs.existsSync(paths.databasePath)) incomplete.push('schema');
     else {
       try {
-        const stamped = nativeDeploymentStamp(paths.databasePath, deps.native);
-        const version = Number(stamped.version);
-        if (version > SERVER_SCHEMA_VERSION) throw new Error("this Myco is older than the server's data; update Myco");
-        if (!stamped.deployment_id || !Number.isSafeInteger(version) || version < 1) incomplete.push('schema');
+        const { version, deploymentId, owner } = await inspectNativeDeployment(paths.databasePath, deps.native);
+        if (version !== null && version > SERVER_SCHEMA_VERSION) throw new Error("this Myco is older than the server's data; update Myco");
+        if (!deploymentId || version === null || !Number.isSafeInteger(version) || version < 1) incomplete.push('schema');
         else if (version < SERVER_SCHEMA_VERSION) behind = true;
-        else {
-          const owner = await withNativeStore(paths.databasePath, { mode: 'read', native: deps.native }, ownerLinkState);
+        else if (owner !== null) {
           result.owner = owner.state;
           if (owner.state === 'pending-link') result.ownerLinkExpiresAt = owner.expiresAt ?? undefined;
         }

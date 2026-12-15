@@ -24,6 +24,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { serve } from '../../entry/bun.js';
+import { SERVER_SCHEMA_VERSION } from '../../constants.js';
+import { ownerLinkState, type OwnerLinkState } from '../../core/first-owner.js';
+import { storedDeploymentId, storedSchemaVersion } from '../../db/meta/deployment.js';
 import { SCHEMA_STEPS } from '../../db/schema.js';
 import { budgetMigration,budgetCompletionMessage } from '../../db/meta/budget-activation.js';
 import { thinLearningUpgradeAdmission } from '../../db/thin-learning-admission.js';
@@ -36,7 +39,7 @@ import type { StaticAssets } from './static.js';
 import type { NativeSqlite } from './native.js';
 import type { BunServerEnv } from './env.js';
 import type { TrustedProxyConfig } from './source.js';
-import { openExistingDatabase } from './database.js';
+import { openExistingDatabase, withNativeStore } from './database.js';
 
 class StartupError extends Error {}
 
@@ -217,14 +220,16 @@ export function volumeMetaValue(databasePath: string, key: VolumeMetaKey, native
   }
 }
 
-/** Both values a volume's identity is made of, read as one answer; null for each it does not hold. */
-export function nativeDeploymentStamp(databasePath: string, native?: NativeSqlite): Record<VolumeMetaKey, string | null> {
-  configureSqliteLibrary(native);
-  const sqlite = new Database(databasePath, { readonly: true });
-  try {
-    const held = new Map((sqlite.query(`SELECT key, value FROM schema_meta WHERE key IN ('version', 'deployment_id')`).all() as { key: string; value: string }[]).map(row => [row.key, row.value]));
-    return { version: held.get('version') ?? null, deployment_id: held.get('deployment_id') ?? null };
-  } finally { sqlite.close(); }
+/** What a volume holds, as an inspection shows it: `owner` is null until the volume is at this build's schema. */
+export interface NativeInspection { version: number | null; deploymentId: string | null; owner: OwnerLinkState | null }
+
+/** Reads a volume's stamp and its first administrator over one open, so a volume replaced meanwhile cannot mix the two. */
+export function inspectNativeDeployment(databasePath: string, native?: NativeSqlite): Promise<NativeInspection> {
+  return withNativeStore(databasePath, { mode: 'read', native }, async db => {
+    const version = await storedSchemaVersion(db);
+    const deploymentId = await storedDeploymentId(db);
+    return { version, deploymentId, owner: deploymentId && version === SERVER_SCHEMA_VERSION ? await ownerLinkState(db) : null };
+  });
 }
 
 /** The schema step this volume is stamped at: 0 for a volume with no ledger yet. */
