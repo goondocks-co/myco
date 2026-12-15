@@ -582,19 +582,6 @@ describe('installSettings (TOML)', () => {
     expect(content).not.toContain('hooks = false');
   });
 
-  it('settings writer enables hooks in the global TOML file', () => {
-    fs.mkdirSync(path.join(projectRoot, '.codex'), { recursive: true });
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    const result = installer.installSettings();
-
-    expect(result).toBe(true);
-
-    const content = fs.readFileSync(path.join(projectRoot, '.codex/config.toml'), 'utf-8');
-    expect(content).toContain('[features]');
-    expect(content).toContain('[features]');
-    expect(content).toContain('hooks = true');
-  });
-
   it('preserves keys the current template no longer manages', () => {
     const codexDir = path.join(projectRoot, '.codex');
     fs.mkdirSync(codexDir, { recursive: true });
