@@ -1,3 +1,5 @@
+import { maskWrite } from '../core/capture-mask.js';
+import { REPORT_TEXT_FIELDS } from '../core/run-postconditions.js';
 import { runStatus, finishedRun, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { runtimeCaller } from './run-admission.js';
 /** The authenticated in-process embedding channel; store mutations stay in core/runs.ts. */
@@ -241,8 +243,9 @@ export async function handleUpdateRun(env: ServerEnv, ctx: RouteContext): Promis
  * the credential and live attempt in the statement that inserts the report.
  */
 export async function handleWriteReport(env: ServerEnv, ctx: RouteContext): Promise<Response> {
-  const body = readRunFields(ctx.body, '/runs/report');
-  if (!body) return Response.json(refused(ctx, BAD_BODY));
+  const offer = readRunFields(ctx.body, '/runs/report');
+  if (!offer) return Response.json(refused(ctx, BAD_BODY));
+  const body = await maskWrite(env, offer, REPORT_TEXT_FIELDS);
   const runId = body.runId;
   const agentId = body.agentId;
   const action = body.action;

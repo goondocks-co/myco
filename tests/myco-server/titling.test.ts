@@ -1,3 +1,5 @@
+import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
+import { SERVER_VALUE, MASKED_SERVER_VALUE } from '../helpers/secret-corpus.js';
 import { readWork } from '@myco-server-worker/read/work.js';
 import { backfillTitles } from '@myco-server-worker/core/titling.js';
 import { runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
@@ -374,6 +376,16 @@ describe('direct session titles', () => {
     h.prompt('direct', 'opening', opening, NOW - 8000);
     return { ...h, settle: () => Promise.all(pending) };
   }
+
+  it('masks a configured secret in the stored direct title', async () => {
+    const h = direct(async () => ({ text: JSON.stringify({ ...answer, title: 'Reviewed ' + SERVER_VALUE }), usage: null }));
+    h.env.wrappingKey = wrappingKeyFromText(async () => undefined, 'test', undefined, { SESSION_SECRET: SERVER_VALUE });
+    try {
+      await h.title('direct');
+      await h.settle();
+      expect(h.row('direct').title).toBe('Reviewed ' + MASKED_SERVER_VALUE);
+    } finally { h.sqlite.close(); }
+  });
 
   it('settles a direct run interrupted by maintenance and titles the session on a later wake', async () => {
     const entered = Promise.withResolvers<void>(), answerReady = Promise.withResolvers<void>();

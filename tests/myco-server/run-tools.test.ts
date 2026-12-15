@@ -1,3 +1,4 @@
+import { SERVER_VALUE, MASKED_SERVER_VALUE } from '../helpers/secret-corpus.js';
 import { toolReply } from '../helpers/served-answer.js';
 import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { TITLE_MAX_CHARS } from '@myco-server-worker/core/titling-params.js';
@@ -278,11 +279,14 @@ describe('the handshake is the principal\'s', () => {
 
 describe('a run reports whatever its task declares', () => {
   it('serves report to a task with no declared tools at all, so a run that owes a close report can file one', async () => {
-    const { harness, dispatch, call, sqlite } = await setup();
+    const { harness, dispatch, call, sqlite, env } = await setup();
+    env.SESSION_SECRET = SERVER_VALUE;
     expect(TASK_TOOLS[SMOKE]).toEqual([]);
     await dispatch('run_smoke', SMOKE);
-    const answered = await call(harness.token, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: 'embedding', summary: 'the harness answered' });
+    const answered = await call(harness.token, 'myco_run', { op: 'report', audit: { ...RUN_AUDIT, reasoning: SERVER_VALUE }, action: 'embedding', summary: SERVER_VALUE, details: SERVER_VALUE });
     expect(answered.result).toEqual({ recorded: true, action: 'embedding' });
+    expect(sqlite.query("SELECT summary,details,json_extract(audit,'$.reasoning') AS reasoning FROM agent_reports").get())
+      .toEqual({ summary: MASKED_SERVER_VALUE, details: MASKED_SERVER_VALUE, reasoning: MASKED_SERVER_VALUE });
     expect(sqlite.query(`SELECT agent_id AS a, action FROM agent_reports WHERE run_id = 'run_smoke'`).all())
       .toEqual([{ a: 'myco-agent', action: 'embedding' }]);
   });
@@ -463,8 +467,12 @@ describe('a run\'s state is a compare-and-set', () => {
   });
 
   it('keeps state under the run\'s own agent and its own Project, and loses state_set on a dry run', async () => {
-    const { harness, dispatch, call, sqlite, list } = await setup();
+    const { harness, dispatch, call, sqlite, list, env } = await setup();
     await dispatch('run_e', SWEEP);
+    env.SESSION_SECRET = SERVER_VALUE;
+    await call(harness.token, 'myco_run', { op: 'state_set', key: SERVER_VALUE, value: SERVER_VALUE });
+    expect((await call(harness.token, 'myco_run', { op: 'state_get', key: SERVER_VALUE })).result)
+      .toMatchObject({ key: MASKED_SERVER_VALUE, value: MASKED_SERVER_VALUE });
     await call(harness.token, 'myco_run', { op: 'state_set', key: 'shared', value: 'one' });
     expect(sqlite.query(`SELECT agent_id AS a, value AS v FROM agent_state WHERE project_id = 'proj_1' AND key = 'shared'`).all())
       .toEqual([{ a: 'myco-agent', v: 'one' }]);

@@ -1,4 +1,4 @@
-import { CAPTURE_TEXT, MASKED_TEXT } from '../helpers/secret-corpus.js';
+import { CAPTURE_TEXT, MASKED_TEXT, SERVER_VALUE, MASKED_SERVER_VALUE } from '../helpers/secret-corpus.js';
 import recorded from '../fixtures/providers/workers-ai-completion.json';
 import quickJobsRecorded from '../fixtures/providers/workers-ai-quick-jobs.json';
 import { describe, expect, it } from 'bun:test';
@@ -31,9 +31,10 @@ describe('platform completions', () => {
 
   it('leaves native unconfigured until both endpoint and model are saved, refuses credentials in URLs, and uses HTTP without a key', async () => {
     const f = sqliteEnv();
+    f.env.SESSION_SECRET = SERVER_VALUE;
     const outbound: typeof f.serverEnv.outbound = async (_url, init) => {
       expect(new Headers(init?.headers).has('authorization')).toBe(false);
-      expect(JSON.parse(String(init?.body)).messages).toEqual([{ role: 'user', content: MASKED_TEXT }]);
+      expect(JSON.parse(String(init?.body)).messages).toEqual([{ role: 'user', content: MASKED_TEXT + "\n" + MASKED_SERVER_VALUE }]);
       return Response.json(body);
     };
     const get = async () => answering(await configuredCompletionProvider(f.db, f.serverEnv.wrappingKey, outbound, { target: 'bun' }));
@@ -46,7 +47,7 @@ describe('platform completions', () => {
     expect((await writer.setLeaf('single_turn.base_url', 'http://localhost:1234/v1', actor, 2, 0)).applied).toBe(true);
     expect(await get()).toBeNull();
     expect((await writer.setLeaf('single_turn.model', 'local-model', actor, 3, 0)).applied).toBe(true);
-    expect(await (await get())!.complete({ messages: [{ role: 'user', content: CAPTURE_TEXT }] })).toMatchObject({ text: '{"title":"Done"}' });
+    expect(await (await get())!.complete({ messages: [{ role: 'user', content: CAPTURE_TEXT + "\n" + SERVER_VALUE }] })).toMatchObject({ text: '{"title":"Done"}' });
     f.sqlite.close();
   });
 

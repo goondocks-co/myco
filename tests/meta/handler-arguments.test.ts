@@ -99,6 +99,29 @@ const SURFACES = [
 ];
 
 describe('handler arguments', () => {
+  it('classifies every write input that can carry text in the shared tool schema', () => {
+    const references: Record<string, string[]> = {
+      myco_plans: ['id', 'session', 'session_id', 'plan_key', 'status', 'prompt_id', 'cursor'],
+      myco_spores: ['id', 'status', 'agent_id', 'origin', 'cursor', 'old_spore_id', 'new_spore_id', 'expect_status',
+        'source_spore_ids', 'session_id', 'prompt_id', 'provenance_kind'],
+      myco_outcomes: ['kind', 'session_id', 'cursor'],
+      myco_run: ['action', 'version'],
+      myco_run_curation: ['keep'],
+      myco_run_plans: ['plan_id', 'decision', 'superseded_by'],
+      myco_run_cards: ['turn_key', 'cursor', 'revision'],
+      myco_run_learning: ['turn_key', 'cursor', 'revision'],
+    };
+    for (const { registry, definitions } of SURFACES) for (const { name, inputSchema } of definitions) {
+      const writes = Object.values(registry[name]!.ops).filter(entry => 'handler' in entry && entry.authorization.action !== 'read');
+      if (!writes.length) continue;
+      const fields = new Set(writes.flatMap(entry => 'textFields' in entry ? entry.textFields ?? [] : []));
+      const ids = new Set(['op', PROJECT_PIVOT, ...references[name] ?? []]);
+      const prose = Object.entries(inputSchema.properties).filter(([, p]) =>
+        !['number', 'integer', 'boolean'].includes(String(p.type))).map(([key]) => key).filter(key => !ids.has(key));
+      expect({ name, fields }).toEqual({ name, fields: new Set(prose) });
+    }
+  });
+
   it('serves a handler for every defined tool, and no tool the definitions do not carry', () => {
     for (const { what, registry, definitions } of SURFACES) {
       expect({ what, tools: new Set(Object.keys(registry)) }).toEqual({ what, tools: new Set(definitions.map((d) => d.name)) });

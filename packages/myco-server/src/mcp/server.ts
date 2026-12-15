@@ -1,4 +1,4 @@
-import { captureMask, maskFields } from '../core/capture-mask.js';
+import { maskWrite } from '../core/capture-mask.js';
 import { projectExternal, externalFilter } from './external-projection.js';
 import { SERVER_INSTRUCTIONS, FIRST_MODERN_REVISION, servedMcpVersions } from '@goondocks/myco-shared/mcp-protocol';
 /**
@@ -349,7 +349,7 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   admitted?.({ tool: name as AnyTool, op });
   try {
     const fields = entry.textFields;
-    const admittedInput = fields?.some(field => input[field] !== undefined) ? maskFields(await captureMask(scoped.env), input, fields) : input;
+    const admittedInput = fields === undefined ? input : await maskWrite(scoped.env, input, fields);
     const result = externalFilter(scoped.principal.kind, input)
       ? { ok: false, error: 'identity filters are not available' }
       : projectExternal(scoped.principal.kind, await entry.handler(admittedInput, scoped));

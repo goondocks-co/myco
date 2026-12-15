@@ -22,6 +22,8 @@ export const PRIVATE_BLOCK = [marker('BEGIN'), BASE64_SECRET, marker('END')].joi
 export const SETTINGS_VALUE = UUID_KEY.replaceAll('-', '');
 export const BASIC_PAIR = btoa('reader:' + UUID_KEY);
 export const SHORT_PAYLOAD = BARE_JWT.replace(BARE_JWT.split('.')[1]!, btoa('{"id":1}').replace('=', ''));
+export const SERVER_VALUE = 'orchard-sunrise';
+export const MASKED_SERVER_VALUE = '*'.repeat(SERVER_VALUE.length);
 export const CAPTURE_EXACT = ['café', '🙂', '"', '\\', 'end'].join('/');
 export const CAPTURE_KEYS = [
   STRIPE_LIVE, OPENAI_KEY, GITHUB_PAT, SLACK_BOT, GITLAB_PAT, AWS_KEY_ID, BARE_JWT,
