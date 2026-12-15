@@ -1442,7 +1442,7 @@ describe('runner agent sign-in choice', () => {
         .put('anthropic', 'sk-ant-api-fixture-credit', OWNER, r.now());
       const { token } = await r.register('mini', { 'claude-code': 'stored-first' });
       await settingsWriter(r.e.db).setLeaf('agent.scheduled_tasks_enabled', true, OWNER, r.now());
-      await capture(r.e.db, 'cards-for-retry', GOTCHAS, 'proj_1');
+      await capture(r.e.db, 'cards-for-retry', GOTCHAS, 'proj_1', undefined, r.e.serverEnv.wrappingKey);
       await publishFixture(r.e);
       const first = (await r.claim(token)).run;
       expect(first.task).toBe('turn-cards');

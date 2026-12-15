@@ -1,3 +1,4 @@
+import { SecretOpenError } from '../core/secrets.js';
 import type { CaptureMask } from '../core/adapters.js';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
 import { PublicationOwnershipBuilding } from '../db/documents/ownership.js';
@@ -124,8 +125,14 @@ interface Publication {
   setAside?: SetAsideCounts;
 }
 
+interface PublicationPass {
+  changed: number;
+  more: boolean;
+  held?: 'unreadable_secrets';
+}
+
 /** Publishes due sessions, locates prompts, settles cards and retires superseded chunks within the wake budget. */
-export async function publishDocuments(env: CaptureEnv, now: number, limits: PassLimits): Promise<{ changed: number; more: boolean }> {
+export async function publishDocuments(env: CaptureEnv, now: number, limits: PassLimits): Promise<PublicationPass> {
   const due = await dueSessions(env.db, now, PUBLISH_SESSIONS_PER_WAKE);
   let mask: CaptureMask | undefined;
   let changed = 0;
@@ -143,6 +150,10 @@ export async function publishDocuments(env: CaptureEnv, now: number, limits: Pas
       more ||= report.more;
       if (report.failure?.propagate) failure ??= report.failure.error;
     } catch (error) {
+      if (error instanceof SecretOpenError) {
+        emit({ kind: 'unreadable_secrets' });
+        return { changed, more: false, held: 'unreadable_secrets' };
+      }
       if (error instanceof PublicationDependenciesBuilding) {
         emit({ kind: 'document_publication_dependencies_building', projectId: ref.project_id, sessionId: ref.session_id });
         await deferFailedPublication(env.db, ref, now);
@@ -194,7 +205,7 @@ async function deferFailedSession(db: RelationalStore, ref: DueSession, failure:
 }
 
 /** The transcript-parse job publishes documents within the wake's declared job budget. */
-export async function runPublishWake(env: ServerEnv, now: number): Promise<{ changed: number; more: boolean; continueAfterMs?: number }> {
+export async function runPublishWake(env: ServerEnv, now: number): Promise<PublicationPass> {
   const report = await publishDocuments(env, now, { calls: env.platform.jobBudget.calls, deadline: Date.now() + env.platform.jobBudget.wallMs, clock: Date.now });
   return report;
 }

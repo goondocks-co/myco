@@ -4,7 +4,7 @@ import { sha256Hex } from '@myco-server-worker/hash.js';
 import { MAX_PAYLOAD_BYTES } from '@myco-server-worker/ingest/envelope.js';
 import { type CardFields } from '@goondocks/myco-shared/turn-card';
 import { expect, it } from 'bun:test';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import type { RelationalStore, SecretWrappingKey } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './member-token.js';
 import { ingestEvent } from './capture.js';
@@ -41,7 +41,7 @@ export interface Turn {
 export const BLOBS = memoryBlobStore();
 
 export let serial = 0;
-export async function capture(db: RelationalStore, sessionId: string, turns: readonly Turn[], projectId = 'project', receiptAt = NOW - 4 * HOUR) {
+export async function capture(db: RelationalStore, sessionId: string, turns: readonly Turn[], projectId = 'project', receiptAt = NOW - 4 * HOUR, wrappingKey?: SecretWrappingKey) {
   await ensureMember(db, 'member', 1, 'member');
   const issued = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, 1);
   const ctx = { projectId, machineId: 'machine', tokenId: issued.tokenId, bodyBytes: 1, now: receiptAt };
@@ -59,7 +59,7 @@ export async function capture(db: RelationalStore, sessionId: string, turns: rea
       delete payload[field];
       payload.blob = key;
     }
-    const result = await ingestEvent(db, ctx, envelope({ eventId: uuid(100_000 + ++serial), sessionId, ...event }), { db, blobs: BLOBS });
+    const result = await ingestEvent(db, ctx, envelope({ eventId: uuid(100_000 + ++serial), sessionId, ...event }), { db, blobs: BLOBS, wrappingKey });
     if (!result.persisted) throw new Error(JSON.stringify(result));
   };
   await send({ kind: 'session.start', createdAt: 1, payload: { agent: 'claude-code', startedAt: 1 } });

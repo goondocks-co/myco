@@ -1,4 +1,4 @@
-import { captureMask } from '../capture-mask.js';
+import { providerCaptureMask } from '../capture-mask.js';
 import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
 import type { DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import { EMBEDDING_CATALOGUE } from '@goondocks/myco-shared/settings-contract';
@@ -67,7 +67,8 @@ export async function embeddingProviderFor(
 ): Promise<EmbeddingProviderAnswer> {
   const { selection, reason } = await resolutionOf(db, wrappingKey, platform, stored);
   if (selection === null) return { provider: null, reason: reason ?? 'No embedding provider is chosen.' };
-  const mask = await captureMask({ db, wrappingKey });
+  const mask = await providerCaptureMask({ db, wrappingKey });
+  if (mask === null) return { provider: null, reason: 'Stored credentials are unreadable.' };
   if (selection.url === null) {
     const bound = platform.bindingProvider?.(selection, mask);
     return bound === undefined ? { provider: null, reason: 'Workers AI is not set up on this server.' } : { provider: bound, reason: null };

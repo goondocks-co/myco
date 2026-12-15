@@ -224,8 +224,13 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
   };
   return {
     async captureMask() {
-      const values = await Promise.all((await listSecrets(db)).map(openRow));
-      return wrappingKey.captureMask(values);
+      try {
+        const values = await Promise.all((await listSecrets(db)).map(openRow));
+        return await wrappingKey.captureMask(values);
+      } catch (error) {
+        if (error instanceof SecretValueError) throw new SecretOpenError();
+        throw error;
+      }
     },
 
     async put(name, raw, actor, nowMs) {

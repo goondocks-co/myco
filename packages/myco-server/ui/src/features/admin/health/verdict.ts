@@ -105,7 +105,7 @@ export interface HealthFacts {
 
 /** The line each attention kind lowers; a kind not named here stays in "What needs you" alone. */
 const KIND_LINE: Readonly<Partial<Record<AttentionKind, LineKey>>> = {
-  transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
+  unreadable_secrets: 'sessions', transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
   outcome_failed: 'learning', runs_without_audit: 'learning', repository_preparation_failed: 'learning',
   no_worker: 'runners', runs_held_for_capability: 'runners',
   run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database',
@@ -120,6 +120,7 @@ function attentionFacts(key: LineKey, { attention, server, now, projectName }: H
   return [
     ...items.map((item: AttentionItem) => {
       const words = attentionWords(item, now, projectName);
+      if (item.kind === 'unreadable_secrets') return fact('no', words.title, words.detail);
       if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
       if (item.kind === 'records_set_aside') return {
         ...fact('attention', NEEDS_A_LOOK, `${words.title}. ${setAsideMalformedWords(item.invalidJsonRecords)}`.trimEnd()),

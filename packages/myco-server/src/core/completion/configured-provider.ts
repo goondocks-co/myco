@@ -1,4 +1,4 @@
-import { captureMask } from '../capture-mask.js';
+import { providerCaptureMask } from '../capture-mask.js';
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
 import {
   QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS, quickJobsProvider,
@@ -135,7 +135,7 @@ function chatCompletions(outbound: OutboundFetch, base: string, model: string, c
 
 /**
  * The model and endpoint selected by Deployment settings, or `null` where a runner's agent answers. A bundled provider
- * reads only its own Provider keys slot, and an address only the single-turn slot. A chosen provider that cannot
+ * receives only its own Provider keys slot, and an address only the single-turn slot. A chosen provider that cannot
  * answer — a provider Myco does not offer, or no API key it takes — is held: decided here, before any call is reserved
  * or any title claimed, so no request leaves and no runner takes its work. The stored value's kind is judged again at
  * this boundary, so a subscription token is never sent to a provider's API whatever slot holds it. The answerer
@@ -143,15 +143,18 @@ function chatCompletions(outbound: OutboundFetch, base: string, model: string, c
  */
 export async function configuredCompletionProvider(db: RelationalStore, key: SecretWrappingKey, outbound: OutboundFetch, platform: CompletionPlatform): Promise<QuickJobsCompletion> {
   const route = await storedRoute(db, platform.target);
-  if (route.answeredBy === 'runner') return null;
-  const mask = () => captureMask({ db, wrappingKey: key });
-  if (route.answeredBy === 'included') {
-    const included = platform.bindingProvider?.(route.model, await mask());
-    return included === undefined ? null : { ...included, price: catalogPrice(QUICK_JOBS_MODELS.find((option) => option.id === route.model)) };
-  }
+  if (route.answeredBy === 'runner' || (route.answeredBy === 'included' && platform.bindingProvider === undefined)) return null;
   if (route.answeredBy === 'provider') {
     const held = await providerHold(db, key, route.provider);
     if (held !== null) return { held };
+  }
+  const mask = await providerCaptureMask({ db, wrappingKey: key });
+  if (mask === null) return { held: { reason: 'unreadable', store: true } };
+  if (route.answeredBy === 'included') {
+    const included = platform.bindingProvider?.(route.model, mask);
+    return included === undefined ? null : { ...included, price: catalogPrice(QUICK_JOBS_MODELS.find((option) => option.id === route.model)) };
+  }
+  if (route.answeredBy === 'provider') {
     const provider = route.provider!;
     const model = route.model!;
     const hold = (reason: QuickJobsProviderKey): QuickJobsHeld => ({ held: { reason: reason as Exclude<QuickJobsProviderKey, 'ready'>, provider: { id: provider.id, label: provider.label } } });
@@ -160,7 +163,7 @@ export async function configuredCompletionProvider(db: RelationalStore, key: Sec
     if (credential === null) return hold('none');
     const verdict = providerKeyVerdict(provider.slot, credentialKind(credential));
     if (verdict !== 'ready') return hold(verdict);
-    return { ...chatCompletions(outbound, provider.base, model, credential, { outputLimit: provider.outputLimit, mask: await mask() }), price: catalogPrice(provider.models.find((option) => option.id === model)) };
+    return { ...chatCompletions(outbound, provider.base, model, credential, { outputLimit: provider.outputLimit, mask }), price: catalogPrice(provider.models.find((option) => option.id === model)) };
   }
-  return chatCompletions(outbound, route.base, route.model, await openCompletionCredential(db, key), { mask: await mask() });
+  return chatCompletions(outbound, route.base, route.model, await openCompletionCredential(db, key), { mask });
 }

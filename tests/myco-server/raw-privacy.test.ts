@@ -6,14 +6,43 @@ import worker from '@myco-server-worker/index.js';
 import { createBackup, backupArtifact } from '@myco-server-worker/core/backup.js';
 import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import {  } from '@myco-server-worker/ingest/parse.js';
+import { MASKED_SERVER_VALUE, SERVER_VALUE } from '../helpers/secret-corpus.js';
 import { assertRawPrivacy } from '../parity/scenarios/raw-privacy.js';
 import type { ParityTarget } from '../parity/harness.js';
 import { envelope, memberHeaders, memberPost, registeredObject, sqliteEnv } from './helpers/fixtures.js';
-import { OWNER_ENV, ownerCookie, SESSION_SECRET } from './helpers/owner.js';
+import { asOwner, asOwnerPut, OWNER_ENV, ownerCookie, SESSION_SECRET } from './helpers/owner.js';
 import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 
 describe('raw capture privacy regression gate', () => {
+  it('holds publication and provider calls until an unreadable key is replaced', async () => {
+    const e = sqliteEnv();
+    try {
+      const token = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+      const prompt = envelope({ payload: { promptId: randomUUID(), text: SERVER_VALUE, origin: 'user' } });
+      expect(await (await worker.fetch(memberPost(token.token, prompt), e.env)).json()).toMatchObject({ persisted: true });
+      let key = btoa('a'.repeat(32));
+      Object.assign(e.env, OWNER_ENV, { SECRET_WRAP_KEY: { get: async () => key }, AI: {}, VECTORIZE: {} });
+      const save = async () => worker.fetch(await asOwnerPut(e.db, '/api/secrets/openai', { value: SERVER_VALUE }), e.env);
+      const read = async (path: string) => (await worker.fetch(await asOwner(e.db, '/api/' + path), e.env)).json();
+      expect((await save()).status).toBe(200);
+      key = btoa('b'.repeat(32));
+      const now = Date.now();
+      expect(await publishFixtureDocuments(e.serverEnv, now)).toEqual({ held: 'unreadable_secrets', changed: 0, more: false });
+      expect(await readFixtureRecords(e.serverEnv, 'proj_1')).toEqual([]);
+      const finding = expect.objectContaining({ kind: 'unreadable_secrets', slots: ['openai'], action: expect.stringContaining('Provider keys') });
+      expect(await read('status')).toMatchObject({ findings: expect.arrayContaining([finding]) });
+      expect(await read('attention')).toMatchObject({ items: expect.arrayContaining([finding]) });
+      expect(await read('projects/proj_1/search?q=cobalt&mode=semantic')).toMatchObject({ mode: 'fts', provider_unavailable: true });
+      expect(await e.serverEnv.completionProvider?.()).toMatchObject({ held: { reason: 'unreadable' } });
+      let awake = false;
+      e.env.CLOCK = { idFromName: String, get: () => ({ ensure: async () => { awake = true; } }) };
+      expect((await save()).status).toBe(200);
+      expect(awake).toBe(true);
+      await publishFixtureDocuments(e.serverEnv, now);
+      expect(await readFixtureRecords(e.serverEnv, 'proj_1')).toContainEqual(expect.objectContaining({ k: 'prompt', text: MASKED_SERVER_VALUE }));
+    } finally { e.sqlite.close(); }
+  });
+
   it('keeps bundle body and receipt private while the uploader can read its logical event', async () => {
     const e = sqliteEnv();
     try {

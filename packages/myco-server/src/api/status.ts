@@ -1,3 +1,4 @@
+import { unreadableSecrets } from '../core/capture-mask.js';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { readDocumentStatus } from '../db/documents/status.js';
 import { readBudgetStatus } from '../db/runs/budget.js';
@@ -89,6 +90,7 @@ export async function handleStatus(env: ServerEnv, ctx: OwnerContext): Promise<R
       return toolsDeployment !== undefined && ownedMachines?.has(fact.machineId) ? fact : rest;
     })),
   ]);
+  const unreadable = isAdmin(ctx.member.role) ? await readFact('unreadable_secrets', () => unreadableSecrets(env)) : null;
   const publishFailure = metadata === undefined ? undefined
     : await readFact('document_publish_failed', async () => documentPublishFailureFinding(metadata.documentPublishFailure, ctx.now));
   const publicationStopped = await readFact('document_publication_stopped', () => documentPublicationStoppedFinding(env.db));
@@ -115,7 +117,7 @@ export async function handleStatus(env: ServerEnv, ctx: OwnerContext): Promise<R
     transcriptBacklog: transcriptBacklog ?? null,
     projects: (projects ?? []).map((p) => ({ projectId: p.projectId, lastActivityAt: p.lastActivityAt, sessionCount: p.sessionCount, archivedAt: p.archivedAt })),
     capture: capture ?? [], harnesses: harnesses ?? [], unavailable,
-    ...(publishFailure == null && publicationStopped == null ? {} : { findings: [publishFailure, publicationStopped].filter((held) => held != null) }),
+    ...(publishFailure == null && publicationStopped == null && unreadable == null ? {} : { findings: [publishFailure, publicationStopped, unreadable].filter((held) => held != null) }),
   });
 }
 
