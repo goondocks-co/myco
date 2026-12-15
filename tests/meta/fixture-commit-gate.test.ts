@@ -37,7 +37,7 @@ function setup() {
   ROOTS.push(root);
   mkdirSync(path.join(root, 'scripts/hooks'), { recursive: true });
   mkdirSync(path.join(root, 'tests/fixtures'), { recursive: true });
-  for (const file of ['fixture-redaction.ts', 'check-fixture-redaction.ts', 'install-fixture-hook.mjs', 'hooks/pre-commit']) {
+  for (const file of ['fixture-redaction.ts', 'check-fixture-redaction.ts', 'install-fixture-hook.ts', 'hooks/pre-commit']) {
     copyFileSync(path.join(REPO_ROOT, 'scripts', file), path.join(root, 'scripts', file));
   }
   symlinkSync(path.join(REPO_ROOT, 'node_modules'), path.join(root, 'node_modules'), 'junction');

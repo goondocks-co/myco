@@ -56,7 +56,7 @@ syncBuiltinESMExports();`);
       script,
       path.join(root, `${role}.generated.ts`)], {
       cwd: REPO_ROOT,
-      env: { ...process.env, BUNDLE_PROBE_ROOT: root, BUNDLE_PROBE_ROLE: role },
+      env: { ...process.env, BUNDLE_PROBE_ROOT: root, BUNDLE_PROBE_ROLE: role, NODE_NO_WARNINGS: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';

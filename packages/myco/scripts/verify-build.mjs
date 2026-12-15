@@ -58,7 +58,7 @@ if (!versionOk) {
   fail(
     `binary version mismatch — package.json says ${expectedVersion} but ` +
     `${binaryPath} --version reports ${bakedVersion}. For a release build the ` +
-    `binary was likely compiled before \`sync-package-versions.mjs\` bumped the ` +
+    `binary was likely compiled before \`sync-package-versions.ts\` bumped the ` +
     `manifest — re-run \`npm run build:binary\` after the version bump.`,
   );
 }

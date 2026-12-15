@@ -329,7 +329,7 @@ test('every publication path requires a successful exact-SHA CI gate', () => {
   for (const mutation of ['job', 'step', ' || true', ' || :', '\nset +e\n', 'conditional']) {
     const mutant = structuredClone(release);
     const gate = mutant.jobs['require-ci'];
-    const step = gate.steps.find((candidate: { run?: string }) => candidate.run?.includes('require-release-ci.mjs'));
+    const step = gate.steps.find((candidate: { run?: string }) => candidate.run?.includes('require-release-ci.ts'));
     if (mutation === 'job') gate['continue-on-error'] = true;
     else if (mutation === 'step') step['continue-on-error'] = true;
     else if (mutation === 'conditional') step.if += ' && false';
@@ -539,7 +539,7 @@ test('release-relevant PRs and supplied manual versions run the full distributio
   for (const job of ['validate-tag', 'compile-libsqlite3', 'cross-compile', 'sign-darwin', 'build', 'verify-darwin']) {
     expect(release.jobs[job].if ?? '').not.toMatch(/github\.event_name|dry_run/);
   }
-  const requireCi = release.jobs['require-ci'].steps.find((step: { run?: string }) => step.run?.includes('require-release-ci.mjs'));
+  const requireCi = release.jobs['require-ci'].steps.find((step: { run?: string }) => step.run?.includes('require-release-ci.ts'));
   expect(requireCi.if).toBe("github.event_name == 'push'");
   const extract = release.jobs['validate-tag'].steps.find((step: { id?: string }) => step.id === 'extract');
   expect(extract.env.DRY_RUN_VERSION).toBe("${{ inputs.version || '2.0.0-alpha.1' }}");
@@ -574,7 +574,7 @@ test('release-relevant PRs and supplied manual versions run the full distributio
 test('release verifies versioned build output after staging and delegates the suite to canonical CI', () => {
   const build = release.jobs.build.steps;
   expect(build.some((step: { run?: string }) => /npm (?:test|run lint)\b/.test(step.run ?? ''))).toBe(false);
-  const sync = build.findIndex((step: { run?: string }) => step.run?.includes('sync-package-versions.mjs'));
+  const sync = build.findIndex((step: { run?: string }) => step.run?.includes('sync-package-versions.ts'));
   const generate = build.findIndex((step: { run?: string }) => step.run?.includes('gen-plugin-bundle.ts'));
   expect(generate).toBeGreaterThan(sync);
   expect(sync).toBeGreaterThanOrEqual(0);
@@ -602,7 +602,7 @@ test('release verifies versioned build output after staging and delegates the su
   expect(build[smoke].env.VERSION).toBe('${{ needs.validate-tag.outputs.version }}');
   assertPublication(release);
   const compile = release.jobs['cross-compile'].steps;
-  const compileSync = compile.findIndex((step: { run?: string }) => step.run?.includes('sync-package-versions.mjs'));
+  const compileSync = compile.findIndex((step: { run?: string }) => step.run?.includes('sync-package-versions.ts'));
   const codegen = compile.findIndex((step: { run?: string }) => step.run === 'npm run codegen -w @goondocks/myco');
   const binary = compile.findIndex((step: { run?: string }) => step.run?.includes('npm run build:binary'));
   expect(codegen).toBeGreaterThan(compileSync);
