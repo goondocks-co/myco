@@ -3,10 +3,11 @@
  * credentials and access keys, as the server sends them.
  *
  * The dashboard cannot import the server's declarations (their modules carry
- * runtime imports its build does not), so they are declared here, with no
- * imports, and `tests/myco-server/admin-wire.test.ts` holds each to the
+ * runtime imports its build does not), so they are declared here over the
+ * shared vocabulary's types, and `tests/myco-server/admin-wire.test.ts` holds each to the
  * server's own under `typecheck:tests`.
  */
+import type { CredentialPurpose } from '@goondocks/myco-shared/vocabulary';
 
 /** `GET /api/members`: one member of the Deployment. */
 export interface MemberRow {
@@ -84,8 +85,8 @@ export interface CredentialRow {
   firstUsedAt: number | null;
   /** Whether this credential authenticates now: unrevoked, unexpired, and its member live. Not a statement that it has written anything. */
   live: boolean;
-  /** What the server minted this credential for: one agent run, or a member's own runtime. */
-  purpose: 'run' | 'member';
+  /** What the server issued this credential for. */
+  purpose: CredentialPurpose;
 }
 
 export interface CredentialPage {

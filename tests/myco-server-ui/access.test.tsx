@@ -67,7 +67,7 @@ function mount(path: string, seed?: (client: QueryClient) => void) {
 
 const credential = (over: Record<string, unknown> = {}) => ({
   id: 'mt_Xr4pQ9sLw2Ze8KbN', memberId: ADA, machineId: 'ada_5a2d54af', runtimeLabel: 'Ada’s MacBook', expiresAt: NOW_MS + 86_400_000, revokedAt: null, revokedBy: null,
-  bytesWritten: 0, lineageRoot: 'mt_Xr4pQ9sLw2Ze8KbN', lineageStartedAt: NOW_MS - 86_400_000, firstUsedAt: null, live: true, purpose: 'member', ...over,
+  bytesWritten: 0, lineageRoot: 'mt_Xr4pQ9sLw2Ze8KbN', lineageStartedAt: NOW_MS - 86_400_000, firstUsedAt: null, live: true, purpose: 'person', ...over,
 });
 const FLEET_WORKER = {
   credentialId: 'mt_Xr4pQ9sLw2Ze8KbN', machineId: 'ada_5a2d54af', offers: [{ id: 'codex', authenticated: true }], capabilities: [],

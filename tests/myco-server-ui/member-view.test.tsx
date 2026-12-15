@@ -18,7 +18,7 @@ const MEMBER = { sub: '770001', login: 'teammate', member: { id: 'mem_2', label:
 const NOW = Date.now();
 const PROJECT = { projectId: 'live', name: 'Live', createdAt: 0, sessionCount: 1, lastActivityAt: NOW, archivedAt: null, archivedBy: null };
 const EMPTY_ACTIVITY = { items: [], stats: { sessions: 0, openSessions: 0, sessionsLast7d: 0, prompts: 0, toolCalls: 0, plans: 0, attachments: 0, lastActivityAt: null } };
-const CREDENTIAL = { id: 'mt_own', memberId: 'mem_2', machineId: 'laptop', runtimeLabel: null, lineageRoot: 'mt_own', expiresAt: NOW + 3_600_000, revokedAt: null, revokedBy: null, bytesWritten: 0, lineageStartedAt: 0, firstUsedAt: null, live: true, purpose: 'member' };
+const CREDENTIAL = { id: 'mt_own', memberId: 'mem_2', machineId: 'laptop', runtimeLabel: null, lineageRoot: 'mt_own', expiresAt: NOW + 3_600_000, revokedAt: null, revokedBy: null, bytesWritten: 0, lineageStartedAt: 0, firstUsedAt: null, live: true, purpose: 'person' };
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });

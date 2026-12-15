@@ -1,11 +1,9 @@
+import type { CredentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../core/adapters.js';
 import { credentialEvents } from '../db/credentials/activity.js';
 import { credentialPage } from '../db/identity/credential-pages.js';
 import { decodeProjectCursor, projectPage } from './project-cursor.js';
 import { clampLimit, decodeCursor, page, type Page } from './scope.js';
-
-/** Whether the credential belongs to an agent run or a member runtime. */
-type CredentialPurpose = 'run' | 'member';
 
 export interface CredentialRow {
   id: string;
@@ -24,7 +22,7 @@ export interface CredentialRow {
   firstUsedAt: number | null;
   /** Whether this credential authenticates now: unrevoked, unexpired, and its member live. */
   live: boolean;
-  /** Whether the credential belongs to an agent run or a member runtime. */
+  /** What the credential was issued for. */
   purpose: CredentialPurpose;
 }
 
@@ -61,7 +59,7 @@ export async function listCredentials(
     lineageStartedAt: r.lineage_started_at,
     firstUsedAt: r.first_used_at,
     live: r.live === 1,
-    purpose: r.run_credential === 1 ? 'run' : 'member',
+    purpose: r.purpose,
   }));
   return page(rows, limit, (r) => ({ createdAt: r.lineageStartedAt, id: r.id }));
 }
