@@ -4,7 +4,7 @@
  * What the rows mean belongs to `db/recovery`.
  */
 import { Database } from 'bun:sqlite';
-import { closeSync, openSync, rmSync } from 'node:fs';
+import fs from 'node:fs';
 import type { RecoverySchemaObject } from '@goondocks/myco-shared/recovery-schema-contract';
 import type { BlobStore } from '../../core/adapters.js';
 import type { InventoryObject } from '../../core/recovery-objects.js';
@@ -113,8 +113,8 @@ export async function importExportedTables(sqlite: Database, text: AsyncIterable
  */
 export async function buildRecoverySnapshot(file: string, text: AsyncIterable<string>, schema: readonly RecoverySchemaObject[]): Promise<void> {
   const virtual = recoverableVirtualTables(schema);
-  closeSync(openSync(file, 'wx', 0o600));
-  try { await fillSnapshot(file, text, schema, virtual); } catch (error) { rmSync(file, { force: true }); throw error; }
+  fs.closeSync(fs.openSync(file, 'wx', 0o600));
+  try { await fillSnapshot(file, text, schema, virtual); } catch (error) { fs.rmSync(file, { force: true }); throw error; }
 }
 
 async function fillSnapshot(
