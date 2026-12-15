@@ -1,7 +1,7 @@
 import type { ServerEnv } from '../core/adapters.js';
 import { deploymentSettings } from '../core/deployment-settings.js';
 import { recordProvisionedHarnessReport } from '../core/harness-health.js';
-import { readMachineSettings, resetMachineLeaf, setMachineLeaf } from '../core/machine-settings.js';
+import { readClaimedMachineSettings, resetMachineLeaf, setMachineLeaf } from '../core/machine-settings.js';
 import { credentialActivity, listCredentials } from '../read/credentials.js';
 import { listMachines, machineActivity, machineSummary, type MachineRow, type MachineScope } from '../read/machines.js';
 import { classify, emit, type Refusal } from '../telemetry.js';
@@ -42,7 +42,7 @@ export const ownResources = {
     const found = await machineSummary(actor.env.db, actor.now, actor.machines, machineId);
     return found === null ? null : { ...found, machine: withStop(actor, found.machine) };
   },
-  machineActivity: ({ env, target }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), ask),
+  machineActivity: ({ env, target, machines }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), machines, ask),
   stopMachine: ({ env, memberId, target, now }: OwnActor) => revokeMachineCredentialsAsMember(env.db, memberId, target(), now),
   /** The name the machine took, or null when it is no longer this member's to name. */
   async renameMachine({ env, memberId, target }: OwnActor, { name }: { name: string }) {
@@ -51,7 +51,11 @@ export const ownResources = {
     emit({ kind: 'machine_renamed', machineId, actor: memberId });
     return { machineId, name };
   },
-  machineSettings: async ({ env, target }: OwnActor) => ({ machineId: target(), leaves: await readMachineSettings(env.db, target()) }),
+  /** The machine's settings, or null when its claim is no longer this member's. */
+  async machineSettings({ env, memberId, target }: OwnActor) {
+    const leaves = await readClaimedMachineSettings(env.db, target(), memberId);
+    return leaves && { machineId: target(), leaves };
+  },
   setMachineSetting: ({ env, memberId, target, now }: OwnActor, { leaf, value, reset }: { leaf: string; value: unknown; reset: boolean }) =>
     reset ? resetMachineLeaf(env.db, target(), leaf, memberId, now) : setMachineLeaf(env.db, target(), leaf, value, memberId, now),
 };

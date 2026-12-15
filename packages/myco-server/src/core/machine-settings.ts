@@ -66,6 +66,12 @@ export async function readMachineSettings(db: RelationalStore, machineId: string
   return resolveMachineSettings(await readMachineRows(db, machineId));
 }
 
+/** The same for the member who claims the machine, in that one read, or null where the claim is no longer theirs. */
+export async function readClaimedMachineSettings(db: RelationalStore, machineId: string, memberId: string): Promise<MachineLeaf[] | null> {
+  const held = await readMachineRows(db, machineId);
+  return held[0]?.member_id === memberId ? resolveMachineSettings(held) : null;
+}
+
 async function resolveMachineSettings(results: MachineSettingRow[]): Promise<MachineLeaf[]> {
   const stored = new Map(results.filter((row) => row.leaf !== null).map((row) => [row.leaf, row]));
   const claim = results[0];

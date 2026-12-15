@@ -83,10 +83,10 @@ test('machine activity merges complete credential pages with tied times and a co
       .bind(size)
       .run();
     measured.reset();
-    const first = await machineActivity(measured.db, 'machine');
+    const first = await machineActivity(measured.db, 'machine', { all: true });
     sample('machine', size);
     expect(first.rows).toHaveLength(50);
-    const second = await machineActivity(measured.db, 'machine', { cursor: first.cursor! });
+    const second = await machineActivity(measured.db, 'machine', { all: true }, { cursor: first.cursor! });
     expect(new Set([...first.rows, ...second.rows].map((r) => r.eventId)).size).toBe(100);
     const expected = Array.from({ length: size }, (_, i) => ({
       createdAt: Math.floor((i + 1) / 3),
@@ -118,7 +118,7 @@ test('machine activity merges complete credential pages with tied times and a co
       .bind(events)
       .run();
     measured.reset();
-    const result = await machineActivity(measured.db, 'rotations');
+    const result = await machineActivity(measured.db, 'rotations', { all: true });
     sample('credential rotations', events);
     expect(result.rows).toHaveLength(50);
     expect(result.rows[0]!.createdAt).toBe(events);
