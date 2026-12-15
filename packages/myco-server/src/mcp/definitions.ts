@@ -79,7 +79,19 @@ export interface ToolDefinition {
   description: string;
   inputSchema: ToolInputSchema;
   annotations?: ToolAnnotations;
+  /** The ops that destroy what they name, on a tool whose other ops do not: its destructive hint holds only where one of these is offered. */
+  destructiveOps?: readonly string[];
   cortex?: { guidance: string; priority?: number };
+}
+
+/** The definition as a surface that answers only `ops` offers it: its `op` enum and its destructive hint narrowed to them. */
+export function offeringOps(definition: ToolDefinition, ops: readonly string[]): ToolDefinition {
+  const { annotations, destructiveOps, inputSchema } = definition;
+  return {
+    ...definition,
+    ...(annotations === undefined || destructiveOps === undefined ? {} : { annotations: { ...annotations, destructiveHint: destructiveOps.some((op) => ops.includes(op)) } }),
+    inputSchema: { ...inputSchema, properties: { ...inputSchema.properties, op: { ...inputSchema.properties.op!, enum: [...ops] } } },
+  };
 }
 
 /** A definition of one of the catalogued tools; the run-only surface declares its own beside these. */
@@ -448,11 +460,12 @@ const definitions: readonly ServedToolDefinition[] = [
       offset: (input) => ({ actual: 'offset paging is retired: a list continues by the cursor its last page answered', next: { tool: 'myco_spores', ...listFilters(input), op: 'list', cursor: '<cursor from the last page>' } }),
     },
     "name": "myco_spores",
+    destructiveOps: ['erase'],
     inputRepair: 'Correct the named argument and call myco_spores again with the required fields for that op.',
-    "description": `Manage durable knowledge spores. op: \"list\" returns one page of spores, newest first, by status, type or agent, with has_more and the cursor of the next page; a list by status and type alone also carries total. origin (\"curated\" or \"saved\") and min_sources (1 or ${MAX_MIN_SOURCES}) narrow it by how spores came to be, with status and type, and carry total: {\"op\":\"list\",\"origin\":\"curated\",\"min_sources\":2}. Each listed spore carries embedded (1 when its current text holds a vector search by meaning can find, else 0), origin (\"curated\" when a consolidation wrote it from other spores, else \"saved\"), sources (how many spores it was written from) and superseded_by (what replaced it; empty while it is current). To find spores by what they say, call myco_search with type \"spore\". op: \"get\" retrieves one spore by id. op: \"save\" records a new decision, gotcha, bug fix, discovery, or trade-off. A save answers near_matches, the closest active spores, each with its id, revision, observation_type and agent_line: when one already holds the same lesson, supersede it with the new id; when none does, the save is complete. op: \"supersede\" marks an old spore as replaced by a newer one. op: \"consolidate\" merges related spores into one comprehensive wisdom note. op: \"obsolete\" retires a spore that is no longer relevant with no replacement (e.g. a dropped feature); requires a reason. Save and consolidate require agent_line, normalized to one nonempty line of at most ${AGENT_LINE_MAX_CHARS} characters and carrying no code notation; its field says how to write one. ${AGENT_LINE_NOTATION_RULES} Member writes require project. Pass the current session_id when there is one; writes are accepted without it. Optional PR/commit provenance uses provenance_kind and provenance_ref. Member save example: {"op":"save","project":"<project id>","session_id":"<current session id>","type":"gotcha","content":"Delivery requires the outbox lease.","agent_line":"When delivery stalls, check the outbox lease before retrying."}`,
+    "description": `Manage durable knowledge spores. op: \"list\" returns one page of spores, newest first, by status, type or agent, with has_more and the cursor of the next page; a list by status and type alone also carries total. origin (\"curated\" or \"saved\") and min_sources (1 or ${MAX_MIN_SOURCES}) narrow it by how spores came to be, with status and type, and carry total: {\"op\":\"list\",\"origin\":\"curated\",\"min_sources\":2}. Each listed spore carries embedded (1 when its current text holds a vector search by meaning can find, else 0), origin (\"curated\" when a consolidation wrote it from other spores, else \"saved\"), sources (how many spores it was written from) and superseded_by (what replaced it; empty while it is current). To find spores by what they say, call myco_search with type \"spore\". op: \"get\" retrieves one spore by id. op: \"save\" records a new decision, gotcha, bug fix, discovery, or trade-off. A save answers near_matches, the closest active spores, each with its id, revision, observation_type and agent_line: when one already holds the same lesson, supersede it with the new id; when none does, the save is complete. op: \"supersede\" marks an old spore as replaced by a newer one. op: \"consolidate\" merges related spores into one comprehensive wisdom note. op: \"obsolete\" retires a spore that is no longer relevant with no replacement (e.g. a dropped feature); requires a reason. op: \"erase\" is for an administrator, when a person asks for it because a spore holds a secret: it clears the spore's text, one line, context, tags, file path, properties and content hash for good, with the reasons in its own history and what a curation decision kept of its text, and removes it from search. It does not change the explanation of a curation decision it took part in or the reasons recorded about other spores: these can quote it, with secrets Myco recognises masked, so a secret that is a plain word can remain; erase the spores that came from that decision too. A curation it took part in can no longer be undone, and restoring a backup made before the erase can bring the text back. It keeps its id, type, author, source, creation date and links, and an active spore becomes obsolete. An erased spore takes no further change. It requires id and expect_revision from a get, and answers not_erased: what can still hold the text, the ids of the spores and session it can name (more is true when the spores merged from it or written to replace it are more than it names) and how to remove it there. Save and consolidate require agent_line, normalized to one nonempty line of at most ${AGENT_LINE_MAX_CHARS} characters and carrying no code notation; its field says how to write one. ${AGENT_LINE_NOTATION_RULES} Member writes require project. Pass the current session_id when there is one; writes are accepted without it. Optional PR/commit provenance uses provenance_kind and provenance_ref. Member save example: {"op":"save","project":"<project id>","session_id":"<current session id>","type":"gotcha","content":"Delivery requires the outbox lease.","agent_line":"When delivery stalls, check the outbox lease before retrying."}`,
     "annotations": {
       "readOnlyHint": false,
-      "destructiveHint": false,
+      "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": false
     },
@@ -471,13 +484,14 @@ const definitions: readonly ServedToolDefinition[] = [
             "save",
             "supersede",
             "consolidate",
-            "obsolete"
+            "obsolete",
+            "erase"
           ],
           "description": "Operation (default: \"list\")"
         },
         "id": {
           "type": "string",
-          "description": "Spore id for op: \"get\", or the spore to retire for op: \"obsolete\""
+          "description": "Spore id for op: \"get\", the spore to retire for op: \"obsolete\", or the spore to erase for op: \"erase\""
         },
         "content": {
           "type": "string",
@@ -542,7 +556,7 @@ const definitions: readonly ServedToolDefinition[] = [
         },
         "expect_revision": {
           "type": "integer",
-          "description": "Expected source revision for supersede or obsolete. Optional for members; required for runs. Binds the edit to the revision read."
+          "description": "Expected source revision for supersede, obsolete or erase. Optional for members; required for runs and for erase. Binds the edit to the revision read."
         },
         "source_spore_ids": {
           "type": "array",

@@ -112,7 +112,7 @@ export const UNSERVED_OPS: Readonly<Partial<Record<ServedTool, Readonly<Record<s
  */
 export const WRITE_OPS: Readonly<Partial<Record<AnyTool, readonly string[]>>> = {
   myco_plans: ['save'],
-  myco_spores: ['save', 'supersede', 'consolidate', 'obsolete'],
+  myco_spores: ['save', 'supersede', 'consolidate', 'obsolete', 'erase'],
   myco_outcomes: ['report'],
   // `report` is absent deliberately: a dry run does its work, writes nothing,
   // and still files the report the close gate reads.

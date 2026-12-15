@@ -11,6 +11,8 @@
       "@goondocks/myco-shared/budget-status": ["../myco-shared/src/budget-status.ts"],
       "@goondocks/myco-shared/search-types": ["../myco-shared/src/search-types.ts"],
       "@goondocks/myco-shared/contract": ["../myco-shared/src/contract.ts"],
+      "@goondocks/myco-shared/spore-erase-contract": ["../myco-shared/src/spore-erase-contract.ts"],
+      "@goondocks/myco-shared/spore-erase-words": ["../myco-shared/src/spore-erase-words.ts"],
       "@goondocks/myco-shared/decision-contract": ["../myco-shared/src/decision-contract.ts"],
       "@goondocks/myco-shared/decision-words": ["../myco-shared/src/decision-words.ts"],
       "@goondocks/myco-shared/search-contract": ["../myco-shared/src/search-contract.ts"],

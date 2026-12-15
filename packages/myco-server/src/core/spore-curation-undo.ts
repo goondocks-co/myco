@@ -27,6 +27,8 @@ function blocker(conflict:CurationUndoConflict):CurationUndoBlocker{
     message=`${note} was used by a later curation. Undo that curation first; nothing was changed.`;
   }else if(conflict.code==='note_missing'){
     message=`${note} is no longer held. Its original knowledge is unavailable, so this curation can no longer be undone. Nothing was changed.`;
+  }else if(conflict.code==='note_erased'){
+    message='A note that took part in this curation was erased, so this curation can no longer be undone. Nothing was changed.';
   }else if(conflict.code==='note_changed'){
     const state=conflict.actual==='active'?'was restored by hand and is current again':conflict.actual==='obsolete'?'was retired by hand':'was replaced after this curation';
     message=conflict.field==='status'?`${note} ${state}. This curation can no longer be undone as one unit. Nothing was changed.`

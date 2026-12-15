@@ -190,6 +190,7 @@ describe('tool parity', () => {
       const offered = op?.enum === undefined ? null : [...op.enum].sort();
       expect({ tool: d.name, offered, readOnly: d.annotations?.readOnlyHint })
         .toEqual({ tool: d.name, offered: op?.enum === undefined ? null : [...EXTERNAL_TOOL_ALLOWLIST[d.name]].sort(), readOnly: ![...EXTERNAL_TOOL_ALLOWLIST[d.name]!].some((name) => isWriteOp(d.name as AnyTool, name)) });
+      if (d.name === 'myco_spores') expect([d, served.get(d.name)!].map((each) => each.annotations?.destructiveHint)).toEqual([false, true]);
       // Read through the shared key: spelling it here would pass vacuously the
       // moment the key moved, which is the direction this narrowing fails in.
       const pivot = d.inputSchema.properties[EXCEPTED] as { description?: string } | undefined;

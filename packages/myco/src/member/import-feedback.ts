@@ -40,6 +40,7 @@ export const IMPORT_STOP_WORDS: Readonly<Record<string, string>> = {
   deadline: 'the import reached its time limit; run the command again to resume safely',
   interrupted: 'you stopped the import; run the same command again to resume safely',
   missing_reference: 'spore history refers to a spore that is missing; restore that spore from the original vault, then run the command again',
+  spore_erased: 'an administrator erased this spore on the Deployment, so its history is not added; nothing needs correcting',
   malformed_history: 'spore history has a shape the Deployment cannot read; keep the original vault for recovery',
   record_too_large: 'a record is too large to send; reduce that record or ask the operator to check the upload limit, then run the command again',
   invalid_field: 'a record has a value the Deployment does not accept; correct the source record, then run the command again',

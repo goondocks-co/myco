@@ -47,16 +47,19 @@ type ResolveSlots = [project: string, event: string, spore: string, expected: st
 
 const SOURCE_AS_EXPECTED = `(status=?4 OR (?5=1 AND status='active')) AND (?6 IS NULL OR revision=?6)`;
 const EVENT_HELD = `EXISTS (SELECT 1 FROM resolution_events WHERE project_id=?1 AND id=?2)`;
+/** An erased spore takes no further resolution, whatever status it names: each would record new text about it. */
+const SOURCE_ERASED = `EXISTS (SELECT 1 FROM source WHERE erased_at IS NOT NULL)`;
 const SUCCESSOR_BAD = `(?9=1 AND ?8 IS NOT NULL AND (?8=?3 OR NOT EXISTS (SELECT 1 FROM target WHERE status='active')))`;
 
 const resolveAdmitted = assertion<ResolveSlots>({
   name: 'sporeLifecycle.resolveAdmitted',
   refusal: RESOLUTION_REFUSED,
-  with: `WITH source AS (SELECT status,revision FROM spores WHERE project_id=?1 AND id=?3 AND (?7 IS NULL OR author=?7)),
+  with: `WITH source AS (SELECT status,revision,erased_at FROM spores WHERE project_id=?1 AND id=?3 AND (?7 IS NULL OR author=?7)),
     target AS (SELECT status FROM spores WHERE project_id=?1 AND id=?8 AND (?7 IS NULL OR author=?7))`,
-  when: `EXISTS (SELECT 1 FROM source WHERE ${SOURCE_AS_EXPECTED}) AND NOT ${EVENT_HELD} AND NOT ${SUCCESSOR_BAD}`,
+  when: `EXISTS (SELECT 1 FROM source WHERE ${SOURCE_AS_EXPECTED}) AND NOT ${EVENT_HELD} AND NOT ${SOURCE_ERASED} AND NOT ${SUCCESSOR_BAD}`,
   detail: `CASE WHEN NOT EXISTS (SELECT 1 FROM source) THEN 'missing'
     WHEN ${EVENT_HELD} THEN 'duplicate'
+    WHEN ${SOURCE_ERASED} THEN 'erased'
     WHEN ?9=1 AND ?8=?3 THEN 'successor:self'
     WHEN ${SUCCESSOR_BAD} THEN 'successor:'||COALESCE((SELECT status FROM target),'missing')
     ELSE 'stale:'||(SELECT status FROM source)||':'||(SELECT revision FROM source) END`,
@@ -78,7 +81,7 @@ const moveSource = write<[status: string, at: number, project: string, id: strin
 interface StaleSpore { error: 'stale'; reason: string; status: string; revision: number }
 /** Why a successor cannot take a source's place: it is the source, is gone, or has itself left the active set. */
 interface InvalidSuccessor { error: 'successor'; state: string }
-export type ResolveOutcome = true | false | 'duplicate' | 'import_disabled' | StaleSpore | InvalidSuccessor;
+export type ResolveOutcome = true | false | 'duplicate' | 'import_disabled' | 'erased' | StaleSpore | InvalidSuccessor;
 
 interface ResolveRequest {
   status: SporeStatus;
@@ -91,7 +94,7 @@ interface ResolveRequest {
 /** Import history admits its expected final state as well as a source that is still active, and may name a successor it has not carried in yet. */
 function resolveOutcomeOf(detail: string, request: ResolveRequest, expected: string): ResolveOutcome {
   if (detail === 'missing') return false;
-  if (detail === 'duplicate') return 'duplicate';
+  if (detail === 'duplicate' || detail === 'erased') return detail;
   if (detail.startsWith('successor:')) return { error: 'successor', state: detail.slice('successor:'.length) };
   const [, status, revision] = detail.split(':') as [string, string, string];
   const active = request.event.channel === 'import' && expected !== 'active' ? ' or active' : '';
@@ -154,10 +157,10 @@ const STALE_SOURCE = `status IS NULL OR status<>'active' OR (expected IS NOT NUL
 const sourcesCurrent = assertion<SourceSlots>({
   name: 'sporeLifecycle.consolidationSourcesCurrent',
   refusal: CONSOLIDATION_SOURCES_CHANGED,
-  with: `WITH held AS (SELECT CAST(j.key AS INTEGER) AS position,s.status,s.revision AS current,json_extract(j.value,'$.revision') AS expected
+  with: `WITH held AS (SELECT CAST(j.key AS INTEGER) AS position,s.status,s.revision AS current,s.erased_at IS NOT NULL AS erased,json_extract(j.value,'$.revision') AS expected
       FROM json_each(?2) j LEFT JOIN spores s ON s.project_id=?1 AND s.id=json_extract(j.value,'$.id') AND (?3 IS NULL OR s.author=?3))`,
   when: `json_array_length(?2)>0 AND NOT EXISTS (SELECT 1 FROM held WHERE ${STALE_SOURCE})`,
-  detail: `(SELECT position||':'||COALESCE(status,'')||':'||COALESCE(current,'') FROM held WHERE ${STALE_SOURCE} ORDER BY position LIMIT 1)`,
+  detail: `(SELECT position||':'||COALESCE(status,'')||':'||COALESCE(current,'')||':'||erased FROM held WHERE ${STALE_SOURCE} ORDER BY erased DESC,position LIMIT 1)`,
 });
 
 const insertSourceEvents = write<[project: string, sources: string, agent: string, successor: string, reason: string | null, session: string | null,
@@ -174,8 +177,8 @@ const moveSources = write<[at: number, project: string, sources: string], { id: 
     WHERE (project_id,id) IN (SELECT ?2,json_extract(value,'$.id') FROM json_each(?3)) AND +status='active' RETURNING id`,
 });
 
-/** The source a consolidation refused on, what the commit found, and what the caller read. */
-interface StaleConsolidationSource { id: string; status: string | null; revision: number | null; expected: number | null }
+/** The source a consolidation refused on (an erased one first, since rereading it cannot help), what the commit found, and what the caller read. */
+interface StaleConsolidationSource { id: string; status: string | null; revision: number | null; expected: number | null; erased?: true }
 
 type ConsolidationEvent = Omit<ResolutionEventInsert, 'id' | 'sporeId' | 'action' | 'newSporeId'>;
 
@@ -193,9 +196,10 @@ type ConsolidationOutcome =
 
 function staleSourceFrom(detail: string, sources: readonly SporeSource[]): StaleConsolidationSource {
   if (detail === '') return { id: '', status: null, revision: null, expected: null };
-  const [position, status, revision] = detail.split(':') as [string, string, string];
+  const [position, status, revision, erased] = detail.split(':') as [string, string, string, string];
   const source = sources[Number(position)]!;
-  return { id: source.id, status: status === '' ? null : status, revision: revision === '' ? null : Number(revision), expected: source.revision ?? null };
+  return { id: source.id, status: status === '' ? null : status, revision: revision === '' ? null : Number(revision), expected: source.revision ?? null,
+    ...(erased === '1' ? { erased: true } : {}) };
 }
 
 /**

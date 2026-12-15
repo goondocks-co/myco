@@ -41,8 +41,15 @@ const laterUnit=(column:string):string=>`(SELECT ${column} FROM spore_curation_u
   AND json_extract(later.after_json,'$.status')=s.status
   AND ${completeKnowledgeSql('later.after_json')} AND ${sameSporeStateSql(knowledgeStateSql('later.after_json'),sporeKnowledgeSql('s'))}
   AND u.created_at>=(SELECT created_at FROM spore_curation_units own WHERE own.project_id=m.project_id AND own.id=m.unit_id) ORDER BY u.created_at DESC,u.id LIMIT 1)`;
+/** The notes a curation took part with: those it changed, wrote or merged into, and those its answer kept. A candidate it never decided on is none of them. */
+const participantsSql=(project:string,unit:string):string=>`SELECT spore_id AS id FROM spore_curation_unit_members WHERE project_id=${project} AND unit_id=${unit}
+  UNION SELECT kept.value FROM spore_curation_units u CROSS JOIN spore_curation_answers a ON a.project_id=u.project_id AND a.run_id=u.source_run_id
+    CROSS JOIN json_each(a.answer,'$.answer.keep') kept WHERE u.project_id=${project} AND u.id=${unit}`;
 const conflictSql=(project:string,unit:string):string=>`SELECT detail FROM (
-  SELECT 0 AS priority,m.spore_id AS note,json_object('code',CASE WHEN s.id IS NULL THEN 'note_missing'
+  SELECT -1 AS priority,s.id AS note,json_object('code','note_erased','noteId',s.id) AS detail
+  FROM (${participantsSql(project,unit)}) took CROSS JOIN spores s ON s.project_id=${project} AND s.id=took.id WHERE s.erased_at IS NOT NULL
+  UNION ALL
+  SELECT 0,m.spore_id AS note,json_object('code',CASE WHEN s.id IS NULL THEN 'note_missing'
       WHEN NOT ${completeKnowledgeSql('m.after_json')} THEN 'history_incomplete' ELSE 'note_changed' END,
     'noteId',m.spore_id,'label',${labelSql('m.after_json','m.spore_id','s.agent_line')},'field',${differentField},
     'actual',json_extract(${currentKnowledge},'$."'||${differentField}||'"'),

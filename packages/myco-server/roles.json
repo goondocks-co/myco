@@ -176,6 +176,7 @@
         "db/schema-vNEXT-membership-upgrade.ts",
         "db/schema-vNEXT-store-size-days.ts",
         "db/schema-vNEXT-decision-models.ts",
+        "db/schema-vNEXT-erased-spores.ts",
         "db/schema-vNEXT-session-activity.ts",
         "db/schema-vNEXT-session-content.ts",
         "db/schema-vNEXT-session-current.ts",

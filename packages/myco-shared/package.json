@@ -25,6 +25,8 @@
     },
     "./decision-contract": { "import": "./dist/decision-contract.js", "types": "./dist/decision-contract.d.ts" },
     "./decision-words": { "import": "./dist/decision-words.js", "types": "./dist/decision-words.d.ts" },
+    "./spore-erase-contract": { "import": "./dist/spore-erase-contract.js", "types": "./dist/spore-erase-contract.d.ts" },
+    "./spore-erase-words": { "import": "./dist/spore-erase-words.js", "types": "./dist/spore-erase-words.d.ts" },
     "./search-contract": {
       "import": "./dist/search-contract.js",
       "types": "./dist/search-contract.d.ts"

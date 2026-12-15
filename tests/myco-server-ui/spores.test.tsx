@@ -8,7 +8,7 @@
  */
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -90,6 +90,7 @@ function LocationProbe() {
 function mount(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /><LocationProbe /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
+  return client;
 }
 
 const location = () => screen.getByTestId('location').textContent;
@@ -324,10 +325,11 @@ describe('a spore’s article', () => {
     spore: { ...spore({ status: 'superseded', context: 'Seen on **both** targets.', tags: '["cache","git"]', ...over }), sourceCreatedAt: NOW - 90 * MINUTE },
     supersededBy: ['gotcha-7a8b9c0d'], supersedes: ['gotcha-0a1b2c3d'], resolution: null, authorTask: 'Learn from sessions', ...extra,
   });
-  const sessionAnswer = Response.json({
+  const sessionBody = {
     session: { projectId: MYCO, sessionId: 's1', agent: 'codex', title: 'Flaky test port collision fixed', label: 's1', summary: null, startedAt: NOW - 2 * HOUR, firstReceivedAt: NOW - 2 * HOUR, lastReceivedAt: NOW - HOUR, endedAt: NOW - HOUR, memberId: null, memberLabel: null, runtimeLabel: null, branch: null, originPath: null, startedBy: null, continues: null, parentReason: null, endedBy: null, endedByLabel: null },
     untitled: null, counts: { prompts: 2, toolCalls: 0, responses: 2, plans: 0, attachments: 0 }, release: null, outcome: { runs: [], spores: { total: 0, items: [] } }, projectId: MYCO,
-  });
+  };
+  const sessionAnswer = Response.json(sessionBody);
   const neighbour = (id: string, line: string) => () => Response.json({ spore: { ...spore({ id, agentLine: line }), sourceCreatedAt: null }, supersededBy: [], supersedes: [], resolution: null, authorTask: null });
 
   it('shows both replacements when a consolidated note was split', async () => {
@@ -527,6 +529,54 @@ describe('a spore’s article', () => {
     expect(document.querySelector('[data-spore-status]')).toBeNull();
     expect(document.querySelector('[data-spore-retired]')).toBeNull();
     expect(document.querySelector('[data-spore-title]')!.textContent).toBe(before);
+  });
+
+  it('erases only the revision an admin was asked about, then shows none of its words even when every later read fails, and names linked records without theirs', async () => {
+    const path = `/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`;
+    const sent: unknown[] = [];
+    let revision = 3;
+    const other = { id: 'gotcha-7a8b9c0d', line: 'Never commit heliotrope again.' };
+    const routes = base({
+      [`/api/projects/${MYCO}/sessions/s1`]: () => Response.json(sessionBody),
+      [`/api/projects/${MYCO}/spores/${other.id}`]: neighbour(other.id, other.line),
+    });
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'https://s');
+      if (init?.method === 'POST') {
+        sent.push([url.pathname, JSON.parse(String(init.body))]);
+        return Response.json({ spore: 'gotcha-1a2b3c4d', status: 'superseded', revision: revision + 1, erased_at: NOW - MINUTE, erased_by: 'mem_q3Vb8xRk2LmT7wYz', already: false, not_erased: [] });
+      }
+      if (url.pathname === path) return sent.length > 0 ? new Response(null, { status: 500 })
+        : article({ revision, content: 'heliotrope is the password', agentLine: 'Use heliotrope.', filePath: 'heliotrope.md', properties: '{"w":"heliotrope"}', contentHash: 'heliotrope' }, { supersededBy: [other.id], supersedes: [] });
+      return routes[url.pathname]?.() ?? new Response(null, { status: 404 });
+    }) as typeof fetch;
+    const client = mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
+    await screen.findByRole('link', { name: other.line });
+    await screen.findByText('Flaky test port collision fixed');
+    fireEvent.click(await screen.findByRole('button', { name: 'Erase' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Erase this spore?' });
+    for (const warning of ['This can’t be undone.', 'A current spore is retired by this.', 'The explanation of a curation decision it took part in', 'The session it was learned from', 'Records of Myco’s runs', 'Backups and recovery copies']) expect(dialog.textContent).toContain(warning);
+
+    revision = 4;
+    await act(() => client.invalidateQueries({ queryKey: ['spore'] }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('This spore changed while this was open');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Erase for good' }));
+    expect(sent).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Erase' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Erase for good' }));
+
+    await waitFor(() => expect(document.querySelector('[data-spore-erased]')?.textContent).toContain(`Erased by Ada, ${dateTimeWords(NOW - MINUTE, NOW)}.`));
+    expect(sent).toEqual([[`${path}/erase`, { revision: 4 }]]);
+    expect(document.querySelector('[data-spore-status]')?.textContent).toBe('Replaced, erased');
+    const cached = client.getQueryData(['spore', MYCO, 'gotcha-1a2b3c4d']);
+    expect(cached).toMatchObject({ spore: { properties: null, contentHash: null } });
+    expect(JSON.stringify(cached)).not.toContain('heliotrope');
+    const page = document.querySelector('[data-spore-article]') as HTMLElement;
+    for (const words of ['heliotrope', 'Flaky test port collision fixed']) expect(page.textContent).not.toContain(words);
+    expect(within(page).getByRole('list', { name: 'What replaced it' }).querySelector('a')?.getAttribute('href')).toBe(`/p/${MYCO}/spores/${other.id}`);
+    expect(within(page).getByRole('link', { name: 'Open the session →' })).toBeTruthy();
+    for (const name of ['Erase', 'Restore', 'Retire']) expect(within(page).queryByRole('button', { name })).toBeNull();
   });
 
   it('says not found for a spore the project does not hold', async () => {

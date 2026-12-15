@@ -113,6 +113,9 @@ export interface SporeRow {
   createdAt: number;
   observedAt?: number | null;
   updatedAt: number | null;
+  /** When its text was erased, and the member who erased it; null on a spore that keeps its text. */
+  erasedAt: number | null;
+  erasedBy: string | null;
   /** 1 when its current revision holds a ready vector under an active embedding model, else 0. Served on reads. */
   embedded?: number;
   /** How many spores the curation or consolidation that wrote it wrote it from; 0 for a saved spore. Served on reads. */

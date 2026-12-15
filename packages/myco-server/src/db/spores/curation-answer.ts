@@ -9,23 +9,22 @@ import { assertion, commitNamed, first, read, refusalCode, refusalDetail, rows, 
 import { sporeInsertWrite } from './records.js';
 import { curationDecisionSql } from './curation-consideration.js';
 import { curationAnswerHistory } from './curation-history.js';
-import { curationCloseWrites, type CurationMember, type CurationWork } from './curation-work.js';
+import { curationCloseWrites, heldMembersSql, MEMBER_MOVED, type CurationMember, type CurationWork } from './curation-work.js';
 
 const ANSWER_CHANGED = refusalCode('curation_answer_changed');
 export const curationAnswerChanged = (error: unknown): string | null => refusalDetail(error, ANSWER_CHANGED);
 type AssignmentSlots = [project: string, run: string, key: string, members: string, submission: number];
 const admitted = assertion<AssignmentSlots>({
   name: 'curationAnswer.admitted', refusal: ANSWER_CHANGED,
-  with: `WITH held AS (SELECT json_extract(j.value,'$.id') AS id,json_extract(j.value,'$.revision') AS expected,s.status,s.revision
-    FROM json_each(?4) j LEFT JOIN spores s ON s.project_id=?1 AND s.id=json_extract(j.value,'$.id'))`,
-  when: `NOT EXISTS (SELECT 1 FROM held WHERE status IS NULL OR status<>'active' OR revision<>expected)
+  with: `WITH held AS (${heldMembersSql('?1', '?4')})`,
+  when: `NOT EXISTS (SELECT 1 FROM held WHERE ${MEMBER_MOVED})
     AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id=?1 AND r.id=?2 AND r.task='${CURATION_TASK}' AND (
       (r.dry_run=1 AND json_extract(r.run_context,'$.curation.key')=?3 AND json_extract(r.run_context,'$.curation.members')=?4)
       OR (r.dry_run=0 AND ${capabilityOnSql('?1', "'spore_curation'")} AND EXISTS (SELECT 1 FROM spore_curation_work w
         WHERE w.project_id=?1 AND w.cluster_key=?3 AND w.decision IS NULL AND w.run_id=?2))))
     AND EXISTS (SELECT 1 FROM spore_curation_answers WHERE project_id=?1 AND run_id=?2 AND cluster_key=?3 AND submissions=?5 AND answer IS NULL)`,
   detail: `COALESCE((SELECT 'spore '||id||' is '||COALESCE(status,'missing')||' at revision '||COALESCE(revision,-1)||'; offered revision '||expected FROM held
-    WHERE status IS NULL OR status<>'active' OR revision<>expected LIMIT 1),'assignment closed or submission superseded')`,
+    WHERE ${MEMBER_MOVED} LIMIT 1),'assignment closed or submission superseded')`,
 });
 const reserve = write<[project: string, run: string, key: string, limit: number], { submissions: number }>({
   name: 'curationAnswer.reserve',

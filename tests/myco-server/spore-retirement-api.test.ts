@@ -1,6 +1,6 @@
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 /**
- * A person retires and restores a spore from the dashboard: the same lifecycle write the tools make, bound to the revision the page read and
+ * A person retires, restores and erases a spore from the dashboard: the same lifecycle write the tools make, bound to the revision the page read and
  * recorded as the signed-in member's, refused for a member without the admin role.
  */
 import { describe, expect, it } from 'bun:test';
@@ -16,6 +16,10 @@ import { sessionWriteAdmission } from '@myco-server-worker/ingest/projections.js
 import { embedding_semanticSearch as semanticSearch } from '@myco-server-worker/read/catalog/embedding.js';
 import { cloudflareVectorStore } from '@myco-server-worker/platform/cloudflare/vectors.js';
 import { indexFixture } from './helpers/vector-index.js';
+import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
+import { callTool } from '@myco-server-worker/mcp/server.js';
+import { issueMemberToken } from './helpers/member-token.js';
+import { interleaveAt } from './helpers/store-race.js';
 
 const AGENT = 'agent_1';
 const NOW = 1_700_000_000_000;
@@ -83,7 +87,7 @@ describe('retiring and restoring a spore from the dashboard', () => {
     const angle = (text: string) => text.includes('cobalt') ? 0 : 1.2 + unrelated.findIndex(topic => text.includes(topic)) * 0.25;
     const provider = { modelKey: 'restore-model', embed: async (text: string) => [Math.cos(angle(text)), Math.sin(angle(text))] };
     const semantic = { provider, vectors: cloudflareVectorStore(indexFixture()) };
-    const reconcile = () => reconcileEmbedding({ db: h.db, blobs: h.bucket, ...semantic }, 'proj_1', NOW);
+    const reconcile = (now = NOW) => reconcileEmbedding({ db: h.db, blobs: h.bucket, ...semantic }, 'proj_1', now);
     for (let step = 0; step < 20 && (await reconcile()).phase !== 'settled'; step++);
     const byMeaning = async () => (await semanticSearch(h.db, h.scope, semantic, ['spore'], { query: 'cobalt' }, 10)).hits.map(hit => hit.id).filter(id => id.startsWith('sp')).sort();
     let prompts = 0;
@@ -105,6 +109,14 @@ describe('retiring and restoring a spore from the dashboard', () => {
 
     await reconcile();
     expect([await byMeaning(), await served()]).toEqual([['sp1', 'sp2'], ['sp1', 'sp2']]);
+
+    const receipts = () => h.sqlite.query("SELECT DISTINCT record_id AS id FROM embedding_receipts WHERE type='spore' AND record_id LIKE 'sp%' ORDER BY 1").all();
+    expect(receipts()).toEqual([{ id: 'sp1' }, { id: 'sp2' }]);
+    expect((await h.post(`${SPORE}/erase`, { revision: (await h.read()).spore.revision })).status).toBe(200);
+    expect([await h.found(), await byMeaning(), await served()]).toEqual([['sp2'], ['sp2'], ['sp2']]);
+    // A vector is deleted once and confirmed gone at a later pass.
+    for (let step = 1; step < 20; step++) await reconcile(NOW + step * 3_600_000);
+    expect(receipts()).toEqual([{ id: 'sp2' }]);
   });
 
   it('reads the change committed last when several land at the same instant', async () => {
@@ -153,5 +165,101 @@ describe('retiring and restoring a spore from the dashboard', () => {
     expect({ status: res.status, error: res.body.error }).toEqual({ status: 409, error: 'spore_replaced' });
     expect(await h.read()).toEqual(before);
     expect(before.supersededBy).toEqual(['sp2']);
+  });
+});
+
+describe('erasing a spore', () => {
+  const WORD = 'heliotrope';
+  async function erasable() {
+    const h = await harness();
+    const at = { env: h.serverEnv, projectId: 'proj_1', now: NOW, principal: { kind: 'member' as const, memberId: PRINCIPAL.id, machineId: null } };
+    h.sqlite.run(`UPDATE spores SET content='the ${WORD} cobalt', agent_line='Say ${WORD}.', context='${WORD} context', tags='["${WORD}"]', file_path='${WORD}.md', properties='{"w":"${WORD}"}', content_hash='${WORD}' WHERE id='sp1'`);
+    const tool = async (args: Record<string, unknown>, memberId = PRINCIPAL.id, machineId = 'machine_1') => {
+      const { tokenId } = await issueMemberToken(h.db, { memberId, machineId }, Date.now());
+      return (await callTool({ env: h.serverEnv, projectId: 'proj_1', now: NOW, principal: { kind: 'member', memberId, machineId, tokenId } }, 'myco_spores', { project: 'proj_1', ...args })).result as Record<string, any>;
+    };
+    const backup = async () => (await backupArtifact(h.db, h.bucket, (await createBackup(h.db, h.bucket, { producer: 'test', now: NOW })).id))!.text;
+    return { ...h, at, tool, backup };
+  }
+
+  it('clears its words from the page, lists, search, the tool and a backup taken after, keeps its place in history, and says what it did not reach', async () => {
+    const h = await erasable();
+    await writeSpore({ op: 'supersede', old_spore_id: 'sp1', new_spore_id: 'sp2', reason: `${WORD} was wrong` }, h.at);
+    expect(await h.backup()).toContain(WORD);
+    const { revision } = (await h.read()).spore;
+    const erased = await h.post(`${SPORE}/erase`, { revision });
+    expect(erased).toMatchObject({ status: 200, body: { spore: 'sp1', status: 'superseded', erased_by: PRINCIPAL.id, already: false } });
+    expect((erased.body.not_erased as { what: string; ids: string[] }[]).map(({ what, ids }) => [what, ids])).toEqual([['merged_spores', ['sp2']], ['decision_reasons', []], ['source_session', []], ['run_records', []], ['backups', []]]);
+
+    const page = await h.read();
+    expect(page).toMatchObject({
+      spore: { id: 'sp1', status: 'superseded', observationType: 'gotcha', content: '', agentLine: null, context: null, tags: null, createdAt: NOW, erasedAt: erased.body.erased_at, erasedBy: PRINCIPAL.id },
+      supersededBy: ['sp2'],
+    });
+    const reads = [page, await h.tool({ op: 'get', id: 'sp1' }), await h.tool({ op: 'list', status: 'all' }), (await h.get('/api/projects/proj_1/spores')).body,
+      (await h.get(`/api/projects/proj_1/search?q=cobalt&type=spore&mode=fts&status=all`)).body];
+    expect(JSON.stringify(reads)).not.toContain(WORD);
+    expect((await h.get(`/api/projects/proj_1/search?q=${WORD}&type=spore&mode=fts&status=all`)).body.hits).toEqual([]);
+    const after = await h.backup();
+    expect(after).not.toContain(WORD);
+    expect(after).toContain('"sp1"');
+  });
+
+  it('erases by the tool for an administrator at the revision it read, changes nothing the second time, and never becomes current again', async () => {
+    const h = await erasable();
+    await expect(h.tool({ op: 'erase', id: 'sp1' })).rejects.toThrow('revision_required');
+    const { revision } = await h.tool({ op: 'get', id: 'sp1' });
+    const first = await h.tool({ op: 'erase', id: 'sp1', expect_revision: revision });
+    expect(first).toMatchObject({ spore: 'sp1', status: 'obsolete', already: false, erased_by: PRINCIPAL.id });
+    const held = await h.read();
+    expect(held.spore).toMatchObject({ content: '', status: 'obsolete', revision: first.revision });
+    expect(await h.tool({ op: 'erase', id: 'sp1', expect_revision: revision })).toEqual({ ...first, already: true });
+    expect(await h.post(`${SPORE}/restore`, { revision: first.revision })).toMatchObject({ status: 409, body: { error: 'spore_erased' } });
+    for (const again of [
+      { op: 'obsolete', id: 'sp1', expect_status: 'obsolete', reason: `it held ${WORD}` },
+      { op: 'supersede', old_spore_id: 'sp1', new_spore_id: 'sp2', expect_status: 'obsolete', reason: `it held ${WORD}` },
+      { op: 'consolidate', source_spore_ids: ['sp2', 'sp1'], consolidated_content: 'merged', agent_line: 'Say the merged thing.', observation_type: 'wisdom', reason: `it held ${WORD}` },
+    ]) expect({ op: again.op, ...await h.tool(again) }).toMatchObject({ op: again.op, ok: false, code: 'spore_erased' });
+    await settingsWriter(h.db).setLeaf('import.spores_enabled', true, PRINCIPAL.id, NOW);
+    const imported = (event: Record<string, unknown>) => writeSpore({ channel: 'import', agent_id: AGENT, created_at: NOW - 5, reason: `it held ${WORD}`, ...event },
+      { ...h.at, principal: { ...h.at.principal, machineId: 'machine_1' } });
+    expect(await imported({ op: 'obsolete', id: 'sp1', event_id: 'older-history', status: 'obsolete' })).toMatchObject({ ok: false, code: 'spore_erased' });
+    expect(await h.read()).toEqual(held);
+    expect(JSON.stringify(h.sqlite.query('SELECT * FROM resolution_events').all())).not.toContain(WORD);
+    await expect(h.tool({ op: 'erase', id: 'no-such', expect_revision: 0 })).rejects.toThrow('spore_not_found');
+  });
+
+  it('refuses a member who is not an administrator by page and tool alike, and changes nothing', async () => {
+    const h = await erasable();
+    seedMemberRoleAccount(h.sqlite);
+    const before = await h.read();
+    const { revision } = before.spore;
+    const res = await worker.fetch(new Request(`https://s${SPORE}/erase`, {
+      method: 'POST', body: JSON.stringify({ revision }),
+      headers: { cookie: await ownerCookie(h.db, Date.now(), MEMBER_SUB), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' },
+    }), h.env);
+    expect(res.status).toBe(403);
+    await expect(h.tool({ op: 'erase', id: 'sp1', expect_revision: revision }, 'mem_machine_2', 'machine_2')).rejects.toMatchObject({ code: 'unknown_tool' });
+    expect(await h.read()).toEqual(before);
+  });
+
+  it('settles an erase racing a supersede to the one that landed first, and refuses the other without a change', async () => {
+    for (const eraseFirst of [true, false]) {
+      const h = await erasable();
+      const erase = (db: typeof h.db) => writeSpore({ op: 'erase', id: 'sp1', expect_revision: 0 }, { ...h.at, env: { ...h.serverEnv, db } });
+      const supersede = (db: typeof h.db) => writeSpore({ op: 'supersede', old_spore_id: 'sp1', new_spore_id: 'sp2', reason: 'narrowed', expect_revision: 0 }, { ...h.at, env: { ...h.serverEnv, db } });
+      const run = async () => {
+        if (!eraseFirst) return (await interleaveAt(h.db, erase, supersede, 0)).results;
+        const [second, first] = (await interleaveAt(h.db, supersede, erase, 1)).results;
+        return [first, second] as const;
+      };
+      const [erased, replaced] = await run();
+      const { spore, supersededBy } = await h.read();
+      const eraseWon = erased !== null && typeof erased === 'object' && 'erased' in erased;
+      expect(eraseWon).toBe(eraseFirst);
+      expect((replaced as { ok?: boolean }).ok === false).toBe(eraseWon);
+      if (!eraseWon) expect(erased).toEqual({ stale: { status: 'superseded', revision: 1 } });
+      expect([spore.revision, spore.status, spore.content === '', supersededBy]).toEqual(eraseWon ? [1, 'obsolete', true, []] : [1, 'superseded', false, ['sp2']]);
+    }
   });
 });

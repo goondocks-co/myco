@@ -5,6 +5,7 @@ import { runRefusal } from './run-tool-contract.js';
 import { memberWriteStore, MemberWriteRefused } from '../auth/member-write-store.js';
 import { SPORE_STATUSES, MAX_SPORE_CONTENT_BYTES, type ResolutionAction, type SporeProvenance, type SporeStatus } from './spores.js';
 import { consolidateSpores, resolveSpore, restoreSpore, type ResolveOutcome, type SporeExpectation } from '../db/spores/lifecycle.js';
+import { eraseSpore, type EraseOutcome } from '../db/spores/erase.js';
 import { importRefused, getSpore, insertSpore, repairImportedSporeSource } from '../db/spores/records.js';
 import { mintSporeId, overSporeCap, planSporeConsolidation, planSporeResolution, SPORE_CAP_REASON, sporeTags, sporeExpectations } from './spore-writes.js';
 import { dispatchedBeforeLedger, servedSessionStore, ServedSessionRefused, SESSION_NOT_SERVED } from '../db/runs/served.js';
@@ -30,10 +31,14 @@ type SporePrincipal = { kind: 'member'; memberId: string; machineId: string | nu
   | { kind: 'run'; runId: string; task: string | null; agentId: string; sessionId: string | null };
 interface SporeWriteContext { env: ServerEnv; projectId: string; principal: SporePrincipal; now: number; saveId?: string }
 type SporeWriteInput = Record<string, unknown>;
-type SporeWriteFailure = { ok: false; error: string; classifier?: Classifier; spore_id?: string; repair?: string; repairCall?: {tool:string;op:string;page?:number;id?:string} };
+type SporeWriteFailure = { ok: false; error: string; code?: string; classifier?: Classifier; spore_id?: string; repair?: string; repairCall?: {tool:string;op:string;page?:number;id?:string} };
 const failure = (error: string, repairCall?: SporeWriteFailure['repairCall']): SporeWriteFailure => ({ ok: false, error, ...(repairCall === undefined ? {} : {repairCall}) });
 const importFailure = (refused: Refusal): SporeWriteFailure => ({ ...failure(refused.reason), classifier: refused.classifier });
 const SESSION_NOT_FOUND = 'session_id not found';
+/** The code of a write refused because its source was erased, on every surface; an erased spore takes no further change. */
+export const SPORE_ERASED = 'spore_erased' satisfies Classifier;
+const erasedFailure = (id: string): SporeWriteFailure => ({ ...failure('this spore was erased and takes no further change: it cannot be retired, replaced, merged or made current again. Nothing was saved.',
+  { tool: 'myco_spores', op: 'get', id }), code: SPORE_ERASED, classifier: SPORE_ERASED });
 
 const writerOf = (ctx: SporeWriteContext) => {
   const p = ctx.principal;
@@ -140,6 +145,7 @@ function settled(ctx: SporeWriteContext, sporeId: string, newSporeId: string | n
     return { ...failure(outcome.error, { tool: 'myco_spores', op: 'get', id: sporeId }), status: outcome.status, revision: outcome.revision, reason: outcome.reason, spore_id: sporeId, ...repair };
   }
   if (outcome === false || outcome === 'import_disabled') return failure('spore_id not found');
+  if (outcome === 'erased') return erasedFailure(sporeId);
   return outcome === 'duplicate' ? 'duplicate' : true;
 }
 
@@ -159,7 +165,25 @@ function sporeMetadataError(input: SporeWriteInput): string | null {
   return null;
 }
 
-export async function writeSpore(input: SporeWriteInput, ctx: SporeWriteContext): Promise<unknown> {
+/** An erase as the one operation that offers it asks for it; it carries no text. */
+interface SporeEraseInput { op: 'erase'; id: string; expect_revision: number }
+/** What an erase answers; `not_admin` when the caller is not an administrator as the write lands. */
+export type SporeEraseResult = EraseOutcome | 'not_admin';
+const isErase = (input: SporeWriteInput | SporeEraseInput): input is SporeEraseInput => input.op === 'erase';
+
+/** Erase one spore under the administrator's authority as the store holds it when the write lands. */
+async function eraseSporeWrite({ id, expect_revision: revision }: SporeEraseInput, { env, projectId, principal, now }: SporeWriteContext): Promise<SporeEraseResult> {
+  if (principal.kind !== 'member') return 'not_admin';
+  try {
+    return await eraseSpore(memberWriteStore(env.db, principal.memberId, 'admin'), { projectId }, { id, revision, actor: principal.memberId, now });
+  } catch (error) {
+    if (error instanceof MemberWriteRefused) return 'not_admin';
+    throw error;
+  }
+}
+
+export async function writeSpore(input: SporeWriteInput | SporeEraseInput, ctx: SporeWriteContext): Promise<unknown> {
+  if (isErase(input)) return eraseSporeWrite(input, ctx);
   const result = await admittedSporeWrite(maskFields(await captureMask(ctx.env), input, [
     'content', 'consolidated_content', 'agent_line', 'context', 'tags', 'properties', 'file_path', 'reason',
     'provenance_ref', 'type', 'observation_type', 'content_hash',
@@ -286,6 +310,7 @@ async function admitSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext): 
       now: ctx.now, authority: ctx.principal,
     });
     if (stale !== undefined) {
+      if (stale.erased) return erasedFailure(stale.id);
       if (stale.status === null) return failure(ctx.principal.kind === 'grant' ? 'spore_id not found' : `source_spore_id not found: ${stale.id}`);
       const wanted = `active${stale.expected === null ? '' : ` at revision ${stale.expected}`}`;
       return { ...failure('stale', { tool: 'myco_spores', op: 'get', id: stale.id }), spore_id: stale.id, status: stale.status, revision: stale.revision,
@@ -363,5 +388,6 @@ async function importSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext):
   if (outcome === 'import_disabled') return importFailure(SPORE_IMPORT_DISABLED);
   if (typeof outcome === 'object' && outcome.error === 'successor') return failure(`new_spore_id cannot take the source's place: ${outcome.state}`);
   if (typeof outcome === 'object') return { ...failure(outcome.error), status: outcome.status, revision: outcome.revision, reason: outcome.reason };
+  if (outcome === 'erased') return erasedFailure(id);
   return { resolved: outcome !== false, ...(outcome === 'duplicate' ? { duplicate: true } : {}) };
 }

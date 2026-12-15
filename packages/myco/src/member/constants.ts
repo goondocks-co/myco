@@ -41,6 +41,8 @@ export const MEMBER_CODES = [
   'invalid_field',
   // A run field outside the retained channel.
   'field_retired',
+  // a change to a spore an administrator erased
+  'spore_erased',
   'unavailable',
 ] as const;
 export type MemberCode = (typeof MEMBER_CODES)[number];
@@ -67,7 +69,7 @@ export type RefusalSubject = 'record' | 'session' | 'deployment' | 'credential' 
 export const REFUSAL_SUBJECT: Readonly<Record<MemberCode, RefusalSubject>> = {
   body_cap: 'record', blob_cap: 'record', plan_cap: 'record', digest_mismatch: 'record', media_type: 'record', blob_length_mismatch: 'record',
   parse: 'record', id_grammar: 'record', invalid_field: 'record', event_id_conflict: 'record', projection_conflict: 'record', identity_mismatch: 'record',
-  stale: 'record', session_tombstoned: 'session',
+  stale: 'record', spore_erased: 'record', session_tombstoned: 'session',
   no_project: 'deployment', project_archived: 'deployment', blob_absent: 'deployment', offset_gap: 'deployment', offset_overlap: 'deployment',
   transcript_replaced: 'deployment', import_disabled: 'deployment', content_length: 'deployment', empty_body: 'deployment', unavailable: 'deployment',
   link_requires_admin: 'deployment',

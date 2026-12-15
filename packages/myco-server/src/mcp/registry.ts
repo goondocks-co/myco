@@ -18,6 +18,7 @@ import { decisionStateTool } from './tools/decision.js';
 import { handlePlans, isPlanStatusOnly } from './tools/plans.js';
 import { handleSessions } from './tools/sessions.js';
 import { handleSkills } from './tools/skills.js';
+import { sporeEraseTool } from './tools/spore-erase.js';
 import { handleSpores } from './tools/spores.js';
 import { searchToolOperation } from './tools/search.js';
 import { handleOutcomes } from './tools/outcomes.js';
@@ -88,6 +89,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       supersede: write(handleSpores, 'spore', 'edit', ['reason']),
       consolidate: write(handleSpores, 'spore', 'edit', ['consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'reason'], ['member', 'run']),
       obsolete: write(handleSpores, 'spore', 'edit', ['reason'], ['member', 'run']),
+      erase: write(sporeEraseTool, 'spore', 'erase', [], ['member']),
     },
   },
   myco_outcomes: { defaultOp: 'list', ops: { list: served(handleOutcomes, 'processed', 'read', ['member']), report: write(handleOutcomes, 'processed', 'capture', ['artifact_id', 'url'], ['member']) } },

@@ -21,6 +21,7 @@ export interface SporeRow {
   properties: string | null;
   createdAt: number;
   updatedAt: number | null;
+  erasedAt?: number | null;
   embedded: number;
 }
 

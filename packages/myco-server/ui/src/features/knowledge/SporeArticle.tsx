@@ -11,8 +11,9 @@ import { KNOWLEDGE_SUFFIX, projectPath, runPath } from '../../routes/nav';
 import { PageScope } from '../../routes/scope';
 import type { SporeArticleAnswer } from './wire';
 import { useMemberNames } from '../admin/members';
+import { ErasedNote, SporeErase } from './SporeErase';
 import { RetiredNote, SporeStatusControl, useRestoredWords } from './SporeRetirement';
-import { dayHeading, DEFAULT_SPORE_STATUS, IMPORTED_AUTHOR_WORDS, RETIRED_SPORE_STATUS, sporeAuthor, sporeDate, sporeHeadline, sporeStatusTone, sporeStatusWord, sporeTags, sporeTypeWord } from './words';
+import { dayHeading, DEFAULT_SPORE_STATUS, IMPORTED_AUTHOR_WORDS, RETIRED_SPORE_STATUS, sporeAuthor, sporeDate, sporeHeadline, sporeStateWord, sporeStatusTone, sporeTags, sporeTypeWord } from './words';
 import { dateTimeWords, dayWords } from '@goondocks/myco-shared/time-words';
 import { CurationUndo } from './CurationUndo';
 
@@ -31,7 +32,8 @@ export interface SporeArticleProps {
  * a readable width, and beside it where it came from (the session, the turn,
  * and the run or member that wrote it) and its facts. A replaced spore says so
  * first and names what replaced it; a retired one says who retired it, when and why; a replacement names what it replaced at its foot.
- * An admin retires a current spore, or restores a retired one, beside its status.
+ * An admin retires a current spore, or restores a retired one, beside its status, and may erase any spore's words; an erased one says so first, shows none,
+ * and names the records it links to by their type and date, since their own words may repeat what was erased.
  */
 export function SporeArticle({ projectId, sporeId, projectName }: SporeArticleProps) {
   const article = useSporeArticle(projectId, sporeId);
@@ -52,6 +54,7 @@ function Article({ answer, projectId, projectName, now }: { answer: SporeArticle
   const date = sporeDate(spore);
   const tags = sporeTags(spore.tags);
   const context = spore.context?.trim() ?? '';
+  const erased = spore.erasedAt != null;
   const current = spore.status === DEFAULT_SPORE_STATUS;
   const retired = spore.status === RETIRED_SPORE_STATUS;
   const replacedBy = supersededBy;
@@ -64,20 +67,23 @@ function Article({ answer, projectId, projectName, now }: { answer: SporeArticle
 
       <div className="grid items-start gap-s6 lg:grid-reading lg:gap-x-s10">
         <div className="flex min-w-0 max-w-measure flex-col gap-s5">
-          {replacedBy.length > 0 && <Replaced projectId={projectId} ids={replacedBy} now={now} />}
-          {retired && <RetiredNote change={resolution} now={now} />}
+          {replacedBy.length > 0 && <Replaced projectId={projectId} ids={replacedBy} now={now} unnamed={erased} />}
+          <ErasedNote spore={spore} now={now} />
+          {retired && !erased && <RetiredNote change={resolution} now={now} />}
           <header className="flex flex-col gap-s3">
             <p className="flex flex-wrap items-center gap-x-s2 gap-y-s1 t-small text-muted">
               <TypeChip>{sporeTypeWord(spore.observationType)}</TypeChip>
-              {!current && <StatusChip tone={sporeStatusTone(spore.status)} data-spore-status="">{sporeStatusWord(spore.status)}</StatusChip>}
+              {!current && <StatusChip tone={sporeStatusTone(spore.status)} data-spore-status="">{sporeStateWord(spore)}</StatusChip>}
               <span>{date.label} <time dateTime={new Date(date.at).toISOString()}>{dayHeading(date.at, now)}</time></span>
-              {admin && <span className="ml-auto flex gap-s2"><CurationUndo projectId={projectId} sporeId={spore.id}/><SporeStatusControl projectId={projectId} answer={answer} /></span>}
+              {admin && <span className="ml-auto flex gap-s2">{!erased && <><CurationUndo projectId={projectId} sporeId={spore.id}/><SporeStatusControl projectId={projectId} answer={answer} /></>}<SporeErase projectId={projectId} spore={spore} /></span>}
             </p>
             <h1 className={cn('t-headline', headline.lined ? 'text-ink' : 'text-ink-2')} data-spore-title="">{headline.text}</h1>
           </header>
-          <section aria-label="What it says" data-spore-body="">
-            <Markdown content={spore.content} />
-          </section>
+          {!erased && (
+            <section aria-label="What it says" data-spore-body="">
+              <Markdown content={spore.content} />
+            </section>
+          )}
           {current&&resolution?.action==='restore'&&resolution.reason!==null&&<p role="note" className="t-small text-muted">{resolution.reason}</p>}
           {context !== '' && (
             <section aria-labelledby="spore-context" className="flex flex-col gap-s2 border-l-2 border-line-strong pl-s4" data-spore-context="">
@@ -93,7 +99,7 @@ function Article({ answer, projectId, projectName, now }: { answer: SporeArticle
           {supersedes.length > 0 && (
             <section aria-labelledby="spore-lineage" className="flex flex-col gap-s3 border-t border-line pt-s5" data-spore-lineage="">
               <h2 id="spore-lineage" className="t-h3 text-ink">What it replaced</h2>
-              <Neighbours projectId={projectId} ids={supersedes} label="What it replaced" now={now} />
+              <Neighbours projectId={projectId} ids={supersedes} label="What it replaced" now={now} unnamed={erased} />
             </section>
           )}
         </div>
@@ -103,7 +109,7 @@ function Article({ answer, projectId, projectName, now }: { answer: SporeArticle
           <FactsPanel title="Facts" actions={<CopyButton value={spore.id} label="Copy spore id" variant="secondary" />}>
             <FactRow term="Project">{projectName}</FactRow>
             <FactRow term="Type">{sporeTypeWord(spore.observationType)}</FactRow>
-            <FactRow term="Status">{sporeStatusWord(spore.status)}</FactRow>
+            <FactRow term="Status">{sporeStateWord(spore)}</FactRow>
             <FactRow term="Importance">{spore.importance} of {MAX_IMPORTANCE}</FactRow>
             <FactRow term={date.label}>{dateTimeWords(date.at, now)}</FactRow>
             {spore.updatedAt !== null && spore.updatedAt !== spore.createdAt && <FactRow term="Changed">{dateTimeWords(spore.updatedAt, now)}</FactRow>}
@@ -118,17 +124,17 @@ function Article({ answer, projectId, projectName, now }: { answer: SporeArticle
 
 
 /** A replaced spore says so before anything else, and leads to what replaced it. */
-function Replaced({ projectId, ids, now }: { projectId: string; ids: readonly string[]; now: number }) {
+function Replaced({ projectId, ids, now, unnamed }: { projectId: string; ids: readonly string[]; now: number; unnamed: boolean }) {
   return (
     <div role="note" className="flex flex-col gap-s2 rounded-card border border-line bg-warn-bg px-s4 py-s3" data-spore-replaced="">
       <p className="t-small font-medium text-warn">This spore was replaced. Read what replaced it:</p>
-      <Neighbours projectId={projectId} ids={ids} label="What replaced it" now={now} />
+      <Neighbours projectId={projectId} ids={ids} label="What replaced it" now={now} unnamed={unnamed} />
     </div>
   );
 }
 
-/** The spores on the other side of a replacement, each by its line and linked to its own article. */
-function Neighbours({ projectId, ids, label, now }: { projectId: string; ids: readonly string[]; label: string; now: number }) {
+/** The spores on the other side of a replacement, each by its line (or `unnamed`, by its type and date) and linked to its own article. */
+function Neighbours({ projectId, ids, label, now, unnamed }: { projectId: string; ids: readonly string[]; label: string; now: number; unnamed: boolean }) {
   const neighbours = useSporeNeighbours(projectId, ids);
   return (
     <div className="flex flex-col gap-s2">
@@ -146,7 +152,7 @@ function Neighbours({ projectId, ids, label, now }: { projectId: string; ids: re
                 <>
                   <TypeChip>{sporeTypeWord(spore.observationType)}</TypeChip>
                   <ItemLink to={projectPath(projectId, `/spores/${encodeURIComponent(id)}`)} className="text-primary">
-                    {sporeHeadline(spore, now).text}
+                    {sporeHeadline(unnamed ? { ...spore, agentLine: null } : spore, now).text}
                   </ItemLink>
                   <span className="shrink-0 t-meta text-muted">{dayWords(spore.createdAt, now)}</span>
                 </>
@@ -169,7 +175,7 @@ function Origin({ answer, projectId, now }: { answer: SporeArticleAnswer; projec
       <h2 className="t-h3 text-ink">Where it came from</h2>
       {spore.sessionId === null
         ? <p className="t-small text-muted">Saved outside a session.</p>
-        : <FromSession projectId={projectId} sessionId={spore.sessionId} />}
+        : <FromSession projectId={projectId} sessionId={spore.sessionId} unnamed={spore.erasedAt != null} />}
       {author.kind === 'run' && (
         <p className="flex flex-col gap-s1 t-small text-ink-2" data-spore-author="run">
           {answer.authorTask === null ? 'Myco wrote it in one of its runs.' : `Myco wrote it in a run of ${answer.authorTask}.`}
@@ -188,7 +194,7 @@ function Origin({ answer, projectId, now }: { answer: SporeArticleAnswer; projec
   );
 }
 
-function FromSession({ projectId, sessionId }: { projectId: string; sessionId: string }) {
+function FromSession({ projectId, sessionId, unnamed }: { projectId: string; sessionId: string; unnamed: boolean }) {
   const session = useSession(projectId, sessionId);
   const base = projectPath(projectId, `/sessions/${encodeURIComponent(sessionId)}`);
   if (session.error instanceof ApiError && session.error.status === 404) {
@@ -197,7 +203,7 @@ function FromSession({ projectId, sessionId }: { projectId: string; sessionId: s
   return (
     <div className="flex flex-col gap-s1" data-spore-session="">
       <span className="t-meta text-muted">Learned from</span>
-      {session.data === undefined
+      {session.data === undefined || unnamed
         ? <span className="t-small text-muted">{session.isPending ? 'Loading the session…' : 'A session'}</span>
         : <span className="t-small font-medium text-ink">{sessionHeadingText(session.data.session)}</span>}
       <span className="flex flex-wrap gap-x-s4 gap-y-s1 t-small">

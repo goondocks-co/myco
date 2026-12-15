@@ -24,6 +24,9 @@ export interface SporeFields {
   importance: number;
   filePath: string | null;
   tags: string | null;
+  /** Carried by one spore's article only; no page shows either. */
+  properties?: string | null;
+  contentHash?: string | null;
   /** The run, member or access key that wrote it; null on a spore written before this was recorded. */
   author: string | null;
   /** What kind of writer `author` names: one of Myco's runs, a member, a spore imported from Myco 1.4, or an access key; null with no author. */
@@ -33,6 +36,9 @@ export interface SporeFields {
   createdAt: number;
   observedAt?: number | null;
   updatedAt: number | null;
+  /** When its text was erased, and the member who erased it; null or absent on a spore that keeps its text. */
+  erasedAt?: number | null;
+  erasedBy?: string | null;
   /** How many spores Myco wrote it from; 0 for a spore saved as it is. */
   sources?: number;
 }

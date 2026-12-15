@@ -7,7 +7,7 @@ import {
 } from '../../design';
 import { invalidateSessionReads } from '../../hooks/session-reads';
 import { planPagePath } from '../../hooks/use-knowledge';
-import { PLAN_COLUMNS, planStatusWord, planTitle, progressWords, SPORE_TYPES, sporeStatusWord, sporeTypePlural } from '../knowledge/words';
+import { PLAN_COLUMNS, planStatusWord, planTitle, progressWords, SPORE_TYPES, sporeStateWord, sporeTypePlural } from '../knowledge/words';
 import { useSporePages } from '../../hooks/use-intelligence';
 import { SEARCH_MIN_CHARS, useSearchPages } from '../../hooks/use-search';
 import { useMediaQuery } from '../../hooks/use-media-query';
@@ -258,8 +258,8 @@ function SessionSpores({ projectId, sessionId, now }: { projectId: string; sessi
     key: spore.id,
     at: spore.createdAt,
     kind: sporeTypeWord(spore.observationType),
-    title: sporeLine({ agentLine: spore.agentLine ?? null, content: spore.content }),
-    detail: sporeStatusWord(spore.status),
+    title: sporeLine({ agentLine: spore.agentLine ?? null, content: spore.content }) || 'An erased spore',
+    detail: sporeStateWord(spore),
     to: projectPath(projectId, `/spores/${encodeURIComponent(spore.id)}`),
   }));
   return (

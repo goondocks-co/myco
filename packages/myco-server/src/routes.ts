@@ -62,6 +62,7 @@ import { handleForgetUnsettledExport, handleRecoveryExportStatus, handleStartRec
 import { MAX_UPLOAD_BODY_BYTES } from './core/backup.js';
 import { handleBlobRead } from './api/blobs.js';
 import { handleGetSpore, handleListSpores, handleResolveSpore, handleSaveSpore } from './api/spores.js';
+import { sporeEraseOperation } from './api/spore-erase.js';
 import { handleRestoreSpore, handleRetireSpore } from './api/spore-retirement.js';
 import { handlePromptContext, handleSessionContext, handleDiscardContext } from './api/recall.js';
 import {
@@ -336,6 +337,7 @@ const ROUTE_DECLARATIONS = [
     pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/spores/(?<sporeId>[^/]{1,192})/${change}$`), auth: 'session', authority: 'admin',
     handler: change === 'retire' ? handleRetireSpore : handleRestoreSpore,
   } as const)),
+  { authorization: httpPolicy({ kind: 'path' }, 'spore', 'erase', 'project', ['member']), method: 'POST', path: '/api/projects/{projectId}/spores/{sporeId}/erase', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/spores/(?<sporeId>[^/]{1,192})/erase$`), auth: 'session', authority: 'admin', handler: sporeEraseOperation },
   { authorization: httpPolicy({ kind: 'path' }, 'processed', 'read', 'project', ['member']), method: 'GET', path: '/api/projects/{projectId}/release-states', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/release-states$`), auth: 'session', authority: 'member', handler: handleProjectReleaseStates },
   { authorization: dashboardPolicies.backups, method: 'POST', path: '/api/recovery/exports', auth: 'session', authority: 'admin', handler: handleStartRecoveryExport },
   { authorization: dashboardPolicies.backups, method: 'GET', path: '/api/recovery/exports', auth: 'session', authority: 'admin', handler: handleRecoveryExportStatus },

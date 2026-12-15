@@ -4,10 +4,13 @@ import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 import { curationFixture as fixture,keepAnswer,note,scope } from './helpers/curation.js';
 import { getSpore } from '@myco-server-worker/db/spores/records.js';
 import { sporeCurationUndo,undoSporeCuration } from '@myco-server-worker/core/spore-curation-undo.js';
+import { answerSporeErase } from '@myco-server-worker/core/spore-erase.js';
 import { readCurationCoverage } from '@myco-server-worker/db/spores/curation-answer.js';
 import { latestSporeResolution } from '@myco-server-worker/db/spores/resolutions.js';
 import { listSupersedingSporeIds,listSupersededSporeIds } from '@myco-server-worker/db/spores/edges.js';
-import { endLeasedRun } from '@myco-server-worker/core/harness.js';
+import { offeredHarness } from './helpers/offered-harness.js';
+import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
+import { claimNextRun,dispatchTask,endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { searchDeployment } from './helpers/search-fixture.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_CURATION_UNDO } from '@myco-server-worker/db/schema-vNEXT-curation-undo.js';
@@ -301,5 +304,39 @@ test('a curation whose output a later curation retired is undone only after that
     await resolveSpore(f.db,scope,{status:'superseded',now:f.now+1,expect:{status:'obsolete'},event:{id:'supersede-1',sporeId:'was-retired',agentId:'myco-agent',action:'supersede',newSporeId:'successor',reason:'Replaced.',author:null,sessionId:null,createdAt:f.now+1}});
     expect(await undo('supersede-1',f.now+13)).toMatchObject({ok:false});
     expect(await status('was-retired')).toBe('superseded');
+  }finally{f.sqlite.close();}
+});
+
+test.each([['merged','wrote'],['gotcha-d','retired'],['gotcha-k','kept']] as const)('erasing %s, which a curation %s, clears its own entries and ends that undo; the rest of the decision keeps its text',async(named,_role)=>{
+  const f=await fixture();
+  try{
+    await f.enable();for(const [i,id] of ['decision-a','decision-b','gotcha-d','gotcha-k'].entries())await f.add(id,[1,0],10+i,'heliotrope '+id);
+    await f.discover();const claim=await f.poll();if(!claim.claimed)throw new Error('not claimed');
+    const applied=await f.call(claim.run.runToken,'myco_run_curation',{...keepAnswer(['gotcha-k']),reason:'Only one says saffron.',notes:[note(['decision-a','decision-b'],'The marigold guidance.')],
+      retire:[{id:'gotcha-d',reason:'It repeats the primrose rule.',made_unnecessary_by:'new:0'}]}) as {notes:{id:string}[]};
+    const id=named==='merged'?applied.notes[0]!.id:named,own={merged:'marigold','gotcha-d':'primrose','gotcha-k':'heliotrope gotcha-k'};
+    const held=()=>JSON.stringify(['spore_curation_answers','spore_curation_unit_members','resolution_events','spores'].map(table=>f.sqlite.query(`SELECT * FROM ${table}`).all()));
+    for(const word of Object.values(own))expect(held()).toContain(word);
+    expect((await sporeCurationUndo(f.db,scope,'decision-a'))!.blocker).toBeNull();
+    await answerSporeErase({env:f.env,projectId:'proj_1',id,revision:(await getSpore(f.db,scope,id))!.revision,memberId:'mem_machine_1',now:f.now+3});
+    for(const [whose,word] of Object.entries(own))expect({whose,held:held().includes(word)}).toEqual({whose,held:whose!==named});
+    for(const word of ['saffron','heliotrope decision-a'])expect(held()).toContain(word);
+    const before=held();
+    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:claim.run.id,actor:'mem_worker',now:f.now+10}))
+      .toMatchObject({ok:false,refusal:{code:'note_erased',message:expect.stringContaining('can no longer be undone')}});
+    expect(held()).toBe(before);
+  }finally{f.sqlite.close();}
+});
+
+test.each(['assignment','requested preview'])('an %s prepared before one of its notes was erased is not handed out with that note',async kind=>{
+  const f=await fixture();
+  try{
+    await f.enable();for(const id of ['one','two','three'])await f.add(id,[1,0],f.now,'heliotrope '+id);await f.discover();
+    if(kind==='requested preview')await dispatchTask(f.env,'curate-spores','proj_1',{serverUrl:'https://fixture.test',actor:'mem_worker',options:{dryRun:true}},f.now);
+    const raced=changingAtStatement(f.db,'curation.claimedMembersCurrent',()=>answerSporeErase({env:f.env,projectId:'proj_1',id:'one',revision:0,memberId:'mem_machine_1',now:f.now}));
+    const claim=await claimNextRun({...f.env,db:raced.store},{principal:f.principal,harnesses:[offeredHarness('claude-code')],capabilities:WORKER_CAPABILITIES,now:f.now});
+    expect(raced.landed()).toBe(true);
+    expect(JSON.stringify(claim)).not.toContain('heliotrope one');
+    expect(JSON.stringify(f.sqlite.query('SELECT * FROM agent_runs').all())).not.toContain('heliotrope one');
   }finally{f.sqlite.close();}
 });

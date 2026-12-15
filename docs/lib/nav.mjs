@@ -18,6 +18,7 @@ export const NAV = [
       { slug: 'agent-tools', title: 'Agent tools' },
       { slug: 'external-agents', title: 'External agents' },
       { slug: 'configuration', title: 'Configuration' },
+      { slug: 'secret-in-myco', title: 'If a secret got into Myco' },
       { slug: 'troubleshooting', title: 'Troubleshooting' },
     ],
   },

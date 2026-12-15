@@ -60,14 +60,18 @@ describe('an External Agent grant writes as itself', () => {
     expect(sqlite.query(`SELECT id FROM agents WHERE id = ?`).get(grant.id)).toEqual({ id: grant.id });
   });
 
-  it('withholds the author from the grant\'s own read of its own write, and shows it to a member', async () => {
-    const { save, callAs, memberCall, grant } = await setup();
+  it('withholds the author and who erased it from the grant\'s own read of its own write, and shows them to a member', async () => {
+    const { save, callAs, memberCall, grant, sqlite } = await setup();
     const written = (await save()).result;
+    sqlite.run("UPDATE spores SET content='', erased_at=9, erased_by='mem_admin' WHERE id=?", [written.id]);
     const own = await callAs(grant.key, 'myco_spores', { op: 'get', id: written.id });
     expect('author' in own.result).toBe(false);
+    expect(own.result.erased_at).toBe(9);
+    expect(JSON.stringify(own.result)).not.toContain('mem_admin');
     const listed = await callAs(grant.key, 'myco_spores', { op: 'list' });
     expect(listed.result.spores.map((s: any) => 'author' in s)).toEqual([false]);
-    expect((await memberCall('myco_spores', { op: 'get', id: written.id })).author).toBe(grant.id);
+    expect(JSON.stringify(listed.result)).not.toContain('mem_admin');
+    expect(await memberCall('myco_spores', { op: 'get', id: written.id })).toMatchObject({ author: grant.id, erased_by: 'mem_admin' });
   });
 
   it('supersedes its own spore, carrying the same author onto the resolution event', async () => {

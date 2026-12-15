@@ -103,7 +103,7 @@ export function SessionActions({ projectId, session, counts, visibility, onDelet
         onOpenChange={close(deletion.isPending, deletion.reset)}
         title="Delete this session?"
         description={!retentionKnown ? 'Reading how this server removes stored data…'
-          : `${target === 'cloudflare' ? `Removes “${heading}” from Myco now: its conversation, plans, transcripts and attachments. Its stored data is kept for at least 30 days before removal.` : `Permanently removes “${heading}”: its conversation, plans, transcripts and attachments.`} The spores learned from it, and other sessions, including sessions it started, stay. Capture and imports can’t bring it back.`}
+          : `${target === 'cloudflare' ? `Removes “${heading}” from Myco now: its conversation, plans, transcripts and attachments. Its stored data is kept for at least 30 days before removal.` : `Permanently removes “${heading}”: its conversation, plans, transcripts and attachments.`} The spores learned from it, and other sessions, including sessions it started, stay. Capture and imports can’t bring it back. Backups and recovery copies made before now keep its text until they age out.`}
         confirmLabel={target === 'bun' ? 'Delete permanently' : 'Delete session'}
         confirmDisabled={!retentionKnown}
         pending={deletion.isPending}

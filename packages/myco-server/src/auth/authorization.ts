@@ -176,7 +176,7 @@ function refusedAction(declaration: AuthorizationDeclaration, action: Action, re
   if (!resource.exists || declaration.resolver === 'machine' && resource.kind === 'credential') return deny('not_found');
   if (action === 'owner') return deny(resource.ownerPending ? 'owner_pending' : 'not_owner');
   if (resource.kind === 'machine-settings') return deny(declaration.source.kind === 'own' ? 'not_claimant' : 'not_found');
-  return deny(action === 'admin' || action === 'admin.read' ? 'not_admin' : 'not_found');
+  return deny(action === 'admin' || action === 'admin.read' || action === 'erase' ? 'not_admin' : 'not_found');
 }
 
 const liveHeld = (snapshot: AuthorizationSnapshot, now: number, control?: string) => {
@@ -205,7 +205,7 @@ export function resolveAuthorizedScope(declaration: AuthorizationDeclaration, pr
   if (action === 'never' || !declaration.subjects.includes(subject.kind)) return deny('unserved');
   const allowed = permittedAction(subject, declaration, resource, action);
   if (!allowed && subject.role === 'member' && action === 'admin' && resource.kind === 'spore') return deny('spore_import');
-  if (!allowed && subject.role === 'member' && (action === 'admin' || action === 'admin.read' || (action === 'owner' && !subject.tokenId)))
+  if (!allowed && subject.role === 'member' && (action === 'admin' || action === 'admin.read' || action === 'erase' || (action === 'owner' && !subject.tokenId)))
     return deny(declaration.resource === 'run' && declaration.source.kind === 'body' ? 'fresh_needs_admin' : 'not_admin');
   if (!allowed && (action === 'bootstrap' || action === 'claimant.edit' || action === 'claimant.read' ||
     (action === 'owner' && body.role === 'admin' && subject.role !== 'owner'))) return refusedAction(declaration, action, resource);

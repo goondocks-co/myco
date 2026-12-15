@@ -17,7 +17,7 @@
  * Fails closed: a (tool, op) not listed does not exist on this surface.
  */
 import { isWriteOp, NO_OP, PROJECT_PIVOT, type AnyTool, type ServedTool } from '../core/tool-catalogue.js';
-import { TOOL_DEFINITIONS, type ToolDefinition } from './definitions.js';
+import { TOOL_DEFINITIONS, offeringOps, type ToolDefinition } from './definitions.js';
 
 /** The op key of a tool without an op concept; the registry resolves such a tool to the same key. */
 const ANY_OP = NO_OP;
@@ -62,11 +62,11 @@ export function narrowDefinitions(
   allowlist: Readonly<Record<string, ReadonlySet<string>>>,
   projectIdDescription: string,
 ): ToolDefinition[] {
-  return definitions.filter((d) => d.name in allowlist).map((d) => {
-    const ops = allowlist[d.name];
+  return definitions.filter((definition) => definition.name in allowlist).map((definition) => {
+    const ops = allowlist[definition.name];
+    const offered = definition.inputSchema.properties.op?.enum?.filter((v): v is string => typeof v === 'string' && ops.has(v));
+    const d = ops.has(ANY_OP) || offered === undefined ? definition : offeringOps(definition, offered);
     const properties = { ...d.inputSchema.properties };
-    const op = properties.op;
-    if (!ops.has(ANY_OP) && op !== undefined && Array.isArray(op.enum)) properties.op = { ...op, enum: op.enum.filter((v) => typeof v === 'string' && ops.has(v)) };
     if (properties[PROJECT_PIVOT] !== undefined) properties[PROJECT_PIVOT] = { ...properties[PROJECT_PIVOT], description: projectIdDescription };
     // The hints describe the ops this surface answers: a tool left with reads only says it is read-only.
     const readsOnly = d.annotations !== undefined && ![...ops].some((name) => isWriteOp(d.name as AnyTool, name));

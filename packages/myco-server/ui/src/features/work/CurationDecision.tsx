@@ -50,7 +50,9 @@ function opensWith(body: string, line: string): boolean {
   return said !== '' && text.startsWith(said) && (text.length === said.length || /^[.!?:;]/.test(text.slice(said.length)));
 }
 
+/** A spore's words as they read here; an erased one has none, whichever record of it is read. */
 function Text({ type, line, body }: { type: string; line: string | null; body: string }) {
+  if (body === '') return <p className="t-small text-muted" data-curation-erased="">This spore was erased, so its text can’t be shown.</p>;
   return (
     <div className="flex min-w-0 flex-col gap-s1">
       <TypeChip className="self-start">{sporeTypeWord(type)}</TypeChip>
@@ -96,7 +98,7 @@ export function CurationDecision({ projectId, runId, preview, finished }: { proj
     : null;
   const { answer } = checked;
   const coveredBy = (by: string) => by.startsWith('new:')
-    ? `the new spore “${answer.notes[Number(by.slice(4))]?.agent_line ?? 'not recorded'}”`
+    ? `the new spore “${answer.notes[Number(by.slice(4))]?.agent_line || 'not recorded'}”`
     : `the kept spore “${byId.get(by)?.current?.agentLine ?? 'not recorded'}”`;
   return (
     <section aria-label={title} className="flex flex-col gap-s4" data-curation-decision={preview ? 'preview' : 'applied'}>
@@ -119,7 +121,7 @@ export function CurationDecision({ projectId, runId, preview, finished }: { proj
       {answer.retire.map((item) => (
         <article key={item.id} className="flex flex-col gap-s2" data-curation-retire="">
           <h4 className="t-small font-medium text-ink">{preview ? 'Would retire this spore' : 'Retired this spore'}</h4>
-          <p className="t-small text-ink-2">{item.reason} Covered by {coveredBy(item.made_unnecessary_by)}</p>
+          <p className="t-small text-ink-2">{item.reason === '' ? '' : `${item.reason} `}Covered by {coveredBy(item.made_unnecessary_by)}</p>
           <ul className="flex flex-col gap-s2"><Source source={byId.get(item.id)} preview={preview} /></ul>
         </article>
       ))}

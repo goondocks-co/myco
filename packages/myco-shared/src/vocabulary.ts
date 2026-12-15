@@ -133,3 +133,10 @@ export type DecisionRefusal = typeof decisionRefusal.values[number];
 /** Why a question got no answer. */
 export const decisionUnanswered = vocabulary('no_provider', 'store_unreadable', 'provider_failed', 'input_refused');
 export type DecisionUnanswered = typeof decisionUnanswered.values[number];
+
+/** Why an erase of a spore was refused; nothing was erased. */
+export const sporeEraseRefusal = vocabulary('spore_not_found', 'spore_changed', 'not_admin', 'id_required', 'revision_required');
+export type SporeEraseRefusal = typeof sporeEraseRefusal.values[number];
+/** What can still hold an erased spore's text. */
+export const sporeEraseKept = vocabulary('merged_spores', 'decision_reasons', 'source_session', 'run_records', 'backups');
+export type SporeEraseKept = typeof sporeEraseKept.values[number];
