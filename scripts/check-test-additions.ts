@@ -204,6 +204,19 @@ async function refusals(files: Changes, mergeBase: string) {
   return { problems, count };
 }
 
+function broadArms(source: string): string[] | undefined {
+  const inventory = source.match(/^const UNMOVED = (\[[^;]+\]);$/m)?.[1];
+  if (!inventory) return undefined;
+  const pins: unknown = JSON.parse(inventory);
+  if (!Array.isArray(pins)) throw new Error('Invalid authorization inventory');
+  return pins.flatMap((pin: unknown) => {
+    if (typeof pin !== 'string') throw new Error('Expected a string authorization pin');
+    const match = /^(.+) \[([^\]]+)\]$/.exec(pin);
+    if (!match) throw new Error(`Invalid authorization pin: ${pin}`);
+    return match[2].split(' ').map((arm) => `${match[1]} [${arm}]`);
+  });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const base = process.argv[2] || process.env.BASE_SHA || 'origin/main';
   if (process.env.GITHUB_ACTIONS && (!/^[a-f0-9]{40}$/.test(base) || /^0{40}$/.test(base))) {
@@ -225,18 +238,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { problems, count } = await refusals(files, mergeBase);
   const boundary = 'tests/meta/authorization-boundary.test.ts';
   if (files.has(boundary)) {
-    const pins = text => text.match(/^const UNMOVED = (\[[^;]+\]);$/m)?.[1];
-    const before = pins(git(['show', `${mergeBase}:${boundary}`]));
+    const before = broadArms(git(['show', `${mergeBase}:${boundary}`]));
     if (before) {
-      const arms = inventory => JSON.parse(inventory).flatMap(pin => {
-        const match = /^(.+) \[([^\]]+)\]$/.exec(pin);
-        if (!match) throw new Error(`Invalid authorization pin: ${pin}`);
-        return match[2].split(' ').map(arm => `${match[1]} [${arm}]`);
-      });
-      const allowed = new Set(arms(before));
-      const current = pins(readFileSync(boundary, 'utf8'));
+      const allowed = new Set(before);
+      const current = broadArms(readFileSync(boundary, 'utf8'));
       if (!current) problems.push('Missing authorization inventory');
-      else for (const key of arms(current)) {
+      else for (const key of current) {
         if (!allowed.has(key)) problems.push(`${boundary}: new broad handler: ${key}`);
       }
     }
