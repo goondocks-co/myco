@@ -47,6 +47,15 @@ export async function withNativeStore<T>(databasePath: string, options: { mode: 
   } finally { sqlite.close(); }
 }
 
+/**
+ * Reads a database file no Deployment serves, such as a restore's artifact, with the runtime's own SQLite. Nothing here
+ * needs an extension, so a machine holding no extension-enabled library can still resume a restore.
+ */
+export async function readDatabaseFile<T>(file: string, read: (db: RelationalStore) => Promise<T>): Promise<T> {
+  const sqlite = new Database(file, { readonly: true, create: false });
+  try { return await read(sqliteRelationalStore(sqlite)); } finally { sqlite.close(); }
+}
+
 /** Writes a consistent copy of a volume to `file`, which must not exist, while its Deployment keeps serving. */
 export function copyNativeDatabase(databasePath: string, file: string): void {
   const sqlite = new Database(databasePath, { readonly: true, create: false });

@@ -1,6 +1,6 @@
 /** A Deployment in a local volume: create, migrate and serve it, open its store, and prepare a recovered copy. */
 export { diskBlobStore, sweepPartialObjects } from '../platform/bun/blobs.js';
-export { copyNativeDatabase, withNativeStore } from '../platform/bun/database.js';
+export { copyNativeDatabase, readDatabaseFile, withNativeStore } from '../platform/bun/database.js';
 export type { NativeSqlite } from '../platform/bun/native.js';
 export { withPrivateRecoveryCopy, type PrivateRecoveryCopy } from '../platform/bun/private-recovery-copy.js';
 export { prepareRecoveredDeployment } from '../platform/bun/recovered-deployment.js';

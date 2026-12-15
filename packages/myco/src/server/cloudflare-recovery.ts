@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { prepareRecoveredDeployment, withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
+import { prepareRecoveredDeployment, readDatabaseFile, type NativeSqlite } from '@goondocks/myco-server/native';
 import {
   assertRecoveryTenantChoice, assertStoredCredentialsOpen, describeRecoveryCredentials, type RecoveryCredential, type RecoveryTenantMode,
 } from '@goondocks/myco-server/recovery';
@@ -99,7 +99,7 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
   const manifest = await verifyRecoveryBundle(options.source, options.report);
   const fingerprint = manifest.snapshot!.database.sha256;
   if (!options.newCredentials) {
-    await withNativeStore(path.join(options.source, 'myco.sqlite'), { mode: 'read', native: options.native }, db => assertStoredCredentialsOpen(db, key));
+    await readDatabaseFile(path.join(options.source, 'myco.sqlite'), db => assertStoredCredentialsOpen(db, key));
   }
   if (journal !== undefined && journal.fingerprint !== fingerprint) throw new Error('hosted recovery journal belongs to another source snapshot');
   const write = (next: Journal) => {
@@ -130,7 +130,7 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
     const credentials = held().discardedCredentials;
     if (credentials.every((credential): credential is RecoveryCredential => typeof credential !== 'string')) return credentials;
     const names = credentials.map(credential => typeof credential === 'string' ? credential : credential.name);
-    const details = [...await withNativeStore(path.join(root, 'recovery.sqlite'), { mode: 'read', native: options.native }, db => describeRecoveryCredentials(db, names))];
+    const details = [...await readDatabaseFile(path.join(root, 'recovery.sqlite'), db => describeRecoveryCredentials(db, names))];
     confirmed({ discardedCredentials: details });
     return details;
   };
