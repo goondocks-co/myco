@@ -293,13 +293,25 @@ export function admittedFor(decision: Authorized, declaration: AuthorizationDecl
   return !!declaration && admissions.get(decision)?.declaration === declaration;
 }
 
+function dashboardViewer(decision: Authorized): string {
+  const { subject } = decision;
+  if (!admissions.get(decision)?.bind || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http' || subject.tokenId)
+    throw new Error('Expected a dashboard admission');
+  return subject.memberId;
+}
+
 /** Only a dashboard decision issued for one Project may supply a viewer to its child readers. */
 export function dashboardProject(decision: Authorized) {
-  const { subject, scope } = decision;
-  if (!admissions.get(decision)?.bind || scope.kind !== 'one' || subject.kind !== 'member'
-    || !subject.memberId || subject.transport !== 'http' || subject.tokenId)
-    throw new Error('Expected a dashboard Project admission');
-  return { scope, memberId: subject.memberId };
+  const { scope } = decision;
+  if (scope.kind !== 'one') throw new Error('Expected a dashboard Project admission');
+  return { scope, memberId: dashboardViewer(decision) };
+}
+
+/** The same for a read across Projects: the ones the request named, or every Project its viewer may see. */
+export function dashboardProjects(decision: Authorized) {
+  const { scope } = decision;
+  if (scope.kind !== 'set') throw new Error('Expected a dashboard admission across Projects');
+  return { scope, memberId: dashboardViewer(decision) };
 }
 
 /** Only the serving store that answered this operation can carry its writes. */

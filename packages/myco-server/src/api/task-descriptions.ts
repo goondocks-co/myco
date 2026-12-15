@@ -1,40 +1,16 @@
-import { isAdmin } from '../auth/roles.js';
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
-import { readTaskDescriptions, readTaskNames, startableByHand } from '../read/task-descriptions.js';
-import { readTaskStartPreview } from '../read/task-start.js';
-import { memberAllowance } from '../core/member-dispatch.js';
-import { badRequest, notFound, ok, projectSetParam, resolveProjectSet } from './scope.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { projectRead, projectSetRead } from '../auth/operation-handler.js';
+import { readTaskNames } from '../read/task-descriptions.js';
+import { ok } from './scope.js';
 
-import type { ProjectFilter } from '../read/scope.js';
+const tasksAnswer = (tasks: unknown) => ok({ tasks });
 
-/** Both task reads use the caller's resolved Projects. */
-const taskRead = (read: (env: ServerEnv, set: ProjectFilter) => unknown | Promise<unknown>) => async (env: ServerEnv, ctx: OwnerContext): Promise<Response> => {
-  const named = projectSetParam(ctx.url);
-  if (named instanceof Response) return named;
-  const set = await resolveProjectSet(env.db, ctx.member, named);
-  if (set === null) return notFound();
-  return ok({ tasks: await read(env, set) });
-};
-
-export const handleTaskDescriptions = taskRead(readTaskDescriptions);
-export const handleTaskNames = taskRead(readTaskNames);
+export const handleTaskDescriptions = projectSetRead(dashboardPolicies.processedAcross, () => undefined, ({ taskDescriptions }) => taskDescriptions, tasksAnswer);
+export const handleTaskNames = projectSetRead(dashboardPolicies.processedAcross, () => undefined, () => async () => readTaskNames(), tasksAnswer);
 
 /**
  * `GET /api/tasks/start?project=&task=`: what starting a task by hand in one
  * Project would do now, and the caller's own day of runs of it, as the dispatch
  * would count it. Nothing is dispatched or recorded.
  */
-export async function handleTaskStartPreview(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const named = projectSetParam(ctx.url);
-  if (named instanceof Response) return named;
-  const task = ctx.url.searchParams.get('task') ?? '';
-  if (named.length !== 1 || task === '') return badRequest('Name one project and one task.');
-  if (!startableByHand(task)) return badRequest('This task is not started by hand.');
-  if (await resolveProjectSet(env.db, ctx.member, named) === null) return notFound();
-  const [preview, allowance] = await Promise.all([
-    readTaskStartPreview(env, named[0]!, task, ctx.member.id, ctx.now, isAdmin(ctx.member.role)),
-    memberAllowance(env, { actor: { memberId: ctx.member.id, authority: ctx.member.role }, now: ctx.now }, task),
-  ]);
-  return ok({ ...preview, allowance });
-}
+export const handleTaskStartPreview = projectRead(dashboardPolicies.taskStart, ({ searchParams }) => searchParams.get('task') ?? '', ({ taskStart }) => taskStart);

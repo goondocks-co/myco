@@ -9,10 +9,9 @@
  *
  * A member reads both, as on Myco's work.
  */
-import { isAdmin } from '../auth/roles.js';
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
-import { badRequest, notFound, ok, projectSetParam, resolveProjectSet } from './scope.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { projectSetRead } from '../auth/operation-handler.js';
+import { badRequest } from './scope.js';
 import { FINISHED_RUNS_PAGE, RUN_WINDOWS, readFinishedRuns, readRunHours, runWindow, type RunWindow } from '../read/run-hours.js';
 import { RUN_OUTCOMES, type EndedRunCursor, type EndedRunFilters, type RunOutcome } from '../db/runs/hour-reads.js';
 
@@ -20,25 +19,14 @@ const WINDOW_NAMES = Object.keys(RUN_WINDOWS) as RunWindow[];
 const isWindow = (value: string): value is RunWindow => (WINDOW_NAMES as string[]).includes(value);
 const isOutcome = (value: string): value is RunOutcome => (RUN_OUTCOMES as readonly string[]).includes(value);
 
-function windowParam(url: URL): RunWindow | Response {
-  const raw = url.searchParams.get('window');
+function windowParam(searchParams: URLSearchParams): RunWindow | Response {
+  const raw = searchParams.get('window');
   if (raw === null) return 'day';
   return isWindow(raw) ? raw : badRequest(`window must be one of ${WINDOW_NAMES.join(', ')}, not ${JSON.stringify(raw)}; omit it for a day`);
 }
 
-async function scope(env: ServerEnv, ctx: OwnerContext) {
-  const named = projectSetParam(ctx.url);
-  if (named instanceof Response) return named;
-  return (await resolveProjectSet(env.db, ctx.member, named)) ?? notFound();
-}
-
-export async function handleRunHours(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const window = windowParam(ctx.url);
-  if (window instanceof Response) return window;
-  const set = await scope(env, ctx);
-  if (set instanceof Response) return set;
-  return ok(await readRunHours(env.db, set, window, ctx.now));
-}
+export const handleRunHours = projectSetRead(dashboardPolicies.processedAcross, windowParam,
+  ({ db, projects, now }) => window => readRunHours(db, projects, window, now));
 
 /** The run a cursor names, or null for text this route never answered. */
 function cursorKey(raw: string): EndedRunCursor | null {
@@ -56,33 +44,32 @@ function cursorKey(raw: string): EndedRunCursor | null {
  */
 const TEXT_FILTERS = [['task', 'noTask', 'task'], ['runner', 'noRunner', 'runnerId'], ['agent', 'noAgent', 'harness'], ['cause', 'noCause', 'errorCode']] as const;
 
-export async function handleFinishedRuns(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const window = windowParam(ctx.url);
+export const handleFinishedRuns = projectSetRead(dashboardPolicies.processedAcross, searchParams => {
+  const window = windowParam(searchParams);
   if (window instanceof Response) return window;
-  const params = ctx.url.searchParams;
-  const rawLimit = params.get('limit');
+  const rawLimit = searchParams.get('limit');
   const limit = rawLimit === null ? FINISHED_RUNS_PAGE : Number(rawLimit);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > FINISHED_RUNS_PAGE)
     return badRequest(`limit must be a whole number from 1 to ${FINISHED_RUNS_PAGE}, not ${JSON.stringify(rawLimit)}; omit it for a page of ${FINISHED_RUNS_PAGE}`);
   const filters: EndedRunFilters = {};
   for (const [param, none, field] of TEXT_FILTERS) {
-    const value = params.get(param);
-    const recordedNone = params.get(none);
+    const value = searchParams.get(param);
+    const recordedNone = searchParams.get(none);
     if (recordedNone !== null && recordedNone !== '1') return badRequest(`${none} must be 1, not ${JSON.stringify(recordedNone)}; omit it to keep runs whatever their ${param}`);
     if (recordedNone !== null && value !== null) return badRequest(`name ${param} or ${none}=1, not both: ${param} keeps runs that recorded it, ${none}=1 runs that recorded none`);
     if (recordedNone !== null) filters[field] = '';
     else if (value !== null && value !== '') filters[field] = value;
   }
-  const outcome = params.get('outcome');
+  const outcome = searchParams.get('outcome');
   if (outcome !== null) {
     if (!isOutcome(outcome)) return badRequest(`outcome must be one of ${RUN_OUTCOMES.join(', ')}, not ${JSON.stringify(outcome)}; omit it for every run`);
     filters.outcome = outcome;
   }
-  const rawCursor = ctx.url.searchParams.get('cursor');
+  const rawCursor = searchParams.get('cursor');
   const cursor = rawCursor === null ? undefined : cursorKey(rawCursor);
   if (cursor === null) return badRequest('cursor is not one this route answered; pass the cursor of the previous page, or omit it for the newest page');
-  const set = await scope(env, ctx);
-  if (set instanceof Response) return set;
-  const page = await readFinishedRuns(env.db, set, { ...runWindow(window, ctx.now), filters, limit, ...(cursor === undefined ? {} : { cursor }) }, isAdmin(ctx.member.role));
-  return ok({ rows: page.rows, cursor: page.cursor === null ? null : JSON.stringify([page.cursor.completedAt, page.cursor.projectId, page.cursor.runId]) });
-}
+  return { window, page: { filters, limit, ...(cursor === undefined ? {} : { cursor }) } };
+}, ({ db, projects, now, admin }) => async ({ window, page }) => {
+  const { rows, cursor } = await readFinishedRuns(db, projects, { ...runWindow(window, now), ...page }, admin);
+  return { rows, cursor: cursor === null ? null : JSON.stringify([cursor.completedAt, cursor.projectId, cursor.runId]) };
+});

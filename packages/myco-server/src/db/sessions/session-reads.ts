@@ -12,8 +12,6 @@ type SessionNamed = [project: string, session: string, name: string];
 type Held = { present: number };
 
 const projectHeld = read<[project: string], Held>({ name: 'sessionReads.projectExists', sql: 'SELECT 1 AS present FROM projects WHERE project_id = ?1' });
-const projectsNamed = read<[projects: string], { project_id: string }>({ name: 'sessionReads.existingProjects', sql:
-  'SELECT project_id FROM projects WHERE project_id IN (SELECT value FROM json_each(?1))' });
 const inScope = read<Session, Held>({ name: 'sessionReads.inScope', sql: `SELECT 1 AS present FROM sessions WHERE project_id = ?1 AND session_id = ?2 AND ${NOT_TOMBSTONED}` });
 const heldByMachine = read<SessionNamed, Held>({ name: 'sessionReads.heldByMachine', sql:
   `SELECT 1 AS present FROM sessions WHERE project_id = ?1 AND session_id = ?2 AND machine_id = ?3 AND ${NOT_TOMBSTONED}` });
@@ -77,13 +75,6 @@ export async function projectListRows(db: RelationalStore, includeArchived: bool
 export async function projectExists(db: RelationalStore, project: string): Promise<boolean> {
   const [rows] = await readSet(db, projectHeld.bind(project));
   return rows.length > 0;
-}
-
-/** Which of these project ids name a project. */
-export async function existingProjectIds(db: RelationalStore, projectIds: readonly string[]): Promise<string[]> {
-  if (projectIds.length === 0) return [];
-  const [rows] = await readSet(db, projectsNamed.bind(JSON.stringify(projectIds)));
-  return rows.map(row => row.project_id);
 }
 
 /** True when the Project holds a live session of this id. */

@@ -1,5 +1,5 @@
 import { dashboardPolicies } from '../auth/http-authorization.js';
-import { projectCommand, projectRead, type ProjectQuery, type ReadBindings } from '../auth/operation-handler.js';
+import { projectCommand, projectRead, type ProjectQuery, type ReadBindings, type NamedProjects } from '../auth/operation-handler.js';
 import { learningAgedOutAt } from '../db/learning/state.js';
 import {
   hook_placement_listUnplacedHookRecords as listUnplacedHookRecords,
@@ -96,7 +96,7 @@ export function paging(url: Pick<URL, 'searchParams'>, cursors: { decode: (curso
  * `window=activity` lists the sessions active in the window, and needs the start instant. An unknown state or window, and a
  * bound that is not an instant, are refused.
  */
-export function sessionFilters(url: Pick<URL, 'searchParams'>, projectId?: string): SessionFilters | Response {
+export function sessionFilters(url: Pick<URL, 'searchParams'>, projects: NamedProjects): SessionFilters | Response {
   const state = url.searchParams.get('state');
   if (state !== null && state !== 'open' && state !== 'ended') return badRequest('state must be open or ended');
   const since = instantParam(url, 'since');
@@ -112,9 +112,8 @@ export function sessionFilters(url: Pick<URL, 'searchParams'>, projectId?: strin
   if (window === 'activity' && since === undefined && state !== 'open') return badRequest('an activity window needs since, except over open sessions: pass since, or state=open');
   const q = url.searchParams.get('q');
   if (q !== null) {
-    const named = projectId === undefined ? url.searchParams.getAll('project') : [projectId];
     const unsupported = [...(text('member') === undefined ? [] : ['member']), ...(window === 'activity' ? ['window=activity'] : [])];
-    return badRequest(searchRepairRefusal('q', { type: 'session', text: q, projects: named.length > 0 ? named : 'all', sessionId: text('session'), agent: text('agent'), branch: text('branch'),
+    return badRequest(searchRepairRefusal('q', { type: 'session', text: q, projects, sessionId: text('session'), agent: text('agent'), branch: text('branch'),
       ...(state === 'open' ? { status: 'active' } : state === 'ended' ? { status: 'completed' } : {}),
       ...(window === 'activity' ? {} : { from: since, to: until }), unsupported }));
   }
@@ -124,7 +123,7 @@ export function sessionFilters(url: Pick<URL, 'searchParams'>, projectId?: strin
 export const handleProjectSessions = projectRead(dashboardPolicies.processed, (query, projectId) => {
   const page = paging(query);
   if (page instanceof Response) return page;
-  const filters = sessionFilters(query, projectId);
+  const filters = sessionFilters(query, [projectId]);
   return filters instanceof Response ? filters : { ...page, ...filters };
 }, ({ db, key, now, memberId }) => async options => {
   const listed = await listSessionSummaries(db, key, { ...options, quietBefore: await sessionQuietBefore({ db }, now) }, now);

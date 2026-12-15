@@ -11,7 +11,7 @@ import type { SearchOptions } from '@goondocks/myco-shared/search-types';
 import { definitionOf } from '@myco-server-worker/mcp/definitions.js';
 import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
 import { validateInput } from '@myco-server-worker/mcp/validate.js';
-import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
+import { OWNER_ENV, ownerCookie, ownerGet } from './helpers/owner.js';
 
 const DAY = 86_400_000;
 const AT = 20 * DAY;
@@ -112,4 +112,12 @@ it('names the reach a search across every Project loses as myco_search, and its 
   const http = namedPath(reason);
   expect((await searchAcross(f.serverEnv, { all: true }, { ...http, limit: 100 }, 'member:test')).hits.map((r) => `${r.projectId}/${r.id}`).sort())
     .toEqual(['proj_1/proj_1_0', 'proj_1/proj_1_1', 'proj_1/proj_1_2', 'proj_2/proj_2_0', 'proj_2/proj_2_1', 'proj_2/proj_2_2']);
+});
+
+it('names one Project’s own search when the session list names that Project twice', async () => {
+  const f = sqliteEnv();
+  const get = ownerGet(f.db, { ...f.env, ...OWNER_ENV });
+  const { status, body } = await get('/api/sessions?project=proj_1&project=&project=proj_1&q=cobalt');
+  expect({ status, reason: body.reason }).toEqual({ status: 400, reason: expect.stringContaining('GET /api/projects/proj_1/search?q=cobalt&type=session&mode=fts.') });
+  f.sqlite.close();
 });

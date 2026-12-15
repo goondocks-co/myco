@@ -1,4 +1,4 @@
-import { dispatchForMember, type MemberDispatch } from '../core/member-dispatch.js';
+import { dispatchForMember, memberAllowance, type MemberDispatch } from '../core/member-dispatch.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
 import { githubAppConfigured } from '../core/github-app.js';
@@ -9,15 +9,19 @@ import { fleetWaits } from '../db/runs/fleet.js';
 import { drainAfterRelease } from '../core/release.js';
 import { dashboardPolicies } from './http-authorization.js';
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
-import { searchDeployment } from '../core/search.js';
+import { searchAcross, searchDeployment } from '../core/search.js';
 import type { SearchRequest } from '../core/search-query.js';
 import { sessionFamily, type FamilyRequest } from '../read/family.js';
+import { readTaskDescriptions } from '../read/task-descriptions.js';
+import { readTaskStartPreview } from '../read/task-start.js';
+import { readWorkNow } from '../read/work-now.js';
+import type { ProjectCursor } from '../db/runs/now.js';
 import type { OperationAnswer, OperationFields, OperationHandler, OperationPort, OperationSubject } from '../context.js';
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm } from '../api/scope.js';
-import { admittedFor, authorizedMemberStore, dashboardProject, projectKey, projectsAction, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedFor, authorizedMemberStore, dashboardProject, dashboardProjects, projectFilter, projectKey, projectsAction, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -153,6 +157,8 @@ type ProjectDeclaration = MemberDeclaration & {
   subjects: readonly ['member'];
 };
 
+type ProjectReadDeclaration = ProjectDeclaration | (MemberDeclaration & { source: { kind: 'query' }; subjects: readonly ['member'] });
+
 type ChildParams = Readonly<Record<'runId' | 'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'grantId' | 'unitId' | 'leaf' | 'capability' | 'jobId' | 'kind' | 'id', string>>;
 
 /** Every path segment a Project's child may be named by. The Project's own segment stays with the decision. */
@@ -162,6 +168,13 @@ const childParams = ({ runId, sessionId, child, promptId, planKey, sporeId, gran
 export interface ProjectQuery {
   params: ChildParams;
   searchParams: URLSearchParams;
+}
+
+/** The query a read decodes. The Projects it names are the decision's to admit, so they never arrive here. */
+function unselected(searchParams: URLSearchParams): URLSearchParams {
+  const query = new URLSearchParams(searchParams);
+  query.delete('project');
+  return query;
 }
 
 /** Only the factory sees storage. The bound read takes the decoded child coordinates alone. */
@@ -185,6 +198,13 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
       repository: await repositories.describe(key.projectId), disconnected: await repositories.disconnected(key.projectId), appConfigured: githubAppConfigured(env),
     }),
     repositoryRemote: async () => await repositories.describe(key.projectId) !== null ? null : remoteMatch({ ...env, db }, now, key.projectId),
+    taskStart: async (task: string) => {
+      const [preview, allowance] = await Promise.all([
+        readTaskStartPreview({ ...env, db }, key.projectId, task, memberId, now, admin),
+        memberAllowance({ ...env, db }, { actor: { memberId, authority: admin ? 'admin' : 'member' }, now }, task),
+      ]);
+      return { ...preview, allowance };
+    },
     search: (request: SearchRequest) => searchDeployment({ ...env, db }, key, request, `member:${memberId}`, now),
   };
 }
@@ -192,7 +212,7 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
 export type ReadBindings = ReturnType<typeof readBindings>;
 
 /** The adapter selects child coordinates. Only the port factory lowers the admitted scope to a storage key. */
-export function projectRead<const D extends ProjectDeclaration & { action: 'read' | 'enumerate' | 'admin' }, Input, Result>(
+export function projectRead<const D extends ProjectReadDeclaration & { action: 'read' | 'enumerate' | 'admin' }, Input, Result>(
   declaration: D,
   decode: (query: ProjectQuery, projectId: string) => Input | Response,
   bind: (bindings: ReadBindings) => (input: Input) => Promise<Result | Response>,
@@ -201,11 +221,50 @@ export function projectRead<const D extends ProjectDeclaration & { action: 'read
 ) {
   return new RegisteredOperation<D, Response>(issuer, declaration, 'member', async (db, decision, _memberId, transport) => {
     const bindings = readBindings(db, decision, transport);
-    const input = decode({ params: childParams(transport.params), searchParams: transport.searchParams }, bindings.key.projectId);
+    const input = decode({ params: childParams(transport.params), searchParams: unselected(transport.searchParams) }, bindings.key.projectId);
     if (input instanceof Response) return input;
     const read = bind(bindings);
     const result = await read(input);
     return result instanceof Response ? result : present(result, input);
+  }, answerSchema);
+}
+
+/** The Projects a read covers, as its answer may name them. */
+export type NamedProjects = 'all' | readonly string[];
+
+/** Only the factory sees storage. Every bound read covers exactly the admitted Projects. */
+function setBindings(db: RelationalStore, decision: Authorized, { env, now }: SessionInput) {
+  const { scope, memberId } = dashboardProjects(decision);
+  const projects = projectFilter(scope);
+  const admin = dashboardAdmin(decision);
+  return {
+    db, projects, memberId, now, admin,
+    search: (request: SearchRequest) => searchAcross({ ...env, db }, projects, request, `member:${memberId}`, now),
+    taskDescriptions: () => readTaskDescriptions({ ...env, db }, projects),
+    workNow(cursor: ProjectCursor | null) {
+      if (!projects.all && projects.projectIds.length !== 1) throw new Error('Work now covers one Project or every Project');
+      return readWorkNow({ ...env, db }, projects.all ? { all: true } : { projectId: projects.projectIds[0]! }, now, admin, cursor);
+    },
+  };
+}
+
+type SetDeclaration = MemberDeclaration & { source: { kind: 'set' }; subjects: readonly ['member']; action: 'read' };
+
+/** A read across Projects. The adapter selects the page and filters, and the port covers the admitted Projects alone. */
+export function projectSetRead<const D extends SetDeclaration, Input, Result>(
+  declaration: D,
+  decode: (searchParams: URLSearchParams, facts: { named: NamedProjects; now: number }) => Input | Response,
+  bind: (bindings: ReturnType<typeof setBindings>) => (input: Input) => Promise<Result | Response>,
+  present: (result: Result) => Response = ok,
+  answerSchema?: ObjectSchema,
+) {
+  return new RegisteredOperation<D, Response>(issuer, declaration, 'member', async (db, decision, _memberId, transport) => {
+    const bindings = setBindings(db, decision, transport);
+    const { projects, now } = bindings;
+    const input = decode(unselected(transport.searchParams), { named: projects.all ? 'all' : projects.projectIds, now });
+    if (input instanceof Response) return input;
+    const result = await bind(bindings)(input);
+    return result instanceof Response ? result : present(result);
   }, answerSchema);
 }
 
