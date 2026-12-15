@@ -363,8 +363,8 @@ export function migrateRegistry(mycoHome: string = resolveMycoHome()): { upgrade
  * Publish each complete membership independently. The original stays authoritative
  * through the rename and a resumed pass skips every finished record.
  */
-export function upgradeMemberTokens(mycoHome: string): void {
-  withRegistryLock(() => {
+function convertMemberTokens(mycoHome: string): number {
+  return withRegistryLock(() => {
     const unavailable = new Set<string>();
     migrateRegistryLocked(mycoHome, unavailable);
     const listed = membershipListing(mycoHome, true);
@@ -384,16 +384,23 @@ export function upgradeMemberTokens(mycoHome: string): void {
         process.stderr.write(`myco: could not upgrade a Deployment membership (${(error as NodeJS.ErrnoException).code ?? 'write failed'})\n`);
       }
     }
-    if (failed) throw new Error(`Could not upgrade ${failed} Deployment membership(s). Check the registry with myco doctor and rerun myco update.`);
+    return failed;
   }, mycoHome);
+}
+
+export function upgradeMemberTokens(mycoHome: string): void {
+  const failed = convertMemberTokens(mycoHome);
+  if (failed) throw new Error(`Could not upgrade ${failed} Deployment membership(s). Check the registry with myco doctor and rerun myco update.`);
 }
 
 /** Credential use can resume an interrupted installation even with no bound Projects. */
 export function membershipForUse(serverUrl: string, mycoHome: string): DeploymentMembership | null {
   const held = readDeploymentMembership(serverUrl, mycoHome);
   if (!held || !RANDOM_TOKEN_PATTERN.test(held.token)) return held;
-  upgradeMemberTokens(mycoHome);
-  return readDeploymentMembership(serverUrl, mycoHome);
+  convertMemberTokens(mycoHome);
+  const current = readDeploymentMembership(serverUrl, mycoHome);
+  if (current && RANDOM_TOKEN_PATTERN.test(current.token)) throw new Error('Could not upgrade the selected Deployment membership');
+  return current;
 }
 
 /** Caller holds the registry lock. */
@@ -917,8 +924,9 @@ export function listRegistryEntriesResult(mycoHome: string = resolveMycoHome()):
 export function readRegistryEntryResult(root: string, mycoHome: string = resolveMycoHome(), opts: { upgrade?: boolean } = {}): RegistryEntryResult {
   const result = lookupRegistryEntry(root, mycoHome, opts);
   if (!opts.upgrade || result.status !== 'present' || !RANDOM_TOKEN_PATTERN.test(result.entry.token)) return result;
-  upgradeMemberTokens(mycoHome);
-  return lookupRegistryEntry(root, mycoHome, {});
+  convertMemberTokens(mycoHome);
+  const current = lookupRegistryEntry(root, mycoHome, {});
+  return current.status === 'present' && RANDOM_TOKEN_PATTERN.test(current.entry.token) ? { status: 'unavailable' } : current;
 }
 
 function lookupRegistryEntry(root: string, mycoHome: string, opts: { upgrade?: boolean }): RegistryEntryResult {

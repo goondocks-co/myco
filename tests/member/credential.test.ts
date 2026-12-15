@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * The credential source is declared by the emitter and never inferred: a
  * `--credential registry` hook reads the registry entry for its root and
@@ -104,6 +105,12 @@ describe('credential source', () => {
     captureStderr();
     const env = { [ENV_SERVER_URL]: 'https://env.example', [ENV_MEMBER_TOKEN]: environmentToken, [ENV_PROJECT]: 'proj_env' };
     expect(resolveCredential('env', { env })).toEqual({ serverUrl: 'https://env.example', token: environmentToken, projectId: 'proj_env', source: 'env' });
+    const bare = MYCO_TOKENS.member.digestInput(environmentToken);
+    expect(resolveCredential('env', { env: { ...env, [ENV_MEMBER_TOKEN]: bare } })).toBeNull();
+    const advice = stderrLines.pop();
+    expect(advice).toContain('token:mint --non-rotating');
+    expect(advice).toContain('replace MYCO_MEMBER_TOKEN');
+    expect(advice).not.toContain(bare);
     expect(resolveCredential('env', { env: {} })).toBeNull();
     expect(stderrLines.pop()).toContain('are not set');
     expect(resolveCredential('env', { env: { [ENV_SERVER_URL]: 'https://env.example', [ENV_PROJECT]: 'p' } })).toBeNull();

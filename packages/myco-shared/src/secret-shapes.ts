@@ -93,7 +93,7 @@ function prefixed(context: 'capture' | 'prose' | 'command'): RegExp {
     const count = options?.fixed && context === 'capture' ? floor : floor + ',';
     return '(' + prefix.replaceAll('.', '\\.') + ')' + body + '{' + count + '}' + (options?.tail ?? '');
   });
-  return new RegExp('\\b(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
+  return new RegExp('(?:\\b|(?<=%[0-9A-Fa-f]{2}))(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
 }
 const CAPTURE_KEY = prefixed('capture');
 const PROSE_KEY = prefixed('prose');

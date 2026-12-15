@@ -58,7 +58,7 @@ import { memberDiagnostics, projectDiagnostics } from '../member/diagnostics.js'
 import { memberTranscriptRoutingKey } from '../member/transcript-routing.js';
 import { MemberSpool, type DrainResult } from '../member/spool.js';
 import { drainEntryBacklog, type BacklogReport } from '../member/backlog.js';
-import { rejoinHint } from '../member/delivery-notice.js';
+import { refusedTokenAdvice, rejoinHint } from '../member/delivery-notice.js';
 import { ServerClient, type FetchLike } from '../member/transport.js';
 import { openBrowser } from './open-browser.js';
 import { CutoverBackup } from '../member/cutover-backup.js';
@@ -927,8 +927,9 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
     if (remove) return fail('--refresh and --remove cannot be combined');
     if (agent !== undefined) return fail('--refresh sets up again the agents set up before; it takes no agent');
     adviseEnvironmentUpgrade(deps.env, out);
+    let upgraded = true;
     try { upgradeMemberTokens(mycoHome); }
-    catch (error) { return fail((error as Error).message); }
+    catch (error) { upgraded = fail(error instanceof Error ? error.message : String(error)); }
     const checked = withMemberRepair(mycoHome, 'myco member provision --refresh', () => {
       const record = readProvisionRecord(mycoHome);
       if (record === null) {
@@ -949,7 +950,7 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
     if (checked !== 'repair' && checked !== 'finished') return false;
     const repaired = keepCurrent(mycoHome, { packageRoot: deps.packageRoot, serverUrl: serverArg, wait: true });
     refreshed?.(checked === 'finished' ? null : repaired, mycoHome);
-    if (checked === 'finished') return true;
+    if (checked === 'finished') return upgraded;
     if (repaired !== null) {
       if (repaired.harnesses.length === 0) out('No agent is set up for Myco on this machine; `myco member provision` sets them up.');
       if (repaired.ready.length > 0) out(`Capture is set up for ${repaired.ready.join(', ')}.`);
@@ -960,7 +961,7 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
         return false;
       }
     }
-    return true;
+    return upgraded;
   }
   if (remove) {
     if (agent === undefined) return fail('--remove needs a harness');
@@ -1632,7 +1633,7 @@ function refreshLine(report: RefreshReport): string {
     case 'too-early': return `the server is not ready to rotate yet — retry after ${when(entry?.refreshAfter)}`;
     case 'busy': return 'another myco process is rotating this token';
     case 'lineage-expired': return `this machine was inactive too long, or its credential ended — ${rejoinHint(entry?.serverUrl)}`;
-    case 'unauthorized': return `the server refused this token — ${rejoinHint(entry?.serverUrl)}`;
+    case 'unauthorized': return entry?.refreshTerminalReason === 'unauthorized' ? refusedTokenAdvice(entry.serverUrl) : `the server refused this token — ${rejoinHint(entry?.serverUrl)}`;
     case 'terminal': return `the server refused to rotate this token — ${rejoinHint(entry?.serverUrl)}`;
     case 'route-missing': return 'this server does not rotate member tokens';
     case 'non-rotating': return `this credential does not rotate — it delivers until ${when(entry?.expiresAt)}; before then, ${rejoinHint(entry?.serverUrl)}`;
@@ -1897,7 +1898,9 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
         const answer = await refreshMembership(held.serverUrl, {
           mycoHome: refresh.home, repair: true, fetch: deps.fetch, now, budget: clippedRequestBudget(budget, now()),
         });
-        if (answer.membership?.refreshTerminal) (deps.stdout ?? console.log)('Member token still refused. Upgrade the Deployment and rerun myco update.');
+        if (answer.membership?.refreshTerminal && answer.membership.refreshTerminalReason === 'unauthorized') {
+          (deps.stdout ?? console.log)(refusedTokenAdvice(held.serverUrl));
+        }
       }
       await reportHarnesses(refresh.result, refresh.home, deadline, deps);
       return;

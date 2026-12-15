@@ -86,7 +86,9 @@ describe('member token rotation', () => {
     await update();
     expect(readDeploymentMembership(SERVER_URL, mycoHome)).toMatchObject({ token: rig.token, tokenId: rig.tokenId, ...base });
     await refreshMembership(SERVER_URL, { mycoHome, force: true, fetch: async () => new Response(null, { status: 401 }), budget: budget() });
-    expect(readDeploymentMembership(SERVER_URL, mycoHome)?.refreshTerminal).toBe(true);
+    const refused = readDeploymentMembership(SERVER_URL, mycoHome)!;
+    expect(refused.refreshTerminal).toBe(true);
+    expect(deliveryNotice(refused, Date.now())).toMatch(/update the Deployment.*myco update.*still refused.*myco login/i);
     await update();
     expect(readDeploymentMembership(SERVER_URL, mycoHome)).toMatchObject({
       token: rig.token, tokenId: rig.tokenId, refreshTerminal: false, expiresAt: rig.expiresAt,

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
-import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
+import { maskCapturedSecrets, MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 
 const OTHER_BITS = 0o077;
 export const DEPLOYMENTS_DIRNAME = 'deployments';
@@ -22,6 +22,13 @@ export function runnerRecordFiles(home: string): string[] {
     .map(entry => join(root, entry, RUNNER_RECORD_FILENAME));
 }
 
+function credentialForms(value: string): string[] {
+  for (const kind of Object.values(MYCO_TOKENS)) {
+    if (kind.digest === 'random' && kind.pattern.test(value)) return [value, kind.digestInput(value)];
+  }
+  return [value];
+}
+
 /** Only the masker sees these values. Neither the shared plugin nor the hook imports the runner. */
 export function captureCredentials(home: string, env = process.env) {
   const code = env.MYCO_JOIN_CODE?.trim();
@@ -33,16 +40,16 @@ export function captureCredentials(home: string, env = process.env) {
       const stat = fs.lstatSync(file);
       if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' && (stat.mode & OTHER_BITS) !== 0)
         || (process.getuid && stat.uid !== process.getuid())) throw new Error('not a private credential record');
-      const record = JSON.parse(fs.readFileSync(file, 'utf8')) as { token?: unknown; pending?: { candidate?: unknown } };
-      for (const value of [record.token, record.pending?.candidate]) if (typeof value === 'string') values.add(value);
+      const record = JSON.parse(fs.readFileSync(file, 'utf8')) as { token?: unknown; pending?: { candidate?: unknown; deviceCode?: unknown } };
+      for (const value of [record.token, record.pending?.candidate, record.pending?.deviceCode]) if (typeof value === 'string') values.add(value);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       process.stderr.write('[myco] capture: unreadable private credential record skipped\n');
     }
   }
-  const exact = [...values].filter((value): value is string => !!value);
+  const exact = [...values].filter((value): value is string => !!value).flatMap(credentialForms);
   return (active?: string) => {
-    const credentials = active && !values.has(active) ? [...exact, active] : exact;
+    const credentials = active && !values.has(active) ? [...exact, ...credentialForms(active)] : exact;
     return (input: string, transcript = false) => maskCapturedSecrets(input, credentials, transcript);
   };
 }

@@ -53,6 +53,20 @@ it('sets up again the agents provisioning recorded, with this build, and writes 
   expect(fs.existsSync(path.join(home, 'last-update-version'))).toBe(false);
 });
 
+it('reports a damaged membership and still refreshes the healthy home and its agents', () => {
+  const errors: string[] = [];
+  recordProvision(home, { version: '2.0.0-beta.0', serverUrl: 'https://myco.example', agents: ['claude-code'] });
+  writeDeploymentMembership({ serverUrl: 'https://broken.invalid', token: 'invalid', machineId: 'm2', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
+  const prior = process.exitCode;
+  try {
+    expect(runProvision(['--refresh'], { mycoHome: home, cwd: agentHome, stderr: line => errors.push(line) })).toBe(false);
+    expect(process.exitCode).toBe(2);
+    expect(errors.join(' ')).toContain('Could not upgrade 1');
+    expect(readDeploymentMembership('https://myco.example', home)?.token).toBe(MYCO_TOKENS.member.format('A'.repeat(43)));
+    expect(readProvisionRecord(home)).toMatchObject({ version: getPluginVersion(), agents: ['claude-code'] });
+  } finally { process.exitCode = prior; }
+});
+
 it('explicit skip still refreshes agents and releases the binary lease before provisioning', async () => {
   recordProvision(home, { version: '2.0.0-beta.0', serverUrl: 'https://myco.example', agents: ['claude-code'] });
   const bare = 'e'.repeat(43);

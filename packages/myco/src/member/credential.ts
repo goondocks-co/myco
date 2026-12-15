@@ -230,6 +230,7 @@ function envCredential(env: NodeJS.ProcessEnv): CredentialRecord | null {
   }
   if (!isMemberTokenShape(token!)) {
     stderr(`${ENV_MEMBER_TOKEN} must be a member token — no capture`);
+    adviseEnvironmentUpgrade(env, stderr);
     return null;
   }
   return { serverUrl: serverUrl!, token: token!, projectId: projectId!, source: 'env' };

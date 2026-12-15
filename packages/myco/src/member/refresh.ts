@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import {
   MEMBER_TOKEN_REFRESH_WINDOW_MS, REFRESH_NO_PROJECT_BACKOFF_MS, ROUTE_MISSING_NOTICE_INTERVAL_MS, TERMINAL_RETRY_INTERVAL_MS, type MemberCode,
 } from './constants.js';
-import { rejoinHint } from './delivery-notice.js';
+import { refusedTokenAdvice, rejoinHint } from './delivery-notice.js';
 import type { CredentialRecord } from './credential.js';
 import {
   acquireRegistryLock, membershipForUse, readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, TOKEN_SCOPED_FIELDS, type DeploymentMembership, type RegistryEntry,
@@ -209,7 +209,7 @@ export async function refreshMembership(serverUrl: string, opts: RefreshOptions)
         return { status: 'terminal', membership: write({ refreshTerminal: true, refreshTerminalBy: build, refreshTerminalReason: 'refused' }) };
       }
       case 'unauthorized':
-        stderr(outcome.replayed === true ? `this machine's credential was used from two places and has been revoked for safety — ${rejoinHint(held.serverUrl)}` : `member token refused — if the Deployment needs an update, upgrade it and rerun myco update. Otherwise, ${rejoinHint(held.serverUrl)}`);
+        stderr(outcome.replayed === true ? `this machine's credential was used from two places and has been revoked for safety — ${rejoinHint(held.serverUrl)}` : `member token refused. ${refusedTokenAdvice(held.serverUrl)}`);
         // The token no longer authenticates anywhere, so its life ended now, whatever expiry it was issued with.
         return {
           status: 'unauthorized',

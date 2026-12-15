@@ -1,3 +1,6 @@
+import { claimSubsystem, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
+import { writeDeploymentMembership } from '@myco/member/registry.js';
+import { readAutomaticUpdate } from '@myco/member/automatic-update-state.js';
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -92,6 +95,18 @@ it('adopts before refreshing agents and tells a Deployment operator how to updat
     expect(detail).toContain('updated to 2.0.0-alpha.3');
     expect(detail).not.toContain('2.0.0-alpha.2');
   } finally { setPluginVersion(running); }
+});
+it('records an installed update when a peer owns setup and token conversion fails', async () => {
+  installedBinary('2.0.0-alpha.2');
+  claimSubsystem(SYMBIONT_CONFIG_SUBSYSTEM, path.join(home, 'peer'));
+  writeDeploymentMembership({ serverUrl: 'https://broken.invalid', token: 'invalid', machineId: 'm', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
+  await run([], {
+    home, currentVersion: '2.0.0-alpha.2', isMemberHome: () => true, resolveRefs: async () => refs('2.0.0-alpha.3'),
+    stageBinary: prepareStage([]), placeBinary: place([]), probeVersion: file => fs.readFileSync(file, 'utf8'),
+  });
+  expect(process.exitCode).toBe(1);
+  expect(output.join(' ')).toContain('Agents refreshed: no (Could not upgrade 1');
+  expect(readAutomaticUpdate(home)?.lastOutcome).toMatchObject({ kind: 'adopted', version: '2.0.0-alpha.3' });
 });
 it('refreshes an already current member and surfaces refresh failure with the exact recovery command', async () => {
   let refreshed = 0;

@@ -208,15 +208,15 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
       console.log('Agents refreshed: no (this home is not a member machine).');
       return;
     }
-    const owner = readClaim(SYMBIONT_CONFIG_SUBSYSTEM);
-    if (owner !== null && owner.owner !== path.resolve(home)) {
-      adviseEnvironmentUpgrade();
-      upgradeMemberTokens(home);
-      console.log(`Agents refreshed: no (global agent setup is managed by ${owner.owner}).`);
-      return;
-    }
-    const binary = binaryUpdatePath(home, deps);
     try {
+      const owner = readClaim(SYMBIONT_CONFIG_SUBSYSTEM);
+      if (owner !== null && owner.owner !== path.resolve(home)) {
+        adviseEnvironmentUpgrade();
+        upgradeMemberTokens(home);
+        console.log(`Agents refreshed: no (global agent setup is managed by ${owner.owner}).`);
+        return;
+      }
+      const binary = binaryUpdatePath(home, deps);
       await (deps.refreshMember ?? refreshMemberSetup)(binary, home);
       const claim = readClaim(SYMBIONT_CONFIG_SUBSYSTEM);
       if (claim !== null && claim.owner !== path.resolve(home)) console.log(`Agents refreshed: no (global agent setup is managed by ${claim.owner}).`);

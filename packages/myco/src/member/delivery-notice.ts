@@ -18,6 +18,9 @@ import { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 /** The act that replaces a credential the Deployment no longer rotates; one text, shared with the dashboard's own labels. */
 export { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 
+export const refusedTokenAdvice = (serverUrl?: string): string =>
+  `Update the Deployment, then run \`myco update\` on this machine. If the token is still refused, ${rejoinHint(serverUrl)}.`;
+
 /** The notice for a credential, or null while it is still rotating, or does not rotate and has not expired. */
 export function deliveryNotice(credential: Pick<CredentialRecord, 'serverUrl' | 'expiresAt' | 'refreshTerminal' | 'refreshTerminalReason' | 'nonRotating' | 'refusedAt'>, now: number): string | null {
   if (credential.nonRotating === true && credential.refreshTerminal !== true) {
@@ -26,6 +29,9 @@ export function deliveryNotice(credential: Pick<CredentialRecord, 'serverUrl' | 
     return `Myco capture is not being delivered: this machine's credential for ${credential.serverUrl} does not rotate, and the server stopped accepting it at ${new Date(endedAt).toISOString()} (it expired, or was stopped). What is captured stays on this machine and is delivered once you ${rejoinHint(credential.serverUrl)}.`;
   }
   if (credential.refreshTerminal !== true) return null;
+  if (credential.refreshTerminalReason === 'unauthorized') {
+    return `Myco capture is not being delivered to ${credential.serverUrl}. What is captured stays on this machine. ${refusedTokenAdvice(credential.serverUrl)}`;
+  }
   if (credential.refreshTerminalReason === 'replayed') {
     return `Myco capture is not being delivered: this machine's credential for ${credential.serverUrl} was used from two places and has been revoked for safety. What is captured stays on this machine and is delivered once you ${rejoinHint(credential.serverUrl)}.`;
   }

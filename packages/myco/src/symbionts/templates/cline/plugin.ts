@@ -363,7 +363,7 @@ function prefixed(context: 'capture' | 'prose' | 'command'): RegExp {
     const count = options?.fixed && context === 'capture' ? floor : floor + ',';
     return '(' + prefix.replaceAll('.', '\\.') + ')' + body + '{' + count + '}' + (options?.tail ?? '');
   });
-  return new RegExp('\\b(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
+  return new RegExp('(?:\\b|(?<=%[0-9A-Fa-f]{2}))(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
 }
 const CAPTURE_KEY = prefixed('capture');
 const PROSE_KEY = prefixed('prose');
@@ -745,6 +745,13 @@ function runnerRecordFiles(home: string): string[] {
     .map(entry => join(root, entry, RUNNER_RECORD_FILENAME));
 }
 
+function credentialForms(value: string): string[] {
+  for (const kind of Object.values(MYCO_TOKENS)) {
+    if (kind.digest === 'random' && kind.pattern.test(value)) return [value, kind.digestInput(value)];
+  }
+  return [value];
+}
+
 /** Only the masker sees these values. Neither the shared plugin nor the hook imports the runner. */
 function captureCredentials(home: string, env = process.env) {
   const code = env.MYCO_JOIN_CODE?.trim();
@@ -756,16 +763,16 @@ function captureCredentials(home: string, env = process.env) {
       const stat = nodeFs.lstatSync(file);
       if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' && (stat.mode & OTHER_BITS) !== 0)
         || (process.getuid && stat.uid !== process.getuid())) throw new Error('not a private credential record');
-      const record = JSON.parse(nodeFs.readFileSync(file, 'utf8')) as { token?: unknown; pending?: { candidate?: unknown } };
-      for (const value of [record.token, record.pending?.candidate]) if (typeof value === 'string') values.add(value);
+      const record = JSON.parse(nodeFs.readFileSync(file, 'utf8')) as { token?: unknown; pending?: { candidate?: unknown; deviceCode?: unknown } };
+      for (const value of [record.token, record.pending?.candidate, record.pending?.deviceCode]) if (typeof value === 'string') values.add(value);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       process.stderr.write('[myco] capture: unreadable private credential record skipped\n');
     }
   }
-  const exact = [...values].filter((value): value is string => !!value);
+  const exact = [...values].filter((value): value is string => !!value).flatMap(credentialForms);
   return (active?: string) => {
-    const credentials = active && !values.has(active) ? [...exact, active] : exact;
+    const credentials = active && !values.has(active) ? [...exact, ...credentialForms(active)] : exact;
     return (input: string, transcript = false) => maskCapturedSecrets(input, credentials, transcript);
   };
 }

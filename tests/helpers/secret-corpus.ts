@@ -36,6 +36,7 @@ export const CAPTURE_KEYS = [
 ];
 export const CAPTURE_VALUES = [
   ['SECRET_WRAP_KEY=', BASE64_SECRET], ['AWS_SECRET_ACCESS_KEY=', AWS_SECRET],
+  ['%20', MYCO_TOKENS.telemetry.format(UUID_KEY.padEnd(43, 't'))], ['%3D', MYCO_TOKENS.member.format(UUID_KEY.padEnd(43, 'm'))],
   ['Bearer ', UUID_KEY], ['Basic ', BASIC_PAIR, '.'], ['Bearer%20', UUID_KEY], ['Bearer ', 'api:' + UUID_KEY], ['auth_token=', UUID_KEY],
   ['API_KEY=', SETTINGS_VALUE, '</x>'], ['<command-args>use API_KEY=', SETTINGS_VALUE, '</command-args>'],
   ['<bash-stdout>PORT=3000\nAPI_KEY=', SETTINGS_VALUE, '</bash-stdout>'],
