@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEPLOYMENT_LEAVES, RETIRED_LEAVES, executionProfileLeafDefault } from '@myco-server-worker/core/settings.js';
 import { V68_RETIRED_SETTINGS } from '@myco-server-worker/db/schema-v68.js';
+import { KEYED_DECISION_MODEL } from '@goondocks/myco-shared/decision-words';
 import { SECRET_SLOT_NAMES, harnessesReading } from '@goondocks/myco-shared/secret-slots';
 
 const ROOT = fileURLToPath(new URL('../../../packages/', import.meta.url));
@@ -43,6 +44,8 @@ describe('settings retirement', () => {
   });
 
   it('offers no secret slot that no server code and no harness run reads', () => {
-    expect(SECRET_SLOT_NAMES.filter((slot) => !named(SERVER_TEXT, `'${slot}'`) && harnessesReading(slot).length === 0)).toEqual([]);
+    // The decision model's slot is named once, in the shared mapping the server reads it through.
+    const mapped = named(SERVER_TEXT, 'KEYED_DECISION_MODEL') ? [KEYED_DECISION_MODEL.slot] : [];
+    expect(SECRET_SLOT_NAMES.filter((slot) => !named(SERVER_TEXT, `'${slot}'`) && !mapped.some((read) => read === slot) && harnessesReading(slot).length === 0)).toEqual([]);
   });
 });
