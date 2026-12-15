@@ -120,10 +120,9 @@ for (const operation of ['credential', 'machine'] as const) {
       const raced = changingAtStatement(f.db, operation === 'credential' ? 'credential.revokeLineageAsMember' : 'credential.revokeMachineAsMember', () => {
         f.sqlite.run("UPDATE members SET role='member',role_revision=role_revision+1 WHERE id=?", [ADMIN]);
       });
-      const actor = { id: ADMIN, label: null, role: 'admin' as const };
       const outcome = operation === 'credential'
-        ? await revokeCredentialAsMember(raced.store, actor, issued.tokenId, now)
-        : await revokeMachineCredentialsAsMember(raced.store, actor, 'review_machine', now);
+        ? await revokeCredentialAsMember(raced.store, ADMIN, issued.tokenId, now)
+        : await revokeMachineCredentialsAsMember(raced.store, ADMIN, 'review_machine', now);
       expect(raced.landed()).toBe(true);
       expect(outcome.revoked).toBe(operation === 'credential' ? false : 0);
       expect(f.sqlite.query('SELECT revoked_at FROM member_credentials WHERE id=?').get(issued.tokenId)).toEqual({ revoked_at: null });
@@ -167,10 +166,9 @@ for (const operation of ['credential', 'machine'] as const) {
       const raced = changingAtStatement(f.db, operation === 'credential' ? 'credential.revokeLineageAsMember' : 'credential.revokeMachineAsMember', () => {
         f.sqlite.run('UPDATE members SET revoked_at=1 WHERE id=?', [ADMIN]);
       });
-      const actor = { id: ADMIN, label: null, role: 'admin' as const };
       const result = operation === 'credential'
-        ? await revokeCredentialAsMember(raced.store, actor, issued.tokenId, now)
-        : await revokeMachineCredentialsAsMember(raced.store, actor, 'revoke_race', now);
+        ? await revokeCredentialAsMember(raced.store, ADMIN, issued.tokenId, now)
+        : await revokeMachineCredentialsAsMember(raced.store, ADMIN, 'revoke_race', now);
       expect(raced.landed()).toBe(true);
       expect(result.revoked).toBe(operation === 'credential' ? false : 0);
       expect(f.sqlite.query('SELECT revoked_at FROM member_credentials WHERE id=?').get(issued.tokenId)).toEqual({ revoked_at: null });

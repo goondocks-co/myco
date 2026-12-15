@@ -169,9 +169,9 @@ describe('owner lifecycle mutation gates', () => {
     try {
       f.sqlite.run('INSERT INTO machine_claims (machine_id,member_id,claimed_at) VALUES (?,?,?)', ['machine_owner', OWNER, NOW]);
       const token = await issueMemberToken(f.db, { memberId: OWNER, machineId: 'machine_owner' }, NOW);
-      expect(await revokeCredentialAsMember(f.db, { id: ADMIN, label: null, role: 'admin' }, token.tokenId, NOW)).toMatchObject({ revoked: false });
-      expect(await revokeMachineCredentialsAsMember(f.db, { id: ADMIN, label: null, role: 'admin' }, 'machine_owner', NOW)).toMatchObject({ revoked: 0 });
-      expect(await revokeCredentialAsMember(f.db, { id: OWNER, label: null, role: 'admin' }, token.tokenId, NOW)).toMatchObject({ revoked: true });
+      expect(await revokeCredentialAsMember(f.db, ADMIN, token.tokenId, NOW)).toMatchObject({ revoked: false });
+      expect(await revokeMachineCredentialsAsMember(f.db, ADMIN, 'machine_owner', NOW)).toMatchObject({ revoked: 0 });
+      expect(await revokeCredentialAsMember(f.db, OWNER, token.tokenId, NOW)).toMatchObject({ revoked: true });
       expect(await memberByGithubId(f.db, '583231')).toMatchObject({ id: OWNER, role: 'admin' });
       expect(await revokeMember(f.db, OWNER, OWNER, NOW)).toEqual({ ok: false, reason: 'active_owner' });
     } finally { f.sqlite.close(); }

@@ -8,7 +8,9 @@ import { projectRepositories } from '../core/repositories.js';
 import { cancelRun } from '../db/runs/lifecycle.js';
 import { fleetWaits } from '../db/runs/fleet.js';
 import { drainAfterRelease } from '../core/release.js';
-import { dashboardPolicies } from './http-authorization.js';
+import { credentialListScope, dashboardPolicies } from './http-authorization.js';
+import { machineExchange, type MachineReport } from './machine-exchange.js';
+import { credentialOperations, ownResources, type CredentialActor, type OwnActor, type PresentedCredential } from './own-resources.js';
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
 import { searchAcross, searchDeployment } from '../core/search.js';
 import type { SearchRequest } from '../core/search-query.js';
@@ -22,7 +24,7 @@ import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
-import { admittedFor, authorizedMemberStore, dashboardProject, dashboardProjects, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedFor, authorizedMemberStore, dashboardProject, dashboardProjects, ownAdmission, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -69,6 +71,8 @@ interface SessionInput {
   body: Record<string, unknown>;
   form: BodyForm;
   ifMatch?: string;
+  /** A member credential's own row and what its machine reports. Absent on a dashboard session. */
+  credential?: PresentedCredential & { report: MachineReport };
 }
 
 type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
@@ -296,7 +300,7 @@ const commands: { readonly [N in ProjectCommand]: (actor: ProjectActor, input: C
 
 /** Every body field a command may read. A Project named in a body is the decision's to admit, so it never arrives here. */
 const COMMAND_FIELDS = [
-  'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'enabled', 'agent', 'sessionId',
+  'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'reset', 'enabled', 'agent', 'sessionId',
   'installationId', 'repositoryId', 'branch', 'url', 'username', 'credential', 'githubRepo',
   'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups',
 ] as const;
@@ -432,6 +436,88 @@ export function credentialSummary<const N extends keyof CredentialSummaries>(
     const refusal = refuse(form === 'object' ? { form, fields: body } : { form });
     if (refusal) return refusal;
     return present(await read({ env: { ...env, db }, tokenId, deploymentId: decision.subject.deploymentId, projects: projectFilter(projects) }));
+  });
+}
+
+type OwnResources = typeof ownResources;
+type OwnResource = keyof OwnResources;
+type OwnInput<N extends OwnResource> = Parameters<OwnResources[N]> extends [unknown, infer Input] ? Input : undefined;
+type OwnResult<N extends OwnResource> = Awaited<ReturnType<OwnResources[N]>>;
+
+const ownPolicies = {
+  credentials: dashboardPolicies.credentialList,
+  credentialActivity: dashboardPolicies.credentials,
+  revokeCredential: dashboardPolicies.credentialStop,
+  machines: dashboardPolicies.machineList,
+  machine: dashboardPolicies.machineList,
+  machineActivity: dashboardPolicies.machineRead,
+  stopMachine: dashboardPolicies.machineStop,
+  renameMachine: dashboardPolicies.machines,
+  machineSettings: dashboardPolicies.machineSettingsRead,
+  setMachineSetting: dashboardPolicies.machineSettings,
+} as const satisfies Record<OwnResource, MemberDeclaration>;
+
+const resources: { readonly [N in OwnResource]: (actor: OwnActor, input: OwnInput<N>) => Promise<OwnResult<N>> } = ownResources;
+
+interface OwnQuery extends Pick<CommandRequest, 'form' | 'fields'> {
+  searchParams: URLSearchParams;
+  leaf: string;
+  /** Named only where the operation searches the member's scope for it. A machine the decision resolved never arrives here. */
+  machineId: string;
+}
+
+/** The route names an operation on the member's own credentials or machines, which brings its own policy. */
+export function ownResource<const N extends OwnResource>(
+  name: N, decode: (query: OwnQuery) => OwnInput<N> | Response, present: (result: OwnResult<N>) => Response = ok,
+) {
+  const run = resources[name], policy = ownPolicies[name];
+  return new RegisteredOperation<(typeof ownPolicies)[N], Response>(issuer, policy, 'member', async (db, decision, _memberId, transport) => {
+    const { memberId, target, tokenId } = ownAdmission(decision);
+    if (tokenId) throw new Error('Expected a dashboard admission');
+    const { form, fields, params: { leaf } } = commandRequest(transport);
+    const input = decode({ form, fields, leaf, searchParams: unselected(transport.searchParams), machineId: policy.resolver === 'deployment' ? transport.params.machineId ?? '' : '' });
+    if (input instanceof Response) return input;
+    const { subject } = decision;
+    return present(await run({
+      env: { ...transport.env, db }, memberId, now: transport.now,
+      machines: dashboardAdmin(decision) ? { all: true } : { all: false, memberId },
+      credentials: () => credentialListScope(subject),
+      target() {
+        if (target === undefined) throw new Error('This operation admits no one resource');
+        return target;
+      },
+      canStop: claimant => projectsAction(subject, dashboardPolicies.machineStop,
+        { ownerMemberId: claimant, claimantMemberId: claimant, protectedOwner: claimant === subject.ownerId }),
+    }, input));
+  });
+}
+
+type CredentialOperations = typeof credentialOperations;
+type CredentialOperation = keyof CredentialOperations;
+type CredentialInput<N extends CredentialOperation> = Parameters<CredentialOperations[N]> extends [unknown, infer Input] ? Input : undefined;
+type CredentialResult<N extends CredentialOperation> = Awaited<ReturnType<CredentialOperations[N]>>;
+
+const presentedPolicies = {
+  refresh: dashboardPolicies.credentialStop,
+  revoke: dashboardPolicies.credentialStop,
+  reportHarnesses: dashboardPolicies.machineReport,
+  settings: dashboardPolicies.memberSettings,
+} as const satisfies Record<CredentialOperation, MemberDeclaration>;
+
+const presentedOperations: { readonly [N in CredentialOperation]: (actor: CredentialActor, input: CredentialInput<N>) => Promise<CredentialResult<N>> } = credentialOperations;
+
+/** The same for what a machine does over the credential it presents. The member, credential and machine are the decision's. */
+export function credentialOperation<const N extends CredentialOperation>(
+  name: N, decode: (body: DecodedBody) => CredentialInput<N> | Response, present: (result: CredentialResult<N>) => Response,
+) {
+  const run = presentedOperations[name];
+  return new RegisteredOperation<(typeof presentedPolicies)[N], Response>(issuer, presentedPolicies[name], 'member', async (db, decision, _memberId, { env, now, form, body, credential }, clock) => {
+    const { memberId, tokenId, machineId } = ownAdmission(decision);
+    if (!tokenId || !machineId || !credential) throw new Error('Expected a credential admission');
+    const input = decode(form === 'object' ? { form, fields: body } : { form });
+    if (input instanceof Response) return input;
+    const { report, ...presented } = credential;
+    return present(await run({ env: { ...env, db }, memberId, tokenId, machineId, presented, exchange: machineExchange(db, { memberId, machineId }, report, clock), now }, input));
   });
 }
 

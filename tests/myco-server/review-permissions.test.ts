@@ -65,7 +65,7 @@ test('person lifecycle refuses runtime identity revocation and invitations witho
     const token = await issueMemberToken(f.db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, f.now);
     expect(await revokeMember(f.db, HARNESS_MEMBER_ID, 'mem_machine_1', f.now)).toMatchObject({ ok: false });
     await expect(issueEnrollmentAuthority(f.db, f.now, { role: 'member', issuer: { kind: 'operator' }, memberId: HARNESS_MEMBER_ID })).rejects.toThrow();
-    expect(await revokeCredentialAsMember(f.db, { id: 'mem_machine_1', role: 'admin', label: 'owner' }, token.tokenId, f.now)).toMatchObject({ revoked: false });
+    expect(await revokeCredentialAsMember(f.db, 'mem_machine_1', token.tokenId, f.now)).toMatchObject({ revoked: false });
     expect(f.sqlite.query('SELECT revoked_at FROM members WHERE id=?').get(HARNESS_MEMBER_ID)).toEqual({ revoked_at: null });
     expect(f.sqlite.query('SELECT revoked_at FROM member_credentials WHERE id=?').get(token.tokenId)).toEqual({ revoked_at: null });
   } finally { f.sqlite.close(); }

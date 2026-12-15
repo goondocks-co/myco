@@ -233,11 +233,6 @@
   },
   "rings": [
     [
-      "api/access.ts",
-      "pipeline.ts",
-      "routes.ts"
-    ],
-    [
       "core/archive-bundle.ts",
       "core/event-content.ts"
     ],

@@ -171,9 +171,8 @@ describe('the machines a member reads', () => {
     try {
       sqlite.run("UPDATE deployment_ownership SET member_id='mem_machine_1', revision=1 WHERE id=1");
       sqlite.run("UPDATE members SET role='admin', github_id='770003' WHERE id='mem_machine_3'");
-      const actor = { id: 'mem_machine_3', role: 'admin' as const, label: null };
       expect((await request(env, '770003', 'POST', '/api/machines/m_admin/stop')).status).toBe(404);
-      expect(await revokeMachineCredentialsAsMember(db, actor, 'm_admin', now)).toEqual({ revoked: 0, revokedBy: actor.id });
+      expect(await revokeMachineCredentialsAsMember(db, 'mem_machine_3', 'm_admin', now)).toEqual({ revoked: 0, revokedBy: 'mem_machine_3' });
       expect(sqlite.query("SELECT COUNT(*) AS n FROM member_credentials WHERE machine_id='m_admin' AND revoked_at IS NULL").get()).toEqual({ n: 1 });
       expect((await request(env, '583231', 'POST', '/api/machines/m_admin/stop')).status).toBe(200);
       expect(sqlite.query("SELECT COUNT(*) AS n FROM member_credentials WHERE machine_id='m_admin' AND revoked_at IS NULL").get()).toEqual({ n: 0 });

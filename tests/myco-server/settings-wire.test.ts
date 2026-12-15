@@ -19,7 +19,7 @@ import type { TitlingBackfillProgress } from '../../packages/myco-server/src/cor
 import type { RepositoryConnection } from '../../packages/myco-server/src/core/repositories.ts';
 import type { RepositoryDisconnect } from '../../packages/myco-server/src/db/storage/repository-connection.ts';
 import type { ReleaseCheck, ReleaseProvenanceView } from '../../packages/myco-server/src/core/release-provenance.ts';
-import type { SettingsLeafRow, TaskTierRow } from '../../packages/myco-server/src/api/settings.ts';
+import type { SettingsLeafRow, TaskTierRow } from '../../packages/myco-server/src/core/deployment-settings.ts';
 import type { EmbeddingChoices, QuickJobs } from '../../packages/myco-shared/src/settings-contract.ts';
 
 /** True only when each type is assignable to the other. */

@@ -2,13 +2,14 @@ import { describe, expect, it } from 'bun:test';
 import { authorizeOperation, authorizedMemberStore } from '@myco-server-worker/auth/authorization.js';
 import { httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
+import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import worker from '@myco-server-worker/index.js';
 import { grantToolContext, toolContext, unboundToolContext } from '@myco-server-worker/mcp/context.js';
 import { callTool } from '@myco-server-worker/mcp/server.js';
 import type { PreparedStatement } from '@myco-server-worker/core/adapters.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
-import { asOwnerPatch, OWNER_ENV } from './helpers/owner.js';
+import { asOwnerPatch, OWNER_ENV, ownerCookie } from './helpers/owner.js';
 
 const NOW = Date.now();
 const MEMBER = 'mem_machine_2';
@@ -121,6 +122,29 @@ describe('a member route whose authority ended after its authorization', () => {
       expect(r.state.fired).toBe(true);
       expect(spores(r)).toBe(0);
       expect((await worker.fetch(memberPost(token.token, save, '/spores/save'), r.fixture.env)).status).toBe(401);
+    } finally { r.fixture.sqlite.close(); }
+  });
+
+  it('neither renews nor ends the lineage of a credential another request ended first', async () => {
+    for (const path of ['/tokens/refresh', '/members/credential/revoke']) {
+      const r = rig();
+      try {
+        const token = await issueMemberToken(r.fixture.db, { memberId: MEMBER, machineId: MEMBER_MACHINE }, NOW - MEMBER_TOKEN_TTL_MS + 3_600_000);
+        r.state.change = REVOKE_CREDENTIAL(token.tokenId);
+        expect((await worker.fetch(memberPost(token.token, {}, path), r.fixture.env)).status).toBe(503);
+        expect(r.fixture.sqlite.query('SELECT id,revoked_by FROM member_credentials WHERE lineage_root=?').all(token.tokenId)).toEqual([{ id: token.tokenId, revoked_by: null }]);
+      } finally { r.fixture.sqlite.close(); }
+    }
+  });
+
+  it('refuses to set a machine that another member claimed after the authorization', async () => {
+    const r = rig();
+    try {
+      r.fixture.sqlite.run("INSERT OR REPLACE INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine_1','mem_machine_1',1)");
+      r.state.change = f => { f.sqlite.run("UPDATE machine_claims SET member_id=? WHERE machine_id='machine_1'", [MEMBER]); };
+      const response = await worker.fetch(new Request('https://s/api/machines/machine_1/settings/capture.plan_dirs', { method: 'PUT', body: '{"value":["docs/plans"]}',
+        headers: { cookie: await ownerCookie(r.fixture.db, NOW), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), { ...r.fixture.env, ...OWNER_ENV });
+      expect([response.status, r.fixture.sqlite.query('SELECT COUNT(*) AS n FROM machine_settings').get()]).toEqual([403, { n: 0 }]);
     } finally { r.fixture.sqlite.close(); }
   });
 
