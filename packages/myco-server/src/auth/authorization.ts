@@ -28,7 +28,8 @@ type Scope =
   | { kind: 'register'; projectId: string }
   | { kind: 'set'; relation: Relation; named?: readonly Destination[] }
   | { kind: 'own'; relation: Relation; memberId: string }
-  | { kind: 'place'; intent: keyof typeof placementIntent.key; destination?: Destination }
+  | { kind: 'place'; intent: 'dashboardCreate'; requestedNewId: string | undefined }
+  | { kind: 'place'; intent: Exclude<keyof typeof placementIntent.key, 'dashboardCreate'>; destination?: Destination }
   | { kind: 'heldRun'; run: Readonly<HeldEvidence> }
   | { kind: 'lease'; projectId?: string; admitted: boolean }
   | { kind: 'self' | 'none' | 'server' | 'runnerClaim' };
@@ -130,6 +131,7 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
     return { kind: 'lease', projectId, admitted: (source.evidence === 'current' ? lease?.current : lease?.observed) === 1 };
   }
   if (source.kind === 'place') {
+    if (source.intent === 'dashboardCreate') return { kind: 'place', intent: source.intent, requestedNewId: selectors.requestedNewId };
     const root = selection?.directive?.root;
     let target = projectId;
     if (root) {

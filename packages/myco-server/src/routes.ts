@@ -159,7 +159,7 @@ async function health(): Promise<Response> {
 }
 
 type ProjectPath = `${string}{projectId}${string}`;
-type CheckedRoute<R> = R extends { path: ProjectPath } ? R & { authorization: { source: { kind: 'path' } } } : R;
+export type CheckedRoute<R> = R extends { path: ProjectPath } ? R & { authorization: { source: { kind: 'path' } } } : R;
 
 const ROUTE_DECLARATIONS = [
   ...(['/v1/traces', '/v1/logs', '/v1/metrics'] as const).map(path => ({ authorization: TELEMETRY_INGEST_POLICY, method: 'POST', path, auth: 'telemetry' as const, bodyMode: 'json' as const, maxBodyBytes: TELEMETRY_BODY_BYTES, handler: receiveTelemetry })),
@@ -278,7 +278,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: httpPolicy({ kind: 'set', selector: 'mine' }, 'processed', 'read', 'deployment', ['member']), method: 'GET', path: '/api/status', auth: 'session', authority: 'member', handler: handleStatus },
   { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/diagnostics', auth: 'session', authority: 'admin', handler: handleDiagnostics },
   { authorization: httpPolicy({ kind: 'set', selector: 'mine' }, 'processed', 'read', 'deployment', ['member']), method: 'GET', path: '/api/projects', auth: 'session', authority: 'member', handler: handleProjects },
-  { authorization: httpPolicy({ kind: 'place', intent: 'dashboardCreate' }, 'settings', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/projects', auth: 'session', authority: 'admin', handler: handleCreateProject },
+  { authorization: httpPolicy({ kind: 'place', intent: 'dashboardCreate', requestedNewId: 'projectId' }, 'settings', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/projects', auth: 'session', authority: 'admin', handler: handleCreateProject },
   { authorization: dashboardPolicies.projects, method: 'POST', path: '/api/projects/{projectId}/archive', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/archive$`), auth: 'session', authority: 'admin', handler: handleArchiveProject },
   { authorization: dashboardPolicies.projects, method: 'POST', path: '/api/projects/{projectId}/unarchive', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/unarchive$`), auth: 'session', authority: 'admin', handler: handleUnarchiveProject },
   { authorization: dashboardPolicies.projects, method: 'PATCH', path: '/api/projects/{projectId}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})$`), auth: 'session', authority: 'admin', handler: handleRenameProject },

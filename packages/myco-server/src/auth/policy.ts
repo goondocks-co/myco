@@ -1,4 +1,5 @@
 import { vocabulary } from '@goondocks/myco-shared/member-protocol';
+import type { VisibilitySubject } from '../db/auth/visibility.js';
 import type { AuthorizationSnapshot, MemberAuthorityRow } from '../db/auth/authorization.js';
 import { isSystemMember } from './member-kind.js';
 
@@ -10,12 +11,11 @@ export const RESOURCE_KINDS = ['protocol', 'settings', 'secret', 'directory', 'm
 export type ResourceKind = typeof RESOURCE_KINDS[number];
 export type Transport = 'http' | 'mcp';
 
-export interface AuthorizationSubject {
+export interface AuthorizationSubject extends VisibilitySubject {
   kind: SubjectKind;
   deploymentId: string;
   transport: Transport;
   live: boolean;
-  memberId?: string;
   roleRevision?: string;
   membershipRevision?: string;
   ownerRevision?: string;
@@ -23,9 +23,6 @@ export interface AuthorizationSubject {
   label?: string | null;
   grantId?: string;
   purpose?: string | null;
-  boundProjectId?: string | null;
-  role?: 'owner' | 'admin' | 'member';
-  projectId?: string;
   runId?: string;
   tokenId?: string;
   attempt?: number;
@@ -61,7 +58,8 @@ export type AuthorizationSource =
   | { kind: 'set'; selector: 'namedOrMine' | 'mine' }
   | { kind: 'header'; operation: 'existing' | 'register' }
   | { kind: 'argumentThenHeader' }
-  | { kind: 'place'; intent: keyof typeof placementIntent.key }
+  | { kind: 'place'; intent: 'dashboardCreate'; requestedNewId: 'projectId' }
+  | { kind: 'place'; intent: Exclude<keyof typeof placementIntent.key, 'dashboardCreate'> }
   | { kind: 'self'; target?: 'bootstrapHeader' }
   | { kind: 'server'; selector?: 'forbidProject' | 'requireTenancy' }
   | { kind: 'heldRun' } | { kind: 'runnerClaim' }

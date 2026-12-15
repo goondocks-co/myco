@@ -41,6 +41,7 @@ export interface Selectors {
   tokenId: string;
   memberId: string;
   projectId?: string;
+  requestedNewId?: string;
   selection?: ProjectSelection;
   control?: string;
   tool?: AdmittedInput['tool'];
@@ -130,6 +131,10 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       return projectId === undefined ? deny('no_selector') : one(projectId);
     case 'argumentThenHeader': return tenancy();
     case 'place': {
+      if (source.intent === 'dashboardCreate') {
+        const id = body[source.requestedNewId];
+        return { ...selectors, requestedNewId: typeof id === 'string' ? id : undefined };
+      }
       const machine = selectors.machineId;
       if (source.intent === 'connect') {
         const explicit = typeof body.projectId === 'string' ? body.projectId : undefined;

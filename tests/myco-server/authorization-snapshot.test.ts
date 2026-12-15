@@ -14,6 +14,7 @@ import { withDocumentStores } from './helpers/document-stores.js';
 import { asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
+import { ROUTES } from '@myco-server-worker/routes.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
@@ -70,6 +71,14 @@ describe('the request authorization snapshot', () => {
     expect(admitted.scope.project).toMatchObject({ projectId: 'proj_1', startRevision: null });
     expect(Object.isFrozen(admitted.scope.project)).toBe(true);
     expect(await read('absent')).toEqual({ kind: 'refused', code: 'no_project', message: 'Project not found' });
+  });
+
+  it('carries a dashboard creation id without selecting an existing Project', async () => {
+    const { db } = await people();
+    const create = ROUTES.find(route => route.method === 'POST' && route.path === '/api/projects');
+    const decision = await authorizeOperation(db, create?.authorization, { kind: 'member', memberId: 'mem_ada' },
+      { body: { projectId: 'proj_1', name: 'Requested' } }, NOW);
+    expect(decision.kind === 'authorized' && decision.scope).toEqual({ kind: 'place', intent: 'dashboardCreate', requestedNewId: 'proj_1' });
   });
 
   it('refuses without a Deployment identity rather than deciding on none', async () => {
