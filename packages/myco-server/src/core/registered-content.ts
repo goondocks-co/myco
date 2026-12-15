@@ -1,3 +1,4 @@
+import { DocumentFailure } from './document-errors.js';
 import { SHA256 } from '@stablelib/sha256';
 import type { ContentStore } from './adapters.js';
 import { blobObjectKey } from './blob-objects.js';
@@ -33,9 +34,8 @@ export async function verifyContentObject(env: Pick<ContentStore, 'blobs'>, phys
   return visitVerifiedContent(env,physical,size,digest);
 }
 
-/** A stored body that is not valid UTF-8. The message is the code a publication records as its failure. */
-export class ContentTextInvalid extends Error {
-  readonly code = 'content_text_invalid';
+/** A stored body that is not valid UTF-8. */
+export class ContentTextInvalid extends DocumentFailure {
   constructor(cause: unknown) { super('content_text_invalid', { cause }); }
 }
 
@@ -55,8 +55,8 @@ export async function readVerifiedContentText(env:Pick<ContentStore,'blobs'>,phy
 
 async function visitVerifiedContent(env:Pick<ContentStore,'blobs'>,physical:string,size:number,digest:string,chunk?:(bytes:Uint8Array)=>void):Promise<void>{
   const object = await env.blobs.get(physical);
-  if (object === null) throw new Error('content_archive_missing');
-  if (object.size !== size) { await object.body.cancel(); throw new Error('content_archive_size_mismatch'); }
+  if (object === null) throw new DocumentFailure('content_archive_missing');
+  if (object.size !== size) { await object.body.cancel(); throw new DocumentFailure('content_archive_size_mismatch'); }
   const hash = new SHA256();
   let bytes = 0;
   const reader = object.body.getReader();
@@ -65,12 +65,12 @@ async function visitVerifiedContent(env:Pick<ContentStore,'blobs'>,physical:stri
       const next = await reader.read();
       if (next.done) break;
       bytes += next.value.byteLength;
-      if (bytes > size) throw new Error('content_archive_size_mismatch');
+      if (bytes > size) throw new DocumentFailure('content_archive_size_mismatch');
       hash.update(next.value);
       chunk?.(next.value);
     }
     const actual = [...hash.digest()].map(value => value.toString(16).padStart(2, '0')).join('');
-    if (bytes !== size || actual !== digest) throw new Error('content_archive_digest_mismatch');
+    if (bytes !== size || actual !== digest) throw new DocumentFailure('content_archive_digest_mismatch');
   } finally {
     try { await reader.cancel(); } finally { reader.releaseLock(); hash.clean(); }
   }
@@ -95,10 +95,10 @@ export async function prepareDerivedStream(
   const guards = () => [live()];
   const existing = await contentRegistration(db, source.projectId, body.digest);
   if (existing !== null) {
-    if (existing.size !== body.size) throw new Error('content_registration_unverified');
+    if (existing.size !== body.size) throw new DocumentFailure('content_registration_unverified');
     const physical = blobObjectKey(source.projectId, body.digest, existing.generation);
     if (!await durableProofHeld(db, source.projectId, body.digest, existing.generation, body.size)
-      && await env.blobs.ensureDurable?.(physical) !== true) throw new Error('content_durability_unavailable');
+      && await env.blobs.ensureDurable?.(physical) !== true) throw new DocumentFailure('content_durability_unavailable');
     await verifyContentObject(env, physical, body.size, body.digest);
     await recordProofOfRegistered(db, guards(), authority, existing.generation, now);
     return { key: body.digest, digest: body.digest, size: body.size, generation: existing.generation };
@@ -110,8 +110,8 @@ export async function prepareDerivedStream(
   try {
     const object = await env.blobs.put(physical, body.stream(), { size:body.size,sha256: body.digest, httpMetadata: { contentType: 'application/json' } });
     stored = true;
-    if (object.durable !== true) throw new Error('content_durability_unavailable');
-    if (object.size !== body.size) throw new Error('content_archive_size_mismatch');
+    if (object.durable !== true) throw new DocumentFailure('content_durability_unavailable');
+    if (object.size !== body.size) throw new DocumentFailure('content_archive_size_mismatch');
     await verifyContentObject(env, physical, body.size, body.digest);
     await publishDerivedUpload(db, guards(), { generation, physical, authority, now, liveAt: now + Math.max(0, Date.now() - publicationStarted) });
     published = true;

@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../core/document-errors.js';
 import type { CaptureMask } from '../core/adapters.js';
 import { publicationFailureTotals } from '../db/documents/failure-head.js';
 import { publicationPinsReady } from '../db/documents/pins.js';
@@ -307,7 +308,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     };
     const parser = parserFor(target.agent);
     if (parser === null) {
-        throw new Error('view_parser_absent');
+        throw new DocumentFailure('view_parser_absent');
     }
     // A transcript is read only by the derivation it is pinned to; one pinned to a scheme its parser does not derive
     // stops where it stands rather than naming its prompts another way. A declared agent's transcript with no pin is one
@@ -441,7 +442,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
         const received = await target.persistence.sourceTimes(lines.map(line => line.offset));
         lines = lines.map(line => ({ ...line, receivedAt: received.get(line.offset) }));
         if (lines.some(line => line.receivedAt === undefined))
-            throw new Error('view_source_receipt_absent');
+            throw new DocumentFailure('view_source_receipt_absent');
         calls++;
     }
     const chunkedState = continued?.chunked === true;

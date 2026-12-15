@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../core/document-errors.js';
 import { recordMycoFields, reportedToolFailure } from './tool-rollup.js';
 import { promptEnvelope } from '@goondocks/myco-shared/capture-rules';
 /**
@@ -68,7 +69,7 @@ export class SessionDocument {
     const pages: LocatedPage[] = [];
     for (const row of rows.slice(0, limit)) {
       const page = (await this.pagesIn(row)).find((held) => held.owner === owner && held.page === row.page);
-      if (page === undefined) throw new Error('document_page_missing');
+      if (page === undefined) throw new DocumentFailure('document_page_missing');
       pages.push(page);
     }
     return { pages, more: rows.length > limit };
@@ -113,10 +114,10 @@ export class SessionDocument {
   /** A UTF-8 aligned prefix of a stored body's byte range; the next offset follows the returned text's bytes. */
   async bodyWindow(record: DocRecord, field: string, offset: number, limit: number): Promise<string> {
     const ref = record.bodies?.[field];
-    if (ref === undefined) throw new Error('document_body_reference_missing');
+    if (ref === undefined) throw new DocumentFailure('document_body_reference_missing');
     const row = await liveChunk(this.env.db, this.ref, ref.chunk);
     if (row?.object_key == null) throw new DocumentBodyUnavailable('absent');
-    if (row.kind !== 'body') throw new Error('document_chunk_kind');
+    if (row.kind !== 'body') throw new DocumentFailure('document_chunk_kind');
     const length = Math.min(limit, ref.bytes - offset);
     this.gets += 1;
     const held = await readStoredRange(this.env.blobs, row.object_key, ref.bytes, offset, length);

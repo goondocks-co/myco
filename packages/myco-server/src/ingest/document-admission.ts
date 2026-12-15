@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../core/document-errors.js';
 import { planTextRefusal } from '@goondocks/myco-shared/member-protocol';
 import { emit } from '../telemetry.js';
 import { utf8 } from '../hash.js';
@@ -27,7 +28,7 @@ export class RecordRefused extends Error {
 
 function heldReceipts(rows: readonly { offset: number; received_at: number | null }[], cache: Map<number, number>) {
   for (const row of rows) {
-    if (row.received_at === null) throw new Error('view_source_receipt_absent');
+    if (row.received_at === null) throw new DocumentFailure('view_source_receipt_absent');
     cache.set(row.offset, row.received_at);
   }
   return cache;

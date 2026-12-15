@@ -1,3 +1,4 @@
+import { DocumentFailure, type DocumentFailureCode } from './document-errors.js';
 import type { ContentStore, RelationalStore } from './adapters.js';
 import { blobObjectKey } from './blob-objects.js';
 import { admitDerivedUpload, contentRegistration, durableProofHeld, type DerivedAuthority } from '../db/storage/content-lifecycle.js';
@@ -14,7 +15,7 @@ interface PayloadSource {
 }
 
 /** Definite answers that a registered object can never serve this payload; any other failure may pass on a retry. */
-const UNREADABLE_REGISTRATION: ReadonlySet<string> = new Set([
+const UNREADABLE_REGISTRATION: ReadonlySet<DocumentFailureCode> = new Set<DocumentFailureCode>([
   'content_registration_unverified', 'content_archive_missing', 'content_archive_size_mismatch', 'content_archive_digest_mismatch',
 ]);
 
@@ -32,12 +33,12 @@ export async function prepareEventBody(env: Pick<ContentStore, 'db' | 'blobs'>, 
   const existing = await contentRegistration(db, projectId, key);
   if (existing !== null) {
     try {
-      if (existing.size !== size) throw new Error('content_registration_unverified');
+      if (existing.size !== size) throw new DocumentFailure('content_registration_unverified');
       const physical = blobObjectKey(projectId, key, existing.generation);
-      if (!await durableProofHeld(db, projectId, key, existing.generation, size) && await env.blobs.ensureDurable?.(physical) !== true) throw new Error('content_durability_unavailable');
+      if (!await durableProofHeld(db, projectId, key, existing.generation, size) && await env.blobs.ensureDurable?.(physical) !== true) throw new DocumentFailure('content_durability_unavailable');
       await verifyContentObject(env, physical, size, key);
     } catch (error) {
-      if (!(error instanceof Error) || !UNREADABLE_REGISTRATION.has(error.message)) throw error;
+      if (!(error instanceof DocumentFailure) || !UNREADABLE_REGISTRATION.has(error.code)) throw error;
       emit({ kind: 'event_body_registration_unreadable', projectId });
       return null;
     }
@@ -51,8 +52,8 @@ export async function prepareEventBody(env: Pick<ContentStore, 'db' | 'blobs'>, 
     const object = await env.blobs.put(physical, new ReadableStream({ start(controller) { controller.enqueue(payload); controller.close(); } }),
       { size, sha256: key, httpMetadata: { contentType: 'application/json' } });
     stored = true;
-    if (object.durable !== true) throw new Error('content_durability_unavailable');
-    if (object.size !== size) throw new Error('content_archive_size_mismatch');
+    if (object.durable !== true) throw new DocumentFailure('content_durability_unavailable');
+    if (object.size !== size) throw new DocumentFailure('content_archive_size_mismatch');
     await verifyContentObject(env, physical, size, key);
   } catch (error) {
     await settleUpload(db, { reservation, physical, authorityConsumed: false, stored }, now);

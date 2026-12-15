@@ -18,6 +18,7 @@ import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import { commit, type Bound } from '../db/index.js';
 import { prepareDerivedStream, type ContentPublicationGuard, type DerivedContentSource } from '../core/registered-content.js';
 import { CONTENT_WAKE_JOB_RESERVE, remainingInvocationBudget } from '../core/content-budget.js';
+import { DocumentFailure } from '../core/document-errors.js';
 import { releaseBlobs } from '../core/object-release.js';
 import { trimTurn } from '../core/turn-card-rules.js';
 import { TURN_QUIET_MS } from '../db/schema-v110.js';
@@ -67,7 +68,7 @@ export function commitAdmitted(db: RelationalStore, versions: number, statements
 }
 
 /** A placement the batch refused: its commit could no longer be paid, and the batch holds what it held before it. */
-export class DocumentPassFull extends Error {
+export class DocumentPassFull extends DocumentFailure {
   constructor() { super('document_pass_full'); }
 }
 

@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../../core/document-errors.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { rawCredentialOwner } from '../raw/provenance.js';
 import { assertion, commitAfter, commitNamed, read, readSet, write, refusalCode, type BatchGuard } from '../index.js';
@@ -103,7 +104,7 @@ export async function admitDerivedUpload(db: RelationalStore, guards: readonly B
     beginUploadIntentStatement.bind(generation, now),
     armOrphanAudit(now, generation));
   const physical = intent.results[0]?.physical;
-  if (reserved.results.length !== 1 || physical === undefined) throw new Error('content_reservation_refused');
+  if (reserved.results.length !== 1 || physical === undefined) throw new DocumentFailure('content_reservation_refused');
   return physical;
 }
 

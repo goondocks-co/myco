@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../../core/document-errors.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { publicationPolicy } from './publication-policy.js';
@@ -59,7 +60,7 @@ export async function openPublication(db: RelationalStore, project: string, sess
 export async function publicationTranscripts(db: RelationalStore, project: string, session: string, generation: number, after: string | null) {
   const cursor: unknown = after === null ? [0, Number.MIN_SAFE_INTEGER, ''] : JSON.parse(after);
   if (!Array.isArray(cursor) || ![0, 1].includes(cursor[0]) || !Number.isSafeInteger(cursor[1]) || typeof cursor[2] !== 'string') {
-    throw new Error('document_directory_cursor_invalid');
+    throw new DocumentFailure('document_directory_cursor_invalid');
   }
   const arms = [0, 1].filter(priority => priority >= cursor[0]).map(priority => transcripts.bind(project, session, generation,
     priority, priority === cursor[0] ? cursor[1] : Number.MIN_SAFE_INTEGER, priority === cursor[0] ? cursor[2] : ''));

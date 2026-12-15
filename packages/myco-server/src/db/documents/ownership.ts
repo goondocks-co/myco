@@ -1,9 +1,12 @@
 import type { RelationalStore } from '../../core/adapters.js';
+import { CodedFailure } from '../../core/document-errors.js';
 import { assertion, read, readSet, refusalCode, write, type Bound } from '../index.js';
 import { jsonPages } from '../json-pages.js';
 
-export class PublicationOwnershipBuilding extends Error {
-  constructor(readonly failure:string|null=null) { super(failure??'publication_ownership_building'); }
+/** A session whose metadata is still being read into its tables, or was left there by the stored `failure`. */
+export class PublicationOwnershipBuilding extends CodedFailure {
+  readonly code:string;
+  constructor(readonly failure:string|null=null) { const code=failure??'publication_ownership_building'; super(code); this.code=code; }
 }
 
 export interface KeyOwner { thread:string; record:string }

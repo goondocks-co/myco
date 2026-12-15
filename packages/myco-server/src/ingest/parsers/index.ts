@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../../core/document-errors.js';
 import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Per-agent transcript parsers: the on-disk transcript is the source of truth
@@ -215,7 +216,7 @@ export function parserContinuation(input: ParserInput): {
       const prior=pending.get(key);
       if(prior){
         if(JSON.stringify([prior.toolName,prior.input])!==JSON.stringify([call.toolName,call.input])){
-          if(!input.state)throw new Error('view_continuation_absent');
+          if(!input.state)throw new DocumentFailure('view_continuation_absent');
           (input.state.findings??=[]).push({kind:'key_reuse',recordId:prior.toolCallId,offset:call.offset});
         }
         return pending;

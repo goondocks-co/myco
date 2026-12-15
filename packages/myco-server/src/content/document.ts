@@ -9,7 +9,7 @@ export const TOOL_EVIDENCE_VERSION = 1;
  * a turn key or `''` for the session, at most `DOCUMENT_PAGE_BYTES` encoded, and never spans chunks. A body chunk
  * holds one body, uncompressed, for a record that would not fit an empty page.
  */
-import { DocumentRecordKindUnknownError } from '../core/document-errors.js';
+import { DocumentFailure, DocumentRecordKindUnknownError } from '../core/document-errors.js';
 import { vocabulary, type UnknownWord } from '@goondocks/myco-shared/member-protocol';
 import { utf8, utf8Preview } from '../hash.js';
 import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
@@ -91,7 +91,7 @@ export function fitRecord(record: DocRecord, place: (body: ExtractedBody) => Bod
     const field = BODY_FIELDS[fitted.k]
       .filter((name) => typeof fitted[name] === 'string' && fitted.bodies?.[name] === undefined)
       .sort((a, b) => utf8(String(fitted[b])).byteLength - utf8(String(fitted[a])).byteLength)[0];
-    if (field === undefined) throw new Error('document_record_too_large');
+    if (field === undefined) throw new DocumentFailure('document_record_too_large');
     const text = String(fitted[field]);
     fitted = {
       ...fitted,
@@ -146,10 +146,10 @@ function isDocRecord(value: Record<string, unknown>, kind: RecordKind): value is
 }
 
 function decodeRecord(value: Record<string, unknown>, format: typeof DOCUMENT_FORMAT, page: Page<StoredRecord>): StoredRecord {
-  if (typeof value.k !== 'string') throw new Error('document_record_invalid');
+  if (typeof value.k !== 'string') throw new DocumentFailure('document_record_invalid');
   const k = recordKinds[format].decode(value.k);
   if (typeof k !== 'string') return { ...k, owner: page.owner, page: page.page, position: page.records.length };
-  if (!isDocRecord(value, k)) throw new Error('document_record_invalid');
+  if (!isDocRecord(value, k)) throw new DocumentFailure('document_record_invalid');
   return value;
 }
 
@@ -184,29 +184,29 @@ export async function decodePageChunk(body: ReadableStream<Uint8Array>, read: 'a
   for (const line of text.split('\n')) {
     if (line === '') continue;
     const value: unknown = JSON.parse(line);
-    if (!object(value)) throw new Error('document_record_invalid');
+    if (!object(value)) throw new DocumentFailure('document_record_invalid');
     if (value.k === 'chunk') {
-      if (format !== undefined || value.format !== DOCUMENT_FORMAT) throw new Error('document_format_unknown');
+      if (format !== undefined || value.format !== DOCUMENT_FORMAT) throw new DocumentFailure('document_format_unknown');
       format = value.format;
-    } else if (format === undefined) throw new Error('document_format_unknown');
+    } else if (format === undefined) throw new DocumentFailure('document_format_unknown');
     else if (value.k === 'page') {
-      if (typeof value.owner !== 'string' || typeof value.page !== 'number') throw new Error('document_page_invalid');
+      if (typeof value.owner !== 'string' || typeof value.page !== 'number') throw new DocumentFailure('document_page_invalid');
       open = { owner: value.owner, page: value.page, records: [] };
       if (read === 'all') chunk.pages.push(open);
     } else if (value.k === 'state') {
-      if (typeof value.t !== 'string' || !object(value.c)) throw new Error('document_state_invalid');
+      if (typeof value.t !== 'string' || !object(value.c)) throw new DocumentFailure('document_state_invalid');
       chunk.states.set(value.t, value.c);
     } else if (value.k === 'owners') {
-      if (!Array.isArray(value.owners) || !value.owners.every(ownerEntry)) throw new Error('document_owners_invalid');
+      if (!Array.isArray(value.owners) || !value.owners.every(ownerEntry)) throw new DocumentFailure('document_owners_invalid');
       chunk.owners = value.owners;
     } else if (value.k === 'plans') {
-      if (!Array.isArray(value.keys) || !value.keys.every(key => typeof key === 'string')) throw new Error('document_plans_invalid');
+      if (!Array.isArray(value.keys) || !value.keys.every(key => typeof key === 'string')) throw new DocumentFailure('document_plans_invalid');
       chunk.plans = value.keys;
     } else {
-      if (open === null) throw new Error('document_record_without_page');
+      if (open === null) throw new DocumentFailure('document_record_without_page');
       if (read === 'all') open.records.push(decodeRecord(value, format, open));
     }
   }
-  if (format === undefined) throw new Error('document_format_unknown');
+  if (format === undefined) throw new DocumentFailure('document_format_unknown');
   return chunk;
 }

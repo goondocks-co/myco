@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { DocumentFailure } from '@myco-server-worker/core/document-errors.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -187,7 +188,7 @@ test('repeating transcript store failures retain the frontier backoff after thei
     const now = Date.now(), blobs = memoryBlobStore();
     const env = await captureDocumentTranscript(db, blobs, 'session', tx, codex, now, 0, 'codex');
     const key = await sha256HexOf(new TextEncoder().encode(codex)), get = blobs.get.bind(blobs);
-    blobs.get = async physical => { if (physical.includes(key)) throw new Error('content_archive_missing'); return get(physical); };
+    blobs.get = async physical => { if (physical.includes(key)) throw new DocumentFailure('content_archive_missing'); return get(physical); };
     let at = now;
     for (const expected of [PUBLISH_BACKOFF_MIN_MS, PUBLISH_BACKOFF_MAX_MS, PUBLISH_BACKOFF_MAX_MS]) {
       await publishDocuments(env, at, limits());

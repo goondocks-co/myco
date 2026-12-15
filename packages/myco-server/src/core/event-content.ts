@@ -1,3 +1,4 @@
+import { DocumentFailure } from './document-errors.js';
 import { SHA256 } from '@stablelib/sha256';
 import type { RelationalStore, ContentStore } from './adapters.js';
 import type { Bound } from '../db/index.js';
@@ -171,11 +172,11 @@ export async function eventContent(env: Pick<ContentStore,'db'|'blobs'>, project
   if(row===null)return null;
   if(row.payload_format==='inline')return row.payload;
   if(row.payload_format==='blob'){
-    if(row.body_key===null||row.body_size===null)throw new Error('event_content_reference_invalid');
+    if(row.body_key===null||row.body_size===null)throw new DocumentFailure('event_content_reference_invalid');
     return readVerifiedContentText(env,blobObjectKey(projectId,row.body_key,row.body_generation),row.body_size,row.body_key);
   }
-  if(row.payload_format!=='archived')throw new Error('event_content_format_unsupported');
-  if(row.bundle_id===null||row.bundle_entry===null)throw new Error('event_content_reference_invalid');
+  if(row.payload_format!=='archived')throw new DocumentFailure('event_content_format_unsupported');
+  if(row.bundle_id===null||row.bundle_entry===null)throw new DocumentFailure('event_content_reference_invalid');
   return readBundleEntry(env,{projectId,bundleId:row.bundle_id,entry:row.bundle_entry,kind:'event',resourceId:eventId,
     eventId,envelopeHash:row.envelope_hash,tokenId:row.token_id});
 }

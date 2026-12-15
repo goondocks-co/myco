@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../core/document-errors.js';
 import { storedCardFields } from '@goondocks/myco-shared/turn-card';
 import { jsonPages } from '../db/json-pages.js';
 import { cardHeadlineStatement, cardsMissingHeadlines } from '../db/learning/cards.js';
@@ -69,7 +70,7 @@ export async function catchUpSummaries(env: Pick<ServerEnv, 'db' | 'blobs'>, lim
           const transcript = record.src[0];
           if (!harnesses.has(transcript)) {
             const source = await rollupTranscriptAgent(db, doc.project_id, transcript);
-            if (source === null) throw new Error('document_transcript_missing');
+            if (source === null) throw new DocumentFailure('document_transcript_missing');
             harnesses.set(transcript, source.agent);
           }
           harness = harnesses.get(transcript)!;
@@ -78,7 +79,7 @@ export async function catchUpSummaries(env: Pick<ServerEnv, 'db' | 'blobs'>, lim
         if (ref !== undefined && needsToolInput(record, harness)) {
           if (read >= chunks || limits.clock() >= limits.deadline || reserveReached(db, PASS_CLOSING_STATEMENTS, PASS_CLOSING_BLOB_CALLS)) { paused = true; break; }
           const body = await rollupBodyChunk(db, key, ref.chunk);
-          if (body === null || body.blob_key !== ref.digest || body.bytes !== ref.bytes) throw new Error('document_body_reference');
+          if (body === null || body.blob_key !== ref.digest || body.bytes !== ref.bytes) throw new DocumentFailure('document_body_reference');
           read += 1;
           record = { ...record, input: await readBodyChunk(env, body) };
         }

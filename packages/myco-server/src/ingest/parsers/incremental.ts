@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../../core/document-errors.js';
 import { unfinishedCalls, recordId, legacyRecordId, replyChunks, responseBound, REPLY_SEPARATOR,
   type DerivedEvent, type TranscriptParser, type ParserState, type ReplyPart } from './index.js';
 import { LEGACY_RECORD_ID_SCHEME, isReplySource, RecordSourceInvalid } from '@goondocks/myco-shared/record-identity';
@@ -54,7 +55,7 @@ export function withParserContinuation(parser: TranscriptParser): TranscriptPars
         const bytes = textBytes(part.text);
         if (state.reply !== undefined && (state.reply.chars + REPLY_SEPARATOR.length + part.text.length > bound.chars
           || state.reply.bytes + textBytes(REPLY_SEPARATOR) + bytes > bound.bytes)) await flushReply();
-        if (input.view && bytes > bound.bytes) throw new Error("view_record_too_large");
+        if (input.view && bytes > bound.bytes) throw new DocumentFailure('view_record_too_large');
         const kept = part.text.length > bound.chars || bytes > bound.bytes ? replyChunks([part], bound)[0] : part;
         if (kept === undefined) return;
         if (state.reply === undefined) state.reply = { parts: [], promptId, chars: 0, bytes: 0 };

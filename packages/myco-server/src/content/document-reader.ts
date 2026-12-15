@@ -3,6 +3,7 @@
  * Each object is read through its registered key, and a chunk the catalog names but the store lacks is corruption,
  * never an empty result.
  */
+import { DocumentFailure } from '../core/document-errors.js';
 import type { ContentStore, RelationalStore } from '../core/adapters.js';
 import { generationDirectory, liveDocumentGeneration, livePageChunk } from '../db/documents/live-document.js';
 import { decodePageChunk, knownPage, requireKnownChunk, type DecodedChunk, type DocRecord, type Page, type StoredRecord, type UnknownRecord } from './document.js';
@@ -31,9 +32,9 @@ export async function readDirectory(db: RelationalStore, projectId: string, sess
   return directoryOf(generation, chunks, pages);
 }
 
-/** A chunk's object is not in the store. The message is the code a publication records as its failure. */
-export class DocumentObjectMissing extends Error {
-  readonly code = 'document_object_missing';
+/** A chunk's object is not in the store. */
+export class DocumentObjectMissing extends DocumentFailure {
+  declare readonly code: 'document_object_missing';
   constructor() { super('document_object_missing'); }
 }
 
@@ -46,7 +47,7 @@ async function opened(env: Pick<ContentStore, 'blobs'>, row: ChunkRow) {
 
 /** A page chunk's pages and continuation. */
 export async function readStoredChunk(env: Pick<ContentStore, 'blobs'>, row: ChunkRow, read: 'all' | 'metadata' = 'all'): Promise<DecodedChunk<StoredRecord>> {
-  if (row.kind !== 'page' && row.metadata !== 1) throw new Error('document_chunk_kind');
+  if (row.kind !== 'page' && row.metadata !== 1) throw new DocumentFailure('document_chunk_kind');
   return decodePageChunk((await opened(env, row)).body, row.metadata === 1 ? 'metadata' : read);
 }
 
@@ -69,7 +70,7 @@ export function readablePage(page: Page<StoredRecord>): Page & { skippedRecords?
 
 /** A body chunk's complete text. */
 export async function readBodyChunk(env: Pick<ContentStore, 'blobs'>, row: ChunkRow): Promise<string> {
-  if (row.kind !== 'body') throw new Error('document_chunk_kind');
+  if (row.kind !== 'body') throw new DocumentFailure('document_chunk_kind');
   return new Response((await opened(env, row)).body).text();
 }
 
@@ -78,6 +79,6 @@ export async function readPage(env: ContentStore, projectId: string, sessionId: 
   const row = await livePageChunk(env.db, projectId, sessionId, { owner, page });
   if (row === null) return null;
   const held = (await readStoredChunk(env, row)).pages.find((p) => p.owner === owner && p.page === page);
-  if (held === undefined) throw new Error('document_page_missing');
+  if (held === undefined) throw new DocumentFailure('document_page_missing');
   return readablePage(held).records;
 }

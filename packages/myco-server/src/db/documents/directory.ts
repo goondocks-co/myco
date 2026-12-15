@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../../core/document-errors.js';
 import { PublicationOwnership } from './ownership.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ChunkRow, PageRow } from '../../content/document-reader.js';
@@ -45,7 +46,7 @@ export class PublicationDirectory {
     this.admit(1);
     const [rows] = await readSet(this.db, chunk.bind(this.project, this.session, this.generation, number));
     const row = rows[0];
-    if (!row) throw new Error('document_chunk_missing');
+    if (!row) throw new DocumentFailure('document_chunk_missing');
     this.chunks.set(number, row);
     return row;
   }

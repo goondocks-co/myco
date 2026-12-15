@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../core/document-errors.js';
 import type { CaptureMask, ContentStore } from '../core/adapters.js';
 import { maskFields } from '../core/capture-mask.js';
 import { KINDS, type Payload } from './kinds.js';
@@ -14,7 +15,7 @@ export const DOCUMENT_TEXT_FIELDS: Readonly<Record<string, Readonly<Record<strin
 /** Registered document text is decoded only from its verified immutable generation. */
 export async function documentText(env: ContentStore, projectId: string, key: string, registration?: ContentRegistration): Promise<string> {
   const blob = registration ?? await contentRegistration(env.db, projectId, key);
-  if (blob === null) throw new Error('document_event_body_missing');
+  if (blob === null) throw new DocumentFailure('document_event_body_missing');
   return readVerifiedContentText(env, blobObjectKey(projectId, key, blob.generation), blob.size, key);
 }
 
