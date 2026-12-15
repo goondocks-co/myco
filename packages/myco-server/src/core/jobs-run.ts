@@ -45,7 +45,7 @@ import { storedSettings } from './settings.js';
 import { releaseRun } from './release.js';
 import { reconcileSearchIndex } from './search-index.js';
 import { searchBlobsDue } from '../db/search/blob-index.js';
-import { jobDispatchesAt, RAW_RETENTION_JOB, SCHEDULE_JOB, SESSION_PACK_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
+import { jobDispatchesAt, RAW_RETENTION_JOB, SCHEDULE_JOB, SESSION_PACK_JOB, STORAGE_DAY_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
 import { runEmbeddingJob } from './embedding/jobs.js';
 import { reclaimFinishedAuthorities } from '../db/identity/authority-retention.js';
 import { retireSessionPacks } from './session-pack.js';
@@ -61,6 +61,7 @@ import { attemptAdvancing, recoveryScheduleOf, stopDisabledRecovery } from './re
 import { PRUNE_FILE_BUDGET, stagingPrunePolicy } from './staging-retention.js';
 import { backfillTitles, titleReadySessions } from './titling.js';
 import { reconcileReleaseProvenance } from './release-provenance.js';
+import { recordStorageDay } from './storage-report.js';
 import { MAINTENANCE_JOB, runMaintenance, type MaintenanceCheck } from './store-maintenance.js';
 import { CAPABILITY_HOLDS } from '@goondocks/myco-shared/run-holds';
 import { PROMPT_ANSWER_RETENTION_DAYS, prunePromptAnswers } from './recall.js';
@@ -342,4 +343,5 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   // #1151 — worker mode
   'worker-lease-sweep': (env, now) => expireLeases(env, now),
   'release-provenance-reconcile': reconcileReleaseProvenance,
+  [STORAGE_DAY_JOB]: recordStorageDay,
 };

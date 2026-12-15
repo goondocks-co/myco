@@ -11,6 +11,7 @@ import { GITHUB_APP_TABLES } from './github-app/table-declarations.js';
 import { IDENTITY_TABLES } from './identity/table-declarations.js';
 import { INSIGHTS_TABLES } from './insights/table-declarations.js';
 import { LEARNING_TABLES } from './learning/table-declarations.js';
+import { MAINTENANCE_TABLES } from './maintenance/table-declarations.js';
 import { META_TABLES } from './meta/table-declarations.js';
 import { PLANS_TABLES } from './plans/table-declarations.js';
 import { PROJECTIONS_TABLES } from './projections/table-declarations.js';
@@ -41,6 +42,7 @@ export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...IDENTITY_TABLES,
   ...INSIGHTS_TABLES,
   ...LEARNING_TABLES,
+  ...MAINTENANCE_TABLES,
   ...META_TABLES,
   ...PLANS_TABLES,
   ...PROJECTIONS_TABLES,

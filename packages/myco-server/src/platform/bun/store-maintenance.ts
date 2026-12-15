@@ -10,6 +10,8 @@
  * so it holds the check exclusive for as long as the thread works.
  */
 import type { Database } from 'bun:sqlite';
+import { statfs } from 'node:fs/promises';
+import path from 'node:path';
 import type { MaintenanceCheck, PortResult, StoreMaintenancePort, StoreMeasurement } from '../../core/store-maintenance.js';
 import { MAX_FINDINGS } from '../../db/maintenance/findings.js';
 
@@ -91,15 +93,26 @@ function sizeMeasurements(sqlite: Database): StoreMeasurement[] {
   ];
 }
 
+/** The size the file can reach: what it holds and the room left on its disk. A database in memory is on none. */
+async function diskLimit(file: string, size: number): Promise<StoreMeasurement> {
+  if (file === '' || file === ':memory:') return { name: 'size_limit', state: 'unavailable', reason: 'the database is not on a disk' };
+  try {
+    const disk = await statfs(path.dirname(path.resolve(file)));
+    return { name: 'size_limit', state: 'measured', value: size + disk.bavail * disk.bsize, unit: 'bytes' };
+  } catch {
+    return { name: 'size_limit', state: 'unavailable', reason: 'the disk the database is on could not be read' };
+  }
+}
+
 export function sqliteStoreMaintenance(sqlite: Database): StoreMaintenancePort {
-  const path = sqlite.filename;
+  const file = sqlite.filename;
   const run = async (check: MaintenanceCheck): Promise<PortResult> => {
     if (check === 'optimize') {
       sqlite.exec(`PRAGMA analysis_limit = ${ANALYSIS_LIMIT}`);
       sqlite.exec('PRAGMA optimize');
       return { findings: [], measurements: sizeMeasurements(sqlite) };
     }
-    const report = await checkIntegrityOffThread(path);
+    const report = await checkIntegrityOffThread(file);
     const findings = report.truncated ? [...report.findings, `more problems were found than the ${MAX_FINDINGS} of each kind kept`] : report.findings;
     return { findings, measurements: sizeMeasurements(sqlite) };
   };
@@ -109,6 +122,12 @@ export function sqliteStoreMaintenance(sqlite: Database): StoreMaintenancePort {
       integrity: { supported: true, label: 'Checks every table, index and page, and every link between records' },
     },
     exclusivity: { kind: 'serving-owner', holder: crypto.randomUUID() },
+    limitedBy: 'disk',
+    measure: async () => {
+      const held = sizeMeasurements(sqlite);
+      const size = held.find(({ name }) => name === 'size');
+      return size?.state === 'measured' ? [...held, await diskLimit(file, size.value)] : held;
+    },
     run,
   };
 }

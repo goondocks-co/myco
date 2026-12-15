@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_MEMBERSHIP_UPGRADE } from './db/schema-vNEXT-membership-upgrade.js';
-export const SERVER_SCHEMA_VERSION = NEXT_MEMBERSHIP_UPGRADE;
+import { NEXT_STORE_SIZE_DAYS } from './db/schema-vNEXT-store-size-days.js';
+export const SERVER_SCHEMA_VERSION = NEXT_STORE_SIZE_DAYS;
 /** How long a member token lives before it must be refreshed. */
 export { MEMBER_TOKEN_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** How long an unrefreshed credential lineage stays renewable. */

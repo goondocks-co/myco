@@ -17,6 +17,7 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - runs held longer than `CAPABILITY_HOLD_MS` for a capability no worker reports;
  * - runs are queued for a worker and no worker has been heard from lately;
  * - an access key expires within `ACCESS_KEY_NOTICE_MS`;
+ * - the database would reach its limit within `STORAGE_NOTICE_DAYS` at the rate it grows, or has reached it;
  * - the schema the store holds is not the one this server expects.
  * - session reads were refused for inconsistent saved sources within the outcome window.
  * - quick jobs are held: the chosen bundled provider is not one Myco offers, or its key cannot answer.
@@ -55,6 +56,7 @@ import { EXTRACTION_TASK } from './task-catalogue.js';
 import { provisionedHarnessAttention, type HarnessAttentionFact } from './harness-health.js';
 import { stuckRunBodies, type StuckRunBody } from '../db/runs/body-failures.js';
 import { failuresRetrying, repositoryFailuresRetrying } from './outcome-retry.js';
+import { readStorage, storageNotice } from './storage-report.js';
 import { quickJobsHold } from './completion/configured-provider.js';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 
@@ -83,6 +85,7 @@ export type AttentionItem =
   | ({ kind: 'repository_preparation_failed'; tone: 'warn'; retrying: boolean } & RepositoryFailureStreak)
   | { kind: 'repository_missing'; tone: 'warn'; projectId: string; codeMap?: boolean }
   | { kind: 'backup_overdue'; tone: 'warn'; lastBackupAt: number | null; intervalHours: number }
+  | { kind: 'storage_filling'; tone: 'warn' | 'bad'; sizeBytes: number; limitBytes: number; reachedAt: number; reached: boolean }
   | { kind: 'outcome_failed'; tone: 'bad'; projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; retrying: boolean; interruptionMachine?: string | null; interruptionCode?: string }
   | { kind: 'runs_without_audit'; tone: 'warn'; projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string }
   | { kind: 'search_index_behind'; tone: 'warn'; pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null }
@@ -162,6 +165,13 @@ const RULES: readonly Rule[] = [
       const lastBackupAt = await lastBackup(env);
       const overdue = lastBackupAt === null || now - lastBackupAt > 2 * intervalHours * HOUR_MS;
       return overdue ? [{ kind: 'backup_overdue', tone: 'warn', lastBackupAt, intervalHours }] : [];
+    },
+  },
+  {
+    kind: 'storage_filling',
+    read: async (env, now) => {
+      const notice = storageNotice(await readStorage(env, now), now);
+      return notice === null ? [] : [{ kind: 'storage_filling', tone: notice.reached ? 'bad' : 'warn', ...notice }];
     },
   },
   {

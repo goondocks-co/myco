@@ -11,6 +11,7 @@ import type { RelationalStore, ServerEnv } from '../../core/adapters.js';
 import { credentialLive } from '../liveness.js';
 import { applyFleetSignInAvailability } from '../runs/fleet.js';
 import { readWorkerFleet } from '../../core/worker-contacts.js';
+import { statedStoragePlan } from '../../core/storage-report.js';
 import { harnessKeyState } from '../../core/secrets.js';
 import type { MachineScope } from '../../read/scope.js';
 import { visibleProjectSql } from '../storage/visible-projects.js';
@@ -29,6 +30,8 @@ export interface SetupObservations {
   liveCapture: boolean;
   runnersReady: number | null;
   workProduced: boolean;
+  /** Whether the hosted plan is stated; null where no plan limits the database, and for a member. */
+  storagePlanStated: boolean | null;
 
   queuedWithoutRunner: boolean;
 }
@@ -51,6 +54,7 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, now
     repositoriesConnected,
     machines: { signedIn: row.signed_in }, projects: scope.all ? row.projects : Number(row.live_capture === 1), liveCapture: row.live_capture === 1,
     runnersReady, workProduced: produced?.produced === 1,
+    storagePlanStated: scope.all && env.storeMaintenance?.limitedBy === 'plan' ? await statedStoragePlan(env) !== null : null,
 
     queuedWithoutRunner: row.queued === 1 && row.enabled_runner === 0,
   };

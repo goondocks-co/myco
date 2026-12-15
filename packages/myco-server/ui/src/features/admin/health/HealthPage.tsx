@@ -5,10 +5,11 @@ import { useHeldRead, type HeldRead } from '../../../hooks/use-held-read';
 import { useWorkNow } from '../../../hooks/use-live';
 import { useNeedsYou } from '../../../hooks/use-needs-you';
 import { useProjects } from '../../../hooks/use-projects';
+import { useStorage } from '../../../hooks/use-storage';
 import { useStatus } from '../../../hooks/use-status';
 import { useNow } from '../../../hooks/use-today';
 import { cn } from '../../../lib/cn';
-import { BACKUPS_ADDRESS, HEALTH_ANCHORS, MEASURES_PATH, UPKEEP_ADDRESS, WORK_SUFFIX } from '../../../routes/nav';
+import { BACKUPS_ADDRESS, HEALTH_ANCHORS, MEASURES_PATH, STORAGE_ADDRESS, UPKEEP_ADDRESS, WORK_SUFFIX } from '../../../routes/nav';
 import { NeedsYouPanel } from '../../today/NeedsYou';
 import { needsItems } from '../../today/server-items';
 import { AdminPage, useAnchorScroll } from '../AdminFrame';
@@ -31,16 +32,18 @@ export function HealthPage() {
   const attentionQuery = useAttention({ enabled: true });
   const workQuery = useWorkNow(null);
   const payersQuery = useAgentPayers();
+  const storageQuery = useStorage();
   const attention = useHeldRead(attentionQuery);
   const work = useHeldRead(workQuery);
   const payers = useHeldRead(payersQuery);
+  const storage = useHeldRead(storageQuery);
   const read = <T,>(held: HeldRead<T>) => ({ data: held.data, failed: held.error !== null, pending: held.pending });
   const facts: HealthFacts = {
-    now, projectName, status: read(status), attention: read(attention), work: read(work), payers: read(payers),
+    now, projectName, status: read(status), attention: read(attention), work: read(work), payers: read(payers), storage: read(storage),
     server: needsItems((attention.data?.items ?? []), needsYou.server.items).server, unchecked: needsYou.server.unchecked, checking: needsYou.server.checking,
   };
   useAnchorScroll(!status.pending && !needsYou.pending);
-  const retry = () => { void statusQuery.refetch(); void attentionQuery.refetch(); void workQuery.refetch(); void payersQuery.refetch(); needsYou.onRetry(); };
+  const retry = () => { void statusQuery.refetch(); void attentionQuery.refetch(); void workQuery.refetch(); void payersQuery.refetch(); void storageQuery.refetch(); needsYou.onRetry(); };
 
   return (
     <AdminPage
@@ -66,7 +69,7 @@ export function HealthPage() {
           <a className={cn(buttonVariants({ size: 'sm' }), 'shrink-0')} href="/api/diagnostics" download data-testid="download-diagnostics">Download diagnostics</a>
         </Card>
         <p className="t-small text-muted" data-health-moved="">
-          Backups and upkeep are in Settings › Advanced: <Link to={BACKUPS_ADDRESS}>Backups</Link>, <Link to={UPKEEP_ADDRESS}>Upkeep</Link>. How much Myco is used is on <Link to={MEASURES_PATH}>Is Myco helping?</Link>
+          Backups and upkeep are in Settings › Advanced: <Link to={BACKUPS_ADDRESS}>Backups</Link>, <Link to={UPKEEP_ADDRESS}>Upkeep</Link>. How full the database is, and what holds the space, is on <Link to={STORAGE_ADDRESS}>Storage</Link>. How much Myco is used is on <Link to={MEASURES_PATH}>Is Myco helping?</Link>
         </p>
       </div>
     </AdminPage>

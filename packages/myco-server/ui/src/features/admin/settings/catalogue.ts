@@ -1,4 +1,6 @@
 import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words';
+import { STORAGE_PLAN_LIMITS } from '@goondocks/myco-shared/storage-terms';
+import { storagePlan } from '@goondocks/myco-shared/vocabulary';
 import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
 
 /**
@@ -105,6 +107,16 @@ const PROFILE_GROUPS: readonly LeafGroup[] = CONFIGURABLE_PROFILE_HARNESSES.map(
 });
 
 export const LEAF_GROUPS: readonly LeafGroup[] = [
+  {
+    id: 'plan',
+    section: 'storage',
+    label: 'Which plan is this server on?',
+    note: 'The plan sets how large the database may grow. Cloudflare does not tell this server which one your account is on.',
+    leaves: [
+      { leaf: 'storage.plan', label: 'Cloudflare plan', kind: 'select', resettable: true, options: storagePlan.values,
+        optionLabels: Object.fromEntries(storagePlan.values.map((plan) => [plan, STORAGE_PLAN_LIMITS[plan].label])) },
+    ],
+  },
   {
     id: 'scheduling',
     section: 'work',

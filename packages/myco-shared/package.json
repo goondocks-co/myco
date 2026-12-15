@@ -149,6 +149,8 @@
       "import": "./dist/member-protocol.js",
       "types": "./dist/member-protocol.d.ts"
     },
+    "./storage-terms": { "import": "./dist/storage-terms.js", "types": "./dist/storage-terms.d.ts" },
+    "./storage-contract": { "import": "./dist/storage-contract.js", "types": "./dist/storage-contract.d.ts" },
     "./vocabulary": { "import": "./dist/vocabulary.js", "types": "./dist/vocabulary.d.ts" },
     "./run-control": {
       "import": "./dist/run-control.js",

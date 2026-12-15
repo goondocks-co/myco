@@ -108,6 +108,7 @@ export type AttentionItem =
   | { kind: 'repository_preparation_failed'; tone: 'warn'; projectId: string; runId: string; failure: RepositoryFailure; failures: number; retryAt: number; latestAt: number; task: string; backoff: boolean; retrying: boolean }
   | { kind: 'repository_missing'; tone: 'warn'; projectId: string; codeMap?: boolean }
   | { kind: 'backup_overdue'; tone: 'warn'; lastBackupAt: number | null; intervalHours: number }
+  | { kind: 'storage_filling'; tone: 'warn' | 'bad'; sizeBytes: number; limitBytes: number; reachedAt: number; reached: boolean }
   | { kind: 'outcome_failed'; tone: 'bad'; projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; retrying: boolean; interruptionMachine?: string | null; interruptionCode?: string }
   | { kind: 'runs_without_audit'; tone: 'warn'; projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string }
   | { kind: 'search_index_behind'; tone: 'warn'; pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null }
@@ -256,7 +257,7 @@ export interface TodaySporePage {
   readonly hasMore: boolean;
 }
 
-export type SetupStepId = 'owner' | 'sign-in' | 'machine' | 'project' | 'repository-access' | 'capture' | 'runner' | 'work' | 'project-capture';
+export type SetupStepId = 'owner' | 'sign-in' | 'machine' | 'project' | 'repository-access' | 'capture' | 'runner' | 'work' | 'storage-plan' | 'project-capture';
 export interface SetupStep { id: SetupStepId; done: boolean }
 
 /** Get started: complete once and for good, or the viewer's steps in order; a member's runner counts are redacted. */

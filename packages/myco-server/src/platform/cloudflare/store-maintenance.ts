@@ -27,7 +27,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { MAINTENANCE_PROGRESS_STATEMENTS } from '../../core/store-maintenance.js';
 import type { MaintenanceCheck, MaintenanceProgress, PortResult, StoreMaintenancePort, StoreMeasurement } from '../../core/store-maintenance.js';
 import type { BoundedFindings } from '../../db/maintenance/findings.js';
-import { optimizeStore, TABLE_DISCOVERY_STATEMENTS, walkStoreIntegrity } from '../../db/maintenance/store-checks.js';
+import { optimizeStore, storeSize, TABLE_DISCOVERY_STATEMENTS, walkStoreIntegrity } from '../../db/maintenance/store-checks.js';
 
 /** D1's maximum SQL query duration. */
 export const D1_QUERY_LIMIT_MS = 30_000;
@@ -64,6 +64,8 @@ export function d1StoreMaintenance(db: RelationalStore): StoreMaintenancePort {
       integrity: { supported: true, label: 'A quick check of every table and index, and of every link between records' },
     },
     exclusivity: { kind: 'platform-limit', statementLimitMs: D1_QUERY_LIMIT_MS, statements: D1_INITIAL_STATEMENTS },
+    limitedBy: 'plan',
+    measure: async () => measurements(await storeSize(db)),
     run,
   };
 }

@@ -10,6 +10,7 @@ import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
  */
 import { importNoteWords, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
 import { dashboardMe } from '../helpers/dashboard-permissions';
+import { hostedStorage } from '../helpers/storage-answer';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -78,6 +79,7 @@ const routes = (over: Record<string, Route> = {}): Record<string, Route> => ({
   '/api/recovery/exports': () => Response.json({ supported: false, reason: 'this Deployment runs no hosted recovery producer', schedule: { unreadable: 'not read' } }),
   '/api/work': () => Response.json({ window: { since: 0, until: 0 }, state: 'ready', summary: [], timeline: [], hasMore: false, cursor: null, maps: [], upkeep: { task: 'embedding-reconcile', lastSuccessAt: NOW - 3_600_000, failedInWindow: 2, unrecovered: null } }),
   '/api/maintenance': () => Response.json({ checks: [] }),
+  '/api/storage': () => Response.json(hostedStorage(NOW)),
   '/api/work/now': () => Response.json({ observedAt: NOW, scope: 'deployment', unavailable: [], marks: { runs: 'r', sessions: 's', knowledge: 'k', recovery: 'b', fleet: 'f' }, projects: { read: 1, total: 1, hasMore: false, cursor: null }, runningTotal: 1, runningHasMore: false,
     running: [{ runId: 'run_4f1c9a2e7b', projectId: MYCO, task: 'extract-curate', what: 'Learn from sessions', machine: 'homelab-mini', runnerId: null, heardAt: null, harness: 'codex', model: null, startedAt: NOW - 60_000, step: { words: 'Read session cards', at: NOW - 5_000 } }],
     waiting: [{ key: 'budget', projectId: null, what: 'Automatic work', count: null, why: 'Paused until the rolling 24-hour budget has room: $1.00 of $1.00 spent.', since: null, nextAt: null }],
@@ -139,7 +141,7 @@ const linesOf = (over: Partial<StatusResponse> = {}, facts: Partial<HealthFacts>
   now: NOW, projectName: (id) => (id === MYCO ? 'Myco' : null), server: [], unchecked: [], checking: [],
   status: { data: { ...STATUS, ...over } as unknown as StatusResponse, ...READ },
   attention: { data: { items: [], unavailable: [] }, ...READ },
-  work: { data: WORK, ...READ }, payers: { data: PAYERS, ...READ }, ...facts,
+  work: { data: WORK, ...READ }, payers: { data: PAYERS, ...READ }, storage: { data: hostedStorage(NOW), ...READ }, ...facts,
 });
 const stateOf = (lines: readonly WellLine[]): Record<string, LineState> => Object.fromEntries(lines.map((line) => [line.key, line.state]));
 const verdictFor = async (): Promise<HTMLElement> => {
@@ -158,7 +160,7 @@ describe('Health', () => {
     expect((await screen.findByTestId('download-diagnostics')).getAttribute('href')).toBe('/api/diagnostics');
     const moved = page.querySelector('[data-health-moved]')!;
     expect([...moved.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['Backups', BACKUPS], ['Upkeep', UPKEEP], ['Is Myco helping?', '/measures'],
+      ['Backups', BACKUPS], ['Upkeep', UPKEEP], ['Storage', '/settings/storage'], ['Is Myco helping?', '/measures'],
     ]);
     expect(page.textContent).not.toContain('Installed agents');
     expect(page.textContent).not.toContain('What each project last sent');
@@ -177,7 +179,7 @@ describe('Health', () => {
     expect(line('learning')).toContain('Running now: learning. 1,297 older sessions are kept as a record and were not learned.');
     expect(line('runners')).toBe('Somewhere to runhomelab-mini can work and is working. studio is offline, last seen yesterday.1 of 2 can work');
     expect(line('budget')).toContain('$2.00 counts against it now');
-    expect(line('database')).toBe('Database and storageAnswering, at the version this server expects (57). Its storage is set up; stored files are not read back here.Yes');
+    expect(line('database')).toBe('Database and storageAnswering, at the version this server expects (57). Its storage is set up; stored files are not read back here. It holds 420 MB; its limit is not known.Yes');
     expect(well.textContent).not.toContain('MYCO_BLOBS');
   });
 

@@ -160,6 +160,16 @@ async function expectPeopleSection(page: Page): Promise<void> {
 }
 
 /** Repositories: the GitHub App with its setup checklist open while a step remains, then every project's repository. */
+async function expectStorage(page: Page): Promise<void> {
+  await expectSection(page, 'Storage', 'How full is the database?');
+  const now = page.locator('section#storage-now');
+  await expect(now).toContainText(/Size now[\d.]+ (KB|MB)/);
+  // The fixture's own disk limits it: no plan to choose, and no daily row limit.
+  await expect(page.getByRole('heading', { name: 'Which plan is this server on?' })).toHaveCount(0);
+  await expect(page.locator('section#daily-rows')).toHaveCount(0);
+  await expect(page.locator('section#storage-space [data-storage-space]')).toBeVisible();
+}
+
 async function expectRepositories(page: Page): Promise<void> {
   await expectSection(page, 'Repositories', 'What can Myco read?');
   await expect(page.getByRole('heading', { name: 'Projects and their repositories' })).toBeVisible();
@@ -261,6 +271,7 @@ const ADMIN_PAGES: ReadonlyArray<{ name: string; path: () => string; rendered: (
   { name: 'settings-connections', path: () => '/settings/connections', rendered: (page) => expectConnections(page) },
   { name: 'settings-people', path: () => '/settings/people', rendered: (page) => expectPeopleSection(page) },
   { name: 'settings-repositories', path: () => '/settings/repositories', rendered: (page) => expectRepositories(page) },
+  { name: 'settings-storage', path: () => '/settings/storage', rendered: (page) => expectStorage(page) },
   { name: 'settings-advanced', path: () => '/settings/capture#import', rendered: (page) => expectAdvanced(page) },
   { name: 'project-settings', path: () => `/p/${fixtureProject().projectId}/settings`, rendered: (page) => expectProjectSettings(page, fixtureProject().name) },
   { name: 'health', path: () => '/status/health', rendered: (page) => expectHealth(page) },

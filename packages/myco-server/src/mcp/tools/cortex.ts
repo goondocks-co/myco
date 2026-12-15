@@ -28,6 +28,9 @@ import { resolveSemanticSearch } from '../../core/search.js';
 import { settingsWriter } from '../../core/settings.js';
 import { ContextTimings } from '../../core/context-timing.js';
 import { snake } from '../shape.js';
+import { storageContract } from '@goondocks/myco-shared/storage-contract';
+import { readStorage } from '../../core/storage-report.js';
+import { toolOperation } from '../operation.js';
 import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 
 const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -93,6 +96,9 @@ export async function handleCortexProjectsActivity(_input: ToolInput, ctx: ToolC
     })),
   };
 }
+
+/** How full the database is, for an administrator: the answer Settings › Storage shows. */
+export const storageToolOperation = toolOperation(storageContract.options, storageContract.answer, {})(async () => ({ input: {} }), (_input, ctx) => readStorage(ctx.env, ctx.now));
 
 /** A valid preview call, named by every preview refusal. */
 export const PROMPT_PREVIEW_EXAMPLE = { op: 'prompt_preview', prompt: 'How do we retry a stalled delivery?' };

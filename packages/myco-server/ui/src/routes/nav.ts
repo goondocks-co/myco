@@ -116,6 +116,8 @@ export const UPKEEP_ADDRESS = `${ADVANCED_PATH}#upkeep`;
 export const BACKUP_SCHEDULE_ADDRESS = `${ADVANCED_PATH}#backup`;
 /** The store check schedule, under Settings › Advanced › Upkeep. */
 export const CHECK_SCHEDULE_ADDRESS = `${ADVANCED_PATH}#maintenance`;
+/** How full the database is, and the plan that limits it. */
+export const STORAGE_ADDRESS = SETTINGS_SECTIONS.find((section) => section.id === 'storage')!.to;
 const STORED_KEYS_ANCHOR = 'credentials';
 /** The stored keys, under Settings › Connections. */
 export const STORED_KEYS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'connections')!.to}#${STORED_KEYS_ANCHOR}`;

@@ -13,8 +13,8 @@ import { HELD_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
 import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@goondocks/myco-shared/repository';
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
-import { untilUnits } from '../../lib/format';
-import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
+import { formatStorageBytes, untilUnits } from '../../lib/format';
+import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import type { MachineHarnessHealth, AttentionItem, AttentionKind, CaptureRow, HeldState, OutcomeKind, TodaySession, TodaySpore, UncapturedReason, UncapturedRootItem, WorkRun } from './wire';
@@ -261,6 +261,12 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action: { label: 'Open backups', to: BACKUPS_ADDRESS },
         decline: { label: 'Change how often it runs', to: BACKUP_SCHEDULE_ADDRESS },
       };
+    case 'storage_filling':
+      return {
+        title: item.reached ? 'The database is at its size limit' : `The database reaches its size limit ${dayWords(item.reachedAt, now)} at this rate`,
+        detail: `It holds ${formatStorageBytes(item.sizeBytes)} of ${formatStorageBytes(item.limitBytes)}. ${item.reached ? 'New sessions may not be saved until it has room.' : 'Once it is full, new sessions can’t be saved.'}`,
+        action: { label: 'See what holds the space', to: STORAGE_ADDRESS },
+      };
     case 'outcome_failed':
       return {
         title: item.failures === 1 ? `${OUTCOME_NOUN[item.outcome]} failed` : `${count(item.failures, OUTCOME_UPDATE[item.outcome])} failed`,
@@ -431,6 +437,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   repository_missing: 'project repositories',
   repository_preparation_failed: 'repository preparation',
   backup_overdue: 'backups',
+  storage_filling: 'how full the database is',
   outcome_failed: 'Myco’s work',
   runs_without_audit: 'agents’ accounts of their work',
   search_index_behind: 'search',

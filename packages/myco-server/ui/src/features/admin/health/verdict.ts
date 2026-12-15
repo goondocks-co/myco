@@ -14,6 +14,8 @@ import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
+import type { StorageAnswer } from '@goondocks/myco-shared/storage-contract';
+import { storageSentence } from '../settings/storage-words';
 import { budgetCountWords } from '../settings/MycosWork';
 import type { StatusResponse } from '../../../lib/api';
 import type { AgentPayersAnswer } from '../../../hooks/use-fleet';
@@ -101,6 +103,7 @@ export interface HealthFacts {
   checking: readonly ServerReadName[];
   work: Read<WorkNowAnswer>;
   payers: Read<AgentPayersAnswer>;
+  storage: Read<StorageAnswer>;
 }
 
 /** The line each attention kind lowers; a kind not named here stays in "What needs you" alone. */
@@ -108,7 +111,7 @@ const KIND_LINE: Readonly<Partial<Record<AttentionKind, LineKey>>> = {
   unreadable_secrets: 'sessions', transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
   outcome_failed: 'learning', runs_without_audit: 'learning', repository_preparation_failed: 'learning',
   no_worker: 'runners', runs_held_for_capability: 'runners',
-  run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database',
+  run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database', storage_filling: 'database',
 };
 
 /** What the attention read says about one line: each item on it, retrying or not, and its checks that could not be read. */
@@ -285,6 +288,11 @@ function databaseFacts(status: StatusResponse): { facts: Fact[]; rows?: WellLine
   return { facts, ...(rows === undefined ? {} : { rows }) };
 }
 
+/** How full the database is, in the words Settings › Storage uses; a limit nobody stated is said, and lowers nothing. */
+const storageFacts = (storage: Read<StorageAnswer>): Fact[] => [
+  ...(storage.data === undefined ? [] : [fact('yes', 'Yes', storageSentence(storage.data))]), ...readFacts(storage, 'how full it is'),
+];
+
 /** The five lines, in the order the page says them. */
 export function wellLines(facts: HealthFacts): WellLine[] {
   const status = facts.status.data;
@@ -297,7 +305,7 @@ export function wellLines(facts: HealthFacts): WellLine[] {
     lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...attentionFacts('learning', facts), ...stale]),
     lineOf('runners', [...runners.facts, ...attentionFacts('runners', facts), ...serverFacts('runners', facts), ...stale], runners.counts === undefined ? {} : { runners: runners.counts }),
     lineOf('budget', [...budgetFacts(status), ...stale]),
-    lineOf('database', [...database.facts, ...attentionFacts('database', facts), ...serverFacts('database', facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
+    lineOf('database', [...database.facts, ...storageFacts(facts.storage), ...attentionFacts('database', facts), ...serverFacts('database', facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
   ];
 }
 

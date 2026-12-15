@@ -49,6 +49,7 @@ interface ServerJob {
 export type TickWake = 'clock' | 'request';
 
 export const RAW_RETENTION_JOB = 'transcript-retention';
+export const STORAGE_DAY_JOB = 'storage-day';
 export const SESSION_PACK_JOB = 'session-pack';
 
 /**
@@ -218,6 +219,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     runsThrough: 'sleep',
     converges: "every enabled Project is checked once its reconcile interval has passed or its owner asked, within its GitHub lookup budget: each session's release state reflects its latest captured commit against the refs of that check, a released state changes only for a newer captured commit and keeps the state it replaced, one check holds a Project at a time and publishes only under the settings it read, and a check that cannot reach GitHub or read its stored data changes no state and records why on the Project",
   },
+  { name: STORAGE_DAY_JOB, runsThrough: 'sleep', converges: 'each day the server is awake has one row with the size its database had, and the newest row that could be sampled has what held the space; a second wake that day records nothing' },
 ];
 
 /** A job declared for a state, awaiting the child that gives it work. Nothing runs it; naming the owner keeps the table honest. */

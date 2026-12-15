@@ -4,7 +4,7 @@ import { readSetupCompletion, readSetupIdentity, readSetupProgress, recordSetupC
 import { machineScope } from './machines.js';
 import { ok } from './scope.js';
 
-export type SetupStepId = 'owner' | 'sign-in' | 'machine' | 'project' | 'repository-access' | 'capture' | 'runner' | 'work' | 'project-capture';
+export type SetupStepId = 'owner' | 'sign-in' | 'machine' | 'project' | 'repository-access' | 'capture' | 'runner' | 'work' | 'storage-plan' | 'project-capture';
 export interface SetupStep { id: SetupStepId; done: boolean }
 
 /**
@@ -30,6 +30,7 @@ export function setupSteps(observed: SetupObservations & SetupIdentity, admin: b
     capture: observed.liveCapture,
     runner: (observed.runnersReady ?? 0) > 0,
     work: observed.workProduced,
+    ...(observed.storagePlanStated === null ? {} : { 'storage-plan': observed.storagePlanStated }),
   } : { machine, 'project-capture': observed.liveCapture };
   return Object.entries(done).map(([id, value]) => ({ id: id as SetupStepId, done: value === true }));
 }

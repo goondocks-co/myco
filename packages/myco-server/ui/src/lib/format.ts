@@ -67,6 +67,16 @@ export function formatBytes(bytes: number): string {
   return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 
+/** A database's size or limit in units of a thousand, as hosting plans state them: "500 MB", "1.2 GB". */
+export function formatStorageBytes(bytes: number): string {
+  if (bytes < 1000) return `${Math.round(bytes)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1000;
+  let unit = 0;
+  while (value >= 999.5 && unit < units.length - 1) { value /= 1000; unit += 1; }
+  return `${value >= 100 ? Math.round(value) : Number(value.toFixed(1))} ${units[unit]}`;
+}
+
 /** A price in US dollars, with at least two decimals and every further one it was published with: $0.10, $0.293. */
 export function formatUsd(amount: number): string {
   const published = (String(amount).split('.')[1] ?? '').length;
