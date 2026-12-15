@@ -152,7 +152,7 @@ describe('the power state a tick resolves', () => {
     const f = fixture();
     expect(await runTick(f.env, NOW)).toMatchObject({ state: 'deep_sleep', idleMs: null, jobs: [], nextWakeMs: null });
     await insertTelemetryKey(f.env.db,{id:'tick-key',hash:'tick-hash',label:'Tick sender',actor:'member',now:NOW});
-    await storeTelemetrySpans(f.env.db,{key:'tick-key',spans:parseTraces(telemetryBatch([telemetrySpan(1)]),NOW).spans,now:NOW});
+    await storeTelemetrySpans(f.env.db,{key:'tick-key',spans:parseTraces(telemetryBatch([telemetrySpan(1)]),String,NOW).spans,now:NOW});
     const working=await runTick(f.env,NOW);
     expect(working).toMatchObject({state:'sleep',idleMs:null});
     expect(working.jobs).toContainEqual(expect.objectContaining({name:'telemetry-reconcile',more:false}));

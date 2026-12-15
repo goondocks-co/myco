@@ -1,4 +1,5 @@
-import { maskWrite } from '../core/capture-mask.js';
+import { maskWrite, UNREADABLE_SECRETS_REFUSAL } from '../core/capture-mask.js';
+import { SecretOpenError } from '../core/secrets.js';
 import { projectExternal, externalFilter } from './external-projection.js';
 import { SERVER_INSTRUCTIONS, FIRST_MODERN_REVISION, servedMcpVersions } from '@goondocks/myco-shared/mcp-protocol';
 /**
@@ -279,6 +280,7 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
     if (error instanceof RunWriteExpired) throw new ToolError('tool_call_failed', error.message);
     if (error instanceof TokenRevokedError) throw new ToolError('tool_call_failed', MEMBER_WRITE_ENDED);
     if (error instanceof GrantEndedError) throw new ToolError('tool_call_failed', GRANT_WRITE_ENDED);
+    if (error instanceof SecretOpenError) throw new ToolError('tool_call_failed', `This call was not completed. ${UNREADABLE_SECRETS_REFUSAL}`);
     if (error instanceof SessionMaterialPendingError) throw new ToolError('tool_call_failed', error.message);
     throw error;
   }

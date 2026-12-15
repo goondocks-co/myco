@@ -10,7 +10,7 @@ import { MASKED_SERVER_VALUE, SERVER_VALUE } from '../helpers/secret-corpus.js';
 import { assertRawPrivacy } from '../parity/scenarios/raw-privacy.js';
 import type { ParityTarget } from '../parity/harness.js';
 import { envelope, memberHeaders, memberPost, registeredObject, sqliteEnv } from './helpers/fixtures.js';
-import { asOwner, asOwnerPut, OWNER_ENV, ownerCookie, SESSION_SECRET } from './helpers/owner.js';
+import { asOwner, asOwnerPost, asOwnerPut, OWNER_ENV, ownerCookie, SESSION_SECRET } from './helpers/owner.js';
 import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 
 describe('raw capture privacy regression gate', () => {
@@ -25,15 +25,22 @@ describe('raw capture privacy regression gate', () => {
       const save = async () => worker.fetch(await asOwnerPut(e.db, '/api/secrets/openai', { value: SERVER_VALUE }), e.env);
       const read = async (path: string) => (await worker.fetch(await asOwner(e.db, '/api/' + path), e.env)).json();
       expect((await save()).status).toBe(200);
+      const sender = await (await worker.fetch(await asOwnerPost(e.db, '/api/telemetry/keys', { label: 'sender' }), e.env)).json() as { key: string };
       key = btoa('b'.repeat(32));
       const now = Date.now();
       expect(await publishFixtureDocuments(e.serverEnv, now)).toEqual({ held: 'unreadable_secrets', changed: 0, more: false });
       expect(await readFixtureRecords(e.serverEnv, 'proj_1')).toEqual([]);
-      const finding = expect.objectContaining({ kind: 'unreadable_secrets', slots: ['openai'], action: expect.stringContaining('Provider keys') });
+      const finding = expect.objectContaining({ kind: 'unreadable_secrets', slots: ['openai'], paused: expect.stringContaining('saves, prompt memory, run reports'), action: expect.stringContaining('Settings › Provider keys') });
       expect(await read('status')).toMatchObject({ findings: expect.arrayContaining([finding]) });
       expect(await read('attention')).toMatchObject({ items: expect.arrayContaining([finding]) });
       expect(await read('projects/proj_1/search?q=cobalt&mode=semantic')).toMatchObject({ mode: 'fts', provider_unavailable: true });
       expect(await e.serverEnv.completionProvider?.()).toMatchObject({ held: { reason: 'unreadable' } });
+      const saved = await worker.fetch(memberPost(token.token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_spores',
+        arguments: { project: 'proj_1', op: 'save', type: 'gotcha', content: 'held text', agent_line: 'When a save waits, read why.' } } }, '/mcp'), e.env);
+      expect(await saved.json()).toMatchObject({ result: { isError: true, structuredContent: { result: { error: expect.stringMatching(/saves.* are paused.*Settings › Provider keys/s) } } } });
+      const exported = await worker.fetch(new Request('https://s/v1/traces', { method: 'POST',
+        headers: { authorization: `Bearer ${sender.key}`, 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' }, body: '{}' }), e.env);
+      expect([exported.status, exported.headers.get('retry-after')]).toEqual([503, '60']);
       let awake = false;
       e.env.CLOCK = { idFromName: String, get: () => ({ ensure: async () => { awake = true; } }) };
       expect((await save()).status).toBe(200);

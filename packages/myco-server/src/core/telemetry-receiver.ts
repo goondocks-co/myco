@@ -1,6 +1,8 @@
 import { classify, emit } from '../telemetry.js';
 import type { ServerEnv } from './adapters.js';
+import { captureMask, UNREADABLE_SECRETS_REFUSAL } from './capture-mask.js';
 import { parseTraces, countSignal } from './otlp.js';
+import { SecretOpenError } from './secrets.js';
 import { TELEMETRY_BODY_BYTES, TELEMETRY_KEY_PATTERN } from './telemetry-policy.js';
 import { countTelemetry, storeTelemetrySpans, telemetryKeyEnded } from '../db/telemetry/ingest.js';
 import { telemetryKeyForHash } from '../db/telemetry/keys.js';
@@ -18,6 +20,11 @@ const limited = () =>
   Response.json(
     { code: 8, message: 'telemetry rate limit reached; retry after 60 seconds' },
     { status: 429, headers: { 'retry-after': '60' } },
+  );
+const unmaskable = () =>
+  Response.json(
+    { code: 14, message: UNREADABLE_SECRETS_REFUSAL },
+    { status: 503, headers: { 'retry-after': '60' } },
   );
 const malformed = (message: string) => Response.json({ code: 3, message }, { status: 400 });
 
@@ -57,9 +64,10 @@ export async function receiveTelemetry(
     }
     const signal = new URL(request.url).pathname.split('/').at(-1);
     if (signal === 'traces') {
+      const mask = await captureMask(env);
       let parsed: ReturnType<typeof parseTraces>;
       try {
-        parsed = parseTraces(raw, now);
+        parsed = parseTraces(raw, mask, now);
       } catch (error) {
         return malformed((error as Error).message);
       }
@@ -104,6 +112,7 @@ export async function receiveTelemetry(
     return Response.json({});
   } catch (error) {
     if (telemetryKeyEnded(error)) return denied();
+    if (error instanceof SecretOpenError) return unmaskable();
     throw error;
   }
 }

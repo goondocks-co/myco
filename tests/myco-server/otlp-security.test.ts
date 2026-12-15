@@ -1,4 +1,5 @@
 import { publishFixture, uuid } from './helpers/fixtures.js';
+import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
 import { expect, it } from 'bun:test';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
 import {
@@ -196,5 +197,19 @@ it('lists each key\'s reports as detail and never lets one decide a session\'s f
   expect((await invocationsForSession(f.e.db, 'proj_1', 'worker')).rows.map((row) => row.keyLabel)).toEqual(['test sender']);
   expect(await family()).toEqual(none);
 
+  f.e.sqlite.close();
+});
+
+it('stores a span with every captured string masked and its other words kept', async () => {
+  const f = await fixture();
+  const hidden = '*'.repeat(AWS_KEY_ID.length);
+  const span = telemetrySpan(1, { agent: `worker ${AWS_KEY_ID}`, attributes: [
+    telemetryAttribute('vcs.repository.url.full', `https://reader:${AWS_KEY_ID}@host.invalid/team/repo`),
+    telemetryAttribute('vcs.ref.head.name', `fix/${AWS_KEY_ID}`)] });
+  expect((await f.send(telemetryBatch([{ ...span, name: `launch ${AWS_KEY_ID}` }]))).status).toBe(200);
+  const stored = f.e.sqlite.query('SELECT * FROM telemetry_spans').get() as { name: string; agent_name: string; attributes: string };
+  expect(JSON.stringify(stored)).not.toContain(AWS_KEY_ID);
+  expect(stored).toMatchObject({ name: `launch ${hidden}`, agent_name: `worker ${hidden}` });
+  expect(JSON.parse(stored.attributes)).toMatchObject({ 'vcs.repository.url.full': expect.stringContaining('@host.invalid/team/repo'), 'vcs.ref.head.name': `fix/${hidden}` });
   f.e.sqlite.close();
 });

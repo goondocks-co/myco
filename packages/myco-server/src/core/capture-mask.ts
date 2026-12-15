@@ -17,14 +17,26 @@ export async function providerCaptureMask(env: CaptureStore): Promise<CaptureMas
   }
 }
 
+/**
+ * What stops while any stored key cannot be opened, and the fix: the words Health, a refused tool call and a refused
+ * telemetry export all use. Masking needs every stored value, so each of these waits for all of them.
+ */
+export const UNREADABLE_SECRETS: { paused: string; action: string } = {
+  paused: 'Session publishing, saves, prompt memory, run reports and telemetry are paused',
+  action: 'In Settings › Provider keys, enter the key again, or remove it if nothing uses it.',
+};
+
+/** The stored keys that cannot be opened, with what that pauses and the fix; null when every key opens. */
 export async function unreadableSecrets(env: CaptureStore) {
   const rows = await deploymentSecretStore(env.db, env.wrappingKey).list();
   const slots = rows.filter(row => !row.readable).map(row => row.name);
   return slots.length === 0 ? null : {
-    kind: 'unreadable_secrets' as const, tone: 'bad' as const, slots,
-    action: 'Re-enter or remove the unreadable keys under Provider keys to resume session publication.',
+    kind: 'unreadable_secrets' as const, tone: 'bad' as const, slots, ...UNREADABLE_SECRETS,
   };
 }
+
+/** What a caller reads when its text could not be masked: what is paused, and the administrator's step that ends it. */
+export const UNREADABLE_SECRETS_REFUSAL = `${UNREADABLE_SECRETS.paused}, because this server cannot open a stored provider key. An administrator can fix it: ${UNREADABLE_SECRETS.action} Then repeat this.`;
 
 export async function maskWrite<T extends Record<string, unknown>>(env: CaptureStore, input: T, fields: readonly string[]): Promise<T> {
   if (!fields.some(field => input[field] !== undefined && input[field] !== null)) return input;

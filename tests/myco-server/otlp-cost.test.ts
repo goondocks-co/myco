@@ -25,7 +25,7 @@ import { invocationsForSession } from '@myco-server-worker/core/telemetry-invoca
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 import { telemetryBatch, telemetrySpan, telemetryTrace } from './helpers/telemetry.js';
 const NOW = 1_800_000_000_000;
-const parseTraces = (raw: unknown) => parseAtReceipt(raw, NOW);
+const parseTraces = (raw: unknown) => parseAtReceipt(raw, String, NOW);
 
 it('ingest, reported invocations and an unchanged wake remain bounded as settled history grows', async () => {
   const costs = await d1TwoScale({
