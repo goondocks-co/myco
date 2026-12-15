@@ -1,13 +1,11 @@
 import { dashboardPolicies } from '../auth/http-authorization.js';
-import { projectRead, type ProjectQuery, type ReadBindings } from '../auth/operation-handler.js';
+import { projectCommand, projectRead, type ProjectQuery, type ReadBindings } from '../auth/operation-handler.js';
 import { learningAgedOutAt } from '../db/learning/state.js';
 import {
   hook_placement_listUnplacedHookRecords as listUnplacedHookRecords,
 } from '../read/catalog/hook-placement.js';
 import { getReleaseStatus } from '../core/provenance.js';
 import { nameOwnMachines, ownMachineNames } from '../read/capture.js';
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
 import { sessionLifecycleState } from '../db/documents/lifecycle.js';
 import {
   sessions_getSession as getSession,
@@ -16,7 +14,7 @@ import {
   type sessions_SessionFilters as SessionFilters,
 } from '../read/catalog/sessions.js';
 import { activity_activityFeed as activityFeed, activity_CURSOR_REFUSAL as ACTIVITY_CURSOR_REFUSAL } from '../read/catalog/activity.js';
-import { badRequest, instantParam, notFound, ok, resolveProjectScope, sessionInScope } from './scope.js';
+import { badRequest, instantParam, notFound, ok, sessionInScope } from './scope.js';
 import { searchRepairRefusal } from '../core/search-repair.js';
 import { decodeCursor } from '../read/scope.js';
 import {
@@ -34,18 +32,13 @@ import { TurnLocatorBuilding } from '../db/documents/locators.js';
 import { documentPromptTools, documentTurnCollection, documentTurnDetail, documentUnplacedRecords, TURN_COLLECTIONS, type TurnCollection } from '../content/session-turns.js';
 import { sessionFiles } from '../read/session-files.js';
 import { RAW_CACHE_HEADERS } from '../core/raw-resources.js';
-import { titleSession } from '../core/titling.js';
 import { sessionQuietBefore } from '../core/session-quiet.js';
-import { changePlanStatus } from '../core/plans.js';
 import {
   plans_PLAN_STATUS_MESSAGE as PLAN_STATUS_MESSAGE,
   plans_pageSessionPlans as listPlans,
-  plans_planInSession as planInSession,
   plans_WRITABLE_PLAN_STATUSES as WRITABLE_PLAN_STATUSES,
 } from '../read/catalog/plans.js';
-import { tombstoneSession } from '../core/tombstones.js';
 import { deletionProgress } from '../db/sessions/deletion.js';
-import { endSession } from '../core/session-end.js';
 import { sessionOutcome } from '../db/runs/reads.js';
 import { projectStatistics } from '../db/sessions/statistics.js';
 import { sessionCommits } from '../read/session-commits.js';
@@ -138,7 +131,7 @@ export const handleProjectSessions = projectRead(dashboardPolicies.processed, (q
   return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId, now)) };
 });
 
-function sessionParam({ params }: ProjectQuery) {
+function sessionParam({ params }: Pick<ProjectQuery, 'params'>) {
   return sessionIdParam(params.sessionId) ?? notFound();
 }
 
@@ -272,40 +265,19 @@ export const handleSessionTurnToolCalls = projectRead(dashboardPolicies.processe
 }, ({ content, key }) => ({ sessionId, promptId, cursor }) => documentPromptTools(content, key, sessionId, promptId, cursor), turnPage);
 
 /** A person's direct titling ask answers with the saved title and summary or a failure; runner work answers with its queued run. */
-export async function handleTitleSession(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  if (!(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  return ok(await titleSession(env, { projectId: scope.projectId, sessionId, now: ctx.now, origin: ctx.url.origin }, { mode: 'owner', by: ctx.member.id }));
-}
+export const handleTitleSession = projectCommand('title', sessionParam, result => result === null ? notFound() : ok(result));
 
 /** `POST …/sessions/{sessionId}/end`: a person ends an open session now. Answers the outcome and the end that stands, or that the session reads open; 404 for a session the Project does not hold or has deleted, decided before anything is written and again after it. */
-export async function handleEndSession(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const outcome = await endSession(env, scope, sessionId, ctx.now, ctx.member.id);
-  return outcome === null ? notFound() : ok(outcome);
-}
+export const handleEndSession = projectCommand('endSession', sessionParam, outcome => outcome === null ? notFound() : ok(outcome));
 
 /** Sets a plan's status as a shared editorial edit; 404 unless the plan sits in the session, 400 for a status outside the writable set. Answers the row as it stands afterwards. */
-export async function handleSetPlanStatus(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
+export const handleSetPlanStatus = projectCommand('planStatus', ({ params, form, fields: { status } }) => {
+  const sessionId = sessionIdParam(params.sessionId);
   if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const planKey = ctx.params.planKey;
-  if (!(await planInSession(env.db, scope, sessionId, planKey))) return notFound();
-  let body: unknown;
-  try { body = await ctx.request.json(); } catch { return badRequest('status is required'); }
-  const status = typeof body === 'object' && body !== null ? (body as { status?: unknown }).status : undefined;
-  if (typeof status !== 'string' || !WRITABLE_PLAN_STATUSES.has(status)) return badRequest(PLAN_STATUS_MESSAGE);
-  const row = await changePlanStatus(env, scope, planKey, status, ctx.member.id, ctx.now);
-  return row === null ? notFound() : ok({ plan: row });
-}
+  const edit = typeof status === 'string' && WRITABLE_PLAN_STATUSES.has(status) ? { status }
+    : { refusal: form === 'text' ? 'status is required' : PLAN_STATUS_MESSAGE };
+  return { sessionId, planKey: params.planKey, edit };
+}, result => result === null ? notFound() : 'refusal' in result ? badRequest(result.refusal) : ok(result));
 
 /**
  * The project's home: what it holds, and what happened most recently, a page at a time (`nextCursor` continues it while
@@ -359,29 +331,14 @@ export const handleTranscript = projectRead(dashboardPolicies.transcripts, query
  * order to refuse, and what tells a deleted session from one that never
  * arrived. Repeating the call changes nothing and answers the job as it stands.
  */
-export async function handleTombstoneSession(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
+export const handleTombstoneSession = projectCommand('deleteSession', ({ params, fields }) => {
+  const sessionId = sessionIdParam(params.sessionId);
   if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  let reason: string | undefined;
-  try {
-    const body: unknown = await ctx.request.json();
-    const named = typeof body === 'object' && body !== null ? (body as { reason?: unknown }).reason : undefined;
-    if (typeof named === 'string' && named.trim() !== '') reason = named.trim().slice(0, MAX_TOMBSTONE_REASON_CHARS);
-  } catch { /* a reason is optional */ }
-  const progress = await tombstoneSession(env, scope, sessionId, ctx.member.id, ctx.now, reason);
-  if (progress === null) return notFound();
-  try { await env.wake?.(); } catch { /* the clock's floor still wakes the Deployment */ }
-  return Response.json({ persisted: true, deletion: progress }, { status: 202 });
-}
+  const reason = typeof fields.reason === 'string' ? fields.reason.trim().slice(0, MAX_TOMBSTONE_REASON_CHARS) : '';
+  return reason === '' ? { sessionId } : { sessionId, reason };
+}, deletion => deletion === null ? notFound() : Response.json({ persisted: true, deletion }, { status: 202 }));
 
 /** A deletion job's progress: 404 unless the Project has deleted this session. */
-export async function handleSessionDeletion(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const progress = await deletionProgress(env.db, scope.projectId, sessionId, ctx.now);
-  return progress === null ? notFound() : ok({ deletion: progress });
-}
+export const handleSessionDeletion = projectRead(dashboardPolicies.projects, sessionParam,
+  ({ db, key, now }) => sessionId => deletionProgress(db, key.projectId, sessionId, now),
+  deletion => deletion === null ? notFound() : ok({ deletion }));

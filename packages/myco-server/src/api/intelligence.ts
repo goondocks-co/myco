@@ -13,19 +13,14 @@
  * task does not exist", which is exactly the report an operator needs when
  * intelligence stops appearing.
  */
-import type { ServerEnv } from '../core/adapters.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { projectRead } from '../auth/operation-handler.js';
 import { badRequest, instantParam, notFound, ok } from './scope.js';
+import { sporeArticle } from '../core/spore-article.js';
 import { listSporePage, sporeListWindow } from '../core/spores.js';
-import { getSpore } from '../db/spores/records.js';
-import { listSupersededSporeIds, listSupersedingSporeIds } from '../db/spores/edges.js';
-import { latestSporeResolution } from '../db/spores/resolutions.js';
-import { getRun } from '../db/runs/lifecycle.js';
-import { TASK_WORDS, type RetainedTask } from '../core/task-catalogue.js';
 import { searchRepairRefusal } from '../core/search-repair.js';
 import { canonicalNamespace, decodeReleaseStatesCursor, listReleaseStates } from '../core/provenance.js';
-import { decodeCursor, type ProjectKey } from '../read/scope.js';
+import { decodeCursor } from '../read/scope.js';
 
 /** The largest page this surface serves, whatever a caller asks for. */
 export const MAX_PAGE = 200;
@@ -74,26 +69,6 @@ export const handleProjectSpores = projectRead(dashboardPolicies.spore, (query, 
   const { rows, ...page } = listed;
   return ok({ spores: rows, ...page, maxPage: MAX_PAGE });
 });
-
-/**
- * One spore and its lineage in both directions, so a reader sees a retired spore's replacement rather than a dead end, and a
- * replacement what it grew out of; its newest lifecycle event, naming who moved it, when and why; and the name of the task whose
- * run wrote it, when a run did. Null for a spore the Project does not hold.
- */
-export async function sporeArticle(env: Pick<ServerEnv, 'db'>, scope: ProjectKey, sporeId: string) {
-  const spore = await getSpore(env.db, scope, sporeId);
-  if (spore === null) return null;
-  const [supersededBy, supersedes, resolution, authorRun] = await Promise.all([
-    listSupersedingSporeIds(env.db, scope, spore.id),
-    listSupersededSporeIds(env.db, scope, spore.id),
-    latestSporeResolution(env.db, scope, spore.id),
-    spore.authorKind === 'run' && spore.author !== null ? getRun(env.db, scope, spore.author) : null,
-  ]);
-  // The task of the run that wrote it, by its catalogue name, so the reader is told what Myco was reading; null when no run names one.
-  const task = authorRun?.task ?? null;
-  const authorTask = task !== null && Object.hasOwn(TASK_WORDS, task) ? TASK_WORDS[task as RetainedTask].name : null;
-  return { spore, supersededBy, supersedes, resolution, authorTask };
-}
 
 export const handleProjectSpore = projectRead(dashboardPolicies.spore, ({ params }) => params.sporeId,
   ({ db, key }) => id => sporeArticle({ db }, key, id), article => article === null ? notFound() : ok(article));

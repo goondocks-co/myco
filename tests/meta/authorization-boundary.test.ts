@@ -26,15 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /api/projects/{projectId}/archive [handler]", "POST /api/projects/{projectId}/unarchive [handler]", "PATCH /api/projects/{projectId} [handler]",
-  "POST /api/projects/{projectId}/sessions/{sessionId}/plans/{planKey}/status [handler]", "POST /api/projects/{projectId}/sessions/{sessionId}/title [handler]",
-  "POST /api/projects/{projectId}/sessions/{sessionId}/tombstone [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/deletion [handler]",
-  "POST /api/projects/{projectId}/sessions/{sessionId}/end [handler]", "GET /api/projects/{projectId}/grants [handler]", "POST /api/projects/{projectId}/grants [handler]",
-  "POST /api/projects/{projectId}/grants/{grantId}/rotate [handler]", "POST /api/projects/{projectId}/grants/{grantId}/revoke [handler]",
-  "GET /api/projects/{projectId}/spores/{sporeId}/curation [handler]", "POST /api/projects/{projectId}/curation/{unitId}/undo [handler]",
-  "GET /api/projects/{projectId}/curation/coverage [handler]", "GET /api/projects/{projectId}/curation/answers/{runId} [handler]",
-  "POST /api/projects/{projectId}/spores/{sporeId}/retire [handler]", "POST /api/projects/{projectId}/spores/{sporeId}/restore [handler]",
-  "POST /api/projects/{projectId}/spores/{sporeId}/erase [handler]",
   "POST /api/transcripts/reread [handler]", "GET /api/transcripts/reread/{jobId} [handler]", "GET /api/attention [handler]", "PUT /api/settings/{leaf} [handler]",
   "DELETE /api/settings/{leaf} [handler]", "GET /api/projects/{projectId}/capabilities [handler]", "GET /api/projects/{projectId}/repository [handler]",
   "GET /api/projects/{projectId}/repository/remote [handler]", "POST /api/projects/{projectId}/repository/remote [handler]", "PUT /api/projects/{projectId}/repository [handler]",

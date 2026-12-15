@@ -1,22 +1,13 @@
 import { keyLifetimeDays, KEY_DAYS_ERROR } from '@goondocks/myco-shared/key-lifetime';
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
-import {
-  GRANT_LABEL_MAX, GRANT_LABEL_PATTERN,
-  issueExternalGrant, listExternalGrants, revokeExternalGrant, rotateExternalGrant,
-} from '../auth/grants.js';
-import { badRequest, notFound, ok, readJsonObject, resolveProjectScope } from './scope.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { projectCommand, projectRead } from '../auth/operation-handler.js';
+import { GRANT_LABEL_MAX, GRANT_LABEL_PATTERN, listExternalGrants } from '../auth/grants.js';
+import { badRequest, notFound, ok } from './scope.js';
 import { paging } from './sessions.js';
 
 /** Every grant of the Project, live and revoked. Never a key. */
-export async function handleGrants(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const page = paging(ctx.url);
-  if (page instanceof Response) return page;
-  const { rows, cursor } = await listExternalGrants(env.db, scope, page);
-  return ok({ grants: rows, cursor });
-}
+export const handleGrants = projectRead(dashboardPolicies.grants, query => paging(query),
+  ({ db, key }) => page => listExternalGrants(db, key, page), ({ rows, cursor }) => ok({ grants: rows, cursor }));
 
 /**
  * `POST /api/projects/{projectId}/grants {label?, expires_in_days?}`: a grant
@@ -26,34 +17,20 @@ export async function handleGrants(env: ServerEnv, ctx: OwnerContext): Promise<R
  * forever, and a named window is held to the same bounds a person can read off
  * the refusal.
  */
-export async function handleMintGrant(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const body = await readJsonObject(ctx.request);
-  if (body === null) return badRequest('body must be a JSON object');
+export const handleMintGrant = projectCommand('issueGrant', ({ form, fields }) => {
+  if (form !== 'object') return badRequest('body must be a JSON object');
   let label: string | null = null;
-  if (body.label !== undefined) {
-    if (typeof body.label !== 'string' || !GRANT_LABEL_PATTERN.test(body.label)) return badRequest(`label must be 1 to ${GRANT_LABEL_MAX} printable characters`);
-    label = body.label;
+  if (fields.label !== undefined) {
+    if (typeof fields.label !== 'string' || !GRANT_LABEL_PATTERN.test(fields.label)) return badRequest(`label must be 1 to ${GRANT_LABEL_MAX} printable characters`);
+    label = fields.label;
   }
-  const ttlDays = keyLifetimeDays(body.expires_in_days);
-  if (ttlDays === null) return badRequest(KEY_DAYS_ERROR);
-  const issued = await issueExternalGrant(env.db, scope, label, ctx.member.id, ctx.now, ttlDays);
-  return Response.json({ key: issued.key, id: issued.id, expiresAt: issued.expiresAt }, { status: 201 });
-}
+  const ttlDays = keyLifetimeDays(fields.expires_in_days);
+  return ttlDays === null ? badRequest(KEY_DAYS_ERROR) : { label, ttlDays };
+}, ({ key, id, expiresAt }) => Response.json({ key, id, expiresAt }, { status: 201 }));
 
 /** Issues a successor and ends the predecessor in one step; the new key is answered once, and keeps the predecessor's window. */
-export async function handleRotateGrant(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const issued = await rotateExternalGrant(env.db, scope, ctx.params.grantId, ctx.member.id, ctx.now);
-  if (issued === null) return notFound();
-  return Response.json({ key: issued.key, id: issued.id, expiresAt: issued.expiresAt, rotatedFrom: ctx.params.grantId }, { status: 201 });
-}
+export const handleRotateGrant = projectCommand('rotateGrant', ({ params }) => params.grantId, (issued, { input: rotatedFrom }) =>
+  issued === null ? notFound() : Response.json({ key: issued.key, id: issued.id, expiresAt: issued.expiresAt, rotatedFrom }, { status: 201 }));
 
-export async function handleRevokeGrant(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const result = await revokeExternalGrant(env.db, scope, ctx.params.grantId, ctx.member.id, ctx.now);
-  return ok({ revoked: result.revoked, revokedBy: ctx.member.id });
-}
+export const handleRevokeGrant = projectCommand('revokeGrant', ({ params }) => params.grantId,
+  ({ revoked }, { memberId }) => ok({ revoked, revokedBy: memberId }));

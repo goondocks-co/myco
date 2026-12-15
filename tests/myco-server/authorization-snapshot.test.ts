@@ -90,7 +90,7 @@ describe('the request authorization snapshot', () => {
       async (input, port) => ({ input, id: await port.result() }));
     const decision = await authorizeOperation(db, detail.declaration, { kind: 'member', memberId: 'mem_lin' }, { params: { projectId: 'proj_1' } }, NOW);
     if (decision.kind !== 'authorized') throw new Error(decision.code);
-    const untrusted = { env, now: NOW, origin: 'https://s', params: { projectId: 'proj_2' }, searchParams: new URLSearchParams('cursor=next&project=proj_2'), body: { project: 'proj_2' } };
+    const untrusted = { env, now: NOW, origin: 'https://s', params: { projectId: 'proj_2' }, searchParams: new URLSearchParams('cursor=next&project=proj_2'), body: { project: 'proj_2' }, form: 'object' as const };
     const invoke = (admission: typeof decision) => detail.invoke(admission, untrusted, Date.now);
     expect(await invoke(decision)).toEqual({ input: { cursor: 'next' }, id: 'proj_1' });
     await expect(invoke({ ...decision })).rejects.toThrow('Wrong operation admission');
@@ -105,7 +105,7 @@ describe('the request authorization snapshot', () => {
       const decision = await authorizeOperation(db, rename.declaration, { kind: 'member', memberId: 'mem_ada', githubId: 'gh_mem_ada' },
         { params: { projectId: 'proj_1' } }, NOW);
       if (decision.kind !== 'authorized') throw new Error(decision.code);
-      return () => rename.invoke(decision, { env, now: NOW, origin: 'https://s', params: {}, searchParams: new URLSearchParams(), body: {} }, Date.now);
+      return () => rename.invoke(decision, { env, now: NOW, origin: 'https://s', params: {}, searchParams: new URLSearchParams(), body: {}, form: 'object' }, Date.now);
     };
     const stale = await admit();
     const demoted = await changeMemberRole(db, 'mem_owner', 'mem_ada', 'member', '0', NOW);

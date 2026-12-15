@@ -25,7 +25,7 @@ const MEMBER = 'mem_machine_3';
 const TASK = 'title-summary';
 const WRAP_KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
-type Operation = { name: string; method: string; path: string; body?: unknown; seed?: string };
+type Operation = { name: string; method: string; path: string; body?: unknown; seed?: string; status?: number };
 const operations: Operation[] = [
   { name: 'setting', method: 'PUT', path: '/api/settings/agent.scheduled_tasks_enabled', body: { value: true } },
   { name: 'setting reset', method: 'DELETE', path: '/api/settings/agent.scheduled_tasks_enabled', seed: `INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.scheduled_tasks_enabled', 'true', 1, 'seed')` },
@@ -33,10 +33,15 @@ const operations: Operation[] = [
   { name: 'task repair', method: 'POST', path: '/api/settings/agent.tasks/repair', body: {}, seed: `INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.tasks', '{"retired-task":{"enabled":true}}', 1, 'seed')` },
   { name: 'capability', method: 'PUT', path: '/api/projects/proj_1/capabilities/cortex', body: { enabled: true } },
   { name: 'titling switch', method: 'PUT', path: '/api/titling-backfill', body: { enabled: true } },
-  { name: 'project create', method: 'POST', path: '/api/projects', body: { name: 'new project', projectId: 'proj_new' } },
+  { name: 'project create', method: 'POST', path: '/api/projects', body: { name: 'new project', projectId: 'proj_new' }, status: 201 },
   { name: 'project rename', method: 'PATCH', path: '/api/projects/proj_1', body: { name: 'new name' } },
   { name: 'project archive', method: 'POST', path: '/api/projects/proj_1/archive', body: {} },
   { name: 'project unarchive', method: 'POST', path: '/api/projects/proj_1/unarchive', body: {}, seed: `UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'` },
+  { name: 'session deletion', method: 'POST', path: '/api/projects/proj_1/sessions/s1/tombstone', body: {}, status: 202,
+    seed: `INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at) VALUES ('proj_1', 's1', 'machine_1', 'tok_1', 1, 1, 'claude-code', 1)` },
+  { name: 'agent key', method: 'POST', path: '/api/projects/proj_1/grants', body: { label: 'ci' }, status: 201 },
+  { name: 'spore retirement', method: 'POST', path: '/api/projects/proj_1/spores/sp1/retire', body: { revision: 0, reason: 'no longer true' },
+    seed: `INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('a1', 'a', 'built-in', 1, 1); INSERT INTO spores (project_id, id, agent_id, observation_type, content, status, created_at) VALUES ('proj_1', 'sp1', 'a1', 'gotcha', 'body', 'active', 1)` },
   { name: 'secret', method: 'PUT', path: '/api/secrets/openai', body: { value: 'fixture-value' } },
   { name: 'backup', method: 'POST', path: '/api/backups', body: {} },
   { name: 'recovery forget', method: 'POST', path: '/api/recovery/exports/forget-unsettled', body: {} },
@@ -46,8 +51,9 @@ const operations: Operation[] = [
 
 function snapshot(f: ReturnType<typeof sqliteEnv>) {
   const unpublished = new Set(f.sqlite.query<{ key: string }, []>('SELECT key FROM backup_publications').all().map(row => row.key));
-  return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'recovery_forget_commands']
-    .map(table => [table, f.sqlite.query(table === 'members' ? 'SELECT COUNT(*) AS n FROM members' : `SELECT * FROM ${table} ORDER BY rowid`).all()])) };
+  return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'recovery_forget_commands',
+    'session_tombstones', 'session_deletion_jobs', 'external_grants', 'spores', 'resolution_events']
+    .map(table => [table, f.sqlite.query(table === 'members' ? 'SELECT COUNT(*) AS n FROM members' : `SELECT * FROM ${table} ORDER BY 1, 2`).all()])) };
 }
 
 /** A Deployment with an owner, an admin and a member; `owned: false` leaves the owner to be chosen. */
@@ -233,7 +239,7 @@ describe('live authority at administrative writes', () => {
         expect(member.status).toBe(403);
         expect(snapshot(f)).toEqual(before);
         const admin = await send(f, operation);
-        expect(admin.status).toBe(operation.name === 'project create' ? 201 : 200);
+        expect(admin.status).toBe(operation.status ?? 200);
         expect(snapshot(f)).not.toEqual(before);
       } finally { f.sqlite.close(); }
     });
