@@ -283,7 +283,8 @@ const fs=require('node:fs');
 if(process.argv.includes('status'))process.exit(0);
 (async()=>{
  const args=process.argv.slice(2),flag=name=>{const at=args.indexOf(name);return at<0?undefined:args[at+1]};
- const prompt=flag('-p');
+ if(!args.includes('-p'))process.exit(0);
+ let prompt='';for await(const chunk of process.stdin.setEncoding('utf8'))prompt+=chunk;
  fs.writeFileSync(${JSON.stringify(evidence)},JSON.stringify({prompt,tools:flag('--tools'),cwd:process.cwd(),hasCheckout:fs.existsSync('repo')}));
  const config=JSON.parse(fs.readFileSync(flag('--mcp-config'),'utf8')).mcpServers.myco;
  const call=async(name,input)=>{
