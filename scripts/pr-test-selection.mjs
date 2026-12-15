@@ -39,6 +39,7 @@ export function affectedTests({ root, files, changed }) {
   const options = { ...converted.options, baseUrl: converted.options.baseUrl ?? root, paths: {
     ...converted.options.paths,
     '@goondocks/myco-shared/*': ['packages/myco-shared/src/*'],
+    '@goondocks/myco-server/*': ['packages/myco-server/src/operator/*'],
   } };
   const host = { ...ts.sys, fileExists: file => ts.sys.fileExists(file) || changedSet.has(relative(file)) };
   const cache = ts.createModuleResolutionCache(root, file => file, options);
