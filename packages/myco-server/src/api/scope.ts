@@ -2,9 +2,8 @@ import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { RunnerSignInUnavailable } from '../auth/runners.js';
 import type { RelationalStore } from '../core/adapters.js';
 import type { DashboardMember } from '../auth/identity-link.js';
-import { MAX_NAMED_PROJECTS, type ProjectFilter, type ProjectKey } from '../read/scope.js';
+import type { ProjectKey } from '../read/scope.js';
 import {
-  sessions_existingProjects as existingProjects,
   sessions_listProjects as listProjects,
   sessions_projectExists as projectExists,
   sessions_sessionInScope as coreSessionInScope,
@@ -54,24 +53,6 @@ export const sessionInScope = coreSessionInScope;
 /** Every project this principal may see. The one read that answers "what is visible at all" rather than "what is in this scope", so it takes the principal for the same reason `resolveProjectScope` does: phase 2's grant query lands here and nowhere else. */
 export async function listVisibleProjects(db: RelationalStore, _principal: Principal, opts: { includeArchived?: boolean } = {}): Promise<ProjectRow[]> {
   return listProjects(db, opts);
-}
-
-/**
- * The Projects a read across Projects covers: every Project this principal may see when it names none, or exactly the
- * ones it named. Null when a named id is not a Project it may see, which answers the same 404 a single Project's read
- * does. More ids than a read may bind is the caller's mistake, refused by `projectSetParam` before this runs.
- */
-export async function resolveProjectSet(db: RelationalStore, _principal: Principal, named: readonly string[]): Promise<ProjectFilter | null> {
-  if (named.length === 0) return { all: true };
-  const unique = [...new Set(named)];
-  const held = await existingProjects(db, unique);
-  return unique.every((id) => held.has(id)) ? { all: false, projectIds: unique } : null;
-}
-
-/** The repeatable `project=` parameter: the ids named, or a refusal for more than one statement may bind. */
-export function projectSetParam(url: URL): string[] | Response {
-  const named = url.searchParams.getAll('project').filter((id) => id !== '');
-  return new Set(named).size > MAX_NAMED_PROJECTS ? badRequest(`project names at most ${MAX_NAMED_PROJECTS} projects`) : [...new Set(named)];
 }
 
 /** An instant query parameter in epoch milliseconds: absent, or a refusal naming the parameter when it is not one. */

@@ -2,7 +2,7 @@ import { readSessionDetail } from '../../db/sessions/publication.js';
 import { launcherTitles } from '../../db/sessions/browse.js';
 import { OUTSIDE_SESSION_WORDS, type RelatedSession } from '@goondocks/myco-shared/session-family';
 import {
-  documentCountRows, existingProjectIds, heldSessionRows, importerOwnedSessions, projectExists, projectListRows, sessionCountsRow, sessionDurationRow,
+  documentCountRows, heldSessionRows, importerOwnedSessions, projectExists, projectListRows, sessionCountsRow, sessionDurationRow,
   sessionHasTitle, sessionInProject, sessionLifecycleRow, sessionOnMachine, sessionsHoldingImportedPrompts,
 } from '../../db/sessions/session-reads.js';
 import type { RelationalStore as sessions_import_RelationalStore } from "../../core/adapters.js";
@@ -488,11 +488,6 @@ async function sessions_listSessionSummariesAcrossImpl(db: sessions_import_Relat
 /** True when the project exists. The core answers what is there; a facade decides whether its caller may see it. */
 const sessions_projectExists = projectExists;
 
-/** Which of these Project ids name a Project, in one statement. */
-async function sessions_existingProjects(db: sessions_import_RelationalStore, projectIds: readonly string[]): Promise<Set<string>> {
-  return new Set(await existingProjectIds(db, projectIds));
-}
-
 /** True when the session exists inside the scope. `sessions` is keyed `(project_id, session_id)`, so containment is the only safe question to ask of a session id. */
 async function sessions_sessionInScope(db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, sessionId: string): Promise<boolean> {
   return sessionInProject(db, scope.projectId, sessionId);
@@ -566,7 +561,6 @@ export {
   type sessions_SessionAcrossRow,
   sessions_listSessionSummariesAcross,
   sessions_projectExists,
-  sessions_existingProjects,
   sessions_sessionInScope,
   sessions_sessionHeldByMachine,
   sessions_projectHoldsSession,

@@ -7,11 +7,11 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import type { OwnerContext } from '@myco-server-worker/context.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { sqliteEnv } from './helpers/fixtures';
-import { PRINCIPAL, MEMBER_PRINCIPAL } from './helpers/owner';
+import { PRINCIPAL, MEMBER_PRINCIPAL, seedMemberRoleAccount } from './helpers/owner';
 import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
 import type { TaskDescription } from '@myco-server-worker/read/task-descriptions.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
+import { authorizeOperation, deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 import { counting, failingAt } from './helpers/store-faults.js';
 
 const context = (aud: string, role: 'admin' | 'member' = 'admin'): OwnerContext => ({
@@ -55,10 +55,13 @@ describe('dashboard status and scope honesty on both store adapters', () => {
       const f = sqliteEnv();
       try {
         const db = target === 'native' ? sqliteRelationalStore(f.sqlite) : f.db;
+        seedMemberRoleAccount(f.sqlite);
         f.sqlite.run(`INSERT INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES ('proj_1', 'canopy', 0, 0, 'test'), ('proj_2', 'canopy', 1, 0, 'test')`);
         const read = async () => {
-          const ctx = context(await deploymentIdentity(f.db), 'member'); ctx.url = new URL('https://s/api/tasks');
-          const response = await handleTaskDescriptions({ ...f.serverEnv, db }, ctx);
+          const now = Date.now(), searchParams = new URLSearchParams();
+          const decision = await authorizeOperation(db, handleTaskDescriptions.declaration, { kind: 'member', memberId: MEMBER_PRINCIPAL.id }, { query: searchParams }, now);
+          if (decision.kind !== 'authorized') throw new Error(decision.code);
+          const response = await handleTaskDescriptions.invoke(decision, { env: f.serverEnv, now, origin: 'https://s', params: {}, searchParams, body: {}, form: 'text' }, () => now);
           expect(response.status).toBe(200);
           const data = await response.json() as { tasks: TaskDescription[] };
           const map = data.tasks.find((task) => task.task === 'canopy-map');
