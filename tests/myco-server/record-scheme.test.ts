@@ -7,7 +7,7 @@ import { restoreArtifact } from './helpers/restore-artifact.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { recordSchemeSql, restoreRecordSchemeDecisions } from '@myco-server-worker/ingest/record-scheme.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { registerBlob, sqliteD1 } from './helpers/d1.js';
 import { applySchemaSteps } from './helpers/migrate.js';

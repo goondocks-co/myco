@@ -1,5 +1,5 @@
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { planEventWrite } from '@myco-server-worker/ingest/events.js';
+import { planEventWrite } from './capture.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { completeLearning } from '@myco-server-worker/core/learning-sessions.js';

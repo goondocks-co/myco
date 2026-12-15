@@ -6,7 +6,7 @@ import { cleanupCandidate,storageCleanup } from '@myco-server-worker/core/storag
 import { eventArchiveStatements,eventContent,prepareArchiveStep,sourceBytes } from '@myco-server-worker/core/event-content.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { sqliteEnv,envelope,uuid } from './helpers/fixtures.js';
 
 const NOW=Date.now();

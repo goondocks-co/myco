@@ -1,10 +1,10 @@
 import { afterAll, expect, test } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { publishDocuments } from './helpers/capture.js';
 import { readPage } from '@myco-server-worker/content/document-reader.js';
 import { DOCUMENT_PAGE_BYTES, pageBytes, type DocRecord } from '@myco-server-worker/content/document.js';
 import { documentRecord } from '@myco-server-worker/content/document-records.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { V116_STATEMENTS } from '@myco-server-worker/db/schema-v116.js';

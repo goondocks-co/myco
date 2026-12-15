@@ -16,8 +16,8 @@ import { declaredScheme } from '@myco-server-worker/ingest/prompt-scheme.js';
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 const TRANSCRIPT_PARSE_EVENTS_PER_BATCH = 50;
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { ingestEvent } from './helpers/capture.js';
+import { publishDocuments } from './helpers/capture.js';
 import { presentedDatesAfterPublication } from '@myco-server-worker/db/documents/lifecycle.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
@@ -406,7 +406,7 @@ describe('a presented date does not decide the lifecycle', () => {
     expect(raw.ended_at).toBeNull();
 
     const endedAt = NOW + 5_000;
-    const outcome = await endSession(r.serverEnv.db, { projectId: PROJECT }, SESSION, endedAt, 'mem_machine_1');
+    const outcome = await endSession(r.serverEnv, { projectId: PROJECT }, SESSION, endedAt, 'mem_machine_1');
     expect(outcome).toEqual({ outcome: 'ended', endedAt });
 
     // The lifecycle end requests titling.
@@ -422,7 +422,7 @@ describe('a presented date does not decide the lifecycle', () => {
     const raw = r.sqlite.query(`SELECT ended_at FROM sessions`).get() as { ended_at: number | null };
     expect(raw.ended_at).toBe(IMPORT_AT);
 
-    expect(await endSession(r.serverEnv.db, { projectId: PROJECT }, SESSION, NOW + 5_000, 'mem_machine_1'))
+    expect(await endSession(r.serverEnv, { projectId: PROJECT }, SESSION, NOW + 5_000, 'mem_machine_1'))
       .toEqual({ outcome: 'already_ended', endedAt: IMPORT_AT });
   });
 

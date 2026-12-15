@@ -15,7 +15,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
  */
 import type { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
-import { ingestEvent, planEventWrite } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent, planEventWrite } from './helpers/capture.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { TokenRevokedError } from '@myco-server-worker/telemetry.js';
 import { count, envelope, sqliteEnv, bytesWritten, uuid } from './helpers/fixtures.js';

@@ -304,7 +304,7 @@ const attachment = ({ ctx, e, p }: Inputs): KindPlan => ({
   identities: [p.attachmentId as string],
   projections: [attachmentProjection(stored(ctx, e), {
     attachmentId: p.attachmentId as string, promptId: opt(p.promptId) as string | null, description: opt(p.description) as string | null,
-    originPath: opt(p.originPath) as string | null, createdAt: e.createdAt, token: ctx.tokenId, receivedAt: ctx.now, blob: p.blob as string,
+    originPath: opt(p.originPath) as string | null, createdAt: e.createdAt, token: ctx.tokenId, receivedAt: ctx.now, blob: p.blob as string, original: (e.payload as Payload).blob as string,
   })],
   reads: [],
   refusal: () => NOT_STORED,

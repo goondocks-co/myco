@@ -149,6 +149,9 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
   await event('plan', { planKey, promptId, title: 'shared spilled plan', blob: spilled.key });
   await event('plan', { planKey: inlinePlanKey, promptId, content: 'shared inline plan' });
   await event('tool.use', { toolCallId, promptId, toolName: 'Read', blob: spilled.key, outputBlob: spilled.key, success: true });
+  const textId = crypto.randomUUID();
+  await event('attachment', { attachmentId: textId, blob: spilled.key });
+  expect(await (await get('/api/projects/' + PROJECT + '/processed/attachment/' + textId, other.headers)).text()).toBe(processed);
   const attachments: Array<{ attachmentId: string; key: string; mediaType: string; bytes: Uint8Array<ArrayBuffer> }> = [];
   for (const [mediaType, bytes] of [
     ['image/png', ATTACHMENT_PNG],

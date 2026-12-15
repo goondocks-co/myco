@@ -1,12 +1,11 @@
-import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
 import type { CaptureMask, ServerEnv } from './adapters.js';
 import { deploymentSecretStore } from './secrets.js';
 
-type CaptureStore = Pick<ServerEnv, 'db'> & Partial<Pick<ServerEnv, 'wrappingKey'>>;
+type CaptureStore = Pick<ServerEnv, 'db' | 'wrappingKey'>;
+export type CaptureEnv = Pick<ServerEnv, 'db' | 'blobs' | 'wrappingKey'>;
 
-/** A bare content store has no configuration. Deployment requests and wakes carry their key handle. */
 export async function captureMask(env: CaptureStore): Promise<CaptureMask> {
-  return env.wrappingKey === undefined ? maskCapturedSecrets : deploymentSecretStore(env.db, env.wrappingKey).captureMask();
+  return deploymentSecretStore(env.db, env.wrappingKey).captureMask();
 }
 
 export async function maskWrite<T extends Record<string, unknown>>(env: CaptureStore, input: T, fields: readonly string[]): Promise<T> {

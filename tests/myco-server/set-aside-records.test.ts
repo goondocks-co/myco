@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { issueMemberToken } from './helpers/member-token.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { listTranscripts } from '@myco-server-worker/read/transcript.js';

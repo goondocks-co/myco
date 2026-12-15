@@ -326,7 +326,7 @@ export async function handleEndSession(env: ServerEnv, ctx: OwnerContext): Promi
   if (sessionId === null) return notFound();
   const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
   if (scope === null) return notFound();
-  const outcome = await endSession(env.db, scope, sessionId, ctx.now, ctx.member.id);
+  const outcome = await endSession(env, scope, sessionId, ctx.now, ctx.member.id);
   return outcome === null ? notFound() : ok(outcome);
 }
 

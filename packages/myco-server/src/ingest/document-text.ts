@@ -3,7 +3,7 @@ import { maskFields } from '../core/capture-mask.js';
 import { KINDS, type Payload } from './kinds.js';
 import { blobObjectKey } from '../core/blob-objects.js';
 import { readVerifiedContentText } from '../core/registered-content.js';
-import { contentRegistration } from '../db/storage/content-lifecycle.js';
+import { contentRegistration, type ContentRegistration } from '../db/storage/content-lifecycle.js';
 
 /** Referenced document bodies and the inline fields they stand for. */
 export const DOCUMENT_TEXT_FIELDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -12,8 +12,8 @@ export const DOCUMENT_TEXT_FIELDS: Readonly<Record<string, Readonly<Record<strin
 };
 
 /** Registered document text is decoded only from its verified immutable generation. */
-export async function documentText(env: ContentStore, projectId: string, key: string): Promise<string> {
-  const blob = await contentRegistration(env.db, projectId, key);
+export async function documentText(env: ContentStore, projectId: string, key: string, registration?: ContentRegistration): Promise<string> {
+  const blob = registration ?? await contentRegistration(env.db, projectId, key);
   if (blob === null) throw new Error('document_event_body_missing');
   return readVerifiedContentText(env, blobObjectKey(projectId, key, blob.generation), blob.size, key);
 }
@@ -23,6 +23,16 @@ const references = new Set(['headHash', 'headSha', 'promptKeyHash', 'sourceKey',
 const textFields = new Map(KINDS.map(kind => [kind.name, Object.entries(kind.fields)
   .filter(([name, field]) => !references.has(name) && ['string', 'stringArray', 'json', 'mycoResult'].includes(field.bound.type))
   .map(([name]) => name)]));
+
+export function carriesText(kind: string, payload: Payload): boolean {
+  return textFields.get(kind)?.some(field => payload[field] !== undefined && payload[field] !== null && payload[field] !== '') ?? false;
+}
+
+/** The stored media type determines whether an attachment contains text. */
+export function textAttachment(mediaType: string): boolean {
+  const type = mediaType.split(';', 1)[0]!;
+  return type.startsWith('text/') || /^(?:application\/(?:json|xml|javascript|x-ndjson|yaml|x-yaml|toml|x-www-form-urlencoded)|[\w.-]+\/[\w.+-]+\+(?:json|xml))$/.test(type);
+}
 
 export function maskPayload(mask: CaptureMask, kind: string, payload: Payload): Payload {
   return maskFields(mask, payload, textFields.get(kind) ?? []);

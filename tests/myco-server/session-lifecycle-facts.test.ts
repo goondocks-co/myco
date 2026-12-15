@@ -5,7 +5,7 @@ import { commit } from '@myco-server-worker/db/index.js';
  */
 import { describe, expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 import { readDocumentStatus } from '@myco-server-worker/db/documents/status.js';
 import { LIFECYCLE_PHASE, sessionLifecycleState } from '@myco-server-worker/db/documents/lifecycle.js';

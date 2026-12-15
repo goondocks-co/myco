@@ -21,7 +21,7 @@ import { configureSqliteLibrary } from '../../packages/myco-server/src/platform/
 import { sqliteVectorStore } from '../../packages/myco-server/src/platform/bun/vectors.js';
 import { envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './helpers/capture.js';
 import { uuidv5 } from '@myco-server-worker/hash.js';
 import { A, B, D, MISSING, REPO, fakeGithub, type Repo } from './helpers/github-fake.js';
 import { connectRepository, githubFixture, withReads } from './helpers/github-app.js';

@@ -1,5 +1,5 @@
 import type { CaptureMask } from '../core/adapters.js';
-import { captureMask } from '../core/capture-mask.js';
+import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
 import { PublicationOwnershipBuilding } from '../db/documents/ownership.js';
 /**
  * The session document publisher.
@@ -60,7 +60,7 @@ import {
 } from './parse.js';
 import { promptOwners, type ParserState } from './parsers/index.js';
 import { admittedDocumentEvent, sourceReceipts, RecordRefused, type PublicationRefusal } from './document-admission.js';
-import { DOCUMENT_TEXT_FIELDS, documentText } from './document-text.js';
+import { DOCUMENT_TEXT_FIELDS, documentText, maskPayload } from './document-text.js';
 import { UnknownPluginFormat } from './parsers/plugin-events.js';
 import { isPromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 
@@ -125,7 +125,7 @@ interface Publication {
 }
 
 /** Publishes due sessions, locates prompts, settles cards and retires superseded chunks within the wake budget. */
-export async function publishDocuments(env: Pick<ServerEnv, 'db' | 'blobs'>, now: number, limits: PassLimits): Promise<{ changed: number; more: boolean }> {
+export async function publishDocuments(env: CaptureEnv, now: number, limits: PassLimits): Promise<{ changed: number; more: boolean }> {
   const due = await dueSessions(env.db, now, PUBLISH_SESSIONS_PER_WAKE);
   let mask: CaptureMask | undefined;
   let changed = 0;
@@ -409,7 +409,7 @@ class SessionPublication {
             received_at: receipts.get(event.offset) ?? t.last_received_at,
             call: known ? { ordinal: 0, offset: event.callOffset ?? event.offset, origin: 'reported' } : null,
             outcome: { ordinal: 0, offset: event.outcomeOffset ?? event.offset, origin: event.outcomeOrigin ?? 'reported' },
-          }, this.limits.mask);
+          });
         }).filter((record): record is DocRecord => record !== null);
         const placed = await this.placedOf(publication, records);
         const rest = records.slice(placed);
@@ -539,7 +539,7 @@ class SessionPublication {
           const payload = await hydratedPayload(content, this.projectId, row, payload => {
             parentId = row.kind === 'prompt' && typeof payload.parentPromptId === 'string' ? payload.parentPromptId : null;
           });
-          group.push({ consumed: ref, record: documentRecord(row.kind, payload, row.created_at, origin, this.limits.mask) });
+          group.push({ consumed: ref, record: documentRecord(row.kind, maskPayload(this.limits.mask, row.kind, payload), row.created_at, origin) });
         } catch (error) {
           const outcome = publicationOutcome(error);
           const delay = Math.min(Math.max(row.retry_at - row.received_at, PUBLISH_BACKOFF_MIN_MS), PUBLISH_BACKOFF_MAX_MS);

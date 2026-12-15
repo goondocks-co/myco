@@ -7,7 +7,7 @@ import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './member-token.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent } from './capture.js';
 import { writeRunCards, type CardMaterial } from '@myco-server-worker/core/turn-cards.js';
 import { trimTurn } from '@myco-server-worker/core/turn-card-rules.js';
 import { documentTurnInput } from '@myco-server-worker/content/turn-material.js';
@@ -24,7 +24,7 @@ import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { runnerCredential, runnerWorker } from './worker-principal.js';
 import { offeredHarness } from './offered-harness.js';
 import { RUN_AUDIT } from '../../helpers/run-audit.ts';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { publishDocuments } from './capture.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 
 export const NOW = 1_800_000_000_000;

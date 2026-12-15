@@ -1,7 +1,7 @@
 import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import { expect, it } from 'bun:test';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { publishDocuments } from './helpers/capture.js';
 import { processedBody } from '@myco-server-worker/read/processed.js';
 import { documentTurn } from '@myco-server-worker/content/turn-material.js';
 import { SessionDocument } from '@myco-server-worker/content/session-pages.js';

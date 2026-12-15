@@ -1,6 +1,3 @@
-import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
-import type { CaptureMask } from '../core/adapters.js';
-import { maskPayload } from '../ingest/document-text.js';
 import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Document records from the closed kind catalogue. A parsed transcript event and a member's hook event carry the same
@@ -53,11 +50,11 @@ function toolSummary(input: unknown): string {
 }
 
 /** The record an event of a document kind becomes, or null for any other kind. */
-export function documentRecord(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, mask: CaptureMask = maskCapturedSecrets): DocRecord | null {
+export function documentRecord(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin): DocRecord | null {
   const k = RECORD_KINDS[kind];
   if (k === undefined) return null;
   const origin = { tool_evidence_version: TOOL_EVIDENCE_VERSION, created_at: createdAt, received_at: at.received_at, ...(at.src ? { src: at.src } : {}), ...(at.ev ? { ev: at.ev } : {}) };
-  const p = maskPayload(mask, kind, payload);
+  const p = payload;
   if (k === 'prompt') {
     const parent = str(p.parentPromptId);
     return {

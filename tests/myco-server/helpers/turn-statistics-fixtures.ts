@@ -1,7 +1,7 @@
 import type { BlobStore, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { ingestEvent } from '@myco-server-worker/ingest/events.js';
-import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
+import { ingestEvent } from './capture.js';
+import { publishDocuments } from './capture.js';
 import { PROMPT_ORIGINS } from '@myco-server-worker/ingest/kinds.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { documentTurnDetail } from '@myco-server-worker/content/session-turns.js';

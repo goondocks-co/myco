@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { ingestEvent, planEventWrite } from '@myco-server-worker/ingest/events.js';
+import { ingestEvent, planEventWrite } from './helpers/capture.js';
 import { sqliteD1, seededSqlite, seedCredential } from './helpers/d1.js';
 import { ENVELOPE_FIELDS, PRODUCER_FIELDS } from '@myco-server-worker/ingest/envelope.js';
 import { envelope, sqliteEnv, uuid, PRODUCER } from './helpers/fixtures.js';

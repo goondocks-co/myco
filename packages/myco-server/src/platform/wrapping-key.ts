@@ -16,6 +16,8 @@ export const WRAPPING_KEY_BYTES = 32;
 
 /** The key version a deployment uses until one is rotated. */
 const INITIAL_KEY_VERSION = 1;
+/** Exact matches share the minimum value length for secret assignments. */
+const MIN_EXACT_CHARS = 8;
 
 export class WrappingKeyUnavailableError extends Error {
   constructor(public readonly detail: string) {
@@ -38,7 +40,7 @@ export function wrappingKeyFromText(read: () => Promise<string | undefined>, sou
     async captureMask(exact) {
       const values = new Set([...exact, await read(), config.GITHUB_CLIENT_SECRET, config.GITHUB_APP_PRIVATE_KEY,
         config.SESSION_SECRET, config.RECOVERY_EXPORT_TOKEN]);
-      const held = [...values].filter((value): value is string => Boolean(value));
+      const held = [...values].filter((value): value is string => value !== undefined && value.length >= MIN_EXACT_CHARS);
       return text => maskCapturedSecrets(text, held);
     },
     material() {
