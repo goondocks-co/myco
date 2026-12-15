@@ -4,10 +4,14 @@ import { forbiddenToMember } from './roles.js';
 import { authorizeOperation, projectsAction, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject, type Action, type RESOURCE_ACTIONS, type RESOURCE_RESOLVERS } from './authorization.js';
 import type { Principal, AdmittedInput, Denial } from './operation-input.js';
 
-export function httpPolicy<const S extends Exclude<AuthorizationDeclaration['source'], { kind: 'argumentThenHeader' }>, R extends AuthorizationDeclaration['resource']>(
-  source: S, resource: R, action: typeof RESOURCE_ACTIONS[NoInfer<R>][number] | (Exclude<AuthorizationDeclaration['action'], Action> & { actions: readonly (typeof RESOURCE_ACTIONS[NoInfer<R>][number])[] }),
-  resolver: typeof RESOURCE_RESOLVERS[NoInfer<R>][number], subjects: AuthorizationDeclaration['subjects'] = ['member']) {
-  return { source, resource, action, resolver, subjects, transport: 'http' as const };
+type HttpAction<R extends AuthorizationDeclaration['resource']> = typeof RESOURCE_ACTIONS[R][number]
+  | (Exclude<AuthorizationDeclaration['action'], Action> & { actions: readonly (typeof RESOURCE_ACTIONS[R][number])[] });
+
+export function httpPolicy<const S extends Exclude<AuthorizationDeclaration['source'], { kind: 'argumentThenHeader' }>,
+  R extends AuthorizationDeclaration['resource'], const A extends HttpAction<NoInfer<R>>,
+  V extends typeof RESOURCE_RESOLVERS[NoInfer<R>][number], const K extends AuthorizationDeclaration['subjects'] = readonly ['member']>(
+  source: S, resource: R, action: A, resolver: V, subjects?: K) {
+  return { source, resource, action, resolver, subjects: (subjects ?? ['member']) as K, transport: 'http' as const };
 }
 
 export const invitationAction = {

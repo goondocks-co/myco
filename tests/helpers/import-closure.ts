@@ -244,6 +244,8 @@ export function entryFiles(root: string, patterns: readonly string[]): string[] 
  * call is reached — unfollowed. `source` may rewrite a module's text before it is scanned.
  */
 export interface ClosureOptions {
+  aliases?: AliasTable;
+  inspect?: (file: string, source: string, specifier: string, resolved: Resolved) => void;
   staticOnly?: boolean;
   source?: (file: string, text: string) => string;
   /** A module this answers true for is reached and recorded, but the walk goes no further into it. */
@@ -280,7 +282,8 @@ export function closureOf(entries: readonly string[], opts: ClosureOptions = {})
     const edges = runtimeEdges(text, file);
     if (!opts.staticOnly && edges.unknowableDynamic > 0) closure.unknowable.set(moduleKey(file), edges.unknowableDynamic);
     for (const specifier of opts.staticOnly ? staticSpecifiers(text, file) : edges.specifiers) {
-      const resolved = resolveSpecifier(file, specifier);
+      const resolved = resolveSpecifier(file, specifier, opts.aliases);
+      opts.inspect?.(file, text, specifier, resolved);
       if (resolved.kind === 'builtin') continue;
       if (resolved.kind === 'external') {
         if (!closure.externals.has(resolved.specifier)) closure.externals.set(resolved.specifier, moduleKey(file));

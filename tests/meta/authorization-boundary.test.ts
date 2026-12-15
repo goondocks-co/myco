@@ -1,9 +1,15 @@
+import { authorityPaths, throughBarrel } from './boundaries/handler-authority.js';
+import { isOperationHandler, operationHandler } from '@myco-server-worker/auth/operation-handler.js';
+import { httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
+import type { Authorized, ReadScope, ProjectSet } from '@myco-server-worker/auth/authorization.js';
+import type { OperationHandler } from '@myco-server-worker/context.js';
+import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript-v6';
-import { ACTIONS, supportsAction, RESOURCE_KINDS, RESOURCE_RESOLVERS, SUBJECT_KINDS, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
+import { ACTIONS, validOperation, supportsAction, RESOURCE_KINDS, RESOURCE_RESOLVERS, SUBJECT_KINDS, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
 import { ROUTES, RETIRED_ROUTES, type CheckedRoute, type Route } from '@myco-server-worker/routes.js';
 import { NO_OP, TOOL_REGISTRY, toolPolicy, type RegistryEntry } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
@@ -19,6 +25,85 @@ const RAW_READ_CAPABILITIES = new Set([
   'core/registered-content.ts', 'core/content-budget.ts', 'core/relational-snapshot.ts', 'content/document-reader.ts',
 ]);
 
+const UNMOVED = [
+  "GET /api/projects/{projectId}/canopy-map", "GET /api/projects/{projectId}/search", "GET /api/projects/{projectId}/activity", "GET /api/projects/{projectId}/sessions",
+  "GET /api/projects/{projectId}/sessions/{sessionId}", "GET /api/projects/{projectId}/sessions/{sessionId}/{child}", "GET /api/projects/{projectId}/sessions/{sessionId}/commits",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/artifacts", "GET /api/projects/{projectId}/sessions/{sessionId}/family",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/invocations", "GET /api/projects/{projectId}/sessions/{sessionId}/files",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/turns", "GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}/tool-calls", "GET /api/projects/{projectId}/plans", "GET /api/projects/{projectId}/plans/{planKey}",
+  "GET /api/projects/{projectId}/spores", "GET /api/projects/{projectId}/spores/{sporeId}", "GET /api/projects/{projectId}/release-states",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/transcript", "GET /api/projects/{projectId}/processed/{kind}/{id}", "GET /api/projects/{projectId}/blobs/{key}",
+  "POST /api/projects/{projectId}/runs/{runId}/cancel", "POST /api/harness/dispatch", "GET /api/projects/{projectId}/runs", "GET /api/projects/{projectId}/runs/{runId}",
+  "GET /api/projects/{projectId}/runs/{runId}/calls", "GET /api/projects/{projectId}/runs/{runId}/steps",
+  "POST /api/projects/{projectId}/archive", "POST /api/projects/{projectId}/unarchive", "PATCH /api/projects/{projectId}",
+  "POST /api/projects/{projectId}/sessions/{sessionId}/plans/{planKey}/status", "POST /api/projects/{projectId}/sessions/{sessionId}/title",
+  "POST /api/projects/{projectId}/sessions/{sessionId}/tombstone", "GET /api/projects/{projectId}/sessions/{sessionId}/deletion",
+  "POST /api/projects/{projectId}/sessions/{sessionId}/end", "GET /api/projects/{projectId}/grants", "POST /api/projects/{projectId}/grants",
+  "POST /api/projects/{projectId}/grants/{grantId}/rotate", "POST /api/projects/{projectId}/grants/{grantId}/revoke", "GET /api/projects/{projectId}/spores/{sporeId}/curation",
+  "POST /api/projects/{projectId}/curation/{unitId}/undo", "GET /api/projects/{projectId}/curation/coverage", "GET /api/projects/{projectId}/curation/answers/{runId}",
+  "POST /api/projects/{projectId}/spores/{sporeId}/retire", "POST /api/projects/{projectId}/spores/{sporeId}/restore", "POST /api/projects/{projectId}/spores/{sporeId}/erase",
+  "POST /api/transcripts/reread", "GET /api/transcripts/reread/{jobId}", "GET /api/attention", "PUT /api/settings/{leaf}", "DELETE /api/settings/{leaf}",
+  "GET /api/projects/{projectId}/capabilities", "GET /api/projects/{projectId}/repository", "GET /api/projects/{projectId}/repository/remote",
+  "POST /api/projects/{projectId}/repository/remote", "PUT /api/projects/{projectId}/repository", "DELETE /api/projects/{projectId}/repository",
+  "GET /api/projects/{projectId}/release-provenance", "PUT /api/projects/{projectId}/release-provenance", "POST /api/projects/{projectId}/release-provenance/check",
+  "PUT /api/projects/{projectId}/capabilities/{capability}",
+  "GET /api/sessions", "GET /api/spores", "GET /api/plans", "GET /api/search", "GET /api/tasks/names", "GET /api/tasks/start", "GET /api/tasks", "GET /api/work", "GET /api/work/now",
+  "GET /api/runs/hours", "GET /api/runs/finished",
+  "GET /api/runners", "GET /api/runners/removed", "GET /api/runners/{runnerId}/runs", "POST /members/projects/list", "POST /members/status", "GET /api/status", "GET /api/projects",
+  "GET /api/agents", "GET /api/kpis", "GET /api/setup", "GET /api/presence", "GET /api/embedding/switch", "GET /api/embedding/passed-over",
+  "POST /tokens/refresh", "POST /members/credential/revoke", "POST /members/harnesses/report", "POST /members/settings", "GET /api/credentials", "POST /api/credentials/{id}/revoke",
+  "GET /api/credentials/{id}/activity", "GET /api/machines", "GET /api/machines/{machineId}", "GET /api/machines/{machineId}/activity", "POST /api/machines/{machineId}/stop",
+  "PATCH /api/machines/{machineId}", "GET /api/machines/{machineId}/settings", "PUT /api/machines/{machineId}/settings/{leaf}",
+  "POST /api/device/preview", "POST /api/device/approve", "POST /api/device/deny", "GET /members/raw-claims", "POST /members/raw-claims", "GET /members/ownership",
+  "POST /members/ownership", "POST /members/ownership/transfer", "GET /members/roles", "POST /members/roles", "POST /api/ownership/transfer", "POST /api/members/{memberId}/role",
+  "GET /api/raw-claims", "POST /api/raw-claims", "GET /api/ownership", "POST /api/ownership", "GET /api/members", "POST /api/members/{memberId}/revoke",
+  "POST /api/members/{memberId}/link-github", "GET /api/enrollment", "POST /api/enrollment", "POST /api/enrollment/{id}/revoke",
+  "GET /api/settings", "POST /api/settings/agent.tasks/repair", "PATCH /api/settings/agent.tasks", "PUT /api/embedding", "GET /api/decision-models", "PUT /api/quick-jobs/answerer",
+  "POST /api/embedding/switch", "POST /api/embedding/switch/estimate", "DELETE /api/embedding/switch/{switchId}", "POST /api/embedding/switch/{switchId}/resume", "GET /api/secrets",
+  "PUT /api/secrets/{name}", "DELETE /api/secrets/{name}",
+  "POST /members/link-github", "POST /members/projects", "POST /members/projects/by-remote", "POST /api/projects",
+  "POST /members/projects/resolve", "POST /members/uncaptured", "POST /members/uncaptured/state", "GET /api/uncaptured", "POST /api/uncaptured/{machineId}/{rootKey}/connect",
+  "POST /api/uncaptured/{machineId}/{rootKey}/dismiss", "POST /api/uncaptured/{machineId}/{rootKey}/restore",
+  "POST /events",
+  "POST /blobs/{sha256}",
+  "POST /import/plan", "POST /import/legacy-history", "POST /spores/save", "POST /spores/list", "POST /spores/get", "POST /spores/resolve", "POST /context/discard",
+  "POST /context/prompt", "POST /context/session",
+  "POST /mcp", "myco_cortex projects_activity",
+  "myco_search *", "myco_cortex instructions", "myco_cortex canopy_map", "myco_cortex prompt_preview", "myco_cortex storage", "myco_cortex decision_models", "myco_sessions list",
+  "myco_sessions get", "myco_skills list", "myco_skills get", "myco_agent runs", "myco_agent run",
+  "myco_plans list", "myco_plans get", "myco_plans save", "myco_spores list", "myco_spores get", "myco_spores save", "myco_spores supersede", "myco_spores consolidate",
+  "myco_spores obsolete", "myco_spores erase", "myco_outcomes list", "myco_outcomes report",
+  "myco_run report", "myco_run state_get", "myco_run state_set", "myco_run_spores list", "myco_run_spores get", "myco_run_sessions list", "myco_run_sessions material",
+  "myco_run_sessions title", "myco_run_map get", "myco_run_map write", "myco_run_curation answer", "myco_run_plans resolve", "myco_run_cards material", "myco_run_cards get",
+  "myco_run_cards write", "myco_run_learning material", "myco_run_learning get", "myco_run_learning complete",
+  "POST /auth/device/start", "POST /auth/device/poll", "GET /health", "POST /members/join", "GET /auth/me", "POST /auth/link", "GET /auth/login", "GET /auth/callback",
+  "GET /auth/github-app/installed", "POST /auth/logout",
+  "POST /v1/traces", "POST /v1/logs", "POST /v1/metrics", "GET /api/telemetry/keys", "POST /api/telemetry/keys", "DELETE /api/telemetry/keys/{keyId}",
+  "POST /api/telemetry/keys/{keyId}/revoke", "POST /api/telemetry/keys/{keyId}/rotate",
+  "POST /api/device/approve-runner", "POST /auth/runner/start", "POST /auth/runner/poll", "POST /runners/contact", "POST /runners/rotate", "GET /api/runners/check",
+  "GET /api/runners/agents", "POST /api/runners/sign-in", "POST /api/runners/{runnerId}/update", "POST /api/runners/{runnerId}/sign-in", "POST /api/runners/{runnerId}/rename",
+  "POST /api/runners/{runnerId}/recredential", "POST /api/runners/{runnerId}/pause", "POST /api/runners/{runnerId}/resume", "POST /api/runners/{runnerId}/remove", "POST /worker/claim",
+  "POST /worker/models",
+  "POST /worker/lease", "POST /worker/end", "POST /worker/steps", "POST /worker/repository",
+  "POST /runs/claim", "POST /runs/update", "POST /runs/report", "POST /runs/embedding-step",
+  "POST /api/wake", "GET /api/storage-cleanup", "PATCH /api/storage-cleanup", "GET /api/storage", "GET /api/maintenance", "POST /api/maintenance/{check}/run",
+  "GET /api/titling-backfill", "PUT /api/titling-backfill", "GET /api/diagnostics", "PUT /api/agents/{agentId}", "POST /api/recovery/exports", "GET /api/recovery/exports",
+  "POST /api/recovery/exports/forget-unsettled", "POST /api/backups", "GET /api/backups", "POST /api/backups/{backupId}/restore-preview", "POST /api/backups/{backupId}/restore",
+  "POST /api/backups/{backupId}/pin", "POST /api/backups/{backupId}/verify", "GET /api/backups/{backupId}/artifact", "GET /api/backups/restores/{restoreId}",
+  "POST /api/backups/restores/{restoreId}/stop", "POST /api/backups/restores/{restoreId}/continue", "POST /api/backups/restore-upload", "GET /api/github-app",
+  "GET /api/github-app/installations", "GET /api/repositories", "POST /api/github-app/connect", "GET /api/github-app/remote-projects",
+  "GET /api/github-app/installations/{installationId}/repositories", "POST /api/github-app/accounts", "DELETE /api/github-app/accounts/{accountId}"
+];
+
+const arms = ['handler', 'credential', 'deployment', 'unbound', 'grant', 'run', 'runner'] as const;
+
+function unmoved(entry: { authorization: AuthorizationDeclaration }) {
+  const callbacks = arms.filter(key => key in entry).map(key => Reflect.get(entry, key));
+  if (!callbacks.length) throw new Error('Missing dispatch arm');
+  return callbacks.some(callback => !isOperationHandler(callback, entry.authorization));
+}
+
 function sources(directory: string): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(directory, entry.name);
@@ -33,7 +118,7 @@ function boundaryViolations(source: string, module: string): string[] {
   const registryAliases = new Set(['entry', 'route']);
   const blobCalls = new Set<string>();
   const dispatchCalls = new Set<string>();
-  const dispatchProperties = new Set(['handler', 'credential', 'deployment', 'unbound', 'grant', 'run', 'runner']);
+  const dispatchProperties = new Set<string>(arms);
   const unwrap = (node: ts.Expression): ts.Expression => {
     while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node)
       || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
@@ -149,7 +234,7 @@ function boundaryViolations(source: string, module: string): string[] {
 }
 
 function validDeclaration(where: string, declaration: AuthorizationDeclaration | undefined, transport: 'http' | 'mcp'): void {
-  expect({ where, declared: declaration !== undefined }).toEqual({ where, declared: true });
+  expect({ where, declared: validOperation(declaration) }).toEqual({ where, declared: true });
   if (!declaration) throw new Error(`${where}: authorization missing`);
   expect({ where, transport: declaration.transport }).toEqual({ where, transport });
   expect({ where, recognized: RESOURCE_KINDS.includes(declaration.resource) }).toEqual({ where, recognized: true });
@@ -169,8 +254,62 @@ function validDeclaration(where: string, declaration: AuthorizationDeclaration |
 }
 
 describe('authorization registry and bypass boundary', () => {
+  it('pins exactly the registrations with any broad dispatch arm', () => {
+    const actual = ROUTES.filter(unmoved).map(route => `${route.method} ${route.path}`);
+    for (const registry of [TOOL_REGISTRY, RUN_TOOL_REGISTRY]) {
+      for (const [tool, entry] of Object.entries(registry)) {
+        for (const [op, operation] of Object.entries(entry.ops)) {
+          if (!('notServed' in operation) && unmoved(operation)) actual.push(`${tool} ${op}`);
+        }
+      }
+    }
+    expect(new Set(UNMOVED).size).toBe(UNMOVED.length);
+    expect(actual.sort()).toEqual([...UNMOVED].sort());
+  });
+
+  it('follows registry factories and deferred work to independent authority', () => {
+    expect(authorityPaths([...DECLARING_MODULES])).toEqual([]);
+    expect(throughBarrel("export * from '../platform/bun/sqlite.js'")).toHaveLength(1);
+    expect(throughBarrel("export const later = () => import('../platform/cloudflare/env.js')")).toContainEqual(expect.stringContaining('sessions.ts -> ../platform/cloudflare/env.js'));
+    expect(throughBarrel("export const later = name => require(name)")).toHaveLength(1);
+    expect(throughBarrel("export let shared: RelationalStore")).toHaveLength(1);
+    expect(throughBarrel("import type { ServerEnv } from '../platform/cloudflare/env.js'; import './access.js'; export const id = x => x")).toEqual([]);
+  });
+
   it('declares every live and retired HTTP route exactly once on the dispatch tables', () => {
     if (false) {
+      const one = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
+      const mine = httpPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', 'deployment');
+      const self = httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment');
+      const scope = ({} as Authorized).scope;
+      if (scope.kind === 'one') {
+        // @ts-expect-error A copy lacks the private Project brand.
+        ({ ...scope }) satisfies ReadScope;
+        // @ts-expect-error A single destination cannot authorize a collection.
+        scope satisfies ProjectSet;
+      }
+      // @ts-expect-error A relation alone cannot issue a Project set.
+      ({ kind: 'set', relation: { kind: 'unrestricted' } }) satisfies ProjectSet;
+      type Reader = OperationHandler<typeof one, 'member', 'cursor', Response, Response>;
+      const read: Reader = async (input, port) => {
+        // @ts-expect-error A selector is not a decoded cursor.
+        input.projectId;
+        // @ts-expect-error An attempt cannot be supplied by the handler.
+        return port.result({ attempt: 1 });
+      };
+      operationHandler(one, 'member', ['cursor'], read);
+      // @ts-expect-error This declaration admits members only.
+      operationHandler(one, 'grant', ['cursor'], read);
+      // @ts-expect-error A self operation cannot satisfy a directory port.
+      operationHandler(self, 'member', [], {} as OperationHandler<typeof mine, 'member', never, Response, Response>);
+      // @ts-expect-error A handler cannot require the environment.
+      (async (env: ServerEnv) => new Response()) satisfies Reader;
+      // @ts-expect-error A handler cannot require a database.
+      (async (db: ServerEnv['db']) => new Response()) satisfies Reader;
+      // @ts-expect-error A handler cannot require blob storage.
+      (async (blobs: ServerEnv['blobs']) => new Response()) satisfies Reader;
+      // @ts-expect-error A handler cannot require the original request.
+      (async (request: Request) => new Response()) satisfies Reader;
       const { source, ...withoutSource } = ROUTES[0]!.authorization;
       // @ts-expect-error Each operation requires an explicit source.
       withoutSource satisfies AuthorizationDeclaration;

@@ -1,3 +1,5 @@
+import { decisionWriteStore, type DecisionRefusal } from './member-write-store.js';
+import { memberEvidence } from '../db/auth/write-authority.js';
 import { resolveMachineSetting } from '@goondocks/myco-shared/member-protocol';
 import { selectorsOf, identityQuery, operationQuery, deny, type Denial, type Principal, type Selectors, type AdmittedInput } from './operation-input.js';
 import { decideRunControl, isLiveRun } from '../api/run-admission.js';
@@ -9,7 +11,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { protocolSnapshot, readAuthorization, type AuthorizationSnapshot } from '../db/auth/authorization.js';
 
 import {
-  credentialResourceOf, declaredAction, effectiveRole, enrollmentResourceOf, machineResourcesOf, memberSubjectOf, permittedAction,
+  credentialResourceOf, declaredAction, effectiveRole, enrollmentResourceOf, machineResourcesOf, memberSubjectOf, permittedAction, validOperation,
   type Action, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject, type Transport, type placementIntent,
 } from './policy.js';
 export * from './policy.js';
@@ -23,23 +25,46 @@ export async function memberSubject(db: RelationalStore, memberId: string, trans
 }
 
 type Destination = Readonly<Pick<ProjectEvidence, 'projectId' | 'archivedAt' | 'startRevision'>>;
-type Scope =
-  | { kind: 'one'; project: Destination; relation: Relation }
+const issuer = Symbol();
+
+class SingleProject {
+  readonly kind = 'one';
+  readonly #issuer: typeof issuer;
+  constructor(key: typeof issuer, readonly project: Destination, readonly relation: Relation) {
+    this.#issuer = key;
+    if (this.#issuer !== issuer) throw new Error('Invalid Project issuer');
+    Object.freeze(this);
+  }
+}
+
+class SelectedProjects {
+  readonly kind = 'set';
+  readonly #issuer: typeof issuer;
+  constructor(key: typeof issuer, readonly relation: Relation, readonly named?: readonly Destination[]) {
+    this.#issuer = key;
+    if (this.#issuer !== issuer) throw new Error('Invalid Project set issuer');
+    Object.freeze(this);
+  }
+}
+
+export type ReadScope = SingleProject;
+export type ProjectSet = SelectedProjects;
+
+type Scope = ReadScope | ProjectSet | Readonly<
   | { kind: 'register'; projectId: string }
-  | { kind: 'set'; relation: Relation; named?: readonly Destination[] }
-  | { kind: 'own'; relation: Relation; memberId: string }
+  | { kind: 'own'; relation: Relation; memberId: string; projects: ProjectSet }
   | { kind: 'place'; intent: 'dashboardCreate'; requestedNewId: string | undefined }
   | { kind: 'place'; intent: Exclude<keyof typeof placementIntent.key, 'dashboardCreate'>; destination?: Destination }
   | { kind: 'heldRun'; run: Readonly<HeldEvidence> }
   | { kind: 'lease'; projectId?: string; admitted: boolean }
-  | { kind: 'self' | 'none' | 'server' | 'runnerClaim' };
+  | { kind: 'self' | 'none' | 'server' | 'runnerClaim' }>;
 
 export interface Authorized {
   readonly kind: 'authorized';
   readonly subject: Readonly<AuthorizationSubject>;
   readonly action: Action;
   readonly resource: Readonly<AuthorizationResource>;
-  readonly scope: Readonly<Scope>;
+  readonly scope: Scope;
   readonly cacheIdentity: string;
   readonly settled?: Response;
 }
@@ -125,7 +150,6 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
   const { source } = declaration;
   const { projects, lease } = snapshot;
   const { selection, projectId } = selectors;
-  const relation = relationFor(subject);
   if (source.kind === 'lease') {
     if (projectId !== undefined && (!lease || lease.foreignAttempt)) return deny('no_project');
     return { kind: 'lease', projectId, admitted: (source.evidence === 'current' ? lease?.current : lease?.observed) === 1 };
@@ -144,10 +168,17 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
     return { kind: 'place', intent: source.intent, destination: project && destination(project) };
   }
   if (source.kind === 'set') {
+    if (!subject.projectId && !subject.memberId) return deny('unserved');
     if (selection && projects.length !== selection.ids.length) return deny('no_project');
-    return { kind: 'set', relation, named: selection && Object.freeze(projects.map(destination)) };
+    const rows = new Map(projects.map(row => [row.projectId, destination(row)]));
+    if (selection?.ids.some(id => !rows.has(id))) return deny('no_project');
+    return new SelectedProjects(issuer, relationFor(subject), selection && Object.freeze(selection.ids.map(id => rows.get(id)!)));
   }
-  if (source.kind === 'own') return { kind: 'own', memberId: subject.memberId!, relation };
+  if (source.kind === 'own') {
+    if (!subject.memberId) return deny('unserved');
+    const relation = relationFor(subject);
+    return { kind: 'own', memberId: subject.memberId, relation, projects: new SelectedProjects(issuer, relation) };
+  }
   if (source.kind === 'runnerClaim') return { kind: 'runnerClaim' };
   const project = projects[0];
   if (selection && !project) {
@@ -167,7 +198,7 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
     return deny('no_project');
   }
   if (selectors.capture && project.archivedAt !== null) return deny('project_archived');
-  return { kind: 'one', project: destination(project), relation };
+  return new SingleProject(issuer, destination(project), relationFor(subject));
 }
 
 function refusedAction(declaration: AuthorizationDeclaration, action: Action, resource: AuthorizationResource): Denial {
@@ -189,7 +220,7 @@ const workAllowed = (held: HeldEvidence | undefined, tool: Selectors['tool']) =>
   !held || !tool || held.enabled === 1 || (tool.name === ALWAYS_ALLOWED.tool && tool.op === ALWAYS_ALLOWED.op);
 
 /** Decide solely on the evidence in the operation's serving-store snapshot. */
-export function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal: Principal, selectors: Selectors,
+function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal: Principal, selectors: Selectors,
   now: number, snapshot: AuthorizationSnapshot): Decision {
   const { control, body, tool } = selectors;
   const held = liveHeld(snapshot, now, control);
@@ -223,20 +254,50 @@ export function resolveAuthorizedScope(declaration: AuthorizationDeclaration, pr
   const cacheIdentity = JSON.stringify([subject.deploymentId, subject.kind, subject.memberId, subject.runnerId, subject.tokenId,
     subject.grantId, subject.runId, subject.attempt, subject.role, subject.roleRevision, subject.ownerRevision,
     subject.membershipRevision, subject.boundProjectId, subject.purpose, scope.kind === 'heldRun' ? held?.projectId : scope]);
+  Object.freeze(scope);
   return Object.freeze({ kind: 'authorized', subject: Object.freeze(subject), resource: Object.freeze(resource),
-    action, scope: Object.freeze(scope), cacheIdentity, settled });
+    action, scope, cacheIdentity, settled });
+}
+
+type MemberBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
+const admissions = new WeakMap<Authorized, { declaration: AuthorizationDeclaration; bind?: MemberBinding }>();
+
+export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
+  return !!declaration && admissions.get(decision)?.declaration === declaration;
+}
+
+/** Only the serving store that answered this operation can carry its writes. */
+export function authorizedMemberStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
+  const bind = admissions.get(decision)?.bind;
+  if (!bind) throw new Error('Expected an admitted member operation');
+  return bind(clock, onRefused);
 }
 
 export async function authorizeOperation(db: RelationalStore | undefined, declaration: AuthorizationDeclaration | undefined,
   principal: Principal, admittedInput: AdmittedInput, now: number): Promise<Decision> {
-  if (!declaration?.source || !declaration.subjects.includes(principal.kind)) return deny('unserved');
+  if (!validOperation(declaration) || !declaration.subjects.includes(principal.kind)) return deny('unserved');
   const selectors = selectorsOf(declaration, principal, admittedInput);
   if ('kind' in selectors) return selectors;
-  if (principal.kind === 'public' || principal.kind === 'runner-registration' || principal.kind === 'enrollment')
-    return resolveAuthorizedScope(declaration, principal, selectors, now, protocolSnapshot());
-  if (!db) throw new Error('Operation requires a serving store');
-  const snapshot = await readAuthorization(db, operationQuery(declaration, principal, selectors, now));
-  return resolveAuthorizedScope(declaration, principal, selectors, now, snapshot);
+  const protocol = principal.kind === 'public' || principal.kind === 'runner-registration' || principal.kind === 'enrollment';
+  if (!protocol && !db) throw new Error('Operation requires a serving store');
+  const snapshot = protocol ? protocolSnapshot() : await readAuthorization(db!, operationQuery(declaration, principal, selectors, now));
+  const decision = resolveAuthorizedScope(declaration, principal, selectors, now, snapshot);
+  if (decision.kind !== 'authorized') return decision;
+  let bind: MemberBinding | undefined;
+  if (principal.kind === 'member' && db) {
+    const { scope } = decision;
+    const targets = scope.kind === 'one' ? [scope.project] : scope.kind === 'set' ? scope.named
+      : scope.kind === 'place' && 'destination' in scope && scope.destination ? [scope.destination] : undefined;
+    const evidence = memberEvidence(snapshot, {
+      targets, active: selectors.capture, linked: principal.githubId, lapsed: principal.lapsed,
+      machine: declaration.resolver === 'machine' ? selectors.machineId : undefined,
+      credential: declaration.resolver === 'credential' ? selectors.tokenId : undefined,
+      requester: declaration.resolver === 'run' ? decision.resource.runId : undefined,
+    });
+    bind = (clock, onRefused) => decisionWriteStore(db, evidence, onRefused, clock);
+  }
+  admissions.set(decision, { declaration, bind });
+  return decision;
 }
 
 /** A projection answers possible actions only. It cannot yield a resolved scope. */

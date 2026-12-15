@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
+import { lastActivityAt } from '@myco-server-worker/core/activity.js';
+import { operationHandler } from '@myco-server-worker/auth/operation-handler.js';
+import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
+import { renameProject } from '@myco-server-worker/db/storage/s2a3.js';
+import { authorizedMemberStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
@@ -11,7 +15,7 @@ import type { PreparedStatement, RelationalStore } from '@myco-server-worker/cor
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import type { ToolContext } from '@myco-server-worker/mcp/context.js';
 import { withDocumentStores } from './helpers/document-stores.js';
-import { asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
+import { asOwnerPatch, asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
@@ -22,15 +26,16 @@ import { memberPost, memoryBlobStore, noOutboundFetch, recordingLimiter, sqliteE
 
 const NOW = 1_800_000_000_000;
 
-/** Runs `change` immediately after the request's authorization read has answered, before anything it decided is written. */
-function afterFirstRead(db: RelationalStore, change: (store: RelationalStore) => Promise<unknown>): RelationalStore {
+/** Interleave a second writer after the first batch that exposes the requested state. */
+function afterFirstRead(db: RelationalStore, change: (store: RelationalStore) => Promise<unknown>,
+  ready: (store: RelationalStore) => Promise<boolean> = async () => true): RelationalStore {
   let fired = false;
   return new Proxy(db, {
     get(target, property, receiver) {
       if (property !== 'batch') return Reflect.get(target, property, receiver);
       return async (statements: PreparedStatement[]) => {
         const results = await target.batch(statements);
-        if (!fired) { fired = true; await change(target); }
+        if (!fired && await ready(target)) { fired = true; await change(target); }
         return results;
       };
     },
@@ -71,6 +76,47 @@ describe('the request authorization snapshot', () => {
     expect(admitted.scope.project).toMatchObject({ projectId: 'proj_1', startRevision: null });
     expect(Object.isFrozen(admitted.scope.project)).toBe(true);
     expect(await read('absent')).toEqual({ kind: 'refused', code: 'no_project', message: 'Project not found' });
+  });
+
+  it('binds the admitted destination and passes only the declared fields to the callback', async () => {
+    const { db } = await people();
+    const policy = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
+    const detail = operationHandler(policy, 'member', ['cursor'], async (input, port: { result: () => Promise<string> }) => ({ input, id: await port.result() }));
+    const decision = await authorizeOperation(db, detail.declaration, { kind: 'member', memberId: 'mem_lin' }, { params: { projectId: 'proj_1' } }, NOW);
+    if (decision.kind !== 'authorized') throw new Error(decision.code);
+    const untrusted = { cursor: 'next', projectId: 'proj_2', body: { project: 'proj_2' } };
+    const invoke = (admission: typeof decision) => detail.invoke(admission, untrusted, async scope => scope.project.projectId);
+    expect(await invoke(decision)).toEqual({ input: { cursor: 'next' }, id: 'proj_1' });
+    await expect(invoke({ ...decision })).rejects.toThrow('Wrong operation admission');
+  });
+
+  it('refuses an old dashboard write after demotion and promotion, allowing a fresh request', async () => {
+    const { db } = await people();
+    const policy = httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project');
+    const admit = async () => {
+      const decision = await authorizeOperation(db, policy, { kind: 'member', memberId: 'mem_ada', githubId: 'gh_mem_ada' },
+        { params: { projectId: 'proj_1' } }, NOW);
+      if (decision.kind !== 'authorized') throw new Error(decision.code);
+      return authorizedMemberStore(decision, Date.now);
+    };
+    const stale = await admit();
+    const demoted = await changeMemberRole(db, 'mem_owner', 'mem_ada', 'member', '0', NOW);
+    await changeMemberRole(db, 'mem_owner', 'mem_ada', 'admin', demoted.roleRevision, NOW + 1);
+    await expect(renameProject(stale, 'proj_1', 'stale')).rejects.toThrow('write authority');
+    expect(await db.prepare("SELECT name FROM projects WHERE project_id='proj_1'").first()).toEqual({ name: 'a' });
+    expect(await renameProject(await admit(), 'proj_1', 'fresh')).toBe('renamed');
+  });
+
+  it('answers a Project race as a dashboard miss and leaves the old name intact', async () => {
+    const { db, env } = await people();
+    const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: noOutboundFetch });
+    const raced = afterFirstRead(db, store => commit(store, ...membershipChange({
+      actorId: 'mem_owner', memberId: 'mem_machine_1', projectId: 'proj_1', via: 'add', revision: 0, now: Date.now(),
+    })), async store => (await lastActivityAt(store)) !== null);
+    const request = await asOwnerPatch(db, '/api/projects/proj_1', { name: 'stale' });
+    const response = await server.handleRequest(request, serverEnvFromBindings({ ...env, ...OWNER_ENV, MYCO_DB: raced }));
+    expect([response.status, await response.json()]).toEqual([404, { error: 'not_found' }]);
+    expect(await db.prepare("SELECT name FROM projects WHERE project_id='proj_1'").first()).toEqual({ name: 'a' });
   });
 
   it('carries a dashboard creation id without selecting an existing Project', async () => {
@@ -167,6 +213,17 @@ it('admits the same live member and Project through dashboard, wire and tool ope
     const saved = await post('/spores/save', { id: 'visible', observationType: 'gotcha', content: 'cobalt', agentLine: 'Check cobalt.' });
     expect(await saved.json()).toMatchObject({ persisted: true });
     await commit(db, ...membershipChange({ actorId: 'mem_admin', memberId: 'mem_reader', projectId: 'project', via: 'add', revision: 0, now }));
+    const selected = await authorizeOperation(db, httpPolicy({ kind: 'set', selector: 'namedOrMine' }, 'processed', 'read', 'deployment'),
+      { kind: 'member', memberId: 'mem_reader' }, { query: new URLSearchParams('project=other&project=project&project=other') }, now);
+    if (selected.kind !== 'authorized' || selected.scope.kind !== 'set') throw new Error('Expected a named set');
+    expect(selected.scope.named?.map(row => [row.projectId, row.startRevision])).toEqual([['other', null], ['project', 1]]);
+    const scoped = authorizedMemberStore(selected, Date.now);
+    const rename = (id: string) => scoped.prepare("UPDATE projects SET name='changed' WHERE project_id=?").bind(id);
+    const pair = { actorId: 'mem_admin', memberId: 'mem_reader', projectId: 'project', now };
+    await commit(db, ...membershipChange({ ...pair, via: 'remove', revision: 1, startRevision: 1 }));
+    await commit(db, ...membershipChange({ ...pair, via: 'add', revision: 2 }));
+    await expect(scoped.batch([rename('other'), rename('project')])).rejects.toThrow('Project not found');
+    expect((await db.prepare('SELECT name FROM projects ORDER BY name').all()).results).toEqual([{ name: 'other' }, { name: 'project' }]);
     const list = { spores: [{ id: 'visible' }] };
     expect(await (await post('/spores/list', {})).json()).toMatchObject(list);
     expect(await call('myco_spores', { op: 'list' })).toMatchObject(list);

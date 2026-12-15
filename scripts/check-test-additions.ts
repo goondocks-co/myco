@@ -223,6 +223,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   untrackedFiles(files);
   markMoves(files);
   const { problems, count } = await refusals(files, mergeBase);
+  const boundary = 'tests/meta/authorization-boundary.test.ts';
+  if (files.has(boundary)) {
+    const pins = text => text.match(/^const UNMOVED = (\[[^;]+\]);$/m)?.[1];
+    const before = pins(git(['show', `${mergeBase}:${boundary}`]));
+    if (before) {
+      const allowed = new Set(JSON.parse(before));
+      const current = pins(readFileSync(boundary, 'utf8'));
+      if (!current) problems.push('Missing authorization inventory');
+      else for (const key of JSON.parse(current)) {
+        if (!allowed.has(key)) problems.push(`${boundary}: new broad handler: ${key}`);
+      }
+    }
+  }
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
     console.error(`\n${problems.length} added statement${problems.length === 1 ? '' : 's'} since the merge base with ${base} (${mergeBase.slice(0, 12)}) `

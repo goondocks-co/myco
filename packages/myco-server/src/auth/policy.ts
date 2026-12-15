@@ -98,6 +98,35 @@ export function supportsAction(kind: ResourceKind, action: Action): boolean {
   return actions?.includes(action) === true;
 }
 
+function validSource(source: AuthorizationSource): boolean {
+  switch (source.kind) {
+    case 'path': return source.parameter === undefined || source.parameter === 'keyId';
+    case 'body': return ['dispatch', 'enrollment', 'lookup'].includes(source.operation);
+    case 'oneOrServer': return ['attention', 'reread', 'setting'].includes(source.selector);
+    case 'set': return source.selector === 'namedOrMine' || source.selector === 'mine';
+    case 'header': return source.operation === 'existing' || source.operation === 'register';
+    case 'place': return Object.hasOwn(placementIntent.key, source.intent)
+      && (source.intent !== 'dashboardCreate' || source.requestedNewId === 'projectId');
+    case 'self': return source.target === undefined || source.target === 'bootstrapHeader';
+    case 'server': return source.selector === undefined || source.selector === 'forbidProject' || source.selector === 'requireTenancy';
+    case 'lease': return source.evidence === 'current' || source.evidence === 'observedAttempt';
+    case 'query': case 'own': case 'none': case 'argumentThenHeader': case 'heldRun': case 'runnerClaim': return true;
+    default: return false;
+  }
+}
+
+/** Validate the whole declaration before resolving any caller-supplied selector. */
+export function validOperation(declaration: AuthorizationDeclaration | undefined): declaration is AuthorizationDeclaration {
+  if (!declaration?.source || !validSource(declaration.source)) return false;
+  const { transport, subjects, resource, resolver, action } = declaration;
+  if (transport !== 'http' && transport !== 'mcp') return false;
+  if (!Array.isArray(subjects) || !subjects.length || !subjects.every(kind => SUBJECT_KINDS.includes(kind))) return false;
+  if (!RESOURCE_KINDS.includes(resource) || !(RESOURCE_RESOLVERS[resource] as readonly string[]).includes(resolver)) return false;
+  if (typeof action === 'string') return supportsAction(resource, action);
+  return !!action && typeof action.resolve === 'function' && Array.isArray(action.actions) && action.actions.length > 0
+    && action.actions.every(candidate => supportsAction(resource, candidate));
+}
+
 /** The policy receives only identities and resource evidence resolved by the serving store. */
 export function authorize(subject: AuthorizationSubject, action: Action, resource: AuthorizationResource): boolean {
   if (subject.live !== true || resource.exists !== true || !subject.deploymentId || subject.deploymentId !== resource.deploymentId) return false;
@@ -167,7 +196,7 @@ export function declaredAction(declaration: AuthorizationDeclaration, input: Rec
 }
 
 export function authorizeDeclaration(subject: AuthorizationSubject, declaration: AuthorizationDeclaration | undefined, input: Record<string, unknown>, resource: AuthorizationResource): boolean {
-  return declaration !== undefined && permittedAction(subject, declaration, resource, declaredAction(declaration, input, resource));
+  return validOperation(declaration) && permittedAction(subject, declaration, resource, declaredAction(declaration, input, resource));
 }
 
 export function permittedAction(subject: AuthorizationSubject, declaration: AuthorizationDeclaration, resource: AuthorizationResource, action: Action | null): boolean {

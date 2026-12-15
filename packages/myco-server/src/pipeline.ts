@@ -7,10 +7,11 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
-import { memberWriteStore, MemberWriteRefused } from './auth/member-write-store.js';
+import { authorizedMemberStore } from './auth/authorization.js';
+import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore } from './auth/write-authority-store.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
-import type { Principal } from './auth/operation-input.js';
+import { deny, type Principal } from './auth/operation-input.js';
 import { admitProject } from './db/storage/projects.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
 import { parseJsonObject } from './api/scope.js';
@@ -456,15 +457,26 @@ export function createServer(deps: ServerDeps) {
         if (!admittedMember) return forbiddenToMember();
         if (!automaticRequest(bounded)) await stampRequest(env.db, now);
         // A device decision asserts live authority in its own SQL and answers a lost race as 409.
-        const writeAuthority = matched.route.authority === 'admin' && authorization.action !== 'owner' ? 'admin'
-          : matched.route.authority === 'member' && !matched.route.path.startsWith('/api/device/') ? 'member' : null;
-        let writeRefused = false;
-        const guarded = writeAuthority !== null
-          ? { ...env, db: memberWriteStore(env.db, admittedMember.id, writeAuthority, () => { writeRefused = true; }) }
+        const wrapWrites = matched.route.authority === 'admin' ? authorization.action !== 'owner'
+          : !matched.route.path.startsWith('/api/device/');
+        let writeRefused: DecisionRefusal | undefined;
+        const guarded = wrapWrites
+          ? { ...env, db: authorizedMemberStore(authorization, deps.now, error => { writeRefused = error; }) }
           : env;
-        const response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
-        if (writeRefused && response.status < 400) throw new MemberWriteRefused();
-        return response;
+        try {
+          const response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
+          if (writeRefused && (response.status < 400 || writeRefused instanceof ProjectWriteRefused)) throw writeRefused;
+          return response;
+        } catch (error) {
+          if (error instanceof ProjectWriteRefused) return sessionRefusal(deny('no_project'));
+          if (error instanceof ResourceWriteRefused) {
+            if (authorization.action === 'claimant.edit' && authorization.scope.kind === 'own') return sessionRefusal(deny('not_claimant'));
+            if (authorization.resource.kind === 'credential' && matched.route.authorization.resolver === 'credential')
+              return sessionRefusal(deny('credential_edit'), admittedMember.id);
+            return sessionRefusal(deny('not_found'));
+          }
+          throw error;
+        }
       } catch (err) {
         if (err instanceof MemberWriteRefused) {
           if (freshDispatch) {

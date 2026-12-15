@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import { authorizeOperation, authorizedMemberStore } from '@myco-server-worker/auth/authorization.js';
+import { httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import worker from '@myco-server-worker/index.js';
@@ -132,6 +134,23 @@ describe('a member route whose authority ended after its authorization', () => {
       expect(response.status).toBe(503);
       expect(r.fixture.sqlite.query('SELECT COUNT(*) AS n FROM projects').get()).toEqual(before);
     } finally { r.fixture.sqlite.close(); }
+  });
+
+  it('rechecks credential expiry on a returning write, even if the request clock still reads admission time', async () => {
+    const { db, sqlite } = sqliteEnv();
+    try {
+      const now = Date.now();
+      const { tokenId } = await issueMemberToken(db, { memberId: MEMBER, machineId: MEMBER_MACHINE }, now);
+      const decision = await authorizeOperation(db, httpPolicy({ kind: 'header', operation: 'existing' }, 'plan', 'edit', 'project'),
+        { kind: 'member', memberId: MEMBER, tokenId }, { projectId: 'proj_1' }, now);
+      if (decision.kind !== 'authorized') throw new Error(decision.code);
+      const scoped = authorizedMemberStore(decision, () => now);
+      const update = scoped.prepare("UPDATE projects SET name=? WHERE project_id='proj_1' RETURNING name");
+      expect(await update.bind('live').first()).toEqual({ name: 'live' });
+      await db.prepare('UPDATE member_credentials SET expires_at=? WHERE id=?').bind(Date.now(), tokenId).run();
+      await expect(update.bind('expired').first()).rejects.toThrow('token revoked');
+      expect(await db.prepare("SELECT name FROM projects WHERE project_id='proj_1'").first()).toEqual({ name: 'live' });
+    } finally { sqlite.close(); }
   });
 
   it('refuses a dashboard member route for a member removed after its authorization', async () => {
