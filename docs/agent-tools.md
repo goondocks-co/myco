@@ -15,7 +15,7 @@ Project instructions arrive at session start. Relevant spores and plans return w
 | `myco_plans` | `list`, `get`, `save` | Read and maintain plans. |
 | `myco_sessions` | `list`, `get` | Revisit captured sessions. |
 | `myco_skills` | `list`, `get` | Find the skills shipped with Myco and where their bodies are installed. |
-| `myco_spores` | `list`, `get`, `save`, `supersede`, `consolidate`, `obsolete` | Record durable knowledge and retire or replace stale findings. |
+| `myco_spores` | `list`, `get`, `save`, `supersede`, `consolidate`, `obsolete`, `erase` | Record durable knowledge, retire or replace stale findings, and, for an administrator, [erase a spore that holds a secret](secret-in-myco.md). |
 | `myco_agent` | `runs`, `run` | Read Myco's task run history and details. |
 | `myco_outcomes` | `list`, `report` | Record each pull request, issue, tag, release or deploy you created in this session, and read what a session recorded. |
 

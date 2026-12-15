@@ -35,6 +35,7 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 | `supersede` | replace an existing spore, keeping the lineage |
 | `consolidate` | merge related spores into a wisdom note |
 | `obsolete` | retire contradicted knowledge or a feature dropped by decision |
+| `erase` | administrators only, when a person asks because a spore holds a secret: clear its words for good; needs `id` and `expect_revision`, and answers where the text can still be |
 
 Writes need `project`. Pass the current `session_id` when there is one; member spore writes are accepted without it. Explicit PR/commit provenance is optional for members. `save` and `consolidate` also need an actionable `agent_line` of at most 158 characters: the situation in plain words, then the guidance. A line carrying a file path, flag or code symbol is refused; keep those in `content`. `type` names the kind of observation — `gotcha`, `decision` and the rest of the vocabulary the schema lists.
 

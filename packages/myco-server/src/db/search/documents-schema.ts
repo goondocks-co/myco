@@ -87,6 +87,11 @@ const RESOLVED_PLAN_KIND: SourceKind = {
   watched: [...SOURCE_KINDS.plan.watched, 'resolution_note'],
 };
 
+/** A spore's document, held only while the spore keeps its text. */
+const ERASABLE_SPORE_KIND: SourceKind = {
+  ...SOURCE_KINDS.spore, where: 's.erased_at IS NULL', watched: [...SOURCE_KINDS.spore.watched, 'erased_at'],
+};
+
 /**
  * The next free `doc_id` in the second of the record instant `ms`, plus `offset` for the rows one statement allocates
  * together. The instant is cast first: a bound number can arrive as a real, and a real's division would not land on a
@@ -154,7 +159,7 @@ function documentTriggers(kind: SourceKind): string[] {
 const PHASES = {
   searchSessions: SOURCE_KINDS.session,
   searchPlans: RESOLVED_PLAN_KIND,
-  searchSpores: SOURCE_KINDS.spore,
+  searchSpores: ERASABLE_SPORE_KIND,
   searchCards: SOURCE_KINDS.card,
 } as const;
 
@@ -184,6 +189,14 @@ export function searchDocumentStatements(): string[] {
     ...Object.entries(PHASES).map(([phase, kind]) =>
       `INSERT INTO projection_catchup(projection, phase, done) SELECT '${SEARCH_DOCUMENTS_PROJECTION}', '${phase}', NOT EXISTS (SELECT 1 FROM ${kind.table})`),
   ];
+}
+
+/** The triggers that keep a spore's document. */
+export const SPORE_DOCUMENT_TRIGGERS = ['insert', 'update', 'delete'].map((event) => `search_documents_spore_${event}`);
+
+/** The spore kind's triggers rebuilt so erasing a spore removes its document. No existing document changes. */
+export function erasableSporeDocumentStatements(): string[] {
+  return [...SPORE_DOCUMENT_TRIGGERS.map((name) => `DROP TRIGGER IF EXISTS ${name}`), ...documentTriggers(ERASABLE_SPORE_KIND)];
 }
 
 /** The plan kind's triggers rebuilt so a past plan's document carries its resolution note. No existing document changes. */

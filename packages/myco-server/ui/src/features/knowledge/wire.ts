@@ -33,6 +33,9 @@ export interface SporeFields {
   createdAt: number;
   observedAt?: number | null;
   updatedAt: number | null;
+  /** When its text was erased, and the member who erased it; null or absent on a spore that keeps its text. */
+  erasedAt?: number | null;
+  erasedBy?: string | null;
   /** How many spores Myco wrote it from; 0 for a spore saved as it is. */
   sources?: number;
 }

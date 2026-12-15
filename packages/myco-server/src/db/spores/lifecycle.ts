@@ -43,20 +43,23 @@ const RESOLUTION_REFUSED = refusalCode('spore_resolution_refused');
 const CONSOLIDATION_SOURCES_CHANGED = refusalCode('spore_consolidation_sources_changed');
 
 type ResolveSlots = [project: string, event: string, spore: string, expected: string, activeToo: number, revision: number | null, grant: string | null,
-  successor: string | null, successorActive: number];
+  successor: string | null, successorActive: number, status: string];
 
 const SOURCE_AS_EXPECTED = `(status=?4 OR (?5=1 AND status='active')) AND (?6 IS NULL OR revision=?6)`;
 const EVENT_HELD = `EXISTS (SELECT 1 FROM resolution_events WHERE project_id=?1 AND id=?2)`;
+/** An erased spore has no words to return to the active set. */
+const SOURCE_ERASED = `(?10='active' AND EXISTS (SELECT 1 FROM source WHERE erased_at IS NOT NULL))`;
 const SUCCESSOR_BAD = `(?9=1 AND ?8 IS NOT NULL AND (?8=?3 OR NOT EXISTS (SELECT 1 FROM target WHERE status='active')))`;
 
 const resolveAdmitted = assertion<ResolveSlots>({
   name: 'sporeLifecycle.resolveAdmitted',
   refusal: RESOLUTION_REFUSED,
-  with: `WITH source AS (SELECT status,revision FROM spores WHERE project_id=?1 AND id=?3 AND (?7 IS NULL OR author=?7)),
+  with: `WITH source AS (SELECT status,revision,erased_at FROM spores WHERE project_id=?1 AND id=?3 AND (?7 IS NULL OR author=?7)),
     target AS (SELECT status FROM spores WHERE project_id=?1 AND id=?8 AND (?7 IS NULL OR author=?7))`,
-  when: `EXISTS (SELECT 1 FROM source WHERE ${SOURCE_AS_EXPECTED}) AND NOT ${EVENT_HELD} AND NOT ${SUCCESSOR_BAD}`,
+  when: `EXISTS (SELECT 1 FROM source WHERE ${SOURCE_AS_EXPECTED}) AND NOT ${EVENT_HELD} AND NOT ${SOURCE_ERASED} AND NOT ${SUCCESSOR_BAD}`,
   detail: `CASE WHEN NOT EXISTS (SELECT 1 FROM source) THEN 'missing'
     WHEN ${EVENT_HELD} THEN 'duplicate'
+    WHEN ${SOURCE_ERASED} THEN 'erased'
     WHEN ?9=1 AND ?8=?3 THEN 'successor:self'
     WHEN ${SUCCESSOR_BAD} THEN 'successor:'||COALESCE((SELECT status FROM target),'missing')
     ELSE 'stale:'||(SELECT status FROM source)||':'||(SELECT revision FROM source) END`,
@@ -78,7 +81,7 @@ const moveSource = write<[status: string, at: number, project: string, id: strin
 interface StaleSpore { error: 'stale'; reason: string; status: string; revision: number }
 /** Why a successor cannot take a source's place: it is the source, is gone, or has itself left the active set. */
 interface InvalidSuccessor { error: 'successor'; state: string }
-export type ResolveOutcome = true | false | 'duplicate' | 'import_disabled' | StaleSpore | InvalidSuccessor;
+export type ResolveOutcome = true | false | 'duplicate' | 'import_disabled' | 'erased' | StaleSpore | InvalidSuccessor;
 
 interface ResolveRequest {
   status: SporeStatus;
@@ -91,7 +94,7 @@ interface ResolveRequest {
 /** Import history admits its expected final state as well as a source that is still active, and may name a successor it has not carried in yet. */
 function resolveOutcomeOf(detail: string, request: ResolveRequest, expected: string): ResolveOutcome {
   if (detail === 'missing') return false;
-  if (detail === 'duplicate') return 'duplicate';
+  if (detail === 'duplicate' || detail === 'erased') return detail;
   if (detail.startsWith('successor:')) return { error: 'successor', state: detail.slice('successor:'.length) };
   const [, status, revision] = detail.split(':') as [string, string, string];
   const active = request.event.channel === 'import' && expected !== 'active' ? ' or active' : '';
@@ -108,7 +111,7 @@ export async function resolveSpore(db: RelationalStore, scope: ReadScope, reques
     await commitNamed(db, {
       imported: imported ? [importAdmittedAssertion()] : [],
       admitted: resolveAdmitted.bind(scope.projectId, event.id, event.sporeId, expected, imported ? 1 : 0, expect.revision ?? null, grantOf(authority),
-        event.newSporeId, imported ? 0 : 1),
+        event.newSporeId, imported ? 0 : 1, status),
       event: insertEvent.bind(scope.projectId, event.id, event.agentId, event.sporeId, event.action, event.newSporeId, event.reason, event.sessionId,
         event.author, event.provenance?.kind ?? null, event.provenance?.ref ?? null, event.createdAt),
       history: !imported && expected==='active' && event.newSporeId!==null && (event.action==='consolidate'||event.action==='supersede')

@@ -11,7 +11,7 @@ import { useNow } from '../../hooks/use-today';
 import { cn } from '../../lib/cn';
 import { KNOWLEDGE_SUFFIX, keptFilters, projectPath } from '../../routes/nav';
 import type { SporeFacets, SporeStreamRow } from './wire';
-import { count, DEFAULT_SPORE_STATUS, firstLine, promptMemoryWords, SPORE_STATUS_FILTER, SPORE_WINDOW_FILTER, sporeDate, sporeHeadline, sporeOriginWords, sporeStatusTone, sporeStatusWord, sporeTypePlural, sporeTypeWord, typeFacetRows, typeFilter, windowSince,  } from './words';
+import { count, DEFAULT_SPORE_STATUS, firstLine, promptMemoryWords, SPORE_STATUS_FILTER, SPORE_WINDOW_FILTER, sporeDate, sporeHeadline, sporeOriginWords, sporeStateWord, sporeStatusTone, sporeTypePlural, sporeTypeWord, typeFacetRows, typeFilter, windowSince,  } from './words';
 import { clockWords, dayWords } from '@goondocks/myco-shared/time-words';
 
 /** How long the search box waits after the last keystroke before the stream is read again. */
@@ -168,7 +168,7 @@ function SporeCard({ spore, project, now }: { spore: SporeStreamRow; project: st
       </div>
       <p className="flex shrink-0 flex-wrap items-center gap-x-s2 gap-y-s1 t-meta text-muted sm:flex-nowrap sm:justify-end">
         <TypeChip>{sporeTypeWord(spore.observationType)}</TypeChip>
-        {!current && <StatusChip tone={sporeStatusTone(spore.status)}>{sporeStatusWord(spore.status)}</StatusChip>}
+        {!current && <StatusChip tone={sporeStatusTone(spore.status)}>{sporeStateWord(spore)}</StatusChip>}
         {origin !== null && <span data-spore-origin="">{origin}</span>}
         {project !== null && <span className="font-medium text-ink-2">{project}</span>}
         <span aria-hidden>·</span>

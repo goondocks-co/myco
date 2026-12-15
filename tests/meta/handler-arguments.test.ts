@@ -115,7 +115,7 @@ describe('handler arguments', () => {
     const sporeBody = ['content', 'consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'provenance_ref'];
     const siblings: Record<string, string[]> = {
       'myco_spores.save': ['consolidated_content', 'reason'], 'myco_spores.consolidate': ['content', 'provenance_ref'],
-      'myco_spores.supersede': sporeBody, 'myco_spores.obsolete': sporeBody,
+      'myco_spores.supersede': sporeBody, 'myco_spores.obsolete': sporeBody, 'myco_spores.erase': [...sporeBody, 'reason'],
       'myco_run.report': ['key', 'value'], 'myco_run.state_set': ['summary', 'details', 'audit'],
       'myco_cortex.storage': ['prompt'], 'myco_cortex.decision_models': ['prompt'],
     };

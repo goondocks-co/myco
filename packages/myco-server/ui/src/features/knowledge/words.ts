@@ -41,6 +41,12 @@ export function sporeStatusWord(status: string): string {
   return SPORE_STATUS_WORDS[status] ?? sporeTypeWord(status);
 }
 
+/** A spore's state in a word: its status, and that its text was erased. */
+export function sporeStateWord(spore: { status: string; erasedAt?: number | null }): string {
+  if (spore.erasedAt == null) return sporeStatusWord(spore.status);
+  return spore.status === RETIRED_SPORE_STATUS ? 'Erased' : `${sporeStatusWord(spore.status)}, erased`;
+}
+
 /** A status other than current is a state the reader must notice before trusting the spore. */
 export function sporeStatusTone(status: string): Tone {
   return status === 'superseded' ? 'warn' : 'neutral';

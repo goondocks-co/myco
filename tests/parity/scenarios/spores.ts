@@ -1,6 +1,6 @@
 import { expectRunRefusal } from '../../helpers/run-refusal.js';
 import { expect } from 'bun:test';
-import { mcp as tool, mcpRefusal, runTool } from '../clients/requests.ts';
+import { mcp as tool, mcpRefusal, owner as ownerRequest, runTool } from '../clients/requests.ts';
 import { withSettings } from '../clients/settings.ts';
 import { captureSession, takeRun, failRun } from '../clients/runs.ts';
 import { promptContext, deliver, publishedTurns, withRecall, learningSettings, cardSession } from '../clients/capture.ts';
@@ -13,7 +13,7 @@ import { expectPersisted, type ParityScenario, type ParityTarget } from '../harn
  * what a prompt was served reaches the session explorer under the prompt that
  * carried it, a session's spores page by cursor past writes between pages, and
  * a person retires and restores a spore through the owner routes at the revision
- * the page read. A listed spore says whether it holds a vector and how it came
+ * the page read, and erases one for good. A listed spore says whether it holds a vector and how it came
  * to be, and a prompt preview answers what the hook then serves.
  */
 export const spores: ParityScenario = {
@@ -153,6 +153,17 @@ export const spores: ParityScenario = {
         .toEqual(['spore_changed', 'spore_replaced']);
       const restored = await change(newId, 'restore', { revision: retired.body.spore.revision });
       expect([restored.status, restored.body.spore.status, restored.body.resolution?.action]).toEqual([200, 'active', 'restore']);
+
+      // An administrator erases a spore: its words leave the page and search, its place in the history stays, and the answer names where the text can still be.
+      const erase = { method: 'POST', body: JSON.stringify({ revision: older.revision }) };
+      const erased = await ownerRequest(target, `/api/projects/${target.projectId}/spores/${oldId}/erase`, erase);
+      expect([erased.status, erased.body.status, erased.body.already]).toEqual([200, 'superseded', false]);
+      expect((erased.body.not_erased as { what: string; ids: string[] }[]).map(({ what, ids }) => [what, ids]))
+        .toEqual([['merged_spores', [newId]], ['source_session', [session]], ['run_records', []], ['backups', []]]);
+      expect(await mcp({ op: 'get', id: oldId })).toMatchObject({ content: '', agent_line: null, status: 'superseded', superseded_by: [newId] });
+      const words = await owner<{ hits: { id: string }[] }>(`/api/projects/${target.projectId}/search?q=${encodeURIComponent(`selector ${stamp}`)}&type=spore&mode=fts&status=all`);
+      expect(words.body.hits.map(hit => hit.id)).not.toContain(oldId);
+      expect((await ownerRequest(target, `/api/projects/${target.projectId}/spores/${oldId}/erase`, erase)).body).toEqual({ ...erased.body, already: true });
 
       // A spore a consolidation wrote lists as curated with its source count, and each source lists what replaced it.
       const merging = [String((await mcp({ op: 'save', type: 'gotcha', content: `merge a ${stamp}`, agent_line: 'When retries stall, drain the queue.', project: target.projectId })).id),

@@ -34,6 +34,8 @@ type SporeWriteFailure = { ok: false; error: string; classifier?: Classifier; sp
 const failure = (error: string, repairCall?: SporeWriteFailure['repairCall']): SporeWriteFailure => ({ ok: false, error, ...(repairCall === undefined ? {} : {repairCall}) });
 const importFailure = (refused: Refusal): SporeWriteFailure => ({ ...failure(refused.reason), classifier: refused.classifier });
 const SESSION_NOT_FOUND = 'session_id not found';
+/** An erased spore has no words to make current again. */
+export const SPORE_ERASED = 'this spore was erased, so it cannot become current again; nothing was changed';
 
 const writerOf = (ctx: SporeWriteContext) => {
   const p = ctx.principal;
@@ -140,6 +142,7 @@ function settled(ctx: SporeWriteContext, sporeId: string, newSporeId: string | n
     return { ...failure(outcome.error, { tool: 'myco_spores', op: 'get', id: sporeId }), status: outcome.status, revision: outcome.revision, reason: outcome.reason, spore_id: sporeId, ...repair };
   }
   if (outcome === false || outcome === 'import_disabled') return failure('spore_id not found');
+  if (outcome === 'erased') return failure(SPORE_ERASED, { tool: 'myco_spores', op: 'get', id: sporeId });
   return outcome === 'duplicate' ? 'duplicate' : true;
 }
 
@@ -363,5 +366,5 @@ async function importSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext):
   if (outcome === 'import_disabled') return importFailure(SPORE_IMPORT_DISABLED);
   if (typeof outcome === 'object' && outcome.error === 'successor') return failure(`new_spore_id cannot take the source's place: ${outcome.state}`);
   if (typeof outcome === 'object') return { ...failure(outcome.error), status: outcome.status, revision: outcome.revision, reason: outcome.reason };
-  return { resolved: outcome !== false, ...(outcome === 'duplicate' ? { duplicate: true } : {}) };
+  return { resolved: outcome !== false && outcome !== 'erased', ...(outcome === 'duplicate' ? { duplicate: true } : {}) };
 }

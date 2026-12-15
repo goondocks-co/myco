@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { SporeEraseAnswer } from '@goondocks/myco-shared/spore-erase-contract';
 import type {
   PlanBoardPage, PlanBoardRow, PlanFields, PlanPageAnswer, SporeArticleAnswer, SporeFacets, SporeStreamPage, SporeStreamRow,
 } from '../features/knowledge/wire';
@@ -101,6 +102,21 @@ export function useChangeSpore(projectId: string, sporeId: string) {
     onSuccess: async (answer) => {
       client.setQueryData(['spore', projectId, sporeId], answer);
       await Promise.all(['spore-stream', 'search'].map((key) => client.invalidateQueries({ queryKey: [key] })));
+    },
+  });
+}
+
+/**
+ * Erases a spore as the signed-in administrator, at the revision the page read. Every answer this browser holds may carry the spore's words, so what no
+ * page shows is dropped and what one shows is read again.
+ */
+export function useEraseSpore(projectId: string, sporeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (revision: number) => postJson<SporeEraseAnswer>(`/api/projects/${seg(projectId)}/spores/${seg(sporeId)}/erase`, { revision }),
+    onSuccess: async () => {
+      client.removeQueries({ type: 'inactive' });
+      await client.invalidateQueries();
     },
   });
 }

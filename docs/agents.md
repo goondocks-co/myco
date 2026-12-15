@@ -92,6 +92,24 @@ Repositories under your capture folders (`~/Repos` by default) join automaticall
 
 When the server cannot be reached, capture waits on the machine. `myco member status` shows queued delivery and refusals; `myco member drain` delivers queued capture now.
 
+### Secrets in captured text
+
+Myco masks secrets it can recognise before captured text is written or sent from your machine, and the server masks them again before others can read them. It recognises:
+
+- keys and tokens with a known prefix, such as those of GitHub, Slack, Stripe, AWS and the model providers;
+- private keys, signed web tokens and sign-in headers;
+- values on a setting line whose name says they are secret, such as `API_KEY=…` or `password: …`.
+
+It does not recognise:
+
+- a password typed as a plain word;
+- a secret value with no known prefix, outside a setting line;
+- anything inside an image.
+
+Your coding agent's own transcript on your machine is not Myco's file, and Myco does not change it. Your machine also keeps Myco's masked copies for a time: session state for 14 days, the transcript a plugin writes for Myco for 30 days, and unsent records until they are delivered.
+
+When something gets through, follow [If a secret got into Myco](secret-in-myco.md).
+
 ## Copilot CLI, Antigravity and Windsurf limits
 
 These agents use the same login, provision and logout commands above. Copilot means the terminal CLI; provisioning it leaves VS Code's configuration alone. Antigravity is detected by the `agy` command on PATH. Windsurf’s English documentation now redirects to Devin Desktop, which uses a different hooks file; Myco follows the installed Windsurf IDE’s contract. Doctor shows connected hooks and their limits on one line. Connected configuration does not prove a session has reached Myco.

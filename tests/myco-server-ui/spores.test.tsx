@@ -529,6 +529,33 @@ describe('a spore’s article', () => {
     expect(document.querySelector('[data-spore-title]')!.textContent).toBe(before);
   });
 
+  it('lets an admin erase a spore after saying what goes and what stays, then shows who erased it and none of its words', async () => {
+    const path = `/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`;
+    const sent: unknown[] = [];
+    const routes = base({ [`/api/projects/${MYCO}/sessions/s1`]: () => sessionAnswer });
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'https://s');
+      if (init?.method === 'POST') { sent.push([url.pathname, JSON.parse(String(init.body))]); return Response.json({}); }
+      if (url.pathname === path) return article(sent.length === 0 ? { status: 'active', revision: 3 }
+        : { status: 'obsolete', revision: 4, content: '', agentLine: null, context: null, tags: null, erasedAt: NOW - MINUTE, erasedBy: 'mem_q3Vb8xRk2LmT7wYz' }, { supersededBy: [], supersedes: [] });
+      return routes[url.pathname]?.() ?? new Response(null, { status: 404 });
+    }) as typeof fetch;
+    mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Erase' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Erase this spore?' });
+    expect(dialog.textContent).toContain('This can’t be undone.');
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(4);
+    expect(dialog.textContent).toContain('They keep deleted text until they age out');
+    expect(sent).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Erase for good' }));
+    await waitFor(() => expect(document.querySelector('[data-spore-erased]')?.textContent).toContain(`Erased by Ada, ${dateTimeWords(NOW - MINUTE, NOW)}.`));
+    expect(sent).toEqual([[`${path}/erase`, { revision: 3 }]]);
+    expect(document.querySelector('[data-spore-status]')?.textContent).toBe('Erased');
+    const page = document.querySelector('[data-spore-article]') as HTMLElement;
+    expect(page.textContent).not.toContain('Clear it on checkout.');
+    for (const name of ['Erase', 'Restore', 'Retire']) expect(within(page).queryByRole('button', { name })).toBeNull();
+  });
+
   it('says not found for a spore the project does not hold', async () => {
     server(base());
     mount(`/p/${MYCO}/spores/missing`);

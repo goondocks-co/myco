@@ -171,7 +171,7 @@ async function hookRecords(db: RelationalStore, scope: ReadScope, sessionId: str
       plans: receipt.planIds.flatMap((id) => { const plan = planById.get(id); return plan === undefined ? [] : [plan]; }),
       spores: receipt.sporeIds.flatMap((id) => {
         const spore = sporeById.get(id);
-        return spore === undefined ? [] : [{ id, observationType: spore.observationType, preview: oneLine(spore.agentLine ?? spore.content) }];
+        return spore === undefined ? [] : [{ id, observationType: spore.observationType, preview: spore.erasedAt === null ? oneLine(spore.agentLine ?? spore.content) : 'An erased spore' }];
       }),
     };
   };

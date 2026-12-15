@@ -198,6 +198,15 @@ test.describe('Knowledge', () => {
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(REPLACED_LINE);
         await expectArticle(page, viewport);
         await settle(page, `spore-${role}`, viewport, mode);
+        const erase = page.getByRole('button', { name: 'Erase', exact: true });
+        if (role === 'member') await expect(erase).toHaveCount(0);
+        else {
+          await erase.click();
+          await expect(page.getByRole('dialog')).toContainText('Backups and recovery copies');
+          await expect(page.getByRole('dialog').getByRole('button', { name: 'Erase for good' })).toBeInViewport();
+          await expectAxeClean(page, ['[role="dialog"]']);
+          await shoot(page, 'spore-erase', viewport, mode);
+        }
         expectQuiet(watch);
       } finally {
         await context.close();

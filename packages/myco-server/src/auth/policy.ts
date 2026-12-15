@@ -5,7 +5,7 @@ import { isSystemMember } from './member-kind.js';
 
 export const SUBJECT_KINDS = ['public', 'account', 'enrollment', 'member', 'run', 'grant', 'runner', 'runner-registration', 'internal', 'telemetry'] as const;
 export type SubjectKind = typeof SUBJECT_KINDS[number];
-export const ACTIONS = ['read', 'enumerate', 'append', 'bootstrap', 'edit', 'status', 'admin', 'admin.read', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'never'] as const;
+export const ACTIONS = ['read', 'enumerate', 'append', 'bootstrap', 'edit', 'erase', 'status', 'admin', 'admin.read', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'never'] as const;
 export type Action = typeof ACTIONS[number];
 export const RESOURCE_KINDS = ['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'telemetry'] as const;
 export type ResourceKind = typeof RESOURCE_KINDS[number];
@@ -88,7 +88,7 @@ export const RESOURCE_ACTIONS = {
   directory: ['read'], member: ['read', 'admin', 'owner', 'bootstrap'], credential: ['read', 'edit', 'admin'],
   machine: ['read', 'edit', 'capture'], 'machine-settings': ['claimant.read', 'claimant.edit', 'capture'],
   project: ['read', 'create', 'admin'], processed: ['read', 'admin', 'capture'],
-  plan: ['read', 'edit', 'status', 'capture'], spore: ['read', 'edit', 'admin'], raw: ['read', 'enumerate', 'append', 'owner'], 'raw-index': ['enumerate'],
+  plan: ['read', 'edit', 'status', 'capture'], spore: ['read', 'edit', 'erase', 'admin'], raw: ['read', 'enumerate', 'append', 'owner'], 'raw-index': ['enumerate'],
   run: ['read', 'dispatch', 'admin', 'cancel', 'execute'], grant: ['admin'], enrollment: ['protocol', 'admin', 'owner', 'enroll.self'], backup: ['admin'],
   queue: ['claim', 'lease'], runner: ['read', 'edit', 'admin'],
 } as const satisfies Record<ResourceKind, readonly Action[]>;
@@ -138,6 +138,8 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
   // An administrator reads what they run the server by through a tool as on the dashboard; changing it stays on the dashboard.
   if (action === 'admin.read') return admin;
   if (action === 'admin') return subject.transport === 'http' && admin && (resource.protectedOwner !== true || subject.role === 'owner');
+  // Erasing a spore's words is an administrator's, from the dashboard or a tool; no key and no run holds it.
+  if (action === 'erase') return admin;
   if (action === 'claimant.read' || action === 'claimant.edit') return resource.claimantMemberId === subject.memberId;
   if (resource.kind === 'raw-index') return action === 'enumerate';
   if (resource.kind === 'raw') return action === 'append' ? subject.transport === 'http' && resource.ownerMemberId === subject.memberId : (action === 'read' || action === 'enumerate') && resource.uploader === true;
