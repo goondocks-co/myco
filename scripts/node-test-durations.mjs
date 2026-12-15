@@ -244,7 +244,9 @@ export function testDurationSamples(xml) {
   parser.on('opentag', ({ name, attributes }) => {
     if (name === 'testcase') current = { file: attributes.file, name: attributes.name, classname: attributes.classname,
       line: Number(attributes.line), milliseconds: attributes.time === undefined || attributes.time.trim() === '' ? NaN : Number(attributes.time) * 1000 };
-    if (name === 'skipped' && current) current.skipped = true;
+    // A killed group reports a failure per file without a test declaration or duration.
+    const groupFailure = name === 'failure' && attributes.type === 'GroupBudgetExceeded' && current?.name === current?.file;
+    if (current && (name === 'skipped' || groupFailure)) current.skipped = true;
   });
   parser.on('closetag', ({ name }) => {
     if (name !== 'testcase') return;

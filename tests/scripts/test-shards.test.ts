@@ -166,7 +166,9 @@ test('the CI per-test command rejects an overrun from actual JUnit evidence', ()
   try {
     expect(spawnSync('node', ['scripts/check-test-shards.mjs', '--test-reports'], { encoding: 'utf8' }).status).not.toBe(0);
     const test = nodeWorkloadFixture.testRuns[0]!.tests[2]!;
-    const xml = `<testsuite><testcase file="${test.file}" name="${test.name}" line="${test.line}" time="97" /></testsuite>`;
+    const xml = `<testsuite>
+      <testcase file="${test.file}" name="${test.file}" classname="node env"><failure type="GroupBudgetExceeded" /></testcase>
+      <testcase file="${test.file}" name="${test.name}" line="${test.line}" time="97" /></testsuite>`;
     expect(testDurationSamples(xml)[0]!.milliseconds).toBe(97_000);
     fs.writeFileSync(path.join(reports, 'run.junit.xml'), xml);
     const run = () => spawnSync('node', ['scripts/check-test-shards.mjs', '--test-reports', reports], { encoding: 'utf8' });

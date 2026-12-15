@@ -1,6 +1,6 @@
 import { RETIREMENT_SCHEMA_STEPS } from '@myco-server-worker/db/schema-v117.js';
 import { DROP_CONTENT_SCHEMA_STEPS, DROPPED_CONTENT_TABLES, DROP_RANGES_TABLE } from '@myco-server-worker/db/schema-v265.js';
-import { describe, it, expect } from 'bun:test';
+import { beforeAll, describe, it, expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,11 +11,11 @@ import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import type { Retirement, SchemaStep } from '@myco-server-worker/db/schema-step.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/auth/tokens.js';
-import { sqliteD1 } from './helpers/d1.js';
+import { seededCopy, sqliteD1 } from './helpers/d1.js';
 import { publishFixture, sqliteEnv } from './helpers/fixtures.js';
 import { markPromptProcessed } from './helpers/extraction.js';
 import { ingestEvent } from './helpers/capture.js';
-import { schemaSqlite } from './helpers/schema-template.js';
+import { schemaSqlite } from './helpers/schema-image.js';
 
 const MIGRATIONS = fileURLToPath(new URL('../../packages/myco-server/migrations/', import.meta.url));
 
@@ -168,117 +168,142 @@ function contractionProblems(steps: readonly SchemaStep[], standing: readonly St
   return undeclared;
 }
 
+/** Insert each historical row at its original version and migrate the populated store once. */
+async function populatedUpgrade() {
+  using sqlite = fresh();
+  const applied: number[] = [];
+  const advance = async (through: number) => {
+    applied.push(...await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.filter(step => step.version <= through)));
+  };
+
+  await advance(2);
+  sqlite.query(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_tokens', 'one', 0)`).run();
+  sqlite.query(`INSERT INTO member_tokens (id, project_id, machine_id, token_hash, expires_at, revoked_at, bytes_written) VALUES ('mt_a', 'proj_tokens', 'm', 'ha', ${MEMBER_TOKEN_TTL_MS + 1_000}, NULL, 0), ('mt_b', 'proj_tokens', 'm', 'hb', ${MEMBER_TOKEN_TTL_MS + 2_000}, 5, 9)`).run();
+
+  await advance(34);
+  sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, parsed_offset, first_received_at, last_received_at, token_id)
+    VALUES ('proj_1', 'tx_parser', 's1', 'm1', 'codex', 1000, 500, 1, 2, 't1')`);
+  const parser = sqlite.query<Record<string, unknown>, []>("SELECT * FROM transcripts WHERE transcript_id='tx_parser'").get();
+
+  await advance(36);
+  sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'old', 1)`);
+  sqlite.run(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('agent_old', 'old', 'built-in', 1, 1)`);
+  sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, status, started_at)
+    VALUES ('proj_1', 'run_old', 'agent_old', 'completed', 1)`);
+  sqlite.run(`INSERT INTO agent_reports (project_id, run_id, agent_id, action, summary, created_at)
+    VALUES ('proj_1', 'run_old', 'agent_old', 'note', 'Existing history', 1)`);
+  const reports = sqlite.query('SELECT * FROM agent_reports').all();
+
+  await advance(40);
+  sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned)
+    VALUES ('bk_old', 'backups/lineage__1__bk_old.jsonl', 1, 40, '{}', 13, 'mem_1', 1)`);
+  const backup = sqlite.query<Record<string, unknown>, []>('SELECT * FROM backups').get();
+
+  await advance(41);
+  sqlite.run(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at) VALUES ('proj_1', ?, 3, 'text/plain', 't1', 1)`, ['a'.repeat(64)]);
+  const blob = sqlite.query<Record<string, unknown>, []>('SELECT * FROM blobs').get();
+
+  await advance(51);
+  sqlite.run(`INSERT INTO members (id, label, created_at, revoked_at) VALUES ('mem_1', 'mem_1', 1, NULL)`);
+  sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
+    VALUES ('mt_old', 'mem_1', ?, 'machine_1', 1, 2, 'mt_old', 1)`, ['a'.repeat(64)]);
+  const rotating = sqlite.query<Record<string, unknown>, []>("SELECT * FROM member_credentials WHERE id='mt_old'").get();
+
+  await advance(53);
+  sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, parsed_offset, first_received_at, last_received_at, token_id, parse_error, parse_failed_at)
+    VALUES ('proj_1', 'tx_waiting', 's1', 'm1', 'cursor', 1000, 500, 1, 2, 't1', 'awaiting_bytes', 2)`);
+  const waiting = sqlite.query<Record<string, unknown>, []>("SELECT * FROM transcripts WHERE transcript_id='tx_waiting'").get();
+
+  await advance(58);
+  sqlite.run(`INSERT INTO members (id, label, created_at, revoked_at) VALUES ('mem_labels', 'mem_labels', 1, NULL)`);
+  sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('m_live', 'mem_labels', 1), ('m_revoked', 'mem_labels', 1), ('m_none', 'mem_labels', 1)`);
+  const credential = (id: string, machine: string, label: string | null, issuedAt: number, revokedAt: number | null) =>
+    sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, runtime_label, issued_at, expires_at, revoked_at, lineage_root, lineage_started_at)
+      VALUES (?, 'mem_labels', ?, ?, ?, ?, 9, ?, ?, 1)`, [id, id.padEnd(64, '0'), machine, label, issuedAt, revokedAt, id]);
+  // The newer credential is revoked, so the older live one names the machine.
+  credential('label_a', 'm_live', 'studio', 1, null);
+  credential('label_b', 'm_live', 'studio-later', 5, 6);
+  credential('label_c', 'm_live', null, 7, null);
+  // Every credential revoked: the newest labelled one names it.
+  credential('label_d', 'm_revoked', 'old-box', 1, 2);
+  credential('label_e', 'm_revoked', 'newer-box', 3, 4);
+  credential('label_f', 'm_none', null, 1, null);
+
+  await advance(SERVER_SCHEMA_VERSION);
+  const image = sqlite.serialize();
+  return { applied, parser, reports, backup, blob, rotating, waiting, copy: () => seededCopy(image) };
+}
+
 describe('versioned schema steps', () => {
+  let upgraded: Awaited<ReturnType<typeof populatedUpgrade>>;
+  beforeAll(async () => { upgraded = await populatedUpgrade(); });
+
   it('adds restore progress without claiming or rewriting existing history', async () => {
-    const sqlite = fresh();
-    try {
-      await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.filter(({ version }) => version <= 36));
-      sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'old', 1)`);
-      sqlite.run(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('agent_old', 'old', 'built-in', 1, 1)`);
-      sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, status, started_at)
-        VALUES ('proj_1', 'run_old', 'agent_old', 'completed', 1)`);
-      sqlite.run(`INSERT INTO agent_reports (project_id, run_id, agent_id, action, summary, created_at)
-        VALUES ('proj_1', 'run_old', 'agent_old', 'note', 'Existing history', 1)`);
-      const before = sqlite.query('SELECT * FROM agent_reports').all();
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual(schemaVersionsFrom(37));
-      expect(sqlite.query('SELECT * FROM agent_reports').all()).toEqual(before.map((row) => ({ ...(row as Record<string, unknown>), audit: null })));
-      expect(sqlite.query('SELECT * FROM backup_restore_progress').all()).toEqual([]);
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
-    } finally { sqlite.close(); }
+    using sqlite = upgraded.copy();
+    expect(upgraded.applied.slice(36)).toEqual(schemaVersionsFrom(37));
+    expect(sqlite.query('SELECT * FROM agent_reports').all()).toEqual(upgraded.reports.map((row) => ({ ...(row as Record<string, unknown>), audit: null })));
+    expect(sqlite.query('SELECT * FROM backup_restore_progress').all()).toEqual([]);
+    expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
   });
 
   it('names each claimed machine in v59 after its newest credential\'s label, a live one ahead of a revoked one, and leaves a machine with none unnamed', async () => {
-    const sqlite = fresh();
-    try {
-      await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.filter(({ version }) => version <= 58));
-      sqlite.run(`INSERT INTO members (id, label, created_at, revoked_at) VALUES ('mem_1', 'mem_1', 1, NULL)`);
-      sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('m_live', 'mem_1', 1), ('m_revoked', 'mem_1', 1), ('m_none', 'mem_1', 1)`);
-      const credential = (id: string, machine: string, label: string | null, issuedAt: number, revokedAt: number | null) =>
-        sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, runtime_label, issued_at, expires_at, revoked_at, lineage_root, lineage_started_at)
-          VALUES (?, 'mem_1', ?, ?, ?, ?, 9, ?, ?, 1)`, [id, id.padEnd(64, '0'), machine, label, issuedAt, revokedAt, id]);
-      // The newer credential is revoked, so the older live one names the machine.
-      credential('mt_a', 'm_live', 'studio', 1, null);
-      credential('mt_b', 'm_live', 'studio-later', 5, 6);
-      credential('mt_c', 'm_live', null, 7, null);
-      // Every credential revoked: the newest labelled one names it.
-      credential('mt_d', 'm_revoked', 'old-box', 1, 2);
-      credential('mt_e', 'm_revoked', 'newer-box', 3, 4);
-      credential('mt_f', 'm_none', null, 1, null);
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual(schemaVersionsFrom(59));
-      expect(sqlite.query('SELECT machine_id, label FROM machine_claims ORDER BY machine_id').all())
-        .toEqual([{ machine_id: 'm_live', label: 'studio' }, { machine_id: 'm_none', label: null }, { machine_id: 'm_revoked', label: 'newer-box' }]);
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
-    } finally { sqlite.close(); }
+    using sqlite = upgraded.copy();
+    expect(upgraded.applied.slice(58)).toEqual(schemaVersionsFrom(59));
+    expect(sqlite.query("SELECT machine_id, label FROM machine_claims WHERE member_id='mem_labels' ORDER BY machine_id").all())
+      .toEqual([{ machine_id: 'm_live', label: 'studio' }, { machine_id: 'm_none', label: null }, { machine_id: 'm_revoked', label: 'newer-box' }]);
+    expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
   });
 
   it('adds `rotates` to v52: every existing credential keeps rotating, and a new row rotates unless its insert says otherwise', async () => {
-    const sqlite = fresh();
-    try {
-      await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.filter(({ version }) => version <= 51));
-      sqlite.run(`INSERT INTO members (id, label, created_at, revoked_at) VALUES ('mem_1', 'mem_1', 1, NULL)`);
-      sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
-        VALUES ('mt_old', 'mem_1', ?, 'machine_1', 1, 2, 'mt_old', 1)`, ['a'.repeat(64)]);
-      const before = sqlite.query<Record<string, unknown>, []>('SELECT * FROM member_credentials').get();
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual(schemaVersionsFrom(52));
-      expect(sqlite.query('SELECT * FROM member_credentials').get()).toEqual({
-        ...before, rotates: 1, bound_project_id: null, source_enrollment_id: null, binding_ended_at: null, purpose: null,
-      });
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
-      sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
-        VALUES ('mt_new', 'mem_1', ?, 'machine_1', 1, 2, 'mt_new', 1)`, ['b'.repeat(64)]);
-      sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at, rotates)
-        VALUES ('mt_fixed', 'mem_1', ?, 'machine_1', 1, 2, 'mt_fixed', 1, 0)`, ['c'.repeat(64)]);
-      expect(sqlite.query('SELECT id, rotates FROM member_credentials ORDER BY id').all()).toEqual([{ id: 'mt_fixed', rotates: 0 }, { id: 'mt_new', rotates: 1 }, { id: 'mt_old', rotates: 1 }]);
-    } finally { sqlite.close(); }
+    using sqlite = upgraded.copy();
+    expect(upgraded.applied.slice(51)).toEqual(schemaVersionsFrom(52));
+    expect(sqlite.query("SELECT * FROM member_credentials WHERE id='mt_old'").get()).toEqual({
+      ...upgraded.rotating, rotates: 1, bound_project_id: null, source_enrollment_id: null, binding_ended_at: null, purpose: null,
+    });
+    expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
+    sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at)
+      VALUES ('mt_new', 'mem_1', ?, 'machine_1', 1, 2, 'mt_new', 1)`, ['b'.repeat(64)]);
+    sqlite.run(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, lineage_root, lineage_started_at, rotates)
+      VALUES ('mt_fixed', 'mem_1', ?, 'machine_1', 1, 2, 'mt_fixed', 1, 0)`, ['c'.repeat(64)]);
+    expect(sqlite.query("SELECT id, rotates FROM member_credentials WHERE member_id='mem_1' ORDER BY id").all()).toEqual([{ id: 'mt_fixed', rotates: 0 }, { id: 'mt_new', rotates: 1 }, { id: 'mt_old', rotates: 1 }]);
   });
 
   it('adds a recorded backup digest to v40 without inventing one for an existing backup, and admits only a hex SHA-256', async () => {
-    const sqlite = fresh();
-    try {
-      await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.filter(({ version }) => version <= 40));
-      sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned)
-        VALUES ('bk_old', 'backups/lineage__1__bk_old.jsonl', 1, 40, '{}', 13, 'mem_1', 1)`);
-      const before = sqlite.query<Record<string, unknown>, []>('SELECT * FROM backups').get();
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual(schemaVersionsFrom(41));
-      expect(sqlite.query('SELECT * FROM backups').get()).toEqual({ ...before, sha256: null, verification_state: null, verification_checked_at: null, verification_detail: null });
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
-      const insert = (sha256: string) => sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned, sha256)
-        VALUES (?, 'backups/lineage__2__bk_new.jsonl', 2, 40, '{}', 41, 'mem_1', 0, ?)`, [`bk_${sha256.length}`, sha256]);
-      for (const invalid of ['A'.repeat(64), 'a'.repeat(63), 'g'.repeat(64)]) expect(() => insert(invalid)).toThrow('CHECK constraint failed');
-      insert('a'.repeat(64));
-    } finally { sqlite.close(); }
+    using sqlite = upgraded.copy();
+    expect(upgraded.applied.slice(40)).toEqual(schemaVersionsFrom(41));
+    expect(sqlite.query('SELECT * FROM backups').get()).toEqual({ ...upgraded.backup, sha256: null, verification_state: null, verification_checked_at: null, verification_detail: null });
+    expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
+    const insert = (sha256: string) => sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned, sha256)
+      VALUES (?, 'backups/lineage__2__bk_new.jsonl', 2, 40, '{}', 41, 'mem_1', 0, ?)`, [`bk_${sha256.length}`, sha256]);
+    for (const invalid of ['A'.repeat(64), 'a'.repeat(63), 'g'.repeat(64)]) expect(() => insert(invalid)).toThrow('CHECK constraint failed');
+    insert('a'.repeat(64));
   });
 
   it('adds the object lifecycle to v41: an existing blob keeps its legacy object name, and every new table and guard admits only its grammar', async () => {
-    const sqlite = fresh();
-    try {
-      await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.filter(({ version }) => version <= 41));
-      sqlite.run(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at) VALUES ('proj_1', ?, 3, 'text/plain', 't1', 1)`, ['a'.repeat(64)]);
-      const before = sqlite.query<Record<string, unknown>, []>('SELECT * FROM blobs').get();
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual(schemaVersionsFrom(42));
-      expect(sqlite.query('SELECT * FROM blobs').get()).toEqual({ ...before, generation: null });
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
-      const generation = (value: string) => sqlite.run(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at, generation)
-        VALUES ('proj_1', ?, 3, 'text/plain', 't1', 1, ?)`, [`${value.length}`.padStart(64, 'b'), value]);
-      for (const invalid of ['A1b2c3d4-0000-4000-8000-000000000000', 'short', `${'0'.repeat(35)}/`]) expect(() => generation(invalid)).toThrow('CHECK constraint failed');
-      generation(crypto.randomUUID());
-      expect(() => sqlite.run(`INSERT INTO object_releases (physical, kind, created_at) VALUES ('p/k', 'other', 1)`)).toThrow('CHECK constraint failed');
-      sqlite.run(`INSERT INTO recovery_holds (token, acquired_at) VALUES ('h1', 1)`);
-      expect(() => sqlite.run(`INSERT INTO recovery_holds (token, acquired_at) VALUES ('h2', 2)`)).toThrow('UNIQUE constraint failed');
-      sqlite.run(`UPDATE recovery_holds SET released_at = 3 WHERE token = 'h1'`);
-      sqlite.run(`INSERT INTO recovery_holds (token, acquired_at) VALUES ('h2', 4)`);
-      for (const value of [null, 'k']) expect(() => sqlite.run('INSERT INTO restore_reference_guard (missing) VALUES (?)', [value])).toThrow('constraint failed');
-      // The fence: a row without a generation cannot be registered any more, the legacy row stands, and a generation row
-      // leaves only once its exact stored object is journaled. A legacy row is not fenced.
-      expect(() => sqlite.run(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at) VALUES ('proj_1', ?, 3, 'text/plain', 't1', 1)`, ['c'.repeat(64)]))
-        .toThrow('blob rows register a generation');
-      const fenced = sqlite.query<{ key: string; generation: string }, []>('SELECT key, generation FROM blobs WHERE generation IS NOT NULL').get()!;
-      expect(() => sqlite.run('DELETE FROM blobs WHERE key = ?', [fenced.key])).toThrow('blob rows leave through the release journal');
-      sqlite.run(`INSERT INTO object_releases (physical, kind, created_at) VALUES (?, 'blob', 1)`, [`proj_1/${fenced.key}~${fenced.generation}`]);
-      sqlite.run('DELETE FROM blobs WHERE key = ?', [fenced.key]);
-      sqlite.run('DELETE FROM blobs WHERE key = ?', ['a'.repeat(64)]);
-      expect(sqlite.query('SELECT COUNT(*) AS n FROM blobs').get()).toEqual({ n: 0 });
-    } finally { sqlite.close(); }
+    using sqlite = upgraded.copy();
+    expect(upgraded.applied.slice(41)).toEqual(schemaVersionsFrom(42));
+    expect(sqlite.query('SELECT * FROM blobs').get()).toEqual({ ...upgraded.blob, generation: null });
+    expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
+    const generation = (value: string) => sqlite.run(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at, generation)
+      VALUES ('proj_1', ?, 3, 'text/plain', 't1', 1, ?)`, [`${value.length}`.padStart(64, 'b'), value]);
+    for (const invalid of ['A1b2c3d4-0000-4000-8000-000000000000', 'short', `${'0'.repeat(35)}/`]) expect(() => generation(invalid)).toThrow('CHECK constraint failed');
+    generation(crypto.randomUUID());
+    expect(() => sqlite.run(`INSERT INTO object_releases (physical, kind, created_at) VALUES ('p/k', 'other', 1)`)).toThrow('CHECK constraint failed');
+    sqlite.run(`INSERT INTO recovery_holds (token, acquired_at) VALUES ('h1', 1)`);
+    expect(() => sqlite.run(`INSERT INTO recovery_holds (token, acquired_at) VALUES ('h2', 2)`)).toThrow('UNIQUE constraint failed');
+    sqlite.run(`UPDATE recovery_holds SET released_at = 3 WHERE token = 'h1'`);
+    sqlite.run(`INSERT INTO recovery_holds (token, acquired_at) VALUES ('h2', 4)`);
+    for (const value of [null, 'k']) expect(() => sqlite.run('INSERT INTO restore_reference_guard (missing) VALUES (?)', [value])).toThrow('constraint failed');
+    // The fence: a row without a generation cannot be registered any more, the legacy row stands, and a generation row
+    // leaves only once its exact stored object is journaled. A legacy row is not fenced.
+    expect(() => sqlite.run(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at) VALUES ('proj_1', ?, 3, 'text/plain', 't1', 1)`, ['c'.repeat(64)]))
+      .toThrow('blob rows register a generation');
+    const fenced = sqlite.query<{ key: string; generation: string }, []>('SELECT key, generation FROM blobs WHERE generation IS NOT NULL').get()!;
+    expect(() => sqlite.run('DELETE FROM blobs WHERE key = ?', [fenced.key])).toThrow('blob rows leave through the release journal');
+    sqlite.run(`INSERT INTO object_releases (physical, kind, created_at) VALUES (?, 'blob', 1)`, [`proj_1/${fenced.key}~${fenced.generation}`]);
+    sqlite.run('DELETE FROM blobs WHERE key = ?', [fenced.key]);
+    sqlite.run('DELETE FROM blobs WHERE key = ?', ['a'.repeat(64)]);
+    expect(sqlite.query('SELECT COUNT(*) AS n FROM blobs').get()).toEqual({ n: 0 });
   });
 
   it('fills a session\'s missing agent from the one agent its transcripts name, and touches nothing else', async () => {
@@ -336,33 +361,17 @@ describe('versioned schema steps', () => {
   });
 
   it('adds the awaited size to v54 without putting any existing transcript into a wait', async () => {
-    const sqlite = fresh();
-    try {
-      await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.filter(({ version }) => version <= 53));
-      sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, parsed_offset, first_received_at, last_received_at, token_id, parse_error, parse_failed_at)
-        VALUES ('proj_1', 'tx_1', 's1', 'm1', 'cursor', 1000, 500, 1, 2, 't1', 'awaiting_bytes', 2)`);
-      const before = sqlite.query<Record<string, unknown>, []>('SELECT * FROM transcripts').get();
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual(schemaVersionsFrom(54));
-      expect(sqlite.query('SELECT * FROM transcripts').get()).toEqual({ ...before, parse_awaited_size: null, parse_segment_lines: null, parsed_through_at: null, prompt_generation: null, prompt_identity_scheme: 'offset-v1', record_identity_scheme: 'legacy-session-v1' });
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
-    } finally {
-      sqlite.close();
-    }
+    using sqlite = upgraded.copy();
+    expect(upgraded.applied.slice(53)).toEqual(schemaVersionsFrom(54));
+    expect(sqlite.query("SELECT * FROM transcripts WHERE transcript_id='tx_waiting'").get()).toEqual({ ...upgraded.waiting, parse_awaited_size: null, parse_segment_lines: null, parsed_through_at: null, prompt_generation: null, prompt_identity_scheme: 'offset-v1', record_identity_scheme: 'legacy-session-v1' });
+    expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
   });
 
   it('adds parser context to v34 while preserving transcript bytes, cursor and identity', async () => {
-    const sqlite = fresh();
-    try {
-      await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.filter(({ version }) => version <= 34));
-      sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, parsed_offset, first_received_at, last_received_at, token_id)
-        VALUES ('proj_1', 'tx_1', 's1', 'm1', 'codex', 1000, 500, 1, 2, 't1')`);
-      const before = sqlite.query<Record<string, unknown>, []>('SELECT * FROM transcripts').get();
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual(schemaVersionsFrom(35));
-      expect(sqlite.query('SELECT * FROM transcripts').get()).toEqual({ ...before, parser_context: null, parse_awaited_size: null, parse_segment_lines: null, parsed_through_at: null, prompt_generation: null, prompt_identity_scheme: 'offset-v1', record_identity_scheme: 'legacy-session-v1' });
-      expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
-    } finally {
-      sqlite.close();
-    }
+    using sqlite = upgraded.copy();
+    expect(upgraded.applied.slice(34)).toEqual(schemaVersionsFrom(35));
+    expect(sqlite.query("SELECT * FROM transcripts WHERE transcript_id='tx_parser'").get()).toEqual({ ...upgraded.parser, parser_context: null, parse_awaited_size: null, parse_segment_lines: null, parsed_through_at: null, prompt_generation: null, prompt_identity_scheme: 'offset-v1', record_identity_scheme: 'legacy-session-v1' });
+    expect(await applySchemaSteps(sqliteD1(sqlite))).toEqual([]);
   });
 
   it('invalidates only the matching project, namespace and record on release-state mutations', () => {
@@ -481,12 +490,8 @@ describe('versioned schema steps', () => {
     }
   });
 
-  it('backfills every pre-v3 token as the root of its own lineage, started one TTL before it expires, and leaves predecessor and first use unset', async () => {
-    const sqlite = fresh();
-    await applySchemaSteps(sqliteD1(sqlite), SCHEMA_STEPS.slice(0, 2));
-    sqlite.query(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'one', 0)`).run();
-    sqlite.query(`INSERT INTO member_tokens (id, project_id, machine_id, token_hash, expires_at, revoked_at, bytes_written) VALUES ('mt_a', 'proj_1', 'm', 'ha', ${MEMBER_TOKEN_TTL_MS + 1_000}, NULL, 0), ('mt_b', 'proj_1', 'm', 'hb', ${MEMBER_TOKEN_TTL_MS + 2_000}, 5, 9)`).run();
-    await applySchemaSteps(sqliteD1(sqlite));
+  it('backfills every pre-v3 token as the root of its own lineage, started one TTL before it expires, and leaves predecessor and first use unset', () => {
+    using sqlite = upgraded.copy();
     expect(sqlite.query(`SELECT id, predecessor_id, lineage_root, lineage_started_at, first_used_at, bytes_written FROM member_tokens ORDER BY id`).all()).toEqual([
       { id: 'mt_a', predecessor_id: null, lineage_root: 'mt_a', lineage_started_at: 1_000, first_used_at: null, bytes_written: 0 },
       { id: 'mt_b', predecessor_id: null, lineage_root: 'mt_b', lineage_started_at: 2_000, first_used_at: null, bytes_written: 9 },
@@ -638,12 +643,10 @@ describe('versioned schema steps', () => {
       writerRows.set('document_publication_facts', source.sqlite.query('SELECT * FROM document_publication_facts LIMIT 1').get() as Record<string, unknown>);
       writerRows.set('extraction_acks', source.sqlite.query('SELECT * FROM extraction_acks').get() as Record<string, unknown>);
     } finally { source.sqlite.close(); }
-    const sqlite = fresh();
-    for (const f of renderMigrationFiles()) sqlite.exec(f.sql);
+    using sqlite = schemaSqlite({ foreignKeys: false });
     // The probe inserts one synthetic row per table to observe the CHECK. Parent
     // rows for its foreign keys do not exist, and an FK refusal would mask the
     // admission this asserts, so the probe measures the CHECK alone.
-    sqlite.exec('PRAGMA foreign_keys = OFF');
     const tables = (sqlite.query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).all() as { name: string }[]).map((t) => t.name);
     const checked: string[] = [];
     for (const t of tables) {
