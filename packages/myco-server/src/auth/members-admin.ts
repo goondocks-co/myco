@@ -27,7 +27,7 @@ import { memberLinkRowOf } from '../db/identity/link.js';
 import { memberRevocationWrites } from '../db/identity/member-revocation.js';
 import { commitNamed } from '../db/index.js';
 import { asMemberRole, type MemberRole } from './roles.js';
-import { memberWriteOutcome } from './member-write-refusal.js';
+import { MemberWriteRefused, memberWriteOutcome } from './member-write-refusal.js';
 
 export interface MemberRow {
   id: string;
@@ -156,5 +156,6 @@ export async function revokeMember(db: RelationalStore, memberId: string, actor:
   if (await isOwnerMember(db, memberId)) return { ok: false, reason: 'active_owner' };
   const targetRole = await memberRole(db, memberId);
   if (targetRole === 'admin' && !await actsAsOwner(db, actor)) return { ok: false, reason: 'not_owner' };
+  if (!outcome.admitted) throw new MemberWriteRefused();
   return { ok: false, reason: await otherLinkedMemberCount(db, memberId) === 0 ? 'last_member' : 'last_admin' };
 }

@@ -4,8 +4,8 @@ import { credentialRefusal } from './write-authority-store.js';
 import type { TokenRevokedError } from '../telemetry.js';
 import { MEMBER_WRITE_REFUSED, PROJECT_WRITE_REFUSED, RESOURCE_WRITE_REFUSED, memberWriteAuthority, type memberEvidence } from '../db/auth/write-authority.js';
 import { refused } from '../db/index.js';
-import { MemberWriteRefused } from './member-write-refusal.js';
-export { MemberWriteRefused } from './member-write-refusal.js';
+import { MemberWriteRefused, ResourceWriteRefused } from './member-write-refusal.js';
+export { MemberWriteRefused, ResourceWriteRefused } from './member-write-refusal.js';
 
 export interface MemberWriteActor { memberId: string; authority: 'admin' | 'member' }
 
@@ -18,7 +18,6 @@ export function memberWriteStore(db: RelationalStore, memberId: string, authorit
 }
 
 export class ProjectWriteRefused extends Error {}
-export class ResourceWriteRefused extends Error {}
 export type DecisionRefusal = ProjectWriteRefused | ResourceWriteRefused | MemberWriteRefused | TokenRevokedError;
 
 export function decisionWriteStore(db: RelationalStore, evidence: ReturnType<typeof memberEvidence>,
