@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import { getAtPath } from '@goondocks/myco-shared/dot-path';
-import { filesNamedByToolInput } from '@goondocks/myco-shared/member-protocol';
+import { filesNamedByToolInput, MAX_PLAN_TEXT_BYTES } from '@goondocks/myco-shared/member-protocol';
 import path from 'node:path';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { resolveHomeDir } from '../paths/home.js';
@@ -26,8 +26,6 @@ import { firstHeading, sha256Text } from './text.js';
 const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Create', 'write', 'edit', 'patch', 'create']);
 /** The extensions a plan file carries. */
 export const PLAN_FILE_EXTENSIONS: readonly string[] = ['.md'];
-/** The largest plan file read into an event; a larger one is left alone. */
-export const MAX_PLAN_FILE_BYTES = 1_048_576;
 
 /** The root a hook's plan paths resolve against: the git worktree the call ran in, so a worktree's own `.claude/plans/` counts; else the credential's root; else the worktree-aware root of the cwd. */
 export function planRootFor(credentialRoot: string | undefined, cwd: string | undefined): string {
@@ -113,7 +111,7 @@ export function readPlanFileOrMiss(absPath: string): { content: string } | { mis
   try {
     const stat = fs.statSync(absPath);
     if (!stat.isFile()) return { miss: 'not-file' };
-    if (stat.size > MAX_PLAN_FILE_BYTES) return { miss: 'oversize', bytes: stat.size };
+    if (stat.size > MAX_PLAN_TEXT_BYTES) return { miss: 'oversize', bytes: stat.size };
     return { content: fs.readFileSync(absPath, 'utf-8') };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -203,7 +201,7 @@ function capturePlanPath(ctx: EnvelopeContext, state: SessionState, projectRoot:
     }
     const receipt = oversizeReceipt(read.bytes ?? 0);
     if (shipped?.hash === receipt) return none;
-    process.stderr.write(`[myco] plan file ${normalized} is ${read.bytes} bytes, over the ${MAX_PLAN_FILE_BYTES}-byte bound — not captured until it shrinks\n`);
+    process.stderr.write(`[myco] plan file ${normalized} is ${read.bytes} bytes, over the ${MAX_PLAN_TEXT_BYTES}-byte bound — not captured until it shrinks\n`);
     return { events: [], record: (next) => { next.planPaths[normalized] = { planKey, hash: receipt }; } };
   }
   const content = read.content;

@@ -436,6 +436,17 @@ export const OBSERVATION_TYPES = [
 ] as const;
 export type ObservationType = (typeof OBSERVATION_TYPES)[number];
 
+export const MAX_PLAN_TEXT_BYTES = 4 * 1024 * 1024;
+
+/** A larger plan remains part of the transcript, outside the separate plan collection. */
+export function planTextRefusal(bytes: number) {
+  if (bytes <= MAX_PLAN_TEXT_BYTES) return null;
+  return {
+    code: 'plan_cap' as const,
+    reason: `Plan text is ${bytes} bytes. The limit is ${MAX_PLAN_TEXT_BYTES} bytes. The plan remains in the session’s transcript. Shorten it or split it into smaller plans to save it separately.`,
+  };
+}
+
 /**
  * How long a machine holds what its agents do in a repository that has not joined (#1547): past it, the held capture
  * is discarded and the Deployment told `expired`.

@@ -12,7 +12,7 @@ import { settlePromptRecall } from './prompt-context.js';
  * (`_memberProtocol`, `_blobSource`) that never reach the wire; blob bytes are
  * never spooled — the drain re-reads them from the staged source.
  */
-import { LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
+import { planTextRefusal, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import { featureAdvertised } from './context-cache.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -881,6 +881,11 @@ export class MemberSpool {
   /** Upload verified or repaired bytes; unavailable records receive their own bounded retry disposition. */
   private async uploadBlob(client: ServerClient, record: SpoolRecord, budget: HookBudget, now: () => number, uploaded: Map<string, string>): Promise<Outcome | 'missing' | 'unreadable'> {
     const source = record._blobSource!;
+    // Plan text over the inline threshold travels only through this path.
+    if (record.kind === 'plan') {
+      const limit = planTextRefusal(source.size);
+      if (limit) return { class: 'refused', ...limit };
+    }
     if (uploaded.has(source.sha256)) return { class: 'acked', body: {} };
     const read = payloadDisposition(source, record._payloadRetry, now(), (bytes) => {
       const repaired = this.stagerFor(record.sessionId)(bytes, source.mediaType);
@@ -1000,7 +1005,7 @@ export class MemberSpool {
         }
         const logged = verdict === 'held-too-long' ? `refused for ${UNCLASSIFIED_REFUSAL_HOLD_HOURS} h: ${reason}` : reason;
         this.appendRefused({ eventId: record.eventId, sessionId, kind: record.kind, code, serverCode, reason: logged, at: now() });
-        stderr(`${record.kind} ${record.eventId} refused by the server (${code}): ${logged} — dropped`);
+        stderr(`${record.kind} ${record.eventId} refused (${code}): ${logged} — dropped`);
         result.refused += 1;
         i += 1;
         release(record);

@@ -1,3 +1,4 @@
+import { MAX_PLAN_TEXT_BYTES } from '@goondocks/myco-shared/member-protocol';
 /**
  * The event spool against a refusal that is about the moment rather than the
  * record: the record, and every record of its session after it, stays spooled
@@ -13,7 +14,7 @@ import { run as runMemberCli } from '@myco/cli/member.js';
 import { drainBacklog } from '@myco/member/backlog.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { REFUSAL_RETRY_INITIAL_MS, REFUSAL_RETRY_MAX_MS, UNCLASSIFIED_REFUSAL_HOLD_MS, type MemberCode } from '@myco/member/constants.js';
-import { mintId, promptEvent, sessionStartEvent, type EnvelopeContext, type OutboundEvent } from '@myco/member/envelope.js';
+import { mintId, planEvent, promptEvent, sessionStartEvent, type EnvelopeContext, type OutboundEvent } from '@myco/member/envelope.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { type FetchLike } from '@myco/member/transport.js';
@@ -355,6 +356,23 @@ describe('an event refused for a passing reason', () => {
       setSystemTime(new Date(at));
       expect(await spool.drainSession('sess-archived', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() })).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
     }
+  });
+
+  it('settles an oversized plan locally and delivers the following prompt', async () => {
+    const rig = await memberRig();
+    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
+    const ctx = ctxFor(spool, 'large-plan');
+    spool.append(ctx.sessionId, planEvent(ctx, { planKey: mintId(), content: 'é'.repeat(MAX_PLAN_TEXT_BYTES / 2 + 1) }));
+    spool.append(ctx.sessionId, prompt(ctx, 'after'));
+    const offered: string[] = [];
+    const client = clientFor(rig, (input, init) => {
+      const request = new Request(input, init);
+      offered.push(new URL(request.url).pathname);
+      return rig.fetch(request);
+    });
+    expect(await spool.drainSession(ctx.sessionId, client, unboundedBudget())).toMatchObject({ refused: 1, acked: 1, remaining: 0 });
+    expect(offered).toEqual(['/events']);
+    expect(spool.readRefused().entries[0]?.code).toBe('plan_cap');
   });
 
   it('holds missing staged bytes for recovery, then drops only a payload the Deployment refuses permanently', async () => {

@@ -1,3 +1,6 @@
+import { planTextRefusal } from '@goondocks/myco-shared/member-protocol';
+import { emit } from '../telemetry.js';
+import { utf8 } from '../hash.js';
 import { DOCUMENT_TEXT_FIELDS } from './document-text.js';
 import { MAX_BLOB_BYTES } from '../constants.js';
 
@@ -51,12 +54,21 @@ export async function sourceReceipts(
 
 
 /** Document bodies use verified blob admission; all other fields retain catalogue bounds. */
-export function admittedDocumentEvent(event: DerivedEvent, now: number): DerivedEvent {
+export function admittedDocumentEvent(event: DerivedEvent, now: number): DerivedEvent | null {
   const spec = kindSpec(event.kind), fields = DOCUMENT_TEXT_FIELDS[event.kind];
   if (!spec || fields === undefined) throw new RecordRefused('kind_unsupported', 'view_record_kind_unsupported');
   const bodies = Object.values(fields);
   if (event.payload.blob !== undefined || event.payload.outputBlob !== undefined)
     throw new RecordRefused('inline_body_required', 'view_record_refused: parser bodies require inline source content');
+  // Only the separate plan is optional. Its source prompt or reply still publishes.
+  if (event.kind === 'plan' && typeof event.payload.content === 'string') {
+    const bytes = utf8(event.payload.content).byteLength;
+    const limit = planTextRefusal(bytes);
+    if (limit) {
+      emit({ kind: 'transcript_plan_refused', reason: limit.code, bytes, offset: event.offset });
+      return null;
+    }
+  }
   const placeholder = { ...event.payload };
   for (const field of bodies)
     if (placeholder[field] !== undefined) placeholder[field] = typeof placeholder[field] === 'string' ? '' : {};

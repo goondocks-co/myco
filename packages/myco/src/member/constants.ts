@@ -24,7 +24,7 @@ export const RETIRED_SERVER_CODES = ['quota', 'route_retired'] as const;
  */
 export const MEMBER_CODES = [
   ...RETIRED_SERVER_CODES,
-  'refused', 'parse', 'body_cap', 'blob_cap', 'content_length', 'media_type', 'digest_mismatch', 'empty_body',
+  'refused', 'parse', 'body_cap', 'blob_cap', 'plan_cap', 'content_length', 'media_type', 'digest_mismatch', 'empty_body',
   'blob_absent', 'no_project', 'offset_gap', 'offset_overlap', 'identity_mismatch', 'no_machine_identity', 'blob_length_mismatch',
   'unknown_kind', 'unknown_field', 'id_grammar', 'clock_skew', 'event_id_conflict', 'projection_conflict',
   'refresh_too_early', 'lineage_expired', 'stale', 'non_rotating', 'link_requires_admin',
@@ -65,7 +65,7 @@ export function isMemberCode(value: unknown): value is MemberCode {
 export type RefusalSubject = 'record' | 'session' | 'deployment' | 'credential' | 'clock' | 'server-version' | 'unclassified';
 
 export const REFUSAL_SUBJECT: Readonly<Record<MemberCode, RefusalSubject>> = {
-  body_cap: 'record', blob_cap: 'record', digest_mismatch: 'record', media_type: 'record', blob_length_mismatch: 'record',
+  body_cap: 'record', blob_cap: 'record', plan_cap: 'record', digest_mismatch: 'record', media_type: 'record', blob_length_mismatch: 'record',
   parse: 'record', id_grammar: 'record', invalid_field: 'record', event_id_conflict: 'record', projection_conflict: 'record', identity_mismatch: 'record',
   stale: 'record', session_tombstoned: 'session',
   no_project: 'deployment', project_archived: 'deployment', blob_absent: 'deployment', offset_gap: 'deployment', offset_overlap: 'deployment',

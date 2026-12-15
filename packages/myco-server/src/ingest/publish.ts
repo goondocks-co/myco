@@ -412,6 +412,7 @@ class SessionPublication {
       publish: async (window) => {
         const records = window.events.map((event) => {
           const admitted = admittedDocumentEvent(event, this.now);
+          if (admitted === null) return null;
           const known = typeof admitted.payload.toolName === 'string' && admitted.payload.toolName !== 'unknown';
           return documentRecord(admitted.kind, admitted.payload, admitted.createdAt, {
             src: [t.transcript_id, event.offset, event.sourceEnd ?? window.to],

@@ -1,3 +1,4 @@
+import { planTextRefusal } from '@goondocks/myco-shared/member-protocol';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
 import { prepareDerivedContent } from '../core/registered-content.js';
 import { blobRegistered, contentRegistration } from '../db/storage/content-lifecycle.js';
@@ -249,6 +250,10 @@ export async function planEventWrite(
       for (const key of new Set(textKeys)) {
         const registered = await contentRegistration(db, ctx.projectId, key);
         if (registered === null) throw new StorageContractError('Admitted capture body is missing');
+        if (spec.projection === 'plans') {
+          const limit = planTextRefusal(registered.size);
+          if (limit) return { ok: false, ...refusal(limit.reason, limit.code) };
+        }
         if (attachment) {
           bodyProof.push(blobRegistered.bind(ctx.projectId, key, registered.generation, registered.size));
           if (!textAttachment(registered.media_type)) continue;
