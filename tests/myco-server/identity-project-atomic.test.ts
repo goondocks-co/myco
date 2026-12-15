@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import { membershipRefusal } from '@goondocks/myco-shared/vocabulary';
 import { commit, refusalCode, refusalDetail } from '@myco-server-worker/db/index.js';
 import { memberIdentityInsert } from '@myco-server-worker/db/identity/enrollment.js';
-import { membershipChange, membershipUpgrade } from '@myco-server-worker/db/identity/project-memberships.js';
+import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { issueIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { tryNameMemberFromLogin } from '@myco-server-worker/auth/members-admin.js';
@@ -47,13 +47,10 @@ describe('identity and Project atomic writes', () => {
     expect(await change(remove)).toEqual(afterExit);
     const leave = { ...remove, via: 'leave', actorId: memberId, revision: 2 } as const;
     expect(await change(leave).catch(reason('wrong_start_revision'))).toBe('2');
-    const pairs = ['proj_2', projectId, 'proj_1'].map(projectId => ({ memberId, projectId, revision: 2 }));
-    expect((await commit(db, ...membershipUpgrade(pairs, NOW))).at(-1)!.results).toMatchObject([
-      { startRevision: 3 }, { startRevision: 4 }, { startRevision: null },
-    ]);
-    expect(await change({ ...leave, projectId: 'proj_1', revision: 4, startRevision: 3 })).toMatchObject([{ revision: 5, startRevision: null }]);
+    await change({ ...other, revision: 2 });
+    expect(await change({ ...leave, projectId: 'proj_1', revision: 3, startRevision: 3 })).toMatchObject([{ revision: 4, startRevision: null }]);
     sqlite.run("UPDATE projects SET archived_at=1,archived_by='fixture' WHERE project_id='proj_1'");
-    expect(await change({ ...other, revision: 5 }).catch(reason('project_archived'))).toBe('');
+    expect(await change({ ...other, revision: 4 }).catch(reason('project_archived'))).toBe('');
   });
 
   it('keeps a link usable when the bind fails after spending, then commits its identity and owner together', async () => {

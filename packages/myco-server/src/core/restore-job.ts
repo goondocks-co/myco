@@ -9,7 +9,7 @@ import { DocumentRecordKindUnknownError } from './document-errors.js';
 import { RESTORE_UPLOAD_PREFIX, RESTORE_UPLOAD_SUFFIX } from './recovery-objects.js';
 import type { ServerEnv } from './adapters.js';
 import {
-  admitRestore, backupArtifact, BackupApplyError, BackupFormatRetiredError, BackupIntegrityError, BackupLineageError, BackupObjectsMissingError,
+  admitRestore, backupArtifact, BackupApplyError, BackupFormatRetiredError, BackupIntegrityError, BackupLineageError, BackupMembershipAheadError, BackupObjectsMissingError,
   BackupSchemaError, invocationSpent, RESTORE_START, restorePass, type RestoreCursor, type RestoreDocuments, type RestoreOptions,
   type RestoreOutcome, type RestorePace, type RestorePhase,
 } from './backup.js';
@@ -114,7 +114,7 @@ export function restoreFailure(error: unknown): RestoreFailure | null {
   if (error instanceof BackupSchemaError) return { code: 'newer_schema', message: error.message };
   if (error instanceof BackupObjectsMissingError) return { code: 'objects_missing', message: error.message };
   if (error instanceof BackupIntegrityError) return { code: 'artifact_integrity', message: error.message };
-  if (error instanceof BackupFormatRetiredError) return { code: error.code, message: error.message };
+  if (error instanceof BackupFormatRetiredError || error instanceof BackupMembershipAheadError) return { code: error.code, message: error.message };
   if (error instanceof RestoreAuthorizationError) return { code: error.code, message: error.message };
   if (error instanceof RecordSchemeError) return { code: error.code, message: error.message };
   if (error instanceof DocumentRecordKindUnknownError) return UNKNOWN_RECORD_RESTORE_REFUSAL;

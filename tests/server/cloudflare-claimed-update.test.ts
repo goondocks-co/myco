@@ -152,7 +152,7 @@ function rig() {
   };
   return { home, options, log, lines, faults, during, schema, claim, eventRows, get probes() { return probes; },
     atPoint: () => Database.deserialize(snapshot!), get db() { return db; },
-    restore() { db.close(); db = Database.deserialize(snapshot!); },
+    restore(image = snapshot!) { db.close(); db = Database.deserialize(image); },
     close() { db.close(); } };
 }
 
@@ -331,10 +331,11 @@ it('keeps the claim if a migration reaches D1 before the rollback release', asyn
   try {
     f.faults.partialApply = true;
     await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('migration connection lost');
+    const migrated = f.db.serialize();
     f.restore();
     f.during.release = () => {
       f.during.release = undefined;
-      f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(START + 1)]);
+      f.restore(migrated);
     };
     await expect(rollbackCloudflareDeployment(f.options)).rejects.toThrow(`D1 moved from schema ${START} to ${START + 1}`);
     expect(f.claim()).toBeDefined();

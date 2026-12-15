@@ -113,6 +113,18 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'none' },
   },
   {
+    table: 'project_membership_upgrade_marks', owner: 'db/identity', key: ['subject'],
+    nature: 'local', scope: { kind: 'deployment' },
+    export: { kind: 'destination', reason: 'Distinct placement counts belong to the local upgrade generation.' },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
+    table: 'project_membership_upgrade_review', owner: 'db/identity', key: ['generation', 'source', 'source_key'],
+    nature: 'local', scope: { kind: 'deployment' },
+    export: { kind: 'destination', reason: 'Unresolved source keys belong to the local placement review.' },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
     table: 'project_membership_upgrade', owner: 'db/identity', key: ['id'],
     nature: 'local', scope: { kind: 'deployment' },
     export: { kind: 'destination', reason: 'Placement resumes from this Deployment’s own checkpoint.' },
