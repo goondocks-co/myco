@@ -5,7 +5,7 @@ import { defaultDeploymentPath, recordDefaultDeployment } from '@myco/member/def
  * recorded, and runs none of 1.4's machine-wide passes over it (#1478, #1499). A home with no record is told how to set
  * its agents up, once, and nothing is set up on its own.
  */
-import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -117,20 +117,54 @@ it('repairs a refused renewal but preserves global config and skill links under 
   }
 });
 
-it('repairs refused renewals where no Deployment can be chosen for agent setup, and names one it had no time to ask', async () => {
+describe('repairing refused renewals', () => {
   const held = ['https://myco.example', 'https://two.example'];
-  fs.rmSync(defaultDeploymentPath(home));
-  member(held[1]!);
-  for (const serverUrl of held) await refusedRenewal(serverUrl);
-  let clock = Date.now();
-  const lines: string[] = [];
-  const prior = process.exitCode;
-  try {
-    await runMember(['provision', '--refresh'], { mycoHome: home, cwd: agentHome, now: () => clock, stdout: line => lines.push(line), stderr: () => {}, fetch: async (input, init) => { clock += 60_000; return updatedDeployment(input, init); } });
-  } finally { process.exitCode = prior ?? 0; }
-  const skipped = held.filter(serverUrl => readDeploymentMembership(serverUrl, home)?.token !== SUCCESSOR);
-  expect(skipped).toHaveLength(1);
-  expect(lines.filter(line => line.startsWith('Token renewal for'))).toEqual([expect.stringContaining(skipped[0]!)]);
+  const repair = async (args: string[], deps: Parameters<typeof runMember>[1]): Promise<string[]> => {
+    const lines: string[] = [];
+    const prior = process.exitCode;
+    try { await runMember(args, { mycoHome: home, cwd: agentHome, stdout: line => lines.push(line), stderr: line => lines.push(`stderr: ${line}`), ...deps }); } finally { process.exitCode = prior ?? 0; }
+    return lines;
+  };
+  const recovered = () => held.filter(serverUrl => readDeploymentMembership(serverUrl, home)?.token === SUCCESSOR);
+  beforeEach(async () => { member(held[1]!); for (const serverUrl of held) await refusedRenewal(serverUrl); });
+
+  it('reaches the second Deployment on the next pass while the first stays unavailable, with no Deployment chosen for agent setup', async () => {
+    fs.rmSync(defaultDeploymentPath(home));
+    let clock = Date.now();
+    let down: string | undefined;
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const { origin } = new URL(new Request(input, init).url);
+      if (origin !== (down ??= origin)) return updatedDeployment(input, init);
+      clock += 60_000;
+      throw new Error('unavailable');
+    };
+    const pass = async () => (await repair(['provision', '--refresh'], { now: () => clock, fetch })).filter(line => line.startsWith('Token renewal for'));
+    expect((await pass()).join()).toMatch(/myco\.example.*two\.example|two\.example.*myco\.example/);
+    expect(await pass()).toEqual([expect.stringContaining(down!)]);
+    expect(recovered()).toEqual(held.filter(serverUrl => serverUrl !== down));
+  });
+
+  for (const [change, next] of [['a membership due for ordinary renewal', { expiresAt: 1 }], ['a replay another build met', { refreshTerminal: true, refreshTerminalReason: 'replayed', refreshTerminalBy: 'another' }],
+    ['an expiry another build met', { refreshTerminal: true, refreshTerminalReason: 'refused', refreshTerminalBy: 'another' }]] as const) it(`asks nothing of a Deployment that came to hold ${change} during the pass`, async () => {
+    await repair(['repair-renewals'], { fetch: async (input, init) => {
+      const { origin } = new URL(new Request(input, init).url);
+      if (recovered().length === 0) writeDeploymentMembership({ serverUrl: held.find(serverUrl => serverUrl !== origin)!, token: MYCO_TOKENS.member.format('R'.repeat(43)), machineId: 'm1', joinedAt: 1, updatedAt: 1, ...next }, { mycoHome: home, locked: true });
+      return updatedDeployment(input, init);
+    } });
+    expect(recovered()).toHaveLength(1);
+  });
+
+  it('says on its output that a refusal became final, and why', async () => {
+    const lines = await repair(['repair-renewals'], { fetch: async (input, init) => new Request(input, init).url.startsWith(held[0]!)
+      ? Response.json({ error: 'unauthorized', code: 'lineage_replayed' }, { status: 401 }) : Response.json({ refreshed: false, code: 'lineage_expired', reason: 'ended' }) });
+    expect(lines.sort()).toEqual([expect.stringContaining(`${held[0]} was used from two places`), expect.stringContaining(`${held[1]} has ended`)]);
+  });
+
+  it('refuses, asking nothing, without a home named for it or with an argument', async () => {
+    for (const [args, deps] of [[[], { mycoHome: undefined, env: {} }], [['extra'], {}]] as const)
+      expect(await repair(['repair-renewals', ...args], { fetch: updatedDeployment, ...deps })).toEqual([expect.stringMatching(/^stderr: .*Run `myco update`/)]);
+    expect(recovered()).toEqual([]);
+  });
 });
 
 it('sets up nothing where no provisioning is recorded, and says how, once', async () => {

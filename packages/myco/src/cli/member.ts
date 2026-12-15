@@ -39,7 +39,7 @@ import { readInstallation } from '@myco/install/installation.js';
 import { checkInstallation, checkAutomaticUpdate, checkMemberMcpResolution, formatCheck, type DoctorCheck } from './doctor-member.js';
 import { getMachineId } from '../machine-id.js';
 import { isSafeProjectRoot } from '../project-root.js';
-import { RUNTIME_HOME_FILENAME, defaultMycoHome, expandHome, readHomePin, resolveMycoHome, type ResolvedMycoHome } from '../paths/home.js';
+import { MYCO_HOME_ENV, RUNTIME_HOME_FILENAME, defaultMycoHome, expandHome, readHomePin, resolveMycoHome, resolveMycoHomeWithSource, type ResolvedMycoHome } from '../paths/home.js';
 import { FORGET_SETTINGS_FOLDER_FLAG, SETTINGS_FOLDER_FLAG } from './flags.js';
 import { memberHomeFor, pinnedElsewhere, pinnedElsewhereRefusal, pinnedHomeLine, pinnedHomeRefusal } from '../member/home-for-folder.js';
 import { deadlineBudget, unboundedBudget, type HookBudget } from '../member/budget.js';
@@ -1740,8 +1740,8 @@ export function runMcpHeaders(args: readonly string[], deps: MemberCliDeps = {})
 /** Ask again about the renewals this home's Deployments refused, by `deadline`, and say what still needs the person. */
 async function repairRenewals(mycoHome: string, deadline: number, deps: MemberCliDeps): Promise<void> {
   const out = deps.stdout ?? console.log;
-  const { refused, unchecked } = await repairRefusedRenewals(mycoHome, { fetch: deps.fetch, now: deps.now ?? Date.now, budget: deadlineBudget(deadline) });
-  for (const serverUrl of refused) out(refusedTokenAdvice(serverUrl));
+  const { notices, unchecked } = await repairRefusedRenewals(mycoHome, { fetch: deps.fetch, now: deps.now ?? Date.now, budget: deadlineBudget(deadline) });
+  for (const notice of notices) out(notice);
   for (const serverUrl of unchecked) out(`Token renewal for ${serverUrl} could not be checked this time. Run \`myco update\` again to check it.`);
 }
 
@@ -1912,7 +1912,16 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
   [RENEWAL_REPAIR_VERB]: {
     hidden: true,
     help: '',
-    run: async (_rest, deps) => { await repairRenewals(homeFor(deps), (deps.now ?? Date.now)() + HARNESS_REPORT_WINDOW_MS, deps); },
+    // Every membership of a home is asked about, so the home is the one `myco update` names, never one a folder leads to.
+    run: async (rest, deps) => {
+      const named = deps.mycoHome === undefined ? resolveMycoHomeWithSource({ env: deps.env }) : { home: deps.mycoHome, source: 'env' as const };
+      if (rest.length > 0 || named.source !== 'env') {
+        (deps.stderr ?? console.error)(`myco member ${RENEWAL_REPAIR_VERB}: takes no arguments and runs only with ${MYCO_HOME_ENV} set, as \`myco update\` runs it. Run \`myco update\`.`);
+        process.exitCode = 2;
+        return;
+      }
+      await repairRenewals(named.home, (deps.now ?? Date.now)() + HARNESS_REPORT_WINDOW_MS, deps);
+    },
   },
   'mcp-headers': {
     help: `  mcp-headers --credential registry|env --server <server-url>
