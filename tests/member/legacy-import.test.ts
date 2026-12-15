@@ -33,7 +33,7 @@ import {
 import { legacyVaultFiles } from '@myco/member/home-role.js';
 import { collectCandidates, importUntilSettled, paced, IMPORT_WAIT_CAP_MS, SERVER_FAULT_RETRIES } from '@myco/member/import.js';
 import { legacySessionsToLeaveOut } from '@myco/member/legacy-ledger.js';
-import { writeDeploymentMembership, writeRegistryEntry, REGISTRY_VERSION } from '@myco/member/registry.js';
+import { deploymentPath, writeDeploymentMembership, writeRegistryEntry, REGISTRY_VERSION } from '@myco/member/registry.js';
 import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
 import { enumerateTranscripts, sessionIdFromStoredId, sessionIdFromTranscriptPath } from '@myco/symbionts/transcript-discovery.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
@@ -163,6 +163,13 @@ describe('importing a 1.4 vault', () => {
     const report = await f.run({ fetch: olderServer });
     expect(report.refused).toContain('update the Deployment');
     expect(f.rig.rows('events')).toBe(eventsBefore);
+  });
+
+  it('stops when the membership leaves the machine as the import runs', async () => {
+    const signedOut = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => { fs.rmSync(deploymentPath(SERVER, f.mycoHome), { force: true }); return f.rig.fetch(input, init); };
+    const report = await f.run({ fetch: signedOut });
+    expect(report.projects[0]).toMatchObject({ endedBy: 'membership-unavailable', stoppedBy: expect.stringContaining('myco login') });
+    expect(f.rig.rows('spores')).toBe(0);
   });
 
   it('waits out a rate limit and finishes', async () => {

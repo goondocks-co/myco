@@ -5,7 +5,7 @@ import { run as runImportCli, reportLines } from '@myco/cli/import.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { spoolDirFor, MemberSpool } from '@myco/member/spool.js';
 import { routingKey } from '@myco/member/routing.js';
-import { writeRegistryEntry, readRegistryEntry } from '@myco/member/registry.js';
+import { deploymentPath, writeRegistryEntry, readRegistryEntry } from '@myco/member/registry.js';
 /**
  * Importing a machine's existing history, against the real worker.
  *
@@ -923,6 +923,15 @@ describe('transcript fault/resume differential', () => {
       };
       await importUntilSettled(options, { ...deps, fetch: resume });
       expect(sent).toBe(fs.statSync(r.files[0]!).size - held.size);
+    } finally { r.restore(); }
+  });
+
+  it('stops, sending nothing, when the membership leaves the machine as the import runs', async () => {
+    const r = await rig([path.join(os.tmpdir(), 'signed-out-a'), path.join(os.tmpdir(), 'signed-out-b')], 1);
+    try {
+      const report = await runImport({ serverUrl: 'https://member-test.invalid' }, { mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, fetch: async () => { throw new Error('asked'); },
+        now: () => { fs.rmSync(deploymentPath('https://member-test.invalid', r.mycoHome), { force: true }); return Date.now(); } });
+      expect(report.projects).toEqual([expect.objectContaining({ endedBy: 'membership-unavailable', stoppedBy: expect.stringContaining('myco login') }), expect.objectContaining({ notAttempted: true })]);
     } finally { r.restore(); }
   });
 

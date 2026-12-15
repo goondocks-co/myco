@@ -48,8 +48,13 @@ export function pinSpoolDestination(dir: string, route: MemberRoutingIdentity): 
  * the repository's current binding. A read that only reports uses `routingEntry`, which writes nothing.
  */
 export function liveRoutingEntry(entry: RegistryEntry, mycoHome: string): RegistryEntry {
+  return heldRoutingEntry(entry, mycoHome) ?? entry;
+}
+
+/** `liveRoutingEntry`, or null once this home holds no membership of the destination. */
+export function heldRoutingEntry(entry: RegistryEntry, mycoHome: string): RegistryEntry | null {
   const membership = membershipForUse(entry.serverUrl, mycoHome);
-  return membership === null ? entry : { ...entry, ...membership, serverUrl: entry.serverUrl, projectId: entry.projectId, root: entry.root };
+  return membership === null ? null : { ...entry, ...membership, serverUrl: entry.serverUrl, projectId: entry.projectId, root: entry.root };
 }
 
 /** The membership for an immutable buffered destination, including one whose repository was rebound. */

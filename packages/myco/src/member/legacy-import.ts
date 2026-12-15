@@ -36,7 +36,7 @@ import { planStatus } from '@goondocks/myco-shared/member-protocol';
  * The vault is opened read-only and is never written.
  */
 import { canonicalPromptId } from '@goondocks/myco-shared/prompt-identity';
-import { countImportCause, importCause, importProgress, importRefusals } from './import-feedback.js';
+import { countImportCause, importCause, importProgress, importRefusals, MEMBERSHIP_UNAVAILABLE } from './import-feedback.js';
 import { memoizedRepositoryName } from '@myco/utils/git.js';
 import { defaultMembership } from './default-deployment.js';
 import { assertMemberTranscriptDestination, isMemberOwnedTranscriptPath, TranscriptDestinationError } from './transcript-routing.js';
@@ -541,8 +541,10 @@ export interface LegacyImportDeps {
 /** Stops the whole import: the Deployment does not take what this build sends, so nothing more is sent to it. */
 class ServerTooOld extends Error {}
 
-/** Stops the whole import: one step waited `IMPORT_WAIT_CAP_MS` for a Deployment that never took it, so nothing after it is tried. */
-class WaitedOut extends Error {}
+/** Stops the whole import, so nothing after the step that threw it is tried: one waited `IMPORT_WAIT_CAP_MS` for a Deployment that never took it, or `endedBy` says what else ended it. */
+class ImportStopped extends Error {
+  constructor(message: string, readonly endedBy: string = UNREACHABLE) { super(message); }
+}
 
 type Probe = { held: Set<string>; withTranscript: Set<string>; tombstoned: Set<string>; vaultSourced: Set<string>; legacyOwned: Set<string> };
 
@@ -680,7 +682,8 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
   const fetchImpl = paced(observed.fetch, deps.pace, sleep, now);
   /** A client on the credential as it is now: a hook may rotate it during a long import. */
   const clientFor = (projectId: string): ServerClient => {
-    const record = membershipForUse(serverUrl, mycoHome) ?? membership;
+    const record = membershipForUse(serverUrl, mycoHome);
+    if (record === null) throw new ImportStopped(importCause(MEMBERSHIP_UNAVAILABLE), MEMBERSHIP_UNAVAILABLE);
     return new ServerClient({ serverUrl: record.serverUrl, token: record.token, projectId }, watchingFeatures(fetchImpl, { serverUrl, spoolDir: spoolDirFor({ serverUrl, projectId }, mycoHome), mycoHome, now }), { mycoHome });
   };
 
@@ -691,7 +694,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
    * Run `step` until it ends on anything but `retry`. A rate limit, a
    * Deployment asking to be retried and a network fault are waited out, for
    * up to `IMPORT_WAIT_CAP_MS` in all, saying so at every wait, and past that
-   * stop the whole import (`WaitedOut`); another server error is retried
+   * stop the whole import (`ImportStopped`); another server error is retried
    * `SERVER_FAULT_RETRIES` times; a status no retry changes fails the step at
    * once. A failed step says why in `detail`.
    */
@@ -699,16 +702,16 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
     let faults = 0;
     let waited = 0;
     for (let attempt = 1; attempt <= maxPasses; attempt++) {
-      if (deps.signal?.aborted) throw new WaitedOut(importCause('interrupted'));
+      if (deps.signal?.aborted) throw new ImportStopped(importCause('interrupted'));
       const result = await step();
-      if (deps.signal?.aborted) throw new WaitedOut(importCause('interrupted'));
+      if (deps.signal?.aborted) throw new ImportStopped(importCause('interrupted'));
       if (result.endedBy !== 'retry') return result;
       const status = observed.lastStatus();
       const verdict = retryVerdict(status);
       if (verdict === 'fail') return { endedBy: 'failed', detail: `the Deployment answered ${status}`, cause: observed.lastCause() };
       if (verdict === 'fault' && ++faults > SERVER_FAULT_RETRIES) return { endedBy: 'failed', detail: `the Deployment kept failing (${status})`, cause: observed.lastCause() };
       const wait = retryWaitMs(verdict === 'fault' ? faults : attempt);
-      if (waited + wait > IMPORT_WAIT_CAP_MS) throw new WaitedOut(`${observed.lastCause() ?? importCause('unreachable')}; nothing after this was attempted`);
+      if (waited + wait > IMPORT_WAIT_CAP_MS) throw new ImportStopped(`${observed.lastCause() ?? importCause('unreachable')}; nothing after this was attempted`);
       progress(`${observed.lastCause() ?? importCause('retry')}; trying again in ${Math.round(wait / 1000)} s; safe to stop and run again`);
       await sleep(wait);
       waited += wait;
@@ -747,9 +750,9 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
         else r.notAttempted = undefined;
         tick(true);
       } catch (error) {
-        if (!(error instanceof WaitedOut)) throw error;
+        if (!(error instanceof ImportStopped)) throw error;
         r.failures.push(error.message);
-        r.endedBy = deps.signal?.aborted ? 'interrupted' : UNREACHABLE;
+        r.endedBy = deps.signal?.aborted ? 'interrupted' : error.endedBy;
         r.stoppedBy = error.message;
         countImportCause(r.causes ??= {}, error.message);
         for (const rest of prepared.slice(index + 1)) report.projects.push({ ...startReport(rest), endedBy: r.endedBy, stoppedBy: error.message, notAttempted: untouched(rest) });

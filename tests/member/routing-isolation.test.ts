@@ -28,7 +28,7 @@ import { rotatedCredential } from '@myco/member/refresh.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { promptEvent, mintId } from '@myco/member/envelope.js';
 import { ServerClient, type FetchLike } from '@myco/member/transport.js';
-import { cacheDeploymentFeatures, readDeploymentFeaturesStrict, readProjectContext, updateProjectContext } from '@myco/member/context-cache.js';
+import { cacheDeploymentFeatures, readDeploymentFeaturesStrict, readProjectContext, updateProjectContext, withAsk } from '@myco/member/context-cache.js';
 import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { shipSession, type Candidate } from '@myco/member/import.js';
 import { resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
@@ -79,15 +79,17 @@ async function pair(now: number = Date.now()) {
 /** A binary handed over before member setup leaves a stored token in its old form and a renewal window still to come. */
 for (const pass of ['drain', 'helper'] as const) it(`one ${pass} after a deferred handoff delivers an unbound destination's capture under the current token form`, async () => {
   const rig = await memberRig({ projectId: PROJECT });
+  rig.env.sqlite.run('INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES (?, ?, 0)', [PROJECT, PROJECT]);
   const route = { serverUrl: 'https://member-test.invalid', projectId: PROJECT };
   writeDeploymentMembership({ serverUrl: route.serverUrl, token: MYCO_TOKENS.member.digestInput(rig.token), tokenId: rig.tokenId, expiresAt: rig.expiresAt,
     refreshAfter: Date.now() + 3_600_000, machineId: 'machine_1', joinedAt: 1, updatedAt: 1 }, { mycoHome });
   const spool = new MemberSpool(route, { mycoHome });
   spool.append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'held across the handoff' }));
+  updateSessionState(spool, SESSION, (state) => { state.contextAsks = withAsk(undefined, { kind: 'start', at: Date.now() }); });
   const spy = recordingFetch(rig.fetch);
   if (pass === 'drain') await runDrain(['--server', route.serverUrl, '--project', PROJECT], { mycoHome, fetch: spy.fetch, stdout: () => {} });
   else await helperPass(route, mycoHome, { fetch: spy.fetch })(Date.now() + 30_000, { force: true });
-  expect([rig.rows('events'), spool.depth(SESSION)]).toEqual([1, 0]);
+  expect([rig.rows('events'), spool.depth(SESSION), readSessionState(spool.dir, SESSION).contextAsks?.length ?? 0]).toEqual([1, 0, pass === 'helper' ? 0 : 1]);
   expect(new Set(spy.requests.map(request => request.headers.authorization))).toEqual(new Set([`Bearer ${rig.token}`]));
 });
 
