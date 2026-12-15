@@ -78,7 +78,7 @@ describe('runner release handoff', () => {
     const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
       currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), platform: 'linux', log: () => {}, deps: {
         fetch: f.fetch, stageDeps: f.stageDeps, probe: () => ({ runs: true }), now: () => 1000,
-        serviceInstalled: () => true, alive: () => { if (ownerCheckFails) throw new Error('owner liveness unavailable'); return false; },
+        serviceInstalled: () => true, presence: () => ownerCheckFails ? 'cannot_tell' : 'absent',
         installGuardian: spec => { installed.push(spec.binaryPath); return installGuardian(); },
       },
     });
@@ -93,12 +93,29 @@ describe('runner release handoff', () => {
     expect(installed).toHaveLength(1);
     expect(readRunnerUpdateState(f.home).guardian?.binaryPath).toBe(installed[0]);
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-      now: () => 1000, alive: () => false, stop: () => {}, stopped: () => true,
+      now: () => 1000, presence: () => 'absent', stop: () => {}, stopped: () => true,
       start: () => ({ unitFile: 'fixture', loaded: true, running: true, changed: true }),
       probe: () => ({ runs: true }), removeGuardian: () => {},
     });
     expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('recovers a handoff whose caller is gone and whose process id another user now holds', async () => {
+    const f = fixture('orphan-reused-pid');
+    const installed: string[] = [];
+    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
+      currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), platform: 'linux', log: () => {}, deps: {
+        fetch: f.fetch, stageDeps: f.stageDeps, probe: () => ({ runs: true }), now: () => 1000, serviceInstalled: () => true,
+        installGuardian: spec => { installed.push(spec.binaryPath); return installGuardian(); },
+      },
+    });
+    controller.queueManual();
+    expect(await controller.idle('caller')).toBe('restart');
+    // The init process runs as another user.
+    withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'placing', ownerPid: 1 }); });
+    expect(await controller.idle()).toBe('hold');
+    expect(installed).toHaveLength(1);
   });
 
   it('refuses an invalid macOS signature and an incorrect --version', () => {
@@ -334,7 +351,7 @@ describe('runner release handoff', () => {
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
     let running = true;
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-      now: (() => { let tick = 0; return () => tick += 1000; })(), alive: () => false, wait: async () => {},
+      now: (() => { let tick = 0; return () => tick += 1000; })(), presence: () => 'absent', wait: async () => {},
       stop: () => { running = false; }, stopped: () => !running,
       start: () => {
         running = true;
@@ -376,7 +393,7 @@ describe('runner release handoff', () => {
     writeInstallMarker(f.home, { channel: 'stable', source: 'npm', bin: path.join(f.home, 'other-bin'), prerelease: false });
     let running = true;
     await expect(runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-      now: (() => { let tick = 0; return () => tick += 5000; })(), alive: () => false, wait: async () => {},
+      now: (() => { let tick = 0; return () => tick += 5000; })(), presence: () => 'absent', wait: async () => {},
       stop: () => { running = false; }, stopped: () => !running,
       start: () => { running = true; return { unitFile: 'fixture', loaded: true, running: true, changed: true }; },
       probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'),
@@ -411,7 +428,7 @@ describe('runner release handoff', () => {
     expect(await controller.idle()).toBe('restart');
     let starts = 0;
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-      now: () => 2000, alive: () => false, stop: () => {}, stopped: () => true,
+      now: () => 2000, presence: () => 'absent', stop: () => {}, stopped: () => true,
       start: () => ({ unitFile: 'fixture', loaded: true, running: ++starts > 1, changed: true }),
       probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'),
       removeGuardian,
@@ -443,12 +460,12 @@ describe('runner release handoff', () => {
     let duplicate: Promise<void> | undefined;
     const file = path.join(f.home, 'runner', 'update.json');
     await runRunnerUpdateHelper(file, {
-      alive: () => false, stop: () => { throw new Error('recovered healthy handoff must not stop service'); },
+      presence: () => 'absent', stop: () => { throw new Error('recovered healthy handoff must not stop service'); },
       start: () => { throw new Error('recovered healthy handoff must not restart service'); },
       stopped: () => false,
       now: () => 2000,
       wait: async () => {
-        duplicate = runRunnerUpdateHelper(file, { alive: () => false, removeGuardian });
+        duplicate = runRunnerUpdateHelper(file, { presence: () => 'absent', removeGuardian });
         withRunnerUpdateState(f.home, (state) => { state.transaction!.phase = 'healthy'; });
       },
       prune: (...args) => {
@@ -480,14 +497,14 @@ describe('runner release handoff', () => {
     const script = path.join(f.home, 'crash-helper.ts');
     const helperSource = path.resolve('packages/myco/src/runner/update-helper.ts');
     const stateFile = path.join(f.home, 'runner', 'update.json');
-    fs.writeFileSync(script, `import fs from 'node:fs';\nimport { runRunnerUpdateHelper } from ${JSON.stringify(helperSource)};\nawait runRunnerUpdateHelper(${JSON.stringify(stateFile)}, { now: () => 2000, alive: () => false, probe: () => ({ runs: true }), stop: () => { fs.writeFileSync(${JSON.stringify(sentinel)}, 'stopped'); process.kill(process.pid, 'SIGKILL'); }, stopped: () => true, removeGuardian: () => {} });\n`);
+    fs.writeFileSync(script, `import fs from 'node:fs';\nimport { runRunnerUpdateHelper } from ${JSON.stringify(helperSource)};\nawait runRunnerUpdateHelper(${JSON.stringify(stateFile)}, { now: () => 2000, presence: () => 'absent', probe: () => ({ runs: true }), stop: () => { fs.writeFileSync(${JSON.stringify(sentinel)}, 'stopped'); process.kill(process.pid, 'SIGKILL'); }, stopped: () => true, removeGuardian: () => {} });\n`);
     const first = spawnSync(process.execPath, [script], { cwd: f.home, env: process.env, timeout: 5000 });
     expect(first.signal).toBe('SIGKILL');
     expect(fs.readFileSync(sentinel, 'utf8')).toBe('stopped');
     expect(readRunnerUpdateState(f.home).transaction?.phase).toBe('waiting');
     let starts = 0, running = false;
     await runRunnerUpdateHelper(stateFile, {
-      now: () => 3000, alive: () => false, stop: () => { running = false; }, stopped: () => !running,
+      now: () => 3000, presence: () => 'absent', stop: () => { running = false; }, stopped: () => !running,
       start: () => {
         starts++; running = true;
         withRunnerUpdateState(f.home, (state) => { if (state.transaction?.phase === 'adopted') state.transaction.phase = 'healthy'; });
@@ -528,7 +545,7 @@ function localFixture(label: string, currentVersion = from, overrides: RunnerUpd
 async function healthyLocal(f: ReturnType<typeof localFixture>) {
   let running = true;
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-    now: () => 2000, alive: () => false, wait: async () => {},
+    now: () => 2000, presence: () => 'absent', wait: async () => {},
     stop: () => { running = false; }, stopped: () => !running,
     start: () => {
       const tx = readRunnerUpdateState(f.home).transaction!;
@@ -578,7 +595,7 @@ describe('runner local artifact handoff', () => {
     fs.appendFileSync(candidate.binaryPath, '# changed\n');
     let stops = 0;
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-      now: () => 2000, alive: () => false, stopped: () => false,
+      now: () => 2000, presence: () => 'absent', stopped: () => false,
       stop: () => { stops++; }, removeGuardian,
       probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'),
     });
@@ -632,7 +649,7 @@ it('restores the exact source marker and binary when the next local build fails 
   expect(await f.controller.idle()).toBe('restart');
   let running = true;
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-    now: () => 2000, alive: () => false, stop: () => { running = false; }, stopped: () => !running,
+    now: () => 2000, presence: () => 'absent', stop: () => { running = false; }, stopped: () => !running,
     start: () => {
       running = true;
       withRunnerUpdateState(f.home, state => {
@@ -870,7 +887,7 @@ it('excludes local queueing and a helper while an automatic guarded update is st
     withRunnerUpdateState(f.home, state => { state.transaction = tx; });
     let helperTime = 0;
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-      now: () => helperTime, wait: async ms => { helperTime += ms; }, alive: () => false,
+      now: () => helperTime, wait: async ms => { helperTime += ms; }, presence: () => 'absent',
       stopped: () => false, removeGuardian, log: () => {},
       stop: () => { throw new Error('contending helper stopped the runner'); },
     });
@@ -900,7 +917,7 @@ it('uses the pending transaction to exclude binary updates during helper health'
   let running = true;
   let waits = 0;
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-    now: () => 2000, alive: () => false,
+    now: () => 2000, presence: () => 'absent',
     stop: () => { running = false; }, stopped: () => !running,
     start: () => { running = true; return installGuardian(); },
     probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'), removeGuardian,
@@ -979,7 +996,7 @@ for (const phase of ['placing', 'rollback'] as const) {
     expect(fs.readFileSync(path.join(f.home, 'install.json'))).toEqual(marker);
     let running = true;
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-      now: () => 2000, alive: () => false,
+      now: () => 2000, presence: () => 'absent',
       stop: () => { running = false; }, stopped: () => !running,
       start: () => {
         expect(fs.readFileSync(path.join(f.home, 'install.json'))).toEqual(marker);
@@ -1335,7 +1352,7 @@ it('automatically restores an exhausted rollback after installation contention o
   const currentBytes = fs.readFileSync(f.binaryPath);
   try {
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), {
-      now: () => 2_000_000 + elapsed, alive: () => false, log: () => {}, removeGuardian,
+      now: () => 2_000_000 + elapsed, presence: () => 'absent', log: () => {}, removeGuardian,
       wait: async ms => {
         elapsed += ms;
         expect(stops).toBe(0);

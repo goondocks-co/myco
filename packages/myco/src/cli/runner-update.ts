@@ -12,6 +12,7 @@ import { runnerProgramVersion } from '../runner/program.js';
 import { createRunnerUpdateController, readRunnerUpdateState, runnerUpdateStatePath, type RunnerLocalArtifactInput, type RunnerUpdateController, type RunnerUpdateDeps, type RunnerUpdateSelection } from '../runner/update.js';
 import { runRunnerUpdateHelper, type RunnerUpdateHelperDeps } from '../runner/update-helper.js';
 import { startService, stopService } from '../server/service.js';
+import { presenceOf } from '../utils/process-presence.js';
 import { RUNNER_REQUEST_TIMEOUT_MS } from '../runner/request.js';
 import { executorServiceTarget, executionDeploymentUrls } from './worker-service.js';
 import type { RunnerServiceDeps } from './runner-service.js';
@@ -160,12 +161,8 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
       await runRunnerUpdateHelper(runnerUpdateStatePath(home), {
         ...deps.updateHelper,
         now: deps.updateHelper?.now ?? deps.now,
-        alive: pid => {
-          if (pid === process.pid) return false;
-          if (deps.updateHelper?.alive) return deps.updateHelper.alive(pid);
-          try { process.kill(pid, 0); return true; }
-          catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false; throw error; }
-        },
+        // This command owns the handoff it applies, so its own process is not one to wait for.
+        presence: pid => pid === process.pid ? 'absent' : (deps.updateHelper?.presence ?? presenceOf)(pid),
         stop: spec => stopService(spec, options),
         stopped: () => !workerServiceStatus(target, options).running,
         start: spec => {

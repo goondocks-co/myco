@@ -127,6 +127,8 @@ describe('the Deployment names what it is configured to do', () => {
     const env = { ...r.serverEnv, vectors: {} as never, embeddingProvider: async () => ({ modelKey: 'm', embed: async () => [1] }) };
     const document = await deploymentDiagnostics(env, NOW);
     expect(document.missingSporeVectors).toEqual([{ projectId: 'proj_1', rewriting: 2, waiting: 1, abandoned: 1 }]);
+    const unread = await deploymentDiagnostics({ ...env, embeddingProvider: async () => { throw new Error('stored key unreadable'); } }, NOW);
+    expect(unread).toMatchObject({ store: 'readable', missingSporeVectors: { state: 'unavailable' } });
     r.sqlite.run("UPDATE projection_catchup SET done=0 WHERE projection='embedding_calibration'");
     expect((await deploymentDiagnostics(env, NOW)).missingSporeVectors).toBeNull();
   });

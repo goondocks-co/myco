@@ -134,6 +134,8 @@ interface DeclaredWorkFacts {
  */
 type StoreState = 'readable' | 'unavailable';
 
+type MissingAcross = Array<{ projectId: string } & MissingSporeVectors> | { state: 'unavailable' } | null;
+
 interface DeploymentDiagnostics {
   bundle: 'myco.deployment.diagnostics';
   bundleVersion: number;
@@ -152,10 +154,11 @@ interface DeploymentDiagnostics {
   ingestBacklog: { state: 'building' } | { limited?: true; pendingTranscripts: number; pendingImportedTranscripts: number; pendingBytes: number; pendingImportedBytes: number } | null;
   /**
    * Each Project with spores left out of relevance calibration under the configured embedding model while the vector
-   * store does not return their vectors, as the embedding run reports them. Null when the store could not be
-   * questioned or no embedding model is configured.
+   * store does not return their vectors, as the embedding run reports them. `unavailable` when the configured
+   * embedding model could not be read. Null when the store could not be questioned, no embedding model is configured,
+   * or a Project's count is not ready.
    */
-  missingSporeVectors: Array<{ projectId: string } & MissingSporeVectors> | null;
+  missingSporeVectors: MissingAcross;
   /** Declared from the registry, so it is answered whether or not the store can be read. */
   declaredWork: DeclaredWorkFacts[];
   /** The closed vocabulary a refusal's code is drawn from, which is what joins this document to a member's refusal log. */
@@ -276,8 +279,9 @@ export async function deploymentDiagnostics(env: ServerEnv, now: number): Promis
   }
 }
 
-async function missingAcross(env: ServerEnv, projects: ProjectRow[], now: number): Promise<Array<{ projectId: string } & MissingSporeVectors> | null> {
-  const semantic = await resolveSemanticSearch(env).catch(() => null);
+async function missingAcross(env: ServerEnv, projects: ProjectRow[], now: number): Promise<MissingAcross> {
+  let semantic: Awaited<ReturnType<typeof resolveSemanticSearch>>;
+  try { semantic = await resolveSemanticSearch(env); } catch { return { state: 'unavailable' }; }
   if (semantic === null) return null;
   const found: Array<{ projectId: string } & MissingSporeVectors> = [];
   for (const { projectId } of projects) {

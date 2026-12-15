@@ -16,7 +16,7 @@
  */
 // myco:plugin-marker — Myco owns this file; `myco remove` deletes it while it carries this line.
 // myco:member-plugin — a global Myco plugin steps aside for a project that carries this line.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import nodeFs from 'node:fs';
 const { accessSync, appendFileSync, closeSync, fstatSync, readSync, renameSync, rmdirSync, readdirSync, constants: fsConstants, lstatSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } = nodeFs;
 import { homedir } from "node:os";
@@ -1675,12 +1675,10 @@ const AGENT = "pi";
 
 /** Ceiling on a tool dispatch, longer than a hook because a tool does real work. */
 const MYCO_TOOL_TIMEOUT_MS = 10000;
-
-interface ToolCliEnvelope {
-  ok: boolean;
-  result?: unknown;
-  error?: { code: string; message: string };
-}
+/** The most one tool command may answer. */
+const MYCO_TOOL_MAX_BYTES = 10 * 1024 * 1024;
+/** How many closing stderr lines of a tool command that gave no result are passed on. */
+const MYCO_TOOL_STDERR_LINES = 5;
 
 interface ListedTool {
   name: string;
@@ -1699,57 +1697,87 @@ function deriveSessionId(transcriptPath: string): string {
   return underscore === -1 ? base : base.slice(underscore + 1);
 }
 
-/**
- * Every Myco tool the installed binary serves.
- *
- * Enumerated rather than declared: the binary answers from the same catalogue
- * the Deployment validates against, so a schema this file could drift from
- * does not exist. An absent binary yields no tools and the extension degrades
- * to capture alone.
- */
-function listMycoTools(directory: string): ListedTool[] {
-  try {
-    const stdout = execFileSync(resolveMycoBinary(directory), ["tool", "list", "--json", "--credential", MYCO_CREDENTIAL_SOURCE], {
-      cwd: directory,
-      timeout: MYCO_TOOL_TIMEOUT_MS,
-      maxBuffer: 4 * 1024 * 1024,
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const parsed = JSON.parse(typeof stdout === "string" ? stdout : "");
-    const tools = Array.isArray(parsed) ? parsed : parsed?.result;
-    return Array.isArray(tools) ? (tools as ListedTool[]) : [];
-  } catch {
-    return [];
+/** What one `myco tool` command answered. */
+type ToolAnswer =
+  | { kind: "answered"; result: unknown }
+  /** Myco ran and refused, in its own words. */
+  | { kind: "refused"; message: string }
+  /** The binary never ran. */
+  | { kind: "not_started"; reason: string }
+  /** The binary ran and gave no answer this file can read. */
+  | { kind: "unreadable"; reason: string };
+
+/** Why a binary that did start was stopped before it finished, by the code the spawn reports. */
+const STOPPED: Readonly<Record<string, string>> = {
+  ETIMEDOUT: `it did not finish within ${MYCO_TOOL_TIMEOUT_MS / 1000} seconds`,
+  ENOBUFS: `it answered more than ${MYCO_TOOL_MAX_BYTES / (1024 * 1024)} MB`,
+};
+
+/** The one way this extension runs a `myco tool` command: bounded, and decoded whatever status it exits with. */
+function runMycoTool(directory: string, args: readonly string[]): ToolAnswer {
+  const run = spawnSync(resolveMycoBinary(directory), ["tool", ...args, "--json", "--credential", MYCO_CREDENTIAL_SOURCE], {
+    cwd: directory,
+    timeout: MYCO_TOOL_TIMEOUT_MS,
+    maxBuffer: MYCO_TOOL_MAX_BYTES,
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const answer = readToolRun(run);
+  if (answer.kind !== "answered") {
+    const said = (run.stderr ?? "").split("\n").map((line) => line.trim().replace(/^\[myco\]\s*/, "")).filter(Boolean);
+    for (const line of said.slice(-MYCO_TOOL_STDERR_LINES)) noteOnce(`tool-said-${line}`, line);
+  }
+  return answer;
+}
+
+/** A finished run as an answer: the spawn's own failure first, then whatever it printed. */
+function readToolRun(run: SpawnSyncReturns<string>): ToolAnswer {
+  if (run.error) {
+    const code = (run.error as NodeJS.ErrnoException).code ?? "unknown";
+    return Object.hasOwn(STOPPED, code) ? { kind: "unreadable", reason: STOPPED[code] } : { kind: "not_started", reason: code };
+  }
+  return decodeToolAnswer(run.stdout) ?? { kind: "unreadable", reason: `it exited ${run.status ?? run.signal} without an answer in the expected form` };
+}
+
+/** The envelope `myco tool` prints, on success and on refusal alike, or null for anything else. */
+function decodeToolAnswer(stdout: string): ToolAnswer | null {
+  let envelope: { ok?: unknown; result?: unknown; error?: { message?: unknown } | null } | null;
+  try { envelope = JSON.parse(stdout); } catch { return null; }
+  if (envelope?.ok === true) return { kind: "answered", result: envelope.result };
+  const message = envelope?.ok === false ? envelope.error?.message : undefined;
+  return typeof message === "string" ? { kind: "refused", message } : null;
+}
+
+/** What a person is told of an answer that carries no result. */
+function failureWords(failure: Exclude<ToolAnswer, { kind: "answered" }>): string {
+  switch (failure.kind) {
+    case "refused": return failure.message;
+    case "not_started": return `Myco could not be started on this machine (${failure.reason}).`;
+    case "unreadable": return `Myco ran but its answer could not be read: ${failure.reason}.`;
   }
 }
 
-/** Dispatch one Myco tool through the binary, degrading to an error result. */
+/**
+ * Every Myco tool the installed binary serves, or null when it could not list them, which is said once.
+ *
+ * Enumerated rather than declared: the binary answers from the same catalogue
+ * the Deployment validates against, so a schema this file could drift from
+ * does not exist. Without a list the extension degrades to capture alone.
+ */
+function listMycoTools(directory: string): ListedTool[] | null {
+  const answer = runMycoTool(directory, ["list"]);
+  const listed: ToolAnswer = answer.kind === "answered" && !Array.isArray(answer.result)
+    ? { kind: "unreadable", reason: "it listed no tools in the expected form" } : answer;
+  if (listed.kind === "answered") return listed.result as ListedTool[];
+  noteOnce(`tools-unlisted-${directory}`, `Myco's tools are not available in this session yet, and the next session start tries again: ${failureWords(listed)}`);
+  return null;
+}
+
+/** Dispatch one Myco tool through the binary; anything but a result is thrown in the words a person can act on. */
 function callMycoTool(directory: string, toolName: string, input: unknown): unknown {
-  let stdout: string;
-  try {
-    stdout = execFileSync(
-      resolveMycoBinary(directory),
-      ["tool", "call", toolName, "--json", "--input", JSON.stringify(input ?? {}), "--credential", MYCO_CREDENTIAL_SOURCE],
-      {
-        cwd: directory,
-        timeout: MYCO_TOOL_TIMEOUT_MS,
-        maxBuffer: 10 * 1024 * 1024,
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    );
-  } catch {
-    throw new Error("Myco is not available on this machine.");
-  }
-  let envelope: ToolCliEnvelope;
-  try {
-    envelope = JSON.parse(stdout) as ToolCliEnvelope;
-  } catch {
-    throw new Error("Myco returned an unreadable answer.");
-  }
-  if (!envelope.ok) throw new Error(envelope.error?.message ?? "tool call failed");
-  return envelope.result;
+  const answer = runMycoTool(directory, ["call", toolName, "--input", JSON.stringify(input ?? {})]);
+  if (answer.kind !== "answered") throw new Error(failureWords(answer));
+  return answer.result;
 }
 
 /**
@@ -1790,7 +1818,7 @@ export default function (pi: any) {
     // A binary that could not answer leaves the tools unregistered and the
     // next session start tries again; latching on the attempt would disable
     // Myco's tools for the life of the process over one transient failure.
-    if (listed.length === 0) return;
+    if (listed === null || listed.length === 0) return;
     registered = true;
     for (const tool of listed) {
       if (!tool?.name) continue;

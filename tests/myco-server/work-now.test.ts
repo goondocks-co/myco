@@ -312,6 +312,8 @@ describe('Myco’s work now', () => {
     stage = 'complete';
     const done = await read();
     expect(done.marks.recovery).not.toBe(copying.marks.recovery);
+    const unread = await readWorkNow({ ...h.fixture.serverEnv, recovery: { status: async () => { throw new Error('no answer'); } } } as never, { all: true }, NOW, true);
+    expect({ copying: copying.unavailable, unread: unread.unavailable }).toEqual({ copying: [], unread: ['waiting'] });
     expect(done.waiting.find((item) => item.key === 'backup')).toBeUndefined();
   });
 

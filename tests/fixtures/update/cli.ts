@@ -68,7 +68,7 @@ if (args[0] === 'prepare') {
   const tx = readRunnerUpdateState(home).transaction!;
   let running = true;
   await runRunnerUpdateHelper(runnerUpdateStatePath(home), {
-    alive: pid => pid !== tx.ownerPid, stopped: () => !running,
+    presence: pid => pid === tx.ownerPid ? 'absent' : 'present', stopped: () => !running,
     stop: () => { running = false; },
     start: () => {
       running = true;

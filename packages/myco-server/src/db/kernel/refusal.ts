@@ -31,5 +31,18 @@ export function refusalDetail(error: unknown, code: RefusalCode): string | null 
   return null;
 }
 
+/** A store reports its constraints only in an error's text. */
+const reportedText = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+/** Whether the store refused a write under the table constraint declared as `name`. */
+export const constraintRefused = (error: unknown, name: string): boolean => reportedText(error).includes(name);
+
+/** Whether the store refused a write by a rule of its own: a constraint, a trigger's refusal or an in-batch refusal. */
+export function refusedByStore(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return /constraint failed|SQLITE_CONSTRAINT|JSON path/i.test(reportedText(error))
+    || (typeof code === 'string' && code.startsWith('SQLITE_CONSTRAINT'));
+}
+
 /** The one way to recognise a refusal, on any store and through any wrapper that keeps `cause`. */
 export const refused = (error: unknown, code: RefusalCode): boolean => refusalDetail(error, code) !== null;

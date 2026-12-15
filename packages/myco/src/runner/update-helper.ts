@@ -8,6 +8,8 @@ import { pruneVersions } from '../upgrade/apply-binary.js';
 import { startService, statusOfService, stopService, type ServiceOutcome, type ServiceSpec } from '../server/service.js';
 import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, cleanupRunnerUpdateGuardian, readRunnerUpdateStateStrict as readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
+import { presenceOf } from '../utils/process-presence.js';
+import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
 
 export const HELPER_INSTALLATION_WAIT_MS = 15_000;
 const OLD_EXIT_WAIT_MS = 60_000;
@@ -22,7 +24,7 @@ export interface RunnerUpdateHelperDeps {
   log?: (line: string) => void;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
-  alive?: (pid: number) => boolean;
+  presence?: (pid: number) => ProcessPresence;
   stop?: (spec: ServiceSpec, platform: NodeJS.Platform) => void;
   start?: (spec: ServiceSpec, platform: NodeJS.Platform) => ServiceOutcome;
   stopped?: (spec: ServiceSpec, platform: NodeJS.Platform) => boolean;
@@ -31,16 +33,13 @@ export interface RunnerUpdateHelperDeps {
   prune?: typeof pruneVersions;
   removeGuardian?: (spec: ServiceSpec, platform: NodeJS.Platform) => void;
 }
-const defaultAlive = (pid: number): boolean => {
-  try { process.kill(pid, 0); return true; } catch { return false; }
-};
 const defaultWait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Called only by the hidden CLI verb under the update guardian service. */
 export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelperDeps = {}): Promise<void> {
   const now = deps.now ?? Date.now;
   const wait = deps.wait ?? defaultWait;
-  const alive = deps.alive ?? defaultAlive;
+  const presence = deps.presence ?? presenceOf;
   const stop = deps.stop ?? ((spec, platform) => stopService(spec, { platform }));
   const start = deps.start ?? ((spec, platform) => startService(spec, { platform }));
   const stopped = deps.stopped ?? ((spec, platform) => !statusOfService(spec, { platform }).running);
@@ -52,7 +51,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   const state = readRunnerUpdateState(home);
   const tx = state.transaction;
   if (tx !== undefined && (tx.home !== home || !path.isAbsolute(tx.binaryPath)
-    || tx.serviceSpec.binaryPath !== tx.binaryPath || (deps.alive === undefined && tx.ownerPid === process.pid))) throw new Error('Invalid runner update handoff');
+    || tx.serviceSpec.binaryPath !== tx.binaryPath || (deps.presence === undefined && tx.ownerPid === process.pid))) throw new Error('Invalid runner update handoff');
   const held = LifecycleLock.acquire(path.join(home, 'runner', '.update-helper.lock'), { command: 'myco runner update helper' });
   if (!held.acquired) return;
   try {
@@ -159,8 +158,13 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   try {
     if (current.phase === 'waiting') {
       const started = now();
-      while (alive(tx.ownerPid) && now() - started < OLD_EXIT_WAIT_MS) { active('waiting'); await wait(POLL_MS); }
-      if (alive(tx.ownerPid)) throw new AdoptionRefusal('the previous runner did not exit');
+      let owner = presence(tx.ownerPid);
+      while (owner !== 'absent' && now() - started < OLD_EXIT_WAIT_MS) { active('waiting'); await wait(POLL_MS); owner = presence(tx.ownerPid); }
+      switch (owner) {
+        case 'present': throw new AdoptionRefusal('the previous runner did not exit');
+        case 'cannot_tell': throw new AdoptionRefusal('whether the previous runner exited could not be read');
+        case 'absent': break;
+      }
       active('waiting');
       const live = currentProbe(tx.binaryPath, tx.fromVersion, tx.platform);
       if (!live.runs) throw new AdoptionRefusal('installed runner changed before handoff: ' + live.detail);
@@ -213,7 +217,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       const observed = readRunnerUpdateState(tx.home).transaction;
       if (observed?.id !== tx.id) throw new Error('runner update handoff changed during health watch');
       if (observed.healthRefusal) throw new HealthRollback(`updated runner contact was refused: ${observed.healthRefusal}`);
-      if (observed.startedPid !== undefined && !alive(observed.startedPid)) throw new HealthRollback('updated runner exited during health probation');
+      if (observed.startedPid !== undefined && presence(observed.startedPid) === 'absent') throw new HealthRollback('updated runner exited during health probation');
       if (stopped(tx.serviceSpec, tx.platform)) throw new HealthRollback('updated runner service stopped during health probation');
       if (runnerUpdateHealthReady(observed, now())) {
         const refreshPending = isMemberHome(tx.home);

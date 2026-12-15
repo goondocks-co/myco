@@ -203,6 +203,19 @@ it('says an operator backup defers the next attempt, naming when it opened, and 
   } finally { d.close(); }
 });
 
+it('says an operator backup could not be read, and starts nothing, while the hold is unreadable', async () => {
+  const d = await deployment({ intervalHours: 6 });
+  try {
+    const db = { ...d.env.db, prepare: (query: string) => {
+      if (/^SELECT token.*holder = 'operator' AND acquired_at >/.test(query)) throw new Error('D1_ERROR: the database is paused');
+      return d.env.db.prepare(query);
+    } };
+    expect(await recoveryScheduleOf({ ...d.env, db }, d.now)).toMatchObject({ due: false, dueAt: null, idleCode: 'manual_backup_unreadable' });
+    expect(await runSchedule({ ...d.env, db } as never, d.now)).toBe(0);
+    expect(await runSchedule(d.env as never, d.now)).toBe(1);
+  } finally { d.close(); }
+});
+
 it('waits out the interval from the last attempt, then admits exactly one more', async () => {
   const d = await deployment({ intervalHours: 6 });
   try {

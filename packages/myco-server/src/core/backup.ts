@@ -7,6 +7,7 @@ import {
 } from '../db/table-declarations.js';
 import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
+import { ContentLimitReached } from './content-budget.js';
 import { classify, emit } from '../telemetry.js';
 import { pinBackup } from '../db/storage/backup-pin.js';
 import { readBackupRow, type BackupVerification, type BackupVerificationDetail } from '../db/storage/backup-list.js';
@@ -31,14 +32,14 @@ import { EXPORT_TOO_LARGE_WORDS, retiredBackupNotice, retiredBackupTable, type I
 import { expireCarriedDeviceRequest } from '../auth/device.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID } from '../constants.js';
 import { restoreAuthorityReceipt, restoreSelectsOwner } from '../db/identity/restored-authority.js';
-import { commit, commitNamed, refused, type BindValue, type Bound } from '../db/index.js';
+import { commit, commitNamed, refused, refusedByStore, type BindValue, type Bound } from '../db/index.js';
 import { boundWriteGuardStore } from '../db/kernel/guarded-store.js';
 import { readRestorePublication, recordRestorePublication, restoreJobAt, RESTORE_JOB_MOVED } from '../db/recovery/restore-jobs.js';
 import { restoreOwnership, restoreSetupCompletion } from '../db/identity/ownership.js';
 import { restoreTableKey } from '../db/recovery/restore-keys.js';
 import { reserveRawRestore } from './raw-claims.js';
 import { heldTables } from '../db/backup/reads.js';
-import { claimRestoreTable, readRestoreProgress, restoredRowsHeld, restoredRowsDiffer, advanceRestoreProgress } from '../db/recovery/restore-progress.js';
+import { claimRestoreTable, readRestoreProgress, restoredRowsHeld, restoredRowsDiffer, restoredRowsDisagree, advanceRestoreProgress } from '../db/recovery/restore-progress.js';
 import { restoredRow, restoredRawResource, restoredOrderedRow, restoredBundle, restoredTranscript, restoredContentProof, referencedEventHeld, type RestoreOwner } from '../db/recovery/restore-inserts.js';
 import { heldByKeyCount, heldBundleByObject, unusedBundleRemoval } from '../db/recovery/restore-held.js';
 import { restoreTranscriptReference } from '../db/recovery/transcript-reference.js';
@@ -1215,15 +1216,7 @@ const interleavedWrite = (restored: number, rows: number): string =>
   `another write landed in this table while the restore was filling it, and its ids are insertion-ordered, so ${restored} of ${rows} rows were restored and the rest left out; to restore them all, restore this backup into a Deployment where nothing writes to this table until the restore completes`;
 
 /** The invocation running a pass ran out of what it may spend; the next invocation takes the same unit again. */
-export const invocationSpent = (error: unknown): boolean => /_budget_exhausted\b/.test(error instanceof Error ? error.message : String(error));
-
-/** A store error that names a rule the artifact broke: a constraint, a trigger's refusal or an in-batch refusal. */
-function refusedByStore(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  const code = (error as { code?: unknown } | null)?.code;
-  return classify(error) === 'constraint' || /SQLITE_CONSTRAINT|JSON path/i.test(message)
-    || (typeof code === 'string' && code.startsWith('SQLITE_CONSTRAINT'));
-}
+export const invocationSpent = (error: unknown): error is ContentLimitReached => error instanceof ContentLimitReached;
 
 /**
  * The refusal a write met, named for the table it was writing; any other error (a spent budget, a platform limit, a
@@ -1312,7 +1305,7 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
         : await commit(db, ...statements);
     } catch (err) {
       if (err instanceof RestoreAuthorizationError || refused(err, RESTORE_JOB_MOVED)) throw err;
-      if (ordered && /backup_restore_rows_match/.test(err instanceof Error ? err.message : String(err))) {
+      if (ordered && restoredRowsDisagree(err)) {
         counted(inserted, { skipped: interleavedWrite(at, rows.length) });
         return pending.length;
       }

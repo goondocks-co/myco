@@ -1,3 +1,4 @@
+import type { SearchBlobFailure } from '@goondocks/myco-shared/vocabulary';
 import { SECTION_WORK } from './sections.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
@@ -88,7 +89,7 @@ const failed = write<[failure: string, dueAt: number, project: string, blob: str
   sql: 'UPDATE search_blobs SET failures = failures + 1, failure = ?1, due_at = ?2 WHERE project_id = ?3 AND blob_key = ?4 AND generation = ?5 AND claim = ?6' });
 
 /** Records a failed pass on the blob it claimed, due again at `dueAt`; the blob stays waiting and counted. */
-export async function failSearchBlob(db: RelationalStore, blob: DueBlob, claimed: number, failure: string, dueAt: number): Promise<void> {
+export async function failSearchBlob(db: RelationalStore, blob: DueBlob, claimed: number, failure: SearchBlobFailure, dueAt: number): Promise<void> {
   await commit(db, failed.bind(failure, dueAt, blob.project_id, blob.blob_key, blob.generation, claimed));
 }
 

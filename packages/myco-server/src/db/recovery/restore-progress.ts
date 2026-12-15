@@ -4,7 +4,7 @@
  * lists them. Also the row agreement a restore checks committed rows, and the budget estimator's restart, by.
  */
 import type { RelationalStore } from '../../core/adapters.js';
-import { commit, first, read, write, type BindValue, type Bound } from '../index.js';
+import { commit, constraintRefused, first, read, write, type BindValue, type Bound } from '../index.js';
 import { restoredTableStatements } from './restored-columns.js';
 import type { RestoreOwner } from './restore-inserts.js';
 
@@ -59,6 +59,9 @@ export async function restoredRowsHeld(db: RelationalStore, table: string, rows:
 export function restoredRowsDiffer(table: string, rows: readonly Record<string, unknown>[], keys: readonly string[]): { sql: string; params: BindValue[] } {
   return { sql: `NOT (${rowsMatchSql(table, columnsOf(rows), keys)})`, params: [JSON.stringify(rows)] };
 }
+
+/** Whether a batch failed on the progress row's check that the table holds the chunk's rows as the artifact lists them. */
+export const restoredRowsDisagree = (error: unknown): boolean => constraintRefused(error, 'backup_restore_rows_match');
 
 const advances = restoredTableStatements<{ next_row: number }, 'write'>('recovery.advanceOrderedTable');
 
