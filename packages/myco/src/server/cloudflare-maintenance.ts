@@ -140,7 +140,7 @@ export function requireCloudflareUpdateDatabase(state: MaintenanceState, record:
 export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, wait: {
   now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void; notTaken?: () => void;
 }): Promise<void> {
-  const insert = takeClaimSql(receipt);
+  const insert = takeClaimSql({ owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId });
   const now = wait.now ?? Date.now;
   const sleep = wait.sleep ?? ((ms: number) => Bun.sleep(ms));
   const deadline = now() + CLAIM_WAIT_MS;

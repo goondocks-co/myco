@@ -42,27 +42,27 @@ export function maintenanceClaimOf(value: string): MaintenanceClaim | null {
   return { owner, operation, claimed_at };
 }
 
-/** Runs a runner still holds, by what the schema at `start` records about them. */
-function liveRunnerLeases(start: number): string {
-  if (start < LEASE_SCHEMA) return 'SELECT 1 WHERE 0';
-  const owner = start < RUNNER_LEASE_SCHEMA
+/** Runs a runner still holds, by what the schema an update leaves, `fromSchema`, records about them. */
+function liveRunnerLeases(fromSchema: number): string {
+  if (fromSchema < LEASE_SCHEMA) return 'SELECT 1 WHERE 0';
+  const owner = fromSchema < RUNNER_LEASE_SCHEMA
     ? "NULLIF(leased_by, '') IS NOT NULL"
     : "(NULLIF(leased_runner_id, '') IS NOT NULL OR NULLIF(leased_by, '') IS NOT NULL)";
   return `SELECT 1 FROM agent_runs WHERE status = '${runStatus.key.running}' AND ${owner} AND lease_expires_at > ${SQL_NOW_MS}`;
 }
 
-/** Takes the claim for an update from schema `start`, answering its row, or no row while something blocks it. */
-export const takeClaimSql = ({ owner, start, deploymentId }: { owner: string; start: number; deploymentId: string }): string =>
+/** Takes the claim for an update leaving schema `fromSchema`, answering its row, or no row while something blocks it. */
+export const takeClaimSql = ({ owner, fromSchema, deploymentId }: { owner: string; fromSchema: number; deploymentId: string }): string =>
   `INSERT INTO schema_meta (key,value)
 SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', 'update', 'claimed_at', ${SQL_NOW_MS})
-WHERE ${CLAIM} IS NULL AND ${STAMP} = ${literal(String(start))}
+WHERE ${CLAIM} IS NULL AND ${STAMP} = ${literal(String(fromSchema))}
 AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
-AND NOT EXISTS (${liveRunnerLeases(start)}) AND NOT ${EXPORT_RESERVED}
+AND NOT EXISTS (${liveRunnerLeases(fromSchema)}) AND NOT ${EXPORT_RESERVED}
 RETURNING key,value`;
 
 /** What keeps a claim from being taken: live leases, and the export reservation with who reserved it and when. */
-export const claimBlockersSql = (start: number): string =>
-  `SELECT (SELECT COUNT(*) FROM (${liveRunnerLeases(start)})) AS leases, reservation, attempt, reserved_at FROM (${exportStartSql.refusal})`;
+export const claimBlockersSql = (fromSchema: number): string =>
+  `SELECT (SELECT COUNT(*) FROM (${liveRunnerLeases(fromSchema)})) AS leases, reservation, attempt, reserved_at FROM (${exportStartSql.refusal})`;
 
 /** Who reserved an export start, by the attempt it recorded. */
 export function exportReservedBy(attempt: string): 'operator' | 'producer' | 'unknown' {
@@ -71,7 +71,7 @@ export function exportReservedBy(attempt: string): 'operator' | 'producer' | 'un
 }
 
 /** Clears export starts a finished operator backup left reserved, or null at a schema that has no operator holds. */
-export const settleLapsedExportsSql = (start: number): string | null => start >= OPERATOR_HOLD_SCHEMA ? exportStartSql.releaseLapsedOperator : null;
+export const settleLapsedExportsSql = (fromSchema: number): string | null => fromSchema >= OPERATOR_HOLD_SCHEMA ? exportStartSql.releaseLapsedOperator : null;
 
 /** Releases `owner`'s claim at the schema its operation reached. */
 export const releaseClaimSql = ({ owner, schema, deploymentId }: { owner: string; schema: number; deploymentId: string }): string =>
