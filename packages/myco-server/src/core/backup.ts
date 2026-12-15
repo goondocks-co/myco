@@ -8,7 +8,6 @@ import {
 import { BACKUP_KEY_PREFIX } from './recovery-objects.js';
 import { initializeCurationHistory } from '../db/spores/curation-history.js';
 import { ContentLimitReached } from './content-budget.js';
-import { carriedCurationRedaction } from '../db/spores/curation-redaction.js';
 import { classify, emit } from '../telemetry.js';
 import { pinBackup } from '../db/storage/backup-pin.js';
 import { readBackupRow, type BackupVerification, type BackupVerificationDetail } from '../db/storage/backup-list.js';
@@ -909,7 +908,7 @@ export async function restorePass(db: RelationalStore, opts: RestoreOptions, req
       }
       // Catch-up may have finished a phase over a table this restore had not filled yet; every phase starts again over
       // what the restore left, before the restore is done.
-      await initializeCurationHistory(db, prepared.restoredAt);
+      await initializeCurationHistory(db);
       await resetProjectionCatchup(db);
       cursor = { ...cursor, phase: 'done', after: null, tally: null, schemes: [], documents: [] };
       break;
@@ -1248,7 +1247,6 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
   const rows = from === -1 ? [] : eligible;
   const ordered = EMPTY_ONLY_TABLES.has(table);
   const restoreOwned = ownedRowRestorer(table);
-  const redaction = carriedCurationRedaction(table, rows);
   if (ordered && (rows.some((row) => !Number.isSafeInteger(row.id)) || new Set(rows.map((row) => row.id)).size !== rows.length)) {
     throw new BackupApplyError(table, 'insertion-ordered rows require unique safe integer ids');
   }
@@ -1300,7 +1298,6 @@ async function restoreChunks(context: TablePassContext, table: string, all: Row[
       .map(row => clearArchivedTranscriptRanges(row.project_id as string, row.transcript_id as string, row.base_offset as number)));
     if (table === 'sessions' || table === 'session_tombstones') statements.push(...deletedParentClears(chunk));
     if (ordered) statements.push(advanceRestoreProgress(owner, chunk, next));
-    statements.push(...redaction(chunk, prepared.restoredAt));
     let applied;
     try {
       // Every restored human membership commits the explicit-selection marker with its rows.

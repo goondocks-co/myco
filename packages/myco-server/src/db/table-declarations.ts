@@ -78,7 +78,6 @@ export const EXPORT_ORDER: readonly string[] = [
   'session_temperature', 'session_packs', 'session_pack_parts',
   'run_retirements', 'project_repository_disconnects',
   'project_membership_history', 'project_memberships',
-  'spore_curation_decision_notes',
 ];
 
 const sessionDeletionOrder = [

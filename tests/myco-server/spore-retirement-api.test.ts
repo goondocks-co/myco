@@ -189,7 +189,7 @@ describe('erasing a spore', () => {
     const { revision } = (await h.read()).spore;
     const erased = await h.post(`${SPORE}/erase`, { revision });
     expect(erased).toMatchObject({ status: 200, body: { spore: 'sp1', status: 'superseded', erased_by: PRINCIPAL.id, already: false } });
-    expect((erased.body.not_erased as { what: string; ids: string[] }[]).map(({ what, ids }) => [what, ids])).toEqual([['merged_spores', ['sp2']], ['source_session', []], ['run_records', []], ['backups', []]]);
+    expect((erased.body.not_erased as { what: string; ids: string[] }[]).map(({ what, ids }) => [what, ids])).toEqual([['merged_spores', ['sp2']], ['decision_reasons', []], ['source_session', []], ['run_records', []], ['backups', []]]);
 
     const page = await h.read();
     expect(page).toMatchObject({
@@ -205,15 +205,6 @@ describe('erasing a spore', () => {
     expect(after).toContain('"sp1"');
   });
 
-  it('clears the reason a merge recorded against every note it merged', async () => {
-    const h = await erasable();
-    expect(await h.tool({ op: 'consolidate', source_spore_ids: ['sp1', 'sp2'], consolidated_content: 'merged', agent_line: 'Say the merged thing.', observation_type: 'wisdom', reason: `both said ${WORD}` })).not.toHaveProperty('ok');
-    const reasons = () => h.sqlite.query('SELECT spore_id, action, reason FROM resolution_events ORDER BY spore_id, action').all();
-    expect(JSON.stringify(reasons())).toContain(WORD);
-    await h.post(`${SPORE}/erase`, { revision: (await h.read()).spore.revision });
-    expect(reasons()).toEqual([{ spore_id: 'sp1', action: 'consolidate', reason: null }, { spore_id: 'sp1', action: 'erase', reason: null }, { spore_id: 'sp2', action: 'consolidate', reason: null }]);
-  });
-
   it('erases by the tool for an administrator at the revision it read, changes nothing the second time, and never becomes current again', async () => {
     const h = await erasable();
     await expect(h.tool({ op: 'erase', id: 'sp1' })).rejects.toThrow('revision_required');
@@ -227,13 +218,13 @@ describe('erasing a spore', () => {
     for (const again of [
       { op: 'obsolete', id: 'sp1', expect_status: 'obsolete', reason: `it held ${WORD}` },
       { op: 'supersede', old_spore_id: 'sp1', new_spore_id: 'sp2', expect_status: 'obsolete', reason: `it held ${WORD}` },
+      { op: 'consolidate', source_spore_ids: ['sp2', 'sp1'], consolidated_content: 'merged', agent_line: 'Say the merged thing.', observation_type: 'wisdom', reason: `it held ${WORD}` },
     ]) expect({ op: again.op, ...await h.tool(again) }).toMatchObject({ op: again.op, ok: false, code: 'spore_erased' });
     await settingsWriter(h.db).setLeaf('import.spores_enabled', true, PRINCIPAL.id, NOW);
     const imported = (event: Record<string, unknown>) => writeSpore({ channel: 'import', agent_id: AGENT, created_at: NOW - 5, reason: `it held ${WORD}`, ...event },
       { ...h.at, principal: { ...h.at.principal, machineId: 'machine_1' } });
     expect(await imported({ op: 'obsolete', id: 'sp1', event_id: 'older-history', status: 'obsolete' })).toMatchObject({ ok: false, code: 'spore_erased' });
     expect(await h.read()).toEqual(held);
-    expect(await imported({ op: 'supersede', id: 'sp2', new_spore_id: 'sp1', event_id: 'older-successor', status: 'superseded' })).toEqual({ resolved: true });
     expect(JSON.stringify(h.sqlite.query('SELECT * FROM resolution_events').all())).not.toContain(WORD);
     await expect(h.tool({ op: 'erase', id: 'no-such', expect_revision: 0 })).rejects.toThrow('spore_not_found');
   });

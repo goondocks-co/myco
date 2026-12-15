@@ -35,10 +35,10 @@ type SporeWriteFailure = { ok: false; error: string; code?: string; classifier?:
 const failure = (error: string, repairCall?: SporeWriteFailure['repairCall']): SporeWriteFailure => ({ ok: false, error, ...(repairCall === undefined ? {} : {repairCall}) });
 const importFailure = (refused: Refusal): SporeWriteFailure => ({ ...failure(refused.reason), classifier: refused.classifier });
 const SESSION_NOT_FOUND = 'session_id not found';
-/** The code of a write refused because its source was erased; an erased spore takes no further change. */
-export const SPORE_ERASED = 'spore_erased';
+/** The code of a write refused because its source was erased, on every surface; an erased spore takes no further change. */
+export const SPORE_ERASED = 'spore_erased' satisfies Classifier;
 const erasedFailure = (id: string): SporeWriteFailure => ({ ...failure('this spore was erased and takes no further change: it cannot be retired, replaced, merged or made current again. Nothing was saved.',
-  { tool: 'myco_spores', op: 'get', id }), code: SPORE_ERASED });
+  { tool: 'myco_spores', op: 'get', id }), code: SPORE_ERASED, classifier: SPORE_ERASED });
 
 const writerOf = (ctx: SporeWriteContext) => {
   const p = ctx.principal;
@@ -310,6 +310,7 @@ async function admitSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext): 
       now: ctx.now, authority: ctx.principal,
     });
     if (stale !== undefined) {
+      if (stale.erased) return erasedFailure(stale.id);
       if (stale.status === null) return failure(ctx.principal.kind === 'grant' ? 'spore_id not found' : `source_spore_id not found: ${stale.id}`);
       const wanted = `active${stale.expected === null ? '' : ` at revision ${stale.expected}`}`;
       return { ...failure('stale', { tool: 'myco_spores', op: 'get', id: stale.id }), spore_id: stale.id, status: stale.status, revision: stale.revision,

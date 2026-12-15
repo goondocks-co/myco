@@ -1,7 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { CurationAnswer } from '../../core/spore-curation-contract.js';
 import { commit, write, type Bound } from '../index.js';
-import { curationRedactionWrites } from './curation-redaction.js';
 import { CURATION_HISTORY_BACKFILL, sporeStateSql, sporeKnowledgeSql } from './curation-history-sql.js';
 
 export type CurationUnitKind = 'answer' | 'merge' | 'legacy' | 'resolution';
@@ -63,5 +62,5 @@ export const curationResolutionHistory = (options:{project:string;event:string;s
     originals:[{id:options.source,role:'source',status:options.status,events:[options.event]}]});
 
 const bootstrap = CURATION_HISTORY_BACKFILL.map((sql,index) => write<[]>({ name: `curationHistory.bootstrap${index}`, sql }));
-/** Reconcile retained operation history after restoring an older artifact; recorded decisions stay authoritative, and what is rebuilt around an erased note holds no words. */
-export const initializeCurationHistory = (db: RelationalStore, now = Date.now()): Promise<unknown> => commit(db,...bootstrap.map(statement=>statement.bind()),...curationRedactionWrites(now));
+/** Reconcile retained operation history after restoring an older artifact; recorded decisions stay authoritative. */
+export const initializeCurationHistory = (db: RelationalStore): Promise<unknown> => commit(db,...bootstrap.map(statement=>statement.bind()));

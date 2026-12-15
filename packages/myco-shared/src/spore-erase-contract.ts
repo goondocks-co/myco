@@ -12,7 +12,7 @@ const answer = z.strictObject({
   erased_by: z.nullable(z.string()),
   /** True when it was erased before this call, which then changed nothing. */
   already: z.boolean(),
-  /** What this did not reach, how to remove it there, the records the server can name, and whether there are more of them than it names. */
+  /** What this did not reach, how to remove it there, the spores and session the server can name, and whether more spores came from it than are named. No ids means none are named, not that none exist. */
   not_erased: z.array(z.strictObject({ what: z.enum(sporeEraseKept.values), ids: z.array(z.string()), more: z.boolean(), next: z.string() })),
 });
 

@@ -128,6 +128,8 @@ export const CLASSIFIERS = [
   'invalid_field',
   // A run field outside the retained channel.
   'field_retired',
+  // a change to a spore an administrator erased
+  'spore_erased',
 ] as const;
 export type Classifier = (typeof CLASSIFIERS)[number];
 
