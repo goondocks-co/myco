@@ -81,6 +81,15 @@ export const dashboardPolicies = {
   machineSettingsRead: httpPolicy({ kind: 'own' }, 'machine-settings', 'claimant.read', 'machine'),
   machineReport: httpPolicy({ kind: 'own' }, 'machine-settings', 'capture', 'machine'),
   memberSettings: httpPolicy({ kind: 'own' }, 'settings', 'read', 'deployment'),
+  directory: httpPolicy({ kind: 'server' }, 'directory', 'read', 'deployment'),
+  ownership: httpPolicy({ kind: 'server' }, 'member', 'read', 'deployment'),
+  ownerActs: httpPolicy({ kind: 'server' }, 'member', 'owner', 'deployment'),
+  memberRemoval: httpPolicy({ kind: 'server' }, 'member', memberRevocationAction, 'member'),
+  rawClaims: httpPolicy({ kind: 'server' }, 'raw', 'owner', 'deployment'),
+  invitations: httpPolicy({ kind: 'server' }, 'enrollment', 'admin', 'deployment'),
+  invite: httpPolicy({ kind: 'body', operation: 'enrollment' }, 'enrollment', invitationAction, 'enrollment'),
+  deviceRequest: httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment'),
+  deviceApproval: httpPolicy({ kind: 'self' }, 'enrollment', 'enroll.self', 'self-enrollment'),
 } as const;
 
 export function credentialListScope(subject: AuthorizationSubject): { memberId?: string; excludedMemberId?: string } {

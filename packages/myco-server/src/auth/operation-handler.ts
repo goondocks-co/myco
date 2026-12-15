@@ -9,6 +9,7 @@ import { cancelRun } from '../db/runs/lifecycle.js';
 import { fleetWaits } from '../db/runs/fleet.js';
 import { drainAfterRelease } from '../core/release.js';
 import { credentialListScope, dashboardPolicies } from './http-authorization.js';
+import { administrationOperations, type Administrator, type Visitor } from './administration.js';
 import { machineExchange, type MachineReport } from './machine-exchange.js';
 import { credentialOperations, ownResources, type CredentialActor, type OwnActor, type PresentedCredential } from './own-resources.js';
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
@@ -24,7 +25,7 @@ import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
-import { admittedFor, authorizedMemberStore, dashboardProject, dashboardProjects, ownAdmission, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedFor, authorizedMemberStore, dashboardProject, administrationAdmission, dashboardProjects, ownAdmission, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -73,6 +74,8 @@ interface SessionInput {
   ifMatch?: string;
   /** A member credential's own row and what its machine reports. Absent on a dashboard session. */
   credential?: PresentedCredential & { report: MachineReport };
+  /** The signed-in account behind a dashboard session and where its request came from. */
+  visitor?: Visitor;
 }
 
 type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
@@ -520,6 +523,78 @@ export function credentialOperation<const N extends CredentialOperation>(
     return present(await run({ env: { ...env, db }, memberId, tokenId, machineId, presented, exchange: machineExchange(db, { memberId, machineId }, report, clock), now }, input));
   });
 }
+
+type Administration = typeof administrationOperations;
+type AdministrationName = keyof Administration;
+type AdministrationInput<N extends AdministrationName> = Parameters<Administration[N]> extends [unknown, infer Input] ? Input : undefined;
+type AdministrationResult<N extends AdministrationName> = Awaited<ReturnType<Administration[N]>>;
+
+const administrationPolicies = {
+  members: dashboardPolicies.directory,
+  everyMember: dashboardPolicies.ownership,
+  revokeMember: dashboardPolicies.memberRemoval,
+  linkMember: dashboardPolicies.people,
+  invitations: dashboardPolicies.invitations,
+  invite: dashboardPolicies.invite,
+  revokeInvitation: dashboardPolicies.invitations,
+  previewDevice: dashboardPolicies.deviceRequest,
+  approveDevice: dashboardPolicies.deviceApproval,
+  denyDevice: dashboardPolicies.deviceRequest,
+  ownership: dashboardPolicies.ownership,
+  bootstrapOwner: dashboardPolicies.settings,
+  transferOwnership: dashboardPolicies.ownerActs,
+  changeRole: dashboardPolicies.roles,
+  changeNamedRole: dashboardPolicies.ownerActs,
+  rawClaims: dashboardPolicies.rawClaims,
+  claimRaw: dashboardPolicies.rawClaims,
+} as const satisfies Record<AdministrationName, MemberDeclaration>;
+
+const administrations: { readonly [N in AdministrationName]: (actor: Administrator, input: AdministrationInput<N>) => Promise<AdministrationResult<N>> } = administrationOperations;
+
+interface AdministrationQuery {
+  searchParams: URLSearchParams;
+  form: BodyForm;
+  /** An invitation's recipient and Project are the decision's, so they never arrive here. */
+  fields: Readonly<Record<string, unknown>>;
+  /** The invitation a path names. */
+  id: string;
+  /** The member the decision admitted as the target, which a body may only agree with. */
+  target?: string;
+  /** The body names a recipient in no member's grammar, so the decision looked for none. */
+  unreadableRecipient: boolean;
+}
+
+const administrationOver = (transport: 'session' | 'credential') => <const N extends AdministrationName>(
+  name: N, decode: (query: AdministrationQuery) => AdministrationInput<N> | Response, present: (result: AdministrationResult<N>) => Response = ok,
+  refuse?: (error: unknown) => Response,
+) => {
+  const run = administrations[name], policy = administrationPolicies[name];
+  return new RegisteredOperation<(typeof administrationPolicies)[N], Response>(issuer, policy, 'member', async (db, decision, _memberId, { env, now, params, searchParams, body, form, visitor }) => {
+    const { memberId, tokenId, target, projectId } = administrationAdmission(decision);
+    if ((transport === 'credential') !== (tokenId !== undefined)) throw new Error(`Expected a ${transport} admission`);
+    const { memberId: named, projectId: _project, ...fields } = body;
+    const invites = policy.resolver === 'enrollment';
+    const input = decode({ searchParams, form, id: params.id ?? '', target: target?.id, fields: invites ? fields : body,
+      unreadableRecipient: invites && named !== undefined && target === null });
+    if (input instanceof Response) return input;
+    return answered(() => run({
+      env: { ...env, db }, memberId, role: dashboardAdmin(decision) ? 'admin' : 'member', now, recipient: target, projectId,
+      target() {
+        if (target === null) throw new Error('This operation admits no one member');
+        return target;
+      },
+      visitor() {
+        if (!visitor) throw new Error('Expected a dashboard session');
+        return visitor;
+      },
+    }, input), present, refuse);
+  });
+};
+
+/** The route names an operation on the Deployment's people, which brings its own policy, over a dashboard session. */
+export const administration = administrationOver('session');
+/** The same over the credential a member presents. */
+export const credentialAdministration = administrationOver('credential');
 
 function dashboardAdmin({ subject }: Authorized) {
   return subject.role === 'admin' || subject.role === 'owner';

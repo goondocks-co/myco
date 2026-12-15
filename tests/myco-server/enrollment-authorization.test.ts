@@ -37,7 +37,7 @@ function rig() {
   const count = (table: 'enrollment_authorities' | 'member_credentials' | 'machine_claims') =>
     (e.sqlite.query(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count;
   const counts = () => ({ invitations: count('enrollment_authorities'), credentials: count('member_credentials'), claims: count('machine_claims') });
-  return { e, env, server, invite, join, counts, close: () => e.sqlite.close() };
+  return { e, env, server, call, invite, join, counts, close: () => e.sqlite.close() };
 }
 
 type Rig = ReturnType<typeof rig>;
@@ -135,6 +135,22 @@ describe('enrollment resulting-authority policy', () => {
         if (joined.joined === true) resultingRole = (await memberSubject(r.e.db, joined.memberId as string, 'http')).role;
       }
       expect({ status: response.status, resultingRole }).toEqual({ status: 403, resultingRole: undefined });
+      expect(r.counts()).toEqual(before);
+    } finally { r.close(); }
+  });
+
+  it('answers a missing or removed recipient and a missing Project before the rest of the invitation, and an unreadable recipient first of all it can read', async () => {
+    const r = rig();
+    try {
+      r.e.sqlite.run("UPDATE members SET revoked_at = 1 WHERE id = 'mem_machine_2'");
+      const before = r.counts(), cookie = await ownerCookie(r.e.db, NOW, MEMBERS.owner.github);
+      for (const [body, status, error] of [
+        [{ memberId: 'mem_absent', ttlMinutes: 0 }, 404, 'not_found'], [{ memberId: 'mem_machine_2', ttlMinutes: 0 }, 409, 'member_revoked'], [{ projectId: 'proj_absent', ttlMinutes: 0 }, 404, 'not_found'],
+        [{ memberId: 'not a member', ttlMinutes: 0 }, 400, 'memberId must match the member-id grammar'], [{ ttlMinutes: 0 }, 400, 'ttlMinutes must be an integer from 1 to 1440'],
+      ] as const) {
+        const response = await r.call('/api/enrollment', body, cookie);
+        expect({ body, status: response.status, answer: JSON.stringify(await json(response)) }).toEqual({ body, status, answer: expect.stringContaining(error) });
+      }
       expect(r.counts()).toEqual(before);
     } finally { r.close(); }
   });

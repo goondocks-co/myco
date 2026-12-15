@@ -26,11 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /api/device/preview [handler]", "POST /api/device/approve [handler]", "POST /api/device/deny [handler]", "GET /members/raw-claims [credential]", "POST /members/raw-claims [credential]",
-  "GET /members/ownership [credential]", "POST /members/ownership [credential]", "POST /members/ownership/transfer [credential]", "GET /members/roles [credential]",
-  "POST /members/roles [credential]", "POST /api/ownership/transfer [handler]", "POST /api/members/{memberId}/role [handler]", "GET /api/raw-claims [handler]", "POST /api/raw-claims [handler]",
-  "GET /api/ownership [handler]", "POST /api/ownership [handler]", "GET /api/members [handler]", "POST /api/members/{memberId}/revoke [handler]",
-  "POST /api/members/{memberId}/link-github [handler]", "GET /api/enrollment [handler]", "POST /api/enrollment [handler]", "POST /api/enrollment/{id}/revoke [handler]",
   "GET /api/settings [handler]", "POST /api/settings/agent.tasks/repair [handler]", "PATCH /api/settings/agent.tasks [handler]", "PUT /api/embedding [handler]",
   "GET /api/decision-models [handler]", "PUT /api/quick-jobs/answerer [handler]", "POST /api/embedding/switch [handler]", "POST /api/embedding/switch/estimate [handler]",
   "DELETE /api/embedding/switch/{switchId} [handler]", "POST /api/embedding/switch/{switchId}/resume [handler]", "GET /api/secrets [handler]", "PUT /api/secrets/{name} [handler]",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { changeMemberRole, ownershipPreview, transferOwnership, bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
@@ -145,6 +146,26 @@ describe('owner lifecycle mutation gates', () => {
       expect(f.sqlite.query('SELECT COUNT(*) AS n FROM member_role_audit').get()).toEqual({ n: 0 });
       expect(await ownershipPreview(f.db)).toMatchObject({ ownerMemberId: OWNER, revision: '1' });
     } finally { f.sqlite.close(); }
+  });
+
+  for (const [act, dashboard, member, statement] of [
+    ['transfer', '/api/ownership/transfer', '/members/ownership/transfer', 'ownership.transfer'], ['role change', `/api/members/${MEMBER}/role`, '/members/roles', 'ownership.roleChange'],
+  ] as const) it(`answers a ${act} that another transfer beats as a conflict on both transports, and leaves the receipts of the winner alone`, async () => {
+    for (const wire of [false, true]) {
+      const f = await rig();
+      try {
+        const body = act === 'transfer' ? { member_id: ADMIN, expected_revision: '1' } : { member_id: MEMBER, role: 'admin', expected_revision: '0' };
+        const { token } = await issueMemberToken(f.db, { memberId: OWNER, machineId: 'machine_1' }, NOW);
+        const raced = changingAtStatement(f.db, statement, () => transferOwnership(f.db, OWNER, ADMIN, '1', NOW));
+        const asked = wire ? memberPost(token, body, member) : new Request(`https://s${dashboard}`, { method: 'POST', body: JSON.stringify(body),
+          headers: { cookie: await ownerCookie(f.db, Date.now()), origin: 'https://s', 'content-type': 'application/json' } });
+        const response = await createServer({ now: Date.now, sourceOf: () => 'test', fetchImpl: fetch }).handleRequest(asked, { ...f.serverEnv, db: raced.store, secrets: OWNER_ENV });
+        expect({ landed: raced.landed(), status: response.status, answer: await response.json() })
+          .toEqual({ landed: true, status: wire ? 200 : 409, answer: wire ? { persisted: false, code: 'revision_conflict', reason: 'revision_conflict' } : { error: 'revision_conflict' } });
+        expect(await ownershipPreview(f.db)).toMatchObject({ ownerMemberId: ADMIN, revision: '2' });
+        expect(f.sqlite.query('SELECT (SELECT COUNT(*) FROM deployment_ownership_audit) AS transfers,(SELECT COUNT(*) FROM member_role_audit) AS roles').get()).toEqual({ transfers: 2, roles: 0 });
+      } finally { f.sqlite.close(); }
+    }
   });
 
   it('races transfers against revocations without removing the active owner or recoverable admin', async () => {

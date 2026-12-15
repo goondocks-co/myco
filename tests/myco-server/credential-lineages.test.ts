@@ -79,6 +79,12 @@ const memberTool = (db: RelationalStore, tokenId: string, memberId: string, mach
   principal: { kind: 'member', memberId, machineId, tokenId },
 });
 const LIST = TOOL_REGISTRY.myco_spores.ops.list.authorization;
+/** What one dashboard page answers a member, through the decision its route makes. */
+async function answer(db: RelationalStore, page: typeof handleMembers | typeof handleInvitations | typeof handleCredentials, memberId: string, query: string, now = NOW): Promise<Response> {
+  const decision = await authorizeOperation(db, page.declaration, { kind: 'member', memberId }, {}, now);
+  if (decision.kind !== 'authorized') throw new Error(decision.code);
+  return page.invoke(decision as never, { env: { db } as unknown as ServerEnv, now, origin: 'https://s', params: {}, searchParams: new URLSearchParams(query), body: {}, form: 'text' }, () => now);
+}
 
 describe('credential lineage heads', () => {
   it.each(stores)('match the credential rows through issue, rotation, activation, revocation and pruning on %s', async target => {
@@ -137,7 +143,7 @@ describe('credential lineage heads', () => {
     await withStore('native', async db => {
       const token = await issueMemberToken(db, { memberId: OWNER, machineId: 'machine_1' }, NOW);
       await issueMemberToken(db, { memberId: ADA, machineId: 'machine_2' }, NOW + 7);
-      const response = await handleMembers({ db } as unknown as ServerEnv, { now: NOW + 8, url: new URL('https://s/api/members'), member: { id: LIN, role: 'member' } } as never);
+      const response = await answer(db, handleMembers, LIN, '', NOW + 8);
       const text = await response.text();
       expect(text).not.toContain(String(token.expiresAt));
       expect(text).not.toContain(String(NOW + 7 + MEMBER_TOKEN_TTL_MS));
@@ -188,15 +194,11 @@ describe('credential lineage heads', () => {
       const current = await issueMemberToken(db, { memberId: ADA, machineId: 'machine_1' }, NOW);
       await build(db);
       const meter = measuredStore(d1!);
-      const env = { db: meter.db } as unknown as ServerEnv;
       const measured = async (work: () => Promise<unknown>) => { meter.reset(); await work(); return meter.reads(); };
       return {
         tool: await measured(() => authorizeTool(memberTool(meter.db, current.tokenId, ADA), LIST, { op: 'list' }, 'myco_spores', 'list')),
-        members: await measured(async () => handleMembers(env, { now: NOW, url: new URL('https://s/api/members') } as never)),
-        detail: await measured(async () => {
-          const decision = await authorizeOperation(meter.db, handleCredentials.declaration, { kind: 'member', memberId: ADA }, {}, NOW);
-          await handleCredentials.invoke(decision as never, { env, now: NOW, params: {}, searchParams: new URLSearchParams('purpose=member&limit=5'), body: {}, form: 'object' } as never, () => NOW);
-        }),
+        members: await measured(() => answer(meter.db, handleMembers, ADA, '')),
+        detail: await measured(() => answer(meter.db, handleCredentials, ADA, 'purpose=member&limit=5')),
       };
     });
     const small = await measure(20);
@@ -209,22 +211,22 @@ describe('member, invitation and grant pages', () => {
   it('page by cursor with no total, and refuse a malformed cursor', async () => {
     await withStore('native', async db => {
       const env = { db } as unknown as ServerEnv;
-      const get = async (handler: typeof handleMembers, path: string) => {
-        const response = await handler(env, { now: NOW, url: new URL(`https://s${path}`) } as never);
+      const get = async (handler: typeof handleMembers | typeof handleInvitations, query: string) => {
+        const response = await answer(db, handler, OWNER, query);
         return { status: response.status, body: await response.json() as Record<string, unknown> & { cursor?: string | null } };
       };
-      const one = await get(handleMembers, '/api/members?limit=2');
+      const one = await get(handleMembers, 'limit=2');
       expect((one.body.members as { id: string }[]).map(member => member.id)).toEqual([OWNER, ADA]);
       expect(one.body.total).toBeUndefined();
-      const two = await get(handleMembers, `/api/members?limit=2&cursor=${encodeURIComponent(one.body.cursor!)}`);
+      const two = await get(handleMembers, `limit=2&cursor=${encodeURIComponent(one.body.cursor!)}`);
       expect((two.body.members as { id: string }[]).map(member => member.id)).toEqual([LIN]);
       expect(two.body.cursor).toBeNull();
-      expect((await get(handleMembers, '/api/members?cursor=nope')).status).toBe(400);
+      expect((await get(handleMembers, 'cursor=nope')).status).toBe(400);
 
       for (let n = 0; n < 3; n += 1) await issueEnrollmentAuthority(db, NOW + n, { role: 'member', ttlMs: MEMBER_TOKEN_TTL_MS, issuer: { kind: 'operator' }, memberId: null, projectId: null });
-      const invitations = await get(handleInvitations, '/api/enrollment?limit=2');
+      const invitations = await get(handleInvitations, 'limit=2');
       expect(invitations.body.invitations).toHaveLength(2);
-      const rest = await get(handleInvitations, `/api/enrollment?limit=2&cursor=${encodeURIComponent(invitations.body.cursor!)}`);
+      const rest = await get(handleInvitations, `limit=2&cursor=${encodeURIComponent(invitations.body.cursor!)}`);
       expect(rest.body.invitations).toHaveLength(1);
       expect(rest.body.cursor).toBeNull();
 

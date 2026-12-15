@@ -1,0 +1,64 @@
+import type { ServerEnv } from '../core/adapters.js';
+import { ownershipOperations } from '../core/ownership-operations.js';
+import { emit } from '../telemetry.js';
+import { approveDevice, denyDevice, previewDevice } from './device.js';
+import { issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } from './enrollment.js';
+import { ADMIN_IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority } from './identity-link.js';
+import { isSystemMember } from './member-kind.js';
+import { everyMember, listMembers, revokeMember } from './members-admin.js';
+import type { MemberRole } from './roles.js';
+
+/** A member the decision read as the target of a request, as they stood when it was decided. */
+export interface AdmittedMember { id: string; revoked: boolean; linked: boolean }
+
+/** Who made a dashboard request and from where: what a device decision records and shows. */
+export interface Visitor { source: string; sub: string; login: string }
+
+/** The member who administers, with everything the decision resolved for them. */
+export interface Administrator {
+  env: ServerEnv;
+  memberId: string;
+  role: MemberRole;
+  now: number;
+  /** The admitted member a request acts on. It throws where the decision admitted none. */
+  target: () => AdmittedMember;
+  /** The existing member an invitation is for, or null for a new one. */
+  recipient: AdmittedMember | null;
+  /** The one Project an invitation binds to, or null. */
+  projectId: string | null;
+  visitor: () => Visitor;
+}
+
+interface PageAsk { limit?: number; cursor?: string }
+
+/** What people do to membership: invite, link, remove, sign a machine in, and hand over the Deployment. */
+export const administrationOperations = {
+  ...ownershipOperations,
+  members: ({ env, now }: Administrator, ask: PageAsk) => listMembers(env.db, now, ask),
+  everyMember: ({ env, now }: Administrator) => everyMember(env.db, now),
+  revokeMember: async ({ env, memberId, now, target }: Administrator) => ({ ...await revokeMember(env.db, target().id, memberId, now), actor: memberId }),
+  /** Creating a key withdraws the member's earlier unspent ones. It binds only while its issuer is still a live, linked admin. */
+  async linkMember({ env, memberId, now, target }: Administrator) {
+    const { id, revoked, linked } = target();
+    if (isSystemMember(id)) return { refused: 'member_is_runtime' as const };
+    if (revoked) return { refused: 'member_revoked' as const };
+    if (linked) return { refused: 'member_linked' as const };
+    const issued = await issueIdentityLinkAuthority(env.db, id, now, { issuedBy: memberId, ttlMs: ADMIN_IDENTITY_LINK_TTL_MS, replaceUnspent: true });
+    if (issued === null) return null;
+    emit({ kind: 'identity_link_issued', memberId: id, issuedBy: memberId });
+    return { key: issued.key, expiresAt: issued.expiresAt };
+  },
+  invitations: ({ env, now }: Administrator, ask: PageAsk) => listInvitations(env.db, now, ask),
+  async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs }: { role: MemberRole; ttlMs: number }) {
+    const invited = recipient?.id ?? null;
+    const issued = await issueEnrollmentAuthority(env.db, now, { role, ttlMs, issuer: { kind: 'member', memberId }, memberId: invited, projectId });
+    emit({ kind: 'invitation_issued', invitationId: issued.id, memberId: invited, createdBy: memberId });
+    return { key: issued.key, id: issued.id, expiresAt: issued.expiresAt, role, projectId };
+  },
+  async revokeInvitation({ env, memberId, now }: Administrator, { id }: { id: string }) {
+    const { revoked } = await revokeEnrollmentAuthority(env.db, id, now, memberId);
+    if (revoked) emit({ kind: 'invitation_revoked', invitationId: id, actor: memberId });
+    return { revoked, revokedBy: memberId };
+  },
+  previewDevice, approveDevice, denyDevice,
+};

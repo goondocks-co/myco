@@ -124,7 +124,7 @@ async function memberRole(db: RelationalStore, memberId: string): Promise<Member
 
 type MemberState = 'absent' | 'live' | 'revoked';
 
-export async function memberState(db: RelationalStore, memberId: string): Promise<MemberState> {
+async function memberState(db: RelationalStore, memberId: string): Promise<MemberState> {
   const row = await memberLinkRowOf(db, memberId);
   if (row === null) return 'absent';
   return row.revoked_at === null ? 'live' : 'revoked';

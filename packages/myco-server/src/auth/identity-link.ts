@@ -23,7 +23,7 @@ import { IDENTITY_LINK_TTL_MS } from '@goondocks/myco-shared/member-protocol';
  * A member's account is fixed once linked. Changing it is break-glass: direct
  * store access, the same authority #907 settled as the recovery path.
  */
-import { accountMemberRow, dashboardMemberRow, hasLinkedAdmin, linkMintWrite, linkPreviewRead, linkReplaceUnspentWrite, memberLinkRowOf, redeemIdentityLink } from '../db/identity/link.js';
+import { accountMemberRow, dashboardMemberRow, hasLinkedAdmin, linkMintWrite, linkPreviewRead, linkReplaceUnspentWrite, redeemIdentityLink } from '../db/identity/link.js';
 import { commitNamed, first, type Bound } from '../db/index.js';
 import { toBase64Url } from '../base64.js';
 import type { RelationalStore } from '../core/adapters.js';
@@ -117,16 +117,6 @@ export async function spendIdentityLinkAuthority(
   const redeemed = await redeemIdentityLink(db, await sha256Hex(MYCO_TOKENS.link.digestInput(presentedKey)), githubId, nowMs);
   if (redeemed.ok && !redeemed.replayed) emit({ kind: 'identity_linked', memberId: redeemed.member.id, sub: githubId });
   return redeemed.ok ? { ok: true, member: redeemed.member } : { ok: false, reason: redeemed.reason };
-}
-
-/** Whether a member can be given a link now: absent, removed, already linked, or open to one. */
-type MemberLinkState = 'absent' | 'revoked' | 'linked' | 'unlinked';
-
-export async function memberLinkState(db: RelationalStore, memberId: string): Promise<MemberLinkState> {
-  const row = await memberLinkRowOf(db, memberId);
-  if (row === null) return 'absent';
-  if (row.revoked_at !== null) return 'revoked';
-  return row.github_id === null ? 'unlinked' : 'linked';
 }
 
 type IdentityLinkPreview =

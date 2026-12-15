@@ -12,7 +12,7 @@ import { ENROLLMENT_RETENTION_MS, reclaimFinishedAuthorities } from '@myco-serve
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
-import { changingAt, counting, failingStatement } from './helpers/store-faults.js';
+import { changingAt, changingAtStatement, counting, failingStatement } from './helpers/store-faults.js';
 
 const NOW = Date.now();
 const OWNER = 'mem_machine_1';
@@ -384,6 +384,21 @@ describe('device authorization', () => {
         expect(r.e.sqlite.query('SELECT COUNT(*) AS n FROM enrollment_authorities').get()).toEqual({ n: 0 });
       } finally { r.e.sqlite.close(); }
     }
+  });
+
+  for (const decision of ['approve', 'deny'] as const) it(`a ${decision} that loses its authority as it is stored answers 409 and records nothing, and the next one leaves one receipt`, async () => {
+    const r = rig();
+    try {
+      const start = await r.start(), db = r.env.db;
+      const stored = () => r.e.sqlite.query('SELECT (SELECT COUNT(*) FROM device_requests WHERE decision IS NOT NULL) AS decided, (SELECT COUNT(*) FROM device_decision_audit) AS receipts, (SELECT COUNT(*) FROM enrollment_authorities) AS invitations').get();
+      const lost = changingAtStatement(db, 'device.decide', () => r.e.sqlite.run(`UPDATE deployment_ownership SET member_id = '${ADMIN}', revision = revision + 1 WHERE id = 1`));
+      r.env.db = lost.store;
+      expect((await r.decide(start.user_code, decision)).status).toBe(409);
+      expect({ landed: lost.landed(), stored: stored() }).toEqual({ landed: true, stored: { decided: 0, receipts: 0, invitations: 0 } });
+      r.env.db = db;
+      expect([(await r.decide(start.user_code, decision)).status, (await r.decide(start.user_code, decision)).status]).toEqual([200, 409]);
+      expect(stored()).toEqual({ decided: 1, receipts: 1, invitations: decision === 'approve' ? 1 : 0 });
+    } finally { r.e.sqlite.close(); }
   });
 
   it('denial rechecks live member authority wherever a revocation lands', async () => {
