@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { assertion, commit, commitNamed, first, read, refusalCode, refused, write, type Bound } from '../index.js';
+import { assertion, commit, commitNamed, first, read, refusalCode, refused, uniqueRefused, write, type Bound } from '../index.js';
 
 /** A live owner or administrator, by member id; a held or revoked member is neither. */
 const liveRunnerAdmin = (member: string): string => `EXISTS (SELECT 1 FROM members approver WHERE approver.id = ${member} AND approver.revoked_at IS NULL
@@ -73,7 +73,7 @@ export async function commitRegistration(db: RelationalStore, r: Registration): 
     );
     return true;
   } catch (error) {
-    if (refused(error, registrationRefused) || (error instanceof Error && /UNIQUE constraint failed/.test(error.message))) return false;
+    if (refused(error, registrationRefused) || uniqueRefused(error)) return false;
     throw error;
   }
 }

@@ -6,6 +6,10 @@ export const THIN_LEARNING_NOT_DRAINED = 'thin_learning_not_drained';
 export const THIN_LEARNING_PAUSE_REQUIRED = 'thin_learning_pause_required';
 export const THIN_LEARNING_STEPPING_STONE_REQUIRED = 'thin_learning_stepping_stone_required';
 export const THIN_LEARNING_STEPPING_STONE_REMEDY = 'Update to 2.0.0-alpha.13 first (schema 103), let in-flight learning runs finish or lapse, then update again.';
+/** An upgrade the thin-learning removal does not admit yet. The message is the code, which says what must happen first. */
+export class ThinLearningRefused extends Error {
+  constructor(readonly code: typeof THIN_LEARNING_NOT_DRAINED | typeof THIN_LEARNING_PAUSE_REQUIRED | typeof THIN_LEARNING_STEPPING_STONE_REQUIRED) { super(code); }
+}
 export const THIN_LEARNING_UPGRADE_REMEDY = 'let in-flight learning runs finish or lapse under the current version, then retry';
 
 const validPause = `key='learning_paused_at' AND typeof(value)='text' AND length(value)>0
@@ -41,12 +45,12 @@ export function* thinLearningUpgradeAdmission(
   }
   if (before < THIN_LEARNING_PAUSE_VERSION) {
     report(THIN_LEARNING_STEPPING_STONE_REMEDY);
-    throw new Error(THIN_LEARNING_STEPPING_STONE_REQUIRED);
+    throw new ThinLearningRefused(THIN_LEARNING_STEPPING_STONE_REQUIRED);
   }
   try {
     admitThinLearningRemoval(yield THIN_LEARNING_ADMISSION_SQL);
   } catch (error) {
-    if (error instanceof Error && [THIN_LEARNING_NOT_DRAINED, THIN_LEARNING_PAUSE_REQUIRED].includes(error.message)) report(THIN_LEARNING_UPGRADE_REMEDY);
+    if (error instanceof ThinLearningRefused && error.code !== THIN_LEARNING_STEPPING_STONE_REQUIRED) report(THIN_LEARNING_UPGRADE_REMEDY);
     throw error;
   }
 }
@@ -55,6 +59,6 @@ export function* thinLearningUpgradeAdmission(
 export function admitThinLearningRemoval(rows: readonly Record<string, unknown>[]): void {
   if (rows.length !== 1 || !Object.hasOwn(rows[0]!, 'refusal')) throw new Error('thin learning admission returned no result');
   const refusal = rows[0]!.refusal;
-  if (refusal === THIN_LEARNING_NOT_DRAINED || refusal === THIN_LEARNING_PAUSE_REQUIRED) throw new Error(refusal);
+  if (refusal === THIN_LEARNING_NOT_DRAINED || refusal === THIN_LEARNING_PAUSE_REQUIRED) throw new ThinLearningRefused(refusal);
   if (refusal !== null) throw new Error('thin learning admission returned an invalid refusal');
 }

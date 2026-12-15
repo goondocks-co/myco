@@ -1,5 +1,5 @@
 import { EmbeddingUnavailable, embeddingDiagnostic, inputRefusal } from './provider.js';
-import { VECTOR_DIMENSIONS } from './vectors.js';
+import { EmbeddingDimensionsRefused, VECTOR_DIMENSIONS } from './vectors.js';
 
 const RETRY_BASE_MS = 60_000;
 export const PROVIDER_PAUSE_RETRY_MS = 60 * 60_000;
@@ -55,8 +55,7 @@ export function providerFailureAction(error: unknown, failures: number, now: num
       }
     }
   }
-  const message = error instanceof Error ? error.message : String(error);
-  if (/dimensions/.test(message)) {
+  if (error instanceof EmbeddingDimensionsRefused) {
     return pause(`The embedding model's results are too large for search, which holds up to ${VECTOR_DIMENSIONS} numbers for each. Cancel the switch and choose a smaller model.`);
   }
   return later('The embedding model\'s provider answered with something search cannot use. Myco tries again shortly.');

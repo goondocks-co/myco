@@ -660,6 +660,19 @@ describe('the guards that decide a runner\'s authority', () => {
     } finally { r.e.sqlite.close(); }
   });
 
+  it('answers a registration that loses a race for the same request as not committed, leaving nothing behind', async () => {
+    const r = rig();
+    try {
+      await r.start();
+      const requestId = r.row('SELECT id FROM device_requests WHERE subject = ?', 'runner')!.id as string;
+      r.e.sqlite.run(`INSERT INTO runners (id, name, state, credential_epoch, revision, labels, created_at, created_by_member, registration_id)
+        VALUES ('rn_other', 'another-name', 'enabled', 1, 1, '[]', ?, ?, ?)`, [r.now(), OWNER, requestId]);
+      expect(await registerRunner(r.e.db, OWNER, requestId, 'h', r.now())).toBeNull();
+      expect({ runners: r.row('SELECT COUNT(*) AS n FROM runners'), decided: r.row('SELECT COUNT(*) AS n FROM device_requests WHERE decision IS NOT NULL') })
+        .toEqual({ runners: { n: 1 }, decided: { n: 0 } });
+    } finally { r.e.sqlite.close(); }
+  });
+
   for (const surface of ['http', 'core'] as const) it(`lands nothing of a ${surface} claim when runner authority changes after admission and before commit`, async () => {
     for (const late of ['removed', 'revoked', 'expired', 'epoch', 'paused', 'busy'] as const) {
       const r = rig();

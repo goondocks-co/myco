@@ -31,10 +31,16 @@ export async function readDirectory(db: RelationalStore, projectId: string, sess
   return directoryOf(generation, chunks, pages);
 }
 
+/** A chunk's object is not in the store. The message is the code a publication records as its failure. */
+export class DocumentObjectMissing extends Error {
+  readonly code = 'document_object_missing';
+  constructor() { super('document_object_missing'); }
+}
+
 async function opened(env: Pick<ContentStore, 'blobs'>, row: ChunkRow) {
-  if (row.object_key === null) throw new Error('document_object_missing');
+  if (row.object_key === null) throw new DocumentObjectMissing();
   const object = await env.blobs.get(row.object_key);
-  if (object === null) throw new Error('document_object_missing');
+  if (object === null) throw new DocumentObjectMissing();
   return object;
 }
 

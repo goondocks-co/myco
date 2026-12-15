@@ -33,6 +33,12 @@ export async function verifyContentObject(env: Pick<ContentStore, 'blobs'>, phys
   return visitVerifiedContent(env,physical,size,digest);
 }
 
+/** A stored body that is not valid UTF-8. The message is the code a publication records as its failure. */
+export class ContentTextInvalid extends Error {
+  readonly code = 'content_text_invalid';
+  constructor(cause: unknown) { super('content_text_invalid', { cause }); }
+}
+
 /** Complete text is returned only after its registered size and digest are verified. */
 export async function readVerifiedContentText(env:Pick<ContentStore,'blobs'>,physical:string,size:number,digest:string):Promise<string>{
   const decoder=new TextDecoder('utf-8',{fatal:true}),parts:string[]=[];
@@ -43,7 +49,7 @@ export async function readVerifiedContentText(env:Pick<ContentStore,'blobs'>,phy
   };
   await visitVerifiedContent(env,physical,size,digest,bytes=>parts.push(decode(bytes,true)));
   parts.push(decode());
-  if(invalid!==undefined)throw new Error('content_text_invalid',{cause:invalid});
+  if(invalid!==undefined)throw new ContentTextInvalid(invalid);
   return parts.join('');
 }
 

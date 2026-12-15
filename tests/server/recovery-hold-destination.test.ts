@@ -407,6 +407,20 @@ it('reports an unresolved release instead of claiming one, and reconciles the sa
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+it('says when it could not read whether another backup holds the source, rather than reading none', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-other-'));
+  try {
+    const source = syntheticSource();
+    source.holds.set('another-backup', { released: false });
+    const lines: string[] = [];
+    await expect(capture(source, path.join(root, 'seen'), objectBytes)).rejects.toThrow("another backup's recovery hold another-backup has been open");
+    const unread = { ...source, owner: { ...source.owner, open: async () => { throw new Error('the source did not answer'); } } };
+    await expect(capture(unread, path.join(root, 'unread'), objectBytes, line => lines.push(line)))
+      .rejects.toThrow(/recovery hold was not opened on the source \(absent\) after \d+ attempts; nothing was captured; the source did not answer whether another backup holds it open/);
+    expect(lines).toContain('The source did not answer whether another backup holds its recovery hold open');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 it('refuses a replacement source against the receipt it already wrote, without opening a second hold', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-absent-bound-'));
   try {

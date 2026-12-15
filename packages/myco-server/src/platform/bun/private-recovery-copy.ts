@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { admitThinLearningRemoval, thinLearningUpgradeAdmission, THIN_LEARNING_NOT_DRAINED, THIN_LEARNING_PAUSE_VERSION, THIN_LEARNING_PRE_PAUSE_ADMISSION_SQL, THIN_LEARNING_REMOVAL_VERSION, THIN_LEARNING_RUNS_TABLE_SQL, THIN_LEARNING_UPGRADE_REMEDY } from '../../db/thin-learning-admission.js';
+import { admitThinLearningRemoval, thinLearningUpgradeAdmission, ThinLearningRefused, THIN_LEARNING_NOT_DRAINED, THIN_LEARNING_PAUSE_VERSION, THIN_LEARNING_PRE_PAUSE_ADMISSION_SQL, THIN_LEARNING_REMOVAL_VERSION, THIN_LEARNING_RUNS_TABLE_SQL, THIN_LEARNING_UPGRADE_REMEDY } from '../../db/thin-learning-admission.js';
 
 export const PRIVATE_RECOVERY_COPY_REQUIRED = 'private_recovery_copy_required';
 const RUNS_SCHEMA_VERSION = 7;
@@ -52,7 +52,7 @@ export function* recoveryCopyAdmission(copy: PrivateRecoveryCopy, databasePath: 
   }
   try { admitThinLearningRemoval(yield THIN_LEARNING_PRE_PAUSE_ADMISSION_SQL); }
   catch (error) {
-    if (error instanceof Error && error.message === THIN_LEARNING_NOT_DRAINED) report(THIN_LEARNING_UPGRADE_REMEDY);
+    if (error instanceof ThinLearningRefused && error.code === THIN_LEARNING_NOT_DRAINED) report(THIN_LEARNING_UPGRADE_REMEDY);
     throw error;
   }
 }

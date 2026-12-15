@@ -1,6 +1,6 @@
 import { planTextRefusal } from '@goondocks/myco-shared/member-protocol';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
-import { prepareDerivedContent } from '../core/registered-content.js';
+import { ContentTextInvalid, prepareDerivedContent } from '../core/registered-content.js';
 import { blobRegistered, contentRegistration } from '../db/storage/content-lifecycle.js';
 import { provePlans, proveAttachments } from '../db/documents/session-rows.js';
 import { planSections } from '../core/search-sections.js';
@@ -261,7 +261,7 @@ export async function planEventWrite(
         let text: string;
         try { text = await documentText(env, ctx.projectId, key, registered); }
         catch (error) {
-          if (!(error instanceof Error) || error.message !== 'content_text_invalid') throw error;
+          if (!(error instanceof ContentTextInvalid)) throw error;
           return { ok: false, ...refusal('Referenced document text must be valid UTF-8', 'invalid_field') };
         }
         if (spec.projection !== 'plans' && !attachment) continue;
