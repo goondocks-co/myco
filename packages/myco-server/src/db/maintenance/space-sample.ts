@@ -7,7 +7,8 @@
  * small, and left out when it is larger. A row's bytes are its columns' lengths, counted again for each full index that
  * holds the column, with a fixed cost for the row and each index entry.
  *
- * No statement's cost grows with a table: each id is one seek.
+ * No statement's cost grows with a table: each id is one seek. Nor does it grow with the width of a row: a row's bytes
+ * are worked out before rows are grouped, so no row's content is sorted.
  */
 import { storageKind, type StorageKind } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -30,7 +31,7 @@ const ENTRY_BYTES = 8;
 const INTEGER_BYTES = 4;
 const REAL_BYTES = 8;
 
-/** The kind of record each module's tables are told under; the longest matching owner decides, and the rest are `other`. */
+/** The kind of record a table is told under, by the first entry its `owner#table` starts with; the rest are `other`. */
 const OWNER_KINDS: readonly (readonly [owner: string, kind: StorageKind])[] = [
   ['db/capture/event-write.ts', storageKind.key.conversations],
   ['db/capture', storageKind.key.capture], ['db/event-references.ts', storageKind.key.capture], ['db/events', storageKind.key.capture],
@@ -39,12 +40,15 @@ const OWNER_KINDS: readonly (readonly [owner: string, kind: StorageKind])[] = [
   ['db/storage', storageKind.key.files], ['db/raw', storageKind.key.files],
   ['db/spores', storageKind.key.knowledge], ['db/plans', storageKind.key.knowledge], ['db/learning', storageKind.key.knowledge],
   ['db/canopy', storageKind.key.knowledge], ['db/release', storageKind.key.knowledge],
-  ['db/search', storageKind.key.search], ['db/embedding', storageKind.key.search],
-  ['db/runs', storageKind.key.work], ['db/runners', storageKind.key.work],
+  ['db/search', storageKind.key.search], ['db/embedding', storageKind.key.search], ['platform/bun/vectors.ts', storageKind.key.search],
+  ['db/runs', storageKind.key.work], ['db/runners', storageKind.key.work], ['db/schema.ts#agent_', storageKind.key.work],
 ];
-const kindOfOwner = (owner: string): StorageKind => OWNER_KINDS.find(([prefix]) => owner.startsWith(prefix))?.[1] ?? storageKind.key.other;
+const kindOf = ({ owner, table }: { owner: string; table: string }): StorageKind =>
+  OWNER_KINDS.find(([prefix]) => `${owner}#${table}`.startsWith(prefix))?.[1] ?? storageKind.key.other;
 const TABLE_KINDS: ReadonlyMap<string, StorageKind> = new Map(TABLE_DECLARATIONS
-  .filter(({ storage }) => storage?.kind !== 'fts5').map(({ table, owner }) => [table, kindOfOwner(owner)]));
+  .filter(({ storage }) => storage?.kind !== 'fts5').map((declared) => [declared.table, kindOf(declared)]));
+/** A word index keeps its content in shadow tables, which the sample leaves out. */
+const INDEXED_KINDS: readonly StorageKind[] = TABLE_DECLARATIONS.filter(({ storage }) => storage?.kind === 'fts5').map(kindOf);
 
 const columnsOf = read<[tables: string], { tbl: string; col: string; keyed: number }>({ name: 'maintenance.sampledColumns',
   sql: `SELECT m.name AS tbl, c.name AS col, t.wr AS keyed FROM sqlite_schema m
@@ -64,7 +68,12 @@ interface SampleRow { at: number; project: string | null; found: number; bytes: 
 interface SampledTable { name: string; keyed: boolean; project: boolean; bytes: string }
 
 /** Estimated bytes of one kind of record in one Project; `projectId` is null for records that belong to none. */
-export interface SpaceShare { kind: StorageKind; projectId: string | null; bytes: number }
+interface SpaceShare { kind: StorageKind; projectId: string | null; bytes: number }
+export interface SpaceSample {
+  shares: SpaceShare[];
+  /** The kinds with a table the sample leaves out, so their bytes are the least they hold. */
+  partial: ReadonlySet<StorageKind>;
+}
 
 function grouped<K, T>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
   const groups = new Map<K, T[]>();
@@ -119,32 +128,41 @@ function drawnIds({ low, high }: { low: number; high: number }, random: () => nu
   return Array.from({ length: SAMPLE_ROWS }, (_, i) => low + Math.min(span - 1, Math.floor((i + random()) * span / SAMPLE_ROWS)));
 }
 
-/** One table's rows at the bound ids, or its first rows when it is stored by key, totalled by Project. */
-const sampleTerm = ({ name, keyed, project, bytes }: SampledTable, at: number): string =>
-  `SELECT ${at} AS at, ${project ? 'r.project_id' : 'NULL'} AS project, COUNT(*) AS found, SUM(${bytes}) AS bytes FROM ${keyed
-    ? `(SELECT * FROM ${quoteIdentifier(name)} LIMIT ?${at + 1}) r` : `json_each(?${at + 1}) d CROSS JOIN ${quoteIdentifier(name)} r ON r.rowid = d.value`} GROUP BY 2`;
+/**
+ * One table's rows at the ids bound to `?id`, or its first rows when it is stored by key, totalled by Project. The
+ * inner limit is one row past the sample, so a larger keyed table is told apart, and it keeps SQLite from folding the
+ * rows' columns into the sort.
+ */
+const sampleTerm = ({ name, keyed, project, bytes }: SampledTable, at: number, id: number): string =>
+  `SELECT ${at} AS at, project, COUNT(*) AS found, SUM(bytes) AS bytes FROM (SELECT ${project ? 'r.project_id' : 'NULL'} AS project, ${bytes} AS bytes FROM ${keyed
+    ? `${quoteIdentifier(name)} r` : `json_each(?${id}) d CROSS JOIN ${quoteIdentifier(name)} r ON r.rowid = d.value`} LIMIT ${SAMPLE_ROWS + 1}) GROUP BY project`;
 
 /** Estimated bytes by kind of record and Project. */
-export async function sampleSpace(db: RelationalStore, random: () => number = Math.random): Promise<SpaceShare[]> {
+export async function sampleSpace(db: RelationalStore, random: () => number = Math.random): Promise<SpaceSample> {
   const tables = await sampledTables(db);
   const held = await rowIdSpans(db, tables.filter(({ keyed }) => !keyed));
   const groups = chunks(tables, TABLES_PER_SAMPLE);
   const shares = new Map<string, SpaceShare>();
+  const partial = new Set<StorageKind>(INDEXED_KINDS);
   for (const batch of chunks(groups, BATCH)) {
     const drawn = batch.map(group => group.map(({ name, keyed }) => {
       const span = held.get(name) ?? null;
       const ids = keyed || span === null ? [] : drawnIds(span, random);
-      return { bind: keyed ? SAMPLE_ROWS + 1 : JSON.stringify(ids), scale: keyed || span === null ? 1 : (span.high - span.low + 1) / ids.length };
+      return { ids: keyed ? null : JSON.stringify(ids), scale: keyed || span === null ? 1 : (span.high - span.low + 1) / ids.length };
     }));
     const answers = await readSet(db, ...batch.map((group, g) => {
-      const text = group.map(sampleTerm).join(' UNION ALL ');
-      return samples(text, name => read<BindValue[], SampleRow>({ name, sql: text })).bind(...drawn[g]!.map(({ bind }) => bind));
+      const binds: string[] = [];
+      const text = group.map((table, at) => {
+        const { ids } = drawn[g]![at]!;
+        return sampleTerm(table, at, ids === null ? 0 : binds.push(ids));
+      }).join(' UNION ALL ');
+      return samples(text, name => read<BindValue[], SampleRow>({ name, sql: text })).bind(...binds);
     }));
     answers.forEach((answer, g) => {
       for (const [at, found] of grouped(answer, row => row.at)) {
         const table = batch[g]![at]!;
-        if (table.keyed && found.reduce((sum, row) => sum + row.found, 0) > SAMPLE_ROWS) continue;
         const kind = TABLE_KINDS.get(table.name)!;
+        if (table.keyed && found.reduce((sum, row) => sum + row.found, 0) > SAMPLE_ROWS) { partial.add(kind); continue; }
         for (const { project, bytes } of found) {
           // An empty Project id marks a record of the whole server.
           const key = `${kind} ${project ?? ''}`;
@@ -154,5 +172,5 @@ export async function sampleSpace(db: RelationalStore, random: () => number = Ma
       }
     });
   }
-  return [...shares.values()];
+  return { shares: [...shares.values()], partial };
 }

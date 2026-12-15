@@ -10,7 +10,7 @@ import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
  */
 import { importNoteWords, retiredBackupNotice } from '@goondocks/myco-shared/backup-words';
 import { dashboardMe } from '../helpers/dashboard-permissions';
-import { hostedStorage } from '../helpers/storage-answer';
+import { hostedStorage, ROOMY_STORAGE } from '../helpers/storage-answer';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -79,7 +79,6 @@ const routes = (over: Record<string, Route> = {}): Record<string, Route> => ({
   '/api/recovery/exports': () => Response.json({ supported: false, reason: 'this Deployment runs no hosted recovery producer', schedule: { unreadable: 'not read' } }),
   '/api/work': () => Response.json({ window: { since: 0, until: 0 }, state: 'ready', summary: [], timeline: [], hasMore: false, cursor: null, maps: [], upkeep: { task: 'embedding-reconcile', lastSuccessAt: NOW - 3_600_000, failedInWindow: 2, unrecovered: null } }),
   '/api/maintenance': () => Response.json({ checks: [] }),
-  '/api/storage': () => Response.json(hostedStorage(NOW)),
   '/api/work/now': () => Response.json({ observedAt: NOW, scope: 'deployment', unavailable: [], marks: { runs: 'r', sessions: 's', knowledge: 'k', recovery: 'b', fleet: 'f' }, projects: { read: 1, total: 1, hasMore: false, cursor: null }, runningTotal: 1, runningHasMore: false,
     running: [{ runId: 'run_4f1c9a2e7b', projectId: MYCO, task: 'extract-curate', what: 'Learn from sessions', machine: 'homelab-mini', runnerId: null, heardAt: null, harness: 'codex', model: null, startedAt: NOW - 60_000, step: { words: 'Read session cards', at: NOW - 5_000 } }],
     waiting: [{ key: 'budget', projectId: null, what: 'Automatic work', count: null, why: 'Paused until the rolling 24-hour budget has room: $1.00 of $1.00 spent.', since: null, nextAt: null }],
@@ -135,13 +134,13 @@ const WORK = { running: [{ runId: 'r', projectId: MYCO, task: 'extract-curate' }
 const PAYERS = { agents: [], today: [{ id: 'homelab-mini', name: 'homelab-mini', agent: 'claude-code' }, { id: 'studio', name: 'studio', agent: 'claude-code' }] };
 /** A read that answered and has not failed since. */
 const READ = { failed: false, pending: false };
-const QUIET = { '/api/attention': () => Response.json({ items: [], unavailable: [] }) };
+const QUIET = { '/api/attention': () => Response.json({ items: [], unavailable: [], storage: ROOMY_STORAGE }) };
 /** The lines Health reads from `STATUS` changed by `over`, with every other fact well unless `facts` says otherwise. */
 const linesOf = (over: Partial<StatusResponse> = {}, facts: Partial<HealthFacts> = {}): WellLine[] => wellLines({
   now: NOW, projectName: (id) => (id === MYCO ? 'Myco' : null), server: [], unchecked: [], checking: [],
   status: { data: { ...STATUS, ...over } as unknown as StatusResponse, ...READ },
-  attention: { data: { items: [], unavailable: [] }, ...READ },
-  work: { data: WORK, ...READ }, payers: { data: PAYERS, ...READ }, storage: { data: hostedStorage(NOW), ...READ }, ...facts,
+  attention: { data: { items: [], unavailable: [], storage: ROOMY_STORAGE }, ...READ },
+  work: { data: WORK, ...READ }, payers: { data: PAYERS, ...READ }, ...facts,
 });
 const stateOf = (lines: readonly WellLine[]): Record<string, LineState> => Object.fromEntries(lines.map((line) => [line.key, line.state]));
 const verdictFor = async (): Promise<HTMLElement> => {
@@ -179,13 +178,25 @@ describe('Health', () => {
     expect(line('learning')).toContain('Running now: learning. 1,297 older sessions are kept as a record and were not learned.');
     expect(line('runners')).toBe('Somewhere to runhomelab-mini can work and is working. studio is offline, last seen yesterday.1 of 2 can work');
     expect(line('budget')).toContain('$2.00 counts against it now');
-    expect(line('database')).toBe('Database and storageAnswering, at the version this server expects (57). Its storage is set up; stored files are not read back here. It holds 420 MB; its limit is not known.Yes');
+    expect(line('database')).toBe('Database and storageAnswering, at the version this server expects (57). Its storage is set up; stored files are not read back here. It holds 420 MB of 10 GB, with 9.6 GB left.Yes');
     expect(well.textContent).not.toContain('MYCO_BLOBS');
+  });
+
+  it('does not call a database well while its limit is unknown, and leads to where its plan is chosen', async () => {
+    const { asked } = server(routes({ '/api/attention': () => Response.json({ items: [], unavailable: [], storage: hostedStorage(NOW) }) }));
+    mount();
+    const well = await verdictFor();
+    await waitFor(() => expect(well.querySelector('[data-verdict]')!.textContent).toContain('Needs attention'));
+    const line = within(well.querySelector<HTMLElement>('[data-well-line="database"]')!);
+    expect(line.getByText(/It holds 420 MB; its limit is not known\. Cloudflare does not tell this server which plan it is on\./)).toBeTruthy();
+    expect(line.getByRole('link', { name: 'Choose the plan' }).getAttribute('href')).toBe('/settings/storage');
+    // The line says what the notices were weighed on, not a second reading.
+    expect(asked).not.toContain('GET /api/storage');
   });
 
   it('reads each line to the worst of its facts, failures Myco retries and items that need you included', () => {
     expect(stateOf(linesOf())).toEqual({ sessions: 'yes', learning: 'yes', runners: 'yes', budget: 'yes', database: 'yes' });
-    const attention = (...items: unknown[]): Partial<HealthFacts> => ({ attention: { data: { items, unavailable: [] } as never, ...READ } });
+    const attention = (...items: unknown[]): Partial<HealthFacts> => ({ attention: { data: { items, unavailable: [], storage: ROOMY_STORAGE } as never, ...READ } });
     const finding = { runId: 'c', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['x'], findingsOmitted: 0, measurements: [] } as const;
     const work = (data: unknown): Partial<HealthFacts> => ({ work: { data: { waiting: [], needsYou: [], unavailable: [], ...(data as object) } as never, ...READ } });
     const cases: Array<[string, Partial<StatusResponse>, Partial<HealthFacts>, Record<string, LineState>]> = [
@@ -198,7 +209,7 @@ describe('Health', () => {
       ['what Myco is doing only partly read', {}, work({ running: [], unavailable: ['waiting'] }), { learning: 'unknown' }],
       ['what Myco is doing not answered yet', {}, { work: { data: undefined, failed: false, pending: true } }, { learning: 'pending' }],
       ['what needs you not answered yet', {}, { attention: { data: undefined, failed: false, pending: true } }, { sessions: 'pending', learning: 'pending', runners: 'pending', database: 'pending' }],
-      ['what needs you read before a refresh that failed', {}, { attention: { data: { items: [], unavailable: [] }, failed: true, pending: false } }, { sessions: 'unknown', learning: 'unknown', runners: 'unknown', database: 'unknown' }],
+      ['what needs you read before a refresh that failed', {}, { attention: { data: { items: [], unavailable: [], storage: ROOMY_STORAGE }, failed: true, pending: false } }, { sessions: 'unknown', learning: 'unknown', runners: 'unknown', database: 'unknown' }],
       ['the store checks not answered yet', {}, { checking: ['store checks'] }, { database: 'pending' }],
       ['no runner set up, and nothing said to wait for one', { workers: { ...STATUS.workers, fleet: [] } } as unknown as Partial<StatusResponse>, {}, {}],
       ['which agent runners can use read before a refresh that failed', {}, { payers: { data: PAYERS, failed: true, pending: false } }, { runners: 'unknown' }],
@@ -211,6 +222,7 @@ describe('Health', () => {
       ['the budget reached', { budget: { ...STATUS.budget, automaticUsd: 20 } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['a task held for the budget', { budget: { ...STATUS.budget, heldHeads: [{ projectId: MYCO, runId: 'r', task: 'extract-curate', reason: 'budget_too_small', requiredUsd: 25, quotedAt: NOW }] } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['the database not answering', { database: { readable: false } }, {}, { database: 'no' }],
+      ['a size limit nobody stated', {}, { attention: { data: { items: [], unavailable: [], storage: hostedStorage(NOW) }, ...READ } }, { database: 'unknown' }],
       ['no storage reported', { capabilities: [] }, {}, { database: 'unknown' }],
       ['the store checks unread', {}, { unchecked: ['store checks'] }, { database: 'unknown' }],
       ['an integrity finding', {}, { server: storeCheckItems({ checks: [{ check: 'integrity', support: { supported: true, label: 'x' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] }) }, { database: 'attention' }],

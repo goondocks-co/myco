@@ -20,7 +20,7 @@ export async function handleAttention(env: ServerEnv, ctx: OwnerContext): Promis
     const requirement = await projectRepositoryNeeded(env, scope);
     const streaks = await readRepositoryAttention(env, scope.projectId);
     return ok({ items: [...(requirement === null ? [] : [{ kind: 'repository_missing', tone: 'warn', ...requirement }]),
-      ...(await repositoryFailuresRetrying(env, streaks, ctx.now)).map(streak => ({ kind: 'repository_preparation_failed', tone: 'warn', ...streak }))], unavailable: [] });
+      ...(await repositoryFailuresRetrying(env, streaks, ctx.now)).map(streak => ({ kind: 'repository_preparation_failed', tone: 'warn', ...streak }))], unavailable: [], storage: null });
   }
   return ok(await readAttention(env, ctx.now));
 }

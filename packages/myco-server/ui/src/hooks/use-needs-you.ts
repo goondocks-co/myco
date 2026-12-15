@@ -72,9 +72,10 @@ export function useNeedsYou({ now, projectName }: { now: number; projectName: (p
   const projects = useProjects();
   return {
     admin,
-    answer: attention.data,
+    // An answer read while the viewer was an admin goes with the role, as the server's other items do.
+    answer: admin ? attention.data : undefined,
     pending: attention.pending,
-    error: attention.error,
+    error: admin ? attention.error : null,
     onRetry: () => {
       if (admin) { void attentionQuery.refetch(); server.refetch(); }
       if (signedIn) void repositoriesQuery.refetch();

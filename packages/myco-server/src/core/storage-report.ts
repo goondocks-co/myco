@@ -3,16 +3,17 @@
  * `myco_cortex`, and the daily job that records what that read cannot work out while a page loads.
  *
  * The job records the day's size and what held the space, sampled. The read measures the size now and reads the rest
- * back, so every surface shows the same figures and says when they were worked out. A figure this server has no source
+ * back, so every surface shows the same figures and says when they were worked out. The limit's date is worked out from
+ * the size and limit just measured; the recorded days give only the rate. A figure this server has no source
  * for is unknown with its reason. Nothing here deletes, moves or refuses anything.
  */
-import type { StorageAnswer, StorageFigure } from '@goondocks/myco-shared/storage-contract';
+import type { StorageAnswer, StorageFigure, StorageNotice, StorageSummary } from '@goondocks/myco-shared/storage-contract';
 import {
   STORAGE_GROWTH_DAYS, STORAGE_GROWTH_MIN_DAYS, STORAGE_NOTICE_DAYS, STORAGE_PLAN_LIMITS, STORAGE_PROJECTS_NAMED,
 } from '@goondocks/myco-shared/storage-terms';
-import { storageKind, storagePlan, storageUnknown, type StoragePlan, type StorageUnknown } from '@goondocks/myco-shared/vocabulary';
-import { latestSizeDay, recordSizeDay, recordSizeDaySpace, sizeDaysSince, type SizeDay } from '../db/maintenance/size-days.js';
-import { SAMPLE_ROWS, sampleSpace, type SpaceShare } from '../db/maintenance/space-sample.js';
+import { storageKind, storagePlan, storageUnknown, type StorageKind, type StoragePlan, type StorageUnknown } from '@goondocks/myco-shared/vocabulary';
+import { recordSizeDay, recordSizeDaySpace, sizeDayRecorded, sizeDaysBetween, type SizeDay } from '../db/maintenance/size-days.js';
+import { SAMPLE_ROWS, sampleSpace, type SpaceSample } from '../db/maintenance/space-sample.js';
 import { projectNames } from '../db/storage/project-names.js';
 import type { ServerEnv } from './adapters.js';
 import { storedSettings } from './settings.js';
@@ -35,85 +36,109 @@ const measuredValue = (measurements: readonly StoreMeasurement[], name: Measurem
   return found?.state === 'measured' ? found.value : null;
 };
 
-/** What the sample found, as the day's row holds it: every share but the names, which are read when it is. */
+/** What the sample found, as the day's row holds it: every byte count, with the shares and names worked out when it is read. */
 interface RecordedSpace {
   measuredAt: number;
-  kinds: { kind: string; bytes: number }[];
+  sampleRows: number;
+  kinds: { kind: string; bytes: number; partial: boolean }[];
   projects: { projectId: string; bytes: number }[];
   otherProjects: { count: number; bytes: number };
   withoutProject: number;
-  uncounted: number;
 }
 
 const total = (rows: readonly { bytes: number }[]): number => rows.reduce((sum, { bytes }) => sum + bytes, 0);
 const largestFirst = <T extends { bytes: number }>(rows: T[]): T[] => rows.sort((a, b) => b.bytes - a.bytes);
 
-function recordedSpace(shares: readonly SpaceShare[], size: number, measuredAt: number): RecordedSpace {
+function recordedSpace({ shares, partial }: SpaceSample, measuredAt: number): RecordedSpace {
   const byProject = new Map<string, number>();
   for (const { projectId, bytes } of shares) if (projectId !== null) byProject.set(projectId, (byProject.get(projectId) ?? 0) + bytes);
   const projects = largestFirst([...byProject].map(([projectId, bytes]) => ({ projectId, bytes })));
   const others = projects.slice(STORAGE_PROJECTS_NAMED);
   return {
-    measuredAt,
-    kinds: largestFirst(storageKind.values.map((kind) => ({ kind, bytes: total(shares.filter((share) => share.kind === kind)) }))),
+    measuredAt, sampleRows: SAMPLE_ROWS,
+    kinds: storageKind.values.map((kind) => ({ kind, bytes: total(shares.filter((share) => share.kind === kind)), partial: partial.has(kind) })),
     projects: projects.slice(0, STORAGE_PROJECTS_NAMED),
     otherProjects: { count: others.length, bytes: total(others) },
     withoutProject: total(shares.filter((share) => share.projectId === null)),
-    uncounted: Math.max(0, size - total(shares)),
   };
 }
 
-/** Records today's size once, then what held the space. Answers 1 for the wake that did it. */
+/**
+ * Records today's size once, then what held the space. Answers 1 for the wake that did it. A sample that fails leaves
+ * the size on its day, which the read tells apart from a day with no record; the next day samples again.
+ */
 export async function recordStorageDay(env: ServerEnv, now: number): Promise<number> {
   const port = env.storeMaintenance;
   const day = dayOf(now);
-  if (port === undefined || await latestSizeDay(env.db) === day) return 0;
-  const measurements = await port.measure();
-  const size = measuredValue(measurements, 'size');
+  if (port === undefined || await sizeDayRecorded(env.db, day)) return 0;
+  const size = measuredValue(await port.measure(), 'size');
   // A store that reports no size has nothing to record; the read says so on every surface.
-  if (size === null || !(await recordSizeDay(env.db, day, now, size, measuredValue(measurements, 'size_limit')))) return 0;
-  await recordSizeDaySpace(env.db, day, JSON.stringify(recordedSpace(await sampleSpace(env.db), size, now)));
+  if (size === null || !(await recordSizeDay(env.db, day, now, size))) return 0;
+  await recordSizeDaySpace(env.db, day, JSON.stringify(recordedSpace(await sampleSpace(env.db), now)));
   return 1;
 }
+
+const fellFrom = (earlier: number, later: number): boolean => later < earlier * (1 - FRESH_START_FALL);
 
 /** The days growth is read over: the last ones recorded, from after any large fall in size. */
 function growthDays(days: readonly SizeDay[]): readonly SizeDay[] {
   let start = 0;
-  for (let i = 1; i < days.length; i++) if (days[i]!.size_bytes < days[i - 1]!.size_bytes * (1 - FRESH_START_FALL)) start = i;
+  for (let i = 1; i < days.length; i++) if (fellFrom(days[i - 1]!.size_bytes, days[i]!.size_bytes)) start = i;
   return days.slice(start);
 }
 
-function growthOf(days: readonly SizeDay[]): { bytesPerDay: StorageFigure; since: number | null } {
+/** The recorded rate. A large fall since the last recorded day ends that history as one between two days does. */
+function growthOf(days: readonly SizeDay[], size: StorageFigure, now: number): StorageAnswer['growth'] {
   const window = growthDays(days);
   const [first, last] = [window[0], window.at(-1)];
   if (first === undefined || last === undefined) return { bytesPerDay: unknown('not_recorded_yet'), since: null };
+  if (size.state === 'known' && fellFrom(last.size_bytes, size.value)) return { bytesPerDay: unknown('history_too_short'), since: now };
   const elapsed = (last.measured_at - first.measured_at) / DAY_MS;
-  // A day is recorded by its date, so a week of them can be some hours short of seven days.
-  if (Math.round(elapsed) < STORAGE_GROWTH_MIN_DAYS) return { bytesPerDay: unknown('history_too_short'), since: first.measured_at };
+  if (elapsed < STORAGE_GROWTH_MIN_DAYS) return { bytesPerDay: unknown('history_too_short'), since: first.measured_at };
   return { bytesPerDay: known(Math.round((last.size_bytes - first.size_bytes) / elapsed)), since: first.measured_at };
 }
 
-function reachedAt(size: StorageFigure, limit: StorageFigure, bytesPerDay: StorageFigure, last: SizeDay | undefined, now: number): StorageFigure {
+/** Whether the size just measured is at its limit, or when it would be from now at the recorded rate. */
+function reachesLimitOf(size: StorageFigure, limit: StorageFigure, bytesPerDay: StorageFigure, now: number): StorageAnswer['reachesLimit'] {
   if (limit.state === 'unknown') return limit;
   if (size.state === 'unknown') return size;
-  if (size.value >= limit.value) return known(last?.measured_at ?? now);
+  if (size.value >= limit.value) return { state: 'reached' };
   if (bytesPerDay.state === 'unknown') return bytesPerDay;
-  if (last === undefined) return unknown('not_recorded_yet');
   if (bytesPerDay.value <= 0) return unknown('not_growing');
-  // From the last recorded size, so the date stands still between one day's record and the next.
-  const away = Math.max(0, limit.value - last.size_bytes) / bytesPerDay.value * DAY_MS;
-  return away > FORESEEABLE_MS ? unknown('years_away') : known(Math.round(last.measured_at + away));
+  const away = (limit.value - size.value) / bytesPerDay.value * DAY_MS;
+  return away > FORESEEABLE_MS ? unknown('years_away') : { state: 'estimated', at: now + Math.ceil(away) };
 }
 
-async function spaceOf(env: ServerEnv, days: readonly SizeDay[]): Promise<StorageAnswer['space']> {
-  const text = days.filter((day) => day.space !== null).at(-1)?.space ?? null;
-  if (text === null) return unknown('not_recorded_yet');
+async function spaceOf(env: ServerEnv, days: readonly SizeDay[], now: number): Promise<StorageAnswer['space']> {
+  const newest = days.at(-1);
+  if (newest === undefined) return unknown('not_recorded_yet');
+  // Every wake of a recorded day leaves it alone, so the next sample is the next day's.
+  const retry = newest.space === null ? { retryAt: Math.max(now, Date.parse(newest.day) + DAY_MS) } : {};
+  const sampled = days.filter((day) => day.space !== null).at(-1);
+  if (sampled === undefined) return { ...unknown('sample_unfinished'), ...retry };
   // This module is the only writer of the column.
-  const { kinds, projects, ...held } = JSON.parse(text) as RecordedSpace;
-  const names = await projectNames(env.db, projects.map(({ projectId }) => projectId));
-  return { state: 'known', estimate: true, sampleRows: SAMPLE_ROWS, ...held,
-    kinds: kinds.flatMap(({ kind, bytes }) => storageKind.has(kind) ? [{ kind, bytes }] : []),
-    projects: projects.map(({ projectId, bytes }) => ({ projectId, name: names.get(projectId) ?? null, bytes })) };
+  const held = JSON.parse(sampled.space!) as RecordedSpace;
+  const sizeBytes = sampled.size_bytes;
+  const countedBytes = total(held.kinds);
+  const reliable = countedBytes <= sizeBytes;
+  const part = (bytes: number) => ({ bytes, share: reliable && sizeBytes > 0 ? Math.round(bytes / sizeBytes * 10_000) / 10_000 : null });
+  const kinds = new Map<StorageKind, { bytes: number; partial: boolean }>();
+  for (const { kind: named, bytes, partial } of held.kinds) {
+    // A kind this version does not name keeps its bytes, under Other.
+    const kind = storageKind.has(named) ? named : storageKind.key.other;
+    const earlier = kinds.get(kind);
+    kinds.set(kind, { bytes: bytes + (earlier?.bytes ?? 0), partial: partial || earlier?.partial === true });
+  }
+  const names = await projectNames(env.db, held.projects.map(({ projectId }) => projectId));
+  return {
+    state: 'known', estimate: true, measuredAt: held.measuredAt, sizeBytes, countedBytes, reliable, sampleRows: held.sampleRows,
+    kinds: largestFirst([...kinds].map(([kind, { bytes, partial }]) => ({ kind, ...part(bytes), partial }))),
+    projects: held.projects.map(({ projectId, bytes }) => ({ projectId, name: names.get(projectId) ?? null, ...part(bytes) })),
+    otherProjects: { count: held.otherProjects.count, ...part(held.otherProjects.bytes) },
+    withoutProject: part(held.withoutProject),
+    uncounted: reliable ? part(sizeBytes - countedBytes) : null,
+    ...retry,
+  };
 }
 
 /** The plan the administrator stated, or null while none that this server knows is stored. */
@@ -136,27 +161,31 @@ export async function readStorage(env: ServerEnv, now: number): Promise<StorageA
   const port = env.storeMaintenance;
   const limitedBy = port?.limitedBy ?? 'disk';
   const [measurements, days, plan] = await Promise.all([
-    port?.measure() ?? [], sizeDaysSince(env.db, dayOf(now - STORAGE_GROWTH_DAYS * DAY_MS)), limitedBy === 'plan' ? statedStoragePlan(env) : null,
+    port?.measure() ?? [], sizeDaysBetween(env.db, dayOf(now - STORAGE_GROWTH_DAYS * DAY_MS), dayOf(now)), limitedBy === 'plan' ? statedStoragePlan(env) : null,
   ]);
-  const last = days.at(-1);
-  const bytes = measuredValue(measurements, 'size');
-  const size = bytes === null ? unknown('size_not_reported') : known(bytes);
+  const measured = (name: MeasurementName, otherwise: StorageUnknown): StorageFigure => {
+    const value = measuredValue(measurements, name);
+    return value === null ? unknown(otherwise) : known(value);
+  };
+  const size = measured('size', 'size_not_reported');
   const reusable = measuredValue(measurements, 'reclaimable');
-  const limit = limitedBy === 'plan' ? plan === null ? unknown('plan_not_stated') : known(STORAGE_PLAN_LIMITS[plan].databaseBytes)
-    : last === undefined ? unknown('not_recorded_yet') : last.limit_bytes === null ? unknown('disk_not_readable') : known(last.limit_bytes);
-  const growth = growthOf(days);
+  const limit = limitedBy === 'disk' ? measured('size_limit', 'disk_not_readable')
+    : plan === null ? unknown('plan_not_stated') : known(STORAGE_PLAN_LIMITS[plan].databaseBytes);
+  const growth = growthOf(days, size, now);
   const dailyRows = limitedBy === 'plan' ? dailyRowsOf(plan) : null;
   return {
     asOf: now, size, ...(reusable === null ? {} : { reusable: known(reusable) }), limitedBy, plan, limit, growth,
-    limitReachedAt: reachedAt(size, limit, growth.bytesPerDay, last, now),
+    reachesLimit: reachesLimitOf(size, limit, growth.bytesPerDay, now),
     ...(dailyRows === null ? {} : { dailyRows }),
-    space: await spaceOf(env, days),
+    space: await spaceOf(env, days, now),
   };
 }
 
-/** The limit's date once it is inside the notice, with whether it has come; null while there is nothing to say. */
-export function storageNotice({ size, limit, limitReachedAt }: StorageAnswer, now: number): { sizeBytes: number; limitBytes: number; reachedAt: number; reached: boolean } | null {
-  if (size.state === 'unknown' || limit.state === 'unknown' || limitReachedAt.state === 'unknown') return null;
-  if (limitReachedAt.value > now + STORAGE_NOTICE_DAYS * DAY_MS) return null;
-  return { sizeBytes: size.value, limitBytes: limit.value, reachedAt: limitReachedAt.value, reached: size.value >= limit.value };
+export const storageSummary = ({ size, limitedBy, limit, reachesLimit }: StorageAnswer): StorageSummary => ({ size, limitedBy, limit, reachesLimit });
+
+/** The limit once it is reached or its date is inside the notice; null while there is nothing to say. */
+export function storageNotice({ size, limit, reachesLimit }: StorageSummary, now: number): StorageNotice | null {
+  if (size.state === 'unknown' || limit.state === 'unknown' || reachesLimit.state === 'unknown') return null;
+  if (reachesLimit.state === 'estimated' && reachesLimit.at > now + STORAGE_NOTICE_DAYS * DAY_MS) return null;
+  return { sizeBytes: size.value, limitBytes: limit.value, reachesAt: reachesLimit.state === 'reached' ? null : reachesLimit.at };
 }

@@ -40,11 +40,11 @@ One list of everything Myco holds a credential for: **GitHub** (whether this ser
 
 ### Storage
 
-How full this server's database is: its size now, how much it grows a day, and the date it would reach its limit at that rate. Thirty days before that date, Health's **What needs you** says so.
+How full this server's database is: its size now, how much it grows a day, and about when it would reach its limit from that size at that rate. Thirty days before that date, Health's **What needs you** says so.
 
-On a Cloudflare server the limit comes from your plan, which Cloudflare does not tell Myco: choose **Workers Free** or **Workers Paid** under **Cloudflare plan**. Until you do, the limit shows as unknown. Workers Free also limits the rows a database may read and write in a day. On your own server the limit is the room left on the disk, and no daily limit applies.
+On a Cloudflare server the limit comes from your plan, which Cloudflare does not tell Myco: choose **Workers Free** or **Workers Paid** under **Cloudflare plan**. Until you do, the limit shows as unknown. Workers Free also limits the rows a database may read and write in a day. On your own server the limit is what the disk allows with the space free on it now, and no daily limit applies.
 
-**What holds the space** is told by kind of record and by project. Those figures are estimates: once a day Myco reads at most a few hundred rows of each table and works out the rest, and the page says when it last did. A new server shows growth after a week. Nothing on this page deletes or moves anything.
+**What holds the space** is told by kind of record and by project. Those figures are estimates: once a day Myco reads up to 500 rows of each table and works out the rest, and the page says when it last did. If an estimate adds up to more than the database held, the page says it is not reliable and gives no shares. A new server shows growth after a week. Nothing on this page deletes or moves anything.
 
 ### Advanced
 

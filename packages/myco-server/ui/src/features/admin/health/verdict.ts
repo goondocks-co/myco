@@ -14,8 +14,8 @@ import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
-import type { StorageAnswer } from '@goondocks/myco-shared/storage-contract';
-import { storageSentence } from '../settings/storage-words';
+import { STORAGE_ADDRESS } from '../../../routes/nav';
+import { storageSentence, unknownWords } from '../settings/storage-words';
 import { budgetCountWords } from '../settings/MycosWork';
 import type { StatusResponse } from '../../../lib/api';
 import type { AgentPayersAnswer } from '../../../hooks/use-fleet';
@@ -103,7 +103,6 @@ export interface HealthFacts {
   checking: readonly ServerReadName[];
   work: Read<WorkNowAnswer>;
   payers: Read<AgentPayersAnswer>;
-  storage: Read<StorageAnswer>;
 }
 
 /** The line each attention kind lowers; a kind not named here stays in "What needs you" alone. */
@@ -288,10 +287,21 @@ function databaseFacts(status: StatusResponse): { facts: Fact[]; rows?: WellLine
   return { facts, ...(rows === undefined ? {} : { rows }) };
 }
 
-/** How full the database is, in the words Settings › Storage uses; a limit nobody stated is said, and lowers nothing. */
-const storageFacts = (storage: Read<StorageAnswer>): Fact[] => [
-  ...(storage.data === undefined ? [] : [fact('yes', 'Yes', storageSentence(storage.data))]), ...readFacts(storage, 'how full it is'),
-];
+/**
+ * How full the database is, from the read its item in "What needs you" comes from. A size or limit nobody knows is not
+ * known here either, with its reason; a read that failed is already among the checks that could not be read.
+ */
+function storageFacts({ attention }: HealthFacts): Fact[] {
+  const storage = attention.data?.storage ?? null;
+  if (storage === null) return [];
+  const { size, limit } = storage;
+  if (size.state === 'known' && limit.state === 'known') return [fact('yes', 'Yes', storageSentence(storage))];
+  const reasons = [size, limit].flatMap((figure) => figure.state === 'unknown' ? [figure.reason] : []);
+  return [{
+    ...fact('unknown', size.state === 'unknown' ? 'Size unknown' : 'Limit unknown', [storageSentence(storage), ...reasons.map(unknownWords)].join(' ')),
+    ...(reasons.includes('plan_not_stated') ? { links: [{ label: 'Choose the plan', to: STORAGE_ADDRESS }] } : {}),
+  }];
+}
 
 /** The five lines, in the order the page says them. */
 export function wellLines(facts: HealthFacts): WellLine[] {
@@ -305,7 +315,7 @@ export function wellLines(facts: HealthFacts): WellLine[] {
     lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...attentionFacts('learning', facts), ...stale]),
     lineOf('runners', [...runners.facts, ...attentionFacts('runners', facts), ...serverFacts('runners', facts), ...stale], runners.counts === undefined ? {} : { runners: runners.counts }),
     lineOf('budget', [...budgetFacts(status), ...stale]),
-    lineOf('database', [...database.facts, ...storageFacts(facts.storage), ...attentionFacts('database', facts), ...serverFacts('database', facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
+    lineOf('database', [...database.facts, ...storageFacts(facts), ...attentionFacts('database', facts), ...serverFacts('database', facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
   ];
 }
 

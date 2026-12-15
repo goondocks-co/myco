@@ -814,7 +814,7 @@ export function enabledCapabilities(db: RelationalStore, capabilities: readonly 
 
 /**
  * `target` is the Deployment target the writes land on. A write of an embedding leaf is judged against it and is
- * refused where none is named.
+ * refused where none is named; the hosted plan is neither set nor reset on any target but its own.
  */
 export function settingsWriter(
   db: RelationalStore,
@@ -838,6 +838,9 @@ export function settingsWriter(
     if (!DEPLOYMENT_LEAF_SET.has(leaf)) return { applied: false, refusal: { reason: 'not_deployment_tier', leaf } };
     if (!(await authorize(change))) return { applied: false, refusal: { reason: 'unauthorized', leaf } };
     if (RETIRED_LEAVES.has(leaf)) return { applied: false, refusal: { reason: 'retired', leaf } };
+    const spec = DEPLOYMENT_LEAF_SPECS[leaf]!;
+    if ('type' in spec && spec.type === 'storage-plan' && opts.target !== spec.target)
+      return { applied: false, refusal: { reason: 'invalid_value', leaf, detail: 'This server’s database is limited by its disk, not by a plan, so this is not used' } };
     return write();
   };
 
@@ -914,8 +917,6 @@ export function settingsWriter(
           if (written.applied) await rearm({ leaf });
           return written;
         }
-        if ('type' in spec && spec.type === 'storage-plan' && opts.target !== undefined && opts.target !== spec.target)
-          return { applied: false, refusal: { reason: 'invalid_value', leaf, detail: 'This server’s database is limited by its disk, not by a plan, so this is not used' } };
         const retention = leaf === 'retention.raw_days' || leaf === 'retention.transcripts';
         const { states, expected } = await observed(retention ? [leaf, leaf === 'retention.raw_days' ? 'retention.transcripts' : 'retention.raw_days'] : [leaf], expectedRevision);
         const previousRaw = states.get(leaf)?.value;

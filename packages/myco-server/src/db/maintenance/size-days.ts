@@ -6,34 +6,31 @@ export interface SizeDay {
   day: string;
   measured_at: number;
   size_bytes: number;
-  /** The size the store could grow to when measured, where the server can read it; null where it cannot. */
-  limit_bytes: number | null;
-  /** The sampled breakdown as JSON; null on every row but one. */
+  /** The sampled breakdown as JSON; null on every row but the newest one whose sample finished. */
   space: string | null;
 }
 
-const latest = read<[], { day: string }>({ name: 'maintenance.latestSizeDay',
-  sql: 'SELECT day FROM store_size_days ORDER BY day DESC LIMIT 1' });
-const recent = read<[since: string], SizeDay>({ name: 'maintenance.recentSizeDays',
-  sql: 'SELECT day, measured_at, size_bytes, limit_bytes, space FROM store_size_days WHERE day >= ?1 ORDER BY day' });
-const insert = write<[day: string, at: number, size: number, limit: number | null], { day: string }>({ name: 'maintenance.recordSizeDay',
-  sql: `INSERT INTO store_size_days (day, measured_at, size_bytes, limit_bytes) VALUES (?1, ?2, ?3, ?4)
-    ON CONFLICT (day) DO NOTHING RETURNING day` });
+const held = read<[day: string], { day: string }>({ name: 'maintenance.sizeDay', sql: 'SELECT day FROM store_size_days WHERE day = ?1' });
+const between = read<[since: string, until: string], SizeDay>({ name: 'maintenance.sizeDaysBetween',
+  sql: 'SELECT day, measured_at, size_bytes, space FROM store_size_days WHERE day >= ?1 AND day <= ?2 ORDER BY day' });
+const insert = write<[day: string, at: number, size: number], { day: string }>({ name: 'maintenance.recordSizeDay',
+  sql: 'INSERT INTO store_size_days (day, measured_at, size_bytes) VALUES (?1, ?2, ?3) ON CONFLICT (day) DO NOTHING RETURNING day' });
 const keepSpace = write<[day: string, space: string]>({ name: 'maintenance.recordSizeDaySpace',
   sql: 'UPDATE store_size_days SET space = ?2 WHERE day = ?1' });
+/** Seeks the partial index, which holds only the one earlier row that still has a breakdown. */
 const dropEarlierSpace = write<[day: string]>({ name: 'maintenance.dropEarlierSpace',
-  sql: 'UPDATE store_size_days SET space = NULL WHERE day < ?1 AND space IS NOT NULL' });
+  sql: 'UPDATE store_size_days INDEXED BY idx_store_size_days_space SET space = NULL WHERE day < ?1 AND space IS NOT NULL' });
 
-export async function latestSizeDay(db: RelationalStore): Promise<string | null> {
-  return (await first(db, latest.bind()))?.day ?? null;
+export async function sizeDayRecorded(db: RelationalStore, day: string): Promise<boolean> {
+  return (await first(db, held.bind(day))) !== null;
 }
 
-/** The recorded days from `since` on, oldest first. */
-export const sizeDaysSince = (db: RelationalStore, since: string): Promise<SizeDay[]> => rows(db, recent.bind(since));
+/** The recorded days from `since` to `until`, oldest first; a day past `until` was recorded by a clock since set back. */
+export const sizeDaysBetween = (db: RelationalStore, since: string, until: string): Promise<SizeDay[]> => rows(db, between.bind(since, until));
 
 /** Records the day's size once; false when another wake already had. */
-export async function recordSizeDay(db: RelationalStore, day: string, at: number, size: number, limit: number | null): Promise<boolean> {
-  return (await first(db, insert.bind(day, at, size, limit))) !== null;
+export async function recordSizeDay(db: RelationalStore, day: string, at: number, size: number): Promise<boolean> {
+  return (await first(db, insert.bind(day, at, size))) !== null;
 }
 
 /** Puts the breakdown on its day and takes it off the earlier one, which keeps its size. */

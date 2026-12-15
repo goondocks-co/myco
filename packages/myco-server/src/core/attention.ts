@@ -56,7 +56,8 @@ import { EXTRACTION_TASK } from './task-catalogue.js';
 import { provisionedHarnessAttention, type HarnessAttentionFact } from './harness-health.js';
 import { stuckRunBodies, type StuckRunBody } from '../db/runs/body-failures.js';
 import { failuresRetrying, repositoryFailuresRetrying } from './outcome-retry.js';
-import { readStorage, storageNotice } from './storage-report.js';
+import type { StorageAnswer, StorageNotice, StorageSummary } from '@goondocks/myco-shared/storage-contract';
+import { readStorage, storageNotice, storageSummary } from './storage-report.js';
 import { quickJobsHold } from './completion/configured-provider.js';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 
@@ -85,7 +86,7 @@ export type AttentionItem =
   | ({ kind: 'repository_preparation_failed'; tone: 'warn'; retrying: boolean } & RepositoryFailureStreak)
   | { kind: 'repository_missing'; tone: 'warn'; projectId: string; codeMap?: boolean }
   | { kind: 'backup_overdue'; tone: 'warn'; lastBackupAt: number | null; intervalHours: number }
-  | { kind: 'storage_filling'; tone: 'warn' | 'bad'; sizeBytes: number; limitBytes: number; reachedAt: number; reached: boolean }
+  | ({ kind: 'storage_filling'; tone: 'warn' | 'bad' } & StorageNotice)
   | { kind: 'outcome_failed'; tone: 'bad'; projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; retrying: boolean; interruptionMachine?: string | null; interruptionCode?: string }
   | { kind: 'runs_without_audit'; tone: 'warn'; projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string }
   | { kind: 'search_index_behind'; tone: 'warn'; pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null }
@@ -108,9 +109,11 @@ export interface AttentionAnswer {
   items: AttentionItem[];
   /** The rules whose facts could not be read, so their absence from `items` says nothing. */
   unavailable: AttentionKind[];
+  /** The database against its limit, from the one read its rule weighs; null when it could not be read, or for one Project. */
+  storage: StorageSummary | null;
 }
 
-type Rule = { kind: AttentionKind; read: (env: ServerEnv, now: number, harnessFacts: () => Promise<HarnessAttentionFact[]>, metadata: () => Promise<StatusMetadata>, repositoryFacts: () => Promise<RepositoryFailureStreak[]>) => Promise<AttentionItem[]> };
+type Rule = { kind: AttentionKind; read: (env: ServerEnv, now: number, harnessFacts: () => Promise<HarnessAttentionFact[]>, metadata: () => Promise<StatusMetadata>, repositoryFacts: () => Promise<RepositoryFailureStreak[]>, storage: Promise<StorageAnswer>) => Promise<AttentionItem[]> };
 
 /** The instant of the last backup, from the backup index and from the recovery producer's last complete attempt. */
 async function lastBackup(env: ServerEnv): Promise<number | null> {
@@ -169,9 +172,9 @@ const RULES: readonly Rule[] = [
   },
   {
     kind: 'storage_filling',
-    read: async (env, now) => {
-      const notice = storageNotice(await readStorage(env, now), now);
-      return notice === null ? [] : [{ kind: 'storage_filling', tone: notice.reached ? 'bad' : 'warn', ...notice }];
+    read: async (_env, now, _harnessFacts, _metadata, _repositoryFacts, storage) => {
+      const notice = storageNotice(await storage, now);
+      return notice === null ? [] : [{ kind: 'storage_filling', tone: notice.reachesAt === null ? 'bad' : 'warn', ...notice }];
     },
   },
   {
@@ -286,14 +289,15 @@ export async function readAttention(env: ServerEnv, now: number): Promise<Attent
   const metadata = () => pendingMetadata ??= statusMetadata(env.db);
   let pendingRepositoryFacts: Promise<RepositoryFailureStreak[]> | undefined;
   const repositoryFacts = () => pendingRepositoryFacts ??= readRepositoryAttention(env);
-  const settled = await Promise.allSettled(RULES.map((rule) => rule.read(env, now, harnessFacts, metadata, repositoryFacts)));
+  const storage = readStorage(env, now);
+  const settled = await Promise.allSettled(RULES.map((rule) => rule.read(env, now, harnessFacts, metadata, repositoryFacts, storage)));
   const items: AttentionItem[] = [];
   const unavailable: AttentionKind[] = [];
   settled.forEach((outcome, i) => {
     if (outcome.status === 'fulfilled') items.push(...outcome.value);
     else unavailable.push(RULES[i]!.kind);
   });
-  return { items, unavailable };
+  return { items, unavailable, storage: await storage.then(storageSummary, () => null) };
 }
 
 /** Repository notices follow the configured normal interval unless their reason requires back-off. */

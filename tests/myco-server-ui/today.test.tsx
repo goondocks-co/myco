@@ -113,6 +113,7 @@ const ATTENTION: AttentionAnswer = {
     { kind: 'access_key_expiring', tone: 'warn', grantId: 'eg_1', projectId: P_GONE, label: null, expiresAt: NOW + 3 * 24 * HOUR },
   ],
   unavailable: [],
+  storage: null,
 };
 
 /** A repository a member's machine is not capturing yet. */
@@ -537,6 +538,18 @@ describe('Today', () => {
     await timeline();
     await waitFor(() => expect(asked.some((url) => url.pathname === '/api/uncaptured')).toBe(true));
     expect(asked.some((url) => url.pathname === '/api/attention')).toBe(false);
+  });
+
+  it('drops what it told an administrator once the viewer no longer is one', async () => {
+    screenWidth(1280);
+    let who: unknown = ADMIN;
+    const full = { kind: 'storage_filling', tone: 'bad', sizeBytes: 500_000_000, limitBytes: 500_000_000, reachesAt: null };
+    server({ ...day({ attention: { items: [full], unavailable: [], storage: null } }), '/auth/me': () => Response.json(dashboardMe(who)) });
+    mount('/');
+    expect(await screen.findByText('The database is at its size limit')).toBeTruthy();
+    who = MEMBER;
+    await client.invalidateQueries({ queryKey: ['me'] });
+    await waitFor(() => expect(screen.queryByText('The database is at its size limit')).toBeNull());
   });
 
   it('keeps search upkeep to one quiet line, with Upkeep for an admin', async () => {

@@ -23,14 +23,15 @@ export const STORAGE_KIND_LABELS: Readonly<Record<StorageKind, string>> = {
   knowledge: 'Spores, plans and code maps',
   search: 'Search',
   work: 'Myco’s own work',
-  other: 'People, settings and upkeep',
+  other: 'Other',
 };
 
 export const STORAGE_UNKNOWN_WORDS: Readonly<Record<StorageUnknown, string>> = {
   not_recorded_yet: 'This is worked out once a day, and the first time has not run yet.',
-  size_not_reported: 'The database did not report its size.',
+  sample_unfinished: 'The last estimate did not finish.',
+  size_not_reported: 'The database did not report its size. Refresh to ask it again.',
   plan_not_stated: 'Cloudflare does not tell this server which plan it is on. Choose the plan to set the limit.',
-  disk_not_readable: 'This server could not read how much room its disk has.',
+  disk_not_readable: 'This server could not read how much room its disk has. Check the disk it is on, then refresh.',
   history_too_short: `Growth needs ${STORAGE_GROWTH_MIN_DAYS} days of recorded sizes.`,
   not_growing: 'The database is not growing.',
   years_away: 'At this rate it is more than ten years away.',

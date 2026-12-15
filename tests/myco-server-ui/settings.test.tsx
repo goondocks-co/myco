@@ -7,6 +7,7 @@
  */
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { hostedStorage } from '../helpers/storage-answer';
+import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { beforeAll, afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -412,22 +413,31 @@ describe('Settings, in seven sections', () => {
     expect(screen.queryByRole('group', { name: 'Should Myco work on its own?' })).toBeNull();
   });
 
-  it('shows how full the database is, says why a figure is unknown, and reads it again once the plan is chosen', async () => {
+  it('shows how full the database is, says why a figure is unknown, and dates what it shows when a refresh fails', async () => {
     let answer = hostedStorage(NOW);
-    server(base({ '/api/storage': () => Response.json(answer), '/api/settings/storage.plan': () => Response.json({ applied: true }) }));
+    let fail = false;
+    server(base({ '/api/storage': () => fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json(answer), '/api/settings/storage.plan': () => Response.json({ applied: true }) }));
     mount('/settings/storage');
-    const now = await screen.findByRole('region', { name: 'How full is the database?' });
-    expect(now.textContent).toContain('420 MB');
-    expect(now.textContent).toContain('3 MB a day');
-    expect(now.textContent).toContain('Limit unknown. Cloudflare does not tell this server which plan it is on.');
-    expect(screen.getByRole('group', { name: 'Space by kind of record' }).textContent).toContain('Captured eventsAbout 210 MB · 50%');
+    await screen.findByRole('region', { name: 'How full is the database?' });
+    const now = () => screen.getByRole('region', { name: 'How full is the database?' });
+    expect(now().textContent).toContain('420 MB');
+    expect(now().textContent).toContain('3 MB a day');
+    expect(now().textContent).toContain('Limit unknown. Cloudflare does not tell this server which plan it is on.');
+    expect(screen.getByRole('group', { name: 'Space by kind of record' }).textContent).toContain('Captured eventsAbout 210 MB · 50%SearchSome of its tables are not counted.At least about 105 MB · 25%');
     expect(screen.getByRole('group', { name: 'Space by project' }).textContent).toContain('Project XAbout 252 MB · 60%');
     expect(screen.getByRole('group', { name: 'Rows a day' }).textContent).toContain('Rows readLimit Unknown · used today Unknown');
-    answer = { ...answer, plan: 'free', limit: { state: 'known', value: 500_000_000 }, limitReachedAt: { state: 'known', value: NOW } };
+    fail = true;
     fireEvent.click(within(await group('Which plan is this server on?')).getByRole('combobox', { name: /^Cloudflare plan/ }));
     fireEvent.click(await screen.findByRole('option', { name: 'Workers Free' }));
-    await waitFor(() => expect(now.textContent).toContain('of 500 MB'));
-    expect(now.textContent).toContain('Reaches its limitNow');
+    // The plan is saved, but the figures beside it are the earlier ones: they are dated, with a way to read them again.
+    const kept = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-read-stale]'); if (found === null) throw new Error('not said yet'); return found; });
+    expect(kept.textContent).toContain(`from ${dateTimeWords(NOW)}`);
+    fail = false;
+    answer = { ...answer, plan: 'free', size: { state: 'known', value: 499_960_000 }, limit: { state: 'known', value: 500_000_000 }, reachesLimit: { state: 'estimated', at: NOW + 1000 } };
+    fireEvent.click(within(kept).getByRole('button'));
+    await waitFor(() => expect(now().textContent).toContain('of 500 MB; 40 KB left'));
+    expect(document.querySelector('[data-read-stale]')).toBeNull();
+    expect(now().textContent).toContain('Reaches its limitAround');
   });
 
   it('renders a control for every catalogued leaf across the sections, and names who saved a configured one, never by id', async () => {

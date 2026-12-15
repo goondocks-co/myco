@@ -232,6 +232,7 @@ describe('observed setup progress', () => {
     expect([member, (await get()).complete]).toEqual([{ scope: 'member', complete: true, completedAt: expect.any(Number) }, false]);
     runner(); output(now - 1);
     sql("INSERT INTO project_repositories(project_id,revision,url,branch,github_repository_id,github_installation_id,updated_at,updated_by) VALUES ('proj_1','r','https://github.com/o/r','main',1,1,?,'mem_machine_1')", now);
+    expect((await get()).steps).toContainEqual({ id: 'storage-plan', done: false });
     sql("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('storage.plan','\"paid\"',?,'mem_machine_1')", now);
     demote = true;
     expect([(await ask('770003')).status, stored().deployment]).toEqual([409, null]);

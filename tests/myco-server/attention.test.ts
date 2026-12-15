@@ -71,7 +71,7 @@ describe('Needs you', () => {
       const res = await worker.fetch(new Request('https://s/api/attention', { headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), env);
       return { status: res.status, body: await res.json() as Record<string, unknown> };
     };
-    expect(await get()).toEqual({ status: 200, body: { items: [], unavailable: [] } });
+    expect(await get()).toMatchObject({ status: 200, body: { items: [], unavailable: [] } });
     expect(await get(MEMBER_SUB)).toMatchObject({ status: 403, body: { error: 'not_admin' } });
   });
 
@@ -81,7 +81,7 @@ describe('Needs you', () => {
       VALUES ('proj_1','placement-tx','placement-s','m','codex',100,100,1,1,'t','primary',?)`, [NOW]);
     sqlite.run(`INSERT INTO spore_injections(project_id,id,session_id,prompt_id,prompt_hash,spore_ids,ask_protocol,asked_at,created_at,delivered_prompt_id,delivered_at)
       VALUES ('proj_1','placement-r','placement-s','missing-selection','h','[]','v1',?,?,'missing-delivery',?)`, [NOW - 100, NOW, NOW - 50]);
-    expect(await read()).toEqual({ items: [], unavailable: [] });
+    expect(await read()).toMatchObject({ items: [], unavailable: [] });
   });
 
   it('counts the search index only when text has actually waited on it, or its updates keep failing with no success after', async () => {
@@ -222,7 +222,7 @@ describe('Needs you', () => {
     publication();
     expect((await read()).items.map((i) => i.kind).sort()).toEqual(['no_worker', 'outcome_failed', 'runs_held_for_capability', 'transcripts_stopped']);
     sqlite.run(`UPDATE projects SET archived_at = ?, archived_by = 'mem_machine_1' WHERE project_id = 'proj_2'`, [NOW]);
-    expect(await read()).toEqual({ items: [], unavailable: [] });
+    expect(await read()).toMatchObject({ items: [], unavailable: [] });
   });
 
   it('names a live access key that expires within the notice, and no other', async () => {
@@ -368,7 +368,7 @@ describe('Needs you', () => {
     sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer) VALUES ('bk_1', 'backups/bk_1', ?, 1, '{}', 57, 'mem_machine_1')`, [NOW - 10 * HOUR]);
     expect(await kinds(NOW, producer('failed', NOW - HOUR))).toEqual([]);
     const unreadable = await read(NOW, { recovery: { status: async () => { throw new Error('paused'); } } });
-    expect(unreadable).toEqual({ items: [], unavailable: ['backup_overdue'] });
+    expect(unreadable).toMatchObject({ items: [], unavailable: ['backup_overdue'] });
   });
 });
 
@@ -422,9 +422,9 @@ it('serves one project independently of global overflow and protects the scoped 
   const get = async (path: string, sub?: string) => worker.fetch(new Request('https://s/api/attention' + path, {
     headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' },
   }), env);
-  expect(await (await get('?project=code_100')).json() as Record<string, unknown>).toEqual({ items: [{ kind: 'repository_missing', tone: 'warn', projectId: 'code_100' }], unavailable: [] });
+  expect(await (await get('?project=code_100')).json() as Record<string, unknown>).toEqual({ items: [{ kind: 'repository_missing', tone: 'warn', projectId: 'code_100' }], unavailable: [], storage: null });
   sqlite.run("INSERT INTO project_repositories(project_id,revision,url,branch,github_repository_id,github_installation_id,updated_at,updated_by) VALUES ('code_100','r','https://example.test/source','main',1296269,41,1,'fixture')");
-  expect(await (await get('?project=code_100')).json() as Record<string, unknown>).toEqual({ items: [], unavailable: [] });
+  expect(await (await get('?project=code_100')).json() as Record<string, unknown>).toMatchObject({ items: [], unavailable: [] });
   expect((await get('?project=absent')).status).toBe(404);
   expect((await get('?project=code_100', MEMBER_SUB)).status).toBe(403);
   sqlite.close();

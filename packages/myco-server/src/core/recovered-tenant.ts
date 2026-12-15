@@ -13,7 +13,7 @@ export function assertRecoveryTenantChoice(mode: RecoveryTenantMode = 'replaceme
 /**
  * Replacement keeps the tenant; a fork preserves history and retires every copied live authority. Either way, a
  * pending device request — a sign-in or a runner registration — no longer admits a decision, and the runner reports
- * the copy carried are dropped for runners to report again.
+ * and recorded sizes the copy carried are dropped, for its own runners to report and its own size to be recorded.
  */
 export async function prepareRecoveredTenant(db: RelationalStore, mode: RecoveryTenantMode, now: number): Promise<string> {
   const original = await deploymentIdentity(db);

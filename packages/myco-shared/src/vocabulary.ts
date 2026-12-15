@@ -80,6 +80,6 @@ export const storageKind = vocabulary('capture', 'conversations', 'files', 'know
 export type StorageKind = typeof storageKind.values[number];
 /** Why a storage figure is not known. */
 export const storageUnknown = vocabulary(
-  'not_recorded_yet', 'size_not_reported', 'plan_not_stated', 'disk_not_readable', 'history_too_short', 'not_growing', 'years_away', 'usage_not_readable',
+  'not_recorded_yet', 'sample_unfinished', 'size_not_reported', 'plan_not_stated', 'disk_not_readable', 'history_too_short', 'not_growing', 'years_away', 'usage_not_readable',
 );
 export type StorageUnknown = typeof storageUnknown.values[number];

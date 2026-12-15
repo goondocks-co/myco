@@ -1,7 +1,7 @@
 import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 /**
- * What a recovered store sheds before it serves: pending device decisions and the runner reports the copy carried and,
+ * What a recovered store sheds before it serves: pending device decisions, the runner reports and the recorded sizes the copy carried and,
  * for a fork, the Deployment identity, every live authority and every run still in flight.
  */
 import { orderedRecoveryWrites } from '../table-declarations.js';
@@ -10,7 +10,7 @@ import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY } from '../meta/write-
 
 const expireDeviceRequests = write<[now: number]>({ name: 'recovery.expireCarriedDeviceRequests', sql:
   'UPDATE device_requests SET expires_at = ?1 WHERE decision IS NULL AND expires_at > ?1' });
-const dropRunnerReports = orderedRecoveryWrites('carriedState').map(({ table }) => write<[]>({ name: `recovery.dropCarried${table.split('_').map(word => `${word[0]!.toUpperCase()}${word.slice(1)}`).join('')}`,
+const clearCarriedState = orderedRecoveryWrites('carriedState').map(({ table }) => write<[]>({ name: `recovery.dropCarried${table.split('_').map(word => `${word[0]!.toUpperCase()}${word.slice(1)}`).join('')}`,
   sql: `DELETE FROM ${table}` }));
 
 /**
@@ -22,11 +22,11 @@ const releaseSourceHolds = write<[]>({ name: 'recovery.releaseCarriedMaintenance
   `DELETE FROM schema_meta WHERE key IN ('${MAINTENANCE_CLAIM_KEY}', '${RECOVERY_EXPORT_START_KEY}')` });
 
 /**
- * A pending sign-in or runner registration no longer admits a decision, runners report again, and the source's
- * maintenance claim and export start reservation are released.
+ * A pending sign-in or runner registration no longer admits a decision, runners report again, the
+ * database's own sizes are recorded afresh, and the source's maintenance claim and export start reservation are released.
  */
 export function carriedStateStatements(now: number): Bound<never, 'write'>[] {
-  return [expireDeviceRequests.bind(now), ...dropRunnerReports.map(statement => statement.bind()), releaseSourceHolds.bind()];
+  return [expireDeviceRequests.bind(now), ...clearCarriedState.map(statement => statement.bind()), releaseSourceHolds.bind()];
 }
 
 const rotateIdentity = write<[identity: string, original: string]>({ name: 'recovery.rotateDeploymentIdentity', sql:

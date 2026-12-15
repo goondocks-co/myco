@@ -8,6 +8,6 @@ export function useStorage() {
   return useQuery({
     queryKey: ['storage'],
     queryFn: ({ signal }) => fetchJson<StorageAnswer>('/api/storage', signal),
-    ...live<StorageAnswer>('still'),
+    ...live<StorageAnswer>({ follows: ['runs', 'sessions', 'attention'] }),
   });
 }

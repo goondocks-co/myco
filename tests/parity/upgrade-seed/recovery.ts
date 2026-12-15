@@ -14,6 +14,7 @@ export function seedRecoveryEdges(copy: Database, project: string, seed: SeededD
   copy.run("INSERT OR IGNORE INTO runner_observations(runner_id,availability,reason,observed_at) VALUES (?,'ready','ready',?)", [runner, now]);
   copy.run("INSERT INTO runner_update_requests(runner_id,id,requested_at) VALUES (?,'recovery-update',?)", [runner, now]);
   copy.run("INSERT INTO runner_update_reports(runner_id,channel,current_version) VALUES (?,'stable','2.0.0')", [runner]);
+  copy.run("INSERT INTO store_size_days(day,measured_at,size_bytes) VALUES ('2026-01-01',?,1)", [now]);
   copy.run("INSERT INTO backup_publications(key,expires_at) VALUES ('backups/recovery-pending.json',?)", [expires]);
   copy.run('UPDATE deployment_ownership SET setup_completed_at=? WHERE id=1', [now]);
   copy.run("INSERT INTO object_settlement_intents(physical,kind,expires_at) VALUES ('backups/recovery-pending.json','backup',?)", [expires]);
