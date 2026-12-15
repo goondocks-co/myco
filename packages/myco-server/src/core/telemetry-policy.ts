@@ -1,10 +1,8 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+
 /** OTLP JSON admission and retention bounds, shared by both front doors. */
-export const TELEMETRY_KEY_PREFIX = 'mycootel_';
-export const TELEMETRY_KEY_BYTES = 32;
 export const TELEMETRY_KEY_ID_BYTES = 12;
-export const TELEMETRY_KEY_PATTERN = new RegExp(
-  `^${TELEMETRY_KEY_PREFIX}[A-Za-z0-9_-]{${Math.ceil((TELEMETRY_KEY_BYTES * 4) / 3)}}$`,
-);
+export const TELEMETRY_KEY_PATTERN = MYCO_TOKENS.telemetry.pattern;
 export const TELEMETRY_BATCH_BYTES = 1_500_000;
 export const TELEMETRY_RESOLUTION_PAGE = 64;
 export const TELEMETRY_INVOCATIONS_PER_PAGE = 200;

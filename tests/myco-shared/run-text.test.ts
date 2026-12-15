@@ -11,7 +11,8 @@ import { MAX_REPOSITORY_FAILURE_SUMMARY_CHARS } from '@goondocks/myco-shared/rep
  */
 import { describe, expect, it } from 'bun:test';
 import { keyLike } from '@goondocks/myco-shared/command-shape';
-import { PROVIDER_KEY_PREFIXES, redactSecrets } from '@goondocks/myco-shared/redact-secrets';
+import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
+import { redactSecrets } from '@goondocks/myco-shared/redact-secrets';
 import {
   agentProse, budgetError, classifyDiagnostic, failedCallsError, HARNESS_NO_ENDING_ERROR, harnessStoppedError, parseRunError,
   PATTERNED_DIAGNOSTIC_CODES, RUN_DIAGNOSTIC_CODES, RUN_STOP_REASONS, runErrorDiagnostic, shapeRunError, WORKER_FAILURE_CODES,
@@ -20,6 +21,7 @@ import {
 import { RUNNER_HARNESSES } from '../../packages/myco-shared/src/runner-harnesses.generated.ts';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import {
+  BASIC_PAIR, CAPTURE_EXACT, CAPTURE_KEYS, CAPTURE_VALUES, SHORT_PAYLOAD, PRIVATE_BLOCK, SETTINGS_LINE, SETTINGS_VALUE,
   AWS_KEY_ID, AWS_SECRET, BARE_JWT, BASE64_SECRET, CORPUS, FREE_TEXT, GITHUB_FINE, GITHUB_PAT, GITHUB_SHORT, GITLAB_PAT, GITLAB_SHORT, GOOGLE_KEY,
   OPENAI_KEY, OPENAI_LETTERS, PROSE, SLACK_BOT, SLACK_USER, STRIPE_LIVE, STRIPE_SHORT, UUID_KEY, type Leak,
 } from '../helpers/secret-corpus.ts';
@@ -212,11 +214,94 @@ describe('a harness diagnostic, never mislabelled', () => {
   });
 });
 
+it('agrees across plain and nested JSON after collapsing mask runs, retaining bytes and structure', () => {
+  const block = PRIVATE_BLOCK.slice(0, -6);
+  const values = [...CAPTURE_KEYS, CAPTURE_EXACT, PRIVATE_BLOCK, block];
+  const input = ['output', ...values.slice(0, -1), CAPTURE_EXACT + GITHUB_PAT, ...CAPTURE_VALUES.map(([before, value, after]) => before + value + (after ?? '')), block].join('\n');
+  const mask = (text: string) => maskCapturedSecrets(text, [CAPTURE_EXACT]);
+  const plain = mask(input);
+  const line = JSON.stringify({ output: input, next: [true, 3, null, 'keep'] }).replace('proj', 'pr\\u006fj');
+  const masked = mask(line);
+  const decoded = JSON.parse(masked);
+  expect(decoded).toEqual({ output: expect.any(String), next: [true, 3, null, 'keep'] });
+  expect(decoded.output.replace(/\*+/g, '*')).toBe(plain.replace(/\*+/g, '*'));
+  for (const secret of [...values, ...CAPTURE_VALUES.map(([, value]) => value)]) expect(plain).not.toContain(secret);
+  const opaque = '{"a":"b"}';
+  expect(maskCapturedSecrets(JSON.stringify({ opaque }), ['a":"b'])).toBe(JSON.stringify({ opaque }));
+  const nested = JSON.stringify({ line, settings: SETTINGS_LINE, quoted: JSON.stringify('line1\n' + OPENAI_KEY), cut: JSON.stringify({ block, keep: 'ok' }) });
+  const inner = JSON.parse(mask(nested));
+  expect(JSON.parse(inner.line).output.replace(/\*+/g, '*')).toBe(plain.replace(/\*+/g, '*'));
+  expect(JSON.parse(inner.settings)).toEqual({ OPENAI_API_KEY: '*'.repeat(SETTINGS_VALUE.length) });
+  expect(JSON.parse(inner.quoted)).toBe('line1\n' + '*'.repeat(OPENAI_KEY.length));
+  expect(JSON.parse(inner.cut)).toEqual({ block: block.replace(/[^\n]/g, '*'), keep: 'ok' });
+  for (const key of CAPTURE_KEYS) expect(maskCapturedSecrets(key)).toBe('*'.repeat(key.length));
+  expect(plain).toContain('postgres://');
+  expect(plain).toContain('@host.invalid/db');
+  for (const [before, after] of [[input, plain], [line, masked], [nested, mask(nested)]] as const) {
+    expect(Buffer.byteLength(after)).toBe(Buffer.byteLength(before));
+    expect(mask(after)).toBe(after);
+  }
+});
+
+it('distinguishes credentials and settings from ordinary text in plain and JSON output', () => {
+  const block = PRIVATE_BLOCK.replaceAll('\n', '\r\n');
+  const array = "['https://example.com:443','alice@example.com']";
+  const rows: [string, string?][] = [
+    ['const x = cond ? "API_KEY" : "fallback_header";'], ['Use Basic Option for this.'], ['## Basic Options\nConfigure Basic Output and Basic Overview settings.'],
+    ['Basic Operations include Basic Onboarding and Basic OpenID setup.'], ['Use Basic Ops for this.'],
+    ['Basic ' + BASIC_PAIR + '.', BASIC_PAIR], ['Basic ' + btoa('user:')], ['Basic ' + btoa('ab:\0cd')],
+    [array], ['endpoint=https://api.example.com:8443,owner=ops@example.com'], ['http://localhost:3000;mailto:dev@example.com'],
+    ['See (https://docs.example.com:8080),contact@example.com'], ["<a href='https://example.com:443'>alice@example.com</a>"],
+    ['const envName = isProd ? "API_KEY" : "DEV_FALLBACK_NAME";'], ['{ "API_KEY": "OpenAI API Key", "CLIENT_SECRET": "OAuth Client Secret" }'],
+    ['CACHE_KEY="users:v1:all"'], ['{"PRIMARY_KEY":"session_id","token":"Identifier"}'], ['SSH_PUBLIC_KEY=' + UUID_KEY],
+    [JSON.stringify({ embedKey: SETTINGS_VALUE + SETTINGS_VALUE, key: SETTINGS_VALUE, cacheKey: SETTINGS_VALUE })],
+    ['OBJECT_KEY=blobs/2026/01/' + SETTINGS_VALUE], ['ROUTING_KEY=' + SETTINGS_VALUE, SETTINGS_VALUE],
+    ['var ENV_MEMBER_TOKEN="MYCO_MEMBER_TOKEN",EOF_TOKEN="END_OF_INPUT";'],
+    ['+    "GITHUB_TOKEN": "' + SETTINGS_VALUE + '",', SETTINGS_VALUE], ['  "OPENAI_API_KEY": "' + SETTINGS_VALUE + '"', SETTINGS_VALUE],
+    ['export API_KEY=notreally123; echo done', 'notreally123'], ['foo(API_KEY=mysecret123)', 'mysecret123'],
+    ['Use a 12" pipe\n' + SETTINGS_LINE, SETTINGS_VALUE], ['GITHUB_APP_PRIVATE_KEY_B64=' + BASE64_SECRET, BASE64_SECRET],
+    ['USER_PASS="two words"', 'two words'], ['{"pwd":"two words"}'], ['{"password":"12345678"}', '12345678'],
+    ['ASIAPACIFICREGION'], ['Bearer\n' + UUID_KEY], [SHORT_PAYLOAD.toLowerCase()],
+    [AWS_KEY_ID + OPENAI_KEY, AWS_KEY_ID + OPENAI_KEY],
+    ...['apiKey', 'access_token', 'client-secret', 'refreshToken', 'STRIPE_KEY', 'APIKEY'].map((key): [string, string] =>
+      [JSON.stringify({ [key]: SETTINGS_VALUE }), SETTINGS_VALUE]),
+    ['The request carries a Bearer token in its header.'], ['Use Basic authentication for the registry.'],
+    ['GIT_AUTHOR_EMAIL=person@example.com'], ['KEYBOARD_LAYOUT=us-international'], ['MAX_TOKENS=1000000000'],
+    ['SSH_KEY_PATH=/home/fixture/.ssh/id_ed25519'], ['export const AUTH_HEADER="Authorization"'],
+    ['call hf_sandbox_exec then hf_fs_write_file'], ['region ASIA_PACIFIC_REGION1 and ASIAPACIFIC2026'],
+    ['see sk-learn-pipelines for details'], ['https://example.com:443?email=first@example.com'],
+    ['type Credentials = { password: string };\nAPI_KEY=${CONFIG_KEY}\nTOKEN=$(read_token)\nnpm_config_cache=/tmp\nKEY=short\nPASSWORD = process.env.VALUE'],
+    ['PASSWORD_MIN_LENGTH=12345678'], ['auth_token=authentication'], ['Basic ' + BASE64_SECRET],
+    [SETTINGS_LINE, SETTINGS_VALUE], ['printed: ' + SETTINGS_LINE, SETTINGS_VALUE],
+    ['SECRET_KEY_BASE=' + SETTINGS_VALUE, SETTINGS_VALUE], ['TOKEN_V2=' + SETTINGS_VALUE, SETTINGS_VALUE],
+  ];
+  expect(redactSecrets(array)).toBe(array);
+  expect(agentProse('Use Basic authentication', 200)).toBe('Use Basic [REDACTED]');
+  expect(agentProse('ran hf_sandbox_exec', 200)).toBe('ran hf_sandbox_exec');
+  expect(keyLike('hf_sandbox_exec')).toBe(false);
+  const adjacent = GITHUB_PAT + '_API_KEY=mysecret12345';
+  const maskedBlock = block.replace(/[^\r\n]/g, '*');
+  for (const [line, expected] of [
+    [adjacent, '*'.repeat(GITHUB_PAT.length) + '_API_KEY=' + '*'.repeat(13)],
+    ...['API_KEY="' + block + ' trailing"', 'https://example.com:443' + block + '@example.com'].map(text => [text, text.replace(block, maskedBlock)] as const),
+  ] as const) {
+    expect(maskCapturedSecrets(line)).toBe(expected);
+    expect(maskCapturedSecrets(expected)).toBe(expected);
+    expect(maskCapturedSecrets(JSON.stringify({ line }))).toBe(JSON.stringify({ line: expected }));
+  }
+  for (const [line, secret] of rows) {
+    const expected = secret ? line.replace(secret, '*'.repeat(secret.length)) : line;
+    expect(maskCapturedSecrets(line)).toBe(expected);
+    const masked = maskCapturedSecrets(JSON.stringify({ output: line }));
+    expect(JSON.parse(masked)).toEqual({ output: expected });
+    expect(maskCapturedSecrets(masked)).toBe(masked);
+  }
+});
+
 describe('a key known by its provider\'s prefix', () => {
   it('is key-like, and masked by redactSecrets from the same table', () => {
     for (const key of [STRIPE_SHORT, SLACK_USER, GITLAB_SHORT, GITHUB_SHORT, GITHUB_FINE, GOOGLE_KEY, OPENAI_LETTERS]) {
       expect({ key, keyLike: keyLike(key), redacted: redactSecrets(`with ${key} here`).includes(key) }).toEqual({ key, keyLike: true, redacted: false });
-      expect(PROVIDER_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))).toBe(true);
     }
     for (const word of ['task-runner', 'risk-free', 'ASIAN', 'AKIA', 'desk-top']) expect({ word, keyLike: keyLike(word) }).toEqual({ word, keyLike: false });
   });

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import type { grantRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * External Agent grants — the credential class an independently hosted agent
@@ -32,12 +33,9 @@ import {
 } from '../db/identity/grants.js';
 import { emit } from '../telemetry.js';
 
-/** The bearer's prefix: a log line names the class, and the member-token pattern never matches it. */
-const GRANT_KEY_PREFIX = 'mycoext_';
-const GRANT_KEY_BYTES = 32;
 const GRANT_ID_PREFIX = 'eg_';
 const GRANT_ID_BYTES = 12;
-export const GRANT_KEY_PATTERN = new RegExp(`^${GRANT_KEY_PREFIX}[A-Za-z0-9_-]{${Math.ceil((GRANT_KEY_BYTES * 4) / 3)}}$`);
+export const GRANT_KEY_PATTERN = MYCO_TOKENS.grant.pattern;
 /** A label a person reads: printable, bounded. */
 export const GRANT_LABEL_MAX = 80;
 export const GRANT_LABEL_PATTERN = new RegExp(`^[\\x20-\\x7E]{1,${GRANT_LABEL_MAX}}$`);
@@ -83,7 +81,7 @@ interface IssuedGrant {
  */
 type GrantRefusal = typeof grantRefusal.values[number];
 
-const freshKey = (): string => `${GRANT_KEY_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(GRANT_KEY_BYTES)))}`;
+const freshKey = (): string => MYCO_TOKENS.grant.format(toBase64Url(crypto.getRandomValues(new Uint8Array(MYCO_TOKENS.grant.bytes))));
 const freshId = (): string => `${GRANT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(GRANT_ID_BYTES)))}`;
 
 /** The `agents` row a grant writes under is named by its label, and by this fallback when it has none. */

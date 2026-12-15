@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
 import { toBase64Url } from '../base64.js';
@@ -14,8 +15,6 @@ import {
   TELEMETRY_DAY_MS,
   TELEMETRY_RETENTION_DAYS,
   TELEMETRY_KEY_LIMIT,
-  TELEMETRY_KEY_PREFIX,
-  TELEMETRY_KEY_BYTES,
   TELEMETRY_KEY_ID_BYTES,
 } from '../core/telemetry-policy.js';
 
@@ -54,7 +53,7 @@ export async function handleIssueTelemetryKey(env: ServerEnv, ctx: OwnerContext)
     body.label.trim() === ''
   )
     return badRequest('label must be 1 to 80 printable characters');
-  const key = `${TELEMETRY_KEY_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(TELEMETRY_KEY_BYTES)))}`;
+  const key = MYCO_TOKENS.telemetry.format(toBase64Url(crypto.getRandomValues(new Uint8Array(MYCO_TOKENS.telemetry.bytes))));
   const id = `tk_${toBase64Url(crypto.getRandomValues(new Uint8Array(TELEMETRY_KEY_ID_BYTES)))}`;
   if (
     !(await insertTelemetryKey(env.db, {

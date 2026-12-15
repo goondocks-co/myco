@@ -27,7 +27,7 @@
  */
 
 import { BOOLEAN_FLAG_TABLE, EXTENSION_TABLE, PATH_FLAG_TABLE, PATH_PROGRAM_TABLE, PATH_SUBCOMMAND_TABLE, PROGRAM_TABLE, FIRST_PATH_PROGRAM_TABLE, SEARCH_PROGRAM_TABLE, SEARCH_PATTERN_FLAG_TABLE, SEARCH_PATH_MODE_TABLE, SUBCOMMAND_TABLE } from './command-tables.js';
-import { PROVIDER_KEY_PREFIXES } from './redact-secrets.js';
+import { holdsSecret } from './secret-shapes.js';
 import { isSecretFlag } from './secret-labels.js';
 
 /** The programs whose first positional word is a subcommand a reader needs, each with the subcommands it is read as. */
@@ -76,8 +76,6 @@ const isDigit = (c: string): boolean => c >= '0' && c <= '9';
 const isLower = (c: string): boolean => c >= 'a' && c <= 'z';
 const isUpper = (c: string): boolean => c >= 'A' && c <= 'Z';
 
-/** A word, or a segment of one after punctuation, that opens with a provider key's prefix (`PROVIDER_KEY_PREFIXES`). */
-const PROVIDER_PREFIXED = new RegExp(`(?:^|[^A-Za-z0-9_])(?:${PROVIDER_KEY_PREFIXES.map((prefix) => prefix.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')).join('|')})[A-Za-z0-9_-]{6}`);
 /** Characters no word a person types holds: zero-width spaces and joiners, and the byte-order mark. */
 export const ZERO_WIDTH = /[\u200B\u200C\u200D\uFEFF]/g;
 
@@ -87,7 +85,7 @@ export const ZERO_WIDTH = /[\u200B\u200C\u200D\uFEFF]/g;
  * or more of its segments, a case pattern no name has (`rXUtnFEMI`, `bPxR`), or a long run carrying digits.
  */
 export function keyLike(word: string): boolean {
-  if (PROVIDER_PREFIXED.test(word) || UUID.test(word)) return true;
+  if (holdsSecret(word, 'command') || UUID.test(word)) return true;
   for (const [hex] of word.matchAll(HEX_RUN)) if (/\d/.test(hex) && /[a-f]/i.test(hex)) return true;
   if (/[a-z][A-Z][a-z][A-Z]/.test(word) || (word.match(/[a-z][A-Z]{2,}/g)?.length ?? 0) >= 2) return true;
   let interleaved = 0;

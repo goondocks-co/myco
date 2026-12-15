@@ -26,6 +26,7 @@ export { PATTERNED_DIAGNOSTIC_CODES, RUN_DIAGNOSTIC_CODES, LATE_HARNESS_ERROR_NO
 
 import { REPOSITORY_FAILURE_CODES, MAX_REPOSITORY_FAILURE_SUMMARY_CHARS, type RepositoryFailure, type RepositoryFailureCode } from './repository.js';
 import { commandShape, identifierShape, keyLike, urlShape, ZERO_WIDTH } from './command-shape.js';
+import { maskSecretShapes } from './secret-shapes.js';
 import { redactSecrets } from './redact-secrets.js';
 import { isSecretFlag, isSecretLabel, maskSecretLabels } from './secret-labels.js';
 import { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
@@ -508,6 +509,7 @@ function inlineCode(_span: string, body: string): string {
  */
 export function agentProse(value: string, max: number, options: { singleLine?: boolean } = {}): string | null {
   let text = value.replace(ZERO_WIDTH, '').replace(LINE_BREAKS, '\n').replace(/[\u0000-\u0008\u000e-\u001f\u007f]+/g, ' ');
+  text = maskSecretShapes(text, { exact: [], replacement: ELIDED, strict: true });
   text = text.replace(FENCE, ELIDED);
   text = text.replace(ACCOUNT_LINE, ELIDED);
   // Inline code is shaped before here-documents are read, so a here-document quoted inline never runs past its span.
@@ -538,8 +540,6 @@ export function parseRepositoryFailure(value: unknown, secrets: readonly string[
   if (typeof code !== 'string' || !(REPOSITORY_FAILURE_CODES as readonly string[]).includes(code)) return null;
   let summary = !['submodules','lfs','too_large','commit_mismatch'].includes(code) && typeof Reflect.get(value, 'summary') === 'string' ? String(Reflect.get(value, 'summary')) : '';
   summary = maskDiagnosticSecrets(summary, secrets).trim().split(/\r?\n/).at(-1) ?? '';
-  const installationAuth = new RegExp(btoa('x-access-token:') + '[A-Za-z0-9+/_=-]+', 'g');
-  summary = summary.replace(installationAuth, '[REDACTED]');
   summary = summary.replace(/https?:\/\/[^\s'"<>]+/g, '<url>');
   const placeholder = (path: string): string => {
     const normalized = path.replaceAll('\\', '/');
@@ -560,14 +560,12 @@ export function repositoryFailureForVersion(value: RepositoryFailure, version: 1
 
 /** Remove the caller's known credentials before prose projection or truncation. */
 function maskDiagnosticSecrets(detail: string, secrets: readonly string[]): string {
-  detail = detail.replace(ZERO_WIDTH, '');
-  for (const secret of secrets.map(value => value.replace(ZERO_WIDTH, '')).filter(value => value !== '').sort((a, b) => b.length - a.length)) {
+  const exact: string[] = [];
+  for (const secret of secrets.map(value => value.replace(ZERO_WIDTH, '')).filter(value => value !== '')) {
     const bytes = new TextEncoder().encode(secret);
-    for (const encoded of [secret, encodeURIComponent(new TextDecoder().decode(bytes)), btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))]) {
-      detail = detail.split(encoded).join('[REDACTED]');
-    }
+    exact.push(secret, encodeURIComponent(new TextDecoder().decode(bytes)), btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join('')));
   }
-  return detail;
+  return maskSecretShapes(detail.replace(ZERO_WIDTH, ''), { exact, replacement: '[REDACTED]' });
 }
 
 /** Harness-declared identifier values; unknown keys and values carry no diagnostic data. */

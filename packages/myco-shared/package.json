@@ -170,6 +170,10 @@
       "import": "./dist/redact-secrets.js",
       "types": "./dist/redact-secrets.d.ts"
     },
+    "./secret-shapes": {
+      "import": "./dist/secret-shapes.js",
+      "types": "./dist/secret-shapes.d.ts"
+    },
     "./execution-profile": {
       "import": "./dist/execution-profile.js",
       "types": "./dist/execution-profile.d.ts"

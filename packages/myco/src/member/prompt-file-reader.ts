@@ -1,3 +1,4 @@
+import { holdsSecret } from '@goondocks/myco-shared/secret-shapes';
 import { constants, readFileSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,15 +15,6 @@ const PRIVATE_COMPONENT = /^(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.azure|\.gnupg|
 const PRIVATE_NAME = /(?:secret|credential|creds|password|passwd|pgpass|token|key|id_(?:rsa|dsa|ecdsa|ed25519))/i;
 /** A path part is private under its own name and under its name without a prose extension (`id_rsa.txt`, `.netrc.md`). */
 const privatePart = (part: string): boolean => PRIVATE_COMPONENT.test(part) || PRIVATE_COMPONENT.test(part.replace(PROMPT_PROSE_EXTENSION, '')) || PRIVATE_NAME.test(part);
-/** Text that holds a key block, a provider token or a credential assignment is never an opening, whatever the file is called. */
-const SECRET_TEXT = new RegExp([
-  '-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----',
-  '\\bAKIA[0-9A-Z]{16}\\b', '\\baws_secret_access_key\\b',
-  '\\bgh[pousr]_[A-Za-z0-9]{36,}', '\\bgithub_pat_[A-Za-z0-9_]{22,}',
-  '\\bxox[abprs]-[A-Za-z0-9-]{10,}', '\\bsk-[A-Za-z0-9_-]{20,}', '\\bAIza[0-9A-Za-z_-]{35}\\b',
-  '\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.',
-  '\\b(?:password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)\\b["\']?\\s*[:=]\\s*["\']?[^\\s"\'<>{}$]{8,}',
-].join('|'), 'i');
 const samePath = (left: string, right: string): boolean => path.relative(left, right) === '';
 const inside = (root: string, file: string): boolean => {
   const relative = path.relative(root, file);
@@ -73,7 +65,7 @@ async function opening(file: string, policy: FileRoot, env: NodeJS.ProcessEnv, a
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     if (!active()) return undefined;
     const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead), { stream: bytesRead < opened.size });
-    if (/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text) || text.startsWith('%PDF-') || SECRET_TEXT.test(text)) return undefined;
+    if (/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text) || text.startsWith('%PDF-') || holdsSecret(text, 'file')) return undefined;
     return text.slice(0, PROMPT_FILE_OPENING_CHARS);
   } finally { await handle.close(); }
 }
