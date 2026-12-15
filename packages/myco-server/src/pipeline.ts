@@ -1,17 +1,18 @@
-import { isProjectId } from '@goondocks/myco-shared/member-protocol';
+import { isProjectId, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import { MACHINE_UPDATE_HEADER, machineUpdateReport, parseMachineSettingsRevision, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
+import { SPORE_IMPORT_NOT_ADMIN } from './core/import-policy.js';
 import { machineBlockFor } from './core/machine-settings.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
-import { sessions_projectExists as projectExists } from './read/catalog/sessions.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
 import { memberWriteStore, MemberWriteRefused } from './auth/member-write-store.js';
 import { credentialWriteStore } from './auth/write-authority-store.js';
-import { authorizeDeclaration, deploymentIdentity, type AuthorizationSubject } from './auth/authorization.js';
-import { authorizeHttp, httpAuthorizationDecision, type HttpPrincipal } from './auth/http-authorization.js';
+import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
+import type { Principal } from './auth/operation-input.js';
+import { admitProject } from './db/storage/projects.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
-import { parseJsonObject, badRequest } from './api/scope.js';
+import { parseJsonObject } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
 import { ContextTimings, withContextServerTiming } from './core/context-timing.js';
 import { githubInstallationReader } from './core/github-app.js';
@@ -22,11 +23,10 @@ import { TURN_END_HEADER } from './ingest/turns.js';
 import { stampRequest, automaticRequest } from './core/activity.js';
 import { isOwnedPath, matchRoute, methodsServing, UNSERVED_PATHS, type Route, type Shape } from './routes.js';
 import { activateSuccessor, authenticateServerMemberToken, releasedRunCredential, detectLineageReplay, LINEAGE_REPLAY_REVOKER, MEMBER_LINEAGE_IDLE_MS, LINEAGE_REPLAYED_CODE, MEMBER_TOKEN_PATTERN, revokedForReplay, revokeMemberLineage, type ExpiryAdmission, type MemberAuth } from './auth/tokens.js';
-import { admitRunControl, inProcessCredential, IN_PROCESS_SCOPE, CONTROL_CAPABILITIES, heldRunOfCredential, runDeadline, runtimeCaller } from './api/run-admission.js';
+import { IN_PROCESS_SCOPE, CONTROL_CAPABILITIES, heldRunOfCredential, runDeadline, runtimeCaller } from './api/run-admission.js';
 import { runWriteStore, RunWriteExpired } from './core/run-write-store.js';
 import { recordRunCall, runCallResult, RUN_CALL_RESULT_CHARS } from './db/runs/evidence.js';
 import { recordRunControlRefusal, type HeldRun } from './db/runs/lifecycle.js';
-import { dispatchRefusal, isDispatchProjectId } from './api/harness.js';
 import {
   HARNESS_MEMBER_ID,
   FEATURES_HEADER,
@@ -43,13 +43,13 @@ import { forbiddenToMember } from './auth/roles.js';
 import { authenticateGrant, GRANT_KEY_PATTERN, touchGrant } from './auth/grants.js';
 import { sha256Hex } from './hash.js';
 import { readBoundedBody, blobCapReason, EVENT_BODY_CAP_NEXT_CALL, MAX_BODY_BYTES } from './ingest/body.js';
-import { PROJECT_ARCHIVED, resolveProject } from './ingest/projects.js';
+import { PROJECT_ARCHIVED } from './ingest/projects.js';
 import { classify, emit, SchemaMismatchError, UNAVAILABLE, WriteFencedError, type Classifier } from './telemetry.js';
 import { readDeploymentFence, refuseWhenFenced } from './db/meta/write-fence.js';
 import { ownerConfig } from './auth/owner/config.js';
 import { readCookie, verifySession } from './auth/owner/cookie.js';
 import { memberByGithubId } from './auth/identity-link.js';
-import { activateRunnerSuccessor, authenticateRunner, detectRunnerReplay, readRunner, revokeRunnerLineage, RUNNER_LINEAGE_IDLE_MS, RUNNER_TOKEN_PATTERN, runnerSubject, runnerWriteStore, RunnerWriteRefused, type RunnerAuth } from './auth/runners.js';
+import { activateRunnerSuccessor, authenticateRunner, detectRunnerReplay, readRunner, revokeRunnerLineage, RUNNER_LINEAGE_IDLE_MS, RUNNER_TOKEN_PATTERN, runnerWriteStore, RunnerWriteRefused, type RunnerAuth } from './auth/runners.js';
 import type { WorkerPrincipal } from './core/worker-lease.js';
 
 /**
@@ -206,7 +206,6 @@ export const NON_ROTATING_AUTHORITY = 'a credential that does not rotate mints n
 /** What a run's credential is told when no live run names it. */
 export const NO_LIVE_RUN = 'credential holds no live run';
 /** What a run's credential is told when the Project header names a Project other than the run's. */
-export const RUN_PROJECT_MISMATCH = 'project header names a Project other than the run\'s';
 /** The routes a member's capture writes through: refused on an archived Project. Never refused for volume (#1416). */
 const captureRoute = (route: MemberRoute): boolean => route.capture !== false;
 export { isProjectId } from '@goondocks/myco-shared/member-protocol';
@@ -333,12 +332,8 @@ function machineContractHeaders(request: Request): { machineSettingsFeature?: tr
 }
 
 /** Order: route → public → source identity → credential shape → authenticate → successor activation (a successor's first authenticated use takes over its predecessor's held bytes and revokes it, once) → token limit → protocol window → route kind → machine identity (a token without one is refused every write, on every member route, in the route's shape) → project header (a request naming no Project in grammar is refused before its body is read) → body (json routes: bounded read; stream routes: content-length required and capped, body left to the handler) → project resolution (the first write on the path, so it runs after every refusal the caller cannot retry into success; a Deployment at its Project ceiling answers 503 with retry-after rather than a refusal: nothing the caller sends differs next time) → handler. The source bucket is charged only when a request ends without a member identity: that refusal answers 429 once the bucket is exhausted and 401 before. An authenticated member never charges the source bucket and is never refused by source, on matched and unmatched routes alike. After authentication, a failure of the caller's own request answers 200 with a reason and is never retried; a failure on the server's side — a limiter, a handler, or the storage behind it — answers 503 with retry-after and is retried, in the route's own refusal shape once the route is known. Every response after authentication carries the server's protocol number; responses before it do not. */
-function protocolAdmitted(route: Route, kind: 'public' | 'enrollment' | 'runner-registration'): boolean {
-  return authorizeDeclaration({ kind, deploymentId: 'protocol', transport: 'http', live: true }, route.authorization, {}, { kind: 'protocol', deploymentId: 'protocol', exists: true });
-}
-
-async function runSubject(env: ServerEnv, run: HeldRun, tokenId: string): Promise<AuthorizationSubject> {
-  return { kind: 'run', deploymentId: await deploymentIdentity(env.db), transport: 'http', live: true, projectId: run.projectId, runId: run.id, tokenId, attempt: run.resumedAt ?? run.startedAt ?? 0 };
+async function protocolAdmitted(route: Route, kind: 'public' | 'enrollment' | 'runner-registration', now: number) {
+  return (await authorizeHttp(undefined, route.authorization, { kind }, {}, now)).kind === 'authorized';
 }
 
 export function createServer(deps: ServerDeps) {
@@ -348,7 +343,7 @@ export function createServer(deps: ServerDeps) {
     if (matched === null && isOwnedPath(url.pathname, UNSERVED_PATHS)) return Response.json({ error: 'not_found' }, { status: 404 });
     const now = deps.now();
 
-    if (matched?.route.auth === 'public') return protocolAdmitted(matched.route, 'public') ? matched.route.handler(request) : unauthorized();
+    if (matched?.route.auth === 'public') return (await protocolAdmitted(matched.route, 'public', now)) ? matched.route.handler(request) : unauthorized();
 
     const source = deps.sourceOf(request);
     if (source === null) {
@@ -357,7 +352,7 @@ export function createServer(deps: ServerDeps) {
     }
     const anonymous = async () => ((await env.sourceLimit.limit({ key: source })).success ? unauthorized() : limited());
 
-    if (matched?.route.auth === 'telemetry') return matched.route.handler(env, request, now, source);
+    if (matched?.route.auth === 'telemetry') return matched.route.handler(env, request, now, source, matched.route.authorization);
 
     // The human surface sits BELOW source identity so it is metered like any other
     // credential-free traffic: an auth route makes an outbound call to GitHub, and a
@@ -370,7 +365,7 @@ export function createServer(deps: ServerDeps) {
     // cost of one conditional update each time.
     if (matched?.route.auth === 'enroll') {
       if (!(await env.sourceLimit.limit({ key: source })).success) return limited();
-      if (!protocolAdmitted(matched.route, matched.route.subject ?? 'enrollment')) return unauthorized();
+      if (!(await protocolAdmitted(matched.route, matched.route.subject ?? 'enrollment', now))) return unauthorized();
       const bodyBound = (matched.route as { maxBodyBytes?: number }).maxBodyBytes ?? MAX_BODY_BYTES;
       const bounded = await boundedRequest(request, bodyBound);
       if (bounded === null) return refuseOversized(bodyBound);
@@ -411,7 +406,7 @@ export function createServer(deps: ServerDeps) {
         return unavailable();
       }
       if (matched.route.auth === 'auth') {
-        if (!protocolAdmitted(matched.route, 'public')) return unauthorized();
+        if (!(await protocolAdmitted(matched.route, 'public', now))) return unauthorized();
         return matched.route.handler(request, { config, fetchImpl: deps.fetchImpl, now, origin: url.origin, deploymentId, githubInstallation: githubInstallationReader(env, () => now) });
       }
       const session = presented === null ? null : await verifySession(config.sessionSecret, presented, now, deploymentId);
@@ -435,41 +430,28 @@ export function createServer(deps: ServerDeps) {
         const bounded = await boundedRequest(request, bodyBound);
         if (bounded === null) return refuseOversized(bodyBound);
         const context = { request: bounded, session, config, params: matched.params, url, now, source };
-        const principal: HttpPrincipal = member === null ? { kind: 'account', deploymentId, transport: 'http', live: true } : { memberId: member.id };
-        const body = await bounded.clone().text();
-        freshDispatch = matched.route.path === '/api/harness/dispatch' && parseJsonObject(body)?.fresh === true;
-        const authorization = await httpAuthorizationDecision(env, matched.route.authorization, principal, { params: matched.params, body, rawKind: 'raw' in matched.route ? matched.route.raw?.resource : undefined });
-        if (!authorization.allowed) {
-          if (matched.route.authority === 'admin' && authorization.subject?.role === 'member') return forbiddenToMember();
-          if (matched.route.path === '/api/enrollment' && authorization.action === null) return badRequest('role must be admin or member');
-          if (authorization.resource?.kind === 'enrollment' && authorization.resource.targetRevoked === true) return Response.json({ error: 'member_revoked' }, { status: 409 });
-          if (matched.route.path === '/api/harness/dispatch') {
-            if (authorization.action === 'admin' && authorization.subject?.role === 'member') return Response.json({ error: 'fresh_needs_admin' }, { status: 403 });
-            const projectId = parseJsonObject(body)?.projectId;
-            return isDispatchProjectId(projectId)
-              ? dispatchRefusal('unknown_project')
-              : badRequest('the project is not on this server');
-          }
-          if (authorization.resource?.exists === false && (matched.route.authorization?.resource !== 'credential' || matched.route.authorization.resolver === 'machine')) return Response.json({ error: 'not_found' }, { status: 404 });
-          // Another member's uncaptured repository answers as an unknown one does, for a connect and a dismissal alike.
-          if (matched.route.path.startsWith('/api/uncaptured/')) return Response.json({ error: 'not_found' }, { status: 404 });
-          if (matched.route.authorization?.resource === 'machine-settings') return Response.json({ applied: false, reason: 'forbidden', detail: 'only the member this machine belongs to reaches its settings' }, { status: 403 });
-          if (matched.route.authorization?.resource === 'credential' && matched.route.authorization.resolver === 'machine') return Response.json({ error: 'not_found' }, { status: 404 });
-          if (matched.route.authorization?.resource === 'credential' && matched.route.authorization.action === 'edit') return Response.json({ revoked: matched.route.authorization.resolver === 'machine' ? 0 : false, revokedBy: member?.id });
-          if (authorization.action === 'owner') return Response.json({ error: authorization.resource?.ownerPending ? 'owner_pending' : 'not_owner' }, { status: authorization.resource?.ownerPending ? 409 : 403 });
-          if (matched.route.authority === 'admin') return forbiddenToMember();
-          return Response.json({ error: 'not_found' }, { status: 404 });
-        }
-        if (matched.route.authority === 'account') return await matched.route.handler(env, { ...context, member });
+        const principal: Principal = member === null ? { kind: 'account' } : { kind: 'member', memberId: member.id, githubId: session.sub };
+        const body = parseJsonObject(await bounded.clone().text()) ?? {};
+        const authorization = await authorizeHttp(env, matched.route.authorization, principal, {
+          params: matched.params, query: url.searchParams, body, rawKind: 'raw' in matched.route ? matched.route.raw?.resource : undefined,
+        }, now);
+        if (authorization.kind === 'refused') return sessionRefusal(authorization, member?.id);
+        freshDispatch = authorization.resource.kind === 'run' && authorization.action === 'admin' && body.fresh === true;
+        const { subject } = authorization;
+        const admittedMember = subject.memberId === undefined ? null : {
+          id: subject.memberId, label: subject.label ?? null, role: subject.role === 'member' ? 'member' as const : 'admin' as const,
+        };
+        if (matched.route.authority === 'account') return await matched.route.handler(env, { ...context, subject, member: admittedMember });
+        if (!admittedMember) return forbiddenToMember();
         if (!automaticRequest(bounded)) await stampRequest(env.db, now);
         // A device decision asserts live authority in its own SQL and answers a lost race as 409.
         const writeAuthority = matched.route.authority === 'admin' && authorization.action !== 'owner' ? 'admin'
           : matched.route.authority === 'member' && !matched.route.path.startsWith('/api/device/') ? 'member' : null;
         let writeRefused = false;
         const guarded = writeAuthority !== null
-          ? { ...env, db: memberWriteStore(env.db, member!.id, writeAuthority, () => { writeRefused = true; }) }
+          ? { ...env, db: memberWriteStore(env.db, admittedMember.id, writeAuthority, () => { writeRefused = true; }) }
           : env;
-        const response = await matched.route.handler(guarded, { ...context, member: member! });
+        const response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
         if (writeRefused && response.status < 400) throw new MemberWriteRefused();
         return response;
       } catch (err) {
@@ -508,8 +490,9 @@ export function createServer(deps: ServerDeps) {
           const projectId = requestedProject(request);
           const body = await readBoundedBody(request, MAX_BODY_BYTES);
           if (projectId !== null && body.ok) {
-            const admission = await admitRunControl(env, released, projectId, matched.route.path, body.text, now);
-            if (admission.held && admission.settled !== undefined && await authorizeHttp(env, matched.route.authorization, await runSubject(env, admission.run, released.tokenId), { projectId, run: admission.run, body: body.text })) return withProtocol(admission.settled);
+            const admission = await authorizeHttp(env, matched.route.authorization, { kind: 'run', tokenId: released.tokenId, released: true },
+              { projectId, path: matched.route.path, body: parseJsonObject(body.text) ?? {} }, now);
+            if (admission.kind === 'authorized' && admission.settled) return withProtocol(admission.settled);
           }
           return anonymous();
         }
@@ -583,8 +566,8 @@ export function createServer(deps: ServerDeps) {
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
       if (!body.ok) return refuseGrant(auth, route, body.reason, 'body_cap');
-      const subject: AuthorizationSubject = { kind: 'grant', deploymentId: await deploymentIdentity(env.db), transport: 'http', live: true, projectId: auth.projectId };
-      if (!await authorizeHttp(env, route.authorization, subject, { projectId: auth.projectId, body: body.text })) return unauthorized();
+      const decision = await authorizeHttp(env, route.authorization, { kind: 'grant', projectId: auth.projectId, grantId: auth.grantId }, {}, now);
+      if (decision.kind === 'refused') return unauthorized();
       await touchGrant(env.db, auth.grantId, now);
       return await route.grant(env, { projectId: auth.projectId, grantId: auth.grantId, body: body.text, now });
     } catch (err) {
@@ -669,31 +652,37 @@ export function createServer(deps: ServerDeps) {
 
     if (credentialScoped(route)) return await asCredential(request, env, auth, auth.machineId, route, now);
 
-    // Only a declared protocol handler can receive a request without a default Project.
-    const projectId = requestedProject(request);
-    if (!request.headers.has(PROJECT_HEADER) && route.bodyMode === 'json' && route.unbound !== undefined) {
+    const principal: Principal = { kind: 'member', memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId };
+    const header = request.headers.get(PROJECT_HEADER);
+    if (header === null && route.bodyMode === 'json' && route.unbound !== undefined) {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
       if (!body.ok) return refuse(auth, shapeOf(route), body.reason, 'body_cap');
-      if (!await authorizeHttp(env, route.authorization, { memberId: auth.memberId }, { body: body.text })) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+      const decision = await authorizeHttp(env, route.authorization, principal, {}, now);
+      if (decision.kind === 'refused') return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
       return route.unbound(env, { memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId, body: body.text, now });
     }
+    const projectId = route.bodyMode === 'json' && route.unbound && header && normalizeRemote(header) ? header : requestedProject(request);
     if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'no_project');
 
-    /**
-     * Member Access spans the Deployment, so a Project the server has not seen is
-     * resolved into existence rather than refused. The bound is the Deployment's, not
-     * this member's: a credential naming fresh Projects fills a table no per-member
-     * bound covers.
-     *
-     * This runs last among the checks, immediately before the handler. It is the first
-     * thing on this path that can WRITE, and every refusal above it is one the caller
-     * can never retry into success — running it earlier lets a storage fault during
-     * resolution answer a terminal refusal as a retryable 503, and spends a Project
-     * seat on a request that is never going to be admitted.
-     */
-    const resolved = async (): Promise<Response | null> => {
-      if ('createProject' in route && route.createProject === false) return null;
-      const resolution = await resolveProject(credentialWrites(env, auth).db, projectId, now, { kind: 'member', memberId: auth.memberId });
+    const admit = async (body?: string): Promise<Response | null> => {
+      const decision = await authorizeHttp(env, route.authorization, principal,
+        { projectId, params, capture: captureRoute(route), body: body && route.authorization.resource !== 'protocol' ? parseJsonObject(body) ?? {} : {} }, now);
+      if (decision.kind === 'refused') {
+        switch (decision.code) {
+          case 'no_project': return refuse(auth, shapeOf(route), decision.message, 'no_project');
+          case 'spore_import': return refuse(auth, shapeOf(route), SPORE_IMPORT_NOT_ADMIN.reason, SPORE_IMPORT_NOT_ADMIN.classifier);
+          case 'project_archived': return refuse(auth, shapeOf(route), PROJECT_ARCHIVED, 'project_archived');
+          case 'bootstrap': return refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin');
+          case 'malformed': case 'no_selector': case 'write_target': case 'lookup_miss':
+          case 'not_found': case 'ended': case 'unserved': case 'not_admin':
+          case 'fresh_needs_admin': case 'not_owner': case 'owner_pending': case 'member_revoked':
+          case 'not_claimant': case 'credential_edit': case 'no_run': case 'run_scope':
+          case 'runner_removed':
+            return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+        }
+      }
+      if (decision.scope.kind !== 'register') return null;
+      const resolution = await admitProject(credentialWrites(env, auth).db, { projectId, name: projectId, now }, { kind: 'member', memberId: auth.memberId });
       if (resolution.resolved) {
         if (captureRoute(route) && resolution.archived) return refuse(auth, shapeOf(route), PROJECT_ARCHIVED, 'project_archived');
         return null;
@@ -715,8 +704,7 @@ export function createServer(deps: ServerDeps) {
       const contentLength = Number(declared);
       if (contentLength > route.maxBodyBytes) return refuse(auth, shapeOf(route), blobCapReason(contentLength, route.maxBodyBytes), 'blob_cap');
       try {
-        if (!await authorizeHttp(env, route.authorization, { memberId: auth.memberId }, { projectId, machineId: auth.machineId, tokenId: auth.tokenId, params })) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
-        const limit = await resolved();
+        const limit = await admit();
         if (limit !== null) return limit;
         const answered = await route.handler(env, request, { projectId, machineId: auth.machineId, tokenId: auth.tokenId, now, clock: deps.now, contentLength, params });
         return await memberMachineSettings(request, env, auth, answered, route);
@@ -736,9 +724,7 @@ export function createServer(deps: ServerDeps) {
         const malformed = emptyBodyRefusal(body.text);
         if (malformed !== null) return refuse(auth, shapeOf(route), malformed.reason, malformed.classifier);
       }
-      if ('createProject' in route && route.createProject === false && !await projectExists(env.db, projectId)) return refuse(auth, shapeOf(route), 'Project is no longer on this Deployment', 'no_project');
-      if (!await authorizeHttp(env, route.authorization, { memberId: auth.memberId }, { projectId, machineId: auth.machineId, tokenId: auth.tokenId, body: body.text, params })) return route.authorization.action === 'bootstrap' ? refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin') : refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
-      const limit = await resolved();
+      const limit = await admit(body.text);
       if (limit !== null) return limit;
       // Capture carries `TOKEN_LIVE` in its own writes, and the tool surface guards at `toolContext` and `grantToolContext`.
       const answered = await route.handler(captureRoute(route) || admitsGrant(route) ? env : credentialWrites(env, auth), {
@@ -762,13 +748,14 @@ export function createServer(deps: ServerDeps) {
         const malformed = emptyBodyRefusal(body.text);
         if (malformed !== null) return refuse(auth, shapeOf(route), malformed.reason, malformed.classifier);
       }
-      const authorization = await httpAuthorizationDecision(env, route.authorization, { memberId: auth.memberId }, { machineId, tokenId: auth.tokenId, body: body.text });
-      if (!authorization.allowed) {
-        if (route.authorization.action === 'bootstrap') return refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin');
-        if (route.authorization.action === 'owner') {
-          const code = authorization.resource?.ownerPending ? 'owner_pending' : 'not_owner';
-          return Response.json({ persisted: false, code, reason: code });
-        }
+      const authorization = await authorizeHttp(env, route.authorization,
+        { kind: 'member', memberId: auth.memberId, machineId, tokenId: auth.tokenId, lapsed: route.admitsLapsed }, { body: parseJsonObject(body.text) ?? {} }, now);
+      if (authorization.kind === 'refused') {
+        const { code, message } = authorization;
+        if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
+        if (code === 'no_project') return refuse(auth, shapeOf(route), message, code);
+        if (code === 'bootstrap') return refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin');
+        if (code === 'owner_pending' || code === 'not_owner') return Response.json({ persisted: false, code, reason: code });
         return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
       }
       // The two routes that admit a lapsed credential act on it directly: a refresh is fenced by `TOKEN_LIVE`, and a self-revocation is the ending itself.
@@ -843,17 +830,16 @@ export function createServer(deps: ServerDeps) {
     const body = await readBoundedBody(request, 'maxBodyBytes' in route ? route.maxBodyBytes ?? MAX_BODY_BYTES : MAX_BODY_BYTES);
     if (!body.ok) return refuseRunner(body.reason, 'body_cap');
     const expiry = route.auth === 'runner' && route.admitsLapsed === true ? 'lapsed' : 'live';
-    const subject = await runnerSubject(env.db, auth, now, expiry);
+    const decision = await authorizeHttp(env, route.authorization,
+      { kind: 'runner', runnerId: auth.runnerId, credentialId: auth.credentialId, expiry }, { params, body: parseJsonObject(body.text) ?? {} }, now);
     const removalRefusal = async (): Promise<Response | null> => {
       const runner = await readRunner(env.db, auth.runnerId);
       return runner?.state === 'removed' ? unauthorized({ code: RUNNER_REMOVED_CODE, removedAt: runner.removedAt }) : null;
     };
-    if (!await authorizeHttp(env, route.authorization, subject, { body: body.text, params })) {
-      if (!subject.live) {
-        const removed = await removalRefusal();
-        if (removed !== null) return removed;
-      }
-      if (!subject.live && route.path.startsWith('/worker/')) return workerLivenessAnswer(route.path);
+    if (decision.kind === 'refused') {
+      if (decision.code === 'runner_removed') return unauthorized({ code: RUNNER_REMOVED_CODE, removedAt: decision.removedAt ?? null });
+      if (decision.code === 'no_project') return refuseRunner(decision.message, decision.code);
+      if (decision.code === 'ended' && route.path.startsWith('/worker/')) return workerLivenessAnswer(route.path);
       return refuseRunner(RUNNER_SCOPE_REFUSAL, 'refused');
     }
     const guarded = { ...env, db: runnerWriteStore(env.db, auth.credentialId, expiry) };
@@ -877,14 +863,14 @@ export function createServer(deps: ServerDeps) {
   async function asRun(request: Request, env: ServerEnv, auth: MemberAuth, route: RunRoute, now: number): Promise<Response> {
     const projectId = requestedProject(request);
     if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'no_project');
-    const held = await heldRunOfCredential(env, auth, now);
-    if (held === null) return refuse(auth, shapeOf(route), NO_LIVE_RUN, 'no_run');
-    if (projectId !== held.projectId) return refuse(auth, shapeOf(route), RUN_PROJECT_MISMATCH, 'project_mismatch', { runId: held.id });
+    const decision = await authorizeHttp(env, route.authorization, { kind: 'run', tokenId: auth.tokenId }, { projectId }, now);
+    if (decision.kind === 'refused') return decision.code === 'no_project'
+      ? refuse(auth, shapeOf(route), decision.message, decision.code) : refuse(auth, shapeOf(route), NO_LIVE_RUN, 'no_run');
+    if (decision.scope.kind !== 'heldRun') return refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope');
+    const held = decision.scope.run;
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
       if (!body.ok) return refuse(auth, shapeOf(route), held.task === CARD_TASK ? `${body.reason}. ${CARD_WRITE_BOUND}` : body.reason, 'body_cap');
-      const subject = await runSubject(env, held, auth.tokenId);
-      if (!await authorizeHttp(env, route.authorization, subject, { projectId, run: held, body: body.text })) return refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope');
       return await route.run(env, { projectId: held.projectId, run: held, tokenId: auth.tokenId, body: body.text, now, clock: deps.now });
     } catch (err) {
       return failed(env, auth, route, err);
@@ -908,11 +894,16 @@ export function createServer(deps: ServerDeps) {
     const context = { projectId, memberId: auth.memberId, machineId: auth.machineId,
       tokenId: auth.tokenId, expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt,
       runtime: auth.runtime, body: body.text, bodyBytes: body.bytes, now, clock: deps.now, origin: new URL(request.url).origin };
-    if (!await inProcessCredential(env, auth.tokenId)) return receipt(refuse(auth, shapeOf(route), IN_PROCESS_SCOPE, 'run_scope'));
-    const admission = await admitRunControl(env, auth, projectId, route.path, body.text, now);
-    if (!admission.held) return receipt(refuse(auth, shapeOf(route), NO_LIVE_RUN, 'no_run'));
-    if (!await authorizeHttp(env, route.authorization, await runSubject(env, admission.run, auth.tokenId), { projectId, run: admission.run, body: body.text })) return receipt(refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope'));
-    if (admission.settled !== undefined) return admission.settled;
+    const decision = await authorizeHttp(env, route.authorization, { kind: 'run', tokenId: auth.tokenId },
+      { projectId, path: route.path, body: parseJsonObject(body.text) ?? {} }, now);
+    if (decision.kind === 'refused') {
+      if (decision.code === 'no_project') return receipt(refuse(auth, shapeOf(route), decision.message, decision.code));
+      if (decision.code === 'run_scope') return receipt(refuse(auth, shapeOf(route), IN_PROCESS_SCOPE, 'run_scope'));
+      return receipt(refuse(auth, shapeOf(route), NO_LIVE_RUN, 'no_run'));
+    }
+    if (decision.settled) return decision.settled;
+    const admission = decision.scope;
+    if (admission.kind !== 'heldRun') return receipt(refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope'));
     const principal = { ...context, runDeadline: runDeadline(admission.run) };
     const guarded = CONTROL_CAPABILITIES[route.path]?.writeGuard === 'batch'
       ? { ...env, db: runWriteStore(env.db, projectId, admission.run.id, runtimeCaller(principal)) } : env;

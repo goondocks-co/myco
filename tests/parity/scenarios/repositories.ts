@@ -24,8 +24,8 @@ export const repositories: ParityScenario = {
     for (const [task, projectId, error, message] of [
       ['canopy-map', target.projectId, 'repository_missing', 'Connect the project repository in Settings before running a code task.'],
       ['no-such-task', target.projectId, 'unknown_task', 'this server cannot run that task'],
-      ['canopy-map', 'proj_absent_refusal', 'unknown_project', 'the project is not on this server'],
     ]) expect(await dispatch(task!, projectId!)).toEqual({ status: 400, body: { error, message } });
+    expect(await dispatch('canopy-map', 'proj_absent_refusal')).toEqual({ status: 404, body: { error: 'not_found' } });
     const needed = async () => {
       const response = await fetch(target.url + '/api/attention', { headers: target.ownerHeaders() });
       expect(response.status).toBe(200);

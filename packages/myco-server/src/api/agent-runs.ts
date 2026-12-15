@@ -16,7 +16,7 @@ import { RunBodyUnavailable, RunNotFound, listReportsWithBodies, runInstructionB
 import { getRunCalls, getRunDetail, getRunSteps, listRuns } from '../read/runs.js';
 import { runReads } from '../db/runs/reads.js';
 import { badRequest, instantParam, notFound, ok, resolveProjectScope } from './scope.js';
-import { RUN_CANCEL_POLICY, authorizeHttp } from '../auth/http-authorization.js';
+import { dashboardPolicies, authorizeHttp } from '../auth/http-authorization.js';
 import type { RunDetail } from '../read/runs.js';
 import { paging } from './sessions.js';
 import { MAX_SESSION_ID_CHARS } from '../core/spore-input-contract.js';
@@ -113,7 +113,7 @@ export async function handleProjectRun(env: ServerEnv, ctx: OwnerContext): Promi
   if (calls instanceof Response) return calls;
   const detail = await getRunDetail(env.db, scope, runId, ctx.now, ctx.member.id, { ...calls, includeSignIn: isAdmin(ctx.member.role) });
   if (detail === null) return notFound();
-  const canCancel = await authorizeHttp(env, RUN_CANCEL_POLICY, { memberId: ctx.member.id }, { params: { projectId: scope.projectId, runId } });
+  const canCancel = (await authorizeHttp(env, dashboardPolicies.runsCancel, { kind: 'member', memberId: ctx.member.id }, { params: { projectId: scope.projectId, runId } }, ctx.now)).kind === 'authorized';
   const waits = await fleetWaits(env, detail.run.status === runStatus.key.queued ? [detail.run.task] : [], ctx.now, isAdmin(ctx.member.role));
   const answer: DashboardRunDetail = { ...detail, run: { ...detail.run, ...(detail.run.status === runStatus.key.queued ? { fleetWait: waits.get(detail.run.task) } : {}), canCancel,
     cancelReason: canCancel ? null : 'Only the member who requested this run or an administrator can cancel it.' } };

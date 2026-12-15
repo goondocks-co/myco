@@ -1,4 +1,4 @@
-import { PROJECT_ID_PATTERN } from '@goondocks/myco-shared/member-protocol';
+import { namedWorkerRun } from '../auth/operation-input.js';
 import { finishedRun } from '@goondocks/myco-shared/vocabulary';
 import { parseHarnessSignInFailure } from '@goondocks/myco-shared/runner-fleet';
 import { parseHarnessStop } from '@goondocks/myco-shared/run-text';
@@ -37,7 +37,6 @@ import { parseStepPage, WorkerStepsError } from '@goondocks/myco-shared/worker-s
 import { MYCO_TOOL_OPS } from '../mcp/run-surface.js';
 import { storeStepPage } from '../db/runs/steps.js';
 
-const RUN_ID_SHAPE = /^[A-Za-z0-9._-]{1,128}$/;
 const HARNESS_ID_SHAPE = /^[a-z0-9-]{1,64}$/;
 
 /** The asked body, or null when it is not a JSON object. */
@@ -73,12 +72,6 @@ function offeredProfile(value: unknown): ProfileCapability | undefined {
   if (!(model === 'flag' || model === 'config' || model === 'none') || !Array.isArray(efforts)
     || efforts.length > 16 || !efforts.every((effort) => typeof effort === 'string' && effort.length <= 64)) return undefined;
   return { model, efforts };
-}
-
-function named(value: Record<string, unknown>): { projectId: string; runId: string } | null {
-  const projectId = typeof value.projectId === 'string' && PROJECT_ID_PATTERN.test(value.projectId) ? value.projectId : null;
-  const runId = typeof value.runId === 'string' && RUN_ID_SHAPE.test(value.runId) ? value.runId : null;
-  return projectId === null || runId === null ? null : { projectId, runId };
 }
 
 /** Record a claim's contact under the runner that made it. */
@@ -118,7 +111,7 @@ export async function handleWorkerClaim(env: ServerEnv, ctx: DeploymentContext):
 export async function handleWorkerLease(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
   const asked = body(ctx);
   if (asked === null) return unreadable();
-  const run = named(asked);
+  const run = namedWorkerRun(asked);
   if (run === null) return ok({ persisted: true, held: false, reason: 'lease names a projectId and a runId' });
   // A worker names the attempt it drives, so a renewal left over from an
   // earlier attempt of the same run never renews the attempt that replaced it.
@@ -139,7 +132,7 @@ export async function handleWorkerLease(env: ServerEnv, ctx: DeploymentContext):
 export async function handleWorkerEnd(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
   const asked = body(ctx);
   if (asked === null) return unreadable();
-  const run = named(asked);
+  const run = namedWorkerRun(asked);
   if (run === null) return ok({ persisted: true, ended: false, reason: 'end names a projectId and a runId' });
   const status = finishedRun(asked.status) ? asked.status : null;
   if (status === null) return ok({ persisted: true, ended: false, reason: `end names a status of ${finishedRun.values.join(' or ')}` });
@@ -161,7 +154,7 @@ export async function handleWorkerEnd(env: ServerEnv, ctx: DeploymentContext): P
 export async function handleWorkerRepository(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
   const asked = body(ctx);
   if (asked === null) return unreadable();
-  const run = named(asked);
+  const run = namedWorkerRun(asked);
   if (run === null) return ok({ persisted: false, code: 'parse', reason: 'repository names a projectId and a runId' });
   try {
     const { attemptId } = parseWorkerAccounting({ attemptId: asked.attemptId });
@@ -201,7 +194,7 @@ export async function handleWorkerModels(env: ServerEnv, ctx: DeploymentContext)
 export async function handleWorkerSteps(env: ServerEnv, ctx: DeploymentContext): Promise<Response> {
   const asked = body(ctx);
   if (asked === null) return unreadable();
-  const run = named(asked);
+  const run = namedWorkerRun(asked);
   if (run === null) return ok({ persisted: false, code: 'parse', reason: 'a step page names a projectId and a runId' });
   const { projectId: _project, runId: _run, ...rest } = asked;
   try {

@@ -1,0 +1,80 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import { rawMemberResourceSql } from '../raw/resources.js';
+import { read } from '../index.js';
+import { projectRemoteName } from '../storage/project-remote-name.js';
+
+export interface VisibilitySubject {
+  memberId?: string;
+  role?: 'owner' | 'admin' | 'member';
+  projectId?: string;
+  boundProjectId?: string | null;
+}
+
+export type Relation = Readonly<{ kind: 'unrestricted' } | { kind: 'mine'; memberId: string; restriction?: string | null }
+  | { kind: 'bound'; projectId: string }>;
+
+export function relationFor(subject: VisibilitySubject): Relation {
+  if (subject.projectId) return Object.freeze({ kind: 'bound', projectId: subject.projectId });
+  if (subject.role !== 'member' && !subject.boundProjectId) return Object.freeze({ kind: 'unrestricted' });
+  return Object.freeze({ kind: 'mine', memberId: subject.memberId!, restriction: subject.boundProjectId });
+}
+
+/** The caller and Project expressions belong to the enclosing statement. */
+export function visibleProjectSql(project: string, member: string, credential: string, grant: string, run: string, runId: string): string {
+  return `CASE
+    WHEN ${grant} IS NOT NULL THEN EXISTS (SELECT 1 FROM external_grants g WHERE g.id=${grant} AND g.project_id=${project})
+    WHEN ${run} IS NOT NULL THEN EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id=${project} AND r.id=${runId}
+      AND r.dispatched_by=${run} AND r.status='${runStatus.key.running}')
+    ELSE EXISTS (SELECT 1 FROM members m WHERE m.id=${member} AND m.revoked_at IS NULL)
+      AND (${credential} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c WHERE c.id=${credential} AND c.member_id=${member}
+        AND c.binding_ended_at IS NULL AND (c.bound_project_id IS NULL OR c.bound_project_id=${project}))) END`;
+}
+
+export interface ProjectSelection {
+  ids: readonly string[];
+  remote?: string | null;
+  runId?: string;
+  blob?: string;
+  cancel?: string;
+  directive?: { machine: string; root: string };
+  uncaptured?: { machine: string; root: string };
+}
+
+export interface ProjectEvidence {
+  projectId: string;
+  archivedAt: number | null;
+  startRevision: number | null;
+  uploader: number | null;
+  runId: string | null;
+  specification: string | null;
+}
+
+const direct = '(SELECT project_id FROM projects WHERE project_id=k.value)';
+const address = '(SELECT project_id FROM project_remotes WHERE remote=?2)';
+const assigned = `(SELECT j.value FROM machine_settings s, json_each(CASE WHEN json_valid(s.value) THEN s.value END) j
+  WHERE s.machine_id=?9 AND s.leaf='capture.connect_roots' AND j.key=?10 AND j.type='text' AND j.value<>'')`;
+const holder = `(SELECT r.project_id FROM uncaptured_roots u JOIN project_remotes r ON r.remote=u.remote
+  WHERE u.machine_id=?11 AND u.root_key=?12 AND u.member_id=?3)`;
+
+const selected = read<[ids: string, remote: string | null, member: string | null, token: string | null, grant: string | null,
+  run: string | null, blob: string | null, cancel: string | null, machine: string | null, root: string | null,
+  ownerMachine: string | null, ownerRoot: string | null, runId: string | null], ProjectEvidence>({
+  name: 'authz.selected',
+  sql: `WITH keys AS (SELECT DISTINCT value FROM json_each(?1)),
+    targets AS (SELECT CASE WHEN ?2 IS NULL THEN k.value ELSE COALESCE(${direct},${address}) END AS id FROM keys k
+      UNION SELECT ${assigned} WHERE ?9 IS NOT NULL UNION SELECT ${holder} WHERE ?11 IS NOT NULL)
+    SELECT visible.project_id AS projectId,visible.archived_at AS archivedAt,pm.start_revision AS startRevision,
+      CASE WHEN ?7 IS NOT NULL THEN ${rawMemberResourceSql('visible.project_id', 'blob', '?7', '?3')} END AS uploader,
+      a.id AS runId,a.dispatch_spec AS specification
+    FROM targets t CROSS JOIN projects visible ON visible.project_id=t.id
+    LEFT JOIN project_memberships pm ON pm.member_id=?3 AND pm.project_id=visible.project_id
+    LEFT JOIN agent_runs a ON ?8 IS NOT NULL AND a.project_id=visible.project_id AND a.id=?8
+    WHERE ${visibleProjectSql('visible.project_id', '?3', '?4', '?5', '?6', '?13')}`,
+});
+
+export function selectedProjects(selection: ProjectSelection, member?: string, token?: string, grant?: string, run?: string) {
+  const { ids, remote, blob, cancel, directive, uncaptured } = selection;
+  return selected.bind(JSON.stringify(ids.length ? ids : [null]), remote ? projectRemoteName(remote) : null,
+    member ?? null, token ?? null, grant ?? null, run ?? null, blob ?? null, cancel ?? null,
+    directive?.machine ?? null, directive?.root ?? null, uncaptured?.machine ?? null, uncaptured?.root ?? null, selection.runId ?? null);
+}

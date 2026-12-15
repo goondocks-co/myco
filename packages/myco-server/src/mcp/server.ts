@@ -21,14 +21,9 @@ import { SERVER_INSTRUCTIONS, FIRST_MODERN_REVISION, servedMcpVersions } from '@
  * the member-side CLI classifies (`packages/myco/src/mcp/client-call.ts`
  * `classifyMcpError`); a storage fault is the pipeline's retryable answer.
  *
- * A grant and a run are judged before validation: a (tool, op) off the
- * principal's allowlist, or a `project` naming any Project but the
- * principal's own, is refused exactly as a tool that does not exist — a
- * probing caller cannot tell "not on this surface" from "not a tool", and the
- * refusal names nothing about any Project. A write that names no Project at
- * all is refused here too, for every principal whose credential is not already
- * bound to one. This is the one chokepoint: no handler judges a principal's
- * surface, or its tenancy, for itself.
+ * Grant and run allowlists filter names and operations before validation.
+ * A Project outside an offered operation's binding receives the same tool
+ * refusal as an absent Project. A member write requires an explicit target.
  *
  * The low-level `Server` is used deliberately: the SDK's `McpServer` answers a
  * thrown error as an `isError` result of bare text, which drops the code and the
@@ -37,26 +32,21 @@ import { SERVER_INSTRUCTIONS, FIRST_MODERN_REVISION, servedMcpVersions } from '@
 import { ProtocolError, Server, SUPPORTED_PROTOCOL_VERSIONS, type Tool } from '@modelcontextprotocol/server';
 import { acceptedActions } from '../core/run-postconditions.js';
 import { RunWriteExpired } from '../core/run-write-store.js';
-import { isServedTool, isWriteOp, NO_OP, PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.js';
+import { isServedTool, NO_OP, PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.js';
 import { emit } from '../telemetry.js';
-import { projectForRemote } from '../core/remotes.js';
-import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
-import { boundProject, namedProject, principalFields, recordRunToolCall, refusalOf, type ToolContext, type ProtocolContext } from './context.js';
-import { resolveTenancyArgument } from '../api/scope.js';
+import { principalFields, recordRunToolCall, refusalOf, type ToolContext, type ProtocolContext } from './context.js';
 import { TOOL_DEFINITIONS, definitionOf, type ToolDefinition } from './definitions.js';
 import { externalDefinitions, isExternalCall } from './external.js';
-import { entryFor, opOf, TOOL_REGISTRY, type RegistryEntry } from './registry.js';
-import { taskWorkEnabled } from '../core/settings.js';
-import { ALWAYS_ALLOWED, isRunCall, runDefinitions, RUN_TOOL_REGISTRY } from './run-surface.js';
+import { entryFor, opOf, type RegistryEntry } from './registry.js';
+import { isRunCall, runDefinitions, RUN_TOOL_REGISTRY } from './run-surface.js';
 import { REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
 import { RUN_ANSWER_BYTES } from '../core/read-window.js';
 import { answerBytes } from '../core/material-pages.js';
 import { normalizeInput, ToolError, unknownTool, validateInput, type ToolInput } from './validate.js';
 import { SessionMaterialPendingError } from '../db/sessions/material.js';
-import { authorizeDeclaration, type AuthorizationResource } from '../auth/authorization.js';
 import { GrantEndedError } from '../auth/write-authority-store.js';
 import { TokenRevokedError } from '../telemetry.js';
-import { authorizeTool, readToolAuthorization } from '../auth/mcp-authorization.js';
+import { authorizeTool, toolProjection } from '../auth/mcp-authorization.js';
 
 const SERVER_NAME = 'myco';
 
@@ -152,33 +142,6 @@ function answerHeldWhole(result: unknown): unknown {
 const toolError = (err: ToolError): ProtocolError => new ProtocolError(TOOL_ERROR_CODE, err.message, { code: err.code });
 
 /**
- * The refusal for a write that names no Project.
- *
- * A member credential reaches every Project of the Deployment and a read falls
- * back to the request's own Project, so an unnamed write would land wherever
- * the transport happened to point. It is the caller's own argument fault and
- * the message says how to fix it, which is what separates it from the
- * `unknown_tool` a caller gets for a surface it may not see.
- */
-const missingProject = (tool: string): ToolError =>
-  new ToolError('invalid_input', `Missing required argument '${PROJECT_PIVOT}' for tool ${tool}: a write names the project id or the repository's git remote`);
-
-/**
- * Whether a bound principal's tenancy argument names its own Project by the
- * repository's git remote rather than by the id.
- *
- * `SERVER_INSTRUCTIONS` tells every caller a remote is acceptable, so a run or a
- * grant naming its own Project by remote is admitted rather than answered as a
- * tool that does not exist. One primary-key lookup, and only for a bound
- * principal that named something other than its own id.
- */
-async function namesBoundProject(ctx: Pick<ToolContext, 'env'>, named: unknown, bound: string): Promise<boolean> {
-  if (typeof named !== 'string') return false;
-  const remote = normalizeRemote(named);
-  return remote !== null && (await projectForRemote(ctx.env.db, remote)) === bound;
-}
-
-/**
  * What one principal may see and call, decided once.
  *
  * The principal is read here and nowhere else on this path: `tools/list`, the
@@ -188,14 +151,11 @@ async function namesBoundProject(ctx: Pick<ToolContext, 'env'>, named: unknown, 
  * not a tool and a tool off this surface are the same refusal.
  */
 interface Surface {
-  principalKind: ToolContext['principal']['kind'];
-  memberId: string | null;
   instructions: string;
   definitions: readonly ToolDefinition[];
   definitionOf(name: string): ToolDefinition | undefined;
   opOf(name: string, input: ToolInput): string;
   allows(name: string, op: string): boolean;
-  admits?(ctx: ProtocolContext): Promise<(name: string, op: string) => boolean>;
   entryFor(name: string, op: string): RegistryEntry | undefined;
   /** What the caller receives for a tool's result. */
   answer(result: unknown): unknown;
@@ -208,7 +168,6 @@ function surfaceFor(ctx: Pick<ToolContext, 'principal'>): Surface {
   const p = ctx.principal;
   if (p.kind === 'grant') {
     return {
-      principalKind: 'grant', memberId: null,
       instructions: GRANT_INSTRUCTIONS,
       definitions: externalDefinitions(),
       definitionOf: servedOnly,
@@ -221,22 +180,16 @@ function surfaceFor(ctx: Pick<ToolContext, 'principal'>): Surface {
   if (p.kind === 'run') {
     const definitions = runDefinitions(p.allow,p.task);
     return {
-      principalKind: 'run', memberId: null,
       instructions: runInstructionsFor(acceptedActions(p.task)),
       definitions,
       definitionOf: (name) => definitions.find(definition => definition.name === name),
       opOf: (name, input) => runOpOf(name, input),
       allows: (name, op) => isRunCall(p.allow, name as AnyTool, op),
-      admits: async (scope) => {
-        const enabled = scope.projectId !== null && await taskWorkEnabled(scope.env.db, scope.projectId, p.task, { dryRun: p.dryRun });
-        return (name, op) => enabled || (name === ALWAYS_ALLOWED.tool && op === ALWAYS_ALLOWED.op);
-      },
       entryFor: runEntryFor,
       answer: p.task !== null && REQUIRED_REPOSITORY_TASKS.includes(p.task) ? (result) => result : answerHeldWhole,
     };
   }
   return {
-    principalKind: 'member', memberId: p.memberId,
     instructions: SERVER_INSTRUCTIONS,
     definitions: TOOL_DEFINITIONS,
     definitionOf: servedOnly,
@@ -276,31 +229,12 @@ function filterDefinitions(surface: Surface, allowed: (name: string, op: string)
 /** Tool discovery applies the dispatch declarations to the current stored identity. */
 export async function authorizedDefinitionsFor(ctx: ProtocolContext): Promise<readonly ToolDefinition[]> {
   const surface = surfaceFor(ctx);
-  const { subject, resourceFor } = await readToolAuthorization(ctx);
-  if (!subject.live) throw unknownTool('tools/list');
-  const admits = await surface.admits?.(ctx);
-  const decisions = new Map<string, boolean>();
-  const resources = new Map<string, AuthorizationResource>();
-  for (const definition of surface.definitions) {
-    const ops = definition.inputSchema.properties.op?.enum?.filter((value): value is string => typeof value === 'string') ?? [NO_OP];
-    for (const op of ops) {
-      const declaration = surface.entryFor(definition.name, op)?.authorization;
-      if (declaration === undefined || !surface.allows(definition.name, op)
-        || (admits !== undefined && !admits(definition.name, op))) continue;
-      const key = `${declaration.resolver}:${declaration.resource}`;
-      let resource = resources.get(key);
-      if (resource === undefined) {
-        resource = ctx.projectId === null
-          ? { kind: declaration.resource, deploymentId: subject.deploymentId, exists: true }
-          : resourceFor(declaration);
-        resources.set(key, resource);
-      }
-      const actions = typeof declaration.action === 'string' ? [declaration.action] : declaration.action.actions;
-      const permitted = actions.some((action) => authorizeDeclaration(subject, { ...declaration, action }, {}, resource));
-      decisions.set(`${definition.name}:${op}`, permitted);
-    }
-  }
-  return filterDefinitions(surface, (name, op) => decisions.get(`${name}:${op}`) === true);
+  const projection = await toolProjection(ctx);
+  return filterDefinitions(surface, (name, op) => {
+    if (!surface.allows(name, op)) return false;
+    const declaration = surface.entryFor(name, op)?.authorization;
+    return !!declaration && projection(declaration, { name: name as AnyTool, op });
+  });
 }
 
 const MEMBER_WRITE_ENDED = 'Nothing was saved: the credential behind this call is no longer live (rotated, revoked or expired), or its member was removed. Repeat this call; if it is refused again, run `myco member join` with a new invitation and repeat it.';
@@ -316,41 +250,28 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   const definition = surface.definitionOf(name);
   if (definition === undefined) throw unknownTool(name);
   const input = normalizeInput(args);
-  const bound = boundProject(ctx);
-  const named = input[PROJECT_PIVOT];
-  if (bound !== null && named !== undefined && named !== bound && !(await namesBoundProject(ctx, named, bound))) throw unknownTool(name);
   const op = surface.opOf(name, input);
   if (!surface.allows(name, op)) throw unknownTool(name);
   validateInput(definition, input);
-  if (isWriteOp(name as AnyTool, op) && bound === null && namedProject(input) === undefined) throw missingProject(name);
   const entry = surface.entryFor(name, op);
   if (entry === undefined) throw new ToolError('invalid_input', `Unknown op '${op}' for tool ${name}`);
-  if (entry.authorization === undefined || entry.authorization.transport !== 'mcp' || !entry.authorization.subjects.includes(surface.principalKind)) throw unknownTool(name);
-  if ('notServed' in entry) {
-    throw new ToolError('not_served', entry.notServed === 'never'
-      ? `${name} op '${op}' is not offered by a Deployment`
-      : `${name} op '${op}' is not yet served by this Deployment (${entry.notServed})`);
+  const decision = await authorizeTool(ctx, entry.authorization, input, name as AnyTool, op,
+    'notServed' in entry ? entry.notServed : undefined);
+  if ('notServed' in entry) throw unknownTool(name);
+  const projectId = decision.resource.projectId;
+  if ('projectless' in entry) {
+    if (decision.scope.kind !== 'set') throw unknownTool(name);
+    admitted?.({ tool: name as AnyTool, op });
+    return { tool: name as AnyTool, op, result: await entry.handler(input, ctx) };
   }
-  let scoped: ToolContext;
-  const project = namedProject(input);
-  if (ctx.projectId === null || (surface.memberId !== null && project !== undefined)) {
-    if (project === undefined) throw new ToolError('invalid_input', `Missing required argument '${PROJECT_PIVOT}' for tool ${name}: this connection has no default project`);
-    if (surface.memberId === null) throw unknownTool(name);
-    const scope = await resolveTenancyArgument(ctx.env.db, { id: surface.memberId }, project);
-    if (scope === null) {
-      if (ctx.projectId === null) throw new ToolError('invalid_input', 'Project not found');
-      return { tool: name as AnyTool, op, result: { ok: false, error: 'Project not found', ...(name === 'myco_agent' ? { op } : {}) } };
-    }
-    scoped = { ...ctx, projectId: scope.projectId };
-  } else scoped = ctx;
-  const admits = await surface.admits?.(scoped);
-  if (admits !== undefined && !admits(name, op)) throw unknownTool(name);
-  if (!(await authorizeTool(scoped, entry.authorization, input))) throw unknownTool(name);
+  if (projectId === undefined) throw unknownTool(name);
+  const scoped: ToolContext = { ...ctx, projectId };
   admitted?.({ tool: name as AnyTool, op });
   try {
     const fields = entry.textFields;
-    const admittedInput = fields === undefined ? input : await maskWrite(scoped.env, input, fields);
-    const result = externalFilter(scoped.principal.kind, input)
+    const scopedInput = Object.hasOwn(input, PROJECT_PIVOT) ? { ...input, [PROJECT_PIVOT]: projectId } : input;
+    const admittedInput = fields === undefined ? scopedInput : await maskWrite(scoped.env, scopedInput, fields);
+    const result = externalFilter(scoped.principal.kind, scopedInput)
       ? { ok: false, error: 'identity filters are not available' }
       : projectExternal(scoped.principal.kind, await entry.handler(admittedInput, scoped));
     return { tool: name as AnyTool, op, result };

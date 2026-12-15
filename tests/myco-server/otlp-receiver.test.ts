@@ -3,6 +3,7 @@ import { applySchemaSteps } from './helpers/migrate.js';
 import { seedCredential, sqliteD1 } from './helpers/d1.js';
 import { LAST_TELEMETRY } from '@myco-server-worker/db/schema-vNEXT-telemetry.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { PROJECT_MEMBERSHIP_STEP } from '@myco-server-worker/db/schema-steps-project-membership.js';
 import { TELEMETRY_EXACT_STEPS } from '@myco-server-worker/db/schema-steps-telemetry-exact.js';
 import { recordProjectRemote } from '@myco-server-worker/core/remotes.js';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
@@ -286,8 +287,8 @@ describe('OpenTelemetry receiver', () => {
   });
   it('upgrades stored inferred facts away while retaining exact reports', async () => {
     const sqlite = schemaSqlite({ through: LAST_TELEMETRY });
-    // The older schema is served by this build only to store what it then held, so it carries this build's stamp
-    // (the write fence refuses any other) until the steps below upgrade it from its own.
+    // Current key issuance requires member authority evidence alongside the pre-upgrade telemetry tables.
+    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP]);
     sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
     seedCredential(sqlite, { id: 'mt_upgrade_owner', expiresAt: NOW + TELEMETRY_RETENTION_MS });
     sqlite.query("UPDATE members SET github_id=? WHERE id=?").run('583231', 'mem_machine_1');

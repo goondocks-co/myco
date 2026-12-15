@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
+import { RETIREMENT_SCHEMA_STEPS } from '@myco-server-worker/db/schema-v117.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { RAW_BACKFILL_BATCH, RAW_BACKFILL_BUDGET, rawBackfill } from '@myco-server-worker/core/raw-backfill.js';
 import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
@@ -8,6 +9,7 @@ import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteD1 } from './helpers/d1.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { BACKFILL_PROJECTS, historicalBackfillSql, HISTORICAL_BLOBS, HISTORICAL_EVENTS, HISTORICAL_PLANS, HISTORICAL_TRANSCRIPTS } from './helpers/raw-backfill-fixture.js';
+import { applySchemaSteps } from './helpers/migrate.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 import { changingAtStatement, observing } from './helpers/store-faults.js';
 
@@ -22,15 +24,21 @@ function historical(): Database {
   return sqlite;
 }
 
+async function currentReader(sqlite: Database): Promise<RawResourceReader> {
+  const db = sqliteD1(sqlite);
+  await applySchemaSteps(db, SCHEMA_STEPS.filter((step) => step.version < RETIREMENT_SCHEMA_STEPS[0]!.version));
+  // Relational content retirement requires published documents for sessions with retained transcripts.
+  sqlite.run("UPDATE session_documents SET state='live',generation=1 WHERE state='convert'");
+  await applySchemaSteps(db);
+  return new RawResourceReader({ db, blobs: memoryBlobStore() }, { projectId: BACKFILL_PROJECTS[0] }, { kind: 'member', memberId: 'member_backfill' });
+}
+
 const count = (sqlite: Database, table: string): number => (sqlite.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
-const fingerprint = async (sqlite: Database, table: string): Promise<string> => {
-  const rows = sqlite.query(`SELECT * FROM ${table} ORDER BY rowid`).all().map((row) => {
-    if (table !== 'events') return row;
-    const { raw_revision: _revision,payload_format: _format,content_revision: _contentRevision, ...original } = row as Record<string, unknown>;
-    return original;
-  });
-  return sha256Hex(JSON.stringify(rows));
-};
+async function sourceSnapshot(sqlite: Database, table: string) {
+  const columns = sqlite.query(`SELECT * FROM ${table}`).columnNames.join(',');
+  const fingerprint = (db: Database) => sha256Hex(JSON.stringify(db.query(`SELECT ${columns} FROM ${table} ORDER BY rowid`).all()));
+  return { fingerprint, hash: await fingerprint(sqlite) };
+}
 
 /** Records the largest result each store call answers, so a pass can be held to one page of rows per statement. */
 function sourcePageGate(sqlite: Database, pages: number[]): RelationalStore {
@@ -134,32 +142,27 @@ describe('bounded raw provenance backfill correction gates', () => {
   it('adds schema without copying the historical event log or granting pending raw references', async () => {
     const sqlite = historical();
     try {
-      const before = await fingerprint(sqlite, 'events');
+      const events = await sourceSnapshot(sqlite, 'events');
       for (const statement of SCHEMA_STEPS.find((step) => step.version === 71)!.statements) sqlite.exec(statement);
       expect(count(sqlite, 'raw_resources')).toBe(0);
       expect(count(sqlite, 'processed_resources')).toBe(0);
       expect(count(sqlite, 'events')).toBe(HISTORICAL_EVENTS + HISTORICAL_PLANS);
       const current = sqlite.query(`SELECT complete FROM raw_provenance_backfill WHERE id = 1`).get();
       expect(current).toEqual({ complete: 0 });
-      for(const step of SCHEMA_STEPS.filter(step=>step.version>71&&step.version<117)) for(const statement of step.statements) sqlite.exec(statement);
-      const reader = new RawResourceReader({ db: sqliteD1(sqlite), blobs: memoryBlobStore() }, { projectId: BACKFILL_PROJECTS[0] }, { kind: 'member', memberId: 'member_backfill' });
+      const reader = await currentReader(sqlite);
       expect(await reader.allows({ kind: 'blob', id: '0'.repeat(64) }, 'read')).toBe(false);
       expect(await reader.allows({ kind: 'transcript', id: 'retained' }, 'read')).toBe(false);
       expect(await reader.event('raw-event-00000')).toBeNull();
-      const after = sqlite.query(`SELECT * FROM events ORDER BY rowid`).all().map((row) => {
-        const { raw_revision: _revision,payload_format: _format,content_revision: _contentRevision, ...original } = row as Record<string, unknown>;
-        return original;
-      });
-      expect(await sha256Hex(JSON.stringify(after))).toBe(before);
+      expect(await events.fingerprint(sqlite)).toBe(events.hash);
     } finally { sqlite.close(); }
   });
 
   it('bounds every pass, persists its checkpoint across a restart, retains pruned ownership and preserves source bytes', async () => {
     let sqlite = historical();
     try {
+      const originals = await Promise.all(['blobs', 'events', 'transcripts', 'transcript_segments', 'plans'].map((table) => sourceSnapshot(sqlite, table)));
       for (const statement of SCHEMA_STEPS.find((step) => step.version === 71)!.statements) sqlite.exec(statement);
       expect(count(sqlite, 'raw_resources')).toBe(0);
-      const originals = await Promise.all(['blobs', 'events', 'transcripts', 'transcript_segments', 'plans'].map(async (table) => ({ table, hash: await fingerprint(sqlite, table) })));
       const { RAW_BACKFILL_BATCH, rawBackfill } = await import('@myco-server-worker/core/raw-backfill.js');
       expect(RAW_BACKFILL_BATCH).toBe(500);
       const pages: number[] = [];
@@ -196,10 +199,9 @@ describe('bounded raw provenance backfill correction gates', () => {
         { kind: 'attachment', n: HISTORICAL_BLOBS }, { kind: 'plan', n: HISTORICAL_PLANS },
       ]);
       expect(sqlite.query(`SELECT COUNT(*) AS n FROM raw_resources WHERE kind = 'event'`).get()).toEqual({ n: 0 });
-      for (const original of originals) expect(await fingerprint(sqlite, original.table)).toBe(original.hash);
+      for (const original of originals) expect(await original.fingerprint(sqlite)).toBe(original.hash);
       expect(await rawBackfill(sqliteD1(sqlite), NOW + MAX_PASSES)).toEqual({ changed: 0, more: false });
-      for(const step of SCHEMA_STEPS.filter(step=>step.version>71&&step.version<117)) for(const statement of step.statements) sqlite.exec(statement);
-      const reader = new RawResourceReader({ db: sqliteD1(sqlite), blobs: memoryBlobStore() }, { projectId: BACKFILL_PROJECTS[0] }, { kind: 'member', memberId: 'member_backfill' });
+      const reader = await currentReader(sqlite);
       expect(await reader.allows({ kind: 'transcript', id: 'retained' }, 'read')).toBe(true);
       for (const id of ['mixed', 'unknown', 'conflicting']) expect(await reader.allows({ kind: 'transcript', id }, 'read')).toBe(false);
       expect(await reader.event('raw-event-00000')).toBe(JSON.stringify({ message: 'preserved 0' }));

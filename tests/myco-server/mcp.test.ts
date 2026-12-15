@@ -40,7 +40,7 @@ import { validateInput } from '@myco-server-worker/mcp/validate.js';
 import { DEFAULT_SESSION_INSTRUCTIONS } from '@myco-server-worker/core/session-instructions.js';
 import { NO_BODY_FOR_GRANT, NO_STATUS_MESSAGE, skillBodyLocation } from '@myco-server-worker/mcp/tools/skills.js';
 import { INSTRUCTIONS_TEMPLATE_LEAF, settingsWriter } from '@myco-server-worker/core/settings.js';
-import { FIRST_MODERN_REVISION, SERVED_PROTOCOL_VERSIONS, SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS_MAX_BYTES } from '@myco-server-worker/mcp/server.js';
+import { callTool, FIRST_MODERN_REVISION, SERVED_PROTOCOL_VERSIONS, SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS_MAX_BYTES } from '@myco-server-worker/mcp/server.js';
 import { issueExternalGrant, revokeExternalGrant, rotateExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { MAX_BODY_BYTES } from '@myco-server-worker/ingest/body.js';
 import { EXTERNAL_TOOLS, externalDefinitions, isExternalCall } from '@myco-server-worker/mcp/external.js';
@@ -52,12 +52,13 @@ import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
 import type { ServedTool } from '@myco-server-worker/core/tool-catalogue.js';
 import { NO_OP, TOOL_REGISTRY, opOf } from '@myco-server-worker/mcp/registry.js';
 import { runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
-import { NO_LIVE_RUN, RUN_PROJECT_MISMATCH, RUN_SCOPE } from '@myco-server-worker/pipeline.js';
+import { NO_LIVE_RUN, RUN_SCOPE } from '@myco-server-worker/pipeline.js';
 import { blobPost, envelope, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatementCall } from './helpers/store-faults.js';
 
 /** The Project every fixture request names in its header, and the one a write falls back to here. */
 const FIXTURE_PROJECT = 'proj_1';
+const MISSING = { ok: false, code: 'invalid_input', error: 'Project not found' };
 
 const rpc = (method: string, params?: any, id: number = 1) => {
   if (params?.name === 'myco_spores' && ['save', 'consolidate'].includes(params.arguments?.op)) {
@@ -136,6 +137,23 @@ describe('POST /mcp', () => {
     const initialized = await worker.fetch(post(t1.token, rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'global-test', version: '1' } }), { [PROJECT_HEADER]: '' }), env);
     expect((await initialized.json() as any).result.serverInfo.name).toBe('myco');
     expect(sqlite.query('SELECT COUNT(*) AS count FROM projects').get()).toEqual(before);
+  });
+
+  it('resolves each call independently and never registers a stale connection default', async () => {
+    const { env, t1 } = await setup();
+    const body = '[' + [
+      rpc('tools/call', { name: 'myco_spores', arguments: { op: 'list' } }, 1),
+      rpc('tools/call', { name: 'myco_spores', arguments: { op: 'list', project: FIXTURE_PROJECT } }, 2),
+      rpc('tools/call', { name: 'myco_cortex', arguments: { op: 'projects_activity' } }, 3),
+      rpc('tools/list', {}, 4),
+    ].join(',') + ']';
+    const response = await worker.fetch(post(t1.token, body, { [PROJECT_HEADER]: 'proj_stale' }), env);
+    const replies = await response.json() as Array<{ id: number; result: any }>;
+    const answer = (id: number) => replies.find(r => r.id === id)!.result;
+    expect(answer(1).structuredContent.result).toEqual(MISSING);
+    expect(answer(2).structuredContent.result.total).toBe(0);
+    expect(answer(3).structuredContent.result.projects.map((p: { id: string }) => p.id)).not.toContain('proj_stale');
+    expect(answer(4).tools.length).toBeGreaterThan(0);
   });
 
   it('requires an explicit existing project for projectless calls', async () => {
@@ -364,7 +382,7 @@ describe('POST /mcp', () => {
 
   it('pivots myco_agent by Project like every other tool, and refuses an argument the tool does not declare before any handler runs', async () => {
     const { call, t1 } = await setup();
-    expect((await call(t1.token, 'myco_agent', { project: 'proj_unknown' })).result).toEqual({ ok: false, op: 'runs', error: 'Project not found' });
+    expect((await call(t1.token, 'myco_agent', { project: 'proj_unknown' })).result).toEqual(MISSING);
     expect((await call(t1.token, 'myco_agent', {})).result).toEqual({ ok: true, op: 'runs', data: { runs: [], cursor: null } });
     const refused = await call(t1.token, 'myco_plans', { limit: 5, purge: true });
     expect({ code: refused.result?.code, names: String(refused.result?.error).includes("'purge'") }).toEqual({ code: 'invalid_input', names: true });
@@ -527,8 +545,8 @@ describe('POST /mcp', () => {
     const { call, sqlite, t1 } = await setup();
     const before = (sqlite.query(`SELECT COUNT(*) c FROM projects`).get() as any).c;
     expect((await call(t1.token, 'myco_plans', { project: 'proj_2' })).result).toEqual(NO_PLANS);
-    expect((await call(t1.token, 'myco_plans', { project: 'proj_unknown' })).result).toEqual({ ok: false, error: 'Project not found' });
-    expect((await call(t1.token, 'myco_sessions', { project: 'proj_unknown' })).result).toEqual({ ok: false, error: 'Project not found' });
+    expect((await call(t1.token, 'myco_plans', { project: 'proj_unknown' })).result).toEqual(MISSING);
+    expect((await call(t1.token, 'myco_sessions', { project: 'proj_unknown' })).result).toEqual(MISSING);
     expect((sqlite.query(`SELECT COUNT(*) c FROM projects`).get() as any).c).toBe(before);
   });
 
@@ -648,17 +666,15 @@ describe('POST /mcp over an External Agent grant', () => {
     }
   });
 
-  it('accepts a tenancy argument naming its own Project, refuses any other value as a tool that does not exist without looking the Project up, and reads its own Project whatever the header names', async () => {
-    const { grant, callAs, memberCall, executed } = await grantSetup();
+  it('binds the grant to its Project regardless of header and gives one answer to missing and foreign names', async () => {
+    const { grant, callAs, memberCall } = await grantSetup();
     await memberCall('myco_spores', { op: 'save', type: 'gotcha', content: 'in proj_1', project: 'proj_1' });
     const plain = await callAs(grant.key, 'myco_spores', { op: 'list' });
     const own = await callAs(grant.key, 'myco_spores', { op: 'list', project: 'proj_1' });
     expect(own.body).toEqual(plain.body);
-    const from = executed.length;
     const foreign = await callAs(grant.key, 'myco_spores', { op: 'list', project: 'proj_2' });
     const absent = await callAs(grant.key, 'myco_spores', { op: 'list', project: 'proj_nowhere' });
-    expect({ foreign: foreign.error, absent: absent.error }).toEqual({ foreign: { code: -32000, message: 'Unknown tool: myco_spores', data: { code: 'unknown_tool' } }, absent: foreign.error });
-    expect(executed.slice(from).filter((sql) => /\bprojects\b/i.test(sql))).toEqual([]);
+    expect([foreign.result, absent.result]).toEqual([MISSING, MISSING]);
     const misnamed = await callAs(grant.key, 'myco_spores', { op: 'list' }, { [PROJECT_HEADER]: 'proj_2' });
     expect(misnamed.result.total).toBe(1);
     expect((await memberCall('myco_spores', { op: 'list' }, { [PROJECT_HEADER]: 'proj_2' })).result.total).toBe(0);
@@ -799,15 +815,6 @@ async function runSetup(options: Parameters<typeof sqliteEnv>[0] = {}) {
   return { ...e, harness, member, dispatch, call, list, writes, serve };
 }
 
-/**
- * A Project addressed by the repository's git remote, on every principal.
- *
- * The remote is the only name an agent can read off a checkout. `SERVER_INSTRUCTIONS`
- * tells every caller it is acceptable, so a member, a run and a grant must all
- * be able to use it. A run or a grant naming its OWN Project by remote is the
- * case that answers `unknown_tool` without the chokepoint's lookup, which reads
- * as a tool that does not exist rather than as a Project it may not see.
- */
 describe('POST /mcp addressed by git remote', () => {
   const REMOTE = 'git@github.com:Goondocks/Myco.git';
   const SSH_ON_443 = 'ssh://git@ssh.github.com:443/goondocks/myco.git';
@@ -822,11 +829,24 @@ describe('POST /mcp addressed by git remote', () => {
     expect(bind.status).toBe(200);
     expect(sqlite.query(`SELECT remote, project_id AS p FROM project_remotes`).all()).toEqual([{ remote: NAME, p: 'proj_1' }]);
 
+    expect((await call(t1.token, 'myco_sessions', {}, { [PROJECT_HEADER]: SSH_ON_443 })).result).toEqual({ sessions: [], cursor: null });
     for (const project of [REMOTE, SSH_ON_443])
       expect((await call(t1.token, 'myco_sessions', { project })).result).toEqual({ sessions: [], cursor: null });
     // A remote no Project has claimed is absent, never someone else's Project.
     expect((await call(t1.token, 'myco_sessions', { project: 'git@github.com:someone/else.git' })).result)
-      .toEqual({ ok: false, error: 'Project not found' });
+      .toEqual(MISSING);
+  });
+
+  it('keeps the admitted Project when a remote moves before the tool reads', async () => {
+    const { serverEnv, sqlite, call, t1, now } = await setup();
+    sqlite.query('INSERT INTO project_remotes (remote,project_id,first_seen_at) VALUES (?,?,?)').run(NAME, 'proj_1', now);
+    const saved = await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'admitted observation' });
+    const principal = { kind: 'member' as const, memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId };
+    const read = await callTool({ env: serverEnv, principal, now, projectId: 'proj_2' }, 'myco_spores',
+      { op: 'get', id: saved.result.id, project: REMOTE }, () => {
+        sqlite.query('UPDATE project_remotes SET project_id=? WHERE remote=?').run('proj_2', NAME);
+      });
+    expect(read.result).toMatchObject({ content: 'admitted observation' });
   });
 
   it('serves a session block for a checkout whose origin is a path, and binds nothing', async () => {
@@ -860,7 +880,7 @@ describe('POST /mcp addressed by git remote', () => {
     sqlite.query(`INSERT INTO project_remotes (remote, project_id, first_seen_at) VALUES ('github.com/goondocks/other', 'proj_other', 0)`).run();
 
     expect((await callAs(grant.key, 'myco_spores', { op: 'list', project: SSH_ON_443 })).error).toBeUndefined();
-    expect((await callAs(grant.key, 'myco_spores', { op: 'list', project: 'git@github.com:goondocks/other.git' })).error.data.code).toBe('unknown_tool');
+    expect((await callAs(grant.key, 'myco_spores', { op: 'list', project: 'git@github.com:goondocks/other.git' })).result).toEqual(MISSING);
   });
 
   it('admits a run naming its own Project by remote', async () => {
@@ -919,13 +939,13 @@ describe('POST /mcp over a run credential', () => {
     expect(writes(from)).toEqual([]);
   });
 
-  it('is bound to the run\'s Project: a header naming another is refused before any handler, a tenancy argument naming another is a tool that does not exist, and its own is admitted', async () => {
+  it('is bound to the run\'s Project: a header naming another is refused before any handler, a foreign tenancy argument answers missing, and its own is admitted', async () => {
     const { harness, dispatch, call, list } = await runSetup();
     await dispatch(harness, 'run_1', SWEEP);
     const foreign = await list(harness.token, { [PROJECT_HEADER]: 'proj_2' });
-    expect({ status: foreign.status, code: foreign.body.error.data.code, message: foreign.body.error.message }).toEqual({ status: 400, code: 'project_mismatch', message: RUN_PROJECT_MISMATCH });
-    expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_2' })).error.data.code).toBe('unknown_tool');
-    expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_nowhere' })).error.data.code).toBe('unknown_tool');
+    expect({ status: foreign.status, code: foreign.body.error.data.code, message: foreign.body.error.message }).toEqual({ status: 400, code: 'no_project', message: 'Project not found' });
+    expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_2' })).result).toEqual(MISSING);
+    expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_nowhere' })).result).toEqual(MISSING);
     expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_1' })).result).toMatchObject({ total: 0 });
   });
 
@@ -986,7 +1006,7 @@ describe('POST /mcp over a run credential', () => {
         op: 'consolidate', source_spore_ids: [{ id: combined.new_spore_id, revision: 0 }], consolidated_content: 'Unserved', observation_type: 'wisdom', session_id: sessionId,
       })).result, 'session_id not served to this run', { tool: 'myco_run_learning', op: 'material', page: 1 });
     }
-    expect((await call(harness.token, 'myco_spores', { ...args, project: 'proj_2' })).error.data.code).toBe('unknown_tool');
+    expect((await call(harness.token, 'myco_spores', { ...args, project: 'proj_2' })).result).toEqual(MISSING);
     sqlite.run(`INSERT INTO session_tombstones(project_id,session_id,reason,created_at,created_by) VALUES ('proj_1','sess_1','deleted',1,'mem_machine_1')`);
     expectRunRefusal((await call(harness.token, 'myco_spores', args)).result, 'session_id not served to this run', { tool: 'myco_run_learning', op: 'material', page: 1 });
   });

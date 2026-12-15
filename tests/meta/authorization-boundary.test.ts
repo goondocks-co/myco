@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript-v6';
-import { ACTIONS, RESOURCE_ACTIONS, RESOURCE_KINDS, RESOURCE_RESOLVERS, SUBJECT_KINDS, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
-import { ROUTES, RETIRED_ROUTES } from '@myco-server-worker/routes.js';
-import { NO_OP, TOOL_REGISTRY, type RegistryEntry } from '@myco-server-worker/mcp/registry.js';
+import { ACTIONS, supportsAction, RESOURCE_KINDS, RESOURCE_RESOLVERS, SUBJECT_KINDS, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
+import { ROUTES, RETIRED_ROUTES, type CheckedRoute, type Route } from '@myco-server-worker/routes.js';
+import { NO_OP, TOOL_REGISTRY, toolPolicy, type RegistryEntry } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
 import { TOOL_DEFINITIONS, type ToolDefinition } from '@myco-server-worker/mcp/definitions.js';
 import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
@@ -162,7 +162,7 @@ function validDeclaration(where: string, declaration: AuthorizationDeclaration |
   expect(actions.length).toBeGreaterThan(0);
   expect(new Set(actions).size).toBe(actions.length);
   for (const action of actions) {
-    expect({ where, action, known: ACTIONS.includes(action), valid: RESOURCE_ACTIONS[declaration.resource].includes(action) })
+    expect({ where, action, known: ACTIONS.includes(action), valid: supportsAction(declaration.resource, action) })
       .toEqual({ where, action, known: true, valid: true });
   }
   if (typeof declaration.action !== 'string') expect(typeof declaration.action.resolve).toBe('function');
@@ -170,6 +170,19 @@ function validDeclaration(where: string, declaration: AuthorizationDeclaration |
 
 describe('authorization registry and bypass boundary', () => {
   it('declares every live and retired HTTP route exactly once on the dispatch tables', () => {
+    if (false) {
+      const { source, ...withoutSource } = ROUTES[0]!.authorization;
+      // @ts-expect-error Each operation requires an explicit source.
+      withoutSource satisfies AuthorizationDeclaration;
+      const wrongPath = { path: '/api/projects/{projectId}', authorization: { ...withoutSource, source: { kind: 'server' } } } as const;
+      // @ts-expect-error A Project path requires the path source.
+      wrongPath satisfies CheckedRoute<typeof wrongPath>;
+      const write = toolPolicy({ kind: 'argumentThenHeader' }, 'spore', 'edit');
+      // @ts-expect-error Tool declarations cannot authorize HTTP routes.
+      write satisfies Route['authorization'];
+      // @ts-expect-error Writes declare the fields that require masking.
+      ({ authorization: write, handler: async () => ({}) }) satisfies RegistryEntry;
+    }
     const names = [...ROUTES, ...RETIRED_ROUTES].map((route) => `${route.method} ${route.path}`);
     expect(new Set(names).size).toBe(names.length);
     for (const route of ROUTES) validDeclaration(`${route.method} ${route.path}`, route.authorization, 'http');

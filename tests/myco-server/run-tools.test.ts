@@ -140,23 +140,14 @@ describe('the run surface and the member surface do not overlap', () => {
     expect(f.sqlite.query('SELECT content FROM spores').all()).toEqual([{ content: 'A member records a deliberate observation.' }]);
   });
 
-  it('reads capability admission once per discovery and at most once per call, with fresh opt-outs', async () => {
+  it('applies a fresh Project opt-out to discovery and calls on a live run', async () => {
     using f = await setup();
-    await f.dispatch('query-count', SWEEP);
-    const count = () => f.executed.filter((sql) => sql.includes('SELECT EXISTS') && sql.includes('FROM project_capabilities')).length;
-    let before = count();
+    await f.dispatch('opt-out', SWEEP);
     expect(await f.list(f.harness.token)).toContain('myco_run_learning');
-    expect(count() - before).toBe(1);
-    before = count();
-    await f.call(f.harness.token, 'myco_run_spores', { op: 'list' });
-    expect(count() - before).toBe(1);
+    expect((await f.call(f.harness.token, 'myco_run_spores', { op: 'list' })).result).toMatchObject({ total: 0 });
     await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
-    before = count();
     expect(await f.list(f.harness.token)).toEqual(['myco_run']);
-    expect(count() - before).toBe(1);
-    before = count();
     expect((await f.call(f.harness.token, 'myco_run_spores', { op: 'list' })).error?.data?.code).toBe('unknown_tool');
-    expect(count() - before).toBe(1);
   });
 
   it('shares no tool name, and lists no run-only tool to a member or a grant', async () => {

@@ -1,11 +1,9 @@
 import { AUTH_SETUP_CODES } from '@goondocks/myco-shared/member-protocol';
-import { isDeploymentOwner } from '../db/identity/ownership.js';
 import type { ServerEnv } from '../core/adapters.js';
-import type { SessionContext } from '../context.js';
+import type { Admitted, SessionContext } from '../context.js';
 import { accountMembership, hasLinkedAdmin, IDENTITY_LINK_KEY_PATTERN, previewIdentityLinkAuthority, spendIdentityLinkAuthority, type IdentityLinkRefusal } from '../auth/identity-link.js';
 import { badRequest, ok, readJsonObject } from './scope.js';
 import { tryNameMemberFromLogin } from '../auth/members-admin.js';
-import { deploymentIdentity, memberSubject } from '../auth/authorization.js';
 import { dashboardPermissions } from '../auth/dashboard-permissions.js';
 
 /**
@@ -13,17 +11,14 @@ import { dashboardPermissions } from '../auth/dashboard-permissions.js';
  * from "a member". A linked member with no name yet takes the account's GitHub login as its name here, the first read
  * a sign-in makes.
  */
-export async function handleMe(env: ServerEnv, ctx: SessionContext): Promise<Response> {
+export async function handleMe(env: ServerEnv, ctx: Admitted<SessionContext>): Promise<Response> {
   let member = ctx.member;
   if (member !== null) {
     const named = await tryNameMemberFromLogin(env.db, member.id, ctx.session.sub, ctx.session.login, env.platform.classifyError);
     if (named !== null) member = { ...member, label: named };
   }
-  const subject = member === null
-    ? { kind: 'account' as const, deploymentId: await deploymentIdentity(env.db), transport: 'http' as const, live: true }
-    : await memberSubject(env.db, member.id, 'http');
   const membership = await accountMembership(env.db, ctx.session.sub);
-  return ok({ sub: ctx.session.sub, login: ctx.session.login, member, membership, owner: member !== null && await isDeploymentOwner(env.db, member.id), permissions: dashboardPermissions(subject) });
+  return ok({ sub: ctx.session.sub, login: ctx.session.login, member, membership, owner: ctx.subject.role === 'owner', permissions: dashboardPermissions(ctx.subject) });
 }
 
 const STATUS: Record<IdentityLinkRefusal, number> = { denied: 400, identity_taken: 409, member_linked: 409, member_revoked: 403, link_requires_admin: 403 };

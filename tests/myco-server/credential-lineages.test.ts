@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { memberSubject } from '@myco-server-worker/auth/authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { listMembers, revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { activateSuccessor, revokeMemberLineage } from '@myco-server-worker/auth/tokens.js';
@@ -73,9 +74,9 @@ const build = async (db: RelationalStore) => {
 };
 
 const countOf = async (db: RelationalStore, memberId: string, at = NOW) => (await listMembers(db, at)).rows.find(row => row.id === memberId)!;
-const memberTool = (db: RelationalStore, tokenId: string, memberId: string): ToolContext => ({
+const memberTool = (db: RelationalStore, tokenId: string, memberId: string, machineId = 'machine_1'): ToolContext => ({
   env: { db } as unknown as ServerEnv, projectId: 'proj_1', now: NOW,
-  principal: { kind: 'member', memberId, machineId: 'machine_1', tokenId },
+  principal: { kind: 'member', memberId, machineId, tokenId },
 });
 const LIST = TOOL_REGISTRY.myco_spores.ops.list.authorization;
 
@@ -166,14 +167,14 @@ describe('credential lineage heads', () => {
       const building = await countOf(db, ADA);
       expect(building.liveCredentials).toBeNull();
       expect(building.runtimeFreshness).toEqual({ state: 'building', asOf: NOW });
-      expect(await authorizeTool(memberTool(db, live.tokenId, ADA), LIST, { op: 'list' } as never)).toBe(true);
-      expect(await authorizeTool(memberTool(db, ended.tokenId, LIN), LIST, { op: 'list' } as never)).toBe(false);
+      await expect(authorizeTool(memberTool(db, live.tokenId, ADA), LIST, { op: 'list' }, 'myco_spores', 'list')).resolves.toMatchObject({ kind: 'authorized' });
+      await expect(authorizeTool(memberTool(db, ended.tokenId, LIN, 'machine_2'), LIST, { op: 'list' }, 'myco_spores', 'list')).rejects.toMatchObject({ code: 'unknown_tool' });
 
       const during = await issueMemberToken(db, { memberId: ADA, machineId: 'machine_3' }, NOW + 1);
       await build(db);
       await expectHeadsExact(db, 'after catch-up');
       expect((await countOf(db, ADA, NOW + 2)).liveCredentials).toBe(2);
-      expect(await authorizeTool(memberTool(db, during.tokenId, ADA), LIST, { op: 'list' } as never)).toBe(true);
+      await expect(authorizeTool(memberTool(db, during.tokenId, ADA, 'machine_3'), LIST, { op: 'list' }, 'myco_spores', 'list')).resolves.toMatchObject({ kind: 'authorized' });
     });
   }, 120_000);
 
@@ -187,12 +188,13 @@ describe('credential lineage heads', () => {
       const current = await issueMemberToken(db, { memberId: ADA, machineId: 'machine_1' }, NOW);
       await build(db);
       const meter = measuredStore(d1!);
+      const subject = await memberSubject(db, ADA, 'http');
       const env = { db: meter.db } as unknown as ServerEnv;
       const measured = async (work: () => Promise<unknown>) => { meter.reset(); await work(); return meter.reads(); };
       return {
-        tool: await measured(() => authorizeTool(memberTool(meter.db, current.tokenId, ADA), LIST, { op: 'list' } as never)),
+        tool: await measured(() => authorizeTool(memberTool(meter.db, current.tokenId, ADA), LIST, { op: 'list' }, 'myco_spores', 'list')),
         members: await measured(async () => handleMembers(env, { now: NOW, url: new URL('https://s/api/members') } as never)),
-        detail: await measured(() => handleCredentials(env, { now: NOW, url: new URL('https://s/api/credentials?purpose=member&limit=5'), member: { id: ADA, role: 'member' } } as never)),
+        detail: await measured(() => handleCredentials(env, { subject, now: NOW, url: new URL('https://s/api/credentials?purpose=member&limit=5'), member: { id: ADA, role: 'member' } } as never)),
       };
     });
     const small = await measure(20);

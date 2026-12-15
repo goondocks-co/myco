@@ -64,10 +64,15 @@ describe('MCP authorization declarations', () => {
   });
 
   it('preserves not_served refusals but advertises only operations the declaration authorizes', async () => {
-    const { ctx } = await setup();
+    const { ctx, sqlite } = await setup();
     const definitions = await authorizedDefinitionsFor(ctx);
     expect(definitions.find((definition) => definition.name === 'myco_plans')?.inputSchema.properties.op?.enum).toEqual(['list', 'get', 'save']);
     expect(definitions.find((definition) => definition.name === 'myco_cortex')?.inputSchema.properties.op?.enum).toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview', 'storage', 'decision_models']);
+    sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
+    const reduced = await authorizedDefinitionsFor(ctx);
+    expect(reduced.find(d => d.name === 'myco_cortex')?.inputSchema.properties.op?.enum)
+      .toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview']);
+    await expect(callTool(ctx, 'myco_cortex', { op: 'storage', project: 'absent' })).rejects.toMatchObject({ code: 'unknown_tool' });
     await expect(callTool(ctx, 'myco_plans', { op: 'delete', id: 'nope' })).rejects.toMatchObject({ code: 'not_served' });
   });
 
@@ -95,17 +100,17 @@ describe('MCP authorization declarations', () => {
     if (row === null) throw new Error('run fixture missing');
     const run = runToolContext(ctx.env, { projectId: 'proj_1', run: { ...row, projectId: 'proj_1' }, tokenId: token.tokenId, body: '', now });
     const declaration = RUN_TOOL_REGISTRY.myco_run.ops.report.authorization;
-    expect(await authorizeTool(run, declaration, {})).toBe(true);
+    await expect(authorizeTool(run, declaration, {}, 'myco_run', 'report')).resolves.toMatchObject({ kind: 'authorized' });
     if (run.principal.kind !== 'run') throw new Error('run principal missing');
     for (const principal of [
       { ...run.principal, runId: 'other-run' },
       { ...run.principal, tokenId: ctx.principal.kind === 'member' ? ctx.principal.tokenId : '' },
       { ...run.principal, attempt: now + 1 },
       { ...run.principal, attempt: undefined },
-    ]) expect(await authorizeTool({ ...run, principal }, declaration, {})).toBe(false);
-    expect(await authorizeTool({ ...run, projectId: 'proj_2' }, declaration, {})).toBe(false);
+    ]) await expect(authorizeTool({ ...run, principal }, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'unknown_tool' });
+    await expect(authorizeTool({ ...run, projectId: 'proj_2' }, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'invalid_input' });
     sqlite.run(`UPDATE agent_runs SET resumed_at = ? WHERE id = 'authorization-run'`, [now + 1]);
-    expect(await authorizeTool(run, declaration, {})).toBe(false);
+    await expect(authorizeTool(run, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'unknown_tool' });
     let admitted = false;
     await expect(callTool(run, 'myco_run', { op: 'report' }, () => { admitted = true; })).rejects.toMatchObject({ code: 'unknown_tool' });
     expect(admitted).toBe(false);

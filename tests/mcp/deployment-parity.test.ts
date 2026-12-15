@@ -162,7 +162,8 @@ describe('the external read-only surface over a real Deployment', () => {
       await expect(bot.callTool({ name: 'myco_spores', arguments: { op: 'consolidate' } })).rejects.toThrow(/Unknown tool: myco_spores/);
       await expect(bot.callTool({ name: 'myco_plans', arguments: { op: 'save', content: '# p' } })).rejects.toThrow(/Unknown tool: myco_plans/);
       await expect(bot.callTool({ name: 'myco_agent', arguments: { op: 'runs' } })).rejects.toThrow(/Unknown tool: myco_agent/);
-      await expect(bot.callTool({ name: 'myco_plans', arguments: { op: 'list', project: 'proj_2' } })).rejects.toThrow(/Unknown tool: myco_plans/);
+      const missing = await bot.callTool({ name: 'myco_plans', arguments: { op: 'list', project: 'proj_2' } });
+      expect(missing.structuredContent).toMatchObject({ result: { ok: false, code: 'invalid_input', error: 'Project not found' } });
 
       const rotated = await rotateExternalGrant(db, { projectId: 'proj_1' }, grant.id, 'mem_machine_1', Date.now());
       await expect(bot.callTool({ name: 'myco_plans', arguments: { op: 'list' } })).rejects.toMatchObject({ status: 401 });

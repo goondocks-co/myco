@@ -6,6 +6,7 @@ import type { RuntimeClaims } from './auth/tokens.js';
 import type { HeldRun } from './db/runs/lifecycle.js';
 import type { OwnerConfig } from './auth/owner/config.js';
 import type { OwnerSession } from './auth/owner/cookie.js';
+import type { AuthorizationSubject } from './auth/authorization.js';
 import type { DashboardMember } from './auth/identity-link.js';
 import type { ContextTimings } from './core/context-timing.js';
 import type { InstalledAnswer } from '@goondocks/myco-shared/github-app-setup';
@@ -35,6 +36,8 @@ export interface OwnerContext {
   /** Source identity established by the serving entry, never a caller-supplied body or header. */
   source: string;
 }
+
+export type Admitted<T> = T & { subject: Readonly<AuthorizationSubject> };
 
 /** Context for the two routes that serve a signed-in account ahead of membership: `member` is null for an account no member is linked to. */
 export type SessionContext = Omit<OwnerContext, 'member'> & { member: DashboardMember | null };

@@ -48,8 +48,8 @@ import { handleRunPlans } from './tools/run-plans.js';
 
 const runOperation = (handler: ToolHandler, ...op: ['read', (readonly string[])?] | ['execute', readonly string[]]): RegistryEntry =>
   op[0] === 'read'
-    ? { handler, authorization: toolPolicy('run', op[0], ['run']), textFields: op[1] }
-    : { handler, authorization: toolPolicy('run', op[0], ['run']), textFields: op[1] };
+    ? { handler, authorization: toolPolicy({ kind: 'heldRun' }, 'run', op[0], ['run']), textFields: op[1] }
+    : { handler, authorization: toolPolicy({ kind: 'heldRun' }, 'run', op[0], ['run']), textFields: op[1] };
 
 export const RUN_TOOL_REGISTRY: Record<string, { defaultOp: string; ops: Record<string, RegistryEntry> }> = {
   myco_run: {

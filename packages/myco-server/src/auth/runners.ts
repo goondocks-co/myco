@@ -4,7 +4,7 @@ import type { SecretWrappingKey } from '../core/adapters.js';
 import { runnerContactInvalidations } from '../db/runners/contacts.js';
 import { runnerCatalogInvalidation } from '../db/runners/catalogs.js';
 import { runnerUpdateInvalidations } from '../db/runners/updates.js';
-import { boundRunnerCandidate, commitRunnerLineageReplay, commitRunnerRotation, commitSuccessorActivation, replayedRunnerCredential, RUNNER_LINEAGE_IDLE_MS, runnerAuthRow, runnerCredentialHoldsAuthority, runnerWriteAuthority, runnerWriteRefused, type RunnerExpiry } from '../db/runners/credentials.js';
+import { boundRunnerCandidate, commitRunnerLineageReplay, commitRunnerRotation, commitSuccessorActivation, replayedRunnerCredential, RUNNER_LINEAGE_IDLE_MS, runnerAuthRow, runnerWriteAuthority, runnerWriteRefused, type RunnerExpiry } from '../db/runners/credentials.js';
 import { commitRegistration, commitRunnerControl, commitRunnerRename, commitSignInChanges, readRunnerRecord, registeredRunner, requestedCredentialChoices, runnerAcceptsNewWork, runnerEpoch, signInChange, storedChoices, type ControlTransition, type RunnerRecord } from '../db/runners/registration.js';
 import type { Bound } from '../db/index.js';
 import { refused } from '../db/index.js';
@@ -36,7 +36,6 @@ import { SERVER_SCHEMA_VERSION } from '../constants.js';
 import { sha256Hex } from '../hash.js';
 import { SchemaMismatchError } from '../telemetry.js';
 import { fenceOf, refuseWhenFenced } from '../db/meta/write-fence.js';
-import { deploymentIdentity, type AuthorizationSubject } from './authorization.js';
 import { MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS } from './tokens.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 
@@ -89,12 +88,6 @@ export async function authenticateRunner(db: RelationalStore, digest: string, no
     runnerId: row.runner_id, credentialId: row.id, epoch: row.epoch, state: row.state, name: row.name ?? '',
     issuedAt: row.issued_at, expiresAt: row.expires_at, predecessorId: row.predecessor_id, firstUsedAt: row.first_used_at,
   };
-}
-
-/** The runner subject, resolved from the store at authorization time rather than carried from authentication. */
-export async function runnerSubject(db: RelationalStore, auth: Pick<RunnerAuth, 'runnerId' | 'credentialId'>, now: number, expiry: RunnerExpiry = 'live'): Promise<AuthorizationSubject> {
-  const live = await runnerCredentialHoldsAuthority(db, auth.credentialId, auth.runnerId, now, expiry);
-  return { kind: 'runner', deploymentId: await deploymentIdentity(db), transport: 'http', live, runnerId: auth.runnerId, tokenId: auth.credentialId };
 }
 
 export class RunnerWriteRefused extends Error {

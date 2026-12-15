@@ -5,9 +5,8 @@ import type { RouteContext } from '../context.js';
 import { HARNESS_MEMBER_ID } from '../constants.js';
 import { runDeadline } from '../core/run-deadline.js';
 export { runDeadline } from '../core/run-deadline.js';
-import { getRun, liveRunsOfCredential, runsOfCredential, type HeldRun, type RunRow, type RunCaller } from '../db/runs/lifecycle.js';
+import { getRun, liveRunsOfCredential, type HeldRun, type RunRow, type RunCaller } from '../db/runs/lifecycle.js';
 import { taskWorkEnabled } from '../core/settings.js';
-import { projectWorkEnabled } from '../db/settings/admission.js';
 import { strictName } from '@goondocks/myco-shared/run-text';
 import { decodeRunUpdate, endedAnswer, RUN_UPDATE_FIELDS } from './run-fields.js';
 
@@ -19,33 +18,12 @@ export const CONTROL_CAPABILITIES: Readonly<Record<string, { tasks: readonly str
   '/runs/embedding-step': { tasks: ['embedding-reconcile'], unleased: false, writeGuard: 'batch' },
 };
 
-/** A run credential on the in-process channel must name embedding work alone. */
 export const IN_PROCESS_SCOPE = 'this run credential is not for in-process embedding work';
-
-export async function inProcessCredential(env: ServerEnv, tokenId: string): Promise<boolean> {
-  const rows = await runsOfCredential(env.db, tokenId);
-  return rows.every(run => run.task === 'embedding-reconcile' && run.leaseExpiresAt === null);
-}
-
 const WORK_CONTROL_PATHS = new Set(['/runs/embedding-step']);
-
 type RunControlAdmission = { held: true; run: HeldRun; settled?: Response } | { held: false };
 
-/** Bind a retained operation to one dispatch, its Project, lifecycle and task capability. */
-export async function admitRunControl(
-  env: ServerEnv, auth: { memberId: string; tokenId: string }, projectId: string, path: string, body: string, now: number,
-): Promise<RunControlAdmission> {
-  if (auth.memberId !== HARNESS_MEMBER_ID || !Object.hasOwn(CONTROL_CAPABILITIES, path)) return { held: false };
-  const rows = await runsOfCredential(env.db, auth.tokenId);
-  if (rows.length !== 1) return { held: false };
-  const run = rows[0]!;
-  if (run.projectId !== projectId) return { held: false };
-  let offer: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { held: false };
-    offer = parsed as Record<string, unknown>;
-  } catch { return { held: false }; }
+export function decideRunControl(run: HeldRun, path: string, offer: Record<string, unknown>, now: number, work: boolean, enabled: boolean): RunControlAdmission {
+  if (!Object.hasOwn(CONTROL_CAPABILITIES, path)) return { held: false };
   if ((path === '/runs/claim' ? offer.id : offer.runId) !== run.id) return { held: false };
   const capability = CONTROL_CAPABILITIES[path]!;
   const tasks = capability.tasks;
@@ -54,8 +32,8 @@ export async function admitRunControl(
     const settled = closeRetry(run, path, offer);
     return settled === null ? { held: false } : { held: true, run, settled };
   }
-  if (path === '/runs/claim' && !(await projectWorkEnabled(env.db, projectId))) return { held: false };
-  if (WORK_CONTROL_PATHS.has(path) && !(await taskWorkEnabled(env.db, run.projectId, run.task))) return { held: false };
+  if (path === '/runs/claim' && !work) return { held: false };
+  if (WORK_CONTROL_PATHS.has(path) && !enabled) return { held: false };
   const pending = run.status === runStatus.key.pending || (run.status === runStatus.key.queued && path === '/runs/claim');
   if (capability.unleased && run.leaseExpiresAt !== null) return { held: false };
   if (pending && path !== '/runs/claim' && path !== '/runs/update') return { held: false };

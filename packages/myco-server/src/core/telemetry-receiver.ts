@@ -7,8 +7,7 @@ import { telemetryKeyForHash } from '../db/telemetry/keys.js';
 import { sha256Hex } from '../hash.js';
 import { readBoundedBody } from '../ingest/body.js';
 import { authorizeHttp } from '../auth/http-authorization.js';
-import { deploymentIdentity } from '../auth/authorization.js';
-import { TELEMETRY_INGEST_POLICY } from '../auth/telemetry-policy.js';
+import type { AuthorizationDeclaration } from '../auth/authorization.js';
 
 const denied = () =>
   Response.json(
@@ -28,6 +27,7 @@ export async function receiveTelemetry(
   request: Request,
   now: number,
   source: string,
+  declaration: AuthorizationDeclaration,
 ): Promise<Response> {
   const presented = /^Bearer ([^\s]+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
   if (presented === undefined || !TELEMETRY_KEY_PATTERN.test(presented)) return denied();
@@ -43,15 +43,7 @@ export async function receiveTelemetry(
   if (!(await env.sourceLimit.limit({ key: `telemetry:${source}` })).success) return limited();
   const key = await telemetryKeyForHash(env.db, await sha256Hex(presented));
   if (key === null) return denied();
-  if (
-    !(await authorizeHttp(
-      env,
-      TELEMETRY_INGEST_POLICY,
-      { kind: 'telemetry', deploymentId: await deploymentIdentity(env.db), transport: 'http', live: true },
-      {},
-    ))
-  )
-    return denied();
+  if ((await authorizeHttp(env, declaration, { kind: 'telemetry' }, {}, now)).kind === 'refused') return denied();
   if (!(await env.tokenLimit.limit({ key: `telemetry:key:${key.id}` })).success) return limited();
   if (!(await env.sourceLimit.limit({ key: 'telemetry:deployment' })).success) return limited();
   try {

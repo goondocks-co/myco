@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test';
+import { TELEMETRY_INGEST_POLICY } from '@myco-server-worker/auth/telemetry-policy.js';
 import { receiveTelemetry } from '@myco-server-worker/core/telemetry-receiver.js';
 import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
@@ -272,6 +273,7 @@ it('receiver no-ops write nothing and idle work reads one flag as live keys grow
             }),
             NOW + (scale * 3 + (index >= 4 ? index - 3 : 0)) * 60000,
             'cost',
+            TELEMETRY_INGEST_POLICY,
           );
           expect(response.status).toBe(index === 0 ? 400 : 200);
           while (pending.length) await pending.shift()!();
@@ -292,6 +294,7 @@ it('receiver no-ops write nothing and idle work reads one flag as live keys grow
               }),
               now,
               'cost',
+              TELEMETRY_INGEST_POLICY,
             );
           expect((await reject(store, receipt)).status).toBe(200);
           expect((await reject(db, receipt + 1)).status).toBe(200);
