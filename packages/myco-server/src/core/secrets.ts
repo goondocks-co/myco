@@ -6,7 +6,7 @@ import { putSecret, removeRetiredSecrets, removeSecret, recordSecretDeletion, re
 import { recordDecisionKeyRemoval } from '../db/decision/holds.js';
 import { DECISION_KEY } from './decision/provider.js';
 import { HARNESS_CREDENTIALS, credentialEnvFor, credentialKind, type HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
-import type { CaptureMask, RelationalStore, SecretWrappingKey } from './adapters.js';
+import type { CaptureMask, RelationalStore, SecretWrappingKey, ServerMask } from './adapters.js';
 import { emit } from '../telemetry.js';
 import { fromBase64, toBase64 } from '../base64.js';
 
@@ -96,6 +96,11 @@ export class SecretOpenError extends Error {
   constructor() { super('stored credential is unreadable'); this.name = 'SecretOpenError'; }
 }
 
+/** One reading of the sealed slots: the mask over all of them with one slot's key, or that a slot cannot be opened. */
+export type SealedSnapshot =
+  | { kind: 'open'; mask: ServerMask; key: { value: string; generation: string } | null }
+  | { kind: 'unreadable'; /** Whether the asked slot holds a row. */ stored: boolean };
+
 export interface SecretStore {
   /** One operation's text filter over the current sealed slots and server configuration. */
   captureMask(): Promise<CaptureMask>;
@@ -104,12 +109,12 @@ export interface SecretStore {
   /**
    * The plaintext, or null when nothing is stored.
    *
-   * The store opens plaintext through this method, `getSealed` and `runnerKey` for callers
+   * The store opens plaintext through this method, `snapshot` and `runnerKey` for callers
    * that need to authenticate.
    */
   get(name: string): Promise<string | null>;
-  /** The plaintext with the sealed generation it was read from, or null when nothing is stored. */
-  getSealed(name: string): Promise<{ value: string; generation: string } | null>;
+  /** The key in slot `name`, its sealed generation and the mask over every slot, all from one reading. */
+  snapshot(name: string): Promise<SealedSnapshot>;
   /** Open a runner key with the sealed generation and its current provider observation. */
   runnerKey(name: string, now: number): Promise<{
     key: string; version: RunnerSecretVersion; failure: StoredKeyFailure | null; failureSince: number | null; probeDue: boolean;
@@ -226,13 +231,26 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     const { ciphertext, iv } = await seal(await key(), name, checked.value);
     return putSecret.bind(name, ciphertext, iv, await wrappingKey.version(), nowMs, actor);
   };
+  const maskOver = async (rows: readonly SecretRow[]): Promise<{ mask: ServerMask; values: string[] }> => {
+    try {
+      const values = await Promise.all(rows.map(openRow));
+      return { mask: await wrappingKey.captureMask(values) as ServerMask, values };
+    } catch (error) {
+      if (error instanceof SecretValueError) throw new SecretOpenError();
+      throw error;
+    }
+  };
   return {
-    async captureMask() {
+    captureMask: async () => (await maskOver(await listSecrets(db))).mask,
+
+    async snapshot(name) {
+      const rows = await listSecrets(db);
+      const at = rows.findIndex(row => row.name === name);
       try {
-        const values = await Promise.all((await listSecrets(db)).map(openRow));
-        return await wrappingKey.captureMask(values);
+        const { mask, values } = await maskOver(rows);
+        return { kind: 'open', mask, key: at === -1 ? null : { value: values[at]!, generation: rows[at]!.iv } };
       } catch (error) {
-        if (error instanceof SecretValueError) throw new SecretOpenError();
+        if (error instanceof SecretOpenError) return { kind: 'unreadable', stored: at !== -1 };
         throw error;
       }
     },
@@ -244,11 +262,6 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
     async get(name) {
       const r = await row(name);
       return r === null ? null : openRow(r);
-    },
-
-    async getSealed(name) {
-      const r = await row(name);
-      return r === null ? null : { value: await openRow(r), generation: r.iv };
     },
 
     async runnerKey(name, now) {

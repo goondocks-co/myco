@@ -1,4 +1,5 @@
-import type { DecisionProvider, DecisionUse } from '@goondocks/myco-shared/vocabulary';
+import type { DecisionProvider, DecisionRefusal, DecisionUse } from '@goondocks/myco-shared/vocabulary';
+import type { ServerMask } from '../adapters.js';
 
 /** How much of a text is sent: its start, and its end where `tail` is above zero. */
 interface Clip { head: number; tail: number }
@@ -6,6 +7,8 @@ interface DecisionQuestion {
   /** The question about the item named by `path`. */
   instructions: (path: string) => string;
   criteria: { true: string; false: string };
+  /** The most items one question takes. */
+  maxItems: number;
   /** The text every item is judged against. */
   subject: { name: string; clip: Clip };
   item: { one: string; many: string; fields: Readonly<Record<string, Clip>> };
@@ -19,10 +22,14 @@ export const DECISION_QUESTIONS = {
       true: 'The note states a rule, decision, cause, or fix that applies to the exact task, component, or failure the prompt names, so the agent would do the work differently or sooner by knowing it.',
       false: 'The note is about the same project or a neighbouring topic but does not bear on what this prompt asks for, or the prompt does not say what the work is.',
     },
+    maxItems: 10,
     subject: { name: 'prompt', clip: { head: 4000, tail: 2000 } },
     item: { one: 'note', many: 'notes', fields: { line: { head: 1000, tail: 0 }, body: { head: 3000, tail: 0 } } },
   },
 } as const satisfies Record<DecisionUse, DecisionQuestion>;
+
+/** The most characters one question's texts hold together before they are masked and shortened. */
+const DECISION_SOURCE_CHARS = 262_144;
 
 type Questions = typeof DECISION_QUESTIONS;
 export type DecisionItem<U extends DecisionUse> = Readonly<Record<keyof Questions[U]['item']['fields'], string>>;
@@ -30,11 +37,13 @@ export type DecisionItem<U extends DecisionUse> = Readonly<Record<keyof Question
 export interface DecisionAsk<U extends DecisionUse = DecisionUse> {
   use: U;
   subject: string;
-  items: readonly [DecisionItem<U>, ...DecisionItem<U>[]];
+  items: readonly DecisionItem<U>[];
 }
 
 export interface DecisionModel {
   model: string;
+  /** The names a reply may give the model, and whether it always gives one. */
+  reply: { names: readonly string[]; always: boolean };
   /** How many items one request carries, and how many requests are open at once. */
   itemsPerRequest: number;
   requestsAtOnce: number;
@@ -44,53 +53,87 @@ export interface DecisionModel {
 /** The model each provider is asked, with the request shape it was measured with and its list price. */
 export const DECISION_MODELS: Readonly<Record<DecisionProvider, DecisionModel>> = {
   // https://docs.typesafe.ai/models.md
-  jev: { model: 'jev-1.14.0', itemsPerRequest: 10, requestsAtOnce: 1, usdPerMillionInputTokens: 0.042 },
+  jev: { model: 'jev-1.14.0', reply: { names: ['jev-1.14.0'], always: true }, itemsPerRequest: 10, requestsAtOnce: 1, usdPerMillionInputTokens: 0.042 },
   // https://developers.cloudflare.com/workers-ai/models/clef/
-  clef: { model: 'clef', itemsPerRequest: 1, requestsAtOnce: 10, usdPerMillionInputTokens: 0.24 },
+  clef: { model: 'clef', reply: { names: ['clef', '@cf/cloudflare/clef'], always: false }, itemsPerRequest: 1, requestsAtOnce: 10, usdPerMillionInputTokens: 0.24 },
 };
 
 /** The probability at which a question counts as yes, each holding only for the model and request shape it was measured with. */
-export const DECISION_THRESHOLDS: ReadonlyArray<{ use: DecisionUse; provider: DecisionProvider; model: string; itemsPerRequest: number; threshold: number; inUse: boolean }> = [
-  { use: 'prompt_notes', provider: 'jev', model: 'jev-1.14.0', itemsPerRequest: 10, threshold: 0.7, inUse: false },
+export const DECISION_THRESHOLDS: ReadonlyArray<{
+  use: DecisionUse; provider: DecisionProvider; model: string; itemsPerRequest: number; requestsAtOnce: number; threshold: number; inUse: boolean;
+}> = [
+  { use: 'prompt_notes', provider: 'jev', model: 'jev-1.14.0', itemsPerRequest: 10, requestsAtOnce: 1, threshold: 0.7, inUse: false },
+  { use: 'prompt_notes', provider: 'clef', model: 'clef', itemsPerRequest: 1, requestsAtOnce: 10, threshold: 0.8, inUse: false },
 ];
+
+const fieldsOf = (item: DecisionItem<DecisionUse>): Readonly<Record<string, string>> => item;
+
+/** Why a question is not asked at all, or null where it may be. */
+export function decisionRefusalOf(ask: DecisionAsk): DecisionRefusal | null {
+  const question: DecisionQuestion = DECISION_QUESTIONS[ask.use];
+  if (ask.items.length === 0) return 'no_items';
+  if (ask.items.length > question.maxItems) return 'too_many_items';
+  const items = ask.items.map((item) => Object.keys(question.item.fields).map((field) => fieldsOf(item)[field]!));
+  const chars = [ask.subject, ...items.flat()].reduce((sum, text) => sum + text.length, 0);
+  if (chars > DECISION_SOURCE_CHARS) return 'too_long';
+  return ask.subject.trim() === '' || items.some((texts) => texts.every((text) => text.trim() === '')) ? 'empty_text' : null;
+}
 
 const clip = (text: string, { head, tail }: Clip): string =>
   text.length <= head + tail ? text : tail === 0 ? text.slice(0, head) : `${text.slice(0, head)}\n[…]\n${text.slice(-tail)}`;
 
 /** One request's body without its model name: the masked, shortened text and one question per item. */
 export interface DecisionRequest {
-  state: Record<string, unknown>;
-  questions: Record<string, { type: 'noul'; instructions: string; criteria: { true: string; false: string } }>;
+  readonly state: Readonly<Record<string, unknown>>;
+  readonly questions: Readonly<Record<string, { readonly type: 'noul'; readonly instructions: string; readonly criteria: { readonly true: string; readonly false: string } }>>;
 }
 
 const questionId = (index: number): string => `q${index}`;
 
-/** Builds the request over `items`; every text passes through `mask` before it is shortened. */
-export function decisionRequest(ask: DecisionAsk, items: readonly DecisionItem<DecisionUse>[], model: DecisionModel, mask: (text: string) => string): DecisionRequest {
-  const question: DecisionQuestion = DECISION_QUESTIONS[ask.use];
-  const { one, many, fields } = question.item;
-  const texts = items.map((item: Readonly<Record<string, string>>) =>
-    Object.fromEntries(Object.entries(fields).map(([field, limit]) => [field, clip(mask(item[field]!), limit)])));
-  const batched = model.itemsPerRequest > 1;
-  return {
-    state: { [question.subject.name]: clip(mask(ask.subject), question.subject.clip), ...(batched ? { [many]: texts } : { [one]: texts[0] }) },
-    questions: Object.fromEntries(items.map((_item, index) => [questionId(index), {
-      type: 'noul' as const, instructions: question.instructions(batched ? `${many}[${index}]` : one), criteria: question.criteria,
-    }])),
-  };
+/** A request a provider may be sent. `of` is the only way to make one, and takes the server's own mask. */
+export class PreparedDecision {
+  readonly #body: DecisionRequest;
+  private constructor(body: DecisionRequest, /** How many items it asks about. */ readonly items: number) { this.#body = body; }
+  get body(): DecisionRequest { return this.#body; }
+
+  /** The requests one question takes, in item order: only its declared texts, each masked once and then shortened. */
+  static of(ask: DecisionAsk, model: DecisionModel, mask: ServerMask): PreparedDecision[] {
+    const question: DecisionQuestion = DECISION_QUESTIONS[ask.use];
+    const { one, many, fields } = question.item;
+    const subject = clip(mask(ask.subject), question.subject.clip);
+    const texts = ask.items.map((item) => Object.fromEntries(Object.entries(fields).map(([field, limit]) => [field, clip(mask(fieldsOf(item)[field]!), limit)])));
+    const size = model.itemsPerRequest;
+    return Array.from({ length: Math.ceil(texts.length / size) }, (_request, page) => {
+      const items = texts.slice(page * size, (page + 1) * size);
+      return new PreparedDecision({
+        state: { [question.subject.name]: subject, ...(size > 1 ? { [many]: items } : { [one]: items[0] }) },
+        questions: Object.fromEntries(items.map((_item, index) => [questionId(index), {
+          type: 'noul' as const, instructions: question.instructions(size > 1 ? `${many}[${index}]` : one), criteria: question.criteria,
+        }])),
+      }, items.length);
+    });
+  }
 }
 
-/** The probabilities a reply holds for `count` questions and the input tokens it names, or null where any is missing. */
-export function decisionReply(reply: unknown, count: number, expectModel: string | null): { probabilities: number[]; inputTokens: number | null } | null {
+/** The probabilities a reply holds for `count` questions, or null where one is missing or it names another model or kind of answer. */
+export function decisionProbabilities(reply: unknown, count: number, { reply: { names, always } }: DecisionModel): number[] | null {
   if (reply === null || typeof reply !== 'object') return null;
-  const { answers, usage, model } = reply as { answers?: Record<string, { noul?: unknown } | undefined> | null; usage?: { input_tokens?: unknown } | null; model?: unknown };
-  if (expectModel !== null && model !== expectModel) return null;
+  const { answers, model } = reply as { answers?: Record<string, { type?: unknown; noul?: unknown } | null> | null; model?: unknown };
+  if (model === undefined || model === null ? always : !names.some((name) => name === model)) return null;
   const probabilities: number[] = [];
   for (let index = 0; index < count; index++) {
-    const value = answers?.[questionId(index)]?.noul;
-    if (typeof value !== 'number' || !(value >= 0 && value <= 1)) return null;
-    probabilities.push(value);
+    const answer = answers?.[questionId(index)];
+    if (answer?.type !== 'noul' || typeof answer.noul !== 'number' || !(answer.noul >= 0 && answer.noul <= 1)) return null;
+    probabilities.push(answer.noul);
   }
-  const tokens = usage?.input_tokens;
-  return { probabilities, inputTokens: typeof tokens === 'number' && Number.isFinite(tokens) && tokens >= 0 ? tokens : null };
+  return probabilities;
+}
+
+/** The most input tokens one request can have used; a reply naming more is not believed. */
+const MAX_INPUT_TOKENS = 1_000_000;
+
+/** The input tokens a reply says it used, whatever it answered, or null where it names no believable count. */
+export function decisionInputTokens(reply: unknown): number | null {
+  const tokens = (reply as { usage?: { input_tokens?: unknown } | null } | null | undefined)?.usage?.input_tokens;
+  return typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0 && tokens <= MAX_INPUT_TOKENS ? tokens : null;
 }

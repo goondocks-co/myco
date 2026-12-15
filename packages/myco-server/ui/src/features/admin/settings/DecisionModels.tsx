@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReceivedDecisionState } from '@goondocks/myco-shared/decision-contract';
-import { DECISION_PROVIDER_WORDS, DECISION_USE_WORDS, decisionHoldWords } from '@goondocks/myco-shared/decision-words';
+import { DECISION_USE_WORDS, decisionHoldWords, KEYED_DECISION_MODEL } from '@goondocks/myco-shared/decision-words';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import type { DecisionStanding } from '@goondocks/myco-shared/vocabulary';
 import { Button, ErrorState, LoadingState } from '../../../design';
@@ -9,8 +9,6 @@ import { formatUsd } from '../../../lib/format';
 import { DECISION_MODELS_ANCHOR } from '../../../routes/nav';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { KeyDialog } from './KeyDialog';
-
-const KEY_SLOT = 'typesafe';
 
 type Provider = ReceivedDecisionState['providers'][number];
 
@@ -22,15 +20,15 @@ const STANDING_WORDS: Readonly<Record<DecisionStanding, string>> = {
   not_offered: 'Not available on this server',
 };
 
-const providerLabel = (id: Provider['id']): string => (typeof id === 'string' ? DECISION_PROVIDER_WORDS[id].label : id.text);
+const wordText = (word: Provider['id']): string => (typeof word === 'string' ? word : word.text);
 const questionLabel = (use: ReceivedDecisionState['thresholds'][number]['use']): string => (typeof use === 'string' ? DECISION_USE_WORDS[use] : use.text);
 
-/** Where one provider stands, with why it is held and when it is asked again. */
-function standingWords({ standing, hold }: Provider): string {
+/** Where one provider stands, with why it is held and when it is asked again; `due` where the next question asks it. */
+function standingWords({ standing, hold }: Provider, due: boolean): string {
   const stands = typeof standing === 'string' ? STANDING_WORDS[standing] : standing.text;
   if (hold === null) return stands;
   const since = hold.since === null ? '' : ` since ${dateTimeWords(hold.since)}`;
-  return `${stands}${since}: ${decisionHoldWords(hold.reason)}.${hold.retryAt === null ? '' : ` The first question after ${dateTimeWords(hold.retryAt)} asks it again.`}`;
+  return `${stands}${since}: ${decisionHoldWords(hold.reason)}.${hold.retryAt === null ? '' : due ? ' The next question asks it once more.' : ` The first question after ${dateTimeWords(hold.retryAt)} asks it again.`}`;
 }
 
 /**
@@ -39,7 +37,8 @@ function standingWords({ standing, hold }: Provider): string {
  */
 export function DecisionModels() {
   const state = useDecisionModels();
-  const key = useSecrets().data?.secrets.find((secret) => secret.name === KEY_SLOT);
+  const secrets = useSecrets();
+  const key = secrets.data?.secrets.find((secret) => secret.name === KEYED_DECISION_MODEL.slot);
   const [keyOpen, setKeyOpen] = useState(false);
   const stored = key?.configured === true;
   return (
@@ -52,19 +51,21 @@ export function DecisionModels() {
             <SettingRow setting="decision-answering" label="Answered by" note={state.data.why}
               status={state.data.thresholds.some((threshold) => threshold.inUse) ? undefined : 'Nothing in this release asks them yet.'} control={null} />
             {state.data.providers.map((provider) => (
-              <SettingRow key={providerLabel(provider.id)} setting={`decision-${typeof provider.id === 'string' ? provider.id : provider.id.text}`}
-                label={provider.label} note={provider.sends} status={`${provider.model} · ${standingWords(provider)}`} control={null} />
+              <SettingRow key={wordText(provider.id)} setting={`decision-${wordText(provider.id)}`}
+                label={provider.label} note={provider.sends} status={`${provider.model} · ${standingWords(provider, state.data.askedAgain !== null && wordText(state.data.askedAgain) === wordText(provider.id))}`} control={null} />
             ))}
-            <SettingRow setting="decision-key" label="TypeSafe key"
+            {secrets.isPending ? <LoadingState label="Loading the TypeSafe key" count={1} />
+              : secrets.isError ? <ErrorState error={secrets.error} onRetry={() => void secrets.refetch()} />
+              : <SettingRow setting="decision-key" label="TypeSafe key"
               note="The TypeSafe key under Provider keys. It is sent only to TypeSafe. While one is stored, Jev answers first."
-              status={key === undefined ? undefined : !stored ? 'None stored' : key.readable ? `Stored · ${key.maskedValue ?? 'set'}` : 'Stored under a key this server can no longer open. Enter it again.'}
-              control={<Button size="sm" onClick={() => setKeyOpen(true)}>{stored ? 'Replace TypeSafe key' : 'Add TypeSafe key'}</Button>} />
+              status={key === undefined || !stored ? 'None stored' : key.readable ? `Stored · ${key.maskedValue ?? 'set'}` : 'Stored under a key this server can no longer open. Enter it again.'}
+              control={<Button size="sm" onClick={() => setKeyOpen(true)}>{stored ? 'Replace TypeSafe key' : 'Add TypeSafe key'}</Button>} />}
             <SettingRow setting="decision-thresholds" label="Measured thresholds"
               note="The probability that counts as yes. Each holds only for the model, version and request it was measured with."
               details={<ul className="flex flex-col gap-s1 t-small text-ink-2">
                 {state.data.thresholds.map((row) => (
                   <li key={`${questionLabel(row.use)} ${row.model}`}>
-                    {questionLabel(row.use)}: {row.threshold} with {row.model}, {row.itemsPerRequest} in one request{row.inUse ? '' : '. Not used yet'}
+                    {questionLabel(row.use)}: {row.threshold} with {row.model}, {row.itemsPerRequest} in one request{row.requestsAtOnce === 1 ? '' : `, ${row.requestsAtOnce} requests at once`}{row.inUse ? '' : '. Not used yet'}
                   </li>
                 ))}
               </ul>} control={null} />
@@ -80,7 +81,7 @@ export function DecisionModels() {
               </ul>} control={null} />
           </>}
       </RowCard>
-      <KeyDialog name={keyOpen ? KEY_SLOT : null} replacing={stored} onClose={() => setKeyOpen(false)} />
+      <KeyDialog name={keyOpen ? KEYED_DECISION_MODEL.slot : null} replacing={stored} onClose={() => setKeyOpen(false)} />
     </AdminSection>
   );
 }

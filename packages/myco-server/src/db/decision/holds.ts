@@ -10,13 +10,17 @@ export interface DecisionHoldRow {
 const holds = read<[], DecisionHoldRow>({ name: 'decision.holds', sql: 'SELECT provider,reason,key_generation,failures,since,retry_at FROM decision_provider_holds' });
 export const decisionHolds = (db: RelationalStore): Promise<readonly DecisionHoldRow[]> => rows(db, holds.bind());
 
-/** A failure under a key that has since been replaced or removed records nothing. */
+/**
+ * A failure under a key that has since been replaced or removed records nothing. Failures under one key keep the latest
+ * retry time any of them asks for, with its reason.
+ */
 export const recordDecisionFailure = write<[provider: DecisionProvider, reason: RecordedDecisionHold, generation: string, failures: number, now: number, retryAt: number, slot: string]>({
   name: 'decision.recordFailure',
   sql: `INSERT INTO decision_provider_holds(provider,reason,key_generation,failures,since,retry_at)
     SELECT ?1,?2,?3,?4,?5,?6 WHERE ?3='' OR EXISTS(SELECT 1 FROM deployment_secrets WHERE name=?7 AND iv=?3)
-    ON CONFLICT(provider) DO UPDATE SET reason=excluded.reason,failures=excluded.failures,retry_at=excluded.retry_at,key_generation=excluded.key_generation,
-      since=CASE WHEN decision_provider_holds.key_generation=excluded.key_generation THEN decision_provider_holds.since ELSE excluded.since END`,
+    ON CONFLICT(provider) DO UPDATE SET reason=excluded.reason,failures=MAX(excluded.failures,CASE WHEN key_generation=excluded.key_generation THEN failures ELSE 0 END),
+      retry_at=excluded.retry_at,key_generation=excluded.key_generation,since=CASE WHEN key_generation=excluded.key_generation THEN since ELSE excluded.since END
+      WHERE key_generation<>excluded.key_generation OR retry_at IS NULL OR retry_at<excluded.retry_at`,
 });
 
 /** Holds the provider as `removed` where its key is stored; it belongs in the transaction that deletes the key, ahead of the delete. */
@@ -33,6 +37,7 @@ export const claimDecisionRetry = write<[provider: DecisionProvider, generation:
   sql: 'UPDATE decision_provider_holds SET retry_at=?4 WHERE provider=?1 AND key_generation=?2 AND retry_at<=?3 RETURNING provider',
 });
 
-export const clearDecisionHold = write<[provider: DecisionProvider, generation: string]>({
-  name: 'decision.clearHold', sql: 'DELETE FROM decision_provider_holds WHERE provider=?1 AND key_generation=?2',
+/** Ends the hold one question claimed; a failure recorded after the claim keeps it. */
+export const clearDecisionHold = write<[provider: DecisionProvider, generation: string, claimedUntil: number]>({
+  name: 'decision.clearHold', sql: 'DELETE FROM decision_provider_holds WHERE provider=?1 AND key_generation=?2 AND retry_at=?3',
 });

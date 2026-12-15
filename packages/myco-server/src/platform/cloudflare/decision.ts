@@ -12,7 +12,7 @@ export interface DecisionBinding {
 /** The Workers AI binding asking Clef one request. */
 export function cloudflareDecisionModel(ai: DecisionBinding): NonNullable<ServerEnv['includedDecisionModel']> {
   return async (request, signal) => {
-    try { return await ai.run(CLEF, { model: DECISION_MODELS.clef.model, ...request }, { signal }); }
+    try { return await ai.run(CLEF, { model: DECISION_MODELS.clef.model, ...request.body }, { signal }); }
     catch (error) { throw new DecisionUnavailable(workersAiFailure(error, signal.aborted, Date.now())); }
   };
 }

@@ -105,6 +105,9 @@ export const keyDecisionHold = decisionHold.select({
 /** Where one provider stands: the one asked now, the next in line, held, without its key, or not available on this server. */
 export const decisionStanding = vocabulary('answering', 'next', 'held', 'no_key', 'not_offered');
 export type DecisionStanding = typeof decisionStanding.values[number];
+/** Why a question was refused before anything was sent. */
+export const decisionRefusal = vocabulary('no_items', 'too_many_items', 'empty_text', 'too_long');
+export type DecisionRefusal = typeof decisionRefusal.values[number];
 /** Why a question got no answer. */
 export const decisionUnanswered = vocabulary('no_provider', 'store_unreadable', 'provider_failed', 'input_refused');
 export type DecisionUnanswered = typeof decisionUnanswered.values[number];

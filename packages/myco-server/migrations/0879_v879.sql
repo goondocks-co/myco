@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS decision_provider_holds (
       PRIMARY KEY(provider)) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS decision_hour (
-      hour INTEGER NOT NULL, decision_use TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('jev', 'clef')), model TEXT NOT NULL,
+      hour INTEGER NOT NULL, decision_use TEXT NOT NULL CHECK(decision_use IN ('prompt_notes')), provider TEXT NOT NULL CHECK(provider IN ('jev', 'clef')), model TEXT NOT NULL,
       requests INTEGER NOT NULL, items INTEGER NOT NULL, input_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL, unmeasured INTEGER NOT NULL,
       PRIMARY KEY(hour,decision_use,provider,model)) WITHOUT ROWID;
 

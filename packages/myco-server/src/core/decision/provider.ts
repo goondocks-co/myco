@@ -1,12 +1,10 @@
-import type { SecretSlotName } from '@goondocks/myco-shared/secret-slots';
-import { decisionProvider, type RecordedDecisionHold } from '@goondocks/myco-shared/vocabulary';
+import { KEYED_DECISION_MODEL } from '@goondocks/myco-shared/decision-words';
+import type { RecordedDecisionHold } from '@goondocks/myco-shared/vocabulary';
 import { backoff, PROVIDER_PAUSE_RETRY_MS } from '../embedding/provider-failure.js';
 import { INPUT_STATUSES, type EmbeddingFailure } from '../embedding/provider.js';
 
 /** The provider that answers with a stored key, the slot holding it and the address it is sent to. */
-export const DECISION_KEY = {
-  provider: decisionProvider.key.jev, slot: 'typesafe', address: 'https://api.typesafe.ai/v1/systemone',
-} as const satisfies { provider: string; slot: SecretSlotName; address: string };
+export const DECISION_KEY = { ...KEYED_DECISION_MODEL, address: 'https://api.typesafe.ai/v1/systemone' } as const;
 
 /** Why one request to a decision model got no usable answer; `invalid` is a reply that does not answer the question. */
 export type DecisionFailure = EmbeddingFailure | { kind: 'invalid' };

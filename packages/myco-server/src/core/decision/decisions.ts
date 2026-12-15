@@ -4,24 +4,23 @@
  *
  * One question goes to one provider, the first in order that can answer. A failure holds that provider and the question
  * goes unanswered; the questions after it go to the next in line until the held provider, asked again once its retry
- * time comes, answers.
+ * time comes, answers. A question outside its bounds is refused before any provider is chosen.
  */
 import type { DecisionState } from '@goondocks/myco-shared/decision-contract';
 import { DECISION_PROVIDER_WORDS, decisionHoldWords } from '@goondocks/myco-shared/decision-words';
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
-import { decisionProvider, type DecisionHold, type DecisionProvider, type DecisionStanding, type DecisionUnanswered, type DecisionUse } from '@goondocks/myco-shared/vocabulary';
+import { decisionProvider, type DecisionHold, type DecisionProvider, type DecisionRefusal, type DecisionStanding, type DecisionUnanswered, type DecisionUse } from '@goondocks/myco-shared/vocabulary';
 import { addDecisionSpend, decisionSpendSince, type DecisionSpend } from '../../db/decision/hours.js';
 import { claimDecisionRetry, clearDecisionHold, decisionHolds, recordDecisionFailure, type DecisionHoldRow } from '../../db/decision/holds.js';
 import { commit } from '../../db/index.js';
 import { HOUR_MS, RUN_HOUR_RETENTION_MS } from '../../db/runs/run-hours.js';
-import type { CaptureMask, ServerEnv } from '../adapters.js';
-import { providerCaptureMask } from '../capture-mask.js';
+import type { ServerEnv } from '../adapters.js';
 import { retryAfterMs } from '../embedding/provider.js';
 import { providerKeyVerdict } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
-import { deploymentSecretStore, SecretOpenError, SecretValueError } from '../secrets.js';
+import { deploymentSecretStore, type SealedSnapshot } from '../secrets.js';
 import { DECISION_KEY, decisionHoldFor, DecisionUnavailable, type DecisionFailure } from './provider.js';
-import { DECISION_MODELS, DECISION_THRESHOLDS, decisionReply, decisionRequest, type DecisionAsk, type DecisionItem, type DecisionRequest } from './questions.js';
+import { DECISION_MODELS, DECISION_THRESHOLDS, decisionInputTokens, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk } from './questions.js';
 
 type DecisionEnv = Pick<ServerEnv, 'db' | 'wrappingKey' | 'outbound' | 'includedDecisionModel'>;
 
@@ -32,6 +31,7 @@ const RETRY_CLAIM_MS = 60_000;
 
 export type DecisionAnswer =
   | { kind: 'answered'; provider: DecisionProvider; model: string; /** One per item, in the order asked. */ probabilities: number[] }
+  | { kind: 'refused'; reason: DecisionRefusal }
   | { kind: 'unanswered'; reason: DecisionUnanswered; provider: DecisionProvider | null };
 
 interface Candidate {
@@ -43,65 +43,60 @@ interface Candidate {
   failures: number;
 }
 
-type StoredKey = { kind: 'none' } | { kind: 'unreadable' } | { kind: 'key'; value: string; generation: string };
-
-async function storedKey(env: DecisionEnv): Promise<StoredKey> {
-  try {
-    const sealed = await deploymentSecretStore(env.db, env.wrappingKey).getSealed(DECISION_KEY.slot);
-    return sealed === null ? { kind: 'none' } : { kind: 'key', ...sealed };
-  } catch (error) {
-    if (error instanceof SecretOpenError || error instanceof SecretValueError) return { kind: 'unreadable' };
-    throw error;
-  }
-}
-
-/** Every provider in the order it is tried, and the mask its text passes through; the mask is null where the stored keys cannot be read. */
-async function candidates(env: DecisionEnv): Promise<{ mask: CaptureMask | null; providers: Candidate[] }> {
-  const [mask, key, rows] = await Promise.all([providerCaptureMask(env), storedKey(env), decisionHolds(env.db)]);
+/** Every provider in the order it is tried, with the one reading of the sealed keys they stand on. */
+async function candidates(env: DecisionEnv): Promise<{ sealed: SealedSnapshot; providers: Candidate[] }> {
+  const [sealed, rows] = await Promise.all([deploymentSecretStore(env.db, env.wrappingKey).snapshot(DECISION_KEY.slot), decisionHolds(env.db)]);
   const held = (id: DecisionProvider, reason: DecisionHold): Candidate =>
     ({ id, standing: 'held', hold: { reason, since: null, retryAt: null }, credential: null, generation: '', failures: 0 });
   const usable = (id: DecisionProvider, credential: string | null, generation: string): Candidate => {
-    if (mask === null) return held(id, 'unreadable');
     const row = rows.find((hold) => hold.provider === id && hold.key_generation === generation);
     return { id, credential, generation, failures: row?.failures ?? 0, standing: row === undefined ? 'next' : 'held', hold: row === undefined ? null : holdOf(row) };
   };
+  const unset = (id: DecisionProvider): Candidate => {
+    const removed = rows.find((row) => row.provider === id && row.reason === 'removed');
+    return { id, credential: null, generation: '', failures: 0, ...(removed === undefined ? { standing: 'no_key', hold: null } : { standing: 'held', hold: holdOf(removed) }) };
+  };
   const keyed = (id: DecisionProvider): Candidate => {
-    switch (key.kind) {
-      case 'unreadable': return held(id, 'unreadable');
-      case 'none': {
-        const removed = rows.find((row) => row.provider === id && row.reason === 'removed');
-        return { id, credential: null, generation: '', failures: 0, ...(removed === undefined ? { standing: 'no_key', hold: null } : { standing: 'held', hold: holdOf(removed) }) };
-      }
-      case 'key': return providerKeyVerdict(DECISION_KEY.slot, credentialKind(key.value)) === 'ready' ? usable(id, key.value, key.generation) : held(id, 'not_api_key');
-    }
+    if (sealed.kind === 'unreadable') return sealed.stored ? held(id, 'unreadable') : unset(id);
+    if (sealed.key === null) return unset(id);
+    return providerKeyVerdict(DECISION_KEY.slot, credentialKind(sealed.key.value)) === 'ready' ? usable(id, sealed.key.value, sealed.key.generation) : held(id, 'not_api_key');
   };
   const included = (id: DecisionProvider): Candidate => env.includedDecisionModel === undefined
-    ? { id, standing: 'not_offered', hold: null, credential: null, generation: '', failures: 0 } : usable(id, null, '');
+    ? { id, standing: 'not_offered', hold: null, credential: null, generation: '', failures: 0 }
+    : sealed.kind === 'unreadable' ? held(id, 'unreadable') : usable(id, null, '');
   const providers = decisionProvider.values.map((id) => id === DECISION_KEY.provider ? keyed(id) : included(id));
   const first = providers.find((provider) => provider.standing === 'next');
   if (first !== undefined) first.standing = 'answering';
-  return { mask, providers };
+  return { sealed, providers };
 }
 
 const holdOf = (row: DecisionHoldRow): NonNullable<Candidate['hold']> => ({ reason: row.reason, since: row.since, retryAt: row.retry_at });
 
-/** The one provider this question goes to: a held one whose retry time has come and that no other question is asking, or the one answering. */
-async function choose(env: DecisionEnv, providers: readonly Candidate[], now: number): Promise<Candidate | null> {
-  for (const provider of providers) {
-    if (provider.standing === 'answering') return provider;
-    const retryAt = provider.hold?.retryAt ?? null;
-    if (provider.standing !== 'held' || retryAt === null || retryAt > now) continue;
-    const [claimed] = await commit(env.db, claimDecisionRetry.bind(provider.id, provider.generation, now, now + RETRY_CLAIM_MS));
-    if (claimed.results.length === 1) return provider;
+/** Whether the next question asks this held provider again. */
+const retryDue = ({ standing, hold }: Candidate, now: number): boolean => standing === 'held' && hold !== null && hold.retryAt !== null && hold.retryAt <= now;
+
+/** The providers a question may go to, in order: each held one whose retry time has come, then the one that answers. */
+const inTurn = (providers: readonly Candidate[], now: number): Candidate[] => {
+  const at = providers.findIndex((provider) => provider.standing === 'answering');
+  return (at === -1 ? providers : providers.slice(0, at + 1)).filter((provider) => provider.standing === 'answering' || retryDue(provider, now));
+};
+
+/** The one provider this question goes to, with the retry time it claimed where that provider is held and no other question is asking it. */
+async function choose(env: DecisionEnv, providers: readonly Candidate[], now: number): Promise<{ provider: Candidate; claimedUntil: number | null } | null> {
+  for (const provider of inTurn(providers, now)) {
+    if (provider.standing === 'answering') return { provider, claimedUntil: null };
+    const claimedUntil = now + RETRY_CLAIM_MS;
+    const [claimed] = await commit(env.db, claimDecisionRetry.bind(provider.id, provider.generation, now, claimedUntil));
+    if (claimed.results.length === 1) return { provider, claimedUntil };
   }
   return null;
 }
 
-async function send(env: DecisionEnv, provider: Candidate, request: DecisionRequest, signal: AbortSignal): Promise<unknown> {
+async function send(env: DecisionEnv, provider: Candidate, request: PreparedDecision, signal: AbortSignal): Promise<unknown> {
   if (provider.id !== DECISION_KEY.provider) return env.includedDecisionModel!(request, signal);
   const post = providerHttp(env.outbound, (response, kind) => new DecisionUnavailable(kind === 'redirect' ? { kind, status: response.status }
     : { kind, status: response.status, retryAfterMs: retryAfterMs(response.headers.get('retry-after'), Date.now()), detail: null }));
-  const response = await post({ url: DECISION_KEY.address, credential: provider.credential, signal, body: { model: DECISION_MODELS[provider.id].model, ...request } });
+  const response = await post({ url: DECISION_KEY.address, credential: provider.credential, signal, body: { model: DECISION_MODELS[provider.id].model, ...request.body } });
   try { return await response.json(); }
   catch (error) { if (signal.aborted) throw error; throw new DecisionUnavailable({ kind: 'invalid' }); }
 }
@@ -114,32 +109,39 @@ const pages = <T>(items: readonly T[], size: number): T[][] =>
 
 /** Asks one named question about each item. Every text is masked here, whoever calls. */
 export async function askDecision<U extends DecisionUse>(env: DecisionEnv, ask: DecisionAsk<U>, now: number): Promise<DecisionAnswer> {
-  const { mask, providers } = await candidates(env);
-  if (mask === null) return { kind: 'unanswered', reason: 'store_unreadable', provider: null };
-  const provider = await choose(env, providers, now);
-  if (provider === null) return { kind: 'unanswered', reason: 'no_provider', provider: null };
+  const refusal = decisionRefusalOf(ask);
+  if (refusal !== null) return { kind: 'refused', reason: refusal };
+  const { sealed, providers } = await candidates(env);
+  if (sealed.kind === 'unreadable') return { kind: 'unanswered', reason: 'store_unreadable', provider: null };
+  const chosen = await choose(env, providers, now);
+  if (chosen === null) return { kind: 'unanswered', reason: 'no_provider', provider: null };
 
+  const { provider, claimedUntil } = chosen;
   const spec = DECISION_MODELS[provider.id];
   const signal = AbortSignal.timeout(DECISION_TIMEOUT_MS);
   const spent: DecisionSpend = { requests: 0, items: 0, inputTokens: 0, costUsd: 0, unmeasured: 0 };
-  const one = async (items: readonly DecisionItem<DecisionUse>[]): Promise<number[] | DecisionFailure> => {
+  const one = async (request: PreparedDecision): Promise<number[] | DecisionFailure> => {
+    if (signal.aborted) return { kind: 'timeout' };
+    spent.requests += 1;
+    spent.items += request.items;
+    let reply: unknown = null;
     try {
-      const reply = decisionReply(await send(env, provider, decisionRequest(ask, items, spec, mask), signal), items.length, provider.id === DECISION_KEY.provider ? spec.model : null);
-      if (reply === null) return { kind: 'invalid' };
-      spent.requests += 1;
-      spent.items += items.length;
-      if (reply.inputTokens === null) spent.unmeasured += 1;
-      else {
-        spent.inputTokens += reply.inputTokens;
-        spent.costUsd += reply.inputTokens * spec.usdPerMillionInputTokens / 1_000_000;
-      }
-      return reply.probabilities;
+      reply = await send(env, provider, request, signal);
+      return decisionProbabilities(reply, request.items, spec) ?? { kind: 'invalid' };
     } catch (error) { return failureOf(error, signal); }
+    finally {
+      const tokens = decisionInputTokens(reply);
+      if (tokens === null) spent.unmeasured += 1;
+      else {
+        spent.inputTokens += tokens;
+        spent.costUsd += tokens * spec.usdPerMillionInputTokens / 1_000_000;
+      }
+    }
   };
 
   const probabilities: number[] = [];
   const failures: DecisionFailure[] = [];
-  for (const wave of pages(pages(ask.items, spec.itemsPerRequest), spec.requestsAtOnce)) {
+  for (const wave of pages(PreparedDecision.of(ask, spec, sealed.mask), spec.requestsAtOnce)) {
     for (const result of await Promise.all(wave.map(one))) {
       if (Array.isArray(result)) probabilities.push(...result); else failures.push(result);
     }
@@ -147,14 +149,12 @@ export async function askDecision<U extends DecisionUse>(env: DecisionEnv, ask: 
   }
 
   const holds = failures.map((failure) => decisionHoldFor(failure, provider.failures, now)).filter((hold) => hold !== null);
-  const hold = holds[0];
-  const writes = [
+  const hold = holds.reduce<typeof holds[number] | null>((longest, next) => longest === null || next.retryAt > longest.retryAt ? next : longest, null);
+  await commit(env.db,
     ...(spent.requests === 0 ? [] : [addDecisionSpend(now - now % HOUR_MS, ask.use, provider.id, spec.model, spent)]),
-    ...(hold !== undefined ? [recordDecisionFailure.bind(provider.id, hold.reason, provider.generation, provider.failures + 1, now, hold.retryAt, DECISION_KEY.slot)]
-      : provider.standing === 'held' ? [clearDecisionHold.bind(provider.id, provider.generation)] : []),
-  ];
-  if (writes.length > 0) await commit(env.db, ...writes);
-  if (failures.length > 0) return { kind: 'unanswered', reason: hold === undefined ? 'input_refused' : 'provider_failed', provider: provider.id };
+    ...(hold !== null ? [recordDecisionFailure.bind(provider.id, hold.reason, provider.generation, provider.failures + 1, now, hold.retryAt, DECISION_KEY.slot)] : []),
+    ...(failures.length === 0 && claimedUntil !== null ? [clearDecisionHold.bind(provider.id, provider.generation, claimedUntil)] : []));
+  if (failures.length > 0) return { kind: 'unanswered', reason: hold === null ? 'input_refused' : 'provider_failed', provider: provider.id };
   return { kind: 'answered', provider: provider.id, model: spec.model, probabilities };
 }
 
@@ -177,6 +177,7 @@ export async function readDecisionState(env: DecisionEnv, now: number): Promise<
   const [{ providers }, spent] = await Promise.all([candidates(env), decisionSpendSince(env.db, since)]);
   return {
     answering: providers.find((provider) => provider.standing === 'answering')?.id ?? null,
+    askedAgain: inTurn(providers, now).find((provider) => provider.standing === 'held')?.id ?? null,
     why: why(providers),
     providers: providers.map(({ id, standing, hold }) => ({ id, ...DECISION_PROVIDER_WORDS[id], model: DECISION_MODELS[id].model, standing, hold })),
     thresholds: [...DECISION_THRESHOLDS],

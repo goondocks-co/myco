@@ -4,6 +4,8 @@ import type { OutboundFetch, ServerEnv } from '@myco-server-worker/core/adapters
 import { readAttention } from '@myco-server-worker/core/attention.js';
 import { askDecision, readDecisionState } from '@myco-server-worker/core/decision/decisions.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
+import { DecisionUnavailable } from '@myco-server-worker/core/decision/provider.js';
+import { DECISION_MODELS, PreparedDecision } from '@myco-server-worker/core/decision/questions.js';
 import worker from '@myco-server-worker/index.js';
 import { callTool } from '@myco-server-worker/mcp/server.js';
 import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
@@ -17,18 +19,19 @@ const KEY = 'typesafe-test-key-0123456789abcdefghijkl';
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
 const note = (body: string) => ({ line: 'A note', body });
-const ask = (text: string, count = 1) => ({ use: 'prompt_notes' as const, subject: text, items: Array.from({ length: count }, (_item, index) => note(`${index}: ${text}`)) as [ReturnType<typeof note>] });
+const ask = (text: string, count = 1) => ({ use: 'prompt_notes' as const, subject: text, items: Array.from({ length: count }, (_item, index) => note(`${index}: ${text}`)) });
 
 interface Sent { model: string; state: Record<string, any>; questions: Record<string, { instructions: string }> }
+/** Scores each item by the number its body starts with, so an answer shows the order it came back in. */
 const answer = (sent: Sent, model?: string) => ({ ...(model === undefined ? {} : { model }), usage: { input_tokens: 1000, output_tokens: 1 },
-  answers: Object.fromEntries(Object.keys(sent.questions).map((id, index) => [id, { type: 'noul', noul: (index + 1) / 100 }])) });
+  answers: Object.fromEntries(Object.keys(sent.questions).map((id, index) => [id, { type: 'noul', noul: (parseInt((sent.state.notes?.[index] ?? sent.state.note).body, 10) + 1) / 100 }])) });
 
 /** A server whose TypeSafe address answers `reply`, on Cloudflare with the included model or self-hosted without one. */
-function server({ included = true, reply = (sent: Sent): Response => Response.json(answer(sent, 'jev-1.14.0')) } = {}) {
+function server({ included = true, reply = (sent: Sent): Response => Response.json(answer(sent, 'jev-1.14.0')), clef = (sent: Sent): unknown => answer(sent) } = {}) {
   const f = sqliteEnv();
   const typesafe: Array<{ url: string; key: string | null; body: Sent }> = [];
   const binding: Array<{ model: string; input: Sent }> = [];
-  if (included) f.env.AI = { run: async (model: string, input: Sent) => { binding.push({ model, input }); return answer(input); } };
+  if (included) f.env.AI = { run: async (model: string, input: Sent) => { binding.push({ model, input }); return clef(input); } };
   const outbound: OutboundFetch = async (url, init) => {
     const body = JSON.parse(String(init?.body)) as Sent;
     typesafe.push({ url: String(url), key: new Headers(init?.headers).get('authorization'), body });
@@ -45,27 +48,26 @@ describe('decision models', () => {
   it('asks the included model one item a request when no TypeSafe key is stored, and records the hour’s use and cost', async () => {
     const s = server();
     expect(await s.state()).toMatchObject({ answering: 'clef', why: expect.stringContaining('no TypeSafe key is stored') });
-    expect(await askDecision(s.env, ask('Fix the retry', 2), NOW)).toEqual({ kind: 'answered', provider: 'clef', model: 'clef', probabilities: [0.01, 0.01] });
-    expect(s.binding.map(({ model, input }) => [model, input.state.note.body, Object.keys(input.questions).length])).toEqual([['@cf/cloudflare/clef', '0: Fix the retry', 1], ['@cf/cloudflare/clef', '1: Fix the retry', 1]]);
+    expect(await askDecision(s.env, ask(CAPTURE_TEXT, 2), NOW)).toEqual({ kind: 'answered', provider: 'clef', model: 'clef', probabilities: [0.01, 0.02] });
+    expect(s.binding.map(({ model, input }) => [model, input.state.note.body, Object.keys(input.questions).length])).toEqual([0, 1].map((index) => ['@cf/cloudflare/clef', `${index}: ${MASKED_TEXT}`.slice(0, 3000), 1]));
     expect(s.typesafe).toEqual([]);
     expect(s.sqlite.query('SELECT * FROM decision_hour').all()).toEqual([
       { hour: NOW - NOW % HOUR, decision_use: 'prompt_notes', provider: 'clef', model: 'clef', requests: 2, items: 2, input_tokens: 2000, cost_usd: expect.closeTo(0.00048, 8), unmeasured: 0 }]);
     expect((await s.state()).spend.rows).toMatchObject([{ provider: 'clef', requests: 2, items: 2 }]);
+    expect(() => s.sqlite.run("UPDATE decision_hour SET decision_use='another_question'")).toThrow('CHECK');
   });
 
-  it('asks Jev ten items a request with the stored key, every text masked, and shows the key nowhere', async () => {
+  it('asks Jev ten items in one request with the stored key, every text masked, and shows the key nowhere', async () => {
     const s = server();
     await s.secrets.put('typesafe', KEY, 'test', NOW);
-    const result = await askDecision(s.env, ask(`${CAPTURE_TEXT}\n${KEY}`, 12), NOW);
-    expect(result).toMatchObject({ kind: 'answered', provider: 'jev', model: 'jev-1.14.0' });
-    expect(result.kind === 'answered' && result.probabilities.length).toBe(12);
+    const result = await askDecision(s.env, ask(`${CAPTURE_TEXT}\n${KEY}`, 10), NOW);
+    expect(result).toEqual({ kind: 'answered', provider: 'jev', model: 'jev-1.14.0', probabilities: Array.from({ length: 10 }, (_item, index) => (index + 1) / 100) });
     expect(s.typesafe.map(({ url, key, body }) => [url, key, body.model, Object.keys(body.questions).length])).toEqual([
-      ['https://api.typesafe.ai/v1/systemone', `Bearer ${KEY}`, 'jev-1.14.0', 10], ['https://api.typesafe.ai/v1/systemone', `Bearer ${KEY}`, 'jev-1.14.0', 2]]);
+      ['https://api.typesafe.ai/v1/systemone', `Bearer ${KEY}`, 'jev-1.14.0', 10]]);
     const [{ body }] = s.typesafe as [typeof s.typesafe[number]];
     const masked = `${MASKED_TEXT}\n${'*'.repeat(KEY.length)}`;
     expect(body.state.prompt).toBe(masked);
     expect(body.state.notes[0].body).toBe(`0: ${masked}`.slice(0, 3000));
-    expect(body.questions.q1!.instructions).toContain('`notes[1]`');
     const state = await s.state();
     expect(standings(state)).toEqual({ jev: 'answering', clef: 'next' });
     expect(JSON.stringify(state)).not.toContain(KEY);
@@ -84,10 +86,64 @@ describe('decision models', () => {
     expect(s.typesafe).toHaveLength(1);
     await s.secrets.put('typesafe', `${KEY}-replaced`, 'test', NOW + 2);
     expect((await s.state()).answering).toBe('jev');
-    await askDecision(s.env, ask('three'), NOW + 3);
+    await askDecision(s.env, ask(`three ${KEY}-replaced`), NOW + 3);
+    expect(s.typesafe.at(-1)).toMatchObject({ key: `Bearer ${KEY}-replaced`, body: { state: { prompt: `three ${'*'.repeat(`${KEY}-replaced`.length)}` } } });
     refuses = false;
     expect(await askDecision(s.env, ask('four'), NOW + 3 + HOUR)).toMatchObject({ kind: 'answered', provider: 'jev' });
     expect(standings(await s.state())).toEqual({ jev: 'answering', clef: 'next' });
+  });
+
+  it('refuses a question outside its bounds before a held provider is asked again or anything is sent', async () => {
+    const s = server({ reply: () => new Response('', { status: 503 }) });
+    await s.secrets.put('typesafe', KEY, 'test', NOW);
+    await askDecision(s.env, ask('one'), NOW);
+    const later = NOW + HOUR;
+    const held = (await s.state(later)).providers[0];
+    for (const [question, reason] of [[ask('x', 11), 'too_many_items'], [ask('x', 0), 'no_items'], [ask(' '), 'empty_text'],
+      [{ ...ask('x'), items: [{ line: '', body: ' ' }] }, 'empty_text'], [ask('x'.repeat(200_000)), 'too_long']] as const) {
+      expect(await askDecision(s.env, question, later)).toEqual({ kind: 'refused', reason });
+    }
+    expect([s.typesafe.length, s.binding.length, (await s.state(later)).providers[0]]).toEqual([1, 0, held!]);
+  });
+
+  it('refuses a reply naming another kind of answer or another model, and still counts the request and what it used', async () => {
+    const other = (sent: Sent) => ({ ...answer(sent), answers: { q0: { type: 'score', noul: 0.9 } } });
+    for (const [reply, used] of [
+      [other, { inputTokens: 1000, unmeasured: 0 }],
+      [(sent: Sent) => answer(sent, 'clef-flash'), { inputTokens: 1000, unmeasured: 0 }],
+      [(sent: Sent) => ({ ...other(sent), usage: { input_tokens: 10.5 } }), { inputTokens: 0, unmeasured: 1 }],
+      [() => { throw new Error('no capacity'); }, { inputTokens: 0, unmeasured: 1 }],
+    ] as const) {
+      const s = server({ clef: reply });
+      expect(await askDecision(s.env, ask('one'), NOW)).toEqual({ kind: 'unanswered', reason: 'provider_failed', provider: 'clef' });
+      expect((await s.state()).spend.rows).toMatchObject([{ requests: 1, items: 1, ...used }]);
+    }
+  });
+
+  it('keeps a hold through a retry that refuses only its text, and the longest wait failures at the same time ask for', async () => {
+    let status = (sent: Sent): number => sent.state.prompt === 'key' ? 401 : 503;
+    const s = server({ reply: (sent) => new Response('', { status: status(sent) }) });
+    await s.secrets.put('typesafe', KEY, 'test', NOW);
+    await Promise.all([askDecision(s.env, ask('busy'), NOW), askDecision(s.env, ask('key'), NOW), askDecision(s.env, ask('busy'), NOW)]);
+    expect((await s.state()).providers[0]!.hold).toEqual({ reason: 'refused', since: NOW, retryAt: NOW + HOUR });
+    status = () => 422;
+    const due = NOW + HOUR;
+    expect(await s.state(due)).toMatchObject({ answering: 'clef', askedAgain: 'jev' });
+    expect(await askDecision(s.env, ask('one'), due)).toEqual({ kind: 'unanswered', reason: 'input_refused', provider: 'jev' });
+    expect(await s.state(due)).toMatchObject({ answering: 'clef', askedAgain: null, providers: [{ hold: { reason: 'refused', since: NOW, retryAt: due + 60_000 } }, {}] });
+    s.env.includedDecisionModel = async (request) => {
+      throw new DecisionUnavailable(JSON.stringify(request.body.state).includes('3: two') ? { kind: 'quota', resetsAt: due + 5 * HOUR, detail: '4006' } : { kind: 'unreachable', detail: null });
+    };
+    await askDecision(s.env, ask('two', 10), due);
+    expect((await s.state(due)).providers[1]!.hold).toEqual({ reason: 'quota', since: due, retryAt: due + 5 * HOUR });
+  });
+
+  it('lets only the server’s own mask make a request a provider takes', () => {
+    // @ts-expect-error A plain body is not a prepared request.
+    const plain: Parameters<NonNullable<ServerEnv['includedDecisionModel']>>[0] = { state: {}, questions: {}, items: 1 };
+    // @ts-expect-error A function that masks nothing is not the server's mask.
+    const unmasked = () => PreparedDecision.of(ask('one'), DECISION_MODELS.clef, (text: string) => text);
+    expect([typeof plain, typeof unmasked]).toEqual(['object', 'function']);
   });
 
   it('holds Jev when a stored key is removed, and keeps asking it after it refuses only one text', async () => {

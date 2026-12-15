@@ -163,7 +163,7 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/settings': () => Response.json(leaves({ 'cortex.digest.inject_on_session_start': { value: true, updatedBy: ADA, updatedAt: NOW - 2 * 3_600_000 } })),
   '/api/secrets': () => Response.json(secrets(true)),
   '/api/storage': () => Response.json(hostedStorage(NOW)),
-  '/api/decision-models': () => Response.json({ answering: null, why: 'No decision model answers: no TypeSafe key is stored.', providers: [], thresholds: [], spend: { since: NOW, rows: [] } }),
+  '/api/decision-models': () => Response.json({ answering: null, askedAgain: null, why: 'No decision model answers: no TypeSafe key is stored.', providers: [], thresholds: [], spend: { since: NOW, rows: [] } }),
   '/api/titling-backfill': () => Response.json(TITLING),
   '/api/runners/agents': () => Response.json(ONE_RUNNER),
   '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', keys: [] }),
@@ -999,6 +999,25 @@ describe('older links to a Settings tab', () => {
 });
 
 describe('Models', () => {
+  it('names a decision provider this dashboard does not know, and offers no key change until the stored keys are read', async () => {
+    let readable = false;
+    server(base({
+      '/api/decision-models': () => Response.json({ answering: 'nova', askedAgain: null, why: 'Nova answers.', spend: { since: NOW, rows: [] },
+        providers: [{ id: 'nova', label: 'Nova by Example', model: 'nova-2', standing: 'warming', hold: { reason: 'asleep', since: null, retryAt: null }, sends: 'The prompt goes to Example.' }],
+        thresholds: [{ use: 'another_use', provider: 'nova', model: 'nova-2', itemsPerRequest: 1, requestsAtOnce: 1, threshold: 0.6, inUse: true }] }),
+      '/api/secrets': () => readable ? Response.json(secrets(true)) : Response.json({ error: 'internal' }, { status: 500 }),
+    }));
+    mount('/settings/models');
+    const section = await waitFor(() => { const found = document.querySelector<HTMLElement>('section#decision-models'); expect(found?.textContent).toContain('Nova by Example'); return found!; });
+    expect(section.textContent).toContain('nova-2 · warming: asleep.');
+    expect(section.textContent).toContain('another_use: 0.6 with nova-2');
+    await within(section).findByRole('alert');
+    expect(within(section).queryByRole('button', { name: /TypeSafe key/ })).toBeNull();
+    readable = true;
+    fireEvent.click(within(section).getByRole('button', { name: 'Retry' }));
+    expect(await within(section).findByRole('button', { name: 'Add TypeSafe key' })).toBeTruthy();
+  });
+
   it('says what each quick-jobs answerer costs and needs, returns to the included model by clearing an address, and saves a new address with its model in one write', async () => {
     let answeredBy = 'address';
     const address = { 'single_turn.base_url': { value: 'http://localhost:1234/v1' }, 'single_turn.model': { value: 'qwen3' } };

@@ -1,4 +1,4 @@
-import type { ReceivedDecisionState } from '@goondocks/myco-shared/decision-contract';
+import { receiveDecisionState } from '@goondocks/myco-shared/decision-words';
 import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from '../lib/api';
@@ -50,7 +50,7 @@ export function useSecrets() {
 
 /** Which decision model answers and why: `GET /api/decision-models`, for an admin. */
 export function useDecisionModels() {
-  return useQuery({ queryKey: ['decision-models'], queryFn: ({ signal }) => fetchJson<ReceivedDecisionState>('/api/decision-models', signal), ...live('still') });
+  return useQuery({ queryKey: ['decision-models'], queryFn: async ({ signal }) => receiveDecisionState(await fetchJson<Parameters<typeof receiveDecisionState>[0]>('/api/decision-models', signal)), ...live('still') });
 }
 
 export function useCapabilities(projectId: string, options: { enabled?: boolean } = {}) {
