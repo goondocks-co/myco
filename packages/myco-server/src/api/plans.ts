@@ -14,25 +14,20 @@
  * An empty list is an answer. A Project that has produced no plan answers 200 with
  * none, and 404 names only a Project this caller may not see.
  */
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
-import { notFound, ok, resolveProjectScope } from './scope.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { projectRead } from '../auth/operation-handler.js';
+import { notFound, ok } from './scope.js';
 import {
   plans_getPlan as getPlan,
   plans_pageProjectPlans as pageProjectPlans,
   plans_PLAN_STATUS_MESSAGE as PLAN_STATUS_MESSAGE,
   plans_WRITABLE_PLAN_STATUSES as WRITABLE_PLAN_STATUSES,
 } from '../read/catalog/plans.js';
-import { MAX_PAGE } from './intelligence.js';
+import { clampLimit, MAX_PAGE } from './intelligence.js';
 
 /** The refusal of a cursor this list did not issue. */
 const PROJECT_PLAN_CURSOR_REFUSAL = 'malformed cursor: this list pages by "<instant>:<planKey>" exactly as its last answer returned it in `cursor`. '
   + 'Nothing was read: request the first page again with the same status and no cursor.';
-
-const clampLimit = (raw: string | null): number => {
-  const n = raw === null ? NaN : Number(raw);
-  return Number.isSafeInteger(n) && n > 0 ? Math.min(n, MAX_PAGE) : 50;
-};
 
 /**
  * The plans this Project holds, newest edit first, a page at a time (`cursor` names the next, `hasMore` says one
@@ -45,28 +40,22 @@ const clampLimit = (raw: string | null): number => {
  * nothing matches and a filter nothing could match read the same on a page, and
  * only one of them is the caller's mistake.
  */
-export async function handleProjectPlans(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const projectId = ctx.params.projectId;
-  const scope = projectId === undefined ? null : await resolveProjectScope(env.db, ctx.member, projectId);
-  if (scope === null) return notFound();
-
-  const status = ctx.url.searchParams.get('status');
+export const handleProjectPlans = projectRead(dashboardPolicies.plan, ({ searchParams }) => {
+  const status = searchParams.get('status');
   if (status !== null && !WRITABLE_PLAN_STATUSES.has(status)) return Response.json({ error: 'bad_request', reason: PLAN_STATUS_MESSAGE }, { status: 400 });
-
-  const cursor = ctx.url.searchParams.get('cursor');
-  const page = await pageProjectPlans(env.db, scope, {
+  const cursor = searchParams.get('cursor');
+  return {
     ...(status === null ? {} : { status }),
-    limit: clampLimit(ctx.url.searchParams.get('limit')),
+    limit: clampLimit(searchParams.get('limit')),
     ...(cursor === null ? {} : { cursor }),
-  });
+  };
+}, ({ db, key }) => options => pageProjectPlans(db, key, options), page => {
   if (page === null) return Response.json({ error: 'bad_request', reason: PROJECT_PLAN_CURSOR_REFUSAL }, { status: 400 });
   return ok({ plans: page.rows, cursor: page.cursor, hasMore: page.cursor !== null, maxPage: MAX_PAGE });
-}
+});
 
-/** `GET /api/projects/{projectId}/plans/{planKey}`: one plan with its tags. A plan under another Project answers 404, as one that never existed. */
-export async function handleProjectPlan(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId ?? '');
-  if (scope === null) return notFound();
-  const plan = await getPlan(env.db, scope, ctx.params.planKey ?? '');
-  return plan === null ? notFound() : ok({ plan, projectId: scope.projectId });
-}
+export const handleProjectPlan = projectRead(dashboardPolicies.plan, ({ params }) => params.planKey,
+  ({ db, key }) => async planKey => {
+    const plan = await getPlan(db, key, planKey);
+    return plan === null ? notFound() : { plan, projectId: key.projectId };
+  });

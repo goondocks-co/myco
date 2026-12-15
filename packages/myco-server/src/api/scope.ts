@@ -75,7 +75,7 @@ export function projectSetParam(url: URL): string[] | Response {
 }
 
 /** An instant query parameter in epoch milliseconds: absent, or a refusal naming the parameter when it is not one. */
-export function instantParam(url: URL, name: string): number | undefined | Response {
+export function instantParam(url: Pick<URL, 'searchParams'>, name: string): number | undefined | Response {
   const raw = url.searchParams.get(name);
   if (raw === null || raw === '') return undefined;
   if (!/^[0-9]{1,16}$/.test(raw)) return badRequest(`${name} must be an instant in epoch milliseconds`);

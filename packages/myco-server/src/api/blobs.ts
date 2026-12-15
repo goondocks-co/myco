@@ -1,7 +1,7 @@
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
-import { RawResourceReader, RAW_CACHE_HEADERS } from '../core/raw-resources.js';
-import { notFound, resolveProjectScope } from './scope.js';
+import { projectRead } from '../auth/operation-handler.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { RAW_CACHE_HEADERS } from '../core/raw-resources.js';
+import { notFound } from './scope.js';
 
 /**
  * Media types served with their stored type. Everything else is served as an opaque
@@ -34,21 +34,21 @@ const BLOB_SECURITY: Record<string, string> = {
  * Blobs are content-addressed and project-prefixed in the blob store, and the `blobs` row is keyed
  * `(project_id, key)`, so the project is in the path and the row is read before the object.
  */
-export async function handleBlobRead(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  const absent = (): Response => { const response = notFound(); for (const [name, value] of Object.entries(RAW_CACHE_HEADERS)) response.headers.set(name, value); return response; };
-  if (scope === null) return absent();
-  const blob = await new RawResourceReader(env, scope, { kind: 'member', memberId: ctx.member.id }).blob(ctx.params.key);
-  if (blob === null) return absent();
-  const { row, body } = blob;
-  const renderable = RENDERABLE.has(row.mediaType);
+export const handleBlobRead = projectRead(dashboardPolicies.raw, () => undefined, ({ blob }) => blob, result => {
+  if (result === null) {
+    const response = notFound();
+    for (const [name, value] of Object.entries(RAW_CACHE_HEADERS)) response.headers.set(name, value);
+    return response;
+  }
+  const { body, mediaType, size, key } = result;
+  const renderable = RENDERABLE.has(mediaType);
   return new Response(body, {
     headers: {
       ...BLOB_SECURITY,
-      'content-type': renderable ? row.mediaType : 'application/octet-stream',
-      'content-length': String(row.size),
-      ...(renderable ? {} : { 'content-disposition': `attachment; filename="${ctx.params.key}"` }),
+      'content-type': renderable ? mediaType : 'application/octet-stream',
+      'content-length': String(size),
+      ...(renderable ? {} : { 'content-disposition': `attachment; filename="${key}"` }),
       ...RAW_CACHE_HEADERS,
     },
   });
-}
+});

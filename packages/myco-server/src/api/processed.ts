@@ -1,9 +1,9 @@
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
+import { projectRead } from '../auth/operation-handler.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
 import { processedAttachment, processedBody } from '../read/processed.js';
 import { processed_isProcessedBodyKind as isProcessedBodyKind } from '../read/catalog/processed.js';
 import { bundleContentEnv } from '../core/archive-bundle.js';
-import { notFound, resolveProjectScope, sessionInScope } from './scope.js';
+import { notFound, sessionInScope } from './scope.js';
 import { documentBody, isDocumentBodyKind } from '../content/session-pages.js';
 
 const ATTACHMENT_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -19,40 +19,32 @@ const PROCESSED_SECURITY = {
  * input or output are read from the session's document at the locator the row carried: `session`, `generation`,
  * `owner` and `page`.
  */
-export async function handleProcessedBody(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const kind = ctx.params.kind;
+export const handleProcessedBody = projectRead(dashboardPolicies.processed, ({ params, searchParams }) => {
+  const { kind } = params;
   if (!isProcessedBodyKind(kind)) return notFound();
   let id: string;
-  try { id = decodeURIComponent(ctx.params.id); } catch { return notFound(); }
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  if (kind === 'attachment') {
-    const attachment = await processedAttachment(env, scope, id);
-    if (attachment === null) return notFound();
-    const image = ATTACHMENT_IMAGES.has(attachment.mediaType);
-    return new Response(attachment.body, { headers: {
-      ...PROCESSED_SECURITY,
-      'content-type': image ? attachment.mediaType : 'application/octet-stream',
-      'content-length': String(attachment.size),
-      ...(image ? {} : { 'content-disposition': `attachment; filename="${encodeURIComponent(id)}"` }),
-    } });
+  try { id = decodeURIComponent(params.id); } catch { return notFound(); }
+  if (!isDocumentBodyKind(kind)) return { kind, id } as const;
+  const sessionId = searchParams.get('session'), owner = searchParams.get('owner');
+  const generation = Number(searchParams.get('generation')), page = Number(searchParams.get('page'));
+  if (sessionId === null || owner === null || !Number.isSafeInteger(generation) || !Number.isSafeInteger(page)) return notFound();
+  return { kind, id, sessionId, locator: { generation, owner, page, revision: searchParams.get('revision') ?? undefined } } as const;
+}, ({ content, db, key }) => async input => {
+  if (input.kind === 'attachment') return processedAttachment(content, key, input.id);
+  if (input.locator) {
+    if (!(await sessionInScope(db, key, input.sessionId))) return notFound();
+    const text = await documentBody(content, key.projectId, input.sessionId, input.kind, input.id, input.locator);
+    return text === 'stale' ? Response.json({ error: 'stale_cursor' }, { status: 409 }) : text;
   }
-  if (isDocumentBodyKind(kind)) {
-    const search = ctx.url.searchParams;
-    const sessionId = search.get('session'), owner = search.get('owner');
-    const generation = Number(search.get('generation')), page = Number(search.get('page'));
-    if (sessionId === null || owner === null || !Number.isSafeInteger(generation) || !Number.isSafeInteger(page)) return notFound();
-    if (!(await sessionInScope(env.db, scope, sessionId))) return notFound();
-    const revision = search.get('revision') ?? undefined;
-    const text = await documentBody(env, scope.projectId, sessionId, kind, id, { generation, owner, page, revision });
-    if (text === 'stale') return Response.json({ error: 'stale_cursor' }, { status: 409 });
-    if (text === null) return notFound();
-    return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', ...PROCESSED_SECURITY } });
-  }
-  const body = await processedBody(bundleContentEnv(env), scope, kind, id);
+  return processedBody(bundleContentEnv(content), key, input.kind, input.id);
+}, (body, { id }) => {
   if (body === null) return notFound();
-  return new Response(body, { headers: {
-    'content-type': 'text/plain; charset=utf-8',
+  if (typeof body === 'string') return new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8', ...PROCESSED_SECURITY } });
+  const image = ATTACHMENT_IMAGES.has(body.mediaType);
+  return new Response(body.body, { headers: {
     ...PROCESSED_SECURITY,
+    'content-type': image ? body.mediaType : 'application/octet-stream',
+    'content-length': String(body.size),
+    ...(image ? {} : { 'content-disposition': `attachment; filename="${encodeURIComponent(id)}"` }),
   } });
-}
+});

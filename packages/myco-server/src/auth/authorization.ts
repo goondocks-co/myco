@@ -157,7 +157,10 @@ function resourceOf(declaration: AuthorizationDeclaration, subject: Authorizatio
         resource.requestedBy = typeof actor === 'string' ? actor : undefined;
       }
       break;
-    case 'raw': resource.uploader = project?.uploader === 1; break;
+    case 'raw':
+      resource.id = selectors.selection?.blob;
+      resource.uploader = project?.uploader === 1;
+      break;
     case 'project':
       if (declaration.action === 'append' && snapshot.liveCredential) resource.ownerMemberId = subject.memberId;
       break;
@@ -288,6 +291,15 @@ const admissions = new WeakMap<Authorized, { declaration: AuthorizationDeclarati
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
   return !!declaration && admissions.get(decision)?.declaration === declaration;
+}
+
+/** Only a dashboard decision issued for one Project may supply a viewer to its child readers. */
+export function dashboardProject(decision: Authorized) {
+  const { subject, scope } = decision;
+  if (!admissions.get(decision)?.bind || scope.kind !== 'one' || subject.kind !== 'member'
+    || !subject.memberId || subject.transport !== 'http' || subject.tokenId)
+    throw new Error('Expected a dashboard Project admission');
+  return { scope, memberId: subject.memberId };
 }
 
 /** Only the serving store that answered this operation can carry its writes. */

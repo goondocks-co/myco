@@ -81,20 +81,20 @@ describe('the request authorization snapshot', () => {
   });
 
   it('binds the admitted destination and passes only the declared fields to the callback', async () => {
-    const { db } = await people();
+    const { db, serverEnv: env } = await people();
     const policy = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
     const detail = operationHandler(policy, 'member', ['cursor'], (_db, scope) => async () => projectKey(scope).projectId,
       async (input, port) => ({ input, id: await port.result() }));
     const decision = await authorizeOperation(db, detail.declaration, { kind: 'member', memberId: 'mem_lin' }, { params: { projectId: 'proj_1' } }, NOW);
     if (decision.kind !== 'authorized') throw new Error(decision.code);
-    const untrusted = { cursor: 'next', projectId: 'proj_2', body: { project: 'proj_2' } };
+    const untrusted = { env, now: NOW, params: { projectId: 'proj_2' }, searchParams: new URLSearchParams('cursor=next&project=proj_2'), body: { project: 'proj_2' } };
     const invoke = (admission: typeof decision) => detail.invoke(admission, untrusted, Date.now);
     expect(await invoke(decision)).toEqual({ input: { cursor: 'next' }, id: 'proj_1' });
     await expect(invoke({ ...decision })).rejects.toThrow('Wrong operation admission');
   });
 
   it('refuses an old dashboard write after demotion and promotion, allowing a fresh request', async () => {
-    const { db } = await people();
+    const { db, serverEnv: env } = await people();
     const policy = httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project');
     const rename = operationHandler(policy, 'member', [], (store, scope) => async () => renameProject(store, projectKey(scope).projectId, 'fresh'),
       (_, port) => port.result());
@@ -102,7 +102,7 @@ describe('the request authorization snapshot', () => {
       const decision = await authorizeOperation(db, rename.declaration, { kind: 'member', memberId: 'mem_ada', githubId: 'gh_mem_ada' },
         { params: { projectId: 'proj_1' } }, NOW);
       if (decision.kind !== 'authorized') throw new Error(decision.code);
-      return () => rename.invoke(decision, {}, Date.now);
+      return () => rename.invoke(decision, { env, now: NOW, params: {}, searchParams: new URLSearchParams(), body: {} }, Date.now);
     };
     const stale = await admit();
     const demoted = await changeMemberRole(db, 'mem_owner', 'mem_ada', 'member', '0', NOW);

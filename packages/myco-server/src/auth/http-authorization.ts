@@ -36,6 +36,9 @@ export const runDispatchAction = {
 } satisfies AuthorizationDeclaration['action'];
 
 export const dashboardPolicies = {
+  processed: httpPolicy({ kind: 'path' }, 'processed', 'read', 'project'),
+  plan: httpPolicy({ kind: 'path' }, 'plan', 'read', 'project'),
+  spore: httpPolicy({ kind: 'path' }, 'spore', 'read', 'project'),
   runners: httpPolicy({ kind: 'server' }, 'runner', 'admin', 'runner'),
   telemetryKey: httpPolicy({ kind: 'path', parameter: 'keyId' }, 'settings', 'admin', 'deployment'),
   settings: httpPolicy({ kind: 'server' }, 'settings', 'admin', 'deployment'),
@@ -47,6 +50,7 @@ export const dashboardPolicies = {
   machines: httpPolicy({ kind: 'self' }, 'machine', 'edit', 'machine'),
   machineSettings: httpPolicy({ kind: 'own' }, 'machine-settings', 'claimant.edit', 'machine'),
   runsCancel: httpPolicy({ kind: 'path' }, 'run', 'cancel', 'run'),
+  transcripts: httpPolicy({ kind: 'path' }, 'raw-index', 'enumerate', 'raw'),
   raw: httpPolicy({ kind: 'path' }, 'raw', 'read', 'raw'),
   credentials: httpPolicy({ kind: 'own' }, 'credential', 'read', 'credential'),
 } as const;
