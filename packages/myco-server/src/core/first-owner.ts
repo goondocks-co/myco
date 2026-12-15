@@ -12,8 +12,7 @@
 import type { RelationalStore } from './adapters.js';
 import { identityLinkWrites } from '../auth/identity-link.js';
 import { firstOwnerClaim, firstOwnerMemberWrite, writeAlone } from '../db/identity/enrollment.js';
-import { firstOwnerMembers, firstOwnerPendingLink, firstOwnerReceipt, firstOwnerSchemaVersion } from '../db/identity/first-owner.js';
-import { hasLinkedAdmin } from '../db/identity/link.js';
+import { firstOwnerLinked, firstOwnerMembers, firstOwnerPendingLink, firstOwnerReceipt, firstOwnerSchemaVersion } from '../db/identity/first-owner.js';
 import { MEMBER_ID_PREFIX, SERVER_SCHEMA_VERSION } from '../constants.js';
 import { FIRST_MEMBER_KEY, FIRST_OWNER_MEMBER_LABEL } from './ownership.js';
 
@@ -35,7 +34,7 @@ export type OwnerLinkState = { state: 'none' } | { state: 'linked' } | { state: 
 
 /** The same live linked-admin rule that ends the server's bootstrap, then what an unfinished setup left. */
 export async function ownerLinkState(db: RelationalStore): Promise<OwnerLinkState> {
-  if (await hasLinkedAdmin(db)) return { state: 'linked' };
+  if (await firstOwnerLinked(db)) return { state: 'linked' };
   const pending = await firstOwnerPendingLink(db, FIRST_MEMBER_KEY);
   return pending === null ? { state: 'none' } : { state: 'pending-link', ...pending };
 }

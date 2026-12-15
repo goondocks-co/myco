@@ -116,7 +116,7 @@ const preview = read<[hash: string, now: number], { id: string; label: string | 
 });
 export const linkPreviewRead = (hash: string, now: number): Bound<{ id: string; label: string | null; revoked_at: number | null; role: string; admitted: number }, 'read'> => preview.bind(hash, now);
 
-const linkedAdminPresent = read<[], { one: number }>({ name: 'identity.linkedAdminPresent', sql: `SELECT 1 AS one FROM members la WHERE ${linkedAdmin('la')} LIMIT 1` });
+export const linkedAdminPresent = read<[], { one: number }>({ name: 'identity.linkedAdminPresent', sql: `SELECT 1 AS one FROM members la WHERE ${linkedAdmin('la')} LIMIT 1` });
 export const hasLinkedAdmin = async (db: RelationalStore): Promise<boolean> => await first(db, linkedAdminPresent.bind()) !== null;
 
 const accountRow = read<[github: string], { revoked_at: number | null }>({ name: 'identity.accountRow', sql: 'SELECT revoked_at FROM members WHERE github_id=?1' });

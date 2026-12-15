@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { hasLinkedAdmin, setupFirstOwner } from '@goondocks/myco-server/deployment';
+import { firstOwnerLinked, setupFirstOwner } from '@goondocks/myco-server/deployment';
 import { withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
 import { LocalVolume } from './local-volume.js';
 import { assertRecordServable, LOCAL_SECRET_NAMES, readLocalRecord, readLocalSecrets, type LocalDeploymentPaths } from './local.js';
@@ -28,7 +28,7 @@ export async function setupLocalOwner(paths: LocalDeploymentPaths, native: Nativ
 
 /** Shared read ownership coexists with the serving process and refuses volume replacement. */
 export async function localOwnerLinked(paths: LocalDeploymentPaths, native?: NativeSqlite): Promise<boolean> {
-  return new LocalVolume(paths).reading(() => withNativeStore(paths.databasePath, { mode: 'read', native }, hasLinkedAdmin));
+  return new LocalVolume(paths).reading(() => withNativeStore(paths.databasePath, { mode: 'read', native }, firstOwnerLinked));
 }
 
 export const OWNER_LINK_POLL_MS = 5_000;

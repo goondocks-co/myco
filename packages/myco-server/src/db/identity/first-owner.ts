@@ -5,6 +5,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, type Bound } from '../index.js';
 import { prepareBound } from '../kernel/statement.js';
+import { linkedAdminPresent } from './link.js';
 
 interface FirstOwnerMember { id: string; role: string; github_id: string | null; revoked_at: number | null }
 
@@ -29,6 +30,9 @@ export async function firstOwnerSchemaVersion(db: RelationalStore): Promise<stri
 export async function firstOwnerReceipt(db: RelationalStore, key: string): Promise<string | null> {
   return (await readAlone(db, receipt.bind(key)))[0]?.value ?? null;
 }
+
+/** Whether a live administrator holds a linked identity: the rule that ends the server's bootstrap. */
+export const firstOwnerLinked = async (db: RelationalStore): Promise<boolean> => (await readAlone(db, linkedAdminPresent.bind())).length > 0;
 
 /** The unlinked administrator a setup made, with its latest unspent link's expiry, or null where there is none. */
 export async function firstOwnerPendingLink(db: RelationalStore, key: string): Promise<{ expiresAt: number | null } | null> {

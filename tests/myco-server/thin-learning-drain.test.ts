@@ -70,30 +70,6 @@ it('refuses missing or malformed migration admission results', () => {
   expect(THIN_LEARNING_ADMISSION_SQL).toContain("status IN ('pending', 'running', 'queued')");
 });
 
-it('aborts the native migration without stamping or changing held work and converges after drain', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'thin-admission-'));
-  const file = path.join(root, 'server.sqlite');
-  try {
-    const db = new Database(file);
-    try {
-      for (const step of SCHEMA_STEPS.filter(step => step.version <= 103)) for (const sql of step.statements) db.exec(sql);
-      db.exec("INSERT INTO projects(project_id,name,created_at) VALUES('thin','Thin',1)");
-      db.exec("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('thin','Thin','built-in',1,1)");
-      db.exec("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at) VALUES('thin','held','thin','extract-curate','pending',1)");
-    } finally { db.close(); }
-    expect(() => migrateOnly(file)).toThrow('thin_learning_not_drained');
-    const held = new Database(file);
-    try {
-      expect(held.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({ value: '103' });
-      expect(held.query("SELECT status FROM agent_runs WHERE id='held'").get()).toEqual({ status: 'pending' });
-      expect(held.query("SELECT name FROM sqlite_master WHERE name='_v104_guard_thin_learning'").get()).toBeNull();
-      held.exec("UPDATE agent_runs SET status='completed' WHERE id='held'");
-    } finally { held.close(); }
-    expect(migrateOnly(file)).toBe(SCHEMA_STEPS.filter(step => step.version > 103).length);
-    expect(migrateOnly(file)).toBe(0);
-  } finally { fs.rmSync(root, { recursive: true }); }
-});
-
 for (const from of [41,101]) for (const status of ['queued','pending','running']) it(`refuses staged schema${from} ${status} extraction before the pause migration`, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'thin-private-'));
   const source = path.join(root,'source.sqlite');

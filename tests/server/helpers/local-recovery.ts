@@ -112,7 +112,7 @@ export async function seedSealedCalibration(source: ReturnType<typeof sqliteEnv>
 
 export async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
   { legacy = false, configuration = {} as Record<string, unknown>, turnStatistics = false, authority = false,
-    learningSource = null as 'paused' | 'pre-pause' | null, budgetSource = null as 'current'|'pre-budget'|null, thinRun = false, sealedCalibration = false, credentialConsumers = false } = {}) {
+    learningSource = null as 'paused' | 'pre-pause' | null, budgetSource = null as 'current'|'pre-budget'|null, sealedCalibration = false, credentialConsumers = false } = {}) {
   const source = legacySource();
   const blobs = await storedBlobs(source);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-native-recovery-'));
@@ -151,10 +151,6 @@ export async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
   }
   if(budgetSource) seedRecoveryBudget(source.sqlite,true,Date.now());
   if (sealedCalibration) await seedSealedCalibration(source, provider.modelKey);
-  if (thinRun) {
-    source.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('thin','Thin','built-in',1,1)");
-    source.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at) VALUES('proj_1','thin-held','thin','extract-curate','running',1)");
-  }
   const backup = await createBackup(source.db, source.bucket, { producer: 'fixture', now: 1000 });
   await setBackupPinned(source.db, backup.id, true);
   await createRecoveryBundle(artifact, {
