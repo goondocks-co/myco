@@ -2,6 +2,7 @@ import { classify, emit } from '../telemetry.js';
 import { commit } from '../db/index.js';
 import { sectionWrites, waitingPlan } from '../db/search/sections.js';
 import { planSections } from './search-sections.js';
+import type { SearchBlobFailure } from '@goondocks/myco-shared/vocabulary';
 import { SEARCH_QUERY_MAX_CHARS } from '@goondocks/myco-shared/search-types';
 import type { BlobStore, RelationalStore } from './adapters.js';
 import {
@@ -75,18 +76,24 @@ export async function reconcileSearchIndex(db: RelationalStore, blobs: BlobStore
   return indexPass(db, blobs, blob, now);
 }
 
+/** The chunks of one pass over a claimed blob, or why there are none. */
+async function cutPass(blobs: BlobStore, blob: DueBlob): Promise<{ cut: CutPass } | { failure: SearchBlobFailure }> {
+  if (blob.object_key === null || blob.size === null) return { failure: 'blob_missing' };
+  try {
+    const range = await readRange(blobs, blob.object_key, blob.next_byte, Number(blob.size));
+    return range === null ? { failure: 'blob_missing' } : { cut: cutChunks(range.bytes, blob.next_byte, range.size) };
+  } catch { return { failure: 'blob_unreadable' }; }
+}
+
 async function indexPass(db: RelationalStore, blobs: BlobStore, blob: DueBlob, now: number): Promise<number> {
   const claimed = await claimSearchBlob(db, blob, now, now + SEARCH_CLAIM_LEASE_MS);
   if (claimed === null) return 0;
-  let cut: CutPass;
-  try {
-    const range = blob.object_key === null || blob.size === null ? null : await readRange(blobs, blob.object_key, blob.next_byte, Number(blob.size));
-    if (range === null) throw new Error('blob_missing');
-    cut = cutChunks(range.bytes, blob.next_byte, range.size);
-  } catch (error) {
-    await failSearchBlob(db, blob, claimed, error instanceof Error && error.message === 'blob_missing' ? 'blob_missing' : 'blob_unreadable', now + RETRY_MS);
+  const pass = await cutPass(blobs, blob);
+  if ('failure' in pass) {
+    await failSearchBlob(db, blob, claimed, pass.failure, now + RETRY_MS);
     return 0;
   }
+  const { cut } = pass;
   return await commitSearchChunks(db, blob, claimed, {
     chunks: cut.chunks, nextByte: cut.nextByte, complete: cut.complete, recordAt: blob.received_at ?? now, facets: `p${hex(blob.project_id)} kchunk`,
   }) ?? 0;

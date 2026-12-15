@@ -55,6 +55,28 @@ export const runnerUpdateRefusal = vocabulary('not_found', 'disconnected', 'unsu
 export const rotationRefusal = vocabulary('parse', 'candidate_conflict', 'revoked');
 export const restoreAuthorizationRefusal = vocabulary('not_owner', 'owner_pending', 'not_admin');
 
+/** Which part of an invocation's allowance had no room for its next operation. */
+export const contentLimit = vocabulary(
+  'content_wall_budget_exhausted', 'content_call_budget_exhausted', 'content_statement_budget_exhausted', 'content_blob_budget_exhausted',
+);
+export type ContentLimit = typeof contentLimit.values[number];
+/** Why a pass over a stored body indexed nothing: the store holds no such object, or its bytes could not be read as text. */
+export const searchBlobFailure = vocabulary('blob_missing', 'blob_unreadable');
+export type SearchBlobFailure = typeof searchBlobFailure.values[number];
+/** Why an embedding choice has no provider: nothing usable is set up, or a stored key this server holds cannot be read. */
+export const embeddingAbsence = vocabulary('not_configured', 'key_unreadable');
+export type EmbeddingAbsence = typeof embeddingAbsence.values[number];
+/** Why automatic recovery starts nothing now. */
+export const recoveryIdle = vocabulary(
+  'backup_unsupported', 'backup_off', 'backup_not_ready', 'backup_export_credential_missing', 'backup_in_progress',
+  'manual_backup_in_progress', 'manual_backup_unreadable',
+);
+export type RecoveryIdle = typeof recoveryIdle.values[number];
+
+/** What the system says of a process this user started: running, gone, or not answered. */
+export const processPresence = vocabulary('present', 'absent', 'cannot_tell');
+export type ProcessPresence = typeof processPresence.values[number];
+
 export const membershipRefusal = vocabulary(
   'not_admin', 'self_only', 'target_not_live_person', 'project_missing', 'project_archived',
   'project_exists', 'project_creation_refused', 'stale_revision', 'wrong_start_revision', 'membership_counter_mismatch',

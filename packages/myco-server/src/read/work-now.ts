@@ -393,7 +393,7 @@ export async function readWorkNow(env: ServerEnv, scope: WorkNowScope, now: numb
     }, [] as WorkerFleetRow[]),
     todayMarks(env.db).catch(() => Array.from({ length: 5 }, () => `unread:${now}`)),
     settle('running', () => readRunning(env.db, scope), { rows: [] as NowRunning[], total: 0, hasMore: false }),
-    producer === undefined ? null : within(() => producer.status(), BACKUP_STATUS_MS, Date.now).catch(() => null),
+    producer === undefined ? null : settle('waiting', () => within(() => producer.status(), BACKUP_STATUS_MS, Date.now), null),
   ]);
   const running = runningPage.rows;
   const queued = await settle('waiting', () => readQueued(env, scope, fleet, now, includeSignIn), [] as NowWaiting[]);

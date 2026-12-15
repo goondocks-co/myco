@@ -97,6 +97,18 @@ describe('indexing a plan body stored apart', () => {
     expect(await pendingSearchBlobs(f.db)).toBe(1);
     expect((await searchBacklog(f.db)).oldestStoredAt).not.toBeNull();
   });
+
+  it('records a body the store does not hold apart from one whose bytes cannot be read', async () => {
+    const f = fixture();
+    await f.bucket.delete(await f.blob('gone', 'a body'));
+    await f.blob('broken', 'another body');
+    for (const key of ['gone', 'broken']) f.spilledPlan(`${key}-plan`, key);
+    const get = f.bucket.get.bind(f.bucket);
+    f.bucket.get = async (key, options) => { if (await f.bucket.head(key) !== null) throw new Error('blob_missing'); return get(key, options); };
+    for (let pass = 0; pass < 2; pass += 1) await reconcileSearchIndex(f.db, f.bucket, Date.now());
+    expect(f.sqlite.query('SELECT blob_key, failure FROM search_blobs ORDER BY blob_key').all())
+      .toEqual([{ blob_key: 'broken', failure: 'blob_unreadable' }, { blob_key: 'gone', failure: 'blob_missing' }]);
+  });
 });
 
 describe('finding plans by a body stored apart', () => {

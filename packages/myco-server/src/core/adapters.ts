@@ -288,8 +288,8 @@ export interface ServerEnv extends ObjectReleaseStore {
   includedDecisionModel?: (request: import('./decision/questions.js').PreparedDecision, signal: AbortSignal) => Promise<unknown>;
   vectors?: VectorStore;
   embeddingProvider?: () => Promise<EmbeddingProvider | null>;
-  /** The provider a named embedding choice resolves to on this Deployment, or why it cannot compute vectors here now. */
-  embeddingProviderFor?: (choice: StoredEmbedding) => Promise<EmbeddingProviderAnswer>;
+  /** The provider an embedding choice resolves to on this Deployment, or why it cannot compute vectors here now; with no choice named, the stored one. */
+  embeddingProviderFor?: (choice?: StoredEmbedding) => Promise<EmbeddingProviderAnswer>;
   /** What the embedding policy resolves against: absent, the platform's target with no embedding binding of its own. */
   embeddingPlatform?: EmbeddingPlatform;
   platform: PlatformDescriptor;

@@ -20,6 +20,8 @@ import { assetName, githubHeaders, mycoReleasesApiUrl, pickRelease, resolveAsset
 import { installService, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec } from '../server/service.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
+import { presenceOf } from '../utils/process-presence.js';
+import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
 import { recordUpdateCheck } from '../upgrade/check-cache.js';
 import { sanitizeRunnerUpdateReason, type RunnerUpdateResult as UpdateReceipt, type RunnerUpdateReport } from '@goondocks/myco-shared/runner-update';
 
@@ -154,7 +156,7 @@ export interface RunnerUpdateOptions {
 }
 export interface RunnerUpdateDeps {
   now?: () => number;
-  alive?: (pid: number) => boolean;
+  presence?: (pid: number) => ProcessPresence;
   random?: () => number;
   fetch?: typeof fetch;
   stage?: typeof stageBinary;
@@ -779,25 +781,18 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     if (abandoned) cleanupGuardian();
     return abandoned;
   };
-  const ownerAlive = (pid: number): boolean => {
-    if (deps.alive) return deps.alive(pid);
-    try { process.kill(pid, 0); return true; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') return true;
-      throw error;
-    }
-  };
+  /** A guardian takes over a handoff that records none only when its owner is `absent`; `cannot_tell` takes nothing over. */
+  const presence = deps.presence ?? presenceOf;
   const recoverGuardian = (tx: RunnerUpdateTransaction): void => {
     try {
-      const orphaned = read().guardian === undefined && !ownerAlive(tx.ownerPid);
+      const orphaned = read().guardian === undefined && presence(tx.ownerPid) === 'absent';
       if (!orphaned && now() - (tx.recoveryAt ?? tx.startedAt) < GUARDIAN_RECOVERY_MS) return;
       const needsRecovery = tx.phase !== 'waiting';
       if (!orphaned && !needsRecovery && (tx.recoveryAttempts ?? 0) >= MAX_GUARDIAN_RECOVERIES) return;
       const guardian = changeState(state => {
         if (state.transaction?.id !== tx.id) return null;
         if (state.guardian === undefined) {
-          if (ownerAlive(state.transaction.ownerPid)) return null;
+          if (presence(state.transaction.ownerPid) !== 'absent') return null;
           state.guardian = runnerUpdateGuardianSpec(state.transaction);
         }
         state.transaction.recoveryAt = now();

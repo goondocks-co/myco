@@ -1,3 +1,4 @@
+import type { ContentLimit } from '@goondocks/myco-shared/vocabulary';
 import type { BlobStore, PreparedStatement, RelationalStore, ServerEnv } from './adapters.js';
 
 interface ContentUsage {
@@ -9,6 +10,12 @@ export const CONTENT_STATEMENT_LIMIT = 120;
 export const CONTENT_BLOB_LIMIT = 60;
 export const CONTENT_WALL_MS = 2000;
 export const CONTENT_WAKE_JOB_RESERVE = 150;
+
+/** The invocation has no room for another operation. `code` says which allowance ran out; the next invocation may try again. */
+export class ContentLimitReached extends Error {
+  constructor(readonly code: ContentLimit) { super(code); }
+}
+
 interface BudgetScope {
   usage: ContentUsage;
   statements: number;
@@ -52,19 +59,19 @@ export function measuredContentEnv<T extends { db: RelationalStore; blobs?: Blob
   const usage: ContentUsage = { statements: 0, roundTrips: 0, blobCalls: 0 };
   const deadline = limits?.wallMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + limits.wallMs;
   const call = () => {
-    if (limits?.enforceWall === true && Date.now() >= deadline) throw new Error('content_wall_budget_exhausted');
+    if (limits?.enforceWall === true && Date.now() >= deadline) throw new ContentLimitReached('content_wall_budget_exhausted');
     if (limits?.calls !== undefined && usage.roundTrips + usage.blobCalls + 1 > limits.calls)
-      throw new Error('content_call_budget_exhausted');
+      throw new ContentLimitReached('content_call_budget_exhausted');
   };
   const sql = (count: number) => {
     call();
-    if (limits && usage.statements + count > limits.statements) throw new Error('content_statement_budget_exhausted');
+    if (limits && usage.statements + count > limits.statements) throw new ContentLimitReached('content_statement_budget_exhausted');
     usage.statements += count;
     usage.roundTrips++;
   };
   const blob = () => {
     call();
-    if (limits && usage.blobCalls + 1 > limits.blobCalls) throw new Error('content_blob_budget_exhausted');
+    if (limits && usage.blobCalls + 1 > limits.blobCalls) throw new ContentLimitReached('content_blob_budget_exhausted');
     usage.blobCalls++;
   };
   const statements = new WeakMap<PreparedStatement, PreparedStatement>();

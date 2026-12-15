@@ -308,14 +308,14 @@ export async function advanceRestore(env: Pick<ServerEnv, 'db' | 'blobs'> & Part
     if (moved()) return { job: null, walked: pass.walked, more: true };
     return counted ? stalled(PASS_EXCEEDS_ALLOWANCE, pass.walked) : { job: null, walked: pass.walked, more: false };
   } catch (error) {
-    if (refused(error, RESTORE_JOB_MOVED)) return { job: null, walked: 0, more: true };
-    const failure = restoreFailure(error);
-    if (failure !== null) return end(failure);
     // A spent invocation after a committed unit is not an error: the next wake goes on from there.
     if (invocationSpent(error)) {
       if (moved()) return { job: null, walked: 0, more: true };
       return counted ? stalled(PASS_EXCEEDS_ALLOWANCE, 0) : { job: null, walked: 0, more: false };
     }
+    if (refused(error, RESTORE_JOB_MOVED)) return { job: null, walked: 0, more: true };
+    const failure = restoreFailure(error);
+    if (failure !== null) return end(failure);
     const errorClass = error instanceof PublicationRestoreBuilding ? error.code : classify(error, env.platform?.classifyError);
     emit({ kind: 'restore_pass_failed', error_class: errorClass });
     // Publication catch-up still building is waited out for longer; metadata that needs a repair is not.

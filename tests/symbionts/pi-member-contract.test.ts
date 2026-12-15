@@ -10,7 +10,7 @@
  * runtime supplies the real one) and driven with those shapes; a stub binary
  * records every hook and tool call the extension makes.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,8 +20,9 @@ import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 
 const MEMBER_FLAG = Symbol.for('myco.member-extension');
-const TOOLS = '[{"name":"myco_search","description":"search","inputSchema":{"type":"object","properties":{"query":{"description":"q"}}}},{"name":"myco_fail","description":"fails","inputSchema":{"type":"object","properties":{}}}]';
+const TOOLS = '{"ok":true,"result":[{"name":"myco_search","description":"search","inputSchema":{"type":"object","properties":{"query":{"description":"q"}}}},{"name":"myco_fail","description":"fails","inputSchema":{"type":"object","properties":{}}}]}';
 const ROUTING_KEY = '0123456789abcdef/project';
+const SENTINEL = 'sentinel-private-diagnostic';
 
 let dir: string;
 let root: string;
@@ -41,9 +42,11 @@ beforeEach(() => {
     `if [ "$1 $2" = "member routing-key" ]; then printf '%s\\n' '${ROUTING_KEY}'; exit 0; fi`,
     `printf '%s' "$*" >> '${log}'`,
     `if [ "$1" = hook ]; then printf ' stdin=' >> '${log}'; cat >> '${log}'; if [ \"$2\" = prompt-recall ]; then printf '{\"additionalContext\":\"late Pi memory\"}'; elif [ \"$2\" = user-prompt-submit ]; then printf '{\"recallPending\":true}'; else printf '{}'; fi; fi`,
-    `if [ "$1 $2" = "tool list" ]; then printf '%s' '${TOOLS}'; fi`,
+    // As the CLI does: names alone without --json, a refusal without a credential source, diagnostics on stderr.
+    `if [ "$1" = tool ]; then printf '\\n' >> '${log}'; echo "diagnostic $$ ${SENTINEL}" >&2; case " $* " in *" --json "*) ;; *) echo myco_search; exit 0;; esac; case " $* " in *" --credential registry "*) ;; *) printf '{"ok":false,"error":{"code":"credential_required","message":"no credential source"}}'; exit 1;; esac; fi`,
+    `if [ "$1 $2" = "tool list" ]; then if [ -f '${dir}/list-answer' ]; then cat '${dir}/list-answer'; grep -q '"ok":true' '${dir}/list-answer'; exit $?; fi; printf '%s' '${TOOLS}'; fi`,
     `if [ "$1 $2 $3" = "tool call myco_search" ]; then printf '{"ok":true,"result":{"hits":1}}'; fi`,
-    `if [ "$1 $2 $3" = "tool call myco_fail" ]; then printf '{"ok":false,"error":{"message":"refused"}}'; fi`,
+    `if [ "$1 $2 $3" = "tool call myco_fail" ]; then printf '{"ok":false,"error":{"code":"not_found","message":"no spore has that id"}}'; printf '\\n' >> '${log}'; exit 1; fi`,
     `printf '\\n' >> '${log}'`,
   ].join('\n'), { mode: 0o755 });
   savedCwd = process.cwd();
@@ -153,7 +156,42 @@ describe('the Pi member extension under Pi\'s callback contract', () => {
     const toolCall = calls().find((line) => line.startsWith('tool call myco_search'))!;
     expect(toolCall).toContain('--input {"query":"why"}');
     expect(toolCall).not.toContain('call-123');
-    await expect(tools.get('myco_fail')!.execute('call-124', {}, undefined, undefined, {})).rejects.toThrow('refused');
+    await expect(tools.get('myco_fail')!.execute('call-124', {}, undefined, undefined, {})).rejects.toThrow('no spore has that id');
+
+    fs.writeFileSync(path.join(home, 'bin', 'myco'), "#!/bin/sh\necho 'not an envelope'\n");
+    await expect(tools.get('myco_search')!.execute('call-125', {}, undefined, undefined, {})).rejects.toThrow('its answer could not be read');
+    fs.rmSync(path.join(home, 'bin', 'myco'));
+    fs.writeFileSync(path.join(home, 'runtime.command'), path.join(home, 'bin', 'myco'));
+    await expect(tools.get('myco_search')!.execute('call-126', {}, undefined, undefined, {})).rejects.toThrow('could not be started on this machine (ENOENT)');
+  });
+
+  it('says once, in the refusal\'s words alone, that the tools could not be listed, captures meanwhile, and registers them once a whole list answers', async () => {
+    const said: string[] = [];
+    const stderr = spyOn(process.stderr, 'write').mockImplementation(((line: string) => { said.push(line); return true; }) as never);
+    try {
+      const transcript = path.join(dir, 'sessions', '2026-09-19T10-00-00-000Z_0192f1a2-3b4c-7d8e-9f00-ddeeff001122.jsonl');
+      fs.mkdirSync(path.dirname(transcript), { recursive: true });
+      fs.writeFileSync(transcript, '{"type":"session","version":3,"id":"0192f1a2-3b4c-7d8e-9f00-ddeeff001122"}\n');
+      const { handlers, tools, pi } = fakePi();
+      (await loadExtension('?unlisted'))(pi);
+      const start = () => handlers.get('session_start')!({ type: 'session_start', reason: 'startup' }, { cwd: root, sessionManager: { getSessionFile: () => transcript } });
+      for (const answer of [
+        '{"ok":false,"error":{"code":"unauthorized","message":"this machine was signed out"}}',
+        '{"ok":false,"error":{"code":"unauthorized","message":"this machine was signed out"}}',
+        '{"ok":true,"result":[{"name":"myco_search"},{}]}',
+      ]) {
+        fs.writeFileSync(path.join(dir, 'list-answer'), answer);
+        await start();
+        expect(tools.size).toBe(0);
+      }
+      fs.rmSync(path.join(dir, 'list-answer'));
+      await start();
+      expect([...tools.keys()]).toEqual(['myco_search', 'myco_fail']);
+      const notices = said.filter((line) => line.includes('tools are not available'));
+      expect(notices).toEqual([expect.stringContaining('this machine was signed out')]);
+      expect(said.join('')).not.toContain(SENTINEL);
+      expect(calls().filter((line) => line.startsWith('hook session-start'))).toHaveLength(4);
+    } finally { stderr.mockRestore(); }
   });
 
   it('marks itself active for a global Myco extension only once registered with a runnable binary', async () => {

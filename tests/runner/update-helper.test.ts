@@ -52,7 +52,7 @@ function fixture(label: string) {
   const deps: RunnerUpdateHelperDeps = {
     now: () => time,
     wait: async () => { time += 10_000; },
-    alive: pid => pid !== tx.ownerPid,
+    presence: pid => pid === tx.ownerPid ? 'absent' : 'present',
     stopped: () => !running,
     stop: () => { stops++; running = false; },
     start: () => { starts++; running = true; return { unitFile: 'fixture', loaded: true, running: true, changed: true }; },
@@ -257,7 +257,7 @@ describe('runner update helper', () => {
       });
       return { unitFile: 'fixture', loaded: true, running: true, changed: true };
     };
-    f.deps.alive = pid => pid !== f.tx.ownerPid && pid !== 22222;
+    f.deps.presence = pid => pid === f.tx.ownerPid || pid === 22222 ? 'absent' : 'present';
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('rolled_back');
@@ -314,7 +314,7 @@ describe('runner update helper', () => {
         tick += 1000;
       }
     };
-    f.deps.alive = pid => pid !== f.tx.ownerPid && !crashed;
+    f.deps.presence = pid => pid === f.tx.ownerPid || crashed ? 'absent' : 'present';
     f.deps.start = () => {
       f.setRunning(true);
       withRunnerUpdateState(f.home, state => {
@@ -412,7 +412,7 @@ it('waits for a held Windows executable owner and stops its service before local
   let ownerHeld = true;
   let waits = 0;
   let placed = false;
-  f.deps.alive = () => ownerHeld;
+  f.deps.presence = () => ownerHeld ? 'present' : 'absent';
   f.deps.wait = async () => {
     expect(placed).toBe(false);
     expect(f.stops).toBe(0);

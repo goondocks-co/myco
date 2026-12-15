@@ -48,6 +48,23 @@ export async function settleOpenHold(env: Pick<ServerEnv, 'db' | 'recovery'>, no
 }
 
 /**
+ * Whether an operator's backup defers this Deployment's own export now: one observed, none, or a read that failed.
+ * A union local to this server's own callers, each of which handles every state; it is stored and sent nowhere.
+ */
+type DeferringHold = { state: 'observed'; acquiredAt: number } | { state: 'absent' } | { state: 'unavailable' };
+
+/** The one read of the operator hold an automatic export waits for. A failed read is its own answer, never "none". */
+export async function observeDeferringHold(env: Pick<ServerEnv, 'db'>, now: number): Promise<DeferringHold> {
+  try {
+    const held = await deferringOperatorHold(env.db, now);
+    return held === null ? { state: 'absent' } : { state: 'observed', acquiredAt: held.acquiredAt };
+  } catch (error) {
+    emit({ kind: 'recovery_operator_hold_unreadable', error_class: classify(error) });
+    return { state: 'unavailable' };
+  }
+}
+
+/**
  * Opens a fresh hold for a new admission. A hold still open is settled first: while its attempt advances, no new hold
  * opens and the caller answers that attempt's progress instead. When the producer cannot admit a new attempt
  * (`mayOpen` false), an open hold is still settled and an advancing attempt still answered, and no hold is opened.
@@ -62,10 +79,14 @@ export async function openHoldForAdmission(
   if (settled !== null && settled !== 'unverified' && settled.state === 'open') return { held: settled };
   if (settled === 'unverified') return { held: settled };
   // With none of its own open, an operator backup opened lately holds the database: this Deployment's own export
-  // waits for it. The statement that opens the hold already decided that; this read only names it, and one the paused
-  // database refuses names nothing.
-  const operator = await deferringOperatorHold(env.db, now).catch(() => null);
-  if (operator !== null) return { deferred: operator.acquiredAt };
+  // waits for it. The statement that opens the hold decides that; this read only names it, so one the paused database
+  // refuses names nothing and leaves the decision to the statement below.
+  const operator = await observeDeferringHold(env, now);
+  switch (operator.state) {
+    case 'observed': return { deferred: operator.acquiredAt };
+    case 'absent':
+    case 'unavailable': break;
+  }
   if (!mayOpen) return { refused: true };
   if (await acquireRecoveryHold(env.db, token, now)) return { token };
   return { held: 'unverified' };

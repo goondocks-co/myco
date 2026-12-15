@@ -16,6 +16,10 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { VECTOR_LOST_MS, VECTOR_REWRITE_LIMIT } from '@myco-server-worker/core/embedding/provider.js';
 import { sqliteEnv, memberHeaders } from './helpers/fixtures.js';
+import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
+import { embeddingProviderFor } from '@myco-server-worker/core/embedding/configured-provider.js';
+import { BUN_EMBEDDING_PLATFORM } from '@myco-server-worker/platform/bun/env.js';
+import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 
 const NOW = 1_800_000_000_000;
@@ -124,9 +128,18 @@ describe('the Deployment names what it is configured to do', () => {
     receipt('given-up', 'm', 1, VECTOR_REWRITE_LIMIT, NOW - VECTOR_LOST_MS);
     receipt('claimed', 'm', -1, 1, NOW);
     receipt('given-up', 'old-model', 1, VECTOR_REWRITE_LIMIT, NOW - VECTOR_LOST_MS);
-    const env = { ...r.serverEnv, vectors: {} as never, embeddingProvider: async () => ({ modelKey: 'm', embed: async () => [1] }) };
+    const env = { ...r.serverEnv, vectors: {} as never, embeddingProviderFor: async () => ({ provider: { modelKey: 'm', embed: async () => [1] }, reason: null }) };
     const document = await deploymentDiagnostics(env, NOW);
     expect(document.missingSporeVectors).toEqual([{ projectId: 'proj_1', rewriting: 2, waiting: 1, abandoned: 1 }]);
+    const sealedWith = (letter: string) => wrappingKeyFromText(async () => btoa(letter.repeat(32)), 'test');
+    const chosen = { ...env, embeddingProviderFor: (choice?: Parameters<typeof embeddingProviderFor>[4]) =>
+      embeddingProviderFor(r.db, sealedWith('b'), fetch, BUN_EMBEDDING_PLATFORM, choice) };
+    expect((await deploymentDiagnostics(chosen, NOW)).missingSporeVectors).toBeNull();
+    await deploymentSecretStore(r.db, sealedWith('a')).put('openai', 'a-stored-provider-key', 'operator', 1);
+    for (const provider of ['openai', 'ollama']) {
+      r.sqlite.run(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('embedding.provider', ?, 1, 'operator')`, [JSON.stringify(provider)]);
+      expect(await deploymentDiagnostics(chosen, NOW)).toMatchObject({ store: 'readable', missingSporeVectors: { state: 'unavailable' } });
+    }
     r.sqlite.run("UPDATE projection_catchup SET done=0 WHERE projection='embedding_calibration'");
     expect((await deploymentDiagnostics(env, NOW)).missingSporeVectors).toBeNull();
   });

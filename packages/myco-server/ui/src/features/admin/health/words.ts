@@ -95,6 +95,7 @@ export function cadenceWords(schedule: RecoverySchedule, now: number): string {
   const every = `Every ${schedule.intervalHours} h.`;
   if (schedule.idleCode === 'backup_export_credential_missing') return `${every} Backups can’t run: this server is missing its backup access key. Ask the server operator to run ${BACKUP_ACCESS_COMMAND} on the machine that manages this server.`;
   if (schedule.idleCode === 'backup_not_ready' || !schedule.ready) return `${every} It can’t run yet: this server is missing something it needs.`;
+  if (schedule.idleCode === 'manual_backup_unreadable') return `${every} Whether a backup started by hand is running couldn’t be read, so the next one waits until it can be.`;
   if (schedule.idleCode === 'backup_in_progress' || schedule.idleCode === 'manual_backup_in_progress' || schedule.idleBecause !== null) return `${every} The next one waits for the attempt or backup in progress to end.`;
   if (schedule.dueAt === null) return every;
   return schedule.due ? `${every} Due now, at the next wake.` : `${every} Next due ${whenLabel(schedule.dueAt, now)}.`;

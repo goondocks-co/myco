@@ -33,7 +33,7 @@ import { pendingTranscripts } from '../ingest/parse.js';
 import { DEFERRED_JOBS, SERVER_JOBS, WAKE_CONTINUATIONS } from './jobs.js';
 import { CLASSIFIERS } from '../telemetry.js';
 import { missingSporeVectors, type MissingSporeVectors } from '../db/embeddings/calibration.js';
-import { resolveSemanticSearch } from './search.js';
+import type { EmbeddingProviderAnswer } from './embedding/configured-provider.js';
 
 const DEPLOYMENT_BUNDLE_VERSION = 1;
 
@@ -134,6 +134,8 @@ interface DeclaredWorkFacts {
  */
 type StoreState = 'readable' | 'unavailable';
 
+type MissingAcross = Array<{ projectId: string } & MissingSporeVectors> | { state: 'unavailable' } | null;
+
 interface DeploymentDiagnostics {
   bundle: 'myco.deployment.diagnostics';
   bundleVersion: number;
@@ -152,10 +154,11 @@ interface DeploymentDiagnostics {
   ingestBacklog: { state: 'building' } | { limited?: true; pendingTranscripts: number; pendingImportedTranscripts: number; pendingBytes: number; pendingImportedBytes: number } | null;
   /**
    * Each Project with spores left out of relevance calibration under the configured embedding model while the vector
-   * store does not return their vectors, as the embedding run reports them. Null when the store could not be
-   * questioned or no embedding model is configured.
+   * store does not return their vectors, as the embedding run reports them. `unavailable` when the configured
+   * embedding model, or a stored key it needs, could not be read. Null when the store could not be questioned, no embedding model is configured,
+   * or a Project's count is not ready.
    */
-  missingSporeVectors: Array<{ projectId: string } & MissingSporeVectors> | null;
+  missingSporeVectors: MissingAcross;
   /** Declared from the registry, so it is answered whether or not the store can be read. */
   declaredWork: DeclaredWorkFacts[];
   /** The closed vocabulary a refusal's code is drawn from, which is what joins this document to a member's refusal log. */
@@ -276,12 +279,14 @@ export async function deploymentDiagnostics(env: ServerEnv, now: number): Promis
   }
 }
 
-async function missingAcross(env: ServerEnv, projects: ProjectRow[], now: number): Promise<Array<{ projectId: string } & MissingSporeVectors> | null> {
-  const semantic = await resolveSemanticSearch(env).catch(() => null);
-  if (semantic === null) return null;
+async function missingAcross(env: ServerEnv, projects: ProjectRow[], now: number): Promise<MissingAcross> {
+  if (env.vectors === undefined || env.embeddingProviderFor === undefined) return null;
+  let configured: EmbeddingProviderAnswer;
+  try { configured = await env.embeddingProviderFor(); } catch { return { state: 'unavailable' }; }
+  if (configured.provider === null) return configured.absence === 'key_unreadable' ? { state: 'unavailable' } : null;
   const found: Array<{ projectId: string } & MissingSporeVectors> = [];
   for (const { projectId } of projects) {
-    const missing = await missingSporeVectors(env.db, projectId, semantic.provider.modelKey, now);
+    const missing = await missingSporeVectors(env.db, projectId, configured.provider.modelKey, now);
     if (missing === null) return null;
     if (missing.rewriting + missing.waiting + missing.abandoned > 0) found.push({ projectId, ...missing });
   }

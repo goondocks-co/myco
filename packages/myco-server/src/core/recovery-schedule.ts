@@ -9,10 +9,10 @@
  * the producer records is its whole history — so a duplicate wake admits nothing twice and a restart keeps the
  * cadence.
  */
+import type { RecoveryIdle } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from './adapters.js';
 import { storedSettings } from './settings.js';
-import { deferringOperatorHold } from '../db/recovery/holds.js';
-import { settleOpenHold } from './recovery-hold.js';
+import { observeDeferringHold, settleOpenHold } from './recovery-hold.js';
 import { ADVANCING_STAGES, type ExportWait, type ProducerRefusal, type RecoveryProducerStatus } from './recovery-producer.js';
 
 /** The setting an owner edits as "Back up every", in hours. */
@@ -68,7 +68,7 @@ export interface RecoverySchedule {
   latest: LatestAttempt | null;
   available: RecoveryAvailability;
   /** Why automatic recovery is doing nothing, when it is doing nothing. */
-  idleCode?: string | null;
+  idleCode?: RecoveryIdle | null;
   idleBecause: string | null;
 }
 
@@ -194,11 +194,16 @@ export async function recoveryScheduleOf(env: ServerEnv, now: number, held?: Rec
     return { ...idle, configured: true, idleCode: 'backup_in_progress', idleBecause: `attempt ${latest!.attempt} is still ${latest!.stage}; the next one is due an interval after it starts` };
   }
   // With none running, an operator backup holding the database defers the next attempt, whatever its due time.
-  const operator = await deferringOperatorHold(env.db, now).catch(() => null);
-  if (operator !== null) {
-    return { ...idle, configured: true, idleCode: 'manual_backup_in_progress', idleBecause: `a backup started by hand has been running since ${new Date(operator.acquiredAt).toISOString()}; the next automatic backup waits for it to end` };
+  const operator = await observeDeferringHold(env, now);
+  switch (operator.state) {
+    case 'observed':
+      return { ...idle, configured: true, idleCode: 'manual_backup_in_progress', idleBecause: `a backup started by hand has been running since ${new Date(operator.acquiredAt).toISOString()}; the next automatic backup waits for it to end` };
+    case 'unavailable':
+      return { ...idle, configured: true, idleCode: 'manual_backup_unreadable', idleBecause: 'whether a backup started by hand is running could not be read; the next automatic backup waits until it can be' };
+    case 'absent': {
+      const startedAt = latest?.startedAt ?? null;
+      const dueAt = startedAt === null ? now : startedAt + intervalHours * HOUR_MS;
+      return { ...idle, configured: true, dueAt, due: dueAt <= now, idleBecause: null };
+    }
   }
-  const startedAt = latest?.startedAt ?? null;
-  const dueAt = startedAt === null ? now : startedAt + intervalHours * HOUR_MS;
-  return { ...idle, configured: true, dueAt, due: dueAt <= now, idleBecause: null };
 }

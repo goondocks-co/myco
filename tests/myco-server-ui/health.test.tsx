@@ -691,6 +691,7 @@ for (const [code, configured, ready, expected] of [
   ['backup_not_ready', true, false, 'It can’t run yet: this server is missing something it needs.'],
   ['backup_in_progress', true, true, 'The next one waits for the attempt or backup in progress to end.'],
   ['manual_backup_in_progress', true, true, 'The next one waits for the attempt or backup in progress to end.'],
+  ['manual_backup_unreadable', true, true, 'Whether a backup started by hand is running couldn’t be read, so the next one waits until it can be.'],
 ] as const) {
   it(`describes ${code} without quoting the recovery reason`, async () => {
     const prose = 'server prose must stay off the page';

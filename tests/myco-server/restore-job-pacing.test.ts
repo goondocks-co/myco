@@ -9,7 +9,7 @@ import type { PreparedStatement, RelationalStore } from '@myco-server-worker/cor
 import { createBackup } from '@myco-server-worker/core/backup.js';
 import { acceptRestore, acceptUploadedRestore, advanceRestore, latestRestore, restoreJobProgress } from '@myco-server-worker/core/restore-job.js';
 import { JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
-import { CONTENT_BLOB_LIMIT, CONTENT_WAKE_JOB_RESERVE, CONTENT_WALL_MS, measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
+import { CONTENT_BLOB_LIMIT, CONTENT_WAKE_JOB_RESERVE, CONTENT_WALL_MS, ContentLimitReached, measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
 import { WAKE_JOB_BLOB_LIMIT, WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { pruneBackups } from '@myco-server-worker/core/backup-retention.js';
@@ -28,16 +28,16 @@ async function wake(f: Fixture, spent: number, blobsSpent = 0): Promise<{ statem
   return { statements: measured.usage.statements };
 }
 
-/** A store whose batches holding a statement that matches `pattern` fail with an error no restore rule names. */
-function failing(db: RelationalStore, pattern: RegExp): RelationalStore {
+/** A store whose statements matching `pattern` fail with `failure`, by default an error no restore rule names. */
+function failing(db: RelationalStore, pattern: RegExp, failure: () => Error = () => new Error('storage offline')): RelationalStore {
   const sql = new WeakMap<PreparedStatement, string>();
   const originals = new WeakMap<PreparedStatement, PreparedStatement>();
   const wrap = (statement: PreparedStatement, text: string): PreparedStatement => {
     const wrapped: PreparedStatement = {
       bind: (...values) => wrap(statement.bind(...values), text),
-      first: () => pattern.test(text) ? Promise.reject(new Error('storage offline')) : statement.first(),
-      all: () => pattern.test(text) ? Promise.reject(new Error('storage offline')) : statement.all(),
-      run: () => pattern.test(text) ? Promise.reject(new Error('storage offline')) : statement.run(),
+      first: () => pattern.test(text) ? Promise.reject(failure()) : statement.first(),
+      all: () => pattern.test(text) ? Promise.reject(failure()) : statement.all(),
+      run: () => pattern.test(text) ? Promise.reject(failure()) : statement.run(),
     };
     sql.set(wrapped, text);
     originals.set(wrapped, statement);
@@ -45,7 +45,7 @@ function failing(db: RelationalStore, pattern: RegExp): RelationalStore {
   };
   return {
     prepare: (text) => wrap(db.prepare(text), text),
-    batch: (statements) => statements.some((s) => pattern.test(sql.get(s) ?? '')) ? Promise.reject(new Error('storage offline'))
+    batch: (statements) => statements.some((s) => pattern.test(sql.get(s) ?? '')) ? Promise.reject(failure())
       : db.batch(statements.map((s) => originals.get(s) ?? s)),
   };
 }
@@ -161,6 +161,20 @@ describe('what an owner can do with a restore', () => {
     const next = await worker.fetch(await asOwnerPost(f.db, '/api/backups/restore-upload', { artifact: text, allowForeignLineage: true }), env);
     expect(next.status).toBe(200);
     expect(restoredRows(f).reports).toHaveLength(95);
+    f.sqlite.close();
+  });
+
+  it('goes on after a pass that met a content limit once it had moved, and counts one that had not, whatever words the limit carries', async () => {
+    const f = await destination();
+    const accepted = await acceptUploadedRestore(f.serverEnv, await artifactOf(45), { allowForeignLineage: true, memberId: OWNER, now: NOW });
+    const reworded = () => Object.assign(new ContentLimitReached('content_statement_budget_exhausted'), { message: 'statement budget exhausted while checking JSON path' });
+    const limited = { ...f.serverEnv, db: failing(f.db, /INTO agent_reports/, reworded) };
+    expect(await advanceRestore(limited, NOW, 2_000)).toMatchObject({ job: null, more: true });
+    expect((await restoreJobProgress(f.serverEnv, accepted.id))?.retrying).toBeNull();
+    expect(await advanceRestore(limited, NOW, 2_000)).toMatchObject({ job: null, more: false });
+    expect((await restoreJobProgress(f.serverEnv, accepted.id))?.retrying?.errorClass).toBe('pass_exceeds_allowance');
+    await tickUntilEnded(f, PASS_ROWS);
+    expect(restoredRows(f).reports).toHaveLength(45);
     f.sqlite.close();
   });
 

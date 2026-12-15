@@ -10,18 +10,6 @@ const NATIVE_PLUGIN_AGENTS = ['cline', 'opencode', 'pi'] as const;
 describe('pi tool registration', () => {
   const source = pluginSource('pi');
 
-  /**
-   * Pi has no MCP, so its tools are registered natively. They are enumerated
-   * from the binary rather than declared here: a schema written in the template
-   * is a third copy the server/member parity gate cannot see, and since #1183
-   * the Deployment refuses an argument its schema does not declare — so a
-   * drifted copy fails at call time, by name.
-   */
-  it('enumerates tools from the binary instead of declaring them', () => {
-    expect(source).toContain('"tool", "list", "--json"');
-    expect(source).toContain('pi.registerTool(');
-  });
-
   it('spells no served tool name, so no schema can drift from the catalogue', () => {
     // Names come from the catalogue the Deployment serves, never spelled here.
     const named = TOOL_DEFINITIONS.map((tool) => tool.name).filter((name) => source.includes(name));

@@ -40,7 +40,7 @@ it('runner update and rollback require the service-manager stub', async () => {
   let starts = 0;
   expect(await runner(['__apply-update', path.join(home, 'runner', 'update.json')], { updateHelper: {
     removeGuardian: () => {},
-    alive: () => false, wait: async () => {}, now: (() => { let tick = 0; return () => tick += 1000; })(),
+    presence: () => 'absent', wait: async () => {}, now: (() => { let tick = 0; return () => tick += 1000; })(),
     probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'),
     stop: spec => stopService(spec, { platform: 'darwin', runner: stub }),
     stopped: spec => !statusOfService(spec, { platform: 'darwin', runner: stub }).running,
