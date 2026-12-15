@@ -69,10 +69,10 @@ describe('the worker control plane', () => {
     const unreadable = await worker.fetch(new Request('https://s/worker/lease', { method: 'POST', headers: memberHeaders(runnerToken), body: 'not json' }), r.e.env);
     expect(await jsonBody(unreadable)).toEqual({ persisted: false, code: 'parse', reason: expect.any(String) });
 
-    expect(await r.json(post(runnerToken, '/worker/lease', { projectId: 'missing', runId: 'run_absent' })))
-      .toEqual({ status: 200, body: { persisted: false, code: 'no_project', reason: 'Project not found' } });
-    expect(await r.json(post(runnerToken, '/worker/lease', { projectId: 'proj_1', runId: 'run_absent' })))
-      .toEqual({ status: 200, body: { persisted: true, held: false, reason: expect.any(String) } });
+    const unknownRun = (projectId: string) => r.json(post(runnerToken, '/worker/lease', { projectId, runId: 'run_absent' }));
+    const unheld = await unknownRun('proj_1');
+    expect(unheld).toEqual({ status: 200, body: { persisted: true, held: false, reason: expect.any(String) } });
+    expect(await unknownRun('missing')).toEqual(unheld);
     expect(await r.json(post(runnerToken, '/worker/end', { projectId: 'proj_1', runId: 'run_absent', status: 'failed' })))
       .toEqual({ status: 200, body: { persisted: true, ended: false, reason: expect.any(String) } });
     // An end that names no outcome is answered rather than guessed at.
@@ -80,7 +80,7 @@ describe('the worker control plane', () => {
       .toEqual({ persisted: true, ended: false, reason: expect.any(String) });
   });
 
-  it('names its own cadence on every answer, so a worker keeps none of its own', async () => {
+  it('reports its cadence and refuses a claimed attempt under a different Project', async () => {
     const r = await rig();
     const runnerToken = (await runnerCredential(r.e.db, 'worker', Date.now())).token;
     const idle = await r.json(post(runnerToken, '/worker/claim', { harnesses: [] }));
@@ -97,6 +97,9 @@ describe('the worker control plane', () => {
     const claimed = await r.json(post(runnerToken, '/worker/claim', { harnesses: [offeredHarness('claude-code')] }));
     expect(claimed.body.claimed).toBe(true);
     expect(claimed.body.heartbeatMs).toEqual(expect.any(Number));
+    const run = claimed.body.run as { id: string; attemptId: string };
+    expect(await r.json(post(runnerToken, '/worker/lease', { projectId: 'proj_2', runId: run.id, attemptId: run.attemptId })))
+      .toEqual({ status: 200, body: { persisted: false, code: 'no_project', reason: 'Project not found' } });
   });
 
   it('ignores a Project header a worker sends: the Project is the run\'s, never the caller\'s', async () => {

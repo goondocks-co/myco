@@ -21,8 +21,7 @@ const lease = (attempt: boolean) => {
     name: attempt ? 'authz.attempt' : 'authz.lease',
     sql: `WITH evidence AS (
       SELECT EXISTS(SELECT 1 FROM agent_runs WHERE project_id=? AND id=? AND ${authority.sql}) AS current,
-        EXISTS(SELECT 1 FROM agent_run_attempts WHERE project_id=? AND run_id=? AND attempt_id=? AND runner_id=?) AS observed
-      FROM projects WHERE project_id=?)
+        EXISTS(SELECT 1 FROM agent_run_attempts WHERE project_id=? AND run_id=? AND attempt_id=? AND runner_id=?) AS observed)
       SELECT current,observed,CASE WHEN current OR observed THEN 0 ELSE ${attempt
         ? 'EXISTS(SELECT 1 FROM agent_run_attempts WHERE runner_id=? AND run_id=? AND project_id<>? AND attempt_id=?)'
         : 'EXISTS(SELECT 1 FROM agent_runs WHERE leased_runner_id=? AND id=? AND project_id<>? AND lease_expires_at>?)'}
@@ -34,5 +33,5 @@ const byRun = lease(false);
 export function leaseEvidence({ worker, projectId, runId, attempt }: LeaseQuery) {
   const { params } = renewingLeaseAuthority(worker, worker.now, attempt);
   return (attempt === undefined ? byRun : byAttempt).bind(projectId, runId, ...params,
-    projectId, runId, attempt ?? null, worker.runnerId, projectId, worker.runnerId, runId, projectId, attempt ?? worker.now);
+    projectId, runId, attempt ?? null, worker.runnerId, worker.runnerId, runId, projectId, attempt ?? worker.now);
 }
