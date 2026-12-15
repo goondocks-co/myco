@@ -1,5 +1,5 @@
 export class MemberWriteRefused extends Error {
-  constructor() { super('member no longer holds the write authority'); }
+  constructor(readonly stillMember = false) { super('member no longer holds the write authority'); }
 }
 
 export class ResourceWriteRefused extends Error {}

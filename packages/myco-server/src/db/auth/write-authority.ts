@@ -37,6 +37,8 @@ export const RESOURCE_WRITE_REFUSED = refusalCode('resource_write_refused');
 const actor = assertion<[member: string, role: string, revision: string, owner: string | null, ownerRevision: string,
   linked: string | null, deployment: string, membership: string | null]>({
   name: 'authz.actor', refusal: MEMBER_WRITE_REFUSED,
+  // A stale decision can still belong to a live member at the instant the batch refuses.
+  detail: memberWritePredicate('?1', '?1'),
   when: `EXISTS (SELECT 1 FROM members m JOIN deployment_ownership o ON o.id=1
     WHERE m.id=?1 AND ${personMemberSql('m.id')} AND m.revoked_at IS NULL AND m.role=?2
     AND CAST(m.role_revision AS TEXT)=?3 AND o.member_id IS ?4 AND CAST(o.revision AS TEXT)=?5

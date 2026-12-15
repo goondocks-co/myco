@@ -18,6 +18,7 @@ import { machineRename, memberIdentityInsert, enrollmentExplanation, enrollmentM
 import { toBase64Url } from '../base64.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { sha256Hex } from '../hash.js';
+import { memberWriteOutcome } from './member-write-refusal.js';
 import { asMemberRole, type MemberRole } from './roles.js';
 import { invitationPage } from '../db/identity/access-pages.js';
 import type { Page } from '../read/scope.js';
@@ -107,7 +108,8 @@ export async function issueEnrollmentAuthority(
   const { key, hash } = await newEnrollmentKey(options.projectId);
   const id = `${ENROLLMENT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_ID_BYTES)))}`;
   const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, hash, id, options);
-  if ((await rows(db, mint.write)).length !== 1) throw new EnrollmentAuthorizationError();
+  const outcome = await memberWriteOutcome(() => rows(db, mint.write));
+  if (!outcome.admitted || outcome.value.length !== 1) throw new EnrollmentAuthorizationError();
   const { expiresAt } = mint;
   return { key, id, expiresAt };
 }

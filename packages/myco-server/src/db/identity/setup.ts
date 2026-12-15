@@ -1,3 +1,4 @@
+import { MemberWriteRefused } from '../../auth/member-write-refusal.js';
 import { FINISHED_SQL } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { RUN_ID_PREFIX } from '../../constants.js';
@@ -135,6 +136,11 @@ export async function readSetupCompletion(db: RelationalStore, scope: MachineSco
  * is the answer. Null when the viewer no longer holds that scope's role: nothing is recorded.
  */
 export async function recordSetupCompletion(db: RelationalStore, viewer: string, scope: MachineScope, now: number): Promise<number | null> {
-  const row = await first(db, (scope.all ? completeDeployment : completeMember).bind(viewer, now));
-  return row?.at ?? null;
+  try {
+    const row = await first(db, (scope.all ? completeDeployment : completeMember).bind(viewer, now));
+    return row?.at ?? null;
+  } catch (error) {
+    if (error instanceof MemberWriteRefused && error.stillMember) return null;
+    throw error;
+  }
 }

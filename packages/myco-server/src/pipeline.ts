@@ -478,10 +478,13 @@ export function createServer(deps: ServerDeps) {
           return response;
         } catch (error) {
           if (error instanceof ProjectWriteRefused) return sessionRefusal(deny('no_project'));
+          if (authorization.resource.kind === 'credential' && authorization.action === 'edit'
+            && (error instanceof ResourceWriteRefused || (error instanceof MemberWriteRefused && error.stillMember))) {
+            if (matched.route.authorization.resolver === 'credential') return sessionRefusal(deny('credential_edit'), admittedMember.id);
+            if (matched.route.authorization.resolver === 'machine') return Response.json({ revoked: 0, revokedBy: admittedMember.id });
+          }
           if (error instanceof ResourceWriteRefused) {
             if (authorization.action === 'claimant.edit' && authorization.scope.kind === 'own') return sessionRefusal(deny('not_claimant'));
-            if (authorization.resource.kind === 'credential' && matched.route.authorization.resolver === 'credential')
-              return sessionRefusal(deny('credential_edit'), admittedMember.id);
             return sessionRefusal(deny('not_found'));
           }
           throw error;
