@@ -7,7 +7,7 @@ import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import type { embedding_EmbeddingSource as EmbeddingSource } from '../../read/catalog/embedding.js';
 import { binaryOrder } from '../../read/scope.js';
 import { eligibleEmbeddingSource, embeddingSourceSelect, SECTION_SOURCE } from '../embedding-sources.js';
-import { commit, read, readSet, write } from '../index.js';
+import { commit, read, readSet, rows, write } from '../index.js';
 import { SOURCE_STATE_RECONCILE } from './state.js';
 import type { CatchupFamily } from '../projections/family.js';
 
@@ -291,6 +291,12 @@ const resetRestart = write<[]>({ name: 'embedding.resetRestart',
  */
 export async function resetEmbeddingIndex(db: RelationalStore, projectId: string): Promise<void> {
   await commit(db, resetMint.bind(), resetForget.bind(), resetAdmit.bind(projectId), resetEpoch.bind(projectId), resetCursor.bind(projectId), resetRestart.bind());
+}
+
+const everyProject = read<[], { project_id: string }>({ name: 'embedding.resetProjects', sql: 'SELECT project_id FROM projects' });
+/** Admit the same rebuild for every Project, one commit each: a restore whose destination holds no vectors. */
+export async function resetEveryEmbeddingIndex(db: RelationalStore): Promise<void> {
+  for (const project of await rows(db, everyProject.bind())) await resetEmbeddingIndex(db, project.project_id);
 }
 
 /** The reset pages the shared catch-up runs: each removes only rows its Project's reset outdates, so replay is safe. */

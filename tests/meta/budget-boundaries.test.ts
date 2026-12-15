@@ -9,7 +9,7 @@ it('every production schema applier or recovery reaches operator budget completi
   const hosted=source('packages/myco/src/server/cloudflare-schema.ts');
   expect(native).toContain('budgetMigration(Date.now())');
   expect(hosted).toContain('budgetMigration(Date.now())');
-  for(const file of ['local-recovery.ts','cloudflare-recovery.ts'])expect(source(`packages/myco/src/server/${file}`)).toMatch(/migrateOnly\([^;]+\)/);
+  expect(source('packages/myco-server/src/platform/bun/recovered-deployment.ts')).toMatch(/migrateOnly\([^;]+\)/);
   expect(source('packages/myco/src/server/cloudflare-recovery-database.ts')).toContain('await applyCloudflareSchema(');
   const emitters=new Set(['cloudflare-stage.ts','cloudflare-recovery-database.ts','cloudflare-schema.ts']);
   for(const name of readdirSync(join(root,'packages/myco/src/server')).filter(name=>name.endsWith('.ts'))) {

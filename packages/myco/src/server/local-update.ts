@@ -1,5 +1,4 @@
-import { Database } from 'bun:sqlite';
-import { configureSqliteLibrary, stampedSchemaVersion, thinLearningUpgradeAdmission } from '@goondocks/myco-server/native';
+import { admitNativeUpgrade, stampedSchemaVersion } from '@goondocks/myco-server/native';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { assertRecordServable, peekLocalPaths, readLocalRecord, updateLocalDeployment } from './local.js';
 import { localServiceSpec, startLocalService, waitForLocalStop, type LocalPrepareDeps } from './local-lifecycle.js';
@@ -7,17 +6,11 @@ import { assertServiceTargetHome, statusOfService, stopService, servicePaths, UN
 import { LocalVolume } from './local-volume.js';
 
 function admitUpdate(databasePath: string, deps: LocalPrepareDeps): number {
-  configureSqliteLibrary(deps.native);
   const before = stampedSchemaVersion(databasePath, deps.native);
   if (!Number.isSafeInteger(before) || before < 0 || before > SERVER_SCHEMA_VERSION) {
     throw new Error(`native update refused before stopping: schema ${before} cannot be updated by this binary (schema ${SERVER_SCHEMA_VERSION}); update Myco first, then run myco server update --target local`);
   }
-  const sqlite = new Database(databasePath, { readonly: true });
-  try {
-    const admission = thinLearningUpgradeAdmission(before, SERVER_SCHEMA_VERSION, deps.log ?? console.warn);
-    let step = admission.next();
-    while (!step.done) step = admission.next(sqlite.query(step.value).all() as Record<string, unknown>[]);
-  } finally { sqlite.close(); }
+  admitNativeUpgrade(databasePath, before, { native: deps.native, report: deps.log ?? console.warn });
   return before;
 }
 

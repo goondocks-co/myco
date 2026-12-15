@@ -1,14 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Database } from 'bun:sqlite';
-import {
-  sqliteRelationalStore, discardRecoveredVectorPages, resetEmbeddingIndex, holdRecoveredSwitch, resetRecoveryLedger, assignRestoreGeneration,
-  migrateOnly, readSchemaVersion, type PrivateRecoveryCopy, type NativeSqlite,
-} from '@goondocks/myco-server/native';
-import {
-  discardRecoveredCredentials, deploymentSecretStore, assertRecoveryTenantChoice, prepareRecoveredTenant, type RecoveryCredential,
-  type RecoveryTenantMode,
-} from '@goondocks/myco-server/recovery';
+import { prepareRecoveredDeployment, type NativeSqlite } from '@goondocks/myco-server/native';
+import { assertRecoveryTenantChoice, type RecoveryCredential, type RecoveryTenantMode } from '@goondocks/myco-server/recovery';
 import { syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
 import { copyRecoveryBundle, preparedObjectKeys, restoredFleet } from './recovery-bundle.js';
 import { withRecoveryDatabaseCopy } from './recovery-copy.js';
@@ -19,41 +12,17 @@ import {
   writeLocalRecord, writeLocalSecrets, assertRecordServable, type LocalDeploymentPaths,
 } from './local.js';
 
-/**
- * Brings the staged volume to the bundled schema through the one migration applier, drops calibration rows naming page
- * objects a bundle does not carry, clears the source's object lifecycle, and names every registered blob under a fresh restore generation: the staged copy's logical-key objects
- * move to the keys the database now registers, so the volume published is the layout its rows name. Answers the schema
- * version the prepared volume holds.
- */
-async function prepareRestoredObjects(options: {
-  staging: LocalDeploymentPaths; native: NativeSqlite | undefined; tenantMode: RecoveryTenantMode;
-  recovery: PrivateRecoveryCopy; rebuildEmbeddings: boolean; newCredentials?: boolean;
-}): Promise<{ schemaVersion: number; credentialsToReenter?: RecoveryCredential[] }> {
-  const { staging, native, tenantMode, recovery, rebuildEmbeddings } = options;
-  migrateOnly(staging.databasePath, native, recovery);
-  const db = new Database(staging.databasePath);
-  let schemaVersion: number;
-  let credentialsToReenter: RecoveryCredential[] | undefined;
-  try {
-    const store = sqliteRelationalStore(db);
-    if (options.newCredentials) credentialsToReenter = await discardRecoveredCredentials(store);
-    await discardRecoveredVectorPages(store);
-    if(rebuildEmbeddings)for(const project of db.query<{project_id:string},[]>('SELECT project_id FROM projects').all())await resetEmbeddingIndex(store,project.project_id);
-    await prepareRecoveredTenant(store, tenantMode, Date.now());
-    await resetRecoveryLedger(store);
-    await assignRestoreGeneration(store, crypto.randomUUID());
-    schemaVersion = await readSchemaVersion(store);
-  } finally { db.close(); }
+/** Moves the staged copy's logical-key objects to the keys the prepared database registers, so the volume published is the layout its rows name. */
+function placeRestoredObjects(databasePath: string, blobDir: string): void {
   const moved = new Set<string>();
-  for (const [logical, { objectKey }] of preparedObjectKeys(staging.databasePath)) {
+  for (const [logical, { objectKey }] of preparedObjectKeys(databasePath)) {
     if (objectKey === logical) continue;
-    const from = path.join(staging.blobDir, ...logical.split('/'));
-    const to = path.join(staging.blobDir, ...objectKey.split('/'));
+    const from = path.join(blobDir, ...logical.split('/'));
+    const to = path.join(blobDir, ...objectKey.split('/'));
     fs.renameSync(from, to);
     moved.add(path.dirname(to));
   }
   for (const directory of moved) syncDirectoryForDurability(directory);
-  return { schemaVersion, ...(credentialsToReenter === undefined ? {} : { credentialsToReenter }) };
 }
 
 /** Publish a complete native volume only after its data and selected credential policy verify. */
@@ -80,25 +49,12 @@ export async function restoreLocalDeployment(options: {
       const published = carried.fleet === null ? record : { ...record, fleet: carried.fleet };
       assertRecordServable(published);
       const restored = await withRecoveryDatabaseCopy(staging.databasePath, manifest.snapshot!.database, async copy => {
-        const db = new Database(copy.databasePath);
-        let rebuildEmbeddings: boolean;
-        try {
-          const store = sqliteRelationalStore(db);
-          await holdRecoveredSwitch(store, Date.now());
-          if (!options.newCredentials) {
-            const heldSecrets = await deploymentSecretStore(store, key).list();
-            if (heldSecrets.some(secret => !secret.readable)) throw new Error('recovery wrapping key cannot open all stored credentials');
-          }
-          rebuildEmbeddings = manifest.source.target === 'cloudflare'
-            || db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_vectors'").get() === null;
-          if (rebuildEmbeddings) {
-            options.report?.('Embedding rebuild required before semantic search is ready');
-          }
-        } finally { db.close(); }
-        const prepared = await prepareRestoredObjects({ staging: { ...staging, databasePath: copy.databasePath }, native: options.native,
-          tenantMode: options.tenantMode ?? 'replacement', recovery: copy, rebuildEmbeddings, newCredentials: options.newCredentials });
+        const { discarded, ...prepared } = await prepareRecoveredDeployment(copy, { native: options.native, tenantMode: options.tenantMode ?? 'replacement',
+          destination: 'local', source: manifest.source.target, credentials: options.newCredentials ? 'discard' : { key } });
+        if (prepared.rebuildEmbeddings) options.report?.('Embedding rebuild required before semantic search is ready');
+        placeRestoredObjects(copy.databasePath, staging.blobDir);
         fs.renameSync(copy.databasePath, staging.databasePath);
-        return { ...prepared, rebuildEmbeddings };
+        return { ...prepared, ...(discarded === undefined ? {} : { credentialsToReenter: discarded }) };
       });
       writeLocalSecrets(secrets, staging);
       writeLocalRecord(published, staging);

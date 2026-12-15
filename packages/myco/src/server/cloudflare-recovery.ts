@@ -2,14 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { Database } from 'bun:sqlite';
+import { prepareRecoveredDeployment, withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
 import {
-  sqliteRelationalStore, resetEmbeddingIndex, holdRecoveredSwitch, resetRecoveryLedger, assignRestoreGeneration, migrateOnly,
-  type NativeSqlite,
-} from '@goondocks/myco-server/native';
-import {
-  describeRecoveryCredentials, discardRecoveredCredentials, deploymentSecretStore, assertRecoveryTenantChoice, prepareRecoveredTenant,
-  type RecoveryCredential, type RecoveryTenantMode,
+  assertRecoveryTenantChoice, assertStoredCredentialsOpen, describeRecoveryCredentials, type RecoveryCredential, type RecoveryTenantMode,
 } from '@goondocks/myco-server/recovery';
 import { holdCloudflareWrappingKey, readCloudflareWrappingKey, cloudflareWrappingKeyLine, cloudflareWrappingKeyPath } from './cloudflare-wrapping-key.js';
 import { atomicWriteFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
@@ -104,11 +99,7 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
   const manifest = await verifyRecoveryBundle(options.source, options.report);
   const fingerprint = manifest.snapshot!.database.sha256;
   if (!options.newCredentials) {
-    const db = new Database(path.join(options.source, 'myco.sqlite'), { readonly: true, create: false });
-    try {
-      const saved = await deploymentSecretStore(sqliteRelationalStore(db), key).list();
-      if (saved.some(secret => !secret.readable)) throw new Error('recovery wrapping key cannot open all stored credentials');
-    } finally { db.close(); }
+    await withNativeStore(path.join(options.source, 'myco.sqlite'), { mode: 'read', native: options.native }, db => assertStoredCredentialsOpen(db, key));
   }
   if (journal !== undefined && journal.fingerprint !== fingerprint) throw new Error('hosted recovery journal belongs to another source snapshot');
   const write = (next: Journal) => {
@@ -138,12 +129,10 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
   const credentialDetails = async (): Promise<RecoveryCredential[]> => {
     const credentials = held().discardedCredentials;
     if (credentials.every((credential): credential is RecoveryCredential => typeof credential !== 'string')) return credentials;
-    const data = new Database(path.join(root, 'recovery.sqlite'), { readonly: true, create: false });
-    try {
-      const details = [...await describeRecoveryCredentials(sqliteRelationalStore(data), credentials.map(credential => typeof credential === 'string' ? credential : credential.name))];
-      confirmed({ discardedCredentials: details });
-      return details;
-    } finally { data.close(); }
+    const names = credentials.map(credential => typeof credential === 'string' ? credential : credential.name);
+    const details = [...await withNativeStore(path.join(root, 'recovery.sqlite'), { mode: 'read', native: options.native }, db => describeRecoveryCredentials(db, names))];
+    confirmed({ discardedCredentials: details });
+    return details;
   };
 
   const name = held().name;
@@ -184,26 +173,10 @@ async function restoreIntoCloudflare(root: string, options: RestoreOptions): Pro
   if (held().preparedFingerprint === undefined) {
     await withRecoveryDatabaseCopy(path.join(artifact, 'myco.sqlite'), manifest.snapshot!.database, async copy => {
       const prepared = copy.databasePath;
-      migrateOnly(prepared, options.native, copy);
-      const data = new Database(prepared);
-      try {
-        const store = sqliteRelationalStore(data);
-        await holdRecoveredSwitch(store, Date.now());
-        for (const project of data.query<{ project_id: string }, []>('SELECT project_id FROM projects').all()) {
-          await resetEmbeddingIndex(store, project.project_id);
-        }
-      } finally { data.close(); }
-      // The one migration applier brings the copy to the bundled schema, so the import stamps every step it holds and
-      // the destination applies none twice. The source's object lifecycle is cleared, and every registered blob is
-      // named under one fresh restore generation the objects are copied to.
-      const lifecycle = new Database(prepared);
-      try {
-        const store = sqliteRelationalStore(lifecycle);
-        if (options.newCredentials) confirmed({ discardedCredentials: await discardRecoveredCredentials(store) });
-        await prepareRecoveredTenant(store, options.tenantMode ?? 'replacement', Date.now());
-        await resetRecoveryLedger(store);
-        await assignRestoreGeneration(store, crypto.randomUUID());
-      } finally { lifecycle.close(); }
+      // The import stamps every step the prepared copy holds, so the destination applies none twice.
+      const { discarded } = await prepareRecoveredDeployment(copy, { native: options.native, tenantMode: options.tenantMode ?? 'replacement',
+        destination: 'cloudflare', source: manifest.source.target, credentials: options.newCredentials ? 'discard' : { key } });
+      if (discarded !== undefined) confirmed({ discardedCredentials: discarded });
       const fd = fs.openSync(prepared, 'r+');
       try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(prepared, databasePath);

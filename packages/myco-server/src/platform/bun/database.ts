@@ -5,6 +5,7 @@
  * platform's mechanism, and an entry point is wiring.
  */
 import { Database } from 'bun:sqlite';
+import type { RelationalStore } from '../../core/adapters.js';
 import { SERVER_SCHEMA_VERSION } from '../../constants.js';
 import { readSchemaVersion } from '../../db/migrate.js';
 import { sqliteRelationalStore } from './sqlite.js';
@@ -18,6 +19,38 @@ export function openExistingDatabase(databasePath: string, native?: NativeSqlite
   // `create: false`: a mistyped or unmounted path must surface as a missing
   // database, not as a running server on an empty one it silently made.
   return new Database(databasePath, { create: false, readwrite: true });
+}
+
+/**
+ * How an operator command opens a volume it does not serve: `read` changes nothing, `write` waits out a serving
+ * process's lock, and `transaction` commits all of the work or none of it.
+ */
+type NativeStoreMode = 'read' | 'write' | 'transaction';
+
+/** Runs one operator command's work over an existing volume and closes it. The caller holds the volume's lease. */
+export async function withNativeStore<T>(databasePath: string, options: { mode: NativeStoreMode; native?: NativeSqlite }, work: (db: RelationalStore) => Promise<T>): Promise<T> {
+  configureSqliteLibrary(options.native);
+  const sqlite = options.mode === 'read' ? new Database(databasePath, { readonly: true }) : new Database(databasePath, { readwrite: true, create: false });
+  try {
+    if (options.mode === 'write') sqlite.exec('PRAGMA busy_timeout = 5000');
+    if (options.mode !== 'transaction') return await work(sqliteRelationalStore(sqlite));
+    sqlite.exec('PRAGMA foreign_keys = ON');
+    sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const result = await work(sqliteRelationalStore(sqlite));
+      sqlite.exec('COMMIT');
+      return result;
+    } catch (error) {
+      if (sqlite.inTransaction) sqlite.exec('ROLLBACK');
+      throw error;
+    }
+  } finally { sqlite.close(); }
+}
+
+/** Writes a consistent copy of a volume to `file`, which must not exist, while its Deployment keeps serving. */
+export function copyNativeDatabase(databasePath: string, file: string): void {
+  const sqlite = new Database(databasePath, { readonly: true, create: false });
+  try { sqlite.query('VACUUM INTO ?').run(file); } finally { sqlite.close(); }
 }
 
 /** Opens the database on the mounted volume with foreign keys enforced and write-ahead logging on. */

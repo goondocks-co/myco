@@ -4,12 +4,12 @@ import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isProcessAlive } from '@goondocks/myco-shared';
 import { homedir } from 'node:os';
-import { Database } from 'bun:sqlite';
-import { configureSqliteLibrary, type NativeSqlite } from '@goondocks/myco-server/native';
+import { nativeDeploymentStamp, withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
+import { ownerLinkState, type OwnerLinkState } from '@goondocks/myco-server/deployment';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { readLockHolder } from '@myco/utils/lifecycle-lock.js';
 import { createLocalDeployment, localSecretNames, localStorageKeysReady, LOCAL_STORAGE_KEYS_MISSING, LOCAL_DATABASE_MISSING, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalRecord, assertRecordServable } from './local.js';
-import { localOwnerState, localOwnerLinkExpiry, setupLocalOwner, type LocalOwnerLink, type OwnerState } from './local-owner.js';
+import { setupLocalOwner, type LocalOwnerLink } from './local-owner.js';
 import { hasPendingSignIn, registerGitHubApp, type RegisterOptions } from './github-app.js';
 import { assertUnquotablePath, assertServiceTargetHome, defaultSpec, installService, startService, stopService, statusOfService, servicePaths, UNIT_NOT_HELD, type ServiceOptions, type ServiceSpec } from './service.js';
 
@@ -17,7 +17,7 @@ export interface LocalInspection {
   url?: string;
   creation: 'absent' | { incomplete: ('record' | 'secrets' | 'schema')[] } | 'complete' | 'behind' | { unavailable: string };
   signIn: 'absent' | 'configured' | { unavailable: string };
-  owner: OwnerState | { unavailable: string };
+  owner: OwnerLinkState['state'] | { unavailable: string };
   ownerLinkExpiresAt?: number;
   serving: { mode: 'service' | 'foreground' | 'stopped'; pid: number | null; healthy: boolean };
 }
@@ -95,22 +95,21 @@ export async function inspectLocal(home: string, deps: LocalLifecycleDeps = {}):
     result.signIn = names.has('GITHUB_CLIENT_ID') && names.has('GITHUB_CLIENT_SECRET') ? 'configured' : 'absent';
     if (!fs.existsSync(paths.databasePath)) incomplete.push('schema');
     else {
-      configureSqliteLibrary(deps.native);
-      const sqlite = new Database(paths.databasePath, { readonly: true });
       try {
-        const stamped = new Map((sqlite.query(`SELECT key, value FROM schema_meta WHERE key IN ('version', 'deployment_id')`).all() as { key: string; value: string }[]).map((row) => [row.key, row.value]));
-        const version = Number(stamped.get('version'));
+        const stamped = nativeDeploymentStamp(paths.databasePath, deps.native);
+        const version = Number(stamped.version);
         if (version > SERVER_SCHEMA_VERSION) throw new Error("this Myco is older than the server's data; update Myco");
-        if (!stamped.get('deployment_id') || !Number.isSafeInteger(version) || version < 1) incomplete.push('schema');
+        if (!stamped.deployment_id || !Number.isSafeInteger(version) || version < 1) incomplete.push('schema');
         else if (version < SERVER_SCHEMA_VERSION) behind = true;
         else {
-          result.owner = localOwnerState(sqlite);
-          if (result.owner === 'pending-link') result.ownerLinkExpiresAt = localOwnerLinkExpiry(sqlite);
+          const owner = await withNativeStore(paths.databasePath, { mode: 'read', native: deps.native }, ownerLinkState);
+          result.owner = owner.state;
+          if (owner.state === 'pending-link') result.ownerLinkExpiresAt = owner.expiresAt ?? undefined;
         }
       } catch (error) {
         if (/no such table|no such column/i.test(cause(error))) incomplete.push('schema');
         else throw error;
-      } finally { sqlite.close(); }
+      }
     }
     result.creation = root === undefined ? 'absent' : incomplete.length > 0 ? { incomplete } : behind ? 'behind' : 'complete';
   } catch (error) {
