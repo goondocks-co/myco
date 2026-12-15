@@ -3,7 +3,7 @@ import { isHarnessSystemNotification, type CaptureRuleBundle } from '@goondocks/
 import { readTranscriptMeta } from './transcript-meta.js';
 import { runMemberHook, type HookMainOptions, type HookOutcome, type HookRun, type OptionalHookCapture } from '../member/capture.js';
 import { deriveId, mintId, promptEvent, turnEvent, type OutboundEvent } from '../member/envelope.js';
-import { featureAdvertised, PROMPT_ASK_MAX_CHARS, type ContextAskRequest } from '../member/context-cache.js';
+import { featureAdvertised, type ContextAskRequest } from '../member/context-cache.js';
 import { readSessionState, type SessionState } from '../member/session-state.js';
 import { promptContext, queuePromptRecall } from '../member/prompt-context.js';
 import { sha256Text } from '../member/text.js';
@@ -93,7 +93,7 @@ function advertised(run: Pick<HookRun, 'credential' | 'mycoHome'>, feature: type
 
 /** The ask this prompt's text is sent with: a `v1` ask carries the marker, and its prompt's id (and its scheme) or why it names none. */
 function promptAsk(naming: PromptNaming, text: string, at: number, agent: string): Extract<ContextAskRequest, { kind: 'prompt' }> {
-  const base = { kind: 'prompt' as const, text: text.slice(0, PROMPT_ASK_MAX_CHARS), at, agent };
+  const base = { kind: 'prompt' as const, text, at, agent };
   if (naming.version === 'legacy') return { ...base, promptId: naming.promptId };
   return naming.shared
     ? { ...base, identity: ASK_IDENTITY_MARKER, promptId: naming.promptId, ...(naming.scheme === undefined ? {} : { promptScheme: naming.scheme }) }
@@ -181,7 +181,7 @@ export async function main(opts: HookMainOptions = {}) {
       return promptContext(run, asking.id, asking.response);
     };
     // An agent that is shown this hook's answer is handed a delivery notice here too: its session may have been open since before the credential ended.
-    const notice = HOOK_CONFIG[agent]?.capabilities.promptSubmitInjection !== false ? sessionNotice(spool.dir, sessionId, run.now, 'prompt') : undefined;
+    const notice = HOOK_CONFIG[agent]?.capabilities.promptSubmitInjection !== false ? sessionNotice(spool, sessionId, run.now, 'prompt') : undefined;
     const optional = (): OptionalHookCapture => ({
       events: featureAdvertised(run.credential, run.mycoHome, 'turn')
         ? [turnEvent(ctx, { phase: 'start', promptId: turnPromptId })]

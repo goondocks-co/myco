@@ -1,3 +1,7 @@
+import { PROMPT_FILE_OPENING_CHARS } from '@myco/member/prompt-file-policy.js';
+import { CAPTURE_SAMPLE, captureLeaks } from '../helpers/secret-corpus.ts';
+import { promptKeyHash } from '@goondocks/myco-shared/prompt-identity';
+import { sha256Text } from '@myco/member/text.js';
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 /**
  * The prompt hook names each submission by its agent's declared identity, behind the Deployment's `prompt-identity`
@@ -17,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { FEATURES_HEADER, PROTOCOL_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { canonicalPromptId, CONTEXT_DELIVERED_KIND } from '@goondocks/myco-shared/prompt-identity';
-import { deriveId } from '@myco/member/envelope.js';
+import { deriveId, mintId } from '@myco/member/envelope.js';
 import { appendPending, flushPending } from '@myco/member/pending.js';
 import { reconcileSessionState, type SourceSessionState } from '@myco/member/session-reconcile.js';
 import { emptySessionState, readSessionState, updateSessionState } from '@myco/member/session-state.js';
@@ -25,7 +29,7 @@ import { MemberSpool } from '@myco/member/spool.js';
 import { promptIdFor } from '@myco-server-worker/ingest/parsers/index.js';
 import type { FetchLike } from '@myco/member/transport.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
-import { registerTestMember, runHook } from './helpers/hooks.js';
+import { recordingFetch, registerTestMember, runHook } from './helpers/hooks.js';
 
 let mycoHome: string;
 let rig: MemberRig;
@@ -194,6 +198,35 @@ describe('a Codex prompt, whose harness key names a turn', () => {
   const toolPrompts = (sessionId: string) => (rig.env.sqlite.query(`SELECT payload FROM events WHERE session_id = ? AND kind = 'tool.use' ORDER BY received_at, rowid`)
     .all(sessionId) as { payload: string }[]).map((r) => (JSON.parse(r.payload) as { promptId?: string }).promptId ?? null);
 
+  it('matches the masked ask to its uploaded opener by both canonical id and prompt hash', async () => {
+    const sessionId = mintId(), tx = rollout(sessionId);
+    const served = serving('turn,prompt-identity,prompt-scheme');
+    const wire = recordingFetch(served.fetch);
+    const hook = { helpers: 'run' as const, fetch: wire.fetch, symbiont: 'codex' };
+    const common = { session_id: sessionId, transcript_path: tx, cwd: '/repo' };
+    await runHook('session-start', common, hook);
+    const prompt = 'review **this**\n' + CAPTURE_SAMPLE;
+    await runHook('user-prompt-submit', { ...common, turn_id: 't1', prompt }, hook);
+    fs.appendFileSync(tx, [
+      { type: 'turn_context', payload: { turn_id: 't1' } },
+      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] } },
+    ].map(row => JSON.stringify(row) + '\n').join(''));
+    await runHook('stop', common, hook);
+    const uploaded = wire.requests.filter(row => row.path.startsWith('/blobs/')).map(row => row.body).join('');
+    expect(captureLeaks(uploaded)).toEqual([]);
+    let offset = 0;
+    const lines = uploaded.trimEnd().split('\n').map(raw => {
+      const line = { offset, value: JSON.parse(raw) };
+      offset += Buffer.byteLength(raw + '\n');
+      return line;
+    });
+    const events = await PARSERS.codex.parse({ lines, sessionId, transcriptId: sessionId, now: Date.now(), scheme: 'codex-turn-v1', recordScheme: 'source-record-v1' });
+    const ask = served.asked[0]!;
+    expect(events.find(event => event.kind === 'prompt')?.payload).toMatchObject({
+      promptId: ask.promptId, promptKeyHash: promptKeyHash(sha256Text, ask.text), text: ask.text,
+    });
+  });
+
   it('claims the opener for the first prompt of a turn and scopes a steering prompt; its tool hook ships no call, since the rollout holds them', async () => {
     const sessionId = '01a150c5-6b8f-7f61-acf3-4c7ea2c29481';
     const tx = rollout(sessionId);
@@ -353,26 +386,37 @@ it('a tool hook retains the native request key when transcript lines have not ar
   expect(delivered(sessionId)).toHaveLength(1);
 });
 
-it('sends file context only in the selection ask and captures exactly the typed mixed prompt', async () => {
+it('keeps the masked prompt identity across capture and selection and adds a masked file opening only to the ask', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-selection-'));
-  fs.writeFileSync(path.join(root, 'task.txt'), 'Repair capture ownership and preserve session history.');
+  const opening = 'Repair capture ownership '.padEnd(PROMPT_FILE_OPENING_CHARS - 10);
+  fs.writeFileSync(path.join(root, 'task.txt'), opening + rig.token);
   const sessionId = 'sess-selection';
   registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', root });
   const served = serving('turn,prompt-identity');
-  const opts = { helpers: 'run' as const, fetch: served.fetch };
+  const spool = new MemberSpool({ serverUrl: 'https://member-test.invalid', projectId: 'proj_1' }, { mycoHome });
+  let queued = '';
+  const fetch: FetchLike = (input, init) => {
+    if (String(input).endsWith('/context/prompt')) {
+      const recall = readSessionState(spool.dir, sessionId).promptRecall!;
+      queued = recall.asks[recall.current].request.text;
+    }
+    return served.fetch(input, init);
+  };
+  const opts = { helpers: 'run' as const, fetch };
   const tx = transcript(sessionId);
-  const prompt = 'Investigate capture delays. Read @task.txt.';
+  const prompt = 'Investigate capture delays. Read @task.txt.\n' + CAPTURE_SAMPLE;
   const common = { session_id: sessionId, cwd: root, transcript_path: tx };
-  fs.writeFileSync(tx, JSON.stringify({ type: 'user', uuid: '11111111-1111-4111-8111-111111111111', message: { role: 'user', content: prompt } }) + '\n');
+  fs.writeFileSync(tx, JSON.stringify({ type: 'user', promptId: '11111111-1111-4111-8111-111111111111', uuid: '11111111-1111-4111-8111-111111111111', message: { role: 'user', content: prompt } }) + '\n');
   await runHook('session-start', common, opts);
   await runHook('user-prompt-submit', { ...common, prompt, prompt_id: '11111111-1111-4111-8111-111111111111' }, opts);
   await runHook('stop', common, opts);
   const selected = served.asked[0]!.text;
-  expect(selected.startsWith(prompt)).toBe(true);
-  expect('\n\n[File opening]\nRepair capture ownership and preserve session history.'.startsWith(selected.slice(prompt.length))).toBe(true);
+  expect(captureLeaks(queued + selected)).toEqual([]);
+  expect(selected).toBe(queued + '\n\n[File opening]\n' + opening + '**********');
   const { publishFixture, readFixtureRecords } = await import('../myco-server/helpers/fixtures.js');
   await publishFixture(rig.env);
   const records = await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId);
-  expect(records.find(record => record.k === 'prompt')?.text).toBe(prompt);
+  const parsed = records.find(record => record.k === 'prompt')!;
+  expect(parsed.text).toBe(queued);
   fs.rmSync(root, { recursive: true, force: true });
 });

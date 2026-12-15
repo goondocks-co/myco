@@ -9,6 +9,7 @@
  * session-start and prompt hooks of a symbiont that takes an injection hand it
  * to the agent, which is where a person working in the session reads it.
  */
+import type { MemberSpool } from './spool.js';
 import type { HookResponse } from '../hooks/response.js';
 import type { CredentialRecord } from './credential.js';
 import { readSessionState, updateSessionState } from './session-state.js';
@@ -43,11 +44,11 @@ export const DELIVERY_NOTICE_REPEAT_MS = 24 * 60 * 60 * 1000;
  * ended is told at its next prompt, and one that stays open is told again a day later. Each handing is recorded in
  * the session's state.
  */
-export function sessionNotice(spoolDir: string, sessionId: string, now: () => number, on: 'start' | 'prompt'): (text: string, response: HookResponse) => HookResponse {
+export function sessionNotice(spool: MemberSpool, sessionId: string, now: () => number, on: 'start' | 'prompt'): (text: string, response: HookResponse) => HookResponse {
   return (text, response) => {
-    const handedAt = on === 'start' ? undefined : readSessionState(spoolDir, sessionId).deliveryNoticeAt;
+    const handedAt = on === 'start' ? undefined : readSessionState(spool.dir, sessionId).deliveryNoticeAt;
     if (handedAt !== undefined && now() - handedAt < DELIVERY_NOTICE_REPEAT_MS) return response;
-    updateSessionState(spoolDir, sessionId, (state) => { state.deliveryNoticeAt = now(); }, now());
+    updateSessionState(spool, sessionId, (state) => { state.deliveryNoticeAt = now(); }, now());
     return withNotice(text, response);
   };
 }

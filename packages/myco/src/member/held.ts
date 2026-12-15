@@ -22,6 +22,6 @@ export function restoreHeldReceiptsForHook(root: string, sessionId: string, into
   if (!fs.existsSync(pendingRoot(opts.mycoHome))) return;
   if (into.routing === null) throw new Error('Held receipts require a destination');
   for (const held of heldSessionStates(root, into.routing, sessionId, opts.mycoHome)) {
-    updateSessionState(into.dir, sessionId, (state) => replaceSessionState(state, reconcileSessionState(state, held).state), opts.now);
+    updateSessionState(into, sessionId, (state) => replaceSessionState(state, reconcileSessionState(state, held).state), opts.now);
   }
 }

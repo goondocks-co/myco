@@ -4,6 +4,7 @@ export const PROMPT_FILE_READ_BUDGET_MS = 50;
 export const PROMPT_FILE_READER_VERB = 'read-prompt-files';
 
 export interface PromptFileInput {
+  mycoHome?: string;
   text: string;
   cwd: string;
   projectRoot?: string;

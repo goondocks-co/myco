@@ -175,7 +175,7 @@ function secretSetting(rule: ValueRule | undefined, value: string): boolean {
 }
 
 const ENV_NAME = /\b([A-Z_][A-Z0-9_]*)=/g;
-const ENV_VALUE = /(?:"([^"\r\n]*)"|'([^'\r\n]*)')(?!\w)|((?!\()[^\s"';,)\]}]+)/uy;
+const ENV_VALUE = /(?:"([^"\r\n]*)"|'([^'\r\n]*)')(?!\w)|((?!\()(?:(?!<\/)[^\s"';,)\]}])+)/uy;
 const LITERAL = /"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*)*"/y;
 /** A key stands where JSON puts one: after `{` or `,`, or first on its line (indented, or after a diff or quote marker). */
 const PRINTED_SETTING = new RegExp('(?:[{,]\\s*|^[ \\t]*(?:[+>-][ \\t]*)?)(' + LITERAL.source + ')\\s*:\\s*(' + LITERAL.source + ')', 'gm');
@@ -259,12 +259,14 @@ function detect(text: string, mark: Mark, prose: boolean): void {
 }
 
 /** Map increasing decoded UTF-16 boundaries to the original spelling of a JSON string. */
-function rawOffsets(raw: string) {
+function rawOffsets(raw: string, fragment = false) {
   let source = 0;
   let decoded = 0;
   return (offset: number) => {
     while (decoded < offset) {
-      source += raw[source] !== '\\' ? 1 : raw[source + 1] === 'u' ? 6 : 2;
+      const next = raw[source + 1];
+      if (raw[source] !== '\\' || (fragment && next !== '"' && next !== '\\')) source++;
+      else source += next === 'u' ? 6 : 2;
       decoded++;
     }
     return source;
@@ -272,12 +274,13 @@ function rawOffsets(raw: string) {
 }
 
 
-const utf8 = new TextEncoder();
 type Span = { begin: number; end: number; keep: number; exact: boolean };
-type Mask = { exact: readonly string[]; replacement?: string; exactReplacement?: string; keepPrefix?: boolean; strict?: boolean };
+type Mask = { transcript?: boolean; exact: readonly string[]; replacement?: string; exactReplacement?: string; keepPrefix?: boolean; strict?: boolean };
 type Offset = (at: number) => number;
 type Emit = (begin: number, end: number, exact: boolean) => void;
-const LINE_CONTENT = /[^\r\n]+/g;
+// Printable ASCII except double quote and backslash. A raw JSON escape consumes its whole spelling.
+const MASKABLE = /[\x20-\x21\x23-\x5b\x5d-\x7e]+/g;
+const ESCAPE = /\\(?:u[\da-fA-F]{4}|.)/g;
 const JSON_OPEN = /^\s*["[{]/;
 const STRING_VALUE = /\s*:\s*"/y;
 const MAX_JSON_DEPTH = 3;
@@ -338,10 +341,9 @@ function flat(text: string, mask: Mask, assigned: boolean, emit: Emit): void {
       emit(left, end, exact);
       continue;
     }
-    // Preserve line boundaries even when a setting or an exact value overlaps a private key.
     const value = text.slice(left, end);
-    for (let line; (line = LINE_CONTENT.exec(value)) !== null;) {
-      emit(left + line.index, left + LINE_CONTENT.lastIndex, exact);
+    for (const part of value.matchAll(MASKABLE)) {
+      emit(left + part.index, left + part.index + part[0].length, exact);
     }
   }
 }
@@ -349,7 +351,13 @@ function flat(text: string, mask: Mask, assigned: boolean, emit: Emit): void {
 /** Recurse on decoded JSON strings through three layers, then use flat detection at the depth bound. */
 function scan(text: string, mask: Mask, min: number, depth: number, assigned: boolean, emit: Emit): void {
   if (text.length < min) return;
-  if (depth >= MAX_JSON_DEPTH || !jsonLine(text)) return flat(text, mask, assigned, emit);
+  if (depth >= MAX_JSON_DEPTH || !jsonLine(text)) {
+    if (depth !== 0 || !mask.transcript || !text.includes('\\')) return flat(text, mask, assigned, emit);
+    // A cut line still has escaped word breaks and quoted settings. Only quotes and backslashes shrink in the search copy.
+    const search = text.replace(/\\[\\nrt"]/g, pair => pair[1] === '"' || pair[1] === '\\' ? pair[1] : '\n\n');
+    const offset = search.length === text.length ? identity : rawOffsets(text, true);
+    return flat(search, mask, assigned, (begin, end, exact) => emit(offset(begin), offset(end), exact));
+  }
   let cursor = 0;
   let rule: ValueRule | undefined;
   while (cursor < text.length) {
@@ -370,7 +378,19 @@ function scan(text: string, mask: Mask, min: number, depth: number, assigned: bo
     rule = isKey ? settingRule(value) : undefined;
     if (value.length < min) continue;
     const offset: Offset = value.length === cursor - begin - 1 ? identity : rawOffsets(text.slice(begin, cursor - 1));
-    scan(value, mask, min, depth + 1, secret, (left, right, exact) => emit(begin + offset(left), begin + offset(right), exact));
+    scan(value, mask, min, depth + 1, secret, (left, right, exact) => {
+      const start = begin + offset(left);
+      const end = begin + offset(right);
+      let from = start;
+      if (mask.replacement === undefined && end - start !== right - left) {
+        for (const escape of text.slice(start, end).matchAll(ESCAPE)) {
+          const at = start + escape.index;
+          if (at > from) emit(from, at, exact);
+          from = at + escape[0].length;
+        }
+      }
+      if (end > from) emit(from, end, exact);
+    });
   }
 }
 
@@ -381,7 +401,7 @@ function replaceSpans(input: string, mask: Mask, min: number): string {
   let copied = 0;
   scan(input, mask, min, 0, false, (left, right, exact) => {
     const replacement = exact ? mask.exactReplacement ?? mask.replacement : mask.replacement;
-    out.push(input.slice(copied, left), replacement ?? '*'.repeat(utf8.encode(input.slice(left, right)).length));
+    out.push(input.slice(copied, left), replacement ?? '*'.repeat(right - left));
     copied = right;
   });
   return copied ? out.join('') + input.slice(copied) : input;
@@ -399,9 +419,9 @@ export function maskSecretShapes(input: string, mask: Mask): string {
   return input;
 }
 
-/** One ASCII byte per original UTF-8 byte, including the full spelling of every escape in a match. */
-export function maskCapturedSecrets(input: string, exact: readonly string[] = []): string {
-  return maskSecretShapes(input, { exact });
+/** Keep UTF-8 positions, non-ASCII characters and JSON escapes intact. */
+export function maskCapturedSecrets(input: string, exact: readonly string[] = [], transcript = false): string {
+  return maskSecretShapes(input, { exact, transcript });
 }
 
 export function holdsSecret(text: string, context: 'file' | 'command'): boolean {

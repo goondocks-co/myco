@@ -44,6 +44,7 @@ export type RunEvent =
 
 /** What every driver is given, and the only thing it needs to start a harness. */
 export interface RunSpec {
+  mycoHome?: string;
   /** Observe a created session before profile or permission admission, including a session that cannot be prompted. */
   sessionOpened?: (sessionId: string) => void;
   /** The prompt the server built, carried on the run's row. */

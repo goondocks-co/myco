@@ -1,3 +1,5 @@
+import { captureCredentials } from './capture-credentials.js';
+import { withCaptureMask } from './capture-mask.js';
 import { recoverPluginCapture } from './plugin-capture.js';
 import { rootKeyFor } from './auto-join.js';
 /**
@@ -226,6 +228,12 @@ export async function runMemberHook(
         env, fetch: opts.fetch as typeof fetch | undefined, root: resolveMemberProjectRoot(cwd), mycoHome, budget,
       });
     }
+    let maskFor: ReturnType<typeof captureCredentials>;
+    try { maskFor = captureCredentials(mycoHome, env); }
+    catch (error) {
+      recordRefusedHook('unreadable-credentials', { mycoHome, now: now(), hook: hookName });
+      throw error;
+    }
     // A repository with no connection of its own joins the default Deployment apart from this hook, which meanwhile
     // spools into the repository's pending spool, or, once left, captures nothing. Either way it is no missed membership.
     const unconnected: { answer: AutoJoinHold | typeof LEFT_ALONE | null } = { answer: null };
@@ -259,151 +267,155 @@ export async function runMemberHook(
       }
     }
 
-    const pending = hold;
-    const spool = pending?.spool ?? new MemberSpool(credential, { mycoHome });
-    if (pending === null && credential.root !== undefined) {
-      try { restoreHeldReceiptsForHook(credential.root, sessionId, spool, { mycoHome, now: now() }); }
-      catch (err) { process.stderr.write(`[myco] member: held receipts unavailable (${(err as Error).message}) — new capture continues\n`); }
-    }
-    const ctx: EnvelopeContext = { agent: input.agent, sessionId, stage: spool.stagerFor(sessionId), now };
-    const serverUrl = credential.serverUrl;
-    const run: HookRun = {
-      cwd, hookName, input, sessionId, agent: input.agent, credential, credentialSource: source ?? credential.source, spool, ctx, budget, now, argv, env, mycoHome, fetch: opts.fetch,
-      machinePlanDirs: () => machinePlanDirs(serverUrl, mycoHome),
-      ...(pending !== null ? { pending: true } : {}),
-    };
-
-    if (input.transcriptPath !== undefined) assertMemberTranscriptDestination(input.transcriptPath, credential, mycoHome, rootKeyFor(resolveMemberProjectRoot(cwd), mycoHome));
-    if (input.transcriptPath !== undefined) recoverPluginCapture(spool, now, {
-      path: input.transcriptPath, route: credential, pendingRootKey: rootKeyFor(resolveMemberProjectRoot(cwd), mycoHome),
-    });
-    const outcome = await handle(run);
-    response = outcome.response ?? {};
-    if (hold !== null && hold.notice !== null) response = withNotice(hold.notice, response);
-    let claimed: HookClaim | undefined;
-    let transcriptWork = false;
-    const transcriptPath = !outcome.ignored && transcriptWritesTurnRows(input.agent) ? input.transcriptPath : undefined;
-    const ask = (): ContextAskRequest | undefined => claimed?.ask ?? outcome.ask;
-    const record = transcriptPath || outcome.events.length > 0 || outcome.record || outcome.ask || outcome.claim || outcome.respond ? (state: SessionState) => {
-      state.agent ??= input.agent;
-      state.hookAt = now();
-      // A session id that hooks again after its end has resumed: its transcript waits on turn ends once more.
-      if (hookName !== 'session-end') delete state.endedAt;
-      outcome.record?.(state);
-      // A transcript is remembered at its session's first hook and ships as it grows, so a turn still under way is
-      // delivered before it ends and a session whose harness disappears is recovered from what the pointer names.
-      if (transcriptPath && state.transcript === undefined) {
-        const pointer = transcriptPointerFor(transcriptPath, getMachineId());
-        if (pointer) state.transcript = pointer;
+    const resolved = credential;
+    await withCaptureMask(mycoHome, maskFor(resolved.token), env, async () => {
+      let credential = resolved;
+      const pending = hold;
+      const spool = pending?.spool ?? new MemberSpool(credential, { mycoHome });
+      if (pending === null && credential.root !== undefined) {
+        try { restoreHeldReceiptsForHook(credential.root, sessionId, spool, { mycoHome, now: now() }); }
+        catch (err) { process.stderr.write(`[myco] member: held receipts unavailable (${(err as Error).message}) — new capture continues\n`); }
       }
-      transcriptWork = state.promptBackfill !== undefined;
-      const asked = ask();
-      if (asked) state.contextAsks = withAsk(state.contextAsks, asked);
-    } : undefined;
-    const claim = outcome.claim;
-    const captured: SessionEvents = claim === undefined ? outcome.events : (state) => {
-      claimed = claim(state);
-      return [...outcome.events, ...claimed.events];
-    };
-    // Capture held for a repository still joining lands under the repository's lock: in its pending spool, or in the
-    // project's spool once the join has connected it. It is delivered once the repository is connected, by the helper
-    // its next hook kicks; until then nothing is dialled and no helper is started.
-    let capturedInProject = false;
-    const append = (events: SessionEvents, receipt?: (state: SessionState) => void): void => {
-      if (pending !== null) {
-        const destination = appendPending(pending.repo, sessionId, events, receipt, { mycoHome, now: now() });
-        if (destination === 'project') capturedInProject = true;
-        if (destination === 'full') pendingFull(pending.repo.root, 'capture');
-      }
-      else spool.appendAndRecord(sessionId, events, receipt, now());
-    };
-    let appendedEvents = outcome.events;
-    let turnEnd = outcome.turnEnd;
-    try {
-      append(captured, record);
-      appendedEvents = [...outcome.events, ...(claimed?.events ?? [])];
-      if (outcome.optional !== undefined) {
-        try {
-          const extra = await outcome.optional(run);
-          if (extra.events.length > 0) append(extra.events);
-          appendedEvents = [...appendedEvents, ...extra.events];
-          turnEnd = extra.turnEnd;
-        } catch (error) {
-          process.stderr.write(`[myco] ${hookName} optional capture skipped: ${(error as Error).message}\n`);
-        }
-      }
-      if (turnEnd !== undefined) {
-        if (pending !== null) {
-          const destination = appendPendingTurnEnd(pending.repo, sessionId, turnEnd, undefined, { mycoHome, now: now() });
-          if (destination === 'project') capturedInProject = true;
-          if (destination === 'full') pendingFull(pending.repo.root, 'turn end');
-        }
-        else spool.appendTurnEnd(sessionId, turnEnd, undefined, now());
-      }
-    } finally {
-      joinSteps();
-    }
-    if (claimed?.response !== undefined) response = hold !== null && hold.notice !== null ? withNotice(hold.notice, claimed.response) : claimed.response;
-
-    // Work for the helper: records appended, context asked for, or a turn's or a session's end to deliver.
-    if (capturedInProject && pending !== null) {
-      const joined = readRegistryEntry(pending.repo.root, mycoHome);
-      if (joined !== null) {
-        credential = registryCredential(joined, pending.repo.root);
-        run.credential = credential;
-      }
-    }
-    const deliver = async (events: OutboundEvent[]): Promise<void> => {
-      if (!(pending === null || (capturedInProject && credential.projectId !== ''))) return;
-      const reason: KickReason = outcome.ends ?? 'capture';
-      const target = { projectId: credential.projectId, serverUrl: credential.serverUrl, mycoHome, reason };
-      // Only a hook declared to read the registry may leave its work to a detached helper. One declared `env` runs in a
-      // sandbox, whose processes end with it: its other hooks only append, and its turn's and session's ends deliver
-      // in-process. That holds after a join code is redeemed too, though the credential then resolves from the
-      // registry: what the command declares says where the hook runs, what it resolves only says what it holds.
-      const detachable = source === 'registry';
-      const appended: HookAppended = {
-        eventIds: events.map((event) => event.envelope.eventId),
-        ...(turnEnd !== undefined ? { turnEnd: turnEndIdentity(turnEnd) } : {}),
-        ...(outcome.transcriptAt !== undefined ? { transcriptTo: outcome.transcriptAt } : {}),
+      const ctx: EnvelopeContext = { agent: input.agent, sessionId, stage: spool.stagerFor(sessionId), now };
+      const serverUrl = credential.serverUrl;
+      const run: HookRun = {
+        cwd, hookName, input, sessionId, agent: input.agent, credential, credentialSource: source ?? credential.source, spool, ctx, budget, now, argv, env, mycoHome, fetch: opts.fetch,
+        machinePlanDirs: () => machinePlanDirs(serverUrl, mycoHome),
+        ...(pending !== null ? { pending: true } : {}),
       };
-      if (!detachable || (outcome.ends !== undefined && shipsInlineFlag(argv))) {
-        markWork(target);
-        if (outcome.ends !== undefined) await shipInline(run, opts, appended);
-      } else {
-        const kicked: KickOutcome = kickHelper({ ...target, spawn: opts.helperSpawn, now });
-        if (outcome.ends !== undefined && shipsInline(kicked)) await shipInline(run, opts, appended);
-      }
-    };
-    if (appendedEvents.length > 0 || ask() !== undefined || outcome.ends !== undefined || outcome.respond !== undefined || transcriptWork) await deliver(appendedEvents);
 
-    if (pending === null && outcome.respond !== undefined) {
+      if (input.transcriptPath !== undefined) assertMemberTranscriptDestination(input.transcriptPath, credential, mycoHome, rootKeyFor(resolveMemberProjectRoot(cwd), mycoHome));
+      if (input.transcriptPath !== undefined) recoverPluginCapture(spool, now, {
+        path: input.transcriptPath, route: credential, pendingRootKey: rootKeyFor(resolveMemberProjectRoot(cwd), mycoHome),
+      });
+      const outcome = await handle(run);
+      response = outcome.response ?? {};
+      if (hold !== null && hold.notice !== null) response = withNotice(hold.notice, response);
+      let claimed: HookClaim | undefined;
+      let transcriptWork = false;
+      const transcriptPath = !outcome.ignored && transcriptWritesTurnRows(input.agent) ? input.transcriptPath : undefined;
+      const ask = (): ContextAskRequest | undefined => claimed?.ask ?? outcome.ask;
+      const record = transcriptPath || outcome.events.length > 0 || outcome.record || outcome.ask || outcome.claim || outcome.respond ? (state: SessionState) => {
+        state.agent ??= input.agent;
+        state.hookAt = now();
+        // A session id that hooks again after its end has resumed: its transcript waits on turn ends once more.
+        if (hookName !== 'session-end') delete state.endedAt;
+        outcome.record?.(state);
+        // A transcript is remembered at its session's first hook and ships as it grows, so a turn still under way is
+        // delivered before it ends and a session whose harness disappears is recovered from what the pointer names.
+        if (transcriptPath && state.transcript === undefined) {
+          const pointer = transcriptPointerFor(transcriptPath, getMachineId());
+          if (pointer) state.transcript = pointer;
+        }
+        transcriptWork = state.promptBackfill !== undefined;
+        const asked = ask();
+        if (asked) state.contextAsks = withAsk(state.contextAsks, asked);
+      } : undefined;
+      const claim = outcome.claim;
+      const captured: SessionEvents = claim === undefined ? outcome.events : (state) => {
+        claimed = claim(state);
+        return [...outcome.events, ...claimed.events];
+      };
+      // Capture held for a repository still joining lands under the repository's lock: in its pending spool, or in the
+      // project's spool once the join has connected it. It is delivered once the repository is connected, by the helper
+      // its next hook kicks; until then nothing is dialled and no helper is started.
+      let capturedInProject = false;
+      const append = (events: SessionEvents, receipt?: (state: SessionState) => void): void => {
+        if (pending !== null) {
+          const destination = appendPending(pending.repo, sessionId, events, receipt, { mycoHome, now: now() });
+          if (destination === 'project') capturedInProject = true;
+          if (destination === 'full') pendingFull(pending.repo.root, 'capture');
+        }
+        else spool.appendAndRecord(sessionId, events, receipt, now());
+      };
+      let appendedEvents = outcome.events;
+      let turnEnd = outcome.turnEnd;
       try {
-        const rendered = await outcome.respond(run);
-        let decided: HookClaim | undefined;
-        const events: SessionEvents = rendered.claim === undefined ? rendered.events : state => {
-          decided = rendered.claim!(state);
-          return decided.events;
-        };
-        if (rendered.claim !== undefined || rendered.events.length > 0) append(events, () => {});
-        const renderedEvents = decided?.events ?? rendered.events;
-        if (renderedEvents.length > 0) await deliver(renderedEvents);
-        response = decided?.response ?? rendered.response ?? response;
-      } catch (error) {
-        process.stderr.write(`[myco] ${hookName} response skipped: ${(error as Error).message}\n`);
+        append(captured, record);
+        appendedEvents = [...outcome.events, ...(claimed?.events ?? [])];
+        if (outcome.optional !== undefined) {
+          try {
+            const extra = await outcome.optional(run);
+            if (extra.events.length > 0) append(extra.events);
+            appendedEvents = [...appendedEvents, ...extra.events];
+            turnEnd = extra.turnEnd;
+          } catch (error) {
+            process.stderr.write(`[myco] ${hookName} optional capture skipped: ${(error as Error).message}\n`);
+          }
+        }
+        if (turnEnd !== undefined) {
+          if (pending !== null) {
+            const destination = appendPendingTurnEnd(pending.repo, sessionId, turnEnd, undefined, { mycoHome, now: now() });
+            if (destination === 'project') capturedInProject = true;
+            if (destination === 'full') pendingFull(pending.repo.root, 'turn end');
+          }
+          else spool.appendTurnEnd(sessionId, turnEnd, undefined, now());
+        }
+      } finally {
+        joinSteps();
       }
-    }
+      if (claimed?.response !== undefined) response = hold !== null && hold.notice !== null ? withNotice(hold.notice, claimed.response) : claimed.response;
 
-    const root = hold === null ? refreshableRoot(credential) : null;
-    const notice = root === null ? null : deliveryNotice(readRegistryEntry(root, mycoHome) ?? credential, now());
-    if (notice !== null) {
-      process.stderr.write(`[myco] ${notice}\n`);
-      if (outcome.notice) response = outcome.notice(notice, response);
-    }
-    if (source === 'registry' && pending === null) wakePendingImports({ mycoHome, now: now(), spawn: opts.helperSpawn });
-    const toolsNotice = source === 'registry' ? connectedToolsNotice({ root: resolveMemberProjectRoot(cwd), hookName, agent: input.agent,
-      sessionId, mycoHome, now: now(), spawn: opts.helperSpawn }) : null;
-    if (toolsNotice !== null) response = withNotice(toolsNotice, response);
+      // Work for the helper: records appended, context asked for, or a turn's or a session's end to deliver.
+      if (capturedInProject && pending !== null) {
+        const joined = readRegistryEntry(pending.repo.root, mycoHome);
+        if (joined !== null) {
+          credential = registryCredential(joined, pending.repo.root);
+          run.credential = credential;
+        }
+      }
+      const deliver = async (events: OutboundEvent[]): Promise<void> => {
+        if (!(pending === null || (capturedInProject && credential.projectId !== ''))) return;
+        const reason: KickReason = outcome.ends ?? 'capture';
+        const target = { projectId: credential.projectId, serverUrl: credential.serverUrl, mycoHome, reason };
+        // Only a hook declared to read the registry may leave its work to a detached helper. One declared `env` runs in a
+        // sandbox, whose processes end with it: its other hooks only append, and its turn's and session's ends deliver
+        // in-process. That holds after a join code is redeemed too, though the credential then resolves from the
+        // registry: what the command declares says where the hook runs, what it resolves only says what it holds.
+        const detachable = source === 'registry';
+        const appended: HookAppended = {
+          eventIds: events.map((event) => event.envelope.eventId),
+          ...(turnEnd !== undefined ? { turnEnd: turnEndIdentity(turnEnd) } : {}),
+          ...(outcome.transcriptAt !== undefined ? { transcriptTo: outcome.transcriptAt } : {}),
+        };
+        if (!detachable || (outcome.ends !== undefined && shipsInlineFlag(argv))) {
+          markWork(target);
+          if (outcome.ends !== undefined) await shipInline(run, opts, appended);
+        } else {
+          const kicked: KickOutcome = kickHelper({ ...target, spawn: opts.helperSpawn, now });
+          if (outcome.ends !== undefined && shipsInline(kicked)) await shipInline(run, opts, appended);
+        }
+      };
+      if (appendedEvents.length > 0 || ask() !== undefined || outcome.ends !== undefined || outcome.respond !== undefined || transcriptWork) await deliver(appendedEvents);
+
+      if (pending === null && outcome.respond !== undefined) {
+        try {
+          const rendered = await outcome.respond(run);
+          let decided: HookClaim | undefined;
+          const events: SessionEvents = rendered.claim === undefined ? rendered.events : state => {
+            decided = rendered.claim!(state);
+            return decided.events;
+          };
+          if (rendered.claim !== undefined || rendered.events.length > 0) append(events, () => {});
+          const renderedEvents = decided?.events ?? rendered.events;
+          if (renderedEvents.length > 0) await deliver(renderedEvents);
+          response = decided?.response ?? rendered.response ?? response;
+        } catch (error) {
+          process.stderr.write(`[myco] ${hookName} response skipped: ${(error as Error).message}\n`);
+        }
+      }
+
+      const root = hold === null ? refreshableRoot(credential) : null;
+      const notice = root === null ? null : deliveryNotice(readRegistryEntry(root, mycoHome) ?? credential, now());
+      if (notice !== null) {
+        process.stderr.write(`[myco] ${notice}\n`);
+        if (outcome.notice) response = outcome.notice(notice, response);
+      }
+      if (source === 'registry' && pending === null) wakePendingImports({ mycoHome, now: now(), spawn: opts.helperSpawn });
+      const toolsNotice = source === 'registry' ? connectedToolsNotice({ root: resolveMemberProjectRoot(cwd), hookName, agent: input.agent,
+        sessionId, mycoHome, now: now(), spawn: opts.helperSpawn }) : null;
+      if (toolsNotice !== null) response = withNotice(toolsNotice, response);
+    });
   } catch (error) {
     process.stderr.write(`[myco] ${hookName} error: ${(error as Error).message}\n`);
   } finally {

@@ -1,3 +1,4 @@
+import { memberMask } from '../member/capture-mask.js';
 import { claimRefusal, runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { abortable } from '@myco/utils/abortable.js';
 import { RUNNER_CONTACT_PATH } from './runner-routes.js';
@@ -162,7 +163,7 @@ export interface WorkerOptions {
 }
 
 /** What a request needs of a worker: where, as whom, and when to give up. */
-type Requester = Pick<WorkerOptions, 'serverUrl' | 'token' | 'renew' | 'fetchImpl' | 'signal'>;
+type Requester = Pick<WorkerOptions, 'reportHome' | 'serverUrl' | 'token' | 'renew' | 'fetchImpl' | 'signal'>;
 
 /**
  * What a worker's request came back as.
@@ -302,7 +303,7 @@ async function postAs(options: Requester, token: string, path: string, body: unk
     const res = await send(memberServerDialUrl(new URL(path, options.serverUrl).toString()), {
       method: 'POST',
       headers: { ...deploymentScopedHeaders({ token }), 'content-type': 'application/json' },
-      body: body instanceof SerializedBody ? body.text : JSON.stringify(body),
+      body: memberMask(options.reportHome, token)(body instanceof SerializedBody ? body.text : JSON.stringify(body)),
       signal: options.signal,
     });
     accounting = featureAdvertised(res.headers.get(FEATURES_HEADER), WORKER_ACCOUNTING_FEATURE);
@@ -654,7 +655,7 @@ async function drive(
       if (clock() >= lease.deadline) { lost = true; stopping.abort(); }
       stopping.signal.throwIfAborted();
       return driver.run({
-        prompt, scratchDir, mcpConfigPath, credentialEnv: run.credentialEnv,
+        prompt, scratchDir, mcpConfigPath, mycoHome: options.reportHome, credentialEnv: run.credentialEnv,
         profile: run.profile,
         singleAnswer,
         sourceReadOnly: checkout !== undefined,

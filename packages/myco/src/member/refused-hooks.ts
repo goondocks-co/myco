@@ -15,10 +15,11 @@ export const REFUSED_HOOK_VERSION = 1;
 export const REFUSED_HOOK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Why a hook refused its command or input. */
-export const REFUSED_HOOK_KINDS = ['no-harness', 'no-credential', 'unknown-hook', 'invalid-input'] as const;
+export const REFUSED_HOOK_KINDS = ['no-harness', 'no-credential', 'unknown-hook', 'invalid-input', 'unreadable-credentials'] as const;
 export type RefusedHookKind = typeof REFUSED_HOOK_KINDS[number];
 
 export function refusedHookAdvice(kind: RefusedHookKind, commandAdvice: string): string {
+  if (kind === 'unreadable-credentials') return 'Restore read access to the membership and runner folders in the Myco home.';
   return kind === 'invalid-input' ? 'Check the agent’s hook diagnostics for malformed input.' : commandAdvice;
 }
 
@@ -83,6 +84,7 @@ export function refusedHookWords(record: RefusedHookRecord): string {
     'no-credential': 'declared no credential source (`--credential registry|env`)',
     'unknown-hook': 'named an unknown hook',
     'invalid-input': 'received malformed hook input',
+    'unreadable-credentials': 'could not read a credential folder',
   };
   return `${record.count} hook invocation(s) on this machine ${reasons[record.kind]}, so captured nothing`;
 }

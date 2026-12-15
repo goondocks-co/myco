@@ -440,7 +440,7 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
     tick = importProgress(now, deps.progress, () => `${projectId}: ${processed}/${offered.length} sessions started, ${[...tallies.values()].reduce((n, a) => n + a.imported, 0)} imported`);
     tick();
     const spool = new MemberSpool(entry, { mycoHome });
-    const client = new ServerClient(entry, watchingFeatures(fetchImpl, { serverUrl: entry.serverUrl, spoolDir: spool.dir, mycoHome, now }));
+    const client = new ServerClient(entry, watchingFeatures(fetchImpl, { serverUrl: entry.serverUrl, spoolDir: spool.dir, mycoHome, now }), { mycoHome });
     const answer = await client.importPlan({
       windowDays: opts.windowDays,
       maxPerAgent: opts.maxPerAgent,

@@ -1,3 +1,4 @@
+import { runnerRecordFiles, RUNNER_DIRNAME, DEPLOYMENT_DIR_PREFIX, RUNNER_RECORD_FILENAME as RECORD_FILENAME } from '../member/capture-credentials.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { parseRunnerCredentialChoices, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 /**
@@ -25,9 +26,6 @@ import { LifecycleLock, type LockHolder } from '../utils/lifecycle-lock.js';
 
 export const RUNNER_RECORD_VERSION = 1;
 const RUNNER_BEARER_PATTERN = MYCO_TOKENS.runner.pattern;
-const RUNNER_DIRNAME = 'runner';
-const DEPLOYMENT_DIR_PREFIX = 'd-';
-const RECORD_FILENAME = 'runner.json';
 const LOCK_FILENAME = '.lock';
 const RUNNER_DIR_MODE = 0o700;
 const RUNNER_FILE_MODE = 0o600;
@@ -172,18 +170,6 @@ function readRecordFile(file: string, serverUrl?: string): RunnerRecord | null {
 /** The record for the Deployment at `serverUrl`, or null where none is held. Throws a `RunnerRecordError` for a record that is there and cannot be trusted. */
 export function readRunnerRecord(serverUrl: string, mycoHome: string = resolveMycoHome()): RunnerRecord | null {
   return readRecordFile(runnerRecordPath(serverUrl, mycoHome), serverUrl);
-}
-
-function runnerRecordFiles(mycoHome: string): string[] {
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(runnerRoot(mycoHome));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  return entries.filter(entry => entry.startsWith(DEPLOYMENT_DIR_PREFIX)).sort()
-    .map(entry => path.join(runnerRoot(mycoHome), entry, RECORD_FILENAME));
 }
 
 /** Every record this home holds, in directory order. */

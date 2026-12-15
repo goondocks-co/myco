@@ -385,7 +385,7 @@ function copySession(source: MemberSpool, target: MemberSpool, sessionId: string
       recordMigrationSettledUnlocked(target.dir, sessionId, alreadySettled);
       // The target may have changed since an earlier attempt: its fresh state is reconciled every time.
       const reconciled = reconcileSessionState(targetState, sourceState);
-      writeSessionStateUnlocked(target.dir, sessionId, reconciled.state);
+      writeSessionStateUnlocked(target, sessionId, reconciled.state);
       const sourceStateHash = stateFingerprint(source.dir, sessionId);
       const contextSkipped = previous?.sourceStateHash === sourceStateHash ? 0 : reconciled.contextSkipped;
       const fresh = parseJournal(targetFile).records;

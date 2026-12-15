@@ -63,7 +63,7 @@ export async function requestPromptContext(run: PromptRequestRun, ask: Extract<C
   try {
     spool.assertClientDestination(client);
     const text = ask.promptFiles === undefined || promptFileReferences(ask.text).length === 0 ? ask.text : await promptSelectionText({
-      ...ask.promptFiles, text: ask.text, roots: machinePromptFileRoots(serverUrl, mycoHome),
+      ...ask.promptFiles, mycoHome, text: ask.text, roots: machinePromptFileRoots(serverUrl, mycoHome),
       deadline: Math.min(run.budget.deadline, Date.now() + budget.requestTimeoutMs), env: run.env,
     });
     outcome = classifyEventAnswer(await client.request('POST', '/context/prompt', {

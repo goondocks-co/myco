@@ -33,7 +33,7 @@ import { pointerBehind, pointersOf, readSessionState, retryWaiting, turnsFileOf,
 import { HOLD_ENDS, MemberSpool, turnEndIdentity, turnEndSatisfied, type DrainEnd, type DrainOptions, type DrainResult, type PendingTurnEnd } from './spool.js';
 import { featureAdvertised } from './context-cache.js';
 import { writePrivateFileAtomic } from './store.js';
-import { shipSessionTranscripts, type ShipResult } from './transcript.js';
+import { shipSessionTranscripts, TAIL_IDLE_MS, type ShipResult } from './transcript.js';
 import { flushHeldCapture } from './held.js';
 import { attemptHeldMigrationForCapture } from './pending.js';
 import { migrateLegacySpool } from './spool-migration.js';
@@ -74,11 +74,7 @@ const EVENTS_CONTINUE: readonly DrainEnd[] = ['drained', 'acked', 'reslice', 'pr
 /** Transcript pass endings that belong to the session alone. */
 const TRANSCRIPTS_CONTINUE: readonly ShipResult['endedBy'][] = ['done', 'absent', 'refused', 'rejected', 'ordered', 'held'];
 
-/**
- * How long a session goes without a hook before what its transcript holds past its last turn's end ships anyway: a
- * harness that ended without its session's end hook (killed, crashed) leaves no turn to wait for.
- */
-export const TAIL_IDLE_MS = 15 * 60_000;
+export { TAIL_IDLE_MS } from './transcript.js';
 
 /**
  * Whether bytes past the last turn-end mark wait. A Deployment that takes `turn` events learns turn ends from hooks,
@@ -171,7 +167,7 @@ function labelSession(spool: MemberSpool, sessionId: string, state: SessionState
   if (state.agent !== undefined) return state.agent;
   if (state.agentUnknown === true && !retry) return null;
   const agent = agentOfSession(sessionId, state);
-  updateSessionState(spool.dir, sessionId, (next) => {
+  updateSessionState(spool, sessionId, (next) => {
     if (next.agent !== undefined) return;
     if (agent === null) next.agentUnknown = true;
     else { next.agent = agent; delete next.agentUnknown; }
@@ -347,12 +343,12 @@ export async function drainEntryBacklogWith(
   for (const reason of migration?.sidecarHolds ?? []) process.stderr.write(`[myco] member: legacy optional state for ${current.projectId} held locally: ${reason}\n`);
   for (const file of migration?.ignoredSidecars ?? []) process.stderr.write(`[myco] member: legacy temporary artifact for ${current.projectId} ignored: ${file}\n`);
   const spool = new MemberSpool(current, { mycoHome: opts.mycoHome });
-  const report = await drainBacklog(spool, new ServerClient(current, fetchImpl, { credentialSource: opts.credentialSource }), budget, {
+  const report = await drainBacklog(spool, new ServerClient(current, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }), budget, {
     force: opts.force ?? true, now, machineId: opts.machineId ?? getMachineId(), rescan: opts.rescan ?? true, newestFirst: opts.newestFirst, inlineGit: opts.inlineGit,
     // A 401 on a live send: another process may have rotated this root's token, so the registry is re-read and the
     // record retried once.
     onUnauthorized: registryCredential ? async () => rotatedCredential(current.root, current, opts.mycoHome) : undefined,
-    clientFor: (record) => new ServerClient(record, fetchImpl, { credentialSource: opts.credentialSource }),
+    clientFor: (record) => new ServerClient(record, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }),
   });
   // A refused token is asked once whether it still rotates, so a refusal that is final is recorded and said.
   if (registryCredential && report.endedBy === 'unauthorized' && canStartRequest(budget, now())) {

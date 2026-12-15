@@ -1,3 +1,4 @@
+import { boundedCapture, maskedValue, memberMask } from './capture-mask.js';
 import { promptPlanKey } from '@goondocks/myco-shared/record-identity';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
 import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
@@ -57,7 +58,10 @@ export interface OutboundEvent {
 }
 
 /** Writes bytes somewhere the drain can read them back and returns the reference; the member spool supplies this. */
-export type BlobStager = (bytes: Uint8Array, mediaType: string) => BlobSource;
+export interface BlobStager {
+  (bytes: Uint8Array, mediaType: string): BlobSource;
+  readonly mycoHome?: string;
+}
 
 /** How an event reaches the Deployment. `import` marks bytes that already existed on this machine's disk (#1148); the Deployment reads them beside live work, never ahead of it, and schedules no title for a session that ended weeks ago. */
 export const OUTBOUND_CHANNELS = ['cli', 'import'] as const;
@@ -129,8 +133,8 @@ export function homeRelativePath(p: string): string {
   return p;
 }
 
-const trunc = (value: unknown, max: number): string | undefined =>
-  typeof value === 'string' && value.length > 0 ? value.slice(0, max) : undefined;
+const trunc = (ctx: EnvelopeContext, value: unknown, max: number): string | undefined =>
+  typeof value === 'string' && value.length > 0 ? boundedCapture(ctx.stage.mycoHome, value, max) : undefined;
 
 const sha256Hex = (bytes: Uint8Array): string => crypto.createHash('sha256').update(bytes).digest('hex');
 
@@ -215,23 +219,24 @@ export function toolOutputText(output: unknown): string | undefined {
 }
 
 function toolCallPayload(ctx: EnvelopeContext, input: NormalizedHookInput, opts: { promptId?: string; toolCallId?: string; success: boolean }) {
-  const toolName = trunc(input.toolName, BOUNDS.toolName) ?? 'unknown';
-  const spilled = inlineJsonOrBlob(ctx, 'input', input.toolInput);
-  const myco = mycoToolFields(toolName, input.toolInput);
+  const toolName = trunc(ctx, input.toolName, BOUNDS.toolName) ?? 'unknown';
+  const toolInput = maskedValue(input.toolInput, memberMask(ctx.stage.mycoHome));
+  const spilled = inlineJsonOrBlob(ctx, 'input', toolInput);
+  const myco = mycoToolFields(toolName, toolInput);
   const mycoResult = opts.success
-    ? extractMycoActivity(toolName, input.toolInput, { output: input.toolOutput })?.result : undefined;
-  const output = toolOutputText(input.toolOutput)?.slice(0, TOOL_OUTPUT_CAPTURE_CHARS);
+    ? extractMycoActivity(toolName, toolInput, { output: input.toolOutput })?.result : undefined;
+  const output = toolOutputText(input.toolOutput);
   return {
     payload: {
       toolCallId: opts.toolCallId ?? mintId(),
       promptId: opts.promptId,
       toolName,
       ...spilled.fields,
-      output,
+      output: output === undefined ? undefined : boundedCapture(ctx.stage.mycoHome, output, TOOL_OUTPUT_CAPTURE_CHARS),
       success: opts.success,
       ...myco,
       mycoResult,
-      filesAffected: filesNamedByToolInput(input.toolInput),
+      filesAffected: filesNamedByToolInput(toolInput),
     },
     blobSource: spilled.blobSource,
   };
@@ -246,14 +251,14 @@ export function sessionStartEvent(ctx: EnvelopeContext, facts: {
   launchParentSessionId?: string;
 }): OutboundEvent {
   return envelope(ctx, 'session.start', {
-    agent: trunc(ctx.agent, BOUNDS.agent),
-    branch: trunc(facts.branch, BOUNDS.branch),
+    agent: trunc(ctx, ctx.agent, BOUNDS.agent),
+    branch: trunc(ctx, facts.branch, BOUNDS.branch),
     headSha: facts.headSha,
     startedAt: facts.startedAt,
-    projectName: trunc(facts.projectName, BOUNDS.projectName),
-    originPath: facts.originPath === undefined ? undefined : trunc(homeRelativePath(facts.originPath), BOUNDS.originPath),
+    projectName: trunc(ctx, facts.projectName, BOUNDS.projectName),
+    originPath: facts.originPath === undefined ? undefined : trunc(ctx, homeRelativePath(facts.originPath), BOUNDS.originPath),
     parentSessionId: facts.parentSessionId,
-    parentReason: trunc(facts.parentReason, BOUNDS.parentReason),
+    parentReason: trunc(ctx, facts.parentReason, BOUNDS.parentReason),
     launchParentSessionId: facts.launchParentSessionId,
   });
 }
@@ -262,17 +267,17 @@ export function sessionStartEvent(ctx: EnvelopeContext, facts: {
 export function sessionEndEvent(ctx: EnvelopeContext, facts: { endedAt?: number; branch?: string; headSha?: string; dirty?: boolean; title?: string; summary?: string } = {}): OutboundEvent {
   return envelope(ctx, 'session.end', {
     endedAt: facts.endedAt ?? (ctx.now ?? Date.now)(),
-    branch: trunc(facts.branch, BOUNDS.branch),
+    branch: trunc(ctx, facts.branch, BOUNDS.branch),
     headSha: facts.headSha,
     dirty: facts.headSha === undefined ? undefined : facts.dirty,
-    title: trunc(facts.title, BOUNDS.sessionTitle),
-    summary: trunc(facts.summary, BOUNDS.sessionSummary),
+    title: trunc(ctx, facts.title, BOUNDS.sessionTitle),
+    summary: trunc(ctx, facts.summary, BOUNDS.sessionSummary),
   });
 }
 
 /** An import's title for a session whose lifecycle it leaves alone: a `session.end` naming no instant, which the Deployment reads as the title alone. */
 export function sessionTitleEvent(ctx: EnvelopeContext, facts: { title: string; summary?: string }): OutboundEvent {
-  return envelope(ctx, 'session.end', { title: trunc(facts.title, BOUNDS.sessionTitle), summary: trunc(facts.summary, BOUNDS.sessionSummary) });
+  return envelope(ctx, 'session.end', { title: trunc(ctx, facts.title, BOUNDS.sessionTitle), summary: trunc(ctx, facts.summary, BOUNDS.sessionSummary) });
 }
 
 export function promptEvent(ctx: EnvelopeContext, facts: {
@@ -285,7 +290,7 @@ export function promptEvent(ctx: EnvelopeContext, facts: {
     origin: wireOrigin(facts.origin),
     parentPromptId: facts.parentPromptId,
     threadId: facts.threadId,
-    threadLabel: trunc(facts.threadLabel, BOUNDS.threadLabel),
+    threadLabel: trunc(ctx, facts.threadLabel, BOUNDS.threadLabel),
   }, spilled.blobSource);
 }
 
@@ -298,7 +303,7 @@ export function toolFailureEvent(ctx: EnvelopeContext, input: NormalizedHookInpu
   const { payload, blobSource } = toolCallPayload(ctx, input, { ...opts, success: false });
   const error = input.toolError ?? input.raw.error;
   const errorMessage = typeof error === 'string' ? error : error === undefined ? 'tool failed' : JSON.stringify(error);
-  return envelope(ctx, 'tool.failure', { ...payload, errorMessage: errorMessage.slice(0, BOUNDS.errorMessage) || 'tool failed', resultReason: 'reported' }, blobSource);
+  return envelope(ctx, 'tool.failure', { ...payload, errorMessage: boundedCapture(ctx.stage.mycoHome, errorMessage, BOUNDS.errorMessage) || 'tool failed', resultReason: 'reported' }, blobSource);
 }
 
 /** A completion hook may carry either a successful call or its declared error. */
@@ -320,7 +325,7 @@ function subagentPayload(ctx: EnvelopeContext, input: NormalizedHookInput, paren
   const agentId = typeof input.raw.agent_id === 'string' && input.raw.agent_id.length > 0 ? input.raw.agent_id : mintId();
   return {
     subagentId: subagentIdFor(ctx.sessionId, agentId),
-    agentType: trunc(input.raw.agent_type, BOUNDS.agentType),
+    agentType: trunc(ctx, input.raw.agent_type, BOUNDS.agentType),
     parentPromptId,
   };
 }
@@ -339,7 +344,7 @@ export function subagentStopEvent(ctx: EnvelopeContext, input: NormalizedHookInp
  */
 export function turnEvent(ctx: EnvelopeContext, opts: { phase: TurnPhase; promptId?: string; branch?: string; headSha?: string; dirty?: boolean }): OutboundEvent {
   return envelope(ctx, TURN_KIND, {
-    phase: opts.phase, promptId: opts.promptId, branch: trunc(opts.branch, BOUNDS.branch), headSha: opts.headSha, dirty: opts.dirty,
+    phase: opts.phase, promptId: opts.promptId, branch: trunc(ctx, opts.branch, BOUNDS.branch), headSha: opts.headSha, dirty: opts.dirty,
   });
 }
 
@@ -356,7 +361,7 @@ export function compactionEvent(ctx: EnvelopeContext, phase: 'pre' | 'post', inp
   const summary = typeof input.raw.compact_summary === 'string' && input.raw.compact_summary.length > 0 ? input.raw.compact_summary : undefined;
   const spilled = summary === undefined ? { fields: {} } : inlineOrBlob(ctx, 'summary', summary);
   return envelope(ctx, phase === 'pre' ? 'compaction.pre' : 'compaction.post', {
-    trigger: trunc(input.raw.trigger, BOUNDS.trigger),
+    trigger: trunc(ctx, input.raw.trigger, BOUNDS.trigger),
     ...spilled.fields,
   }, spilled.blobSource);
 }
@@ -372,14 +377,14 @@ function firstString(record: Record<string, unknown>, keys: readonly string[]): 
 
 export function stopFailureEvent(ctx: EnvelopeContext, input: NormalizedHookInput): OutboundEvent {
   return envelope(ctx, 'stop.failure', {
-    message: trunc(firstString(input.raw, ['error', 'message']), BOUNDS.message),
+    message: trunc(ctx, firstString(input.raw, ['error', 'message']), BOUNDS.message),
     data: boundedJson({ error: input.raw.error, error_details: input.raw.error_details }),
   });
 }
 
 export function taskCompletedEvent(ctx: EnvelopeContext, input: NormalizedHookInput): OutboundEvent {
   return envelope(ctx, 'task.completed', {
-    message: trunc(firstString(input.raw, ['task_subject', 'message']), BOUNDS.message),
+    message: trunc(ctx, firstString(input.raw, ['task_subject', 'message']), BOUNDS.message),
     data: boundedJson({ task_id: input.raw.task_id, task_subject: input.raw.task_subject, task_description: input.raw.task_description }),
   });
 }
@@ -394,8 +399,8 @@ function dataOf(input: NormalizedHookInput): Record<string, unknown> {
 export function notificationEvent(ctx: EnvelopeContext, input: NormalizedHookInput): OutboundEvent {
   const message = firstString(input.raw, ['message', 'notification', 'title', 'text']) ?? JSON.stringify(dataOf(input));
   return envelope(ctx, 'notification', {
-    message: message.slice(0, BOUNDS.message),
-    level: trunc(firstString(input.raw, ['level', 'severity', 'notification_type']), BOUNDS.level),
+    message: boundedCapture(ctx.stage.mycoHome, message, BOUNDS.message),
+    level: trunc(ctx, firstString(input.raw, ['level', 'severity', 'notification_type']), BOUNDS.level),
     data: boundedJson(dataOf(input)),
   });
 }
@@ -403,8 +408,8 @@ export function notificationEvent(ctx: EnvelopeContext, input: NormalizedHookInp
 export function errorEvent(ctx: EnvelopeContext, input: NormalizedHookInput): OutboundEvent {
   const message = firstString(input.raw, ['message', 'error', 'title']) ?? JSON.stringify(dataOf(input));
   return envelope(ctx, 'error', {
-    message: message.slice(0, BOUNDS.message),
-    level: trunc(firstString(input.raw, ['level', 'severity', 'code']), BOUNDS.level),
+    message: boundedCapture(ctx.stage.mycoHome, message, BOUNDS.message),
+    level: trunc(ctx, firstString(input.raw, ['level', 'severity', 'code']), BOUNDS.level),
     data: boundedJson(dataOf(input)),
   });
 }
@@ -416,11 +421,11 @@ export function planEvent(ctx: EnvelopeContext, facts: {
   return envelope(ctx, 'plan', {
     planKey: facts.planKey,
     promptId: facts.promptId,
-    title: trunc(facts.title, BOUNDS.title),
+    title: trunc(ctx, facts.title, BOUNDS.title),
     ...spilled.fields,
     status: facts.status,
-    originPath: facts.originPath === undefined ? undefined : trunc(homeRelativePath(facts.originPath), BOUNDS.originPath),
-    tags: facts.tags?.slice(0, MAX_PLAN_TAGS).map((t) => t.slice(0, BOUNDS.tagItem)),
+    originPath: facts.originPath === undefined ? undefined : trunc(ctx, homeRelativePath(facts.originPath), BOUNDS.originPath),
+    tags: facts.tags?.slice(0, MAX_PLAN_TAGS).map((t) => boundedCapture(ctx.stage.mycoHome, t, BOUNDS.tagItem)),
   }, spilled.blobSource);
 }
 
@@ -432,8 +437,8 @@ export function attachmentEvent(ctx: EnvelopeContext, facts: {
     attachmentId: facts.attachmentId ?? mintId(),
     promptId: facts.promptId,
     blob: facts.blobSource.sha256,
-    description: trunc(facts.description, BOUNDS.description),
-    originPath: facts.originPath === undefined ? undefined : trunc(homeRelativePath(facts.originPath), BOUNDS.originPath),
+    description: trunc(ctx, facts.description, BOUNDS.description),
+    originPath: facts.originPath === undefined ? undefined : trunc(ctx, homeRelativePath(facts.originPath), BOUNDS.originPath),
   }, facts.blobSource);
 }
 
@@ -447,8 +452,8 @@ export function transcriptSegmentEvent(ctx: EnvelopeContext, facts: {
     baseOffset: facts.baseOffset,
     length: facts.blobSource.size,
     blob: facts.blobSource.sha256,
-    originPath: facts.originPath === undefined ? undefined : trunc(homeRelativePath(facts.originPath), BOUNDS.originPath),
-    agent: trunc(ctx.agent, BOUNDS.agent),
+    originPath: facts.originPath === undefined ? undefined : trunc(ctx, homeRelativePath(facts.originPath), BOUNDS.originPath),
+    agent: trunc(ctx, ctx.agent, BOUNDS.agent),
     role: facts.role,
     // The digest of the file's first bytes. Until it is sent the Deployment's
     // integrity gate has nothing to compare, and a file truncated and rewritten

@@ -8,7 +8,7 @@ import { classifyEventAnswer, ServerClient, type FetchLike, type Outcome } from 
 import type { RunnerUpdateContact } from './update.js';
 
 export const RUNNER_CONTACT_PATH = '/runners/contact';
-export const RUNNER_ROTATE_PATH = '/runners/rotate';
+export { RUNNER_ROTATE_PATH } from '../member/transport.js';
 const JSON_CONTENT_TYPE = 'application/json';
 
 /** What a runner tells the Deployment about itself on contact. Reported only; it authenticates nothing. */

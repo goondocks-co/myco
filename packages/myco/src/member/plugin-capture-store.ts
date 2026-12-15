@@ -1,3 +1,4 @@
+import { captureMask } from './capture-credentials.js';
 import fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -283,14 +284,14 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
     }
   }
 
-  function appendRaw(file: string, record: Record<string, unknown>, committed: () => void, mode: 'a+' | 'wx' = 'a+'): void {
+  function appendRaw(directory: string, file: string, record: Record<string, unknown>, committed: () => void, mode: 'a+' | 'wx' = 'a+'): void {
     fileSystem.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const handle = fileSystem.openSync(file, mode, 0o600);
     try {
       const size = fileSystem.fstatSync(handle).size;
       const tail = Buffer.alloc(1);
       const unfinished = size > 0 && fileSystem.readSync(handle, tail, 0, 1, size - 1) === 1 && tail[0] !== 0x0a;
-      fileSystem.appendFileSync(handle, `${unfinished ? "\n" : ""}${JSON.stringify({ v: MYCO_TRANSCRIPT_FORMAT, ...record })}\n`, "utf8");
+      fileSystem.appendFileSync(handle, `${unfinished ? "\n" : ""}${captureMask(resolveMycoHome(directory))(JSON.stringify({ v: MYCO_TRANSCRIPT_FORMAT, ...record }))}\n`, "utf8");
       committed();
       if (unfinished) noteOnce(`tail-${file}-${size}`, `${file}: isolated an unfinished capture tail at byte ${size}`);
     } finally { fileSystem.closeSync(handle); }
@@ -314,7 +315,7 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
       const file = join(pendingDir, `${MYCO_INSTANCE_ID}-${String(ordinal).padStart(16, "0")}.jsonl`);
       let committed = false;
       try {
-        appendRaw(file, { ...record, _captureSnapshot: IMMUTABLE_CAPTURE, _captureScope: { directory, agent, sessionId }, captureId: typeof record.captureId === "string" ? record.captureId
+        appendRaw(directory, file, { ...record, _captureSnapshot: IMMUTABLE_CAPTURE, _captureScope: { directory, agent, sessionId }, captureId: typeof record.captureId === "string" ? record.captureId
           : record.type === "prompt" && typeof record.submissionId === "string" ? `submission-${record.submissionId}` : `${MYCO_INSTANCE_ID}-${ordinal}` }, () => { committed = true; }, "wx");
       } catch (error) {
         if (!committed) throw error;
@@ -373,7 +374,7 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
           if (lines.length === 1 && row._captureSnapshot === IMMUTABLE_CAPTURE) immutable = true;
           if (captured.has(row.captureId as string)) continue;
           if (typeof row.submissionId === "string" && submissions.has(row.submissionId)) row.promptId = submissions.get(row.submissionId);
-          appendRaw(transcript, row, () => {
+          appendRaw(directory, transcript, row, () => {
             captured.add(row.captureId as string);
             if (row.type === "prompt" && typeof row.submissionId === "string") submissions.set(row.submissionId, typeof row.promptId === "string" ? row.promptId : undefined);
             options.captured?.(claimPath, row);
@@ -411,7 +412,7 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
       return withClaimGate<CaptureStatus>(claimPath, "refused", () => {
         if (!keepsSessionClaim(directory, agent, sessionId, routingKey)) return "refused";
         if (record.type !== "session") flushPendingCapture(directory, agent, sessionId, routingKey);
-        appendRaw(filePath, record, () => {
+        appendRaw(directory, filePath, record, () => {
           committed = true;
           if (record.type === "prompt" && typeof record.submissionId === "string") options.captured?.(claimPath, record);
         });
@@ -434,7 +435,7 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
       let size = 0;
       try { size = fileSystem.statSync(transcript).size; }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      if (size === 0) appendRaw(transcript, { type: "session", sessionId, agent, cwd: directory, at: new Date().toISOString() }, () => {});
+      if (size === 0) appendRaw(directory, transcript, { type: "session", sessionId, agent, cwd: directory, at: new Date().toISOString() }, () => {});
       flushPendingCapture(directory, agent, sessionId, routingKey);
       return true;
     });

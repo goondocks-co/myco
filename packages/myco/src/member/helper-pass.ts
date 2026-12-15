@@ -50,7 +50,7 @@ function buildHelperPass(
     backfillTranscriptPrompts(spool, now);
     const current = deps.entry === undefined ? await liveEntry(entry, mycoHome, fetchImpl, now, budget) : entry;
     const prefetch = async () => spool.shouldDial(now(), force)
-      ? prefetchContext({ spool, client: new ServerClient(current, fetchImpl, { credentialSource: deps.entry === undefined ? 'registry' : 'env' }), serverUrl: entry.serverUrl, mycoHome, budget, now, force })
+      ? prefetchContext({ spool, client: new ServerClient(current, fetchImpl, { mycoHome, credentialSource: deps.entry === undefined ? 'registry' : 'env' }), serverUrl: entry.serverUrl, mycoHome, budget, now, force })
       : null;
     const [contextResult, backlogResult] = await Promise.allSettled([
       prefetch(),

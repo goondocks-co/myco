@@ -1,3 +1,4 @@
+import { maskedValue, memberMask } from './capture-mask.js';
 import type { PromptRecall } from './prompt-context.js';
 import { isMemberOwnedTranscriptPath } from './transcript-routing.js';
 /**
@@ -6,7 +7,7 @@ import { isMemberOwnedTranscriptPath } from './transcript-routing.js';
  * the derived-id bookkeeping the Stop/SessionEnd transcript work needs. Read
  * and modified under the session's buffer lock — hooks run concurrently.
  */
-import { removeSessionContext, type ContextAsk } from './context-cache.js';
+import { PROMPT_ASK_MAX_CHARS, removeSessionContext, type ContextAsk, type ContextAskRequest } from './context-cache.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
@@ -342,8 +343,13 @@ function trimTracked(state: SessionState): void {
   if (state.delivered.length > MAX_TRACKED) state.delivered = state.delivered.slice(-MAX_TRACKED);
 }
 
+/** Routed sessions carry their credential home alongside the directory that owns their locks. */
+type SessionStore = string | { dir: string; mycoHome: string };
+const locationOf = (store: SessionStore) => typeof store === 'string' ? { dir: store, mycoHome: undefined } : store;
+
 /** Write the state atomically (0600). Callers hold the buffer lock, or run inside a callback that already does. */
-export function writeSessionStateUnlocked(spoolDir: string, sessionId: string, state: SessionState, now: number = Date.now()): void {
+export function writeSessionStateUnlocked(store: SessionStore, sessionId: string, state: SessionState, now: number = Date.now()): void {
+  const { dir: spoolDir, mycoHome } = locationOf(store);
   if (state.pendingLosses !== undefined) {
     if (new CaptureLossLedger(spoolDir, () => now).record(state.pendingLosses)) delete state.pendingLosses;
   }
@@ -352,6 +358,16 @@ export function writeSessionStateUnlocked(spoolDir: string, sessionId: string, s
   if (prior !== undefined && state.transcript !== undefined && prior.path !== state.transcript.path &&
       isMemberOwnedTranscriptPath(prior.path)) {
     state.continuations = { ...(previous.ok ? previous.state.continuations : {}), ...state.continuations, [prior.path]: prior };
+  }
+  if (state.promptRecall || state.contextAsks) {
+    const mask = memberMask(mycoHome);
+    const prepare = <T extends ContextAskRequest>(ask: T): T => {
+      const safe = maskedValue(ask, mask);
+      if (safe.kind === 'prompt') safe.text = safe.text.slice(0, PROMPT_ASK_MAX_CHARS);
+      return safe;
+    };
+    for (const held of Object.values(state.promptRecall?.asks ?? {})) held.request = prepare(held.request);
+    if (state.contextAsks) state.contextAsks = state.contextAsks.map(prepare);
   }
   trimTracked(state);
   state.updatedAt = now;
@@ -379,13 +395,14 @@ export function readSessionStateResult(spoolDir: string, sessionId: string, opti
 }
 
 /** Locked read-modify-write: `mutate` sees the current state and its edits are written back before the lock is released. */
-export function updateSessionState(spoolDir: string, sessionId: string, mutate: (state: SessionState) => void, now: number = Date.now()): SessionState {
+export function updateSessionState(store: SessionStore, sessionId: string, mutate: (state: SessionState) => void, now: number = Date.now()): SessionState {
+  const { dir: spoolDir } = locationOf(store);
   const lock = bufferLockPath(spoolDir, sessionId);
   ensurePrivateFile(lock);
   return withFileLockSync(lock, () => {
     const state = readSessionStateUnlocked(spoolDir, sessionId);
     mutate(state);
-    writeSessionStateUnlocked(spoolDir, sessionId, state, now);
+    writeSessionStateUnlocked(store, sessionId, state, now);
     return state;
   });
 }
@@ -399,8 +416,8 @@ export const retryWaiting = (retry: RefusalRetry | undefined, now: number): bool
  * the hold's refusal named no cause, which extends the run of such holds; a
  * hold for any other cause ends it.
  */
-export function deferAfterRefusal(spoolDir: string, sessionId: string, field: RetryField, now: number, cause: { unclassified: boolean } = { unclassified: false }): RefusalRetry {
-  const state = updateSessionState(spoolDir, sessionId, (s) => {
+export function deferAfterRefusal(store: SessionStore, sessionId: string, field: RetryField, now: number, cause: { unclassified: boolean } = { unclassified: false }): RefusalRetry {
+  const state = updateSessionState(store, sessionId, (s) => {
     const previous = s[field];
     const backoffMs = nextBackoff(previous);
     const run = previous?.unclassified;
@@ -413,8 +430,8 @@ export function deferAfterRefusal(spoolDir: string, sessionId: string, field: Re
 }
 
 /** End a session's wait: the records it held were delivered or let go. */
-export function clearRefusalRetry(spoolDir: string, sessionId: string, field: RetryField, now: number): void {
-  updateSessionState(spoolDir, sessionId, (s) => { delete s[field]; }, now);
+export function clearRefusalRetry(store: SessionStore, sessionId: string, field: RetryField, now: number): void {
+  updateSessionState(store, sessionId, (s) => { delete s[field]; }, now);
 }
 
 /**

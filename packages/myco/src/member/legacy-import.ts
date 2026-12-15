@@ -682,7 +682,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
   const clientFor = (projectId: string): ServerClient => {
     const fresh = membershipFor(mycoHome, serverUrl);
     const record = typeof fresh === 'string' ? membership : fresh;
-    return new ServerClient({ serverUrl: record.serverUrl, token: record.token, projectId }, watchingFeatures(fetchImpl, { serverUrl, spoolDir: spoolDirFor({ serverUrl, projectId }, mycoHome), mycoHome, now }));
+    return new ServerClient({ serverUrl: record.serverUrl, token: record.token, projectId }, watchingFeatures(fetchImpl, { serverUrl, spoolDir: spoolDirFor({ serverUrl, projectId }, mycoHome), mycoHome, now }), { mycoHome });
   };
 
   /** Session phases already appended this run, so a retried drain never appends them twice. */

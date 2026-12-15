@@ -74,7 +74,7 @@ function sessionsWithAsks(spool: MemberSpool): Array<{ sessionId: string; asks: 
 
 /** Drop the ask the Deployment has answered, by its id; any other ask, written meanwhile, stays. */
 function settleAsk(spool: MemberSpool, sessionId: string, ask: ContextAsk, now: number): void {
-  updateSessionState(spool.dir, sessionId, (state) => {
+  updateSessionState(spool, sessionId, (state) => {
     state.contextAsks = (state.contextAsks ?? []).filter((held) => held.id !== ask.id);
     if (state.contextAsks.length === 0) delete state.contextAsks;
   }, now);
