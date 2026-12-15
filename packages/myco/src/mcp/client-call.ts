@@ -13,8 +13,18 @@
  * every call. A refusal is that result flagged `isError`, with its `code`; a
  * name the caller may not call is a JSON-RPC error whose `data` carries it.
  */
-import { Client, ProtocolError, SdkHttpError, type RequestOptions, type StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { Client, ProtocolError, SdkHttpError, type FetchLike, type RequestOptions, type StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { memberMask } from '../member/capture-mask.js';
 import { getPluginVersion } from '../version.js';
+
+/** The SDK serializes each message before calling fetch. Authentication stays in the headers. */
+export function maskedMcpRequests(headers: Record<string, string>, mycoHome?: string, send: FetchLike = globalThis.fetch) {
+  const token = new Headers(headers).get('authorization')?.replace(/^Bearer /i, '');
+  const fetch: FetchLike = (input, init) => typeof init?.body === 'string'
+    ? send(input, { ...init, body: memberMask(mycoHome, token)(init.body) })
+    : send(input, init);
+  return { requestInit: { headers }, fetch };
+}
 
 export interface ToolCallError {
   code: string;

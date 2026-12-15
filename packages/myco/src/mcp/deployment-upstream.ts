@@ -13,8 +13,8 @@ import { memberServerDialUrl } from '@myco/member/server-url.js';
  * re-reads the entry the next time it rebuilds its upstream.
  */
 import { memberHomeFor } from '../member/home-for-folder.js';
-import { maskedTransport } from './masked-transport.js';
-import type { StreamableHTTPClientTransport, FetchLike } from '@modelcontextprotocol/client';
+import { maskedMcpRequests } from './client-call.js';
+import { StreamableHTTPClientTransport, type FetchLike } from '@modelcontextprotocol/client';
 import { deploymentScopedHeaders, memberHeaders, type CredentialSource } from '../member/constants.js';
 import { deploymentUrl } from '../member/registry.js';
 import { soleDeploymentMembership } from '../member/token-pairing.js';
@@ -77,7 +77,8 @@ export function deploymentTransport(
   extraHeaders: Record<string, string> = {},
   fetchImpl?: FetchLike,
 ): StreamableHTTPClientTransport {
-  return maskedTransport(upstream.mcpUrl, { ...upstream.headers, ...extraHeaders }, upstream.mycoHome, fetchImpl);
+  const requests = maskedMcpRequests({ ...upstream.headers, ...extraHeaders }, upstream.mycoHome, fetchImpl);
+  return new StreamableHTTPClientTransport(upstream.mcpUrl, requests);
 }
 
 /** True when the Deployment answers its health route. */
