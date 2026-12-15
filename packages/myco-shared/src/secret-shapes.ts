@@ -277,7 +277,7 @@ function rawOffsets(raw: string, fragment = false) {
 type Span = { begin: number; end: number; keep: number; exact: boolean };
 type Mask = { transcript?: boolean; exact: readonly string[]; replacement?: string; exactReplacement?: string; keepPrefix?: boolean; strict?: boolean };
 type Offset = (at: number) => number;
-type Emit = (begin: number, end: number, exact: boolean) => void;
+type Emit = (begin: number, end: number, exact: boolean, literal?: string) => void;
 // Printable ASCII except double quote and backslash. A raw JSON escape consumes its whole spelling.
 const MASKABLE = /[\x20-\x21\x23-\x5b\x5d-\x7e]+/g;
 const ESCAPE = /\\(?:u[\da-fA-F]{4}|.)/g;
@@ -378,15 +378,18 @@ function scan(text: string, mask: Mask, min: number, depth: number, assigned: bo
     rule = isKey ? settingRule(value) : undefined;
     if (value.length < min) continue;
     const offset: Offset = value.length === cursor - begin - 1 ? identity : rawOffsets(text.slice(begin, cursor - 1));
-    scan(value, mask, min, depth + 1, secret, (left, right, exact) => {
+    scan(value, mask, min, depth + 1, secret, (left, right, exact, literal) => {
       const start = begin + offset(left);
       const end = begin + offset(right);
+      if (literal !== undefined) return emit(start, end, exact, literal);
       let from = start;
       if (mask.replacement === undefined && end - start !== right - left) {
         for (const escape of text.slice(start, end).matchAll(ESCAPE)) {
           const at = start + escape.index;
           if (at > from) emit(from, at, exact);
           from = at + escape[0].length;
+          // Only decoded MASKABLE characters reach this span. An escaped slash (\/) has no two-byte spelling of '*'.
+          if (escape[0].startsWith('\\u')) emit(at + 2, from, exact, '002a');
         }
       }
       if (end > from) emit(from, end, exact);
@@ -399,8 +402,8 @@ const identity: Offset = at => at;
 function replaceSpans(input: string, mask: Mask, min: number): string {
   const out: string[] = [];
   let copied = 0;
-  scan(input, mask, min, 0, false, (left, right, exact) => {
-    const replacement = exact ? mask.exactReplacement ?? mask.replacement : mask.replacement;
+  scan(input, mask, min, 0, false, (left, right, exact, literal) => {
+    const replacement = literal ?? (exact ? mask.exactReplacement ?? mask.replacement : mask.replacement);
     out.push(input.slice(copied, left), replacement ?? '*'.repeat(right - left));
     copied = right;
   });
@@ -419,7 +422,7 @@ export function maskSecretShapes(input: string, mask: Mask): string {
   return input;
 }
 
-/** Keep UTF-8 positions, non-ASCII characters and JSON escapes intact. */
+/** Keep UTF-8 positions and non-ASCII characters, masking escaped printable ASCII at its original width. */
 export function maskCapturedSecrets(input: string, exact: readonly string[] = [], transcript = false): string {
   return maskSecretShapes(input, { exact, transcript });
 }

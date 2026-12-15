@@ -229,7 +229,9 @@ it('agrees across plain and nested JSON exactly, retaining bytes and structure',
   expect(decoded.output).toBe(plain);
   expect(masked).toContain('\\u00e9');
   const escaped = JSON.stringify(OPENAI_KEY).replace('proj', 'pr\\u006fj');
-  expect(mask(escaped)).toBe(JSON.stringify('*'.repeat(5) + 'o' + '*'.repeat(OPENAI_KEY.length - 6)).replace('o', '\\u006f'));
+  expect(JSON.parse(mask(escaped))).toBe(mask(OPENAI_KEY));
+  const prefix = JSON.stringify(GITHUB_PAT).replace('g', '\\u0067');
+  expect(mask(prefix)).toBe(JSON.stringify(mask(GITHUB_PAT)).replace('*', '\\u002a'));
   expect(plain).toContain('***é*🙂*"*\\****');
   for (const secret of [...values, ...CAPTURE_VALUES.map(([, value]) => value)]) expect(plain).not.toContain(secret);
   const opaque = '{"a":"b"}';
