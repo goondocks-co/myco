@@ -10,7 +10,7 @@ function token(prefix: string, digest: 'random' | 'whole' = 'random') {
     prefix, pattern, bytes: TOKEN_BYTES, digest,
     format: (random: string) => prefix + random,
     digestInput(value: string) {
-      if (!pattern.test(value)) throw new TypeError('Invalid credential shape');
+      if (!pattern.test(value)) throw new TypeError('Invalid token format');
       return digest === 'whole' ? value : value.slice(prefix.length);
     },
   };
