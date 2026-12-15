@@ -23,9 +23,12 @@ interface ReleasableRun {
 export async function releaseRun(env: ServerEnv, _scope: ProjectKey, run: ReleasableRun, now: number, options: { drain: boolean } = { drain: true }): Promise<void> {
   if (run.dispatchedBy !== null) await revokeCredentialOfMember(env.db, HARNESS_MEMBER_ID, run.dispatchedBy, now);
   // The capacity this run held is spent at once on the queue; the sweep passes false and leaves it to the tick that runs it.
-  if (options.drain) {
-    try { await drainQueue(env, now); } catch { /* the next wake drains */ }
-  }
+  if (options.drain) await drainAfterRelease(env, now);
+}
+
+/** Spends released capacity on the queue at once; a drain that fails is left to the next wake. */
+export async function drainAfterRelease(env: ServerEnv, now: number): Promise<void> {
+  try { await drainQueue(env, now); } catch { /* the next wake drains */ }
 }
 
 /** A runtime ending and retirement of its dispatch credential commit in the same transaction. */

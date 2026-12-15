@@ -1,5 +1,7 @@
 import { dispatchForMember, type MemberDispatch } from '../core/member-dispatch.js';
+import { cancelRun } from '../db/runs/lifecycle.js';
 import { fleetWaits } from '../db/runs/fleet.js';
+import { drainAfterRelease } from '../core/release.js';
 import { dashboardPolicies } from './http-authorization.js';
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
 import { searchDeployment } from '../core/search.js';
@@ -57,7 +59,7 @@ interface SessionInput {
   body: Record<string, unknown>;
 }
 
-type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput) => Promise<Output>;
+type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
 
 class RegisteredOperation<D extends MemberDeclaration, Output extends OperationAnswer> {
   readonly #serve: Serve<Output>;
@@ -81,7 +83,7 @@ class RegisteredOperation<D extends MemberDeclaration, Output extends OperationA
     if (!admittedFor(decision, this.declaration) || decision.subject.kind !== this.subject || !decision.subject.memberId)
       throw new Error('Wrong operation admission');
     const db = authorizedMemberStore(decision, clock, onRefused);
-    return this.#serve(db, decision, decision.subject.memberId, input);
+    return this.#serve(db, decision, decision.subject.memberId, input, clock);
   }
 
   static registered(value: unknown, declaration: AuthorizationDeclaration): boolean {
@@ -193,6 +195,20 @@ export function projectRead<const D extends ProjectDeclaration, Input, Result>(
 
 function dashboardAdmin({ subject }: Authorized) {
   return subject.role === 'admin' || subject.role === 'owner';
+}
+
+/** Ends the admitted run. The queue it frees is drained through a store of its own. */
+export function cancelOperation(present: (runId: string | null) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.runsCancel, 'member', async (db, decision, memberId, { env, now }, clock) => {
+    const { runId } = decision.resource;
+    if (!runId) return present(null);
+    const key = projectKey(dashboardProject(decision).scope);
+    const cancelled = await cancelRun(db, key, runId, { memberId, admin: dashboardAdmin(decision) }, now);
+    if (!cancelled) return present(null);
+    // A later queue refusal cannot change the receipt of the committed cancellation.
+    await drainAfterRelease({ ...env, db: authorizedMemberStore(decision, clock) }, now);
+    return present(runId);
+  });
 }
 
 type DispatchFields = Record<'task' | 'timeoutSeconds' | 'dryRun' | 'fresh' | 'group' | 'continuation', unknown>;

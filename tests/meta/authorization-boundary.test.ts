@@ -26,7 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /api/projects/{projectId}/runs/{runId}/cancel [handler]",
   "POST /api/projects/{projectId}/archive [handler]", "POST /api/projects/{projectId}/unarchive [handler]", "PATCH /api/projects/{projectId} [handler]",
   "POST /api/projects/{projectId}/sessions/{sessionId}/plans/{planKey}/status [handler]", "POST /api/projects/{projectId}/sessions/{sessionId}/title [handler]",
   "POST /api/projects/{projectId}/sessions/{sessionId}/tombstone [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/deletion [handler]",

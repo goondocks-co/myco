@@ -1,3 +1,5 @@
+import { HARNESS_MEMBER_ID } from '../../constants.js';
+import { emit } from '../../telemetry.js';
 import { CANCELLABLE_RUN_STATUSES, LIVE_RUN_STATUSES } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RunControlRefusalCode } from '@goondocks/myco-shared/run-control';
@@ -174,22 +176,36 @@ export async function failStaleRun(db: RelationalStore, scope: ProjectKey, runId
 /** The code and message on a run stopped by a signed-in member. */
 export const RUN_CANCELLED = 'run_cancelled';
 
-const cancelWrite = write<[now: number, error: string, code: string, project: string, run: string, member: string, admin: number], { displaced: string | null }>({ name: 'runs.cancel', sql:
-  `UPDATE agent_runs SET status = '${runStatus.key.failed}', completed_at = ?1, error = ?2, error_code = ?3, lease_expires_at = NULL, held_by = NULL
-   WHERE project_id = ?4 AND id = ?5 AND ${CANCELLABLE_RUN_STATUSES}
-     AND EXISTS (SELECT 1 FROM members m WHERE m.id = ?6 AND m.revoked_at IS NULL)
-     AND (${DISPATCH_ACTOR_SQL} = ?6 OR (?7 = 1 AND EXISTS (SELECT 1 FROM members m WHERE m.id = ?6 AND m.role = 'admin' AND m.revoked_at IS NULL)))
+type Cancellation = [project: string, run: string, member: string, admin: number, now: number];
+const cancellable = `project_id = ?1 AND id = ?2 AND ${CANCELLABLE_RUN_STATUSES}
+   AND EXISTS (SELECT 1 FROM members m WHERE m.id = ?3 AND m.revoked_at IS NULL)
+   AND (${DISPATCH_ACTOR_SQL} = ?3 OR (?4 = 1 AND EXISTS (SELECT 1 FROM members m WHERE m.id = ?3 AND m.role = 'admin' AND m.revoked_at IS NULL)))`;
+
+/** The credential a cancellable run holds. It runs before the cancel in the same commit, while the run still matches. */
+const retireCancellation = write<[...Cancellation, harness: string], { id: string }>({ name: 'runs.retireCancellation', sql:
+  `UPDATE member_credentials SET revoked_at = ?5, revoked_by = ?6
+   WHERE member_id = ?6 AND revoked_at IS NULL AND id = (SELECT dispatched_by FROM agent_runs WHERE ${cancellable})
+   RETURNING id` });
+
+const cancelWrite = write<[...Cancellation, error: string, code: string], { displaced: string | null }>({ name: 'runs.cancel', sql:
+  `UPDATE agent_runs SET status = '${runStatus.key.failed}', completed_at = ?5, error = ?6, error_code = ?7, lease_expires_at = NULL, held_by = NULL
+   WHERE ${cancellable}
    RETURNING dispatched_by AS displaced` });
 
 /**
  * End one in-flight run at the writer. A member may end only a request whose
  * persisted dispatch names them; an administrator may end any request. The
- * actor, live membership, Project and live status are checked by the update.
+ * actor, live membership, Project and live status are checked by the update,
+ * and the run's credential is retired in the same commit.
  */
 export async function cancelRun(
   db: RelationalStore, scope: ProjectKey, runId: string,
   actor: { memberId: string; admin: boolean }, now: number,
 ): Promise<{ displaced: string | null } | null> {
-  const [result] = await commit(db, cancelWrite.bind(now, 'Cancelled by a member', RUN_CANCELLED, scope.projectId, runId, actor.memberId, actor.admin ? 1 : 0));
-  return result.results[0] ?? null;
+  const target: Cancellation = [scope.projectId, runId, actor.memberId, actor.admin ? 1 : 0, now];
+  const [retired, result] = await commit(db, retireCancellation.bind(...target, HARNESS_MEMBER_ID),
+    cancelWrite.bind(...target, 'Cancelled by a member', RUN_CANCELLED));
+  const cancelled = result.results[0] ?? null;
+  if (cancelled?.displaced) emit({ kind: 'credential_revoked', tokenId: cancelled.displaced, revokedBy: HARNESS_MEMBER_ID, revoked: retired.results.length === 1 });
+  return cancelled;
 }

@@ -198,7 +198,7 @@ const ROUTE_DECLARATIONS = [
     authorization: dashboardPolicies.runners, method: 'POST', path: `/api/runners/{runnerId}/${control}`,
     pattern: new RegExp(`^/api/runners/(?<runnerId>[A-Za-z0-9._-]{1,64})/${control}$`), auth: 'session', authority: 'admin', handler: handleControlRunner(control),
   } as const)),
-  { authorization: dashboardPolicies.runsCancel, method: 'POST', path: '/api/projects/{projectId}/runs/{runId}/cancel', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/runs/(?<runId>[^/]{1,384})/cancel$`), auth: 'session', authority: 'member', handler: handleCancelRun },
+  { authorization: handleCancelRun.declaration, method: 'POST', path: '/api/projects/{projectId}/runs/{runId}/cancel', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/runs/(?<runId>[^/]{1,384})/cancel$`), auth: 'session', authority: 'member', handler: handleCancelRun },
   { authorization: handleProjectMap.declaration, method: 'GET', path: '/api/projects/{projectId}/canopy-map', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/canopy-map$`), auth: 'session', authority: 'member', handler: handleProjectMap },
   { authorization: projectSearchOperation.declaration, method: 'GET', path: '/api/projects/{projectId}/search', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search$`), auth: 'session', authority: 'member', handler: projectSearchOperation },
   { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: '/health', auth: 'public', bodyMode: 'none', handler: health },
