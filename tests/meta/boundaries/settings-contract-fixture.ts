@@ -38,7 +38,7 @@ import { maintenanceDue } from '@myco-server-worker/core/store-maintenance.js';
 import { readStorage } from '@myco-server-worker/core/storage-report.js';
 import { sporeImportEnabled } from '@myco-server-worker/core/import-policy.js';
 import { handleImportPlan } from '@myco-server-worker/api/import.js';
-import { handleMemberStatus } from '@myco-server-worker/api/status.js';
+import { readCredentialStatus } from '@myco-server-worker/core/deployment-status.js';
 import { mayCreateProjects } from '@myco-server-worker/db/storage/projects.js';
 import { embeddingKeepsAwake } from '@myco-server-worker/core/embedding/jobs.js';
 import { configuredEmbeddingProvider } from '@myco-server-worker/core/embedding/configured-provider.js';
@@ -317,10 +317,10 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
     },
   },
   'retention.transcripts': {
-    consumer: at('api/status.ts', handleMemberStatus), value: () => 0, invalid: () => -1, invalidHolds: true, observe: memberStatus,
+    consumer: at('core/deployment-status.ts', readCredentialStatus), value: () => 0, invalid: () => -1, invalidHolds: true, observe: memberStatus,
   },
   'retention.raw_days': {
-    consumer: at('api/status.ts', handleMemberStatus), value: () => 5, invalid: () => 0, invalidHolds: true, observe: memberStatus,
+    consumer: at('core/deployment-status.ts', readCredentialStatus), value: () => 5, invalid: () => 0, invalidHolds: true, observe: memberStatus,
   },
   'backup.auto_interval_hours': {
     consumer: at('core/recovery-schedule.ts', recoveryScheduleOf), value: () => 6, invalid: () => 'soon', invalidMeans: { value: 720 },

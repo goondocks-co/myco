@@ -8,12 +8,10 @@
  *
  * A member reads all of it, cost included: what the Deployment's own work produced and spent is not an admin's alone.
  */
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
-import { projectSetRead } from '../auth/operation-handler.js';
+import { deploymentSummary, projectSetRead } from '../auth/operation-handler.js';
 import type { ProjectCursor } from '../db/runs/now.js';
-import { badRequest, instantParam, ok } from './scope.js';
+import { badRequest, instantParam } from './scope.js';
 import { DEFAULT_WORK_WINDOW_DAYS, defaultWorkWindow, MAX_WORK_WINDOW_MS, readWork } from '../read/work.js';
 
 function workCursor(raw: string | null): { at: number; projectId: string; id: string } | undefined | Response {
@@ -48,9 +46,7 @@ export const handleWork = projectSetRead(dashboardPolicies.processedAcross, (sea
  * `GET /api/presence`: a person is using the dashboard. It answers nothing else; the request pipeline records the
  * activity, as it does for every request that is not the dashboard fetching on its own.
  */
-export async function handlePresence(_env: ServerEnv, _ctx: OwnerContext): Promise<Response> {
-  return ok({ present: true });
-}
+export const handlePresence = deploymentSummary('presence', () => undefined);
 
 /**
  * `GET /api/work/now`: what Myco is doing now — running, waiting and why, and what needs someone — over one Project

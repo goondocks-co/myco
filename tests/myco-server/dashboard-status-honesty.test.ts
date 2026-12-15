@@ -1,27 +1,21 @@
 import { jsonBody } from '../helpers/json-body.js';
 import { recordProvisionedHarnessReport } from '@myco-server-worker/core/harness-health.js';
 import { describe, expect, it } from 'bun:test';
-import { handleStatus } from '@myco-server-worker/api/status.js';
+import { readDeploymentStatus } from '@myco-server-worker/core/deployment-status.js';
 import { handleTaskDescriptions } from '@myco-server-worker/api/task-descriptions.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import type { OwnerContext } from '@myco-server-worker/context.js';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { sqliteEnv } from './helpers/fixtures';
 import { PRINCIPAL, MEMBER_PRINCIPAL, seedMemberRoleAccount } from './helpers/owner';
 import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
 import type { TaskDescription } from '@myco-server-worker/read/task-descriptions.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { authorizeOperation, deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
+import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
 import { counting, failingAt } from './helpers/store-faults.js';
 
-const context = (aud: string, role: 'admin' | 'member' = 'admin'): OwnerContext => ({
-  source: '127.0.0.1',
-  member: role === 'admin' ? PRINCIPAL : MEMBER_PRINCIPAL,
-  now: Date.now(), url: new URL('https://s/api/status'), params: {},
-  request: new Request('https://s/api/status'),
-  session: { aud, sub: 'test', login: 'test', iat: 0, exp: Number.MAX_SAFE_INTEGER },
-  config: { clientId: 'fixture', clientSecret: 'fixture', sessionSecret: 'fixture' },
-});
+const viewer = (role: 'admin' | 'member' = 'admin') =>
+  ({ memberId: (role === 'admin' ? PRINCIPAL : MEMBER_PRINCIPAL).id, admin: role === 'admin', projects: { all: true } as const, now: Date.now() });
+const statusOf = async <T = StatusResponse>(env: ServerEnv, who = viewer()) => jsonBody<T>(Response.json(await readDeploymentStatus(env, who)));
 
 describe('dashboard status and scope honesty on both store adapters', () => {
   for (const target of ['native', 'hosted-contract'] as const) {
@@ -29,8 +23,7 @@ describe('dashboard status and scope honesty on both store adapters', () => {
       const f = sqliteEnv();
       try {
         const inner = target === 'native' ? sqliteRelationalStore(f.sqlite) : f.db;
-        const aud = await deploymentIdentity(f.db);
-        const read = async (db: RelationalStore) => jsonBody<StatusResponse>(await handleStatus({ ...f.serverEnv, db }, context(aud)));
+        const read = (db: RelationalStore) => statusOf({ ...f.serverEnv, db });
         const healthy = await read(inner);
         expect(healthy.unavailable).toEqual([]);
         const counter = counting(inner);
@@ -77,8 +70,7 @@ describe('dashboard status and scope honesty on both store adapters', () => {
       const f = sqliteEnv();
       try {
         const inner = target === 'native' ? sqliteRelationalStore(f.sqlite) : f.db;
-        const aud = await deploymentIdentity(f.db);
-        const read = async (db: RelationalStore) => jsonBody<StatusResponse>(await handleStatus({ ...f.serverEnv, db }, context(aud, 'member')));
+        const read = (db: RelationalStore) => statusOf({ ...f.serverEnv, db }, viewer('member'));
         const healthy = await read(inner);
         const counter = counting(inner);
         await read(counter.store);
@@ -102,22 +94,20 @@ describe('dashboard status and scope honesty on both store adapters', () => {
       const f = sqliteEnv();
       try {
         const db = target === 'native' ? sqliteRelationalStore(f.sqlite) : f.db;
-        const aud = await deploymentIdentity(f.db);
-        const owner = context(aud, 'member');
-        const admin = context(aud);
-        f.sqlite.run("INSERT INTO machine_claims (machine_id, member_id, claimed_at, label) VALUES ('held-machine', ?, ?, 'Personal laptop')", [owner.member.id, owner.now]);
+        const owner = viewer('member');
+        const admin = viewer();
+        f.sqlite.run("INSERT INTO machine_claims (machine_id, member_id, claimed_at, label) VALUES ('held-machine', ?, ?, 'Personal laptop')", [owner.memberId, owner.now]);
         await recordProvisionedHarnessReport(db, 'held-machine', { harnesses: [{ id: 'claude-code', provisioned: true, state: 'held_elsewhere', toolsDeployment: 'https://personal.example' }] }, owner.now);
-        const read = async (ctx: OwnerContext) => (await handleStatus({ ...f.serverEnv, db }, ctx)).json() as Promise<StatusResponse>;
-        const own = await read(owner);
+        const own = await statusOf({ ...f.serverEnv, db }, owner);
         expect(own.harnesses).toContainEqual(expect.objectContaining({ machineId: 'held-machine', toolsDeployment: 'https://personal.example' }));
-        const other = await read(admin);
+        const other = await statusOf({ ...f.serverEnv, db }, admin);
         expect(other.harnesses).toContainEqual(expect.objectContaining({ machineId: 'held-machine', state: 'held_elsewhere' }));
         expect(other.harnesses?.find(row => row.machineId === 'held-machine')?.toolsDeployment).toBeUndefined();
         expect(JSON.stringify(other)).not.toContain('personal.example');
         const counter = counting(db);
-        await handleStatus({ ...f.serverEnv, db: counter.store }, admin);
+        await statusOf({ ...f.serverEnv, db: counter.store }, admin);
         for (let at = 1; at <= counter.calls(); at++) {
-          const unread = await (await handleStatus({ ...f.serverEnv, db: failingAt(db, at, 'before').store }, admin)).json() as StatusResponse;
+          const unread = await statusOf({ ...f.serverEnv, db: failingAt(db, at, 'before').store }, admin);
           expect({ at, revealed: JSON.stringify(unread).includes('personal.example') }).toEqual({ at, revealed: false });
         }
       } finally { f.sqlite.close(); }
@@ -126,12 +116,12 @@ describe('dashboard status and scope honesty on both store adapters', () => {
       const f = sqliteEnv();
       try {
         const db = target === 'native' ? sqliteRelationalStore(f.sqlite) : f.db;
-        const ctx = context(await deploymentIdentity(f.db));
+        const ctx = viewer();
         const receivedAt = ctx.now - 14 * 60_000;
-        f.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('ended-machine', ?, ?)`, [ctx.member.id, receivedAt]);
+        f.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('ended-machine', ?, ?)`, [ctx.memberId, receivedAt]);
         f.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, ended_at, agent)
           VALUES ('proj_1', 'ended-session', 'ended-machine', 'tok', ?, ?, ?, 'codex')`, [receivedAt, receivedAt, receivedAt]);
-        const body = await (await handleStatus({ ...f.serverEnv, db }, ctx)).json() as StatusResponse;
+        const body = await statusOf({ ...f.serverEnv, db }, ctx);
         expect(body.capture?.find((row) => row.machineId === 'ended-machine')).toMatchObject({ lastEventAt: receivedAt, agent: 'codex', projectId: 'proj_1' });
         expect(body.unavailable).not.toContain('capture');
       } finally { f.sqlite.close(); }
@@ -142,12 +132,11 @@ describe('dashboard status and scope honesty on both store adapters', () => {
 it('reports readable storage and identifies worker and learning query failures without exposing their text', async () => {
   const f = sqliteEnv();
   try {
-    const aud = await deploymentIdentity(f.db);
     const db: RelationalStore = { ...f.db, prepare: query => {
       if (query.includes('FROM deployment_settings') || query.includes('FROM learning_project_counts')) throw new Error('D1_ERROR: no such table: private-settings-detail');
       return f.db.prepare(query);
     } };
-    const body = await jsonBody<StatusResponse & { readFailures: Record<string, { read_failure: string }> }>(await handleStatus({ ...f.serverEnv, db }, context(aud)));
+    const body = await statusOf<StatusResponse & { readFailures: Record<string, { read_failure: string }> }>({ ...f.serverEnv, db });
     expect(body.database).toEqual({ readable: true });
     expect(body.schema.matches).toBe(true);
     expect(body.unavailable).toEqual(expect.arrayContaining(['workers', 'learning']));

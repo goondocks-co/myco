@@ -7,7 +7,7 @@ import { producedSql } from '../runs/run-output.js';
 import { first, read, readSet, write } from '../index.js';
 import { connectedProjects } from '../github-app/project-repositories.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
-import { deploymentOwnerSql, linkedHumanAdminSql } from './ownership-policy.js';
+import { linkedHumanAdminSql } from './ownership-policy.js';
 import type { RelationalStore, ServerEnv } from '../../core/adapters.js';
 import { credentialLive } from '../liveness.js';
 import { applyFleetSignInAvailability } from '../runs/fleet.js';
@@ -61,13 +61,11 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, now
   };
 }
 
-export interface SetupIdentity { ownerLinked: boolean; viewerIsOwner: boolean }
-
-/** Non-secret identity facts use the canonical human-admin and owner predicates. */
-export async function readSetupIdentity(db: RelationalStore, viewerId: string): Promise<SetupIdentity> {
-  const [[row]] = await readSet(db, setupIdentityRead.bind(viewerId));
+/** Whether a person who administers the Deployment has linked an account, by the canonical human-admin predicate. */
+export async function readOwnerLinked(db: RelationalStore): Promise<boolean> {
+  const [[row]] = await readSet(db, ownerLinkedRead.bind());
   if (row === undefined) throw new Error('Setup identity observation unavailable');
-  return { ownerLinked: row.owner_linked === 1, viewerIsOwner: row.viewer_is_owner === 1 };
+  return row.owner_linked === 1;
 }
 
 type SetupRow = { signed_in: number; projects: number; live_capture: number; queued: number; enabled_runner: number };
@@ -108,10 +106,9 @@ const producedRead = read<[number, string, string], { produced: number }>({ name
     OR ${outputRun(`agent_run_events e INDEXED BY ${SETUP_OUTPUT_EVENT_INDEX}`, 'e.run_id',
       `e.project_id=p.project_id AND ${SETUP_OUTPUT_EVENT_WHERE}`)})) AS produced` });
 
-const setupIdentityRead = read<[string], { owner_linked: number; viewer_is_owner: number }>({ name: 'identity.setupIdentity', sql: `SELECT
+const ownerLinkedRead = read<[], { owner_linked: number }>({ name: 'identity.setupOwnerLinked', sql: `SELECT
     EXISTS (SELECT 1 FROM members m INDEXED BY idx_members_github_id
-      WHERE m.github_id > '' AND ${linkedHumanAdminSql('m')}) AS owner_linked,
-    ${deploymentOwnerSql('?')} AS viewer_is_owner` });
+      WHERE m.github_id > '' AND ${linkedHumanAdminSql('m')}) AS owner_linked` });
 
 /** Get started is complete once: an administrator's steps belong to the Deployment's own row, a member's to the member's row. */
 const deploymentCompleted = read<[], { at: number | null }>({ name: 'identity.setupDeploymentCompleted',

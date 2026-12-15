@@ -8,7 +8,7 @@ import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { runnerAttempts, runnerFacts } from '@myco-server-worker/db/runners/recent-runs.js';
 import { RUNNER_RUNS_PAGE } from '@myco-server-worker/api/runner-runs.js';
 import { sqliteEnv } from './helpers/fixtures.js';
-import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
+import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const NOW = 1_800_000_000_000;
@@ -28,8 +28,8 @@ async function fixture() {
     claims.forEach((runner, index) => f.sqlite.run(`INSERT INTO agent_run_attempts (project_id, run_id, attempt_id, leased_by, claimed_at, owner_kind, runner_id)
       VALUES (?, ?, ?, 'credential', ?, 'runner', ?)`, [project, id, attempt(index), at + index * 10, runner]));
   };
-  const get = async (path: string): Promise<{ status: number; body: Answer }> => {
-    const res = await worker.fetch(new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(f.db, Date.now()), 'cf-connecting-ip': '1.2.3.4' } }), { ...f.env, ...OWNER_ENV });
+  const get = async (path: string, sub?: string): Promise<{ status: number; body: Answer }> => {
+    const res = await worker.fetch(new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(f.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), { ...f.env, ...OWNER_ENV });
     return { status: res.status, body: await res.json() as Answer };
   };
   return { ...f, run, get };
@@ -52,6 +52,17 @@ describe('a runner’s recent runs', () => {
       ]);
       expect(body.cursor).toBeNull();
       expect((await f.get('/api/runners/rn_other/runs')).body.rows.map((row: Answer) => [row.runId, row.outcome])).toEqual([['elsewhere', 'changed_nothing'], ['handed', 'changed_nothing']]);
+    } finally { f.sqlite.close(); }
+  });
+
+  it('tells an administrator alone who paid for a run', async () => {
+    const f = await fixture();
+    try {
+      f.run('proj_1', 'paid', 'completed', ['rn_mini'], NOW);
+      f.sqlite.run("UPDATE agent_run_attempts SET runner_payer = 'stored'");
+      seedMemberRoleAccount(f.sqlite);
+      const paid = async (sub?: string) => (await f.get('/api/runners/rn_mini/runs', sub)).body.rows.map((row: Answer) => row.payment);
+      expect([await paid(), await paid(MEMBER_SUB)]).toEqual([[{ payer: 'stored' }], [undefined]]);
     } finally { f.sqlite.close(); }
   });
 

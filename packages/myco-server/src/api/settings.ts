@@ -3,7 +3,7 @@ import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { IDLE_CLOSE_LEAF, rearmPublication, writerFor } from '../core/settings-writer.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
-import { deploymentOperation, projectCommand, projectRead, type CommandRequest } from '../auth/operation-handler.js';
+import { deploymentOperation, deploymentSummary, projectCommand, projectRead, type CommandRequest } from '../auth/operation-handler.js';
 import { machineBlockFor } from '../core/machine-settings.js';
 import type { CredentialContext } from '../context.js';
 import type { OwnerContext } from '../context.js';
@@ -34,7 +34,7 @@ import { readQuickJobs } from '../core/completion/configured-provider.js';
 import { isReasoningTier, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { OUTCOME_TASKS, TASK_TIERS, TASK_WORDS, type RetainedTask } from '../core/task-catalogue.js';
 import { readModelCatalogs, type StoredModelCatalog } from '../core/model-catalogs.js';
-import { cancelEmbeddingSwitch, embeddingSwitchStatus, estimateEmbeddingSwitch, passedOverForHealth, resumeEmbeddingSwitch, startEmbeddingSwitch, type SwitchAnswer } from '../core/embedding/switch.js';
+import { cancelEmbeddingSwitch, estimateEmbeddingSwitch, resumeEmbeddingSwitch, startEmbeddingSwitch, type SwitchAnswer } from '../core/embedding/switch.js';
 
 /**
  * The Deployment Settings surface.
@@ -327,14 +327,10 @@ const switchAnswer = (answer: SwitchAnswer): Response => answer.applied
   : Response.json({ applied: false, leaf: 'embedding.model', ...answer.refusal }, { status: answer.refusal.reason === 'conflict' ? 409 : 400 });
 
 /** `GET /api/embedding/passed-over`: the sources search by meaning passes over, each named with why, for Health. */
-export async function handlePassedOverSources(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  return ok(await passedOverForHealth(env, ctx.now));
-}
+export const handlePassedOverSources = deploymentSummary('passedOver', () => undefined);
 
 /** `GET /api/embedding/switch`: the switch of the embedding model under way, or null. */
-export async function handleEmbeddingSwitch(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  return ok({ switch: await embeddingSwitchStatus(env, ctx.now) });
-}
+export const handleEmbeddingSwitch = deploymentSummary('embeddingSwitch', () => undefined, standing => ok({ switch: standing }));
 
 /**
  * `POST /api/embedding/switch`: start switching search to the provider and model the body names. The body carries

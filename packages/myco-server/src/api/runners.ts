@@ -1,7 +1,7 @@
 import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { setAgentCredentialChoice, setRunnerCredentialChoice } from '../auth/runners.js';
 import { readAgentPayers, runnersOffering } from '../read/agent-payers.js';
-import { isAdmin } from '../auth/roles.js';
+import { deploymentSummary } from '../auth/operation-handler.js';
 /**
  * The runner protocol a runner credential speaks beside the worker control plane — its contact and its rotation —
  * and the dashboard's runner list and owner controls. Every decision is `auth/runners.ts`'s.
@@ -13,9 +13,8 @@ import { schemaVersion } from '../read/meta.js';
 import { deploymentIdentity } from '../auth/authorization.js';
 import { RunnerWriteRefused, controlRunner, renameRunner, registerRunner, RUNNER_NAME_PATTERN, readRunner, rotateRunnerCredential, runnerWindowOpensAt, type RunnerControl } from '../auth/runners.js';
 import { commit } from '../db/index.js';
-import { readRemovedRunners, readWorkerFleet, runnerContactWrite, runnerObservation } from '../core/worker-contacts.js';
-import { readFleetProjection } from '../db/runs/fleet.js';
-import { fleetTotals, pageRunners, parseFleetPage } from '../core/fleet-page.js';
+import { readWorkerFleet, runnerContactWrite, runnerObservation } from '../core/worker-contacts.js';
+import { parseFleetPage } from '../core/fleet-page.js';
 import { readAgentWorkCheck } from '../read/agent-work-check.js';
 import { requestByUserCode } from '../auth/device.js';
 import { sha256Hex } from '../hash.js';
@@ -82,14 +81,10 @@ export async function handleRunnerRotate(env: ServerEnv, ctx: RunnerContext): Pr
 }
 
 /** The active runners page with exact availability totals, for any member: read-only. Removed runners have their own view. */
-export async function handleListRunners(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const page = parseFleetPage(new URL(ctx.request.url));
-  if (page === 'invalid_limit' || page === 'invalid_cursor') return Response.json({ error: page }, { status: 400 });
-  const projection = await readFleetProjection(env, ctx.now, isAdmin(ctx.member.role));
-  const window = pageRunners(projection.runners, page.limit, page.cursor);
-  return ok({ observedAt: projection.observedAt, queue: projection.queue, ...('storedCredentials' in projection ? { storedCredentials: projection.storedCredentials } : {}),
-    runners: window.rows, cursor: window.cursor, totals: fleetTotals(projection.runners) });
-}
+export const handleListRunners = deploymentSummary('fleet', query => {
+  const page = parseFleetPage(query);
+  return typeof page === 'string' ? Response.json({ error: page }, { status: 400 }) : page;
+});
 
 /** Every agent a registered runner offers, who pays for it on each runner, and whether a stored key would work. */
 export async function handleAgentPayers(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
@@ -115,16 +110,13 @@ export async function handleAgentWorkCheck(env: ServerEnv, ctx: OwnerContext): P
 }
 
 /** One keyset page of removed runners: the view the active fleet leaves out. */
-export async function handleRemovedRunners(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const url = new URL(ctx.request.url);
-  const limit = Number(url.searchParams.get('limit') ?? 50);
-  const raw = url.searchParams.get('cursor');
+export const handleRemovedRunners = deploymentSummary('removedRunners', ({ searchParams }) => {
+  const limit = Number(searchParams.get('limit') ?? 50);
+  const raw = searchParams.get('cursor');
   const after = raw === null ? null : parseRemovedCursor(raw);
   if (!Number.isSafeInteger(limit) || limit < 1) return Response.json({ error: 'invalid_limit' }, { status: 400 });
-  if (raw !== null && after === null) return Response.json({ error: 'invalid_cursor' }, { status: 400 });
-  const page = await readRemovedRunners(env.db, ctx.now, limit, after);
-  return ok({ runners: page.runners, cursor: page.cursor === null ? null : `${page.cursor.removedAt}:${page.cursor.id}` });
-}
+  return raw !== null && after === null ? Response.json({ error: 'invalid_cursor' }, { status: 400 }) : { limit, after };
+}, ({ runners, cursor }) => ok({ runners, cursor: cursor === null ? null : `${cursor.removedAt}:${cursor.id}` }));
 
 function parseRemovedCursor(raw: string): { removedAt: number; id: string } | null {
   const split = raw.indexOf(':');

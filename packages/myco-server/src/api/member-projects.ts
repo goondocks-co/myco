@@ -12,7 +12,8 @@
  */
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { CredentialContext } from '../context.js';
-import { emptyBodyRoute } from '../auth/members.js';
+import { emptyBody } from '../auth/members.js';
+import { credentialSummary } from '../auth/operation-handler.js';
 import { MAX_PROJECTS } from '../constants.js';
 import {
   HELD_STATES,
@@ -34,10 +35,8 @@ import { connectAfterBinding } from '../core/github-app-connect.js';
 const freshProjectId = (): string => `proj_${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 
 /** `POST /members/projects/list`: every project that accepts capture, newest activity first, with its session count. */
-export const handleMemberProjectList = emptyBodyRoute(async (env: ServerEnv, ctx: CredentialContext) => {
-  const projects = await listVisibleProjects(env.db, { id: ctx.memberId });
-  return ok({ persisted: true, projects: projects.map((p) => ({ projectId: p.projectId, name: p.name, sessionCount: p.sessionCount, lastActivityAt: p.lastActivityAt })) });
-});
+export const handleMemberProjectList = credentialSummary('projects', emptyBody, projects =>
+  ok({ persisted: true, projects: projects.map((p) => ({ projectId: p.projectId, name: p.name, sessionCount: p.sessionCount, lastActivityAt: p.lastActivityAt })) }));
 
 /** Look up a canonical remote's binding among the Projects that accept this member's capture. */
 export async function handleMemberProjectByRemote(env: ServerEnv, ctx: CredentialContext): Promise<Response> {

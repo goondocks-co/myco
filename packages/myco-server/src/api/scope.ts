@@ -51,8 +51,8 @@ export async function resolveTenancyArgument(db: RelationalStore, principal: Pri
 export const sessionInScope = coreSessionInScope;
 
 /** Every project this principal may see. The one read that answers "what is visible at all" rather than "what is in this scope", so it takes the principal for the same reason `resolveProjectScope` does: phase 2's grant query lands here and nowhere else. */
-export async function listVisibleProjects(db: RelationalStore, _principal: Principal, opts: { includeArchived?: boolean } = {}): Promise<ProjectRow[]> {
-  return listProjects(db, opts);
+export async function listVisibleProjects(db: RelationalStore, _principal: Principal): Promise<ProjectRow[]> {
+  return listProjects(db);
 }
 
 /** An instant query parameter in epoch milliseconds: absent, or a refusal naming the parameter when it is not one. */
@@ -83,7 +83,7 @@ export function parseJsonObject(body: string): Record<string, unknown> | null {
 }
 
 /** A request body read once: an object with its fields, other JSON, or text that is not JSON. */
-type DecodedBody = { form: 'object'; fields: Record<string, unknown> } | { form: 'json' | 'text' };
+export type DecodedBody = { form: 'object'; fields: Record<string, unknown> } | { form: 'json' | 'text' };
 export type BodyForm = DecodedBody['form'];
 
 export function decodeBody(body: string): DecodedBody {

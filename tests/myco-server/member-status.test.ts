@@ -9,8 +9,7 @@
 import { describe, expect, it } from 'bun:test';
 import { jsonBody } from '../helpers/json-body.js';
 import worker from '@myco-server-worker/index.js';
-import { handleMemberStatus } from '@myco-server-worker/api/status.js';
-import { NO_RUNTIME_CLAIMS } from '@myco-server-worker/auth/tokens.js';
+import { readCredentialStatus } from '@myco-server-worker/core/deployment-status.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { SERVER_SCHEMA_VERSION, HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
@@ -88,13 +87,9 @@ describe('POST /members/status', () => {
 
   it('names blob bytes and the database size unavailable on a target with no store maintenance', async () => {
     const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const answer = await handleMemberStatus({ ...e.serverEnv, storeMaintenance: undefined }, {
-      memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t.tokenId, expiresAt: t.expiresAt,
-      lineageRoot: t.tokenId, lineageStartedAt: Date.now(), runtime: NO_RUNTIME_CLAIMS, body: '{}', now: Date.now(),
-    });
+    const { storage } = await readCredentialStatus({ ...e.serverEnv, storeMaintenance: undefined }, { tokenId: 'tok_1', deploymentId: 'dep' });
     const reason = 'this target has no store maintenance to measure it';
-    expect((await jsonBody<{ storage: unknown }>(answer)).storage).toEqual([
+    expect(storage).toEqual([
       { name: 'blob_bytes', state: 'unavailable', reason, measuredAt: null },
       { name: 'size', state: 'unavailable', reason, measuredAt: null },
     ]);

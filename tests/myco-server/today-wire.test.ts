@@ -9,7 +9,7 @@
  * and the one runtime expectation keeps the file a test Bun collects.
  */
 import { describe, expect, it } from 'bun:test';
-import type { SetupAnswer } from '../../packages/myco-server/src/api/setup.ts';
+import type { SetupAnswer } from '../../packages/myco-server/src/core/setup.ts';
 import type * as Ui from '../../packages/myco-server/ui/src/features/today/wire.ts';
 import type {
   WorkAnswer,

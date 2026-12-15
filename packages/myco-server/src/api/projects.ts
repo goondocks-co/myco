@@ -1,13 +1,12 @@
-import { projectCommand } from '../auth/operation-handler.js';
+import { deploymentSummary, projectCommand } from '../auth/operation-handler.js';
 import { admitProject, PROJECT_NAME_MAX } from '../db/storage/projects.js';
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
-import { readJsonObject, badRequest, listVisibleProjects, notFound, ok } from './scope.js';
+import { readJsonObject, badRequest, notFound, ok } from './scope.js';
 
 /** `GET /api/projects`: the projects that accept capture; `?include=archived` lists the archived ones too. */
-export async function handleProjects(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  return ok({ projects: await listVisibleProjects(env.db, ctx.member, { includeArchived: ctx.url.searchParams.get('include') === 'archived' }) });
-}
+export const handleProjects = deploymentSummary('projects', ({ searchParams }) => ({ includeArchived: searchParams.get('include') === 'archived' }),
+  projects => ok({ projects }));
 
 /** `POST /api/projects/{projectId}/archive`: attributed; a second archive is refused by name. */
 export const handleArchiveProject = projectCommand('archive', () => undefined, (outcome, { memberId }) => {

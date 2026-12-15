@@ -314,6 +314,16 @@ export function dashboardProjects(decision: Authorized) {
   return { scope, memberId: dashboardViewer(decision) };
 }
 
+/** A summary names no Project. It covers every Project its viewer may see, over a session or the credential presented. */
+export function summaryViewer(decision: Authorized) {
+  const { scope, subject } = decision;
+  const summary = scope.kind === 'set' ? SelectedProjects.destinations(scope) === undefined
+    : scope.kind === 'own' || scope.kind === 'self' || scope.kind === 'server';
+  if (!summary || !admissions.get(decision)?.bind || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http')
+    throw new Error('Expected a summary admission');
+  return { projects: new SelectedProjects(issuer, relationFor(subject)), memberId: subject.memberId, tokenId: subject.tokenId };
+}
+
 /** Only the serving store that answered this operation can carry its writes. */
 export function authorizedMemberStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
   const bind = admissions.get(decision)?.bind;
