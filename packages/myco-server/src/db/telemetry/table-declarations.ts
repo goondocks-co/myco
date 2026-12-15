@@ -16,6 +16,7 @@ export const TELEMETRY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'telemetry_keys', owner: 'db/telemetry', key: ['id'],
     nature: 'local', scope: { kind: 'deployment' },
+    recovery: { transforms: [{ step: 'forkTenant', effect: 'expire', modes: ['fork'] }] },
     export: { kind: 'destination', reason: 'The destination collects and reconciles its own telemetry.' },
     sessionDeletion: { kind: 'none' },
   },
@@ -48,6 +49,7 @@ export const TELEMETRY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'telemetry_totals', owner: 'db/telemetry', key: ['id'],
     nature: 'local', scope: { kind: 'deployment' },
+    recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
     export: { kind: 'destination', reason: 'The destination collects and reconciles its own telemetry.' },
     sessionDeletion: { kind: 'none' },
   },

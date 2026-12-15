@@ -1,6 +1,6 @@
 import { KEY_DAYS, KEY_DAY_MS, keyExpiry } from '@goondocks/myco-shared/key-lifetime';
 import type { RelationalStore } from '../../core/adapters.js';
-import { commit, first, read, rows, write } from '../index.js';
+import { commit, first, read, rows, write, type Bound } from '../index.js';
 import { TELEMETRY_KEY_LIMIT, TELEMETRY_SPAN_LIMIT } from '../../core/telemetry-policy.js';
 
 export interface TelemetryKeyRow {
@@ -94,6 +94,18 @@ export async function revokeTelemetryKey(
 ): Promise<boolean> {
   return (await first(db, revoke.bind(key.id, key.actor, key.now))) !== null;
 }
+
+const endLive = write<[now: number]>({
+  name: 'telemetryKeys.endLive',
+  sql: 'UPDATE telemetry_keys SET expires_at=?1 WHERE revoked_at IS NULL AND expires_at>?1',
+});
+const scheduleEnded = write<[now: number]>({
+  name: 'telemetryKeys.scheduleEnded',
+  sql: `UPDATE telemetry_totals SET work_due=?1 WHERE id=1 AND (work_due IS NULL OR work_due>?1)
+    AND EXISTS(SELECT 1 FROM telemetry_keys WHERE revoked_at IS NULL AND expires_at=?1)`,
+});
+/** Ends every open key at `now` as its own expiry would: an earlier end stands, reports age out, and housekeeping is due. */
+export const endLiveTelemetryKeys = (now: number): Bound<never, 'write'>[] => [endLive.bind(now), scheduleEnded.bind(now)];
 
 export const retireEmptyKeys = (now: number, limit: number) => retire.bind(now, limit);
 export const forgetRevokedKey = (id: string) => forget.bind(id);

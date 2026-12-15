@@ -7,6 +7,7 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { orderedRecoveryWrites } from '../table-declarations.js';
 import { write, type Bound } from '../index.js';
 import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY } from '../meta/write-fence.js';
+import { endLiveTelemetryKeys } from '../telemetry/keys.js';
 
 const expireDeviceRequests = write<[now: number]>({ name: 'recovery.expireCarriedDeviceRequests', sql:
   'UPDATE device_requests SET expires_at = ?1 WHERE decision IS NULL AND expires_at > ?1' });
@@ -45,5 +46,5 @@ const clearSetupCompletion = write<[]>({ name: 'recovery.clearCopiedSetupComplet
 /** A fork takes a new identity, sheds the carried state, retires every copied live authority and ends every copied run. */
 export function forkTenantStatements(identity: string, original: string, now: number): Bound<never, 'write'>[] {
   return [rotateIdentity.bind(identity, original), ...carriedStateStatements(now),
-    ...revokeAuthorities.map(statement => statement.bind(now)), failCopiedRuns.bind(now), clearSetupCompletion.bind()];
+    ...revokeAuthorities.map(statement => statement.bind(now)), ...endLiveTelemetryKeys(now), failCopiedRuns.bind(now), clearSetupCompletion.bind()];
 }
