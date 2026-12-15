@@ -17,7 +17,7 @@ function decodeCursor(raw: string): { name: string; id: string } | null {
 }
 
 /** A page request off the URL, or the code naming what does not read. */
-export function parseFleetPage(url: URL): FleetPage | 'invalid_limit' | 'invalid_cursor' {
+export function parseFleetPage(url: Pick<URL, 'searchParams'>): FleetPage | 'invalid_limit' | 'invalid_cursor' {
   const requested = Number(url.searchParams.get('limit') ?? FLEET_PAGE_DEFAULT);
   if (!Number.isSafeInteger(requested) || requested < 1) return 'invalid_limit';
   const limit = Math.min(requested, FLEET_PAGE_MAX);

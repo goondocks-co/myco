@@ -9,7 +9,7 @@ import { readAttention } from '@myco-server-worker/core/attention.js';
 import { prepareRecoveredTenant } from '@myco-server-worker/core/recovered-tenant.js';
 import { readStorage, recordStorageDay } from '@myco-server-worker/core/storage-report.js';
 import type { StoreMeasurement } from '@myco-server-worker/core/store-maintenance.js';
-import { setupSteps } from '@myco-server-worker/api/setup.js';
+import { setupSteps } from '@myco-server-worker/core/setup.js';
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
 import type { StorageUnknown } from '@goondocks/myco-shared/vocabulary';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -138,6 +138,6 @@ it('starts a recovered database on its own sizes, whichever way it was recovered
 
 it('asks a self-hosted server for no plan', async () => {
   const s = server(MB, 'disk');
-  const steps = setupSteps({ ...await readSetupProgress(s.env, { all: true }, NOW), ownerLinked: true, viewerIsOwner: true }, true);
+  const steps = setupSteps({ ...await readSetupProgress(s.env, { all: true }, NOW), ownerLinked: true }, true);
   expect(steps.map(({ id }) => id)).not.toContain('storage-plan');
 });

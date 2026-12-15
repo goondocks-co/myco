@@ -28,8 +28,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
-import type { OwnerContext } from '@myco-server-worker/context.js';
-import { handleStatus } from '@myco-server-worker/api/status.js';
+import { readDeploymentStatus } from '@myco-server-worker/core/deployment-status.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
@@ -299,8 +298,7 @@ describe('one server product, two deployment targets', () => {
   it('names its own target on the status surface, so the dashboard can advise per target', async () => {
     const said: string[] = [];
     for (const t of TARGETS) {
-      const res = await handleStatus(t.env, { member: { id: 'mem_owner', role: 'admin' }, now: Date.now(), url: new URL('http://127.0.0.1/api/status') } as unknown as OwnerContext);
-      said.push((await json(res)).target as string);
+      said.push((await readDeploymentStatus(t.env, { memberId: 'mem_owner', admin: true, projects: { all: true }, now: Date.now() })).target as string);
     }
     expect(said).toEqual(['cloudflare', 'bun']);
   });
@@ -309,8 +307,8 @@ describe('one server product, two deployment targets', () => {
     const said: unknown[] = [];
     for (const t of TARGETS) {
       const broken = { ...t.env, db: { prepare: () => { throw new Error('not a database'); } } } as unknown as ServerEnv;
-      const body = await json(await handleStatus(broken, { member: { id: 'mem_owner', role: 'admin' }, now: Date.now(), url: new URL('http://127.0.0.1/api/status') } as unknown as OwnerContext));
-      said.push([(body.schema as { found: unknown }).found, body.target]);
+      const { schema, target } = await readDeploymentStatus(broken, { memberId: 'mem_owner', admin: true, projects: { all: true }, now: Date.now() });
+      said.push([schema.found, target]);
     }
     expect(said).toEqual([[null, 'cloudflare'], [null, 'bun']]);
   });

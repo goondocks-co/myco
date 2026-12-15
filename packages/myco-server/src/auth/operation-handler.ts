@@ -1,6 +1,7 @@
 import { dispatchForMember, memberAllowance, type MemberDispatch } from '../core/member-dispatch.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
+import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
 import { remoteMatch } from '../core/github-app-connect.js';
 import { projectRepositories } from '../core/repositories.js';
@@ -20,8 +21,8 @@ import type { OperationAnswer, OperationFields, OperationHandler, OperationPort,
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
-import { badRequest, ok, type BodyForm } from '../api/scope.js';
-import { admittedFor, authorizedMemberStore, dashboardProject, dashboardProjects, projectFilter, projectKey, projectsAction, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
+import { admittedFor, authorizedMemberStore, dashboardProject, dashboardProjects, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -376,6 +377,62 @@ export function deploymentOperation<const N extends DeploymentOperation>(
     if (input instanceof Response) return input;
     return answered(() => run({ env: { ...transport.env, db }, scope, memberId, now: transport.now }, input), present, refuse);
   }, answerSchema);
+}
+
+type DeploymentSummaries = typeof deploymentSummaries;
+type SummaryName = keyof DeploymentSummaries;
+type SummaryInput<N extends SummaryName> = Parameters<DeploymentSummaries[N]> extends [unknown, infer Input] ? Input : undefined;
+type SummaryResult<N extends SummaryName> = Awaited<ReturnType<DeploymentSummaries[N]>>;
+
+const summaryPolicies = {
+  projects: dashboardPolicies.summary,
+  status: dashboardPolicies.summary,
+  agents: dashboardPolicies.summary,
+  setup: dashboardPolicies.setup,
+  kpis: dashboardPolicies.measures,
+  presence: dashboardPolicies.ownFacts,
+  fleet: dashboardPolicies.fleet,
+  removedRunners: dashboardPolicies.fleet,
+  runnerRuns: dashboardPolicies.fleet,
+  embeddingSwitch: dashboardPolicies.embedding,
+  passedOver: dashboardPolicies.embedding,
+} as const satisfies Record<SummaryName, MemberDeclaration>;
+
+const summaries: { readonly [N in SummaryName]: (viewer: SummaryViewer, input: SummaryInput<N>) => Promise<SummaryResult<N>> } = deploymentSummaries;
+
+/** The route names a summary, which brings its own policy, and only decodes the page asked for and words the answer. */
+export function deploymentSummary<const N extends SummaryName>(
+  name: N,
+  decode: (query: { runnerId: string; searchParams: URLSearchParams }) => SummaryInput<N> | Response,
+  present: (result: SummaryResult<N>, facts: { admin: boolean; input: SummaryInput<N> }) => Response = ok,
+) {
+  const read = summaries[name];
+  return new RegisteredOperation<(typeof summaryPolicies)[N], Response>(issuer, summaryPolicies[name], 'member', async (db, decision, _memberId, { env, now, params, searchParams }) => {
+    const { projects, memberId, tokenId } = summaryViewer(decision);
+    if (tokenId) throw new Error('Expected a dashboard admission');
+    const input = decode({ runnerId: params.runnerId ?? '', searchParams: unselected(searchParams) });
+    if (input instanceof Response) return input;
+    const admin = dashboardAdmin(decision);
+    return present(await read({ env: { ...env, db }, memberId, owner: decision.subject.role === 'owner', admin, projects: projectFilter(projects), now }, input), { admin, input });
+  });
+}
+
+type CredentialSummaries = typeof credentialSummaries;
+const credentialPolicies = { projects: dashboardPolicies.summary, status: dashboardPolicies.ownFacts } as const satisfies Record<keyof CredentialSummaries, MemberDeclaration>;
+const ownSummaries: { readonly [N in keyof CredentialSummaries]: (viewer: CredentialViewer) => ReturnType<CredentialSummaries[N]> } = credentialSummaries;
+
+/** The same over a member's own credential. `refuse` judges the body before anything is read. */
+export function credentialSummary<const N extends keyof CredentialSummaries>(
+  name: N, refuse: (body: DecodedBody) => Response | undefined, present: (result: Awaited<ReturnType<CredentialSummaries[N]>>) => Response,
+) {
+  const read = ownSummaries[name];
+  return new RegisteredOperation<(typeof credentialPolicies)[N], Response>(issuer, credentialPolicies[name], 'member', async (db, decision, _memberId, { env, form, body }) => {
+    const { projects, tokenId } = summaryViewer(decision);
+    if (!tokenId) throw new Error('Expected a credential admission');
+    const refusal = refuse(form === 'object' ? { form, fields: body } : { form });
+    if (refusal) return refusal;
+    return present(await read({ env: { ...env, db }, tokenId, deploymentId: decision.subject.deploymentId, projects: projectFilter(projects) }));
+  });
 }
 
 function dashboardAdmin({ subject }: Authorized) {

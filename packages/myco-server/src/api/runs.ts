@@ -1,6 +1,7 @@
 import { maskWrite } from '../core/capture-mask.js';
 import { REPORT_TEXT_FIELDS } from '../core/run-postconditions.js';
 import { runStatus, finishedRun, terminalRun } from '@goondocks/myco-shared/vocabulary';
+import { deploymentSummary } from '../auth/operation-handler.js';
 import { runtimeCaller } from './run-admission.js';
 /** The authenticated in-process embedding channel; store mutations stay in core/runs.ts. */
 import type { ServerEnv } from '../core/adapters.js';
@@ -8,7 +9,7 @@ import type { OwnerContext, RouteContext } from '../context.js';
 import { type RunInsert } from '../core/runs.js';
 import { RUN_UPDATE_COLUMNS, getRun, type RunUpdate } from '../db/runs/lifecycle.js';
 import { claimRun } from '../db/runs/claim.js';
-import { listAgents, upsertAgent } from '../db/runs/state.js';
+import { upsertAgent } from '../db/runs/state.js';
 import { PROJECT_CAPABILITIES, type ProjectCapability } from '../core/settings.js';
 import type { RunAdmissionGate } from '../core/runs.js';
 import type { RunRow } from '../db/runs/lifecycle.js';
@@ -122,9 +123,7 @@ export async function handleRegisterAgent(env: ServerEnv, ctx: OwnerContext): Pr
 }
 
 /** Every agent identity this Deployment holds. */
-export async function handleAgents(env: ServerEnv, _ctx: OwnerContext): Promise<Response> {
-  return ok({ agents: await listAgents(env.db) });
-}
+export const handleAgents = deploymentSummary('agents', () => undefined, agents => ok({ agents }));
 
 /** Terminal writes require the credential currently named by the run. */
 function foreignCredentialAnswer(ctx: RouteContext, before: RunRow | null): Response | null {

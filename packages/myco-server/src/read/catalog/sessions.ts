@@ -220,10 +220,10 @@ function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietB
   };
 }
 
-/** Every project with its live session count and most recent live receipt, most recently active first; a project with no live session still lists with a count of zero. Unscoped: the caller decides which projects its credential may see. */
-async function sessions_listProjects(db: sessions_import_RelationalStore, opts: { includeArchived?: boolean } = {}): Promise<sessions_ProjectRow[]> {
-  const rows = await projectListRows(db, opts.includeArchived === true);
-  return rows.map((row) => ({
+/** Every project with its live session count and most recent live receipt, most recently active first; a project with no live session still lists with a count of zero. Unscoped: the caller decides which projects its credential may see, and passes them as `within`. */
+async function sessions_listProjects(db: sessions_import_RelationalStore, { includeArchived = false, within = { all: true } }: { includeArchived?: boolean; within?: sessions_import_ProjectSet } = {}): Promise<sessions_ProjectRow[]> {
+  const rows = await projectListRows(db, includeArchived);
+  return rows.filter((row) => within.all || within.projectIds.includes(row.project_id)).map((row) => ({
     projectId: row.project_id,
     name: row.name,
     createdAt: row.created_at,

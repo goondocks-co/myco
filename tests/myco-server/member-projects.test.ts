@@ -30,6 +30,14 @@ describe('a member\'s projects', () => {
     expect(again.projects.map((p) => p.projectId)).toContain(made.projectId);
   });
 
+  it('lists only its own Project to a credential bound to one', async () => {
+    const e = sqliteEnv();
+    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    e.sqlite.run(`UPDATE member_credentials SET rotates = 0, purpose = 'sandbox', bound_project_id = 'proj_2', source_enrollment_id = 'enr_1' WHERE id = ?`, [t.tokenId]);
+    const { projects } = await (await worker.fetch(post('/members/projects/list', t.token, {}), e.env)).json() as { projects: { projectId: string }[] };
+    expect(projects.map((p) => p.projectId)).toEqual(['proj_2']);
+  });
+
   it('joins the same Project from GitHub checkout spellings', async () => {
     const e = sqliteEnv();
     const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());

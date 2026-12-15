@@ -788,8 +788,10 @@ export function createServer(deps: ServerDeps) {
         const malformed = emptyBodyRefusal(body.text);
         if (malformed !== null) return refuse(auth, shapeOf(route), malformed.reason, malformed.classifier);
       }
+      const decoded = decodeBody(body.text), { form } = decoded;
+      const fields = decoded.form === 'object' ? decoded.fields : {};
       const authorization = await authorizeHttp(env, route.authorization,
-        { kind: 'member', memberId: auth.memberId, machineId, tokenId: auth.tokenId, lapsed: route.admitsLapsed }, { body: parseJsonObject(body.text) ?? {} }, now);
+        { kind: 'member', memberId: auth.memberId, machineId, tokenId: auth.tokenId, lapsed: route.admitsLapsed }, { body: fields }, now);
       if (authorization.kind === 'refused') {
         const { code, message } = authorization;
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
@@ -798,11 +800,17 @@ export function createServer(deps: ServerDeps) {
         if (code === 'owner_pending' || code === 'not_owner') return Response.json({ persisted: false, code, reason: code });
         return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
       }
-      // The two routes that admit a lapsed credential act on it directly: a refresh is fenced by `TOKEN_LIVE`, and a self-revocation is the ending itself.
-      const answered = await route.credential(route.admitsLapsed === true ? env : credentialWrites(env, auth), {
-        memberId: auth.memberId, machineId, tokenId: auth.tokenId, expiresAt: auth.expiresAt,
-        lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, ...machineContractHeaders(request), body: body.text, now, clock: deps.now,
-      });
+      let answered: Response;
+      if (typeof route.credential === 'function') {
+        // The two routes that admit a lapsed credential act on it directly: a refresh is fenced by `TOKEN_LIVE`, and a self-revocation is the ending itself.
+        answered = await route.credential(route.admitsLapsed === true ? env : credentialWrites(env, auth), {
+          memberId: auth.memberId, machineId, tokenId: auth.tokenId, expiresAt: auth.expiresAt,
+          lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, ...machineContractHeaders(request), body: body.text, now, clock: deps.now,
+        });
+      } else {
+        if (!isOperationHandler(route.credential, route.authorization)) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+        answered = await route.credential.invoke(authorization, { env, now, origin: new URL(request.url).origin, params: {}, searchParams: new URLSearchParams(), body: fields, form }, deps.now);
+      }
       return await memberMachineSettings(request, env, auth, answered, route);
     } catch (err) {
       return failed(env, auth, route, err);
