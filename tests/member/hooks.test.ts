@@ -851,6 +851,16 @@ describe('refused hook invocations', () => {
     expect(refusedHookChecks(mycoHome, Date.now())).toHaveLength(1);
   });
 
+  it('refuses capture and reports the unreadable credential folder in status and doctor', async () => {
+    const folder = path.join(mycoHome, 'runner');
+    fs.writeFileSync(folder, 'not a directory');
+    const result = await runHook('session-start', { session_id: 'sess-folder', cwd: process.cwd() }, { fetch: fetchSpy.fetch });
+    expect(result.starts).toEqual([]);
+    fs.unlinkSync(folder);
+    expect(await status()).toEqual([expect.stringContaining('could not read a credential folder, so captured nothing')]);
+    expect(refusedHookChecks(mycoHome, Date.now())).toMatchObject([{ status: 'warn', detail: expect.stringContaining('Restore read access') }]);
+  });
+
   it('stops being reported once a month passes with no new refusal', async () => {
     await runHook('session-start', { session_id: 'sess-old', hook_event_name: 'SessionStart', cwd: process.cwd() }, { helpers: 'run', fetch: fetchSpy.fetch, symbiont: null });
     expect(readRefusedHook('no-harness', mycoHome, Date.now())?.count).toBe(1);

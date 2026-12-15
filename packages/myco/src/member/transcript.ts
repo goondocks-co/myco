@@ -406,7 +406,7 @@ export async function shipTranscriptSegments(
    */
   const persist = (next: TranscriptPointer): boolean => {
     let applied = false;
-    updateSessionState(spool.dir, sessionId, (s) => {
+    updateSessionState(spool, sessionId, (s) => {
       const stored = slotPointer(s, slot);
       // Called on the Deployment's answer for a segment (acknowledged, or resliced to what it holds): a delivery.
       s.lastDeliveryAt = now();
@@ -420,7 +420,7 @@ export async function shipTranscriptSegments(
   /** Replace the pointer outright: the Deployment says the file under this identity is not the file it holds. Only while the stored pointer is still the one that was refused. */
   const replace = (replaced: TranscriptPointer, next: TranscriptPointer): boolean => {
     let applied = false;
-    updateSessionState(spool.dir, sessionId, (s) => {
+    updateSessionState(spool, sessionId, (s) => {
       if (slotPointer(s, slot)?.transcriptId !== replaced.transcriptId) return;
       setSlotPointer(s, slot, next);
       applied = true;
@@ -472,7 +472,7 @@ export async function shipTranscriptSegments(
     const logRefusal = (code: MemberCode, reason: string, permanent: boolean, serverCode?: string): ShipResult['endedBy'] => {
       spool.appendRefused({ eventId: event.envelope.eventId, sessionId, kind: event.envelope.kind, code, serverCode, reason, at: now() });
       if (!permanent) return 'refused';
-      updateSessionState(spool.dir, sessionId, (s) => {
+      updateSessionState(spool, sessionId, (s) => {
         const stored = slotPointer(s, slot);
         if (stored?.transcriptId === refused) setSlotPointer(s, slot, { ...stored, refused: code });
       }, now());
@@ -585,11 +585,11 @@ export async function shipSessionTranscripts(
   }
   if (refusedForNow) {
     spool.markTranscriptBacklog(ctx.sessionId);
-    deferAfterRefusal(spool.dir, ctx.sessionId, 'transcriptRetry', now());
+    deferAfterRefusal(spool, ctx.sessionId, 'transcriptRetry', now());
     return { shipped, endedBy: 'refused' };
   }
   if (lossPending) spool.markTranscriptBacklog(ctx.sessionId);
   else spool.clearTranscriptBacklog(ctx.sessionId);
-  if (state.transcriptRetry !== undefined) clearRefusalRetry(spool.dir, ctx.sessionId, 'transcriptRetry', now());
+  if (state.transcriptRetry !== undefined) clearRefusalRetry(spool, ctx.sessionId, 'transcriptRetry', now());
   return { shipped, endedBy: 'done' };
 }

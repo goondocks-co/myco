@@ -167,7 +167,7 @@ function labelSession(spool: MemberSpool, sessionId: string, state: SessionState
   if (state.agent !== undefined) return state.agent;
   if (state.agentUnknown === true && !retry) return null;
   const agent = agentOfSession(sessionId, state);
-  updateSessionState(spool.dir, sessionId, (next) => {
+  updateSessionState(spool, sessionId, (next) => {
     if (next.agent !== undefined) return;
     if (agent === null) next.agentUnknown = true;
     else { next.agent = agent; delete next.agentUnknown; }

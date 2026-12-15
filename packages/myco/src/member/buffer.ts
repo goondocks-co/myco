@@ -23,7 +23,7 @@ export class EventBuffer {
      * spool) keeps locking the same file, and unlinking it would let a writer already waiting on the old file and one
      * opening the path now hold the lock together; that store retires the lock itself once nothing names the session.
      */
-    private readonly opts: { keepLockCompanion?: boolean } = {},
+    private readonly opts: { keepLockCompanion?: boolean; mycoHome?: string } = {},
   ) {
     this.filePath = path.join(bufferDir, `${sessionId}.jsonl`);
     this.lockPath = path.join(bufferDir, `.${sessionId}.lock`);
@@ -43,7 +43,7 @@ export class EventBuffer {
    * for events that exceed PIPE_BUF.
    */
   append(event: Record<string, unknown>): void {
-    const line = memberMask()(JSON.stringify({
+    const line = memberMask(this.opts.mycoHome)(JSON.stringify({
       ...event,
       timestamp: event.timestamp ?? new Date().toISOString(),
     }));

@@ -8,8 +8,8 @@ type Mask = ReturnType<typeof captureMask>;
 const hookMask = new AsyncLocalStorage<{ home: string; mask: Mask; env: NodeJS.ProcessEnv }>();
 
 /** One snapshot of the hook's pinned home and environment across staged bytes, journal and receipts. */
-export function withCaptureMask<T>(home: string, token: string, env: NodeJS.ProcessEnv, work: () => T): T {
-  return hookMask.run({ home, env, mask: captureMask(home, token, env) }, work);
+export function withCaptureMask<T>(home: string, mask: Mask, env: NodeJS.ProcessEnv, work: () => T): T {
+  return hookMask.run({ home, env, mask }, work);
 }
 
 export function memberMask(home?: string, token?: string): Mask {
@@ -25,8 +25,8 @@ export function maskedValue<T>(value: T, mask: Mask): T {
   return masked === raw ? value : JSON.parse(masked) as T;
 }
 
-export function boundedCapture(text: string, limit: number): string {
-  return text.length <= limit ? text : memberMask()(text).slice(0, limit);
+export function boundedCapture(mycoHome: string | undefined, text: string, limit: number): string {
+  return text.length <= limit ? text : memberMask(mycoHome)(text).slice(0, limit);
 }
 
 /** A transcript is JSON per line. A staged prompt or plan is one text, including multiline keys. */

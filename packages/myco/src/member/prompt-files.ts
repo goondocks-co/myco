@@ -27,7 +27,7 @@ export async function promptSelectionText(input: PromptFileInput, reader?: SelfE
   try {
     const result = spawnSync(command.path, command.args, {
       cwd: input.cwd, windowsHide: true,
-      input: JSON.stringify({ text, cwd: input.cwd, projectRoot: input.projectRoot, roots: input.roots, env: readEnv, references, deadline: Date.now() + wait }),
+      input: JSON.stringify({ text, mycoHome: input.mycoHome, cwd: input.cwd, projectRoot: input.projectRoot, roots: input.roots, env: readEnv, references, deadline: Date.now() + wait }),
       timeout: wait, killSignal: 'SIGKILL', maxBuffer: PROMPT_FILE_CONTEXT_CHARS * UTF8_BYTES_PER_CHAR,
     });
     const addition = new TextDecoder('utf-8', { fatal: true }).decode(result.stdout ?? undefined, { stream: true });

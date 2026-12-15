@@ -52,7 +52,7 @@ function log(run: Pick<HookRun, 'spool' | 'credential' | 'sessionId'>, id: strin
 
 /** The helper publishes only into the ask that made the request, even after a newer prompt replaces it. */
 export function completePromptRecall(spool: HookRun['spool'], sessionId: string, id: string, answer: PromptAnswer | undefined, now: number): void {
-  updateSessionState(spool.dir, sessionId, state => {
+  updateSessionState(spool, sessionId, state => {
     const recall = state.promptRecall;
     const held = recall?.asks[id];
     if (held === undefined || held.stage === 'delivered') return;
@@ -250,9 +250,9 @@ export async function fetchPromptRecalls(opts: {
           if (outcome.class !== 'acked' && outcome.class !== 'route_missing' && !(outcome.class === 'refused' && refusalPermanent(outcome.code))) continue;
         }
         process.stderr.write(`${promptContextLogPrefix(opts.client.serverUrl, opts.spool.projectId)}session ${terminalText(sessionId)} ask ${id} wait_ms=${live.waitedMs ?? 0} cap_ms=${promptContextCapMs(live)} delivery=discarded\n`);
-        updateSessionState(opts.spool.dir, sessionId, state => { if (state.promptRecall?.asks[id]?.stage === 'discarded') delete state.promptRecall.asks[id]; }, opts.now());
+        updateSessionState(opts.spool, sessionId, state => { if (state.promptRecall?.asks[id]?.stage === 'discarded') delete state.promptRecall.asks[id]; }, opts.now());
       } else if (live?.stage === 'delivered' && live.deliveryEventId === undefined) {
-        updateSessionState(opts.spool.dir, sessionId, state => { if (state.promptRecall?.asks[id]?.stage === 'delivered') delete state.promptRecall.asks[id]; }, opts.now());
+        updateSessionState(opts.spool, sessionId, state => { if (state.promptRecall?.asks[id]?.stage === 'delivered') delete state.promptRecall.asks[id]; }, opts.now());
       }
     }
   }

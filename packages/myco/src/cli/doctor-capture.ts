@@ -107,7 +107,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
     try {
       const record = readRefusedHook(kind, home, now, { prune: false, strict: true });
       if (record === null) continue;
-      const words = { 'no-harness': 'hooks without a known agent', 'no-credential': 'hooks without sign-in selection', 'unknown-hook': 'unknown capture commands', 'invalid-input': 'hooks with malformed input' };
+      const words = { 'no-harness': 'hooks without a known agent', 'no-credential': 'hooks without sign-in selection', 'unknown-hook': 'unknown capture commands', 'invalid-input': 'hooks with malformed input', 'unreadable-credentials': 'hooks unable to read a credential folder' };
       refusalAdvice.add(refusedHookAdvice(kind, 'For refused capture commands, run `myco member provision --refresh`.'));
       refusalWords.push(`${record.count} ${words[kind]} since ${observationInstant(record.firstAt)}`);
       lastAt = Math.max(lastAt, record.lastAt);

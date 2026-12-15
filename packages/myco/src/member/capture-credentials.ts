@@ -23,9 +23,9 @@ export function runnerRecordFiles(home: string): string[] {
 }
 
 /** Only the masker sees these values. Neither the shared plugin nor the hook imports the runner. */
-export function captureMask(home: string, active?: string, env = process.env) {
+export function captureCredentials(home: string, env = process.env) {
   const code = env.MYCO_JOIN_CODE?.trim();
-  const values = new Set([active, env.MYCO_MEMBER_TOKEN?.trim(), env.MYCO_RUN_TOKEN?.trim(), code, code?.split('#')[1]]);
+  const values = new Set([env.MYCO_MEMBER_TOKEN?.trim(), env.MYCO_RUN_TOKEN?.trim(), code, code?.split('#')[1]]);
   const dir = join(home, 'member', DEPLOYMENTS_DIRNAME);
   const memberships = entriesAt(dir).filter(name => name.endsWith('.json')).map(name => join(dir, name));
   for (const file of [...memberships, ...runnerRecordFiles(home)]) {
@@ -41,5 +41,12 @@ export function captureMask(home: string, active?: string, env = process.env) {
     }
   }
   const exact = [...values].filter((value): value is string => !!value);
-  return (input: string, transcript = false) => maskCapturedSecrets(input, exact, transcript);
+  return (active?: string) => {
+    const credentials = active && !values.has(active) ? [...exact, active] : exact;
+    return (input: string, transcript = false) => maskCapturedSecrets(input, credentials, transcript);
+  };
+}
+
+export function captureMask(home: string, active?: string, env = process.env) {
+  return captureCredentials(home, env)(active);
 }

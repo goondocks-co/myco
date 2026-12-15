@@ -338,7 +338,7 @@ export class MemberSpool {
    */
   stagerFor(sessionId: string): BlobStager {
     const dir = this.blobsDirFor(sessionId);
-    return (input, mediaType) => {
+    const stageBlob: BlobStager = (input, mediaType) => {
       const bytes = maskedBytes(input, mediaType, memberMask(this.mycoHome));
       const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
       const file = path.join(dir, sha256);
@@ -353,6 +353,7 @@ export class MemberSpool {
       else withFileLockSync(lock, stage);
       return source;
     };
+    return Object.assign(stageBlob, { mycoHome: this.mycoHome });
   }
 
   private spoolFile(sessionId: string): string {
@@ -375,7 +376,7 @@ export class MemberSpool {
   private buffer(sessionId: string): EventBuffer {
     ensurePrivateFile(bufferLockPath(this.dir, sessionId));
     ensurePrivateFile(this.spoolFile(sessionId));
-    return new EventBuffer(this.dir, sessionId, { keepLockCompanion: true });
+    return new EventBuffer(this.dir, sessionId, { keepLockCompanion: true, mycoHome: this.mycoHome });
   }
 
   /** Write-ahead: append one record before anything is sent. */
@@ -395,7 +396,7 @@ export class MemberSpool {
       const state = readSessionStateUnlocked(this.dir, sessionId);
       const lines = reconcile(raw.split('\n').filter((line) => line.trim() !== ''), state);
       state.highWater = 0;
-      writeSessionStateUnlocked(this.dir, sessionId, state, now);
+      writeSessionStateUnlocked(this, sessionId, state, now);
       writePrivateFileAtomic(file, lines.length === 0 ? '' : `${lines.join('\n')}\n`);
       return lines.length;
     });
@@ -569,7 +570,7 @@ export class MemberSpool {
       }
       if (state.startedAt === undefined) state.startedAt = now;
       record?.(state);
-      writeSessionStateUnlocked(this.dir, sessionId, state, now);
+      writeSessionStateUnlocked(this, sessionId, state, now);
       // Write-ahead, with the pointer that names the bytes: a hook killed
       // before its transcript pass still leaves the session in the backlog.
       if (state.transcript !== undefined || Object.keys(state.siblings).length > 0) this.markTranscriptBacklog(sessionId);
@@ -621,13 +622,13 @@ export class MemberSpool {
       if (markWater >= lines.length) {
         state.markWater = 0;
         delete state.markGeneration;
-        writeSessionStateUnlocked(this.dir, sessionId, state, now);
+        writeSessionStateUnlocked(this, sessionId, state, now);
         try { fs.unlinkSync(file); } catch { /* already gone */ }
         return;
       }
       state.markWater = markWater;
       state.markGeneration = through.generation;
-      writeSessionStateUnlocked(this.dir, sessionId, state, now);
+      writeSessionStateUnlocked(this, sessionId, state, now);
     });
   }
 
@@ -956,7 +957,7 @@ export class MemberSpool {
         });
       };
       // A high-water past the held record ends the wait it set; one past a start settles the session's start.
-      const persist = (highWater: number, acked?: boolean, passed?: SpoolRecord) => updateSessionState(this.dir, sessionId, (s) => {
+      const persist = (highWater: number, acked?: boolean, passed?: SpoolRecord) => updateSessionState(this, sessionId, (s) => {
         if (contiguous) s.highWater = highWater;
         s.lastAccountedAt = now();
         if (passed?._legacyMigration === 1) recordMigrationSettledUnlocked(this.dir, sessionId, [passed.eventId]);
@@ -982,7 +983,7 @@ export class MemberSpool {
         return heldTooLong ? 'held-too-long' : 'held';
       };
       /** Keep the record at the high-water, and every record after it, for a later pass: the session's wait starts or lengthens. */
-      const hold = (unclassified: boolean) => deferAfterRefusal(this.dir, sessionId, 'eventRetry', now(), { unclassified });
+      const hold = (unclassified: boolean) => deferAfterRefusal(this, sessionId, 'eventRetry', now(), { unclassified });
       /** Log a refusal of `record` and apply it: true when the pass moves past the record, false when the record is held. */
       const refuse = (record: SpoolRecord, code: MemberCode, reason: string, missing = false, serverCode?: string): boolean => {
         const verdict = verdictOn(record, code, missing);
@@ -994,7 +995,7 @@ export class MemberSpool {
           return false;
         }
         if (missing && code === 'blob_absent') {
-          updateSessionState(this.dir, sessionId, (state) => recordSessionLoss(state, record.eventId, 'payload', now()), now());
+          updateSessionState(this, sessionId, (state) => recordSessionLoss(state, record.eventId, 'payload', now()), now());
           stderr(`${record.kind} ${record.eventId}: confirmed payload loss — counted in member status`);
         }
         const logged = verdict === 'held-too-long' ? `refused for ${UNCLASSIFIED_REFUSAL_HOLD_HOURS} h: ${reason}` : reason;
@@ -1012,7 +1013,7 @@ export class MemberSpool {
         const record = records[i];
         if (record === null) {
           const key = crypto.createHash('sha256').update(rawLines[i] ?? '').digest('hex');
-          updateSessionState(this.dir, sessionId, (state) => recordSessionLoss(state, `damaged:${sessionId}:${key}`, 'record', now()), now());
+          updateSessionState(this, sessionId, (state) => recordSessionLoss(state, `damaged:${sessionId}:${key}`, 'record', now()), now());
           this.appendRefused({ eventId: '', sessionId, kind: '', code: 'refused', reason: 'unparsable spool line', at: now() });
           result.refused += 1;
           i += 1;
@@ -1131,7 +1132,7 @@ export class MemberSpool {
           if (fresh.length > i) return false;
           const state = readSessionStateUnlocked(this.dir, sessionId);
           state.highWater = 0;
-          writeSessionStateUnlocked(this.dir, sessionId, state, now());
+          writeSessionStateUnlocked(this, sessionId, state, now());
           return true;
         }, { tolerate: (line) => line < i });
         if (!deleted) persist(i);

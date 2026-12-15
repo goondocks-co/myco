@@ -74,7 +74,7 @@ export async function main(opts: HookMainOptions = {}) {
       response,
       // Asked for by the session that renders it: the Deployment's record of having served it names this session.
       ask: due ? ask : undefined,
-      notice: HOOK_CONFIG[agent]?.capabilities.sessionStartInjection === true ? sessionNotice(run.spool.dir, sessionId, run.now, 'start') : undefined,
+      notice: HOOK_CONFIG[agent]?.capabilities.sessionStartInjection === true ? sessionNotice(run.spool, sessionId, run.now, 'start') : undefined,
       record: (state) => {
         if (compacted) recordCompaction(state);
         // Delivered once the Deployment's block was; the Project line alone leaves it for a later hook to serve whole.
@@ -95,7 +95,7 @@ export async function main(opts: HookMainOptions = {}) {
         outcome.record?.(state);
         return { events, response: outcome.response, ask: outcome.ask };
       },
-      notice: (text, response) => first ? sessionNotice(run.spool.dir, sessionId, run.now, 'start')(text, response) : response,
+      notice: (text, response) => first ? sessionNotice(run.spool, sessionId, run.now, 'start')(text, response) : response,
     };
   });
 }

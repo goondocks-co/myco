@@ -181,7 +181,7 @@ export async function main(opts: HookMainOptions = {}) {
       return promptContext(run, asking.id, asking.response);
     };
     // An agent that is shown this hook's answer is handed a delivery notice here too: its session may have been open since before the credential ended.
-    const notice = HOOK_CONFIG[agent]?.capabilities.promptSubmitInjection !== false ? sessionNotice(spool.dir, sessionId, run.now, 'prompt') : undefined;
+    const notice = HOOK_CONFIG[agent]?.capabilities.promptSubmitInjection !== false ? sessionNotice(spool, sessionId, run.now, 'prompt') : undefined;
     const optional = (): OptionalHookCapture => ({
       events: featureAdvertised(run.credential, run.mycoHome, 'turn')
         ? [turnEvent(ctx, { phase: 'start', promptId: turnPromptId })]

@@ -1,3 +1,4 @@
+import { PROMPT_FILE_OPENING_CHARS } from '@myco/member/prompt-file-policy.js';
 import { CAPTURE_SAMPLE, captureLeaks } from '../helpers/secret-corpus.ts';
 import { promptKeyHash } from '@goondocks/myco-shared/prompt-identity';
 import { sha256Text } from '@myco/member/text.js';
@@ -387,7 +388,8 @@ it('a tool hook retains the native request key when transcript lines have not ar
 
 it('keeps the masked prompt identity across capture and selection and adds a masked file opening only to the ask', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-selection-'));
-  fs.writeFileSync(path.join(root, 'task.txt'), 'Repair capture ownership ' + rig.token);
+  const opening = 'Repair capture ownership '.padEnd(PROMPT_FILE_OPENING_CHARS - 10);
+  fs.writeFileSync(path.join(root, 'task.txt'), opening + rig.token);
   const sessionId = 'sess-selection';
   registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', root });
   const served = serving('turn,prompt-identity');
@@ -410,7 +412,7 @@ it('keeps the masked prompt identity across capture and selection and adds a mas
   await runHook('stop', common, opts);
   const selected = served.asked[0]!.text;
   expect(captureLeaks(queued + selected)).toEqual([]);
-  expect(selected).toBe(queued + '\n\n[File opening]\nRepair capture ownership ' + '*'.repeat(rig.token.length));
+  expect(selected).toBe(queued + '\n\n[File opening]\n' + opening + '**********');
   const { publishFixture, readFixtureRecords } = await import('../myco-server/helpers/fixtures.js');
   await publishFixture(rig.env);
   const records = await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId);

@@ -70,7 +70,7 @@ export function recordTranscriptUnavailable(spool: MemberSpool, loss: { sessionI
       if ((loss.error as NodeJS.ErrnoException)?.code === 'ENOENT' && pointer.parsedSize <= pointer.nextOffset) return;
       if (!new CaptureLossLedger(spool.dir, () => loss.at).record([{ key: loss.transcriptId, kind: 'transcript', at: loss.at }])) return false;
       pointer.unavailableAt = loss.at;
-      writeSessionStateUnlocked(spool.dir, loss.sessionId, read.state, loss.at);
+      writeSessionStateUnlocked(spool, loss.sessionId, read.state, loss.at);
     }, { wait: false });
   });
   if (!recorded) attemptCaptureLossRecording(spool.dir, () => spool.markTranscriptBacklog(loss.sessionId));

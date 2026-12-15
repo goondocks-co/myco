@@ -1,3 +1,4 @@
+import { captureCredentials } from './capture-credentials.js';
 import { withCaptureMask } from './capture-mask.js';
 import { recoverPluginCapture } from './plugin-capture.js';
 import { rootKeyFor } from './auto-join.js';
@@ -227,6 +228,12 @@ export async function runMemberHook(
         env, fetch: opts.fetch as typeof fetch | undefined, root: resolveMemberProjectRoot(cwd), mycoHome, budget,
       });
     }
+    let maskFor: ReturnType<typeof captureCredentials>;
+    try { maskFor = captureCredentials(mycoHome, env); }
+    catch (error) {
+      recordRefusedHook('unreadable-credentials', { mycoHome, now: now(), hook: hookName });
+      throw error;
+    }
     // A repository with no connection of its own joins the default Deployment apart from this hook, which meanwhile
     // spools into the repository's pending spool, or, once left, captures nothing. Either way it is no missed membership.
     const unconnected: { answer: AutoJoinHold | typeof LEFT_ALONE | null } = { answer: null };
@@ -261,7 +268,7 @@ export async function runMemberHook(
     }
 
     const resolved = credential;
-    await withCaptureMask(mycoHome, resolved.token, env, async () => {
+    await withCaptureMask(mycoHome, maskFor(resolved.token), env, async () => {
       let credential = resolved;
       const pending = hold;
       const spool = pending?.spool ?? new MemberSpool(credential, { mycoHome });

@@ -1,3 +1,4 @@
+import { memberMask } from './capture-mask.js';
 import { holdsSecret } from '@goondocks/myco-shared/secret-shapes';
 import { constants, readFileSync, promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -46,7 +47,7 @@ function fileRoot(file: string, input: PromptFileInput, env: NodeJS.ProcessEnv):
 }
 
 /** One bounded opening read; a root that is physically home or above it, and physical aliases below the admitted root, carry no permission. */
-async function opening(file: string, policy: FileRoot, env: NodeJS.ProcessEnv, active: () => boolean): Promise<string | undefined> {
+async function opening(file: string, policy: FileRoot, env: NodeJS.ProcessEnv, mask: ReturnType<typeof memberMask>, active: () => boolean): Promise<string | undefined> {
   const { root, home } = policy;
   const [physicalRoot, physicalHome] = await Promise.all([fs.realpath(root), fs.realpath(path.resolve(env.HOME ?? env.USERPROFILE ?? os.homedir()))]);
   if (broadRoot(physicalRoot, physicalHome)) return undefined;
@@ -66,7 +67,7 @@ async function opening(file: string, policy: FileRoot, env: NodeJS.ProcessEnv, a
     if (!active()) return undefined;
     const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead), { stream: bytesRead < opened.size });
     if (/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text) || text.startsWith('%PDF-') || holdsSecret(text, 'file')) return undefined;
-    return text.slice(0, PROMPT_FILE_OPENING_CHARS);
+    return mask(text).slice(0, PROMPT_FILE_OPENING_CHARS);
   } finally { await handle.close(); }
 }
 
@@ -83,6 +84,7 @@ export async function readPromptFiles(input: PromptFileRead, publish: (addition:
     const [physicalProject, physicalHome] = await Promise.all([fs.realpath(project), fs.realpath(home)]);
     if (broadRoot(physicalProject, physicalHome)) return;
   } catch { return; }
+  const mask = memberMask(input.mycoHome);
   const active = () => Date.now() < input.deadline;
   let appended = 0;
   const seen = new Set<string>();
@@ -94,7 +96,7 @@ export async function readPromptFiles(input: PromptFileRead, publish: (addition:
     try {
       const root = fileRoot(file, input, env);
       if (root === undefined || !active()) continue;
-      const excerpt = await opening(file, root, env, active);
+      const excerpt = await opening(file, root, env, mask, active);
       if (excerpt?.trim() && active()) {
         const addition = `\n\n[File opening]\n${excerpt}`.slice(0, room - appended);
         publish(addition);
