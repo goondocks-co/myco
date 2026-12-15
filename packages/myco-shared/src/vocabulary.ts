@@ -29,7 +29,7 @@ export const connectRefusal = vocabulary('archived', 'remote_bound', 'auto_creat
 export const maintenanceRefusal = vocabulary('unsupported', 'not_configured', 'already_running', 'not_due');
 export const revokeMemberRefusal = vocabulary(
   'absent', 'already_revoked', 'last_member', 'last_admin', 'active_owner',
-  'not_owner', 'system_member',
+  'not_owner', 'system_member', 'revision_conflict',
 );
 export const identityLinkRefusal = vocabulary('denied', 'identity_taken', 'member_linked', 'member_revoked', 'link_requires_admin');
 export const grantRefusal = vocabulary('revoked', 'expired');

@@ -132,7 +132,7 @@ describe('live authority at administrative writes', () => {
     ['another revocation', (f: Fixture) => revokeMember(f.db, MEMBER, OWNER, Date.now()), 409, 'already_revoked'],
     ['a change to the acting admin’s Projects', (f: Fixture) => commit(f.db, ...membershipChange({
       actorId: OWNER, memberId: ADMIN, projectId: 'proj_1', via: 'add', revision: 0, now: Date.now(),
-    })), 403, 'not_admin'],
+    })), 409, 'revision_conflict'],
     ['admin demotion', demote, 403, 'not_admin'],
   ] as const) {
     it(`member revocation reports the refusal after ${name}`, async () => {
