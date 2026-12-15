@@ -1,3 +1,4 @@
+import { maskedBytes, memberMask } from './capture-mask.js';
 import { settlePromptRecall } from './prompt-context.js';
 /**
  * The member spool: a write-ahead `EventBuffer` per session under
@@ -337,7 +338,8 @@ export class MemberSpool {
    */
   stagerFor(sessionId: string): BlobStager {
     const dir = this.blobsDirFor(sessionId);
-    return (bytes, mediaType) => {
+    return (input, mediaType) => {
+      const bytes = maskedBytes(input, mediaType, memberMask(this.mycoHome));
       const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
       const file = path.join(dir, sha256);
       const source = { path: file, sha256, mediaType, size: bytes.byteLength };
@@ -440,12 +442,13 @@ export class MemberSpool {
       this.reconcileJournal(sessionId, (lines, state) => {
         const live = lines.slice(state.highWater);
         const ids = new Set(parseSpoolLines(live.join('\n')).flatMap((record) => record === null ? [] : [record.eventId]));
+        const mask = memberMask(this.mycoHome);
         const recovered = events.filter((event) => {
           if (ids.has(event.envelope.eventId)) return false;
           ids.add(event.envelope.eventId);
           return true;
-        }).map((event) => JSON.stringify({ ...event.envelope, _memberProtocol: MEMBER_PROTOCOL, _journal: JOURNAL_VERSION,
-          ...(event.blobSource === undefined ? {} : { _blobSource: event.blobSource }), _gitObservation: event.gitObservation }));
+        }).map((event) => mask(JSON.stringify({ ...event.envelope, _memberProtocol: MEMBER_PROTOCOL, _journal: JOURNAL_VERSION,
+          ...(event.blobSource === undefined ? {} : { _blobSource: event.blobSource }), _gitObservation: event.gitObservation })));
         return [...recovered, ...live];
       }, now);
       return true;
@@ -553,7 +556,8 @@ export class MemberSpool {
       // What the file already holds is read under the lock this append holds, so no other append slips between.
       const appending = fresh === undefined || lines.length === 0 ? lines : fresh(existing ?? [], lines);
       if (appending.length > 0) {
-        const toText = (out: readonly unknown[]): string => out.map((line) => JSON.stringify(line) + '\n').join('');
+        const mask = memberMask(this.mycoHome);
+        const toText = (out: readonly unknown[]): string => out.map((line) => mask(JSON.stringify(line)) + '\n').join('');
         if (header !== undefined && existing !== null && generationOf(existing) === null) {
           // The file's first write was cut off before its header was whole: begin a fresh generation, keeping every
           // mark after it that reads whole, so no later mark is hidden behind a header nothing can read.
@@ -843,11 +847,11 @@ export class MemberSpool {
   appendRefused(entry: RefusedEntry): void {
     const file = this.refusedPath();
     ensurePrivateFile(file);
-    const line = JSON.stringify({
+    const line = memberMask(this.mycoHome)(JSON.stringify({
       eventId: entry.eventId, sessionId: entry.sessionId, kind: entry.kind, code: entry.code, reason: entry.reason, at: entry.at,
       ...(entry.serverCode === undefined ? {} : { serverCode: entry.serverCode }),
       ...(entry.held === undefined ? {} : { held: { retryAt: entry.held.retryAt } }),
-    }) + '\n';
+    })) + '\n';
     let size = 0;
     try { size = fs.statSync(file).size; } catch { /* created above */ }
     if (size + Buffer.byteLength(line) > REFUSED_LOG_MAX_BYTES) fs.writeFileSync(file, '', { mode: MEMBER_FILE_MODE });
@@ -874,7 +878,7 @@ export class MemberSpool {
   }
 
   /** Upload verified or repaired bytes; unavailable records receive their own bounded retry disposition. */
-  private async uploadBlob(client: ServerClient, record: SpoolRecord, budget: HookBudget, now: () => number, uploaded: Set<string>): Promise<Outcome | 'missing' | 'unreadable'> {
+  private async uploadBlob(client: ServerClient, record: SpoolRecord, budget: HookBudget, now: () => number, uploaded: Map<string, string>): Promise<Outcome | 'missing' | 'unreadable'> {
     const source = record._blobSource!;
     if (uploaded.has(source.sha256)) return { class: 'acked', body: {} };
     const read = payloadDisposition(source, record._payloadRetry, now(), (bytes) => {
@@ -885,7 +889,7 @@ export class MemberSpool {
     delete record._payloadRetry;
     if (read.status === 'missing') return 'missing';
     const outcome = await client.postBlob(read.bytes, source.sha256, source.mediaType, clippedRequestBudget(budget, now()));
-    if (outcome.class === 'acked') uploaded.add(source.sha256);
+    if (outcome.class === 'acked') uploaded.set(source.sha256, outcome.blobKey ?? source.sha256);
     return outcome;
   }
 
@@ -913,7 +917,7 @@ export class MemberSpool {
       const rawLines = records.includes(null) ? fs.readFileSync(this.spoolFile(sessionId), 'utf8').split('\n').filter((line) => line.trim() !== '') : [];
       let i = readSessionState(this.dir, sessionId).highWater;
       await this.sealGitObservations(sessionId, records, i, budget, opts);
-      const uploaded = new Set<string>();
+      const uploaded = new Map<string, string>();
       const retained: SpoolRecord[] = [];
       let contiguous = true;
       let sawUnauthorized = false;
@@ -1042,6 +1046,8 @@ export class MemberSpool {
           }
         }
         const wire = toWire(record);
+        const key = record._blobSource && uploaded.get(record._blobSource.sha256);
+        if (key && wire.payload.blob !== key) wire.payload = { ...wire.payload, blob: key };
         if (wire.kind === 'session.start' && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, PROJECT_NAME_FEATURE)) {
           const { projectName: _projectName, ...payload } = wire.payload;
           wire.payload = payload;

@@ -25,8 +25,16 @@ const OUTPUT = path.resolve(PKG_ROOT, 'src/symbionts/templates.generated.ts');
 function syncCaptureStore() {
   const file = path.join(TEMPLATES_DIR, '_shared/plugin-helpers.ts.snippet');
   const source = readTextFile(file);
-  const capability = readTextFile(path.join(PKG_ROOT, 'src/member/plugin-capture-store.ts'))
+  const inline = file => readTextFile(path.join(PKG_ROOT, file))
     .replace(/^import .*;\n/gm, '').replace(/^export /gm, '').replace(/\bfs\b/g, 'nodeFs').trim();
+  const capability = [
+    'const captureMask = (() => {',
+    inline('../myco-shared/src/secret-shapes.ts'),
+    inline('src/member/capture-credentials.ts'),
+    'return captureMask;',
+    '})();',
+    inline('src/member/plugin-capture-store.ts'),
+  ].join('\n');
   const startMarker = '// <myco:capture-store>';
   const endMarker = '// </myco:capture-store>';
   const start = source.indexOf(startMarker);

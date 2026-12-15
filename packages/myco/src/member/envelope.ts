@@ -1,3 +1,4 @@
+import { boundedCapture, maskedValue, memberMask } from './capture-mask.js';
 import { promptPlanKey } from '@goondocks/myco-shared/record-identity';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
 import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
@@ -130,7 +131,7 @@ export function homeRelativePath(p: string): string {
 }
 
 const trunc = (value: unknown, max: number): string | undefined =>
-  typeof value === 'string' && value.length > 0 ? value.slice(0, max) : undefined;
+  typeof value === 'string' && value.length > 0 ? boundedCapture(value, max) : undefined;
 
 const sha256Hex = (bytes: Uint8Array): string => crypto.createHash('sha256').update(bytes).digest('hex');
 
@@ -216,22 +217,23 @@ export function toolOutputText(output: unknown): string | undefined {
 
 function toolCallPayload(ctx: EnvelopeContext, input: NormalizedHookInput, opts: { promptId?: string; toolCallId?: string; success: boolean }) {
   const toolName = trunc(input.toolName, BOUNDS.toolName) ?? 'unknown';
-  const spilled = inlineJsonOrBlob(ctx, 'input', input.toolInput);
-  const myco = mycoToolFields(toolName, input.toolInput);
+  const toolInput = maskedValue(input.toolInput, memberMask());
+  const spilled = inlineJsonOrBlob(ctx, 'input', toolInput);
+  const myco = mycoToolFields(toolName, toolInput);
   const mycoResult = opts.success
-    ? extractMycoActivity(toolName, input.toolInput, { output: input.toolOutput })?.result : undefined;
-  const output = toolOutputText(input.toolOutput)?.slice(0, TOOL_OUTPUT_CAPTURE_CHARS);
+    ? extractMycoActivity(toolName, toolInput, { output: input.toolOutput })?.result : undefined;
+  const output = toolOutputText(input.toolOutput);
   return {
     payload: {
       toolCallId: opts.toolCallId ?? mintId(),
       promptId: opts.promptId,
       toolName,
       ...spilled.fields,
-      output,
+      output: output === undefined ? undefined : boundedCapture(output, TOOL_OUTPUT_CAPTURE_CHARS),
       success: opts.success,
       ...myco,
       mycoResult,
-      filesAffected: filesNamedByToolInput(input.toolInput),
+      filesAffected: filesNamedByToolInput(toolInput),
     },
     blobSource: spilled.blobSource,
   };
@@ -298,7 +300,7 @@ export function toolFailureEvent(ctx: EnvelopeContext, input: NormalizedHookInpu
   const { payload, blobSource } = toolCallPayload(ctx, input, { ...opts, success: false });
   const error = input.toolError ?? input.raw.error;
   const errorMessage = typeof error === 'string' ? error : error === undefined ? 'tool failed' : JSON.stringify(error);
-  return envelope(ctx, 'tool.failure', { ...payload, errorMessage: errorMessage.slice(0, BOUNDS.errorMessage) || 'tool failed', resultReason: 'reported' }, blobSource);
+  return envelope(ctx, 'tool.failure', { ...payload, errorMessage: boundedCapture(errorMessage, BOUNDS.errorMessage) || 'tool failed', resultReason: 'reported' }, blobSource);
 }
 
 /** A completion hook may carry either a successful call or its declared error. */
@@ -394,7 +396,7 @@ function dataOf(input: NormalizedHookInput): Record<string, unknown> {
 export function notificationEvent(ctx: EnvelopeContext, input: NormalizedHookInput): OutboundEvent {
   const message = firstString(input.raw, ['message', 'notification', 'title', 'text']) ?? JSON.stringify(dataOf(input));
   return envelope(ctx, 'notification', {
-    message: message.slice(0, BOUNDS.message),
+    message: boundedCapture(message, BOUNDS.message),
     level: trunc(firstString(input.raw, ['level', 'severity', 'notification_type']), BOUNDS.level),
     data: boundedJson(dataOf(input)),
   });
@@ -403,7 +405,7 @@ export function notificationEvent(ctx: EnvelopeContext, input: NormalizedHookInp
 export function errorEvent(ctx: EnvelopeContext, input: NormalizedHookInput): OutboundEvent {
   const message = firstString(input.raw, ['message', 'error', 'title']) ?? JSON.stringify(dataOf(input));
   return envelope(ctx, 'error', {
-    message: message.slice(0, BOUNDS.message),
+    message: boundedCapture(message, BOUNDS.message),
     level: trunc(firstString(input.raw, ['level', 'severity', 'code']), BOUNDS.level),
     data: boundedJson(dataOf(input)),
   });
@@ -420,7 +422,7 @@ export function planEvent(ctx: EnvelopeContext, facts: {
     ...spilled.fields,
     status: facts.status,
     originPath: facts.originPath === undefined ? undefined : trunc(homeRelativePath(facts.originPath), BOUNDS.originPath),
-    tags: facts.tags?.slice(0, MAX_PLAN_TAGS).map((t) => t.slice(0, BOUNDS.tagItem)),
+    tags: facts.tags?.slice(0, MAX_PLAN_TAGS).map((t) => boundedCapture(t, BOUNDS.tagItem)),
   }, spilled.blobSource);
 }
 

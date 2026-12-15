@@ -214,23 +214,27 @@ describe('a harness diagnostic, never mislabelled', () => {
   });
 });
 
-it('agrees across plain and nested JSON after collapsing mask runs, retaining bytes and structure', () => {
+it('agrees across plain and nested JSON exactly, retaining bytes and structure', () => {
   const block = PRIVATE_BLOCK.slice(0, -6);
   const values = [...CAPTURE_KEYS, CAPTURE_EXACT, PRIVATE_BLOCK, block];
   const input = ['output', ...values.slice(0, -1), CAPTURE_EXACT + GITHUB_PAT, ...CAPTURE_VALUES.map(([before, value, after]) => before + value + (after ?? '')), block].join('\n');
   const mask = (text: string) => maskCapturedSecrets(text, [CAPTURE_EXACT]);
   const plain = mask(input);
-  const line = JSON.stringify({ output: input, next: [true, 3, null, 'keep'] }).replace('proj', 'pr\\u006fj');
+  const line = JSON.stringify({ output: input, next: [true, 3, null, 'keep'] }).replace('é', '\\u00e9');
   const masked = mask(line);
   const decoded = JSON.parse(masked);
   expect(decoded).toEqual({ output: expect.any(String), next: [true, 3, null, 'keep'] });
-  expect(decoded.output.replace(/\*+/g, '*')).toBe(plain.replace(/\*+/g, '*'));
+  expect(decoded.output).toBe(plain);
+  expect(masked).toContain('\\u00e9');
+  const escaped = JSON.stringify(OPENAI_KEY).replace('proj', 'pr\\u006fj');
+  expect(mask(escaped)).toBe(JSON.stringify('*'.repeat(5) + 'o' + '*'.repeat(OPENAI_KEY.length - 6)).replace('o', '\\u006f'));
+  expect(plain).toContain('***é*🙂*"*\\****');
   for (const secret of [...values, ...CAPTURE_VALUES.map(([, value]) => value)]) expect(plain).not.toContain(secret);
   const opaque = '{"a":"b"}';
   expect(maskCapturedSecrets(JSON.stringify({ opaque }), ['a":"b'])).toBe(JSON.stringify({ opaque }));
   const nested = JSON.stringify({ line, settings: SETTINGS_LINE, quoted: JSON.stringify('line1\n' + OPENAI_KEY), cut: JSON.stringify({ block, keep: 'ok' }) });
   const inner = JSON.parse(mask(nested));
-  expect(JSON.parse(inner.line).output.replace(/\*+/g, '*')).toBe(plain.replace(/\*+/g, '*'));
+  expect(JSON.parse(inner.line).output).toBe(plain);
   expect(JSON.parse(inner.settings)).toEqual({ OPENAI_API_KEY: '*'.repeat(SETTINGS_VALUE.length) });
   expect(JSON.parse(inner.quoted)).toBe('line1\n' + '*'.repeat(OPENAI_KEY.length));
   expect(JSON.parse(inner.cut)).toEqual({ block: block.replace(/[^\n]/g, '*'), keep: 'ok' });

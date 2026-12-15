@@ -1,3 +1,6 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+import { maskedBytes, memberMask, type CaptureFormat } from './capture-mask.js';
+import { blobKeyOf } from './envelope.js';
 import { memberServerDialUrl } from '@myco/member/server-url.js';
 /**
  * `ServerClient(record, fetch)`: one authenticated request primitive under
@@ -55,7 +58,7 @@ export type RawAnswer =
 export type TimeoutPhase = 'headers' | 'body';
 
 export type Outcome =
-  | { class: 'acked'; duplicate?: boolean; transcript?: { size: number; segmentCount: number }; body: Record<string, unknown> }
+  | { class: 'acked'; duplicate?: boolean; blobKey?: string; transcript?: { size: number; segmentCount: number }; body: Record<string, unknown> }
   | { class: 'reslice'; code: MemberCode; heldSize: number }
   | { class: 'parked'; code: typeof PARKED_CODE; reason: string }
   | { class: 'refused'; code: MemberCode; serverCode?: string; reason: string }
@@ -77,6 +80,7 @@ export type LinkOutcome =
   | { class: 'refused'; code: MemberCode; reason: string }
   | Extract<Outcome, { class: 'retry' | 'route_missing' | 'unauthorized' | 'protocol' }>;
 
+export const RUNNER_ROTATE_PATH = '/runners/rotate';
 const EVENTS_PATH = '/events';
 const LINK_GITHUB_PATH = '/members/link-github';
 const BLOBS_PATH = '/blobs';
@@ -172,11 +176,17 @@ export async function withinRequestDeadline<T>(budget: RequestBudget, work: (dea
   finally { clearTimeout(timer); }
 }
 
+interface RequestOptions {
+  headers?: Record<string, string>;
+  budget: RequestBudget;
+  scope?: 'project' | 'deployment';
+}
+
 export class ServerClient {
   private readonly base: string;
   private readonly protocol: number;
 
-  constructor(private readonly record: DeploymentRecord & { projectId?: string }, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly opts: { protocol?: number; credentialSource?: MemberTokenSource } = {}) {
+  constructor(private readonly record: DeploymentRecord & { projectId?: string }, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly opts: { protocol?: number; credentialSource?: MemberTokenSource; mycoHome?: string } = {}) {
     this.record = { ...record };
     this.base = record.serverUrl.replace(/\/+$/, '');
     this.protocol = opts.protocol ?? MEMBER_PROTOCOL;
@@ -206,8 +216,21 @@ export class ServerClient {
     return memberHeaders({ token: this.record.token, projectId }, this.protocol);
   }
 
+  /** Only a rotation's single, typed successor is itself a credential exchange. */
+  async request(method: string, path: string, init: RequestOptions & { body?: string }): Promise<RawAnswer> {
+    const { body } = init;
+    if (body === undefined) return this.send(method, path, init);
+    if (path === RUNNER_ROTATE_PATH && init.scope === 'deployment' && method === 'POST') {
+      const candidate: unknown = JSON.parse(body)?.candidate;
+      if (typeof candidate === 'string' && MYCO_TOKENS.runner.pattern.test(candidate) && body === JSON.stringify({ candidate })) {
+        return this.send(method, path, init);
+      }
+    }
+    return this.send(method, path, { ...init, body: memberMask(this.opts.mycoHome, this.record.token)(body) });
+  }
+
   /** Authenticated fetch bounded across upload, response headers and response body by the request deadline. A `deployment` request names no Project. */
-  async request(method: string, path: string, init: { body?: BodyInit; headers?: Record<string, string>; budget: RequestBudget; scope?: 'project' | 'deployment' }): Promise<RawAnswer> {
+  private async send(method: string, path: string, init: RequestOptions & { body?: BodyInit }): Promise<RawAnswer> {
     const started = Date.now();
     const headers = { ...this.headersFor(init.scope ?? 'project'), ...init.headers, [MEMBER_SENT_AT_HEADER]: String(started) };
     const progress: { phase: TimeoutPhase; head?: Response } = { phase: 'headers' };
@@ -262,8 +285,15 @@ export class ServerClient {
     return classifyLinkAnswer(raw);
   }
 
-  async postBlob(bytes: Uint8Array, sha256: string, mediaType: string, budget: RequestBudget): Promise<Outcome> {
-    const raw = await this.request('POST', `${BLOBS_PATH}/${sha256}`, {
+  async postBlob(bytes: Uint8Array, sha256: string, mediaType: string, budget: RequestBudget, format: CaptureFormat = 'field'): Promise<Outcome> {
+    const masked = maskedBytes(bytes, mediaType, memberMask(this.opts.mycoHome, this.record.token), format);
+    const key = masked === bytes ? sha256 : blobKeyOf(masked);
+    const result = await this.sendBlob(masked, key, mediaType, budget);
+    return result.class === 'acked' && key !== sha256 ? { ...result, blobKey: key } : result;
+  }
+
+  private async sendBlob(bytes: Uint8Array, sha256: string, mediaType: string, budget: RequestBudget): Promise<Outcome> {
+    const raw = await this.send('POST', `${BLOBS_PATH}/${sha256}`, {
       body: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
       headers: { 'content-type': mediaType, 'content-length': String(bytes.byteLength) },
       budget,

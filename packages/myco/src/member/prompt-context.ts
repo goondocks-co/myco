@@ -93,7 +93,7 @@ export async function promptContext(run: HookRun, id: string, response: HookResp
     if (held !== undefined) {
       const client = new ServerClient(run.credential, watchingFeatures(run.fetch ?? globalThis.fetch, {
         serverUrl: run.credential.serverUrl, spoolDir: run.spool.dir, mycoHome: run.mycoHome, now: run.now,
-      }), { credentialSource: 'env' });
+      }), { mycoHome: run.mycoHome, credentialSource: 'env' });
       const answer = await requestPromptContext({ ...run, client, capMs }, held.request);
       completePromptRecall(run.spool, run.sessionId, id, answer, run.now());
     }

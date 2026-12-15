@@ -1,3 +1,4 @@
+import { maskedBytes, memberMask } from './capture-mask.js';
 import { recordTranscriptUnavailable } from './capture-health.js';
 import { assertMemberTranscriptDestination } from './transcript-routing.js';
 /**
@@ -28,7 +29,7 @@ import type { TranscriptTurn } from '../symbionts/adapter.js';
 import { canStartRequest, clippedRequestBudget, type HookBudget } from './budget.js';
 import { refusalPermanent, TRANSCRIPT_HEAD_HASH_BYTES, TRANSCRIPT_SLICE_BYTES, type MemberCode } from './constants.js';
 import {
-  attachmentEvent, deriveId, planEvent, planKeyForTag, promptEvent, transcriptSegmentEvent, TEXT_MEDIA_TYPE,
+  attachmentEvent, blobKeyOf, deriveId, planEvent, planKeyForTag, promptEvent, transcriptSegmentEvent, TEXT_MEDIA_TYPE,
   type EnvelopeContext, type OutboundEvent, type TranscriptRole,
 } from './envelope.js';
 import { clearRefusalRetry, deferAfterRefusal, readSessionState, updateSessionState, type SessionState, type TranscriptPointer } from './session-state.js';
@@ -296,9 +297,40 @@ const readSlice = (file: string, offset: number, length: number): Buffer => {
   }
 };
 
+const LF = 0x0a;
+
+/** A complete last JSON record needs no delimiter. A partial record waits for the harness to finish writing. */
+function completeTail(bytes: Buffer): boolean {
+  const text = bytes.toString('utf8');
+  if (!/^\s*[\[{"]/.test(text)) return true;
+  try { JSON.parse(text); return true; }
+  catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
+
+/** Round a mid-write mark forward to its record end. Only an overlong line can cross a slice boundary. */
+function transcriptSlice(file: string, offset: number, size: number, mark?: TurnEndAt): Buffer {
+  const limit = Math.min(TRANSCRIPT_SLICE_BYTES, size - offset);
+  const target = mark === undefined ? limit : Math.min(limit, mark.atSize - offset);
+  let bytes = readSlice(file, offset, target);
+  if (bytes.at(-1) === LF) return bytes;
+  if (target < limit && bytes.length === target) {
+    const more = readSlice(file, offset + target, limit - target);
+    const next = more.indexOf(LF);
+    if (next >= 0) return Buffer.concat([bytes, more.subarray(0, next + 1)]);
+    bytes = Buffer.concat([bytes, more]);
+  }
+  const end = bytes.lastIndexOf(LF) + 1;
+  if (offset + bytes.length === size && completeTail(bytes.subarray(end))) return bytes;
+  if (end === 0 && bytes.length === TRANSCRIPT_SLICE_BYTES && offset + bytes.length < size) return bytes;
+  return bytes.subarray(0, end);
+}
+
 /**
  * A turn's end the Deployment learns of from the transcript lane: the turn ended at `at` (the member's clock) when the
- * transcript `transcriptId` held `atSize` bytes. A segment ends at `atSize`, carries the turn-end header and is stamped
+ * transcript `transcriptId` held `atSize` bytes. A segment ends at the record containing `atSize`, carries the turn-end header and is stamped
  * `at`, so the Deployment closes each turn when it ended, not when the segment shipped.
  */
 export interface TurnEndAt {
@@ -335,7 +367,7 @@ export async function shipTranscriptSegments(
     /** Turn ends the Deployment has not been told of; each rides the segment that ends where it does. */
     turnEnds?: readonly TurnEndAt[];
     /**
-     * Send no byte past the last of `turnEnds` this transcript holds: the Deployment is told of turn ends by the
+     * Send no record past the last marked record: the Deployment is told of turn ends by the
      * transcript alone, and bytes shipped past a turn's end before its mark is written would carry no header, so the
      * turn would never be told it ended. Without such a mark, nothing is sent.
      */
@@ -407,29 +439,23 @@ export async function shipTranscriptSegments(
     if (!canStartRequest(budget, now())) return { shipped, endedBy: 'budget' };
 
     const offset = pointer.nextOffset;
-    // The turn ends this transcript holds ahead of the pointer: a segment never runs past the next one.
+    // A segment includes at most the record containing the first outstanding mark.
     const transcriptId = pointer.transcriptId;
     const ahead = (opts.turnEnds ?? []).filter((mark) => mark.transcriptId === transcriptId && mark.atSize > offset).sort((a, b) => a.atSize - b.atSize);
-    let length = Math.min(TRANSCRIPT_SLICE_BYTES, size - offset);
-    if (opts.holdTail === true) {
-      const last = ahead.at(-1);
-      if (last === undefined) return { shipped, endedBy: 'held' };
-      length = Math.min(length, last.atSize - offset);
-    }
-    if (ahead[0] !== undefined) length = Math.min(length, ahead[0].atSize - offset);
-    let bytes: Uint8Array;
-    try { bytes = readSlice(pointer.path, offset, length); }
+    if (opts.holdTail && !ahead.length) return { shipped, endedBy: 'held' };
+    let slice: Buffer;
+    try { slice = transcriptSlice(pointer.path, offset, size, ahead[0]); }
     catch (error) {
       recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now(), error });
       throw error;
     }
-    if (bytes.byteLength === 0) return { shipped, endedBy: 'done' };
-    const source = { path: pointer.path, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), mediaType: TEXT_MEDIA_TYPE, size: bytes.byteLength };
+    if (slice.byteLength === 0) return { shipped, endedBy: 'held' };
+    const bytes = maskedBytes(slice, TEXT_MEDIA_TYPE, memberMask(spool.mycoHome), 'transcript');
+    const source = { path: pointer.path, sha256: blobKeyOf(bytes), mediaType: TEXT_MEDIA_TYPE, size: bytes.byteLength };
 
     // The turn end this segment ends at, if any: the segment is stamped with the turn's own end.
-    const turnEnd = ahead.find((mark) => mark.atSize === offset + bytes.byteLength);
+    const turnEnd = ahead.find((mark) => mark.atSize <= offset + bytes.byteLength);
     const segmentCtx = turnEnd === undefined ? ctx : { ...ctx, now: () => turnEnd.at };
-    // Built before the upload so both refusal paths can name the segment they lost.
     const event = transcriptSegmentEvent(segmentCtx, {
       transcriptId: pointer.transcriptId, baseOffset: offset, blobSource: source, originPath: pointer.path,
       headHash: opts.headHash ?? pointer.headHash, role: slot.role === 'subagent' ? 'subagent' : 'primary',
@@ -448,7 +474,7 @@ export async function shipTranscriptSegments(
       return 'rejected';
     };
 
-    const blob = await client.postBlob(bytes, source.sha256, source.mediaType, clippedRequestBudget(budget, now()));
+    const blob = await client.postBlob(bytes, source.sha256, source.mediaType, clippedRequestBudget(budget, now()), 'transcript');
     if (blob.class !== 'acked') {
       // One policy for what an outcome does: the spool's `endPass` owns the
       // latch and the diagnostics, here as much as on the event path — and,
@@ -460,6 +486,7 @@ export async function shipTranscriptSegments(
       if (blob.class !== 'reslice') spool.endPass(blob, now());
       return { shipped, endedBy: blob.class === 'reslice' ? 'refused' : blob.class };
     }
+    if (blob.blobKey) event.envelope.payload.blob = blob.blobKey;
     const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()), { turnEnd: turnEnd !== undefined });
     switch (outcome.class) {
       case 'acked':

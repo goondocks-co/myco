@@ -347,12 +347,12 @@ export async function drainEntryBacklogWith(
   for (const reason of migration?.sidecarHolds ?? []) process.stderr.write(`[myco] member: legacy optional state for ${current.projectId} held locally: ${reason}\n`);
   for (const file of migration?.ignoredSidecars ?? []) process.stderr.write(`[myco] member: legacy temporary artifact for ${current.projectId} ignored: ${file}\n`);
   const spool = new MemberSpool(current, { mycoHome: opts.mycoHome });
-  const report = await drainBacklog(spool, new ServerClient(current, fetchImpl, { credentialSource: opts.credentialSource }), budget, {
+  const report = await drainBacklog(spool, new ServerClient(current, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }), budget, {
     force: opts.force ?? true, now, machineId: opts.machineId ?? getMachineId(), rescan: opts.rescan ?? true, newestFirst: opts.newestFirst, inlineGit: opts.inlineGit,
     // A 401 on a live send: another process may have rotated this root's token, so the registry is re-read and the
     // record retried once.
     onUnauthorized: registryCredential ? async () => rotatedCredential(current.root, current, opts.mycoHome) : undefined,
-    clientFor: (record) => new ServerClient(record, fetchImpl, { credentialSource: opts.credentialSource }),
+    clientFor: (record) => new ServerClient(record, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }),
   });
   // A refused token is asked once whether it still rotates, so a refusal that is final is recorded and said.
   if (registryCredential && report.endedBy === 'unauthorized' && canStartRequest(budget, now())) {

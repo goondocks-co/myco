@@ -1,3 +1,4 @@
+import { maskedValue, memberMask } from './capture-mask.js';
 import type { PromptRecall } from './prompt-context.js';
 import { isMemberOwnedTranscriptPath } from './transcript-routing.js';
 /**
@@ -6,7 +7,7 @@ import { isMemberOwnedTranscriptPath } from './transcript-routing.js';
  * the derived-id bookkeeping the Stop/SessionEnd transcript work needs. Read
  * and modified under the session's buffer lock — hooks run concurrently.
  */
-import { removeSessionContext, type ContextAsk } from './context-cache.js';
+import { PROMPT_ASK_MAX_CHARS, removeSessionContext, type ContextAsk, type ContextAskRequest } from './context-cache.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
@@ -352,6 +353,16 @@ export function writeSessionStateUnlocked(spoolDir: string, sessionId: string, s
   if (prior !== undefined && state.transcript !== undefined && prior.path !== state.transcript.path &&
       isMemberOwnedTranscriptPath(prior.path)) {
     state.continuations = { ...(previous.ok ? previous.state.continuations : {}), ...state.continuations, [prior.path]: prior };
+  }
+  if (state.promptRecall || state.contextAsks) {
+    const mask = memberMask();
+    const prepare = <T extends ContextAskRequest>(ask: T): T => {
+      const safe = maskedValue(ask, mask);
+      if (safe.kind === 'prompt') safe.text = safe.text.slice(0, PROMPT_ASK_MAX_CHARS);
+      return safe;
+    };
+    for (const held of Object.values(state.promptRecall?.asks ?? {})) held.request = prepare(held.request);
+    if (state.contextAsks) state.contextAsks = state.contextAsks.map(prepare);
   }
   trimTracked(state);
   state.updatedAt = now;

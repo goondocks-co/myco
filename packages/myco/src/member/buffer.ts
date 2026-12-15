@@ -1,3 +1,4 @@
+import { memberMask } from './capture-mask.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
@@ -42,10 +43,10 @@ export class EventBuffer {
    * for events that exceed PIPE_BUF.
    */
   append(event: Record<string, unknown>): void {
-    const line = JSON.stringify({
+    const line = memberMask()(JSON.stringify({
       ...event,
       timestamp: event.timestamp ?? new Date().toISOString(),
-    });
+    }));
 
     withFileLockSync(this.lockPath, () => {
       fs.appendFileSync(this.filePath, line + '\n');

@@ -1,3 +1,4 @@
+import { CAPTURE_SAMPLE, captureLeaks } from '../helpers/secret-corpus.ts';
 import fs from 'node:fs';
 import { declaredScheme } from '@myco-server-worker/ingest/prompt-scheme.js';
 import os from 'node:os';
@@ -450,13 +451,14 @@ it('retains plugin turns durably while a writer identity cannot be verified and 
   const subject = load();
   const ctx = { session: { sessionId: 'resumed' }, workspaceInfo: { rootPath: '/repo' } };
   await subject.MycoClinePlugin.hooks.beforeModel({ messages: [{ id: 'held', role: 'user', content: 'held prompt' }] }, ctx);
-  await subject.MycoClinePlugin.hooks.afterModel({ content: 'held reply' }, ctx);
+  await subject.MycoClinePlugin.hooks.afterModel({ content: 'held reply\n' + CAPTURE_SAMPLE }, ctx);
   expect(fs.existsSync(r.transcript)).toBe(false);
   expect(fs.readdirSync(`${r.claim}.pending`).length).toBeGreaterThan(0);
   fs.writeFileSync(r.claim, 'legacy-instance 1', { mode: 0o600 });
   const dead = spawnSync(process.execPath, ['--no-env-file', '-e', '0'], { env: process.env }).pid;
   const pending = path.join(`${r.claim}.pending`, `${dead}-exited.jsonl`);
   const sources = fs.readdirSync(`${r.claim}.pending`).sort().map(name => path.join(`${r.claim}.pending`, name));
+  expect(captureLeaks(sources.map(file => fs.readFileSync(file, 'utf8')).join(''))).toEqual([]);
   fs.writeFileSync(pending, sources.map(file => fs.readFileSync(file, 'utf8')).join(''));
   for (const file of sources) fs.unlinkSync(file);
   let appended = false;
@@ -473,7 +475,8 @@ it('retains plugin turns durably while a writer identity cannot be verified and 
   }, () => 0, 'cline');
   for (let i = 0; i < 2; i++) await replacement.MycoClinePlugin.hooks.afterTool({ name: 'read' }, ctx);
   const rows = fs.readFileSync(r.transcript, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  expect(rows.filter(row => row.type === 'prompt' || row.type === 'response').map(row => row.text)).toEqual(['held prompt', 'held reply', 'late prompt']);
+  expect(captureLeaks(JSON.stringify(rows))).toEqual([]);
+  expect(rows.filter(row => row.type === 'prompt' || row.type === 'response').map(row => row.text)).toEqual(['held prompt', expect.stringContaining('held reply'), 'late prompt']);
   expect((await parse(fs.readFileSync(r.transcript, 'utf8'), 'cline')).prompts).toEqual([{ text: 'held prompt' }, { text: 'late prompt' }]);
 });
 

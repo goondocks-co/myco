@@ -1,3 +1,4 @@
+import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
 /**
  * The member registry, in two parts.
  *
@@ -35,7 +36,6 @@ import { assertMemberPathContained, pathIsAbsent, ensureMemberDir, ensurePrivate
 export const REGISTRY_VERSION = 2;
 export const BINDING_FORMAT_VERSION = 3;
 const PROJECTS_DIRNAME = 'projects';
-const DEPLOYMENTS_DIRNAME = 'deployments';
 const REGISTRY_LOCK = '.lock';
 const KEY_HEX_CHARS = 16;
 const MIGRATION_STUB_VERSION = 0;
