@@ -290,6 +290,15 @@ export function admittedFor(decision: Authorized, declaration: AuthorizationDecl
   return !!declaration && admissions.get(decision)?.declaration === declaration;
 }
 
+/** Only a dashboard decision issued for one Project may supply a viewer to its child readers. */
+export function dashboardProject(decision: Authorized) {
+  const { subject, scope } = decision;
+  if (!admissions.get(decision)?.bind || scope.kind !== 'one' || subject.kind !== 'member'
+    || !subject.memberId || subject.transport !== 'http' || subject.tokenId)
+    throw new Error('Expected a dashboard Project admission');
+  return { scope, memberId: subject.memberId };
+}
+
 /** Only the serving store that answered this operation can carry its writes. */
 export function authorizedMemberStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
   const bind = admissions.get(decision)?.bind;

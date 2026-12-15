@@ -2,7 +2,7 @@ import { isRefusal, type Decoded, type ObjectSchema, type Refusal } from '@goond
 import type { OwnerContext } from '../context.js';
 import type { ServerEnv } from '../core/adapters.js';
 
-function refusalResponse<Code extends string>(statuses: Record<Code, number>, refusal: Refusal<Code>) {
+export function refusalResponse<Code extends string>(statuses: Record<Code, number>, refusal: Refusal<Code>) {
   const status = statuses[refusal.code];
   return Response.json({ error: status === 400 ? 'bad_request' : refusal.code, reasonCode: refusal.code, reason: refusal.message }, { status });
 }

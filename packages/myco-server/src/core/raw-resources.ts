@@ -4,7 +4,7 @@ import type { ServerEnv } from './adapters.js';
 import { getBlob, type BlobRow } from '../read/blobs.js';
 import { clampLimit, inListChunks, type ProjectKey } from '../read/scope.js';
 import { listTranscripts, pageSegmentsAcross, transcriptCursor, type TranscriptRow, type SegmentRow } from '../read/transcript.js';
-import { authorize, memberSubject } from '../auth/authorization.js';
+import { authorize, dashboardProject, memberSubject, projectKey, type Authorized } from '../auth/authorization.js';
 import { eventContent } from './event-content.js';
 import { bundleContentEnv } from './archive-bundle.js';
 
@@ -27,6 +27,17 @@ export class RawResourceReader {
     private readonly subject: RawSubject,
   ) {
     this.contentEnv = bundleContentEnv(env);
+  }
+
+  private static forOperation(env: Pick<ServerEnv, 'db' | 'blobs'>, decision: Authorized) {
+    const { scope, memberId } = dashboardProject(decision);
+    const reader = new RawResourceReader(env, projectKey(scope), { kind: 'member', memberId });
+    reader.identity = Promise.resolve(decision.subject);
+    return reader;
+  }
+
+  static sessionCounts(env: Pick<ServerEnv, 'db' | 'blobs'>, decision: Authorized, sessionId: string) {
+    return this.forOperation(env, decision).setAsideCounts(sessionId);
   }
 
   async allows(resource: RawResource, action: RawAction): Promise<boolean> {

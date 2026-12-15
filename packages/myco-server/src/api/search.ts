@@ -1,12 +1,14 @@
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { projectRead } from '../auth/operation-handler.js';
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
 import { isRefusal } from '@goondocks/myco-shared/contract';
 import { searchContract } from '@goondocks/myco-shared/search-contract';
-import { ownerOperation } from './operation.js';
+import { ownerOperation, refusalResponse } from './operation.js';
 import { type SearchOptions, SEARCH_REFUSAL_STATUS } from '@goondocks/myco-shared/search-types';
-import { searchAcross, searchDeployment } from '../core/search.js';
+import { searchAcross } from '../core/search.js';
 import { searchRequest, type SearchRequest } from '../core/search-query.js';
-import { badRequest, notFound, projectSetParam, resolveProjectScope, resolveProjectSet } from './scope.js';
+import { badRequest, notFound, projectSetParam, resolveProjectSet } from './scope.js';
 
 /** The search options a query string names, shared by a Project's search and the search across Projects. */
 function searchOptions(searchParams: URLSearchParams): SearchOptions | Response {
@@ -25,13 +27,6 @@ function admit<Scope>(scope: Scope, options: SearchOptions, reach: 'project' | '
   return isRefusal(request) ? request : { scope, request };
 }
 
-async function projectSearchInput(env: ServerEnv, ctx: OwnerContext) {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const options = searchOptions(ctx.url.searchParams);
-  return options instanceof Response ? options : admit(scope, options, 'project');
-}
-
 async function acrossSearchInput(env: ServerEnv, ctx: OwnerContext) {
   const named = projectSetParam(ctx.url);
   if (named instanceof Response) return named;
@@ -46,5 +41,11 @@ function memberSearch<Scope, Result>(search: (env: ServerEnv, scope: Scope, requ
     search(env, input.scope, input.request, `member:${ctx.member.id}`, ctx.now);
 }
 
-export const projectSearchOperation = ownerOperation(searchContract.answer, SEARCH_REFUSAL_STATUS)(projectSearchInput, memberSearch(searchDeployment));
+export const projectSearchOperation = projectRead(dashboardPolicies.processed, ({ searchParams }) => {
+  const options = searchOptions(searchParams);
+  if (options instanceof Response) return options;
+  const request = searchRequest(options, 'project');
+  return isRefusal(request) ? refusalResponse(SEARCH_REFUSAL_STATUS, request) : request;
+}, ({ search }) => search,
+  result => isRefusal(result) ? refusalResponse(SEARCH_REFUSAL_STATUS, result) : Response.json(result), searchContract.answer);
 export const acrossSearchOperation = ownerOperation(searchContract.across, SEARCH_REFUSAL_STATUS)(acrossSearchInput, memberSearch(searchAcross));

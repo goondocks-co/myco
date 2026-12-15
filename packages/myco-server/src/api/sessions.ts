@@ -1,4 +1,5 @@
-import { resolveProjectSet } from './scope.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { projectRead, type ProjectQuery, type ReadBindings } from '../auth/operation-handler.js';
 import { learningAgedOutAt } from '../db/learning/state.js';
 import {
   hook_placement_listUnplacedHookRecords as listUnplacedHookRecords,
@@ -23,7 +24,7 @@ import {
   children_listContextInjections as listContextInjections,
 } from '../read/catalog/children.js';
 import { untitledReason } from '../db/sessions/title-work.js';
-import { FAMILY_REFUSALS, sessionFamily } from '../read/family.js';
+import { FAMILY_REFUSALS } from '../read/family.js';
 import {
   turns_parseOrigins as parseOrigins,
   turns_sessionTurnContexts as sessionTurnContexts,
@@ -88,7 +89,7 @@ function sessionIdParam(raw: string): string | null {
 }
 
 /** The caller's paging arguments, or a refusal. A malformed cursor is refused rather than ignored: silently serving page one to a client that asked for page nine loses rows without saying so. */
-export function paging(url: URL, cursors: { decode: (cursor: string) => unknown; refusal: string } = { decode: decodeCursor, refusal: 'malformed cursor' }): { limit?: number; cursor?: string } | Response {
+export function paging(url: Pick<URL, 'searchParams'>, cursors: { decode: (cursor: string) => unknown; refusal: string } = { decode: decodeCursor, refusal: 'malformed cursor' }): { limit?: number; cursor?: string } | Response {
   const rawLimit = url.searchParams.get('limit');
   const rawCursor = url.searchParams.get('cursor');
   if (rawLimit !== null && !/^[0-9]+$/.test(rawLimit)) return badRequest('limit must be a positive integer');
@@ -102,17 +103,7 @@ export function paging(url: URL, cursors: { decode: (cursor: string) => unknown;
  * `window=activity` lists the sessions active in the window, and needs the start instant. An unknown state or window, and a
  * bound that is not an instant, are refused.
  */
-/** The Projects and the session a request reads, by its path or its `project` parameters, which a refused text filter's search keeps. */
-function pathScope(url: URL): { projects: string[] | 'all'; sessionId?: string } {
-  const [, projectId, sessionId] = /^\/api\/projects\/([^/]+)(?:\/sessions\/([^/]+))?/.exec(url.pathname) ?? [];
-  const named = url.searchParams.getAll('project');
-  return {
-    projects: projectId !== undefined ? [decodeURIComponent(projectId)] : named.length > 0 ? named : 'all',
-    ...(sessionId === undefined ? {} : { sessionId: decodeURIComponent(sessionId) }),
-  };
-}
-
-export function sessionFilters(url: URL): SessionFilters | Response {
+export function sessionFilters(url: Pick<URL, 'searchParams'>, projectId?: string): SessionFilters | Response {
   const state = url.searchParams.get('state');
   if (state !== null && state !== 'open' && state !== 'ended') return badRequest('state must be open or ended');
   const since = instantParam(url, 'since');
@@ -128,187 +119,157 @@ export function sessionFilters(url: URL): SessionFilters | Response {
   if (window === 'activity' && since === undefined && state !== 'open') return badRequest('an activity window needs since, except over open sessions: pass since, or state=open');
   const q = url.searchParams.get('q');
   if (q !== null) {
+    const named = projectId === undefined ? url.searchParams.getAll('project') : [projectId];
     const unsupported = [...(text('member') === undefined ? [] : ['member']), ...(window === 'activity' ? ['window=activity'] : [])];
-    return badRequest(searchRepairRefusal('q', { type: 'session', text: q, ...pathScope(url), sessionId: text('session'), agent: text('agent'), branch: text('branch'),
+    return badRequest(searchRepairRefusal('q', { type: 'session', text: q, projects: named.length > 0 ? named : 'all', sessionId: text('session'), agent: text('agent'), branch: text('branch'),
       ...(state === 'open' ? { status: 'active' } : state === 'ended' ? { status: 'completed' } : {}),
       ...(window === 'activity' ? {} : { from: since, to: until }), unsupported }));
   }
   return { state: state ?? undefined, branch: text('branch'), memberLabel: text('member'), agent: text('agent'), sessionId: text('session'), since, until, window: window ?? undefined };
 }
 
-export async function handleProjectSessions(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const page = paging(ctx.url);
+export const handleProjectSessions = projectRead(dashboardPolicies.processed, (query, projectId) => {
+  const page = paging(query);
   if (page instanceof Response) return page;
-  const filters = sessionFilters(ctx.url);
-  if (filters instanceof Response) return filters;
-  const listed = await listSessionSummaries(env.db, scope, { ...page, ...filters, quietBefore: await sessionQuietBefore(env, ctx.now) }, ctx.now);
-  return ok({ ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(env.db, ctx.member.id, ctx.now)) });
+  const filters = sessionFilters(query, projectId);
+  return filters instanceof Response ? filters : { ...page, ...filters };
+}, ({ db, key, now, memberId }) => async options => {
+  const listed = await listSessionSummaries(db, key, { ...options, quietBefore: await sessionQuietBefore({ db }, now) }, now);
+  return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId, now)) };
+});
+
+function sessionParam({ params }: ProjectQuery) {
+  return sessionIdParam(params.sessionId) ?? notFound();
 }
 
-/** One session, with what came of it (the runs that read it or wrote from it, and the spores written from it) and how to resume it in its agent: the command and the line to paste, or null. */
-export async function handleSession(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const read = await getSession(env.db, scope, sessionId, ctx.now, await sessionQuietBefore(env, ctx.now));
+/** Session containment precedes paging errors on collections that check the parent separately. */
+function sessionCollection<Input, Result>(
+  decode: (query: ProjectQuery, projectId: string, sessionId: string) => Input | Response,
+  bind: (bindings: ReadBindings) => (sessionId: string, options: Input) => Promise<Result | Response>,
+) {
+  return projectRead(dashboardPolicies.processed, (query, projectId) => {
+    const sessionId = sessionParam(query);
+    if (sessionId instanceof Response) return sessionId;
+    return { sessionId, options: decode(query, projectId, sessionId) };
+  }, bindings => async ({ sessionId, options }) => {
+    if (!(await sessionInScope(bindings.db, bindings.key, sessionId))) return notFound();
+    return options instanceof Response ? options : bind(bindings)(sessionId, options);
+  });
+}
+
+export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, memberId, now, setAside }) => async sessionId => {
+  const read = await getSession(db, scope, sessionId, now, await sessionQuietBefore({ db }, now));
   if (read === null) return notFound();
-  const [session] = nameOwnMachines([read], await ownMachineNames(env.db, ctx.member.id, ctx.now));
-  const counters = await documentCounters(env.db, scope, sessionId);
+  const [session] = nameOwnMachines([read], await ownMachineNames(db, memberId, now));
+  const counters = await documentCounters(db, scope, sessionId);
   const evidence = sessionEvidence(session.agent, counters);
-  const raw = new RawResourceReader(env, scope, { kind: 'member', memberId: ctx.member.id });
-  return Response.json({
-    learningAgedOutAt: await learningAgedOutAt(env.db, scope.projectId, sessionId),
+  return {
+    learningAgedOutAt: await learningAgedOutAt(db, scope.projectId, sessionId),
     ...evidence,
-    turnContexts: await sessionTurnContexts(env.db, scope, sessionId),
-    setAside: await raw.setAsideCounts(sessionId),
-    metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(env.db, scope, sessionId) },
-    session, lifecycle: await sessionLifecycleState(env.db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), untitled: await untitledReason(env.db, scope.projectId, sessionId),
-    release: await getReleaseStatus(env.db, scope, 'session', sessionId), outcome: await sessionOutcome(env.db, scope, sessionId), projectId: scope.projectId,
-  }, { headers: RAW_CACHE_HEADERS });
-}
+    turnContexts: await sessionTurnContexts(db, scope, sessionId),
+    setAside: await setAside(sessionId),
+    metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(db, scope, sessionId) },
+    session, lifecycle: await sessionLifecycleState(db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), untitled: await untitledReason(db, scope.projectId, sessionId),
+    release: await getReleaseStatus(db, scope, 'session', sessionId), outcome: await sessionOutcome(db, scope, sessionId), projectId: scope.projectId,
+  };
+}, result => Response.json(result, { headers: RAW_CACHE_HEADERS }));
 
-export async function handleSessionChildren(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const query = CHILDREN[ctx.params.child as keyof typeof CHILDREN];
-  if (query === undefined) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  if (!(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  const page = paging(ctx.url);
+export const handleSessionChildren = sessionCollection((query, projectId, sessionId) => {
+  const child = query.params.child;
+  if (!Object.hasOwn(CHILDREN, child)) return notFound();
+  const page = paging(query);
   if (page instanceof Response) return page;
-  if (query === documentUnplacedRecords) {
-    const rows = await documentUnplacedRecords(env, scope, sessionId, page.cursor);
-    return rows === null ? badRequest('malformed cursor') : rows === 'stale' ? staleCursor() : ok(rows);
+  const filters = child === 'plans' ? planFilters(query, projectId, sessionId) : {};
+  if (filters instanceof Response) return filters;
+  return { child: child as keyof typeof CHILDREN, page: { ...page, ...filters } };
+}, ({ db, content, key }) => async (sessionId, { child, page }) => {
+  if (child === 'unplaced-records') {
+    const rows = await documentUnplacedRecords(content, key, sessionId, page.cursor);
+    return rows === null ? badRequest('malformed cursor') : rows === 'stale' ? staleCursor() : rows;
   }
-  if (query === listPlans) {
-    const filters = planFilters(ctx.url);
-    if (filters instanceof Response) return filters;
-    return ok(await listPlans(env.db, scope, sessionId, { ...page, ...filters }));
-  }
-  return ok(await (query as typeof listAttachments)(env.db, scope, sessionId, page));
-}
+  return CHILDREN[child](db, key, sessionId, page);
+});
 
 /** A session's plans list narrows by `status`, one the catalogue holds; a text match is a search. */
-function planFilters(url: URL): { status?: string } | Response {
+function planFilters(url: ProjectQuery, projectId: string, sessionId: string): { status?: string } | Response {
   const status = url.searchParams.get('status');
   if (status !== null && !WRITABLE_PLAN_STATUSES.has(status)) return badRequest(PLAN_STATUS_MESSAGE);
   const q = url.searchParams.get('q');
-  if (q !== null) return badRequest(searchRepairRefusal('q', { type: 'plan', text: q, ...pathScope(url), status: status ?? undefined }));
+  if (q !== null) return badRequest(searchRepairRefusal('q', { type: 'plan', text: q, projects: [projectId], sessionId, status: status ?? undefined }));
   return status === null ? {} : { status };
 }
 
-/** The commits the session's member observed at its start and end, and the release check that classified one of them. */
-export async function handleSessionCommits(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  if (!(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  return ok(await sessionCommits(env.db, scope, sessionId));
-}
+export const handleSessionCommits = sessionCollection(() => undefined,
+  ({ db, key }) => sessionId => sessionCommits(db, key, sessionId));
 
-/** What the session reported it created, oldest first, one page at a time. */
-export async function handleSessionArtifacts(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null || !(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  const page = paging(ctx.url);
-  if (page instanceof Response) return page;
-  const artifacts = await listSessionArtifacts(env.db, scope, sessionId, page);
-  return artifacts === null ? badRequest('malformed cursor') : ok(artifacts);
-}
+export const handleSessionArtifacts = sessionCollection(query => paging(query),
+  ({ db, key }) => async (sessionId, page) => (await listSessionArtifacts(db, key, sessionId, page)) ?? badRequest('malformed cursor'));
 
-/**
- * The session's family, on the read the `myco_sessions` family collection answers: the chain above it and one page of
- * one parent's direct children (`of`: the session or one above it), with a cursor bound to that Project, session and parent.
- */
-export async function handleSessionFamily(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const page = paging(ctx.url, { decode: (cursor) => cursor, refusal: FAMILY_REFUSALS.invalid_cursor });
-  if (page instanceof Response) return page;
-  const of = ctx.url.searchParams.get('of') ?? undefined;
-  const family = await sessionFamily(env.db, scope, sessionId, { ...page, of, quietBefore: await sessionQuietBefore(env, ctx.now) });
+export const handleSessionFamily = projectRead(dashboardPolicies.processed, query => {
+  const sessionId = sessionParam(query);
+  if (sessionId instanceof Response) return sessionId;
+  const page = paging(query, { decode: cursor => cursor, refusal: FAMILY_REFUSALS.invalid_cursor });
+  return page instanceof Response ? page : { sessionId, ...page, of: query.searchParams.get('of') ?? undefined };
+}, ({ db, family, now }) => async ({ sessionId, ...options }) =>
+  family(sessionId, { ...options, quietBefore: await sessionQuietBefore({ db }, now) }),
+family => {
   if (family === 'not_found') return notFound();
-  if (typeof family === 'string') return badRequest(FAMILY_REFUSALS[family]);
-  return ok(family);
-}
+  return typeof family === 'string' ? badRequest(FAMILY_REFUSALS[family]) : ok(family);
+});
 
-/** A session's turns of the named origins; `order=desc` reads backward, and `turn` resolves a named prompt directly. */
-export async function handleSessionTurns(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  if (!(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  const filter = ctx.url.searchParams.get('filter');
+export const handleSessionTurns = sessionCollection(query => {
+  const filter = query.searchParams.get('filter');
   if (filter !== null && filter !== 'key' && filter !== 'failed' && filter !== 'myco') return badRequest('filter must be key, failed or myco');
-  const page = paging(ctx.url, { decode: cursor => decodeTurnCursor(cursor, filter ?? undefined),
+  const page = paging(query, { decode: cursor => decodeTurnCursor(cursor, filter ?? undefined),
     refusal: 'The turn cursor is invalid. Request the first page again without a cursor.' });
   if (page instanceof Response) return page;
-  const origins = parseOrigins(ctx.url.searchParams.get('origins') ?? (filter === null ? null : PROMPT_ORIGINS.join(',')));
+  const origins = parseOrigins(query.searchParams.get('origins') ?? (filter === null ? null : PROMPT_ORIGINS.join(',')));
   if (origins === null) return badRequest('origins must name prompt origins');
-  const order = ctx.url.searchParams.get('order');
+  const order = query.searchParams.get('order');
   if (order !== null && order !== 'asc' && order !== 'desc') return badRequest('order must be asc or desc');
-  const promptId = ctx.url.searchParams.get('turn') ?? undefined;
-  const around = page.cursor === undefined ? ctx.url.searchParams.get('around') ?? undefined : undefined;
-  return ok(await listSessionTurns(env.db, scope, sessionId, { ...page, origins, order: order === 'desc' ? 'DESC' : 'ASC', promptId,
-    filter: filter ?? undefined, around }));
-}
+  const promptId = query.searchParams.get('turn') ?? undefined;
+  const around = page.cursor === undefined ? query.searchParams.get('around') ?? undefined : undefined;
+  return { ...page, origins, order: order === 'desc' ? 'DESC' : 'ASC', promptId, filter: filter ?? undefined, around } as const;
+}, ({ db, key }) => (sessionId, options) => listSessionTurns(db, key, sessionId, options));
 
-export async function handleSessionFiles(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null || !(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  const args = paging(ctx.url);
+export const handleSessionFiles = sessionCollection(query => {
+  const args = paging(query);
   if (args instanceof Response) return args;
-  const kind = ctx.url.searchParams.get('kind') ?? 'all';
+  const kind = query.searchParams.get('kind') ?? 'all';
   if (kind !== 'edited' && kind !== 'read' && kind !== 'all') return badRequest('kind must be edited, read or all');
-  return ok(await sessionFiles(env.db, scope, sessionId, { ...args, kind }));
+  return { ...args, kind } as const;
+}, ({ db, key }) => (sessionId, options) => sessionFiles(db, key, sessionId, options));
+
+function turnPage(rows: unknown) {
+  return rows === null ? notFound() : rows === 'stale' ? staleCursor() : ok(rows);
 }
 
-/** One turn's body: the prompt, its responses, attachments and steering children. */
-export async function handleSessionTurn(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const collection = ctx.url.searchParams.get('collection');
-  if (collection !== null) {
-    if (!TURN_COLLECTIONS.includes(collection as TurnCollection)) return badRequest('unknown turn collection');
-    const page = paging(ctx.url);
-    if (page instanceof Response) return page;
-    const rows = await documentTurnCollection(env, scope, sessionId, ctx.params.promptId, collection as TurnCollection, page.cursor);
-    return rows === null ? notFound() : rows === 'stale' ? staleCursor() : ok(rows);
-  }
+export const handleSessionTurn = projectRead(dashboardPolicies.processed, query => {
+  const sessionId = sessionParam(query);
+  if (sessionId instanceof Response) return sessionId;
+  const promptId = query.params.promptId;
+  const collection = query.searchParams.get('collection');
+  if (collection === null) return { sessionId, promptId, collection };
+  if (!TURN_COLLECTIONS.includes(collection as TurnCollection)) return badRequest('unknown turn collection');
+  const page = paging(query);
+  return page instanceof Response ? page : { sessionId, promptId, collection: collection as TurnCollection, cursor: page.cursor };
+}, ({ content, key }) => async input => {
+  const { sessionId, promptId, collection } = input;
+  if (collection !== null) return documentTurnCollection(content, key, sessionId, promptId, collection, input.cursor);
   try {
-    const detail = await documentTurnDetail(env, scope, sessionId, ctx.params.promptId);
-    return detail === null ? notFound() : ok(detail);
+    return await documentTurnDetail(content, key, sessionId, promptId);
   } catch (error) {
     if (error instanceof TurnLocatorBuilding) return Response.json({ error: 'turn_locator_building', retryable: true, message: error.message }, { status: 503 });
     throw error;
   }
-}
+}, turnPage);
 
-/** One turn's tool calls, oldest first, paged; read when the reader opens them. */
-export async function handleSessionTurnToolCalls(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const sessionId = sessionIdParam(ctx.params.sessionId);
-  if (sessionId === null) return notFound();
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const page = paging(ctx.url);
-  if (page instanceof Response) return page;
-  const rows = await documentPromptTools(env, scope, sessionId, ctx.params.promptId, page.cursor);
-  return rows === null ? notFound() : rows === 'stale' ? staleCursor() : ok(rows);
-}
+export const handleSessionTurnToolCalls = projectRead(dashboardPolicies.processed, query => {
+  const sessionId = sessionParam(query);
+  if (sessionId instanceof Response) return sessionId;
+  const page = paging(query);
+  return page instanceof Response ? page : { sessionId, promptId: query.params.promptId, cursor: page.cursor };
+}, ({ content, key }) => ({ sessionId, promptId, cursor }) => documentPromptTools(content, key, sessionId, promptId, cursor), turnPage);
 
 /** A person's direct titling ask answers with the saved title and summary or a failure; runner work answers with its queued run. */
 export async function handleTitleSession(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
@@ -352,19 +313,13 @@ export async function handleSetPlanStatus(env: ServerEnv, ctx: OwnerContext): Pr
  * session's activity is withheld; other activity and statistics remain visible, with a null plans count. Cursors mark a position, not a snapshot: an edited plan moves to
  * the head and may be absent from the continuation; a fresh first page shows it.
  */
-export async function handleProjectActivity(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null) return notFound();
-  const rawLimit = ctx.url.searchParams.get('limit');
+export const handleProjectActivity = projectRead(dashboardPolicies.processed, ({ searchParams }) => {
+  const rawLimit = searchParams.get('limit');
   if (rawLimit !== null && !/^[0-9]+$/.test(rawLimit)) return badRequest('limit must be a positive integer');
-  const cursor = ctx.url.searchParams.get('cursor');
-  const [feed, stats] = await Promise.all([
-    activityFeed(env.db, scope, { ...(rawLimit === null ? {} : { limit: Number(rawLimit) }), ...(cursor === null ? {} : { cursor }) }),
-    projectStatistics(env.db, scope.projectId, ctx.now),
-  ]);
-  if (feed === null) return badRequest(ACTIVITY_CURSOR_REFUSAL);
-  return ok({ ...feed, stats });
-}
+  const cursor = searchParams.get('cursor');
+  return { ...(rawLimit === null ? {} : { limit: Number(rawLimit) }), ...(cursor === null ? {} : { cursor }) };
+}, ({ db, key, now }) => options => Promise.all([activityFeed(db, key, options), projectStatistics(db, key.projectId, now)]),
+  ([feed, stats]) => feed === null ? badRequest(ACTIVITY_CURSOR_REFUSAL) : ok({ ...feed, stats }));
 
 /**
  * A session's transcripts and their segments. The bytes live in the blob store

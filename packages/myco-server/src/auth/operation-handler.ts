@@ -1,8 +1,13 @@
+import { RawResourceReader } from '../core/raw-resources.js';
+import { searchDeployment } from '../core/search.js';
+import type { SearchRequest } from '../core/search-query.js';
+import { sessionFamily, type FamilyRequest } from '../read/family.js';
 import type { OperationAnswer, OperationFields, OperationHandler, OperationPort, OperationSubject } from '../context.js';
-import type { RelationalStore } from '../core/adapters.js';
+import type { ObjectSchema } from '@goondocks/myco-shared/contract';
+import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
-import { badRequest } from '../api/scope.js';
-import { admittedFor, authorizedMemberStore, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { badRequest, ok } from '../api/scope.js';
+import { admittedFor, authorizedMemberStore, dashboardProject, projectKey, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -40,21 +45,39 @@ type Factory<D extends MemberDeclaration, K extends MemberOf<D>, F extends Field
 
 const issuer = Symbol();
 
-class RegisteredOperation<D extends MemberDeclaration, Output extends OperationAnswer> {
-  readonly #serve: (db: RelationalStore, decision: Authorized, memberId: string, decoded: OperationFields) => Promise<Output>;
+interface SessionInput {
+  env: Omit<ServerEnv, 'db'>;
+  now: number;
+  params: Record<string, string>;
+  searchParams: URLSearchParams;
+  body: Record<string, unknown>;
+}
 
-  constructor(key: typeof issuer, readonly declaration: D, readonly subject: 'member', readonly keys: readonly Field[],
-    serve: (db: RelationalStore, decision: Authorized, memberId: string, decoded: OperationFields) => Promise<Output>) {
-    if (key !== issuer) throw new Error('Invalid operation issuer');
+type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput) => Promise<Output>;
+
+class RegisteredOperation<D extends MemberDeclaration, Output extends OperationAnswer> {
+  readonly #serve: Serve<Output>;
+  readonly declaration: D;
+  declare readonly answerSchema?: ObjectSchema;
+
+  constructor(key: typeof issuer, declaration: D, readonly subject: 'member', serve: Serve<Output>, answerSchema?: ObjectSchema) {
+    if (key !== issuer || !validOperation(declaration) || declaration.transport !== 'http'
+      || subject !== 'member' || !declaration.subjects.includes(subject)) throw new Error('Invalid session operation');
+    const { action } = declaration;
+    this.declaration = Object.freeze({
+      ...declaration, source: Object.freeze({ ...declaration.source }), subjects: Object.freeze([...declaration.subjects]),
+      action: typeof action === 'string' ? action : Object.freeze({ ...action, actions: Object.freeze([...action.actions]) }),
+    });
     this.#serve = serve;
+    if (answerSchema) this.answerSchema = answerSchema;
     Object.freeze(this);
   }
 
-  async invoke(decision: Authorized, decoded: OperationFields, clock: () => number, onRefused?: (error: DecisionRefusal) => void): Promise<Output> {
+  async invoke(decision: Authorized, input: SessionInput, clock: () => number, onRefused?: (error: DecisionRefusal) => void): Promise<Output> {
     if (!admittedFor(decision, this.declaration) || decision.subject.kind !== this.subject || !decision.subject.memberId)
       throw new Error('Wrong operation admission');
     const db = authorizedMemberStore(decision, clock, onRefused);
-    return this.#serve(db, decision, decision.subject.memberId, decoded);
+    return this.#serve(db, decision, decision.subject.memberId, input);
   }
 
   static registered(value: unknown, declaration: AuthorizationDeclaration): boolean {
@@ -70,27 +93,24 @@ export function operationHandler<const D extends MemberDeclaration, K extends Me
   Answer extends OperationAnswer, Output extends OperationAnswer>(
   declaration: D, subject: K, keys: readonly F[], factory: Factory<D, K, F, Answer>, callback: OperationHandler<D, K, F, Answer, Output>,
 ) {
-  if (!validOperation(declaration) || declaration.transport !== 'http' || subject !== 'member' || !declaration.subjects.includes(subject)
-    || typeof factory !== 'function' || typeof callback !== 'function') throw new Error('Invalid session operation');
-  const { action } = declaration;
-  const policy = Object.freeze({
-    ...declaration, source: Object.freeze({ ...declaration.source }), subjects: Object.freeze([...declaration.subjects]),
-    action: typeof action === 'string' ? action : Object.freeze({ ...action, actions: Object.freeze([...action.actions]) }),
-  });
+  if (typeof factory !== 'function' || typeof callback !== 'function') throw new Error('Invalid session operation');
+  const { resolver, source: { kind: source } } = declaration;
   const selected = Object.freeze([...keys]);
-  return new RegisteredOperation<D, Output>(issuer, policy, subject, selected, async (db, decision, memberId, decoded) => {
+  return new RegisteredOperation<D, Output | Response>(issuer, declaration, subject, async (db, decision, memberId, transport) => {
+    const decoded = sessionFields(selected, transport.searchParams, transport.body);
+    if (decoded instanceof Response) return decoded;
     const input = select(selected, decoded);
     const perform = factory(db, decision.scope as ScopeFor<D, K>, memberId);
     let result: Promise<Answer> | undefined;
     const port = Object.freeze({
-      subject, source: policy.source.kind, resource: policy.resource, resolver: policy.resolver, action: decision.action,
+      subject, source, resource: decision.resource.kind, resolver, action: decision.action,
       result: () => result ??= perform(input),
     }) as OperationPort<D, K, Answer>;
     return callback(input, port);
   });
 }
 
-export function sessionFields(operation: SessionOperation, searchParams: URLSearchParams, body: Record<string, unknown>): OperationFields | Response {
+function sessionFields(keys: readonly Field[], searchParams: URLSearchParams, body: Record<string, unknown>): OperationFields | Response {
   const data: OperationFields = {};
   const decode: Record<Field, () => Response | void> = {
     cursor() { data.cursor = searchParams.get('cursor') ?? undefined; },
@@ -108,9 +128,55 @@ export function sessionFields(operation: SessionOperation, searchParams: URLSear
       data.revision = body.revision;
     },
   };
-  for (const key of operation.keys) {
+  for (const key of keys) {
     const refusal = decode[key]();
     if (refusal) return refusal;
   }
   return data;
+}
+
+type ProjectDeclaration = MemberDeclaration & {
+  source: { kind: 'path'; parameter?: never };
+  subjects: readonly ['member'];
+  action: 'read' | 'enumerate';
+};
+
+export interface ProjectQuery {
+  params: Readonly<Record<'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'kind' | 'id', string>>;
+  searchParams: URLSearchParams;
+}
+
+/** Only the factory sees storage. The bound read takes the decoded child coordinates alone. */
+function readBindings(db: RelationalStore, decision: Authorized, { env, now }: SessionInput) {
+  const { scope, memberId } = dashboardProject(decision);
+  const key = projectKey(scope);
+  const content = { db, blobs: env.blobs };
+  const familyKey = { ...key, relation: scope.relation };
+  return {
+    db, key, memberId, now, content,
+    setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
+    family: (sessionId: string, options: FamilyRequest) => sessionFamily(db, familyKey, sessionId, options),
+    search: (request: SearchRequest) => searchDeployment({ ...env, db }, key, request, `member:${memberId}`, now),
+  };
+}
+
+export type ReadBindings = ReturnType<typeof readBindings>;
+
+/** The adapter selects child coordinates. Only the port factory lowers the admitted scope to a storage key. */
+export function projectRead<const D extends ProjectDeclaration, Input, Result>(
+  declaration: D,
+  decode: (query: ProjectQuery, projectId: string) => Input | Response,
+  bind: (bindings: ReadBindings) => (input: Input) => Promise<Result | Response>,
+  present: (result: Result, input: Input) => Response = ok,
+  answerSchema?: ObjectSchema,
+) {
+  return new RegisteredOperation<D, Response>(issuer, declaration, 'member', async (db, decision, _memberId, transport) => {
+    const bindings = readBindings(db, decision, transport);
+    const { params: { sessionId, child, promptId, planKey, sporeId, kind, id }, searchParams } = transport;
+    const input = decode({ params: { sessionId, child, promptId, planKey, sporeId, kind, id }, searchParams }, bindings.key.projectId);
+    if (input instanceof Response) return input;
+    const read = bind(bindings);
+    const result = await read(input);
+    return result instanceof Response ? result : present(result, input);
+  }, answerSchema);
 }

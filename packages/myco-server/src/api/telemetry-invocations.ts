@@ -1,19 +1,19 @@
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { projectRead } from '../auth/operation-handler.js';
 import { invocationsForSession, type InvocationCursor } from '../core/telemetry-invocations.js';
-import { badRequest, notFound, resolveProjectScope, sessionInScope } from './scope.js';
+import { badRequest, notFound, sessionInScope } from './scope.js';
 
 /** Project-scoped exact invocation reports retain their own sender times. */
-export async function handleSessionInvocations(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
+export const handleSessionInvocations = projectRead(dashboardPolicies.processed, ({ params, searchParams }) => {
   let sessionId: string;
   try {
-    sessionId = decodeURIComponent(ctx.params.sessionId);
+    sessionId = decodeURIComponent(params.sessionId);
   } catch {
     return notFound();
   }
-  const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId);
-  if (scope === null || !(await sessionInScope(env.db, scope, sessionId))) return notFound();
-  const raw = ctx.url.searchParams.get('cursor');
+  return { sessionId, raw: searchParams.get('cursor') };
+}, ({ db, key }) => async ({ sessionId, raw }) => {
+  if (!(await sessionInScope(db, key, sessionId))) return notFound();
   let cursor: InvocationCursor | undefined;
   if (raw !== null) {
     const parts = /^(0|[1-9]\d*):([0-9a-f]{32}):([0-9a-f]{16}):(tk_[A-Za-z0-9_-]{16})$/.exec(raw);
@@ -21,7 +21,8 @@ export async function handleSessionInvocations(env: ServerEnv, ctx: OwnerContext
       return badRequest('malformed invocation cursor; request the first page without cursor');
     cursor = { startAt: Number(parts[1]), traceId: parts[2]!, spanId: parts[3]!, keyId: parts[4]! };
   }
-  const page = await invocationsForSession(env.db, scope.projectId, sessionId, cursor);
+  return invocationsForSession(db, key.projectId, sessionId, cursor);
+}, page => {
   return Response.json({
     rows: page.rows,
     nextCursor:
@@ -34,4 +35,4 @@ export async function handleSessionInvocations(env: ServerEnv, ctx: OwnerContext
             page.nextCursor.keyId,
           ].join(':'),
   });
-}
+});

@@ -26,14 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "GET /api/projects/{projectId}/canopy-map [handler]", "GET /api/projects/{projectId}/search [handler]", "GET /api/projects/{projectId}/activity [handler]",
-  "GET /api/projects/{projectId}/sessions [handler]", "GET /api/projects/{projectId}/sessions/{sessionId} [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/{child} [handler]",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/commits [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/artifacts [handler]",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/family [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/invocations [handler]",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/files [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/turns [handler]",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId} [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}/tool-calls [handler]",
-  "GET /api/projects/{projectId}/plans [handler]", "GET /api/projects/{projectId}/plans/{planKey} [handler]", "GET /api/projects/{projectId}/spores [handler]",
-  "GET /api/projects/{projectId}/spores/{sporeId} [handler]", "GET /api/projects/{projectId}/release-states [handler]",
   "GET /api/projects/{projectId}/sessions/{sessionId}/transcript [handler]", "GET /api/projects/{projectId}/processed/{kind}/{id} [handler]", "GET /api/projects/{projectId}/blobs/{key} [handler]",
   "POST /api/projects/{projectId}/runs/{runId}/cancel [handler]", "POST /api/harness/dispatch [handler]", "GET /api/projects/{projectId}/runs [handler]",
   "GET /api/projects/{projectId}/runs/{runId} [handler]", "GET /api/projects/{projectId}/runs/{runId}/calls [handler]", "GET /api/projects/{projectId}/runs/{runId}/steps [handler]",
