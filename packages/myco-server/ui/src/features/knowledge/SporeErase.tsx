@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { SPORE_ERASE_KEPT_WORDS } from '@goondocks/myco-shared/spore-erase-words';
+import { SPORE_ERASE_KEPT_WORDS, SPORE_ERASE_WORDS } from '@goondocks/myco-shared/spore-erase-words';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { sporeEraseKept } from '@goondocks/myco-shared/vocabulary';
 import { Button, ConfirmDialog } from '../../design';
@@ -15,7 +15,7 @@ export function ErasedNote({ spore, now }: { spore: SporeFields; now: number }) 
   return (
     <div role="note" className="flex flex-col gap-s1 rounded-card border border-line bg-surface-2 px-s4 py-s3" data-spore-erased="">
       <p className="t-small font-medium text-ink">Erased by {nameOf(spore.erasedBy ?? null) ?? 'an administrator'}, {dateTimeWords(spore.erasedAt, now)}.</p>
-      <p className="t-small text-ink-2">Its text, one line, context and tags were cleared for good. Its dates and what it replaced or was replaced by stay here.</p>
+      <p className="t-small text-ink-2">Its words were cleared for good, with the reasons recorded about it. Its type, creation date and what it replaced or was replaced by stay here. Records it names can still repeat the text.</p>
     </div>
   );
 }
@@ -27,23 +27,28 @@ function refusalWords(error: Error | null): string | null {
   return 'Myco couldn’t confirm the erase. Reload this page to see whether it happened before trying again.';
 }
 
-/** An admin's erase of a spore that holds something it must not, made at the revision the page shows and confirmed by what it removes and what it does not reach. */
+/**
+ * An admin's erase of a spore that holds something it must not, confirmed by what it removes and what it does not reach. The dialog asks about the spore and
+ * revision the page showed when it opened; one that changes while it is open is not erased by it, and has to be read and asked about again.
+ */
 export function SporeErase({ projectId, spore }: { projectId: string; spore: SporeFields }) {
   const erase = useEraseSpore(projectId, spore.id);
-  const [open, setOpen] = useState(false);
+  const [asked, setAsked] = useState<{ id: string; revision: number } | null>(null);
   if (spore.erasedAt != null) return null;
+  const moved = asked !== null && !erase.isPending && (asked.id !== spore.id || asked.revision !== spore.revision);
   return (
     <>
-      <Button size="sm" variant="secondary" onClick={() => setOpen(true)} data-spore-erase="">Erase</Button>
+      <Button size="sm" variant="secondary" onClick={() => setAsked({ id: spore.id, revision: spore.revision })} data-spore-erase="">Erase</Button>
       <ConfirmDialog
-        open={open}
-        onOpenChange={(next) => { if (!next && !erase.isPending) { setOpen(false); erase.reset(); } }}
+        open={asked !== null}
+        onOpenChange={(next) => { if (!next && !erase.isPending) { setAsked(null); erase.reset(); } }}
         title="Erase this spore?"
-        description="Clears its text, one line, context and tags for good, and removes it from search and from what Myco gives your agents. Its type, status, dates and what it replaced or was replaced by stay, marked erased with your name and the time. This can’t be undone."
+        description={`${SPORE_ERASE_WORDS} This can’t be undone.`}
         confirmLabel="Erase for good"
         pending={erase.isPending}
-        error={refusalWords(erase.error)}
-        onConfirm={() => { if (!erase.isPending) erase.mutate(spore.revision, { onSuccess: () => setOpen(false) }); }}
+        confirmDisabled={moved}
+        error={refusalWords(erase.error) ?? (moved ? 'This spore changed while this was open, and nothing was erased. Close this, read it as it is now, then choose Erase again.' : null)}
+        onConfirm={() => { if (asked !== null && !moved && !erase.isPending) erase.mutate(asked.revision, { onSuccess: () => setAsked(null) }); }}
       >
         <div className="flex flex-col gap-s2 t-small text-ink-2" data-spore-erase-kept="">
           <p>If it holds a secret, replace the secret at its source first.</p>

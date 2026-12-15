@@ -106,7 +106,7 @@ It does not recognise:
 - a secret value with no known prefix, outside a setting line;
 - anything inside an image.
 
-Your coding agent's own transcript on your machine is not Myco's file, and Myco does not change it. Your machine also keeps Myco's masked copies for a time: session state for 14 days, the transcript a plugin writes for Myco for 30 days, and unsent records until they are delivered.
+Your coding agent's own transcript on your machine is not Myco's file, and Myco does not change it. Masking applies as text is captured: text Myco stored before it could recognise a secret is not masked afterwards. Your machine also keeps Myco's masked copies for a time. Cleanup can remove a session's state once it has been idle for 14 days with everything delivered, and the transcript a plugin writes for Myco once it has not changed for 30 days. Unsent records stay until they are delivered.
 
 When something gets through, follow [If a secret got into Myco](secret-in-myco.md).
 

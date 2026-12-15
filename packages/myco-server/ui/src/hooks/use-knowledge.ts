@@ -106,15 +106,27 @@ export function useChangeSpore(projectId: string, sporeId: string) {
   });
 }
 
+/** A spore's article as it reads once erased, from the one a page holds and what the erase answered. */
+const erasedArticle = (held: SporeArticleAnswer, erased: SporeEraseAnswer): SporeArticleAnswer => ({
+  ...held, resolution: null,
+  spore: {
+    ...held.spore, content: '', agentLine: null, context: null, tags: null, filePath: null,
+    status: erased.status, revision: erased.revision, updatedAt: erased.erased_at, erasedAt: erased.erased_at, erasedBy: erased.erased_by,
+  },
+});
+
 /**
- * Erases a spore as the signed-in administrator, at the revision the page read. Every answer this browser holds may carry the spore's words, so what no
- * page shows is dropped and what one shows is read again.
+ * Erases a spore as the signed-in administrator, at the revision the page read. The article reads as erased from the answer itself, whatever a later read
+ * does, so reads under way are stopped first. Every other answer this browser holds may carry the spore's words: what no page shows is dropped and what one
+ * shows is read again.
  */
 export function useEraseSpore(projectId: string, sporeId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (revision: number) => postJson<SporeEraseAnswer>(`/api/projects/${seg(projectId)}/spores/${seg(sporeId)}/erase`, { revision }),
-    onSuccess: async () => {
+    onSuccess: async (erased) => {
+      await client.cancelQueries();
+      client.setQueryData<SporeArticleAnswer>(['spore', projectId, sporeId], (held) => held && erasedArticle(held, erased));
       client.removeQueries({ type: 'inactive' });
       await client.invalidateQueries();
     },

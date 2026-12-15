@@ -8,26 +8,30 @@ Revoke or change it with the service that issued it, before anything else. Remov
 
 ## 2. Delete the session
 
+First note which spores were learned from the session: its page lists them, and deleting the session takes that list away. You need them in the next step. The secret may be in more than one session, so search for the others too.
+
 Open the session and choose **Delete session** from its menu. That removes its transcript, conversation, plans and attachments, and its entries in search. Only the server's owner and administrators can do this, so ask one of them if you are not. The spores learned from it stay, so continue with the next step.
 
 Your coding agent keeps its own transcript on your machine. It is not Myco's file and Myco does not change it; remove it there yourself.
 
 ## 3. Erase each spore that holds it
 
-Search Knowledge for a few words that stood near the secret, with **Status** set to **Any status**, because a replaced or retired spore keeps its text. Open each spore that repeats it and choose **Erase**. Only the server's owner and administrators can erase.
+Open each spore you noted. Then search Knowledge for words the spore itself would use, with **Status** set to **Any status**, because a replaced or retired spore keeps its text. Search reads a spore's text and one line, not its context, so also look through the spores saved around that date and the ones a spore replaced or was replaced by. On each spore that repeats the secret, choose **Erase**. Only the server's owner and administrators can erase.
 
-Erasing clears the spore's text, one line, context and tags for good, and removes it from search and from what Myco gives your agents. Its type, status, dates and what it replaced or was replaced by stay, with who erased it and when. An erase cannot be undone.
+Erasing clears the spore's text, one line, context, tags, file path, properties and content hash for good. New searches and new prompts stop finding it at once; a page someone already has open can show it until they reload. Erasing also clears the reasons recorded about the spore, and every reason and quote in a curation decision it took part in, so that curation can no longer be undone.
+
+The spore's id, type, author, source, creation date and what it replaced or was replaced by stay, with who erased it and when. A current spore is retired by the erase. An erased spore cannot be changed, replaced or restored, and an erase cannot be undone.
 
 An erase reaches one spore. These can still hold the same text:
 
-- **Spores merged from it or written to replace it.** Erase each one that repeats the text. The spore's page links to them.
-- **The session it was learned from.** Step 2 removes that.
-- **Records of Myco's own runs that read or wrote it.** They are removed when task records expire: 30 days by default, under **Settings › Advanced › How long things are kept**.
+- **Spores merged from it or written to replace it**, including ones retired since. Erase each one that repeats the text. The spore's page links to the current ones.
+- **The session it was learned from**, and any other that repeats it. Step 2 removes each.
+- **Records of Myco's own runs that read or wrote it**, and instructions and prompt answers already prepared with it. A finished run's records can be cleaned up once they pass the limit for task records, 30 days by default, under **Settings › Advanced › How long things are kept**. The cleanup runs on a schedule, so allow some time after that.
 
-An administrator's agent can do the same with `myco_spores` and the operation `erase`. Its answer lists what it did not reach.
+An administrator's agent can do the same with `myco_spores` and the operation `erase`. Its answer lists what it did not reach, with the ids of the records it can name.
 
 ## 4. Know what stays
 
-- **Backups and recovery copies** cannot be changed. They keep deleted and erased text until they age out, and restoring one made before the erase brings the text back. By default Myco keeps the 14 newest exports, the newest export from each of the 8 most recent weeks that have one, and the last two recovery copies. Exports age out when a new one is created. A pinned export never ages out: unpin it. Copies you downloaded are yours to delete.
-- **Stored files on Cloudflare.** A deleted session's stored files are kept for at least 30 days before they are removed.
+- **Backups and recovery copies** cannot be changed. They keep deleted and erased text until they age out, and restoring one can bring the text back. A backup made after the erase can still hold the text if a session or a run's records did. By default Myco keeps the 14 newest exports, the newest export from each of the 8 most recent weeks that have one, and the two latest completed recovery copies; a recovery copy that is held or still in use stays longer. Exports age out when a new one is created. A pinned export never ages out: unpin it. Copies you downloaded are yours to delete.
+- **Stored files on Cloudflare.** The stored files of a deleted session, an expired run or an aged-out backup are kept for at least 30 days before they are removed.
 - **An archived project** keeps everything it held. A project cannot be deleted, only archived, so delete its sessions and erase its spores one by one.

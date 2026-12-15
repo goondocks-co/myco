@@ -50,9 +50,9 @@ function opensWith(body: string, line: string): boolean {
   return said !== '' && text.startsWith(said) && (text.length === said.length || /^[.!?:;]/.test(text.slice(said.length)));
 }
 
-/** A spore's words as they read here; an erased one has none, whichever record of it is read. */
-function Text({ type, line, body }: { type: string; line: string | null; body: string }) {
-  if (body === '') return <p className="t-small text-muted" data-curation-erased="">This spore was erased, so its text can’t be shown.</p>;
+/** A spore's words as they read here, or `gone` where an erase removed them. */
+function Text({ type, line, body, gone = 'This spore was erased, so its text can’t be shown.' }: { type: string; line: string | null; body: string; gone?: string }) {
+  if (body === '') return <p className="t-small text-muted" data-curation-erased="">{gone}</p>;
   return (
     <div className="flex min-w-0 flex-col gap-s1">
       <TypeChip className="self-start">{sporeTypeWord(type)}</TypeChip>
@@ -106,14 +106,14 @@ export function CurationDecision({ projectId, runId, preview, finished }: { proj
       {preview && <p className="rounded-control border border-line bg-ok-bg px-s3 py-s2 t-small text-ink-2" data-curation-preview-mark="">
         <span className="font-medium text-ink">Preview: nothing was changed.</span> The spores below still read as shown, and none of the new ones was written.
       </p>}
-      <p className="t-small text-ink-2" data-curation-reason=""><span className="font-medium text-ink">Its reason: </span>{answer.reason}</p>
+      <p className="t-small text-ink-2" data-curation-reason=""><span className="font-medium text-ink">Its reason: </span>{answer.reason === '' ? 'removed, because a spore in this decision was erased.' : answer.reason}</p>
       {changesOf(answer).map((change) => (
         <article key={change.writes[0]!.index} className="flex flex-col gap-s2" data-curation-change="">
           <h4 className="t-small font-medium text-ink">{changeWords(change, preview)}</h4>
           <div className="grid gap-s3 md:grid-cols-2">
             <Column label={preview ? 'Now' : 'Before'}>{change.sources.map((id) => <Source key={id} source={byId.get(id)} preview={preview} />)}</Column>
             <Column label={preview ? 'Would become' : 'Became'}>{change.writes.map(({ note, index }) => (
-              <li key={index} className="rounded-control border border-line bg-surface-2 px-s3 py-s2" data-curation-write=""><Text type={note.observation_type} line={note.agent_line} body={note.content} /></li>
+              <li key={index} className="rounded-control border border-line bg-surface-2 px-s3 py-s2" data-curation-write=""><Text type={note.observation_type} line={note.agent_line} body={note.content} gone="What it wrote was removed here, because a spore in this decision was erased." /></li>
             ))}</Column>
           </div>
         </article>
