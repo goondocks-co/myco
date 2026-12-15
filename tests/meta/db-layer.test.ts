@@ -1,10 +1,8 @@
 import { write } from '@myco-server-worker/db/index.js';
 import { expect, it } from 'bun:test';
-import { fileURLToPath } from 'node:url';
 import ts from 'typescript-v6';
-import { boundaryInventory, boundarySites, boundaryViolations, changeCountInventory, changeCountSites, changeCountViolations, gatedSites, staleStoreAllowances } from '../myco-server/helpers/db-boundary.js';
+import { boundaryInventory, boundarySites, boundaryViolations, changeCountInventory, changeCountSites, changeCountViolations, gatedSites, OPERATOR, SERVER, staleStoreAllowances } from '../myco-server/helpers/db-boundary.js';
 
-const ROOT = fileURLToPath(new URL('../../packages/myco-server/src', import.meta.url));
 const source = (text: string) => ts.createSourceFile('core/example.ts', text, ts.ScriptTarget.Latest, true);
 const inventory = (text: string) => new Map([['core/example.ts', boundarySites(source(text))]]);
 
@@ -16,12 +14,17 @@ function typedSource(text: string) {
   return { file, checker: program.getTypeChecker() };
 }
 
-it('keeps SQL producers and store execution inside db, naming every site outside it', () => {
-  expect(boundaryViolations(boundaryInventory(ROOT))).toEqual([]);
+it.each([['server', SERVER], ['operator', OPERATOR]])('keeps SQL producers and store execution in the %s inside db, naming every site outside it', (_, project) => {
+  expect(boundaryViolations(boundaryInventory(project))).toEqual([]);
 });
 
-it('names only allowances that still reach the store', () => {
-  expect(staleStoreAllowances(ROOT)).toEqual([]);
+it.each([['server', SERVER], ['operator', OPERATOR]])('names only %s allowances that still reach the store', (_, project) => {
+  expect(staleStoreAllowances(project)).toEqual([]);
+});
+
+it('counts an import of the SQLite driver and a snapshot copy, but not an import of its types', () => {
+  expect(boundarySites(source(`import { Database } from 'bun:sqlite'; const copy = 'VACUUM INTO ?';`)).map(site => site.kind)).toEqual(['sqlite', 'sql']);
+  expect(boundarySites(source(`import type { Database } from 'bun:sqlite';`))).toEqual([]);
 });
 
 it('counts direct store calls inside db but not SQL text, and leaves allowed and frozen files alone', () => {
@@ -56,7 +59,7 @@ it('counts a call compiling a Bound outside db under a known name or by its sign
 });
 
 it('keeps change-count reads to the store adapters', () => {
-  expect(changeCountViolations(changeCountInventory(ROOT))).toEqual([]);
+  expect(changeCountViolations(changeCountInventory(SERVER))).toEqual([]);
 });
 
 it('catches the ordinary spellings of a change-count read, and leaves unrelated changes and written results alone', () => {
@@ -124,7 +127,7 @@ it('reads a statement or a composed fragment as SQL, and a keyword in prose or c
   for (const text of words) expect(boundarySites(source(`const a = ${JSON.stringify(text)};`)), text).toEqual([]);
 });
 
-it('recognizes store aliases by their type and permits unrelated batch and exec methods', () => {
+it('recognizes store aliases by their type and permits unrelated batch, exec and prepare methods', () => {
   const text = `
     interface Store { prepare(sql: string): unknown; batch(items: unknown[]): void; }
     declare const connection: Store;
@@ -134,9 +137,14 @@ it('recognizes store aliases by their type and permits unrelated batch and exec 
     pattern.exec('ordinary text');
     declare const unrelated: { batch(): void };
     unrelated.batch();
+    declare const options: { prepare(record: string): string };
+    options.prepare('a record');
+    interface PreparedStatement { run(): void }
+    declare const narrowed: { prepare(sql: string): PreparedStatement };
+    narrowed.prepare(text);
   `;
   const { file, checker } = typedSource(text);
-  expect(boundarySites(file, checker).map(site => site.kind)).toEqual(['batch']);
+  expect(boundarySites(file, checker).map(site => site.kind)).toEqual(['batch', 'prepare']);
 });
 
 it('refuses SQL supplied by a bind-time composition callback', () => {

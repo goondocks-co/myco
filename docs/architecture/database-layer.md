@@ -73,6 +73,11 @@ exec calls are excluded. Store aliases are recognized through their types. Any f
 kernel and the few named store-allowed files fails the same way. A `.meta.changes` read
 anywhere but the store adapters fails, naming its line. No file is excepted.
 
+The same gate reads the operator's folder, `packages/myco/src/server`, where everything counts
+as outside `db/` and opening the SQLite driver counts too. The operator asks the server through
+the entries in `packages/myco-server/package.json`; its few allowances are named with their
+reason, and one that no longer holds a site fails.
+
 Named infrastructure exceptions cover native adapters, native startup/migration,
 platform maintenance adapters, and the recovery Durable Object's separate coordination
 SQL. Schema and migration emission remain owned by `db/`. There is no blanket platform

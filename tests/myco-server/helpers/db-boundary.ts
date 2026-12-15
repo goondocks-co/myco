@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript-v6';
 
 export interface BoundarySite {
-  kind: 'prepare' | 'batch' | 'exec' | 'sql' | 'changes' | 'compile';
+  kind: 'prepare' | 'batch' | 'exec' | 'sql' | 'changes' | 'compile' | 'sqlite';
   line: number;
 }
 
@@ -12,6 +13,7 @@ export const INFRASTRUCTURE = new Map<string, string>([
   ['platform/bun/sqlite.ts', 'Native RelationalStore adapter'],
   ['platform/bun/vectors.ts', 'Native vector storage adapter'],
   ['platform/bun/database.ts', 'Native SQLite connection configuration'],
+  ['platform/bun/sqlite-library.ts', 'Chooses the SQLite library a connection loads'],
   ['platform/bun/server-main.ts', 'Native volume startup and schema migration'],
   ['platform/bun/store-maintenance.ts', 'Native integrity and planner maintenance adapter'],
   ['platform/cloudflare/store-maintenance.ts', 'D1 integrity and planner maintenance adapter'],
@@ -28,6 +30,39 @@ export const DB_STORE_ALLOWED = new Map<string, string>([
   ['db/meta/budget-activation.ts', 'Operator path: runs generated activation steps in order'],
 ]);
 
+/** A source tree the gate reads, with the configuration its types resolve through. */
+export interface BoundaryProject {
+  readonly root: string;
+  readonly config: string;
+}
+
+const PACKAGES = fileURLToPath(new URL('../../../packages', import.meta.url));
+export const SERVER: BoundaryProject = { root: join(PACKAGES, 'myco-server/src'), config: join(PACKAGES, 'myco-server/tsconfig.json') };
+/** The operator's side of a Deployment: it reaches the server through declared entries and states no SQL of its own. */
+export const OPERATOR: BoundaryProject = { root: join(PACKAGES, 'myco/src/server'), config: join(PACKAGES, 'myco/tsconfig.json') };
+
+/** Operator files that may hold a boundary site. Each is one transport or template, or code still to move into the server. */
+export const OPERATOR_ALLOWED = new Map<string, string>([
+  ['wrangler-template.ts', 'Provider configuration text, not a statement'],
+  ['budget-status.ts', 'To move: opens the local volume for one read'],
+  ['hook-placement-status.ts', 'To move: opens the local volume for one read'],
+  ['local-backup.ts', 'To move: holds and copies the local volume'],
+  ['local-lifecycle.ts', 'To move: reads the local stamp and owner'],
+  ['local-owner.ts', 'To move: first-owner setup and state'],
+  ['local-recovery.ts', 'To move: prepares a recovered copy'],
+  ['local-update.ts', 'To move: admits a local update'],
+  ['cloudflare-recovery.ts', 'To move: prepares a recovered copy'],
+  ['cloudflare.ts', 'To move: reads the hosted tables and stamp'],
+  ['cloudflare-maintenance.ts', 'To move: the hosted maintenance claim'],
+  ['cloudflare-recovery-database.ts', 'To move: hosted import progress and the migration ledger'],
+  ['recovery-sql.ts', 'To move: writes the hosted import'],
+  ['recovery-bundle.ts', 'To move: checks a captured snapshot'],
+  ['recovery-bundle-inventory.ts', 'To move: locator index over a snapshot'],
+  ['recovery-pack-closure.ts', 'To move: session-pack findings over a snapshot'],
+  ['recovery-snapshot.ts', 'To move: builds a snapshot from an export'],
+  ['sql-dump.ts', 'To move: runs an export one checked statement at a time'],
+]);
+
 /** Comments and whitespace a statement may open with. */
 const LEADING = String.raw`(?:\s+|--[^\n]*(?:\n|$)|/\*[\s\S]*?\*/)*`;
 /** The opening of a statement: its keyword in the shape SQL gives it, so a word or sentence that begins with one is prose. */
@@ -36,6 +71,7 @@ const STATEMENT_START = new RegExp(`^${LEADING}(?:` + [
   String.raw`UPDATE\s+(?:OR\s+\w+\s+)?(?:\S+\s+(?:AS\s+\w+\s+)?)?SET\b`,
   String.raw`WITH\s+(?:RECURSIVE\s+)?(?:\w+\s*(?:\([^)]*\)\s*)?)?AS\b`,
   String.raw`PRAGMA\s+\w+`, String.raw`CREATE\s+(?:UNIQUE\s+|VIRTUAL\s+|TEMP(?:ORARY)?\s+)*(?:TABLE|INDEX|VIEW|TRIGGER)\b`,
+  String.raw`VACUUM\s+(?:\w+\s+)?INTO\b`,
   String.raw`DROP\s+(?:TABLE|INDEX|VIEW|TRIGGER)\b`, String.raw`ALTER\s+TABLE\b`, String.raw`EXPLAIN\s+(?:QUERY\s+PLAN\s+)?(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b`,
 ].join('|') + ')', 'i');
 /** A composed fragment: a bind placeholder beside an uppercase clause keyword used as a word. */
@@ -73,18 +109,28 @@ function storeReceiver(node: ts.Expression, checker?: ts.TypeChecker): boolean {
   return /(?:^|\.)(?:db|store|source|sqlite|sql|MYCO_DB)$/.test(node.getText());
 }
 
+/** A `prepare` on a store, or on anything narrower that still answers a statement; a callback of that name is neither. */
+const preparesStatement = (call: ts.CallExpression, receiver: ts.Expression, checker?: ts.TypeChecker): boolean =>
+  storeReceiver(receiver, checker)
+  || (checker !== undefined && namesType(checker, checker.getTypeAtLocation(call), 'PreparedStatement'));
+
+/** An import that brings the SQLite driver itself, not only its types. */
+const importsSqlite = (node: ts.Node): boolean => ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
+  && node.moduleSpecifier.text === 'bun:sqlite' && !node.importClause?.isTypeOnly;
+
 /** AST nodes exclude comments and distinguish SQL-producing strings from regex literals. */
 export function boundarySites(source: ts.SourceFile, checker?: ts.TypeChecker): BoundarySite[] {
   const sites: BoundarySite[] = [];
   const add = (node: ts.Node, kind: BoundarySite['kind']) => sites.push({ kind, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 });
   const visit = (node: ts.Node): void => {
+    if (importsSqlite(node)) add(node, 'sqlite');
     if (ts.isCallExpression(node)) {
       if (compilesBound(node, checker)) add(node, 'compile');
       const callee = node.expression;
       const method = ts.isPropertyAccessExpression(callee) ? callee.name.text
         : ts.isElementAccessExpression(callee) && callee.argumentExpression && ts.isStringLiteral(callee.argumentExpression) ? callee.argumentExpression.text : undefined;
       if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
-        if (method === 'prepare') add(node, 'prepare');
+        if (method === 'prepare' && preparesStatement(node, callee.expression, checker)) add(node, 'prepare');
         else if ((method === 'batch' || method === 'exec') && storeReceiver(callee.expression, checker)) add(node, method);
       }
     }
@@ -105,26 +151,26 @@ interface SourceProgram {
   readonly checker: ts.TypeChecker;
 }
 
-const programs = new Map<string, SourceProgram>();
+const programs = new Map<BoundaryProject, SourceProgram>();
 
-function sourceProgram(root: string): SourceProgram {
-  const known = programs.get(root);
+function sourceProgram(project: BoundaryProject): SourceProgram {
+  const { root, config: configPath } = project;
+  const known = programs.get(project);
   if (known !== undefined) return known;
   const files = (dir: string): string[] => readdirSync(dir).sort().flatMap(name => {
     const path = join(dir, name);
     return statSync(path).isDirectory() ? files(path) : path.endsWith('.ts') && !path.endsWith('.test.ts') ? [path] : [];
   });
   const paths = files(root);
-  const configPath = join(root, '..', 'tsconfig.json');
   const config = ts.readConfigFile(configPath, path => readFileSync(path, 'utf8'));
   if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'));
-  const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, join(root, '..'));
+  const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, dirname(configPath));
   const program = ts.createProgram(paths, options);
   const built = {
     files: new Map(paths.map(path => [relative(root, path).split(sep).join('/'), program.getSourceFile(path)!] as const)),
     checker: program.getTypeChecker(),
   };
-  programs.set(root, built);
+  programs.set(project, built);
   return built;
 }
 
@@ -134,17 +180,21 @@ export function gatedSites(key: string, sites: readonly BoundarySite[]): Boundar
   return key.startsWith('db/') ? sites.filter(site => STORE_KINDS.has(site.kind)) : [...sites];
 }
 
-export function boundaryInventory(root: string): Map<string, BoundarySite[]> {
-  const { files, checker } = sourceProgram(root);
-  return new Map([...files].map(([key, file]) => [key, gatedSites(key, boundarySites(file, checker))]));
+export function boundaryInventory(project: BoundaryProject): Map<string, BoundarySite[]> {
+  const { files, checker } = sourceProgram(project);
+  return new Map([...files].map(([key, file]) => {
+    const sites = boundarySites(file, checker);
+    return [key, project === OPERATOR ? OPERATOR_ALLOWED.has(key) ? [] : sites : gatedSites(key, sites)];
+  }));
 }
 
 /** An allowed file that no longer reaches the store has outlived its reason. */
-export function staleStoreAllowances(root: string): string[] {
-  const { files, checker } = sourceProgram(root);
-  return [...DB_STORE_ALLOWED.keys()].filter(key => {
+export function staleStoreAllowances(project: BoundaryProject): string[] {
+  const { files, checker } = sourceProgram(project);
+  const operator = project === OPERATOR;
+  return [...(operator ? OPERATOR_ALLOWED : DB_STORE_ALLOWED).keys()].filter(key => {
     const file = files.get(key);
-    return file === undefined || !boundarySites(file, checker).some(site => STORE_KINDS.has(site.kind));
+    return file === undefined || !boundarySites(file, checker).some(site => operator || STORE_KINDS.has(site.kind));
   });
 }
 
@@ -185,8 +235,8 @@ export function changeCountSites(source: ts.SourceFile, checker?: ts.TypeChecker
 }
 
 /** Everything but the store adapters, which are where a change count is produced. */
-export function changeCountInventory(root: string): Map<string, BoundarySite[]> {
-  const { files, checker } = sourceProgram(root);
+export function changeCountInventory(project: BoundaryProject): Map<string, BoundarySite[]> {
+  const { files, checker } = sourceProgram(project);
   return new Map([...files].filter(([key]) => !INFRASTRUCTURE.has(key)).map(([key, file]) => [key, changeCountSites(file, checker)]));
 }
 
