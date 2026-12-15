@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { authorizeOperation, memberSubject } from '@myco-server-worker/auth/authorization.js';
+import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { listMembers, revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { activateSuccessor, revokeMemberLineage } from '@myco-server-worker/auth/tokens.js';
@@ -188,13 +188,15 @@ describe('credential lineage heads', () => {
       const current = await issueMemberToken(db, { memberId: ADA, machineId: 'machine_1' }, NOW);
       await build(db);
       const meter = measuredStore(d1!);
-      const subject = await memberSubject(db, ADA, 'http');
       const env = { db: meter.db } as unknown as ServerEnv;
       const measured = async (work: () => Promise<unknown>) => { meter.reset(); await work(); return meter.reads(); };
       return {
         tool: await measured(() => authorizeTool(memberTool(meter.db, current.tokenId, ADA), LIST, { op: 'list' }, 'myco_spores', 'list')),
         members: await measured(async () => handleMembers(env, { now: NOW, url: new URL('https://s/api/members') } as never)),
-        detail: await measured(() => handleCredentials(env, { subject, now: NOW, url: new URL('https://s/api/credentials?purpose=member&limit=5'), member: { id: ADA, role: 'member' } } as never)),
+        detail: await measured(async () => {
+          const decision = await authorizeOperation(meter.db, handleCredentials.declaration, { kind: 'member', memberId: ADA }, {}, NOW);
+          await handleCredentials.invoke(decision as never, { env, now: NOW, params: {}, searchParams: new URLSearchParams('purpose=member&limit=5'), body: {}, form: 'object' } as never, () => NOW);
+        }),
       };
     });
     const small = await measure(20);

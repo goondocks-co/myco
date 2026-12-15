@@ -1,0 +1,101 @@
+import type { ServerEnv } from '../core/adapters.js';
+import { deploymentSettings } from '../core/deployment-settings.js';
+import { recordProvisionedHarnessReport } from '../core/harness-health.js';
+import { readMachineSettings, resetMachineLeaf, setMachineLeaf } from '../core/machine-settings.js';
+import { credentialActivity, listCredentials } from '../read/credentials.js';
+import { listMachines, machineActivity, machineSummary, type MachineRow, type MachineScope } from '../read/machines.js';
+import { classify, emit, type Refusal } from '../telemetry.js';
+import { renameMachine } from './enrollment.js';
+import type { MachineExchange } from './machine-exchange.js';
+import { refreshMemberToken, revokeCredentialAsMember, revokeMachineCredentialsAsMember, revokeMemberLineage, type MemberAuth, type RefreshResult } from './tokens.js';
+
+/** The member a dashboard request acts as, and the one credential or machine the decision admitted to them. */
+export interface OwnActor {
+  env: ServerEnv;
+  memberId: string;
+  now: number;
+  /** The admitted credential or machine. It throws on a list, which admits none. */
+  target: () => string;
+  /** The machines and credentials a list may hold for this member. */
+  machines: MachineScope;
+  credentials: () => { memberId?: string; excludedMemberId?: string };
+  /** Whether this member may stop the credentials of a machine `claimant` holds. */
+  canStop: (claimant: string) => boolean;
+}
+
+interface PageAsk { limit?: number; cursor?: string }
+export interface CredentialAsk extends PageAsk { purpose?: 'run' | 'member' }
+export type StoppableMachine = MachineRow & { canStop: boolean };
+const withStop = ({ canStop }: OwnActor, machine: MachineRow): StoppableMachine => ({ ...machine, canStop: canStop(machine.member.id) });
+
+/** What a member does with their own credentials and machines, and an administrator with everyone's the policy lets them reach. */
+export const ownResources = {
+  credentials: ({ env, now, credentials }: OwnActor, ask: CredentialAsk) => listCredentials(env.db, now, { ...ask, ...credentials() }),
+  credentialActivity: ({ env, target }: OwnActor, ask: PageAsk) => credentialActivity(env.db, target(), ask),
+  revokeCredential: ({ env, memberId, target, now }: OwnActor) => revokeCredentialAsMember(env.db, memberId, target(), now),
+  async machines(actor: OwnActor, ask: PageAsk) {
+    const result = await listMachines(actor.env.db, actor.now, actor.machines, ask);
+    return { ...result, machines: result.machines.map(machine => withStop(actor, machine)) };
+  },
+  /** A machine outside the member's scope answers as an unknown one does. */
+  async machine(actor: OwnActor, { machineId }: { machineId: string }) {
+    const found = await machineSummary(actor.env.db, actor.now, actor.machines, machineId);
+    return found === null ? null : { ...found, machine: withStop(actor, found.machine) };
+  },
+  machineActivity: ({ env, target }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), ask),
+  stopMachine: ({ env, memberId, target, now }: OwnActor) => revokeMachineCredentialsAsMember(env.db, memberId, target(), now),
+  /** The name the machine took, or null when it is no longer this member's to name. */
+  async renameMachine({ env, memberId, target }: OwnActor, { name }: { name: string }) {
+    const machineId = target();
+    if (!await renameMachine(env.db, { memberId }, machineId, name)) return null;
+    emit({ kind: 'machine_renamed', machineId, actor: memberId });
+    return { machineId, name };
+  },
+  machineSettings: async ({ env, target }: OwnActor) => ({ machineId: target(), leaves: await readMachineSettings(env.db, target()) }),
+  setMachineSetting: ({ env, memberId, target, now }: OwnActor, { leaf, value, reset }: { leaf: string; value: unknown; reset: boolean }) =>
+    reset ? resetMachineLeaf(env.db, target(), leaf, memberId, now) : setMachineLeaf(env.db, target(), leaf, value, memberId, now),
+};
+
+/** What authentication read of the presented credential's row, for the successor a refresh mints. */
+export type PresentedCredential = Pick<MemberAuth, 'expiresAt' | 'lineageRoot' | 'lineageStartedAt' | 'runtime'>;
+
+/** The member and machine behind the credential a request presents, and that machine's own settings exchange. */
+export interface CredentialActor {
+  env: ServerEnv;
+  memberId: string;
+  tokenId: string;
+  machineId: string;
+  presented: PresentedCredential;
+  exchange: MachineExchange;
+  now: number;
+}
+
+/** What a machine does over its own credential. Each names the credential or machine the decision admitted and no other. */
+export const credentialOperations = {
+  /** One refusal event carries the classifier only, whether the body or the lineage was refused. */
+  async refresh({ env, memberId, tokenId, machineId, presented, now }: CredentialActor, { malformed }: { malformed: Refusal | null }): Promise<RefreshResult> {
+    const result: RefreshResult = malformed === null ? await refreshMemberToken(env.db, { ...presented, memberId, tokenId, machineId }, now)
+      : { refreshed: false, code: malformed.classifier, reason: malformed.reason };
+    if (!result.refreshed) emit({ kind: 'refresh_refused', memberId, tokenId, reason: result.code });
+    return result;
+  },
+  /** Ends every live token in the presented credential's lineage. */
+  async revoke({ env, memberId, tokenId, now }: CredentialActor) {
+    const { revoked } = await revokeMemberLineage(env.db, tokenId, now, memberId);
+    emit({ kind: 'credential_revoked', tokenId, revokedBy: memberId, revoked: revoked > 0, rows: revoked });
+    return revoked;
+  },
+  reportHarnesses: ({ env, machineId, now }: CredentialActor, report: Parameters<typeof recordProvisionedHarnessReport>[2]) => recordProvisionedHarnessReport(env.db, machineId, report, now),
+  /**
+   * The machine's own settings, where its member claims it, and the Deployment's, redacted. The machine's are read first
+   * and apart: a Deployment leaf that cannot be described never keeps a machine from its own.
+   */
+  async settings({ env, exchange }: CredentialActor) {
+    const machine = await exchange.settings();
+    const deployment = await deploymentSettings(env, true).catch((error: unknown) => {
+      emit({ kind: 'member_settings_unreadable', error_class: classify(error) });
+      return { leaves: [], taskTiers: [], embedding: null, quickJobs: null, unreadable: true };
+    });
+    return { machine, deployment };
+  },
+};

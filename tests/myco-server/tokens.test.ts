@@ -78,11 +78,11 @@ describe('member tokens', () => {
       const successor = await issueMemberToken(e.db, { memberId: MEMBER.id, machineId: 'machine_2' }, 2_000,
         { predecessorId: own.tokenId, lineageRoot: own.tokenId, lineageStartedAt: 1_000 });
       const other = await issueMemberToken(e.db, { memberId: ADMIN.id, machineId: 'machine_1' }, 1_000);
-      expect(await revokeCredentialAsMember(e.db, MEMBER, other.tokenId, 9_000)).toEqual({ revoked: false, revokedBy: MEMBER.id });
-      expect(await revokeCredentialAsMember(e.db, MEMBER, successor.tokenId, 9_000)).toEqual({ revoked: true, revokedBy: MEMBER.id });
+      expect(await revokeCredentialAsMember(e.db, MEMBER.id, other.tokenId, 9_000)).toEqual({ revoked: false, revokedBy: MEMBER.id });
+      expect(await revokeCredentialAsMember(e.db, MEMBER.id, successor.tokenId, 9_000)).toEqual({ revoked: true, revokedBy: MEMBER.id });
       expect(e.sqlite.query('SELECT id FROM member_credentials WHERE revoked_by = ? ORDER BY id').all(MEMBER.id)).toEqual([own.tokenId, successor.tokenId].sort().map(id => ({ id })));
-      expect(await revokeCredentialAsMember(e.db, ADMIN, other.tokenId, 9_000)).toEqual({ revoked: true, revokedBy: ADMIN.id });
-      expect(await revokeCredentialAsMember(e.db, ADMIN, 'mt_missing', 9_000)).toEqual({ revoked: false, revokedBy: ADMIN.id });
+      expect(await revokeCredentialAsMember(e.db, ADMIN.id, other.tokenId, 9_000)).toEqual({ revoked: true, revokedBy: ADMIN.id });
+      expect(await revokeCredentialAsMember(e.db, ADMIN.id, 'mt_missing', 9_000)).toEqual({ revoked: false, revokedBy: ADMIN.id });
     } finally { e.sqlite.close(); }
   });
 

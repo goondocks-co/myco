@@ -8,7 +8,8 @@ import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
-import { revokeCredentialAsMember } from '@myco-server-worker/auth/tokens.js';
+import { handleRevokeCredential } from '@myco-server-worker/api/access.js';
+import { MemberWriteRefused } from '@myco-server-worker/auth/member-write-refusal.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { readAuthorization } from '@myco-server-worker/db/auth/authorization.js';
@@ -196,12 +197,18 @@ describe('the request authorization snapshot', () => {
 });
 
 describe('a snapshot that goes stale before its write', () => {
+  const stop = async (db: RelationalStore, memberId: string, id: string) => {
+    const decision = await authorizeOperation(db, handleRevokeCredential.declaration, { kind: 'member', memberId }, { params: { id } }, NOW);
+    if (decision.kind !== 'authorized') throw new Error(`refused at admission: ${decision.code}`);
+    const answer = await handleRevokeCredential.invoke(decision, { env: {}, origin: 'https://s', now: NOW, params: { id }, searchParams: new URLSearchParams(), body: {}, form: 'object' } as never, () => NOW);
+    return answer.json();
+  };
+
   it('refuses a revocation by an actor removed mid-request', async () => {
     const { db } = await people();
     const target = await issueMemberToken(db, { memberId: 'mem_lin', machineId: 'machine_1' }, NOW);
     const stale = afterFirstRead(db, store => store.prepare('UPDATE members SET revoked_at = ?, revoked_by = ? WHERE id = ?').bind(NOW, 'mem_owner', 'mem_ada').run());
-    const answer = await revokeCredentialAsMember(stale, { id: 'mem_ada', label: null, role: 'admin' } as never, target.tokenId, NOW);
-    expect(answer.revoked).toBe(false);
+    await expect(stop(stale, 'mem_ada', target.tokenId)).rejects.toBeInstanceOf(MemberWriteRefused);
     expect(await live(db, target.tokenId)).toBe(true);
   });
 
@@ -210,16 +217,14 @@ describe('a snapshot that goes stale before its write', () => {
     const owners = await issueMemberToken(db, { memberId: 'mem_ada', machineId: 'machine_1' }, NOW);
     // Ada is not yet the owner when the read answers; the owner's protection arrives before the write.
     const moved = afterFirstRead(db, store => store.prepare("UPDATE deployment_ownership SET member_id='mem_ada',revision=revision+1 WHERE id=1").run());
-    const answer = await revokeCredentialAsMember(moved, { id: 'mem_owner', label: null, role: 'admin' } as never, owners.tokenId, NOW);
-    expect(answer.revoked).toBe(false);
+    await expect(stop(moved, 'mem_owner', owners.tokenId)).rejects.toBeInstanceOf(MemberWriteRefused);
     expect(await live(db, owners.tokenId)).toBe(true);
   });
 
   it('still applies the revocation when nothing changed', async () => {
     const { db } = await people();
     const target = await issueMemberToken(db, { memberId: 'mem_lin', machineId: 'machine_1' }, NOW);
-    const answer = await revokeCredentialAsMember(db, { id: 'mem_ada', label: null, role: 'admin' } as never, target.tokenId, NOW);
-    expect(answer).toEqual({ revoked: true, revokedBy: 'mem_ada' });
+    expect(await stop(db, 'mem_ada', target.tokenId)).toEqual({ revoked: true, revokedBy: 'mem_ada' });
     expect(await live(db, target.tokenId)).toBe(false);
   });
 });

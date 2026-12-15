@@ -14,9 +14,6 @@ import { HARNESS_MEMBER_ID, MEMBER_LINEAGE_IDLE_MS, MEMBER_TOKEN_TTL_MS, SERVER_
 import { sha256Hex } from '../hash.js';
 import { emit, SchemaMismatchError, TokenRevokedError, type Classifier } from '../telemetry.js';
 import { fenceOf, refuseWhenFenced } from '../db/meta/write-fence.js';
-import type { DashboardMember } from './identity-link.js';
-import { authorize, credentialResourceOf, machineResourcesOf, memberSubjectOf } from './policy.js';
-import { readAuthorization } from '../db/auth/authorization.js';
 import { authenticationRow, credentialIssuedAt, credentialRevokedBy, releasedHarnessCredential, replayedCredentialRow } from '../db/identity/credential-auth.js';
 
 export const MEMBER_TOKEN_BYTES = MYCO_TOKENS.member.bytes;
@@ -124,28 +121,23 @@ export async function mintWrite(db: RelationalStore, member: {memberId:string;ma
   return {statement:inserted.statement,issued:{token,tokenId,expiresAt:inserted.expiresAt}};
 }
 
-/** Revoke an admitted credential's lineage with attribution and the caller's member scope. */
+/** End the lineage of a credential already admitted to `actor`. The write holds the owner's protection and the actor's role itself. */
 export async function revokeCredentialAsMember(
-  db: RelationalStore, actor: DashboardMember, tokenId: string, nowMs: number,
+  db: RelationalStore, actor: string, tokenId: string, nowMs: number,
 ): Promise<{ revoked: boolean; revokedBy: string }> {
-  const revokedBy = actor.id;
-  const snapshot = await readAuthorization(db, { subjectMember: actor.id, credential: tokenId });
-  if (!authorize(memberSubjectOf(snapshot, actor.id, 'http'), 'edit', credentialResourceOf(snapshot, tokenId))) return { revoked: false, revokedBy };
-  const revokedRows = await rows(db, revokeLineageAsMemberWrite(nowMs, actor.id, tokenId));
+  const revokedRows = await rows(db, revokeLineageAsMemberWrite(nowMs, actor, tokenId));
   const revoked = revokedRows.length > 0;
-  emit({ kind: 'credential_revoked', tokenId, revokedBy, revoked, rows: revokedRows.length });
-  return { revoked, revokedBy };
+  emit({ kind: 'credential_revoked', tokenId, revokedBy: actor, revoked, rows: revokedRows.length });
+  return { revoked, revokedBy: actor };
 }
 
-/** End every credential of a claimed machine in one attributed write. */
+/** End every credential of a machine already admitted to `actor`, in one attributed write under the same conditions. */
 export async function revokeMachineCredentialsAsMember(
-  db: RelationalStore, actor: DashboardMember, machineId: string, nowMs: number,
+  db: RelationalStore, actor: string, machineId: string, nowMs: number,
 ): Promise<{ revoked: number; revokedBy: string }> {
-  const snapshot = await readAuthorization(db, { subjectMember: actor.id, machines: [machineId] });
-  if (!authorize(memberSubjectOf(snapshot, actor.id, 'http'), 'edit', machineResourcesOf(snapshot, 'credential', [machineId])[0]!)) return { revoked: 0, revokedBy: actor.id };
-  const revokedRows = await rows(db, revokeMachineAsMemberWrite(nowMs, actor.id, machineId));
-  emit({ kind: 'credential_revoked', machineId, revokedBy: actor.id, revoked: revokedRows.length > 0, rows: revokedRows.length });
-  return { revoked: revokedRows.length, revokedBy: actor.id };
+  const revokedRows = await rows(db, revokeMachineAsMemberWrite(nowMs, actor, machineId));
+  emit({ kind: 'credential_revoked', machineId, revokedBy: actor, revoked: revokedRows.length > 0, rows: revokedRows.length });
+  return { revoked: revokedRows.length, revokedBy: actor };
 }
 
 /**

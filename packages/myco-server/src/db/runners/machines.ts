@@ -110,11 +110,6 @@ const nextActivity = read<ActivitySlots, MachineEventRow>({ name: 'runners.machi
 export const machineEvents = async (db: RelationalStore, machineId: string, limit: number, after: { at: number; project: string; event: string } | null): Promise<MachineEventRow[]> =>
   (await readSet(db, after === null ? firstActivity.bind(machineId, limit, null, null, null) : nextActivity.bind(machineId, limit, after.at, after.project, after.event)))[0];
 
-const claimFound = read<[machine: string], { found: number }>({ name: 'runners.claimExists', sql: 'SELECT 1 AS found FROM machine_claims WHERE machine_id = ?1' });
-const ownClaimFound = read<[machine: string, member: string], { found: number }>({ name: 'runners.ownClaimExists', sql: 'SELECT 1 AS found FROM machine_claims WHERE machine_id = ?1 AND member_id = ?2' });
-export const machineClaimed = async (db: RelationalStore, machineId: string, scope: ClaimScope): Promise<boolean> =>
-  await first(db, scope.all ? claimFound.bind(machineId) : ownClaimFound.bind(machineId, scope.memberId)) !== null;
-
 const memberMachines = read<[member: string], { machine_id: string }>({ name: 'runners.memberMachines', sql: 'SELECT machine_id FROM machine_claims WHERE member_id = ?1' });
 export const claimedMachineIds = async (db: RelationalStore, memberId: string): Promise<Set<string>> =>
   new Set((await readSet(db, memberMachines.bind(memberId)))[0].map(row => row.machine_id));

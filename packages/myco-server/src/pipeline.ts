@@ -1,8 +1,8 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { isProjectId, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
-import { MACHINE_UPDATE_HEADER, machineUpdateReport, parseMachineSettingsRevision, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
+import { MACHINE_UPDATE_HEADER, machineUpdateReport, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import { SPORE_IMPORT_NOT_ADMIN } from './core/import-policy.js';
-import { machineBlockFor } from './core/machine-settings.js';
+import { machineExchange } from './auth/machine-exchange.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
@@ -626,9 +626,7 @@ export function createServer(deps: ServerDeps) {
       const support = machineContractHeaders(request);
       const held = auth.machineSettings;
       if (support.machineSettingsFeature !== true || held === undefined) return response;
-      const needed = !held.supported || parseMachineSettingsRevision(support.machineSettingsRevision)?.counter !== held.revision
-        || (support.machineSettingsOrder ?? -1) > held.order || (support.machineUpdateReport?.order ?? -1) > held.updateOrder || held.pending;
-      const machine = needed ? await machineBlockFor(credentialWrites(env, auth).db, auth.memberId, auth.machineId!, { ...support, clock: deps.now, answer: 'changes' }) : null;
+      const machine = await machineExchange(credentialWrites(env, auth).db, { memberId: auth.memberId, machineId: auth.machineId! }, support, deps.now).changes(held);
       const headers = new Headers(response.headers);
       if (support.machineUpdateReport !== undefined) headers.set(MACHINE_UPDATE_HEADER, String(support.machineUpdateReport.order));
       if (machine === null) return new Response(response.body, { status: response.status, headers });
@@ -802,14 +800,14 @@ export function createServer(deps: ServerDeps) {
       }
       let answered: Response;
       if (typeof route.credential === 'function') {
-        // The two routes that admit a lapsed credential act on it directly: a refresh is fenced by `TOKEN_LIVE`, and a self-revocation is the ending itself.
-        answered = await route.credential(route.admitsLapsed === true ? env : credentialWrites(env, auth), {
+        answered = await route.credential(credentialWrites(env, auth), {
           memberId: auth.memberId, machineId, tokenId: auth.tokenId, expiresAt: auth.expiresAt,
           lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, ...machineContractHeaders(request), body: body.text, now, clock: deps.now,
         });
       } else {
         if (!isOperationHandler(route.credential, route.authorization)) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
-        answered = await route.credential.invoke(authorization, { env, now, origin: new URL(request.url).origin, params: {}, searchParams: new URLSearchParams(), body: fields, form }, deps.now);
+        answered = await route.credential.invoke(authorization, { env, now, origin: new URL(request.url).origin, params: {}, searchParams: new URLSearchParams(), body: fields, form,
+          credential: { expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, report: machineContractHeaders(request) } }, deps.now);
       }
       return await memberMachineSettings(request, env, auth, answered, route);
     } catch (err) {

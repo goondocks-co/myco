@@ -73,6 +73,14 @@ export const dashboardPolicies = {
   transcripts: httpPolicy({ kind: 'path' }, 'raw-index', 'enumerate', 'raw'),
   raw: httpPolicy({ kind: 'path' }, 'raw', 'read', 'raw'),
   credentials: httpPolicy({ kind: 'own' }, 'credential', 'read', 'credential'),
+  credentialList: httpPolicy({ kind: 'own' }, 'credential', 'read', 'deployment'),
+  credentialStop: httpPolicy({ kind: 'self' }, 'credential', 'edit', 'credential'),
+  machineList: httpPolicy({ kind: 'own' }, 'machine', 'read', 'deployment'),
+  machineRead: httpPolicy({ kind: 'own' }, 'machine', 'read', 'machine'),
+  machineStop: httpPolicy({ kind: 'self' }, 'credential', 'edit', 'machine'),
+  machineSettingsRead: httpPolicy({ kind: 'own' }, 'machine-settings', 'claimant.read', 'machine'),
+  machineReport: httpPolicy({ kind: 'own' }, 'machine-settings', 'capture', 'machine'),
+  memberSettings: httpPolicy({ kind: 'own' }, 'settings', 'read', 'deployment'),
 } as const;
 
 export function credentialListScope(subject: AuthorizationSubject): { memberId?: string; excludedMemberId?: string } {

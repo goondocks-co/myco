@@ -1,21 +1,19 @@
 import { isSystemMember } from '../auth/member-kind.js';
 import type { ServerEnv } from '../core/adapters.js';
-import type { Admitted, OwnerContext } from '../context.js';
+import type { OwnerContext } from '../context.js';
 import { ENROLLMENT_TTL_MS, EnrollmentAuthorizationError, issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } from '../auth/enrollment.js';
 import { ADMIN_IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority, memberLinkState } from '../auth/identity-link.js';
 import { listMembers, memberState, revokeMember } from '../auth/members-admin.js';
-import { revokeCredentialAsMember } from '../auth/tokens.js';
-import { credentialMember } from '../db/storage/content-lifecycle.js';
-import { credentialActivity, listCredentials } from '../read/credentials.js';
+import { ownResource } from '../auth/operation-handler.js';
+import type { CredentialAsk } from '../auth/own-resources.js';
 import { sessions_projectExists as projectExists } from '../read/catalog/sessions.js';
 import { emit } from '../telemetry.js';
 import { badRequest, notFound, ok, readJsonObject } from './scope.js';
 import { HARNESS_MEMBER_ID, MEMBER_ID, MINUTE_MS } from '../constants.js';
-import { asMemberRole, forbiddenToMember, isAdmin } from '../auth/roles.js';
-import { isProjectId } from '../pipeline.js';
+import { asMemberRole, forbiddenToMember } from '../auth/roles.js';
+import { isProjectId } from '@goondocks/myco-shared/member-protocol';
 import { paging } from './sessions.js';
 import { decodeProjectCursor, PROJECT_CURSOR_REFUSAL } from '../read/project-cursor.js';
-import { credentialListScope } from '../auth/http-authorization.js';
 
 /** The longest invitation the dashboard mints, in minutes: one day. */
 const MAX_INVITATION_MINUTES = 1440;
@@ -123,23 +121,16 @@ export async function handleRevokeInvitation(env: ServerEnv, ctx: OwnerContext):
  * The Deployment's credentials, paginated under the individual credential read policy.
  * `token_hash` is never selected.
  */
-export async function handleCredentials(env: ServerEnv, ctx: Admitted<OwnerContext>): Promise<Response> {
-  const page = paging(ctx.url);
+export const handleCredentials = ownResource('credentials', ({ searchParams }): CredentialAsk | Response => {
+  const page = paging({ searchParams });
   if (page instanceof Response) return page;
-  const purpose = ctx.url.searchParams.get('purpose');
+  const purpose = searchParams.get('purpose');
   if (purpose !== null && purpose !== 'run' && purpose !== 'member') return badRequest('purpose must be run or member');
-  const own = credentialListScope(ctx.subject);
-  return ok(await listCredentials(env.db, ctx.now, { ...page, ...(purpose === null ? {} : { purpose }), ...own }));
-}
+  return { ...page, purpose: purpose ?? undefined };
+});
 
-export async function handleRevokeCredential(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  return ok(await revokeCredentialAsMember(env.db, ctx.member, ctx.params.id, ctx.now));
-}
+export const handleRevokeCredential = ownResource('revokeCredential', () => undefined);
 
 /** What one credential wrote, across every Project: any credential's to an admin, and only a member's own to a member. */
-export async function handleCredentialActivity(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const page = paging(ctx.url, { decode: decodeProjectCursor, refusal: PROJECT_CURSOR_REFUSAL });
-  if (page instanceof Response) return page;
-  if (!isAdmin(ctx.member.role) && (await credentialMember(env.db, ctx.params.id)) !== ctx.member.id) return notFound();
-  return ok(await credentialActivity(env.db, ctx.params.id, page));
-}
+export const handleCredentialActivity = ownResource('credentialActivity',
+  ({ searchParams }) => paging({ searchParams }, { decode: decodeProjectCursor, refusal: PROJECT_CURSOR_REFUSAL }));

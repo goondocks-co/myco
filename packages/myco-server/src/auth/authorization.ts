@@ -287,7 +287,7 @@ function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal
 }
 
 type MemberBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
-const admissions = new WeakMap<Authorized, { declaration: AuthorizationDeclaration; bind?: MemberBinding }>();
+const admissions = new WeakMap<Authorized, { declaration: AuthorizationDeclaration; bind?: MemberBinding; machineId?: string | null }>();
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
   return !!declaration && admissions.get(decision)?.declaration === declaration;
@@ -324,6 +324,15 @@ export function summaryViewer(decision: Authorized) {
   return { projects: new SelectedProjects(issuer, relationFor(subject)), memberId: subject.memberId, tokenId: subject.tokenId };
 }
 
+/** A member's own resources: the one credential or machine the decision resolved, and the credential presented with its machine. */
+export function ownAdmission(decision: Authorized) {
+  const { scope, subject, resource } = decision;
+  const held = admissions.get(decision);
+  if ((scope.kind !== 'own' && scope.kind !== 'self') || !held?.bind || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http')
+    throw new Error('Expected an admission to the member\'s own resources');
+  return { memberId: subject.memberId, target: resource.id, tokenId: subject.tokenId, machineId: held.machineId };
+}
+
 /** Only the serving store that answered this operation can carry its writes. */
 export function authorizedMemberStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
   const bind = admissions.get(decision)?.bind;
@@ -354,7 +363,7 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     });
     bind = (clock, onRefused) => decisionWriteStore(db, evidence, onRefused, clock);
   }
-  admissions.set(decision, { declaration, bind });
+  admissions.set(decision, { declaration, bind, machineId: snapshot.liveCredential?.machine_id });
   return decision;
 }
 

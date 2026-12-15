@@ -3,7 +3,7 @@ import type { RelationalStore } from '../core/adapters.js';
 import { captureRecencyWindow } from './capture.js';
 import { clampLimit, decodeCursor, encodeCursor, page, type MachineScope, type Page } from './scope.js';
 import type { ActivityRow } from './credentials.js';
-import { claimedMachineIds, claimOf, claimPage, machineClaimed, machineCredentialFacts, machineEvents, type ClaimRow } from '../db/runners/machines.js';
+import { claimedMachineIds, claimOf, claimPage, machineCredentialFacts, machineEvents, type ClaimRow } from '../db/runners/machines.js';
 import { machineHeadPage } from '../db/runners/heads.js';
 
 interface MachineCapture {
@@ -118,8 +118,5 @@ function cursorEvent(value: string): { project: string; event: string } {
   const split = value.indexOf(':');
   return { project: value.slice(0, split), event: value.slice(split + 1) };
 }
-
-/** The same machine claim owns summary, activity, rename, and stop. */
-export const machineInScope = (db: RelationalStore, machineId: string, scope: MachineScope): Promise<boolean> => machineClaimed(db, machineId, scope);
 
 export const machinesOf = (db: RelationalStore, memberId: string): Promise<Set<string>> => claimedMachineIds(db, memberId);
