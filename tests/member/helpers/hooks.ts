@@ -71,7 +71,7 @@ export function runHelperHere(args: readonly string[]): DetachedStart {
 }
 
 /** Run one hook in-process with `raw` as its stdin; argv is restored afterwards. */
-export async function runHook(name: HookName, raw: Record<string, unknown>, opts: RunHookOptions): Promise<HookRunResult> {
+export async function runHook(name: HookName, raw: unknown, opts: RunHookOptions): Promise<HookRunResult> {
   const originalArgv = process.argv;
   const out: string[] = [];
   const err: string[] = [];

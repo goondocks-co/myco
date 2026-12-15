@@ -1,7 +1,5 @@
 /**
- * The record a hook leaves when its own command refuses it: a missing harness, a missing credential source, or an
- * unknown hook name. These refusals exit 0; `myco member status` and `myco doctor` report their counts under the home
- * the hook resolved.
+ * A hook that refuses its command or input exits 0. Member status and doctor report the counts under the resolved home.
  *
  * One file per kind under `<MYCO_HOME>/member/refused-hooks/`, in the member's private store. Counting is best-effort:
  * racing hooks may merge to one increment, and a write that fails never costs the hook. A record not added to in
@@ -16,9 +14,13 @@ export const REFUSED_HOOK_VERSION = 1;
 /** How long a kind of refusal is reported after its last one. */
 export const REFUSED_HOOK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Why a hook's own command refused it. */
-export const REFUSED_HOOK_KINDS = ['no-harness', 'no-credential', 'unknown-hook'] as const;
+/** Why a hook refused its command or input. */
+export const REFUSED_HOOK_KINDS = ['no-harness', 'no-credential', 'unknown-hook', 'invalid-input'] as const;
 export type RefusedHookKind = typeof REFUSED_HOOK_KINDS[number];
+
+export function refusedHookAdvice(kind: RefusedHookKind, commandAdvice: string): string {
+  return kind === 'invalid-input' ? 'Check the agent’s hook diagnostics for malformed input.' : commandAdvice;
+}
 
 export interface RefusedHookRecord {
   version: number;
@@ -33,7 +35,7 @@ export interface RefusedHookRecord {
 const recordPath = (kind: RefusedHookKind, mycoHome: string): string =>
   path.join(memberRoot(mycoHome), REFUSED_HOOKS_DIRNAME, `${kind}.json`);
 
-/** Count one hook its own command refused. Never throws. */
+/** Count one refused hook. Never throws. */
 export function recordRefusedHook(kind: RefusedHookKind, opts: { mycoHome: string; now: number; hook: string }): void {
   try {
     const previous = readRefusedHook(kind, opts.mycoHome, opts.now);
@@ -80,6 +82,7 @@ export function refusedHookWords(record: RefusedHookRecord): string {
     'no-harness': 'named no harness Myco knows (`--symbiont <harness>`)',
     'no-credential': 'declared no credential source (`--credential registry|env`)',
     'unknown-hook': 'named an unknown hook',
+    'invalid-input': 'received malformed hook input',
   };
   return `${record.count} hook invocation(s) on this machine ${reasons[record.kind]}, so captured nothing`;
 }

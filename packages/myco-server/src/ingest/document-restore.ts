@@ -1,7 +1,8 @@
 import { PublicationOwnershipBuilding } from '../db/documents/ownership.js';
 import { PublicationRestoreBuilding } from '../db/documents/readiness.js';
 import { isTombstoned, sessionPresent } from '../db/sessions/tombstones.js';
-import { decodePageChunk, type DecodedChunk, type DocRecord } from '../content/document.js';
+import { DocumentRecordKindUnknownError } from '../core/document-errors.js';
+import { decodePageChunk, requireKnownChunk, type DecodedChunk, type DocRecord } from '../content/document.js';
 import { readStoredObject } from '../core/stored-object.js';
 import { editedFiles } from '../content/tool-rollup.js';
 import type { ImportSessionNote } from '@goondocks/myco-shared/backup-words';
@@ -48,7 +49,11 @@ async function documentIds(env: Pick<ServerEnv, 'db' | 'blobs'>, ref: SessionRef
   const ids = new Set<string>();
   for (let after = -1; ;) {
     const read = await doc.chunksAfter(after, 8);
-    for (const chunk of read.chunks) for (const page of chunk.pages) for (const record of page.records) ids.add(`${record.k}:${record.id}`);
+    for (const chunk of read.chunks) for (const page of chunk.pages) {
+      const skipped = page.skippedRecords?.[0];
+      if (skipped) throw new DocumentRecordKindUnknownError(skipped.text);
+      for (const record of page.records) ids.add(`${record.k}:${record.id}`);
+    }
     if (!read.more || read.chunks.length === 0) return ids;
     after = read.chunks.at(-1)!.chunkNo;
   }
@@ -73,7 +78,7 @@ async function artifactDocument(env:Pick<ServerEnv,'db'|'blobs'>, tables:Readonl
   for(const row of chunks){
     if(row.kind==='body'&&row.metadata!==1)continue;
     if(row.kind!=='page'&&row.metadata!==1)throw new Error('artifact_document_chunk_kind');
-    const chunk=await decodePageChunk(new Blob([await read(row)]).stream());
+    const chunk=requireKnownChunk(await decodePageChunk(new Blob([await read(row)]).stream()));
     for(const [key,state]of chunk.states)snapshot.states.set(key,state);
     if(chunk.owners!==null){
       const owners=new Map(snapshot.owners??[]);

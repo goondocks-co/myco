@@ -2,11 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { retryCursorRead } from './cursor-retry';
 import { fetchJson } from '../lib/api';
-import type { Page } from './use-paged';
-import type { TurnCollection } from './use-sessions';
+import type { DocumentPage, TurnCollection } from './use-sessions';
 import { live } from '../lib/live';
 
-interface CollectionPage<T> extends Page<T> { embedded: boolean }
+interface CollectionPage<T> extends DocumentPage<T> { embedded: boolean }
 
 /** How many pages one ask for more reads when they hold no new row. */
 const PAGES_PER_ASK = 4;
@@ -23,7 +22,7 @@ export function useTurnCollection<T>(projectId: string, sessionId: string, promp
     initialPageParam: null as string | null,
     initialData: unloaded ? undefined : { pages: [{ rows: initial, cursor: cursor ?? null, embedded: true }], pageParams: [null] },
     queryFn: async ({ pageParam, signal }): Promise<CollectionPage<T>> => ({
-      ...await fetchJson<Page<T>>(pageParam === null ? path : `${path}&cursor=${encodeURIComponent(pageParam)}`, signal),
+      ...await fetchJson<DocumentPage<T>>(pageParam === null ? path : `${path}&cursor=${encodeURIComponent(pageParam)}`, signal),
       embedded: false,
     }),
     getNextPageParam: (last) => last.cursor ?? undefined,

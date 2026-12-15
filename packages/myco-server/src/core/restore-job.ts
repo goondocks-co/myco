@@ -5,6 +5,7 @@
  * there. One runs at a time. A restore is always finished, failed with its outcome so far, or running with a cursor the
  * tick resumes from.
  */
+import { DocumentRecordKindUnknownError } from './document-errors.js';
 import { RESTORE_UPLOAD_PREFIX, RESTORE_UPLOAD_SUFFIX } from './recovery-objects.js';
 import type { ServerEnv } from './adapters.js';
 import {
@@ -12,7 +13,7 @@ import {
   BackupSchemaError, invocationSpent, RESTORE_START, restorePass, type RestoreCursor, type RestoreDocuments, type RestoreOptions,
   type RestoreOutcome, type RestorePace, type RestorePhase,
 } from './backup.js';
-import { importNoteWords, importPublicationNote, type SaidImportNote } from '@goondocks/myco-shared/backup-words';
+import { importNoteWords, importPublicationNote, UNKNOWN_RECORD_RESTORE_REFUSAL, type SaidImportNote } from '@goondocks/myco-shared/backup-words';
 import { remainingInvocationBudget } from './content-budget.js';
 import { RestoreAuthorizationError } from './restore-authorization.js';
 import { readStoredObject } from './stored-object.js';
@@ -116,6 +117,7 @@ export function restoreFailure(error: unknown): RestoreFailure | null {
   if (error instanceof BackupFormatRetiredError) return { code: error.code, message: error.message };
   if (error instanceof RestoreAuthorizationError) return { code: error.code, message: error.message };
   if (error instanceof RecordSchemeError) return { code: error.code, message: error.message };
+  if (error instanceof DocumentRecordKindUnknownError) return UNKNOWN_RECORD_RESTORE_REFUSAL;
   if (error instanceof BackupApplyError) return { code: 'restore_refused', message: error.message };
   if (error instanceof SyntaxError) return { code: 'artifact_unreadable', message: 'the file is not an export this server can read' };
   return null;

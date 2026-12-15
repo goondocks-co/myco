@@ -376,6 +376,7 @@ export function TurnReader({ projectId, sessionId, turn, agent = null, contexts,
       </PromptBubble>
       <ReadState data={body} pending={detail.isPending} error={detail.error} onRetry={() => { void detail.refetch(); }} label="this turn">
         {(read) => <>
+          {!!read.skippedRecords?.length && <p className="t-small text-muted">Myco skipped a record because this version doesn’t recognize its kind.</p>}
           <TurnPages projectId={projectId} sessionId={sessionId} promptId={turn.promptId} collection="attachments" initial={read.attachments} cursor={read.cursors?.attachments} rowKey={(row) => row.attachmentId} label="attachments">
             {(rows) => <Attachments projectId={projectId} attachments={rows} />}
           </TurnPages>

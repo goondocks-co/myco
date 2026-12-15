@@ -51,6 +51,7 @@ import {
 import { dueSessions, deferFailedPublication, settlePublication, publicationGuard, PUBLISH_BACKOFF_MIN_MS, PUBLISH_BACKOFF_MAX_MS, type DueSession } from '../db/documents/publication.js';
 import { recordDocumentPublishFailure } from '../core/attention-state.js';
 import { settleCards } from './card-settle.js';
+import { namedFailure } from './document-read-failures.js';
 import { locatePrompts } from './document-locators.js';
 import {
   parseOnce, terminalRule, transcriptEndDue, TRANSCRIPT_IDLE_MS, TRANSCRIPT_PARSE_SEGMENTS_PER_READ, type ParsePersistence, type ParseTarget, type PassLimits,
@@ -74,9 +75,6 @@ const QUEUED_STATEMENTS = 8;
 const QUEUED_BLOB_CALLS = 4;
 /** How long a failed session pass waits before retrying: the time from its last advance, within bounds. */
 export { PUBLISH_BACKOFF_MIN_MS, PUBLISH_BACKOFF_MAX_MS };
-/** A named diagnostic code when an exception carries one. */
-const namedFailure = (error: unknown): string | undefined =>
-  error instanceof Error && /^[a-z][a-z0-9_]{0,63}$/.test(error.message) ? error.message : undefined;
 /** Failures with a declared terminal hold or source-recovery policy. */
 const PUBLISH_FAILURES: Readonly<Record<string, string>> = {
   view_record_too_large: 'record_too_large',
@@ -89,12 +87,13 @@ const PUBLISH_FAILURES: Readonly<Record<string, string>> = {
 /** Stops that can clear on the same bytes. A publication holding one, however it came to, is retried. */
 const CLEARABLE_FAILURES: ReadonlySet<string | null> = new Set(['blob_absent', 'receipt_absent']);
 function publicationOutcome(error: unknown): { failure: string; terminal: boolean; propagate: boolean; subreason?: PublicationRefusal } {
-  const declared = error instanceof Error && Object.hasOwn(PUBLISH_FAILURES, error.message) ? PUBLISH_FAILURES[error.message] : undefined;
+  const code = namedFailure(error);
+  const declared = code !== undefined && Object.hasOwn(PUBLISH_FAILURES, code) ? PUBLISH_FAILURES[code] : undefined;
   const known = error instanceof UnknownPluginFormat ? 'format_unsupported'
     : error instanceof RecordRefused ? 'event_refused' : declared;
-  const failure = known ?? namedFailure(error) ?? 'publication_failed';
+  const failure = known ?? code ?? 'publication_failed';
   const subreason = error instanceof RecordRefused ? error.subreason : undefined;
-  return { failure, subreason, terminal: known !== undefined && !CLEARABLE_FAILURES.has(failure), propagate: known === undefined && namedFailure(error) === undefined };
+  return { failure, subreason, terminal: known !== undefined && !CLEARABLE_FAILURES.has(failure), propagate: known === undefined && code === undefined };
 }
 
 interface Publication {

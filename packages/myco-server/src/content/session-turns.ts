@@ -30,7 +30,7 @@ import { hookCollectionRows, hookRecordPages, HOOK_ROWS } from '../db/documents/
 import { promptCatalogRow, sessionAgent } from '../db/documents/turn-catalog.js';
 import {
   pageCursor, promptRow, readPageCursor, responseRow, SessionDocument, toolCallRow, TURN_PAGES,
-  type LocatedPage, type PageLocator, type PromptWireRow, type ResponseWireRow, type ToolCallWireRow,
+  skippedRecords, type SkippedRecords, type LocatedPage, type PageLocator, type PromptWireRow, type ResponseWireRow, type ToolCallWireRow,
 } from './session-pages.js';
 
 /** Failed calls and named files a turn's tool summary lists before it only counts. */
@@ -74,7 +74,7 @@ interface PromptAnswer {
   id: string; createdAt: number; outcome: string; contextChars: number; parts: unknown[]; skipped: string[]; failures: unknown[];
   selection: Record<string, number>;
 }
-export interface DocumentTurnDetail {
+export interface DocumentTurnDetail extends SkippedRecords {
   cardPartial?: boolean;
   cardCoverage?: { sourceHash: string | null; current: boolean; writtenAt: number | null };
   card: string | null;
@@ -290,7 +290,8 @@ export async function documentTurnDetail(env: ContentStore, scope: ReadScope, se
   const owner = place.owner;
   const head = await doc.ownerPages(owner, from, TURN_PAGES - 1);
   const last = head.more ? await doc.lastPage(owner) : null;
-  const tail = last === null ? [] : located((await doc.ownerPages(owner, last, 1)).pages, doc.generation);
+  const tailPages = last === null ? [] : (await doc.ownerPages(owner, last, 1)).pages;
+  const tail = located(tailPages, doc.generation);
   const after = from + head.pages.length;
   const whole = !head.more || last === after;
   const records = [...located(head.pages, doc.generation), ...(whole ? tail : tail.filter(({ record }) => record.k === 'reply' || record.k === 'plan'))];
@@ -324,12 +325,12 @@ export async function documentTurnDetail(env: ContentStore, scope: ReadScope, se
       nested: state?.nested ?? shown.nested, scripts: state?.scripts ?? shown.scripts, total: catalog!.tools,
       filesNamed: catalog!.files_named, byTool: rollup.tools.map(row => ({ toolName: row.name, count: row.count })) };
   }
-  return body;
+  return { ...body, ...skippedRecords([...head.pages, ...tailPages]) };
 }
 
 /** One prompt's tool calls in source order, a turn's pages at a time; the cursor names the next page. */
 export async function documentPromptTools(env: ContentStore, scope: ReadScope, sessionId: string, promptId: string,
-  cursor: string | undefined): Promise<Page<ToolCallWireRow> | 'stale' | null> {
+  cursor: string | undefined): Promise<(Page<ToolCallWireRow> & SkippedRecords) | 'stale' | null> {
   const turn = (await promptLocator(env.db, scope.projectId, sessionId, promptId))?.turn;
   if (turn === undefined) return null;
   const doc = await SessionDocument.open(env, scope.projectId, sessionId);
@@ -340,12 +341,12 @@ export async function documentPromptTools(env: ContentStore, scope: ReadScope, s
   const read = await doc.ownerPages(turn ?? SESSION_OWNER, from, TURN_PAGES);
   const rows = located(read.pages, doc.generation).filter(({ record }) => record.k === 'tool' && record.prompt_id === promptId)
     .map(({ record, at: where }) => toolCallRow(record, where));
-  return { rows, cursor: read.more ? pageCursor(doc.generation, from + read.pages.length) : null };
+  return { ...skippedRecords(read.pages), rows, cursor: read.more ? pageCursor(doc.generation, from + read.pages.length) : null };
 }
 
 /** A turn collection's continuation: later pages of the turn for its records, or the next hook rows. */
 export async function documentTurnCollection(env: ContentStore, scope: ReadScope, sessionId: string, promptId: string,
-  collection: TurnCollection, cursor: string | undefined): Promise<Page<unknown> | 'stale' | null> {
+  collection: TurnCollection, cursor: string | undefined): Promise<(Page<unknown> & SkippedRecords) | 'stale' | null> {
   if (collection === 'attachments' || collection === 'answers') return hookCollection(env.db, scope, sessionId, promptId, collection, cursor);
   const turn = (await promptLocator(env.db, scope.projectId, sessionId, promptId))?.turn;
   if (turn === undefined) return null;
@@ -356,17 +357,17 @@ export async function documentTurnCollection(env: ContentStore, scope: ReadScope
   const from = Math.max(0, at.at);
   const read = await doc.ownerPages(turn ?? SESSION_OWNER, from, TURN_PAGES);
   const records = located(read.pages, doc.generation);
-  const next = read.more ? pageCursor(doc.generation, from + read.pages.length) : null;
+  const page = { ...skippedRecords(read.pages), cursor: read.more ? pageCursor(doc.generation, from + read.pages.length) : null };
   if (collection === 'responses') {
-    return { rows: records.filter(({ record }) => record.k === 'reply' && record.prompt_id === promptId).map(({ record, at: where }) => responseRow(record, where)), cursor: next };
+    return { rows: records.filter(({ record }) => record.k === 'reply' && record.prompt_id === promptId).map(({ record, at: where }) => responseRow(record, where)), ...page };
   }
   if (collection === 'plans') {
     const appearances = records.filter(({ record }) => record.k === 'plan' && record.prompt_id === promptId);
     const canonical = await canonicalPlans(env.db, scope, [...new Set(appearances.map(({ record }) => String(record.plan_key ?? record.id)))]);
-    return { rows: planRows(appearances, canonical), cursor: next };
+    return { rows: planRows(appearances, canonical), ...page };
   }
   const window = await windowBodies(env, scope, sessionId, { generation: doc.generation, records, next: read.more ? from + read.pages.length : null });
-  return { rows: window.prompts.filter(({ record }) => record.parent_prompt_id === promptId).map((child) => turnChild(window.body(child, 1))), cursor: next };
+  return { rows: window.prompts.filter(({ record }) => record.parent_prompt_id === promptId).map((child) => turnChild(window.body(child, 1))), ...page };
 }
 
 async function hookCollection(db: RelationalStore, scope: ReadScope, sessionId: string, promptId: string, collection: 'attachments' | 'answers',
@@ -392,7 +393,7 @@ interface UnplacedDocumentRecord { key: string; kind: string; id: string; prompt
 
 /** The records no turn holds, from the session's own pages in page order, a few pages a request; the cursor names the next page. */
 export async function documentUnplacedRecords(env: ContentStore, scope: ReadScope, sessionId: string,
-  cursor: string | undefined): Promise<Page<UnplacedDocumentRecord> | 'stale' | null> {
+  cursor: string | undefined): Promise<(Page<UnplacedDocumentRecord> & SkippedRecords) | 'stale' | null> {
   const doc = await SessionDocument.open(env, scope.projectId, sessionId);
   if (doc === null) return { rows: [], cursor: null };
   const at = readPageCursor(cursor, doc.generation);
@@ -405,5 +406,5 @@ export async function documentUnplacedRecords(env: ContentStore, scope: ReadScop
       : record.k === 'plan' ? (typeof record.title === 'string' ? record.title : 'Plan') : 'Prompt';
     return { key: `${record.k}:${record.id}`, kind: record.k, id: record.id, promptHint: hint, label, createdAt: record.created_at, failed: toolContribution(record).failed > 0 };
   });
-  return { rows, cursor: read.more ? pageCursor(doc.generation, from + read.pages.length) : null };
+  return { ...skippedRecords(read.pages), rows, cursor: read.more ? pageCursor(doc.generation, from + read.pages.length) : null };
 }

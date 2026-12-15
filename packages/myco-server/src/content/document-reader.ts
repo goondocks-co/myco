@@ -5,7 +5,7 @@
  */
 import type { ContentStore, RelationalStore } from '../core/adapters.js';
 import { generationDirectory, liveDocumentGeneration, livePageChunk } from '../db/documents/live-document.js';
-import { decodePageChunk, type DecodedChunk, type DocRecord } from './document.js';
+import { decodePageChunk, knownPage, requireKnownChunk, type DecodedChunk, type DocRecord, type Page, type StoredRecord, type UnknownRecord } from './document.js';
 
 export interface ChunkRow {
   metadata?: number;
@@ -39,10 +39,26 @@ async function opened(env: Pick<ContentStore, 'blobs'>, row: ChunkRow) {
 }
 
 /** A page chunk's pages and continuation. */
-export async function readPageChunk(env: Pick<ContentStore, 'blobs'>, row: ChunkRow): Promise<DecodedChunk> {
+export async function readStoredChunk(env: Pick<ContentStore, 'blobs'>, row: ChunkRow, read: 'all' | 'metadata' = 'all'): Promise<DecodedChunk<StoredRecord>> {
   if (row.kind !== 'page' && row.metadata !== 1) throw new Error('document_chunk_kind');
-  const chunk = await decodePageChunk((await opened(env, row)).body);
-  return row.metadata === 1 ? { ...chunk, pages: [] } : chunk;
+  return decodePageChunk((await opened(env, row)).body, row.metadata === 1 ? 'metadata' : read);
+}
+
+/** Publication and catalog rebuilds require a complete chunk. */
+export async function readPageChunk(env: Pick<ContentStore, 'blobs'>, row: ChunkRow): Promise<DecodedChunk> {
+  return requireKnownChunk(await readStoredChunk(env, row));
+}
+
+/** Request-time readers skip unfamiliar records and retain their original page positions. */
+export function readablePage(page: Page<StoredRecord>): Page & { skippedRecords?: UnknownRecord[] } {
+  if (knownPage(page)) return page;
+  const records: DocRecord[] = [];
+  const skippedRecords: UnknownRecord[] = [];
+  for (const record of page.records) {
+    if ('k' in record) records.push(record);
+    else skippedRecords.push(record);
+  }
+  return { ...page, records, skippedRecords };
 }
 
 /** A body chunk's complete text. */
@@ -55,7 +71,7 @@ export async function readBodyChunk(env: Pick<ContentStore, 'blobs'>, row: Chunk
 export async function readPage(env: ContentStore, projectId: string, sessionId: string, owner: string, page: number): Promise<DocRecord[] | null> {
   const row = await livePageChunk(env.db, projectId, sessionId, { owner, page });
   if (row === null) return null;
-  const held = (await readPageChunk(env, row)).pages.find((p) => p.owner === owner && p.page === page);
+  const held = (await readStoredChunk(env, row)).pages.find((p) => p.owner === owner && p.page === page);
   if (held === undefined) throw new Error('document_page_missing');
-  return held.records;
+  return readablePage(held).records;
 }

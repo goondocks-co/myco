@@ -109,6 +109,7 @@
         "core/cost/types.ts",
         "core/cost/worker.ts",
         "core/declared.ts",
+        "core/document-errors.ts",
         "core/embedding/policy.ts",
         "core/embedding/provider-failure.ts",
         "core/embedding/provider.ts",

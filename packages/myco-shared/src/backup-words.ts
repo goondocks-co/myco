@@ -13,6 +13,11 @@ export const SERVER_BACKUP_COMMAND = 'myco server backup --to <directory> --targ
 /** Why an export of this size is refused, and what backs up a server instead. */
 export const EXPORT_TOO_LARGE_WORDS = `An export of this size is not supported: an export holds at most ${DASHBOARD_BACKUP_LIMITS.rows.toLocaleString('en-US')} records and about ${DASHBOARD_BACKUP_LIMITS.bytes / 1_048_576} MiB. To back up this server, run ${SERVER_BACKUP_COMMAND}.`;
 
+export const UNKNOWN_RECORD_RESTORE_REFUSAL = {
+  code: 'document_record_kind_unknown',
+  message: 'The backup or the existing conversation contains a record kind this server version does not recognize. Update the server, then restore again.',
+} as const;
+
 /** What an import counted for one session: the records it placed, and what the export could not carry for them. */
 export interface ImportSessionNote {
   projectId: string;

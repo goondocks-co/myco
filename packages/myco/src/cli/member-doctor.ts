@@ -15,7 +15,7 @@ import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
 import { rejoinHint } from '../member/delivery-notice.js';
 import { observationInstant as iso, observeProjectCapture, observeRunnerService, repositoryFolder } from '@myco/cli/home-observations.js';
-import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookWords } from '../member/refused-hooks.js';
+import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readRegistryEntryResult, registryConflictWords, type RegistryEntry } from '../member/registry.js';
 import { MemberSpool } from '../member/capture-observations.js';
 import { captureQueue } from '../member/capture-health.js';
@@ -155,16 +155,14 @@ function captureChecks(root: string, mycoHome: string, packageRoot: string, requ
   return checks;
 }
 
-/**
- * Hook commands refused on this machine: missing harness or credential declarations, and unknown hook names.
- * Each exits 0, so this is where the refusal shows.
- */
+/** Refusals recorded by hooks that exit successfully. */
 export function refusedHookChecks(mycoHome: string, now: number): DoctorCheck[] {
   return REFUSED_HOOK_KINDS.flatMap((kind) => {
     let record;
     try { record = readRefusedHook(kind, mycoHome, now, { prune: false, strict: true }); }
     catch (error) { return [row('Capture', 'warn', `refused hooks unavailable: ${error instanceof Error ? error.message : String(error)}. ${DOCTOR_REFUSED_HOOK_REPAIR}`, `Capture refusals could not be checked. Review \`myco doctor --all\` and restore access to the reported file.`)]; }
-    return record === null ? [] : [row('Capture', 'warn', `${refusedHookWords(record)}, last ${iso(record.lastAt)}${record.lastHook ? ` (hook ${record.lastHook})` : ''}. ${DOCTOR_REFUSED_HOOK_REPAIR}`, `${record.count} capture attempts could not run since ${iso(record.firstAt)}; most recent ${iso(record.lastAt)}. ${DOCTOR_REFUSED_HOOK_REPAIR}`)];
+    const advice = refusedHookAdvice(kind, DOCTOR_REFUSED_HOOK_REPAIR);
+    return record === null ? [] : [row('Capture', 'warn', `${refusedHookWords(record)}, last ${iso(record.lastAt)}${record.lastHook ? ` (hook ${record.lastHook})` : ''}. ${advice}`, `${record.count} capture attempts could not run since ${iso(record.firstAt)}; most recent ${iso(record.lastAt)}. ${advice}`)];
   });
 }
 

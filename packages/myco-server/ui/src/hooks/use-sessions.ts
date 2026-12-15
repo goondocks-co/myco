@@ -1,10 +1,10 @@
-import type { PlanStatus } from '@goondocks/myco-shared/member-protocol';
+import type { PlanStatus, UnknownWord } from '@goondocks/myco-shared/member-protocol';
 import type { ReleaseStatus } from './use-release-provenance';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 import type { RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';
 import { ApiError, fetchJson, postJson, SignedOutError } from '../lib/api';
-import { usePaged } from './use-paged';
+import { usePaged, type Page } from './use-paged';
 import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, SessionOutcome } from '../features/sessions/wire';
 import { live } from '../lib/live';
 
@@ -309,8 +309,14 @@ export interface TurnInjection {
   plans?: Array<{ planKey: string; title: string | null }>;
 }
 
+interface SkippedRecords {
+  skippedRecords?: (UnknownWord & { owner: string; page: number; position: number })[];
+}
+
+export type DocumentPage<T> = Page<T> & SkippedRecords;
+
 /** One turn's body; its tool calls are read on their own when opened. */
-export interface TurnDetail {
+export interface TurnDetail extends SkippedRecords {
   cardPartial?: boolean;
   /** The turn's card as written, or null until it has one. */
   card: string | null;
@@ -514,7 +520,7 @@ export function useTurnDetail(projectId: string, sessionId: string, promptId: st
 
 /** One turn's tool calls, read when the reader opens them. */
 export function useTurnToolCalls(projectId: string, sessionId: string, promptId: string, enabled: boolean) {
-  return usePaged<ToolCallRow>(['turn-tool-calls', projectId, sessionId, promptId], `${project(projectId)}/sessions/${seg(sessionId)}/turns/${seg(promptId)}/tool-calls?limit=200`, { freshness: 'still', enabled });
+  return usePaged<ToolCallRow, DocumentPage<ToolCallRow>>(['turn-tool-calls', projectId, sessionId, promptId], `${project(projectId)}/sessions/${seg(sessionId)}/turns/${seg(promptId)}/tool-calls?limit=200`, { freshness: 'still', enabled });
 }
 
 /** What the server answers when asked to title a session now: a run was started, or why none was; each names an outcome in the reader's words. */
@@ -617,7 +623,7 @@ export function useSessionChildren<T>(projectId: string, sessionId: string, chil
   const params = new URLSearchParams({ limit: '100' });
   for (const [key, value] of Object.entries(filters)) if (value !== '') params.set(key, value);
   const query = params.toString();
-  return usePaged<T>(['session-children', projectId, sessionId, child, query], `${project(projectId)}/sessions/${seg(sessionId)}/${child}?${query}`, { freshness: 'still' });
+  return usePaged<T, DocumentPage<T>>(['session-children', projectId, sessionId, child, query], `${project(projectId)}/sessions/${seg(sessionId)}/${child}?${query}`, { freshness: 'still' });
 }
 
 /** Where in a session its member observed a commit. */
