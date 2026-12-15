@@ -743,6 +743,8 @@ export interface CloudflareDeploymentStatus {
   versionId: string | null;
   schema: number | null;
   workerSchema: number | null;
+  /** Why the serving Worker's schema could not be read, or null when it was read or there was no live version to read. */
+  workerSchemaError: string | null;
   workerError: string | null;
   workerPropagation: string | null;
   backupCredentialCheck: string | null;
@@ -765,13 +767,14 @@ export const cloudflareDeploymentStatus = lifecycleOperation('status', async (op
   const owned = schema.status === 'fulfilled' && schema.value.claim !== null
     ? record.updateReceipts?.find(entry => entry.owner === schema.value.claim!.owner) : undefined;
   const [liveEvidence, traffic] = await Promise.all([
-    liveVersion === null ? null : cloudflareVersionEvidence(bareCommand(options), record, liveVersion.toLowerCase()).catch(() => null),
+    liveVersion === null ? null : cloudflareVersionEvidence(bareCommand(options), record, liveVersion.toLowerCase()).catch((error: unknown) => ({ unread: detail(error) })),
     owned === undefined || schema.status !== 'fulfilled' || schema.value.schema !== owned.target ? undefined
       : cloudflareTraffic({ ...bareCommand(options), workerName: record.workerName }).catch(() => undefined),
   ]);
   const { updateReceipts: _receipts, ...visible } = record;
   return { record: visible, deployed: worker.status === 'fulfilled' && worker.value.deployed,
-    versionId: liveVersion, workerSchema: liveEvidence?.schema ?? null,
+    versionId: liveVersion, workerSchema: liveEvidence === null || 'unread' in liveEvidence ? null : liveEvidence.schema,
+    workerSchemaError: liveEvidence !== null && 'unread' in liveEvidence ? liveEvidence.unread : null,
     schema: schema.status === 'fulfilled' ? schema.value.schema : null,
     maintenance: schema.status === 'fulfilled' ? cloudflareMaintenanceLine(schema.value, record, {
       traffic, restore: owned === undefined ? undefined : cloudflareClaimRestore(bareCommand(options), record, owned),

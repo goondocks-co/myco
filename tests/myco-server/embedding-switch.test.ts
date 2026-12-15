@@ -334,6 +334,7 @@ describe('what a failure of the new model does', () => {
     expect(actions).toEqual({ 400: 'skip', 401: 'pause', 403: 'pause', 404: 'pause', 408: 'wait', 413: 'skip', 422: 'skip', 429: 'wait', 503: 'wait' });
     expect(switchFailureAction(new EmbeddingUnavailable('x', workersAiFailure(new Error('AiError: 3010: Invalid or incomplete input for the model'), false, 0)), 0, 0).action).toBe('skip');
     expect(switchFailureAction(new EmbeddingUnavailable('x', workersAiFailure(new Error('AiError: 3001: Internal server error'), false, 0)), 0, 0)).toMatchObject({ action: 'wait', reason: expect.stringContaining('harness_error') });
+    expect(switchFailureAction(new Error('the provider answered with dimensions it does not list'), 0, 0).action).toBe('wait');
   });
 });
 

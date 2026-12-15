@@ -21,6 +21,7 @@ import { resolveLocalPaths } from '../server/local.js';
 import { legacyMigrationState } from '../member/legacy-migration.js';
 import { defaultSpec, serviceHomeOwnership, statusOfService } from '../server/service.js';
 import { readInstallMarker } from '../install/managed-binary.js';
+import { InvalidInstallMarker } from '../install/marker-reader.js';
 import { AUTOMATIC_UPDATE_PREFERENCE_FILE } from '../../scripts/install-marker.mjs';
 
 export const USAGE = `Usage: myco remove [--purge] [--allow-deployment-loss] [--yes]
@@ -82,7 +83,7 @@ function assertDedicatedHome(home: string, deletions: readonly string[]): void {
     try {
       if (readInstallMarker(home, true) !== null) return;
     } catch (error) {
-      const invalidMarker = error instanceof SyntaxError || (error instanceof Error && error.message.startsWith('Invalid install marker at '));
+      const invalidMarker = error instanceof SyntaxError || error instanceof InvalidInstallMarker;
       if (!invalidMarker) throw error;
       throw new Error('Refusing --purge: ' + path.join(home, 'install.json') + ' is not a Myco install marker. Delete these by hand, or run purge from an installed home.');
     }

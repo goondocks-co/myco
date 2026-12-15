@@ -7,7 +7,7 @@ import { boundWriteGuardStore } from '../kernel/guarded-store.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import type { ReadScope } from '../../read/scope.js';
 import { LEDGER_ENABLED_AT } from '../schema-v95.js';
-import { assertion, commit, read, readSet, write } from '../index.js';
+import { assertion, commit, read, readSet, refusalCode, refused, write } from '../index.js';
 
 /** A captured material item identified by the canonical prompt and session ids. */
 interface PromptMaterial {
@@ -73,7 +73,8 @@ const SERVED_SESSION = `SELECT 1 FROM run_served_material m
 const servedSession = read<[project: string, run: string, session: string], { 1: number }>({ name: 'runs.servedSession', sql: SERVED_SESSION });
 const servedSessionHeld = assertion<[project: string, run: string, session: string, refusal: string]>({ name: 'runs.servedSessionHeld', sql: `SELECT CASE WHEN EXISTS (${SERVED_SESSION})
     THEN 1 ELSE json_extract('[]', ?) END AS admitted` });
-const CITATION_REFUSAL_PATH = '$[session_not_served_to_run]';
+const SERVED_REFUSAL = refusalCode('session_not_served_to_run');
+const CITATION_REFUSAL_PATH = `$[${SERVED_REFUSAL}]`;
 export const SESSION_NOT_SERVED = 'session_id not served to this run';
 
 export class ServedSessionRefused extends Error {
@@ -88,7 +89,7 @@ export async function servedSessionStore(
   const [served] = await readSet(db, servedSession.bind(...params));
   if (served.length === 0) return null;
   return boundWriteGuardStore(db, () => servedSessionHeld.bind(...params, CITATION_REFUSAL_PATH), error => {
-    if (error instanceof Error && error.message.includes(CITATION_REFUSAL_PATH.slice(1))) throw new ServedSessionRefused();
+    if (refused(error, SERVED_REFUSAL)) throw new ServedSessionRefused();
     throw error;
   });
 }

@@ -642,6 +642,24 @@ it('keeps unproven or stale version failures as errors, reports unreadable reads
   }
 });
 
+it('says the serving Worker\'s schema could not be read, apart from one the version does not record', async () => {
+  const { home, options } = setup();
+  recordFor(home);
+  const version = '16a2423e-af96-4310-b61b-4e2b5fd1310b';
+  const read = async (view: Partial<CommandResult>) => {
+    const provider = runner({ 'versions view': view });
+    return cloudflareDeploymentStatus({ ...options, runner: { async run(command, args, runOptions) {
+      if (args[2] === 'deployments') return { code: 0, stdout: `Version ID: ${version}`, stderr: '' };
+      return provider.run(command, args, runOptions);
+    } } });
+  };
+  expect(await read({ stdout: versionAnswer(version, SERVER_SCHEMA_VERSION) })).toMatchObject({ workerSchema: SERVER_SCHEMA_VERSION, workerSchemaError: null });
+  expect(await read({ stdout: JSON.stringify({ id: version }) })).toMatchObject({ workerSchema: null, workerSchemaError: null });
+  const unread = await read({ code: 1, stderr: 'version view refused' });
+  expect(unread).toMatchObject({ deployed: true, workerSchema: null });
+  expect(unread?.workerSchemaError).toContain('version view refused');
+});
+
 it('allows slow first reads to finish before opening their propagation retry windows', async () => {
   const { home, options } = setup();
   recordFor(home);

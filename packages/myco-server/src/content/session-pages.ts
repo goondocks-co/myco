@@ -9,7 +9,7 @@ import type { ContentStore } from '../core/adapters.js';
 import { toolInputPreview } from '../core/tool-input.js';
 import type { DocRecord, Page, UnknownRecord } from './document.js';
 import { liveChunk, liveDocumentGeneration, ownerLastPage, ownerPageRows, pageChunksAfter, pageChunksBefore } from '../db/documents/live-document.js';
-import { readBodyChunk, readStoredChunk, readablePage, type ChunkRow } from './document-reader.js';
+import { DocumentObjectMissing, readBodyChunk, readStoredChunk, readablePage, type ChunkRow } from './document-reader.js';
 import { readStoredRange } from '../core/stored-object.js';
 
 /** Pages of one turn a turn read opens at most. */
@@ -95,7 +95,7 @@ export class SessionDocument {
     const ref = record.bodies?.[field];
     if (ref === undefined) return typeof record[field] === 'string' ? (record[field] as string) : null;
     const row = await liveChunk(this.env.db, this.ref, ref.chunk);
-    if (row === null) throw new Error('document_object_missing');
+    if (row === null) throw new DocumentObjectMissing();
     this.gets += 1;
     return readBodyChunk(this.env, row);
   }

@@ -48,9 +48,15 @@ export async function validateVectorReferences(scope: VectorScope, references: V
   }
 }
 
+/** An embedding the search index cannot hold: empty, not finite, or longer than search stores. */
+export class EmbeddingDimensionsRefused extends Error {
+  readonly code = 'embedding_dimensions_refused';
+  constructor() { super(`embedding must contain 1–${VECTOR_DIMENSIONS} finite dimensions`); }
+}
+
 /** Normalized float32 vectors are zero-padded without changing cosine geometry. */
 export function normalizedVector(values: readonly number[]): number[] {
-  if (values.length === 0 || values.length > VECTOR_DIMENSIONS || values.some((v) => !Number.isFinite(v))) throw new Error(`embedding must contain 1–${VECTOR_DIMENSIONS} finite dimensions`);
+  if (values.length === 0 || values.length > VECTOR_DIMENSIONS || values.some((v) => !Number.isFinite(v))) throw new EmbeddingDimensionsRefused();
   const magnitude = Math.hypot(...values);
   if (magnitude === 0 || !Number.isFinite(magnitude)) throw new Error('embedding must have a finite nonzero magnitude');
   return Array.from({ length: VECTOR_DIMENSIONS }, (_, i) => i < values.length ? Math.fround(values[i]! / magnitude) : 0);

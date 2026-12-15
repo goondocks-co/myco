@@ -615,10 +615,17 @@ async function readHold(owner: RecoveryHoldOwner, token: string, report: (line: 
   }
 }
 
-/** The operator hold a source holds under another token, which keeps this one from opening, or null. */
-async function conflictingHold(owner: RecoveryHoldOwner, token: string): Promise<{ token: string; acquiredAt: number } | null> {
-  const open = await owner.open().catch(() => null);
-  return open !== null && open.token !== token ? open : null;
+/** The operator hold a source holds under another token, which keeps this one from opening: one observed, none, or a read that failed. */
+type ConflictingHold = { state: 'observed'; token: string; acquiredAt: number } | { state: 'absent' } | { state: 'unavailable' };
+
+/** The one read of that hold. A read that failed is its own answer, never "none". */
+async function conflictingHold(owner: RecoveryHoldOwner, token: string): Promise<ConflictingHold> {
+  try {
+    const open = await owner.open();
+    return open !== null && open.token !== token ? { state: 'observed', ...open } : { state: 'absent' };
+  } catch {
+    return { state: 'unavailable' };
+  }
 }
 
 /**
@@ -632,8 +639,9 @@ async function conflictingHold(owner: RecoveryHoldOwner, token: string): Promise
  */
 async function openAndReconcile(
   owner: RecoveryHoldOwner, token: string, report: (line: string) => void, retry: RecoveryRetryPolicy, target: RecoverySource['target'],
-): Promise<RecoveryHoldReading & { attempts: number }> {
+): Promise<RecoveryHoldReading & { attempts: number; otherHoldUnreadable: boolean }> {
   const bound = retry.holdRounds;
+  let otherHoldUnreadable = false;
   for (let attempt = 1; ; attempt += 1) {
     let answered: RecoveryHoldReading | null = null;
     try {
@@ -654,13 +662,17 @@ async function openAndReconcile(
     }
     if (reading.state === 'absent') {
       const other = await conflictingHold(owner, token);
-      if (other !== null) {
+      otherHoldUnreadable = other.state === 'unavailable';
+      if (otherHoldUnreadable) {
+        report('The source did not answer whether another backup holds its recovery hold open');
+      }
+      if (other.state === 'observed') {
         throw new Error(`another backup's recovery hold ${other.token} has been open on the source since ${new Date(other.acquiredAt).toISOString()}, `
           + 'and a source holds one at a time; nothing was captured. Run that backup again to complete it, or give it up with '
           + `\`myco server recovery-hold --token ${other.token} --abandon --target ${target}\``);
       }
     }
-    if (reading.state !== 'absent' || attempt >= bound.attempts) return { ...reading, attempts: attempt };
+    if (reading.state !== 'absent' || attempt >= bound.attempts) return { ...reading, attempts: attempt, otherHoldUnreadable };
     const wait = backoff(bound, attempt);
     report(`The source answers this backup's recovery hold absent; asking for the same token again in ${Math.round(wait / 1000)} s (attempt ${attempt + 1} of ${bound.attempts})`);
     await pause(wait);
@@ -668,9 +680,10 @@ async function openAndReconcile(
 }
 
 /** The refusal for a hold the source would not open, naming how many writes were sent. */
-function notOpened(reading: RecoveryHoldReading & { attempts: number }): Error {
+function notOpened(reading: RecoveryHoldReading & { attempts: number; otherHoldUnreadable: boolean }): Error {
   const tries = reading.attempts === 1 ? '' : ` after ${reading.attempts} attempts`;
-  return new Error(`recovery hold was not opened on the source (${reading.state})${tries}; nothing was captured`);
+  const unread = reading.otherHoldUnreadable ? '; the source did not answer whether another backup holds it open' : '';
+  return new Error(`recovery hold was not opened on the source (${reading.state})${tries}; nothing was captured${unread}`);
 }
 
 /**

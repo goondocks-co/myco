@@ -17,6 +17,14 @@ export type InstallMarker = BaseInstallMarker & (
   | { source: 'checkout'; checkout: string; commit: string; version: string; binary_sha256: string }
 );
 
+/** An install marker that exists but does not name a channel and binary destination. */
+export class InvalidInstallMarker extends Error {
+  constructor(markerPath: string) {
+    super(`Invalid install marker at ${markerPath}; reinstall to record the channel and binary destination.`);
+    this.name = 'InvalidInstallMarker';
+  }
+}
+
 /** Validate the authority recorded in an install marker without requiring the checkout to remain present. */
 export function validInstallMarker(value: unknown): value is InstallMarker {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -51,7 +59,7 @@ export function readInstallMarker(dir: string, strict = false): InstallMarker | 
   try {
     const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as InstallMarker;
     if (strict && !validInstallMarker(marker)) {
-      throw new Error(`Invalid install marker at ${markerPath}; reinstall to record the channel and binary destination.`);
+      throw new InvalidInstallMarker(markerPath);
     }
     return marker;
   } catch (error) {

@@ -37,6 +37,12 @@ const reportedText = (error: unknown): string => error instanceof Error ? error.
 /** Whether the store refused a write under the table constraint declared as `name`. */
 export const constraintRefused = (error: unknown, name: string): boolean => reportedText(error).includes(name);
 
+/** Whether the store refused a write because a row already holds the same value of a unique column. */
+export function uniqueRefused(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return /UNIQUE constraint failed/.test(reportedText(error)) || code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 'SQLITE_CONSTRAINT_PRIMARYKEY';
+}
+
 /** Whether the store refused a write by a rule of its own: a constraint, a trigger's refusal or an in-batch refusal. */
 export function refusedByStore(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;

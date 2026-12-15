@@ -1,5 +1,5 @@
 import type { BlobStore, RelationalStore } from '../../core/adapters.js';
-import { readStoredChunk, type ChunkRow } from '../../content/document-reader.js';
+import { DocumentObjectMissing, readStoredChunk, type ChunkRow } from '../../content/document-reader.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import { assertion, commit, read, readSet, refused, write, type Bound } from '../index.js';
 import { DOCUMENT_OWNERSHIP_CONFLICT, METADATA_PHASE_SOURCE, OWNERSHIP_INPUTS_READY, OWNERSHIP_READY_RECONCILE, OWNERSHIP_READY_SOURCE, PublicationOwnership } from './ownership.js';
@@ -81,7 +81,7 @@ async function metadataChunk(db:RelationalStore,blobs:BlobStore,key:readonly unk
   let chunk:DecodedChunk<StoredRecord>;
   try { chunk=await readStoredChunk({blobs},row,'metadata'); }
   catch(error) {
-    const reason=error instanceof Error&&error.message==='document_object_missing'?'document_object_missing':'document_metadata_unreadable';
+    const reason=error instanceof DocumentObjectMissing?error.code:'document_metadata_unreadable';
     return {failed:true,complete:false,guards,statements:[unchanged.bind(project,session,generation,number,row.blob_key),positionGuard,...metadataFailure([key],phaseGeneration,now,reason)]};
   }
   const entries=[
