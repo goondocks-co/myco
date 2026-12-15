@@ -316,6 +316,12 @@ export type DrainEntryBacklogOptions = {
   newestFirst?: boolean;
 };
 
+/** The registry entry a delivery client is built from: renewed first when its window is open, then read for use. */
+export async function deliveryEntry(entry: RegistryEntry, opts: { mycoHome: string; fetch: FetchLike; now: () => number; budget: HookBudget }): Promise<RegistryEntry> {
+  if (refreshDue(entry, opts.now())) await refreshMembership(entry.serverUrl, { ...opts, projectId: entry.projectId });
+  return liveRoutingEntry(entry, opts.mycoHome);
+}
+
 /**
  * A registry entry's backlog without pulling the legacy spool migration engine onto the caller's import graph.
  * Callers that run legacy migration pass `migrateLegacy`; inline hooks omit it.
@@ -328,12 +334,8 @@ export async function drainEntryBacklogWith(
   const now = opts.now ?? Date.now;
   const fetchImpl = opts.fetch ?? globalThis.fetch;
   const registryCredential = opts.credentialSource !== 'env';
-  let current = entry;
-  if (registryCredential && refreshDue(entry, now())) {
-    await refreshMembership(entry.serverUrl, { mycoHome: opts.mycoHome, fetch: fetchImpl, now, budget: opts.budget ?? unboundedBudget(), projectId: entry.projectId });
-    current = liveRoutingEntry(entry, opts.mycoHome);
-  }
   const budget = opts.budget ?? unboundedBudget();
+  const current = registryCredential ? await deliveryEntry(entry, { mycoHome: opts.mycoHome, fetch: fetchImpl, now, budget }) : entry;
   if (current.root !== '') {
     attemptHeldMigrationForCapture(() => flushHeldCapture(current.root, current, { mycoHome: opts.mycoHome, now: now(), deadline: budget.deadline }));
   }

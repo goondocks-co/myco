@@ -61,7 +61,7 @@ import {
 } from './import.js';
 import { LEGACY_RECONCILIATION_VERSION, LegacyLedger, type ContentSource } from './legacy-ledger.js';
 import { normalizePlanPath } from './plan-files.js';
-import { deploymentUrl, listDeploymentMemberships, type DeploymentMembership } from './registry.js';
+import { deploymentUrl, listDeploymentMemberships, membershipForUse, type DeploymentMembership } from './registry.js';
 import { spoolDirFor, type RefusedEntry } from './spool.js';
 import { MemberSpool } from './capture-observations.js';
 import { watchingFeatures } from './prefetch.js';
@@ -680,8 +680,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
   const fetchImpl = paced(observed.fetch, deps.pace, sleep, now);
   /** A client on the credential as it is now: a hook may rotate it during a long import. */
   const clientFor = (projectId: string): ServerClient => {
-    const fresh = membershipFor(mycoHome, serverUrl);
-    const record = typeof fresh === 'string' ? membership : fresh;
+    const record = membershipForUse(serverUrl, mycoHome) ?? membership;
     return new ServerClient({ serverUrl: record.serverUrl, token: record.token, projectId }, watchingFeatures(fetchImpl, { serverUrl, spoolDir: spoolDirFor({ serverUrl, projectId }, mycoHome), mycoHome, now }), { mycoHome });
   };
 

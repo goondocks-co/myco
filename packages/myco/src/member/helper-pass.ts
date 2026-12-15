@@ -3,14 +3,13 @@
  * retention. What a detached helper runs, and what a hook that must deliver
  * before it exits runs in its own process (`--ship inline`, or a helper it could not start apart from itself).
  */
-import { drainEntryBacklog, drainEntryBacklogWith, type DrainEntryBacklogOptions } from './backlog.js';
-import { deadlineBudget, type HookBudget } from './budget.js';
+import { deliveryEntry, drainEntryBacklog, drainEntryBacklogWith, type DrainEntryBacklogOptions } from './backlog.js';
+import { deadlineBudget } from './budget.js';
 import type { HelperPass } from './helper.js';
 import { prefetchContext, watchingFeatures } from './prefetch.js';
-import { refreshDue, refreshMembership } from './refresh.js';
 import type { RegistryEntry } from './registry.js';
 import { applySpoolRetention } from './retention.js';
-import { liveRoutingEntry, routingEntry, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
+import { routingEntry, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
 import { MemberSpool } from './spool.js';
 import { recoverPluginCapture } from './plugin-capture.js';
 import { backfillTranscriptPrompts } from './transcript-prompts.js';
@@ -48,7 +47,7 @@ function buildHelperPass(
     // Prompts a harness writes only to its transcript, appended before the drain that delivers them.
     const pluginCapture = recoverPluginCapture(spool, now);
     backfillTranscriptPrompts(spool, now);
-    const current = deps.entry === undefined ? await liveEntry(entry, mycoHome, fetchImpl, now, budget) : entry;
+    const current = deps.entry === undefined ? await deliveryEntry(entry, { mycoHome, fetch: fetchImpl, now, budget }) : entry;
     const prefetch = async () => spool.shouldDial(now(), force)
       ? prefetchContext({ spool, client: new ServerClient(current, fetchImpl, { mycoHome, credentialSource: deps.entry === undefined ? 'registry' : 'env' }), serverUrl: entry.serverUrl, mycoHome, budget, now, force })
       : null;
@@ -78,11 +77,4 @@ export function helperPass(route: MemberRoutingIdentity, mycoHome: string, deps:
 /** One pass run inline inside a hook: skips legacy spool migration so hooks do not bundle the migration engine. */
 export function inlineHelperPass(route: MemberRoutingIdentity, mycoHome: string, deps: Omit<HelperPassDeps, 'migrateLegacy'> = {}): HelperPass {
   return buildHelperPass(route, mycoHome, { ...deps, migrateLegacy: false }, (entry, opts) => drainEntryBacklogWith(entry, opts));
-}
-
-/** The membership with its credential renewed first when its window is open, as the backlog's delivery does. */
-async function liveEntry(entry: RegistryEntry, mycoHome: string, fetchImpl: FetchLike, now: () => number, budget: HookBudget): Promise<RegistryEntry> {
-  if (!refreshDue(entry, now())) return entry;
-  await refreshMembership(entry.serverUrl, { mycoHome, fetch: fetchImpl, now, budget, projectId: entry.projectId });
-  return liveRoutingEntry(entry, mycoHome);
 }

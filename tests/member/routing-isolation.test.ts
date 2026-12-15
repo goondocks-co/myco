@@ -33,7 +33,8 @@ import { readSessionState, updateSessionState } from '@myco/member/session-state
 import { shipSession, type Candidate } from '@myco/member/import.js';
 import { resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
 import { memberRig, tempMycoHome } from './helpers/server.js';
-import { registerTestMember, runHookWithHookRows as runHook } from './helpers/hooks.js';
+import { recordingFetch, registerTestMember, runHookWithHookRows as runHook } from './helpers/hooks.js';
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 
 const PROJECT = 'proj_same';
 const SESSION = 'sess_same';
@@ -74,6 +75,21 @@ async function pair(now: number = Date.now()) {
   };
   return { a, b, entries, calls, fetch, setOffline: (value: boolean) => { offline = value; } };
 }
+
+/** A binary handed over before member setup leaves a stored token in its old form and a renewal window still to come. */
+for (const pass of ['drain', 'helper'] as const) it(`one ${pass} after a deferred handoff delivers an unbound destination's capture under the current token form`, async () => {
+  const rig = await memberRig({ projectId: PROJECT });
+  const route = { serverUrl: 'https://member-test.invalid', projectId: PROJECT };
+  writeDeploymentMembership({ serverUrl: route.serverUrl, token: MYCO_TOKENS.member.digestInput(rig.token), tokenId: rig.tokenId, expiresAt: rig.expiresAt,
+    refreshAfter: Date.now() + 3_600_000, machineId: 'machine_1', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+  const spool = new MemberSpool(route, { mycoHome });
+  spool.append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'held across the handoff' }));
+  const spy = recordingFetch(rig.fetch);
+  if (pass === 'drain') await runDrain(['--server', route.serverUrl, '--project', PROJECT], { mycoHome, fetch: spy.fetch, stdout: () => {} });
+  else await helperPass(route, mycoHome, { fetch: spy.fetch })(Date.now() + 30_000, { force: true });
+  expect([rig.rows('events'), spool.depth(SESSION)]).toEqual([1, 0]);
+  expect(new Set(spy.requests.map(request => request.headers.authorization))).toEqual(new Set([`Bearer ${rig.token}`]));
+});
 
 describe('Deployment and Project member routing', () => {
   it('the next hook dials after a sign-in deadline defers a drain', async () => {
