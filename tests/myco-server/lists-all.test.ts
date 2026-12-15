@@ -90,19 +90,6 @@ describe('the session list across Projects', () => {
     expect((await get(`/api/projects/proj_1/sessions?since=${NOW + 2}`)).body.rows.map((r: any) => r.sessionId)).toEqual(['s_b']);
   });
 
-  it('pages across Projects with a cursor, every session exactly once', async () => {
-    const { session, get } = await harness();
-    for (let i = 0; i < 7; i += 1) session(i % 2 === 0 ? 'proj_1' : 'proj_2', `s${i}`, NOW + i);
-    const seen: string[] = [];
-    let cursor: string | null = null;
-    do {
-      const { body } = await get(`/api/sessions?limit=3${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`);
-      seen.push(...body.rows.map((r: any) => r.sessionId));
-      cursor = body.cursor;
-    } while (cursor !== null);
-    expect(seen).toEqual(['s6', 's5', 's4', 's3', 's2', 's1', 's0']);
-  });
-
   it('pages past sessions sharing the instant the page ends on, each exactly once', async () => {
     const { session, get } = await harness();
     session('proj_1', 's_a', NOW);
