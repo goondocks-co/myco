@@ -46,6 +46,12 @@ export async function admitRunControl(
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { held: false };
     offer = parsed as Record<string, unknown>;
   } catch { return { held: false }; }
+  return decideRunControl(run, path, offer, now, path !== '/runs/claim' || await projectWorkEnabled(env.db, projectId),
+    !WORK_CONTROL_PATHS.has(path) || await taskWorkEnabled(env.db, run.projectId, run.task));
+}
+
+export function decideRunControl(run: HeldRun, path: string, offer: Record<string, unknown>, now: number, work: boolean, enabled: boolean): RunControlAdmission {
+  if (!Object.hasOwn(CONTROL_CAPABILITIES, path)) return { held: false };
   if ((path === '/runs/claim' ? offer.id : offer.runId) !== run.id) return { held: false };
   const capability = CONTROL_CAPABILITIES[path]!;
   const tasks = capability.tasks;
@@ -54,8 +60,8 @@ export async function admitRunControl(
     const settled = closeRetry(run, path, offer);
     return settled === null ? { held: false } : { held: true, run, settled };
   }
-  if (path === '/runs/claim' && !(await projectWorkEnabled(env.db, projectId))) return { held: false };
-  if (WORK_CONTROL_PATHS.has(path) && !(await taskWorkEnabled(env.db, run.projectId, run.task))) return { held: false };
+  if (path === '/runs/claim' && !work) return { held: false };
+  if (WORK_CONTROL_PATHS.has(path) && !enabled) return { held: false };
   const pending = run.status === runStatus.key.pending || (run.status === runStatus.key.queued && path === '/runs/claim');
   if (capability.unleased && run.leaseExpiresAt !== null) return { held: false };
   if (pending && path !== '/runs/claim' && path !== '/runs/update') return { held: false };

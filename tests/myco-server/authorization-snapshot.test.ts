@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
+import { authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { httpAuthorizationDecision, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
@@ -51,6 +51,17 @@ describe('the request authorization snapshot', () => {
     expect(snapshot.ownership).toEqual({ memberId: 'mem_owner' });
     expect(snapshot.credential).toEqual({ member_id: 'mem_lin', owner: 'mem_owner' });
     expect(snapshot.credentialLive).toBe(true);
+  });
+
+  it('returns immutable evidence for the admitted Project and no evidence for a miss', async () => {
+    const { db } = await people();
+    const read = (projectId: string) => authorizeOperation(db, httpPolicy({ kind: 'path' }, 'processed', 'read', 'project'),
+      { kind: 'member', memberId: 'mem_lin' }, { params: { projectId } }, NOW);
+    const admitted = await read('proj_1');
+    if (admitted.kind !== 'authorized' || admitted.scope.kind !== 'one') throw new Error('expected a Project');
+    expect(admitted.scope.project).toMatchObject({ projectId: 'proj_1', startRevision: null });
+    expect(Object.isFrozen(admitted.scope.project)).toBe(true);
+    expect(await read('absent')).toEqual({ kind: 'refused', code: 'no_project', message: 'Project not found' });
   });
 
   it('refuses without a Deployment identity rather than deciding on none', async () => {
