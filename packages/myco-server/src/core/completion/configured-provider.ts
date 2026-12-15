@@ -1,4 +1,4 @@
-import { providerCaptureMask } from '../capture-mask.js';
+import { openCaptureMask } from '../capture-mask.js';
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
 import {
   QUICK_JOBS_MODELS, QUICK_JOBS_PROVIDERS, quickJobsProvider,
@@ -148,7 +148,7 @@ export async function configuredCompletionProvider(db: RelationalStore, key: Sec
     const held = await providerHold(db, key, route.provider);
     if (held !== null) return { held };
   }
-  const mask = await providerCaptureMask({ db, wrappingKey: key });
+  const mask = await openCaptureMask({ db, wrappingKey: key });
   if (mask === null) return { held: { reason: 'unreadable', store: true } };
   if (route.answeredBy === 'included') {
     const included = platform.bindingProvider?.(route.model, mask);

@@ -15,6 +15,7 @@ import { credentialOperations, ownResources, type CredentialActor, type OwnActor
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
 import { searchAcross, searchDeployment } from '../core/search.js';
 import type { SearchRequest } from '../core/search-query.js';
+import { openCaptureMask } from '../core/capture-mask.js';
 import { sessionFamily, type FamilyRequest } from '../read/family.js';
 import { readTaskDescriptions } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';
@@ -201,7 +202,7 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
     blob: () => RawResourceReader.admittedBlob(content, decision),
     transcripts: (sessionId: string, options: TranscriptOptions) => RawResourceReader.transcriptPage(content, decision, sessionId, options),
     setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
-    family: (sessionId: string, options: FamilyRequest) => sessionFamily(db, familyKey, sessionId, options),
+    family: (sessionId: string, options: FamilyRequest) => sessionFamily({ db, mask: () => openCaptureMask({ ...env, db }) }, familyKey, sessionId, options),
     repository: async () => ({
       repository: await repositories.describe(key.projectId), disconnected: await repositories.disconnected(key.projectId), appConfigured: githubAppConfigured(env),
     }),

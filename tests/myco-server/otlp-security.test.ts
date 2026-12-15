@@ -19,6 +19,7 @@ import {
 } from '@myco-server-worker/core/telemetry-policy.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
+import { unlabelled } from './helpers/d1.js';
 import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import { eachUnit } from './helpers/two-scale.js';
 const NOW = 1_800_000_000_000;
@@ -166,7 +167,7 @@ it('lists each key\'s reports as detail and never lets one decide a session\'s f
     id: string;
   };
   const family = async () => {
-    const read = (await sessionFamily(f.e.db, { projectId: 'proj_1' }, 'worker', { quietBefore: null })) as SessionFamily;
+    const read = (await sessionFamily(unlabelled(f.e.db), { projectId: 'proj_1' }, 'worker', { quietBefore: null })) as SessionFamily;
     return { startedBy: read.startedBy, continues: read.continues, chain: read.chain, chainEnd: read.chainEnd };
   };
   const none = { startedBy: null, continues: null, chain: [], chainEnd: 'root' as const };

@@ -8,8 +8,8 @@ export async function captureMask(env: CaptureStore): Promise<CaptureMask> {
   return deploymentSecretStore(env.db, env.wrappingKey).captureMask();
 }
 
-/** A provider cannot receive text until every stored value can be masked. */
-export async function providerCaptureMask(env: CaptureStore): Promise<CaptureMask | null> {
+/** The mask, or null while a stored key cannot be opened: no provider or reader receives text it cannot fully mask. */
+export async function openCaptureMask(env: CaptureStore): Promise<CaptureMask | null> {
   try { return await captureMask(env); }
   catch (error) {
     if (error instanceof SecretOpenError) return null;

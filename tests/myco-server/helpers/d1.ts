@@ -150,3 +150,6 @@ export function seedCredential(
     .run(id, memberId, machineId, over.hash ?? `h_${id}`, issuedAt, over.expiresAt ?? 9, over.revokedAt ?? null, over.bytesWritten ?? 0, id, issuedAt);
   return id;
 }
+
+/** What the family read takes, where no thread's label is asserted. */
+export const unlabelled = (db: RelationalStore) => ({ db, mask: async () => null });

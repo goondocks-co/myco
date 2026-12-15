@@ -20,6 +20,8 @@ describe('raw capture privacy regression gate', () => {
       const token = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
       const prompt = envelope({ payload: { promptId: randomUUID(), text: SERVER_VALUE, origin: 'user' } });
       expect(await (await worker.fetch(memberPost(token.token, prompt), e.env)).json()).toMatchObject({ persisted: true });
+      const named = envelope({ eventId: randomUUID(), kind: 'subagent.start', payload: { subagentId: randomUUID(), agentType: SERVER_VALUE } });
+      expect(await (await worker.fetch(memberPost(token.token, named), e.env)).json()).toMatchObject({ persisted: true });
       let key = btoa('a'.repeat(32));
       Object.assign(e.env, OWNER_ENV, { SECRET_WRAP_KEY: { get: async () => key }, AI: {}, VECTORIZE: {} });
       const save = async () => worker.fetch(await asOwnerPut(e.db, '/api/secrets/openai', { value: SERVER_VALUE }), e.env);
@@ -35,6 +37,8 @@ describe('raw capture privacy regression gate', () => {
       expect(await read('attention')).toMatchObject({ items: expect.arrayContaining([finding]) });
       expect(await read('projects/proj_1/search?q=cobalt&mode=semantic')).toMatchObject({ mode: 'fts', provider_unavailable: true });
       expect(await e.serverEnv.completionProvider?.()).toMatchObject({ held: { reason: 'unreadable' } });
+      // The family still opens; a label that cannot be masked is withheld.
+      expect(await read('projects/proj_1/sessions/sess_1/family')).toMatchObject({ threads: { rows: [{ source: 'hook', label: null }] } });
       const saved = await worker.fetch(memberPost(token.token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_spores',
         arguments: { project: 'proj_1', op: 'save', type: 'gotcha', content: 'held text', agent_line: 'When a save waits, read why.' } } }, '/mcp'), e.env);
       expect(await saved.json()).toMatchObject({ result: { isError: true, structuredContent: { result: { error: expect.stringMatching(/saves.* are paused.*Settings › Provider keys/s) } } } });
@@ -98,6 +102,7 @@ describe('raw capture privacy regression gate', () => {
 
   it('holds the raw and processed HTTP contract for uploader, other member, admin and owner', async () => {
     const e = sqliteEnv();
+    Object.assign(e.env, { SECRET_WRAP_KEY: { get: async () => btoa('a'.repeat(32)) } });
     const cookie = await ownerCookie(e.db);
     const target: ParityTarget = {
       name: 'cloudflare', url: 'https://s', projectId: 'proj_1', deploymentId: await deploymentIdentity(e.db),

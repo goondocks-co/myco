@@ -13,6 +13,7 @@ import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/fami
 import { acceptSessionDeletion, advanceSessionDeletions } from '@myco-server-worker/db/sessions/deletion.js';
 import { sessions_listSessions as listSessions } from '@myco-server-worker/read/catalog/sessions.js';
 import { encodeCursor } from '@myco-server-worker/read/scope.js';
+import { unlabelled } from './helpers/d1.js';
 import { memoryBlobStore, recordingLimiter } from './helpers/fixtures.js';
 import { d1TwoScale, eachUnit, expectTwoScale, type CostCase } from './helpers/two-scale.js';
 
@@ -101,9 +102,9 @@ const CASES: CostCase[] = [
     }
   } },
   { name: "a session's family: the chain above it, a page of its children, and a later page", run: async (db) => {
-    const first = await sessionFamily(db, A, 'target', { limit: 3, quietBefore: null }) as SessionFamily;
+    const first = await sessionFamily(unlabelled(db), A, 'target', { limit: 3, quietBefore: null }) as SessionFamily;
     expect([first.chain.map(step => [step.relation, step.session.sessionId]), first.children.length, first.cursor !== null]).toEqual([[['continues', 'root']], 3, true]);
-    const later = await sessionFamily(db, A, 'target', { limit: 3, cursor: first.cursor!, quietBefore: null }) as SessionFamily;
+    const later = await sessionFamily(unlabelled(db), A, 'target', { limit: 3, cursor: first.cursor!, quietBefore: null }) as SessionFamily;
     expect(later.children.map(child => child.session.sessionId).filter(id => first.children.some(seen => seen.session.sessionId === id))).toEqual([]);
     expect(later.children.length).toBe(3);
   } },

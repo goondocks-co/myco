@@ -1,4 +1,4 @@
-import { providerCaptureMask } from '../capture-mask.js';
+import { openCaptureMask } from '../capture-mask.js';
 import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
 import type { EmbeddingAbsence } from '@goondocks/myco-shared/vocabulary';
 import type { DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
@@ -76,7 +76,7 @@ export async function embeddingProviderFor(
     const unreadable = slot !== null && await providerApiKeyState(db, wrappingKey, slot) === 'unreadable';
     return { provider: null, absence: unreadable ? 'key_unreadable' : 'not_configured', reason: reason ?? 'No embedding provider is chosen.' };
   }
-  const mask = await providerCaptureMask({ db, wrappingKey });
+  const mask = await openCaptureMask({ db, wrappingKey });
   if (mask === null) return { provider: null, absence: 'key_unreadable', reason: 'Myco can’t read a stored key. Re-enter or remove it under Provider keys.' };
   if (selection.url === null) {
     const bound = platform.bindingProvider?.(selection, mask);

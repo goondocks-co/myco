@@ -1,4 +1,4 @@
-import { AWS_KEY_ID, CAPTURE_TEXT, MASKED_TEXT } from '../../helpers/secret-corpus.js';
+import { AWS_KEY_ID, CAPTURE_TEXT, MASKED_SERVER_VALUE, MASKED_TEXT, SERVER_VALUE } from '../../helpers/secret-corpus.js';
 import { expect } from 'bun:test';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
 import { sha256Hex, sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
@@ -170,8 +170,11 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
   await documentsPublished(target, session, PROJECT, requestFetch);
   const turnsPath = '/api/projects/' + PROJECT + '/sessions/' + session + '/turns';
   const turns = await (await get(turnsPath, other.headers)).json() as { rows: { promptId: string; preview: string }[] };
-  await event('subagent.start', { subagentId: crypto.randomUUID(), agentType: 'reviewer ' + AWS_KEY_ID });
-  const threads = expect.arrayContaining([expect.objectContaining({ source: 'hook', label: 'reviewer ' + '*'.repeat(AWS_KEY_ID.length) })]);
+  // A stored key has no recognisable shape: only the server that holds it can mask it.
+  const stored = await requestFetch(new Request(target.url + '/api/secrets/anthropic', { method: 'PUT', headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' }, body: JSON.stringify({ value: SERVER_VALUE }) }));
+  expect(stored.status).toBe(200);
+  await event('subagent.start', { subagentId: crypto.randomUUID(), agentType: ['reviewer', AWS_KEY_ID, SERVER_VALUE].join(' ') });
+  const threads = expect.arrayContaining([expect.objectContaining({ source: 'hook', label: ['reviewer', '*'.repeat(AWS_KEY_ID.length), MASKED_SERVER_VALUE].join(' ') })]);
   const family = await get('/api/projects/' + PROJECT + '/sessions/' + session + '/family', other.headers);
   expect(await family.json()).toMatchObject({ threads: { rows: threads } });
   const familyTool = await post('/mcp', memberHeadersFor(other.token, PROJECT, { 'content-type': 'application/json' }), JSON.stringify({
