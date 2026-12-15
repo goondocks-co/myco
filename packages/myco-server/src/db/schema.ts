@@ -1,4 +1,5 @@
 import { STORE_SIZE_DAYS_STEP } from './schema-steps-store-size-days.js';
+import { DECISION_MODELS_STEP } from './schema-steps-decision-models.js';
 import { MEMBERSHIP_UPGRADE_STEP } from './schema-steps-membership-upgrade.js';
 import { PROJECT_MEMBERSHIP_STEP } from './schema-steps-project-membership.js';
 import { SEARCH_SECTIONS_STEP } from './schema-steps-search-sections.js';
@@ -2491,6 +2492,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(PROJECT_MEMBERSHIP_STEP),
   stamp(MEMBERSHIP_UPGRADE_STEP),
   stamp(STORE_SIZE_DAYS_STEP),
+  stamp(DECISION_MODELS_STEP),
 ];
 
 /** Every statement of every step, in application order. */

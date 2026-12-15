@@ -28,7 +28,7 @@ export interface EmbeddingProvider {
  * error (with how long it asked callers to wait, where it said), its daily quota is spent until `resetsAt`, or it
  * refused this text as input. `detail` carries bounded masked diagnostic detail.
  */
-type EmbeddingFailure =
+export type EmbeddingFailure =
   | { kind: 'unreachable'; detail: string | null }
   | { kind: 'timeout' }
   | { kind: 'redirect'; status: number }
@@ -75,7 +75,7 @@ export function workersAiFailure(error: unknown, timedOut: boolean, now: number)
 }
 
 /** HTTP statuses a provider answers when it refuses the text it is sent rather than the request. */
-const INPUT_STATUSES: ReadonlySet<number> = new Set([400, 413, 422]);
+export const INPUT_STATUSES: ReadonlySet<number> = new Set([400, 413, 422]);
 
 /**
  * Why a provider refused this text as input, in the reader's words, or null where the failure is not about the input:

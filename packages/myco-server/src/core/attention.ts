@@ -20,7 +20,9 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - the database would reach its limit within `STORAGE_NOTICE_DAYS` at the rate it grows, or has reached it;
  * - the schema the store holds is not the one this server expects.
  * - session reads were refused for inconsistent saved sources within the outcome window.
- * - quick jobs are held: the chosen bundled provider is not one Myco offers, or its key cannot answer.
+ * - quick jobs are held: the chosen bundled provider is not one Myco offers, or its key cannot answer;
+ * - a decision model provider is held, whether or not Myco asks it again by itself, and for a removed key only within
+ *   the outcome window.
  *
  * A failure Myco tries again by itself says so in `retrying`, decided from recorded state by the admission the work
  * itself passes (`failuresRetrying`), or a repository failure that is not a settings one.
@@ -60,6 +62,8 @@ import type { StorageAnswer, StorageNotice, StorageSummary } from '@goondocks/my
 import { readStorage, storageNotice, storageSummary } from './storage-report.js';
 import { quickJobsHold } from './completion/configured-provider.js';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
+import { keyDecisionHold, type DecisionHold, type DecisionProvider } from '@goondocks/myco-shared/vocabulary';
+import { heldDecisionProviders } from './decision/decisions.js';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -100,6 +104,7 @@ export type AttentionItem =
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
   | NonNullable<Awaited<ReturnType<typeof unreadableSecrets>>>
   | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
+  | { kind: 'decision_provider_held'; tone: 'warn'; provider: DecisionProvider; reason: DecisionHold; answering: DecisionProvider | null; since: number | null; needsKey: boolean }
   | { kind: 'harness_needs_repair'; tone: 'bad'; machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number }
   | { kind: 'harness_capture_silent'; tone: 'warn'; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
 
@@ -150,6 +155,14 @@ const RULES: readonly Rule[] = [
     read: async (env) => {
       const hold = await quickJobsHold(env.db, env.wrappingKey, env.platform.name);
       return hold === null ? [] : [{ kind: 'quick_jobs_held', tone: 'warn', hold }];
+    },
+  },
+  {
+    kind: 'decision_provider_held',
+    read: async (env, now) => {
+      return (await heldDecisionProviders(env))
+        .filter(({ reason, since }) => reason !== 'removed' || since === null || now - since <= OUTCOME_LOOKBACK_MS)
+        .map(({ provider, reason, answering, since }) => ({ kind: 'decision_provider_held', tone: 'warn', provider, reason, answering, since, needsKey: keyDecisionHold(reason) }));
     },
   },
   {

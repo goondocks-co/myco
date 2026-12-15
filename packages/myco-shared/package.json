@@ -23,6 +23,8 @@
       "import": "./dist/contract.js",
       "types": "./dist/contract.d.ts"
     },
+    "./decision-contract": { "import": "./dist/decision-contract.js", "types": "./dist/decision-contract.d.ts" },
+    "./decision-words": { "import": "./dist/decision-words.js", "types": "./dist/decision-words.d.ts" },
     "./search-contract": {
       "import": "./dist/search-contract.js",
       "types": "./dist/search-contract.d.ts"

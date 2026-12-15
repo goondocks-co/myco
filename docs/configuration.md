@@ -32,6 +32,8 @@ Two decisions, then search.
 
 **Search** sets the embedding provider and model that finding things by meaning reads with. Cloudflare servers default to Workers AI, a local server matches words until one is configured, and changing the model rebuilds search in the background while it stays available. The model each agent uses for small, medium and large jobs is under **Advanced › Model sizes**.
 
+**Decision models** are small models that answer a yes-or-no question about a text with a probability. Nothing in this release asks them yet. With a **TypeSafe key** stored, Jev answers; without one, or while Jev is held, a Cloudflare server uses Clef on its own Workers AI. A local server with no key has none, and nothing waits for it. The entry says which one answers and why, what text leaves the server and to whom, the measured thresholds and the cost. A provider that refuses its key or stops answering is held and shown in Health; Myco asks it again by itself.
+
 Runners use agents already signed in on their machines. Registering a runner is separate from member sign-in; choosing an agent does not register one.
 
 ### Connections

@@ -21,6 +21,8 @@
       "@myco-server-worker/*": ["./packages/myco-server/src/*"],
       "@goondocks/myco-shared/search-types": ["./packages/myco-shared/src/search-types.ts"],
       "@goondocks/myco-shared/contract": ["./packages/myco-shared/src/contract.ts"],
+      "@goondocks/myco-shared/decision-contract": ["./packages/myco-shared/src/decision-contract.ts"],
+      "@goondocks/myco-shared/decision-words": ["./packages/myco-shared/src/decision-words.ts"],
       "@goondocks/myco-shared/search-contract": ["./packages/myco-shared/src/search-contract.ts"],
       "@goondocks/myco-shared/storage-contract": ["./packages/myco-shared/src/storage-contract.ts"],
       "@goondocks/myco-shared/storage-terms": ["./packages/myco-shared/src/storage-terms.ts"],

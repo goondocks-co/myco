@@ -3,7 +3,7 @@ import { SECRET_SLOTS } from '@goondocks/myco-shared/secret-slots';
 import { ActionLink, Button, Dialog, DialogContent, ErrorState, LoadingState, Select } from '../../../design';
 import { useAgentPayers } from '../../../hooks/use-fleet';
 import { useProjects } from '../../../hooks/use-projects';
-import { useSecrets, useSettings } from '../../../hooks/use-settings';
+import { useDecisionModels, useSecrets, useSettings } from '../../../hooks/use-settings';
 import { isArchived } from '../../../lib/api';
 import { PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath } from '../../../routes/nav';
 import { AdminSection, RowCard, useAnchorScroll } from '../AdminFrame';
@@ -17,7 +17,7 @@ import { TelemetryKeyForm, TelemetryRows, useTelemetryKeys } from './TelemetryKe
 
 /** The kinds of connection a person can add, each with only its own fields. */
 const KINDS = [
-  { id: 'key', label: 'A model key', detail: 'A key for an AI account, used where you choose it: agent work, quick jobs or search.' },
+  { id: 'key', label: 'A model key', detail: 'A key for an AI account, used where you choose it: agent work, quick jobs, search or decision models.' },
   { id: 'launcher', label: 'A launcher that reports activity', detail: 'A tool that starts agents and reports which session started which.' },
   { id: 'project', label: 'An agent that reads one project from outside', detail: 'A key for one project, made in that project’s settings.' },
 ] as const;
@@ -31,11 +31,12 @@ export function Connections() {
   const secrets = useSecrets();
   const settings = useSettings();
   const payers = useAgentPayers();
+  const decisions = useDecisionModels();
   const telemetry = useTelemetryKeys();
   const github = useGitHubAppSetup();
   const [adding, setAdding] = useState(false);
   useAnchorScroll(!secrets.isPending && !telemetry.isPending && !github.isPending);
-  const uses = { payers: payers.data?.agents ?? [], quickJobs: settings.data?.quickJobs ?? null, embedding: settings.data?.embedding ?? null };
+  const uses = { payers: payers.data?.agents ?? [], quickJobs: settings.data?.quickJobs ?? null, embedding: settings.data?.embedding ?? null, decisions: decisions.data ?? null };
   return (
     <AdminSection id="connections" title="Everything Myco is connected to" description="One list. Each row says what it’s for and whether it’s working.">
       <RowCard label="Connections">

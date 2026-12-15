@@ -15,7 +15,7 @@ import { RUNNER_OWN_SLOTS } from './runner-harnesses.generated.js';
 
 /** A slot a harness's manifest declares as its own (`runner.credential.slot: own`), named after the harness. */
 type HarnessOwnSlotName = (typeof RUNNER_OWN_SLOTS)[number]['name'];
-export type SecretSlotName = ProviderSlotName | HarnessOwnSlotName | 'single-turn';
+export type SecretSlotName = ProviderSlotName | HarnessOwnSlotName | 'single-turn' | 'typesafe';
 
 export interface SecretSlot {
   name: SecretSlotName;
@@ -39,6 +39,7 @@ export const SECRET_SLOTS: readonly SecretSlot[] = [
   { name: 'openai', label: 'OpenAI', alsoUsedFor: providerSlotUses('openai', 'search by meaning when search uses OpenAI') },
   { name: 'openrouter', label: 'OpenRouter', alsoUsedFor: providerSlotUses('openrouter', 'search by meaning when search uses OpenRouter') },
   { name: 'single-turn', label: 'Own model address', alsoUsedFor: 'quick jobs sent to your own model address' },
+  { name: 'typesafe', label: 'TypeSafe', alsoUsedFor: 'decision models, which answer short yes-or-no questions about captured text' },
 ];
 
 export const SECRET_SLOT_NAMES: readonly SecretSlotName[] = SECRET_SLOTS.map((slot) => slot.name);

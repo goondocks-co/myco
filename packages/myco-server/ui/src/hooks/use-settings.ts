@@ -1,3 +1,4 @@
+import { receiveDecisionState } from '@goondocks/myco-shared/decision-words';
 import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from '../lib/api';
@@ -45,6 +46,11 @@ export function usePassedOver() {
 
 export function useSecrets() {
   return useQuery({ queryKey: ['secrets'], queryFn: ({ signal }) => fetchJson<SecretsAnswer>('/api/secrets', signal), ...live('still') });
+}
+
+/** Which decision model answers and why: `GET /api/decision-models`, for an admin. */
+export function useDecisionModels() {
+  return useQuery({ queryKey: ['decision-models'], queryFn: async ({ signal }) => receiveDecisionState(await fetchJson<Parameters<typeof receiveDecisionState>[0]>('/api/decision-models', signal)), ...live('still') });
 }
 
 export function useCapabilities(projectId: string, options: { enabled?: boolean } = {}) {
@@ -186,13 +192,13 @@ export function useSettingsActions() {
       onError: onConflict,
       // Whether each agent has a usable stored key is read with the runners, and whether a bundled quick-jobs provider
       // has one with the settings.
-      onSuccess: () => refresh('secrets', 'runners', 'settings'),
+      onSuccess: () => refresh('secrets', 'runners', 'settings', 'decision-models'),
     }),
     deleteSecret: useMutation({
       gcTime: 0,
       mutationFn: (v: { name: string }) => deleteJson<{ deleted: boolean }>(`/api/secrets/${encodeURIComponent(v.name)}`),
       onError: onConflict,
-      onSuccess: () => refresh('secrets', 'runners', 'settings'),
+      onSuccess: () => refresh('secrets', 'runners', 'settings', 'decision-models'),
     }),
     setProjectSetting: useMutation({
       mutationFn: (v: { projectId: string; leaf: string; value: number; revision: number }) =>

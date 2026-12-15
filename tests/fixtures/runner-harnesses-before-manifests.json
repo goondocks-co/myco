@@ -77,6 +77,11 @@
       "name": "single-turn",
       "label": "Own model address",
       "alsoUsedFor": "quick jobs sent to your own model address"
+    },
+    {
+      "name": "typesafe",
+      "label": "TypeSafe",
+      "alsoUsedFor": "decision models, which answer short yes-or-no questions about captured text"
     }
   ],
   "SECRET_SLOT_NAMES": [
@@ -85,7 +90,8 @@
     "cursor",
     "openai",
     "openrouter",
-    "single-turn"
+    "single-turn",
+    "typesafe"
   ],
   "PROFILE_HARNESSES": {
     "claude-code": {

@@ -1,5 +1,5 @@
 import type { StorageNotice, StorageSummary } from '@goondocks/myco-shared/storage-contract';
-import type { connectRefusal } from '@goondocks/myco-shared/vocabulary';
+import type { connectRefusal, DecisionHold, DecisionProvider } from '@goondocks/myco-shared/vocabulary';
 import { type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import type { RunPayer } from '@goondocks/myco-shared/runner-fleet';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
@@ -128,6 +128,7 @@ export type AttentionItem =
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
   | { kind: 'unreadable_secrets'; tone: 'bad'; slots: string[]; action: string }
   | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
+  | { kind: 'decision_provider_held'; tone: 'warn'; provider: DecisionProvider; reason: DecisionHold; answering: DecisionProvider | null; since: number | null; needsKey: boolean }
   | { kind: 'harness_needs_repair'; tone: 'bad'; machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number }
   | { kind: 'harness_capture_silent'; tone: 'warn'; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
 

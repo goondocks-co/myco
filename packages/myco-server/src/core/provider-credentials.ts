@@ -1,6 +1,6 @@
 import type { HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
 import type { ProviderSlotName } from '@goondocks/myco-shared/provider-slots';
-import { slotTakesSubscription } from '@goondocks/myco-shared/secret-slots';
+import { slotTakesSubscription, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import type { QuickJobsProviderKey } from '@goondocks/myco-shared/settings-contract';
 import type { RelationalStore, SecretWrappingKey } from './adapters.js';
 import { deploymentSecretStore } from './secrets.js';
@@ -21,7 +21,7 @@ export async function providerCredentialReady(db: RelationalStore, key: SecretWr
  * subscription token is no provider's API key. Its words follow the slot: `subscription` where the slot's agents take
  * one, so an admin may have stored it on purpose, and `not_api_key` where they do not.
  */
-export function providerKeyVerdict(provider: ProviderSlotName, kind: HarnessCredentialKind | null): QuickJobsProviderKey {
+export function providerKeyVerdict(provider: SecretSlotName, kind: HarnessCredentialKind | null): QuickJobsProviderKey {
   if (kind !== 'subscription') return 'ready';
   return slotTakesSubscription(provider) ? 'subscription' : 'not_api_key';
 }

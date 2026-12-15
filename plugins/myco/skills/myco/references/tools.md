@@ -19,6 +19,7 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 | `projects_activity` | which projects are still active |
 | `prompt_preview` | what memory one prompt would attach, and why |
 | `storage` | administrators only: how full the server's database is, what holds the space, and when it would reach its limit |
+| `decision_models` | for an admin, which decision model answers yes-or-no questions, why, and what text each one is sent |
 
 `instructions` is the one to reach for. It is also how you learn the project id to pass as `project` on a write.
 

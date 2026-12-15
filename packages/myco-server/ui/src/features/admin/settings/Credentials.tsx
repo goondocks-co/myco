@@ -1,5 +1,7 @@
 import { RUNNER_PAYER_LABELS, runnerFallbackSince, runnerFallbackWords } from '@goondocks/myco-shared/runner-fleet';
 import { useState } from 'react';
+import type { ReceivedDecisionState } from '@goondocks/myco-shared/decision-contract';
+import { decisionHoldWords, KEYED_DECISION_MODEL } from '@goondocks/myco-shared/decision-words';
 import { HARNESS_CREDENTIALS, type HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
 import { harnessesReading, SECRET_SLOTS, slotUse, type SecretSlotName } from '@goondocks/myco-shared/secret-slots';
 import type { EmbeddingChoices, QuickJobs } from '@goondocks/myco-shared/settings-contract';
@@ -40,8 +42,8 @@ export function keyKindWords(name: string, kind: HarnessCredentialKind | null): 
   return accepted.length > 1 ? KIND_WORDS[kind] : null;
 }
 
-/** What a stored key is in use for now: the runners that chose it for an agent reading it, quick jobs, and search. */
-export interface KeyUses { payers: AgentPayersAnswer['agents']; quickJobs: QuickJobs | null; embedding: EmbeddingChoices | null }
+/** What a stored key is in use for now: the runners that chose it for an agent reading it, quick jobs, search, and decision models. */
+export interface KeyUses { payers: AgentPayersAnswer['agents']; quickJobs: QuickJobs | null; embedding: EmbeddingChoices | null; decisions: ReceivedDecisionState | null }
 
 export function keyUsedBy(name: string, uses: KeyUses): string[] {
   const agents = harnessesReading(name as SecretSlotName);
@@ -56,6 +58,8 @@ export function keyUsedBy(name: string, uses: KeyUses): string[] {
         && uses.quickJobs.providers.find((provider) => provider.id === uses.quickJobs!.provider?.id)?.slot === name)
       ? ['quick jobs'] : []),
     ...(searchProvider?.credential === name ? ['search by meaning'] : []),
+    ...(name === KEYED_DECISION_MODEL.slot && uses.decisions?.answering === KEYED_DECISION_MODEL.provider
+      && uses.decisions.thresholds.some((threshold) => threshold.provider === KEYED_DECISION_MODEL.provider && threshold.inUse) ? ['decision models'] : []),
   ];
 }
 
@@ -64,6 +68,12 @@ export function quickJobsHeldOn(name: string, quickJobs: QuickJobs | null): stri
   const hold = quickJobs?.answeredBy === 'provider' ? quickJobs.hold : undefined;
   if (hold === undefined || !('provider' in hold)) return null;
   return quickJobs!.providers.find((provider) => provider.id === hold.provider.id)?.slot === name ? quickJobsHoldWords(hold).reason : null;
+}
+
+/** Why decision models cannot use the key stored here; null where they can or it is not theirs. */
+export function decisionHeldOn(name: string, decisions: ReceivedDecisionState | null): string | null {
+  const hold = name !== KEYED_DECISION_MODEL.slot ? null : decisions?.providers.find((provider) => provider.id === KEYED_DECISION_MODEL.provider)?.hold ?? null;
+  return hold === null ? null : `Decision models can’t use it now: ${decisionHoldWords(hold.reason)}.`;
 }
 
 /** Where a stored key stands: its masked form, who saved it when, and whether anything uses it now. */
@@ -91,11 +101,12 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
       {stored.map((secret) => {
         const usedBy = keyUsedBy(secret.name, uses);
         const held = quickJobsHeldOn(secret.name, uses.quickJobs);
+        const decisionsHeld = decisionHeldOn(secret.name, uses.decisions);
         const agents = harnessesReading(secret.name as SecretSlotName);
         const failure = uses.payers.find(entry => agents.includes(entry.agent) && entry.storedFailure !== undefined)?.storedFailure;
         const fallback = uses.payers.flatMap(entry => entry.fallbacks ?? []).find(notice => notice.slot === secret.name);
         const status = failure === 'out_of_credit' ? { words: 'Out of credit', tone: 'neutral' as const }
-          : failure === 'invalid_key' ? { words: 'Rejected', tone: 'bad' as const } : keyStatus(secret, usedBy, held);
+          : failure === 'invalid_key' ? { words: 'Rejected', tone: 'bad' as const } : keyStatus(secret, usedBy, held ?? decisionsHeld);
         const who = nameOf(secret.updatedBy);
         const saved = secret.updatedAt === null ? 'saved' : `saved ${who === null ? '' : `by ${who} `}${agoWords(secret.updatedAt, now)}`;
         const kind = keyKindWords(secret.name, secret.kind);
@@ -112,6 +123,7 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
               {fallback !== undefined && <p>Since {runnerFallbackSince(fallback.since)}. {runnerFallbackWords(fallback.reason, fallback.slot)}</p>}
               {usedBy.length > 0 && <p>{`${fallback === undefined ? 'Used' : 'Chosen'} by ${usedBy.join(', ')}.`}</p>}
               {held !== null && <p data-quick-jobs-held="">{`Chosen by quick jobs, which can’t use it. ${held}`}</p>}
+              {decisionsHeld !== null && <p>{decisionsHeld}</p>}
             </>}
             actions={allowed && <>
               <Button size="sm" onClick={() => setReplacing(secret.name)}>Replace</Button>
@@ -125,7 +137,7 @@ export function KeyRows({ secrets, uses }: { secrets: readonly SecretRow[]; uses
         open={removing !== null}
         onOpenChange={(open) => { if (!open) closeRemove(); }}
         title={`Remove the ${removing === null ? '' : keyLabel(removing.name)}?`}
-        description={removing === null ? '' : `The key is deleted from this server and can’t be shown again; to use it later, enter it again. Work that needs this key waits until one is stored.${harnessesReading(removing.name as SecretSlotName).length === 0 ? '' : ` A runner set to “${RUNNER_PAYER_LABELS['stored-first']}” that is signed in itself carries on with its own sign-in, billed to the account it signed in with; one that isn’t signed in waits too.`}`}
+        description={removing === null ? '' : `The key is deleted from this server and can’t be shown again; to use it later, enter it again. ${removing.name === KEYED_DECISION_MODEL.slot ? 'Another decision model answers where this server has one.' : 'Work that needs this key waits until one is stored.'}${harnessesReading(removing.name as SecretSlotName).length === 0 ? '' : ` A runner set to “${RUNNER_PAYER_LABELS['stored-first']}” that is signed in itself carries on with its own sign-in, billed to the account it signed in with; one that isn’t signed in waits too.`}`}
         confirmLabel="Remove key"
         pending={actions.deleteSecret.isPending}
         error={actions.deleteSecret.error ? settingsRefusalText(actions.deleteSecret.error) : null}
