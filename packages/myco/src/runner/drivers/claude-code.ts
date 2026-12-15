@@ -137,7 +137,7 @@ export const claudeCodeDriver: Driver = {
     const omitInherited = launch.omitInherited;
     const harnessEnv = { ...launch.env, ...env, ...(spec.singleAnswer ? { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}), ...(shellSetup === null ? {} : { [SHELL_SETUP_VARIABLE]: shellSetup }) };
     const started = permissions.source === null ? startHarness(harness.binary, [
-      '-p', spec.prompt,
+      '-p',
       ...(spec.profile === undefined ? [] : ['--model', spec.profile.model, ...(spec.profile.effort === null ? [] : ['--effort', spec.profile.effort])]),
       '--setting-sources', spec.singleAnswer ? '' : 'project,local',
       ...(spec.singleAnswer ? ['--disable-slash-commands', '--system-prompt', 'You maintain project memory. Follow the task prompt and use only its answer tool.'] : []),
@@ -149,7 +149,7 @@ export const claudeCodeDriver: Driver = {
       ...(spec.serverToolsOnly === true || spec.singleAnswer === true ? NO_HARNESS_TOOLS : []),
       ...RUN_PERMISSIONS,
       '--allowedTools', ...grant,
-    ], { cwd: spec.scratchDir, env: harnessEnv, signal, omitInherited }) : await startClaudeSource(spec, permissions, launchEnvironment(harnessEnv, omitInherited), signal);
+    ], { prompt: spec.prompt, cwd: spec.scratchDir, env: harnessEnv, signal, omitInherited }) : await startClaudeSource(spec, permissions, launchEnvironment(harnessEnv, omitInherited), signal);
 
     try {
       const accountingEnv = launchEnvironment({ ...launch.env, ...env }, omitInherited);

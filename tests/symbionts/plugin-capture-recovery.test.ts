@@ -1,3 +1,4 @@
+import { MEMBER_TRANSCRIPT_RETENTION_MS } from '@myco/member/constants.js';
 import { CAPTURE_SAMPLE, captureLeaks } from '../helpers/secret-corpus.ts';
 import fs from 'node:fs';
 import { declaredScheme } from '@myco-server-worker/ingest/prompt-scheme.js';
@@ -565,6 +566,12 @@ it('damaged pending lines are reported while valid retained and new capture cont
   const r = rig('cline');
   const pending = path.join(`${r.claim}.pending`, `${process.pid}-damaged.jsonl`);
   fs.mkdirSync(path.dirname(pending), { recursive: true });
+  const expired = `${pending}.damaged`;
+  const recent = `${pending}.new.jsonl.damaged`;
+  for (const file of [expired, recent]) fs.writeFileSync(file, 'broken');
+  const old = new Date(NOW - MEMBER_TRANSCRIPT_RETENTION_MS - 1000);
+  fs.utimesSync(expired, old, old);
+  fs.utimesSync(recent, new Date(NOW), new Date(NOW));
   fs.writeFileSync(pending, '{broken}\n' + JSON.stringify({ type: 'prompt', sessionId: 'resumed', text: 'retained', promptId: 'retained-id', captureId: 'retained-source' }) + '\n');
   const notes: string[] = [];
   const subject = snippetModule(r.env, [], notes, () => ({ status: 0, stderr: '', stdout: '{"promptId":"new-id"}' }), ROUTING_KEY, () => NOW, fs, () => 0, 'cline');
@@ -575,6 +582,8 @@ it('damaged pending lines are reported while valid retained and new capture cont
   const rows = fs.readFileSync(r.transcript, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   expect(rows.filter(row => row.type === 'prompt' || row.type === 'response').map(row => row.text)).toEqual(['retained', 'new', 'reply']);
   expect(notes.join('\n')).toContain('damaged pending capture');
+  expect(fs.existsSync(expired)).toBe(false);
+  expect(fs.existsSync(recent)).toBe(true);
   expect(fs.readFileSync(pending, 'utf8')).toContain('{broken}');
 });
 

@@ -53,6 +53,8 @@ export interface LocalDeploymentPaths {
   secretsFile: string;
 }
 
+const localSecretsPath = (root: string): string => path.join(root, 'secrets.env');
+
 export const DEFAULT_LOCAL_PORT = 8787;
 
 /** A record for a Deployment reached on its own machine and nothing else. */
@@ -77,7 +79,7 @@ export function peekLocalPaths(mycoHome = resolveMycoHome()): LocalDeploymentPat
     recordFile: path.join(root, 'server.json'),
     databasePath: path.join(root, 'myco.sqlite'),
     blobDir: path.join(root, 'blobs'),
-    secretsFile: path.join(root, 'secrets.env'),
+    secretsFile: localSecretsPath(root),
   };
 }
 
@@ -157,7 +159,11 @@ const GENERATED: readonly LocalSecretName[] = ['SECRET_WRAP_KEY', 'SESSION_SECRE
 
 const base64Random = (bytes: number): string => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString('base64');
 
-function localSecretEntries(paths: Pick<LocalDeploymentPaths, 'secretsFile'>): [LocalSecretName, string][] {
+function localSecretEntries(paths: Pick<LocalDeploymentPaths, 'secretsFile'> & { root?: string }): [LocalSecretName, string][] {
+  // Recovery inputs and hosted keys share this parser but own no local volume.
+  if (paths.root !== undefined && paths.secretsFile === localSecretsPath(paths.root)) {
+    rmSync(`${paths.secretsFile}.bak`, { force: true });
+  }
   if (!existsSync(paths.secretsFile)) return [];
   return readFileSync(paths.secretsFile, 'utf8').split('\n').flatMap(line => {
     const entry = localSecretEntry(line);
@@ -250,7 +256,6 @@ function writeSecrets(values: Partial<Record<LocalSecretName, string>>, paths: L
   }).join('');
   const added = [...remaining].filter(([, value]) => value).map(([name, value]) => `${name}=${value}\n`).join('');
   if (added !== '' && contents !== '' && !contents.endsWith('\n')) contents += '\n';
-  if (prior !== null) atomicWriteFileSync(`${paths.secretsFile}.bak`, prior, { mode: 0o600, durable: true });
   atomicWriteFileSync(paths.secretsFile, contents + added, { mode: 0o600, durable: true });
 }
 

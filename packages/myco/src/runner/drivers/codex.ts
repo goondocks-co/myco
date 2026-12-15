@@ -7,8 +7,7 @@ import { accountingEvents } from '../accounting.js';
  * carrying the turn's own token counts. Two shapes need care. An `error` item
  * arrives in the same stream as ordinary items and does **not** end the turn or
  * change the exit status, so treating one as a failure would fail runs that
- * completed. And the harness reads standard input even when given a prompt, so
- * the child's stdin is closed rather than left open.
+ * completed.
  *
  * Isolation is a redirected configuration home rather than a flag: naming MCP
  * servers on the command line adds them to the servers the host already
@@ -504,7 +503,7 @@ async function* runCodex(spec: RunSpec, signal: AbortSignal, probe: DeveloperDir
     '-c', `model=${JSON.stringify(launched.primary.model)}`,
     ...(launched.primary.provider === undefined ? [] : ['-c', `model_provider=${JSON.stringify(launched.primary.provider)}`]),
   ];
-  const started = startHarness(harness.binary, ['exec', '--json', '--skip-git-repo-check', ...selection, spec.prompt], { cwd: spec.scratchDir, env: launch.env, omitInherited: launch.omitInherited, signal });
+  const started = startHarness(harness.binary, ['exec', '--json', '--skip-git-repo-check', ...selection, '-'], { prompt: spec.prompt, cwd: spec.scratchDir, env: launch.env, omitInherited: launch.omitInherited, signal });
 
   try {
     let terminal: Extract<RunEvent, { kind: 'ended' }> | null = null;

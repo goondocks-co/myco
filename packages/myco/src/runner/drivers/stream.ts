@@ -1,9 +1,7 @@
 /**
  * Reading a harness's stdout as lines, and starting one.
  *
- * Every driver spawns the same way and for the same reasons. Stdin is closed:
- * a harness that reads standard input waits on it forever when a worker leaves
- * it open, whatever else it was given. Stderr is captured rather than inherited,
+ * A prompt travels as UTF-8 on stdin followed by EOF. Stderr is captured rather than inherited,
  * up to `MAX_STDERR_CHARS`, so a harness's diagnostics are read for the run's
  * coded reason and kept in the worker's local diagnostics log under the run they
  * belong to; they never reach the Deployment. The harness
@@ -37,15 +35,19 @@ export function launchEnvironment(env: Record<string, string>, omitInherited: re
   return { ...inherited, ...env };
 }
 
-export function startHarness(command: string, args: readonly string[], options: { cwd: string; env: Record<string, string>; signal: AbortSignal; omitInherited?: readonly string[] }): Started {
+export function startHarness(command: string, args: readonly string[], options: { prompt?: string; cwd: string; env: Record<string, string>; signal: AbortSignal; omitInherited?: readonly string[] }): Started {
   const owner = spawnOwnedGroup(command, args, {
     cwd: options.cwd,
     env: launchEnvironment(options.env, options.omitInherited),
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [options.prompt === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
   }, options.signal);
   const { child, exit, dispose } = owner;
   let errors = '';
   let ended: string | null = null;
+  if (options.prompt !== undefined) {
+    child.stdin?.on('error', (error) => { errors = heldStderr(errors, `\nwriting to the harness failed: ${error.message}`); });
+    child.stdin?.end(options.prompt, 'utf8');
+  }
   child.stderr?.setEncoding('utf8');
   child.stderr?.on('data', (chunk: string) => { errors = heldStderr(errors, chunk); });
   const kill = (): void => { void dispose(); };

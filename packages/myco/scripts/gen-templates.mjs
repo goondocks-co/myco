@@ -12,10 +12,12 @@
 // Wired into `npm run codegen`.
 
 import path from 'node:path';
+import { tsImport } from 'tsx/esm/api';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { walk, readTextFile, emitBundle } from './codegen-bundle.mjs';
 
+const { MEMBER_TRANSCRIPT_RETENTION_MS } = await tsImport('../src/member/constants.ts', import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = path.resolve(__dirname, '..');
 const TEMPLATES_DIR = path.resolve(PKG_ROOT, 'src/symbionts/templates');
@@ -33,6 +35,7 @@ function syncCaptureStore() {
     inline('src/member/capture-credentials.ts'),
     'return captureMask;',
     '})();',
+    `const MEMBER_TRANSCRIPT_RETENTION_MS = ${MEMBER_TRANSCRIPT_RETENTION_MS};`,
     inline('src/member/plugin-capture-store.ts'),
   ].join('\n');
   const startMarker = '// <myco:capture-store>';

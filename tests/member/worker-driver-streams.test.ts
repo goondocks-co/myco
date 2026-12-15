@@ -45,14 +45,21 @@ import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
 import { CORPUS, FREE_TEXT } from '../helpers/secret-corpus.ts';
 import { flagValue } from '../helpers/argv-flag.ts';
 
+const prompt = '  --synthetic-marker\nπ 🚀\r\n ';
+function expectPrivatePrompt(dir: string): void {
+  expect(readFileSync(join(dir, 'stdin'), 'utf8')).toBe(prompt);
+  expect(readFileSync(join(dir, 'argv'), 'utf8')).not.toContain('synthetic-marker');
+}
+
 const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'proj_1', runToken: 'tok_run_secret' };
 
 /** A stub on PATH that writes these lines and exits with this status, in place of a harness. */
-function stubHarness(name: string, lines: readonly string[], exitCode = 0): string {
+function stubHarness(name: string, lines: readonly string[], exitCode = 0, recordInput = false): string {
   const dir = removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-stub-')));
   const path = join(dir, name);
   const body = lines.map((l) => `printf '%s\\n' ${JSON.stringify(l)}`).join('\n');
-  writeFileSync(path, `#!/bin/sh\n${body}\nexit ${exitCode}\n`, { mode: 0o755 });
+  const record = recordInput ? `cat > "${dir}/stdin"\nprintf '%s\\n' "$@" > "${dir}/argv"\n` : '';
+  writeFileSync(path, `#!/bin/sh\n${record}${body}\nexit ${exitCode}\n`, { mode: 0o755 });
   chmodSync(path, 0o755);
   return dir;
 }
@@ -154,9 +161,10 @@ describe('the Claude Code driver', () => {
       '{"type":"system","subtype":"init","session_id":"sess_9"}',
       '{"type":"assistant","message":{"content":[{"type":"text","text":"working on it"}]}}',
       RESULT_SUCCESS,
-    ]);
+    ], 0, true);
     process.env.PATH = `${dir}:${process.env.PATH ?? ''}`;
-    const events = await collect(claudeCodeDriver.run({ ...runDir(), prompt: 'do it', credentialEnv: {} }, new AbortController().signal));
+    const events = await collect(claudeCodeDriver.run({ ...runDir(), prompt, credentialEnv: {} }, new AbortController().signal));
+    expectPrivatePrompt(dir);
     expect(events.map((e) => e.kind)).toEqual(['started', 'message', 'usage', 'ended']);
     expect(events[0]).toEqual({ kind: 'started', harness: 'claude-code', sessionId: 'sess_9' });
     expect(events.at(-1)).toEqual({ kind: 'ended', stop: 'end_turn', detail: null });
@@ -582,9 +590,10 @@ describe('the Codex driver', () => {
       '{"type":"item.completed","item":{"id":"i0","type":"error","message":"a tool was unavailable"}}',
       '{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"done"}}',
       '{"type":"turn.completed","usage":{"input_tokens":28,"output_tokens":5,"cached_input_tokens":14}}',
-    ]);
+    ], 0, true);
     process.env.PATH = `${dir}:${process.env.PATH ?? ''}`;
-    const events = await collect(codexDriver.run({ ...runDir(), prompt: 'do it', credentialEnv: {} }, new AbortController().signal));
+    const events = await collect(codexDriver.run({ ...runDir(), prompt, credentialEnv: {} }, new AbortController().signal));
+    expectPrivatePrompt(dir);
     // The error item does not end the turn, does not fail the run, and is not
     // a call: a note of the calls that failed would otherwise blame it.
     expect(events.filter((e) => e.kind === 'tool_call')).toEqual([]);

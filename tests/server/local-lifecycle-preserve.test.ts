@@ -48,17 +48,18 @@ describe('reviewed native volume preservation', () => {
     expect((await inspectLocal(f.home, f.deps)).creation).toMatchObject({ unavailable: expect.stringContaining('restore secrets.env') });
     expect(tree(f.paths.root)).toEqual(before);
   });
-  it('preserves unknown secrets lines and saves the prior file before every rewrite', () => {
+  it('preserves unknown secrets lines and removes the prior copy on read and keeps none on rewrite', () => {
     const f = fixture();
     const original = fs.readFileSync(f.paths.secretsFile, 'utf8') + '# operator note\r\nOTHER_TOKEN=keep\r\nSECRET_WRAP_KEY = retained malformed line\n';
     fs.writeFileSync(f.paths.secretsFile, original);
+    const backup = f.paths.secretsFile + '.bak';
+    fs.writeFileSync(backup, 'stale');
+    readLocalSecrets(f.paths);
+    expect(fs.existsSync(backup)).toBe(false);
     signIn(f);
-    expect(fs.readFileSync(f.paths.secretsFile + '.bak', 'utf8')).toBe(original);
     expect(fs.readFileSync(f.paths.secretsFile, 'utf8')).toContain('# operator note\r\nOTHER_TOKEN=keep\r\nSECRET_WRAP_KEY = retained malformed line\n');
-    expect(fs.statSync(f.paths.secretsFile + '.bak').mode & 0o777).toBe(0o600);
-    const next = fs.readFileSync(f.paths.secretsFile, 'utf8');
-    signIn(f);
-    expect(fs.readFileSync(f.paths.secretsFile + '.bak', 'utf8')).toBe(next);
+    expect(fs.statSync(f.paths.secretsFile).mode & 0o777).toBe(0o600);
+    expect(fs.existsSync(backup)).toBe(false);
   });
   it('resumes a populated volume missing its sentinel without replacing data or keys', async () => {
     const f = fixture(); signIn(f);

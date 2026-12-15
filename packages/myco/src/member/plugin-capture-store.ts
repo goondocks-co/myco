@@ -1,3 +1,4 @@
+import { MEMBER_TRANSCRIPT_RETENTION_MS } from './constants.js';
 import { captureMask } from './capture-credentials.js';
 import fs from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -337,6 +338,17 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
     let files: string[];
     try { files = fileSystem.readdirSync(pendingDir).sort(); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+    const cutoff = Date.now() - MEMBER_TRANSCRIPT_RETENTION_MS;
+    for (const name of files) {
+      if (!name.endsWith(".jsonl.damaged")) continue;
+      const file = join(pendingDir, name);
+      try {
+        const stat = fileSystem.lstatSync(file);
+        if (stat.isFile() && stat.mtimeMs <= cutoff) fileSystem.unlinkSync(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") noteOnce(`cleanup-${file}`, `${file}: cannot remove damaged capture (${(error as Error).message})`);
+      }
+    }
     files = files.filter(name => name.endsWith(".jsonl") && replayedCaptureSizes.get(join(pendingDir, name)) !== fileSystem.statSync(join(pendingDir, name)).size);
     if (files.length === 0) return;
     const transcript = transcriptPathFor(directory, agent, sessionId, routingKey)!;
