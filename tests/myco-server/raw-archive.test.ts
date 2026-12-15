@@ -252,6 +252,18 @@ it('passes by a segment whose record lost its source key, and still archives a d
   } finally {f.sqlite.close();}
 });
 
+it('stops on a store fault, whatever its message reads like, and archives the segment once the store answers', async () => {
+  const f=await heldSegment(Buffer.byteLength('retained source bytes'));
+  try {
+    const put=f.bucket.put;
+    f.bucket.put=async()=>{throw new Error('raw_archive_segment_source_changed');};
+    await expect(archiveRawSources(f.serverEnv,NOW,30)).rejects.toThrow();
+    f.bucket.put=put;
+    expect(await archiveRawSources(f.serverEnv,NOW,30)).toEqual({changed:1,more:true});
+    expect(f.sqlite.query(`SELECT disposition FROM raw_archive_refs WHERE transcript_id='tx-held'`).get()).toEqual({disposition:'archived'});
+  } finally {f.sqlite.close();}
+});
+
 it('reaches a parsed transcript after same-age held transcript pages', async () => {
   const f=await heldSegment(Buffer.byteLength('retained source bytes'));
   try {

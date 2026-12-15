@@ -1,3 +1,4 @@
+import { JobFailure } from '../../core/job-failure.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { embeddingDueInsert, INPUT_REFUSAL_RETRY_MS } from '../embedding-due.js';
 import { currentEmbeddingSourceSql } from '../embedding-retirement.js';
@@ -52,11 +53,11 @@ const retainModels = write<[string, string]>({ name: 'embedding.retainModels',
 export async function prepareEmbeddingDue(db: RelationalStore, projectId: string, model: string): Promise<{ more: boolean; ready: boolean }> {
   let [, rows] = await commit(db, registerModel.bind(projectId, model), modelRow.bind(projectId, model));
   let row = rows.results[0];
-  if (row === undefined) throw new Error('embedding_model_absent');
+  if (row === undefined) throw new JobFailure('embedding_model_absent');
   if (row.active === 0) {
     const [, , again] = await commit(db, dropInactiveDue.bind(projectId, model, MODEL_INIT_PAGE), reactivateModel.bind(projectId, model), modelRow.bind(projectId, model));
     row = again.results[0];
-    if (row === undefined) throw new Error('embedding_model_absent');
+    if (row === undefined) throw new JobFailure('embedding_model_absent');
     if (row.active === 0) return { more: true, ready: false };
   }
   if (row.complete === 1) return { more: false, ready: true };

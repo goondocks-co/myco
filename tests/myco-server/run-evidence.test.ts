@@ -317,7 +317,7 @@ describe('a body that cannot move', () => {
     const real = env.blobs.put.bind(env.blobs);
     const state = { failing: true };
     env.blobs.put = ((key: string, ...rest: unknown[]) => state.failing && key.includes(digestOf(poison))
-      ? Promise.reject(new Error('object store refused')) : (real as (...a: unknown[]) => unknown)(key, ...rest)) as typeof env.blobs.put;
+      ? Promise.reject(new Error('run_body_not_text')) : (real as (...a: unknown[]) => unknown)(key, ...rest)) as typeof env.blobs.put;
     return state;
   }
   const second = (db: ReturnType<typeof fixture>['db'], instruction: string) => db.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at, completed_at, queued_at, instruction, resumable)
@@ -333,7 +333,7 @@ describe('a body that cannot move', () => {
     try {
       expect(await moveRunBodies(env, NOW, 1)).toEqual({ changed: 0, more: true });
       const failure = logged.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>).find((event) => event.kind === 'run_body_move_failed');
-      expect(failure).toMatchObject({ projectId: 'proj_1', runId: 'run_1', bodyKind: 'instruction', item: 0, failures: 1 });
+      expect(failure).toMatchObject({ projectId: 'proj_1', runId: 'run_1', bodyKind: 'instruction', item: 0, failures: 1, error: 'unknown' });
     } finally { logged.mockRestore(); }
     expect(marks(db)).toEqual([{ runId: 'run_1', kind: 'instruction', item: 0, failures: 1, retryAt: NOW + RUN_BODY_RETRY_MS }]);
     expect(await moveRunBodies(env, NOW, 1)).toEqual({ changed: 1, more: true });

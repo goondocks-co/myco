@@ -13,6 +13,7 @@ import { blobObjectKey } from '../../core/blob-objects.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { sha256HexOf, utf8 } from '../../hash.js';
 import { readVerifiedContentText, verifyContentObject } from '../../core/registered-content.js';
+import { CodedFailure } from '../../core/document-errors.js';
 import { emit, classify } from '../../telemetry.js';
 import { assertion, commit, read, readSet, refusalCode, refusalDetail, write, type Bound } from '../index.js';
 import { consumeUpload } from '../storage/object-lifecycle.js';
@@ -41,6 +42,11 @@ export class RunBodyUnavailable extends Error {
 /** The run is gone or being retired: the doors answer this as not found. */
 export class RunNotFound extends Error {
   constructor(readonly runId: string) { super(`run ${runId} not found`); }
+}
+
+/** A move stopped by what it found, named for the mark it leaves on the body. */
+class RunBodyMoveStopped extends CodedFailure {
+  constructor(readonly code: 'run_body_not_text' | 'run_body_blob_size_conflict' | 'run_body_upload_unverified' | typeof SOURCE_CHANGED) { super(code); }
 }
 
 interface DueBody extends BodyIdentity { body: string }
@@ -104,10 +110,10 @@ const sourceClear = (due: DueBody): Bound<{ id: unknown }> => due.kind === 'inst
  */
 async function moveBody(env: ContentStore, due: DueBody, now: number): Promise<void> {
   const bytes = utf8(due.body);
-  if (new TextDecoder().decode(bytes) !== due.body) throw new Error('run_body_not_text');
+  if (new TextDecoder().decode(bytes) !== due.body) throw new RunBodyMoveStopped('run_body_not_text');
   const digest = await sha256HexOf(bytes);
   const [[existing]] = await readSet(env.db, blobHeld.bind(due.projectId, digest));
-  if (existing !== undefined && existing.size !== bytes.byteLength) throw new Error('run_body_blob_size_conflict');
+  if (existing !== undefined && existing.size !== bytes.byteLength) throw new RunBodyMoveStopped('run_body_blob_size_conflict');
   let upload: string | null = null;
   let generation = existing?.generation ?? null;
   let committed = false;
@@ -119,7 +125,7 @@ async function moveBody(env: ContentStore, due: DueBody, now: number): Promise<v
       const stored = await env.blobs.put(blobObjectKey(due.projectId, digest, upload),
         new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }),
         { size: bytes.byteLength, sha256: digest, httpMetadata: { contentType: BODY_MEDIA_TYPE } });
-      if (stored.durable !== true || stored.size !== bytes.byteLength) throw new Error('run_body_upload_unverified');
+      if (stored.durable !== true || stored.size !== bytes.byteLength) throw new RunBodyMoveStopped('run_body_upload_unverified');
     }
     await verifyContentObject(env, blobObjectKey(due.projectId, digest, generation), bytes.byteLength, digest);
     const adoption: Bound[] = upload === null ? [] : [
@@ -132,7 +138,7 @@ async function moveBody(env: ContentStore, due: DueBody, now: number): Promise<v
       insertRef.bind(due.projectId, due.runId, due.kind, due.item, digest, bytes.byteLength, now),
       clearBodyFailure.bind(due.projectId, due.runId, due.kind, due.item),
       sourceClear(due));
-    if (results.at(-1)?.results.length !== 1) throw new Error(SOURCE_CHANGED);
+    if (results.at(-1)?.results.length !== 1) throw new RunBodyMoveStopped(SOURCE_CHANGED);
     committed = true;
   } finally {
     if (upload !== null && !committed) await consumeUpload(env.db, upload, now);
@@ -140,13 +146,12 @@ async function moveBody(env: ContentStore, due: DueBody, now: number): Promise<v
 }
 
 const MOVE_REFUSALS = [UPLOAD_REFUSED, REGISTRATION_REFUSED, SOURCE_CHANGED];
-const MOVE_STOPS: readonly string[] = ['run_body_not_text', 'run_body_blob_size_conflict', 'run_body_upload_unverified', SOURCE_CHANGED];
 
 /** The name a move failed under: a refusal from its commit, one of its own stops, or what the store classifies. */
 function moveFailure(error: unknown): string {
   const refusal = MOVE_REFUSALS.find((code) => refusalDetail(error, code) !== null);
   if (refusal !== undefined) return refusal;
-  return error instanceof Error && MOVE_STOPS.includes(error.message) ? error.message : classify(error);
+  return error instanceof RunBodyMoveStopped ? error.code : classify(error);
 }
 
 const dueBodies = (report: DueReport): DueBody[] => {

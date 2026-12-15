@@ -11,6 +11,7 @@ import { refreshEstimates } from './budget-estimates.js';
 import { BUDGET_WINDOW_MS, BUDGET_WORKER_TASKS } from './budget-policy.js';
 import { budgetActivation, budgetQueueOpenedAt } from '../db/meta/budget-activation.js';
 import { dailyBudget } from './settings.js';
+import { JobFailure } from './job-failure.js';
 import { runPublishWake } from '../ingest/publish.js';
 import { inspectPublicationCycles } from '../db/documents/dependencies.js';
 import { storageCleanup } from './storage-cleanup.js';
@@ -285,7 +286,7 @@ const scheduledMaintenance = (check: MaintenanceCheck): JobRun => async (env, no
 export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   'projection-catch-up': async (env) => {
     const result = await catchUpProjections(env.db, { blobs: env.blobs });
-    if (result.failures !== undefined && !result.more) throw new Error('projection_catchup_failed');
+    if (result.failures !== undefined && !result.more) throw new JobFailure('projection_catchup_failed');
     return result;
   },
   'spend-expiry': (env, now) => expireSpend(env.db, now),
@@ -323,7 +324,7 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   },
   'session-deletion': async (env, now) => {
     const result = await advanceSessionDeletions(env.db, now, undefined, env.platform?.classifyError, env.blobs);
-    if (result.failed > 0 && !result.more) throw new Error('session_deletion_failed');
+    if (result.failed > 0 && !result.more) throw new JobFailure('session_deletion_failed');
     return result;
   },
   'transcript-reread': (env, now) => advanceRereads(env.db, now),

@@ -37,6 +37,7 @@ import { pendingPublication, type PublicationBacklog } from '../db/documents/sta
 import { embeddingKeepsAwake, embeddingSweepPending, EMBEDDING_SWEEP_ASSERTION } from './embedding/jobs.js';
 import { anyMaintenanceDue } from './store-maintenance.js';
 import { packRetirementPending } from '../db/sessions/session-pack-retirement.js';
+import { CodedFailure } from './document-errors.js';
 import { RawArchiveWallBudgetExhausted } from './raw-archive.js';
 
 /** Inactivity before each depth: the same thresholds the 1.4 daemon applies on a machine. */
@@ -149,7 +150,7 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
       rawArchiveDeferred ||= deferred;
       const failed = classify(err, env.platform?.classifyError);
       const detail = failed === 'constraint' ? constraintDetail(err) : undefined;
-      const code = err instanceof Error && /^[a-z][a-z0-9_]{2,63}$/.test(err.message) ? err.message : undefined;
+      const code = err instanceof CodedFailure ? err.code : undefined;
       emit({ kind: 'job_failed', job: name, state, error_class: failed, ...(code === undefined ? { error_name: err instanceof Error ? err.name : typeof err } : { error_code: code }),
         ...(detail === undefined ? {} : { constraint_detail: detail }) });
       reports.push({ name, changed: 0, failed, more: deferred,

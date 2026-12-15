@@ -7,9 +7,9 @@ import { configuredCompletionProvider } from '../../core/completion/configured-p
  * filesystem path or a container primitive.
  */
 import type { Database } from 'bun:sqlite';
-import type { BlobFailureClassifier, JobBudget, OwnerBindings, PlatformDescriptor, ServerEnv } from '../../core/adapters.js';
+import type { JobBudget, OwnerBindings, PlatformDescriptor, ServerEnv } from '../../core/adapters.js';
 import { classifySqliteError, sqliteAnswers, sqliteRelationalStore } from './sqlite.js';
-import { diskBlobStore, DIGEST_MISMATCH_MESSAGE } from './blobs.js';
+import { diskBlobStore } from './blobs.js';
 import { inProcessRateLimiter } from './limiter.js';
 import { wrappingKeyFromText } from '../wrapping-key.js';
 import { sqliteVectorStore } from './vectors.js';
@@ -51,10 +51,6 @@ export interface BunServerConfig extends OwnerBindings {
   recovery?: ServerEnv['recovery'];
 }
 
-/** This store reports a digest rejection in its own words; nothing else does. */
-export const classifyBlobFailureOf: BlobFailureClassifier = (message) =>
-  message.includes(DIGEST_MISMATCH_MESSAGE) ? 'digest' : null;
-
 /**
  * One pass of a draining job on this target. Its store and blobs are local, so no platform caps the calls; the count
  * bounds one pass's work so the wake loop answers between passes, and the wall time is the same as every target's.
@@ -82,7 +78,6 @@ export function bunPlatform(config: BunServerConfig): PlatformDescriptor {
       { capability: 'harness-runtime', label: 'Harness runtime', present: config.harnessLaunch !== undefined, operatorNames: [] },
     ],
     classifyError: classifySqliteError,
-    classifyBlobFailure: classifyBlobFailureOf,
     jobBudget: BUN_JOB_BUDGET,
   };
 }

@@ -5,6 +5,7 @@ import type { Bound } from '../db/index.js';
 import { agedArchivePreparations, bundleArchive, bundleRegistrations, contentProofHeld, preparationLiveGuard, preparationReceiptGuard,
   readArchivePreparation, readStoredBundle, recordArchivePreparation, releaseArchivePreparationRows, stampArchivePreparationReceipt,
   storedBundleEvidence } from '../db/storage/archive-bundles.js';
+import { JobFailure } from './job-failure.js';
 import { blobObjectKey } from './blob-objects.js';
 
 import { readStoredObject } from './stored-object.js';
@@ -45,7 +46,7 @@ function metadataBytes(source:DerivedContentSource,body:VerifiedContent,receipt:
 
 /** Conservative registration, proof, provenance, index and locator admission before publication. */
 export function projectedBundleMetadata(items:readonly BundleItem[]):number {
-  const first=items[0];if(!first)throw new Error('content_bundle_page_invalid');
+  const first=items[0];if(!first)throw new JobFailure('content_bundle_page_invalid');
   const digest='f'.repeat(64);
   const source:DerivedContentSource={projectId:first.row.project_id,sessionId:first.row.session_id,tokenId:first.row.token_id,
     eventId:first.row.event_id,envelopeHash:first.row.envelope_hash,sourceKind:'bundle',resourceId:digest};
@@ -57,18 +58,18 @@ export function projectedBundleMetadata(items:readonly BundleItem[]):number {
 export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>, items: BundleItem[], now: number,
   measured?: Array<{digest:string;preview:string}>,memberTokenId?:string,finishDigest?:(tail:Uint8Array<ArrayBuffer>)=>string): Promise<PreparedBundle> {
   const first=items[0];
-  if(first===undefined||items.length>ARCHIVE_BUNDLE_ENTRIES) throw new Error('content_bundle_page_invalid');
+  if(first===undefined||items.length>ARCHIVE_BUNDLE_ENTRIES) throw new JobFailure('content_bundle_page_invalid');
   if(items.some(item=>item.row.project_id!==first.row.project_id||item.row.session_id!==first.row.session_id
     ||item.row.token_id!==first.row.token_id||item.row.raw_owner!==first.row.raw_owner
-    ||item.row.raw_provenance!==first.row.raw_provenance)) throw new Error('content_bundle_provenance_mixed');
-  if(items.length>1&&items.reduce((sum,item)=>sum+item.row.bytes,0)>ARCHIVE_BUNDLE_BYTES) throw new Error('content_bundle_page_invalid');
+    ||item.row.raw_provenance!==first.row.raw_provenance)) throw new JobFailure('content_bundle_provenance_mixed');
+  if(items.length>1&&items.reduce((sum,item)=>sum+item.row.bytes,0)>ARCHIVE_BUNDLE_BYTES) throw new JobFailure('content_bundle_page_invalid');
   const small=items.reduce((sum,item)=>sum+item.row.bytes,0)<=ARCHIVE_BUNDLE_BYTES;
   const streams=await Promise.all(items.map(async item=>{
     if(item.text!==undefined)return ()=>new Blob([utf8(item.text!)]).stream();
     const stream=sourceBytes(env.db,item.kind,item.row);
     if(!small)return stream;
     const bytes=await new Response(stream()).arrayBuffer();
-    if(bytes.byteLength!==item.row.bytes)throw new Error('content_source_changed');
+    if(bytes.byteLength!==item.row.bytes)throw new JobFailure('content_source_changed');
     return ()=>new Blob([bytes]).stream();
   }));
   const measures=measured??await Promise.all(streams.map((stream,i)=>measureSource(stream,items[i]!.row.bytes)));
@@ -100,7 +101,7 @@ export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>,
   else {
     const hash=new SHA256();const reader=stream().getReader();let counted=0;
     try {for(;;){const next=await reader.read();if(next.done)break;hash.update(next.value);counted+=next.value.byteLength;}
-      if(counted!==size)throw new Error('content_source_changed');
+      if(counted!==size)throw new JobFailure('content_source_changed');
       digest=[...hash.digest()].map(value=>value.toString(16).padStart(2,'0')).join('');
     } finally {try{await reader.cancel();}finally{reader.releaseLock();hash.clean();}}
   }
@@ -114,7 +115,7 @@ export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>,
     const receiptKey=await sha256HexOf(utf8(receiptText));
     const stamped=await stampArchivePreparationReceipt(env.db,{preparationId,projectId:source.projectId,archiveKey:digest},
       receiptKey,Math.max(now,Date.now())+BLOB_RESERVATION_TTL_MS);
-    if(!stamped)throw new Error('content_preparation_expired');
+    if(!stamped)throw new JobFailure('content_preparation_expired');
     const receipt=await prepareDerivedContent(env,{...source,sourceKind:'receipt',resourceId:'bundle:'+body.key},
       receiptText,now,preparationReceiptGuard(preparationId,source.projectId,digest,receiptKey));
     return {preparationId,source,body,receipt,entries,items:items.map((item,i)=>({...item,preview:measures[i]!.preview})),
@@ -127,8 +128,8 @@ export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>,
 
 /** Publishes the bundle and moves its source rows onto compact locators, in the caller's transaction; no per-entry catalogue or index is created. */
 export function bundleArchiveStatements(_db:RelationalStore,bundle:PreparedBundle):Bound<never,'write'>[] {
-  if(bundle.items.length===0||bundle.items.length>ARCHIVE_BUNDLE_ENTRIES)throw new Error('content_bundle_page_invalid');
-  if (bundle.items.some(item => item.kind !== 'event')) throw new Error('content_bundle_kind_unsupported');
+  if(bundle.items.length===0||bundle.items.length>ARCHIVE_BUNDLE_ENTRIES)throw new JobFailure('content_bundle_page_invalid');
+  if (bundle.items.some(item => item.kind !== 'event')) throw new JobFailure('content_bundle_kind_unsupported');
   const sources=JSON.stringify(bundle.items.map(item=>({kind:item.kind,...item.row})));
   const locators=JSON.stringify(bundle.items.map((item,entry)=>({kind:item.kind,project:item.row.project_id,
     id:item.row.resource_id,entry,preview:item.preview,bytes:item.row.bytes})));

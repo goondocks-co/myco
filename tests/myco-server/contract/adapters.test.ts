@@ -10,10 +10,9 @@ import { describe, it, expect } from 'bun:test';
 import { trustedProxySourceOf } from '@myco-server-worker/platform/bun/source.js';
 import { cloudflareSourceOf } from '@myco-server-worker/platform/cloudflare/source.js';
 import { inProcessRateLimiter } from '@myco-server-worker/platform/bun/limiter.js';
-import { diskBlobStore, sweepPartialObjects, DIGEST_MISMATCH_MESSAGE } from '@myco-server-worker/platform/bun/blobs.js';
+import { diskBlobStore, sweepPartialObjects } from '@myco-server-worker/platform/bun/blobs.js';
 import { classifyR2BlobFailure } from '@myco-server-worker/platform/cloudflare/env.js';
-import { classifyBlobFailureOf } from '@myco-server-worker/platform/bun/env.js';
-import { classifyBlobStore } from '@myco-server-worker/telemetry.js';
+import { BlobDigestMismatchError, classifyBlobStore } from '@myco-server-worker/telemetry.js';
 import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "../../support/fenced-fs.mjs";
 import { setFixturePermissions } from '../../helpers/permission-fixture.js';
 import { join } from 'node:path';
@@ -229,18 +228,18 @@ describe('digest rejection is recognised by each store\'s own platform', () => {
     }
   });
 
-  it('recognises the self-hosted store\'s own rejection', () => {
-    expect(classifyBlobStore(new Error(DIGEST_MISMATCH_MESSAGE), classifyBlobFailureOf)).toBe('digest');
+  it('recognises the self-hosted store\'s own rejection by its type, never its words', () => {
+    expect(classifyBlobStore(new BlobDigestMismatchError())).toBe('digest');
   });
 
   it('leaves shared code matching no message text of its own', () => {
-    for (const message of [...CAPTURED_HOSTED_FAILURES, DIGEST_MISMATCH_MESSAGE]) {
+    for (const message of [...CAPTURED_HOSTED_FAILURES, new BlobDigestMismatchError().message]) {
       expect({ message, classified: classifyBlobStore(new Error(message)) }).toEqual({ message, classified: 'other' });
     }
   });
 
   it('classifies an unrelated failure as generic on both platforms', () => {
-    for (const recogniser of [classifyR2BlobFailure, classifyBlobFailureOf]) {
+    for (const recogniser of [classifyR2BlobFailure, undefined]) {
       expect(classifyBlobStore(new Error('connection reset'), recogniser)).toBe('other');
     }
   });
