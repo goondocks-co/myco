@@ -34,7 +34,6 @@
       "@goondocks/myco-shared/runner-update": ["../myco-shared/src/runner-update.ts"],
       "@goondocks/myco-shared/raw-claims": ["../myco-shared/src/raw-claims.ts"],
       "@myco/*": ["./src/*"],
-      "@myco-server-worker/*": ["../myco-server/src/*"],
       "@goondocks/myco-shared/json": ["../myco-shared/src/json.ts"],
       "@goondocks/myco-shared": ["../myco-shared/src/index.ts"],
       "@goondocks/myco-shared/relevance": ["../myco-shared/src/relevance.ts"],
@@ -82,7 +81,15 @@
       "@goondocks/myco-shared/run-control": ["../myco-shared/src/run-control.ts"],
       "@goondocks/myco-shared/d1-export": ["../myco-shared/src/d1-export.ts"],
       "@goondocks/myco-shared/provider-slots": ["../myco-shared/src/provider-slots.ts"],
-      "@goondocks/myco-shared/secret-slots": ["../myco-shared/src/secret-slots.ts"]
+      "@goondocks/myco-shared/secret-slots": ["../myco-shared/src/secret-slots.ts"],
+      "@goondocks/myco-shared/prompt-text": ["../myco-shared/src/prompt-text.ts"],
+      "@goondocks/myco-shared/release-check": ["../myco-shared/src/release-check.ts"],
+      "@goondocks/myco-shared/runner-step-words.generated": ["../myco-shared/src/runner-step-words.generated.ts"],
+      "@goondocks/myco-shared/call-words": ["../myco-shared/src/call-words.ts"],
+      "@goondocks/myco-shared/step-words": ["../myco-shared/src/step-words.ts"],
+      "@goondocks/myco-shared/live-marks": ["../myco-shared/src/live-marks.ts"],
+      "@goondocks/myco-shared/resume-commands-data": ["../myco-shared/src/resume-commands.generated.ts"],
+      "@goondocks/myco-shared/time-words": ["../myco-shared/src/time-words.ts"]
     }
   },
   "include": ["src/**/*", "plugin/**/*"],
