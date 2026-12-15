@@ -15,7 +15,7 @@ import { defaultSpec, installService, servicePaths, renderUnit } from '@myco/ser
 import { nativeServicePlatform } from '../../helpers/native-service-platform.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
-import { schemaSqlite } from '../../myco-server/helpers/schema-template.js';
+import { schemaSqlite } from '../../myco-server/helpers/schema-image.js';
 
 export const native = { library: null, vec0: null };
 export const homes: string[] = [];
@@ -30,13 +30,12 @@ export function fixture(create = true, name = 'myco', options: { through?: numbe
   const home = path.join(root, name);
   const paths = peekLocalPaths(home);
   if (create) {
+    ensureLocalSecrets(paths);
+    const sqlite = schemaSqlite(options);
+    try { fs.writeFileSync(paths.databasePath, sqlite.serialize()); } finally { sqlite.close(); }
+    // Native bootstrap completes budget activation on current volumes. Historical fixtures must stay at their requested step.
     if (options.through === undefined) createLocalDeployment(DEFAULT_LOCAL_RECORD, native, paths);
-    else {
-      ensureLocalSecrets(paths);
-      const sqlite = schemaSqlite({ through: options.through });
-      try { fs.writeFileSync(paths.databasePath, sqlite.serialize()); } finally { sqlite.close(); }
-      writeLocalRecord(DEFAULT_LOCAL_RECORD, paths);
-    }
+    else writeLocalRecord(DEFAULT_LOCAL_RECORD, paths);
   }
   const spec = defaultSpec(path.join(root, 'bin', 'myco'), root, 'darwin', home);
   const platform = nativeServicePlatform(paths, spec);
