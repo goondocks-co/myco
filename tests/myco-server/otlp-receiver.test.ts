@@ -1,3 +1,6 @@
+import { KEY_DAY_MS } from '@goondocks/myco-shared/key-lifetime';
+import type { IssuedTelemetryKey, TelemetryKeyList } from '@goondocks/myco-shared/telemetry-key-contract';
+import { TOKEN_KINDS_STEP } from '@myco-server-worker/db/schema-steps-token-kinds.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { seedCredential, sqliteD1 } from './helpers/d1.js';
@@ -14,6 +17,8 @@ import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
 import { pruneTelemetry } from '@myco-server-worker/db/telemetry/retention.js';
 import {
+  TELEMETRY_SPAN_LIMIT,
+  TELEMETRY_HOUR_MS,
   TELEMETRY_BODY_BYTES,
   TELEMETRY_INVOCATIONS_PER_PAGE,
   TELEMETRY_MATCH_WAIT_MS,
@@ -40,6 +45,56 @@ import {
 const NOW = 1_800_000_000_000;
 
 describe('OpenTelemetry receiver', () => {
+  it('ends intake on rotation and expiry and retains both senders’ reports until normal retention', async () => {
+    const f = await fixture();
+    try {
+      const path = '/api/telemetry/keys';
+      expect((await f.owner(path, { label: 'sender', expires_in_days: 0 })).status).toBe(400);
+      const issued = await (await f.owner(path, { label: 'sender', expires_in_days: 1 })).json() as IssuedTelemetryKey;
+      await f.start('worker');
+      const batch = telemetryBatch([telemetrySpan(1, { conversation: 'worker', operation: 'invoke_agent' })]);
+      const send = (key: string) => f.send(batch, '/v1/traces', { authorization: `Bearer ${key}` });
+      const reports = async () => (await invocationsForSession(f.e.db, 'proj_1', 'worker')).rows.map(row => row.keyId).sort();
+      expect((await send(issued.key)).status).toBe(200);
+      await runTelemetryWork(f.e.db, NOW);
+      expect(await reports()).toEqual([issued.id]);
+      const rotatedAt = NOW + 1000;
+      f.advance(rotatedAt);
+      const rotate = (id: string) => f.owner(`${path}/${id}/rotate`, {});
+      const rotated = await (await rotate(issued.id)).json() as IssuedTelemetryKey;
+      expect(rotated).toMatchObject({ expiresAt: rotatedAt + KEY_DAY_MS, ttlDays: 1 });
+      expect((await rotate(issued.id)).status).toBe(404);
+      expect((await send(issued.key)).status).toBe(401);
+      expect((await send(rotated.key)).status).toBe(200);
+      const keys = async () => ((await (await f.owner(path)).json()) as TelemetryKeyList).keys;
+      expect((await runTelemetryWork(f.e.db, rotatedAt)).more).toBe(false);
+      expect(await reports()).toEqual([issued.id, rotated.id].sort());
+      expect((await keys()).find(k => k.id === issued.id)).toMatchObject({
+        rotatedTo: rotated.id, revokedAt: null, expiresAt: rotatedAt, usedSpans: 1, accepted: 1,
+      });
+      f.advance(rotated.expiresAt);
+      expect((await send(rotated.key)).status).toBe(401);
+      expect((await rotate(rotated.id)).status).toBe(404);
+      const list = await keys();
+      expect(list.find(k => k.id === rotated.id)?.expiresAt).toBe(rotated.expiresAt);
+      expect(list.find(k => k.id === f.id)?.spanQuota).toBe(TELEMETRY_SPAN_LIMIT);
+      expect(JSON.stringify(list)).not.toContain(rotated.key);
+      const afterCounts = rotated.expiresAt + TELEMETRY_HOUR_MS;
+      f.advance(afterCounts);
+      expect((await runTelemetryWork(f.e.db, afterCounts)).more).toBe(false);
+      expect((await keys()).find(k => k.id === rotated.id)).toMatchObject({ accepted: 0, usedSpans: 1 });
+      expect(await reports()).toEqual([issued.id, rotated.id].sort());
+      const afterReports = rotatedAt + TELEMETRY_RETENTION_MS + 1;
+      f.advance(afterReports);
+      await runTelemetryWork(f.e.db, afterReports);
+      expect(await reports()).toEqual([]);
+      expect((await keys()).map(k => k.id)).toEqual([f.id]);
+      const replacement = await (await rotate(f.id)).json() as IssuedTelemetryKey;
+      await runTelemetryWork(f.e.db, afterReports);
+      expect((await keys()).map(k => k.id)).toEqual([replacement.id]);
+    } finally { f.e.sqlite.close(); }
+  });
+
   it('issues a named hashed ingest-only key, shows it once, and meters successful connections', async () => {
     const f = await fixture();
     expect(JSON.stringify(f.e.sqlite.query('SELECT * FROM telemetry_keys').all())).not.toContain(f.key);
@@ -66,7 +121,7 @@ describe('OpenTelemetry receiver', () => {
     };
     expect(listed.keys).toEqual([
       expect.objectContaining({
-        label: 'test sender',
+        label: 'test sender', ttlDays: 90, expiresAt: NOW + 90 * KEY_DAY_MS, rotatedTo: null,
         lastUsedAt: NOW,
         accepted: 3,
         rejected: 0,
@@ -87,6 +142,10 @@ describe('OpenTelemetry receiver', () => {
       f.env,
     );
     expect(member.status).toBe(403);
+    const rotate = new Request(`https://s/api/telemetry/keys/${f.id}/rotate`, {
+      method: 'POST', headers: { cookie: await ownerCookie(f.e.db, NOW, MEMBER_SUB), origin: 'https://s', 'content-type': 'application/json' }, body: '{}',
+    });
+    expect((await f.server.handleRequest(rotate, f.env)).status).toBe(403);
     f.e.sqlite.close();
   });
 
@@ -186,6 +245,8 @@ describe('OpenTelemetry receiver', () => {
     expect((await f.send(body)).status).toBe(401);
     expect((await invocationsForSession(f.e.db, 'proj_2', 'worker /β')).rows).toEqual([]);
     expect(await startedBy(f.e.db, 'proj_2', 'worker /β')).toBeNull();
+    while ((await runTelemetryWork(f.e.db, NOW)).more) {}
+    expect(((await (await f.owner('/api/telemetry/keys')).json()) as TelemetryKeyList).keys).toEqual([]);
     f.e.sqlite.close();
   });
 
@@ -288,7 +349,7 @@ describe('OpenTelemetry receiver', () => {
   it('upgrades stored inferred facts away while retaining exact reports', async () => {
     const sqlite = schemaSqlite({ through: LAST_TELEMETRY });
     // Current key issuance requires member authority evidence alongside the pre-upgrade telemetry tables.
-    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP]);
+    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP, TOKEN_KINDS_STEP]);
     sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
     seedCredential(sqlite, { id: 'mt_upgrade_owner', expiresAt: NOW + TELEMETRY_RETENTION_MS });
     sqlite.query("UPDATE members SET github_id=? WHERE id=?").run('583231', 'mem_machine_1');

@@ -1,5 +1,6 @@
+import { KEY_DAYS, KEY_DAY_MS, keyExpiry } from '@goondocks/myco-shared/key-lifetime';
 import type { RelationalStore } from '../../core/adapters.js';
-import { first, read, rows, write } from '../index.js';
+import { commit, first, read, rows, write } from '../index.js';
 import { TELEMETRY_KEY_LIMIT, TELEMETRY_SPAN_LIMIT } from '../../core/telemetry-policy.js';
 
 export interface TelemetryKeyRow {
@@ -9,54 +10,93 @@ export interface TelemetryKeyRow {
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
+  expires_at: number;
+  ttl_days: number;
+  rotated_to: string | null;
   spans: number;
   quota: number;
   clock_skew_ms: number | null;
   cleanup_done: number;
 }
-const list = read<[], TelemetryKeyRow>({
+export const liveTelemetryKey = (now: string) => `revoked_at IS NULL AND rotated_to IS NULL AND expires_at>${now}`;
+export const liveTelemetryCount = (now: string) => `(SELECT COUNT(*) FROM telemetry_keys WHERE ${liveTelemetryKey(now)})`;
+
+const list = read<[now: number], TelemetryKeyRow>({
   name: 'telemetryKeys.list',
-  sql: `SELECT id,label,created_by,created_at,last_used_at,revoked_at,spans,cleanup_done,clock_skew_ms,CAST(${TELEMETRY_SPAN_LIMIT}/MAX(1,(SELECT COUNT(*) FROM telemetry_keys WHERE revoked_at IS NULL)) AS INTEGER) AS quota FROM telemetry_keys ORDER BY created_at DESC,id`,
+  sql: `SELECT id,label,created_by,created_at,last_used_at,revoked_at,expires_at,ttl_days,rotated_to,spans,cleanup_done,clock_skew_ms,CAST(${TELEMETRY_SPAN_LIMIT}/MAX(1,${liveTelemetryCount('?1')}) AS INTEGER) AS quota FROM telemetry_keys ORDER BY created_at DESC,id`,
 });
 const issue = write<
-  [id: string, hash: string, label: string, actor: string, now: number, limit: number],
+  [id: string, hash: string, label: string, actor: string, now: number, limit: number, days: number, expiry: number],
   { id: string }
 >({
   name: 'telemetryKeys.issue',
-  sql: `INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at)
-    SELECT ?1,?2,?3,?4,?5 WHERE (SELECT COUNT(*) FROM telemetry_keys WHERE revoked_at IS NULL)<?6 RETURNING id`,
+  sql: `INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at)
+    SELECT ?1,?2,?3,?4,?5,?7,?8 WHERE ${liveTelemetryCount('?5')}<?6 RETURNING id`,
 });
-const authenticate = read<[hash: string], { id: string }>({
+const successor = write<[id: string, hash: string, actor: string, now: number, prior: string], { expires_at: number; ttl_days: number }>({
+  name: 'telemetryKeys.successor',
+  sql: `INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at)
+    SELECT ?1,?2,label,?3,?4,ttl_days,?4+ttl_days*${KEY_DAY_MS} FROM telemetry_keys
+    WHERE id=?5 AND ${liveTelemetryKey('?4')} RETURNING expires_at,ttl_days`,
+});
+const supersede = write<[prior: string, id: string, now: number]>({
+  name: 'telemetryKeys.supersede',
+  sql: `UPDATE telemetry_keys SET rotated_to=?2,expires_at=?3 WHERE id=?1 AND ${liveTelemetryKey('?3')}
+    AND EXISTS(SELECT 1 FROM telemetry_keys WHERE id=?2)`,
+});
+const authenticate = read<[hash: string, now: number], { id: string }>({
   name: 'telemetryKeys.authenticate',
-  sql: 'SELECT id FROM telemetry_keys WHERE key_hash=?1 AND revoked_at IS NULL',
+  sql: `SELECT id FROM telemetry_keys WHERE key_hash=?1 AND ${liveTelemetryKey('?2')}`,
 });
 const revoke = write<[id: string, actor: string, now: number], { id: string }>({
   name: 'telemetryKeys.revoke',
   sql: 'UPDATE telemetry_keys SET revoked_at=?3,revoked_by=?2 WHERE id=?1 AND revoked_at IS NULL RETURNING id',
 });
+const emptyKey = `spans=0
+  AND NOT EXISTS(SELECT 1 FROM telemetry_spans WHERE key_id=telemetry_keys.id)
+  AND NOT EXISTS(SELECT 1 FROM telemetry_counts WHERE key_id=telemetry_keys.id)
+  AND NOT EXISTS(SELECT 1 FROM telemetry_trace_keys WHERE key_id=telemetry_keys.id)
+  AND NOT EXISTS(SELECT 1 FROM telemetry_traces WHERE key_id=telemetry_keys.id)`;
+
+/** A key with reports follows their retention deadlines, even when its own end is in the past. */
+export const emptyKeyDeadline = `SELECT MIN(expires_at) FROM telemetry_keys WHERE revoked_at IS NULL AND ${emptyKey}`;
+const retire = write<[now: number, limit: number], { id: string }>({
+  name: 'telemetryKeys.retire',
+  sql: `DELETE FROM telemetry_keys WHERE id IN (
+    SELECT id FROM telemetry_keys WHERE revoked_at IS NULL AND expires_at<=?1 AND ${emptyKey}
+    ORDER BY expires_at,id LIMIT ?2
+  ) RETURNING id`,
+});
 const forget = write<[id: string], { id: string }>({
   name: 'telemetryKeys.forget',
-  sql: 'DELETE FROM telemetry_keys WHERE id=?1 AND revoked_at IS NOT NULL AND cleanup_done=1 RETURNING id',
+  sql: `DELETE FROM telemetry_keys WHERE id=?1 AND revoked_at IS NOT NULL AND ${emptyKey} RETURNING id`,
 });
 
-export const telemetryKeys = (db: RelationalStore) => rows(db, list.bind());
-export const telemetryKeyForHash = (db: RelationalStore, hash: string) => first(db, authenticate.bind(hash));
+export const telemetryKeys = (db: RelationalStore, now: number) => rows(db, list.bind(now));
+export const telemetryKeyForHash = (db: RelationalStore, hash: string, now: number) => first(db, authenticate.bind(hash, now));
 export async function insertTelemetryKey(
   db: RelationalStore,
-  key: { id: string; hash: string; label: string; actor: string; now: number },
+  key: { id: string; hash: string; label: string; actor: string; now: number; ttlDays?: number },
 ): Promise<boolean> {
-  return (
-    (await first(db, issue.bind(key.id, key.hash, key.label, key.actor, key.now, TELEMETRY_KEY_LIMIT))) !==
-    null
-  );
+  const days = key.ttlDays ?? KEY_DAYS.default;
+  return await first(db, issue.bind(key.id, key.hash, key.label, key.actor, key.now, TELEMETRY_KEY_LIMIT, days, keyExpiry(key.now, days))) !== null;
 }
-/** Ending authority changes only its key row; housekeeping owns bounded cleanup. */
+
+export async function rotateTelemetryKey(db: RelationalStore, key: { prior: string; id: string; hash: string; actor: string; now: number }) {
+  const [issued] = await commit(db, successor.bind(key.id, key.hash, key.actor, key.now, key.prior),
+    supersede.bind(key.prior, key.id, key.now));
+  return issued.results[0] ?? null;
+}
+/** Only an explicit removal withdraws existing reports and queues their deletion. */
 export async function revokeTelemetryKey(
   db: RelationalStore,
   key: { id: string; actor: string; now: number },
 ): Promise<boolean> {
   return (await first(db, revoke.bind(key.id, key.actor, key.now))) !== null;
 }
+
+export const retireEmptyKeys = (now: number, limit: number) => retire.bind(now, limit);
+export const forgetRevokedKey = (id: string) => forget.bind(id);
 export async function forgetTelemetryKey(db: RelationalStore, id: string): Promise<boolean> {
-  return (await first(db, forget.bind(id))) !== null;
+  return (await first(db, forgetRevokedKey(id))) !== null;
 }

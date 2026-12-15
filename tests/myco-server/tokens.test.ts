@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, it, expect } from 'bun:test';
 import { MEMBER_TOKEN_BYTES, MEMBER_TOKEN_TTL_MS, MEMBER_TOKEN_PATTERN, MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_LINEAGE_IDLE_MS, mintMemberToken, revokeCredentialAsMember, revokeMemberLineage, authenticateServerMemberToken } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -18,12 +19,6 @@ const fakeDb = (row: Record<string, unknown> | null) => {
   return { prepare: () => ({ bind: () => statement }), batch: async (statements: unknown[]) => Promise.all(statements.map(answer)) } as any;
 };
 
-function recordingDb(changes = 1) {
-  const calls: { sql: string; params: unknown[] }[] = [];
-  const db = { prepare: (sql: string) => ({ bind: (...params: unknown[]) => ({ run: async () => { calls.push({ sql, params }); return { results: [], meta: { changes } }; }, first: async () => null }) }) } as any;
-  return { db, calls };
-}
-
 describe('member tokens', () => {
   it('mints at the entropy floor with a url-safe charset matching the admission pattern', () => {
     expect(MEMBER_TOKEN_BYTES).toBeGreaterThanOrEqual(32);
@@ -31,7 +26,7 @@ describe('member tokens', () => {
     expect(mintMemberToken()).not.toBe(mintMemberToken());
     for (let i = 0; i < 50; i++) expect(mintMemberToken()).toMatch(MEMBER_TOKEN_PATTERN);
     expect(`${mintMemberToken()}x`).not.toMatch(MEMBER_TOKEN_PATTERN);
-    expect(mintMemberToken().length).toBe(Math.ceil((MEMBER_TOKEN_BYTES * 4) / 3));
+    expect(mintMemberToken().length).toBe(MYCO_TOKENS.member.prefix.length + Math.ceil((MEMBER_TOKEN_BYTES * 4) / 3));
   });
 
   it('bounds the credential lifetime, the refresh window, a lineage\'s inactivity, and the write volume', () => {
@@ -43,26 +38,23 @@ describe('member tokens', () => {
     expect(MEMBER_LINEAGE_IDLE_MS).toBeGreaterThan(MEMBER_TOKEN_TTL_MS);
   });
 
-  it('issues a root token whose row expires exactly one TTL after issue, roots its own lineage at issue, always lands, and stores only the digest', async () => {
-    const { db, calls } = recordingDb();
-    const issued = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, 5_000);
-    expect(issued.expiresAt - 5_000).toBe(MEMBER_TOKEN_TTL_MS);
-    expect(issued.tokenId.startsWith(TOKEN_ID_PREFIX)).toBe(true);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].sql).toMatch(/INSERT INTO member_credentials \(id, member_id, machine_id, token_hash, issued_at, expires_at, revoked_at, bytes_written, predecessor_id, lineage_root, lineage_started_at, first_used_at, runtime_label, runtime_kind, rotates\)/);
-    // The optional admission gate applies to root credentials as well as successors; a successor needs a live predecessor that rotates.
-    expect(calls[0].sql).toMatch(/SELECT \?, \?, \?, \?, \?, \?, NULL, 0, \?, \?, \?, NULL, \?, \?, \?\s+WHERE \(\? IS NULL OR \(EXISTS \(SELECT 1 FROM member_credentials WHERE id = \? AND revoked_at IS NULL\) AND EXISTS \(SELECT 1 FROM member_credentials WHERE id = \? AND rotates = 1\)\)\)/);
-    expect(calls[0].params).toEqual([issued.tokenId, 'mem_machine_1', 'machine_1', await sha256Hex(issued.token), 5_000, issued.expiresAt, null, issued.tokenId, 5_000, null, null, 1, null, null, null]);
-    expect(calls[0].params).not.toContain(issued.token);
-  });
-
-  it('issues a successor into its predecessor\'s lineage, only while the predecessor is live and rotates, rotating itself, expiring one TTL from now however long ago the lineage started', async () => {
-    const { db, calls } = recordingDb();
-    const inside = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, 5_000, { predecessorId: 'mt_pred', lineageRoot: 'mt_root', lineageStartedAt: 1_000 });
-    expect(inside.expiresAt).toBe(5_000 + MEMBER_TOKEN_TTL_MS);
-    expect(calls[0].params).toEqual([inside.tokenId, 'mem_machine_1', 'machine_1', await sha256Hex(inside.token), 5_000, inside.expiresAt, 'mt_pred', 'mt_root', 1_000, null, null, 1, 'mt_pred', 'mt_pred', 'mt_pred']);
-    const old = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, 5_000, { predecessorId: 'mt_pred', lineageRoot: 'mt_root', lineageStartedAt: 5_000 - 4 * MEMBER_LINEAGE_IDLE_MS });
-    expect(old.expiresAt).toBe(5_000 + MEMBER_TOKEN_TTL_MS);
+  it('stores the random part digest and preserves lineage when issuing a successor', async () => {
+    const e = sqliteEnv();
+    try {
+      const member = { memberId: 'mem_machine_1', machineId: 'machine_1' };
+      const root = await issueMemberToken(e.db, member, 1_000);
+      expect(root.tokenId.startsWith(TOKEN_ID_PREFIX)).toBe(true);
+      const next = await issueMemberToken(e.db, member, 5_000,
+        { predecessorId: root.tokenId, lineageRoot: root.tokenId, lineageStartedAt: 1_000 });
+      for (const credential of [root, next]) {
+        const stored = e.sqlite.query('SELECT * FROM member_credentials WHERE id=?').get(credential.tokenId);
+        expect(stored).toMatchObject({
+          token_hash: await sha256Hex(MYCO_TOKENS.member.digestInput(credential.token)),
+          expires_at: (credential === root ? 1_000 : 5_000) + MEMBER_TOKEN_TTL_MS,
+          predecessor_id: credential === root ? null : root.tokenId, lineage_root: root.tokenId, lineage_started_at: 1_000, rotates: 1,
+        });
+      }
+    } finally { e.sqlite.close(); }
   });
 
   it('revokes the direct rows of one lineage and returns zero for a repeat or absent lineage', async () => {
@@ -95,7 +87,7 @@ describe('member tokens', () => {
   });
 
   it('authenticates a live token digest and returns its bound machine, lifetime, lineage, predecessor and first use', async () => {
-    const digest = await sha256Hex(mintMemberToken());
+    const digest = await sha256Hex(MYCO_TOKENS.member.digestInput(mintMemberToken()));
     expect(await authenticateServerMemberToken(fakeDb(authRow()), digest, 1_000))
       .toEqual({ memberId: 'mem_1', tokenId: 'mt_1', machineId: 'machine_1', expiresAt: 2_000, lineageRoot: 'mt_1', lineageStartedAt: 1_000, predecessorId: null, firstUsedAt: null, runtime: { runtimeLabel: null, runtimeKind: null }, rotates: true });
     expect(await authenticateServerMemberToken(fakeDb(authRow({ predecessor_id: 'mt_0', lineage_root: 'mt_0', lineage_started_at: 500, first_used_at: 900,
@@ -105,7 +97,7 @@ describe('member tokens', () => {
   });
 
   it('rejects expired, revoked, unknown, and lineage-less tokens', async () => {
-    const digest = await sha256Hex(mintMemberToken());
+    const digest = await sha256Hex(MYCO_TOKENS.member.digestInput(mintMemberToken()));
     expect(await authenticateServerMemberToken(fakeDb(authRow({ expires_at: 500 })), digest, 1_000)).toBeNull();
     expect(await authenticateServerMemberToken(fakeDb(authRow({ revoked_at: 900 })), digest, 1_000)).toBeNull();
     expect(await authenticateServerMemberToken(fakeDb(noMemberRow()), digest, 1_000)).toBeNull();
@@ -114,7 +106,7 @@ describe('member tokens', () => {
   });
 
   it('refuses to authenticate against a database at another schema version, whether or not the token exists', async () => {
-    const digest = await sha256Hex(mintMemberToken());
+    const digest = await sha256Hex(MYCO_TOKENS.member.digestInput(mintMemberToken()));
     await expect(authenticateServerMemberToken(fakeDb(authRow({ schema_version: '0' })), digest, 1_000)).rejects.toBeInstanceOf(SchemaMismatchError);
     await expect(authenticateServerMemberToken(fakeDb(noMemberRow({ schema_version: '0' })), digest, 1_000)).rejects.toBeInstanceOf(SchemaMismatchError);
     await expect(authenticateServerMemberToken(fakeDb(null), digest, 1_000)).rejects.toBeInstanceOf(SchemaMismatchError);

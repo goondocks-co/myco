@@ -29,6 +29,7 @@ export async function receiveTelemetry(
   source: string,
   declaration: AuthorizationDeclaration,
 ): Promise<Response> {
+  if (!(await env.sourceLimit.limit({ key: `telemetry:${source}` })).success) return limited();
   const presented = /^Bearer ([^\s]+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
   if (presented === undefined || !TELEMETRY_KEY_PATTERN.test(presented)) return denied();
   const url = new URL(request.url);
@@ -40,8 +41,7 @@ export async function receiveTelemetry(
       request.headers.get('content-encoding') !== 'identity')
   )
     return malformed('send uncompressed OTLP/HTTP with Content-Type: application/json');
-  if (!(await env.sourceLimit.limit({ key: `telemetry:${source}` })).success) return limited();
-  const key = await telemetryKeyForHash(env.db, await sha256Hex(presented));
+  const key = await telemetryKeyForHash(env.db, await sha256Hex(presented), now);
   if (key === null) return denied();
   if ((await authorizeHttp(env, declaration, { kind: 'telemetry' }, {}, now)).kind === 'refused') return denied();
   if (!(await env.tokenLimit.limit({ key: `telemetry:key:${key.id}` })).success) return limited();

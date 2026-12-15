@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import type { OutboundFetch } from '@myco-server-worker/core/adapters.js';
 import { describe, it, expect } from 'bun:test';
 import { clearCookie, readCookie, SESSION_COOKIE, setCookie, signSession, verifySession } from '@myco-server-worker/auth/owner/cookie.js';
@@ -294,7 +295,9 @@ describe('owner session cookie', () => {
 
   it('refuses a tampered payload', async () => {
     const signed = await signSession(SECRET, { aud: COOKIE_TEST_AUD, sub: '1234567', login: 'octocat', iat: 1_000, exp: 9_000 });
-    const forged = `${btoa(JSON.stringify({ sub: '9999999', login: 'octocat', iat: 1_000, exp: 9_000 })).replace(/=+$/, '')}.${signed.split('.')[1]}`;
+    expect(signed).toMatch(MYCO_TOKENS.session.pattern);
+    expect(await verifySession(SECRET, signed.slice(MYCO_TOKENS.session.prefix.length), 5_000, COOKIE_TEST_AUD)).toBeNull();
+    const forged = `${MYCO_TOKENS.session.prefix}${btoa(JSON.stringify({ sub: '9999999', login: 'octocat', iat: 1_000, exp: 9_000 })).replace(/=+$/, '')}.${signed.split('.')[1]}`;
     expect(await verifySession(SECRET, forged, 5_000, COOKIE_TEST_AUD)).toBeNull();
   });
 

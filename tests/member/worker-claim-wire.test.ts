@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { runningEnv as sqliteEnv } from '../myco-server/helpers/running-env.js';
 /**
  * The shipped worker against the real server pipeline.
@@ -262,7 +263,7 @@ describe('a worker on the real claim wire', () => {
     // out anyway, which is the case the worker's own refusal exists for.
     const bare = {
       persisted: true, claimed: true, heartbeatMs: 30_000,
-      run: { projectId: PROJECT_ID, id: 'run_bare', task: 'skill-survey', instruction: null, harness: PROFILE_STUB_HARNESS, runToken: 'run_token', credentialEnv: {}, profile: STUB_PROFILE, leaseExpiresAt: Date.now() + 60_000, timeoutSeconds: 60 },
+      run: { projectId: PROJECT_ID, id: 'run_bare', task: 'skill-survey', instruction: null, harness: PROFILE_STUB_HARNESS, runToken: MYCO_TOKENS.run.format('run_token'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE, leaseExpiresAt: Date.now() + 60_000, timeoutSeconds: 60 },
     };
     const r = await rig((path) => (path === '/worker/claim' ? Response.json(bare, { headers: { 'x-myco-protocol': '1', 'x-myco-features': 'execution-profile' } }) : null));
     const token = await r.runner();
@@ -281,7 +282,7 @@ describe('a worker on the real claim wire', () => {
       persisted: true, claimed: true, heartbeatMs: 30_000,
       run: {
         projectId: PROJECT_ID, id: 'run_profile_refused', task: 'title-summary', instruction: 'do it',
-        harness: STUB_HARNESS, runToken: 'run_token', credentialEnv: {}, timeoutSeconds: 60,
+        harness: STUB_HARNESS, runToken: MYCO_TOKENS.run.format('run_token'.padEnd(43, 'x')), credentialEnv: {}, timeoutSeconds: 60,
         profile: { tier: 'default', model: 'sonnet', effort: 'medium', sources: { tier: 'task', model: 'default' } },
       },
     };
@@ -301,7 +302,7 @@ describe('a worker on the real claim wire', () => {
         persisted: true, claimed: true, heartbeatMs: 30_000,
         run: {
           projectId: PROJECT_ID, id: 'run_bad_profile', task: 'title-summary', instruction: 'do it',
-          harness: PROFILE_STUB_HARNESS, runToken: 'run_token', credentialEnv: {}, timeoutSeconds: 60,
+          harness: PROFILE_STUB_HARNESS, runToken: MYCO_TOKENS.run.format('run_token'.padEnd(43, 'x')), credentialEnv: {}, timeoutSeconds: 60,
           ...(profile === undefined ? {} : { profile }),
         },
       };

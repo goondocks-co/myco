@@ -52,7 +52,7 @@ export interface AuthorizationResource {
 
 export const placementIntent = vocabulary('machineResolve', 'joinCreate', 'dashboardCreate', 'connect');
 export type AuthorizationSource =
-  | { kind: 'path' } | { kind: 'query' } | { kind: 'own' } | { kind: 'none' }
+  | { kind: 'path'; parameter?: 'keyId' } | { kind: 'query' } | { kind: 'own' } | { kind: 'none' }
   | { kind: 'body'; operation: 'dispatch' | 'enrollment' | 'lookup' }
   | { kind: 'oneOrServer'; selector: 'attention' | 'reread' | 'setting' }
   | { kind: 'set'; selector: 'namedOrMine' | 'mine' }

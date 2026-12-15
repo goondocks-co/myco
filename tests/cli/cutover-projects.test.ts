@@ -2,7 +2,6 @@ import { runCutover as executeCutoverPlan,planCutover } from '@myco/cli/cutover.
 import { Database } from 'bun:sqlite';
 import { afterEach,beforeEach,describe,expect,it,spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,7 +10,7 @@ import { legacyProjectImportComplete,runLegacyImport } from '@myco/member/legacy
 import { LegacyLedger } from '@myco/member/legacy-ledger.js';
 import { legacyMigrationState,readCutoverState } from '@myco/member/legacy-migration.js';
 import { legacyStrayHistoryLines,observeLegacyStrayHistory } from '@myco/member/legacy-strays.js';
-import { deploymentKeyFor,logoutBindings,registryEntryPath,removeDeploymentForLogout,writeDeploymentMembership,writeRegistryEntry } from '@myco/member/registry.js';
+import { deploymentKeyFor,logoutBindings,membershipTokenDigest,readDeploymentMembership,registryEntryPath,removeDeploymentForLogout,writeDeploymentMembership,writeRegistryEntry } from '@myco/member/registry.js';
 import { routedSpoolDir } from '@myco/member/routing.js';
 import { resolveMachineIdPath } from '@myco/paths/home.js';
 import { resolvePackageRoot } from '@myco/symbionts/detect.js';
@@ -170,7 +169,7 @@ describe('cutover project destinations and receipts', () => {
     ledger.append({ k: 'lineage', id: 'earlier-lineage' });
     const before = fs.readFileSync(ledger.file);
     writeRegistryEntry({ version: 2, root: m.root, projectId: PROJECT, serverUrl: SERVER, token: m.rig.token, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome: m.mycoHome });
-    removeDeploymentForLogout(SERVER, crypto.createHash('sha256').update(m.rig.token).digest('hex'), logoutBindings(m.mycoHome), m.mycoHome);
+    removeDeploymentForLogout(SERVER, membershipTokenDigest(readDeploymentMembership(SERVER, m.mycoHome)!), logoutBindings(m.mycoHome), m.mycoHome);
     for (const args of [['--dry-run'], []]) {
       const result = await m.run([...args, '--skip', PROJECT], { fetch: fetchBoth, agents: [] });
       expect(result.err).toEqual([]); expect(result.ok).toBe(true);

@@ -6,6 +6,10 @@ All notable changes to Myco are documented here. Format follows [Keep a Changelo
 
 ### Changed
 
+- **Upgrade the Deployment first, then run `myco update` on each machine.** Each credential now identifies its kind. Old machines are refused until updated. The update converts stored memberships without a new login. If a machine updated first, rerun `myco update` after the Deployment upgrades. For CI and other externally supplied credentials, have the operator reissue a non-rotating token with `token:mint --non-rotating` and replace `MYCO_MEMBER_TOKEN` in the calling environment.
+- Sign in to the dashboard once more. Make fresh invitations and account links, and restart pending device sign-ins and runner registrations. Existing runner credentials keep working. An outstanding attempt with a bare run token is refused. Its lease expires normally and the retry receives a prefixed token on its next claim.
+- Telemetry keys expire after 90 days by default. Existing keys get 90 days from the upgrade. Administrators can choose 1 to 365 days for new keys and rotate live keys under **Settings → Connections**. Rotation and expiry stop intake. Reports keep their usual 30-day lifetime from receipt. Only **Remove** deletes them early.
+
 - Project runtime pins require approval of their values on this machine. After upgrading, review existing `.myco/runtime.home` and `.myco/runtime.command` files and run `myco member trust-pins --root <repository>`. Hooks ignore unapproved values and continue through the machine pin or default home. Registered worktrees share approval for the same values; a new clone requires approval. Re-joining approves an existing home pin when it matches the home being joined.
 
 ## [1.4.8] - 2026-08-15

@@ -449,9 +449,9 @@ describe('POST /runs/update at a terminal status from the dispatched runtime', (
     const { db, post, credRevokedAt } = await dispatchedRun();
     const member = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     const claim = await post(member.token, '/runs/claim', { id: 'run_t4', agentId: AGENT, task: 'embedding-reconcile', capability: 'cortex' });
-    expect(claim.persisted).toBe(false);
+    expect(claim).toEqual({ error: 'unauthorized' });
     const terminal = await post(member.token, '/runs/update', { runId: 'run_t4', update: { status: 'failed', completed_at: Date.now() } });
-    expect(terminal).toMatchObject({ persisted: false, code: 'run_scope' });
+    expect(terminal).toEqual({ error: 'unauthorized' });
     expect(credRevokedAt(member.tokenId)).toBe(null);
   });
 

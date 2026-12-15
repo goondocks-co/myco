@@ -1,3 +1,4 @@
+import { forgetRevokedKey } from './keys.js';
 import { retireTelemetryPartitions } from './partitions.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { commit, read, rows, write } from '../index.js';
@@ -26,11 +27,6 @@ const counts = write<[key: string, limit: number], { hour: number }>({
   name: 'telemetryRevocation.counts',
   sql: 'DELETE FROM telemetry_counts WHERE (key_id,hour) IN(SELECT key_id,hour FROM telemetry_counts WHERE key_id=?1 ORDER BY hour LIMIT ?2) RETURNING hour',
 });
-const finish = write<[key: string]>({
-  name: 'telemetryRevocation.finish',
-  sql: `UPDATE telemetry_keys SET cleanup_done=1 WHERE id=?1 AND revoked_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM telemetry_spans WHERE key_id=?1)
- AND NOT EXISTS(SELECT 1 FROM telemetry_counts WHERE key_id=?1) AND NOT EXISTS(SELECT 1 FROM telemetry_trace_keys WHERE key_id=?1) AND NOT EXISTS(SELECT 1 FROM telemetry_traces WHERE key_id=?1)`,
-});
 export async function cleanRevokedTelemetry(db: RelationalStore): Promise<number> {
   const key = (await rows(db, next.bind()))[0];
   if (key === undefined) return 0;
@@ -42,7 +38,7 @@ export async function cleanRevokedTelemetry(db: RelationalStore): Promise<number
     spans.bind(key.id, TELEMETRY_RESOLUTION_PAGE),
     counts.bind(key.id, TELEMETRY_RESOLUTION_PAGE),
     traces.bind(key.id, TELEMETRY_RESOLUTION_PAGE),
-    finish.bind(key.id),
+    forgetRevokedKey(key.id),
   );
   return removed.results.length;
 }

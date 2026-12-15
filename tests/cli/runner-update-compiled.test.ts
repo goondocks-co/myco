@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -56,7 +57,7 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
           return new Response(Bun.file(files[1]!));
         }
         if (url.pathname === '/sums') return new Response(`${sum}  ${asset}\n`);
-        if (url.pathname === '/auth/runner/start') return Response.json({ device_code: 'd'.repeat(43), user_code: 'BCDF-2345', expires_in: 600, interval: 1 });
+        if (url.pathname === '/auth/runner/start') return Response.json({ device_code: MYCO_TOKENS.registration.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 1 });
         if (url.pathname === '/auth/runner/poll') return Response.json({ registered: true, runnerId: 'runner_fixture', deploymentId: 'dep_fixture', name: 'mini' });
         if (url.pathname === '/runners/contact') {
           const body = await request.json() as { update?: Record<string, unknown> };

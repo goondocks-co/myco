@@ -1,3 +1,4 @@
+import { RANDOM_TOKEN_PATTERN } from '@goondocks/myco-shared/secret-shapes';
 /**
  * The credential record a member hook runs under. The SOURCE is declared by
  * the hook command (`--credential registry|env`) and never inferred: the
@@ -40,6 +41,12 @@ export interface CredentialRecord {
 export const ENV_SERVER_URL = 'MYCO_SERVER_URL';
 export const ENV_MEMBER_TOKEN = 'MYCO_MEMBER_TOKEN';
 export const ENV_PROJECT = 'MYCO_PROJECT';
+
+export function adviseEnvironmentUpgrade(env = process.env, out: (line: string) => void = console.log): void {
+  if (RANDOM_TOKEN_PATTERN.test(env[ENV_MEMBER_TOKEN]?.trim() ?? '')) {
+    out(`Reissue the non-rotating member token with token:mint --non-rotating on the Deployment and replace ${ENV_MEMBER_TOKEN} in the calling environment.`);
+  }
+}
 
 /** The declared source on a hook command line (`--credential registry`, `--credential=env`), or null when absent or not a known source. */
 export function parseCredentialFlag(argv: readonly string[]): CredentialSource | null {
@@ -219,6 +226,11 @@ function envCredential(env: NodeJS.ProcessEnv): CredentialRecord | null {
   }
   if (!admitMemberServerUrl(serverUrl!)) {
     stderr(`${ENV_SERVER_URL} must be ${MEMBER_SERVER_URL_RULE} — no capture`);
+    return null;
+  }
+  if (!isMemberTokenShape(token!)) {
+    stderr(`${ENV_MEMBER_TOKEN} must be a member token — no capture`);
+    adviseEnvironmentUpgrade(env, stderr);
     return null;
   }
   return { serverUrl: serverUrl!, token: token!, projectId: projectId!, source: 'env' };

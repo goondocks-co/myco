@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * Typed authority operations: a refusal rolls the whole commit back, the active Project count stays exact across every
  * writer, an unarchive at the limit is refused in its own commit, and a replaced successor activates nothing.
@@ -96,7 +97,7 @@ describe('credential activation', () => {
     expect(await activateSuccessor(db, { tokenId: replaced.tokenId, predecessorId: predecessor.tokenId }, predecessor.expiresAt + 2)).toBe(false);
     expect(sqlite.query('SELECT revoked_at FROM member_credentials WHERE id=?').get(predecessor.tokenId)).toEqual({ revoked_at: null });
     expect(sqlite.query('SELECT first_used_at FROM member_credentials WHERE id=?').get(replaced.tokenId)).toEqual({ first_used_at: null });
-    expect(await detectLineageReplay(db, await sha256Hex(predecessor.token), predecessor.expiresAt + 3)).toBeNull();
+    expect(await detectLineageReplay(db, await sha256Hex(MYCO_TOKENS.member.digestInput(predecessor.token)), predecessor.expiresAt + 3)).toBeNull();
   });
 
   it('activates a successor once: a repeat changes nothing more', async () => {

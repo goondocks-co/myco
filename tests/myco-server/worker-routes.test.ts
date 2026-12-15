@@ -43,13 +43,13 @@ async function rig() {
 const PATHS = ['/worker/claim', '/worker/lease', '/worker/end', '/worker/repository', '/worker/models', '/worker/steps'] as const;
 
 describe('the worker control plane', () => {
-  it('refuses an administrator member credential with the terminal retirement answer', async () => {
+  it('refuses an administrator member credential before authentication', async () => {
     const r = await rig();
     const admin = await r.member('mem_admin', 'admin');
     const before = r.e.sqlite.query('SELECT COUNT(*) AS n FROM member_credentials').get();
     for (const path of PATHS) {
       expect({ path, ...await r.json(post(admin, path, {})) }).toEqual({
-        path, status: 200, body: { persisted: false, code: 'not_admin', reason: expect.stringContaining('Register a runner') },
+        path, status: 401, body: { error: 'unauthorized' },
       });
     }
     expect(r.e.sqlite.query('SELECT COUNT(*) AS n FROM member_credentials').get()).toEqual(before);
@@ -59,7 +59,7 @@ describe('the worker control plane', () => {
     const r = await rig();
     for (const path of PATHS) {
       const answered = await r.json(post(r.harness, path, {}));
-      expect({ path, ...answered }).toEqual({ path, status: 200, body: { persisted: false, code: 'run_scope', reason: expect.any(String) } });
+      expect({ path, ...answered }).toEqual({ path, status: 401, body: { error: 'unauthorized' } });
     }
   });
 

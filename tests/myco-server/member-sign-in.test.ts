@@ -100,6 +100,11 @@ describe('member sign-in', () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
 
+    const invalid = await post(e.db, '/auth/link', '9001', {}, 'https://evil.example');
+    invalid.headers.set('cookie', invalid.headers.get('cookie')!.replace(/\..{43}$/, '.' + 'a'.repeat(43)));
+    expect((await worker.fetch(invalid, env)).status).toBe(401);
+    expect(e.sourceKeys).toHaveLength(1);
+
     const crossOrigin = await worker.fetch(await post(e.db, '/auth/link', '9001', { key: 'k'.repeat(43) }, 'https://evil.example'), env);
     expect(crossOrigin.status).toBe(403);
 

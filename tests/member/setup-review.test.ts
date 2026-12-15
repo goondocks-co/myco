@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -257,7 +258,7 @@ it('renews registry credentials before requesting an account link', async () => 
   const home = scratch();
   const root = path.join(home, 'repo');
   fs.mkdirSync(path.join(root, '.git'), { recursive: true });
-  const old = 'mt_' + 'a'.repeat(40), fresh = 'mt_' + 'b'.repeat(40);
+  const old = 'mt_' + 'a'.repeat(40), fresh = MYCO_TOKENS.member.format('b'.repeat(43));
   writeRegistryEntry({ version: REGISTRY_VERSION, root, serverUrl: SERVER, projectId: 'proj_fixture', token: old,
     machineId: 'machine', joinedAt: 1, updatedAt: 1, expiresAt: 10, refreshAfter: 5 }, { mycoHome: home });
   const requests: string[] = [];
@@ -267,7 +268,7 @@ it('renews registry credentials before requesting an account link', async () => 
       requests.push(route);
       if (route === '/tokens/refresh') return Response.json({ refreshed: true, token: fresh, tokenId: 'fresh', expiresAt: 1000, refreshAfter: 500 });
       return new Headers(init?.headers).get('authorization') === 'Bearer ' + fresh
-        ? Response.json({ persisted: true, key: 'a'.repeat(43), expiresAt: 1000 }) : new Response('', { status: 401 });
+        ? Response.json({ persisted: true, key: MYCO_TOKENS.link.format('a'.repeat(43)), expiresAt: 1000 }) : new Response('', { status: 401 });
     } });
   expect(linked).toContain('/link#');
   expect(requests).toEqual(['/tokens/refresh', '/members/link-github']);
@@ -304,7 +305,7 @@ import { runLeave } from ${JSON.stringify(path.resolve('packages/myco/src/cli/me
 import { writeRegistryEntry, readRegistryEntry, REGISTRY_VERSION } from ${JSON.stringify(path.resolve('packages/myco/src/member/registry.ts'))};
 const root = ${JSON.stringify(home)};
 fs.mkdirSync(root + '/.git');
-const old = 'mt_' + 'a'.repeat(40), fresh = 'mt_' + 'b'.repeat(40);
+const old = 'mt_' + 'a'.repeat(40), fresh = ${JSON.stringify(MYCO_TOKENS.member.format('b'.repeat(43)))};
 writeRegistryEntry({ version: REGISTRY_VERSION, root, serverUrl: 'https://fixture.invalid', projectId: 'proj_fixture', token: old, machineId: 'machine', joinedAt: 1, updatedAt: 1, expiresAt: 10, refreshAfter: 5 }, { mycoHome: root });
 const requests: string[] = [];
 const result = await runLeave([], { mycoHome: root, cwd: root, now: () => 20, stdout: () => {}, stderr: () => {}, fetch: async (input, init) => {
@@ -375,7 +376,7 @@ it('round trips systemd literals and keeps a running service when only quoted PA
 it('keeps renewal and membership publication independent of unreadable provision cleanup', async () => {
   const { readDeploymentMembership } = await import('@myco/member/registry.js');
   const { refreshMembership } = await import('@myco/member/refresh.js');
-  const home = scratch(), old = 'mt_' + 'a'.repeat(40), fresh = 'mt_' + 'b'.repeat(40);
+  const home = scratch(), old = 'mt_' + 'a'.repeat(40), fresh = MYCO_TOKENS.member.format('b'.repeat(43));
   writeDeploymentMembership({ serverUrl: SERVER, token: old, machineId: 'machine', joinedAt: 1, updatedAt: 1, expiresAt: 10, refreshAfter: 5 }, { mycoHome: home });
   recordProvision(home, { version: 'fixture', serverUrl: SERVER, agents: ['codex'], pendingLogout: { codex: [SERVER] } });
   const file = provisionRecordPath(home);
@@ -551,7 +552,7 @@ it('settles every opt-out report before leave resumes registry mutations', async
       answered.push({ connected: registry.readRegistryEntry(root, home) !== null });
       return Response.json({ persisted: true });
     },
-    '/tokens/refresh': () => Response.json({ refreshed: true, token: 'mt_' + 'b'.repeat(40), tokenId: 'fresh', expiresAt: 1e15, refreshAfter: 1e15 }),
+    '/tokens/refresh': () => Response.json({ refreshed: true, token: MYCO_TOKENS.member.format('b'.repeat(43)), tokenId: 'fresh', expiresAt: 1e15, refreshAfter: 1e15 }),
   });
   const membership = registry.deploymentPath(SERVER, home);
   const rename = fs.renameSync;
@@ -598,7 +599,7 @@ it('renews a queued history credential before importing and retains transient re
   const { joinPass } = await import('@myco/cli/member-auto-join.js');
   const registry = await import('@myco/member/registry.js');
   const { auto, home, root, pending, server } = await historyFixture();
-  const fresh = 'mt_' + 'b'.repeat(40);
+  const fresh = MYCO_TOKENS.member.format('b'.repeat(43));
   const now = Date.now();
   const expire = () => registry.writeRegistryEntry({ ...registry.readRegistryEntry(root, home)!, refreshAfter: 1, expiresAt: now - 10 }, { mycoHome: home });
   expire();

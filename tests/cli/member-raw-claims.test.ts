@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
@@ -13,7 +14,7 @@ import type { MemberVerbDeps } from '@myco/cli/deployment-reader.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { deploymentPath, REGISTRY_VERSION, writeDeploymentMembership } from '@myco/member/registry.js';
 
-const TOKEN = 'a'.repeat(43);
+const TOKEN = MYCO_TOKENS.member.format('a'.repeat(43));
 const PREVIEW: RawClaimPreview = { revision: 'raw-r1', complete: true, projects: [{ projectId: 'proj_old', name: 'Archive', kinds: [{ kind: 'transcript', count: 2, oldestAt: 1_790_000_000_000, newestAt: 1_790_000_100_000 }] }] };
 const savedExit = process.exitCode;
 afterEach(() => { process.exitCode = savedExit; });
@@ -173,7 +174,7 @@ describe('Deployment credential selection', () => {
   it('renews a refused registry credential once through the membership writer without requiring a Project', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-raw-claim-renewal-'));
     const serverUrl = 'https://raw-claims.invalid';
-    const successor = 'b'.repeat(43);
+    const successor = MYCO_TOKENS.member.format('b'.repeat(43));
     const now = Date.now();
     const requests: Array<{ path: string; token: string | null; project: string | null }> = [];
     try {

@@ -3,7 +3,7 @@ import { TELEMETRY_BODY_BYTES } from './core/telemetry-policy.js';
 import { receiveTelemetry } from './core/telemetry-receiver.js';
 import { handleSessionInvocations } from './api/telemetry-invocations.js';
 import { TELEMETRY_INGEST_POLICY } from './auth/telemetry-policy.js';
-import { handleTelemetryKeys, handleIssueTelemetryKey, handleRevokeTelemetryKey, handleForgetTelemetryKey } from './api/telemetry-keys.js';
+import { telemetryKeysOperation, issueTelemetryKeyOperation, rotateTelemetryKeyOperation, handleRevokeTelemetryKey, handleForgetTelemetryKey } from './api/telemetry-keys.js';
 import { handleSporeCurationUndo, handleUndoCuration } from './api/curation-undo.js';
 import { handleCurationAnswer, handleCurationCoverage } from './api/curation.js';
 import { MAX_REPOSITORY_REQUEST_BYTES } from '@goondocks/myco-shared/repository';
@@ -160,14 +160,16 @@ async function health(): Promise<Response> {
 }
 
 type ProjectPath = `${string}{projectId}${string}`;
-export type CheckedRoute<R> = R extends { path: ProjectPath } ? R & { authorization: { source: { kind: 'path' } } } : R;
+export type CheckedRoute<R> = R extends { path: ProjectPath } ? R & { authorization: { source: { kind: 'path'; parameter?: never } } }
+  : R extends { path: `/api/telemetry/keys/{keyId}${string}` } ? R & { authorization: { source: { kind: 'path'; parameter: 'keyId' } } } : R;
 
 const ROUTE_DECLARATIONS = [
   ...(['/v1/traces', '/v1/logs', '/v1/metrics'] as const).map(path => ({ authorization: TELEMETRY_INGEST_POLICY, method: 'POST', path, auth: 'telemetry' as const, bodyMode: 'json' as const, maxBodyBytes: TELEMETRY_BODY_BYTES, handler: receiveTelemetry })),
-  { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/telemetry/keys', auth: 'session', authority: 'admin', handler: handleTelemetryKeys },
-  { authorization: dashboardPolicies.settings, method: 'POST', path: '/api/telemetry/keys', auth: 'session', authority: 'admin', handler: handleIssueTelemetryKey },
-  { authorization: dashboardPolicies.settings, method: 'DELETE', path: '/api/telemetry/keys/{keyId}', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleForgetTelemetryKey },
-  { authorization: dashboardPolicies.settings, method: 'POST', path: '/api/telemetry/keys/{keyId}/revoke', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/revoke$/, auth: 'session', authority: 'admin', handler: handleRevokeTelemetryKey },
+  { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/telemetry/keys', auth: 'session', authority: 'admin', handler: telemetryKeysOperation },
+  { authorization: dashboardPolicies.settings, method: 'POST', path: '/api/telemetry/keys', auth: 'session', authority: 'admin', handler: issueTelemetryKeyOperation },
+  { authorization: dashboardPolicies.telemetryKey, method: 'DELETE', path: '/api/telemetry/keys/{keyId}', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleForgetTelemetryKey },
+  { authorization: dashboardPolicies.telemetryKey, method: 'POST', path: '/api/telemetry/keys/{keyId}/revoke', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/revoke$/, auth: 'session', authority: 'admin', handler: handleRevokeTelemetryKey },
+  { authorization: dashboardPolicies.telemetryKey, method: 'POST', path: '/api/telemetry/keys/{keyId}/rotate', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/rotate$/, auth: 'session', authority: 'admin', handler: rotateTelemetryKeyOperation },
   { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']), method: 'POST', path: '/auth/device/start', auth: 'enroll', handler: handleDeviceStart },
   { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']), method: 'POST', path: '/auth/device/poll', auth: 'enroll', handler: handleDevicePoll },
   { authorization: httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment'), method: 'POST', path: '/api/device/preview', auth: 'session', authority: 'member', handler: handleDevicePreview },

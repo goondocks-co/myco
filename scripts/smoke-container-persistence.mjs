@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '../packages/myco-shared/src/secret-shapes.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -30,7 +31,7 @@ async function ready(container) {
 
 function cookie(secret, sub, aud) {
   const now = Date.now();
-  const body = Buffer.from(JSON.stringify({ aud, sub, login: 'container-smoke', iat: now, exp: now + 3_600_000, typ: 'session' })).toString('base64url');
+  const body = MYCO_TOKENS.session.prefix + Buffer.from(JSON.stringify({ aud, sub, login: 'container-smoke', iat: now, exp: now + 3_600_000, typ: 'session' })).toString('base64url');
   const signature = createHmac('sha256', secret).update(body).digest('base64url');
   return `__Host-myco_session=${body}.${signature}`;
 }
@@ -54,7 +55,7 @@ async function main() {
   const first = `myco-ci-first-${suffix}`;
   const second = `myco-ci-second-${suffix}`;
   const secret = randomBytes(32).toString('base64url');
-  const token = randomBytes(32).toString('base64url');
+  const token = MYCO_TOKENS.member.format(randomBytes(32).toString('base64url'));
   const memberId = `mem_${suffix}`;
   const machineId = `machine_${suffix}`;
   const projectId = `proj_${suffix}`;
@@ -103,7 +104,7 @@ async function main() {
       db.query('INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES (?, ?, ?)')
         .run(${JSON.stringify(machineId)}, ${JSON.stringify(memberId)}, now);
       db.query('INSERT INTO member_credentials (id, member_id, machine_id, token_hash, issued_at, expires_at, lineage_root, lineage_started_at, rotates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)')
-        .run(${JSON.stringify(memberId)}, ${JSON.stringify(memberId)}, ${JSON.stringify(machineId)}, ${JSON.stringify(createHash('sha256').update(token).digest('hex'))},
+        .run(${JSON.stringify(memberId)}, ${JSON.stringify(memberId)}, ${JSON.stringify(machineId)}, ${JSON.stringify(createHash('sha256').update(MYCO_TOKENS.member.digestInput(token)).digest('hex'))},
           now, now + 3_600_000, ${JSON.stringify(memberId)}, now);
       const identity = db.query("SELECT value FROM schema_meta WHERE key = 'deployment_id'").get();
       if (typeof identity?.value !== 'string' || !identity.value) throw new Error('Deployment identity is unavailable');

@@ -31,11 +31,12 @@ export const CAPTURE_KEYS = [
     .map(prefix => prefix + SETTINGS_VALUE.repeat(3)),
   ['SG', SETTINGS_VALUE.slice(0, 22), SETTINGS_VALUE.repeat(2).slice(0, 43)].join('.'),
   ['AGE', 'SECRET', 'KEY', '1' + 'Q'.repeat(58)].join('-'), GITLAB_PAT + '.01.test1234', SHORT_PAYLOAD,
-  ...Object.values(MYCO_TOKENS).map(kind => kind.format(UUID_KEY.repeat(2).slice(0, 43))),
+  ...Object.values(MYCO_TOKENS).map(kind => kind.format(UUID_KEY.repeat(2).slice(0, 43)) + (kind.digest === 'signed' ? '.' + SETTINGS_VALUE.repeat(2).slice(0, 43) : '')),
   ...['ghu', 'ghr', 'hf', 'npm', 'whsec'].map(prefix => [prefix, UUID_KEY.replaceAll('-', '')].join('_')),
 ];
 export const CAPTURE_VALUES = [
   ['SECRET_WRAP_KEY=', BASE64_SECRET], ['AWS_SECRET_ACCESS_KEY=', AWS_SECRET],
+  ['%20', MYCO_TOKENS.telemetry.format(UUID_KEY.padEnd(43, 't'))], ['%3D', MYCO_TOKENS.member.format(UUID_KEY.padEnd(43, 'm'))],
   ['Bearer ', UUID_KEY], ['Basic ', BASIC_PAIR, '.'], ['Bearer%20', UUID_KEY], ['Bearer ', 'api:' + UUID_KEY], ['auth_token=', UUID_KEY],
   ['API_KEY=', SETTINGS_VALUE, '</x>'], ['<command-args>use API_KEY=', SETTINGS_VALUE, '</command-args>'],
   ['<bash-stdout>PORT=3000\nAPI_KEY=', SETTINGS_VALUE, '</bash-stdout>'],

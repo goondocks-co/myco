@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -94,7 +95,7 @@ describe('runner update idle admission', () => {
               active = true;
               return answer({ persisted: true, claimed: true, leaseMs: 60_000, heartbeatMs: 30_000,
                 run: { id: 'run_fixture', projectId: 'proj_fixture', task: 'extract-curate', harness: 'claude-code',
-                  instruction: 'Return a report.', instructions: null, timeoutSeconds: 60, runToken: 'fixture',
+                  instruction: 'Return a report.', instructions: null, timeoutSeconds: 60, runToken: MYCO_TOKENS.run.format('fixture'.padEnd(43, 'x')),
                   credentialEnv: {}, profile: STUB_PROFILE } });
             }
             if (url.pathname === '/worker/end') {

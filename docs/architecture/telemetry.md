@@ -2,8 +2,12 @@
 
 An administrator creates a named key under **Settings → Connections → Add a connection**.
 The dashboard shows the endpoint base and the OTLP header list `Authorization=Bearer%20<key>` once.
-Keys contain 256 random bits; only SHA-256 digests are stored. A key accepts ingestion and grants no reads.
-At most eight keys are live. Revoked records remain until their bounded cleanup finishes and an administrator removes them.
+Keys contain 256 random bits. Myco stores the SHA-256 digest of the full prefixed key. A key accepts ingestion and grants no reads.
+A key lives for 1 to 365 days, defaulting to 90. The upgrade gives existing keys 90 days from its database clock.
+Rotation issues a replacement with the same name and lifetime. At most eight keys are live.
+Rotation and expiry stop intake immediately. Existing reports remain visible and follow ordinary retention.
+Connections lists the key as rotated or expired with its end date. Housekeeping removes the record only when
+no spans, hourly counts, traces or trace keys remain. An unused key is due for removal as soon as it ends.
 
 ## Wire contract
 
@@ -11,8 +15,8 @@ Send uncompressed OTLP/HTTP JSON to `POST /v1/traces`, `/v1/logs` or `/v1/metric
 Batch below **1 MiB**; the worked sender's ordinary batches are far smaller. The bound counts streamed bytes,
 including requests without Content-Length. Logs and metrics are validated and discarded without durable counters.
 
-Unsupported paths, methods, content types and content encodings are refused before any limiter.
-Missing, wrong or revoked keys receive 401; malformed bodies receive 400; over-limit bodies receive 413.
+The source limit applies before key validation on each ingestion route. Missing, wrong, rotated, expired or
+revoked keys receive 401. Malformed bodies receive 400 and over-limit bodies receive 413.
 The source bucket bounds unauthenticated traffic. The authenticated per-key bucket admits 300 requests/minute
 before the shared Deployment bucket of 600 requests/minute. Both use the existing rate-limit bindings and
 write no D1 rows. Exhausted buckets answer 429 with `Retry-After: 60`. No ingest answer redirects.
@@ -45,17 +49,17 @@ when a share shrinks; an over-quota key accepts no new spans until its retained 
 Settings shows retained use, quota, exhaustion and the corresponding approximate daily allowance over 30 days.
 A quota refusal states use and quota and advises waiting for retention or reducing live senders.
 
-Spans and derived facts expire after 30 days of receipt, in bounded housekeeping pages. Unknown named sessions
-wait at most seven days after new trace input. Settled partitions have no polling deadline. New spans and
-dependency notifications mark work due. Notifications include session arrival or deletion and tombstones.
+Housekeeping expires spans and derived facts in bounded pages 30 days after receipt. For an unknown named
+session, matching waits up to seven days from the latest trace input. Settled partitions have no polling deadline.
+New spans and dependency notifications mark work due. Notifications include session arrival or deletion and tombstones.
 
 One work row gates housekeeping. An idle pass reads that row and returns without writes or per-key scans.
 The tick omits the telemetry job while no key exists or no work is due. A due partition wakes through the
 after-response path only when the work flag transitions from settled to due. Further requests behind that
 pending work do not make more clock calls. Telemetry does not stamp interactive activity.
 
-Accepted/rejected span counters use hourly buckets for the last day; the first bucket can include a preceding
-partial hour. New retained ids increase accepted counts; retries do not. Rejecting exports persist their exact
+Accepted and rejected span counts cover the last 24 hours, including the whole hour that contains the cutoff.
+Each new retained id increases the accepted count once, even if retried. Rejecting exports persist their exact
 rejection count. Last-used timestamps change at most once per minute. Empty exports, identical retries,
 malformed bodies, logs and metrics write no telemetry rows.
 
@@ -82,8 +86,9 @@ includes both sender clock error and delivery delay; it is not a clock correctio
 
 ## Revocation, recovery and trust
 
-Revocation immediately ends the key's authority. Readers ignore its facts before cleanup runs.
-Housekeeping removes that key's resolutions and spans in bounded pages. Another key's evidence is independent.
+When an administrator confirms **Remove**, Myco revokes the key and hides its reports immediately.
+Housekeeping deletes its resolutions, spans, counts, trace keys and traces in bounded pages, then removes the
+key record. Sessions and reports from other keys stay available.
 
 An administrator-issued key can report misleading times about existing sessions; they are listed as that key's
 reports and change no session's family. Labels are visible to members

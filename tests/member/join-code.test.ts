@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { publishFixtureDocuments } from '../myco-server/helpers/fixtures.js';
 /**
  * The sandbox path: one environment variable, no local configuration, and a
@@ -26,7 +27,7 @@ import { NO_RUNTIME_CLAIMS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { run as runSettings } from '@myco/cli/settings.js';
 
-const KEY = 'k'.repeat(43);
+const KEY = MYCO_TOKENS.invitation.format('k'.repeat(43));
 
 describe('reading a join code', () => {
   it('splits a well-formed link into the Deployment and the invitation, and keeps the key out of the path', () => {

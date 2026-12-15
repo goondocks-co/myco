@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { expect } from 'bun:test';
 import { serve } from '@myco-server-worker/entry/bun.js';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
@@ -22,12 +23,12 @@ export const authSetupRefusals: ParityScenario = {
     expect(await target.sql('SELECT COUNT(*) AS n FROM device_requests')).toEqual([{ n: 0 }]);
     expect(await (await fetch(target.url + '/auth/me', { headers })).json()).toMatchObject({ member: null, membership: { state: 'unclaimed' } });
     for (const confirm of [false, true]) {
-      const response = await post('/auth/link', { key: 'x'.repeat(43), confirm });
+      const response = await post('/auth/link', { key: MYCO_TOKENS.link.format('x'.repeat(43)), confirm });
       expect(response.status).toBe(400);
       expect(await response.json() as Record<string, unknown>).toEqual({ error: 'owner_link_denied' });
     }
     await target.sql(`UPDATE members SET github_id = '424242' WHERE id = ${lit(MEMBER_ID)}`);
-    expect(await (await post('/auth/link', { key: 'x'.repeat(43) })).json() as Record<string, unknown>).toEqual({ error: 'link_denied' });
+    expect(await (await post('/auth/link', { key: MYCO_TOKENS.link.format('x'.repeat(43)) })).json() as Record<string, unknown>).toEqual({ error: 'link_denied' });
     const start = await post('/auth/device/start', { machineId: 'claimed_machine', machineName: 'Laptop', os: 'linux' });
     expect(start.status).toBe(200);
     const grant = await start.json() as { user_code: string; device_code: string; verification_uri: string; verification_uri_complete: string };

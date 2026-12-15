@@ -27,6 +27,7 @@ export interface RegisteredRunner {
 
 const runnerRegistration = (serverUrl: string, name: string, replace: boolean): DeviceFlowSpec<RegisteredRunner> => ({
   noun: 'registration',
+  secret: 'registration',
   startPath: '/auth/runner/start',
   pollPath: '/auth/runner/poll',
   announce: (userCode) => [

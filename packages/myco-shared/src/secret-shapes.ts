@@ -1,19 +1,42 @@
 /** A minted token carries an unpadded base64url random part. */
 const TOKEN_BYTES = 32;
 const TOKEN_CHARS = Math.ceil(TOKEN_BYTES * 4 / 3);
-function token(prefix: string) {
+const TOKEN_BODY = '[A-Za-z0-9_-]{' + TOKEN_CHARS + '}';
+export const RANDOM_TOKEN_PATTERN = new RegExp('^' + TOKEN_BODY + '$');
+
+function token(prefix: string, digest: 'random' | 'whole' = 'random') {
+  const pattern = new RegExp('^' + prefix + TOKEN_BODY + '$');
   return {
-    prefix, bytes: TOKEN_BYTES,
+    prefix, pattern, bytes: TOKEN_BYTES, digest,
     format: (random: string) => prefix + random,
-    pattern: new RegExp('^' + prefix + '[A-Za-z0-9_-]{' + TOKEN_CHARS + '}$'),
+    digestInput(value: string) {
+      if (!pattern.test(value)) throw new TypeError('Invalid token format');
+      return digest === 'whole' ? value : value.slice(prefix.length);
+    },
   };
 }
 
+const SESSION_PREFIX = 'mycosession_';
 export const MYCO_TOKENS = {
-  grant: token('mycoext_'),
-  runner: token('mycorun_'),
-  telemetry: token('mycootel_'),
+  member: token('mycomember_'),
+  run: token('mycotask_'),
+  invitation: token('mycoinvite_'),
+  sandbox: token('mycosandbox_'),
+  device: token('mycodevice_'),
+  registration: token('mycoregister_'),
+  link: token('mycolink_'),
+  grant: token('mycoext_', 'whole'),
+  runner: token('mycorun_', 'whole'),
+  telemetry: token('mycootel_', 'whole'),
+  session: {
+    prefix: SESSION_PREFIX, digest: 'signed',
+    pattern: new RegExp('^' + SESSION_PREFIX + '[A-Za-z0-9_-]+\\.' + TOKEN_BODY + '$'),
+    format: (payload: string) => SESSION_PREFIX + payload,
+  },
 } as const;
+
+export const invitationToken = (projectId?: string | null) => projectId == null ? MYCO_TOKENS.invitation : MYCO_TOKENS.sandbox;
+export const ENROLLMENT_KEY_PATTERN = new RegExp([MYCO_TOKENS.invitation, MYCO_TOKENS.sandbox].map(kind => kind.pattern.source).join('|'));
 
 export const SUBSCRIPTION_TOKEN_PREFIX = 'sk-ant-oat';
 const ALNUM = '[A-Za-z0-9]';
@@ -50,7 +73,8 @@ const PREFIXES: readonly [prefix: string, body: string, floor: number, options?:
   ['dop_v1_', HEX, 48], ['sbp_', HEX, 32],
   ['SG.', BASE64URL, 20, { tail: '\\.[A-Za-z0-9_-]{40,}' }],
   ['AGE-SECRET-KEY-1', '[023456789ACDEFGHJKLMNPQRSTUVWXYZ]', 52, { retainBody: true }],
-  ...Object.values(MYCO_TOKENS).map(({ prefix }): [string, string, number] => [prefix, BASE64URL, TOKEN_FLOOR]),
+  ...Object.values(MYCO_TOKENS).map(({ prefix, digest }): [string, string, number, KeyOptions] =>
+    [prefix, BASE64URL, TOKEN_FLOOR, digest === 'signed' ? { tail: '\\.' + BASE64URL + '+' } : {}]),
 ];
 
 const PROSE_FLOOR = 8;
@@ -69,7 +93,7 @@ function prefixed(context: 'capture' | 'prose' | 'command'): RegExp {
     const count = options?.fixed && context === 'capture' ? floor : floor + ',';
     return '(' + prefix.replaceAll('.', '\\.') + ')' + body + '{' + count + '}' + (options?.tail ?? '');
   });
-  return new RegExp('\\b(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
+  return new RegExp('(?:\\b|(?<=%[0-9A-Fa-f]{2}))(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
 }
 const CAPTURE_KEY = prefixed('capture');
 const PROSE_KEY = prefixed('prose');

@@ -1,3 +1,8 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+import { NEXT_TOKEN_KINDS } from '@myco-server-worker/db/schema-vNEXT-token-kinds.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
+import { schemaSqlite } from './helpers/schema-image.js';
+import { applySchemaSteps } from './helpers/migrate.js';
 import { queuedWaits } from '@myco-server-worker/db/runs/queue.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
@@ -10,7 +15,7 @@ import { offeredHarness } from './helpers/offered-harness.js';
  * before it.
  */
 import { describe, expect, it } from 'bun:test';
-import { turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { memberPost, noOutboundFetch, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import {
@@ -37,8 +42,8 @@ const OFFERED = [offeredHarness('claude-code')];
 /** A Deployment holding one queued run of a worker-served task. */
 const WRAP_KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
-function fixture(task = 'title-summary') {
-  const e = sqliteEnv({ workerLogin: true });
+function fixture(task = 'title-summary', sqlite?: ReturnType<typeof schemaSqlite>) {
+  const e = sqliteEnv({ workerLogin: true, sqlite });
   turnOnGatedCapabilities(e.sqlite);
   e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
   e.sqlite.run(`INSERT OR IGNORE INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', ?, 'member')`, [HARNESS_MEMBER_ID, NOW]);
@@ -220,12 +225,20 @@ describe('which harness a claim chooses', () => {
 
 describe('the lease', () => {
   it('returns a run to the queue at expiry and not before, and never lets it be taken twice', async () => {
-    const f = fixture();
+    const sqlite = schemaSqlite({ through: NEXT_TOKEN_KINDS - 1 });
+    sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES ('proj_1','one',0),('proj_2','two',0)");
+    const f = fixture('title-summary', sqlite);
     f.queue('run_1', NOW);
     const [ta, tb] = [await f.worker('mem_a'), await f.worker('mem_b')];
-    const claimed = await claimNextRun(f.e.serverEnv, { principal: runnerWorker(ta, 'm1'), harnesses: OFFERED, now: NOW });
+    // Claim on the prior store before the new server's schema fence takes effect.
+    const claimed = await claimNextRun({ ...f.e.serverEnv, db: f.e.db }, { principal: runnerWorker(ta, 'm1'), harnesses: OFFERED, now: NOW });
     expect(claimed.claimed).toBe(true);
+    if (!claimed.claimed) return;
     const credential = f.row('run_1').dispatchedBy as string;
+    const bare = MYCO_TOKENS.run.digestInput(claimed.run.runToken);
+    await applySchemaSteps(f.e.db);
+    const server = createServer({ now: () => NOW + 1, sourceOf: () => 'loopback', fetchImpl: noOutboundFetch });
+    expect((await server.handleRequest(memberPost(bare, {}, '/mcp'), f.e.serverEnv)).status).toBe(401);
 
     // Before expiry the run is held: the sweep leaves it and a second worker gets nothing.
     expect(await expireLeases(f.e.serverEnv, NOW + WORKER_LEASE_MS - 1)).toBe(0);
@@ -242,7 +255,7 @@ describe('the lease', () => {
 
     // And another worker takes it.
     const again = await claimNextRun(f.e.serverEnv, { principal: runnerWorker(tb, 'm2'), harnesses: OFFERED, now: NOW + WORKER_LEASE_MS + 1 });
-    expect(again.claimed).toBe(true);
+    expect(again.claimed && again.run.runToken).toMatch(MYCO_TOKENS.run.pattern);
     expect(f.row('run_1').leasedBy).toBe(tb);
   });
 

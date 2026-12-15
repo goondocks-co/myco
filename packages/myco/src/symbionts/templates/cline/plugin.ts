@@ -271,19 +271,42 @@ const captureMask = (() => {
 /** A minted token carries an unpadded base64url random part. */
 const TOKEN_BYTES = 32;
 const TOKEN_CHARS = Math.ceil(TOKEN_BYTES * 4 / 3);
-function token(prefix: string) {
+const TOKEN_BODY = '[A-Za-z0-9_-]{' + TOKEN_CHARS + '}';
+const RANDOM_TOKEN_PATTERN = new RegExp('^' + TOKEN_BODY + '$');
+
+function token(prefix: string, digest: 'random' | 'whole' = 'random') {
+  const pattern = new RegExp('^' + prefix + TOKEN_BODY + '$');
   return {
-    prefix, bytes: TOKEN_BYTES,
+    prefix, pattern, bytes: TOKEN_BYTES, digest,
     format: (random: string) => prefix + random,
-    pattern: new RegExp('^' + prefix + '[A-Za-z0-9_-]{' + TOKEN_CHARS + '}$'),
+    digestInput(value: string) {
+      if (!pattern.test(value)) throw new TypeError('Invalid token format');
+      return digest === 'whole' ? value : value.slice(prefix.length);
+    },
   };
 }
 
+const SESSION_PREFIX = 'mycosession_';
 const MYCO_TOKENS = {
-  grant: token('mycoext_'),
-  runner: token('mycorun_'),
-  telemetry: token('mycootel_'),
+  member: token('mycomember_'),
+  run: token('mycotask_'),
+  invitation: token('mycoinvite_'),
+  sandbox: token('mycosandbox_'),
+  device: token('mycodevice_'),
+  registration: token('mycoregister_'),
+  link: token('mycolink_'),
+  grant: token('mycoext_', 'whole'),
+  runner: token('mycorun_', 'whole'),
+  telemetry: token('mycootel_', 'whole'),
+  session: {
+    prefix: SESSION_PREFIX, digest: 'signed',
+    pattern: new RegExp('^' + SESSION_PREFIX + '[A-Za-z0-9_-]+\\.' + TOKEN_BODY + '$'),
+    format: (payload: string) => SESSION_PREFIX + payload,
+  },
 } as const;
+
+const invitationToken = (projectId?: string | null) => projectId == null ? MYCO_TOKENS.invitation : MYCO_TOKENS.sandbox;
+const ENROLLMENT_KEY_PATTERN = new RegExp([MYCO_TOKENS.invitation, MYCO_TOKENS.sandbox].map(kind => kind.pattern.source).join('|'));
 
 const SUBSCRIPTION_TOKEN_PREFIX = 'sk-ant-oat';
 const ALNUM = '[A-Za-z0-9]';
@@ -320,7 +343,8 @@ const PREFIXES: readonly [prefix: string, body: string, floor: number, options?:
   ['dop_v1_', HEX, 48], ['sbp_', HEX, 32],
   ['SG.', BASE64URL, 20, { tail: '\\.[A-Za-z0-9_-]{40,}' }],
   ['AGE-SECRET-KEY-1', '[023456789ACDEFGHJKLMNPQRSTUVWXYZ]', 52, { retainBody: true }],
-  ...Object.values(MYCO_TOKENS).map(({ prefix }): [string, string, number] => [prefix, BASE64URL, TOKEN_FLOOR]),
+  ...Object.values(MYCO_TOKENS).map(({ prefix, digest }): [string, string, number, KeyOptions] =>
+    [prefix, BASE64URL, TOKEN_FLOOR, digest === 'signed' ? { tail: '\\.' + BASE64URL + '+' } : {}]),
 ];
 
 const PROSE_FLOOR = 8;
@@ -339,7 +363,7 @@ function prefixed(context: 'capture' | 'prose' | 'command'): RegExp {
     const count = options?.fixed && context === 'capture' ? floor : floor + ',';
     return '(' + prefix.replaceAll('.', '\\.') + ')' + body + '{' + count + '}' + (options?.tail ?? '');
   });
-  return new RegExp('\\b(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
+  return new RegExp('(?:\\b|(?<=%[0-9A-Fa-f]{2}))(?:' + alternatives.join('|') + ')', context === 'command' ? '' : 'g');
 }
 const CAPTURE_KEY = prefixed('capture');
 const PROSE_KEY = prefixed('prose');
@@ -721,6 +745,13 @@ function runnerRecordFiles(home: string): string[] {
     .map(entry => join(root, entry, RUNNER_RECORD_FILENAME));
 }
 
+function credentialForms(value: string): string[] {
+  for (const kind of Object.values(MYCO_TOKENS)) {
+    if (kind.digest === 'random' && kind.pattern.test(value)) return [value, kind.digestInput(value)];
+  }
+  return [value];
+}
+
 /** Only the masker sees these values. Neither the shared plugin nor the hook imports the runner. */
 function captureCredentials(home: string, env = process.env) {
   const code = env.MYCO_JOIN_CODE?.trim();
@@ -732,16 +763,16 @@ function captureCredentials(home: string, env = process.env) {
       const stat = nodeFs.lstatSync(file);
       if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' && (stat.mode & OTHER_BITS) !== 0)
         || (process.getuid && stat.uid !== process.getuid())) throw new Error('not a private credential record');
-      const record = JSON.parse(nodeFs.readFileSync(file, 'utf8')) as { token?: unknown; pending?: { candidate?: unknown } };
-      for (const value of [record.token, record.pending?.candidate]) if (typeof value === 'string') values.add(value);
+      const record = JSON.parse(nodeFs.readFileSync(file, 'utf8')) as { token?: unknown; pending?: { candidate?: unknown; deviceCode?: unknown } };
+      for (const value of [record.token, record.pending?.candidate, record.pending?.deviceCode]) if (typeof value === 'string') values.add(value);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       process.stderr.write('[myco] capture: unreadable private credential record skipped\n');
     }
   }
-  const exact = [...values].filter((value): value is string => !!value);
+  const exact = [...values].filter((value): value is string => !!value).flatMap(credentialForms);
   return (active?: string) => {
-    const credentials = active && !values.has(active) ? [...exact, active] : exact;
+    const credentials = active && !values.has(active) ? [...exact, ...credentialForms(active)] : exact;
     return (input: string, transcript = false) => maskCapturedSecrets(input, credentials, transcript);
   };
 }

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import type { identityLinkRefusal } from '@goondocks/myco-shared/vocabulary';
 import { IDENTITY_LINK_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -31,15 +32,14 @@ import { emit } from '../telemetry.js';
 import { asMemberRole, type MemberRole } from './roles.js';
 
 /** Bytes of entropy in a link key. 32 = 256 bits. */
-const IDENTITY_LINK_KEY_BYTES = 32;
+const IDENTITY_LINK_KEY_BYTES = MYCO_TOKENS.link.bytes;
 /** Lifetime of a freshly minted authority: the member is at the keyboard, and a first sign-in with a second factor fits inside it. */
 export { IDENTITY_LINK_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /** Lifetime of an authority an admin creates for another member: it is handed over, like an invitation, so it lives as long as one does by default. */
 export const ADMIN_IDENTITY_LINK_TTL_MS = 60 * 60 * 1000;
 const IDENTITY_LINK_ID_PREFIX = 'il_';
 const IDENTITY_LINK_ID_BYTES = 12;
-/** The grammar of a presented key: exactly the base64url of `IDENTITY_LINK_KEY_BYTES`. */
-export const IDENTITY_LINK_KEY_PATTERN = new RegExp(`^[A-Za-z0-9_-]{${Math.ceil((IDENTITY_LINK_KEY_BYTES * 4) / 3)}}$`);
+export const IDENTITY_LINK_KEY_PATTERN = MYCO_TOKENS.link.pattern;
 
 /** A GitHub account id: digits only. */
 export const GITHUB_ACCOUNT_ID = /^[0-9]+$/;
@@ -83,10 +83,10 @@ export async function issueIdentityLinkAuthority(
 export async function identityLinkWrites(
   memberId: string, nowMs: number, options: { ttlMs?: number; replaceUnspent?: boolean; issuedBy?: string } = {},
 ): Promise<{ insert: Bound<{ id: string }, 'write'>; replace: Bound<never, 'write'>[]; key: string; id: string; expiresAt: number }> {
-  const key = toBase64Url(crypto.getRandomValues(new Uint8Array(IDENTITY_LINK_KEY_BYTES)));
+  const key = MYCO_TOKENS.link.format(toBase64Url(crypto.getRandomValues(new Uint8Array(IDENTITY_LINK_KEY_BYTES))));
   const id = `${IDENTITY_LINK_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(IDENTITY_LINK_ID_BYTES)))}`;
   const expiresAt = nowMs + (options.ttlMs ?? IDENTITY_LINK_TTL_MS);
-  const insert = linkMintWrite({ id, hash: await sha256Hex(key), memberId, now: nowMs, expiresAt, issuedBy: options.issuedBy ?? null });
+  const insert = linkMintWrite({ id, hash: await sha256Hex(MYCO_TOKENS.link.digestInput(key)), memberId, now: nowMs, expiresAt, issuedBy: options.issuedBy ?? null });
   return { insert, replace: options.replaceUnspent ? [linkReplaceUnspentWrite(nowMs, memberId, id)] : [], key, id, expiresAt };
 }
 
@@ -115,7 +115,7 @@ export async function spendIdentityLinkAuthority(
   db: RelationalStore, presentedKey: string, githubId: string, nowMs: number,
 ): Promise<IdentityLinkResult> {
   if (!IDENTITY_LINK_KEY_PATTERN.test(presentedKey) || !GITHUB_ACCOUNT_ID.test(githubId)) return { ok: false, reason: 'denied' };
-  const redeemed = await redeemIdentityLink(db, await sha256Hex(presentedKey), githubId, nowMs);
+  const redeemed = await redeemIdentityLink(db, await sha256Hex(MYCO_TOKENS.link.digestInput(presentedKey)), githubId, nowMs);
   if (redeemed.ok && !redeemed.replayed) emit({ kind: 'identity_linked', memberId: redeemed.member.id, sub: githubId });
   return redeemed.ok ? { ok: true, member: redeemed.member } : { ok: false, reason: redeemed.reason };
 }
@@ -137,7 +137,7 @@ type IdentityLinkPreview =
 /** The member a live key names, for the page that asks the account holder to confirm, or why the key would bind nothing. Spends nothing. */
 export async function previewIdentityLinkAuthority(db: RelationalStore, presentedKey: string, nowMs: number): Promise<IdentityLinkPreview> {
   if (!IDENTITY_LINK_KEY_PATTERN.test(presentedKey)) return { ok: false, reason: 'denied' };
-  const row = await first(db, linkPreviewRead(await sha256Hex(presentedKey), nowMs));
+  const row = await first(db, linkPreviewRead(await sha256Hex(MYCO_TOKENS.link.digestInput(presentedKey)), nowMs));
   if (row === null || row.revoked_at !== null) return { ok: false, reason: 'denied' };
   const role = asMemberRole(row.role);
   if (role === null) return { ok: false, reason: 'denied' };

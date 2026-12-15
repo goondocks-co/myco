@@ -1,3 +1,4 @@
+import { mintMemberToken } from '@myco-server-worker/auth/tokens.js';
 import { expect, it } from 'bun:test';
 import ts from 'typescript-v6';
 import { spawnSync } from 'node:child_process';
@@ -15,6 +16,7 @@ const BUILD = path.join(REPO, 'packages/myco/scripts/build-single-target.mjs');
 const TRUSTED_SERVER = 'https://trusted.invalid';
 const CHECKOUT_SERVER = 'https://checkout.invalid';
 const TRUSTED_PROJECT = 'proj_trusted';
+const inheritedToken = mintMemberToken();
 
 it('checkout .env cannot choose a hook home or Deployment; inherited credentials still work', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-checkout-env-'));
@@ -33,7 +35,7 @@ it('checkout .env cannot choose a hook home or Deployment; inherited credentials
     }, { mycoHome });
     fs.writeFileSync(path.join(checkout, '.env'), [
       `MYCO_HOME=${checkoutHome}`, `MYCO_SERVER_URL=${CHECKOUT_SERVER}`,
-      'MYCO_PROJECT=proj_checkout', 'MYCO_MEMBER_TOKEN=fake-checkout-token', 'MYCO_AGENT_SESSION=1',
+      'MYCO_PROJECT=proj_checkout', `MYCO_MEMBER_TOKEN=${mintMemberToken()}`, 'MYCO_AGENT_SESSION=1',
     ].join('\n'));
     const requests = path.join(root, 'requests.jsonl');
     const preload = path.join(root, 'preload.ts');
@@ -57,7 +59,7 @@ globalThis.fetch = async (input, init) => {
       fs.rmSync(requests, { force: true });
       const result = spawnSync(command[0], [...command.slice(1), ...args, '--credential', credential], {
         cwd: checkout, input, encoding: 'utf8', timeout: 15_000,
-        env: {...env, ...(inherited ? { MYCO_SERVER_URL: TRUSTED_SERVER, MYCO_PROJECT: TRUSTED_PROJECT, MYCO_MEMBER_TOKEN:'fake-inherited-token' } : {})},
+        env: {...env, ...(inherited ? { MYCO_SERVER_URL: TRUSTED_SERVER, MYCO_PROJECT: TRUSTED_PROJECT, MYCO_MEMBER_TOKEN: inheritedToken } : {})},
       });
       expect({ status:result.status, signal:result.signal, error:result.error?.message, stderr:result.stderr }).toEqual({ status:0, signal:null, error:undefined, stderr:result.stderr });
       return fs.existsSync(requests) ? fs.readFileSync(requests, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
@@ -71,7 +73,7 @@ globalThis.fetch = async (input, init) => {
     expect(run(source, 'env')).toEqual([]);
     const inheritedRequests = run(source, 'env', true);
     expect(inheritedRequests.length).toBeGreaterThan(0);
-    expect(inheritedRequests.every(request => request.authorization === 'Bearer fake-inherited-token')).toBe(true);
+    expect(inheritedRequests.every(request => request.authorization === `Bearer ${inheritedToken}`)).toBe(true);
 
     const build = fs.readFileSync(BUILD, 'utf8');
     const syntax = ts.createSourceFile(BUILD, build, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);

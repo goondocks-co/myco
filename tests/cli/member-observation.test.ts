@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +15,7 @@ for (const scope of ['project', 'deployment'] as const) for (const response of [
     roots.push(root);
     const mycoHome = path.join(root, 'myco');
     const serverUrl = 'https://observe.invalid';
-    const token = 'a'.repeat(43);
+    const token = MYCO_TOKENS.member.format('a'.repeat(43));
     writeRegistryEntry({ version: REGISTRY_VERSION, root, projectId: 'proj_observe', serverUrl, token,
       machineId: 'machine_observe', joinedAt: 1, updatedAt: 1, expiresAt: 500, refreshAfter: 400 }, { mycoHome });
     const snapshot = (): Record<string, string> => {

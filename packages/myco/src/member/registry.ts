@@ -1,3 +1,4 @@
+import { MYCO_TOKENS, RANDOM_TOKEN_PATTERN } from '@goondocks/myco-shared/secret-shapes';
 import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
 /**
  * The member registry, in two parts.
@@ -358,8 +359,52 @@ export function migrateRegistry(mycoHome: string = resolveMycoHome()): { upgrade
   return withRegistryLock(() => migrateRegistryLocked(mycoHome), mycoHome);
 }
 
+/**
+ * Publish each complete membership independently. The original stays authoritative
+ * through the rename and a resumed pass skips every finished record.
+ */
+function convertMemberTokens(mycoHome: string) {
+  return withRegistryLock(() => {
+    const unavailable = new Set<string>();
+    const { upgraded } = migrateRegistryLocked(mycoHome, unavailable);
+    const listed = membershipListing(mycoHome, true);
+    for (const file of listed.unavailableFiles) unavailable.add(file);
+    let failed = unavailable.size;
+    for (const held of listed.memberships) {
+      if (MYCO_TOKENS.member.pattern.test(held.token)) continue;
+      if (!RANDOM_TOKEN_PATTERN.test(held.token)) {
+        failed++;
+        continue;
+      }
+      const token = MYCO_TOKENS.member.format(held.token);
+      try {
+        writePrivateFileAtomic(deploymentPath(held.serverUrl, mycoHome), JSON.stringify({ ...held, token }, null, 2) + '\n');
+      } catch (error) {
+        failed++;
+        process.stderr.write(`myco: could not upgrade a Deployment membership (${(error as NodeJS.ErrnoException).code ?? 'write failed'})\n`);
+      }
+    }
+    return { failed, upgraded, unavailable };
+  }, mycoHome);
+}
+
+export function upgradeMemberTokens(mycoHome: string): void {
+  const { failed } = convertMemberTokens(mycoHome);
+  if (failed) throw new Error(`Could not upgrade ${failed} Deployment membership(s). Check the registry with myco doctor and rerun myco update.`);
+}
+
+/** Credential use can resume an interrupted installation even with no bound Projects. */
+export function membershipForUse(serverUrl: string, mycoHome: string): DeploymentMembership | null {
+  const held = readDeploymentMembership(serverUrl, mycoHome);
+  if (!held || !RANDOM_TOKEN_PATTERN.test(held.token)) return held;
+  convertMemberTokens(mycoHome);
+  const current = readDeploymentMembership(serverUrl, mycoHome);
+  if (current && RANDOM_TOKEN_PATTERN.test(current.token)) throw new Error('Could not upgrade the selected Deployment membership');
+  return current;
+}
+
 /** Caller holds the registry lock. */
-function migrateRegistryLocked(mycoHome: string): { upgraded: number; consolidated: number } {
+function migrateRegistryLocked(mycoHome: string, unavailable?: Set<string>): { upgraded: number; consolidated: number } {
   const dir = projectsDir(mycoHome);
   const legacy: Array<{ file: string; entry: RegistryEntry }> = [];
   for (const name of fs.readdirSync(dir).sort()) {
@@ -380,19 +425,29 @@ function migrateRegistryLocked(mycoHome: string): { upgraded: number; consolidat
   }
   for (const entry of byDeployment.values()) {
     // Existing memberships remain authoritative while v1 bindings are split.
-    if (readDeploymentMembership(entry.serverUrl, mycoHome) !== null) continue;
+    const held = readDeploymentMembershipResult(entry.serverUrl, mycoHome);
+    if (held.status === 'unavailable') {
+      if (!unavailable) throw new Error('Cannot consolidate an unreadable Deployment membership');
+      unavailable.add(deploymentPath(entry.serverUrl, mycoHome));
+      byDeployment.delete(deploymentKeyFor(entry.serverUrl));
+      continue;
+    }
+    if (held.status === 'present') continue;
     const { membership } = decompose(entry);
     writePrivateFileAtomic(deploymentPath(entry.serverUrl, mycoHome), `${JSON.stringify(membership, null, 2)}\n`);
   }
+  let upgraded = 0;
   for (const { file, entry } of legacy) {
+    if (!byDeployment.has(deploymentKeyFor(entry.serverUrl))) continue;
     const { binding } = decompose(entry);
     writePrivateFileAtomic(file, `${JSON.stringify({ ...binding, version: REGISTRY_VERSION }, null, 2)}\n`);
+    upgraded++;
   }
-  const consolidated = legacy.length - byDeployment.size;
+  const consolidated = upgraded - byDeployment.size;
   if (consolidated > 0) {
-    process.stderr.write(`myco: consolidated ${legacy.length} project credentials into ${byDeployment.size} deployment membership(s); a credential is now held once per deployment\n`);
+    process.stderr.write(`myco: consolidated ${upgraded} project credentials into ${byDeployment.size} deployment membership(s); a credential is now held once per deployment\n`);
   }
-  return { upgraded: legacy.length, consolidated };
+  return { upgraded, consolidated };
 }
 
 /** The entry for `root`, or null when absent, loose-moded, malformed, keyed on another root, or naming a Deployment this machine holds no membership for (one stderr line for the latter four). */
@@ -867,6 +922,14 @@ export function listRegistryEntriesResult(mycoHome: string = resolveMycoHome()):
 
 /** A binding distinguishes proven absence from unavailable state; upgrading is explicit. */
 export function readRegistryEntryResult(root: string, mycoHome: string = resolveMycoHome(), opts: { upgrade?: boolean } = {}): RegistryEntryResult {
+  const result = lookupRegistryEntry(root, mycoHome, opts);
+  if (!opts.upgrade || result.status !== 'present' || !RANDOM_TOKEN_PATTERN.test(result.entry.token)) return result;
+  convertMemberTokens(mycoHome);
+  const current = lookupRegistryEntry(root, mycoHome, {});
+  return current.status === 'present' && RANDOM_TOKEN_PATTERN.test(current.entry.token) ? { status: 'unavailable' } : current;
+}
+
+function lookupRegistryEntry(root: string, mycoHome: string, opts: { upgrade?: boolean }): RegistryEntryResult {
   let identity: string;
   try { identity = canonicalRootIdentity(root); } catch { return { status: 'unavailable' }; }
   const directFile = path.join(projectsDir(mycoHome), `${legacyRegistryKey(identity)}.json`);
@@ -908,8 +971,9 @@ export function readRegistryEntryResult(root: string, mycoHome: string = resolve
   const conflict = bindingConflict(records);
   if (conflict) return { status: 'unavailable', conflict };
   if (opts.upgrade && records.some(({ binding }) => binding.version === 1)) {
-    const migrated = migrateRegistry(mycoHome);
-    return readRegistryEntryResult(root, mycoHome, { upgrade: migrated.upgraded > 0 });
+    const { upgraded, unavailable } = convertMemberTokens(mycoHome);
+    if (records.some(({ binding }) => unavailable.has(deploymentPath(binding.serverUrl, mycoHome)))) return { status: 'unavailable' };
+    return lookupRegistryEntry(root, mycoHome, { upgrade: upgraded > 0 });
   }
   if (records.some(({ binding }) => binding.version === 1 && !isEntry(binding))) {
     reportSkippedPrivateFile('registry entry', records[0].file, { reason: 'malformed', detail: 'not upgradable from v1' });
@@ -1036,5 +1100,7 @@ export function removeDeploymentForLogout(serverUrl: string, tokenDigest: string
 
 /** A journal may identify a credential without retaining its secret. */
 export function membershipTokenDigest(membership: DeploymentMembership): string {
-  return crypto.createHash('sha256').update(membership.token).digest('hex');
+  const { member } = MYCO_TOKENS;
+  const input = member.pattern.test(membership.token) ? member.digestInput(membership.token) : membership.token;
+  return crypto.createHash('sha256').update(input).digest('hex');
 }

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, readFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
@@ -26,7 +27,7 @@ async function drive(lines: readonly string[], task = 'title-summary') {
     const fetchImpl = profileWorkerServer((async (input, init) => {
       const url = String(input);
       if (url.endsWith('/worker/claim')) return Response.json({ persisted: true, claimed: true, heartbeatMs: 60_000, run: {
-        projectId: 'proj_1', id: 'run_haiku', task, instruction: 'title one session', harness: 'claude-code', runToken: 'tok_run', credentialEnv: {}, profile: { ...STUB_PROFILE, tier: 'low', model: 'haiku', effort: 'low' }, timeoutSeconds: 300,
+        projectId: 'proj_1', id: 'run_haiku', task, instruction: 'title one session', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: {}, profile: { ...STUB_PROFILE, tier: 'low', model: 'haiku', effort: 'low' }, timeoutSeconds: 300,
       } });
       if (url.endsWith('/worker/end')) ends.push(JSON.parse(String(init?.body)));
       return Response.json({ persisted: true, ended: true });

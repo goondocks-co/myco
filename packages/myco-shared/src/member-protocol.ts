@@ -544,7 +544,7 @@ export interface JoinedMemberIdentity {
 }
 
 /** The invitation key issued by a Deployment. */
-export const ENROLLMENT_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+export { ENROLLMENT_KEY_PATTERN } from './secret-shapes.js';
 
 /** Credential rotation window and replay refusal shared by both sides of the wire. */
 export const MEMBER_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;

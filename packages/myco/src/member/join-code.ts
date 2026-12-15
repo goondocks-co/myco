@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import type { JoinedMemberIdentity } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -168,6 +169,9 @@ export async function exchangeJoinCode(
   const answer = body as Record<string, unknown>;
   if (answer.joined !== true) {
     return { ok: false, code: String(answer.code ?? 'refused'), reason: String(answer.reason ?? `the Deployment answered ${response.status}`) };
+  }
+  if (typeof answer.token !== 'string' || !MYCO_TOKENS.member.pattern.test(answer.token)) {
+    return { ok: false, code: 'unreadable', reason: 'the Deployment returned an invalid member credential' };
   }
   return {
     ok: true,

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, expect, it } from 'bun:test';
 import { useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
@@ -35,7 +36,7 @@ const session = { sessionId: 's', projectId: 'p', startedBy: null, continues: nu
 const detail = () => ({ ...sessionEvidence(null, null), session: { ...session }, outcome: { runs: [], spores: { total: 0, items: [] } }, turnContexts: {} });
 
 it('reconciles linked membership before opening Projects', async () => {
-  holdPendingLink('x'.repeat(43));
+  holdPendingLink(MYCO_TOKENS.link.format('x'.repeat(43)));
   let linked = false;
   const { client, wrapper } = setup((url, init) => {
     if (url.pathname === '/auth/me') return Response.json(dashboardMe({ member: linked ? { id: 'm', label: 'Member', role: 'member' } : null }));
@@ -202,7 +203,7 @@ it('closes only the topmost dialog on Escape, and returns focus to what opened i
 });
 
 it('retains committed account linking while sign-in refresh fails and retries only the read', async () => {
-  holdPendingLink('x'.repeat(43));
+  holdPendingLink(MYCO_TOKENS.link.format('x'.repeat(43)));
   let posts = 0;
   let failed = true;
   const { client, wrapper } = setup((url, init) => {

@@ -1,3 +1,6 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+const WORK_TOKEN = MYCO_TOKENS.member.format('A'.repeat(43));
+const PERSONAL_TOKEN = MYCO_TOKENS.member.format('B'.repeat(43));
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -81,7 +84,7 @@ afterEach(async () => {
   fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-function bind(root: string, url: string, token = 'A'.repeat(43), projectId = 'proj_shared'): void {
+function bind(root: string, url: string, token = WORK_TOKEN, projectId = 'proj_shared'): void {
   writeRegistryEntry({ version: REGISTRY_VERSION, root, projectId, serverUrl: url, token,
     machineId: 'machine', joinedAt: 1, updatedAt: Date.now() }, { mycoHome: memberHome });
 }
@@ -117,7 +120,7 @@ it('migrates both owned entries together with private scopes, no static Codex cw
   data.mcpServers.other = { command: 'other' };
   fs.writeFileSync(target('claude-code'), JSON.stringify(data));
   fs.appendFileSync(target('codex'), '\n[features]\nhooks = false\n[mcp_servers.other]\ncommand = "other"\n');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   const before = [work, personal].map(root => resolveCredential('registry', { cwd: root, mycoHome: memberHome }));
   for (const agent of ['claude-code', 'codex']) expect(installer(agent, null).installMemberMcp()).toBe(true);
   const written = claude();
@@ -132,8 +135,8 @@ it('migrates both owned entries together with private scopes, no static Codex cw
   expect([work, personal].map(root => resolveCredential('registry', { cwd: root, mycoHome: memberHome }))).toEqual(before);
   for (const agent of ['claude-code', 'codex']) {
     const text = fs.readFileSync(target(agent), 'utf8');
-    expect(text).not.toContain('A'.repeat(43));
-    expect(text).not.toContain('B'.repeat(43));
+    expect(text).not.toContain(WORK_TOKEN);
+    expect(text).not.toContain(PERSONAL_TOKEN);
     expect(installer(agent, null).installMemberMcp()).toBe(false);
     expect(fs.readFileSync(target(agent), 'utf8')).toBe(text);
   }
@@ -146,7 +149,7 @@ it('preflights a foreign private entry before writing hooks or retiring a workin
   data.projects = { [personal]: { mcpServers: { myco: { command: '/foreign/myco', args: ['mcp', CREDENTIAL_FLAG, 'registry'] } } } };
   const original = JSON.stringify(data);
   fs.writeFileSync(target('claude-code'), original);
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   expect(() => installer('claude-code').install()).toThrow(MemberMcpConflictError);
   expect(fs.readFileSync(target('claude-code'), 'utf8')).toBe(original);
   expect(fs.existsSync(path.join(home, '.claude/settings.json'))).toBe(false);
@@ -154,7 +157,7 @@ it('preflights a foreign private entry before writing hooks or retiring a workin
 
 it('refuses foreign global entries and unreadable memberships before writing either agent', () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   for (const agent of ['claude-code', 'codex']) {
     fs.mkdirSync(path.dirname(target(agent)), { recursive: true });
     const text = agent === 'codex' ? '[mcp_servers.myco]\ncommand = "/foreign/myco"\nargs = ["mcp", "--credential", "registry"]\n' : JSON.stringify({ mcpServers: { myco: { command: '/foreign/myco', args: ['mcp', CREDENTIAL_FLAG, 'registry'] } } });
@@ -168,7 +171,7 @@ it('refuses foreign global entries and unreadable memberships before writing eit
 
 it('reconciles rebind/leave through the installer and retains foreign scopes and trust', () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   installer('claude-code').installMemberMcp();
   const data = claude();
   data.projects.other = { hasTrustDialogAccepted: true, mcpServers: { myco: { command: 'user-owned' } } };
@@ -178,7 +181,7 @@ it('reconciles rebind/leave through the installer and retains foreign scopes and
   expect(claude().projects[personal]).toBeUndefined();
   expect(claude().mcpServers.myco.url).toBe('https://work.example/mcp');
   expect(claude().projects.other).toEqual(data.projects.other);
-  bind(work, 'https://personal.example', 'B'.repeat(43));
+  bind(work, 'https://personal.example', PERSONAL_TOKEN);
   installer('claude-code', null).installMemberMcp();
   expect(readRegistryEntry(work, memberHome)?.serverUrl).toBe('https://personal.example');
   expect(installer('claude-code', null).uninstallMemberMcp()).toBe(true);
@@ -188,7 +191,7 @@ it('reconciles rebind/leave through the installer and retains foreign scopes and
 
 it('reports the expected destination per project, untrusted scopes, and read-only project overrides', async () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   for (const agent of ['claude-code', 'codex']) installer(agent).installMemberMcp();
   const data = claude();
   data.projects[work].hasTrustDialogAccepted = true;
@@ -208,7 +211,7 @@ it('reports the expected destination per project, untrusted scopes, and read-onl
 
 it('shares per-project tools facts between Doctor, status and export', async () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   for (const agent of ['claude-code', 'codex', 'cursor', 'opencode', 'cline']) installer(agent).installMemberMcp();
   const output: string[] = [];
   const deps = { mycoHome: memberHome, cwd: work, stdout: (line: string) => output.push(line), stderr: (line: string) => { throw new Error(line); }, worker: { platform: 'darwin' as const, runner: recordingPlatform().runner } };
@@ -227,7 +230,7 @@ it('shares per-project tools facts between Doctor, status and export', async () 
 
 it('restores one-Deployment HTTP tools and projectless headers without granting the surviving folder trust', async () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   recordDefaultDeployment('https://personal.example', { mycoHome: memberHome });
   for (const agent of ['claude-code', 'codex']) installer(agent).installMemberMcp();
   expect(claude().projects[personal].hasTrustDialogAccepted).toBeUndefined();
@@ -238,13 +241,13 @@ it('restores one-Deployment HTTP tools and projectless headers without granting 
   const output: string[] = [];
   runMcpHeaders(['--credential', 'registry', '--server', 'https://personal.example'], { cwd: home, mycoHome: memberHome, stdout: line => output.push(line) });
   expect(JSON.parse(output[0])[PROJECT_HEADER]).toBeUndefined();
-  expect(JSON.parse(output[0]).authorization).toBe('Bearer ' + 'B'.repeat(43));
+  expect(JSON.parse(output[0]).authorization).toBe('Bearer ' + PERSONAL_TOKEN);
 });
 
 it('reports the actual project pin source when diagnostics use an explicitly selected registry home', async () => {
   initRepository(work);
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   for (const agent of ['claude-code', 'codex']) installer(agent).installMemberMcp();
   const pin = path.join(work, '.myco/runtime.home');
   fs.mkdirSync(path.dirname(pin));
@@ -264,7 +267,7 @@ it('reports the actual project pin source when diagnostics use an explicitly sel
 
 it('reports unreadable private scopes while status and export continue checking the other agent', async () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   for (const agent of ['claude-code', 'codex']) installer(agent).installMemberMcp();
   const output: string[] = [];
   const deps = { mycoHome: memberHome, cwd: work, stdout: (line: string) => output.push(line), worker: { platform: 'darwin' as const, runner: recordingPlatform().runner } };
@@ -313,10 +316,10 @@ async function connect(command: string, args: string[], cwd: string, roots?: str
 }
 
 it.skipIf(process.platform === 'win32')('runs the emitted Claude and Codex commands concurrently against only their own fake Deployment', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
-  const b = fakeDeployment('personal', 'B'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
+  const b = fakeDeployment('personal', PERSONAL_TOKEN);
   bind(work, a.url);
-  bind(personal, b.url, 'B'.repeat(43));
+  bind(personal, b.url, PERSONAL_TOKEN);
   const binary = resolveManagedBinaryPath(memberHome);
   expect(path.relative(scratch, binary)).not.toMatch(/^\.\./);
   for (const agent of ['claude-code', 'codex']) installer(agent).installMemberMcp();
@@ -327,17 +330,17 @@ it.skipIf(process.platform === 'win32')('runs the emitted Claude and Codex comma
     for (const tool of ['myco_spores', 'myco_plans']) expect(await client.callTool({ name: tool, arguments: { op: 'list', project: 'proj_shared' } })).toEqual({ content: [{ type: 'text', text: `${root === work ? 'work' : 'personal'}:${tool}` }] });
   }));
   await Promise.all(jobs);
-  for (const [server, token] of [[a, 'A'.repeat(43)], [b, 'B'.repeat(43)]] as const) {
+  for (const [server, token] of [[a, WORK_TOKEN], [b, PERSONAL_TOKEN]] as const) {
     expect(server.requests.filter(request => request.method === 'tools/call')).toHaveLength(4);
     expect(server.requests.every(request => request.authorization === `Bearer ${token}` && request.project === 'proj_shared')).toBe(true);
   }
 }, 15_000);
 
 it.skipIf(process.platform === 'win32')('refuses absent context and a rebound destination before sending any tools to another Deployment', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
-  const b = fakeDeployment('personal', 'B'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
+  const b = fakeDeployment('personal', PERSONAL_TOKEN);
   bind(work, a.url);
-  bind(personal, b.url, 'B'.repeat(43));
+  bind(personal, b.url, PERSONAL_TOKEN);
   installer('codex').installMemberMcp();
   const entry = codex().mcp_servers.myco;
   const unbound = spawnSync(entry.command, entry.args, { cwd: home, env: process.env, encoding: 'utf8', timeout: 5_000 });
@@ -349,17 +352,17 @@ it.skipIf(process.platform === 'win32')('refuses absent context and a rebound de
   expect(b.requests).toHaveLength(0);
   const client = await connect(entry.command, entry.args, work);
   const sent = a.requests.length;
-  bind(work, b.url, 'B'.repeat(43));
+  bind(work, b.url, PERSONAL_TOKEN);
   await expect(client.callTool({ name: 'myco_spores', arguments: { op: 'list', project: 'proj_shared' } })).rejects.toThrow(/connection changed/);
   expect(a.requests).toHaveLength(sent);
   expect(b.requests).toHaveLength(0);
 }, 10_000);
 
 it.skipIf(process.platform === 'win32')('refuses a changed home pin before sending tools with the previous home credential', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
-  const b = fakeDeployment('personal', 'B'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
+  const b = fakeDeployment('personal', PERSONAL_TOKEN);
   bind(work, a.url);
-  bind(personal, b.url, 'B'.repeat(43));
+  bind(personal, b.url, PERSONAL_TOKEN);
   installer('codex').installMemberMcp();
   const entry = codex().mcp_servers.myco;
   const pin = path.join(work, '.myco/runtime.home');
@@ -391,7 +394,7 @@ it('shares the canonical Claude scope and ancestor trust across a worktree and i
   const checkout = path.join(scratch, 'linked checkout');
   execFileSync('git', ['-C', work, 'worktree', 'add', '--quiet', '--detach', checkout]);
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   expect(clientRootDestination([pathToFileURL(work).href, pathToFileURL(checkout).href])()).toMatchObject({ serverUrl: 'https://work.example', projectId: 'proj_shared' });
   installer('claude-code').forProjectFolder(checkout).installMemberMcp();
   const data = claude();
@@ -418,7 +421,7 @@ it('shares the canonical Claude scope and ancestor trust across a worktree and i
 
 it('refuses an unavailable binding during the one-Deployment private-scope retirement', () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   installer('claude-code').installMemberMcp();
   removeRegistryEntry(personal, memberHome);
   const before = fs.readFileSync(target('claude-code'), 'utf8');
@@ -442,7 +445,7 @@ it('refuses an orphaned global HTTP entry with tools recovery before migrating p
   data.mcpServers.myco.headersHelper = `${resolveManagedBinaryPath(memberHome)} member mcp-headers --credential registry --server https://left.example`;
   const before = JSON.stringify(data);
   fs.writeFileSync(target('claude-code'), before);
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   let refusal: unknown;
   try { installer('claude-code').install(); } catch (error) { refusal = error; }
   expect(refusal).toBeInstanceOf(MemberMcpConflictError);
@@ -460,7 +463,7 @@ function rootsEntry(agent: string): { command: string; args: string[] } {
 
 it('writes roots strategies globally for Cursor, OpenCode and Cline, preserving other configuration', () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   for (const agent of ['cursor', 'opencode', 'cline']) {
     const member = installer(agent);
     expect(rootsEntry(agent).args).toEqual(['mcp', CREDENTIAL_FLAG, 'registry', MCP_CLIENT_ROOTS_FLAG]);
@@ -477,10 +480,10 @@ it('writes roots strategies globally for Cursor, OpenCode and Cline, preserving 
 
 it.skipIf(process.platform === 'win32')('routes Cursor, OpenCode and Cline roots from an unrelated launch directory to their own Deployment', async () => {
   for (const root of [work, personal]) initRepository(root);
-  const a = fakeDeployment('work', 'A'.repeat(43));
-  const b = fakeDeployment('personal', 'B'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
+  const b = fakeDeployment('personal', PERSONAL_TOKEN);
   bind(work, a.url);
-  bind(personal, b.url, 'B'.repeat(43));
+  bind(personal, b.url, PERSONAL_TOKEN);
   for (const agent of ['cursor', 'opencode', 'cline']) {
     const entry = rootsEntry(agent);
     for (const root of [work, personal]) {
@@ -494,15 +497,15 @@ it.skipIf(process.platform === 'win32')('routes Cursor, OpenCode and Cline roots
   }
   expect(a.requests.filter(request => request.method === 'tools/call')).toHaveLength(6);
   expect(b.requests.filter(request => request.method === 'tools/call')).toHaveLength(6);
-  expect(a.requests.every(request => request.authorization === 'Bearer ' + 'A'.repeat(43) && request.project === 'proj_shared')).toBe(true);
-  expect(b.requests.every(request => request.authorization === 'Bearer ' + 'B'.repeat(43) && request.project === 'proj_shared')).toBe(true);
+  expect(a.requests.every(request => request.authorization === 'Bearer ' + WORK_TOKEN && request.project === 'proj_shared')).toBe(true);
+  expect(b.requests.every(request => request.authorization === 'Bearer ' + PERSONAL_TOKEN && request.project === 'proj_shared')).toBe(true);
 }, 15_000);
 
 it.skipIf(process.platform === 'win32')('refuses conflicting, invalid or unavailable client roots before contacting either Deployment', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
-  const b = fakeDeployment('personal', 'B'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
+  const b = fakeDeployment('personal', PERSONAL_TOKEN);
   bind(work, a.url);
-  bind(personal, b.url, 'B'.repeat(43));
+  bind(personal, b.url, PERSONAL_TOKEN);
   const entry = rootsEntry('cursor');
   for (const roots of [[], undefined, [pathToFileURL(home).href], [pathToFileURL(work).href, pathToFileURL(personal).href], [pathToFileURL(work).href, pathToFileURL(home).href], ['https://work.example'], ['file:///tmp/%zz']]) {
     await expect((async () => {
@@ -515,7 +518,7 @@ it.skipIf(process.platform === 'win32')('refuses conflicting, invalid or unavail
 }, 10_000);
 
 it.skipIf(process.platform === 'win32')('uses one Deployment without guessing a Project when client roots are absent or empty', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
   bind(work, a.url);
   bind(personal, a.url);
   for (const agent of ['cursor', 'opencode', 'cline']) {
@@ -530,10 +533,10 @@ it.skipIf(process.platform === 'win32')('uses one Deployment without guessing a 
 }, 10_000);
 
 it.skipIf(process.platform === 'win32')('invalidates a roots connection when its roots change or its Project is rebound', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
-  const b = fakeDeployment('personal', 'B'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
+  const b = fakeDeployment('personal', PERSONAL_TOKEN);
   bind(work, a.url);
-  bind(personal, b.url, 'B'.repeat(43));
+  bind(personal, b.url, PERSONAL_TOKEN);
   const entry = rootsEntry('opencode');
   const client = await connect(entry.command, entry.args, home, [pathToFileURL(work).href]);
   await client.listTools();
@@ -543,7 +546,7 @@ it.skipIf(process.platform === 'win32')('invalidates a roots connection when its
   const other = await connect(entry.command, entry.args, home, [pathToFileURL(work).href]);
   await other.listTools();
   const sent = a.requests.length;
-  bind(work, b.url, 'B'.repeat(43));
+  bind(work, b.url, PERSONAL_TOKEN);
   await expect(other.listTools()).rejects.toThrow(/connection changed/);
   expect(a.requests).toHaveLength(sent);
   expect(b.requests).toHaveLength(0);
@@ -564,7 +567,7 @@ it('reports all provisioned stdio agents ok for several Projects on one readable
     const fact = checkMemberMcpResolution(path.join(work, '.myco'), process.env, { registryRead: 'strict' }).find(check => check.symbiont === agent)!;
     expect(fact).toMatchObject({ status: 'ok', context: 'launch-cwd', toolsDeployment: 'https://work.example' });
     expect(fact.detail).toContain('exactly one readable Deployment membership');
-    bind(personal, 'https://personal.example', 'B'.repeat(43));
+    bind(personal, 'https://personal.example', PERSONAL_TOKEN);
     expect(checkMemberMcpResolution(path.join(work, '.myco'), process.env, { registryRead: 'strict' }).find(check => check.symbiont === agent))
       .toMatchObject({ status: 'warn', reason: 'mcp_cwd_ambiguous' });
     fs.rmSync(deploymentPath('https://personal.example', memberHome));
@@ -573,14 +576,14 @@ it('reports all provisioned stdio agents ok for several Projects on one readable
 });
 
 it.skipIf(process.platform === 'win32')('refuses an unreadable or orphaned membership and freezes the sole Deployment fallback', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
-  const b = fakeDeployment('personal', 'B'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
+  const b = fakeDeployment('personal', PERSONAL_TOKEN);
   bind(work, a.url);
   const entry = rootsEntry('cline');
   const client = await connect(entry.command, entry.args, home);
   await client.listTools();
   const sent = a.requests.length;
-  bind(personal, b.url, 'B'.repeat(43));
+  bind(personal, b.url, PERSONAL_TOKEN);
   await expect(client.listTools()).rejects.toThrow(/exactly one readable/);
   expect(a.requests).toHaveLength(sent);
   expect(b.requests).toHaveLength(0);
@@ -597,7 +600,7 @@ it.skipIf(process.platform === 'win32')('does not rebuild an upstream when roots
   let release!: () => void;
   const probing = new Promise<void>(resolve => { entered = resolve; });
   const resumed = new Promise<void>(resolve => { release = resolve; });
-  const a = fakeDeployment('work', 'A'.repeat(43), {
+  const a = fakeDeployment('work', WORK_TOKEN, {
     health: async () => { if (held) { entered(); await resumed; } },
     failTools: () => { if (!fail) return false; fail = false; held = true; return true; },
   });
@@ -618,7 +621,7 @@ it.skipIf(process.platform === 'win32')('does not rebuild an upstream when roots
 
 it('refuses distinct Projects on one Deployment and changed client-root home pins', () => {
   bind(work, 'https://work.example');
-  bind(personal, 'https://work.example', 'A'.repeat(43), 'proj_other');
+  bind(personal, 'https://work.example', WORK_TOKEN, 'proj_other');
   expect(() => clientRootDestination([pathToFileURL(work).href, pathToFileURL(personal).href])()).toThrow(/different Myco destinations/);
   bind(personal, 'https://work.example/personal');
   expect(() => clientRootDestination([pathToFileURL(work).href, pathToFileURL(personal).href])()).toThrow(/different Myco destinations/);
@@ -665,18 +668,18 @@ const legacyEntry = () => {
 };
 
 it.skipIf(process.platform === 'win32')('runs a legacy no-roots entry from an unbound folder using only the sole Deployment without a Project header', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
   bind(work, a.url);
   const entry = legacyEntry();
   expect(entry.args).toEqual(['mcp', CREDENTIAL_FLAG, 'registry']);
   const client = await connect(entry.command, entry.args, personal);
   expect((await client.listTools()).tools).toHaveLength(2);
   expect(a.requests.length).toBeGreaterThan(0);
-  expect(a.requests.every(request => request.project === null && request.authorization === 'Bearer ' + 'A'.repeat(43))).toBe(true);
+  expect(a.requests.every(request => request.project === null && request.authorization === 'Bearer ' + WORK_TOKEN)).toBe(true);
 }, 10_000);
 
 it.skipIf(process.platform === 'win32')('keeps the bound Project header for a legacy no-roots entry on a one-Deployment machine', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
   bind(work, a.url);
   const entry = legacyEntry();
   const client = await connect(entry.command, entry.args, work);
@@ -686,7 +689,7 @@ it.skipIf(process.platform === 'win32')('keeps the bound Project header for a le
 }, 10_000);
 
 it.skipIf(process.platform === 'win32')('refuses an explicit unbound root for a legacy entry even with one readable Deployment', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
   bind(work, a.url);
   const entry = legacyEntry();
   for (const flag of [[MCP_ROOT_FLAG, personal], [MCP_ROOT_FLAG + '=' + personal]]) {
@@ -696,7 +699,7 @@ it.skipIf(process.platform === 'win32')('refuses an explicit unbound root for a 
 }, 10_000);
 
 it.skipIf(process.platform === 'win32')('routes wholly unconnected client roots to one Deployment without a Project header and freezes that destination', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
   bind(work, a.url);
   for (const agent of ['cursor', 'opencode']) {
     const entry = rootsEntry(agent);
@@ -711,15 +714,15 @@ it.skipIf(process.platform === 'win32')('routes wholly unconnected client roots 
   const client = await connect(entry.command, entry.args, work, [pathToFileURL(personal).href]);
   await client.listTools();
   const sent = a.requests.length;
-  bind(personal, a.url, 'A'.repeat(43), 'proj_personal');
+  bind(personal, a.url, WORK_TOKEN, 'proj_personal');
   await expect(client.listTools()).rejects.toThrow(/connection changed/);
   expect(a.requests).toHaveLength(sent);
 }, 10_000);
 
 it.skipIf(process.platform === 'win32')('refuses two bound Projects on one Deployment through the client roots protocol', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
   bind(work, a.url);
-  bind(personal, a.url, 'A'.repeat(43), 'proj_personal');
+  bind(personal, a.url, WORK_TOKEN, 'proj_personal');
   const entry = rootsEntry('cursor');
   const client = await connect(entry.command, entry.args, home, [pathToFileURL(work).href, pathToFileURL(personal).href]);
   await expect(client.listTools()).rejects.toThrow(/different Myco destinations/);
@@ -727,7 +730,7 @@ it.skipIf(process.platform === 'win32')('refuses two bound Projects on one Deplo
 }, 10_000);
 
 it.skipIf(process.platform === 'win32')('refuses an unavailable connected root instead of treating it as unconnected on one Deployment', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
   bind(work, a.url);
   fs.chmodSync(registryEntryPath(work, memberHome), 0o644);
   const entry = rootsEntry('cursor');
@@ -742,7 +745,7 @@ it('reports Cline by the declared one-membership rule and refuses terminal membe
   const fact = () => checkMemberMcpResolution(path.join(work, '.myco'), process.env, { registryRead: 'strict' }).find(check => check.symbiont === 'cline')!;
   expect(fact()).toMatchObject({ status: 'ok', context: 'client-roots' });
   expect(fact().detail).toContain('without client roots');
-  bind(personal, 'https://personal.example', 'B'.repeat(43));
+  bind(personal, 'https://personal.example', PERSONAL_TOKEN);
   expect(fact()).toMatchObject({ status: 'warn', reason: 'mcp_cwd_ambiguous' });
   fs.rmSync(deploymentPath('https://personal.example', memberHome));
   bind(personal, 'https://work.example');
@@ -781,7 +784,7 @@ it('settlement publishes client-roots strategies to all provisioned adapters', a
 it('uses the named home for wholly unconnected roots and refuses roots naming different homes', () => {
   bind(work, 'https://work.example');
   const otherHome = path.join(scratch, 'other-home');
-  writeDeploymentMembership({ serverUrl: 'https://personal.example', token: 'B'.repeat(43), machineId: 'machine', joinedAt: 1, updatedAt: 1 }, { mycoHome: otherHome });
+  writeDeploymentMembership({ serverUrl: 'https://personal.example', token: PERSONAL_TOKEN, machineId: 'machine', joinedAt: 1, updatedAt: 1 }, { mycoHome: otherHome });
   const env = { ...process.env };
   delete env.MYCO_HOME;
   const pin = path.join(personal, '.myco/runtime.home');
@@ -790,17 +793,17 @@ it('uses the named home for wholly unconnected roots and refuses roots naming di
   const destination = clientRootDestination([pathToFileURL(personal).href], env)();
   expect(destination.serverUrl).toBe('https://personal.example');
   expect(destination.headers[PROJECT_HEADER]).toBeUndefined();
-  expect(destination.headers.authorization).toBe('Bearer ' + 'B'.repeat(43));
+  expect(destination.headers.authorization).toBe('Bearer ' + PERSONAL_TOKEN);
   expect(() => clientRootDestination([pathToFileURL(personal).href, pathToFileURL(home).href], env)()).toThrow(/different Myco homes/);
 });
 
 it.skipIf(process.platform === 'win32')('reports a no-roots client using its machine home when the Project is pinned elsewhere', async () => {
-  const a = fakeDeployment('work', 'A'.repeat(43));
-  const b = fakeDeployment('personal', 'B'.repeat(43));
+  const a = fakeDeployment('work', WORK_TOKEN);
+  const b = fakeDeployment('personal', PERSONAL_TOKEN);
   bind(work, a.url);
   const otherHome = path.join(scratch, 'other-home');
   writeRegistryEntry({ version: REGISTRY_VERSION, root: personal, projectId: 'proj_shared', serverUrl: b.url,
-    token: 'B'.repeat(43), machineId: 'machine', joinedAt: 1, updatedAt: 1 }, { mycoHome: otherHome });
+    token: PERSONAL_TOKEN, machineId: 'machine', joinedAt: 1, updatedAt: 1 }, { mycoHome: otherHome });
   fs.mkdirSync(path.join(personal, '.myco'));
   writeApprovedProjectPin(personal, 'runtime.home', otherHome);
   fs.writeFileSync(path.join(memberHome, 'runtime.home'), memberHome, { mode: 0o600 });

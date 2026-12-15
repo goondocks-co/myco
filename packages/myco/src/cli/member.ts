@@ -42,15 +42,15 @@ import { isSafeProjectRoot } from '../project-root.js';
 import { RUNTIME_HOME_FILENAME, defaultMycoHome, expandHome, readHomePin, resolveMycoHome, type ResolvedMycoHome } from '../paths/home.js';
 import { FORGET_SETTINGS_FOLDER_FLAG, SETTINGS_FOLDER_FLAG } from './flags.js';
 import { memberHomeFor, pinnedElsewhere, pinnedElsewhereRefusal, pinnedHomeLine, pinnedHomeRefusal } from '../member/home-for-folder.js';
-import { unboundedBudget, type HookBudget } from '../member/budget.js';
+import { deadlineBudget, canStartRequest, clippedRequestBudget, unboundedBudget, type HookBudget } from '../member/budget.js';
 import { CONNECT_TIMEOUT_CAP_MS, CREDENTIAL_FLAG, CREDENTIAL_SOURCES, deploymentScopedHeaders, isProjectId, memberHeaders, MEMBER_TOKEN_REFRESH_WINDOW_MS, SERVER_FLAG } from '../member/constants.js';
-import { isMemberTokenShape, parseCredentialFlag, resolveCredential, resolveMemberProjectRoot } from '../member/credential.js';
+import { adviseEnvironmentUpgrade, isMemberTokenShape, parseCredentialFlag, resolveCredential, resolveMemberProjectRoot } from '../member/credential.js';
 import { admitMemberServerUrl, memberServerDialUrl, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
 import { clearJoinRefusals } from '../member/join-code.js';
-import { refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
+import { refreshMembership, refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
-import { deploymentUrl, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, writeRegistryEntry, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
+import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, writeRegistryEntry, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
 import { applySpoolRetention } from '../member/retention.js';
 import { assignLegacySpoolDestination, listLegacySpools } from '../member/spool-migration.js';
 import { listRoutingEntries, listRoutingEntriesResult, routingEntry, routingKey, type BufferedDestinationIssue } from '../member/routing.js';
@@ -58,7 +58,7 @@ import { memberDiagnostics, projectDiagnostics } from '../member/diagnostics.js'
 import { memberTranscriptRoutingKey } from '../member/transcript-routing.js';
 import { MemberSpool, type DrainResult } from '../member/spool.js';
 import { drainEntryBacklog, type BacklogReport } from '../member/backlog.js';
-import { rejoinHint } from '../member/delivery-notice.js';
+import { refusedTokenAdvice, rejoinHint } from '../member/delivery-notice.js';
 import { ServerClient, type FetchLike } from '../member/transport.js';
 import { openBrowser } from './open-browser.js';
 import { CutoverBackup } from '../member/cutover-backup.js';
@@ -926,6 +926,10 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
   if (refresh) {
     if (remove) return fail('--refresh and --remove cannot be combined');
     if (agent !== undefined) return fail('--refresh sets up again the agents set up before; it takes no agent');
+    adviseEnvironmentUpgrade(deps.env, out);
+    let upgraded = true;
+    try { upgradeMemberTokens(mycoHome); }
+    catch (error) { upgraded = fail(error instanceof Error ? error.message : String(error)); }
     const checked = withMemberRepair(mycoHome, 'myco member provision --refresh', () => {
       const record = readProvisionRecord(mycoHome);
       if (record === null) {
@@ -945,8 +949,8 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
     }, { wait: true });
     if (checked !== 'repair' && checked !== 'finished') return false;
     const repaired = keepCurrent(mycoHome, { packageRoot: deps.packageRoot, serverUrl: serverArg, wait: true });
-    if (checked === 'finished') return true;
-    refreshed?.(repaired, mycoHome);
+    refreshed?.(checked === 'finished' ? null : repaired, mycoHome);
+    if (checked === 'finished') return upgraded;
     if (repaired !== null) {
       if (repaired.harnesses.length === 0) out('No agent is set up for Myco on this machine; `myco member provision` sets them up.');
       if (repaired.ready.length > 0) out(`Capture is set up for ${repaired.ready.join(', ')}.`);
@@ -957,7 +961,7 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
         return false;
       }
     }
-    return true;
+    return upgraded;
   }
   if (remove) {
     if (agent === undefined) return fail('--remove needs a harness');
@@ -1629,7 +1633,7 @@ function refreshLine(report: RefreshReport): string {
     case 'too-early': return `the server is not ready to rotate yet — retry after ${when(entry?.refreshAfter)}`;
     case 'busy': return 'another myco process is rotating this token';
     case 'lineage-expired': return `this machine was inactive too long, or its credential ended — ${rejoinHint(entry?.serverUrl)}`;
-    case 'unauthorized': return `the server refused this token — ${rejoinHint(entry?.serverUrl)}`;
+    case 'unauthorized': return entry?.refreshTerminalReason === 'unauthorized' ? refusedTokenAdvice(entry.serverUrl) : `the server refused this token — ${rejoinHint(entry?.serverUrl)}`;
     case 'terminal': return `the server refused to rotate this token — ${rejoinHint(entry?.serverUrl)}`;
     case 'route-missing': return 'this server does not rotate member tokens';
     case 'non-rotating': return `this credential does not rotate — it delivers until ${when(entry?.expiresAt)}; before then, ${rejoinHint(entry?.serverUrl)}`;
@@ -1710,7 +1714,7 @@ export function runMcpHeaders(args: readonly string[], deps: MemberCliDeps = {})
     const binding = readRegistryEntryResult(resolveMemberProjectRoot(deps.cwd), home, { upgrade: true });
     if (binding.status === 'unavailable') return fail(binding.conflict ? registryConflictWords(binding.conflict) : 'the repository connection could not be read', 1);
     if (binding.status === 'missing') {
-      const membership = readDeploymentMembership(expected, home);
+      const membership = membershipForUse(expected, home);
       if (!membership || deploymentUrl(membership.serverUrl) !== deploymentUrl(expected) || !admitMemberServerUrl(membership.serverUrl) || !isMemberTokenShape(membership.token)) {
         return fail('no valid membership for the configured Deployment', 1);
       }
@@ -1884,7 +1888,21 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
     run: async (rest, deps) => {
       let refresh: { result: KeepCurrentResult | null; home: string } | undefined;
       runProvision(rest, deps, (result, home) => { refresh = { result, home }; });
-      if (refresh !== undefined) await reportHarnesses(refresh.result, refresh.home, (deps.now ?? Date.now)() + HARNESS_REPORT_WINDOW_MS, deps);
+      if (!refresh) return;
+      const now = deps.now ?? Date.now;
+      const deadline = now() + HARNESS_REPORT_WINDOW_MS;
+      const budget = deadlineBudget(deadline);
+      for (const held of listDeploymentMemberships(refresh.home)) {
+        if (!held.refreshTerminal || held.refreshTerminalReason !== 'unauthorized' || held.nonRotating) continue;
+        if (!canStartRequest(budget, now())) break;
+        const answer = await refreshMembership(held.serverUrl, {
+          mycoHome: refresh.home, repair: true, fetch: deps.fetch, now, budget: clippedRequestBudget(budget, now()),
+        });
+        if (answer.membership?.refreshTerminal && answer.membership.refreshTerminalReason === 'unauthorized') {
+          (deps.stdout ?? console.log)(refusedTokenAdvice(held.serverUrl));
+        }
+      }
+      await reportHarnesses(refresh.result, refresh.home, deadline, deps);
       return;
     },
   },

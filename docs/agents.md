@@ -167,7 +167,9 @@ Your id is on the `Session::` line Myco adds at session start. A Claude Code ses
 
 A tool that launches agents, such as an orchestrator, can also report what it launched over [OpenTelemetry](https://opentelemetry.io/docs/specs/otlp/). Myco then lists each launch on the launched session's **Family** tab, under "Reports from launchers". Baggage, above, is what records a session's parent; a report is the launcher's own account of the launch and links nothing: it decides no parent, count or label. Telemetry never changes who spoke in a turn, and nothing is matched by time.
 
-An administrator issues a key in the dashboard: **Settings › Connections › Add a connection › A launcher that reports activity**. The dialog shows the environment to set once: the endpoint base (this Myco's address) and the header, `Authorization: Bearer <key>`. Save the header then; the key is not shown again. A telemetry key only accepts telemetry. It cannot read anything in Myco.
+An administrator issues a key in the dashboard: **Settings › Connections › Add a connection › A launcher that reports activity**. The dialog shows the environment to set once: the endpoint base (this Myco's address) and the header, `Authorization: Bearer <key>`. Save the header then; the key is not shown again. A new key lasts 90 days unless you choose a whole number of days from 1 to 365. Connections shows the expiry date. Use **Rotate** before that date, then replace the header in the launcher. Rotation starts a new term of the same length and immediately stops the old key. After expiry, create a new key. Rotation and expiry leave existing reports available for 30 days from receipt. Connections lists the end date until the last of the key’s data ages out.
+
+A telemetry key only accepts telemetry. It cannot read anything in Myco.
 
 Give the sender both values. A sender that follows the OpenTelemetry environment variables takes:
 
@@ -180,9 +182,9 @@ OTEL_EXPORTER_OTLP_COMPRESSION=none
 
 Myco accepts OTLP over HTTP as uncompressed JSON at `/v1/traces`, `/v1/logs` and `/v1/metrics` under that address, up to 1 MB a request. A span is tied to a session by its `gen_ai.conversation.id` attribute, which carries the session's id. Spans are kept for 30 days. Logs and metrics are accepted and counted, not kept.
 
-To check a sender, launch one agent with it and open that agent's session: its **Family** tab lists the report under "Reports from launchers". The key's row in Settings says when it was last used. A `401` answer means the header is missing or the key was revoked; a `400` answer says what to change in the request.
+To check a sender, launch one agent with it and open that agent's session: its **Family** tab lists the report under "Reports from launchers". The key's row in Settings says when it was last used. A `401` answer means the header is missing or invalid, or the key has rotated, expired or been removed. A `400` answer says what to change in the request.
 
-Revoking a key in the same place stops that sender at once and removes what it reported.
+To delete a key’s reports early, confirm **Remove** in Connections. Myco stops intake and hides those reports immediately, then deletes them and the key record in the background.
 
 ## What agents receive
 

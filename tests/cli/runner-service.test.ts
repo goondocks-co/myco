@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,7 +26,7 @@ import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 
 const SERVER = 'https://runner.example';
 const TOKEN = `mycorun_${'r'.repeat(43)}`;
-const MEMBER_TOKEN = 'm'.repeat(43);
+const MEMBER_TOKEN = MYCO_TOKENS.member.format('m'.repeat(43));
 let root: string;
 let mycoHome: string;
 let home: string;
@@ -69,7 +70,7 @@ describe('explicit runner service opt-in', () => {
           { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
         if (route === '/worker/claim') return Response.json({ persisted: true, claimed: true, heartbeatMs: 20, leaseMs: 90_000,
           run: { id: 'long-run', projectId: 'proj_1', task: 'title-summary', harness: 'claude-code', profile: STUB_PROFILE,
-            instruction: 'do it', instructions: null, runToken: 'fixture', credentialEnv: {}, timeoutSeconds: 600 } });
+            instruction: 'do it', instructions: null, runToken: MYCO_TOKENS.run.format('r'.repeat(43)), credentialEnv: {}, timeoutSeconds: 600 } });
         if (route === '/worker/lease') {
           now += 4_000;
           if (++renewals === 40) fs.writeFileSync(release, '');
@@ -570,7 +571,7 @@ describe('explicit runner service opt-in', () => {
         const request = new Request(input, init);
         switch (new URL(request.url).pathname) {
           case '/runners/contact': contacts++; return Response.json({ error: 'unauthorized', code: 'runner_removed', removedAt: 500 }, { status: 401 });
-          case '/auth/runner/start': return Response.json({ device_code: 'd'.repeat(43), user_code: 'BCDF-2345', expires_in: 600, interval: 5 });
+          case '/auth/runner/start': return Response.json({ device_code: MYCO_TOKENS.registration.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 5 });
           case '/auth/runner/poll': return Response.json({ registered: true, runnerId: 'runner-two', name: 'mini', deploymentId: 'dep-one' });
           default: workerRequests++; throw new Error('unexpected runner request');
         }

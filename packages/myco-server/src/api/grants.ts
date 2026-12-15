@@ -1,7 +1,8 @@
+import { keyLifetimeDays, KEY_DAYS_ERROR } from '@goondocks/myco-shared/key-lifetime';
 import type { ServerEnv } from '../core/adapters.js';
 import type { OwnerContext } from '../context.js';
 import {
-  GRANT_LABEL_MAX, GRANT_LABEL_PATTERN, GRANT_TTL_DAYS_DEFAULT, GRANT_TTL_DAYS_MAX, GRANT_TTL_DAYS_MIN,
+  GRANT_LABEL_MAX, GRANT_LABEL_PATTERN,
   issueExternalGrant, listExternalGrants, revokeExternalGrant, rotateExternalGrant,
 } from '../auth/grants.js';
 import { badRequest, notFound, ok, readJsonObject, resolveProjectScope } from './scope.js';
@@ -35,14 +36,8 @@ export async function handleMintGrant(env: ServerEnv, ctx: OwnerContext): Promis
     if (typeof body.label !== 'string' || !GRANT_LABEL_PATTERN.test(body.label)) return badRequest(`label must be 1 to ${GRANT_LABEL_MAX} printable characters`);
     label = body.label;
   }
-  let ttlDays = GRANT_TTL_DAYS_DEFAULT;
-  if (body.expires_in_days !== undefined) {
-    const named = body.expires_in_days;
-    if (typeof named !== 'number' || !Number.isSafeInteger(named) || named < GRANT_TTL_DAYS_MIN || named > GRANT_TTL_DAYS_MAX) {
-      return badRequest(`expires_in_days must be a whole number of days from ${GRANT_TTL_DAYS_MIN} to ${GRANT_TTL_DAYS_MAX}`);
-    }
-    ttlDays = named;
-  }
+  const ttlDays = keyLifetimeDays(body.expires_in_days);
+  if (ttlDays === null) return badRequest(KEY_DAYS_ERROR);
   const issued = await issueExternalGrant(env.db, scope, label, ctx.member.id, ctx.now, ttlDays);
   return Response.json({ key: issued.key, id: issued.id, expiresAt: issued.expiresAt }, { status: 201 });
 }

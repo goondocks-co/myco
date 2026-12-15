@@ -23,6 +23,8 @@
       "import": "./dist/contract.js",
       "types": "./dist/contract.d.ts"
     },
+    "./key-lifetime": { "import": "./dist/key-lifetime.js", "types": "./dist/key-lifetime.d.ts" },
+    "./telemetry-key-contract": { "import": "./dist/telemetry-key-contract.js", "types": "./dist/telemetry-key-contract.d.ts" },
     "./decision-contract": { "import": "./dist/decision-contract.js", "types": "./dist/decision-contract.d.ts" },
     "./decision-words": { "import": "./dist/decision-words.js", "types": "./dist/decision-words.d.ts" },
     "./spore-erase-contract": { "import": "./dist/spore-erase-contract.js", "types": "./dist/spore-erase-contract.d.ts" },

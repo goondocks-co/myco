@@ -34,8 +34,8 @@ async function rig() {
   await ensureMember(e.db, HARNESS_MEMBER_ID, now, 'member', 'harness runtime');
   const harness = await issueMemberToken(e.db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, now);
   /** A `running` row in proj_1 dispatched under the harness credential. */
-  const running = async () => {
-    expect(await recordDispatch(e.db, { projectId: 'proj_1' }, { id: 'run_1', agentId: 'myco-agent', task: 'embedding-reconcile', provider: 'embedding', model: null, runContext: JSON.stringify({ timeoutSeconds: 300 }), dispatchedBy: harness.tokenId, startedAt: now })).toBe(true);
+  const running = async (task = 'embedding-reconcile') => {
+    expect(await recordDispatch(e.db, { projectId: 'proj_1' }, { id: 'run_1', agentId: 'myco-agent', task, provider: 'embedding', model: null, runContext: JSON.stringify({ timeoutSeconds: 300 }), dispatchedBy: harness.tokenId, startedAt: now })).toBe(true);
     e.sqlite.run(`UPDATE agent_runs SET status = 'running' WHERE project_id = 'proj_1' AND id = 'run_1'`);
   };
   const mcp = (token: string, extra: Record<string, string> = {}) => fetch(memberPost(token, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), '/mcp', extra));
@@ -188,7 +188,7 @@ const DRIVERS: Record<Classifier, (r: Rig) => Promise<Response>> = {
     r.e.sqlite.query(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('import.enabled', ?, ?, 'mem_machine_1')`).run(JSON.stringify(false), r.now);
     return r.post(r.t1.token, { eventId: uuid(710), channel: 'import', payload: { promptId: uuid(711), text: 'imported', origin: 'user' } });
   },
-  run_scope: (r) => r.post(r.harness.token, {}),
+  run_scope: async (r) => { await r.running('title-summary'); return r.fetch(memberPost(r.harness.token, { runId: 'run_1', update: {} }, '/runs/update')); },
   no_run: (r) => r.mcp(r.harness.token),
   refresh_too_early: (r) => r.fetch(memberPost(r.t1.token, '{}', '/tokens/refresh')),
   // A lapsed token whose lineage has not refreshed for the inactivity bound.

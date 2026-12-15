@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -142,16 +143,16 @@ describe('the dashboard shell', () => {
       if (init?.method === 'POST') posts.push(JSON.parse(String(init.body)));
       return inner(input, init);
     }) as typeof fetch;
-    window.location.hash = '#' + 'k'.repeat(43);
+    window.location.hash = '#' + MYCO_TOKENS.link.format('k'.repeat(43));
     mount('/link');
     expect(await screen.findByText(/Connect this account/)).toBeTruthy();
     expect(screen.getByText('laptop')).toBeTruthy();
-    expect(posts).toEqual([{ key: 'k'.repeat(43) }]);
+    expect(posts).toEqual([{ key: MYCO_TOKENS.link.format('k'.repeat(43)) }]);
     window.sessionStorage.clear();
   });
 
   it('lands a pending link on /link after sign-in rather than on the member gate', async () => {
-    window.sessionStorage.setItem('myco-pending-link', 'k'.repeat(43));
+    window.sessionStorage.setItem('myco-pending-link', MYCO_TOKENS.link.format('k'.repeat(43)));
     server({ '/auth/me': () => new Response(null, { status: 401 }) });
     mount('/');
     expect(await screen.findByText('Connect your GitHub account')).toBeTruthy();
@@ -586,7 +587,7 @@ describe('/notifications', () => {
 });
 
 describe('/join', () => {
-  const KEY = 'k'.repeat(43);
+  const KEY = MYCO_TOKENS.invitation.format('k'.repeat(43));
 
   it('hands over the exact command for the machine joining, with a copy button, and needs no sign-in', async () => {
     const copied: string[] = [];

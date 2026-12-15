@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * `myco runner register` — what a person sees and what lands on disk.
  *
@@ -13,7 +14,7 @@ import { run } from '@myco/cli/runner.js';
 import { readRunnerRecord, runnerDir, runnerRecordPath, stagePending, withRunnerLock, publishRunnerRecord, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 
 const SERVER = 'https://myco.example.com';
-const DEVICE = 'd'.repeat(43);
+const DEVICE = MYCO_TOKENS.registration.format('d'.repeat(43));
 const CODE = 'BCDF-2345';
 const START = { device_code: DEVICE, user_code: CODE, expires_in: 600, interval: 5 };
 const BEARER = /^mycorun_[A-Za-z0-9_-]{43}$/;

@@ -18,7 +18,7 @@ import { TelemetryKeyForm, TelemetryRows, useTelemetryKeys } from './TelemetryKe
 /** The kinds of connection a person can add, each with only its own fields. */
 const KINDS = [
   { id: 'key', label: 'A model key', detail: 'A key for an AI account, used where you choose it: agent work, quick jobs, search or decision models.' },
-  { id: 'launcher', label: 'A launcher that reports activity', detail: 'A tool that starts agents and reports which session started which.' },
+  { id: 'launcher', label: 'A launcher that reports activity', detail: 'A tool that starts agents and reports which session started which. Choose how long its key lasts.' },
   { id: 'project', label: 'An agent that reads one project from outside', detail: 'A key for one project, made in that project’s settings.' },
 ] as const;
 type Kind = (typeof KINDS)[number]['id'];
@@ -48,7 +48,7 @@ export function Connections() {
         <div id={TELEMETRY_ANCHOR} className="scroll-mt-s6" />
         {telemetry.isPending ? <LoadingState label="Loading telemetry keys" />
           : telemetry.isError ? <ErrorState error={telemetry.error} onRetry={() => void telemetry.refetch()} />
-          : <TelemetryRows endpoint={telemetry.data.endpoint} keys={telemetry.data.keys} />}
+          : <TelemetryRows {...telemetry.data} />}
         <div className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-center sm:justify-between sm:gap-s6">
           <p className="max-w-measure t-small text-muted">Add a model key, an agent that reads one project from outside, or a launcher that reports activity.</p>
           <Button variant="primary" className="shrink-0" onClick={() => setAdding(true)}>Add a connection</Button>

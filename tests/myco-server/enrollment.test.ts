@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * Enrollment authorities: the invitation a join exchanges for a credential.
  *
@@ -30,7 +31,7 @@ describe('enrollment authorities', () => {
     const issued = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
     expect(ENROLLMENT_KEY_PATTERN.test(issued.key)).toBe(true);
     const row = sqlite.query(`SELECT key_hash FROM enrollment_authorities WHERE id = ?`).get(issued.id) as { key_hash: string };
-    expect(row.key_hash).toBe(await sha256Hex(issued.key));
+    expect(row.key_hash).toBe(await sha256Hex(MYCO_TOKENS.invitation.digestInput(issued.key)));
     // The raw key is nowhere in the row.
     const all = JSON.stringify(sqlite.query(`SELECT * FROM enrollment_authorities`).all());
     expect(all.includes(issued.key)).toBe(false);

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { profileWorkerServer } from '../helpers/profile-worker-server.js';
 /**
  * The lease a worker holds, as the worker keeps it (#1424).
@@ -50,7 +51,7 @@ function rig(options: { skewMs?: number; lease?: Handler; claim?: Handler; end?:
   const lines: string[] = [];
   let claimed = false;
 
-  const run = { projectId: 'proj_1', id: 'run_1', task: 'title-summary', instruction: 'do it', harness: PROFILE_STUB_HARNESS, runToken: 'tok_run', credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 600, attemptId: ATTEMPT };
+  const run = { projectId: 'proj_1', id: 'run_1', task: 'title-summary', instruction: 'do it', harness: PROFILE_STUB_HARNESS, runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 600, attemptId: ATTEMPT };
   const defaultClaim: Handler = () => {
     if (claimed) return Response.json({ persisted: true, claimed: false, reason: 'no_work', pollAfterMs: 50 });
     claimed = true;
@@ -129,7 +130,7 @@ describe('the lease a worker holds', () => {
         answered = true;
         // The machine slept with the claim in flight; its answer lands after the lease the claim won ran out.
         r.sleep(LEASE_MS + 30_000);
-        return Response.json({ persisted: true, claimed: true, heartbeatMs: HEARTBEAT_MS, leaseMs: LEASE_MS, run: { projectId: 'proj_1', id: 'run_1', task: 'title-summary', instruction: 'do it', harness: PROFILE_STUB_HARNESS, runToken: 'tok_run', credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 60, attemptId: ATTEMPT } });
+        return Response.json({ persisted: true, claimed: true, heartbeatMs: HEARTBEAT_MS, leaseMs: LEASE_MS, run: { projectId: 'proj_1', id: 'run_1', task: 'title-summary', instruction: 'do it', harness: PROFILE_STUB_HARNESS, runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 60, attemptId: ATTEMPT } });
       },
     });
     try {

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * The credential source is declared by the emitter and never inferred: a
  * `--credential registry` hook reads the registry entry for its root and
@@ -15,6 +16,7 @@ import { mintMemberToken } from '@myco-server-worker/auth/tokens.js';
 import { memberRig, tempMycoHome } from './helpers/server.js';
 import { registerTestMember, recordingFetch, runHookWithHookRows as runHook } from './helpers/hooks.js';
 
+const environmentToken = mintMemberToken();
 const ENV_KEYS = ['MYCO_HOME', ENV_SERVER_URL, ENV_MEMBER_TOKEN, ENV_PROJECT] as const;
 const saved: Record<string, string | undefined> = {};
 let mycoHome: string;
@@ -101,8 +103,14 @@ describe('credential source', () => {
 
   it('env: the triplet all three or none, https required', () => {
     captureStderr();
-    const env = { [ENV_SERVER_URL]: 'https://env.example', [ENV_MEMBER_TOKEN]: 't', [ENV_PROJECT]: 'proj_env' };
-    expect(resolveCredential('env', { env })).toEqual({ serverUrl: 'https://env.example', token: 't', projectId: 'proj_env', source: 'env' });
+    const env = { [ENV_SERVER_URL]: 'https://env.example', [ENV_MEMBER_TOKEN]: environmentToken, [ENV_PROJECT]: 'proj_env' };
+    expect(resolveCredential('env', { env })).toEqual({ serverUrl: 'https://env.example', token: environmentToken, projectId: 'proj_env', source: 'env' });
+    const bare = MYCO_TOKENS.member.digestInput(environmentToken);
+    expect(resolveCredential('env', { env: { ...env, [ENV_MEMBER_TOKEN]: bare } })).toBeNull();
+    const advice = stderrLines.pop();
+    expect(advice).toContain('token:mint --non-rotating');
+    expect(advice).toContain('replace MYCO_MEMBER_TOKEN');
+    expect(advice).not.toContain(bare);
     expect(resolveCredential('env', { env: {} })).toBeNull();
     expect(stderrLines.pop()).toContain('are not set');
     expect(resolveCredential('env', { env: { [ENV_SERVER_URL]: 'https://env.example', [ENV_PROJECT]: 'p' } })).toBeNull();
@@ -113,11 +121,11 @@ describe('credential source', () => {
 
   it('plain http is admitted on this machine\'s loopback only, by the registry and the env source alike', () => {
     captureStderr();
-    const triplet = (url: string) => ({ [ENV_SERVER_URL]: url, [ENV_MEMBER_TOKEN]: 't', [ENV_PROJECT]: 'proj_env' });
+    const triplet = (url: string) => ({ [ENV_SERVER_URL]: url, [ENV_MEMBER_TOKEN]: environmentToken, [ENV_PROJECT]: 'proj_env' });
     const loopback = ['http://127.0.0.1:18787', 'http://127.8.9.10:18787', 'http://localhost:8787', 'http://[::1]:8787'];
     const offMachine = ['http://127.0.0.1.example', 'http://10.0.0.5:8787', 'http://host.docker.internal:8787', 'http://[::2]:8787'];
     for (const url of loopback) {
-      expect({ url, record: resolveCredential('env', { env: triplet(url) }) }).toEqual({ url, record: { serverUrl: url, token: 't', projectId: 'proj_env', source: 'env' } });
+      expect({ url, record: resolveCredential('env', { env: triplet(url) }) }).toEqual({ url, record: { serverUrl: url, token: environmentToken, projectId: 'proj_env', source: 'env' } });
       registerTestMember({ mycoHome, token: mintMemberToken(), projectId: 'proj_1', serverUrl: url });
       expect({ url, served: resolveCredential('registry', { mycoHome })?.serverUrl }).toEqual({ url, served: url });
     }

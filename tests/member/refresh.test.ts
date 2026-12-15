@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * Member token rotation through the in-process worker: a hook inside the
  * refresh window writes the successor and the next hook uses it (revoking the
@@ -73,6 +74,31 @@ const prompt = (fetchImpl: FetchLike, text: string) =>
 const budget = () => ({ connectTimeoutMs: 2_000, requestTimeoutMs: 10_000 });
 
 describe('member token rotation', () => {
+  it('resumes a partial membership upgrade, then repairs a refusal after the Deployment updates', async () => {
+    const rig = await memberRig();
+    const other = 'https://another.invalid';
+    const base = { machineId: 'machine_1', joinedAt: 1, updatedAt: 1 };
+    const complete = { ...base, serverUrl: other, token: MYCO_TOKENS.member.format('a'.repeat(43)) };
+    writeDeploymentMembership(complete, { mycoHome });
+    writeDeploymentMembership({ ...base, serverUrl: SERVER_URL, tokenId: rig.tokenId,
+      token: MYCO_TOKENS.member.digestInput(rig.token), expiresAt: rig.expiresAt }, { mycoHome });
+    const update = () => runMemberCli(['provision', '--refresh', '--server', SERVER_URL], { mycoHome, cwd: mycoHome, fetch: rig.fetch, agents: () => [] });
+    await update();
+    expect(readDeploymentMembership(SERVER_URL, mycoHome)).toMatchObject({ token: rig.token, tokenId: rig.tokenId, ...base });
+    await refreshMembership(SERVER_URL, { mycoHome, force: true, fetch: async () => new Response(null, { status: 401 }), budget: budget() });
+    const refused = readDeploymentMembership(SERVER_URL, mycoHome)!;
+    expect(refused.refreshTerminal).toBe(true);
+    expect(deliveryNotice(refused, Date.now())).toMatch(/update the Deployment.*myco update.*still refused.*myco login/i);
+    writeDeploymentMembership({ ...base, serverUrl: 'https://damaged.invalid', token: 'invalid' }, { mycoHome });
+    const prior = process.exitCode;
+    try { await update(); expect(process.exitCode).toBe(2); }
+    finally { process.exitCode = prior ?? 0; }
+    expect(readDeploymentMembership(SERVER_URL, mycoHome)).toMatchObject({
+      token: rig.token, tokenId: rig.tokenId, refreshTerminal: false, expiresAt: rig.expiresAt,
+    });
+    expect(readDeploymentMembership(other, mycoHome)).toMatchObject(complete);
+  });
+
   it('a hook inside the window writes the successor before it delivers, and delivers on it: the predecessor is revoked at that first use', async () => {
     const rig = await nearExpiryRig();
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });

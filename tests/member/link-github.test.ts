@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * `myco member link-github`: mints a one-time link for this root's membership
  * and prints the URL. The key rides the URL fragment; the request body is `{}`;
@@ -15,7 +16,7 @@ import { tempMycoHome } from './helpers/server.js';
 import { recordingFetch, registerTestMember } from './helpers/hooks.js';
 
 const SERVER_URL = 'https://member-test.invalid';
-const KEY = 'k'.repeat(43);
+const KEY = MYCO_TOKENS.link.format('k'.repeat(43));
 
 let mycoHome: string;
 let root: string;
@@ -37,7 +38,8 @@ const answering = (body: unknown, status = 200): FetchLike => async () => Respon
 
 describe('myco member link-github', () => {
   it('prints the link once, sends an empty body with the credential, and does not open a browser unless asked', async () => {
-    registerTestMember({ expiresAt: Date.now() + 2 * MEMBER_TOKEN_REFRESH_WINDOW_MS, mycoHome, token: 'mt_' + 'a'.repeat(40), projectId: 'proj_1', serverUrl: SERVER_URL, root });
+    const token = MYCO_TOKENS.member.format('a'.repeat(43));
+    registerTestMember({ expiresAt: Date.now() + 2 * MEMBER_TOKEN_REFRESH_WINDOW_MS, mycoHome, token, projectId: 'proj_1', serverUrl: SERVER_URL, root });
     const { fetch, requests } = recordingFetch(answering({ persisted: true, key: KEY, expiresAt: 5 }));
     const out: string[] = [];
     const opened: string[] = [];
@@ -49,7 +51,7 @@ describe('myco member link-github', () => {
     expect(opened).toEqual([]);
     expect(requests).toHaveLength(1);
     expect({ method: requests[0]!.method, path: requests[0]!.path, body: requests[0]!.body }).toEqual({ method: 'POST', path: '/members/link-github', body: '{}' });
-    expect(requests[0]!.headers.authorization).toMatch(/^Bearer mt_/);
+    expect(requests[0]!.headers.authorization).toBe(`Bearer ${token}`);
   });
 
   it('hands the link to the browser with --open', async () => {

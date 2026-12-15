@@ -1,3 +1,4 @@
+import { mintMemberToken } from '@myco-server-worker/auth/tokens.js';
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -256,7 +257,7 @@ for (const operation of ['named', 'batch', 'join', 'healing'] as const) it(opera
       fs.mkdirSync(root);
       execFileSync('git', ['init', '-q', root]);
       expect(await member.runJoin([SERVER, '--project', 'proj_fixture', '--token-env', 'JOIN_TOKEN', '--provision', 'claude-code', '--no-worker'], {
-        mycoHome: home, cwd: root, env: { JOIN_TOKEN: 'A'.repeat(43) },
+        mycoHome: home, cwd: root, env: { JOIN_TOKEN: mintMemberToken() },
         fetch: async () => Response.json({ ok: true, blocks: [], settings: {} }), stdout: () => {}, stderr: () => {},
       })).not.toBeNull();
     } else expect(member.runProvision([...(operation === 'batch' ? [] : ['claude-code']), '--server', SERVER], { mycoHome: home, cwd: scratch, agents: () => ['claude-code'], stdout: () => {} })).toBe(true);

@@ -86,7 +86,8 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
             ? f[principal as 'member' | 'admin' | 'sibling' | 'foreign' | 'unheld'].token : f.holder.token;
           const before = f.snapshot();
           const answer = await f.post(token, body, principal === 'wrong-project' ? 'proj_2' : 'proj_1');
-          expect({ principal, path, persisted: answer.body.persisted }).toEqual({ principal, path, persisted: false });
+          if (principal === 'member' || principal === 'admin') expect(answer.status).toBe(401);
+          else expect({ principal, path, persisted: answer.body.persisted }).toEqual({ principal, path, persisted: false });
           expect(f.snapshot()).toEqual(before);
         } finally { f.sqlite.close(); }
       });
@@ -226,7 +227,7 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
       const before = f.snapshot();
       for (const [path, body] of [['/runs/claim', { ...OFFERS['/runs/claim'], id: 'invented' }],
         ['/runs/update', { runId: 'target', update: { status: 'failed' } }]] as const) {
-        expect((await f.post(f.member.token, body, 'proj_1', path)).body.persisted).toBe(false);
+        expect((await f.post(f.member.token, body, 'proj_1', path)).status).toBe(401);
         expect(f.snapshot()).toEqual(before);
       }
     } finally { f.sqlite.close(); }

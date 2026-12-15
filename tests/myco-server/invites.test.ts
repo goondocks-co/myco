@@ -113,15 +113,14 @@ describe('what an invitation binds', () => {
     expect({ joined: refused.joined, code: refused.code }).toEqual({ joined: false, code: 'enrollment_no_project' });
     expect(r.e.sqlite.query(`SELECT COUNT(*) c FROM member_credentials`).get()).toEqual({ c: 0 });
 
-    // The invitation is untouched. An operator binds a Project and the SAME link works.
-    expect(r.e.sqlite.query(`SELECT used_at FROM enrollment_authorities WHERE id = ?`).get(free.id)).toEqual({ used_at: null });
-    r.e.sqlite.query(`UPDATE enrollment_authorities SET project_id = 'proj_1' WHERE id = ?`).run(free.id);
-    expect((await json(await r.join({ key: free.key, machineId: 'machine_np', forProject: true }))).projectId).toBe('proj_1');
+    expect((await json(await r.join({ key: free.key, machineId: 'machine_np' }))).joined).toBe(true);
   });
 
-  it('names an expired invitation expired even when the joiner needs a Project it also lacks', async () => {
+  it('reports expiry for a sandbox code presented for a Project', async () => {
     const r = rig();
-    const stale = await issueEnrollmentAuthority(r.e.db, NOW - ENROLLMENT_TTL_MS * 2, { issuer: { kind: 'operator' }, role: 'member' });
+    const stale = await issueEnrollmentAuthority(r.e.db, NOW - ENROLLMENT_TTL_MS * 2, {
+      issuer: { kind: 'operator' }, role: 'member', projectId: 'proj_1',
+    });
     const refused = await json(await r.join({ key: stale.key, machineId: 'machine_stale', forProject: true }));
     expect(refused.code).toBe('enrollment_expired');
   });

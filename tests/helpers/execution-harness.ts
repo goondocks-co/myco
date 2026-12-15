@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
@@ -91,7 +92,7 @@ done`;
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       if (String(_url).endsWith('/worker/end')) { report = body; return end(body); }
       return Response.json({ persisted: true, claimed: true, heartbeatMs: 30000, leaseMs: 60000,
-        run: { projectId: 'proj_1', id: 'run_usage', attemptId: 'attempt', task: 'extract-curate', instruction: 'do it', harness: harness.id, runToken: 'fixture', credentialEnv: options.credentialEnv ?? {}, timeoutSeconds: 30,
+        run: { projectId: 'proj_1', id: 'run_usage', attemptId: 'attempt', task: 'extract-curate', instruction: 'do it', harness: harness.id, runToken: MYCO_TOKENS.run.format('fixture'.padEnd(43, 'x')), credentialEnv: options.credentialEnv ?? {}, timeoutSeconds: 30,
           profile: { tier: 'default', model: PROFILE_MODELS[harness.id] ?? 'unsupported', effort: 'medium', sources: { tier: 'task', model: 'configured' } } } }, { headers: { 'x-myco-features': features } });
     }) as typeof fetch;
     await withRunMcp('https://fixture', (request) => listingOnly(request, ['myco_run']), () => runWorker({ serverUrl: 'https://fixture', token: 'fixture', lockDir: null, runRoot: join(root, 'runs'), only: [harness.id], once: true, pollIdleMs: 1, log: () => {}, fetchImpl, signal: AbortSignal.timeout(5000) }));

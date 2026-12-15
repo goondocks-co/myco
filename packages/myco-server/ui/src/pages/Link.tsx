@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { LINK_REFUSALS, OWNER_UNCLAIMED } from '@goondocks/myco-shared/setup-guidance';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -17,11 +18,16 @@ type Linked = { linked: true; member: Member };
 function takeKeyFromFragment(): string | null {
   const fragment = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
   if (fragment.length > 0) {
-    holdPendingLink(fragment);
     window.history.replaceState(null, '', window.location.pathname);
+    if (!MYCO_TOKENS.link.pattern.test(fragment)) {
+      clearPendingLink();
+      return null;
+    }
+    holdPendingLink(fragment);
     return fragment;
   }
-  return readPendingLink();
+  const pending = readPendingLink();
+  return pending && MYCO_TOKENS.link.pattern.test(pending) ? pending : null;
 }
 
 /** The member a link names, by their name; one whose label is only their id reads as the member the link names. */

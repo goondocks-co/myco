@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /** Compiled command harness using the production verbs and the service-manager stub. */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,7 +21,7 @@ const args = process.argv.slice(2);
 if (args[0] === 'prepare') {
   const mode = args[1];
   fs.mkdirSync(mycoHome, { recursive: true }); fs.writeFileSync(path.join(mycoHome, 'fixture-mode'), mode!);
-  if (mode !== 'runner-only') writeDeploymentMembership({ serverUrl, token: 'm'.repeat(43), machineId: 'fixture-member', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+  if (mode !== 'runner-only') writeDeploymentMembership({ serverUrl, token: MYCO_TOKENS.member.format('m'.repeat(43)), machineId: 'fixture-member', joinedAt: 1, updatedAt: 1 }, { mycoHome });
   if (mode !== 'member-only') await withRunnerLock(serverUrl, (lock) => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl, deploymentId: 'fixture-deployment', runnerId: 'fixture-runner', name: 'mini', token: `mycorun_${'r'.repeat(43)}`, refreshAfter: 99999999 }), mycoHome);
   fs.mkdirSync(path.join(mycoHome, 'member'), { recursive: true });
   fs.writeFileSync(path.join(mycoHome, 'member', 'capture-sentinel'), 'capture');
@@ -38,11 +39,11 @@ if (args[0] === 'prepare') {
     fetch: (async () => Response.json({ persisted: true, runner: { id: 'fixture-runner', name: 'mini', deploymentId: 'fixture-deployment', state: 'enabled' }, credential: { id: 'fixture-credential', expiresAt: 99999999, refreshAfter: 99999999 } })) as unknown as typeof fetch,
   };
   const command = args.shift();
-  const answer = { joined: true, memberId: 'fixture-member', token: 'm'.repeat(43), tokenId: 'fixture-token', expiresAt: Date.now() + 100000, role: 'admin', projectId: null };
+  const answer = { joined: true, memberId: 'fixture-member', token: MYCO_TOKENS.member.format('m'.repeat(43)), tokenId: 'fixture-token', expiresAt: Date.now() + 100000, role: 'admin', projectId: null };
   const memberFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const pathname = new URL(request.url).pathname;
-    if (pathname === '/auth/device/start') return Response.json({ device_code: 'd'.repeat(43), user_code: 'BCDF-2345', expires_in: 600, interval: 1 });
+    if (pathname === '/auth/device/start') return Response.json({ device_code: MYCO_TOKENS.device.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 1 });
     if (pathname === '/auth/device/poll' || pathname === '/members/join') return Response.json(answer);
     if (pathname === '/members/settings') return Response.json({ leaves: {} });
     return Response.json({ healthy: true, context: [] });

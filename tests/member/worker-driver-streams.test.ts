@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { stubClaudeSource } from '../helpers/stub-claude-source.js';
 import { profileWorkerServer } from '../helpers/profile-worker-server.js';
 /**
@@ -51,7 +52,7 @@ function expectPrivatePrompt(dir: string): void {
   expect(readFileSync(join(dir, 'argv'), 'utf8')).not.toContain('synthetic-marker');
 }
 
-const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'proj_1', runToken: 'tok_run_secret' };
+const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'proj_1', runToken: MYCO_TOKENS.run.format('tok_run_secret'.padEnd(43, 'x')) };
 
 /** A stub on PATH that writes these lines and exits with this status, in place of a harness. */
 function stubHarness(name: string, lines: readonly string[], exitCode = 0, recordInput = false): string {
@@ -1840,7 +1841,7 @@ describe('the cadence a worker keeps', () => {
           persisted: true, claimed: true, heartbeatMs: HEARTBEAT_MS,
           run: {
             projectId: 'proj_1', id: 'run_1', task: 'title-summary', instruction: 'do it',
-            harness: 'claude-code', runToken: 'tok_run', credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 300,
+            harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 300,
           },
         }), { status: 200 });
       }
@@ -1881,7 +1882,7 @@ describe('the budget a run is held to', () => {
           persisted: true, claimed: true, heartbeatMs: 100,
           run: {
             projectId: 'proj_1', id: 'run_overrun', task: 'title-summary', instruction: 'do it',
-            harness: PROFILE_STUB_HARNESS, runToken: 'tok_run', credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 0,
+            harness: PROFILE_STUB_HARNESS, runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 0,
           },
         });
         // Lease loss begins only after the child receives its prompt.
@@ -1948,7 +1949,7 @@ describe('what a worker reports of a turn a failed call cut short', () => {
       if (url.endsWith('/worker/claim')) {
         return new Response(JSON.stringify({
           persisted: true, claimed: true, heartbeatMs: 60_000,
-          run: { projectId: 'proj_1', id: 'run_cut', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: 'tok_run', credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 300 },
+          run: { projectId: 'proj_1', id: 'run_cut', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 300 },
         }), { status: 200 });
       }
       if (url.endsWith('/worker/end')) { end.body = JSON.parse(String(init?.body)) as Record<string, unknown>; return new Response(JSON.stringify({ persisted: true, ended: true }), { status: 200 }); }
@@ -2023,7 +2024,7 @@ describe('a harness no worker offers', () => {
         if (url.endsWith('/worker/claim')) {
           return new Response(JSON.stringify({
             persisted: true, claimed: true, heartbeatMs: 60_000,
-            run: { projectId: 'proj_1', id: 'run_agy', task: 'title-summary', instruction: 'do it', harness: 'antigravity', runToken: 'tok_run', credentialEnv: {}, timeoutSeconds: 300 },
+            run: { projectId: 'proj_1', id: 'run_agy', task: 'title-summary', instruction: 'do it', harness: 'antigravity', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: {}, timeoutSeconds: 300 },
           }), { status: 200 });
         }
         if (url.endsWith('/worker/end')) { end.body = JSON.parse(String(init?.body)) as Record<string, unknown>; return new Response(JSON.stringify({ persisted: true, ended: true }), { status: 200 }); }

@@ -418,7 +418,7 @@ export function classifyLinkAnswer(raw: RawAnswer): LinkOutcome {
   }
   const body = (raw as Extract<RawAnswer, { kind: 'response' }>).json;
   if (body === null) return { class: 'retry', status: 200, detail: 'malformed 200 body' };
-  if (body.persisted === true && typeof body.key === 'string' && typeof body.expiresAt === 'number') {
+  if (body.persisted === true && typeof body.key === 'string' && MYCO_TOKENS.link.pattern.test(body.key) && typeof body.expiresAt === 'number') {
     return { class: 'linked', key: body.key, expiresAt: body.expiresAt };
   }
   return { class: 'refused', code: memberCode(body.code) ?? 'refused', reason: reasonOf(body) };
@@ -433,7 +433,7 @@ export function classifyRefreshAnswer(raw: RawAnswer): RefreshOutcome {
   }
   const body = (raw as Extract<RawAnswer, { kind: 'response' }>).json;
   if (body === null) return { class: 'retry', status: 200, detail: 'malformed 200 body' };
-  if (body.refreshed === true && typeof body.token === 'string' && typeof body.tokenId === 'string' && typeof body.expiresAt === 'number' && typeof body.refreshAfter === 'number') {
+  if (body.refreshed === true && typeof body.token === 'string' && MYCO_TOKENS.member.pattern.test(body.token) && typeof body.tokenId === 'string' && typeof body.expiresAt === 'number' && typeof body.refreshAfter === 'number') {
     return { class: 'refreshed', token: body.token, tokenId: body.tokenId, expiresAt: body.expiresAt, refreshAfter: body.refreshAfter };
   }
   const code = memberCode(body.code) ?? 'refused';

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { runnerAgentLoginReady } from '@goondocks/myco-shared/runner-fleet';
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
 import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
@@ -35,7 +36,7 @@ interface AcpCase { recorded: boolean; prompt: { error: { code: number; message:
 const fixture = <T>(name: string): Record<Case, T> => JSON.parse(readFileSync(new URL(`../fixtures/runner/diagnostics/${name}`, import.meta.url), 'utf8')) as Record<Case, T>;
 /** The secrets each case is run with: a key, a plain word and a slash-segmented key. */
 const SECRETS: readonly string[] = [OPENAI_KEY, 'hunter22', AWS_SECRET];
-const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'proj_1', runToken: 'tok_run_secret' };
+const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'proj_1', runToken: MYCO_TOKENS.run.format('tok_run_secret'.padEnd(43, 'x')) };
 
 /** Every string in a value with `{{SECRET}}` replaced. */
 function withSecret<T>(value: T, secret: string): T {
@@ -153,7 +154,7 @@ describe('a worker driving a harness that fails', () => {
       if (url.endsWith('/worker/claim')) {
         return Response.json({
           persisted: true, claimed: true, heartbeatMs: 60_000,
-          run: { projectId: 'proj_1', id: 'run_said', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: 'tok_run', credentialEnv: { ANTHROPIC_API_KEY: credential }, profile: STUB_PROFILE, timeoutSeconds: 300 },
+          run: { projectId: 'proj_1', id: 'run_said', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: { ANTHROPIC_API_KEY: credential }, profile: STUB_PROFILE, timeoutSeconds: 300 },
         });
       }
       if (url.endsWith('/worker/end')) { ends.push(JSON.parse(String(init?.body)) as Record<string, unknown>); return Response.json({ persisted: true, ended: true }); }
@@ -223,7 +224,7 @@ describe('first Claude Code login recovery', () => {
         if (url.endsWith('/worker/claim')) {
           claims++;
           return Response.json({ persisted: true, claimed: true, heartbeatMs: 60_000,
-            run: { id: `run_${claims}`, attemptId: `attempt_${claims}`, projectId: 'proj_1', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: 'tok_run',
+            run: { id: `run_${claims}`, attemptId: `attempt_${claims}`, projectId: 'proj_1', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')),
               credentialEnv: mode === 'stored-key' ? { ANTHROPIC_API_KEY: secret } : {}, profile: STUB_PROFILE, timeoutSeconds: 60 },
           });
         }
@@ -282,7 +283,7 @@ describe('launch sign-in failures hold the harness until a scheduled probe passe
           expect(runnerAgentLoginReady(offer, source === 'stored' ? { 'claude-code': 'stored' } : undefined)).toBe(true);
           return Response.json({ persisted: true, claimed: true, heartbeatMs: 60_000,
             run: { id: 'run_login', attemptId: 'attempt_login', projectId: 'proj_1', task: 'title-summary',
-            instruction: 'do it', harness: 'claude-code', runToken: 'tok_run', credentialEnv: source === 'stored' ? { ANTHROPIC_API_KEY: 'fixture-provider-key' } : {}, profile: STUB_PROFILE, timeoutSeconds: 60 },
+            instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: source === 'stored' ? { ANTHROPIC_API_KEY: 'fixture-provider-key' } : {}, profile: STUB_PROFILE, timeoutSeconds: 60 },
           });
         }
         if (claims <= 11) {

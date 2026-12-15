@@ -18,8 +18,7 @@
  * it, which a sandbox joining on this key requires.
  */
 import { prepareClaimCompanion } from '../src/db/runs/claim-companions.ts';
-import { enrollmentMintWrite, ENROLLMENT_ID_PREFIX, ENROLLMENT_KEY_BYTES, ENROLLMENT_TTL_MS } from '../src/auth/enrollment.ts';
-import { sha256Hex } from '../src/hash.ts';
+import { enrollmentMintWrite, ENROLLMENT_ID_PREFIX, newEnrollmentKey, ENROLLMENT_TTL_MS } from '../src/auth/enrollment.ts';
 import { sqlCapture } from './sql-capture.ts';
 
 const args = process.argv.slice(2);
@@ -36,12 +35,12 @@ if (!Number.isFinite(ttlMinutes) || ttlMinutes <= 0) {
 const b64url = (bytes: Uint8Array): string =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-const key = b64url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_KEY_BYTES)));
+const { key, hash } = await newEnrollmentKey(projectId);
 const id = `${ENROLLMENT_ID_PREFIX}${b64url(crypto.getRandomValues(new Uint8Array(12)))}`;
 
 const now = Date.now();
 const { db, statements } = sqlCapture();
-const { write, expiresAt } = enrollmentMintWrite(now, ttlMinutes * 60_000, { kind: 'operator' }, await sha256Hex(key), id, { role: 'admin', projectId });
+const { write, expiresAt } = enrollmentMintWrite(now, ttlMinutes * 60_000, { kind: 'operator' }, hash, id, { role: 'admin', projectId });
 await prepareClaimCompanion(db, write).run();
 
 console.log(`-- enrollment authority ${id}; expires_at ${expiresAt} (${ttlMinutes} minutes)`);

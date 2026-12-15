@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { isProjectId, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import { MACHINE_UPDATE_HEADER, machineUpdateReport, parseMachineSettingsRevision, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import { SPORE_IMPORT_NOT_ADMIN } from './core/import-policy.js';
@@ -283,17 +284,27 @@ function refuseGrant(auth: GrantAuth, route: MemberRoute, reason: string, classi
   return refusalResponse(shapeOf(route), classifier, reason, 'terminal');
 }
 
-type Presented = { kind: 'member'; token: string } | { kind: 'grant'; key: string } | { kind: 'runner'; token: string };
+type Presented = { kind: 'member' | 'run'; token: string } | { kind: 'grant'; key: string } | { kind: 'runner'; token: string };
 
-/** The presented credential by its shape — a minted member token, an External Agent grant key or a runner bearer — or null for anything else. The three shapes are disjoint. The scheme name is case-insensitive. */
+/** The presented credential by its shape — a minted member token, an External Agent grant key or a runner bearer — or null for anything else. The shapes are disjoint. The scheme name is case-insensitive. */
 function credential(request: Request): Presented | null {
   const header = request.headers.get('authorization');
   const match = header === null ? null : /^bearer\s+(\S+)$/i.exec(header);
   if (!match) return null;
   if (MEMBER_TOKEN_PATTERN.test(match[1])) return { kind: 'member', token: match[1] };
+  if (MYCO_TOKENS.run.pattern.test(match[1])) return { kind: 'run', token: match[1] };
   if (GRANT_KEY_PATTERN.test(match[1])) return { kind: 'grant', key: match[1] };
   if (RUNNER_TOKEN_PATTERN.test(match[1])) return { kind: 'runner', token: match[1] };
   return null;
+}
+
+function acceptsCredential(route: Route, kind: Presented['kind']): boolean {
+  switch (kind) {
+    case 'runner': return admitsRunner(route);
+    case 'grant': return admitsGrant(route);
+    case 'run': return route.auth === 'member' && (servesRun(route) || route.legacyRunRoute === true);
+    case 'member': return route.auth === 'member' && !deploymentScoped(route) && route.legacyRunRoute !== true;
+  }
 }
 
 /** True when the member's declared protocol is an integer inside the server's inclusive window. */
@@ -391,7 +402,7 @@ export function createServer(deps: ServerDeps) {
       }
       if (matched.route.auth === 'auth' && !(await env.sourceLimit.limit({ key: source })).success) return limited();
       const presented = readCookie(request.headers.get('cookie'));
-      if (matched.route.auth === 'session' && presented === null) return anonymous();
+      if (matched.route.auth === 'session' && (presented === null || !MYCO_TOKENS.session.pattern.test(presented))) return anonymous();
       // One read answers both the Deployment's identity and its write fence: a sign-in or dashboard request while the
       // stamp differs or an operator holds a claim is refused up front, as a credential is, and retried.
       let deploymentId: string;
@@ -467,22 +478,26 @@ export function createServer(deps: ServerDeps) {
     }
 
     const credentialPresented = credential(request);
-    if (!credentialPresented) return anonymous();
+    if (!credentialPresented || (matched && !acceptsCredential(matched.route, credentialPresented.kind))) {
+      if (request.headers.has('authorization')) {
+        emit({ kind: 'auth_failed', credential: credentialPresented?.kind ?? 'unknown', matched: matched !== null, source: (await sha256Hex(source)).slice(0, 16) });
+      }
+      return anonymous();
+    }
     if (credentialPresented.kind === 'grant') return grant(request, env, credentialPresented.key, matched, url, now, source, anonymous);
     if (credentialPresented.kind === 'runner') return runner(request, env, credentialPresented.token, matched, url, now, source, anonymous);
-    const presented = credentialPresented.token;
+    const digest = await sha256Hex(MYCO_TOKENS[credentialPresented.kind].digestInput(credentialPresented.token));
 
     let auth: MemberAuth | null;
     try {
-      auth = await authenticateServerMemberToken(env.db, await sha256Hex(presented), now, expiryAdmissionOf(matched?.route));
+      auth = await authenticateServerMemberToken(env.db, digest, now, expiryAdmissionOf(matched?.route), credentialPresented.kind);
     } catch (err) {
       if (!(err instanceof SchemaMismatchError)) throw err;
       emitSchemaMismatch(err);
       return matched?.route.auth === 'member' ? unavailableFor(matched.route) : unavailable();
     }
     if (!auth) {
-      const digest = await sha256Hex(presented);
-      if (matched?.route.auth === 'member' && matched.route.legacyRunRoute === true && matched.route.path === '/runs/update') {
+      if (credentialPresented.kind === 'run' && matched?.route.auth === 'member' && matched.route.legacyRunRoute === true && matched.route.path === '/runs/update') {
         const released = await releasedRunCredential(env.db, digest, now);
         if (released !== null) {
           if (!(await env.tokenLimit.limit({ key: released.tokenId })).success) return limited();
@@ -497,7 +512,8 @@ export function createServer(deps: ServerDeps) {
           return anonymous();
         }
       }
-      emit({ kind: 'auth_failed', credential: 'member', matched: matched !== null, source: (await sha256Hex(source)).slice(0, 16) });
+      emit({ kind: 'auth_failed', credential: credentialPresented.kind, matched: matched !== null, source: (await sha256Hex(source)).slice(0, 16) });
+      if (credentialPresented.kind === 'run') return anonymous();
       // A superseded credential presented anywhere but the refresh route is recorded and
       // answered 401 like any other: a hook that lost a rotation race, or a bridge that
       // built its headers before the rotation, re-reads the registry and carries on. A

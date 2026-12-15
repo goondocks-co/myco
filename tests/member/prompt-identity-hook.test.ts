@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { PROMPT_FILE_OPENING_CHARS } from '@myco/member/prompt-file-policy.js';
 import { CAPTURE_SAMPLE, captureLeaks } from '../helpers/secret-corpus.ts';
 import { promptKeyHash } from '@goondocks/myco-shared/prompt-identity';
@@ -389,7 +390,8 @@ it('a tool hook retains the native request key when transcript lines have not ar
 it('keeps the masked prompt identity across capture and selection and adds a masked file opening only to the ask', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-selection-'));
   const opening = 'Repair capture ownership '.padEnd(PROMPT_FILE_OPENING_CHARS - 10);
-  fs.writeFileSync(path.join(root, 'task.txt'), opening + rig.token);
+  fs.writeFileSync(path.join(root, 'task.txt'), opening + MYCO_TOKENS.member.digestInput(rig.token));
+  fs.writeFileSync(path.join(root, 'other.txt'), 'Private note ' + rig.token);
   const sessionId = 'sess-selection';
   registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', root });
   const served = serving('turn,prompt-identity');
@@ -404,7 +406,7 @@ it('keeps the masked prompt identity across capture and selection and adds a mas
   };
   const opts = { helpers: 'run' as const, fetch };
   const tx = transcript(sessionId);
-  const prompt = 'Investigate capture delays. Read @task.txt.\n' + CAPTURE_SAMPLE;
+  const prompt = 'Investigate capture delays. Read @other.txt and @task.txt.\n' + CAPTURE_SAMPLE;
   const common = { session_id: sessionId, cwd: root, transcript_path: tx };
   fs.writeFileSync(tx, JSON.stringify({ type: 'user', promptId: '11111111-1111-4111-8111-111111111111', uuid: '11111111-1111-4111-8111-111111111111', message: { role: 'user', content: prompt } }) + '\n');
   await runHook('session-start', common, opts);

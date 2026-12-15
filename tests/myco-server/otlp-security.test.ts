@@ -120,6 +120,9 @@ it('checks the smaller key bucket first and recomputes live-key quotas', async (
   for (let i = 2; i < TELEMETRY_KEY_LIMIT; i++)
     expect((await f.owner('/api/telemetry/keys', { label: `Sender ${i}` })).status).toBe(201);
   expect((await f.owner('/api/telemetry/keys', { label: 'One too many' })).status).toBe(409);
+  const full = await (await f.owner('/api/telemetry/keys')).json() as { keys: { id: string; label: string }[] };
+  const prior = full.keys.find(k => k.label === 'Sender 2')!;
+  expect((await f.owner(`/api/telemetry/keys/${prior.id}/rotate`, {})).status).toBe(201);
   const list = (await (await f.owner('/api/telemetry/keys')).json()) as {
     keys: Array<{
       id: string;
