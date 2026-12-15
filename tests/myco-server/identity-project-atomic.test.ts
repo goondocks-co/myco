@@ -8,15 +8,12 @@ import { issueIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-se
 import { tryNameMemberFromLogin } from '@myco-server-worker/auth/members-admin.js';
 import { memberNamingFailures } from '@myco-server-worker/db/meta/member-naming-failure.js';
 import { unarchiveProject, createProject } from '@myco-server-worker/db/storage/projects.js';
-import { handleUnarchiveProject } from '@myco-server-worker/api/projects.js';
+import { changingAtStatement } from './helpers/store-faults.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { OWNER_ENV, PRINCIPAL, ownerCookie } from './helpers/owner.js';
+import { asOwnerPost, OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { saveReleaseSettings, type ReleaseSettingsValues } from '@myco-server-worker/db/settings/release-connection.js';
 import { releaseDueAfterSave } from '@myco-server-worker/db/release/due.js';
-import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
-import type { OwnerContext } from '@myco-server-worker/context.js';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 
 const NOW = 1_800_000_000_000;
 describe('identity and Project atomic writes', () => {
@@ -81,19 +78,11 @@ describe('identity and Project atomic writes', () => {
       INSERT INTO projects(project_id,name,created_at) SELECT 'capacity_'||i,'Capacity',1 FROM n`,
       )
       .run(MAX_PROJECTS - active - 1);
-    const racing: RelationalStore = {
-      prepare: (sql) => r.db.prepare(sql),
-      batch: (statements) =>
-        r.db.batch([r.db.prepare("INSERT INTO projects(project_id,name,created_at) VALUES('last_slot','Last',1)"), ...statements]),
-    };
-    const url = new URL('https://s/api/projects/proj_1/unarchive');
-    const context: OwnerContext = {
-      request: new Request(url, { method: 'POST' }), url,
-      params: { projectId: 'proj_1' }, member: PRINCIPAL, now: NOW, source: '192.0.2.5',
-      session: { aud: await deploymentIdentity(r.db), sub: '583231', login: 'octocat', iat: NOW, exp: NOW + 60_000 },
-      config: { clientId: OWNER_ENV.GITHUB_CLIENT_ID, clientSecret: OWNER_ENV.GITHUB_CLIENT_SECRET, sessionSecret: OWNER_ENV.SESSION_SECRET },
-    };
-    const response = await handleUnarchiveProject({ ...r.serverEnv, db: racing }, context);
+    const racing = changingAtStatement(r.db, 'storage.unarchiveProject', () =>
+      r.sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('last_slot','Last',1)"));
+    const server = createServer({ now: Date.now, sourceOf: () => '192.0.2.5', fetchImpl: () => { throw new Error('no OAuth'); } });
+    const response = await server.handleRequest(await asOwnerPost(r.db, '/api/projects/proj_1/unarchive'),
+      { ...r.serverEnv, db: racing.store, secrets: OWNER_ENV });
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
       error: 'project_limit', active: MAX_PROJECTS, limit: MAX_PROJECTS,
@@ -104,7 +93,7 @@ describe('identity and Project atomic writes', () => {
       archived_at: 1,
       archived_by: 'fixture',
     });
-    expect(r.sqlite.query("SELECT project_id FROM projects WHERE project_id='last_slot'").get()).toBeNull();
+    r.sqlite.run("DELETE FROM projects WHERE project_id='last_slot'");
     expect(await unarchiveProject(r.db, 'proj_1')).toBe('restored');
     expect(await createProject(r.db, 'over_capacity', 'Over capacity', NOW)).toBe(false);
   });

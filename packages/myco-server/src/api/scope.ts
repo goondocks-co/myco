@@ -97,9 +97,18 @@ export const ok = (body: unknown): Response => Response.json(body);
  * the caller's own making is refused as terminal instead.
  */
 export function parseJsonObject(body: string): Record<string, unknown> | null {
+  const decoded = decodeBody(body);
+  return decoded.form === 'object' ? decoded.fields : null;
+}
+
+/** A request body read once: an object with its fields, other JSON, or text that is not JSON. */
+type DecodedBody = { form: 'object'; fields: Record<string, unknown> } | { form: 'json' | 'text' };
+export type BodyForm = DecodedBody['form'];
+
+export function decodeBody(body: string): DecodedBody {
   let parsed: unknown;
-  try { parsed = JSON.parse(body); } catch { return null; }
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+  try { parsed = JSON.parse(body); } catch { return { form: 'text' }; }
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? { form: 'object', fields: parsed as Record<string, unknown> } : { form: 'json' };
 }
 
 export async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {

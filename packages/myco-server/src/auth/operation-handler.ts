@@ -1,4 +1,5 @@
 import { dispatchForMember, type MemberDispatch } from '../core/member-dispatch.js';
+import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { cancelRun } from '../db/runs/lifecycle.js';
 import { fleetWaits } from '../db/runs/fleet.js';
 import { drainAfterRelease } from '../core/release.js';
@@ -11,7 +12,7 @@ import type { OperationAnswer, OperationFields, OperationHandler, OperationPort,
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
-import { badRequest, ok } from '../api/scope.js';
+import { badRequest, ok, type BodyForm } from '../api/scope.js';
 import { admittedFor, authorizedMemberStore, dashboardProject, projectKey, projectsAction, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
@@ -57,6 +58,7 @@ interface SessionInput {
   params: Record<string, string>;
   searchParams: URLSearchParams;
   body: Record<string, unknown>;
+  form: BodyForm;
 }
 
 type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
@@ -144,11 +146,16 @@ function sessionFields(keys: readonly Field[], searchParams: URLSearchParams, bo
 type ProjectDeclaration = MemberDeclaration & {
   source: { kind: 'path'; parameter?: never };
   subjects: readonly ['member'];
-  action: 'read' | 'enumerate';
 };
 
+type ChildParams = Readonly<Record<'runId' | 'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'grantId' | 'unitId' | 'kind' | 'id', string>>;
+
+/** Every path segment a Project's child may be named by. The Project's own segment stays with the decision. */
+const childParams = ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, kind, id }: Record<string, string>): ChildParams =>
+  ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, kind, id });
+
 export interface ProjectQuery {
-  params: Readonly<Record<'runId' | 'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'kind' | 'id', string>>;
+  params: ChildParams;
   searchParams: URLSearchParams;
 }
 
@@ -175,7 +182,7 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
 export type ReadBindings = ReturnType<typeof readBindings>;
 
 /** The adapter selects child coordinates. Only the port factory lowers the admitted scope to a storage key. */
-export function projectRead<const D extends ProjectDeclaration, Input, Result>(
+export function projectRead<const D extends ProjectDeclaration & { action: 'read' | 'enumerate' | 'admin' }, Input, Result>(
   declaration: D,
   decode: (query: ProjectQuery, projectId: string) => Input | Response,
   bind: (bindings: ReadBindings) => (input: Input) => Promise<Result | Response>,
@@ -184,12 +191,55 @@ export function projectRead<const D extends ProjectDeclaration, Input, Result>(
 ) {
   return new RegisteredOperation<D, Response>(issuer, declaration, 'member', async (db, decision, _memberId, transport) => {
     const bindings = readBindings(db, decision, transport);
-    const { params: { runId, sessionId, child, promptId, planKey, sporeId, kind, id }, searchParams } = transport;
-    const input = decode({ params: { runId, sessionId, child, promptId, planKey, sporeId, kind, id }, searchParams }, bindings.key.projectId);
+    const input = decode({ params: childParams(transport.params), searchParams: transport.searchParams }, bindings.key.projectId);
     if (input instanceof Response) return input;
     const read = bind(bindings);
     const result = await read(input);
     return result instanceof Response ? result : present(result, input);
+  }, answerSchema);
+}
+
+const commandPolicies = {
+  archive: dashboardPolicies.projects,
+  unarchive: dashboardPolicies.projects,
+  rename: dashboardPolicies.projects,
+  planStatus: dashboardPolicies.planStatus,
+  title: dashboardPolicies.projects,
+  endSession: dashboardPolicies.projects,
+  deleteSession: dashboardPolicies.projects,
+  issueGrant: dashboardPolicies.grants,
+  rotateGrant: dashboardPolicies.grants,
+  revokeGrant: dashboardPolicies.grants,
+  undoCuration: dashboardPolicies.projects,
+  retireSpore: dashboardPolicies.projects,
+  restoreSpore: dashboardPolicies.projects,
+  eraseSpore: dashboardPolicies.sporeErase,
+} as const satisfies Record<ProjectCommand, ProjectDeclaration>;
+
+const commands: { readonly [N in ProjectCommand]: (actor: ProjectActor, input: CommandInput<N>) => Promise<CommandResult<N>> } = projectCommands;
+
+/** `form` tells an object body from other JSON and from text that is not JSON. */
+export interface CommandRequest {
+  params: ChildParams;
+  form: BodyForm;
+  fields: Readonly<Partial<Record<'name' | 'label' | 'expires_in_days' | 'reason' | 'status' | 'revision', unknown>>>;
+}
+
+/** The route names a command, which brings its own policy, and only decodes the ask and words the answer. */
+export function projectCommand<const N extends ProjectCommand>(
+  name: N,
+  decode: (request: CommandRequest) => CommandInput<N> | Response,
+  present: (result: CommandResult<N>, facts: { projectId: string; memberId: string; input: CommandInput<N> }) => Response,
+  answerSchema?: ObjectSchema,
+) {
+  const run = commands[name];
+  return new RegisteredOperation<(typeof commandPolicies)[N], Response>(issuer, commandPolicies[name], 'member', async (db, decision, memberId, transport) => {
+    const { env, origin, now, form, body: { name, label, expires_in_days, reason, status, revision } } = transport;
+    const input = decode({ params: childParams(transport.params), form, fields: { name, label, expires_in_days, reason, status, revision } });
+    if (input instanceof Response) return input;
+    const { scope } = dashboardProject(decision);
+    const result = await run({ env: { ...env, db }, scope, memberId, origin, now }, input);
+    return present(result, { projectId: projectKey(scope).projectId, memberId, input });
   }, answerSchema);
 }
 

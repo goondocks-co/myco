@@ -9,7 +9,7 @@
  */
 import type * as Ui from '../../packages/myco-server/ui/src/features/knowledge/wire.ts';
 import type { SporeAcrossRow, SporeFacets, SporeRow, listSporePageAcross } from '../../packages/myco-server/src/core/spores.ts';
-import type { sporeArticle } from '../../packages/myco-server/src/api/intelligence.ts';
+import type { sporeArticle } from '../../packages/myco-server/src/core/spore-article.ts';
 import type {
   plans_PlanAcrossRow as PlanAcrossRow,
   plans_ProjectPlanRow as ProjectPlanRow,

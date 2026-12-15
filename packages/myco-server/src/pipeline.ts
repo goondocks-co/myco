@@ -15,7 +15,7 @@ import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
 import { admitProject } from './db/storage/projects.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
-import { parseJsonObject } from './api/scope.js';
+import { decodeBody, parseJsonObject } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
 import { ContextTimings, withContextServerTiming } from './core/context-timing.js';
 import { githubInstallationReader } from './core/github-app.js';
@@ -444,7 +444,8 @@ export function createServer(deps: ServerDeps) {
         if (bounded === null) return refuseOversized(bodyBound);
         const context = { request: bounded, session, config, params: matched.params, url, now, source };
         const principal: Principal = member === null ? { kind: 'account' } : { kind: 'member', memberId: member.id, githubId: session.sub };
-        const body = parseJsonObject(await bounded.clone().text()) ?? {};
+        const decoded = decodeBody(await bounded.clone().text());
+        const body = decoded.form === 'object' ? decoded.fields : {};
         const authorization = await authorizeHttp(env, matched.route.authorization, principal, {
           params: matched.params, query: url.searchParams, body, rawKind: 'raw' in matched.route ? matched.route.raw?.resource : undefined,
         }, now);
@@ -470,7 +471,7 @@ export function createServer(deps: ServerDeps) {
           } else {
             const operation = matched.route.handler;
             if (!isOperationHandler(operation, matched.route.authorization)) return forbiddenToMember();
-            response = await operation.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body }, deps.now, refused);
+            response = await operation.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body, form: decoded.form }, deps.now, refused);
           }
           if (writeRefused && (response.status < 400 || writeRefused instanceof ProjectWriteRefused)) throw writeRefused;
           return response;

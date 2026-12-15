@@ -1,0 +1,111 @@
+import type { ServerEnv } from './adapters.js';
+import { projectKey, type ReadScope } from '../auth/authorization.js';
+import { issueExternalGrant, revokeExternalGrant, rotateExternalGrant } from '../auth/grants.js';
+import { unarchiveProject } from '../db/storage/projects.js';
+import { archiveProject, renameProject } from '../db/storage/s2a3.js';
+import { plans_planInSession as planInSession } from '../read/catalog/plans.js';
+import { sessions_sessionInScope as sessionInScope } from '../read/catalog/sessions.js';
+import { emit } from '../telemetry.js';
+import { changePlanStatus } from './plans.js';
+import { endSession } from './session-end.js';
+import { SPORE_ERASED, writeSpore } from './spore-admission.js';
+import { sporeArticle } from './spore-article.js';
+import { undoSporeCuration } from './spore-curation-undo.js';
+import { answerSporeErase } from './spore-erase.js';
+import { titleSession } from './titling.js';
+import { tombstoneSession } from './tombstones.js';
+
+/** The admitted Project and member a command acts for, with the store that carries their authority. */
+export interface ProjectActor {
+  env: ServerEnv;
+  scope: ReadScope;
+  memberId: string;
+  origin: string;
+  now: number;
+}
+
+type SporeOutcome = Record<string, unknown> & { ok?: false; error?: unknown; code?: unknown; status?: unknown; revision?: unknown };
+
+/** Writes the member's change through the tools' spore writer and reads the spore as it stands after it. */
+async function changeSpore({ env, scope, memberId, now }: ProjectActor, sporeId: string, change: Parameters<typeof writeSpore>[0]) {
+  const key = projectKey(scope);
+  const outcome = await writeSpore(change, { env, projectId: key.projectId, now, principal: { kind: 'member', memberId, machineId: null } }) as SporeOutcome;
+  if (outcome.ok !== false) return { kind: 'changed', article: await sporeArticle(env, key, sporeId) } as const;
+  if (outcome.error === 'spore_id not found') return { kind: 'absent' } as const;
+  if (outcome.code === SPORE_ERASED) return { kind: 'erased' } as const;
+  if (outcome.error === 'stale') return { kind: 'stale', status: outcome.status, revision: outcome.revision } as const;
+  return { kind: 'invalid', reason: String(outcome.reason ?? outcome.error) } as const;
+}
+
+/** The dashboard's edits of one Project. Each lowers the admitted scope itself, so no caller names the Project it changes. */
+export const projectCommands = {
+  async archive({ env, scope, memberId, now }: ProjectActor) {
+    const { projectId } = projectKey(scope);
+    const outcome = await archiveProject(env.db, projectId, memberId, now);
+    if (outcome === 'archived') emit({ kind: 'project_archived', projectId, actor: memberId });
+    return outcome;
+  },
+
+  async unarchive({ env, scope, memberId }: ProjectActor) {
+    const { projectId } = projectKey(scope);
+    const outcome = await unarchiveProject(env.db, projectId);
+    if (outcome === 'restored') emit({ kind: 'project_unarchived', projectId, actor: memberId });
+    return outcome;
+  },
+
+  async rename({ env, scope, memberId }: ProjectActor, name: string) {
+    const { projectId } = projectKey(scope);
+    const outcome = await renameProject(env.db, projectId, name);
+    if (outcome === 'renamed') emit({ kind: 'project_renamed', projectId, actor: memberId });
+    return outcome;
+  },
+
+  /** A plan outside the session answers null whatever the edit says. */
+  async planStatus({ env, scope, memberId, now }: ProjectActor,
+    { sessionId, planKey, edit }: { sessionId: string; planKey: string; edit: { status: string } | { refusal: string } }) {
+    const key = projectKey(scope);
+    if (!(await planInSession(env.db, key, sessionId, planKey))) return null;
+    if ('refusal' in edit) return edit;
+    const plan = await changePlanStatus(env, key, planKey, edit.status, memberId, now);
+    return plan === null ? null : { plan };
+  },
+
+  async title({ env, scope, memberId, origin, now }: ProjectActor, sessionId: string) {
+    const key = projectKey(scope);
+    if (!(await sessionInScope(env.db, key, sessionId))) return null;
+    return titleSession(env, { projectId: key.projectId, sessionId, now, origin }, { mode: 'owner', by: memberId });
+  },
+
+  endSession: ({ env, scope, memberId, now }: ProjectActor, sessionId: string) => endSession(env, projectKey(scope), sessionId, now, memberId),
+
+  async deleteSession({ env, scope, memberId, now }: ProjectActor, { sessionId, reason }: { sessionId: string; reason?: string }) {
+    const progress = await tombstoneSession(env, projectKey(scope), sessionId, memberId, now, reason);
+    if (progress === null) return null;
+    try { await env.wake?.(); } catch { /* the clock's floor still wakes the Deployment */ }
+    return progress;
+  },
+
+  issueGrant: ({ env, scope, memberId, now }: ProjectActor, { label, ttlDays }: { label: string | null; ttlDays: number }) =>
+    issueExternalGrant(env.db, projectKey(scope), label, memberId, now, ttlDays),
+
+  rotateGrant: ({ env, scope, memberId, now }: ProjectActor, grantId: string) => rotateExternalGrant(env.db, projectKey(scope), grantId, memberId, now),
+
+  revokeGrant: ({ env, scope, memberId, now }: ProjectActor, grantId: string) => revokeExternalGrant(env.db, projectKey(scope), grantId, memberId, now),
+
+  undoCuration: ({ env, scope, memberId, now }: ProjectActor, unitId: string) =>
+    undoSporeCuration(env.db, { ...projectKey(scope), unitId, actor: memberId, now }),
+
+  retireSpore: (actor: ProjectActor, { sporeId, reason, revision }: { sporeId: string; reason: string; revision: number }) =>
+    changeSpore(actor, sporeId, { op: 'obsolete', id: sporeId, reason, expect_status: 'active', expect_revision: revision }),
+
+  restoreSpore: (actor: ProjectActor, { sporeId, revision }: { sporeId: string; revision: number }) =>
+    changeSpore(actor, sporeId, { op: 'restore', id: sporeId, expect_revision: revision }),
+
+  eraseSpore: ({ env, scope, memberId, now }: ProjectActor, target: { id: string; revision: number }) =>
+    answerSporeErase({ env, ...projectKey(scope), ...target, memberId, now }),
+};
+
+type Commands = typeof projectCommands;
+export type ProjectCommand = keyof Commands;
+export type CommandInput<N extends ProjectCommand> = Parameters<Commands[N]> extends [unknown, infer Input] ? Input : undefined;
+export type CommandResult<N extends ProjectCommand> = Awaited<ReturnType<Commands[N]>>;

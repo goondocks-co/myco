@@ -1,16 +1,13 @@
 import { isRefusal } from '@goondocks/myco-shared/contract';
 import { sporeEraseContract } from '@goondocks/myco-shared/spore-erase-contract';
-import { answerSporeErase, sporeEraseTarget } from '../core/spore-erase.js';
-import { ownerOperation } from './operation.js';
-import { notFound, parseJsonObject, resolveProjectScope } from './scope.js';
+import { projectCommand } from '../auth/operation-handler.js';
+import { sporeEraseTarget } from '../core/spore-erase.js';
+import { refusalResponse } from './operation.js';
+
+const { answer, statuses } = sporeEraseContract;
 
 /** `POST …/spores/{sporeId}/erase` with `{ revision }`: erase the spore the page showed, as the signed-in administrator. */
-export const sporeEraseOperation = ownerOperation(sporeEraseContract.answer, sporeEraseContract.statuses)(
-  async (env, ctx) => {
-    const scope = await resolveProjectScope(env.db, ctx.member, ctx.params.projectId ?? '');
-    if (scope === null) return notFound();
-    const target = sporeEraseTarget(ctx.params.sporeId, parseJsonObject(await ctx.request.text())?.revision);
-    return isRefusal(target) ? target : { projectId: scope.projectId, ...target };
-  },
-  (env, ctx, request) => answerSporeErase({ env, ...request, memberId: ctx.member.id, now: ctx.now }),
-);
+export const sporeEraseOperation = projectCommand('eraseSpore', ({ params, fields }) => {
+  const target = sporeEraseTarget(params.sporeId, fields.revision);
+  return isRefusal(target) ? refusalResponse(statuses, target) : target;
+}, result => isRefusal(result) ? refusalResponse(statuses, result) : Response.json(result), answer);

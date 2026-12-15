@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { memberSubject } from '@myco-server-worker/auth/authorization.js';
+import { authorizeOperation, memberSubject } from '@myco-server-worker/auth/authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { listMembers, revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { activateSuccessor, revokeMemberLineage } from '@myco-server-worker/auth/tokens.js';
@@ -207,8 +207,8 @@ describe('member, invitation and grant pages', () => {
   it('page by cursor with no total, and refuse a malformed cursor', async () => {
     await withStore('native', async db => {
       const env = { db } as unknown as ServerEnv;
-      const get = async (handler: typeof handleMembers, path: string, extra: object = {}) => {
-        const response = await handler(env, { now: NOW, url: new URL(`https://s${path}`), ...extra } as never);
+      const get = async (handler: typeof handleMembers, path: string) => {
+        const response = await handler(env, { now: NOW, url: new URL(`https://s${path}`) } as never);
         return { status: response.status, body: await response.json() as Record<string, unknown> & { cursor?: string | null } };
       };
       const one = await get(handleMembers, '/api/members?limit=2');
@@ -227,12 +227,18 @@ describe('member, invitation and grant pages', () => {
       expect(rest.body.cursor).toBeNull();
 
       for (let n = 0; n < 3; n += 1) await issueExternalGrant(db, { projectId: 'proj_1' }, `key ${n}`, OWNER, NOW + n);
-      const ctx = { member: { id: OWNER, role: 'admin' }, params: { projectId: 'proj_1' } };
-      const grants = await get(handleGrants, '/api/projects/proj_1/grants?limit=2', ctx);
-      expect(grants.body.grants).toHaveLength(2);
-      const last = await get(handleGrants, `/api/projects/proj_1/grants?limit=2&cursor=${encodeURIComponent(grants.body.cursor!)}`, ctx);
-      expect(last.body.grants).toHaveLength(1);
-      expect(last.body.cursor).toBeNull();
+      const params = { projectId: 'proj_1' };
+      const decision = await authorizeOperation(db, handleGrants.declaration, { kind: 'member', memberId: OWNER }, { params }, NOW);
+      if (decision.kind !== 'authorized') throw new Error(decision.code);
+      const grantPage = async (query: string) => {
+        const response = await handleGrants.invoke(decision, { env, now: NOW, origin: 'https://s', params, searchParams: new URLSearchParams(query), body: {}, form: 'text' }, () => NOW);
+        return await response.json() as { grants: unknown[]; cursor: string | null };
+      };
+      const grants = await grantPage('limit=2');
+      expect(grants.grants).toHaveLength(2);
+      const last = await grantPage(`limit=2&cursor=${encodeURIComponent(grants.cursor!)}`);
+      expect(last.grants).toHaveLength(1);
+      expect(last.cursor).toBeNull();
     });
   });
 });
