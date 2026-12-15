@@ -105,6 +105,10 @@ describe('a transcript\'s prompt identity scheme', () => {
     ]);
   });
 
+  it('hashes markdown emphasis exactly as typed', async () => {
+    expect(await promptKeyHash(sha256Hex, '**bold**')).toBe(await sha256Hex('**bold**'));
+  });
+
   it('keeps both turn offsets and the prompt ask identity when a masked transcript spells a key with an escape', async () => {
     const m = await member();
     const prompt = 'check ' + GITHUB_PAT;

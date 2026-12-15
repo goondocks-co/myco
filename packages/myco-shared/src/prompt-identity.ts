@@ -123,8 +123,7 @@ export const PROMPT_KEY_TEXT_MAX_CHARS = 16_384;
  * where both name one prompt. It is a signal that one id carried two texts, never a way to link records.
  */
 export function promptKeyHash<R>(sha256: (text: string) => R, text: string): R {
-  // The same masked character can occupy a longer escape in a transcript than in the prompt ask.
-  return sha256(text.slice(0, PROMPT_KEY_TEXT_MAX_CHARS).replace(/\*+/g, '*'));
+  return sha256(text.slice(0, PROMPT_KEY_TEXT_MAX_CHARS));
 }
 
 /** The longest harness prompt key a derivation takes. */
