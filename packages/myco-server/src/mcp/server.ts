@@ -32,7 +32,7 @@ import { SERVER_INSTRUCTIONS, FIRST_MODERN_REVISION, servedMcpVersions } from '@
 import { ProtocolError, Server, SUPPORTED_PROTOCOL_VERSIONS, type Tool } from '@modelcontextprotocol/server';
 import { acceptedActions } from '../core/run-postconditions.js';
 import { RunWriteExpired } from '../core/run-write-store.js';
-import { isServedTool, NO_OP, type AnyTool } from '../core/tool-catalogue.js';
+import { isServedTool, NO_OP, PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.js';
 import { emit } from '../telemetry.js';
 import { principalFields, recordRunToolCall, refusalOf, type ToolContext, type ProtocolContext } from './context.js';
 import { TOOL_DEFINITIONS, definitionOf, type ToolDefinition } from './definitions.js';
@@ -269,8 +269,9 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   admitted?.({ tool: name as AnyTool, op });
   try {
     const fields = entry.textFields;
-    const admittedInput = fields === undefined ? input : await maskWrite(scoped.env, input, fields);
-    const result = externalFilter(scoped.principal.kind, input)
+    const scopedInput = Object.hasOwn(input, PROJECT_PIVOT) ? { ...input, [PROJECT_PIVOT]: projectId } : input;
+    const admittedInput = fields === undefined ? scopedInput : await maskWrite(scoped.env, scopedInput, fields);
+    const result = externalFilter(scoped.principal.kind, scopedInput)
       ? { ok: false, error: 'identity filters are not available' }
       : projectExternal(scoped.principal.kind, await entry.handler(admittedInput, scoped));
     return { tool: name as AnyTool, op, result };

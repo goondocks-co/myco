@@ -40,7 +40,7 @@ import { validateInput } from '@myco-server-worker/mcp/validate.js';
 import { DEFAULT_SESSION_INSTRUCTIONS } from '@myco-server-worker/core/session-instructions.js';
 import { NO_BODY_FOR_GRANT, NO_STATUS_MESSAGE, skillBodyLocation } from '@myco-server-worker/mcp/tools/skills.js';
 import { INSTRUCTIONS_TEMPLATE_LEAF, settingsWriter } from '@myco-server-worker/core/settings.js';
-import { FIRST_MODERN_REVISION, SERVED_PROTOCOL_VERSIONS, SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS_MAX_BYTES } from '@myco-server-worker/mcp/server.js';
+import { callTool, FIRST_MODERN_REVISION, SERVED_PROTOCOL_VERSIONS, SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS_MAX_BYTES } from '@myco-server-worker/mcp/server.js';
 import { issueExternalGrant, revokeExternalGrant, rotateExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { MAX_BODY_BYTES } from '@myco-server-worker/ingest/body.js';
 import { EXTERNAL_TOOLS, externalDefinitions, isExternalCall } from '@myco-server-worker/mcp/external.js';
@@ -835,6 +835,18 @@ describe('POST /mcp addressed by git remote', () => {
     // A remote no Project has claimed is absent, never someone else's Project.
     expect((await call(t1.token, 'myco_sessions', { project: 'git@github.com:someone/else.git' })).result)
       .toEqual(MISSING);
+  });
+
+  it('keeps the admitted Project when a remote moves before the tool reads', async () => {
+    const { serverEnv, sqlite, call, t1, now } = await setup();
+    sqlite.query('INSERT INTO project_remotes (remote,project_id,first_seen_at) VALUES (?,?,?)').run(NAME, 'proj_1', now);
+    const saved = await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'admitted observation' });
+    const principal = { kind: 'member' as const, memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId };
+    const read = await callTool({ env: serverEnv, principal, now, projectId: 'proj_2' }, 'myco_spores',
+      { op: 'get', id: saved.result.id, project: REMOTE }, () => {
+        sqlite.query('UPDATE project_remotes SET project_id=? WHERE remote=?').run('proj_2', NAME);
+      });
+    expect(read.result).toMatchObject({ content: 'admitted observation' });
   });
 
   it('serves a session block for a checkout whose origin is a path, and binds nothing', async () => {
