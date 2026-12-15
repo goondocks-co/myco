@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * The contract suite: one set of externally observable operations, run against
  * both deployment targets' adapter assemblies.
@@ -331,7 +332,7 @@ describe('access administration agrees on both stores', () => {
       const credential = (await issueMemberToken(t.env.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now)).token;
       await bootstrapOwnership(t.env.db, 'mem_machine_1', 'mem_machine_1', '0', now);
       const revoked = await revokeMember(t.env.db, 'mem_machine_2', 'mem_machine_1', now);
-      const afterRevoke = await authenticateServerMemberToken(t.env.db, await sha256Hex(credential), now + 1);
+      const afterRevoke = await authenticateServerMemberToken(t.env.db, await sha256Hex(MYCO_TOKENS.member.digestInput(credential)), now + 1);
       const grant = await issueExternalGrant(t.env.db, { projectId: 'proj_1' }, 'bot', 'mem_machine_1', now);
       const rotated = await rotateExternalGrant(t.env.db, { projectId: 'proj_1' }, grant.id, 'mem_machine_1', now + 1);
       const foreign = await rotateExternalGrant(t.env.db, { projectId: 'proj_2' }, rotated!.id, 'mem_machine_1', now + 2);
@@ -340,7 +341,7 @@ describe('access administration agrees on both stores', () => {
         oldKey: await authenticateGrant(t.env.db, await sha256Hex(grant.key), now + 3),
         newKey: (await authenticateGrant(t.env.db, await sha256Hex(rotated!.key), now + 3))?.projectId,
         foreign,
-        stillLive: (await authenticateServerMemberToken(t.env.db, await sha256Hex(token), now + 1)) !== null,
+        stillLive: (await authenticateServerMemberToken(t.env.db, await sha256Hex(MYCO_TOKENS.member.digestInput(token)), now + 1)) !== null,
       });
     }
     expect(outcomes[0]).toEqual({ revoked: { ok: true }, afterRevoke: null, oldKey: null, newKey: 'proj_1', foreign: null, stillLive: true });

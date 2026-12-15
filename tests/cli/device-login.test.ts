@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, expect, it } from 'bun:test';
 import { deviceLogin } from '@myco/cli/device-login.js';
 import { normalizeMemberServerAddress } from '@myco/member/server-url.js';
@@ -11,10 +12,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
 
-const SECRET = 'd'.repeat(43);
+const SECRET = MYCO_TOKENS.device.format('d'.repeat(43));
 const CODE = 'BCDF-2345';
 const START = { device_code: SECRET, user_code: CODE, expires_in: 600, interval: 5 };
-const ANSWER = { joined: true, memberId: 'mem_device', token: 'test-machine-credential', tokenId: 'mt_device', expiresAt: Date.now() + 100000, role: 'member', projectId: null };
+const ANSWER = { joined: true, memberId: 'mem_device', token: MYCO_TOKENS.member.format('a'.repeat(43)), tokenId: 'mt_device', expiresAt: Date.now() + 100000, role: 'member', projectId: null };
 
 describe('terminal device sign-in', () => {
   for (const [status, error, code, words] of [

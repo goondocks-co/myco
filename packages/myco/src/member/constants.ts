@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
 /**
  * Member-side constants: the protocol the member speaks, the classification
@@ -126,7 +127,7 @@ export const TRANSCRIPT_HEAD_HASH_BYTES = 4096;
 export { isProjectId } from '@goondocks/myco-shared/member-protocol';
 
 /** Shape of every member token the server mints (32 random bytes as unpadded base64url). */
-export const MEMBER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+export const MEMBER_TOKEN_PATTERN = MYCO_TOKENS.member.pattern;
 
 /**
  * The path a join link carries, and the shape of the invitation key in its

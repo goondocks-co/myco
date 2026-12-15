@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { refusingWrites } from './helpers/refusing-writes.js';
 import { jsonBody } from '../helpers/json-body.js';
 import { afterEach, describe, it, expect } from 'bun:test';
@@ -34,7 +35,7 @@ async function envFor(token: string, opts: EnvOpts = {}) {
   const fixture = sqliteEnv();
   fixtures.push(fixture);
   seedCredential(fixture.sqlite, {
-    id: 'mt_1', memberId: 'mem_1', machineId: 'machine_1', hash: await sha256Hex(token),
+    id: 'mt_1', memberId: 'mem_1', machineId: 'machine_1', hash: await sha256Hex(MYCO_TOKENS.member.digestInput(token)),
     expiresAt: opts.expiresAt ?? Date.now() + 1_000_000, revokedAt: opts.revokedAt ?? null,
   });
   fixture.sqlite.run("UPDATE members SET role='member' WHERE id='mem_1'");
@@ -104,7 +105,8 @@ describe('pipeline (via the deployed entry)', () => {
   it('refuses malformed credentials even when authentication storage is unavailable', async () => {
     const token = mintMemberToken();
     const env = await envFor(token, { authThrows: true });
-    for (const bad of [`${token}x`, token.slice(0, 42), 'not a token', `${token.slice(0, 42)}!`]) {
+    const random = MYCO_TOKENS.member.digestInput(token);
+    for (const bad of [random, MYCO_TOKENS.run.format(random), `${token}x`, token.slice(0, 42), 'not a token', `${token.slice(0, 42)}!`]) {
       expect((await worker.fetch(post(bad), env)).status).toBe(401);
     }
     expect((await worker.fetch(post(token), env)).status).toBe(503);

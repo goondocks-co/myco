@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +28,7 @@ beforeEach(() => {
   });
   server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(request) {
     if (request.method !== 'POST') return new Response(null, { status: 405 });
-    expect(request.headers.get('authorization')).toBe('Bearer ' + 'm'.repeat(43));
+    expect(request.headers.get('authorization')).toBe('Bearer ' + MYCO_TOKENS.member.format('m'.repeat(43)));
     const body = await request.json() as { id?: number; method: string; params?: unknown };
     if (body.id === undefined) return new Response(null, { status: 202 });
     let result: unknown;
@@ -48,7 +49,7 @@ beforeEach(() => {
     return Response.json({ jsonrpc: '2.0', id: body.id, result });
   } });
   process.env[ENV_SERVER_URL] = 'http://127.0.0.1:' + server.port;
-  process.env[ENV_MEMBER_TOKEN] = 'm'.repeat(43);
+  process.env[ENV_MEMBER_TOKEN] = MYCO_TOKENS.member.format('m'.repeat(43));
   process.env[ENV_PROJECT] = 'proj_fixture';
 });
 afterEach(async () => {

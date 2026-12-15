@@ -98,7 +98,7 @@ describe('a worker preparing its claimed source', () => {
     const denied = await worker.fetch(new Request('https://s/worker/repository', {
       method: 'POST', headers: memberHeaders(result.run.runToken), body: JSON.stringify({ projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt() }),
     }), r.e.env);
-    expect(await jsonBody(denied)).toMatchObject({ persisted: false, code: 'run_scope' });
+    expect(await jsonBody(denied)).toMatchObject({ error: 'unauthorized' });
     const legacy = await worker.fetch(new Request('https://s/runs/repository', {
       method: 'POST', headers: memberHeaders(result.run.runToken), body: JSON.stringify({ runId: 'run_seed', attemptId: r.attempt() }),
     }), r.e.env);

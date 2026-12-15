@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import routeLedger from '../fixtures/server/route-ledger.json';
 import { jsonBody } from '../helpers/json-body.js';
 import { describe, it, expect } from 'bun:test';
@@ -305,7 +306,7 @@ describe('gates', () => {
   it('keys the token limiter on the issued token id and never on credential material', async () => {
     const { env: e, db, tokenKeys } = sqliteEnv({ workerLogin: true });
     const t1 = await issueMemberToken(db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const digest = await sha256Hex(t1.token);
+    const digest = await sha256Hex(MYCO_TOKENS.member.digestInput(t1.token));
     for (let i = 0; i < 3; i++) {
       const res = await worker.fetch(withSource('/events', { method: 'POST', headers: { authorization: `Bearer ${t1.token}`, ...PROTOCOL }, body: '{}' }), e);
       expect(res.status).toBe(200);
@@ -489,6 +490,11 @@ describe('gates', () => {
       if (r.auth === 'public') continue;
       const fixture = FIXTURES[`${r.method} ${r.path}`];
       expect({ route: r.path, shape: r.shape }).toEqual({ route: r.path, shape: fixture.shape });
+      if (r.path.startsWith('/runs/') || r.path.startsWith('/worker/')) {
+        expect((await worker.fetch(fixture.malformed(t1.token), e)).status).toBe(401);
+        expect((await worker.fetch(fixture.wellFormed(anonymous.token), e)).status).toBe(401);
+        continue;
+      }
       const answers = SHAPES[fixture.shape];
       const res = await worker.fetch(fixture.malformed(t1.token), e);
       expect({ route: r.path, status: res.status }).toEqual({ route: r.path, status: answers.refusedStatus });
@@ -497,13 +503,11 @@ describe('gates', () => {
       const refused = await worker.fetch(fixture.wellFormed(anonymous.token), e);
       machineless.push({ route: r.path, status: refused.status, ...answers.refusal(await refused.json()) });
     }
-    expect(machineless).toEqual(ROUTES.filter((r) => r.auth === 'member').map((r) => {
+    expect(machineless).toEqual(ROUTES.filter((r) => r.auth === 'member' && r.authorization.subjects.includes('member')).map((r) => {
       const route = `${r.method} ${r.path}`;
       const f = FIXTURES[route];
-      const run = route.startsWith('POST /runs/');
-      return { route: route.slice(route.indexOf(' ') + 1), status: SHAPES[f.shape].refusedStatus, refused: true,
-        code: run ? 'run_scope' : route.startsWith('POST /worker/') ? 'not_admin' : 'no_machine_identity',
-        reason: run ? "a run credential reaches only its run's surface" : route.startsWith('POST /worker/') ? expect.stringContaining('Register a runner') : 'token has no machine identity' };
+      return { route: r.path, status: SHAPES[f.shape].refusedStatus, refused: true,
+        code: 'no_machine_identity', reason: 'token has no machine identity' };
     }));
     expect({ events: (sqlite.query(`SELECT COUNT(*) c FROM events`).get() as any).c, blobs: (sqlite.query(`SELECT COUNT(*) c FROM blobs`).get() as any).c, puts: bucket.puts }).toEqual({ events: 0, blobs: 0, puts: [] });
     expect((sqlite.query(`SELECT bytes_written b FROM member_credentials WHERE id = ?`).get(anonymous.tokenId) as any).b).toBe(0);
@@ -517,8 +521,7 @@ describe('gates', () => {
       prepare(route);
       const token = route === 'POST /members/credential/revoke' ? revokeOnly.token : t1.token;
       const stored = await (await worker.fetch(fixture.wellFormed(token), e)).json() as Record<string, unknown>;
-      if (route.startsWith('POST /runs/')) expect({ route, code: stored.code, persisted: stored.persisted }).toEqual({ route, code: 'run_scope', persisted: false });
-      else if (route.startsWith('POST /worker/')) expect(stored).toMatchObject({ persisted: false, code: 'not_admin' });
+      if (/^POST \/(runs|worker)\//.test(route)) expect(stored).toEqual({ error: 'unauthorized' });
       else expect({ route, accepted: SHAPES[fixture.shape].accepted(stored) }).toEqual({ route, accepted: true });
     }
   });
@@ -550,7 +553,7 @@ describe('gates', () => {
       roles: sqlite.query('SELECT id, role FROM members ORDER BY id').all(),
     });
     /** Every string an answer carries that has the shape of a member or run credential, other than the one presented. */
-    const credentialsIn = (value: unknown, presented: string): string[] => typeof value === 'string' ? (MEMBER_TOKEN_PATTERN.test(value) && value !== presented ? [value] : [])
+    const credentialsIn = (value: unknown, presented: string): string[] => typeof value === 'string' ? ((MEMBER_TOKEN_PATTERN.test(value) || MYCO_TOKENS.run.pattern.test(value)) && value !== presented ? [value] : [])
       : Array.isArray(value) ? value.flatMap((v) => credentialsIn(v, presented))
         : value !== null && typeof value === 'object' ? Object.values(value).flatMap((v) => credentialsIn(v, presented)) : [];
     for (const [route, fixture] of Object.entries(fixtures)) {
@@ -563,7 +566,7 @@ describe('gates', () => {
       const before = authority();
       const answered = await worker.fetch(request, e);
       const text = await answered.text();
-      expect({ route, authenticated: answered.status !== 401 }).toEqual({ route, authenticated: true });
+      expect({ route, authenticated: answered.status !== 401 }).toEqual({ route, authenticated: !/^POST \/(runs|worker)\//.test(route) });
       expect({ route, authority: authority() }).toEqual({ route, authority: before });
       expect({ route, providerKey: text.includes(PROVIDER_KEY), repositoryCredential: /ghs_/.test(text) }).toEqual({ route, providerKey: false, repositoryCredential: false });
       let parsed: unknown = null;

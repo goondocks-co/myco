@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
@@ -55,7 +56,7 @@ function rig(options: { heartbeatMs: number; leaseMs: number; observeExpiry?: bo
       claimed = true;
       return Response.json({ persisted: true, claimed: true, heartbeatMs: options.heartbeatMs, leaseMs: options.leaseMs, run: {
         projectId: 'proj_1', id: 'run_expiry', task: 'title-summary', instruction: 'do it', harness: PROFILE_STUB_HARNESS,
-        profile: STUB_PROFILE, credentialEnv: {}, runToken: 'fixture_run_token', attemptId: 'fixture_attempt', timeoutSeconds: 600,
+        profile: STUB_PROFILE, credentialEnv: {}, runToken: MYCO_TOKENS.run.format('fixture_run_token'.padEnd(43, 'x')), attemptId: 'fixture_attempt', timeoutSeconds: 600,
       } });
     }
     if (path === '/worker/lease') return options.renewal(++renewals);

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { commitNamed, refused, rows, type Bound } from '../db/index.js';
 import { credentialInsert } from '../db/runs/claim-companions.js';
 import { retireOwnedCredentialWrite } from '../db/identity/member-credential-retirement.js';
@@ -18,12 +19,9 @@ import { authorize, credentialResourceOf, machineResourcesOf, memberSubjectOf } 
 import { readAuthorization } from '../db/auth/authorization.js';
 import { authenticationRow, credentialIssuedAt, credentialRevokedBy, releasedHarnessCredential, replayedCredentialRow } from '../db/identity/credential-auth.js';
 
-export const MEMBER_TOKEN_BYTES = 32;
+export const MEMBER_TOKEN_BYTES = MYCO_TOKENS.member.bytes;
 export { MEMBER_TOKEN_TTL_MS, MEMBER_LINEAGE_IDLE_MS };
-
-/** How long after its issue (the lineage's last refresh, or the join) a lapsed token may still refresh. Longer than the TTL, so it never bounds a live token. */
-/** Shape of every minted token: `MEMBER_TOKEN_BYTES` random bytes as unpadded base64url. */
-export const MEMBER_TOKEN_PATTERN = new RegExp(`^[A-Za-z0-9_-]{${Math.ceil((MEMBER_TOKEN_BYTES * 4) / 3)}}$`);
+export const MEMBER_TOKEN_PATTERN = MYCO_TOKENS.member.pattern;
 
 export interface MemberAuth {
   /** The member holding this credential. Server-issued; never derived from anything the runtime reports. */
@@ -75,8 +73,8 @@ const LINEAGE_INACTIVE = 'token lineage inactive';
 /** The instant a token's refresh window opens: `MEMBER_TOKEN_REFRESH_WINDOW_MS` before it expires. Every `refreshAfter` on the wire is this instant for some token. */
 const windowOpensAt = (expiresAt: number): number => expiresAt - MEMBER_TOKEN_REFRESH_WINDOW_MS;
 
-export function mintMemberToken(): string {
-  return toBase64Url(crypto.getRandomValues(new Uint8Array(MEMBER_TOKEN_BYTES)));
+export function mintMemberToken(kind: 'member' | 'run' = 'member'): string {
+  return MYCO_TOKENS[kind].format(toBase64Url(crypto.getRandomValues(new Uint8Array(MEMBER_TOKEN_BYTES))));
 }
 
 /** The runtime holding a credential, as that runtime describes itself. Recorded for an operator to read; never an admission input. */
@@ -119,9 +117,10 @@ function memberTokenInsert(
 
 export async function mintWrite(db: RelationalStore, member: {memberId:string;machineId:string|null}, nowMs:number,
   lineage:TokenLineage|null, runtime:RuntimeClaims, options:MintOptions = {}): Promise<{statement:Bound<{ id: string },'write'>;issued:IssuedMemberToken}> {
-  const token=mintMemberToken();
+  const kind = member.memberId === HARNESS_MEMBER_ID ? 'run' : 'member';
+  const token = mintMemberToken(kind);
   const tokenId=`${TOKEN_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(TOKEN_ID_BYTES)))}`;
-  const inserted=memberTokenInsert(member,nowMs,lineage,tokenId,await sha256Hex(token),runtime,options);
+  const inserted=memberTokenInsert(member,nowMs,lineage,tokenId,await sha256Hex(MYCO_TOKENS[kind].digestInput(token)),runtime,options);
   return {statement:inserted.statement,issued:{token,tokenId,expiresAt:inserted.expiresAt}};
 }
 
@@ -218,7 +217,7 @@ export type ExpiryAdmission = 'live' | 'lapsed';
 
 /** One read: the database schema version, joined to the credential row for the digest and to its member, kept only while that member is live. The version must equal this build's, and no maintenance claim may be held, before any token decision is made; a missing version row is a mismatch. A row without its lineage columns, or whose member is revoked, never authenticates; an expired row authenticates only under `lapsed`. */
 export async function authenticateServerMemberToken(
-  db: RelationalStore, digest: string, nowMs: number, expiry: ExpiryAdmission = 'live',
+  db: RelationalStore, digest: string, nowMs: number, expiry: ExpiryAdmission = 'live', kind: 'member' | 'run' = 'member',
 ): Promise<MemberAuth | null> {
   const row = await authenticationRow(db, digest);
 
@@ -226,6 +225,7 @@ export async function authenticateServerMemberToken(
   if (row.schema_version !== String(SERVER_SCHEMA_VERSION)) throw new SchemaMismatchError(SERVER_SCHEMA_VERSION, row.schema_version);
   refuseWhenFenced(fenceOf(row.schema_version, row.maintenance_claimed === 1));
   if (row.id === null || row.member_id === null || row.expires_at === null) return null;
+  if ((row.member_id === HARNESS_MEMBER_ID) !== (kind === 'run')) return null;
   if (row.lineage_root === null || row.lineage_started_at === null) return null;
   if (row.revoked_at !== null) return null;
   if (row.member_live === null) return null;
@@ -282,7 +282,7 @@ interface LineageReplay {
  */
 export async function detectLineageReplay(db: RelationalStore, digest: string, nowMs: number): Promise<LineageReplay | null> {
   const row = await replayedCredentialRow(db, digest);
-  if (row === null) return null;
+  if (row === null || row.member_id === HARNESS_MEMBER_ID) return null;
   return {
     tokenId: row.id, memberId: row.member_id, lineageRoot: row.lineage_root, machineId: row.machine_id,
     successorId: row.successor_id, activatedAt: row.first_used_at, issuedAt: row.issued_at,

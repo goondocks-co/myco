@@ -52,7 +52,7 @@ import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
 import type { ServedTool } from '@myco-server-worker/core/tool-catalogue.js';
 import { NO_OP, TOOL_REGISTRY, opOf } from '@myco-server-worker/mcp/registry.js';
 import { runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
-import { NO_LIVE_RUN, RUN_SCOPE } from '@myco-server-worker/pipeline.js';
+import { NO_LIVE_RUN } from '@myco-server-worker/pipeline.js';
 import { blobPost, envelope, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatementCall } from './helpers/store-faults.js';
 
@@ -1211,7 +1211,7 @@ describe('POST /mcp over a run credential', () => {
     expect((await call(harness.token, 'myco_run_spores', { op: 'list' })).result).toMatchObject({ total: 0 });
   });
 
-  it('is refused on every member route that is not the run-control plane, live run or not, in the route\'s shape and writing nothing, while a member is admitted', async () => {
+  it('is refused on every member route that is not the run-control plane, live run or not, before admission and writing nothing, while a member is admitted', async () => {
     const { env, harness, member, dispatch, executed, writes } = await runSetup();
     await dispatch(harness, 'run_1', SWEEP);
     const from = executed.length;
@@ -1219,24 +1219,24 @@ describe('POST /mcp over a run credential', () => {
       const res = await worker.fetch(new Request(`https://s${path}`, { method: 'POST', headers: memberHeaders(token), body: JSON.stringify(body) }), env);
       return { status: res.status, body: await res.json() as any };
     };
-    for (const [path, body, shape] of [
-      ['/spores/save', { id: 'sp_x', agentId: 'user', observationType: 'gotcha', content: 'x' }, 'persisted'],
-      ['/spores/list', {}, 'persisted'],
-      ['/events', [envelope()], 'persisted'],
-      ['/context/prompt', { sessionId: 'sess_1', promptId: 'p_1' }, 'persisted'],
-      ['/tokens/refresh', {}, 'refreshed'],
+    for (const [path, body] of [
+      ['/spores/save', { id: 'sp_x', agentId: 'user', observationType: 'gotcha', content: 'x' }],
+      ['/spores/list', {}],
+      ['/events', [envelope()]],
+      ['/context/prompt', { sessionId: 'sess_1', promptId: 'p_1' }],
+      ['/tokens/refresh', {}],
     ] as const) {
       const answered = await asJson(harness.token, path, body);
-      expect({ path, status: answered.status, body: answered.body }).toEqual({ path, status: 200, body: { [shape]: false, code: 'run_scope', reason: RUN_SCOPE } });
+      expect({ path, status: answered.status, body: answered.body }).toEqual({ path, status: 401, body: { error: 'unauthorized' } });
     }
     const blob = await worker.fetch(new Request(`https://s/blobs/${'a'.repeat(64)}`, { method: 'POST', headers: memberHeaders(harness.token, { 'content-type': 'text/plain; charset=utf-8', 'content-length': '1' }), body: new Uint8Array([1]) }), env);
-    expect(await jsonBody(blob)).toEqual({ stored: false, code: 'run_scope', reason: RUN_SCOPE });
+    expect(await jsonBody(blob)).toEqual({ error: 'unauthorized' });
     expect(writes(from)).toEqual([]);
     expect((await asJson(member.token, '/spores/list', {})).body.persisted).toBe(true);
 
     const idle = await runSetup();
     const idleAnswer = await worker.fetch(new Request('https://s/spores/list', { method: 'POST', headers: memberHeaders(idle.harness.token), body: '{}' }), idle.env);
-    expect(await jsonBody(idleAnswer)).toEqual({ persisted: false, code: 'run_scope', reason: RUN_SCOPE });
+    expect(await jsonBody(idleAnswer)).toEqual({ error: 'unauthorized' });
   });
 });
 

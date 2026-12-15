@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * `myco member link-github`: mints a one-time link for this root's membership
  * and prints the URL. The key rides the URL fragment; the request body is `{}`;
@@ -15,7 +16,7 @@ import { tempMycoHome } from './helpers/server.js';
 import { recordingFetch, registerTestMember } from './helpers/hooks.js';
 
 const SERVER_URL = 'https://member-test.invalid';
-const KEY = 'k'.repeat(43);
+const KEY = MYCO_TOKENS.link.format('k'.repeat(43));
 
 let mycoHome: string;
 let root: string;

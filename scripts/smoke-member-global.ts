@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import { REGISTRY_VERSION, writeRegistryEntry } from '../packages/myco/src/membe
 const binary = process.argv[2];
 if (!binary) throw new Error('Usage: bun scripts/smoke-member-global.ts <compiled-myco-binary>');
 const serverUrl = 'https://127.0.0.1:9';
-const token = 'A'.repeat(43);
+const token = MYCO_TOKENS.member.format('A'.repeat(43));
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-global-smoke-')));
 const agentHome = path.join(scratch, 'user');
 const memberHome = path.join(scratch, 'member');

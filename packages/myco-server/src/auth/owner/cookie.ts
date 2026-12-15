@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { toBase64Url } from '../../base64.js';
 
 /** The owner's session cookie. The `__Host-` prefix makes `Secure`, `Path=/` and the absence of `Domain` browser-enforced rather than merely intended. */
@@ -32,15 +33,18 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', ENCODER.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
-/** `<toBase64Url(payload)>.<toBase64Url(hmac)>` over any JSON payload carrying an `exp`. */
+/** The signature covers the encoded payload and, for sessions, its kind prefix. */
 export async function signPayload<T extends { exp: number }>(secret: string, typ: string, payload: T): Promise<string> {
-  const body = b64url(ENCODER.encode(JSON.stringify({ ...payload, typ })));
+  const encoded = b64url(ENCODER.encode(JSON.stringify({ ...payload, typ })));
+  const body = typ === SESSION_TYP ? MYCO_TOKENS.session.format(encoded) : encoded;
   const signature = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), utf8(body)));
   return `${body}.${b64url(signature)}`;
 }
 
 /** The payload a well-signed, unexpired value carries, or null. Every malformed shape answers null rather than throwing. */
 export async function verifyPayload<T extends { exp: number }>(secret: string, typ: string, value: string, now: number): Promise<T | null> {
+  const session = typ === SESSION_TYP;
+  if (session && !MYCO_TOKENS.session.pattern.test(value)) return null;
   const split = value.indexOf('.');
   if (split <= 0 || split === value.length - 1) return null;
   const body = value.slice(0, split);
@@ -53,7 +57,7 @@ export async function verifyPayload<T extends { exp: number }>(secret: string, t
   }
   if (!(await crypto.subtle.verify('HMAC', await hmacKey(secret), signature, utf8(body)))) return null;
   try {
-    payload = JSON.parse(DECODER.decode(unb64url(body)));
+    payload = JSON.parse(DECODER.decode(unb64url(session ? body.slice(MYCO_TOKENS.session.prefix.length) : body)));
   } catch {
     return null;
   }
@@ -65,7 +69,6 @@ export async function verifyPayload<T extends { exp: number }>(secret: string, t
   return typeof parsed?.exp === 'number' && parsed.exp > now ? parsed : null;
 }
 
-/** `<toBase64Url(payload)>.<toBase64Url(hmac)>`. */
 export const SESSION_TYP = 'session';
 
 export async function signSession(secret: string, session: OwnerSession): Promise<string> {

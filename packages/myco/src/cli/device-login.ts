@@ -1,9 +1,11 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { noOwnerSignIn, SIGN_IN_WAIT } from '@goondocks/myco-shared/setup-guidance';
 import type { ExchangeResult, JoinAnswer } from '../member/join-code.js';
 import { runDeviceFlow, type DeviceFlowDeps, type DeviceFlowSpec } from './device-flow.js';
 
 const memberSignIn = (serverUrl: string): DeviceFlowSpec<JoinAnswer> => ({
   noun: 'sign-in',
+  secret: 'device',
   startPath: '/auth/device/start',
   pollPath: '/auth/device/poll',
   announce: (userCode) => [
@@ -12,7 +14,7 @@ const memberSignIn = (serverUrl: string): DeviceFlowSpec<JoinAnswer> => ({
     'Check the machine details and approve it there. Waiting for approval…',
     SIGN_IN_WAIT,
   ],
-  accept: (response, answer) => response.ok && answer.joined === true && typeof answer.memberId === 'string' && typeof answer.token === 'string'
+  accept: (response, answer) => response.ok && answer.joined === true && typeof answer.memberId === 'string' && typeof answer.token === 'string' && MYCO_TOKENS.member.pattern.test(answer.token)
     && typeof answer.tokenId === 'string' && typeof answer.expiresAt === 'number' && Number.isFinite(answer.expiresAt)
     && (answer.memberLabel === undefined || answer.memberLabel === null || typeof answer.memberLabel === 'string')
     && (answer.owner === undefined || typeof answer.owner === 'boolean')

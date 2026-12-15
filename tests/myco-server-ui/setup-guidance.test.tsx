@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, expect, it } from 'bun:test';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -23,13 +24,13 @@ it('sends unconfigured GitHub sign-in back to setup for this address', () => {
 });
 
 it('explains how to replace an expired owner link through setup, and takes a fresh link opened in the same tab', async () => {
-  holdPendingLink('x'.repeat(43));
+  holdPendingLink(MYCO_TOKENS.link.format('x'.repeat(43)));
   globalThis.fetch = (async input => String(input).includes('/auth/me')
     ? Response.json(dashboardMe({ member: null }))
     : Response.json({ error: 'owner_link_denied' }, { status: 403 })) as typeof fetch;
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><MemoryRouter><LinkPage /></MemoryRouter></QueryClientProvider>);
-  expect(await screen.findByText('This owner link has expired or was already used. On the machine that created this Myco, run myco setup again for a fresh link, then open and complete it.')).toBeTruthy();  window.location.hash = `#${'y'.repeat(43)}`;
+  expect(await screen.findByText('This owner link has expired or was already used. On the machine that created this Myco, run myco setup again for a fresh link, then open and complete it.')).toBeTruthy();  window.location.hash = `#${MYCO_TOKENS.link.format('y'.repeat(43))}`;
   window.dispatchEvent(new Event('hashchange'));
-  expect(readPendingLink()).toBe('y'.repeat(43));
+  expect(readPendingLink()).toBe(MYCO_TOKENS.link.format('y'.repeat(43)));
 });

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * The dashboard shell, signed in as the owner and as a member who is not an
  * admin, at every viewport (desktop, tablet, phone) in both modes.
@@ -272,7 +273,7 @@ test.describe('dashboard shell', () => {
 
   for (const { viewport, mode } of SHOT_MATRIX) {
     test(`/join hands over the command without a sign-in ${viewport} ${mode}`, async ({ browser }) => {
-      const key = 'k'.repeat(43);
+      const key = MYCO_TOKENS.invitation.format('k'.repeat(43));
       const { context, page, watch } = await openPage(browser, { path: `/join#${key}`, viewport, mode });
       try {
         await expect(page.getByRole('heading', { name: 'Connect a machine to Myco' })).toBeInViewport();

@@ -27,15 +27,19 @@ export const enrollmentMint = write<[issuer: string | null, memberId: string | n
      WHERE ${enrollmentAuthorityPredicate('candidate')} RETURNING id`,
 });
 
-export const enrollmentTargetRead = read<[keyHash: string], { id: string; member_id: string | null; role: string; project_id: string | null }>({
-  name: 'enrollment.target', sql: 'SELECT id,member_id,role,project_id FROM enrollment_authorities WHERE key_hash=?1',
+export const matchesEnrollment = (kind: string) =>
+  `(CASE WHEN EXISTS(SELECT 1 FROM device_requests d WHERE d.device_hash=a.key_hash AND d.id=a.id)
+    THEN 'device' WHEN a.project_id IS NOT NULL THEN 'sandbox' ELSE 'invitation' END)=${kind}`;
+
+export const enrollmentTargetRead = read<[keyHash: string, kind: string], { id: string; member_id: string | null; role: string; project_id: string | null }>({
+  name: 'enrollment.target', sql: `SELECT id,member_id,role,project_id FROM enrollment_authorities a WHERE key_hash=?1 AND ${matchesEnrollment('?2')}`,
 });
 
 /** Everything that names why a key refused, in one row: refusal precedence is decided from these. */
-export const enrollmentExplanation = read<[keyHash: string], { used_at: number | null; revoked_at: number | null; expires_at: number; member_id: string | null; role: string; project_id: string | null; voided: number }>({
+export const enrollmentExplanation = read<[keyHash: string, kind: string], { used_at: number | null; revoked_at: number | null; expires_at: number; member_id: string | null; role: string; project_id: string | null; voided: number }>({
   name: 'enrollment.explain',
   sql: `SELECT a.used_at,a.revoked_at,a.expires_at,a.member_id,a.role,a.project_id,NOT (${enrollmentAuthorityPredicate('a')}) AS voided
-    FROM enrollment_authorities a WHERE a.key_hash=?1`,
+    FROM enrollment_authorities a WHERE a.key_hash=?1 AND ${matchesEnrollment('?2')}`,
 });
 
 export const enrollmentRevoke = write<[now: number, by: string, id: string], { id: string }>({

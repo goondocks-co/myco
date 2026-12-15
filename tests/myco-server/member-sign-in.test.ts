@@ -123,7 +123,7 @@ describe('member sign-in', () => {
     expect({ status: revoked.status, body: await revoked.json() }).toEqual({ status: 403, body: { error: 'member_revoked' } });
 
     const malformed = await worker.fetch(await post(e.db, '/auth/link', '9005', { key: 'short' }), env);
-    expect(malformed.status).toBe(400);
+    expect(malformed.status).toBe(401);
   });
 
   it('mints a link only for a member credential, with an empty body, charging no quota, on a Deployment with no linked admin', async () => {

@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { deviceRefusal, type DeviceRefusal } from '@goondocks/myco-shared/member-protocol';
 import { credentialFetch, CredentialRedirectError } from '../member/transport.js';
 import { memberServerDialUrl } from '@myco/member/server-url.js';
@@ -8,7 +9,7 @@ const SLOW_DOWN_SECONDS = 5;
 const MAX_TRANSIENT_POLL_FAILURES = 1;
 const MAX_DEVICE_LIFETIME_SECONDS = 15 * 60;
 const MS_PER_SECOND = 1000;
-const DEVICE_SECRET = /^[A-Za-z0-9_-]{43}$/;
+
 const USER_CODE = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 
 class DeviceFlowFailure extends Error {
@@ -21,6 +22,7 @@ export type DeviceFlowResult<T> = { ok: true; answer: T } | { ok: false; code: s
 export interface DeviceFlowSpec<T> {
   /** What the approval is called in the messages a person reads: "sign-in", "registration". */
   noun: string;
+  secret: 'registration' | 'device';
   startPath: string;
   pollPath: string;
   /** The lines shown once the approval is open. */
@@ -96,7 +98,7 @@ export async function runDeviceFlow<T>(serverUrl: string, spec: DeviceFlowSpec<T
         if (started.response.status === 429) return failure('slow_down', START_SLOW_DOWN);
         return failure('refused', `the Deployment refused to start ${spec.noun}`);
       }
-      if (typeof deviceCode !== 'string' || !DEVICE_SECRET.test(deviceCode)
+      if (typeof deviceCode !== 'string' || !MYCO_TOKENS[spec.secret].pattern.test(deviceCode)
         || typeof userCode !== 'string' || !USER_CODE.test(userCode)
         || typeof expiresIn !== 'number' || !Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > MAX_DEVICE_LIFETIME_SECONDS
         || typeof initialInterval !== 'number' || !Number.isFinite(initialInterval) || initialInterval < 1 || initialInterval > expiresIn) {
@@ -105,6 +107,7 @@ export async function runDeviceFlow<T>(serverUrl: string, spec: DeviceFlowSpec<T
       grant = { deviceCode, userCode, expiresAt: clock() + expiresIn * MS_PER_SECOND, intervalSeconds: initialInterval };
       hooks.onStarted?.(grant);
     }
+    if (!MYCO_TOKENS[spec.secret].pattern.test(grant.deviceCode)) return failure('invalid_grant', spec.otherRefusal);
     // Verification always stays on the Deployment the user named.
     for (const line of spec.announce(grant.userCode)) deps.stdout(line);
     const deadline = grant.expiresAt;

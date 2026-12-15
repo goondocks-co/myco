@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { RAW_BACKFILL_BATCH, RAW_BACKFILL_BUDGET } from '@myco-server-worker/core/raw-backfill.js';
 import { expect } from 'bun:test';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
@@ -19,7 +20,7 @@ export const rawBackfillParity: ParityScenario = {
       else for (const statement of statements) await target.sql(statement);
     };
     const now = Date.now();
-    const credential = (await target.sql(`SELECT id FROM member_credentials WHERE token_hash = ${lit(await sha256Hex(target.memberToken))}`))[0]?.id;
+    const credential = (await target.sql(`SELECT id FROM member_credentials WHERE token_hash = ${lit(await sha256Hex(MYCO_TOKENS.member.digestInput(target.memberToken)))}`))[0]?.id;
     expect(typeof credential).toBe('string');
     const schema = SCHEMA_STEPS.find((step) => step.version === 71)!;
     const names = schema.statements.flatMap((statement) => {

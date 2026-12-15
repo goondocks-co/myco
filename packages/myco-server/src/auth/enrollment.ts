@@ -1,3 +1,4 @@
+import { MYCO_TOKENS, invitationToken, ENROLLMENT_KEY_PATTERN } from '@goondocks/myco-shared/secret-shapes';
 import type { enrollmentCodes } from '@goondocks/myco-shared/member-protocol';
 import type { Bound } from '../db/index.js';
 import { commitNamed, first, rows } from '../db/index.js';
@@ -38,17 +39,25 @@ function enrollmentIssuerMember(issuer: EnrollmentIssuer): string | null {
   throw new EnrollmentAuthorizationError();
 }
 
-/** Bytes of entropy in an enrollment key. 32 = 256 bits. */
-export const ENROLLMENT_KEY_BYTES = 32;
-
 /** Default lifetime of a freshly minted key. An invitation is handed over in the moment; one that outlives the conversation is a standing credential nobody remembers issuing. */
 export const ENROLLMENT_TTL_MS = 60 * 60 * 1000;
 
 export const ENROLLMENT_ID_PREFIX = 'en_';
 const ENROLLMENT_ID_BYTES = 12;
 
-/** Shape of every minted key: `ENROLLMENT_KEY_BYTES` random bytes as unpadded base64url. */
-export const ENROLLMENT_KEY_PATTERN = new RegExp(`^[A-Za-z0-9_-]{${Math.ceil((ENROLLMENT_KEY_BYTES * 4) / 3)}}$`);
+export { ENROLLMENT_KEY_PATTERN };
+
+export async function newEnrollmentKey(projectId?: string | null) {
+  const kind = invitationToken(projectId);
+  const random = toBase64Url(crypto.getRandomValues(new Uint8Array(kind.bytes)));
+  return { key: kind.format(random), hash: await sha256Hex(random) };
+}
+
+export function enrollmentKind(key: string, device = false) {
+  if (device) return MYCO_TOKENS.device.pattern.test(key) ? 'device' : null;
+  if (!ENROLLMENT_KEY_PATTERN.test(key)) return null;
+  return MYCO_TOKENS.sandbox.pattern.test(key) ? 'sandbox' : 'invitation';
+}
 
 interface IssuedEnrollmentAuthority {
   key: string;
@@ -95,9 +104,9 @@ export async function issueEnrollmentAuthority(
     const snapshot = await readAuthorization(db, target === null ? { subjectMember: createdByMember } : { subjectMember: createdByMember, targetMember: target });
     if (!authorize(memberSubjectOf(snapshot, createdByMember, 'http'), options.role === 'admin' ? 'owner' : 'admin', enrollmentResourceOf(snapshot, target, options.role))) throw new EnrollmentAuthorizationError();
   }
-  const key = toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_KEY_BYTES)));
+  const { key, hash } = await newEnrollmentKey(options.projectId);
   const id = `${ENROLLMENT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_ID_BYTES)))}`;
-  const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, await sha256Hex(key), id, options);
+  const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, hash, id, options);
   if ((await rows(db, mint.write)).length !== 1) throw new EnrollmentAuthorizationError();
   const { expiresAt } = mint;
   return { key, id, expiresAt };
@@ -112,8 +121,8 @@ export function ensureMemberWrite(db: RelationalStore, id: string, nowMs: number
 }
 
 /** The invitation's immutable target and granted role, or null for an absent or invalid invitation. */
-export async function enrollmentTarget(db: RelationalStore, keyHash: string): Promise<{ id: string; memberId: string | null; role: MemberRole; projectId: string | null } | null> {
-  const row = await first(db, enrollmentTargetRead.bind(keyHash));
+export async function enrollmentTarget(db: RelationalStore, keyHash: string, kind: NonNullable<ReturnType<typeof enrollmentKind>>): Promise<{ id: string; memberId: string | null; role: MemberRole; projectId: string | null } | null> {
+  const row = await first(db, enrollmentTargetRead.bind(keyHash, kind));
   if (row === null) return null;
   const role = asMemberRole(row.role);
   return role === null ? null : { id: row.id, memberId: row.member_id, role, projectId: row.project_id };
@@ -124,10 +133,11 @@ type SpendRefusal = { admissible: false; reason: EnrollmentRefusal } | { admissi
 
 /** Describes enrollment refusals in wire precedence order after a transaction admits no credential. */
 export async function explainEnrollment(
-  db: RelationalStore, presentedKey: string, nowMs: number, opts: { forProject?: boolean; memberId?: string } = {},
+  db: RelationalStore, presentedKey: string, nowMs: number, opts: { forProject?: boolean; memberId?: string; device?: boolean } = {},
 ): Promise<SpendRefusal> {
-  if (!ENROLLMENT_KEY_PATTERN.test(presentedKey)) return { admissible: false, reason: 'unknown' };
-  const row = await first(db, enrollmentExplanation.bind(await sha256Hex(presentedKey)));
+  const kind = enrollmentKind(presentedKey, opts.device);
+  if (!kind) return { admissible: false, reason: 'unknown' };
+  const row = await first(db, enrollmentExplanation.bind(await sha256Hex(MYCO_TOKENS[kind].digestInput(presentedKey)), kind));
   if (row === null) return { admissible: false, reason: 'unknown' };
   if (row.revoked_at !== null || Number(row.voided) === 1) return { admissible: false, reason: 'revoked' };
   if (row.used_at !== null) return { admissible: false, reason: 'already_used' };

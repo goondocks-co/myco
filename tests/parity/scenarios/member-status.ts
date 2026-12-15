@@ -2,7 +2,6 @@ import { expect } from 'bun:test';
 import { jsonBody } from '../../helpers/json-body.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { SIZE_LIMIT_UNAVAILABLE } from '@myco-server-worker/platform/cloudflare/store-maintenance.js';
-import { RUN_SCOPE } from '@myco-server-worker/pipeline.js';
 import { memberHeadersFor, waitFor, type ParityScenario } from '../harness.ts';
 import { allowWorkerClaims, claimRun, endRun, event, owner, untilPublished } from '../clients/requests.ts';
 
@@ -81,7 +80,7 @@ export const memberStatus: ParityScenario = {
     const claimed = await claimRun(target);
     expect(claimed.claimed).toBe(true);
     try {
-      expect(await jsonBody(await read('{}', memberHeadersFor(claimed.run!.runToken, target.projectId)))).toEqual({ persisted: false, code: 'run_scope', reason: RUN_SCOPE });
+      expect(await jsonBody(await read('{}', memberHeadersFor(claimed.run!.runToken, target.projectId)))).toEqual({ error: 'unauthorized' });
     } finally { expect(await endRun(target, claimed.run!)).toMatchObject({ ended: true }); }
 
     const resolved = await fetch(`${target.url}/spores/list`, { method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' }, body: '{}' });

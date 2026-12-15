@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { isAdmin } from './roles.js';
 import { parseRunnerCredentialChoices, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { tryNameMemberFromLogin } from './members-admin.js';
@@ -9,7 +10,7 @@ import { toBase64Url } from '../base64.js';
 import { sha256Hex } from '../hash.js';
 import { badRequest, readJsonObject, withRunnerSignInRefusal } from '../api/scope.js';
 import type { Bound } from '../db/index.js';
-import { enrollmentMintWrite, ENROLLMENT_KEY_BYTES, ENROLLMENT_KEY_PATTERN, ENROLLMENT_IDENTITY_PATTERN } from './enrollment.js';
+import { enrollmentMintWrite, ENROLLMENT_IDENTITY_PATTERN } from './enrollment.js';
 import { commitNamed, refused } from '../db/index.js';
 import { DEVICE_DECISION_REFUSED, deviceDecisionWrites } from '../db/identity/device-decision.js';
 import {
@@ -98,11 +99,12 @@ export async function handleRunnerDeviceStart(env: ServerEnv, request: Request, 
 async function startDeviceRequest(env: ServerEnv, request: Request, now: number, source: string,
   device: { machineId: string; machineName: string; os: string; runner: { name: string; candidateHash: string; credentialChoices: RunnerCredentialChoices; replacingId: string | null } | null }): Promise<Response> {
   if (!await hasLinkedAdmin(env.db)) return deviceError(AUTH_SETUP_CODES.noOwner, 409);
-  const deviceCode = toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_KEY_BYTES)));
+  const kind = device.runner === null ? MYCO_TOKENS.device : MYCO_TOKENS.registration;
+  const deviceCode = kind.format(toBase64Url(crypto.getRandomValues(new Uint8Array(kind.bytes))));
   const userCode = newUserCode();
   const id = `en_device_${crypto.randomUUID()}`;
   const inserted = await storeDeviceRequest(env.db, {
-    id, deviceHash: await sha256Hex(deviceCode), userHash: await sha256Hex(userCode.replace('-', '')),
+    id, deviceHash: await sha256Hex(kind.digestInput(deviceCode)), userHash: await sha256Hex(userCode.replace('-', '')),
     machineId: device.machineId, machineName: device.machineName, os: device.os, source, now, expiresAt: now + DEVICE_TTL_MS, intervalSeconds: DEVICE_POLL_SECONDS,
     runner: device.runner === null ? null : { name: device.runner.name, candidateHash: device.runner.candidateHash, replacingId: device.runner.replacingId, credentialChoices: JSON.stringify(device.runner.credentialChoices) },
     limits: { pending: DEVICE_PENDING_PER_SOURCE, perWindow: DEVICE_STARTS_PER_MINUTE, windowStart: now - DEVICE_START_WINDOW_MS },
@@ -116,15 +118,16 @@ async function startDeviceRequest(env: ServerEnv, request: Request, now: number,
 /** Polling cadence is advanced atomically, including each persistent RFC 8628 five-second slowdown. A runner request is never redeemed here. */
 export async function handleDevicePoll(env: ServerEnv, request: Request, now: number): Promise<Response> {
   const body = await readJsonObject(request);
-  if (body === null || Object.keys(body).some(k => k !== 'device_code') || typeof body.device_code !== 'string' || !ENROLLMENT_KEY_PATTERN.test(body.device_code)) return deviceError('invalid_request');
-  const hash = await sha256Hex(body.device_code);
+  if (body === null || Object.keys(body).some(k => k !== 'device_code') || typeof body.device_code !== 'string') return deviceError('invalid_request');
+  if (!MYCO_TOKENS.device.pattern.test(body.device_code)) return deviceError('invalid_grant');
+  const hash = await sha256Hex(MYCO_TOKENS.device.digestInput(body.device_code));
   const row = await memberPollRow(env.db, hash);
   if (row === null || row.used_at !== null) return deviceError('invalid_grant');
   const paced = await pacePoll(env, row, hash, now);
   if (paced !== null) return paced;
   const joined = await joinMember(env, {
     key: body.device_code, machineId: row.machine_id, runtimeLabel: row.machine_name.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64), runtimeKind: 'persistent',
-  }, now);
+  }, now, 'device');
   const answer = await joined.json() as Record<string, unknown>;
   if (answer.joined !== true) return deviceError(answer.code === 'identity_claimed' ? 'identity_claimed' : 'invalid_grant');
   return Response.json(answer);
@@ -137,8 +140,9 @@ export async function handleDevicePoll(env: ServerEnv, request: Request, now: nu
  */
 export async function handleRunnerDevicePoll(env: ServerEnv, request: Request, now: number): Promise<Response> {
   const body = await readJsonObject(request);
-  if (body === null || Object.keys(body).some(k => k !== 'device_code') || typeof body.device_code !== 'string' || !ENROLLMENT_KEY_PATTERN.test(body.device_code)) return deviceError('invalid_request');
-  const hash = await sha256Hex(body.device_code);
+  if (body === null || Object.keys(body).some(k => k !== 'device_code') || typeof body.device_code !== 'string') return deviceError('invalid_request');
+  if (!MYCO_TOKENS.registration.pattern.test(body.device_code)) return deviceError('invalid_grant');
+  const hash = await sha256Hex(MYCO_TOKENS.registration.digestInput(body.device_code));
   const row = await runnerPollRow(env.db, hash);
   if (row === null) return deviceError('invalid_grant');
   const paced = await pacePoll(env, row, hash, now);

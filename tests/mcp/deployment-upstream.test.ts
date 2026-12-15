@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, expect, it } from 'bun:test';
 import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL } from '@myco/member/credential.js';
 import { MEMBER_PROTOCOL, PROJECT_HEADER, PROTOCOL_HEADER } from '@myco/member/constants.js';
@@ -9,7 +10,7 @@ import { credentialFlagPresent, declaredCredentialSource, deploymentHeaders, res
  * every member request carries. The bridge and the CLI both build on this.
  */
 describe('deployment upstream', () => {
-  const token = 'A'.repeat(43);
+  const token = MYCO_TOKENS.member.format('A'.repeat(43));
 
   it('resolves the env triplet to the Deployment\'s /mcp and /health with the member headers', () => {
     const upstream = resolveDeploymentUpstream('env', { mycoHome: 'selected', env: { [ENV_SERVER_URL]: 'https://srv.example/', [ENV_MEMBER_TOKEN]: token, [ENV_PROJECT]: 'proj_1' } });

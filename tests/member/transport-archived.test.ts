@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, expect, it } from 'bun:test';
 import { classifyBlobAnswer, classifyEventAnswer, classifyRefreshAnswer } from '@myco/member/transport.js';
 
@@ -13,7 +14,7 @@ describe('an archived project, as the member reads it', () => {
   });
 
   it('never reads a refresh as refused for it: a rotated credential is a rotated credential', () => {
-    const refreshed = classifyRefreshAnswer(answer({ refreshed: true, token: 'myco_' + 'a'.repeat(43), tokenId: 'mt_next', expiresAt: 10, refreshAfter: 5 }));
+    const refreshed = classifyRefreshAnswer(answer({ refreshed: true, token: MYCO_TOKENS.member.format('a'.repeat(43)), tokenId: 'mt_next', expiresAt: 10, refreshAfter: 5 }));
     expect(refreshed.class).toBe('refreshed');
   });
 });

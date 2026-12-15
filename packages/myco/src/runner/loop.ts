@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { memberMask } from '../member/capture-mask.js';
 import { claimRefusal, runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { abortable } from '@myco/utils/abortable.js';
@@ -410,7 +411,7 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const asRun = (value: unknown): ClaimedRun | null => {
   if (value === null || typeof value !== 'object') return null;
   const run = value as ClaimedRun;
-  const named = typeof run.id === 'string' && typeof run.task === 'string' && typeof run.harness === 'string' && typeof run.runToken === 'string';
+  const named = typeof run.id === 'string' && typeof run.task === 'string' && typeof run.harness === 'string' && typeof run.runToken === 'string' && MYCO_TOKENS.run.pattern.test(run.runToken);
   if (!named || !(typeof run.instruction === 'string' || run.instruction === null)) return null;
   let repository: RepositoryCheckoutSpec | undefined;
   try { repository = run.repository === undefined ? undefined : parseRepositoryCheckoutSpec(run.repository); } catch { return null; }

@@ -17,7 +17,6 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { latestOutcome, runMaintenance } from '@myco-server-worker/core/store-maintenance.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
-import { RUN_SCOPE } from '@myco-server-worker/pipeline.js';
 import { blobPost, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, asOwnerPost } from './helpers/owner.js';
 
@@ -112,7 +111,7 @@ describe('POST /members/status', () => {
 
     await ensureMember(e.db, HARNESS_MEMBER_ID, Date.now(), 'member', 'harness runtime');
     const harness = await issueMemberToken(e.db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, Date.now());
-    expect(await jsonBody(await worker.fetch(status(harness.token), env))).toEqual({ persisted: false, code: 'run_scope', reason: RUN_SCOPE });
+    expect(await jsonBody(await worker.fetch(status(harness.token), env))).toEqual({ error: 'unauthorized' });
 
     const minted = await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/grants', { label: 'status reader' }), env);
     const { key } = await minted.json() as { key: string };

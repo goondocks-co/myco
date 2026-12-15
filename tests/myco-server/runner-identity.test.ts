@@ -548,7 +548,7 @@ describe('the lease lifecycle of a runner', () => {
       const member = await issueMemberToken(r.e.db, { memberId: ADMIN, machineId: 'mini-1' }, r.now());
       r.e.sqlite.run(`UPDATE agent_run_attempts SET machine_id = 'mini-1' WHERE run_id = ?`, [first.id]);
       const page = { projectId: 'proj_1', runId: first.id, attemptId: first.attemptId, page: 0, pages: 1, total: 0, overflow: 0, unrecognized: { total: 0, shapes: {} }, steps: [] };
-      expect(await r.json(r.post('/worker/steps', page, memberHeaders(member.token)))).toMatchObject({ persisted: false, code: 'not_admin' });
+      expect(await r.json(r.post('/worker/steps', page, memberHeaders(member.token)))).toMatchObject({ error: 'unauthorized' });
       expect(await r.json(r.asRunner(token, '/worker/steps', page))).toMatchObject({ persisted: true, stored: true });
 
       r.advance(WORKER_LEASE_MS + 1);

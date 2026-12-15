@@ -221,5 +221,9 @@ function envCredential(env: NodeJS.ProcessEnv): CredentialRecord | null {
     stderr(`${ENV_SERVER_URL} must be ${MEMBER_SERVER_URL_RULE} — no capture`);
     return null;
   }
+  if (!isMemberTokenShape(token!)) {
+    stderr(`${ENV_MEMBER_TOKEN} must be a member token — no capture`);
+    return null;
+  }
   return { serverUrl: serverUrl!, token: token!, projectId: projectId!, source: 'env' };
 }

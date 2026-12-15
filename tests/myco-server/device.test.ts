@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, expect, it, spyOn } from 'bun:test';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
@@ -197,7 +198,7 @@ describe('device authorization', () => {
       const start = await r.start('racing_device');
       expect(await json(await r.post('/members/join', { key: start.device_code, machineId: 'racing_device' }))).toMatchObject({ joined: false, code: 'enrollment_unknown' });
       await r.decide(start.user_code);
-      expect(await json(await r.post('/members/join', { key: start.device_code, machineId: 'substituted_machine' }))).toMatchObject({ joined: false, code: 'identity_claimed' });
+      expect(await json(await r.post('/members/join', { key: start.device_code, machineId: 'substituted_machine' }))).toMatchObject({ joined: false, code: 'enrollment_unknown' });
       const before = r.count();
       const replies = await Promise.all([r.poll(start.device_code), r.poll(start.device_code)]);
       expect(replies.filter(x => x.joined === true)).toHaveLength(1);
@@ -250,7 +251,7 @@ describe('device authorization', () => {
         expect({ ...label, status, refused: status >= 400 && status < 500 }).toEqual({ ...label, status, refused: true });
         expect({ ...label, decision: r.e.sqlite.query('SELECT decision FROM device_requests').get() }).toEqual({ ...label, decision: { decision: null } });
         expect({ ...label, poll: await r.poll(start.device_code) }).toEqual({ ...label, poll: { error: 'authorization_pending' } });
-        expect({ ...label, authority: await r.e.serverEnv.db.prepare('SELECT id FROM enrollment_authorities WHERE key_hash = ?').bind(await sha256Hex(start.device_code)).first() })
+        expect({ ...label, authority: await r.e.serverEnv.db.prepare('SELECT id FROM enrollment_authorities WHERE key_hash = ?').bind(await sha256Hex(MYCO_TOKENS.device.digestInput(start.device_code))).first() })
           .toEqual({ ...label, authority: null });
       });
     }

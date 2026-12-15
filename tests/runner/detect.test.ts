@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { runnerAgentLoginReady } from '@goondocks/myco-shared/runner-fleet';
 import { describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '../support/fenced-fs.mjs';
@@ -156,7 +157,7 @@ describe('worker login probe cadence', () => {
           if (new URL(String(input)).pathname === '/worker/claim') {
             if (++claims === 1) return answer({ persisted: true, claimed: true, leaseMs: 60_000, heartbeatMs: 30_000,
               run: { id: 'run_probe', projectId: 'proj_fixture', task: 'extract-curate', harness: 'claude-code',
-                instruction: null, instructions: null, timeoutSeconds: 60, runToken: 'fixture', credentialEnv: {}, profile: STUB_PROFILE },
+                instruction: null, instructions: null, timeoutSeconds: 60, runToken: MYCO_TOKENS.run.format('fixture'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE },
             });
             stopping.abort();
           }

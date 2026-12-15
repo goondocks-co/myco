@@ -1,3 +1,4 @@
+import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 /**
  * `myco login <url>` — the human half of #1158's join.
  *
@@ -206,7 +207,7 @@ describe('myco login', () => {
 
   it('refuses an unknown option and a second link, and never quotes what it was given', async () => {
     const rig = unjoinedRig();
-    const link = `https://s/join#${'k'.repeat(43)}`;
+    const link = `https://s/join#${MYCO_TOKENS.invitation.format('k'.repeat(43))}`;
 
     expect(await run([link, '--token', 'secret'], deps(rig))).toBe(false);
     expect(err.join('\n')).toContain('unknown option --token');
