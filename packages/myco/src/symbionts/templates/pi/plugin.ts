@@ -752,6 +752,7 @@ function captureMask(home: string, active?: string, env = process.env) {
 }
 return captureMask;
 })();
+const MEMBER_TRANSCRIPT_RETENTION_MS = 2592000000;
 interface WriterClaim { instance: string; at: number; born?: number }
 
 type PluginCaptureStatus = "committed" | "refused" | "failed";
@@ -1086,6 +1087,17 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
     let files: string[];
     try { files = fileSystem.readdirSync(pendingDir).sort(); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+    const cutoff = Date.now() - MEMBER_TRANSCRIPT_RETENTION_MS;
+    for (const name of files) {
+      if (!name.endsWith(".jsonl.damaged")) continue;
+      const file = join(pendingDir, name);
+      try {
+        const stat = fileSystem.lstatSync(file);
+        if (stat.isFile() && stat.mtimeMs <= cutoff) fileSystem.unlinkSync(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") noteOnce(`cleanup-${file}`, `${file}: cannot remove damaged capture (${(error as Error).message})`);
+      }
+    }
     files = files.filter(name => name.endsWith(".jsonl") && replayedCaptureSizes.get(join(pendingDir, name)) !== fileSystem.statSync(join(pendingDir, name)).size);
     if (files.length === 0) return;
     const transcript = transcriptPathFor(directory, agent, sessionId, routingKey)!;
