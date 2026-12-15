@@ -1,0 +1,87 @@
+/**
+ * The maintenance claim as a hosted operator takes, reads and releases it. `write-fence.ts` owns the row and asserts its
+ * absence inside the Deployment; this is the other side, sent through the provider's command path, which binds no
+ * parameters, so every value is rendered as a quoted literal.
+ *
+ * A claim is taken only at the schema and lineage the update was planned for, while no runner holds a live lease and no
+ * export start is reserved, and is released only by its owner at the schema the operation reached.
+ */
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import { SQL_NOW_MS } from '../../core/run-deadline.js';
+import { abortSql, refusalCode, refused } from '../kernel/refusal.js';
+import { exportStartSql, operatorExportHold } from '../recovery/export-start.js';
+import { MAINTENANCE_CLAIM_KEY, RECOVERY_EXPORT_START_KEY, type MaintenanceClaim } from './write-fence.js';
+
+const CLAIM_NO_LONGER_HELD = refusalCode('claim_no_longer_held');
+/** The schemas that brought run leases, operator recovery holds, and leases named by runner. */
+const LEASE_SCHEMA = 33;
+const OPERATOR_HOLD_SCHEMA = 43;
+const RUNNER_LEASE_SCHEMA = 79;
+
+const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
+const CLAIM = `(SELECT value FROM schema_meta WHERE key = '${MAINTENANCE_CLAIM_KEY}')`;
+const DEPLOYMENT_ID = "(SELECT value FROM schema_meta WHERE key = 'deployment_id')";
+const STAMP = "(SELECT value FROM schema_meta WHERE key = 'version')";
+const EXPORT_RESERVED = `EXISTS (SELECT 1 FROM schema_meta WHERE key = '${RECOVERY_EXPORT_START_KEY}')`;
+const ownedBy = (owner: string) => `json_extract(${CLAIM}, '$.owner') = ${literal(owner)}`;
+
+/** The live stamp, lineage and claim in one snapshot: `value`, `claim` and `deploymentId`. */
+export const MAINTENANCE_STATE_SQL = `SELECT value, ${CLAIM} AS claim, ${DEPLOYMENT_ID} AS deploymentId FROM schema_meta WHERE key = 'version'`;
+
+const OPERATION = /^[a-z]+(?:_[a-z]+)*$/;
+const MAX_INSTANT_MS = 8_640_000_000_000_000;
+
+/** The claim a stored value records, or null where it is not one this build can read. */
+export function maintenanceClaimOf(value: string): MaintenanceClaim | null {
+  let claim: Partial<Record<keyof MaintenanceClaim, unknown>> | null;
+  try { claim = JSON.parse(value) as typeof claim; } catch { return null; }
+  if (claim === null || typeof claim !== 'object') return null;
+  const { owner, operation, claimed_at } = claim;
+  if (typeof owner !== 'string' || owner === '' || typeof operation !== 'string' || !OPERATION.test(operation)) return null;
+  if (typeof claimed_at !== 'number' || !Number.isSafeInteger(claimed_at) || claimed_at < 0 || claimed_at > MAX_INSTANT_MS) return null;
+  return { owner, operation, claimed_at };
+}
+
+/** Runs a runner still holds, by what the schema at `start` records about them. */
+function liveRunnerLeases(start: number): string {
+  if (start < LEASE_SCHEMA) return 'SELECT 1 WHERE 0';
+  const owner = start < RUNNER_LEASE_SCHEMA
+    ? "NULLIF(leased_by, '') IS NOT NULL"
+    : "(NULLIF(leased_runner_id, '') IS NOT NULL OR NULLIF(leased_by, '') IS NOT NULL)";
+  return `SELECT 1 FROM agent_runs WHERE status = '${runStatus.key.running}' AND ${owner} AND lease_expires_at > ${SQL_NOW_MS}`;
+}
+
+/** Takes the claim for an update from schema `start`, answering its row, or no row while something blocks it. */
+export const takeClaimSql = ({ owner, start, deploymentId }: { owner: string; start: number; deploymentId: string }): string =>
+  `INSERT INTO schema_meta (key,value)
+SELECT '${MAINTENANCE_CLAIM_KEY}', json_object('owner', ${literal(owner)}, 'operation', 'update', 'claimed_at', ${SQL_NOW_MS})
+WHERE ${CLAIM} IS NULL AND ${STAMP} = ${literal(String(start))}
+AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
+AND NOT EXISTS (${liveRunnerLeases(start)}) AND NOT ${EXPORT_RESERVED}
+RETURNING key,value`;
+
+/** What keeps a claim from being taken: live leases, and the export reservation with who reserved it and when. */
+export const claimBlockersSql = (start: number): string =>
+  `SELECT (SELECT COUNT(*) FROM (${liveRunnerLeases(start)})) AS leases, reservation, attempt, reserved_at FROM (${exportStartSql.refusal})`;
+
+/** Who reserved an export start, by the attempt it recorded. */
+export function exportReservedBy(attempt: string): 'operator' | 'producer' | 'unknown' {
+  if (operatorExportHold(attempt) !== null) return 'operator';
+  return attempt.startsWith('producer:') ? 'producer' : 'unknown';
+}
+
+/** Clears export starts a finished operator backup left reserved, or null at a schema that has no operator holds. */
+export const settleLapsedExportsSql = (start: number): string | null => start >= OPERATOR_HOLD_SCHEMA ? exportStartSql.releaseLapsedOperator : null;
+
+/** Releases `owner`'s claim at the schema its operation reached. */
+export const releaseClaimSql = ({ owner, schema, deploymentId }: { owner: string; schema: number; deploymentId: string }): string =>
+  `DELETE FROM schema_meta WHERE key = '${MAINTENANCE_CLAIM_KEY}' AND ${ownedBy(owner)}
+AND ${STAMP} = ${literal(String(schema))} AND ${DEPLOYMENT_ID} = ${literal(deploymentId)}
+RETURNING key,value`;
+
+/** `sql` behind the assertion that `owner` still holds the claim: the whole request stops where it does not. */
+export const claimedSql = (owner: string, sql: string): string =>
+  `SELECT CASE WHEN ${ownedBy(owner)} THEN 1 ELSE ${abortSql(CLAIM_NO_LONGER_HELD)} END AS admitted;\n${sql}`;
+
+/** Whether a store refused guarded work because its claim is gone. */
+export const claimLost = (error: unknown): boolean => refused(error, CLAIM_NO_LONGER_HELD);

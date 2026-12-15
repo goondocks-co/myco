@@ -32,6 +32,7 @@ import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { retryAfterMs } from '@myco/utils/retry-after.js';
 import { sleep as wait } from '@myco/utils/sleep.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
+import { HOSTED_STAMP_SQL, HOSTED_TABLES_SQL } from '@goondocks/myco-server/hosted';
 import { connectionFailure, objectReadFailureDetail, ObjectReadError, RECOVERY_OBJECT_COPY_CONCURRENCY, transientReadFailure, transientStatus } from './object-read.js';
 import { r2ErrorText, r2StorageErrorCode, r2StorageHeaders, r2StorageUrl, sameR2Target, R2_FETCH_OPTIONS, storageKeyRefusal, type R2Target, type StorageKey, type StorageKeyPurpose } from './cloudflare-r2.js';
 
@@ -341,7 +342,7 @@ export async function currentTimeTravelBookmark(options: CloudflareOptions & { d
 
 export async function cloudflareDatabaseHasTables(options: CloudflareOptions & { databaseName: string }): Promise<boolean> {
   const tables = z.array(z.object({ name: z.string() })).parse(await queryCloudflareDatabase({ ...options,
-    sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name != 'd1_migrations'",
+    sql: HOSTED_TABLES_SQL,
     timeoutMs: D1_STATEMENT_TIMEOUT_MS }));
   return tables.length > 0;
 }
@@ -350,7 +351,7 @@ export async function cloudflareDatabaseHasTables(options: CloudflareOptions & {
 export async function cloudflareSchemaVersion(options: CloudflareOptions & { databaseName: string }): Promise<number> {
   if (!await cloudflareDatabaseHasTables(options)) return 0;
   const rows = await queryCloudflareDatabase({ ...options,
-    sql: "SELECT value FROM schema_meta WHERE key = 'version'", timeoutMs: D1_STATEMENT_TIMEOUT_MS });
+    sql: HOSTED_STAMP_SQL, timeoutMs: D1_STATEMENT_TIMEOUT_MS });
   const answer = z.array(z.object({ value: z.string().regex(/^[1-9][0-9]*$/) })).length(1).safeParse(rows);
   if (!answer.success) throw new Error('D1 returned no valid schema version; schema update refused');
   const version = Number(answer.data[0]!.value);

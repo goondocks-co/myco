@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { Database } from 'bun:sqlite';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
-import { SCHEMA_STEPS, migrationFileName } from '@goondocks/myco-server/hosted';
+import { MIGRATION_LEDGER_SQL, MIGRATION_LEDGER_TABLE, fillMigrationLedgerSql, isMigrationFile } from '@goondocks/myco-server/hosted';
 import { decimalBytes } from '@myco/utils/quantities.js';
 import { D1_STATEMENT_TIMEOUT_MS, importCloudflareDatabase, queryCloudflareDatabase, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
 import { applyCloudflareSchema } from './cloudflare-schema.js';
@@ -79,17 +79,11 @@ export async function restoreCloudflareDatabase(options: CloudflareOptions & {
     }
     await applyCloudflareSchema({ ...options, prepare: async (admitted) => {
       const ledgerFile = path.join(temporary, 'ledger.sql');
-      const knownNames = SCHEMA_STEPS.map(migrationFileName);
-      if (names.some((row) => row.name === 'd1_migrations')) {
-        const existing = tables.parse(await query('SELECT name FROM d1_migrations'));
-        if (existing.some((row) => !knownNames.includes(row.name))) throw new Error('destination has an unknown migration ledger entry');
+      if (names.some((row) => row.name === MIGRATION_LEDGER_TABLE)) {
+        const existing = tables.parse(await query(MIGRATION_LEDGER_SQL));
+        if (existing.some((row) => !isMigrationFile(row.name))) throw new Error('destination has an unknown migration ledger entry');
       }
-      const ledger = [
-        'CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE,applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)',
-        ...SCHEMA_STEPS.filter((step) => step.version <= sourceVersion)
-          .map((step) => `INSERT OR IGNORE INTO d1_migrations(name) VALUES('${migrationFileName(step)}')`),
-      ];
-      fs.writeFileSync(ledgerFile, ledger.join(';\n') + ';\n', { mode: 0o600 });
+      fs.writeFileSync(ledgerFile, fillMigrationLedgerSql(sourceVersion), { mode: 0o600 });
       await importCloudflareDatabase({ ...options, file: ledgerFile });
       return admitted;
     } });

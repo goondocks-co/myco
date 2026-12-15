@@ -1,13 +1,13 @@
 import path from 'node:path';
 import {
   THIN_LEARNING_REMOVAL_VERSION, THIN_LEARNING_PAUSE_VERSION, thinLearningUpgradeAdmission, budgetMigration, budgetCompletionMessage,
-  SCHEMA_STEPS, migrationFileName,
+  claimedSql, migrationFileAfter,
 } from '@goondocks/myco-server/hosted';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { cloudflareSchemaVersion, currentTimeTravelBookmark, runCloudflareCommand, queryCloudflareDatabase, queryCloudflareDatabaseBatch, runCloudflareStatement, D1_STATEMENT_TIMEOUT_MS, type CloudflareOptions, type DeploymentRecord } from './cloudflare.js';
 import { cloudflareOperation } from './cloudflare-operation.js';
 import { applyMigrationsPaced, isD1Overload, SchemaUpdateStopped, workerSchemaEvidence, type OverloadRetry, type PacedApply, type StopEvidence } from './cloudflare-migration-pacing.js';
-import { cloudflareClaimAssertion, CloudflareClaimLost, cloudflareGuardedError, type MaintenanceDatabase } from './cloudflare-maintenance.js';
+import { CloudflareClaimLost, cloudflareGuardedError, type MaintenanceDatabase } from './cloudflare-maintenance.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, saveCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 interface SchemaOptions extends CloudflareOptions {
@@ -130,10 +130,7 @@ export const applyCloudflareSchema = cloudflareOperation(async (options: SchemaO
           }
         },
         liveSchema: () => cloudflareSchemaVersion(database),
-        fileAfter: (version) => {
-          const step = SCHEMA_STEPS.find((candidate) => candidate.version === version + 1);
-          return step === undefined ? undefined : migrationFileName(step);
-        },
+        fileAfter: migrationFileAfter,
         evidence,
         ...(options.report === undefined ? {} : { report: options.report }),
         ...(options.overloadRetry === undefined ? {} : { retry: options.overloadRetry }),
@@ -189,7 +186,7 @@ export const applyCloudflareSchema = cloudflareOperation(async (options: SchemaO
       if (step.read) rows = await queryCloudflareDatabase(request) as Record<string, unknown>[];
       else {
         if (guardedOwner === undefined) await runCloudflareStatement(request);
-        else await queryCloudflareDatabaseBatch({ ...request, sql: `${cloudflareClaimAssertion(guardedOwner)};\n${step.sql}` }, 2);
+        else await queryCloudflareDatabaseBatch({ ...request, sql: claimedSql(guardedOwner, step.sql) }, 2);
         rows = [];
       }
     } catch (cause) {

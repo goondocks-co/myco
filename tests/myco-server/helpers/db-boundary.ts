@@ -44,9 +44,7 @@ export const OPERATOR: BoundaryProject = { root: join(PACKAGES, 'myco/src/server
 /** Operator files that may hold a boundary site. Each is one transport or template, or code still to move into the server. */
 export const OPERATOR_ALLOWED = new Map<string, string>([
   ['wrangler-template.ts', 'Provider configuration text, not a statement'],
-  ['cloudflare.ts', 'To move: reads the hosted tables and stamp'],
-  ['cloudflare-maintenance.ts', 'To move: the hosted maintenance claim'],
-  ['cloudflare-recovery-database.ts', 'To move: hosted import progress and the migration ledger'],
+  ['cloudflare-recovery-database.ts', 'To move: hosted import progress'],
   ['recovery-sql.ts', 'To move: writes the hosted import'],
   ['recovery-bundle.ts', 'To move: checks a captured snapshot'],
   ['recovery-bundle-inventory.ts', 'To move: locator index over a snapshot'],
