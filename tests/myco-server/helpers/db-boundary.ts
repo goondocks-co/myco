@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript-v6';
 
 export interface BoundarySite {
-  kind: 'prepare' | 'batch' | 'exec' | 'sql' | 'changes' | 'compile' | 'sqlite';
+  kind: 'prepare' | 'batch' | 'exec' | 'sql' | 'changes' | 'compile' | 'sqlite' | 'query';
   line: number;
 }
 
@@ -41,9 +41,8 @@ export const SERVER: BoundaryProject = { root: join(PACKAGES, 'myco-server/src')
 /** The operator's side of a Deployment: it reaches the server through declared entries and states no SQL of its own. */
 export const OPERATOR: BoundaryProject = { root: join(PACKAGES, 'myco/src/server'), config: join(PACKAGES, 'myco/tsconfig.json') };
 
-/** Operator files that may hold a boundary site. Each is one transport or template, or code still to move into the server. */
+/** Operator files that may hold a boundary site: each is code still to move into the server. */
 export const OPERATOR_ALLOWED = new Map<string, string>([
-  ['wrangler-template.ts', 'Provider configuration text, not a statement'],
   ['cloudflare-recovery-database.ts', 'To move: hosted import progress'],
   ['recovery-sql.ts', 'To move: writes the hosted import'],
   ['recovery-bundle.ts', 'To move: checks a captured snapshot'],
@@ -53,6 +52,9 @@ export const OPERATOR_ALLOWED = new Map<string, string>([
   ['sql-dump.ts', 'To move: runs an export one checked statement at a time'],
 ]);
 
+/** Provider configuration whose words read as a clause. Only this constant's literal is excused; the rest of its file is gated. */
+export const CONFIGURATION_LITERAL = { file: 'wrangler-template.ts', name: 'WRANGLER_TEMPLATE' } as const;
+
 /** Comments and whitespace a statement may open with. */
 const LEADING = String.raw`(?:\s+|--[^\n]*(?:\n|$)|/\*[\s\S]*?\*/)*`;
 /** The opening of a statement: its keyword in the shape SQL gives it, so a word or sentence that begins with one is prose. */
@@ -61,14 +63,14 @@ const STATEMENT_START = new RegExp(`^${LEADING}(?:` + [
   String.raw`UPDATE\s+(?:OR\s+\w+\s+)?(?:\S+\s+(?:AS\s+\w+\s+)?)?SET\b`,
   String.raw`WITH\s+(?:RECURSIVE\s+)?(?:\w+\s*(?:\([^)]*\)\s*)?)?AS\b`,
   String.raw`PRAGMA\s+\w+`, String.raw`CREATE\s+(?:UNIQUE\s+|VIRTUAL\s+|TEMP(?:ORARY)?\s+)*(?:TABLE|INDEX|VIEW|TRIGGER)\b`,
-  String.raw`VACUUM\s+(?:\w+\s+)?INTO\b`,
+  String.raw`VACUUM\b\s*(?:(?:\w+\s|"[^"]*"|'[^']*'|\[[^\]]*\]|${'`[^`]*`'})\s*)?INTO\b`,
   String.raw`DROP\s+(?:TABLE|INDEX|VIEW|TRIGGER)\b`, String.raw`ALTER\s+TABLE\b`, String.raw`EXPLAIN\s+(?:QUERY\s+PLAN\s+)?(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b`,
 ].join('|') + ')', 'i');
 /** A composed fragment: a bind placeholder beside an uppercase clause keyword used as a word. */
 const BIND_PLACEHOLDER = /\?\d*/;
 const CLAUSE_WORD = /(?<![A-Za-z0-9_])(?:AND|OR|WHERE|SET|VALUES|JOIN|FROM|ON|IN)(?![A-Za-z0-9_])/;
 const FROZEN_SCHEMA = /^db\/schema-v\d+\.ts$/;
-const STORE_KINDS: ReadonlySet<BoundarySite['kind']> = new Set(['prepare', 'batch', 'exec']);
+const STORE_KINDS: ReadonlySet<BoundarySite['kind']> = new Set(['prepare', 'batch', 'exec', 'query', 'sqlite']);
 const BOUND_COMPILERS = new Set(['prepareBound', 'prepareClaimCompanion']);
 
 const namesType = (checker: ts.TypeChecker, type: ts.Type, name: string): boolean => {
@@ -104,24 +106,48 @@ const preparesStatement = (call: ts.CallExpression, receiver: ts.Expression, che
   storeReceiver(receiver, checker)
   || (checker !== undefined && namesType(checker, checker.getTypeAtLocation(call), 'PreparedStatement'));
 
-/** An import that brings the SQLite driver itself, not only its types. */
-const importsSqlite = (node: ts.Node): boolean => ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
-  && node.moduleSpecifier.text === 'bun:sqlite' && !node.importClause?.isTypeOnly;
+const SQLITE_DRIVERS: ReadonlySet<string> = new Set(['bun:sqlite', 'node:sqlite']);
+const namesDriver = (node: ts.Node | undefined): boolean => node !== undefined && ts.isStringLiteralLike(node) && SQLITE_DRIVERS.has(node.text);
 
-/** AST nodes exclude comments and distinguish SQL-producing strings from regex literals. */
-export function boundarySites(source: ts.SourceFile, checker?: ts.TypeChecker): BoundarySite[] {
+/** Anything that brings a SQLite driver itself, not only its types: an import, a re-export, or a call naming it, as `import()` and `require` do. */
+function loadsSqlite(node: ts.Node): boolean {
+  if (ts.isImportDeclaration(node)) return namesDriver(node.moduleSpecifier) && !node.importClause?.isTypeOnly;
+  if (ts.isExportDeclaration(node)) return namesDriver(node.moduleSpecifier) && !node.isTypeOnly;
+  if (ts.isImportEqualsDeclaration(node)) return !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference) && namesDriver(node.moduleReference.expression);
+  return ts.isCallExpression(node) && namesDriver(node.arguments[0]);
+}
+
+const HANDLE_METHODS: Readonly<Record<string, BoundarySite['kind']>> = { prepare: 'prepare', batch: 'batch', exec: 'exec', run: 'exec', query: 'query' };
+
+/** A method the SQLite driver declares on its connection, however far the handle's own type was narrowed. */
+const declaredByConnection = (callee: ts.Expression, checker?: ts.TypeChecker): boolean =>
+  checker?.getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.name : ts.isElementAccessExpression(callee) ? callee.argumentExpression : callee)
+    ?.declarations?.some(({ parent: owner }) => ts.isClassDeclaration(owner) && /^Database(?:Sync)?$/.test(owner.name?.text ?? '')
+      && ts.isModuleBlock(owner.parent) && namesDriver(owner.parent.parent.name)) ?? false;
+
+/** What a call does to a store. `run` also names a statement's own method, so it counts only where the driver declares it on the connection. */
+function storeCall(call: ts.CallExpression, method: string, receiver: ts.Expression, checker?: ts.TypeChecker): BoundarySite['kind'] | undefined {
+  const kind = Object.hasOwn(HANDLE_METHODS, method) ? HANDLE_METHODS[method] : undefined;
+  if (kind === undefined || declaredByConnection(call.expression, checker)) return kind;
+  if (method === 'run') return undefined;
+  return (method === 'prepare' ? preparesStatement(call, receiver, checker) : storeReceiver(receiver, checker)) ? kind : undefined;
+}
+
+/** AST nodes exclude comments and distinguish SQL-producing strings from regex literals. `excused` is one literal that is not SQL. */
+export function boundarySites(source: ts.SourceFile, checker?: ts.TypeChecker, excused?: ts.Node): BoundarySite[] {
   const sites: BoundarySite[] = [];
   const add = (node: ts.Node, kind: BoundarySite['kind']) => sites.push({ kind, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 });
   const visit = (node: ts.Node): void => {
-    if (importsSqlite(node)) add(node, 'sqlite');
+    if (node === excused) return;
+    if (loadsSqlite(node)) add(node, 'sqlite');
     if (ts.isCallExpression(node)) {
       if (compilesBound(node, checker)) add(node, 'compile');
       const callee = node.expression;
       const method = ts.isPropertyAccessExpression(callee) ? callee.name.text
         : ts.isElementAccessExpression(callee) && callee.argumentExpression && ts.isStringLiteral(callee.argumentExpression) ? callee.argumentExpression.text : undefined;
-      if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
-        if (method === 'prepare' && preparesStatement(node, callee.expression, checker)) add(node, 'prepare');
-        else if ((method === 'batch' || method === 'exec') && storeReceiver(callee.expression, checker)) add(node, method);
+      if (method !== undefined && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))) {
+        const kind = storeCall(node, method, callee.expression, checker);
+        if (kind !== undefined) add(node, kind);
       }
     }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) {
@@ -170,11 +196,19 @@ export function gatedSites(key: string, sites: readonly BoundarySite[]): Boundar
   return key.startsWith('db/') ? sites.filter(site => STORE_KINDS.has(site.kind)) : [...sites];
 }
 
+/** The configuration constant's own literal, where `file` is the one that declares it and it holds no expression. */
+export function configurationLiteral(key: string, file: ts.SourceFile): ts.Node | undefined {
+  if (key !== CONFIGURATION_LITERAL.file) return undefined;
+  const declared = file.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations])
+    .find(({ name }) => ts.isIdentifier(name) && name.text === CONFIGURATION_LITERAL.name)?.initializer;
+  return declared !== undefined && ts.isNoSubstitutionTemplateLiteral(declared) ? declared : undefined;
+}
+
 export function boundaryInventory(project: BoundaryProject): Map<string, BoundarySite[]> {
   const { files, checker } = sourceProgram(project);
   return new Map([...files].map(([key, file]) => {
-    const sites = boundarySites(file, checker);
-    return [key, project === OPERATOR ? OPERATOR_ALLOWED.has(key) ? [] : sites : gatedSites(key, sites)];
+    if (project !== OPERATOR) return [key, gatedSites(key, boundarySites(file, checker))];
+    return [key, OPERATOR_ALLOWED.has(key) ? [] : boundarySites(file, checker, configurationLiteral(key, file))];
   }));
 }
 

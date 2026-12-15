@@ -1,7 +1,7 @@
 import { write } from '@myco-server-worker/db/index.js';
 import { expect, it } from 'bun:test';
 import ts from 'typescript-v6';
-import { boundaryInventory, boundarySites, boundaryViolations, changeCountInventory, changeCountSites, changeCountViolations, gatedSites, OPERATOR, SERVER, staleStoreAllowances } from '../myco-server/helpers/db-boundary.js';
+import { boundaryInventory, boundarySites, boundaryViolations, changeCountInventory, changeCountSites, changeCountViolations, configurationLiteral, gatedSites, OPERATOR, SERVER, staleStoreAllowances } from '../myco-server/helpers/db-boundary.js';
 
 const source = (text: string) => ts.createSourceFile('core/example.ts', text, ts.ScriptTarget.Latest, true);
 const inventory = (text: string) => new Map([['core/example.ts', boundarySites(source(text))]]);
@@ -22,9 +22,38 @@ it.each([['server', SERVER], ['operator', OPERATOR]])('names only %s allowances 
   expect(staleStoreAllowances(project)).toEqual([]);
 });
 
-it('counts an import of the SQLite driver and a snapshot copy, but not an import of its types', () => {
-  expect(boundarySites(source(`import { Database } from 'bun:sqlite'; const copy = 'VACUUM INTO ?';`)).map(site => site.kind)).toEqual(['sqlite', 'sql']);
-  expect(boundarySites(source(`import type { Database } from 'bun:sqlite';`))).toEqual([]);
+it('counts every way to load a SQLite driver and every snapshot copy, but not an import of its types', () => {
+  for (const load of [`import { Database } from 'bun:sqlite'`, `export { Database } from 'bun:sqlite'`, `export * from 'node:sqlite'`, `import sqlite = require('bun:sqlite')`,
+    `const { Database } = await import('bun:sqlite')`, `const { Database } = require('bun:sqlite')`, `process.getBuiltinModule('node:sqlite')`]) {
+    expect(boundarySites(source(load)).map(site => site.kind), load).toEqual(['sqlite']);
+  }
+  for (const copy of ['VACUUM INTO ?', 'VACUUM main INTO ?', 'VACUUM "main" INTO ?', 'VACUUM [main] INTO ?']) {
+    expect(boundarySites(source(`const a = ${JSON.stringify(copy)};`)).map(site => site.kind), copy).toEqual(['sql']);
+  }
+  expect(boundarySites(source(`import type { Database } from 'bun:sqlite'; export type { Statement } from 'bun:sqlite'; type D = import('bun:sqlite').Database;`))).toEqual([]);
+});
+
+it('counts a native connection method through a narrowed handle, but not a statement or an unrelated method of that name', () => {
+  const { file, checker } = typedSource(`
+    declare module 'bun:sqlite' {
+      class Statement { run(): void; all(): unknown[] }
+      class Database { exec(sql: string): void; run(sql: string): void; query(sql: string): Statement; }
+    }
+    type Only<T, K extends keyof T> = { [P in K]: T[P] };
+    type Connection = import('bun:sqlite').Database;
+    declare const full: Connection, execOnly: Only<Connection, 'exec'>, runOnly: Only<Connection, 'run'>, queryOnly: Only<Connection, 'query'>;
+    full.query(text).all(); queryOnly.query(text); execOnly.exec(text);
+    runOnly.run(text); full['run'](text);
+    declare const held: import('bun:sqlite').Statement, router: { query(name: string): string; run(name: string): void };
+    held.run(); router.query(text); router.run(text);
+  `);
+  expect(boundarySites(file, checker).map(site => site.kind)).toEqual(['query', 'query', 'exec', 'exec', 'exec']);
+});
+
+it('excuses only the configuration literal in the template file', () => {
+  const file = source('export const WRANGLER_TEMPLATE = `FROM a WHERE b`; export const other = `FROM a WHERE b`; db.exec(text);');
+  expect(boundarySites(file, undefined, configurationLiteral('wrangler-template.ts', file)).map(site => site.kind)).toEqual(['sql', 'exec']);
+  expect(configurationLiteral('cloudflare.ts', file)).toBeUndefined();
 });
 
 it('counts direct store calls inside db but not SQL text, and leaves allowed and frozen files alone', () => {
