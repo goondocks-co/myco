@@ -84,7 +84,8 @@ export function authorityPaths(entries: string[], overrides: Record<string, stri
       const names = runtimeImportNames(source, file).get(moduleKey(resolved.file));
       for (const name of names ?? ['*']) {
         if (name !== '*' && !sensitive.includes(name)) continue;
-        if (from === 'pipeline.ts' && (name === 'matchRoute' || name === 'authorizedMemberStore')) continue;
+        if (from === 'pipeline.ts' && name === 'matchRoute') continue;
+        if ((from === 'pipeline.ts' || from === 'auth/operation-handler.ts') && name === 'authorizedMemberStore') continue;
         if (from === 'mcp/server.ts' && (name === 'entryFor' || name === 'RUN_TOOL_REGISTRY')) continue;
         if (from === 'mcp/http.ts' && name === 'createProtocolServer') continue;
         fail();

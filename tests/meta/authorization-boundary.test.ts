@@ -26,83 +26,106 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "GET /api/projects/{projectId}/canopy-map", "GET /api/projects/{projectId}/search", "GET /api/projects/{projectId}/activity", "GET /api/projects/{projectId}/sessions",
-  "GET /api/projects/{projectId}/sessions/{sessionId}", "GET /api/projects/{projectId}/sessions/{sessionId}/{child}", "GET /api/projects/{projectId}/sessions/{sessionId}/commits",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/artifacts", "GET /api/projects/{projectId}/sessions/{sessionId}/family",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/invocations", "GET /api/projects/{projectId}/sessions/{sessionId}/files",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/turns", "GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}/tool-calls", "GET /api/projects/{projectId}/plans", "GET /api/projects/{projectId}/plans/{planKey}",
-  "GET /api/projects/{projectId}/spores", "GET /api/projects/{projectId}/spores/{sporeId}", "GET /api/projects/{projectId}/release-states",
-  "GET /api/projects/{projectId}/sessions/{sessionId}/transcript", "GET /api/projects/{projectId}/processed/{kind}/{id}", "GET /api/projects/{projectId}/blobs/{key}",
-  "POST /api/projects/{projectId}/runs/{runId}/cancel", "POST /api/harness/dispatch", "GET /api/projects/{projectId}/runs", "GET /api/projects/{projectId}/runs/{runId}",
-  "GET /api/projects/{projectId}/runs/{runId}/calls", "GET /api/projects/{projectId}/runs/{runId}/steps",
-  "POST /api/projects/{projectId}/archive", "POST /api/projects/{projectId}/unarchive", "PATCH /api/projects/{projectId}",
-  "POST /api/projects/{projectId}/sessions/{sessionId}/plans/{planKey}/status", "POST /api/projects/{projectId}/sessions/{sessionId}/title",
-  "POST /api/projects/{projectId}/sessions/{sessionId}/tombstone", "GET /api/projects/{projectId}/sessions/{sessionId}/deletion",
-  "POST /api/projects/{projectId}/sessions/{sessionId}/end", "GET /api/projects/{projectId}/grants", "POST /api/projects/{projectId}/grants",
-  "POST /api/projects/{projectId}/grants/{grantId}/rotate", "POST /api/projects/{projectId}/grants/{grantId}/revoke", "GET /api/projects/{projectId}/spores/{sporeId}/curation",
-  "POST /api/projects/{projectId}/curation/{unitId}/undo", "GET /api/projects/{projectId}/curation/coverage", "GET /api/projects/{projectId}/curation/answers/{runId}",
-  "POST /api/projects/{projectId}/spores/{sporeId}/retire", "POST /api/projects/{projectId}/spores/{sporeId}/restore", "POST /api/projects/{projectId}/spores/{sporeId}/erase",
-  "POST /api/transcripts/reread", "GET /api/transcripts/reread/{jobId}", "GET /api/attention", "PUT /api/settings/{leaf}", "DELETE /api/settings/{leaf}",
-  "GET /api/projects/{projectId}/capabilities", "GET /api/projects/{projectId}/repository", "GET /api/projects/{projectId}/repository/remote",
-  "POST /api/projects/{projectId}/repository/remote", "PUT /api/projects/{projectId}/repository", "DELETE /api/projects/{projectId}/repository",
-  "GET /api/projects/{projectId}/release-provenance", "PUT /api/projects/{projectId}/release-provenance", "POST /api/projects/{projectId}/release-provenance/check",
-  "PUT /api/projects/{projectId}/capabilities/{capability}",
-  "GET /api/sessions", "GET /api/spores", "GET /api/plans", "GET /api/search", "GET /api/tasks/names", "GET /api/tasks/start", "GET /api/tasks", "GET /api/work", "GET /api/work/now",
-  "GET /api/runs/hours", "GET /api/runs/finished",
-  "GET /api/runners", "GET /api/runners/removed", "GET /api/runners/{runnerId}/runs", "POST /members/projects/list", "POST /members/status", "GET /api/status", "GET /api/projects",
-  "GET /api/agents", "GET /api/kpis", "GET /api/setup", "GET /api/presence", "GET /api/embedding/switch", "GET /api/embedding/passed-over",
-  "POST /tokens/refresh", "POST /members/credential/revoke", "POST /members/harnesses/report", "POST /members/settings", "GET /api/credentials", "POST /api/credentials/{id}/revoke",
-  "GET /api/credentials/{id}/activity", "GET /api/machines", "GET /api/machines/{machineId}", "GET /api/machines/{machineId}/activity", "POST /api/machines/{machineId}/stop",
-  "PATCH /api/machines/{machineId}", "GET /api/machines/{machineId}/settings", "PUT /api/machines/{machineId}/settings/{leaf}",
-  "POST /api/device/preview", "POST /api/device/approve", "POST /api/device/deny", "GET /members/raw-claims", "POST /members/raw-claims", "GET /members/ownership",
-  "POST /members/ownership", "POST /members/ownership/transfer", "GET /members/roles", "POST /members/roles", "POST /api/ownership/transfer", "POST /api/members/{memberId}/role",
-  "GET /api/raw-claims", "POST /api/raw-claims", "GET /api/ownership", "POST /api/ownership", "GET /api/members", "POST /api/members/{memberId}/revoke",
-  "POST /api/members/{memberId}/link-github", "GET /api/enrollment", "POST /api/enrollment", "POST /api/enrollment/{id}/revoke",
-  "GET /api/settings", "POST /api/settings/agent.tasks/repair", "PATCH /api/settings/agent.tasks", "PUT /api/embedding", "GET /api/decision-models", "PUT /api/quick-jobs/answerer",
-  "POST /api/embedding/switch", "POST /api/embedding/switch/estimate", "DELETE /api/embedding/switch/{switchId}", "POST /api/embedding/switch/{switchId}/resume", "GET /api/secrets",
-  "PUT /api/secrets/{name}", "DELETE /api/secrets/{name}",
-  "POST /members/link-github", "POST /members/projects", "POST /members/projects/by-remote", "POST /api/projects",
-  "POST /members/projects/resolve", "POST /members/uncaptured", "POST /members/uncaptured/state", "GET /api/uncaptured", "POST /api/uncaptured/{machineId}/{rootKey}/connect",
-  "POST /api/uncaptured/{machineId}/{rootKey}/dismiss", "POST /api/uncaptured/{machineId}/{rootKey}/restore",
-  "POST /events",
-  "POST /blobs/{sha256}",
-  "POST /import/plan", "POST /import/legacy-history", "POST /spores/save", "POST /spores/list", "POST /spores/get", "POST /spores/resolve", "POST /context/discard",
-  "POST /context/prompt", "POST /context/session",
-  "POST /mcp", "myco_cortex projects_activity",
-  "myco_search *", "myco_cortex instructions", "myco_cortex canopy_map", "myco_cortex prompt_preview", "myco_cortex storage", "myco_cortex decision_models", "myco_sessions list",
-  "myco_sessions get", "myco_skills list", "myco_skills get", "myco_agent runs", "myco_agent run",
-  "myco_plans list", "myco_plans get", "myco_plans save", "myco_spores list", "myco_spores get", "myco_spores save", "myco_spores supersede", "myco_spores consolidate",
-  "myco_spores obsolete", "myco_spores erase", "myco_outcomes list", "myco_outcomes report",
-  "myco_run report", "myco_run state_get", "myco_run state_set", "myco_run_spores list", "myco_run_spores get", "myco_run_sessions list", "myco_run_sessions material",
-  "myco_run_sessions title", "myco_run_map get", "myco_run_map write", "myco_run_curation answer", "myco_run_plans resolve", "myco_run_cards material", "myco_run_cards get",
-  "myco_run_cards write", "myco_run_learning material", "myco_run_learning get", "myco_run_learning complete",
-  "POST /auth/device/start", "POST /auth/device/poll", "GET /health", "POST /members/join", "GET /auth/me", "POST /auth/link", "GET /auth/login", "GET /auth/callback",
-  "GET /auth/github-app/installed", "POST /auth/logout",
-  "POST /v1/traces", "POST /v1/logs", "POST /v1/metrics", "GET /api/telemetry/keys", "POST /api/telemetry/keys", "DELETE /api/telemetry/keys/{keyId}",
-  "POST /api/telemetry/keys/{keyId}/revoke", "POST /api/telemetry/keys/{keyId}/rotate",
-  "POST /api/device/approve-runner", "POST /auth/runner/start", "POST /auth/runner/poll", "POST /runners/contact", "POST /runners/rotate", "GET /api/runners/check",
-  "GET /api/runners/agents", "POST /api/runners/sign-in", "POST /api/runners/{runnerId}/update", "POST /api/runners/{runnerId}/sign-in", "POST /api/runners/{runnerId}/rename",
-  "POST /api/runners/{runnerId}/recredential", "POST /api/runners/{runnerId}/pause", "POST /api/runners/{runnerId}/resume", "POST /api/runners/{runnerId}/remove", "POST /worker/claim",
-  "POST /worker/models",
-  "POST /worker/lease", "POST /worker/end", "POST /worker/steps", "POST /worker/repository",
-  "POST /runs/claim", "POST /runs/update", "POST /runs/report", "POST /runs/embedding-step",
-  "POST /api/wake", "GET /api/storage-cleanup", "PATCH /api/storage-cleanup", "GET /api/storage", "GET /api/maintenance", "POST /api/maintenance/{check}/run",
-  "GET /api/titling-backfill", "PUT /api/titling-backfill", "GET /api/diagnostics", "PUT /api/agents/{agentId}", "POST /api/recovery/exports", "GET /api/recovery/exports",
-  "POST /api/recovery/exports/forget-unsettled", "POST /api/backups", "GET /api/backups", "POST /api/backups/{backupId}/restore-preview", "POST /api/backups/{backupId}/restore",
-  "POST /api/backups/{backupId}/pin", "POST /api/backups/{backupId}/verify", "GET /api/backups/{backupId}/artifact", "GET /api/backups/restores/{restoreId}",
-  "POST /api/backups/restores/{restoreId}/stop", "POST /api/backups/restores/{restoreId}/continue", "POST /api/backups/restore-upload", "GET /api/github-app",
-  "GET /api/github-app/installations", "GET /api/repositories", "POST /api/github-app/connect", "GET /api/github-app/remote-projects",
-  "GET /api/github-app/installations/{installationId}/repositories", "POST /api/github-app/accounts", "DELETE /api/github-app/accounts/{accountId}"
+  "GET /api/projects/{projectId}/canopy-map [handler]", "GET /api/projects/{projectId}/search [handler]", "GET /api/projects/{projectId}/activity [handler]",
+  "GET /api/projects/{projectId}/sessions [handler]", "GET /api/projects/{projectId}/sessions/{sessionId} [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/{child} [handler]",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/commits [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/artifacts [handler]",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/family [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/invocations [handler]",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/files [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/turns [handler]",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId} [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}/tool-calls [handler]",
+  "GET /api/projects/{projectId}/plans [handler]", "GET /api/projects/{projectId}/plans/{planKey} [handler]", "GET /api/projects/{projectId}/spores [handler]",
+  "GET /api/projects/{projectId}/spores/{sporeId} [handler]", "GET /api/projects/{projectId}/release-states [handler]",
+  "GET /api/projects/{projectId}/sessions/{sessionId}/transcript [handler]", "GET /api/projects/{projectId}/processed/{kind}/{id} [handler]", "GET /api/projects/{projectId}/blobs/{key} [handler]",
+  "POST /api/projects/{projectId}/runs/{runId}/cancel [handler]", "POST /api/harness/dispatch [handler]", "GET /api/projects/{projectId}/runs [handler]",
+  "GET /api/projects/{projectId}/runs/{runId} [handler]", "GET /api/projects/{projectId}/runs/{runId}/calls [handler]", "GET /api/projects/{projectId}/runs/{runId}/steps [handler]",
+  "POST /api/projects/{projectId}/archive [handler]", "POST /api/projects/{projectId}/unarchive [handler]", "PATCH /api/projects/{projectId} [handler]",
+  "POST /api/projects/{projectId}/sessions/{sessionId}/plans/{planKey}/status [handler]", "POST /api/projects/{projectId}/sessions/{sessionId}/title [handler]",
+  "POST /api/projects/{projectId}/sessions/{sessionId}/tombstone [handler]", "GET /api/projects/{projectId}/sessions/{sessionId}/deletion [handler]",
+  "POST /api/projects/{projectId}/sessions/{sessionId}/end [handler]", "GET /api/projects/{projectId}/grants [handler]", "POST /api/projects/{projectId}/grants [handler]",
+  "POST /api/projects/{projectId}/grants/{grantId}/rotate [handler]", "POST /api/projects/{projectId}/grants/{grantId}/revoke [handler]",
+  "GET /api/projects/{projectId}/spores/{sporeId}/curation [handler]", "POST /api/projects/{projectId}/curation/{unitId}/undo [handler]",
+  "GET /api/projects/{projectId}/curation/coverage [handler]", "GET /api/projects/{projectId}/curation/answers/{runId} [handler]",
+  "POST /api/projects/{projectId}/spores/{sporeId}/retire [handler]", "POST /api/projects/{projectId}/spores/{sporeId}/restore [handler]",
+  "POST /api/projects/{projectId}/spores/{sporeId}/erase [handler]",
+  "POST /api/transcripts/reread [handler]", "GET /api/transcripts/reread/{jobId} [handler]", "GET /api/attention [handler]", "PUT /api/settings/{leaf} [handler]",
+  "DELETE /api/settings/{leaf} [handler]", "GET /api/projects/{projectId}/capabilities [handler]", "GET /api/projects/{projectId}/repository [handler]",
+  "GET /api/projects/{projectId}/repository/remote [handler]", "POST /api/projects/{projectId}/repository/remote [handler]", "PUT /api/projects/{projectId}/repository [handler]",
+  "DELETE /api/projects/{projectId}/repository [handler]", "GET /api/projects/{projectId}/release-provenance [handler]", "PUT /api/projects/{projectId}/release-provenance [handler]",
+  "POST /api/projects/{projectId}/release-provenance/check [handler]", "PUT /api/projects/{projectId}/capabilities/{capability} [handler]",
+  "GET /api/sessions [handler]", "GET /api/spores [handler]", "GET /api/plans [handler]", "GET /api/search [handler]", "GET /api/tasks/names [handler]", "GET /api/tasks/start [handler]",
+  "GET /api/tasks [handler]", "GET /api/work [handler]", "GET /api/work/now [handler]", "GET /api/runs/hours [handler]", "GET /api/runs/finished [handler]",
+  "GET /api/runners [handler]", "GET /api/runners/removed [handler]", "GET /api/runners/{runnerId}/runs [handler]", "POST /members/projects/list [credential]", "POST /members/status [credential]",
+  "GET /api/status [handler]", "GET /api/projects [handler]", "GET /api/agents [handler]", "GET /api/kpis [handler]", "GET /api/setup [handler]", "GET /api/presence [handler]",
+  "GET /api/embedding/switch [handler]", "GET /api/embedding/passed-over [handler]",
+  "POST /tokens/refresh [credential]", "POST /members/credential/revoke [credential]", "POST /members/harnesses/report [credential]", "POST /members/settings [credential]",
+  "GET /api/credentials [handler]", "POST /api/credentials/{id}/revoke [handler]", "GET /api/credentials/{id}/activity [handler]", "GET /api/machines [handler]",
+  "GET /api/machines/{machineId} [handler]", "GET /api/machines/{machineId}/activity [handler]", "POST /api/machines/{machineId}/stop [handler]", "PATCH /api/machines/{machineId} [handler]",
+  "GET /api/machines/{machineId}/settings [handler]", "PUT /api/machines/{machineId}/settings/{leaf} [handler]",
+  "POST /api/device/preview [handler]", "POST /api/device/approve [handler]", "POST /api/device/deny [handler]", "GET /members/raw-claims [credential]", "POST /members/raw-claims [credential]",
+  "GET /members/ownership [credential]", "POST /members/ownership [credential]", "POST /members/ownership/transfer [credential]", "GET /members/roles [credential]",
+  "POST /members/roles [credential]", "POST /api/ownership/transfer [handler]", "POST /api/members/{memberId}/role [handler]", "GET /api/raw-claims [handler]", "POST /api/raw-claims [handler]",
+  "GET /api/ownership [handler]", "POST /api/ownership [handler]", "GET /api/members [handler]", "POST /api/members/{memberId}/revoke [handler]",
+  "POST /api/members/{memberId}/link-github [handler]", "GET /api/enrollment [handler]", "POST /api/enrollment [handler]", "POST /api/enrollment/{id}/revoke [handler]",
+  "GET /api/settings [handler]", "POST /api/settings/agent.tasks/repair [handler]", "PATCH /api/settings/agent.tasks [handler]", "PUT /api/embedding [handler]",
+  "GET /api/decision-models [handler]", "PUT /api/quick-jobs/answerer [handler]", "POST /api/embedding/switch [handler]", "POST /api/embedding/switch/estimate [handler]",
+  "DELETE /api/embedding/switch/{switchId} [handler]", "POST /api/embedding/switch/{switchId}/resume [handler]", "GET /api/secrets [handler]", "PUT /api/secrets/{name} [handler]",
+  "DELETE /api/secrets/{name} [handler]",
+  "POST /members/link-github [handler]", "POST /members/projects [credential]", "POST /members/projects/by-remote [credential]", "POST /api/projects [handler]",
+  "POST /members/projects/resolve [credential]", "POST /members/uncaptured [credential]", "POST /members/uncaptured/state [credential]", "GET /api/uncaptured [handler]",
+  "POST /api/uncaptured/{machineId}/{rootKey}/connect [handler]", "POST /api/uncaptured/{machineId}/{rootKey}/dismiss [handler]", "POST /api/uncaptured/{machineId}/{rootKey}/restore [handler]",
+  "POST /events [handler]",
+  "POST /blobs/{sha256} [handler]",
+  "POST /import/plan [handler]", "POST /import/legacy-history [handler]", "POST /spores/save [handler]", "POST /spores/list [handler]", "POST /spores/get [handler]",
+  "POST /spores/resolve [handler]", "POST /context/discard [handler]", "POST /context/prompt [handler]", "POST /context/session [handler]",
+  "POST /mcp [grant handler run unbound]", "myco_cortex projects_activity [handler]",
+  "myco_search * [handler]", "myco_cortex instructions [handler]", "myco_cortex canopy_map [handler]", "myco_cortex prompt_preview [handler]", "myco_cortex storage [handler]",
+  "myco_cortex decision_models [handler]", "myco_sessions list [handler]", "myco_sessions get [handler]", "myco_skills list [handler]", "myco_skills get [handler]", "myco_agent runs [handler]",
+  "myco_agent run [handler]",
+  "myco_plans list [handler]", "myco_plans get [handler]", "myco_plans save [handler]", "myco_spores list [handler]", "myco_spores get [handler]", "myco_spores save [handler]",
+  "myco_spores supersede [handler]", "myco_spores consolidate [handler]", "myco_spores obsolete [handler]", "myco_spores erase [handler]", "myco_outcomes list [handler]",
+  "myco_outcomes report [handler]",
+  "myco_run report [handler]", "myco_run state_get [handler]", "myco_run state_set [handler]", "myco_run_spores list [handler]", "myco_run_spores get [handler]", "myco_run_sessions list [handler]",
+  "myco_run_sessions material [handler]", "myco_run_sessions title [handler]", "myco_run_map get [handler]", "myco_run_map write [handler]", "myco_run_curation answer [handler]",
+  "myco_run_plans resolve [handler]", "myco_run_cards material [handler]", "myco_run_cards get [handler]", "myco_run_cards write [handler]", "myco_run_learning material [handler]",
+  "myco_run_learning get [handler]", "myco_run_learning complete [handler]",
+  "POST /auth/device/start [handler]", "POST /auth/device/poll [handler]", "GET /health [handler]", "POST /members/join [handler]", "GET /auth/me [handler]", "POST /auth/link [handler]",
+  "GET /auth/login [handler]", "GET /auth/callback [handler]", "GET /auth/github-app/installed [handler]", "POST /auth/logout [handler]",
+  "POST /v1/traces [handler]", "POST /v1/logs [handler]", "POST /v1/metrics [handler]", "GET /api/telemetry/keys [handler]", "POST /api/telemetry/keys [handler]",
+  "DELETE /api/telemetry/keys/{keyId} [handler]", "POST /api/telemetry/keys/{keyId}/revoke [handler]", "POST /api/telemetry/keys/{keyId}/rotate [handler]",
+  "POST /api/device/approve-runner [handler]", "POST /auth/runner/start [handler]", "POST /auth/runner/poll [handler]", "POST /runners/contact [runner]", "POST /runners/rotate [runner]",
+  "GET /api/runners/check [handler]", "GET /api/runners/agents [handler]", "POST /api/runners/sign-in [handler]", "POST /api/runners/{runnerId}/update [handler]",
+  "POST /api/runners/{runnerId}/sign-in [handler]", "POST /api/runners/{runnerId}/rename [handler]", "POST /api/runners/{runnerId}/recredential [handler]",
+  "POST /api/runners/{runnerId}/pause [handler]", "POST /api/runners/{runnerId}/resume [handler]", "POST /api/runners/{runnerId}/remove [handler]", "POST /worker/claim [deployment]",
+  "POST /worker/models [deployment]",
+  "POST /worker/lease [deployment]", "POST /worker/end [deployment]", "POST /worker/steps [deployment]", "POST /worker/repository [deployment]",
+  "POST /runs/claim [handler]", "POST /runs/update [handler]", "POST /runs/report [handler]", "POST /runs/embedding-step [handler]",
+  "POST /api/wake [handler]", "GET /api/storage-cleanup [handler]", "PATCH /api/storage-cleanup [handler]", "GET /api/storage [handler]", "GET /api/maintenance [handler]",
+  "POST /api/maintenance/{check}/run [handler]", "GET /api/titling-backfill [handler]", "PUT /api/titling-backfill [handler]", "GET /api/diagnostics [handler]",
+  "PUT /api/agents/{agentId} [handler]", "POST /api/recovery/exports [handler]", "GET /api/recovery/exports [handler]", "POST /api/recovery/exports/forget-unsettled [handler]",
+  "POST /api/backups [handler]", "GET /api/backups [handler]", "POST /api/backups/{backupId}/restore-preview [handler]", "POST /api/backups/{backupId}/restore [handler]",
+  "POST /api/backups/{backupId}/pin [handler]", "POST /api/backups/{backupId}/verify [handler]", "GET /api/backups/{backupId}/artifact [handler]", "GET /api/backups/restores/{restoreId} [handler]",
+  "POST /api/backups/restores/{restoreId}/stop [handler]", "POST /api/backups/restores/{restoreId}/continue [handler]", "POST /api/backups/restore-upload [handler]",
+  "GET /api/github-app [handler]", "GET /api/github-app/installations [handler]", "GET /api/repositories [handler]", "POST /api/github-app/connect [handler]",
+  "GET /api/github-app/remote-projects [handler]", "GET /api/github-app/installations/{installationId}/repositories [handler]", "POST /api/github-app/accounts [handler]",
+  "DELETE /api/github-app/accounts/{accountId} [handler]"
 ];
 
-const arms = ['handler', 'credential', 'deployment', 'unbound', 'grant', 'run', 'runner'] as const;
-
-function unmoved(entry: { authorization: AuthorizationDeclaration }) {
-  const callbacks = arms.filter(key => key in entry).map(key => Reflect.get(entry, key));
-  if (!callbacks.length) throw new Error('Missing dispatch arm');
-  return callbacks.some(callback => !isOperationHandler(callback, entry.authorization));
+function dispatchArms(entry: { authorization: AuthorizationDeclaration }) {
+  return Object.entries(entry).filter(([, value]) => {
+    if (typeof value === 'function') return true;
+    if (!value || typeof value !== 'object' || !('invoke' in value)) return false;
+    if (!isOperationHandler(value, entry.authorization)) throw new Error('Mismatched registration');
+    return true;
+  });
 }
+
+function broadArms(entry: { authorization: AuthorizationDeclaration }) {
+  const arms = dispatchArms(entry);
+  if (!arms.length) throw new Error('Missing dispatch arm');
+  return arms.filter(([, value]) => typeof value === 'function').map(([key]) => key).sort();
+}
+
+const unmoved = (entry: { authorization: AuthorizationDeclaration }) => broadArms(entry).length > 0;
+const dispatchProperties = new Set(ROUTES.flatMap(route => dispatchArms(route).map(([name]) => name)));
 
 function sources(directory: string): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -118,7 +141,6 @@ function boundaryViolations(source: string, module: string): string[] {
   const registryAliases = new Set(['entry', 'route']);
   const blobCalls = new Set<string>();
   const dispatchCalls = new Set<string>();
-  const dispatchProperties = new Set<string>(arms);
   const unwrap = (node: ts.Expression): ts.Expression => {
     while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node)
       || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
@@ -255,16 +277,32 @@ function validDeclaration(where: string, declaration: AuthorizationDeclaration |
 
 describe('authorization registry and bypass boundary', () => {
   it('pins exactly the registrations with any broad dispatch arm', () => {
-    const actual = ROUTES.filter(unmoved).map(route => `${route.method} ${route.path}`);
+    const actual: string[] = [];
+    function collect(key: string, entry: { authorization: AuthorizationDeclaration }) {
+      const broad = broadArms(entry);
+      if (broad.length) actual.push(`${key} [${broad.join(' ')}]`);
+    }
+    for (const route of ROUTES) collect(`${route.method} ${route.path}`, route);
     for (const registry of [TOOL_REGISTRY, RUN_TOOL_REGISTRY]) {
       for (const [tool, entry] of Object.entries(registry)) {
         for (const [op, operation] of Object.entries(entry.ops)) {
-          if (!('notServed' in operation) && unmoved(operation)) actual.push(`${tool} ${op}`);
+          if (!('notServed' in operation)) collect(`${tool} ${op}`, operation);
         }
       }
     }
     expect(new Set(UNMOVED).size).toBe(UNMOVED.length);
     expect(actual.sort()).toEqual([...UNMOVED].sort());
+  });
+
+  it('removes a typed registration from the inventory only once every arm is narrow', () => {
+    const policy = httpPolicy({ kind: 'path' }, 'processed', 'read', 'project');
+    const handler = operationHandler(policy, 'member', [], () => async () => new Response(), (_, port) => port.result());
+    const route = { method: 'GET', path: '/api/projects/{projectId}', auth: 'session', authority: 'member',
+      authorization: handler.declaration, handler } satisfies Route;
+    expect(unmoved(route)).toBe(false);
+    const mixed = { ...route, extra: async () => new Response() };
+    expect(unmoved(mixed)).toBe(true);
+    expect(broadArms(mixed)).toEqual(['extra']);
   });
 
   it('follows registry factories and deferred work to independent authority', () => {
@@ -300,11 +338,12 @@ describe('authorization registry and bypass boundary', () => {
         // @ts-expect-error An attempt cannot be supplied by the handler.
         return port.result({ attempt: 1 });
       };
-      operationHandler(one, 'member', ['cursor'], read);
+      const factory = () => async () => new Response();
+      operationHandler(one, 'member', ['cursor'], factory, read);
       // @ts-expect-error This declaration admits members only.
-      operationHandler(one, 'grant', ['cursor'], read);
+      operationHandler(one, 'grant', ['cursor'], factory, read);
       // @ts-expect-error A self operation cannot satisfy a directory port.
-      operationHandler(self, 'member', [], {} as OperationHandler<typeof mine, 'member', never, Response, Response>);
+      operationHandler(self, 'member', [], factory, {} as OperationHandler<typeof mine, 'member', never, Response, Response>);
       // @ts-expect-error A handler cannot require the environment.
       (async (env: ServerEnv) => new Response()) satisfies Reader;
       // @ts-expect-error A handler cannot require a database.

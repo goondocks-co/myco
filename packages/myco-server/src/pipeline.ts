@@ -7,6 +7,7 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
+import { isOperationHandler, sessionFields } from './auth/operation-handler.js';
 import { authorizedMemberStore } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore } from './auth/write-authority-store.js';
@@ -460,11 +461,19 @@ export function createServer(deps: ServerDeps) {
         const wrapWrites = matched.route.authority === 'admin' ? authorization.action !== 'owner'
           : !matched.route.path.startsWith('/api/device/');
         let writeRefused: DecisionRefusal | undefined;
-        const guarded = wrapWrites
-          ? { ...env, db: authorizedMemberStore(authorization, deps.now, error => { writeRefused = error; }) }
-          : env;
+        const refused = (error: DecisionRefusal) => { writeRefused = error; };
         try {
-          const response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
+          let response: Response;
+          if (typeof matched.route.handler === 'function') {
+            const guarded = wrapWrites ? { ...env, db: authorizedMemberStore(authorization, deps.now, refused) } : env;
+            response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
+          } else {
+            const operation = matched.route.handler;
+            if (!isOperationHandler(operation, matched.route.authorization)) return forbiddenToMember();
+            const input = sessionFields(operation, url.searchParams, body);
+            if (input instanceof Response) return input;
+            response = await operation.invoke(authorization, input, deps.now, refused);
+          }
           if (writeRefused && (response.status < 400 || writeRefused instanceof ProjectWriteRefused)) throw writeRefused;
           return response;
         } catch (error) {

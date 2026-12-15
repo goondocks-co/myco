@@ -228,10 +228,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const pins = text => text.match(/^const UNMOVED = (\[[^;]+\]);$/m)?.[1];
     const before = pins(git(['show', `${mergeBase}:${boundary}`]));
     if (before) {
-      const allowed = new Set(JSON.parse(before));
+      const arms = inventory => JSON.parse(inventory).flatMap(pin => {
+        const match = /^(.+) \[([^\]]+)\]$/.exec(pin);
+        if (!match) throw new Error(`Invalid authorization pin: ${pin}`);
+        return match[2].split(' ').map(arm => `${match[1]} [${arm}]`);
+      });
+      const allowed = new Set(arms(before));
       const current = pins(readFileSync(boundary, 'utf8'));
       if (!current) problems.push('Missing authorization inventory');
-      else for (const key of JSON.parse(current)) {
+      else for (const key of arms(current)) {
         if (!allowed.has(key)) problems.push(`${boundary}: new broad handler: ${key}`);
       }
     }

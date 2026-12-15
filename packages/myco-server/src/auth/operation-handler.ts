@@ -1,5 +1,8 @@
 import type { OperationAnswer, OperationFields, OperationHandler, OperationPort, OperationSubject } from '../context.js';
-import { admittedFor, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import type { RelationalStore } from '../core/adapters.js';
+import type { DecisionRefusal } from './member-write-store.js';
+import { badRequest } from '../api/scope.js';
+import { admittedFor, authorizedMemberStore, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -30,45 +33,83 @@ function select<F extends Field>(keys: readonly F[], data: Pick<OperationFields,
   return Object.freeze(values);
 }
 
-class RegisteredOperation<D extends AuthorizationDeclaration, K extends OperationSubject<D>, F extends Field, Answer extends OperationAnswer, Output extends OperationAnswer> {
-  readonly declaration: D;
-  readonly #callback: OperationHandler<D, K, F, Answer, Output>;
-  readonly #fields: readonly F[];
+type MemberDeclaration = AuthorizationDeclaration & { transport: 'http' };
+type MemberOf<D extends MemberDeclaration> = OperationSubject<D> & 'member';
+type Factory<D extends MemberDeclaration, K extends MemberOf<D>, F extends Field, Answer extends OperationAnswer> =
+  (db: RelationalStore, scope: ScopeFor<D, K>, memberId: string) => (input: Readonly<Pick<OperationFields, F>>) => Promise<Answer>;
 
-  constructor(declaration: D, readonly subject: K, keys: readonly F[], callback: OperationHandler<D, K, F, Answer, Output>) {
-    if (!validOperation(declaration) || typeof callback !== 'function' || !declaration.subjects.includes(subject)) throw new Error('Undeclared operation subject');
-    const { action } = declaration;
-    this.declaration = Object.freeze({
-      ...declaration, source: Object.freeze({ ...declaration.source }), subjects: Object.freeze([...declaration.subjects]),
-      action: typeof action === 'string' ? action : Object.freeze({ ...action, actions: Object.freeze([...action.actions]) }),
-    });
-    this.#callback = callback;
-    this.#fields = Object.freeze([...keys]);
+const issuer = Symbol();
+
+class RegisteredOperation<D extends MemberDeclaration, Output extends OperationAnswer> {
+  readonly #serve: (db: RelationalStore, decision: Authorized, memberId: string, decoded: OperationFields) => Promise<Output>;
+
+  constructor(key: typeof issuer, readonly declaration: D, readonly subject: 'member', readonly keys: readonly Field[],
+    serve: (db: RelationalStore, decision: Authorized, memberId: string, decoded: OperationFields) => Promise<Output>) {
+    if (key !== issuer) throw new Error('Invalid operation issuer');
+    this.#serve = serve;
     Object.freeze(this);
   }
 
-  async invoke(decision: Authorized, decoded: Pick<OperationFields, F>,
-    perform: (scope: ScopeFor<D, K>, input: Readonly<Pick<OperationFields, F>>) => Promise<Answer>): Promise<Output> {
-    if (!admittedFor(decision, this.declaration) || decision.subject.kind !== this.subject) throw new Error('Wrong operation admission');
-    const input = select(this.#fields, decoded);
-    let result: Promise<Answer> | undefined;
-    const port = Object.freeze({
-      subject: this.subject, source: this.declaration.source.kind, resource: this.declaration.resource,
-      resolver: this.declaration.resolver, action: decision.action,
-      result: () => result ??= perform(decision.scope as ScopeFor<D, K>, input),
-    }) as OperationPort<D, K, Answer>;
-    return this.#callback(input, port);
+  async invoke(decision: Authorized, decoded: OperationFields, clock: () => number, onRefused?: (error: DecisionRefusal) => void): Promise<Output> {
+    if (!admittedFor(decision, this.declaration) || decision.subject.kind !== this.subject || !decision.subject.memberId)
+      throw new Error('Wrong operation admission');
+    const db = authorizedMemberStore(decision, clock, onRefused);
+    return this.#serve(db, decision, decision.subject.memberId, decoded);
   }
 
   static registered(value: unknown, declaration: AuthorizationDeclaration): boolean {
-    return value instanceof RegisteredOperation && #callback in value && value.declaration === declaration;
+    return value instanceof RegisteredOperation && #serve in value && value.declaration === declaration;
   }
 }
 
+export type SessionOperation = RegisteredOperation<MemberDeclaration, Response>;
 export const isOperationHandler = RegisteredOperation.registered;
 
-export function operationHandler<const D extends AuthorizationDeclaration, K extends OperationSubject<D>, F extends Field, Answer extends OperationAnswer, Output extends OperationAnswer>(
-  declaration: D, subject: K, keys: readonly F[], callback: OperationHandler<D, K, F, Answer, Output>,
+/** Only transport composition receives the guarded store. The handler cannot supply a different target or operation. */
+export function operationHandler<const D extends MemberDeclaration, K extends MemberOf<D>, F extends Field,
+  Answer extends OperationAnswer, Output extends OperationAnswer>(
+  declaration: D, subject: K, keys: readonly F[], factory: Factory<D, K, F, Answer>, callback: OperationHandler<D, K, F, Answer, Output>,
 ) {
-  return new RegisteredOperation(declaration, subject, keys, callback);
+  if (!validOperation(declaration) || declaration.transport !== 'http' || subject !== 'member' || !declaration.subjects.includes(subject)
+    || typeof factory !== 'function' || typeof callback !== 'function') throw new Error('Invalid session operation');
+  const { action } = declaration;
+  const policy = Object.freeze({
+    ...declaration, source: Object.freeze({ ...declaration.source }), subjects: Object.freeze([...declaration.subjects]),
+    action: typeof action === 'string' ? action : Object.freeze({ ...action, actions: Object.freeze([...action.actions]) }),
+  });
+  const selected = Object.freeze([...keys]);
+  return new RegisteredOperation<D, Output>(issuer, policy, subject, selected, async (db, decision, memberId, decoded) => {
+    const input = select(selected, decoded);
+    const perform = factory(db, decision.scope as ScopeFor<D, K>, memberId);
+    let result: Promise<Answer> | undefined;
+    const port = Object.freeze({
+      subject, source: policy.source.kind, resource: policy.resource, resolver: policy.resolver, action: decision.action,
+      result: () => result ??= perform(input),
+    }) as OperationPort<D, K, Answer>;
+    return callback(input, port);
+  });
+}
+
+export function sessionFields(operation: SessionOperation, query: URLSearchParams, body: Record<string, unknown>): OperationFields | Response {
+  const data: OperationFields = {};
+  for (const key of operation.keys) {
+    switch (key) {
+      case 'cursor': data.cursor = query.get(key) ?? undefined; break;
+      case 'limit': {
+        const raw = query.get(key);
+        if (raw !== null && !/^[0-9]+$/.test(raw)) return badRequest('limit must be a positive integer');
+        if (raw !== null) data.limit = Number(raw);
+        break;
+      }
+      case 'status':
+        if (body.status !== undefined && typeof body.status !== 'string') return badRequest('status must be a string');
+        data.status = body.status;
+        break;
+      case 'revision':
+        if (body.revision !== undefined && typeof body.revision !== 'number') return badRequest('revision must be a number');
+        data.revision = body.revision;
+        break;
+    }
+  }
+  return data;
 }

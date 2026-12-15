@@ -7,6 +7,7 @@ import { parseJsonObject } from '../api/scope.js';
 import { ALWAYS_ALLOWED } from '../mcp/run-allowlist.js';
 import type { HeldEvidence } from '../db/runs/credential-runs.js';
 import { relationFor, type Relation, type ProjectEvidence } from '../db/auth/visibility.js';
+import type { ProjectFilter, ProjectKey } from '../read/scope.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { protocolSnapshot, readAuthorization, type AuthorizationSnapshot } from '../db/auth/authorization.js';
 
@@ -28,6 +29,11 @@ type Destination = Readonly<Pick<ProjectEvidence, 'projectId' | 'archivedAt' | '
 const issuer = Symbol();
 
 class SingleProject {
+  static destination(value: ReadScope): Destination {
+    if (!(#issuer in value) || value.#issuer !== issuer) throw new Error('Expected an admitted Project');
+    return value.project;
+  }
+
   readonly kind = 'one';
   readonly #issuer: typeof issuer;
   constructor(key: typeof issuer, readonly project: Destination, readonly relation: Relation) {
@@ -38,6 +44,11 @@ class SingleProject {
 }
 
 class SelectedProjects {
+  static destinations(value: ProjectSet): readonly Destination[] | undefined {
+    if (!(#issuer in value) || value.#issuer !== issuer) throw new Error('Expected an admitted Project set');
+    return value.named;
+  }
+
   readonly kind = 'set';
   readonly #issuer: typeof issuer;
   constructor(key: typeof issuer, readonly relation: Relation, readonly named?: readonly Destination[]) {
@@ -49,6 +60,19 @@ class SelectedProjects {
 
 export type ReadScope = SingleProject;
 export type ProjectSet = SelectedProjects;
+
+export function projectKey(scope: ReadScope): ProjectKey {
+  return { projectId: SingleProject.destination(scope).projectId };
+}
+
+export function projectFilter(scope: ProjectSet): ProjectFilter {
+  const named = SelectedProjects.destinations(scope);
+  if (named) return { all: false, projectIds: named.map(row => row.projectId) };
+  const { relation } = scope;
+  if (relation.kind === 'bound') return { all: false, projectIds: [relation.projectId] };
+  if (relation.kind === 'mine' && relation.restriction != null) return { all: false, projectIds: [relation.restriction] };
+  return { all: true };
+}
 
 type Scope = ReadScope | ProjectSet | Readonly<
   | { kind: 'register'; projectId: string }
@@ -286,7 +310,7 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   let bind: MemberBinding | undefined;
   if (principal.kind === 'member' && db) {
     const { scope } = decision;
-    const targets = scope.kind === 'one' ? [scope.project] : scope.kind === 'set' ? scope.named
+    const targets = scope.kind === 'one' ? [SingleProject.destination(scope)] : scope.kind === 'set' ? SelectedProjects.destinations(scope)
       : scope.kind === 'place' && 'destination' in scope && scope.destination ? [scope.destination] : undefined;
     const evidence = memberEvidence(snapshot, {
       targets, active: selectors.capture, linked: principal.githubId, lapsed: principal.lapsed,
