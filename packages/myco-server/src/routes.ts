@@ -135,7 +135,7 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: CredentialHandler; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: DeploymentHandler; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
   | { method: string; path: string; pattern: RegExp; auth: 'member'; bodyMode: 'stream'; shape: 'stored'; capture?: boolean; maxBodyBytes: number; handler: StreamHandler; legacyRunRoute?: true }
-  | { method: string; path: string; auth: 'telemetry'; bodyMode: 'json'; maxBodyBytes: number; handler: (env: ServerEnv, request: Request, now: number, source: string) => Promise<Response> }
+  | { method: string; path: string; auth: 'telemetry'; bodyMode: 'json'; maxBodyBytes: number; handler: (env: ServerEnv, request: Request, now: number, source: string, declaration: AuthorizationDeclaration) => Promise<Response> }
   | { method: string; path: string; auth: 'auth'; unconfiguredSignIn?: 'json' | 'browser'; handler: AuthHandler }
   | { method: string; path: string; auth: 'enroll'; subject?: 'enrollment' | 'runner-registration'; handler: EnrollHandler }
   | { method: string; path: string; auth: 'runner'; bodyMode: 'json'; shape: 'persisted'; admitsLapsed?: true; runner: RunnerHandler }

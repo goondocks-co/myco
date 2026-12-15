@@ -154,7 +154,6 @@ export function identityQuery(principal: Principal, now: number): AuthorizationQ
       return { heldRuns: principal.tokenId, capability: gate?.kind === 'capability' ? gate.capability : undefined,
         liveCredential: { tokenId: principal.tokenId, memberId: HARNESS_MEMBER_ID, now } };
     }
-    case 'public': case 'runner-registration': case 'enrollment': return { protocol: true };
     default: return {};
   }
 }
@@ -164,6 +163,7 @@ export function operationQuery(declaration: AuthorizationDeclaration, principal:
   const { resolver, resource, source } = declaration;
   const { memberId, machineId, tokenId, params, selection, projectId, body } = selectors;
   query.selection = selection;
+  query.control = selectors.control !== undefined;
   if (resolver === 'self-enrollment' || (resolver === 'enrollment' && memberId)) query.targetMember = memberId;
   if (resolver === 'machine' || selection?.directive) query.machines = [machineId];
   if (resolver === 'credential') query.credential = tokenId;

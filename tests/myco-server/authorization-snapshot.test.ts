@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { httpAuthorizationDecision, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
+import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { revokeCredentialAsMember } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -90,13 +90,13 @@ describe('the request authorization snapshot', () => {
   it('decides an HTTP request and returns the live subject it was decided on', async () => {
     const { db, serverEnv } = await people();
     const policy = httpPolicy({ kind: 'server' }, 'member', 'owner', 'member');
-    const owner = await httpAuthorizationDecision(serverEnv, policy, { memberId: 'mem_owner' }, { params: { memberId: 'mem_lin' } });
-    expect(owner).toMatchObject({ allowed: true, subject: { role: 'owner', live: true }, resource: { ownerMemberId: 'mem_lin' } });
-    const member = await httpAuthorizationDecision(serverEnv, policy, { memberId: 'mem_lin' }, { params: { memberId: 'mem_ada' } });
-    expect(member).toMatchObject({ allowed: false, subject: { role: 'member' } });
+    const owner = await authorizeHttp(serverEnv, policy, { kind: 'member', memberId: 'mem_owner' }, { params: { memberId: 'mem_lin' } }, NOW);
+    expect(owner).toMatchObject({ kind: 'authorized', subject: { role: 'owner', live: true }, resource: { ownerMemberId: 'mem_lin' } });
+    const member = await authorizeHttp(serverEnv, policy, { kind: 'member', memberId: 'mem_lin' }, { params: { memberId: 'mem_ada' } }, NOW);
+    expect(member).toMatchObject({ kind: 'refused', code: 'not_admin' });
     await db.prepare('UPDATE members SET revoked_at=? WHERE id=?').bind(NOW, 'mem_owner').run();
-    const removed = await httpAuthorizationDecision(serverEnv, policy, { memberId: 'mem_owner' }, { params: { memberId: 'mem_lin' } });
-    expect(removed).toMatchObject({ allowed: false, subject: { live: false } });
+    const removed = await authorizeHttp(serverEnv, policy, { kind: 'member', memberId: 'mem_owner' }, { params: { memberId: 'mem_lin' } }, NOW);
+    expect(removed).toMatchObject({ kind: 'refused', code: 'ended' });
   });
 });
 

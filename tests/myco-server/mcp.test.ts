@@ -52,7 +52,7 @@ import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
 import type { ServedTool } from '@myco-server-worker/core/tool-catalogue.js';
 import { NO_OP, TOOL_REGISTRY, opOf } from '@myco-server-worker/mcp/registry.js';
 import { runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
-import { NO_LIVE_RUN, RUN_PROJECT_MISMATCH, RUN_SCOPE } from '@myco-server-worker/pipeline.js';
+import { NO_LIVE_RUN, RUN_SCOPE } from '@myco-server-worker/pipeline.js';
 import { blobPost, envelope, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatementCall } from './helpers/store-faults.js';
 
@@ -923,7 +923,7 @@ describe('POST /mcp over a run credential', () => {
     const { harness, dispatch, call, list } = await runSetup();
     await dispatch(harness, 'run_1', SWEEP);
     const foreign = await list(harness.token, { [PROJECT_HEADER]: 'proj_2' });
-    expect({ status: foreign.status, code: foreign.body.error.data.code, message: foreign.body.error.message }).toEqual({ status: 400, code: 'project_mismatch', message: RUN_PROJECT_MISMATCH });
+    expect({ status: foreign.status, code: foreign.body.error.data.code, message: foreign.body.error.message }).toEqual({ status: 400, code: 'no_project', message: 'Project not found' });
     expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_2' })).error.data.code).toBe('unknown_tool');
     expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_nowhere' })).error.data.code).toBe('unknown_tool');
     expect((await call(harness.token, 'myco_run_spores', { op: 'list', project: 'proj_1' })).result).toMatchObject({ total: 0 });

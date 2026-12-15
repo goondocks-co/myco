@@ -3,11 +3,11 @@ import { selectorsOf, identityQuery, operationQuery, deny, type Denial, type Pri
 import { decideRunControl, isLiveRun } from '../api/run-admission.js';
 import { parseJsonObject } from '../api/scope.js';
 import { ALWAYS_ALLOWED } from '../mcp/run-allowlist.js';
-import type { HeldEvidence } from '../db/auth/authorization.js';
+import type { HeldEvidence } from '../db/runs/credential-runs.js';
 import type { ProjectEvidence } from '../db/auth/visibility.js';
 import { isSystemMember } from './member-kind.js';
 import type { RelationalStore } from '../core/adapters.js';
-import { readAuthorization, type AuthorizationSnapshot, type MemberAuthorityRow } from '../db/auth/authorization.js';
+import { protocolSnapshot, readAuthorization, type AuthorizationSnapshot, type MemberAuthorityRow } from '../db/auth/authorization.js';
 
 export const SUBJECT_KINDS = ['public', 'account', 'enrollment', 'member', 'run', 'grant', 'runner', 'runner-registration', 'internal', 'telemetry'] as const;
 export type SubjectKind = typeof SUBJECT_KINDS[number];
@@ -286,7 +286,7 @@ function resourceOf(declaration: AuthorizationDeclaration, subject: Authorizatio
   const { machineId, memberId, tokenId } = selectors;
   const resource: AuthorizationResource = { kind, deploymentId: snapshot.deploymentId, exists: true };
   if (project) resource.projectId = project.projectId;
-  if (subject.kind === 'run') Object.assign(resource, { runId: held?.id, tokenId: held?.dispatchedBy, attempt: subject.attempt });
+  if (subject.kind === 'run') Object.assign(resource, { projectId: held?.projectId, runId: held?.id, tokenId: held?.dispatchedBy, attempt: subject.attempt });
   switch (resolver) {
     case 'self-enrollment': return enrollmentResourceOf(snapshot, subject.memberId ?? '', 'member');
     case 'enrollment': return enrollmentResourceOf(snapshot, memberId || null, selectors.body.role === 'admin' ? 'admin' : 'member');
@@ -349,7 +349,7 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
     const root = selection?.directive?.root;
     let target = projectId;
     if (root) {
-      if (snapshot.machineClaims[0]?.member_id !== subject.memberId) return deny('not_claimant');
+      if (snapshot.machineClaims.length && snapshot.machineClaims[0]?.member_id !== subject.memberId) return deny('not_claimant');
       const map = resolveMachineSetting('capture.connect_roots', parseJsonObject(snapshot.directive ?? '')).effective as Record<string, string>;
       target = map[root] || undefined;
     }
@@ -385,7 +385,7 @@ function refusedAction(declaration: AuthorizationDeclaration, action: Action, re
   if (resource.kind === 'credential' && declaration.resolver === 'credential' && action === 'edit') return deny('credential_edit');
   if (!resource.exists || declaration.resolver === 'machine' && resource.kind === 'credential') return deny('not_found');
   if (action === 'owner') return deny(resource.ownerPending ? 'owner_pending' : 'not_owner');
-  if (resource.kind === 'machine-settings') return deny('not_claimant');
+  if (resource.kind === 'machine-settings') return deny(declaration.source.kind === 'place' ? 'not_found' : 'not_claimant');
   return deny(action === 'admin' || action === 'admin.read' ? 'not_admin' : 'not_found');
 }
 
@@ -435,11 +435,14 @@ export function resolveAuthorizedScope(declaration: AuthorizationDeclaration, pr
     action, scope: Object.freeze(scope), cacheIdentity, settled });
 }
 
-export async function authorizeOperation(db: RelationalStore, declaration: AuthorizationDeclaration | undefined,
+export async function authorizeOperation(db: RelationalStore | undefined, declaration: AuthorizationDeclaration | undefined,
   principal: Principal, admittedInput: AdmittedInput, now: number): Promise<Decision> {
   if (!declaration?.source || !declaration.subjects.includes(principal.kind)) return deny('unserved');
   const selectors = selectorsOf(declaration, principal, admittedInput);
   if ('kind' in selectors) return selectors;
+  if (principal.kind === 'public' || principal.kind === 'runner-registration' || principal.kind === 'enrollment')
+    return resolveAuthorizedScope(declaration, principal, selectors, now, protocolSnapshot());
+  if (!db) throw new Error('Operation requires a serving store');
   const snapshot = await readAuthorization(db, operationQuery(declaration, principal, selectors, now));
   return resolveAuthorizedScope(declaration, principal, selectors, now, snapshot);
 }

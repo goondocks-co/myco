@@ -1,11 +1,8 @@
 import { selectedProjects, type ProjectSelection, type ProjectEvidence } from './visibility.js';
 import { runnerEvidence, leaseEvidence, type LeaseQuery, type RunnerQuery, type RunnerEvidence } from './worker-evidence.js';
-import { capabilityOnSql, projectAcceptsWorkSql } from '../settings/admission.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { HeldRun } from '../runs/lifecycle.js';
-import { runParentLive } from '../runs/run-parent.js';
+import { controlRuns, heldRuns, type HeldEvidence } from '../runs/credential-runs.js';
 import { linkedAdmin } from '../identity/link-policy.js';
-import { RUN_COLUMNS } from '../runs/run-columns.js';
 import { commitNamed, read, type Bound } from '../index.js';
 
 export interface MemberAuthorityRow { id: string; label: string | null; github_id: string | null; role_revision: string; membership_revision: string; owner_revision: string; role: string; revoked_at: number | null; owner: string | null }
@@ -28,14 +25,6 @@ const liveCredential = read<[token: string, member: string, now: number, lapsed:
 const liveGrant = read<[grant: string, now: number], { project_id: string }>({
   name: 'authz.liveGrant', sql: 'SELECT project_id FROM external_grants WHERE id=?1 AND revoked_at IS NULL AND expires_at>?2',
 });
-export type HeldEvidence = HeldRun & { work: number; enabled: number };
-const heldRuns = read<[token: string, capability: string | null], HeldEvidence>({
-  name: 'authz.heldRuns',
-  sql: `SELECT project_id AS projectId,${RUN_COLUMNS},
-    ${projectAcceptsWorkSql('agent_runs.project_id')} AS work,
-    CASE WHEN ?2 IS NULL THEN ${projectAcceptsWorkSql('agent_runs.project_id')} ELSE ${capabilityOnSql('agent_runs.project_id','?2')} END AS enabled
-    FROM agent_runs WHERE dispatched_by = ?1 AND ${runParentLive()}`,
-});
 const directive = read<[machine: string, member: string], { value: string }>({
   name: 'authz.directive', sql: `SELECT s.value FROM machine_settings s JOIN machine_claims c ON c.machine_id=s.machine_id
     WHERE s.machine_id=?1 AND c.member_id=?2 AND s.leaf='capture.connect_roots'`,
@@ -56,13 +45,13 @@ const linkedAdminPresent = read<[], { present: number }>({ name: 'authz.linkedAd
 
 /** What one request must know to be decided; each named part adds one bounded read to the set. */
 export interface AuthorizationQuery {
-  protocol?: boolean;
   subjectMember?: string;
   targetMember?: string;
   ownership?: boolean;
   liveCredential?: { tokenId: string; memberId: string; now: number; lapsed?: boolean };
   grant?: { id: string; now: number };
   heldRuns?: string;
+  control?: boolean;
   capability?: string;
   selection?: ProjectSelection;
   worker?: RunnerQuery;
@@ -107,11 +96,6 @@ const when = <Row>(bound: Bound<Row, 'read'> | undefined): readonly Bound<Row, '
  * `runnerWriteStore`, revision fences, or capture's `TOKEN_LIVE`), so a snapshot that has gone stale refuses there.
  */
 export async function readAuthorization(db: RelationalStore, query: AuthorizationQuery): Promise<AuthorizationSnapshot> {
-  if (query.protocol) return {
-    deploymentId: 'protocol', subjectMember: null, targetMember: null, ownership: null, credentialLive: false,
-    grant: null, heldRuns: [], liveCredential: null, projects: [], directive: null, worker: null, lease: null,
-    projectExists: false, credential: null, uploaderMemberId: null, machineClaims: [], runnerId: null, run: null, linkedAdminPresent: false,
-  };
   const result = await commitNamed(db, {
     deployment: deployment.bind(),
     subjectMember: when(query.subjectMember === undefined ? undefined : member.bind(query.subjectMember)),
@@ -119,7 +103,7 @@ export async function readAuthorization(db: RelationalStore, query: Authorizatio
     ownership: when(query.ownership === true ? ownership.bind() : undefined),
     liveCredential: when(query.liveCredential === undefined ? undefined : liveCredential.bind(query.liveCredential.tokenId, query.liveCredential.memberId, query.liveCredential.now, query.liveCredential.lapsed ? 1 : 0)),
     grant: when(query.grant === undefined ? undefined : liveGrant.bind(query.grant.id, query.grant.now)),
-    heldRuns: when(query.heldRuns === undefined ? undefined : heldRuns.bind(query.heldRuns, query.capability ?? null)),
+    heldRuns: when(query.heldRuns === undefined ? undefined : (query.control ? controlRuns : heldRuns).bind(query.heldRuns, query.capability ?? null)),
     selected: when(query.selection === undefined ? undefined : selectedProjects(query.selection, query.subjectMember, query.liveCredential?.tokenId, query.grant?.id, query.heldRuns)),
     directive: when(query.selection?.directive === undefined ? undefined : directive.bind(query.selection.directive.machine, query.subjectMember ?? '')),
     worker: when(query.worker === undefined ? undefined : runnerEvidence(query.worker)),
@@ -156,5 +140,13 @@ export async function readAuthorization(db: RelationalStore, query: Authorizatio
     runnerId: single(result.runner)?.id ?? null,
     run: single(result.run),
     linkedAdminPresent: single(result.linkedAdminPresent) !== null,
+  };
+}
+
+export function protocolSnapshot(): AuthorizationSnapshot {
+  return {
+    deploymentId: 'protocol', subjectMember: null, targetMember: null, ownership: null, credentialLive: false,
+    grant: null, heldRuns: [], liveCredential: null, projects: [], directive: null, worker: null, lease: null,
+    projectExists: false, credential: null, uploaderMemberId: null, machineClaims: [], runnerId: null, run: null, linkedAdminPresent: false,
   };
 }

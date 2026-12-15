@@ -6,7 +6,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import type { MaterialRead } from '../../core/material-pages.js';
 import type { RunErrorCode } from '../../core/reader-codes.js';
 import type { ReadScope } from '../../read/scope.js';
-import { runParentLive } from './run-parent.js';
+import { heldRuns } from './credential-runs.js';
 import { RUN_COLUMNS } from './run-columns.js';
 import { runDeadlineSql, SQL_NOW_MS } from '../../core/run-deadline.js';
 import { contextValue, DISPATCH_ACTOR_SQL } from '../run-context.js';
@@ -90,18 +90,9 @@ export async function getWorkerExecution(db: RelationalStore, scope: ReadScope, 
 /** A run row with the Project it belongs to: what a read keyed by credential answers; a credential spans every Project of its Deployment. */
 export type HeldRun = RunRow & { projectId: string };
 
-const credentialRuns = read<[token: string], HeldRun>({ name: 'runs.ofCredential', sql: `SELECT project_id AS projectId, ${RUN_COLUMNS} FROM agent_runs WHERE dispatched_by = ?1 AND ${runParentLive()}` });
-const credentialLiveRuns = read<[token: string], HeldRun>({ name: 'runs.liveOfCredential', sql: `SELECT project_id AS projectId, ${RUN_COLUMNS} FROM agent_runs WHERE dispatched_by = ?1 AND status = '${runStatus.key.running}' AND ${runParentLive()}` });
-
-/** Every row bound to a dispatch credential whose runner parent keeps its authority, including its pending claim and terminal acknowledgement. */
-export async function runsOfCredential(db: RelationalStore, tokenId: string): Promise<HeldRun[]> {
-  const [rows] = await readSet(db, credentialRuns.bind(tokenId));
-  return rows;
-}
-
 /** Every `running` row this credential dispatched whose runner parent keeps its authority, in any Project — read by the credential alone, which `idx_agent_runs_credential` serves. */
 export async function liveRunsOfCredential(db: RelationalStore, tokenId: string): Promise<HeldRun[]> {
-  const [rows] = await readSet(db, credentialLiveRuns.bind(tokenId));
+  const [rows] = await readSet(db, heldRuns.bind(tokenId, null));
   return rows;
 }
 

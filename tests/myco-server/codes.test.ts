@@ -184,7 +184,6 @@ const DRIVERS: Record<Classifier, (r: Rig) => Promise<Response>> = {
   },
   run_scope: (r) => r.post(r.harness.token, {}),
   no_run: (r) => r.mcp(r.harness.token),
-  project_mismatch: async (r) => { await r.running(); return r.mcp(r.harness.token, { [PROJECT_HEADER]: 'proj_2' }); },
   refresh_too_early: (r) => r.fetch(memberPost(r.t1.token, '{}', '/tokens/refresh')),
   // A lapsed token whose lineage has not refreshed for the inactivity bound.
   lineage_expired: (r) => {
@@ -229,7 +228,7 @@ describe('refusal codes', () => {
       const last = JSON.parse(lines[lines.length - 1]) as Record<string, unknown>;
       if ('reason' in last) expect({ classifier, telemetry: last.reason }).toEqual({ classifier, telemetry: classifier });
     }
-    const ANSWERED_ONLY = new Set<Classifier>(['no_run', 'project_mismatch']);
+    const ANSWERED_ONLY = new Set<Classifier>(['no_run']);
     expect(observed).toEqual(CLASSIFIERS.map((classifier) => ({ classifier, status: ANSWERED_ONLY.has(classifier) ? 400 : 200, code: classifier, refusing: true, reason: true })));
   });
 

@@ -113,7 +113,7 @@ export async function handleProjectRun(env: ServerEnv, ctx: OwnerContext): Promi
   if (calls instanceof Response) return calls;
   const detail = await getRunDetail(env.db, scope, runId, ctx.now, ctx.member.id, { ...calls, includeSignIn: isAdmin(ctx.member.role) });
   if (detail === null) return notFound();
-  const canCancel = await authorizeHttp(env, RUN_CANCEL_POLICY, { memberId: ctx.member.id }, { params: { projectId: scope.projectId, runId } });
+  const canCancel = (await authorizeHttp(env, RUN_CANCEL_POLICY, { kind: 'member', memberId: ctx.member.id }, { params: { projectId: scope.projectId, runId } }, ctx.now)).kind === 'authorized';
   const waits = await fleetWaits(env, detail.run.status === runStatus.key.queued ? [detail.run.task] : [], ctx.now, isAdmin(ctx.member.role));
   const answer: DashboardRunDetail = { ...detail, run: { ...detail.run, ...(detail.run.status === runStatus.key.queued ? { fleetWait: waits.get(detail.run.task) } : {}), canCancel,
     cancelReason: canCancel ? null : 'Only the member who requested this run or an administrator can cancel it.' } };

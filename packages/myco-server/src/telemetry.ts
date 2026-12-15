@@ -117,7 +117,7 @@ export const CLASSIFIERS = [
   'link_requires_admin',
   ...joinRefusal.values,
   'project_archived',
-  'run_scope', 'no_run', 'project_mismatch',
+  'run_scope', 'no_run',
   // #1147 — transcript-first ingest
   'session_tombstoned', 'transcript_replaced', 'record_identity_scheme_unsupported',
   // #1151 — worker mode

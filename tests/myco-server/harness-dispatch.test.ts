@@ -37,7 +37,7 @@ describe('POST /api/harness/dispatch', () => {
 
     const bound = { ...env, HARNESS_LAUNCH_MODE: 'record' };
     const ghost = await worker.fetch(await asOwnerPost(db, '/api/harness/dispatch', { task: 'embedding-reconcile', projectId: 'proj_ghost' }), bound);
-    expect({ status: ghost.status, body: await ghost.json() }).toEqual({ status: 400, body: { error: 'unknown_project', message: 'the project is not on this server' } });
+    expect({ status: ghost.status, body: await ghost.json() }).toEqual({ status: 404, body: { error: 'not_found' } });
 
     const unknown = await worker.fetch(await asOwnerPost(db, '/api/harness/dispatch', { task: 'no-such-task', projectId: 'proj_1' }), bound);
     expect({ status: unknown.status, body: await unknown.json() }).toEqual({ status: 400, body: { error: 'unknown_task', message: 'this server cannot run that task' } });

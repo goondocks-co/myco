@@ -6,7 +6,7 @@ import {
 } from '@myco-server-worker/auth/authorization.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
-import { authorizeHttp, credentialListScope, httpAuthorizationDecision } from '@myco-server-worker/auth/http-authorization.js';
+import { authorizeHttp, credentialListScope } from '@myco-server-worker/auth/http-authorization.js';
 import { listCredentials } from '@myco-server-worker/read/credentials.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -164,11 +164,13 @@ describe('Deployment authorization policy', () => {
       const declaration = ROUTES.find(route => route.path === '/api/device/approve')!.authorization;
       for (const [memberId, role] of [['mem_machine_1', 'owner'], ['mem_machine_3', 'admin'], ['mem_machine_2', 'member']] as const) {
         const subject = await memberSubject(e.db, memberId, 'http');
-        const resolved = (await httpAuthorizationDecision(e.serverEnv, declaration, subject, { body: JSON.stringify({ memberId: 'someone-else', role: 'owner' }) })).resource!;
+        const decision = await authorizeHttp(e.serverEnv, declaration, { kind: 'member', memberId }, { body: { memberId: 'someone-else', role: 'owner' } }, 100);
+        if (decision.kind !== 'authorized') throw new Error(decision.code);
+        const resolved = decision.resource;
         expect(resolved).toMatchObject({ ownerMemberId: memberId, grantedRole: role });
         expect(authorizeDeclaration(subject, declaration, {}, resolved)).toBe(true);
         e.sqlite.query('UPDATE members SET revoked_at = ? WHERE id = ?').run(100, memberId);
-        expect(await authorizeHttp(e.serverEnv, declaration, await memberSubject(e.db, memberId, 'http'), {})).toBe(false);
+        expect((await authorizeHttp(e.serverEnv, declaration, { kind: 'member', memberId }, {}, 100)).kind).toBe('refused');
       }
     } finally { e.sqlite.close(); }
   });
@@ -179,15 +181,17 @@ describe('Deployment authorization policy', () => {
       e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1', revision = 1 WHERE id = 1");
       e.sqlite.run("UPDATE members SET role = 'member' WHERE id = 'mem_machine_2'");
       const declaration = ROUTES.find(route => route.path === '/api/enrollment' && route.method === 'POST')!.authorization;
-      const subject = await memberSubject(e.db, 'mem_machine_3', 'http');
+      const subject = { kind: 'member', memberId: 'mem_machine_3' } as const;
       for (const [memberId, grantedRole] of [[undefined, 'member'], ['mem_machine_2', 'member'], ['mem_machine_3', 'admin'], ['mem_machine_1', 'owner']] as const) {
         for (const role of [undefined, 'member', 'admin'] as const) {
           const input = { ...(memberId === undefined ? {} : { memberId }), ...(role === undefined ? {} : { role }) };
-          const resolved = (await httpAuthorizationDecision(e.serverEnv, declaration, subject, { body: JSON.stringify(input) })).resource!;
+          const decision = await authorizeHttp(e.serverEnv, declaration, { kind: 'member', memberId: 'mem_machine_1' }, { body: input }, 100);
+          if (decision.kind !== 'authorized') throw new Error(decision.code);
+          const resolved = decision.resource;
           const effectiveRole = memberId === undefined && role === 'admin' ? 'admin' : grantedRole;
           const action = effectiveRole === 'member' && role !== 'admin' ? 'admin' : 'owner';
           expect({ grantedRole: resolved.grantedRole, action: declaredAction(declaration, input, resolved) }).toEqual({ grantedRole: effectiveRole, action });
-          expect(await authorizeHttp(e.serverEnv, declaration, subject, { body: JSON.stringify(input) })).toBe(action === 'admin');
+          expect((await authorizeHttp(e.serverEnv, declaration, subject, { body: input }, 100)).kind === 'authorized').toBe(action === 'admin');
         }
       }
     } finally { e.sqlite.close(); }
@@ -328,19 +332,19 @@ describe('Deployment authorization policy', () => {
       const credentialDeclaration: AuthorizationDeclaration = { source: { kind: 'self' }, subjects: ['member'], transport: 'http', resource: 'credential', resolver: 'credential', action: 'edit' };
       const memberInput = { params: { memberId: 'mem_machine_1' } };
       const credentialInput = { params: { id: credential.tokenId } };
-      expect((await httpAuthorizationDecision(e.serverEnv, memberDeclaration, admin, memberInput)).resource).toMatchObject({ exists: true, protectedOwner: true });
-      expect((await httpAuthorizationDecision(e.serverEnv, credentialDeclaration, admin, credentialInput)).resource).toMatchObject({ exists: true, protectedOwner: true, ownerMemberId: 'mem_machine_1' });
-      expect(await authorizeHttp(e.serverEnv, memberDeclaration, admin, memberInput)).toBe(false);
-      expect(await authorizeHttp(e.serverEnv, credentialDeclaration, admin, credentialInput)).toBe(false);
-      expect(await authorizeHttp(e.serverEnv, { ...credentialDeclaration, action: 'read' }, admin, credentialInput)).toBe(false);
-      expect(await authorizeHttp(e.serverEnv, memberDeclaration, owner, memberInput)).toBe(true);
-      expect(await authorizeHttp(e.serverEnv, credentialDeclaration, owner, credentialInput)).toBe(true);
+      expect(await authorizeHttp(e.serverEnv, memberDeclaration, { kind: 'member', memberId: owner.memberId! }, memberInput, 100)).toMatchObject({ kind: 'authorized', resource: { exists: true, protectedOwner: true } });
+      expect(await authorizeHttp(e.serverEnv, credentialDeclaration, { kind: 'member', memberId: owner.memberId! }, credentialInput, 100)).toMatchObject({ kind: 'authorized', resource: { exists: true, protectedOwner: true, ownerMemberId: 'mem_machine_1' } });
+      expect((await authorizeHttp(e.serverEnv, memberDeclaration, { kind: 'member', memberId: admin.memberId! }, memberInput, 100)).kind === 'authorized').toBe(false);
+      expect((await authorizeHttp(e.serverEnv, credentialDeclaration, { kind: 'member', memberId: admin.memberId! }, credentialInput, 100)).kind === 'authorized').toBe(false);
+      expect((await authorizeHttp(e.serverEnv, { ...credentialDeclaration, action: 'read' }, { kind: 'member', memberId: admin.memberId! }, credentialInput, 100)).kind === 'authorized').toBe(false);
+      expect((await authorizeHttp(e.serverEnv, memberDeclaration, { kind: 'member', memberId: owner.memberId! }, memberInput, 100)).kind === 'authorized').toBe(true);
+      expect((await authorizeHttp(e.serverEnv, credentialDeclaration, { kind: 'member', memberId: owner.memberId! }, credentialInput, 100)).kind === 'authorized').toBe(true);
       const sibling = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, 100);
       expect((await listCredentials(e.db, 100, await credentialListScope(e.serverEnv, admin))).rows.map(row => row.id)).toEqual([sibling.tokenId]);
       expect((await listCredentials(e.db, 100, await credentialListScope(e.serverEnv, owner))).rows.map(row => row.id).sort()).toEqual([credential.tokenId, sibling.tokenId].sort());
       await expect(credentialListScope(e.serverEnv, { ...admin, live: false })).rejects.toThrow('Credential collection access refused');
-      expect(await authorizeHttp(e.serverEnv, memberDeclaration, owner, { params: { memberId: 'missing' } })).toBe(false);
-      expect(await authorizeHttp(e.serverEnv, credentialDeclaration, owner, { params: { id: 'missing' } })).toBe(false);
+      expect((await authorizeHttp(e.serverEnv, memberDeclaration, { kind: 'member', memberId: owner.memberId! }, { params: { memberId: 'missing' } }, 100)).kind === 'authorized').toBe(false);
+      expect((await authorizeHttp(e.serverEnv, credentialDeclaration, { kind: 'member', memberId: owner.memberId! }, { params: { id: 'missing' } }, 100)).kind === 'authorized').toBe(false);
     } finally { e.sqlite.close(); }
   });
 
