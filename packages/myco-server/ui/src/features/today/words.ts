@@ -1,3 +1,4 @@
+import { DECISION_PROVIDER_WORDS, decisionHoldWords } from '@goondocks/myco-shared/decision-words';
 import { ranSinceHookRepair } from '@goondocks/myco-shared/hook-trust';
 import { interruptionWords } from '@goondocks/myco-shared/run-control';
 /**
@@ -14,7 +15,7 @@ import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { formatStorageBytes, untilUnits } from '../../lib/format';
-import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
+import { BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, DECISION_MODELS_ADDRESS, PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS } from '../../routes/nav';
 import { hasRunOutput } from './timeline';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import type { MachineHarnessHealth, AttentionItem, AttentionKind, CaptureRow, HeldState, OutcomeKind, TodaySession, TodaySpore, UncapturedReason, UncapturedRootItem, WorkRun } from './wire';
@@ -357,6 +358,15 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action: { label: words.action, to: words.to },
       };
     }
+    case 'decision_provider_held': {
+      const { label } = DECISION_PROVIDER_WORDS[item.provider];
+      const meanwhile = item.answering === null ? 'No decision model answers until then.' : `${DECISION_PROVIDER_WORDS[item.answering].label} answers meanwhile.`;
+      return {
+        title: `${label} is held`,
+        detail: `Myco stopped asking it because ${decisionHoldWords(item.reason)}. ${meanwhile} ${item.needsKey ? 'Store a TypeSafe API key to use it again.' : 'Myco tries it again by itself.'}`,
+        action: { label: 'Open Decision models', to: DECISION_MODELS_ADDRESS },
+      };
+    }
     case 'schema_mismatch':
       return {
         title: 'The server and its database disagree',
@@ -451,6 +461,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   schema_mismatch: 'the database',
   unreadable_secrets: 'stored keys',
   quick_jobs_held: 'quick jobs',
+  decision_provider_held: 'decision models',
   harness_needs_repair: 'installed agents',
   harness_capture_silent: 'agent capture',
 };

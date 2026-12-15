@@ -3,6 +3,8 @@ import { listSecrets, readRunnerKeyRemoval, readRunnerSecret, readSecret, type S
 import type { RunnerSecretAvailability, RunnerSecretVersion } from '../db/settings/runner-secret-health.js';
 import type { StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { putSecret, removeRetiredSecrets, removeSecret, recordSecretDeletion, recordRunnerKeyRemoval } from '../db/settings/secret-writes.js';
+import { recordDecisionKeyRemoval } from '../db/decision/holds.js';
+import { DECISION_KEY } from './decision/provider.js';
 import { HARNESS_CREDENTIALS, credentialEnvFor, credentialKind, type HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
 import type { CaptureMask, RelationalStore, SecretWrappingKey } from './adapters.js';
 import { emit } from '../telemetry.js';
@@ -102,10 +104,12 @@ export interface SecretStore {
   /**
    * The plaintext, or null when nothing is stored.
    *
-   * The store opens plaintext through this method and `runnerKey` for callers
+   * The store opens plaintext through this method, `getSealed` and `runnerKey` for callers
    * that need to authenticate.
    */
   get(name: string): Promise<string | null>;
+  /** The plaintext with the sealed generation it was read from, or null when nothing is stored. */
+  getSealed(name: string): Promise<{ value: string; generation: string } | null>;
   /** Open a runner key with the sealed generation and its current provider observation. */
   runnerKey(name: string, now: number): Promise<{
     key: string; version: RunnerSecretVersion; failure: StoredKeyFailure | null; failureSince: number | null; probeDue: boolean;
@@ -242,6 +246,11 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
       return r === null ? null : openRow(r);
     },
 
+    async getSealed(name) {
+      const r = await row(name);
+      return r === null ? null : { value: await openRow(r), generation: r.iv };
+    },
+
     async runnerKey(name, now) {
       const r = await readRunnerSecret(db, name, now);
       if (r === null) return null;
@@ -266,7 +275,8 @@ export function deploymentSecretStore(db: RelationalStore, wrappingKey: SecretWr
 
     async delete(name, actor, nowMs) {
       const runnerSlot = Object.values(HARNESS_CREDENTIALS).some(manifest => manifest.slot === name);
-      const results = await commit(db, ...(runnerSlot ? [recordRunnerKeyRemoval.bind(name, nowMs)] : []), removeSecret.bind(name));
+      const results = await commit(db, ...(runnerSlot ? [recordRunnerKeyRemoval.bind(name, nowMs)] : []),
+        ...(name === DECISION_KEY.slot ? [recordDecisionKeyRemoval.bind(DECISION_KEY.provider, name, nowMs)] : []), removeSecret.bind(name));
       const result = results.at(-1)!;
       const deleted = result.results.length === 1;
       // Every other mutation on this table records its actor on the row. Deletion

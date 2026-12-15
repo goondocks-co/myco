@@ -2,7 +2,7 @@ import { useLocation } from 'react-router-dom';
 import { ErrorState, LoadingState, Link, TabLinks } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
 import { useSettings } from '../../../hooks/use-settings';
-import { anchorOf, HEALTH_ANCHORS, machinePath, MEASURES_PATH, MOVED_SETTINGS_SECTIONS, MY_MACHINES_PATH, PEOPLE_PATH, SETTINGS_PATH, SETTINGS_SECTIONS, type SettingsSectionId } from '../../../routes/nav';
+import { DECISION_MODELS_ANCHOR, anchorOf, HEALTH_ANCHORS, machinePath, MEASURES_PATH, MOVED_SETTINGS_SECTIONS, MY_MACHINES_PATH, PEOPLE_PATH, SETTINGS_PATH, SETTINGS_SECTIONS, type SettingsSectionId } from '../../../routes/nav';
 import { AdminPage, AdminSection, useAnchorScroll } from '../AdminFrame';
 import { ADVANCED_ANCHOR, ADVANCED_ANCHORS, AdvancedSection, GroupCard } from './AdvancedGroups';
 import { AgentWork } from './AgentWork';
@@ -12,6 +12,7 @@ import { CREDENTIALS_ANCHOR } from './Credentials';
 import { GITHUB_ANCHOR } from './GitHubApp';
 import { MycosWork } from './MycosWork';
 import { PEOPLE_ANCHORS, PeopleAndMachines, SIGN_IN_ANCHOR } from './PeopleAndMachines';
+import { DecisionModels } from './DecisionModels';
 import { QuickJobs } from './QuickJobs';
 import { StorageSection } from './StorageSection';
 import { PROJECTS_ANCHOR, Repositories } from './Repositories';
@@ -28,6 +29,7 @@ const ANCHOR_SECTION: ReadonlyMap<string, SettingsSectionId> = new Map<string, S
   [ADVANCED_ANCHOR, 'advanced'],
   [CREDENTIALS_ANCHOR, 'connections'],
   [TELEMETRY_ANCHOR, 'connections'],
+  [DECISION_MODELS_ANCHOR, 'models'],
   [GITHUB_ANCHOR, 'repositories'],
   [PROJECTS_ANCHOR, 'repositories'],
   ...Object.values(PEOPLE_ANCHORS).map((anchor) => [anchor, 'people'] as const),
@@ -139,7 +141,7 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
 
 const rowsOf = (answer: SettingsAnswer): ReadonlyMap<string, LeafRow> => new Map(answer.leaves.map((l) => [l.leaf, l]));
 
-/** Models: who answers quick jobs, which agent does the rest and who pays for it, and the model search reads with. */
+/** Models: who answers quick jobs, which agent does the rest and who pays for it, the model search reads with, and the decision models. */
 function ModelsSection({ answer }: { answer: SettingsAnswer }) {
   const rows = rowsOf(answer);
   const groups = groupsOf('models');
@@ -155,6 +157,7 @@ function ModelsSection({ answer }: { answer: SettingsAnswer }) {
       <AdminSection id={search.id} title={search.label} description={search.note}>
         <GroupCard group={search} rows={rows} />
       </AdminSection>
+      <DecisionModels />
     </>
   );
 }

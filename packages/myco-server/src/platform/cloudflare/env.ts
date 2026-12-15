@@ -1,5 +1,6 @@
 import { guardDeploymentBlobWrites } from '../../core/recovery-objects.js';
 import { cloudflareCompletionProvider, type CompletionBinding } from './completion.js';
+import { cloudflareDecisionModel, type DecisionBinding } from './decision.js';
 import { configuredCompletionProvider } from '../../core/completion/configured-provider.js';
 /**
  * The Cloudflare adapter: bindings in, `ServerEnv` out.
@@ -43,7 +44,7 @@ export interface DashboardAssets {
 /** The bindings `wrangler.toml` declares, exactly as the Worker receives them. */
 export interface CloudflareBindings extends OwnerBindings {
   VECTORIZE?: VectorIndex;
-  AI?: EmbeddingBinding & CompletionBinding;
+  AI?: EmbeddingBinding & CompletionBinding & DecisionBinding;
   MYCO_DB: RelationalStore;
   BUCKET: BlobStore;
   /** The edge's dashboard build: the shell a page request no route serves is answered with. Absent where the configuration serves no dashboard. */
@@ -115,6 +116,7 @@ function durableR2Bucket(bucket: BlobStore): BlobStore {
 }
 export type _VectorStoreSatisfies = AssertAssignable<VectorIndex, VectorizeIndex>;
 export type _CompletionSatisfies = AssertAssignable<CompletionBinding, Ai>;
+export type _DecisionSatisfies = AssertAssignable<DecisionBinding, Ai>;
 export type _EmbeddingSatisfies = AssertAssignable<EmbeddingBinding, Ai>;
 export type _StagingBucketSatisfies = AssertAssignable<StagingBucket, R2Bucket>;
 
@@ -251,6 +253,7 @@ export function serverEnvFromBindings(bindings: CloudflareBindings, deferred?: D
   return {
     ...(bindings.VECTORIZE === undefined ? {} : { vectors: cloudflareVectorStore(bindings.VECTORIZE) }),
     completionProvider: () => configuredCompletionProvider(db, wrappingKey, outbound, { target: 'cloudflare', ...(bindings.AI === undefined ? {} : { bindingProvider: (model, mask) => cloudflareCompletionProvider(bindings.AI!, model, mask) }) }),
+    ...(bindings.AI === undefined ? {} : { includedDecisionModel: cloudflareDecisionModel(bindings.AI) }),
     embeddingProvider: () => configuredEmbeddingProvider(db, wrappingKey, outbound, embeddingPlatform(bindings)),
     embeddingProviderFor: (choice) => embeddingProviderFor(db, wrappingKey, outbound, embeddingPlatform(bindings), choice),
     embeddingPlatform: embeddingPlatform(bindings),

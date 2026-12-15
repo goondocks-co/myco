@@ -18,6 +18,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import type { SecretsAnswer, SettingsAnswer } from '../../packages/myco-server/ui/src/features/admin/settings/wire.ts';
+import type { DecisionState } from '../../packages/myco-shared/src/decision-contract.ts';
+import { DECISION_PROVIDER_WORDS } from '../../packages/myco-shared/src/decision-words.ts';
 import { SECRET_SLOTS } from '../../packages/myco-shared/src/secret-slots.ts';
 import { QUICK_JOBS_PROVIDERS } from '../../packages/myco-shared/src/settings-contract.ts';
 import { INVITE_CONTROLS } from '../../packages/myco-shared/src/member-protocol.ts';
@@ -347,6 +349,48 @@ test.describe('quick jobs answered by a bundled provider, as the owner', () => {
         await expectAxeClean(page);
         expectQuiet(watch);
         await shoot(page, 'admin-quick-jobs-anthropic', viewport, mode);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test.describe('decision models with Jev held, as the owner', () => {
+  const since = Date.UTC(2026, 0, 2, 9);
+  const STATE: DecisionState = {
+    answering: 'clef',
+    why: 'Clef on Workers AI answers: Jev by TypeSafe is held because it refused the stored key.',
+    providers: [
+      { id: 'jev', ...DECISION_PROVIDER_WORDS.jev, model: 'jev-1.14.0', standing: 'held', hold: { reason: 'refused', since, retryAt: since + 3_600_000 } },
+      { id: 'clef', ...DECISION_PROVIDER_WORDS.clef, model: 'clef', standing: 'answering', hold: null },
+    ],
+    thresholds: [{ use: 'prompt_notes', provider: 'jev', model: 'jev-1.14.0', itemsPerRequest: 10, threshold: 0.7, inUse: false }],
+    spend: { since, rows: [{ use: 'prompt_notes', provider: 'clef', model: 'clef', requests: 20, items: 20, inputTokens: 30_000, costUsd: 0.0072, unmeasured: 0 }] },
+  };
+
+  for (const { viewport, mode } of SHOT_MATRIX) {
+    test(`decision models admin ${viewport} ${mode}`, async ({ browser }) => {
+      const { context, page, watch } = await openPage(browser, { path: '/settings/models#decision-models', viewport, mode, cookie: screensEnv('ownerCookie'), routes: async (stubbed) => {
+        await stubbed.route('**/api/decision-models', (route) => route.fulfill({ json: STATE }));
+      } });
+      try {
+        const section = page.locator('section#decision-models');
+        await expect(section.locator('[data-setting="decision-answering"]')).toContainText(STATE.why);
+        await expect(section.locator('[data-setting="decision-jev"]')).toContainText('goes to TypeSafe at api.typesafe.ai');
+        await expect(section.locator('[data-setting-status="decision-jev"]')).toContainText('it refused the stored key');
+        await expect(section.locator('[data-setting="decision-thresholds"]')).toContainText('Notes for a prompt: 0.7 with jev-1.14.0, 10 in one request. Not used yet');
+        await expect(section.locator('[data-setting="decision-spend"]')).toContainText('$0.0072 for 20 asked');
+        await section.getByRole('button', { name: 'Add TypeSafe key' }).click();
+        await expect(page.getByRole('dialog', { name: 'Add the TypeSafe key' })).toBeVisible();
+        await page.getByRole('button', { name: 'Cancel' }).click();
+        await page.waitForLoadState('networkidle');
+        await section.scrollIntoViewIfNeeded();
+        await expectFits(page, viewport);
+        await expectNoRawIds(page);
+        await expectAxeClean(page);
+        expectQuiet(watch);
+        await shoot(page, 'admin-decision-models', viewport, mode);
       } finally {
         await context.close();
       }

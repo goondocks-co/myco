@@ -123,6 +123,9 @@ const STORED_KEYS_ANCHOR = 'credentials';
 export const STORED_KEYS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'connections')!.to}#${STORED_KEYS_ANCHOR}`;
 /** Who answers quick jobs, under Settings › Models. */
 export const QUICK_JOBS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#single-turn`;
+/** Which decision model answers, under Settings › Models. */
+export const DECISION_MODELS_ANCHOR = 'decision-models';
+export const DECISION_MODELS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#${DECISION_MODELS_ANCHOR}`;
 /** Which agent runners use and who pays for it, under Settings › Models. */
 export const AGENT_PAYER_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#workers`;
 /** Every project, listed with its session count. */

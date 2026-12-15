@@ -19,8 +19,8 @@ type SwitchFailureAction =
   | { action: 'wait'; until: number; reason: string }
   | { action: 'pause'; reason: string };
 
-/** The wait after the switch's `failures`-th failure in a row. */
-const backoff = (failures: number): number => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(failures, 16));
+/** The wait after a provider's `failures`-th failure in a row. */
+export const backoff = (failures: number): number => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(failures, 16));
 
 /**
  * What a failure of the embedding model does, in the reader's words. A refusal of one source's text passes that source over;

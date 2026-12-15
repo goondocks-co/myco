@@ -163,6 +163,7 @@ const base = (extra: Record<string, (init?: RequestInit, url?: URL) => Response 
   '/api/settings': () => Response.json(leaves({ 'cortex.digest.inject_on_session_start': { value: true, updatedBy: ADA, updatedAt: NOW - 2 * 3_600_000 } })),
   '/api/secrets': () => Response.json(secrets(true)),
   '/api/storage': () => Response.json(hostedStorage(NOW)),
+  '/api/decision-models': () => Response.json({ answering: null, why: 'No decision model answers: no TypeSafe key is stored.', providers: [], thresholds: [], spend: { since: NOW, rows: [] } }),
   '/api/titling-backfill': () => Response.json(TITLING),
   '/api/runners/agents': () => Response.json(ONE_RUNNER),
   '/api/telemetry/keys': () => Response.json({ endpoint: 'https://myco.example', keys: [] }),

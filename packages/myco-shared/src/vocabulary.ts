@@ -83,3 +83,28 @@ export const storageUnknown = vocabulary(
   'not_recorded_yet', 'sample_unfinished', 'size_not_reported', 'plan_not_stated', 'disk_not_readable', 'history_too_short', 'not_growing', 'years_away', 'usage_not_readable',
 );
 export type StorageUnknown = typeof storageUnknown.values[number];
+
+/** The decision model providers, in the order they are tried. */
+export const decisionProvider = vocabulary('jev', 'clef');
+export type DecisionProvider = typeof decisionProvider.values[number];
+/** Each named question a decision model is asked. */
+export const decisionUse = vocabulary('prompt_notes');
+export type DecisionUse = typeof decisionUse.values[number];
+/** Why a provider that was set up is not asked now. */
+export const decisionHold = vocabulary('removed', 'refused', 'not_api_key', 'unreadable', 'rate_limited', 'quota', 'unreachable', 'failed');
+export type DecisionHold = typeof decisionHold.values[number];
+/** The holds a server records; the others are read from the stored keys each time. */
+export const recordedDecisionHold = decisionHold.select({
+  removed: true, refused: true, not_api_key: false, unreadable: false, rate_limited: true, quota: true, unreachable: true, failed: true,
+});
+export type RecordedDecisionHold = typeof recordedDecisionHold.values[number];
+/** The holds an admin can end by changing a stored key. */
+export const keyDecisionHold = decisionHold.select({
+  removed: true, refused: true, not_api_key: true, unreadable: true, rate_limited: false, quota: false, unreachable: false, failed: false,
+});
+/** Where one provider stands: the one asked now, the next in line, held, without its key, or not available on this server. */
+export const decisionStanding = vocabulary('answering', 'next', 'held', 'no_key', 'not_offered');
+export type DecisionStanding = typeof decisionStanding.values[number];
+/** Why a question got no answer. */
+export const decisionUnanswered = vocabulary('no_provider', 'store_unreadable', 'provider_failed', 'input_refused');
+export type DecisionUnanswered = typeof decisionUnanswered.values[number];

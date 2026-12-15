@@ -42,6 +42,7 @@ import { handleMemberStatus, handleStatus } from './api/status.js';
 import { handleCreateMemberProject, handleMemberProjectByRemote, handleMemberProjectList, handleReportUncaptured, handleUncapturedState, handleResolveMemberProject } from './api/member-projects.js';
 import { handleProvisionedHarnessReport } from './api/harness-health.js';
 import { handleDiagnostics } from './api/diagnostics.js';
+import { decisionStateOperation } from './api/decision-models.js';
 import { projectSearchOperation, acrossSearchOperation } from './api/search.js';
 import { handleWake } from './api/wake.js';
 import { handleStorageCleanup,handleSetStorageCleanup } from './api/storage-cleanup.js';
@@ -376,6 +377,7 @@ const ROUTE_DECLARATIONS: readonly Route[] = [
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/settings/agent.tasks/repair', auth: 'session', authority: 'admin', handler: handleRepairTaskDocument },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'PATCH', path: '/api/settings/agent.tasks', auth: 'session', authority: 'admin', handler: handleSetTaskTier },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'PUT', path: '/api/embedding', auth: 'session', authority: 'admin', handler: handleSetEmbedding },
+  { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/decision-models', auth: 'session', authority: 'admin', handler: decisionStateOperation },
   { authorization: httpPolicy('settings', 'admin', 'deployment', ['member']), method: 'PUT', path: '/api/quick-jobs/answerer', auth: 'session', authority: 'admin', handler: handleChooseQuickJobs },
   { authorization: httpPolicy('settings', 'read', 'deployment', ['member']), method: 'GET', path: '/api/embedding/switch', auth: 'session', authority: 'member', handler: handleEmbeddingSwitch },
   { authorization: httpPolicy('settings', 'read', 'deployment', ['member']), method: 'GET', path: '/api/embedding/passed-over', auth: 'session', authority: 'member', handler: handlePassedOverSources },

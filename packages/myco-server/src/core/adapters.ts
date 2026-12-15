@@ -281,6 +281,8 @@ export interface JobBudget {
 export interface ServerEnv extends ObjectReleaseStore {
   /** Who answers quick jobs now: a model, a held choice, or null where a runner's agent answers. */
   completionProvider?: () => Promise<import('./completion/provider.js').QuickJobsCompletion>;
+  /** Asks the decision model this platform includes; absent where it includes none. A failure is a `DecisionUnavailable`. */
+  includedDecisionModel?: (request: import('./decision/questions.js').DecisionRequest, signal: AbortSignal) => Promise<unknown>;
   vectors?: VectorStore;
   embeddingProvider?: () => Promise<EmbeddingProvider | null>;
   /** The provider a named embedding choice resolves to on this Deployment, or why it cannot compute vectors here now. */

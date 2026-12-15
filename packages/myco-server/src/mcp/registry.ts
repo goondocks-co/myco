@@ -14,6 +14,7 @@ import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool
 import type { ToolContext } from './context.js';
 import { handleAgent } from './tools/agent.js';
 import { handleCortexCanopyMap, handleCortexInstructions, handleCortexProjectsActivity, handleCortexPromptPreview, storageToolOperation } from './tools/cortex.js';
+import { decisionStateTool } from './tools/decision.js';
 import { handlePlans, isPlanStatusOnly } from './tools/plans.js';
 import { handleSessions } from './tools/sessions.js';
 import { handleSkills } from './tools/skills.js';
@@ -68,6 +69,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       prompt_preview: served(handleCortexPromptPreview, 'processed', 'read', ['member']),
       projects_activity: { handler: handleCortexProjectsActivity, authorization: { ...toolPolicy('directory', 'read', ['member']), resolver: 'deployment' } },
       storage: { handler: storageToolOperation, textFields: [], authorization: { ...toolPolicy('settings', 'admin.read', ['member']), resolver: 'deployment' } },
+      decision_models: { handler: decisionStateTool, textFields: [], authorization: { ...toolPolicy('settings', 'admin.read', ['member']), resolver: 'deployment' } },
       ...notServed('myco_cortex'),
     },
   },

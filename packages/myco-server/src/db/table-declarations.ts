@@ -4,6 +4,7 @@ import { ACTIVITY_TABLES } from './activity/table-declarations.js';
 import { CANOPY_TABLES } from './canopy/table-declarations.js';
 import { CAPTURE_TABLES } from './capture/table-declarations.js';
 import { CONTEXT_TABLES } from './context/table-declarations.js';
+import { DECISION_TABLES } from './decision/table-declarations.js';
 import { DOCUMENTS_TABLES } from './documents/table-declarations.js';
 import { EMBEDDINGS_TABLES } from './embeddings/table-declarations.js';
 import { EVENTS_TABLES } from './events/table-declarations.js';
@@ -35,6 +36,7 @@ export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...CANOPY_TABLES,
   ...CAPTURE_TABLES,
   ...CONTEXT_TABLES,
+  ...DECISION_TABLES,
   ...DOCUMENTS_TABLES,
   ...EMBEDDINGS_TABLES,
   ...EVENTS_TABLES,
