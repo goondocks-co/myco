@@ -46,7 +46,7 @@ export function refusalWords(error: unknown, item: UncapturedRootItem, viewerId:
   if (error instanceof ApiError) {
     if (connectRefusal.has(error.code)) return REFUSAL_WORDS[error.code](item, viewerId);
     if (error.status === 403) return 'Only the member this machine belongs to can connect its repositories.';
-    if (error.status === 404) return 'It’s no longer waiting: it was connected already, or its machine left.';
+    if (error.status === 404) return 'Myco couldn’t connect it: the repository, its machine or the project has changed. Refresh and try again.';
     if (error.status === 400) return 'Myco couldn’t connect it to that project. Choose another.';
   }
   return 'Myco couldn’t connect it just now. Try again.';
