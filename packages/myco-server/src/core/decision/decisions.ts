@@ -22,7 +22,7 @@ import { deploymentSecretStore, type SealedSnapshot } from '../secrets.js';
 import { DECISION_KEY, decisionHoldFor, DecisionUnavailable, type DecisionFailure } from './provider.js';
 import { DECISION_MODELS, DECISION_THRESHOLDS, decisionInputTokens, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk } from './questions.js';
 
-type DecisionEnv = Pick<ServerEnv, 'db' | 'wrappingKey' | 'outbound' | 'includedDecisionModel'>;
+export type DecisionEnv = Pick<ServerEnv, 'db' | 'wrappingKey' | 'outbound' | 'includedDecisionModel'>;
 
 /** How long one question may take, across all its requests. */
 const DECISION_TIMEOUT_MS = 10_000;

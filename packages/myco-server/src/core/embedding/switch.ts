@@ -74,7 +74,7 @@ const unresolved = (model: string): string => `This server now reads ${model} di
  * Why a building switch has not moved for a while, from its model's failures and what its embedding runs did, or null
  * while it moves.
  */
-async function stallReason(env: ServerEnv, sw: EmbeddingSwitch, lastMoved: number, now: number): Promise<string | null> {
+async function stallReason(env: Pick<ServerEnv, 'db'>, sw: EmbeddingSwitch, lastMoved: number, now: number): Promise<string | null> {
   if (sw.state !== 'building' || now - lastMoved < SWITCH_STALL_MS) return null;
   const minutes = Math.floor((now - lastMoved) / 60_000);
   if (sw.retryAt !== null) return `Rebuilding search has not moved for ${minutes} minutes: the new model has failed ${sw.failures} ${sw.failures === 1 ? 'time' : 'times'} in a row.`;
@@ -96,7 +96,7 @@ const passedOverView = (listed: { sources: ReadonlyArray<Pick<PassedOverSource, 
  * membership is still catching up, or a Project's
  * model is still initializing or source state is catching up, and its counts are then partial, never a final zero.
  */
-export async function embeddingSwitchStatus(env: ServerEnv, now: number): Promise<EmbeddingSwitchStatus | null> {
+export async function embeddingSwitchStatus(env: Pick<ServerEnv, 'db'>, now: number): Promise<EmbeddingSwitchStatus | null> {
   const sw = await readSwitch(env.db);
   if (sw === null) return null;
   const [built, passed] = await Promise.all([modelProgress(env.db, sw.modelKey, now), switchPassedOver(env.db, sw.modelKey, now, sw.modelKey)]);
@@ -133,12 +133,15 @@ export async function embeddingSwitchStatus(env: ServerEnv, now: number): Promis
   };
 }
 
+/** What judging, starting and resuming a switch needs: the store, the target, and whether the new model can be reached. */
+export type SwitchEnv = Pick<ServerEnv, 'db' | 'platform' | 'vectors' | 'embeddingProviderFor'>;
+
 /**
  * Judge switching search to the model `choice` names: refused while a switch stands, for a choice the settings surface
  * would refuse, for a model the index cannot hold, for a model search can move to without rebuilding, and for one this
  * server cannot reach now.
  */
-async function judgeSwitch(env: ServerEnv, choice: EmbeddingChoice): Promise<{ refusal: SwitchRefusal } | { refusal: null; selection: EmbeddingSelection; stored: StoredEmbedding; current: EmbeddingSelection | null }> {
+async function judgeSwitch(env: SwitchEnv, choice: EmbeddingChoice): Promise<{ refusal: SwitchRefusal } | { refusal: null; selection: EmbeddingSelection; stored: StoredEmbedding; current: EmbeddingSelection | null }> {
   const standing = await readSwitch(env.db);
   if (standing !== null) return { refusal: { reason: 'conflict', detail: `A switch to ${standing.model} is already under way` } };
   const target = env.platform.name;
@@ -160,7 +163,7 @@ async function judgeSwitch(env: ServerEnv, choice: EmbeddingChoice): Promise<{ r
  * What switching to `selection` would read now, what it costs where the provider publishes a price, and the sources
  * known now to be passed over under it, which will have no search by meaning.
  */
-async function estimateFor(env: ServerEnv, selection: Pick<EmbeddingSelection, 'provider' | 'model' | 'modelKey'>, now: number): Promise<SwitchEstimate> {
+async function estimateFor(env: Pick<ServerEnv, 'db'>, selection: Pick<EmbeddingSelection, 'provider' | 'model' | 'modelKey'>, now: number): Promise<SwitchEstimate> {
   const { sources, characters } = await switchEstimate(env.db, EMBEDDING_TEXT_CHARS);
   const estimatedTokens = Math.ceil(characters / CHARS_PER_TOKEN);
   const price = embeddingPrice(selection.provider, selection.model);
@@ -180,13 +183,13 @@ export async function passedOverForHealth(env: ServerEnv, now: number): Promise<
 }
 
 /** What switching search to the model `choice` names would read and cost, judged as starting it is. */
-export async function estimateEmbeddingSwitch(env: ServerEnv, choice: EmbeddingChoice, now: number): Promise<EstimateAnswer> {
+export async function estimateEmbeddingSwitch(env: SwitchEnv, choice: EmbeddingChoice, now: number): Promise<EstimateAnswer> {
   const judged = await judgeSwitch(env, choice);
   return judged.refusal !== null ? { applied: false, refusal: judged.refusal } : { applied: true, estimate: await estimateFor(env, judged.selection, now) };
 }
 
 /** Start switching search to the model `choice` names, judged as `estimateEmbeddingSwitch` judges it. */
-export async function startEmbeddingSwitch(env: ServerEnv, choice: EmbeddingChoice, actor: string, now: number): Promise<SwitchAnswer> {
+export async function startEmbeddingSwitch(env: SwitchEnv, choice: EmbeddingChoice, actor: string, now: number): Promise<SwitchAnswer> {
   const judged = await judgeSwitch(env, choice);
   if (judged.refusal !== null) return { applied: false, refusal: judged.refusal };
   const { selection, stored, current } = judged;
@@ -208,13 +211,13 @@ export async function startEmbeddingSwitch(env: ServerEnv, choice: EmbeddingChoi
 }
 
 /** Cancel the switch `id`: search keeps its current model, and the existing reconcile retires the partial vectors. */
-export async function cancelEmbeddingSwitch(env: ServerEnv, id: string): Promise<SwitchAnswer> {
+export async function cancelEmbeddingSwitch(env: Pick<ServerEnv, 'db'>, id: string): Promise<SwitchAnswer> {
   if (!(await deleteSwitch(env.db, id))) return { applied: false, refusal: { reason: 'conflict', detail: 'That switch is no longer under way' } };
   return { applied: true, switch: null };
 }
 
 /** Resume the switch `id`, paused or held off its model after a failure, once the new model can be reached. */
-export async function resumeEmbeddingSwitch(env: ServerEnv, id: string, now: number): Promise<SwitchAnswer> {
+export async function resumeEmbeddingSwitch(env: SwitchEnv, id: string, now: number): Promise<SwitchAnswer> {
   const sw = await readSwitch(env.db);
   if (sw === null || sw.id !== id || (sw.state !== 'paused' && sw.retryAt === null)) return { applied: false, refusal: { reason: 'conflict', detail: 'That switch is not paused' } };
   const reachable = env.embeddingProviderFor === undefined ? CANNOT_BUILD : await env.embeddingProviderFor(switchChoice(sw));

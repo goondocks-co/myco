@@ -1,9 +1,6 @@
 import { decisionContract } from '@goondocks/myco-shared/decision-contract';
-import { readDecisionState } from '../core/decision/decisions.js';
-import { ownerOperation } from './operation.js';
+import { deploymentOperation } from '../auth/operation-handler.js';
+import { ok } from './scope.js';
 
 /** `GET /api/decision-models`: which decision model answers and why, for an admin. */
-export const decisionStateOperation = ownerOperation(decisionContract.answer, {})(
-  async () => ({}),
-  (env, ctx) => readDecisionState(env, ctx.now),
-);
+export const decisionStateOperation = deploymentOperation('decisionState', () => undefined, ok, { answerSchema: decisionContract.answer });

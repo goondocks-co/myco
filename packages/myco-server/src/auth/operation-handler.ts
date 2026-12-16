@@ -168,11 +168,11 @@ type ProjectDeclaration = MemberDeclaration & {
 
 type ProjectReadDeclaration = ProjectDeclaration | (MemberDeclaration & { source: { kind: 'query' }; subjects: readonly ['member'] });
 
-type ChildParams = Readonly<Record<'runId' | 'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'grantId' | 'unitId' | 'leaf' | 'capability' | 'jobId' | 'kind' | 'id', string>>;
+type ChildParams = Readonly<Record<'runId' | 'sessionId' | 'child' | 'promptId' | 'planKey' | 'sporeId' | 'grantId' | 'unitId' | 'leaf' | 'capability' | 'jobId' | 'kind' | 'id' | 'switchId' | 'name', string>>;
 
 /** Every path segment a Project's child may be named by. The Project's own segment stays with the decision. */
-const childParams = ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, leaf, capability, jobId, kind, id }: Record<string, string>): ChildParams =>
-  ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, leaf, capability, jobId, kind, id });
+const childParams = ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, leaf, capability, jobId, kind, id, switchId, name }: Record<string, string>): ChildParams =>
+  ({ runId, sessionId, child, promptId, planKey, sporeId, grantId, unitId, leaf, capability, jobId, kind, id, switchId, name });
 
 export interface ProjectQuery {
   params: ChildParams;
@@ -308,6 +308,7 @@ const COMMAND_FIELDS = [
   'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'reset', 'enabled', 'agent', 'sessionId',
   'installationId', 'repositoryId', 'branch', 'url', 'username', 'credential', 'githubRepo',
   'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups',
+  'task', 'tier', 'provider', 'address', 'model', 'endpoint', 'confirm',
 ] as const;
 
 /** `form` tells an object body from other JSON and from text that is not JSON. A field the body leaves out is absent. */
@@ -315,11 +316,13 @@ export interface CommandRequest {
   params: ChildParams;
   form: BodyForm;
   fields: Readonly<Partial<Record<typeof COMMAND_FIELDS[number], unknown>>>;
+  /** The body also carries a field no command reads, for a command that takes nothing but its own. */
+  unread: boolean;
   ifMatch?: string;
 }
 
 const commandRequest = ({ params, form, body, ifMatch }: SessionInput): CommandRequest => ({
-  params: childParams(params), form, ifMatch,
+  params: childParams(params), form, ifMatch, unread: Object.keys(body).some(name => !(COMMAND_FIELDS as readonly string[]).includes(name)),
   fields: Object.fromEntries(COMMAND_FIELDS.filter(name => Object.hasOwn(body, name)).map(name => [name, body[name]])),
 });
 
@@ -368,6 +371,18 @@ const deploymentPolicies = {
   resetLeaf: dashboardPolicies.settingReset,
   reread: dashboardPolicies.reread,
   rereadJob: dashboardPolicies.settings,
+  repairTasks: dashboardPolicies.settings,
+  setTaskTier: dashboardPolicies.settings,
+  chooseQuickJobs: dashboardPolicies.settings,
+  decisionState: dashboardPolicies.settings,
+  setEmbedding: dashboardPolicies.settings,
+  startSwitch: dashboardPolicies.settings,
+  estimateSwitch: dashboardPolicies.settings,
+  cancelSwitch: dashboardPolicies.settings,
+  resumeSwitch: dashboardPolicies.settings,
+  secrets: dashboardPolicies.keys,
+  storeSecret: dashboardPolicies.keys,
+  deleteSecret: dashboardPolicies.keys,
 } as const satisfies Record<DeploymentOperation, MemberDeclaration>;
 
 const operations: { readonly [N in DeploymentOperation]: (actor: DeploymentActor, input: DeploymentInput<N>) => Promise<DeploymentResult<N>> } = deploymentOperations;
@@ -403,8 +418,9 @@ const summaryPolicies = {
   fleet: dashboardPolicies.fleet,
   removedRunners: dashboardPolicies.fleet,
   runnerRuns: dashboardPolicies.fleet,
-  embeddingSwitch: dashboardPolicies.embedding,
-  passedOver: dashboardPolicies.embedding,
+  settings: dashboardPolicies.settingsRead,
+  embeddingSwitch: dashboardPolicies.settingsRead,
+  passedOver: dashboardPolicies.settingsRead,
 } as const satisfies Record<SummaryName, MemberDeclaration>;
 
 const summaries: { readonly [N in SummaryName]: (viewer: SummaryViewer, input: SummaryInput<N>) => Promise<SummaryResult<N>> } = deploymentSummaries;

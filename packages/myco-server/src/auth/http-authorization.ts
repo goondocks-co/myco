@@ -45,7 +45,7 @@ export const dashboardPolicies = {
   summary: httpPolicy({ kind: 'set', selector: 'mine' }, 'processed', 'read', 'deployment'),
   fleet: httpPolicy({ kind: 'set', selector: 'mine' }, 'runner', 'read', 'deployment'),
   measures: httpPolicy({ kind: 'server' }, 'processed', 'read', 'deployment'),
-  embedding: httpPolicy({ kind: 'server' }, 'settings', 'read', 'deployment'),
+  settingsRead: httpPolicy({ kind: 'server' }, 'settings', 'read', 'deployment'),
   setup: httpPolicy({ kind: 'own' }, 'processed', 'read', 'deployment'),
   ownFacts: httpPolicy({ kind: 'self' }, 'processed', 'read', 'deployment'),
   taskStart: httpPolicy({ kind: 'query' }, 'processed', 'read', 'deployment'),

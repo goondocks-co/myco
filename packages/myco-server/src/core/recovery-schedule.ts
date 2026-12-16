@@ -92,7 +92,7 @@ export async function scheduledIntervalHours(env: Pick<ServerEnv, 'db'>): Promis
 }
 
 /** A cleared backup interval stops scheduled hosted work and settles its object hold. */
-export async function stopDisabledRecovery(env: ServerEnv, now: number): Promise<void> {
+export async function stopDisabledRecovery(env: Pick<ServerEnv, 'db' | 'recovery'>, now: number): Promise<void> {
   if (env.recovery?.stopAttempt === undefined || await scheduledIntervalHours(env) !== null) return;
   await env.recovery.stopAttempt();
   await settleOpenHold(env, now);

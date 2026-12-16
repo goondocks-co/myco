@@ -37,7 +37,7 @@ const parse = (value: string | undefined): unknown => {
  * keeps the map refreshing as near to it as the rule allows: a number is clamped into the bounds, and anything else
  * keeps the declared interval.
  */
-async function mapPeriodMinutes(env: ServerEnv): Promise<number | undefined> {
+async function mapPeriodMinutes(env: Pick<ServerEnv, 'db'>): Promise<number | undefined> {
   const leaf = 'cortex.canopy.refresh.background_period_minutes';
   const held = (await storedSettings(env.db, [leaf])).get(leaf);
   if (held === undefined) return undefined;
@@ -47,7 +47,7 @@ async function mapPeriodMinutes(env: ServerEnv): Promise<number | undefined> {
 }
 
 /** The Deployment's scheduling leaves: off until the owner turns scheduling on. */
-export async function scheduleLeaves(env: ServerEnv): Promise<ScheduleLeaves> {
+export async function scheduleLeaves(env: Pick<ServerEnv, 'db'>): Promise<ScheduleLeaves> {
   const byLeaf = await settingTexts(env.db, ['agent.scheduled_tasks_enabled', 'agent.cold_project_threshold_days', 'agent.scheduled_tasks_active_window_days', 'agent.tasks']);
   const days = (leaf: string, fallback: number): number => {
     const v = parse(byLeaf.get(leaf));
@@ -81,7 +81,7 @@ export const MEMBER_RUNS_PER_DAY_DEFAULT = 4;
  * number, never the clock's `maxRunsPerDay`: turning the clock down does not lock members out, and turning it up does
  * not widen every member's day. Runs the clock starts are never counted against it, nor a member's against the clock's.
  */
-export async function memberRunsPerDay(env: ServerEnv, task: string): Promise<number> {
+export async function memberRunsPerDay(env: Pick<ServerEnv, 'db'>, task: string): Promise<number> {
   const tasks = (await scheduleLeaves(env)).overrides;
   const override = task === EXTRACTION_TASK ? tasks[task] : scheduleOverride(task, tasks);
   const given = override !== null && typeof override === 'object' && !Array.isArray(override) ? override as Record<string, unknown> : {};

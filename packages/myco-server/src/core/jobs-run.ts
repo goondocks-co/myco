@@ -147,7 +147,7 @@ async function pruneRecoveryStagings(env: ServerEnv, _now: number): Promise<numb
 }
 
 /** The retention window in days from the Deployment's leaf, clamped to the leaf's bounds; unset means the default. */
-export async function runRetentionDays(env: ServerEnv): Promise<number> {
+export async function runRetentionDays(env: Pick<ServerEnv, 'db'>): Promise<number> {
   const held = (await storedSettings(env.db, ['agent.run_retention_days'])).get('agent.run_retention_days');
   if (held === undefined) return RUN_RETENTION_DAYS_DEFAULT;
   if (held.violation === null) return held.value as number;

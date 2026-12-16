@@ -3,6 +3,7 @@ import { requestReread, rereadJob } from '../db/documents/reread.js';
 import { emit } from '../telemetry.js';
 import type { ServerEnv } from './adapters.js';
 import { readAttention, readProjectAttention } from './attention.js';
+import { settingsOperations } from './settings-operations.js';
 import { writerFor } from './settings-writer.js';
 
 /** The administrator a dashboard operation acts for, and the admitted Project when the request names one. */
@@ -15,6 +16,7 @@ export interface DeploymentActor {
 
 /** Operations on the Deployment, or on the one Project the decision admitted. No caller names the Project again. */
 export const deploymentOperations = {
+  ...settingsOperations,
   attention: ({ env, scope, now }: DeploymentActor) => scope === null ? readAttention(env, now) : readProjectAttention(env, projectKey(scope), now),
 
   setLeaf({ env, scope, memberId, now }: DeploymentActor, { leaf, value, revision }: { leaf: string; value: unknown; revision: number }) {
