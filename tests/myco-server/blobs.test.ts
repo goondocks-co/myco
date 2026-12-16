@@ -247,7 +247,7 @@ describe('blob route', () => {
 
   it('lands an upload that outlives its reservation while nothing consumed it: the reconcile holds it for a fresh TTL and the row registers', async () => {
     const e = sqliteEnv();
-    let now = 10_000;
+    let now = Date.now();
     const server = createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: noOutboundFetch });
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
     const key = await keyOf(bytes);

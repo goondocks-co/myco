@@ -8,7 +8,9 @@ import worker from '@myco-server-worker/index.js';
 import { grantToolContext, toolContext, unboundToolContext } from '@myco-server-worker/mcp/context.js';
 import { callTool } from '@myco-server-worker/mcp/server.js';
 import type { PreparedStatement } from '@myco-server-worker/core/adapters.js';
-import { memberPost, sqliteEnv } from './helpers/fixtures.js';
+import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
+import { envelope, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { sweepChange } from './helpers/store-faults.js';
 import { asOwnerPatch, OWNER_ENV, ownerCookie } from './helpers/owner.js';
 
 const NOW = Date.now();
@@ -221,12 +223,49 @@ describe('a member route whose authority ended after its authorization', () => {
         const held = () => r.fixture.sqlite.query('SELECT (SELECT COUNT(*) FROM projects) AS projects,(SELECT COUNT(*) FROM identity_link_authorities) AS keys').get();
         const before = held();
         r.state.change = f => { f.sqlite.run(change); };
-        const response = await worker.fetch(memberPost(token, path === '/members/projects' ? { name: 'Stale project' } : {}, path), r.fixture.env);
+        const response = await worker.fetch(memberPost(token, path === '/members/projects' ? { name: 'Stale project' } : {}, path, { 'x-myco-project': 'proj_first_named' }), r.fixture.env);
         expect({ fired: r.state.fired, status: response.status, body: await response.json() }).toMatchObject({ fired: true, status, body: { persisted: false, code } });
         expect(held()).toEqual(before);
       } finally { r.fixture.sqlite.close(); }
     });
   }
+
+  it('answers retryable when the credential ends after the first event of an unseen Project registered it', async () => {
+    const r = rig();
+    try {
+      const { token, tokenId } = await memberToken(r);
+      const held = () => (r.fixture.sqlite.query('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n;
+      let sent = 0, registered = false;
+      const answers = new Set<number>();
+      await sweepChange(r.fixture.env.MYCO_DB, {
+        request: store => worker.fetch(memberPost(token, envelope({ eventId: uuid(100 + ++sent) }), '/events', { 'x-myco-project': `proj_unseen_${sent}` }), { ...r.fixture.env, MYCO_DB: store }),
+        change: () => {
+          registered = r.fixture.sqlite.query('SELECT 1 FROM projects WHERE project_id=?').get(`proj_unseen_${sent}`) !== null;
+          REVOKE_CREDENTIAL(tokenId)(r.fixture);
+        },
+        stored: () => held() > 0,
+        undo: () => r.fixture.sqlite.run('UPDATE member_credentials SET revoked_at=NULL'),
+        check: (response, { landed, afterStored }) => { if (landed && registered && !afterStored) answers.add(response.status); },
+      });
+      expect([...answers]).toEqual([503]);
+    } finally { r.fixture.sqlite.close(); }
+  });
+
+  it('creates the Project a first link names with its key, and neither where the server holds no more Projects', async () => {
+    const r = rig();
+    try {
+      const { token } = await memberToken(r);
+      r.fixture.sqlite.run('UPDATE members SET github_id=NULL');
+      const link = async (project: string) => {
+        const response = await worker.fetch(memberPost(token, {}, '/members/link-github', { 'x-myco-project': project }), r.fixture.env);
+        return [response.status, (await response.json() as { persisted: boolean }).persisted, r.fixture.sqlite.query('SELECT name FROM projects WHERE project_id=?').get(project),
+          (r.fixture.sqlite.query('SELECT COUNT(*) AS n FROM identity_link_authorities').get() as { n: number }).n];
+      };
+      expect(await link('proj_first_named')).toEqual([200, true, { name: 'proj_first_named' }, 1]);
+      r.fixture.sqlite.run('UPDATE active_project_count SET active=?', [MAX_PROJECTS]);
+      expect(await link('proj_one_too_many')).toEqual([503, false, null, 1]);
+    } finally { r.fixture.sqlite.close(); }
+  });
 
   it('leaves a Project that took the requested id after the authorization to its creator', async () => {
     const r = rig();

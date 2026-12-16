@@ -96,6 +96,7 @@ export const dashboardPolicies = {
   repositoryAsking: httpPolicy({ kind: 'self' }, 'machine-settings', 'claimant.edit', 'machine'),
   joinCreate: httpPolicy({ kind: 'place', intent: 'joinCreate' }, 'project', 'create', 'deployment'),
   remoteLookup: httpPolicy({ kind: 'body', operation: 'lookup' }, 'processed', 'read', 'deployment'),
+  events: httpPolicy({ kind: 'header', operation: 'register' }, 'processed', 'capture', 'project'),
   firstLink: httpPolicy({ kind: 'self', target: 'bootstrapHeader' }, 'member', 'bootstrap', 'member'),
 } as const;
 

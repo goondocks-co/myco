@@ -3,7 +3,7 @@ import { SHA256 } from '@stablelib/sha256';
 import type { ContentStore } from './adapters.js';
 import { blobObjectKey } from './blob-objects.js';
 import { admitDerivedUpload, contentRegistration, durableProofHeld, publishDerivedUpload, recordProofOfRegistered, type DerivedAuthority } from '../db/storage/content-lifecycle.js';
-import { settleUpload } from '../db/storage/object-lifecycle.js';
+import { uploadSettlement, type UploadSettlement } from '../db/storage/object-lifecycle.js';
 import { BLOB_RESERVATION_TTL_MS } from '../constants.js';
 import { sourceLiveGuard } from '../db/storage/content-source.js';
 import { sha256HexOf, utf8 } from '../hash.js';
@@ -17,6 +17,7 @@ export interface DerivedContentSource {
   envelopeHash: string;
   sourceKind: 'event' | 'tool-input' | 'receipt' | 'transcript' | 'bundle' | 'document';
   resourceId?: string;
+  /** Set where a member's own request derives the body. That request's store carries the authority to publish it. */
   memberTokenId?: string;
 }
 
@@ -27,6 +28,8 @@ export interface VerifiedContent {
   digest: string;
   preparationCalls?: number;
 }
+/** Where a body is prepared. `settle` releases an upload whose writer's own store may refuse it by then; absent, that store does. */
+export type PreparationStore = Pick<ContentStore, 'db' | 'blobs'> & { settle?: UploadSettlement };
 export interface ContentPublicationGuard { sql: string; params: readonly unknown[] | (() => readonly unknown[]) }
 
 /** Verifies a complete stored body in bounded chunks without retaining the body in memory. */
@@ -79,7 +82,7 @@ async function visitVerifiedContent(env:Pick<ContentStore,'blobs'>,physical:stri
 
 /** Registered generation publication under immutable internal source authority. */
 export async function prepareDerivedStream(
-  env: Pick<ContentStore, 'db' | 'blobs'>, source: DerivedContentSource,
+  env: PreparationStore, source: DerivedContentSource,
   body: { size: number; digest: string; stream(): ReadableStream<Uint8Array> }, now: number,
   publicationGuard?: ContentPublicationGuard,
 ): Promise<VerifiedContent> {
@@ -118,12 +121,12 @@ export async function prepareDerivedStream(
     published = true;
     return { key: body.digest, digest: body.digest, size: body.size, generation };
   } finally {
-    if (!published) await settleUpload(db, { reservation: generation, physical, authorityConsumed: false, stored }, now);
+    if (!published) await (env.settle ?? uploadSettlement(db))({ reservation: generation, physical, authorityConsumed: false, stored }, now);
   }
 }
 
 /** Prepares complete admitted logical bytes before their projection publishes a display prefix. */
-export async function prepareDerivedContent(env: Pick<ContentStore, 'db' | 'blobs'>, source: DerivedContentSource, text: string, now: number,
+export async function prepareDerivedContent(env: PreparationStore, source: DerivedContentSource, text: string, now: number,
   publicationGuard?: ContentPublicationGuard): Promise<VerifiedContent> {
   const bytes = utf8(text);
   const digest = await sha256HexOf(bytes);

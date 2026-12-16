@@ -2,8 +2,8 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 /**
  * Who the Deployment writes as, and what that changes.
  *
- * A member's write is charged to its quota and admitted only while its
- * credential is live. A write the Deployment makes for itself — an event
+ * A member's write is charged to its credential, and the store it is given holds
+ * that credential to the commit. A write the Deployment makes for itself — an event
  * derived from transcript bytes a member already shipped and already paid for
  * — is neither. A member credential rotates, and every rotation
  * revokes its predecessor; an event derived from that credential's bytes must
@@ -17,7 +17,6 @@ import type { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import { ingestEvent, planEventWrite } from './helpers/capture.js';
 import { commit } from '@myco-server-worker/db/index.js';
-import { TokenRevokedError } from '@myco-server-worker/telemetry.js';
 import { count, envelope, sqliteEnv, bytesWritten, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 
@@ -40,20 +39,12 @@ const revoke = (sqlite: Database, tokenId: string): void => {
 };
 
 describe('write origin', () => {
-  it('charges a member write to its credential and stores the event', async () => {
+  it('charges a write that names no origin to its credential, and stores the event', async () => {
     const { sqlite, db, tokenId } = await rig();
     const result = await ingestEvent(db, ctxFor(tokenId), start(1));
     expect(result.persisted).toBe(true);
     expect(bytesWritten(sqlite, tokenId)).toBe(100);
     expect(count(sqlite, 'events')).toBe(1);
-  });
-
-  it('admits no member write once its credential is revoked: it raises, for the pipeline to answer as retryable, and stores nothing', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    revoke(sqlite, tokenId);
-    await expect(ingestEvent(db, ctxFor(tokenId), start(2))).rejects.toBeInstanceOf(TokenRevokedError);
-    expect(count(sqlite, 'events')).toBe(0);
-    expect(bytesWritten(sqlite, tokenId)).toBe(0);
   });
 
   it('stores a server write under the same revoked credential, which is what keeps a parse alive across a rotation', async () => {
@@ -77,13 +68,6 @@ describe('write origin', () => {
     await ingestEvent(db, ctxFor(tokenId, 'server'), start(5));
     const row = sqlite.query(`SELECT token_id FROM events`).get() as { token_id: string };
     expect(row.token_id).toBe(tokenId);
-  });
-
-  it('defaults to a member write when no origin is named, so nothing becomes uncharged by omission', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    revoke(sqlite, tokenId);
-    await expect(ingestEvent(db, ctxFor(tokenId), start(6))).rejects.toBeInstanceOf(TokenRevokedError);
-    expect(count(sqlite, 'events')).toBe(0);
   });
 
   it('does not move a session\'s last receipt: reading stored bytes is not contact from a member', async () => {

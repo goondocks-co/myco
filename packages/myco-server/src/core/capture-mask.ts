@@ -1,8 +1,9 @@
 import type { CaptureMask, ServerEnv } from './adapters.js';
+import type { PreparationStore } from './registered-content.js';
 import { deploymentSecretStore, SecretOpenError } from './secrets.js';
 
 type CaptureStore = Pick<ServerEnv, 'db' | 'wrappingKey'>;
-export type CaptureEnv = Pick<ServerEnv, 'db' | 'blobs' | 'wrappingKey'>;
+export type CaptureEnv = PreparationStore & CaptureStore;
 
 export async function captureMask(env: CaptureStore): Promise<CaptureMask> {
   return deploymentSecretStore(env.db, env.wrappingKey).captureMask();

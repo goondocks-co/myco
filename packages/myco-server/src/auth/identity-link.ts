@@ -23,8 +23,10 @@ import { IDENTITY_LINK_TTL_MS } from '@goondocks/myco-shared/member-protocol';
  * A member's account is fixed once linked. Changing it is break-glass: direct
  * store access, the same authority #907 settled as the recovery path.
  */
-import { accountMemberRow, dashboardMemberRow, hasLinkedAdmin, linkMintWrite, linkPreviewRead, linkReplaceUnspentWrite, redeemIdentityLink } from '../db/identity/link.js';
-import { commitNamed, first, type Bound } from '../db/index.js';
+import { accountMemberRow, dashboardMemberRow, hasLinkedAdmin, linkMintWrite, linkPreviewRead, linkReplaceUnspentWrite, LINK_NOT_MINTED, redeemIdentityLink, requireLinkMint } from '../db/identity/link.js';
+import { commitNamed, first, refused, type Bound } from '../db/index.js';
+import { creationRefusal, requireProjectCreation } from '../db/storage/projects.js';
+import { ProjectNotRegistered } from '../core/project-creation.js';
 import { toBase64Url } from '../base64.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { sha256Hex } from '../hash.js';
@@ -64,14 +66,26 @@ export { hasLinkedAdmin };
  * or null when the rule above refuses the issuer now, in which case nothing is
  * written. `issuedBy` names the admin creating the key from the dashboard;
  * absent, the key is the member's own. `replaceUnspent` revokes the member's
- * other unspent keys once this one is written.
+ * other unspent keys once this one is written. `registers` names a Project the
+ * request is first to name: it is created with the key, or neither is.
  */
 export async function issueIdentityLinkAuthority(
-  db: RelationalStore, memberId: string, nowMs: number, options: { ttlMs?: number; replaceUnspent?: boolean; issuedBy?: string } = {},
+  db: RelationalStore, memberId: string, nowMs: number, { registers, ...options }: { ttlMs?: number; replaceUnspent?: boolean; issuedBy?: string; registers?: string } = {},
 ): Promise<IssuedIdentityLinkAuthority | null> {
   const issue = await identityLinkWrites(memberId, nowMs, options);
-  const { insert } = await commitNamed(db, { insert: issue.insert, replace: issue.replace });
-  return insert.results.length === 1 ? { key: issue.key, id: issue.id, expiresAt: issue.expiresAt } : null;
+  const [project, ...required] = registers === undefined ? [] : requireProjectCreation({ projectId: registers, name: registers, now: nowMs }, memberId);
+  try {
+    const { insert, created } = await commitNamed(db, {
+      insert: issue.insert, replace: issue.replace,
+      minted: project ? [requireLinkMint(issue.id)] : [], created: project ? [project] : [], required,
+    });
+    if (registers !== undefined && created[0]?.results.length === 1) emit({ kind: 'project_created', projectId: registers, actor: memberId });
+    return insert.results.length === 1 ? { key: issue.key, id: issue.id, expiresAt: issue.expiresAt } : null;
+  } catch (error) {
+    if (refused(error, LINK_NOT_MINTED)) return null;
+    const reason = creationRefusal(error);
+    throw reason === null ? error : new ProjectNotRegistered(reason);
+  }
 }
 
 /**

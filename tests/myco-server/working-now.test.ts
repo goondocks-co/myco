@@ -302,7 +302,7 @@ describe('a session working now', () => {
     let answered = false;
     void handlePromptContext({ ...bun, db } as never, {
       projectId: 'proj_1', memberId: 'mem_1', machineId: 'machine_1', tokenId: 'tok', expiresAt: now + 60_000, lineageRoot: 'tok', lineageStartedAt: now,
-      runtime: { runtimeLabel: null, runtimeKind: null }, body: JSON.stringify({ sessionId: 'sess_1', promptId: promptIdAt(at), text: 'keep going' }), bodyBytes: 10, now, origin: 'https://s',
+      runtime: { runtimeLabel: null, runtimeKind: null }, body: JSON.stringify({ sessionId: 'sess_1', promptId: promptIdAt(at), text: 'keep going' }), now, origin: 'https://s',
     }).then(() => { answered = true; });
     await bun.settle();
     expect(answered).toBe(false);
@@ -324,7 +324,7 @@ describe('a session working now', () => {
     const at = now - 1_000;
     const answer = await handlePromptContext({ ...bun, db } as never, {
       projectId: 'proj_1', memberId: 'mem_1', machineId: 'machine_1', tokenId: 'tok', expiresAt: now + 60_000, lineageRoot: 'tok', lineageStartedAt: now,
-      runtime: { runtimeLabel: null, runtimeKind: null }, body: JSON.stringify({ sessionId: 'sess_1', promptId: promptIdAt(at), text: 'draft the implementation plan' }), bodyBytes: 10, now, origin: 'https://s',
+      runtime: { runtimeLabel: null, runtimeKind: null }, body: JSON.stringify({ sessionId: 'sess_1', promptId: promptIdAt(at), text: 'draft the implementation plan' }), now, origin: 'https://s',
     });
     expect(answer.status).toBe(200);
     await bun.settle();

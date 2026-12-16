@@ -10,6 +10,7 @@ import { placementOperations, type PlacementActor } from '../core/repository-pla
 import { cancelRun } from '../db/runs/lifecycle.js';
 import { capturingProject } from '../db/storage/projects.js';
 import { fleetWaits } from '../db/runs/fleet.js';
+import { captureEvent, type IngestResult } from '../ingest/events.js';
 import { drainAfterRelease } from '../core/release.js';
 import { credentialListScope, dashboardPolicies } from './http-authorization.js';
 import { administrationOperations, type Administrator, type Visitor } from './administration.js';
@@ -31,7 +32,7 @@ import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import { emit } from '../telemetry.js';
-import { admittedFor, authorizedMemberStore, bootstrapAdmission, dashboardProject, administrationAdmission, dashboardProjects, joinCreation, lookupDestination, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedFor, authorizedMemberStore, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -80,6 +81,8 @@ interface SessionInput {
   ifMatch?: string;
   /** A member credential's own row and what its machine reports. Absent on a dashboard session. */
   credential?: PresentedCredential & { report: MachineReport };
+  /** What came with an event beside its envelope: its length, its sender's clock and whether it ends a turn. */
+  delivery?: { bodyBytes: number; sentAt?: number; turnEnd: boolean };
   /** The signed-in account behind a dashboard session and where its request came from. */
   visitor?: Visitor;
 }
@@ -686,11 +689,23 @@ export function remoteLookupOperation(refuse: () => Response, present: (project:
   });
 }
 
-/** Mints the key that links the first administrator's account. It receives no Project, whatever its request named. */
+/**
+ * Stores one event a machine ships. The Project, credential and machine are the decision's, and its store carries every
+ * write, from preparing a body to the commit that publishes it. The envelope arrives as sent, since its digest covers it.
+ */
+export function eventOperation(present: (result: IngestResult) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.events, 'member', async (db, decision, _memberId, { env, now, form, body, delivery }) => {
+    const { writer, settle } = captureAdmission(decision);
+    if (!delivery) throw new Error('Expected a delivered event');
+    return present(await captureEvent({ ...env, db, settle }, { ...writer, ...delivery, now }, form === 'object' ? body : form === 'json' ? null : undefined));
+  });
+}
+
+/** Mints the key that links the first administrator's account. The Project its request is first to name is created with it. */
 export function firstLinkOperation(present: (issued: { key: string; expiresAt: number } | null) => Response) {
   return new RegisteredOperation(issuer, dashboardPolicies.firstLink, 'member', async (db, decision, _memberId, { now }) => {
-    const { memberId, tokenId } = bootstrapAdmission(decision);
-    const issued = await issueIdentityLinkAuthority(db, memberId, now);
+    const { memberId, tokenId, registers } = bootstrapAdmission(decision);
+    const issued = await issueIdentityLinkAuthority(db, memberId, now, { registers });
     if (issued === null) emit({ kind: 'ingest_refused', memberId, tokenId, reason: 'link_requires_admin' });
     return present(issued);
   });

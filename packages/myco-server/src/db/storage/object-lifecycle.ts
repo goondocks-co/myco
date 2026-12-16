@@ -149,3 +149,7 @@ export async function settleUpload(db: RelationalStore, exit: UploadExit, now: n
     ...(authorityConsumed ? [] : physical === undefined ? [removedAuthority.bind(reservation)] : uploadAuthorityBindings(reservation,now)),
     ...(physical === undefined ? [] : [mark.bind(physical,now),settleJournal.bind(physical,now),...(stored ? [clearSettledIntent.bind(physical)] : [])]));
 }
+
+/** Settles one upload that did not publish. It can release exactly the authority its writer held, and registers nothing. */
+export type UploadSettlement = (exit: UploadExit, now: number) => Promise<void>;
+export const uploadSettlement = (db: RelationalStore): UploadSettlement => (exit, now) => settleUpload(db, exit, now);

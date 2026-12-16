@@ -1,13 +1,12 @@
 import { DocumentFailure, type DocumentFailureCode } from './document-errors.js';
-import type { ContentStore, RelationalStore } from './adapters.js';
 import { blobObjectKey } from './blob-objects.js';
 import { admitDerivedUpload, contentRegistration, durableProofHeld, type DerivedAuthority } from '../db/storage/content-lifecycle.js';
-import { settleUpload } from '../db/storage/object-lifecycle.js';
+import { uploadSettlement, type UploadSettlement } from '../db/storage/object-lifecycle.js';
 import { type EventBody } from '../db/events/body.js';
 import { BLOB_RESERVATION_TTL_MS } from '../constants.js';
 import { sha256HexOf } from '../hash.js';
 import { emit } from '../telemetry.js';
-import { verifyContentObject } from './registered-content.js';
+import { verifyContentObject, type PreparationStore } from './registered-content.js';
 
 interface PayloadSource {
   projectId: string; sessionId: string; eventId: string; tokenId: string; envelopeHash: string; nonce: string;
@@ -24,7 +23,7 @@ const UNREADABLE_REGISTRATION: ReadonlySet<DocumentFailureCode> = new Set<Docume
  * registers it, or the settlement after that commit's failure consumes the authority. Every exit keeps an owner for the bytes.
  * Answers null when these bytes are registered but the stored object definitely cannot serve them: the event then stores inline, so it never retries against an object that stays lost.
  */
-export async function prepareEventBody(env: Pick<ContentStore, 'db' | 'blobs'>, source: PayloadSource, now: number): Promise<EventBody | null> {
+export async function prepareEventBody(env: PreparationStore, source: PayloadSource, now: number): Promise<EventBody | null> {
   const db = env.db;
   const { projectId, sessionId, eventId, tokenId, envelopeHash, nonce, payload } = source;
   const key = await sha256HexOf(payload);
@@ -56,7 +55,7 @@ export async function prepareEventBody(env: Pick<ContentStore, 'db' | 'blobs'>, 
     if (object.size !== size) throw new DocumentFailure('content_archive_size_mismatch');
     await verifyContentObject(env, physical, size, key);
   } catch (error) {
-    await settleUpload(db, { reservation, physical, authorityConsumed: false, stored }, now);
+    await (env.settle ?? uploadSettlement(db))({ reservation, physical, authorityConsumed: false, stored }, now);
     throw error;
   }
   return { ...body, generation: reservation, upload: { reservation, physical } };
@@ -66,10 +65,10 @@ export async function prepareEventBody(env: Pick<ContentStore, 'db' | 'blobs'>, 
  * Consumes the authority of a body whose event did not store it. A failure here leaves the reservation and intent
  * standing for the drain, so it never changes the answer to the caller.
  */
-export async function settleUnstoredEventBody(db: RelationalStore, body: EventBody, now: number): Promise<void> {
+export async function settleUnstoredEventBody(settle: UploadSettlement, body: EventBody, now: number): Promise<void> {
   if (body.upload === undefined) return;
   try {
-    await settleUpload(db, { reservation: body.upload.reservation, physical: body.upload.physical, authorityConsumed: false, stored: true }, now);
+    await settle({ reservation: body.upload.reservation, physical: body.upload.physical, authorityConsumed: false, stored: true }, now);
   } catch {
     emit({ kind: 'event_body_settlement_failed', projectId: body.projectId });
   }
