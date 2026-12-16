@@ -8,6 +8,7 @@ import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
 import worker from '@myco-server-worker/index.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
 import { sqliteEnv, memberPost, count } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -168,23 +169,21 @@ describe('a machine\'s settings', () => {
   });
 });
 
-it('keeps a stored delivery successful when its settings exchange fails', async () => {
-  const e = rig();
+it.each(['fails', 'follows the expiry of its credential by the store\'s clock alone'])('keeps a stored delivery successful when its settings exchange %s, and records nothing of it', async (cause) => {
+  const e = rig(), now = Date.now();
   const log = spyOn(console, 'log').mockImplementation(() => {});
   try {
-    const { token } = await issueMemberToken(e.db, { memberId: 'mem_a', machineId: 'm_a' }, Date.now());
-    const failed = failingStatement(e.db, 'machineSettings.read', { times: 1 });
-    e.env.MYCO_DB = failed.store;
-    const event = sessionStartEvent({ agent: 'windsurf', sessionId: crypto.randomUUID(), stage: tempStager().stage }, { startedAt: Date.now() });
-    const response = await worker.fetch(memberPost(token, event.envelope, '/events', {
-      [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE,
-      [MACHINE_UPDATE_HEADER]: JSON.stringify({ order: 1, requests: {}, values: { 'update.automatic': true } }),
-    }), e.env);
-    expect(failed.failures()).toBe(1);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ persisted: true });
-    expect(response.headers.get(MACHINE_UPDATE_HEADER)).toBeNull();
-    expect(count(e.sqlite, 'events')).toBe(1);
+    const { token } = await issueMemberToken(e.db, { memberId: 'mem_a', machineId: 'm_a' }, now);
+    const failed = failingStatement(e.db, 'machineSettings.read', { times: cause === 'fails' ? 1 : 0 });
+    if (cause !== 'fails') e.sqlite.run(`CREATE TRIGGER expire AFTER INSERT ON events BEGIN UPDATE member_credentials SET expires_at=${now + 1}; END`);
+    const claims = () => e.sqlite.query('SELECT * FROM machine_claims').all(), held = claims();
+    const event = sessionStartEvent({ agent: 'windsurf', sessionId: crypto.randomUUID(), stage: tempStager().stage }, { startedAt: now });
+    const response = await createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: fetch }).handleRequest(memberPost(token, event.envelope, '/events', {
+      [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE, [MACHINE_UPDATE_HEADER]: JSON.stringify({ order: 1, requests: {}, values: { 'update.automatic': true } }),
+    }), { ...e.serverEnv, db: failed.store } as never);
+    const { persisted, machine } = await response.json() as Record<string, unknown>;
+    expect([response.status, persisted, machine, response.headers.get(MACHINE_UPDATE_HEADER)]).toEqual([200, true, undefined, null]);
+    expect([count(e.sqlite, 'events'), claims()]).toEqual([1, held]);
     expect(log.mock.calls.filter(([line]) => JSON.parse(String(line)).kind === 'machine_settings_exchange_failed')).toHaveLength(1);
   } finally { log.mockRestore(); e.sqlite.close(); }
 });

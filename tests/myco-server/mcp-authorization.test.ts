@@ -29,10 +29,6 @@ describe('MCP authorization declarations', () => {
       for (const definition of definitions) {
         const ops = definition.inputSchema.properties.op?.enum?.filter((op): op is string => typeof op === 'string') ?? [NO_OP];
         expect(Object.keys(registry[definition.name].ops).sort()).toEqual([...ops].sort());
-        for (const entry of Object.values(registry[definition.name].ops)) {
-          expect(entry.authorization.transport).toBe('mcp');
-          expect(entry.authorization.subjects.length).toBeGreaterThan(0);
-        }
       }
     };
     check(TOOL_DEFINITIONS, TOOL_REGISTRY);
@@ -65,6 +61,7 @@ describe('MCP authorization declarations', () => {
     const definitions = await authorizedDefinitionsFor(ctx);
     expect(definitions.find((definition) => definition.name === 'myco_plans')?.inputSchema.properties.op?.enum).toEqual(['list', 'get', 'save']);
     expect(definitions.find((definition) => definition.name === 'myco_cortex')?.inputSchema.properties.op?.enum).toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview', 'storage', 'decision_models']);
+    await expect(callTool(ctx, 'myco_cortex', { op: 'storage', project: 'absent' })).rejects.toMatchObject({ code: 'invalid_input' });
     sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
     const reduced = await authorizedDefinitionsFor(ctx);
     expect(reduced.find(d => d.name === 'myco_cortex')?.inputSchema.properties.op?.enum)

@@ -9,12 +9,12 @@ export const CREDENTIAL_ENDED = refusalCode('credential_ended');
 export const GRANT_ENDED = refusalCode('grant_ended');
 export const MEMBER_WRITE_REFUSED = refusalCode('member_write_refused');
 
-/** A member's credential is unrevoked and unexpired, and its member live, at the commit that carries it. */
+/** A member's credential is unrevoked, and unexpired by the later of the server's clock and the store's, and its member live, at the commit that carries it. */
 export const credentialWriteAuthority = assertion<[token: string, member: string, now: number]>({
   name: 'authz.credentialWrite',
   refusal: CREDENTIAL_ENDED,
   when: `EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id=c.member_id
-    WHERE c.id=?1 AND c.member_id=?2 AND c.revoked_at IS NULL AND c.expires_at>?3 AND m.revoked_at IS NULL AND m.role IN ('admin','member'))`,
+    WHERE c.id=?1 AND c.member_id=?2 AND c.revoked_at IS NULL AND c.expires_at>MAX(?3,${SQL_NOW_MS}) AND m.revoked_at IS NULL AND m.role IN ('admin','member'))`,
 });
 
 /** A grant is unrevoked and still names this Project at the commit that carries it, and unexpired by the later of the server's clock and the store's. */
