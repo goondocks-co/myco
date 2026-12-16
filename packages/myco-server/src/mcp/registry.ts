@@ -11,18 +11,19 @@
  * of them serves this registry and the Cortex payload alike.
  */
 import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
-import { administratorTool, projectsTool, projectTool, type ToolOperation } from '../auth/operation-handler.js';
+import { administratorTool, projectChange, projectsTool, projectTool, type ToolOperation } from '../auth/operation-handler.js';
 import type { ToolContext } from './context.js';
+import type { ToolChangeName } from '../core/tool-changes.js';
 import { handleAgent } from './tools/agent.js';
 import { handleCortexCanopyMap, handleCortexInstructions, handleCortexPromptPreview, projectsActivity, storageToolOperation } from './tools/cortex.js';
 import { decisionStateTool } from './tools/decision.js';
-import { handlePlans, isPlanStatusOnly } from './tools/plans.js';
+import { handlePlans, handlePlanSave, isPlanStatusOnly } from './tools/plans.js';
 import { handleSessions } from './tools/sessions.js';
 import { handleSkills } from './tools/skills.js';
 import { sporeEraseTool } from './tools/spore-erase.js';
-import { handleSpores } from './tools/spores.js';
+import { handleSporeChange, handleSpores } from './tools/spores.js';
 import { searchToolOperation } from './tools/search.js';
-import { handleOutcomes } from './tools/outcomes.js';
+import { handleOutcomeReport, handleOutcomes } from './tools/outcomes.js';
 import type { ToolInput } from './validate.js';
 import type { AuthorizationDeclaration, Action, ResourceKind, SubjectKind } from '../auth/authorization.js';
 
@@ -31,7 +32,7 @@ type PolicyAction = AuthorizationDeclaration['action'];
 type WriteAction = Exclude<PolicyAction, 'read'>;
 type Policy<A extends PolicyAction> = AuthorizationDeclaration & { transport: 'mcp'; action: A };
 export type RegistryEntry =
-  | { handler: ToolOperation; authorization: Policy<'read' | 'admin.read'>; textFields?: never }
+  | { handler: ToolOperation; authorization: Policy<PolicyAction>; textFields?: readonly string[] }
   | { handler: ToolHandler; authorization: Policy<'read'>; textFields?: readonly string[] }
   | { handler: ToolHandler; authorization: Policy<WriteAction>; textFields: readonly string[] }
   | { notServed: string; authorization: Policy<'never'> };
@@ -51,18 +52,16 @@ export function toolPolicy<const S extends ToolSource, R extends ResourceKind, c
   return { source, subjects: (subjects ?? ['member', 'grant', 'run']) as K, transport: 'mcp', resource, resolver: source.kind === 'heldRun' ? 'run' : source.kind === 'none' ? 'protocol' : source.kind === 'argumentThenHeader' ? 'project' : 'deployment', action } as const;
 }
 
-const served = (handler: ToolHandler, resource: ResourceKind, action: 'read' = 'read', subjects?: readonly SubjectKind[]): RegistryEntry =>
-  ({ handler, authorization: toolPolicy({ kind: 'argumentThenHeader' }, resource, action, subjects) });
-
-const write = (handler: ToolHandler, resource: ResourceKind, action: WriteAction, textFields: readonly string[], subjects?: readonly SubjectKind[]): RegistryEntry =>
-  ({ handler, authorization: toolPolicy({ kind: 'argumentThenHeader' }, resource, action, subjects), textFields });
-
 /** An operation bound to the declaration it is decided by, in place of a handler that takes the call's context. */
-const operated = (handler: ToolOperation): RegistryEntry => ({ handler, authorization: handler.declaration });
+const operated = (handler: ToolOperation): RegistryEntry => ({ handler, authorization: handler.declaration, textFields: handler.textFields });
 
 /** A read of the one Project its call is decided for. */
-const reads = (read: Parameters<typeof projectTool>[1], subjects?: readonly SubjectKind[]): RegistryEntry =>
-  operated(projectTool(toolPolicy({ kind: 'argumentThenHeader' }, 'processed', 'read', subjects), read));
+const reads = (read: Parameters<typeof projectTool>[1], subjects?: readonly SubjectKind[], resource: ResourceKind = 'processed'): RegistryEntry =>
+  operated(projectTool(toolPolicy({ kind: 'argumentThenHeader' }, resource, 'read', subjects), read));
+/** A change to the one Project its call is decided for, and the fields it masks before its handler reads them. */
+const change = <const N extends ToolChangeName>(name: N, handler: Parameters<typeof projectChange<N>>[3], resource: ResourceKind, action: WriteAction,
+  textFields: readonly string[], subjects?: readonly SubjectKind[]): RegistryEntry =>
+  operated(projectChange(name, toolPolicy({ kind: 'argumentThenHeader' }, resource, action, subjects), textFields, handler));
 /** A summary of the Deployment, for an administrator whose call names a Project. */
 const summary = (read: Parameters<typeof administratorTool>[1]): RegistryEntry =>
   operated(administratorTool(toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), read));
@@ -91,21 +90,21 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
   },
   myco_plans: {
     defaultOp: 'list',
-    ops: { list: served(handlePlans, 'plan', 'read', ['member', 'grant']), get: served(handlePlans, 'plan', 'read', ['member', 'grant']), save: write(handlePlans, 'plan', planSaveAction, ['content', 'title', 'tags', 'source_path'], ['member']), ...notServed('myco_plans') },
+    ops: { list: reads(handlePlans, ['member', 'grant'], 'plan'), get: reads(handlePlans, ['member', 'grant'], 'plan'), save: change('savePlan', handlePlanSave, 'plan', planSaveAction, ['content', 'title', 'tags', 'source_path'], ['member']), ...notServed('myco_plans') },
   },
   myco_sessions: { defaultOp: 'list', ops: { list: reads(handleSessions, ['member', 'grant']), get: reads(handleSessions, ['member', 'grant']) } },
   myco_skills: { defaultOp: 'list', ops: { list: reads(handleSkills, ['member', 'grant']), get: reads(handleSkills, ['member', 'grant']) } },
   myco_spores: {
     defaultOp: 'list',
     ops: {
-      list: served(handleSpores, 'spore'), get: served(handleSpores, 'spore'), save: write(handleSpores, 'spore', 'edit', ['content', 'type', 'observation_type', 'agent_line', 'tags', 'provenance_ref']),
-      supersede: write(handleSpores, 'spore', 'edit', ['reason']),
-      consolidate: write(handleSpores, 'spore', 'edit', ['consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'reason'], ['member', 'run']),
-      obsolete: write(handleSpores, 'spore', 'edit', ['reason'], ['member', 'run']),
-      erase: write(sporeEraseTool, 'spore', 'erase', [], ['member']),
+      list: reads(handleSpores, undefined, 'spore'), get: reads(handleSpores, undefined, 'spore'), save: change('saveSpore', handleSporeChange, 'spore', 'edit', ['content', 'type', 'observation_type', 'agent_line', 'tags', 'provenance_ref']),
+      supersede: change('supersedeSpore', handleSporeChange, 'spore', 'edit', ['reason']),
+      consolidate: change('consolidateSpores', handleSporeChange, 'spore', 'edit', ['consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'reason'], ['member', 'run']),
+      obsolete: change('obsoleteSpore', handleSporeChange, 'spore', 'edit', ['reason'], ['member', 'run']),
+      erase: change('eraseSpore', sporeEraseTool, 'spore', 'erase', [], ['member']),
     },
   },
-  myco_outcomes: { defaultOp: 'list', ops: { list: served(handleOutcomes, 'processed', 'read', ['member']), report: write(handleOutcomes, 'processed', 'capture', ['artifact_id', 'url'], ['member']) } },
+  myco_outcomes: { defaultOp: 'list', ops: { list: reads(handleOutcomes, ['member']), report: change('reportOutcome', handleOutcomeReport, 'processed', 'capture', ['artifact_id', 'url'], ['member']) } },
   myco_agent: { defaultOp: 'runs', ops: { runs: reads(handleAgent, ['member']), run: reads(handleAgent, ['member']) } },
 };
 

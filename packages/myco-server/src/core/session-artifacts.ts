@@ -78,7 +78,7 @@ export interface SessionArtifactRow {
   reportedAt: number;
 }
 
-interface ArtifactReport {
+export interface ArtifactReport {
   sessionId: string;
   kind: unknown;
   artifactId: unknown;

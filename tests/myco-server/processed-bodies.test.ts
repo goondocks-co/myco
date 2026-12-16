@@ -68,10 +68,7 @@ describe('typed processed fields', () => {
 
   it('uses the same typed plan field in MCP and HTTP', async () => {
     const e = fixture();
-    const mcp = await handlePlans({ op: 'get', id: ID }, {
-      env: e.serverEnv, projectId: 'proj_1', now: Date.now(),
-      principal: { kind: 'member', memberId: 'mem_machine_2', machineId: 'machine_2', tokenId: 'caller' },
-    });
+    const mcp = await handlePlans({ op: 'get', id: ID }, { db: e.db, key: { projectId: 'proj_1' }, content: e.serverEnv });
     expect(mcp).toMatchObject({ id: ID, content: BODY });
     expect(await (await e.get('plan')).text()).toBe(BODY);
   });
@@ -93,10 +90,7 @@ describe('typed processed fields', () => {
     expect((await getPlan(e.db, { projectId: 'proj_1' }, 'foreign'))?.objectKey).toBeNull();
     expect((await getPlan(e.db, { projectId: 'proj_1' }, ID))?.objectKey).toBe(e.object);
     expect(e.bucket.gets).toEqual([]);
-    expect(await handlePlans({ op: 'get', id: 'foreign' }, {
-      env: e.serverEnv, projectId: 'proj_1', now: Date.now(),
-      principal: { kind: 'member', memberId: 'mem_machine_2', machineId: 'machine_2', tokenId: foreignToken },
-    })).toMatchObject({ id: 'foreign', content: null });
+    expect(await handlePlans({ op: 'get', id: 'foreign' }, { db: e.db, key: { projectId: 'proj_1' }, content: e.serverEnv })).toMatchObject({ id: 'foreign', content: null });
     expect(e.bucket.gets).toEqual([]);
     expect(await (await e.get('plan')).text()).toBe(BODY);
 

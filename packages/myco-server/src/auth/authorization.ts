@@ -443,16 +443,36 @@ export interface ProtocolAdmission {
   decisions: ToolDecisions;
 }
 
-export function protocolAdmission(decision: Authorized): ProtocolAdmission {
-  const { subject: { kind, memberId, tokenId, grantId, projectId }, scope, resource } = decision;
-  const { decisionsFor, machineId } = admissions.get(decision) ?? {};
-  if (decisionsFor && resource.kind === 'protocol') {
-    const admitted = (principal: ProtocolAdmission['principal']) => ({ principal, decisions: decisionsFor(principal) });
-    if (kind === 'member' && memberId && tokenId && machineId) return admitted({ kind, memberId, machineId, tokenId });
-    if (kind === 'grant' && grantId && projectId) return admitted({ kind, grantId, projectId });
-    if (kind === 'run' && tokenId && scope.kind === 'heldRun') return admitted({ kind, tokenId, run: scope.run });
-  }
+/** Whom a decision over a protocol, or over one call of it, admitted. */
+function callerOf(decision: Authorized): ProtocolAdmission['principal'] {
+  const { subject: { kind, memberId, tokenId, grantId, projectId }, scope } = decision;
+  const machineId = admissions.get(decision)?.machineId;
+  if (kind === 'member' && memberId && tokenId && machineId) return { kind, memberId, machineId, tokenId };
+  if (kind === 'grant' && grantId && projectId) return { kind, grantId, projectId };
+  if (kind === 'run' && tokenId && scope.kind === 'heldRun') return { kind, tokenId, run: scope.run };
   throw new Error('Expected a protocol admission');
+}
+
+export function protocolAdmission(decision: Authorized): ProtocolAdmission {
+  const decisionsFor = admissions.get(decision)?.decisionsFor;
+  if (!decisionsFor || decision.resource.kind !== 'protocol') throw new Error('Expected a protocol admission');
+  const principal = callerOf(decision);
+  return { principal, decisions: decisionsFor(principal) };
+}
+
+/** Whom one tool call is written as, at the one Project it was decided for. `settle` is what `captureAdmission` hands a capture. */
+export function changeAdmission(decision: Authorized) {
+  const { subject, scope, action } = decision;
+  const settle = admissions.get(decision)?.settle;
+  if (!settle || subject.transport !== 'mcp' || action === 'read') throw new Error('Expected a change to one Project');
+  return { caller: callerOf(decision), key: toolProject(scope), action, settle };
+}
+
+/** The one Project a tool call was decided for: the one it names, or the one its run holds. */
+export function toolProject(scope: Authorized['scope']): ProjectKey {
+  if (scope.kind === 'heldRun') return { projectId: scope.run.projectId };
+  if (scope.kind === 'one') return projectKey(scope);
+  throw new Error('Expected an admission to one Project');
 }
 
 /** Only the serving store that answered this operation can carry its writes, and only while whom it admitted still holds. */

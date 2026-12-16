@@ -26,9 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "myco_plans list [handler]", "myco_plans get [handler]", "myco_plans save [handler]", "myco_spores list [handler]", "myco_spores get [handler]", "myco_spores save [handler]",
-  "myco_spores supersede [handler]", "myco_spores consolidate [handler]", "myco_spores obsolete [handler]", "myco_spores erase [handler]", "myco_outcomes list [handler]",
-  "myco_outcomes report [handler]",
   "myco_run report [handler]", "myco_run state_get [handler]", "myco_run state_set [handler]", "myco_run_spores list [handler]", "myco_run_spores get [handler]", "myco_run_sessions list [handler]",
   "myco_run_sessions material [handler]", "myco_run_sessions title [handler]", "myco_run_map get [handler]", "myco_run_map write [handler]", "myco_run_curation answer [handler]",
   "myco_run_plans resolve [handler]", "myco_run_cards material [handler]", "myco_run_cards get [handler]", "myco_run_cards write [handler]", "myco_run_learning material [handler]",

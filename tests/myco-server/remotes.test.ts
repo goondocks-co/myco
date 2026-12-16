@@ -2,7 +2,9 @@ import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { projectForRemote, recordProjectRemote } from '@myco-server-worker/core/remotes.js';
+import { recordProjectRemote } from '@myco-server-worker/core/remotes.js';
+import { first } from '@myco-server-worker/db/index.js';
+import { remoteProject } from '@myco-server-worker/db/storage/project-remotes.js';
 import { MAX_REMOTE_CHARS, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import { backupSnapshot } from '@myco-server-worker/core/backup.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
@@ -10,6 +12,8 @@ import { NEXT_PROJECT_REMOTE_NAMES } from '@myco-server-worker/db/schema-vNEXT-p
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { restoreArtifact } from './helpers/restore-artifact.js';
 import { schemaSqlite } from './helpers/schema-template.js';
+
+const projectForRemote = async (db: RelationalStore, remote: string) => (await first(db, remoteProject(remote)))?.projectId ?? null;
 
 describe('normalizeRemote', () => {
   it('maps every written form of one repository to one name', () => {

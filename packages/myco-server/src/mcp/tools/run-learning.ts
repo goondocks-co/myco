@@ -21,10 +21,10 @@ import {
   type LearningMaterial,
 } from '../../core/learning-sessions.js';
 import { LEARNING_TOOL } from '../../core/tool-catalogue.js';
-import { materialUnread, servePage } from './material-page.js';
+import { materialUnread, servePage, type RunMaterial } from './material-page.js';
 
 /** The refusal of a learning run's write ahead of the pages of its slice; null for a run with no slice, or one that has read it all. */
-export function learningMaterialUnread(run: RunPrincipal): ReturnType<typeof materialUnread> {
+export function learningMaterialUnread(run: RunMaterial): ReturnType<typeof materialUnread> {
   return assignmentOf<LearningAssignment>(run.runContext, 'learning') === null ? null : materialUnread(run);
 }
 

@@ -1,6 +1,6 @@
 /** Git remotes as Project names: which Project a remote names, and binding a remote the first time it is seen. */
 import type { RelationalStore } from '../../core/adapters.js';
-import { assertion, first, read, refusalCode, rows, write, type Bound } from '../index.js';
+import { assertion, read, refusalCode, rows, write, type Bound } from '../index.js';
 import { boundWriteGuardStore } from '../kernel/guarded-store.js';
 import { projectRemoteName } from './project-remote-name.js';
 
@@ -11,11 +11,6 @@ const bind = write<[remote: string, project: string, now: number, boundBy: strin
 
 /** Reads the Project a remote names. */
 export const remoteProject = (remote: string): Bound<{ projectId: string }, 'read'> => holderId.bind(projectRemoteName(remote));
-
-/** The Project a remote names, or null where no Project has claimed it. */
-export async function remoteProjectId(db: RelationalStore, remote: string): Promise<string | null> {
-  return (await first(db, remoteProject(remote)))?.projectId ?? null;
-}
 
 /** Binds the remote to the Project unless another already holds it, naming the member it came from; answers whether this call bound it. */
 export async function bindRemote(db: RelationalStore, remote: string, projectId: string, now: number, boundBy: string | null): Promise<boolean> {

@@ -44,7 +44,6 @@ import { callTool, FIRST_MODERN_REVISION, SERVED_PROTOCOL_VERSIONS, SERVER_INSTR
 import { issueExternalGrant, revokeExternalGrant, rotateExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { MAX_BODY_BYTES } from '@myco-server-worker/ingest/body.js';
 import { EXTERNAL_TOOLS, externalDefinitions, isExternalCall } from '@myco-server-worker/mcp/external.js';
-import { handlePlans } from '@myco-server-worker/mcp/tools/plans.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { launchQueued, recordDispatch, returnToQueue } from '@myco-server-worker/db/runs/claim.js';
 import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
@@ -376,10 +375,11 @@ describe('POST /mcp', () => {
 
   it('projects a same-millisecond status update as the newer write, whatever the event-id tiebreak says', async () => {
     const { serverEnv, t1 } = await setup();
-    const ctx = { env: serverEnv, projectId: 'proj_1', principal: { kind: 'member' as const, memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId }, now: 5_000 };
+    const ctx = asCaller(serverEnv, { kind: 'member', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId }, { now: 5_000 });
+    const save = async (args: object) => (await callTool(ctx, 'myco_plans', { op: 'save', project: 'proj_1', session_id: 'sess_a', ...args })).result as any;
     for (let i = 0; i < 10; i++) {
-      const created = await handlePlans({ op: 'save', session_id: 'sess_a', plan_key: `race-${i}`, content: 'v1' }, ctx) as any;
-      const updated = await handlePlans({ op: 'save', id: created.id, session_id: 'sess_a', status: 'abandoned' }, ctx) as any;
+      const created = await save({ plan_key: `race-${i}`, content: 'v1' });
+      const updated = await save({ id: created.id, status: 'abandoned' });
       expect({ i, ok: updated.ok, status: updated.status }).toEqual({ i, ok: true, status: 'abandoned' });
     }
   });
@@ -692,7 +692,7 @@ describe('POST /mcp over an External Agent grant', () => {
     refused.push(['myco_plans', { op: '' }]);
     const named = refused.map(([tool, args]) => `${tool}:${args.op ?? ''}`);
     expect(named).toContain('myco_spores:consolidate');
-    expect(named).toContain('myco_spores:obsolete');
+    expect(named).toContain('myco_spores:erase');
     expect(named).toContain('myco_plans:save');
     expect(named).toContain('myco_agent:runs');
     expect(named).not.toContain('myco_spores:save');
@@ -873,17 +873,19 @@ describe('POST /mcp addressed by git remote', () => {
       .toEqual(MISSING);
   });
 
-  it('keeps the admitted Project when a remote moves before the tool reads', async () => {
+  it('keeps the admitted Project when a remote moves before the tool reads or writes', async () => {
     const { serverEnv, sqlite, call, t1, now } = await setup();
     sqlite.query('INSERT INTO project_remotes (remote,project_id,first_seen_at) VALUES (?,?,?)').run(NAME, 'proj_1', now);
     const saved = await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'admitted observation' });
     const principal = { kind: 'member' as const, memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId };
     const point = (project: string) => sqlite.query('UPDATE project_remotes SET project_id=? WHERE remote=?').run(project, NAME);
-    for (const [name, args, answer] of [['myco_spores', { op: 'get', id: saved.result.id }, { content: 'admitted observation' }], ['myco_cortex', {}, { project_id: 'proj_1' }]] as const) {
+    for (const [name, args, answer] of [['myco_spores', { op: 'get', id: saved.result.id }, { content: 'admitted observation' }], ['myco_cortex', {}, { project_id: 'proj_1' }],
+      ['myco_plans', { op: 'save', session_id: 'sess_a', plan_key: 'k', content: 'c' }, { ok: true }], ['myco_spores', { op: 'obsolete', id: saved.result.id, reason: 'r' }, { status: 'obsolete' }]] as const) {
       point('proj_1');
-      const read = await callTool(asCaller(serverEnv, principal, { projectId: 'proj_2', now }), name, { ...args, project: REMOTE }, () => { point('proj_2'); });
-      expect(read.result).toMatchObject(answer);
+      const answered = await callTool(asCaller(serverEnv, principal, { projectId: 'proj_2', now }), name, { ...args, project: REMOTE }, () => { point('proj_2'); });
+      expect(answered.result).toMatchObject(answer);
     }
+    expect(sqlite.query('SELECT project_id FROM plans').all()).toEqual([{ project_id: 'proj_1' }]);
   });
 
   it('serves a session block for a checkout whose origin is a path, and binds nothing', async () => {
@@ -967,7 +969,7 @@ describe('POST /mcp over a run credential', () => {
     const allow = runAllowlist(TASK_TOOLS[SWEEP], { dryRun: false });
     const outside = everyRegistryCall().filter(({ tool, op }) => !(allow.get(tool as any)?.has(op) ?? false));
     expect(outside.length).toBeGreaterThan(10);
-    expect(outside.map((c) => `${c.tool}:${c.op}`)).toEqual(expect.arrayContaining(['myco_plans:save', 'myco_cortex:instructions', 'myco_agent:runs', 'myco_sessions:list', 'myco_spores:list']));
+    expect(outside.map((c) => `${c.tool}:${c.op}`)).toEqual(expect.arrayContaining(['myco_plans:save', 'myco_spores:erase', 'myco_cortex:instructions', 'myco_agent:runs', 'myco_sessions:list', 'myco_spores:list']));
     const from = executed.length;
     for (const { tool, op, args } of outside) {
       const answered = await call(harness.token, tool, args);

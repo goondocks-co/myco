@@ -37,7 +37,7 @@ export async function planKeyFor(projectId: string, input: { id?: string; source
   return null;
 }
 
-interface SavePlanInput {
+export interface SavePlanInput {
   id?: string;
   sessionId: string;
   content?: string;

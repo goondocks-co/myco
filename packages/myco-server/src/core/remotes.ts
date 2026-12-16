@@ -19,12 +19,7 @@
  */
 import type { RelationalStore } from './adapters.js';
 import { emit } from '../telemetry.js';
-import { bindRemote, remoteProjectId } from '../db/storage/project-remotes.js';
-
-/** The Project a remote names, or null where no Project has claimed it. */
-export async function projectForRemote(db: RelationalStore, remote: string): Promise<string | null> {
-  return remoteProjectId(db, remote);
-}
+import { bindRemote } from '../db/storage/project-remotes.js';
 
 /**
  * Binds a remote to a Project the first time it is seen, and answers whether

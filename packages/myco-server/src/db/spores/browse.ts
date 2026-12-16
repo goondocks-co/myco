@@ -5,7 +5,7 @@ import { first, read, readSet, type BindValue, type Statement } from '../index.j
 import { ACTIVE_MODELS_INDEX, sporeCuratedSql, sporeSourcesSql } from './origin-sql.js';
 
 /**
- * Who the author of a spore or of its lifecycle event (`row`) is. Every author a write records is a run's id, a member's or a grant's (`mcp/context.ts
+ * Who the author of a spore or of its lifecycle event (`row`) is. Every author a write records is a run's id, a member's or a grant's (`core/spore-admission.ts
  * writerOf`). Members and grants are never deleted, and a run is pruned by retention, so an author that names no
  * member and no grant is a run's, whether or not the run is still held. A member writes as the `user` agent; a spore a
  * member's credential carried in under another agent is one the 1.4 import brought over (`/spores/save`, which stamps

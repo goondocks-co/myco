@@ -4,39 +4,31 @@
  *
  * Three principals reach the tool surface. A member, whose credential is
  * Deployment-wide: its call reads the request's header Project unless it
- * names another with `project`, and a named Project resolves through the
- * read scope only — a Project the Deployment has never seen is answered as
- * absent, never created. A run, whose credential the dispatcher minted for one
+ * names another with `project`, and a named Project is the decision's to
+ * resolve — one the Deployment has never seen is answered as absent, never
+ * created. A run, whose credential the dispatcher minted for one
  * run: its call reads that run's Project and no other, and may call only the
  * `(tool, op)` pairs its task declares (`run-surface.ts`). An External Agent
  * grant, whose row names one Project: its call reads and records into that
  * Project and no other, and names no session — it cites a pull request or a
- * commit instead. For a run and a grant, `project` is judged before any
- * handler runs (`server.ts callTool`), so here it is never a pivot.
+ * commit instead. `project` is judged before any handler runs
+ * (`server.ts callTool`), and no handler receives it.
  *
  * A write names the principal behind it twice: `agent_id` is the actor class —
  * the built-in `user` agent for a member, the run's agent for a run, the
  * grant's own agent row for a grant — and `author` is the instance, a member
- * id, a run id or a grant id. `writerOf` answers both for the handlers that
- * write.
+ * id, a run id or a grant id. The writer that stores the change derives both
+ * from whom its call was decided for (`core/tool-changes.ts`).
  */
-import { USER_AGENT_ID } from '../constants.js';
 import type { ProtocolAdmission, ToolDecisions } from '../auth/authorization.js';
 import type { ServerEnv } from '../core/adapters.js';
-import type { ProjectKey } from '../read/scope.js';
-import { resolveTenancyArgument } from '../api/scope.js';
 import { recordRunCall, recordRunReads, type RunCallFailure } from '../db/runs/evidence.js';
 import { sessionNamedByRun } from '../db/runs/lifecycle.js';
 import { classify, emit } from '../telemetry.js';
 import { taskTools } from '../core/task-catalogue.js';
 import { readWindowFor, type ReadWindow } from '../core/read-window.js';
-import { PROJECT_PIVOT } from '../core/tool-catalogue.js';
-import {
-  sessions_projectHoldsSession as projectHoldsSession,
-  sessions_sessionHeldByMachine as sessionHeldByMachine,
-} from '../read/catalog/sessions.js';
 import { runAllowlist, type RunAllowlist } from './run-allowlist.js';
-import { unknownTool, type ToolInput } from './validate.js';
+import { unknownTool } from './validate.js';
 
 interface MemberPrincipal {
   kind: 'member';
@@ -98,8 +90,6 @@ export interface ToolFailure {
 }
 
 export const failure = (error: string): ToolFailure => ({ ok: false, error });
-
-export { USER_AGENT_ID };
 
 /** The run's surface is its task's declared tools mapped onto MCP; a dry run keeps the reads and loses every write. */
 export function protocolContext(env: ProtocolContext['env'], { principal, decisions }: ProtocolAdmission,
@@ -186,86 +176,8 @@ export function principalFields(ctx: Pick<ToolContext, 'principal'>): Record<str
   return { grantId: p.grantId };
 }
 
-/** The one Project a principal is bound to — a run's, a grant's — or null for a member, whose credential spans the Deployment. */
-export function boundProject(ctx: ProtocolContext): string | null {
-  return ctx.principal.kind === 'member' ? null : ctx.projectId;
-}
-
-/** The member behind a call that writes on its behalf. A grant or a run never reaches such a call — the allowlist refuses it first — and is refused the same way here. */
-export function memberOf(ctx: ToolContext, tool: string): MemberPrincipal {
-  if (ctx.principal.kind !== 'member') throw unknownTool(tool);
-  return ctx.principal;
-}
-
 /** The run behind a call on the run-only surface. Only a run principal reaches those tools; any other is refused as a tool that does not exist. */
 export function runOf(ctx: ToolContext, tool: string): RunPrincipal {
   if (ctx.principal.kind !== 'run') throw unknownTool(tool);
   return ctx.principal;
-}
-
-/** What a write carries as its principal: the actor class and the instance. */
-interface Writer {
-  agentId: string;
-  author: string;
-}
-
-/** The principal a write is attributed to: the actor class and the instance. A grant is both — its `agents` row is minted with it, one per grant id. */
-export function writerOf(ctx: ToolContext, tool: string): Writer {
-  const p = ctx.principal;
-  if (p.kind === 'member') return { agentId: USER_AGENT_ID, author: p.memberId };
-  if (p.kind === 'run') return { agentId: p.agentId, author: p.runId };
-  if (p.kind === 'grant') return { agentId: p.grantId, author: p.grantId };
-  throw unknownTool(tool);
-}
-
-/** The one refusal for a `session_id` this caller may not name, whatever the cause. */
-export const SESSION_NOT_FOUND = 'session_id not found';
-
-/**
- * The session a write names, or null when it names none; the refusal when the
- * caller may not name it.
- *
- * **A member names a session its own machine holds.** The agent echoes the id
- * the prompt hook injected, and the tool admits it only when the addressed
- * Project holds that session under the machine behind the credential. Every
- * other case answers one refusal, so an id that is not the caller's tells the
- * caller nothing about whether the Deployment holds it.
- *
- * **A run names the session its dispatch named**, exactly as the run routes
- * attribute a run's writes; naming any other is the same refusal. A dispatch
- * whose session the Project does not hold writes with no session rather than
- * failing the row's key — the `author` column still names the run, whose
- * context names the session.
- *
- * **A grant names none.** It holds no Myco session, so it writes with none and
- * cites the pull request or commit that produced the finding; naming any
- * session is the same one refusal.
- */
-export async function sessionOf(ctx: ToolContext, scope: ProjectKey, input: ToolInput, tool: string): Promise<{ ok: true; sessionId: string | null } | ToolFailure> {
-  const named = typeof input.session_id === 'string' && input.session_id.length > 0 ? input.session_id : undefined;
-  if (ctx.principal.kind === 'run') {
-    const own = ctx.principal.sessionId;
-    if (named !== undefined && named !== own) return failure(SESSION_NOT_FOUND);
-    if (own === null) return { ok: true, sessionId: null };
-    return { ok: true, sessionId: (await projectHoldsSession(ctx.env.db, scope, own)) ? own : null };
-  }
-  if (ctx.principal.kind === 'grant') return named === undefined ? { ok: true, sessionId: null } : failure(SESSION_NOT_FOUND);
-  if (named === undefined) return { ok: true, sessionId: null };
-  const { machineId } = memberOf(ctx, tool);
-  if (!(await sessionHeldByMachine(ctx.env.db, scope, named, machineId))) return failure(SESSION_NOT_FOUND);
-  return { ok: true, sessionId: named };
-}
-
-/** The tenancy argument this call names, or undefined when it names none. */
-export function namedProject(input: ToolInput): string | undefined {
-  const named = input[PROJECT_PIVOT];
-  return typeof named === 'string' && named.length > 0 ? named : undefined;
-}
-
-/** The scope this call reads: a run's or a grant's own Project; for a member, the named Project when one is given and known, else the header Project; null when the named Project is not one the caller may see. */
-export async function scopeOf(ctx: ToolContext, input: ToolInput): Promise<ProjectKey | null> {
-  if (ctx.principal.kind !== 'member') return { projectId: ctx.projectId };
-  const named = namedProject(input);
-  if (named === undefined) return { projectId: ctx.projectId };
-  return resolveTenancyArgument(ctx.env.db, { id: ctx.principal.memberId }, named);
 }

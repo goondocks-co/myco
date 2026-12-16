@@ -12,8 +12,7 @@
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { issueExternalGrant, rotateExternalGrant } from '@myco-server-worker/auth/grants.js';
-import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
-import { USER_AGENT_ID } from '@myco-server-worker/mcp/context.js';
+import { PROJECT_HEADER, USER_AGENT_ID } from '@myco-server-worker/constants.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { sqliteEnv, memberHeaders } from './helpers/fixtures.js';
 

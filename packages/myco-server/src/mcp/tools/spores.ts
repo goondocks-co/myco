@@ -3,8 +3,9 @@ import { listSporeOriginPage, listSporePage, type SporeRow } from '../../core/sp
 import { MAX_MIN_SOURCES } from '../../db/spores/origins.js';
 import { getSpore } from '../../db/spores/records.js';
 import { listSupersededSporeIds, listSupersedingSporeIds } from '../../db/spores/edges.js';
-import { writeSpore } from '../../core/spore-admission.js';
-import { failure, scopeOf, type ToolContext } from '../context.js';
+import type { ToolReader } from '../../auth/operation-handler.js';
+import type { ToolChange } from '../../core/tool-changes.js';
+import { failure } from '../context.js';
 import { snake } from '../shape.js';
 import type { ToolInput } from '../validate.js';
 import { learningMaterialUnread } from './run-learning.js';
@@ -15,29 +16,30 @@ function visible(row: SporeRow): Record<string, unknown> {
 const str = (v: unknown): string | undefined => typeof v === 'string' && v.length > 0 ? v : undefined;
 const int = (v: unknown): number | undefined => typeof v === 'number' && Number.isSafeInteger(v) ? v : undefined;
 
-export async function handleSpores(input: ToolInput, ctx: ToolContext): Promise<unknown> {
-  const scope = await scopeOf(ctx, input);
-  if (scope === null) return failure('Project not found');
-  const db = ctx.env.db;
+type SporeReader = Pick<ToolReader, 'db' | 'key'>;
+
+/** A change to spores through their one writer, once a run has read what it was assigned. */
+export async function handleSporeChange(input: ToolInput, { run, write }: ToolChange<'saveSpore'>): Promise<unknown> {
+  return (run === null ? null : learningMaterialUnread(run)) ?? write(input);
+}
+
+export async function handleSpores(input: ToolInput, reader: SporeReader): Promise<unknown> {
+  const { db, key } = reader;
   const op = input.op ?? 'list';
-  if (['save', 'supersede', 'obsolete', 'consolidate'].includes(String(op))) {
-    const unread = ctx.principal.kind === 'run' ? learningMaterialUnread(ctx.principal) : null;
-    return unread ?? writeSpore(input, { ...ctx, projectId: scope.projectId });
-  }
   if (op === 'get') {
     const id = str(input.id);
     if (id === undefined) return failure('id is required for op: get');
-    const spore = await getSpore(db, scope, id);
+    const spore = await getSpore(db, key, id);
     if (spore === null) return failure('Spore not found');
     const [supersededBy, predecessors, resolution] = await Promise.all([
-      listSupersedingSporeIds(db, scope, id),
-      listSupersededSporeIds(db, scope, id),
-      latestSporeResolution(db,scope,id),
+      listSupersedingSporeIds(db, key, id),
+      listSupersededSporeIds(db, key, id),
+      latestSporeResolution(db, key, id),
     ]);
     return { ...visible(spore), superseded_by: supersededBy, predecessors, resolution: resolution===null?null:snake(resolution) };
   }
 
-  if (input.origin !== undefined || input.min_sources !== undefined) return listByOrigin(input, ctx, scope);
+  if (input.origin !== undefined || input.min_sources !== undefined) return listByOrigin(input, reader);
   const options = {
     agentId: str(input.agent_id),
     observationType: str(input.observation_type) ?? str(input.type),
@@ -45,7 +47,7 @@ export async function handleSpores(input: ToolInput, ctx: ToolContext): Promise<
     limit: int(input.limit),
     cursor: str(input.cursor),
   };
-  const listed = await listSporePage(db, scope, options);
+  const listed = await listSporePage(db, key, options);
   if (listed === null) return failure(`Not read: cursor ${JSON.stringify(input.cursor)} is not one this list answered. Next call: myco_spores ${JSON.stringify({ op: 'list', ...(options.status === undefined ? {} : { status: options.status }) })} to start from the first page.`);
   return {
     spores: listed.rows.map((s: SporeRow) => visible(s)),
@@ -57,7 +59,7 @@ export async function handleSpores(input: ToolInput, ctx: ToolContext): Promise<
 }
 
 /** A list narrowed by how its spores came to be: by origin and source count, with status and type, and its total. */
-async function listByOrigin(input: ToolInput, ctx: ToolContext, scope: { projectId: string }): Promise<unknown> {
+async function listByOrigin(input: ToolInput, { db, key }: SporeReader): Promise<unknown> {
   const origin = input.origin === 'saved' ? 'saved' as const : input.origin === 'curated' ? 'curated' as const : undefined;
   const minSources = input.min_sources;
   const status = str(input.status) === 'all' ? undefined : str(input.status);
@@ -71,7 +73,7 @@ async function listByOrigin(input: ToolInput, ctx: ToolContext, scope: { project
     return failure(`Not listed: origin "saved" names spores written from no others, so min_sources ${minSources} matches none. Next call: ${call({ ...asked, origin: 'curated' })}`);
   if (input.agent_id !== undefined)
     return failure(`Not listed: origin and min_sources combine with status and observation_type, not agent_id ${JSON.stringify(input.agent_id)}. Next call: ${call(asked)}`);
-  const listed = await listSporeOriginPage(ctx.env.db, scope, { origin, minSources: minSources as number | undefined, status, observationType, limit: int(input.limit), cursor: str(input.cursor) });
+  const listed = await listSporeOriginPage(db, key, { origin, minSources: minSources as number | undefined, status, observationType, limit: int(input.limit), cursor: str(input.cursor) });
   if (listed === null) return failure(`Not read: cursor ${JSON.stringify(input.cursor)} is not one this list answered. Next call: ${call(asked)} to start from the first page.`);
   if ('building' in listed)
     return { ...failure(`Not listed yet: Myco is still working out how existing spores came to be. Next call: ${call(asked)} again after a minute.`), counting: 'building' };

@@ -71,7 +71,7 @@ describe('MCP authorization declarations', () => {
   });
 
   it('preserves grant write semantics and denies ordinary member and grant access to run-only controls', async () => {
-    const { ctx, db, serverEnv, now } = await setup();
+    const { ctx, db, serverEnv, sqlite, now } = await setup();
     const grant = await issueExternalGrant(db, { projectId: 'proj_1' }, 'review', 'mem_machine_1', now);
     const scoped = asCaller(serverEnv, { kind: 'grant', projectId: 'proj_1', grantId: grant.id }, { now });
     const definitions = await authorizedDefinitionsFor(scoped);
@@ -81,6 +81,9 @@ describe('MCP authorization declarations', () => {
     const erase = TOOL_REGISTRY.myco_spores.ops.erase.authorization, named = { project: 'proj_1' };
     await expect(authorizeTool(ctx, erase, named, 'myco_spores', 'erase')).resolves.toMatchObject({ kind: 'authorized' });
     await expect(authorizeTool({ ...scoped, principal: ctx.principal }, erase, named, 'myco_spores', 'erase')).rejects.toMatchObject({ code: 'unknown_tool' });
+    // So is the writer: a save under that context is the grant's.
+    await callTool({ ...scoped, principal: ctx.principal }, 'myco_spores', { op: 'save', type: 'gotcha', content: 'c', agent_line: 'When saving, name the writer.', provenance_kind: 'commit', provenance_ref: 'abc1234' });
+    expect(sqlite.query('SELECT author FROM spores').all()).toEqual([{ author: grant.id }]);
     for (const principal of [ctx, scoped]) {
       await expect(callTool(principal, 'myco_run', { op: 'report' })).rejects.toMatchObject({ code: 'unknown_tool' });
       expect((await authorizedDefinitionsFor(principal)).some((definition) => definition.name.startsWith('myco_run'))).toBe(false);
