@@ -11,6 +11,7 @@ import { callTool } from '@myco-server-worker/mcp/server.js';
 import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
 import { CAPTURE_TEXT, MASKED_TEXT } from '../helpers/secret-corpus.js';
 import { servedAnswer } from '../helpers/served-answer.js';
+import { asCaller } from './helpers/capture.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { asOwner, MEMBER_SUB, OWNER_ENV, seedMemberRoleAccount } from './helpers/owner.js';
@@ -174,7 +175,7 @@ describe('decision models', () => {
     const read = async (sub?: string) => worker.fetch(await asOwner(f.db, path, sub), { ...f.env, ...OWNER_ENV });
     const tool = async (memberId: string, machineId: string) => {
       const { tokenId } = await issueMemberToken(f.db, { memberId, machineId }, Date.now());
-      return (await callTool({ env: f.serverEnv, projectId: 'proj_1', now: Date.now(), principal: { kind: 'member', memberId, machineId, tokenId } }, 'myco_cortex', { op: 'decision_models' })).result;
+      return (await callTool(asCaller(f.serverEnv, { kind: 'member', memberId, machineId, tokenId }, { projectId: 'proj_1', now: Date.now() }), 'myco_cortex', { op: 'decision_models' })).result;
     };
     const page = servedAnswer({ path }, await (await read()).json() as Record<string, unknown>);
     expect(page).toMatchObject({ answering: null });

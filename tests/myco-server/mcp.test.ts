@@ -44,7 +44,6 @@ import { callTool, FIRST_MODERN_REVISION, SERVED_PROTOCOL_VERSIONS, SERVER_INSTR
 import { issueExternalGrant, revokeExternalGrant, rotateExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { MAX_BODY_BYTES } from '@myco-server-worker/ingest/body.js';
 import { EXTERNAL_TOOLS, externalDefinitions, isExternalCall } from '@myco-server-worker/mcp/external.js';
-import { grantToolContext, memberOf } from '@myco-server-worker/mcp/context.js';
 import { handlePlans } from '@myco-server-worker/mcp/tools/plans.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { launchQueued, recordDispatch, returnToQueue } from '@myco-server-worker/db/runs/claim.js';
@@ -52,7 +51,8 @@ import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
 import type { ServedTool } from '@myco-server-worker/core/tool-catalogue.js';
 import { NO_OP, TOOL_REGISTRY, opOf } from '@myco-server-worker/mcp/registry.js';
 import { runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
-import { NO_LIVE_RUN } from '@myco-server-worker/pipeline.js';
+import { createServer, NO_LIVE_RUN } from '@myco-server-worker/pipeline.js';
+import { asCaller } from './helpers/capture.js';
 import { blobPost, envelope, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatementCall } from './helpers/store-faults.js';
 
@@ -140,20 +140,37 @@ describe('POST /mcp', () => {
   });
 
   it('resolves each call independently and never registers a stale connection default', async () => {
-    const { env, t1 } = await setup();
+    const { env, t1, t2, sqlite } = await setup();
     const body = '[' + [
       rpc('tools/call', { name: 'myco_spores', arguments: { op: 'list' } }, 1),
       rpc('tools/call', { name: 'myco_spores', arguments: { op: 'list', project: FIXTURE_PROJECT } }, 2),
       rpc('tools/call', { name: 'myco_cortex', arguments: { op: 'projects_activity' } }, 3),
       rpc('tools/list', {}, 4),
     ].join(',') + ']';
-    const response = await worker.fetch(post(t1.token, body, { [PROJECT_HEADER]: 'proj_stale' }), env);
-    const replies = await response.json() as Array<{ id: number; result: any }>;
-    const answer = (id: number) => replies.find(r => r.id === id)!.result;
+    const answers = async (token: string) => {
+      const replies = await (await worker.fetch(post(token, body, { [PROJECT_HEADER]: 'proj_stale' }), env)).json() as Array<{ id: number; result: any }>;
+      return (id: number) => replies.find(r => r.id === id)!.result;
+    };
+    const answer = await answers(t1.token);
     expect(answer(1).structuredContent.result).toEqual(MISSING);
     expect(answer(2).structuredContent.result.total).toBe(0);
-    expect(answer(3).structuredContent.result.projects.map((p: { id: string }) => p.id)).not.toContain('proj_stale');
+    const listed = (reply: any) => reply.structuredContent.result.projects.map((p: { id: string }) => p.id).sort();
+    expect(listed(answer(3))).toEqual(['proj_1', 'proj_2']);
     expect(answer(4).tools.length).toBeGreaterThan(0);
+    sqlite.run("UPDATE member_credentials SET rotates=0, purpose='sandbox', bound_project_id='proj_2', source_enrollment_id='e' WHERE id=?", [t2.tokenId]);
+    expect(listed((await answers(t2.token))(3))).toEqual(['proj_2']);
+  });
+
+  it('saves one call of an array while another loses its Project, and answers each for itself', async () => {
+    const { serverEnv, db, sqlite, t1 } = await setup();
+    const save = (project: string, id: number) => rpc('tools/call', { name: 'myco_spores', arguments: { op: 'save', project, type: 'gotcha', content: `seen in ${project}` } }, id);
+    const { store } = changingAtStatement(db, 'spores.insertUnlessHeld', () => sqlite.run("DELETE FROM projects WHERE project_id='proj_2'"));
+    const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: fetch });
+    const response = await server.handleRequest(post(t1.token, `[${save('proj_1', 1)},${save('proj_2', 2)}]`), { ...serverEnv, db: store });
+    const replies = await response.json() as Array<{ id: number; result: any }>;
+    expect(replies.sort((a, b) => a.id - b.id).map(r => r.result.structuredContent.result)).toEqual([
+      expect.objectContaining({ status: 'active' }), { ok: false, code: 'tool_call_failed', error: expect.stringContaining('Nothing was saved: the Project') }]);
+    expect(sqlite.query('SELECT project_id, content FROM spores').all()).toEqual([{ project_id: 'proj_1', content: 'seen in proj_1' }]);
   });
 
   it('requires an explicit existing project for projectless calls', async () => {
@@ -755,7 +772,7 @@ describe('POST /mcp over an External Agent grant', () => {
     }
   });
 
-  it('names a served tool or the literal unknown in telemetry, never the caller\'s text, counts a refusal by its code and writes no line for a success, and the member backstop refuses a grant as a tool that does not exist', async () => {
+  it('names a served tool or the literal unknown in telemetry, never the caller\'s text, counts a refusal by its code and writes no line for a success', async () => {
     const { serverEnv, grant, callAs } = await grantSetup();
     const lines: string[] = [];
     const original = console.log;
@@ -774,7 +791,6 @@ describe('POST /mcp over an External Agent grant', () => {
       { tool: 'myco_spores', status: 'unknown_tool', grantId: grant.id },
       { tool: 'myco_spores', status: 'tool_failure', grantId: grant.id },
     ]);
-    expect(() => memberOf(grantToolContext(serverEnv, { projectId: 'proj_1', grantId: grant.id, body: '', now: 0 }), 'myco_plans')).toThrow('Unknown tool: myco_plans');
   });
 });
 
@@ -842,7 +858,7 @@ describe('POST /mcp addressed by git remote', () => {
     sqlite.query('INSERT INTO project_remotes (remote,project_id,first_seen_at) VALUES (?,?,?)').run(NAME, 'proj_1', now);
     const saved = await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'admitted observation' });
     const principal = { kind: 'member' as const, memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId };
-    const read = await callTool({ env: serverEnv, principal, now, projectId: 'proj_2' }, 'myco_spores',
+    const read = await callTool(asCaller(serverEnv, principal, { projectId: 'proj_2', now }), 'myco_spores',
       { op: 'get', id: saved.result.id, project: REMOTE }, () => {
         sqlite.query('UPDATE project_remotes SET project_id=? WHERE remote=?').run('proj_2', NAME);
       });

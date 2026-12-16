@@ -294,7 +294,7 @@ describe('gates', () => {
     expect(outcomes).toEqual(ROUTES.filter((r) => r.auth !== 'public').map((r) => {
       const path = concrete(r.path);
       const memberMethods = [...new Set(ROUTES.filter((m) => m.auth === 'member' && concrete(m.path) === path).map((m) => m.method))].sort().join(', ');
-      const grantMethods = [...new Set(ROUTES.filter((m) => m.auth === 'member' && m.bodyMode === 'json' && m.grant !== undefined && concrete(m.path) === path).map((m) => m.method))].sort().join(', ');
+      const grantMethods = [...new Set(ROUTES.filter((m) => m.authorization.subjects.includes('grant') && concrete(m.path) === path).map((m) => m.method))].sort().join(', ');
       return {
         route: `${r.auth} ${r.method} ${r.path}`,
         member: memberPaths.has(path) ? 405 : 401, memberAllow: memberPaths.has(path) ? memberMethods : null,

@@ -1,4 +1,7 @@
 import { decisionWriteStore, type DecisionRefusal } from './member-write-store.js';
+import { grantWriteStore } from './write-authority-store.js';
+import { runDeadline } from '../core/run-deadline.js';
+import { runWriteStore } from '../core/run-write-store.js';
 import { memberEvidence } from '../db/auth/write-authority.js';
 import { uploadSettlement, type UploadSettlement } from '../db/storage/object-lifecycle.js';
 import { registerProject } from '../core/project-creation.js';
@@ -289,9 +292,9 @@ function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal
 /** The member a request names, as the decision read them. */
 export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: boolean }>;
 
-type MemberBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
+type WriteBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
-  declaration: AuthorizationDeclaration; bind?: MemberBinding; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
+  declaration: AuthorizationDeclaration; bind?: WriteBinding; decisions?: ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
   settle?: UploadSettlement; again?: () => Promise<Decision>;
 }>();
 
@@ -409,7 +412,7 @@ export async function registeredDecision(decision: Authorized, clock: () => numb
   if (scope.kind !== 'register' || held?.declaration.source.kind !== 'header') return decision;
   const { memberId, tokenId } = admittedMember(decision, !!decision.subject.tokenId, 'a registration');
   if (!tokenId) throw new Error('Expected a registration');
-  await registerProject({ db: authorizedMemberStore(decision, clock), memberId, now }, scope.projectId);
+  await registerProject({ db: admittedStore(decision, clock), memberId, now }, scope.projectId);
   const again = await held.again!();
   // The member held the Project's registration a moment ago, so any refusal but the Project's own archive is authority that
   // changed mid-request: a final answer here would misname the cause; the retry gets the true one.
@@ -417,10 +420,39 @@ export async function registeredDecision(decision: Authorized, clock: () => numb
   return again;
 }
 
-/** Only the serving store that answered this operation can carry its writes. */
-export function authorizedMemberStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
+/** Decides a protocol's calls one at a time, each on what the store holds then. It carries no store itself. */
+export interface ToolDecisions {
+  decide(declaration: AuthorizationDeclaration | undefined, principal: Principal, input: AdmittedInput, now: number): Promise<Decision>;
+  offer(principal: Principal, now: number): ReturnType<typeof operationProjection>;
+}
+
+export const toolDecisions = (db: RelationalStore): ToolDecisions => Object.freeze({
+  decide: (declaration: AuthorizationDeclaration | undefined, principal: Principal, input: AdmittedInput, now: number) => authorizeOperation(db, declaration, principal, input, now),
+  offer: (principal: Principal, now: number) => operationProjection(db, principal, now),
+});
+
+/** Whom a route admitted to speak a protocol, and what decides each call they make of it. */
+export interface ProtocolAdmission {
+  principal: { kind: 'member'; memberId: string; machineId: string; tokenId: string } | { kind: 'grant'; grantId: string; projectId: string }
+    | { kind: 'run'; tokenId: string; run: Readonly<HeldEvidence> };
+  decisions: ToolDecisions;
+}
+
+export function protocolAdmission(decision: Authorized): ProtocolAdmission {
+  const { subject: { kind, memberId, tokenId, grantId, projectId }, scope, resource } = decision;
+  const { decisions, machineId } = admissions.get(decision) ?? {};
+  if (decisions && resource.kind === 'protocol') {
+    if (kind === 'member' && memberId && tokenId && machineId) return { decisions, principal: { kind, memberId, machineId, tokenId } };
+    if (kind === 'grant' && grantId && projectId) return { decisions, principal: { kind, grantId, projectId } };
+    if (kind === 'run' && tokenId && scope.kind === 'heldRun') return { decisions, principal: { kind, tokenId, run: scope.run } };
+  }
+  throw new Error('Expected a protocol admission');
+}
+
+/** Only the serving store that answered this operation can carry its writes, and only while whom it admitted still holds. */
+export function admittedStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
   const bind = admissions.get(decision)?.bind;
-  if (!bind) throw new Error('Expected an admitted member operation');
+  if (!bind) throw new Error('Expected an operation admitted over a serving store');
   return bind(clock, onRefused);
 }
 
@@ -435,7 +467,7 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   const placement = placementOf(snapshot, selectors);
   const decision = resolveAuthorizedScope(declaration, principal, selectors, now, snapshot, placement);
   if (decision.kind !== 'authorized') return decision;
-  let bind: MemberBinding | undefined;
+  let bind: WriteBinding | undefined;
   if (principal.kind === 'member' && db) {
     const { scope } = decision;
     const placed = scope.kind === 'place' && 'destination' in scope ? scope.destination : undefined;
@@ -448,10 +480,15 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
       requester: declaration.resolver === 'run' ? decision.resource.runId : undefined,
     });
     bind = (clock, onRefused) => decisionWriteStore(db, evidence, onRefused, clock);
+  } else if (principal.kind === 'grant' && db) {
+    bind = clock => grantWriteStore(db, { ...principal, clock });
+  } else if (principal.kind === 'run' && db) {
+    const run = liveHeld(snapshot, now, selectors.control);
+    bind = run && (clock => runWriteStore(db, run.projectId, run.id, { tokenId: principal.tokenId, now, clock, deadline: runDeadline(run) }));
   }
   const { targetMember: target } = snapshot;
   admissions.set(decision, { declaration, bind, placement, settle: db && uploadSettlement(db),
-    again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
+    decisions: db && toolDecisions(db), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
   return decision;
 }

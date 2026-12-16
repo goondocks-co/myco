@@ -220,7 +220,7 @@ it('routes run refusals through the mandatory what, actual and next-call helper,
     [
       ...new Set(
         Object.values(RUN_TOOL_REGISTRY).flatMap((tool) =>
-          Object.values(tool.ops).flatMap((entry) => ('handler' in entry ? [entry.handler.name] : [])),
+          Object.values(tool.ops).flatMap((entry) => ('handler' in entry && 'name' in entry.handler ? [entry.handler.name] : [])),
         ),
       ),
     ].sort(),

@@ -8,8 +8,6 @@ import { cloudflareVectorStore } from '@myco-server-worker/platform/cloudflare/v
 import { vectorId } from '@myco-server-worker/core/embedding/vectors.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { claimNextRun } from '@myco-server-worker/core/harness.js';
-import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
-import { runToolContext } from '@myco-server-worker/mcp/context.js';
 import { discoverSporeClusters } from '@myco-server-worker/core/spore-curation.js';
 import { type ToolDefinition } from '@myco-server-worker/mcp/definitions.js';
 
@@ -37,7 +35,6 @@ export async function curationFixture(deferred = false) {
   };
   const discover = async () => { for (let i=0; i<4; i++) await discoverSporeClusters(env, f.now); };
   const poll = (now = f.now) => claimNextRun(env, { principal: f.principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now });
-  const ctx = async (runId: string, tokenId: string) => runToolContext(env, { projectId: 'proj_1', run: { ...(await getRun(f.db, { projectId: 'proj_1' }, runId))!, projectId: 'proj_1' }, tokenId, now: f.now, body: '' });
   const server = createServer({ now: () => f.now, sourceOf: () => '127.0.0.1', fetchImpl: fetch });
   const request = async (token: string, method: string, params?: unknown) => {
     const response = await server.handleRequest(new Request('https://fixture.test/mcp', { method: 'POST', headers: memberHeaders(token),
@@ -50,7 +47,7 @@ export async function curationFixture(deferred = false) {
     JSON.parse((await request(token,'tools/call',{name,arguments:{project:'proj_1',...args}}))?.content?.[0]?.text ?? '{}') as unknown;
   const list = async (token: string) => (await request(token,'tools/list'))!.tools!;
 
-  return { ...f, env, enable, add, discover, poll, ctx, call, list, calls, visits, applyVectors:()=>index.apply() };
+  return { ...f, env, enable, add, discover, poll, call, list, calls, visits, applyVectors:()=>index.apply() };
 }
 
 export const keepAnswer = (ids: string[]) => ({ op: 'answer', notes: [], keep: ids, retire: [], reason: 'Distinct situations.' });

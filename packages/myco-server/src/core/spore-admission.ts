@@ -2,7 +2,6 @@ import { captureMask, maskFields } from './capture-mask.js';
 import { admitAgentLine, agentLineNotation, agentLineTaskState } from './agent-line.js';
 import { OPTIONAL_TEXT_BOUNDS, MAX_SPORE_ID_CHARS, MAX_SPORE_TAG_CHARS, MAX_FILE_PATH_CHARS, PROVENANCE_REF_MAX, COMMIT_REF_MIN_CHARS, COMMIT_REF_MAX_CHARS } from './spore-input-contract.js';
 import { runRefusal } from './run-tool-contract.js';
-import { memberWriteStore, MemberWriteRefused } from '../auth/member-write-store.js';
 import { SPORE_STATUSES, MAX_SPORE_CONTENT_BYTES, type ResolutionAction, type SporeProvenance, type SporeStatus } from './spores.js';
 import { consolidateSpores, resolveSpore, restoreSpore, type ResolveOutcome, type SporeExpectation } from '../db/spores/lifecycle.js';
 import { eraseSpore, type EraseOutcome } from '../db/spores/erase.js';
@@ -165,19 +164,14 @@ function sporeMetadataError(input: SporeWriteInput): string | null {
 
 /** An erase as the one operation that offers it asks for it; it carries no text. */
 interface SporeEraseInput { op: 'erase'; id: string; expect_revision: number }
-/** What an erase answers; `not_admin` when the caller is not an administrator as the write lands. */
+/** What an erase answers; `not_admin` to a caller who is no member. */
 export type SporeEraseResult = EraseOutcome | 'not_admin';
 const isErase = (input: SporeWriteInput | SporeEraseInput): input is SporeEraseInput => input.op === 'erase';
 
-/** Erase one spore under the administrator's authority as the store holds it when the write lands. */
+/** Erase one spore. The caller's store carries the administrator's authority to the commit, and says what ended it. */
 async function eraseSporeWrite({ id, expect_revision: revision }: SporeEraseInput, { env, projectId, principal, now }: SporeWriteContext): Promise<SporeEraseResult> {
   if (principal.kind !== 'member') return 'not_admin';
-  try {
-    return await eraseSpore(memberWriteStore(env.db, principal.memberId, 'admin'), { projectId }, { id, revision, actor: principal.memberId, now });
-  } catch (error) {
-    if (error instanceof MemberWriteRefused) return 'not_admin';
-    throw error;
-  }
+  return eraseSpore(env.db, { projectId }, { id, revision, actor: principal.memberId, now });
 }
 
 export async function writeSpore(input: SporeWriteInput | SporeEraseInput, ctx: SporeWriteContext): Promise<unknown> {

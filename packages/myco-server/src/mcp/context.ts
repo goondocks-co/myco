@@ -21,11 +21,8 @@
  * write.
  */
 import { HARNESS_MEMBER_ID, USER_AGENT_ID } from '../constants.js';
-import { runDeadline } from '../core/run-deadline.js';
-import { runWriteStore } from '../core/run-write-store.js';
-import { credentialWriteStore, grantWriteStore } from '../auth/write-authority-store.js';
+import type { ProtocolAdmission, ToolDecisions } from '../auth/authorization.js';
 import type { ServerEnv } from '../core/adapters.js';
-import type { GrantContext, RouteContext, RunContext } from '../context.js';
 import type { ProjectKey } from '../read/scope.js';
 import { resolveTenancyArgument } from '../api/scope.js';
 import { recordRunCall, recordRunReads, type RunCallFailure } from '../db/runs/evidence.js';
@@ -76,16 +73,25 @@ export interface RunPrincipal {
 
 type Principal = MemberPrincipal | GrantPrincipal | RunPrincipal;
 
+/** One admitted call: the Project it was decided for, over the store that carries its writes. */
 export interface ToolContext {
   env: ServerEnv;
-  /** The Project the request is admitted for. */
   projectId: string;
   principal: Principal;
   now: number;
 }
 
-/** Protocol discovery can precede a member naming the Project for a tool call. */
-export type ProtocolContext = ToolContext | (Omit<ToolContext, 'projectId' | 'principal'> & { projectId: null; principal: MemberPrincipal });
+/** Whom a request was admitted as, before any call of it is decided. It holds no store: `decisions` judges each call afresh. */
+export interface ProtocolContext {
+  env: Omit<ServerEnv, 'db'>;
+  decisions: ToolDecisions;
+  /** The Project a call that names none addresses; null for a member whose request named none. */
+  projectId: string | null;
+  principal: Principal;
+  now: number;
+  /** The server clock at each write. */
+  clock: () => number;
+}
 
 /** A domain refusal the tool answers as a result rather than an error, the shape the member-side handlers answer. */
 export interface ToolFailure {
@@ -97,44 +103,22 @@ export const failure = (error: string): ToolFailure => ({ ok: false, error });
 
 export { USER_AGENT_ID };
 
-type MemberCaller = Pick<RouteContext, 'memberId' | 'machineId' | 'tokenId' | 'now' | 'clock'>;
-
-function memberToolStore(env: ServerEnv, ctx: MemberCaller): ServerEnv {
-  return { ...env, db: credentialWriteStore(env.db, { tokenId: ctx.tokenId, memberId: ctx.memberId, clock: ctx.clock ?? (() => ctx.now) }) };
-}
-
-const memberPrincipal = (ctx: MemberCaller): MemberPrincipal => ({ kind: 'member', memberId: ctx.memberId, machineId: ctx.machineId, tokenId: ctx.tokenId });
-
-export function toolContext(env: ServerEnv, ctx: RouteContext): ToolContext {
-  return { env: memberToolStore(env, ctx), projectId: ctx.projectId, principal: memberPrincipal(ctx), now: ctx.now };
-}
-
-/** A member's call before it has named a Project. */
-export function unboundToolContext(env: ServerEnv, ctx: MemberCaller): ProtocolContext {
-  return { env: memberToolStore(env, ctx), projectId: null, principal: memberPrincipal(ctx), now: ctx.now };
-}
-
-export function grantToolContext(env: ServerEnv, ctx: GrantContext): ToolContext {
-  return {
-    env: { ...env, db: grantWriteStore(env.db, { grantId: ctx.grantId, projectId: ctx.projectId, clock: () => ctx.now }) },
-    projectId: ctx.projectId, principal: { kind: 'grant', grantId: ctx.grantId }, now: ctx.now,
-  };
-}
-
 /** The run's surface is its task's declared tools mapped onto MCP; a dry run keeps the reads and loses every write. */
-export function runToolContext(env: ServerEnv, ctx: RunContext): ToolContext {
-  const { run } = ctx;
+export function protocolContext(env: ProtocolContext['env'], { principal, decisions }: ProtocolAdmission,
+  { projectId, now, clock }: { projectId?: string; now: number; clock: () => number }): ProtocolContext {
+  const request = { env, decisions, now, clock };
+  if (principal.kind === 'member') return { ...request, projectId: projectId ?? null, principal };
+  if (principal.kind === 'grant') return { ...request, projectId: principal.projectId, principal: { kind: 'grant', grantId: principal.grantId } };
+  const { run, tokenId } = principal;
   return {
-    env: { ...env, db: runWriteStore(env.db, ctx.projectId, run.id, { tokenId: ctx.tokenId, now: ctx.now, clock: ctx.clock, deadline: runDeadline(run) }) },
-    projectId: ctx.projectId,
+    ...request, projectId: run.projectId,
     principal: {
       kind: 'run', dryRun: run.dryRun === 1, runId: run.id, task: run.task, agentId: run.agentId, sessionId: sessionNamedByRun(run),
-      runContext: run.runContext, model: run.model, tokenId: ctx.tokenId,
+      runContext: run.runContext, model: run.model, tokenId,
       attempt: run.resumedAt ?? run.startedAt ?? 0,
       allow: runAllowlist(taskTools(run.task), { dryRun: run.dryRun === 1 }),
       window: readWindowFor(run.task),
     },
-    now: ctx.now,
   };
 }
 

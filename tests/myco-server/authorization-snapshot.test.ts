@@ -3,7 +3,7 @@ import { lastActivityAt } from '@myco-server-worker/core/activity.js';
 import { operationHandler } from '@myco-server-worker/auth/operation-handler.js';
 import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
 import { renameProject } from '@myco-server-worker/db/storage/s2a3.js';
-import { projectKey, projectFilter, authorizedMemberStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
+import { projectKey, projectFilter, admittedStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject } from '@myco-server-worker/auth/authorization.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
@@ -15,7 +15,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { readAuthorization } from '@myco-server-worker/db/auth/authorization.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
-import type { ToolContext } from '@myco-server-worker/mcp/context.js';
+import { asCaller } from './helpers/capture.js';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { asOwnerPost, asOwnerPatch, asOwner, LINKED_SUB, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
@@ -175,7 +175,7 @@ describe('the request authorization snapshot', () => {
   it('authorizes an MCP member only while credential and member are both live, on every tool call', async () => {
     const { db, serverEnv } = await people();
     const token = await issueMemberToken(db, { memberId: 'mem_lin', machineId: 'machine_1' }, NOW);
-    const ctx = (now: number, tokenId = token.tokenId): ToolContext => ({ env: serverEnv, projectId: 'proj_1', now, principal: { kind: 'member', memberId: 'mem_lin', machineId: 'machine_1', tokenId } });
+    const ctx = (now: number, tokenId = token.tokenId) => asCaller(serverEnv, { kind: 'member', memberId: 'mem_lin', machineId: 'machine_1', tokenId }, { projectId: 'proj_1', now });
     const list = TOOL_REGISTRY.myco_spores.ops.list.authorization;
     await expect(authorizeTool(ctx(NOW), list, { op: 'list' }, 'myco_spores', 'list')).resolves.toMatchObject({ kind: 'authorized' });
     await expect(authorizeTool(ctx(NOW, 'tok_other'), list, { op: 'list' }, 'myco_spores', 'list')).rejects.toMatchObject({ code: 'unknown_tool' });
@@ -257,7 +257,7 @@ it('admits the same live member and Project through dashboard, wire and tool ope
     expect(projectFilter(selected.scope)).toEqual({ all: false, projectIds: ['other', 'project'] });
     const copy = { ...selected.scope } as typeof selected.scope;
     expect(() => projectFilter(copy)).toThrow('Expected an admitted Project set');
-    const scoped = authorizedMemberStore(selected, Date.now);
+    const scoped = admittedStore(selected, Date.now);
     const rename = (id: string) => scoped.prepare("UPDATE projects SET name='changed' WHERE project_id=?").bind(id);
     const pair = { actorId: 'mem_admin', memberId: 'mem_reader', projectId: 'project', now };
     await commit(db, ...membershipChange({ ...pair, via: 'remove', revision: 1, startRevision: 1 }));

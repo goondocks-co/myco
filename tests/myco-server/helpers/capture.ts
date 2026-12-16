@@ -1,4 +1,5 @@
-import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
+import { authorizeOperation, toolDecisions, type ProtocolAdmission } from '@myco-server-worker/auth/authorization.js';
+import { protocolContext } from '@myco-server-worker/mcp/context.js';
 import type { SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
 import type { ContentStore, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { ingestEvent as ingest, planEventWrite as plan, type IngestContext } from '@myco-server-worker/ingest/events.js';
@@ -27,6 +28,10 @@ export async function uploadBlob(env: Fixture, { projectId, tokenId, now }: Pick
   return key;
 }
 export const publishDocuments = (env: Fixture, now: number, limits: Parameters<typeof publish>[2]) => publish(capture(env.db, env), now, limits);
+
+/** Whom the pipeline admitted to speak MCP over the store `env` holds. `projectId` is the default their request named. */
+export const asCaller = (env: Pick<ServerEnv, 'db'>, principal: ProtocolAdmission['principal'], { projectId, now, clock = () => now }: { projectId?: string; now: number; clock?: () => number }) =>
+  protocolContext(env as ServerEnv, { principal, decisions: toolDecisions(env.db) }, { projectId, now, clock });
 
 type Served = Pick<SessionOperation, 'declaration' | 'invoke'>;
 /** A machine's request served as the pipeline serves it: decided on the store `env` holds, then run under that decision. */

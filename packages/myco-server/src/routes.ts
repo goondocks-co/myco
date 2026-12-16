@@ -21,7 +21,7 @@ import { handleCancelRun } from './api/run-cancel.js';
 import { handleRunnerRuns } from './api/runner-runs.js';
 import { handleFinishedRuns, handleRunHours } from './api/runs-page.js';
 import { dashboardPolicies, httpPolicy } from './auth/http-authorization.js';
-import type { SessionOperation } from './auth/operation-handler.js';
+import type { ProtocolOperation, SessionOperation } from './auth/operation-handler.js';
 import type { AuthorizationDeclaration } from './auth/authorization.js';
 import type { RawAction, RawResource } from './core/raw-resources.js';
 import { handleProcessedBody } from './api/processed.js';
@@ -35,8 +35,8 @@ import { handleMachineSettings, handleSetMachineSetting } from './api/machine-se
 import { handleMachine, handleMachineActivity, handleMachines, handleRenameMachine, handleStopMachine } from './api/machines.js';
 import { handleConnectUncaptured, handleDismissUncaptured, handleListUncaptured, handleRestoreUncaptured } from './api/uncaptured.js';
 import type { ServerEnv } from './core/adapters.js';
-import type { CredentialContext, RunnerContext, UnboundMemberContext } from './context.js';
-import type { Admitted, AuthContext, DeploymentContext, GrantContext, OwnerContext, RouteContext, RunContext, SessionContext } from './context.js';
+import type { RunnerContext } from './context.js';
+import type { Admitted, AuthContext, DeploymentContext, OwnerContext, RouteContext, SessionContext } from './context.js';
 import { handleLink, handleMe } from './api/identity.js';
 import { handleLinkGithub } from './auth/members.js';
 import { clearCookie } from './auth/owner/cookie.js';
@@ -97,21 +97,13 @@ import { handleMemberCredentialRevoke } from './api/credential-revoke.js';
 import { handleHarnessDispatch } from './api/harness.js';
 import { handleEvents } from './api/events.js';
 import { handleImportPlan } from './api/import.js';
-import { handleGrantMcp, handleMcp, handleRunMcp, handleUnboundMcp } from './mcp/http.js';
+import { handleMcp } from './mcp/http.js';
 import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps } from './api/worker.js';
 
 /** Public handlers receive the request only; they cannot reach storage or bindings. */
 export type PublicHandler = (request: Request) => Promise<Response>;
-/** Member handlers on json routes receive the bindings and the consumed request as context; the request stream is spent by the pipeline. */
+/** Handlers of the retained runtime channel receive the bindings and the consumed request as context; the request stream is spent by the pipeline, which resolves the dispatch they act for. */
 export type MemberHandler = (env: ServerEnv, ctx: RouteContext) => Promise<Response>;
-/** Protocol handlers without a default Project; tool dispatch must resolve one before any project operation. */
-type UnboundMemberHandler = (env: ServerEnv, ctx: UnboundMemberContext) => Promise<Response>;
-
-type CredentialHandler = (env: ServerEnv, ctx: CredentialContext) => Promise<Response>;
-/** Grant handlers answer a json route reached over an External Agent grant: the grant's Project and the consumed body, nothing of a member. A route declares one to admit grants at all. */
-type GrantHandler = (env: ServerEnv, ctx: GrantContext) => Promise<Response>;
-/** Run handlers answer a json route reached over a run's credential: the run, its Project and the consumed body. A route declares one to serve the run principal at all; the retained runtime channel declares `legacyRunRoute` and resolves its dispatch principal at the pipeline. */
-type RunHandler = (env: ServerEnv, ctx: RunContext) => Promise<Response>;
 /** Deployment handlers answer a route scoped to the whole Deployment rather than to one Project: a worker's claim, lease and end. A route declares one to be reached at all, and the pipeline admits the subjects its declaration names: an administrator's legacy worker, and a runner where the declaration names one. */
 type DeploymentHandler = (env: ServerEnv, ctx: DeploymentContext) => Promise<Response>;
 /** Auth handlers require no credential but do need the owner configuration and outbound fetch. They receive a narrowed context and never an `ServerEnv`, so a credential-free route still cannot reach storage or bindings by type. */
@@ -132,11 +124,11 @@ export type Shape = 'persisted' | 'stored' | 'refreshed' | 'answered';
 /** `capture: false` marks a member route that is not a member's capture: it is answered on an archived Project, where a capture route is refused. Absent, the route is capture. No route, capture or not, is refused for the bytes a credential has stored. `scope: 'credential'` marks a route answered on the presented credential alone: no Project is read from the request or resolved, whatever header it carries. Only such a route may declare `admitsLapsed: true`, the credential routes where a credential past its own expiry still authenticates — refresh decides against the lineage ceiling, and self-revocation ends its authority; every other route refuses an expired credential. `mintsAuthority: true` marks a member route whose answer is an authority that can outlive the presented credential — a successor token, a key that links a GitHub account and so opens the dashboard's session routes, where invitations, runtimes and grants are minted; a credential its issuer minted not to rotate is refused on every such route. */
 export type Route = { authorization: AuthorizationDeclaration & { transport: 'http' } } & (
   | { method: string; path: string; auth: 'public'; bodyMode: 'none'; handler: PublicHandler }
-  | ({ method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: Exclude<Shape, 'stored'>; capture?: boolean; mintsAuthority?: true; handler: MemberHandler; grant?: GrantHandler; run?: RunHandler; legacyRunRoute?: true }
-    & ({ unbound?: never } | { shape: 'answered'; capture: false; unbound: UnboundMemberHandler }))
-  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; unbound?: never; grant?: never; run?: never; legacyRunRoute?: never }
-  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: CredentialHandler | SessionOperation; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
-  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: DeploymentHandler; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
+  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; mintsAuthority?: never; handler: MemberHandler; legacyRunRoute: true }
+  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'answered'; capture: false; mintsAuthority?: never; protocol: ProtocolOperation; handler?: never; legacyRunRoute?: never }
+  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; legacyRunRoute?: never }
+  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: SessionOperation; handler?: never; legacyRunRoute?: never }
+  | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: DeploymentHandler; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; pattern: RegExp; auth: 'member'; bodyMode: 'stream'; shape: 'stored'; capture?: boolean; maxBodyBytes: number; handler: SessionOperation; legacyRunRoute?: true }
   | { method: string; path: string; auth: 'telemetry'; bodyMode: 'json'; maxBodyBytes: number; handler: (env: ServerEnv, request: Request, now: number, source: string, declaration: AuthorizationDeclaration) => Promise<Response> }
   | { method: string; path: string; auth: 'auth'; unconfiguredSignIn?: 'json' | 'browser'; handler: AuthHandler }
@@ -251,7 +243,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: httpPolicy({ kind: 'lease', evidence: 'observedAttempt' }, 'queue', 'lease', 'deployment', ['runner']), method: 'POST', path: '/worker/steps', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerSteps },
   { authorization: httpPolicy({ kind: 'lease', evidence: 'current' }, 'queue', 'lease', 'deployment', ['runner']), method: 'POST', path: '/worker/repository', maxBodyBytes: MAX_REPOSITORY_REQUEST_BYTES, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerRepository },
   { authorization: httpPolicy({ kind: 'self' }, 'queue', 'lease', 'deployment', ['runner']), method: 'POST', path: '/worker/models', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerModels },
-  { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['member', 'run', 'grant']), method: 'POST', path: '/mcp', auth: 'member', bodyMode: 'json', shape: 'answered', capture: false, handler: handleMcp, grant: handleGrantMcp, run: handleRunMcp, unbound: handleUnboundMcp },
+  { authorization: handleMcp.declaration, method: 'POST', path: '/mcp', auth: 'member', bodyMode: 'json', shape: 'answered', capture: false, protocol: handleMcp },
   { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']), method: 'POST', path: '/members/join', auth: 'enroll', handler: handleJoin },
   { authorization: handleLinkGithub.declaration, method: 'POST', path: '/members/link-github', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, mintsAuthority: true, handler: handleLinkGithub },
   // Deployment Settings as a member's CLI reads them: Deployment-wide, so no Project is read or created; writes stay on the dashboard's admin routes.
@@ -512,7 +504,7 @@ export function shellAnswers(request: Request, pathname: string): boolean {
 
 /** Every route that admits an External Agent grant, as `METHOD path`. */
 export function grantRoutes(): string[] {
-  return ROUTES.filter((r) => r.auth === 'member' && r.bodyMode === 'json' && r.grant !== undefined).map((r) => `${r.method} ${r.path}`).sort();
+  return ROUTES.filter((r) => r.authorization.subjects.includes('grant')).map((r) => `${r.method} ${r.path}`).sort();
 }
 
 /** The methods the routes `admitted` admits serve at this path, sorted and distinct; empty when none does. */

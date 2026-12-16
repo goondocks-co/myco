@@ -7,8 +7,9 @@ import { SERVER_INSTRUCTIONS, FIRST_MODERN_REVISION, servedMcpVersions } from '@
  *
  * `tools/list` filters the registered operations through their authorization
  * declarations and the caller's grant or task allowlist. `tools/call` validates the
- * arguments against the definition, resolves the op through the registry, and
- * runs the handler with the caller's context. A result carries the serialized
+ * arguments against the definition, resolves the op through the registry,
+ * decides the call, and runs its handler over the store that decision binds, so
+ * two calls of one array share neither. A result carries the serialized
  * text for an agent and the raw value under `structuredContent.result` for a
  * client that wants the shape entire.
  *
@@ -47,7 +48,9 @@ import { normalizeInput, ToolError, unknownTool, validateInput, type ToolInput }
 import { SessionMaterialPendingError } from '../db/sessions/material.js';
 import { GrantEndedError } from '../auth/write-authority-store.js';
 import { TokenRevokedError } from '../telemetry.js';
-import { authorizeTool, toolProjection } from '../auth/mcp-authorization.js';
+import { admittedCall, authorizeTool, toolProjection } from '../auth/mcp-authorization.js';
+import { MemberWriteRefused, ProjectWriteRefused } from '../auth/member-write-store.js';
+import { isOperationHandler } from '../auth/operation-handler.js';
 
 const SERVER_NAME = 'myco';
 
@@ -239,14 +242,19 @@ export async function authorizedDefinitionsFor(ctx: ProtocolContext): Promise<re
 }
 
 const MEMBER_WRITE_ENDED = 'Nothing was saved: the credential behind this call is no longer live (rotated, revoked or expired), or its member was removed. Repeat this call; if it is refused again, run `myco member join` with a new invitation and repeat it.';
+const MEMBER_WRITE_CHANGED = 'Nothing was saved: what this member may do on this Deployment changed while the call ran. Repeat this call.';
+const PROJECT_WRITE_CHANGED = 'Nothing was saved: the Project this call names, or this member\'s access to it, changed while the call ran. Repeat this call.';
 const GRANT_WRITE_ENDED = 'Nothing was saved: the access key behind this call was revoked or expired, or no longer belongs to this Project. Ask a Project admin for a new access key, then repeat this call.';
 
+/** One authorized `(tool, op)`, with what it runs with where its handler takes that. */
+interface AdmittedCall { tool: AnyTool; op: string; ctx?: ToolContext }
+
 /**
- * Run one tool call for this context: the principal's surface, validation, op
- * resolution, authorization, the handler. Every failure leaves as a `ToolError`.
- * `admitted` hears the `(tool, op)` after the operation is authorized.
+ * Run one tool call for this principal: its surface, validation, op resolution,
+ * authorization, the handler over the store that decision binds. Every failure
+ * leaves as a `ToolError`. `admitted` hears the call after it is authorized.
  */
-export async function callTool(ctx: ProtocolContext, name: string, args: unknown, admitted?: (call: { tool: AnyTool; op: string }) => void): Promise<{ tool: AnyTool; op: string; result: unknown }> {
+export async function callTool(ctx: ProtocolContext, name: string, args: unknown, admitted?: (call: AdmittedCall) => void): Promise<{ tool: AnyTool; op: string; result: unknown }> {
   const surface = surfaceFor(ctx);
   const definition = surface.definitionOf(name);
   if (definition === undefined) throw unknownTool(name);
@@ -259,26 +267,29 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   const decision = await authorizeTool(ctx, entry.authorization, input, name as AnyTool, op,
     'notServed' in entry ? entry.notServed : undefined);
   if ('notServed' in entry) throw unknownTool(name);
-  const projectId = decision.resource.projectId;
-  if ('projectless' in entry) {
-    if (decision.scope.kind !== 'set') throw unknownTool(name);
+  const { handler } = entry;
+  if (typeof handler !== 'function') {
+    if (!isOperationHandler(handler, entry.authorization)) throw unknownTool(name);
     admitted?.({ tool: name as AnyTool, op });
-    return { tool: name as AnyTool, op, result: await entry.handler(input, ctx) };
+    return { tool: name as AnyTool, op, result: await handler.invoke(decision, { now: ctx.now }, ctx.clock) };
   }
+  const projectId = decision.resource.projectId;
   if (projectId === undefined) throw unknownTool(name);
-  const scoped: ToolContext = { ...ctx, projectId };
-  admitted?.({ tool: name as AnyTool, op });
+  const scoped = admittedCall(ctx, decision, projectId);
+  admitted?.({ tool: name as AnyTool, op, ctx: scoped });
   try {
     const fields = entry.textFields;
     const scopedInput = Object.hasOwn(input, PROJECT_PIVOT) ? { ...input, [PROJECT_PIVOT]: projectId } : input;
     const admittedInput = fields === undefined ? scopedInput : await maskWrite(scoped.env, scopedInput, fields);
     const result = externalFilter(scoped.principal.kind, scopedInput)
       ? { ok: false, error: 'identity filters are not available' }
-      : projectExternal(scoped.principal.kind, await entry.handler(admittedInput, scoped));
+      : projectExternal(scoped.principal.kind, await handler(admittedInput, scoped));
     return { tool: name as AnyTool, op, result };
   } catch (error) {
     if (error instanceof RunWriteExpired) throw new ToolError('tool_call_failed', error.message);
     if (error instanceof TokenRevokedError) throw new ToolError('tool_call_failed', MEMBER_WRITE_ENDED);
+    if (error instanceof MemberWriteRefused) throw new ToolError('tool_call_failed', error.stillMember ? MEMBER_WRITE_CHANGED : MEMBER_WRITE_ENDED);
+    if (error instanceof ProjectWriteRefused) throw new ToolError('tool_call_failed', PROJECT_WRITE_CHANGED);
     if (error instanceof GrantEndedError) throw new ToolError('tool_call_failed', GRANT_WRITE_ENDED);
     if (error instanceof SecretOpenError) throw new ToolError('tool_call_failed', `This call was not completed. ${UNREADABLE_SECRETS_REFUSAL}`);
     if (error instanceof SessionMaterialPendingError) throw new ToolError('tool_call_failed', error.message);
@@ -313,7 +324,7 @@ export function createProtocolServer(ctx: ProtocolContext, version: string, onFa
     // a harness that never dialled the Deployment is read, and a failed call is
     // how a run cut short by a failing tool is.
     const began = Date.now();
-    let admission: { tool: AnyTool; op: string } | null = null;
+    let admission: AdmittedCall | null = null;
     let answered: { tool: string; op?: string; result: unknown };
     try {
       const call = await callTool(ctx, name, args, (admitted) => { admission = admitted; });
@@ -322,13 +333,13 @@ export function createProtocolServer(ctx: ProtocolContext, version: string, onFa
       if (!(err instanceof ToolError)) onFailure(err);
       const failure = err instanceof ToolError ? err : new ToolError('tool_call_failed', 'the Deployment could not complete the call');
       // Set inside `callTool`, which control-flow narrowing does not follow.
-      const admitted = admission as { tool: AnyTool; op: string } | null;
+      const admitted = admission as AdmittedCall | null;
       if (failure.code === 'unknown_tool' || !(err instanceof ToolError)) {
         // A refused call is named in telemetry and writes nothing: a credential may
         // not turn calls it is not admitted to make into rows.
         emit({ kind: 'mcp_tool', tool: surfaceFor(ctx).definitionOf(name) === undefined ? 'unknown' : name, status: failure.code, ...principalFields(ctx) });
-        if (admitted !== null && ctx.projectId !== null) {
-          await recordRunToolCall(ctx, { ...admitted, durationMs: Date.now() - began, failure: { code: failure.code, message: failure.message } });
+        if (admitted?.ctx !== undefined) {
+          await recordRunToolCall(admitted.ctx, { tool: admitted.tool, op: admitted.op, durationMs: Date.now() - began, failure: { code: failure.code, message: failure.message } });
         }
         throw toolError(failure);
       }
@@ -336,8 +347,9 @@ export function createProtocolServer(ctx: ProtocolContext, version: string, onFa
     }
     const refusal = refusalOf(answered.result);
     if (refusal !== null) emit({ kind: 'mcp_tool', tool: answered.tool, ...(answered.op === undefined ? {} : { op: answered.op }), status: refusal.code, ...principalFields(ctx) });
-    if (answered.op !== undefined && ctx.projectId !== null) {
-      await recordRunToolCall(ctx, { tool: answered.tool, op: answered.op, durationMs: Date.now() - began, ...(refusal === null ? {} : { failure: refusal }) });
+    const ran = (admission as AdmittedCall | null)?.ctx;
+    if (answered.op !== undefined && ran !== undefined) {
+      await recordRunToolCall(ran, { tool: answered.tool, op: answered.op, durationMs: Date.now() - began, ...(refusal === null ? {} : { failure: refusal }) });
     }
     return reply(answered.result, refusal !== null);
   });

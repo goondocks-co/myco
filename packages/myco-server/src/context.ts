@@ -1,9 +1,7 @@
-import type { MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import type { WorkerPrincipal } from './core/worker-lease.js';
 import type { RunnerAuth } from './auth/runners.js';
 import type { OutboundFetch } from './core/adapters.js';
 import type { RuntimeClaims } from './auth/tokens.js';
-import type { HeldRun } from './db/runs/lifecycle.js';
 import type { OwnerConfig } from './auth/owner/config.js';
 import type { OwnerSession } from './auth/owner/cookie.js';
 import type { Action, AuthorizationDeclaration, AuthorizationSubject, SubjectKind } from './auth/authorization.js';
@@ -61,19 +59,7 @@ export interface RouteContext {
   runDeadline?: number;
   /** The request's own origin: where a runtime this request dispatches calls back to, so one Deployment never sends its runtime to another. */
   origin: string;
-  /** Machine contract support and the revision this member has durably cached. */
-  machineSettingsFeature?: boolean;
-  machineSettingsRevision?: string;
-  machineSettingsOrder?: number;
-  machineSettingsInvalidated?: boolean;
-  machineUpdateReport?: MachineUpdateReport;
 }
-
-/** An authenticated member request with no default Project. */
-export type UnboundMemberContext = Pick<RouteContext, 'memberId' | 'machineId' | 'tokenId' | 'body' | 'now' | 'machineSettingsFeature' | 'machineSettingsRevision' | 'machineSettingsOrder' | 'machineSettingsInvalidated' | 'machineUpdateReport'>;
-
-/** A request answered on the presented credential alone: that credential, and the body. */
-export type CredentialContext = Pick<RouteContext, 'memberId' | 'machineId' | 'tokenId' | 'expiresAt' | 'lineageRoot' | 'lineageStartedAt' | 'runtime' | 'body' | 'now' | 'clock' | 'machineSettingsFeature' | 'machineSettingsRevision' | 'machineSettingsOrder' | 'machineSettingsInvalidated' | 'machineUpdateReport'>;
 
 /**
  * Context for a Deployment-scoped route: a worker's claim, lease and end.
@@ -99,24 +85,6 @@ export interface RunnerContext {
   body: string;
   now: number;
   origin: string;
-}
-
-/** Context for a json route reached over a run's credential: the live run the credential dispatched, the run's own Project — the request's, whatever the header named — and the body the pipeline read. Nothing of a person travels here. */
-export interface RunContext {
-  projectId: string;
-  run: HeldRun;
-  tokenId: string;
-  body: string;
-  now: number;
-  clock?: () => number;
-}
-
-/** Context for a route reached over an External Agent grant: the grant's Project, the grant, and the body the pipeline read. Nothing of a member travels here; the grant records what it found under its own name, and its volume is held by the limiter keyed on the grant and by the grant's expiry. */
-export interface GrantContext {
-  projectId: string;
-  grantId: string;
-  body: string;
-  now: number;
 }
 
 /** Decoders opt in to individual non-target values. */

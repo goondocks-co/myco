@@ -11,9 +11,10 @@
  * of them serves this registry and the Cortex payload alike.
  */
 import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
-import type { ToolContext, ProtocolContext } from './context.js';
+import { projectsTool, type ToolOperation } from '../auth/operation-handler.js';
+import type { ToolContext } from './context.js';
 import { handleAgent } from './tools/agent.js';
-import { handleCortexCanopyMap, handleCortexInstructions, handleCortexProjectsActivity, handleCortexPromptPreview, storageToolOperation } from './tools/cortex.js';
+import { handleCortexCanopyMap, handleCortexInstructions, handleCortexPromptPreview, projectsActivity, storageToolOperation } from './tools/cortex.js';
 import { decisionStateTool } from './tools/decision.js';
 import { handlePlans, isPlanStatusOnly } from './tools/plans.js';
 import { handleSessions } from './tools/sessions.js';
@@ -30,7 +31,7 @@ type PolicyAction = AuthorizationDeclaration['action'];
 type WriteAction = Exclude<PolicyAction, 'read'>;
 type Policy<A extends PolicyAction> = AuthorizationDeclaration & { transport: 'mcp'; action: A };
 export type RegistryEntry =
-  | { projectless: true; handler: (input: ToolInput, ctx: ProtocolContext) => Promise<unknown>; authorization: Policy<'read'>; textFields?: never }
+  | { handler: ToolOperation; authorization: Policy<'read'>; textFields?: never }
   | { handler: ToolHandler; authorization: Policy<'read'>; textFields?: readonly string[] }
   | { handler: ToolHandler; authorization: Policy<WriteAction>; textFields: readonly string[] }
   | { notServed: string; authorization: Policy<'never'> };
@@ -56,6 +57,9 @@ const served = (handler: ToolHandler, resource: ResourceKind, action: 'read' = '
 const write = (handler: ToolHandler, resource: ResourceKind, action: WriteAction, textFields: readonly string[], subjects?: readonly SubjectKind[]): RegistryEntry =>
   ({ handler, authorization: toolPolicy({ kind: 'argumentThenHeader' }, resource, action, subjects), textFields });
 
+/** An operation bound to the declaration it is decided by, in place of a handler that takes the call's context. */
+const operated = (handler: ToolOperation): RegistryEntry => ({ handler, authorization: handler.declaration });
+
 const planSaveAction: AuthorizationDeclaration['action'] = {
   actions: ['status', 'capture'],
   resolve: (input): Action => isPlanStatusOnly(input) ? 'status' : 'capture',
@@ -72,7 +76,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       instructions: served(handleCortexInstructions, 'processed', 'read', ['member', 'grant']),
       canopy_map: served(handleCortexCanopyMap, 'processed', 'read', ['member']),
       prompt_preview: served(handleCortexPromptPreview, 'processed', 'read', ['member']),
-      projects_activity: { projectless: true, handler: handleCortexProjectsActivity, authorization: toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']) },
+      projects_activity: operated(projectsTool(toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), projectsActivity)),
       storage: { handler: storageToolOperation, textFields: [], authorization: toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']) },
       decision_models: { handler: decisionStateTool, textFields: [], authorization: toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']) },
       ...notServed('myco_cortex'),

@@ -50,11 +50,6 @@
     "reason": "Request contexts carry principal types declared by the authenticators."
   },
   {
-    "file": "packages/myco-server/src/context.ts",
-    "rule": "contracts and pure policy -> families (type)",
-    "reason": "Run context carries the held lease row."
-  },
-  {
     "file": "packages/myco-server/src/core/run-deadline.ts",
     "rule": "contracts and pure policy -> families (type)",
     "reason": "Deadline policy takes fields of the lifecycle row."

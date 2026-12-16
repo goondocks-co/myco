@@ -7,8 +7,8 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
-import { isOperationHandler, type CarriedInput, type SessionOperation } from './auth/operation-handler.js';
-import { authorizedMemberStore, registeredDecision, type Authorized } from './auth/authorization.js';
+import { isOperationHandler, type CarriedInput, type ProtocolOperation, type SessionOperation } from './auth/operation-handler.js';
+import { admittedStore, registeredDecision, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore } from './auth/write-authority-store.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
@@ -107,9 +107,9 @@ const unavailable = () => Response.json({ error: UNAVAILABLE }, { status: 503, h
 const emitSchemaMismatch = (err: SchemaMismatchError): void =>
   emit({ kind: 'schema_mismatch', expected: err.expected, found: err.found, ...(err instanceof WriteFencedError ? { fence: err.reason } : {}) });
 type MemberRoute = Extract<Route, { auth: 'member' }>;
-/** A json member route that serves the run principal. */
-type RunRoute = Extract<MemberRoute, { bodyMode: 'json' }> & { run: NonNullable<Extract<MemberRoute, { bodyMode: 'json' }>['run']> };
-const servesRun = (route: MemberRoute): route is RunRoute => route.bodyMode === 'json' && route.run !== undefined;
+/** A route that speaks a protocol to whichever principal its declaration admits: a member, a run or an External Agent grant. */
+type ProtocolRoute = Extract<MemberRoute, { protocol: ProtocolOperation }>;
+const speaksProtocol = (route: Route): route is ProtocolRoute => 'protocol' in route;
 /** A route scoped to the whole Deployment rather than to one Project. */
 type DeploymentRoute = Extract<MemberRoute, { scope: 'deployment' }>;
 const deploymentScoped = (route: MemberRoute): route is DeploymentRoute => 'scope' in route && route.scope === 'deployment';
@@ -124,9 +124,6 @@ const admitsRunner = (route: Route): route is RunnerRoute | DeploymentRoute =>
 const runnerUnavailable = (): Response => refusalResponse('persisted', UNAVAILABLE, UNAVAILABLE, 'retryable');
 /** What a runner credential is told when it no longer carries authority for the route it asked. */
 const RUNNER_SCOPE_REFUSAL = 'this runner credential carries no authority for that request';
-/** A member route that also admits an External Agent grant. */
-type GrantRoute = Extract<MemberRoute, { bodyMode: 'json' }> & { grant: NonNullable<Extract<MemberRoute, { bodyMode: 'json' }>['grant']> };
-const admitsGrant = (route: Route): route is GrantRoute => route.auth === 'member' && route.bodyMode === 'json' && route.grant !== undefined;
 /** How a credential past its expiry is treated on the matched route: admitted only where the route table declares `admitsLapsed`, refused everywhere else, an unmatched path included. */
 const expiryAdmissionOf = (route: Route | undefined): ExpiryAdmission =>
   route?.auth === 'member' && credentialScoped(route) && route.admitsLapsed === true ? 'lapsed' : 'live';
@@ -303,8 +300,8 @@ function credential(request: Request): Presented | null {
 function acceptsCredential(route: Route, kind: Presented['kind']): boolean {
   switch (kind) {
     case 'runner': return admitsRunner(route);
-    case 'grant': return admitsGrant(route);
-    case 'run': return route.auth === 'member' && (servesRun(route) || route.legacyRunRoute === true);
+    case 'grant': return speaksProtocol(route);
+    case 'run': return route.auth === 'member' && (speaksProtocol(route) || route.legacyRunRoute === true);
     case 'member': return route.auth === 'member' && !deploymentScoped(route) && route.legacyRunRoute !== true;
   }
 }
@@ -471,7 +468,7 @@ export function createServer(deps: ServerDeps) {
         try {
           let response: Response;
           if (typeof matched.route.handler === 'function') {
-            const guarded = { ...env, db: authorizedMemberStore(authorization, deps.now, refused) };
+            const guarded = { ...env, db: admittedStore(authorization, deps.now, refused) };
             response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
           } else {
             const operation = matched.route.handler;
@@ -588,7 +585,7 @@ export function createServer(deps: ServerDeps) {
     } catch (err) {
       if (!(err instanceof SchemaMismatchError)) throw err;
       emitSchemaMismatch(err);
-      return matched && admitsGrant(matched.route) ? unavailableFor(matched.route) : unavailable();
+      return matched && speaksProtocol(matched.route) ? unavailableFor(matched.route) : unavailable();
     }
     if (!auth) {
       emit({ kind: 'auth_failed', credential: 'grant', matched: matched !== null, source: (await sha256Hex(source)).slice(0, 16) });
@@ -598,31 +595,28 @@ export function createServer(deps: ServerDeps) {
       return await admittedGrant(request, env, auth, matched, url, now);
     } catch (err) {
       emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)), grantId: auth.grantId });
-      return matched && admitsGrant(matched.route) ? unavailableFor(matched.route) : unavailable();
+      return matched && speaksProtocol(matched.route) ? unavailableFor(matched.route) : unavailable();
     }
   }
 
   /** Order: grant limit → route (a served path asked with the wrong method is told so; anything else a grant cannot reach answers 401) → body → use recorded → handler. The Project is the row's; the request names none. */
   async function admittedGrant(request: Request, env: ServerEnv, auth: GrantAuth, matched: ReturnType<typeof matchRoute>, url: URL, now: number): Promise<Response> {
     if (!(await env.tokenLimit.limit({ key: auth.grantId })).success) return limited();
-    if (!matched) return wrongMethod(request.method, url.pathname, admitsGrant) ?? unauthorized();
+    if (!matched) return wrongMethod(request.method, url.pathname, speaksProtocol) ?? unauthorized();
     const { route } = matched;
-    if (!admitsGrant(route)) return unauthorized();
+    if (!speaksProtocol(route)) return unauthorized();
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
       if (!body.ok) return refuseGrant(auth, route, body.reason, 'body_cap');
       const decision = await authorizeHttp(env, route.authorization, { kind: 'grant', projectId: auth.projectId, grantId: auth.grantId }, {}, now);
       if (decision.kind === 'refused') return unauthorized();
       await touchGrant(env.db, auth.grantId, now);
-      return await route.grant(env, { projectId: auth.projectId, grantId: auth.grantId, body: body.text, now });
+      return await spoken(route, decision, env, body.text, now);
     } catch (err) {
       emit({ kind: 'mcp_error', grantId: auth.grantId, error_class: classify(err, errorClassifierOf(env)) });
       return unavailableFor(route);
     }
   }
-
-  /** A member request's store: each write commits only while the credential and member behind it still hold. A refusal raises `TokenRevokedError`, which answers retryable, and the retry meets the revocation at authentication. */
-  const credentialWrites = (env: ServerEnv, auth: MemberAuth): ServerEnv => ({ ...env, db: credentialWriteStore(env.db, { tokenId: auth.tokenId, memberId: auth.memberId, clock: deps.now }) });
 
   /** Capture answers carry settings without making their committed delivery depend on the exchange. */
   async function memberMachineSettings(request: Request, env: ServerEnv, auth: MemberAuth, response: Response, route: MemberRoute): Promise<Response> {
@@ -631,7 +625,7 @@ export function createServer(deps: ServerDeps) {
       const support = machineContractHeaders(request);
       const held = auth.machineSettings;
       if (support.machineSettingsFeature !== true || held === undefined) return response;
-      const machine = await machineExchange(credentialWrites(env, auth).db, { memberId: auth.memberId, machineId: auth.machineId! }, support, deps.now).changes(held);
+      const machine = await machineExchange(credentialWriteStore(env.db, { tokenId: auth.tokenId, memberId: auth.memberId, clock: deps.now }), { memberId: auth.memberId, machineId: auth.machineId! }, support, deps.now).changes(held);
       const headers = new Headers(response.headers);
       if (support.machineUpdateReport !== undefined) headers.set(MACHINE_UPDATE_HEADER, String(support.machineUpdateReport.order));
       if (machine === null) return new Response(response.body, { status: response.status, headers });
@@ -679,7 +673,7 @@ export function createServer(deps: ServerDeps) {
     }
     // A run credential reaches only a declared run surface and cannot refresh.
     if (auth.memberId === HARNESS_MEMBER_ID) {
-      if (servesRun(route)) return asRun(request, env, auth, route, now);
+      if (speaksProtocol(route)) return asRun(request, env, auth, route, now);
       return refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope');
     }
     if (deploymentScoped(route)) return refuse(auth, shapeOf(route), RETIRED_MEMBER_WORKER, 'not_admin');
@@ -697,14 +691,14 @@ export function createServer(deps: ServerDeps) {
 
     const principal: Principal = { kind: 'member', memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId };
     const header = request.headers.get(PROJECT_HEADER);
-    if (header === null && route.bodyMode === 'json' && route.unbound !== undefined) {
+    if (header === null && speaksProtocol(route)) {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
       if (!body.ok) return refuse(auth, shapeOf(route), body.reason, 'body_cap');
       const decision = await authorizeHttp(env, route.authorization, principal, {}, now);
       if (decision.kind === 'refused') return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
-      return route.unbound(env, { memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId, body: body.text, now });
+      return spoken(route, decision, env, body.text, now);
     }
-    const projectId = route.bodyMode === 'json' && route.unbound && header && normalizeRemote(header) ? header : requestedProject(request);
+    const projectId = speaksProtocol(route) && header && normalizeRemote(header) ? header : requestedProject(request);
     if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'no_project');
 
     const admit = async (body?: string): Promise<Response | Authorized> => {
@@ -757,21 +751,21 @@ export function createServer(deps: ServerDeps) {
       }
       const admission = await admit(body.text);
       if (admission instanceof Response) return admission;
-      if (typeof route.handler !== 'function') {
-        const answered = await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now,
-          { timings: contextTimings, delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
-        return await memberMachineSettings(request, env, auth, answered, route);
-      }
-      // The tool surface guards at `toolContext` and `grantToolContext`.
-      const answered = await route.handler(admitsGrant(route) ? env : credentialWrites(env, auth), {
-        projectId, memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId,
-        expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime,
-        ...machineContractHeaders(request), body: body.text, now, clock: deps.now, origin: url.origin,
-      });
+      if (speaksProtocol(route)) return await spoken(route, admission, env, body.text, now, projectId);
+      const answered = await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now,
+        { timings: contextTimings, delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
       return await memberMachineSettings(request, env, auth, answered, route);
     } catch (err) {
       return failed(env, auth, route, err);
     }
+  }
+
+  /** Answers a protocol body for whichever principal the decision admitted. `projectId` is the default a member's request named, which a call may name past. */
+  function spoken(route: ProtocolRoute, decision: Authorized, env: ServerEnv, text: string, now: number, projectId?: string): Promise<Response> {
+    let body: { json: unknown } | null;
+    try { body = { json: JSON.parse(text) }; } catch { body = null; }
+    const { db: _store, ...bindings } = env;
+    return route.protocol.invoke(decision, { env: bindings, projectId, body, now }, deps.now);
   }
 
   /** Runs a registered operation over the credential a member presented. It receives the decision and the body, and no Project the request named. */
@@ -803,15 +797,7 @@ export function createServer(deps: ServerDeps) {
         if (code === 'owner_pending' || code === 'not_owner') return Response.json({ persisted: false, code, reason: code });
         return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
       }
-      let answered: Response;
-      if (typeof route.credential === 'function') {
-        answered = await route.credential(credentialWrites(env, auth), {
-          memberId: auth.memberId, machineId, tokenId: auth.tokenId, expiresAt: auth.expiresAt,
-          lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, ...machineContractHeaders(request), body: body.text, now, clock: deps.now,
-        });
-      } else {
-        answered = await operated(route.credential, route, authorization, request, env, auth, decoded, now);
-      }
+      const answered = await operated(route.credential, route, authorization, request, env, auth, decoded, now);
       return await memberMachineSettings(request, env, auth, answered, route);
     } catch (err) {
       return failed(env, auth, route, err);
@@ -909,7 +895,7 @@ export function createServer(deps: ServerDeps) {
    * existence here: the run row's key already guarantees it exists, and a run
    * never spends a Project seat. The body is read as on every json route.
    */
-  async function asRun(request: Request, env: ServerEnv, auth: MemberAuth, route: RunRoute, now: number): Promise<Response> {
+  async function asRun(request: Request, env: ServerEnv, auth: MemberAuth, route: ProtocolRoute, now: number): Promise<Response> {
     const projectId = requestedProject(request);
     if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'no_project');
     const decision = await authorizeHttp(env, route.authorization, { kind: 'run', tokenId: auth.tokenId }, { projectId }, now);
@@ -920,7 +906,7 @@ export function createServer(deps: ServerDeps) {
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
       if (!body.ok) return refuse(auth, shapeOf(route), held.task === CARD_TASK ? `${body.reason}. ${CARD_WRITE_BOUND}` : body.reason, 'body_cap');
-      return await route.run(env, { projectId: held.projectId, run: held, tokenId: auth.tokenId, body: body.text, now, clock: deps.now });
+      return await spoken(route, decision, env, body.text, now);
     } catch (err) {
       return failed(env, auth, route, err);
     }

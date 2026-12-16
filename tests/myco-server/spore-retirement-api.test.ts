@@ -4,6 +4,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
  * recorded as the signed-in member's, refused for a member without the admin role.
  */
 import { describe, expect, it } from 'bun:test';
+import { asCaller } from './helpers/capture.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { ownerGet, asOwnerPost, MEMBER_SUB, OWNER_ENV, ownerCookie, PRINCIPAL, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
@@ -176,7 +177,7 @@ describe('erasing a spore', () => {
     h.sqlite.run(`UPDATE spores SET content='the ${WORD} cobalt', agent_line='Say ${WORD}.', context='${WORD} context', tags='["${WORD}"]', file_path='${WORD}.md', properties='{"w":"${WORD}"}', content_hash='${WORD}' WHERE id='sp1'`);
     const tool = async (args: Record<string, unknown>, memberId = PRINCIPAL.id, machineId = 'machine_1') => {
       const { tokenId } = await issueMemberToken(h.db, { memberId, machineId }, Date.now());
-      return (await callTool({ env: h.serverEnv, projectId: 'proj_1', now: NOW, principal: { kind: 'member', memberId, machineId, tokenId } }, 'myco_spores', { project: 'proj_1', ...args })).result as Record<string, any>;
+      return (await callTool(asCaller(h.serverEnv, { kind: 'member', memberId, machineId, tokenId }, { projectId: 'proj_1', now: NOW }), 'myco_spores', { project: 'proj_1', ...args })).result as Record<string, any>;
     };
     const backup = async () => (await backupArtifact(h.db, h.bucket, (await createBackup(h.db, h.bucket, { producer: 'test', now: NOW })).id))!.text;
     return { ...h, at, tool, backup };
