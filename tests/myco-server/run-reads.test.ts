@@ -22,8 +22,7 @@ import { tombstoneSession } from './helpers/session-deletion.js';
 import { createBackup } from '@myco-server-worker/core/backup.js';
 import { restoreStoredBackup } from './helpers/stored-restore.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { noteRunReads, type ToolContext } from '@myco-server-worker/mcp/context.js';
-import { readWindowFor } from '@myco-server-worker/core/read-window.js';
+import { changingAtStatement } from './helpers/store-faults.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 
@@ -102,22 +101,18 @@ describe('recording what a run read', () => {
     expect(reads()).toEqual([]);
   });
 
-  it('notes a read under a run\'s credential alone: a member\'s and a grant\'s reads schedule nothing', async () => {
+  for (const { change, sql, recorded } of [
+    { change: 'its run ended', sql: "UPDATE agent_runs SET status = 'completed'", recorded: 0 },
+    { change: 'another attempt took the run over', sql: 'UPDATE agent_runs SET resumed_at = started_at + 1', recorded: 0 },
+    { change: 'the Project turned off the run\'s work', sql: 'UPDATE projects SET archived_at = 1', recorded: 1 },
+  ]) it(`records ${recorded} reads for an answer already sent when ${change} before the record was written`, async () => {
     const e = await setup();
+    e.prompt('p1', 'sess_1');
     const harness = await e.dispatch('run_t', TITLING);
-    const at = { env: e.serverEnv, projectId: 'proj_1', now: NOW };
-    const principals: Array<ToolContext['principal']> = [
-      { kind: 'member', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: e.member.tokenId },
-      { kind: 'grant', grantId: 'eg_1' },
-    ];
-    for (const principal of principals) noteRunReads({ ...at, principal }, ['sess_1']);
-    expect(e.deferred.pending).toHaveLength(0);
-    const run = { kind: 'run', runId: 'run_t', task: TITLING, agentId: 'myco-agent', sessionId: 'sess_1', runContext: null, model: null, tokenId: harness.tokenId, allow: new Map(), window: readWindowFor(TITLING) } as const;
-    noteRunReads({ ...at, principal: run }, ['sess_1']);
-    noteRunReads({ ...at, principal: run }, []);
-    expect(e.deferred.pending).toHaveLength(1);
-    await e.deferred.settle();
-    expect(e.reads()).toEqual([expect.objectContaining({ runId: 'run_t', sessionId: 'sess_1', tokenId: harness.tokenId })]);
+    const late = changingAtStatement(e.db, 'runs.recordReads', () => e.sqlite.run(sql));
+    expect((await e.call(harness.token, 'myco_run_sessions', { op: 'material' }, { ...e.env, MYCO_DB: late.store })).result.session_id).toBe('sess_1');
+    expect(late.landed()).toBe(true);
+    expect(e.reads()).toHaveLength(recorded);
   });
 
   it('answers the read when its record fails, and names the failure in telemetry', async () => {

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { applyRunUpdate } from '@myco-server-worker/db/runs/change.js';
+import { insertReport } from '@myco-server-worker/db/runs/evidence.js';
+import { runWriteStore, RunWriteExpired } from '@myco-server-worker/core/run-write-store.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
@@ -44,6 +46,21 @@ describe('worker lease and dispatched runtime authority', () => {
         if (refusal === 'deadline') f.caller.deadline = f.now;
         expect(await f.update()).toBe(0);
         expect(f.sqlite.query("SELECT tokens_used FROM agent_runs WHERE id='dual-authority'").get()).toEqual({ tokens_used: null });
+      } finally { f.sqlite.close(); }
+    });
+  }
+
+  for (const change of ['none', 'another attempt', 'runner removed'] as const) {
+    it(`${change === 'none' ? 'commits' : 'refuses'} a leased run's own write under the attempt it was admitted to: ${change}`, async () => {
+      const f = await fixture();
+      try {
+        const own = runWriteStore(f.db, 'proj_1', 'dual-authority', { ...f.caller, attempt: f.now });
+        if (change === 'another attempt') f.sqlite.run('UPDATE agent_runs SET resumed_at = ?', [f.now + 1]);
+        if (change === 'runner removed') f.sqlite.run("UPDATE runners SET state = 'removed', removed_at = ?, credential_epoch = credential_epoch + 1", [f.now]);
+        const landed = await insertReport(own, { projectId: 'proj_1' }, { runId: 'dual-authority', agentId: 'myco-agent', action: 'seed', summary: 'done', details: null, audit: null, createdAt: f.now })
+          .catch(error => error instanceof RunWriteExpired ? 'refused' : Promise.reject(error));
+        expect(landed).toBe(change === 'none' ? true : 'refused');
+        expect(f.sqlite.query('SELECT COUNT(*) AS n FROM agent_reports').get()).toEqual({ n: change === 'none' ? 1 : 0 });
       } finally { f.sqlite.close(); }
     });
   }

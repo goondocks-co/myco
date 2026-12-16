@@ -1,5 +1,5 @@
-import { admittedStore, type Authorized, type AuthorizationDeclaration } from './authorization.js';
-import type { ProtocolContext, ToolContext } from '../mcp/context.js';
+import type { AuthorizationDeclaration } from './authorization.js';
+import type { ProtocolContext } from '../mcp/context.js';
 import { ToolError, unknownTool, type ToolInput } from '../mcp/validate.js';
 import { PROJECT_PIVOT, type AnyTool } from '../core/tool-catalogue.js';
 
@@ -30,9 +30,4 @@ export async function authorizeTool(ctx: ProtocolContext, declaration: Authoriza
     case 'project_archived': case 'runner_removed':
       throw unknownTool(name);
   }
-}
-
-/** What one admitted call runs with. Its writes commit only while what was decided for this call still holds, by the clock at each commit. */
-export function admittedCall({ env, principal, now, clock }: ProtocolContext, decision: Authorized, projectId: string): ToolContext {
-  return { env: { ...env, db: admittedStore(decision, clock) }, projectId, principal, now };
 }

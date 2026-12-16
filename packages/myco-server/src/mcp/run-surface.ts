@@ -35,56 +35,61 @@ import {
 import { narrowDefinitions } from './external.js';
 import { TOOL_DEFINITIONS, type ToolDefinition } from './definitions.js';
 import { RUN_DEFINITIONS, RUN_PROJECT_DESCRIPTION } from './run-definitions.js';
-import { toolPolicy, type RegistryEntry, type ToolHandler } from './registry.js';
+import { operated, toolPolicy, type RegistryEntry } from './registry.js';
+import { runTool } from '../auth/operation-handler.js';
+import type { RunPortName } from '../core/run-tools.js';
 import { REPORT_TEXT_FIELDS } from '../core/run-postconditions.js';
-import { handleRun } from './tools/run.js';
-import { handleRunMap } from './tools/run-map.js';
-import { handleRunSessions } from './tools/run-sessions.js';
-import { handleRunSpores } from './tools/run-spores.js';
+import { handleRunReport, handleRunStateGet, handleRunStateSet } from './tools/run.js';
+import { handleRunMapGet, handleRunMapWrite } from './tools/run-map.js';
+import { handleRunSessionList, handleRunSessionMaterial, handleRunSessionTitle } from './tools/run-sessions.js';
+import { handleRunSporeGet, handleRunSporeList } from './tools/run-spores.js';
 import { handleRunCuration } from './tools/run-curation.js';
-import { handleRunCards } from './tools/run-cards.js';
-import { handleRunLearning } from './tools/run-learning.js';
+import { handleRunCardMaterial, handleRunCardSource, handleRunCardWrite } from './tools/run-cards.js';
+import { handleRunLearningComplete, handleRunLearningMaterial, handleRunLearningSource } from './tools/run-learning.js';
 import { handleRunPlans } from './tools/run-plans.js';
 
-const runOperation = (handler: ToolHandler, ...op: ['read', (readonly string[])?] | ['execute', readonly string[]]): RegistryEntry =>
-  op[0] === 'read'
-    ? { handler, authorization: toolPolicy({ kind: 'heldRun' }, 'run', op[0], ['run']), textFields: op[1] }
-    : { handler, authorization: toolPolicy({ kind: 'heldRun' }, 'run', op[0], ['run']), textFields: op[1] };
+/** An operation of the run's own, the port its handler is given, and the fields masked before that handler reads them. */
+const runOperation = <const N extends RunPortName>(handler: Parameters<typeof runTool<N>>[3], port: N, action: 'read' | 'execute', textFields: readonly string[] = []): RegistryEntry =>
+  operated(runTool(port, toolPolicy({ kind: 'heldRun' }, 'run', action, ['run']), textFields, handler));
 
 export const RUN_TOOL_REGISTRY: Record<string, { defaultOp: string; ops: Record<string, RegistryEntry> }> = {
   myco_run: {
     defaultOp: 'report',
     ops: {
-      report: runOperation(handleRun, 'execute', REPORT_TEXT_FIELDS),
-      state_get: runOperation(handleRun, 'read', ['key']),
-      state_set: runOperation(handleRun, 'execute', ['key', 'value']),
+      report: runOperation(handleRunReport, 'report', 'execute', REPORT_TEXT_FIELDS),
+      state_get: runOperation(handleRunStateGet, 'readState', 'read', ['key']),
+      state_set: runOperation(handleRunStateSet, 'writeState', 'execute', ['key', 'value']),
     },
   },
-  myco_run_spores: { defaultOp: 'list', ops: { list: runOperation(handleRunSpores, 'read'), get: runOperation(handleRunSpores, 'read') } },
+  myco_run_spores: { defaultOp: 'list', ops: { list: runOperation(handleRunSporeList, 'listSpores', 'read'), get: runOperation(handleRunSporeGet, 'readSpore', 'read') } },
   myco_run_sessions: {
     defaultOp: 'list',
     ops: {
-      list: runOperation(handleRunSessions, 'read'),
-      material: runOperation(handleRunSessions, 'read'),
-      title: runOperation(handleRunSessions, 'execute', ['title', 'summary']),
+      list: runOperation(handleRunSessionList, 'listSessions', 'read'),
+      material: runOperation(handleRunSessionMaterial, 'titleMaterial', 'read'),
+      title: runOperation(handleRunSessionTitle, 'writeTitle', 'execute', ['title', 'summary']),
     },
   },
-  myco_run_map: { defaultOp: 'get', ops: { get: runOperation(handleRunMap, 'read'), write: runOperation(handleRunMap, 'execute', ['artifact']) } },
+  myco_run_map: { defaultOp: 'get', ops: { get: runOperation(handleRunMapGet, 'readMap', 'read'), write: runOperation(handleRunMapWrite, 'writeMap', 'execute', ['artifact']) } },
   myco_run_curation: {
     defaultOp: 'answer',
-    ops: { answer: runOperation(handleRunCuration, 'execute', ['notes', 'retire', 'reason']) },
+    ops: { answer: runOperation(handleRunCuration, 'answerCuration', 'execute', ['notes', 'retire', 'reason']) },
   },
-  myco_run_plans: { defaultOp: 'resolve', ops: { resolve: runOperation(handleRunPlans, 'execute', ['note', 'evidence']) } },
+  myco_run_plans: { defaultOp: 'resolve', ops: { resolve: runOperation(handleRunPlans, 'resolvePlan', 'execute', ['note', 'evidence']) } },
   myco_run_cards: {
     defaultOp: 'material',
-    ops: { material: runOperation(handleRunCards, 'read'), get: runOperation(handleRunCards, 'read'), write: runOperation(handleRunCards, 'execute', ['cards']) },
+    ops: {
+      material: runOperation(handleRunCardMaterial, 'cardMaterial', 'read'),
+      get: runOperation(handleRunCardSource, 'readCardSource', 'read'),
+      write: runOperation(handleRunCardWrite, 'writeCards', 'execute', ['cards']),
+    },
   },
   myco_run_learning: {
     defaultOp: 'material',
     ops: {
-      material: runOperation(handleRunLearning, 'read'),
-      get: runOperation(handleRunLearning, 'read'),
-      complete: runOperation(handleRunLearning, 'execute', ['handoff']),
+      material: runOperation(handleRunLearningMaterial, 'learningMaterial', 'read'),
+      get: runOperation(handleRunLearningSource, 'readLearningSource', 'read'),
+      complete: runOperation(handleRunLearningComplete, 'completeLearning', 'execute', ['handoff']),
     },
   },
 };

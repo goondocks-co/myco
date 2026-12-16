@@ -1,5 +1,3 @@
-import { sessionQuietBefore } from '../../core/session-quiet.js';
-import { documentCounters } from '../../read/document-catalog.js';
 import { runRefusal, REPORT_NEXT } from '../../core/run-tool-contract.js';
 /**
  * `myco_run_sessions`: settled sessions as material, and this run's own session.
@@ -17,83 +15,56 @@ import { runRefusal, REPORT_NEXT } from '../../core/run-tool-contract.js';
  * read from the session's document once its publisher has caught up, and is
  * recorded as the run's read of its session.
  */
-import {
-  sessions_listSessionSummaries as listSessionSummaries,
-  sessions_getSession as getSession,
-  sessions_sessionCounts as sessionCounts,
-} from '../../read/catalog/sessions.js';
-import { heldTitleMaterial, rememberTitleMaterial } from '../../db/runs/title-material.js';
-import { storeSessionTitle } from '../../db/session-titles.js';
+import type { RunPort } from '../../core/run-tools.js';
 import { cleanSummary, cleanTitle, normalizeTitle } from '../../core/titling.js';
-import { SUMMARY_MAX_CHARS, TITLE_MAX_CHARS, titlingParamsOf } from '../../core/titling-params.js';
-import { singleTurnMaterial } from '../../content/single-turn-material.js';
+import { SUMMARY_MAX_CHARS, TITLE_MAX_CHARS } from '../../core/titling-params.js';
 import { preview } from '../../core/run-material.js';
 import { TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
-import { assertSessionMaterialReady } from '../../db/sessions/material.js';
-import { noteRunReads, runOf, type ToolContext } from '../context.js';
 import type { ToolInput } from '../validate.js';
 
 const int = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) ? v : undefined);
 
-export async function handleRunSessions(input: ToolInput, ctx: ToolContext): Promise<unknown> {
-  const run = runOf(ctx, 'myco_run_sessions');
-  const scope = { projectId: ctx.projectId };
-  const { db } = ctx.env;
-  const { window } = run;
+export async function handleRunSessionList(input: ToolInput, { window, list }: RunPort<'listSessions'>): Promise<unknown> {
+  const page = await list(Math.min(Math.max(int(input.limit) ?? window.sessionPage, 1), window.sessionPage));
+  return {
+    sessions: page.rows.map((row) => ({
+      id: row.sessionId, prompt_count: row.promptCount, turnCount: row.turnCount,
+      label: preview(row.label, window.sessionLabelChars),
+      started_at: row.startedAt,
+      ended_at: row.endedAt,
+      title: preview(row.title, window.sessionTitleChars),
+      summary: preview(row.summary, window.sessionSummaryChars),
+    })),
+  };
+}
 
-  if (input.op === 'list') {
-    const limit = Math.min(Math.max(int(input.limit) ?? window.sessionPage, 1), window.sessionPage);
-    const page = await listSessionSummaries(db, scope, { limit, state: 'ended', fidelity: 'full' }, ctx.now);
-    return {
-      sessions: page.rows.map((row) => ({
-        id: row.sessionId, prompt_count: row.promptCount, turnCount: row.turnCount,
-        label: preview(row.label, window.sessionLabelChars),
-        started_at: row.startedAt,
-        ended_at: row.endedAt,
-        title: preview(row.title, window.sessionTitleChars),
-        summary: preview(row.summary, window.sessionSummaryChars),
-      })),
-    };
-  }
+const sessionRefusal = (id: string | null, read: boolean) =>
+  runRefusal({ what: 'session title', read, actual: id === null ? 'this run names no session' : `assigned session ${id} not found`, next: REPORT_NEXT });
 
-  const sessionId = run.sessionId;
-  if (sessionId === null)
-    return runRefusal({ what: 'session title', read: input.op === 'material', actual: 'this run names no session', next: REPORT_NEXT });
-  const params = titlingParamsOf(run.runContext);
-  if (params === null)
-    return runRefusal({ what: 'session title', read: input.op === 'material', actual: 'this run names no session', next: REPORT_NEXT });
-  const session = await getSession(db, scope, sessionId, ctx.now, await sessionQuietBefore(ctx.env, ctx.now));
-  if (session === null)
-    return runRefusal({
-      what: 'session title',
-      read: input.op === 'material',
-      actual: `assigned session ${sessionId} not found`,
-      next: REPORT_NEXT,
-    });
+export async function handleRunSessionMaterial(_input: ToolInput, { window, session: own }: RunPort<'titleMaterial'>): Promise<unknown> {
+  if (own === null) return sessionRefusal(null, true);
+  const session = await own.find();
+  if (session === null) return sessionRefusal(own.id, true);
+  const material = await own.serve();
+  return {
+    session_id: own.id,
+    status: session.endedAt === null ? 'active' : 'completed',
+    agent: session.agent,
+    branch: session.branch,
+    prompt_count: material.prompts,
+    turnCount: material.turns,
+    ...(session.title === null ? {} : { current_title: preview(session.title, window.sessionTitleChars) }),
+    ...(session.summary === null ? {} : { current_summary: preview(session.summary, window.sessionSummaryChars) }),
+    through_turn_revision: material.snapshot.throughTurnRevision,
+    through_turn_key: material.snapshot.throughTurnKey,
+    through_turn_count: material.snapshot.turnCount,
+    material: material.text,
+  };
+}
 
-  if (input.op === 'material') {
-    const counts = await sessionCounts(db, scope, sessionId);
-    await assertSessionMaterialReady(db, ctx.projectId, sessionId);
-    const material = await singleTurnMaterial(ctx.env, ctx.projectId, sessionId);
-    await rememberTitleMaterial(db, ctx.projectId, run.runId, run.tokenId, material.snapshot);
-    noteRunReads(ctx, [sessionId]);
-    const answer = {
-      session_id: sessionId,
-      status: session.endedAt === null ? 'active' : 'completed',
-      agent: session.agent,
-      branch: session.branch,
-      prompt_count: counts.prompts,
-      turnCount: (await documentCounters(db, scope, sessionId))?.turns ?? 0,
-      ...(session.title === null ? {} : { current_title: preview(session.title, window.sessionTitleChars) }),
-      ...(session.summary === null ? {} : { current_summary: preview(session.summary, window.sessionSummaryChars) }),
-      through_turn_revision: material.snapshot.throughTurnRevision,
-      through_turn_key: material.snapshot.throughTurnKey,
-      through_turn_count: material.snapshot.turnCount,
-      material: material.text,
-    };
-    return answer;
-  }
-
+export async function handleRunSessionTitle(input: ToolInput, { session: own }: RunPort<'writeTitle'>): Promise<unknown> {
+  if (own === null) return sessionRefusal(null, false);
+  if ((await own.find()) === null) return sessionRefusal(own.id, false);
   const title = typeof input.title === 'string' ? cleanTitle(input.title) : null;
   const summary = typeof input.summary === 'string' ? cleanSummary(input.summary) : null;
   if (title === null || summary === null) {
@@ -104,14 +75,7 @@ export async function handleRunSessions(input: ToolInput, ctx: ToolContext): Pro
       repair: 'Supply both title and summary within these limits.',
     });
   }
-  await assertSessionMaterialReady(db, ctx.projectId, sessionId);
-  const snapshot = await heldTitleMaterial(db, ctx.projectId, run.runId, run.tokenId);
+  const snapshot = await own.served();
   if (snapshot === null) return runRefusal({ what: 'session title and summary', actual: 'the run has not read session material', next: { tool: TITLE_WRITE_TOOL, op: 'material' } });
-  const attribution = { runId: run.runId, toolName: TITLE_WRITE_TOOL, op: 'title', recordedAt: ctx.now, detail: { session_id: sessionId } };
-  const written = await storeSessionTitle(db, { projectId: ctx.projectId, sessionId, title, summary,
-    mode: params.mode === 'claim' ? 'first' : 'overwrite', by: params.by ?? null, snapshot, attribution });
-  if (!written) await assertSessionMaterialReady(db, ctx.projectId, sessionId);
-  if (written) {
-  }
-  return { session_id: sessionId, written };
+  return { session_id: own.id, written: await own.store(title, summary, snapshot) };
 }

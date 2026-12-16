@@ -12,7 +12,6 @@
  */
 import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
 import { administratorTool, projectChange, projectsTool, projectTool, type ToolOperation } from '../auth/operation-handler.js';
-import type { ToolContext } from './context.js';
 import type { ToolChangeName } from '../core/tool-changes.js';
 import { handleAgent } from './tools/agent.js';
 import { handleCortexCanopyMap, handleCortexInstructions, handleCortexPromptPreview, projectsActivity, storageToolOperation } from './tools/cortex.js';
@@ -27,14 +26,11 @@ import { handleOutcomeReport, handleOutcomes } from './tools/outcomes.js';
 import type { ToolInput } from './validate.js';
 import type { AuthorizationDeclaration, Action, ResourceKind, SubjectKind } from '../auth/authorization.js';
 
-export type ToolHandler = (input: ToolInput, ctx: ToolContext) => Promise<unknown>;
 type PolicyAction = AuthorizationDeclaration['action'];
 type WriteAction = Exclude<PolicyAction, 'read'>;
 type Policy<A extends PolicyAction> = AuthorizationDeclaration & { transport: 'mcp'; action: A };
 export type RegistryEntry =
   | { handler: ToolOperation; authorization: Policy<PolicyAction>; textFields?: readonly string[] }
-  | { handler: ToolHandler; authorization: Policy<'read'>; textFields?: readonly string[] }
-  | { handler: ToolHandler; authorization: Policy<WriteAction>; textFields: readonly string[] }
   | { notServed: string; authorization: Policy<'never'> };
 
 interface ToolEntry {
@@ -52,8 +48,8 @@ export function toolPolicy<const S extends ToolSource, R extends ResourceKind, c
   return { source, subjects: (subjects ?? ['member', 'grant', 'run']) as K, transport: 'mcp', resource, resolver: source.kind === 'heldRun' ? 'run' : source.kind === 'none' ? 'protocol' : source.kind === 'argumentThenHeader' ? 'project' : 'deployment', action } as const;
 }
 
-/** An operation bound to the declaration it is decided by, in place of a handler that takes the call's context. */
-const operated = (handler: ToolOperation): RegistryEntry => ({ handler, authorization: handler.declaration, textFields: handler.textFields });
+/** An operation with the declaration it is decided by. */
+export const operated = (handler: ToolOperation): RegistryEntry => ({ handler, authorization: handler.declaration, textFields: handler.textFields });
 
 /** A read of the one Project its call is decided for. */
 const reads = (read: Parameters<typeof projectTool>[1], subjects?: readonly SubjectKind[], resource: ResourceKind = 'processed'): RegistryEntry =>

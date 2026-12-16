@@ -13,9 +13,6 @@ import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { applyRunUpdate } from '@myco-server-worker/db/runs/change.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { writeSpore } from '@myco-server-worker/core/spore-admission.js';
-import { handleRun } from '@myco-server-worker/mcp/tools/run.js';
-import { runAllowlist } from '@myco-server-worker/mcp/run-surface.js';
-import { readWindowFor } from '@myco-server-worker/core/read-window.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
 import { OWNER_ENV, asOwnerPost, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
@@ -161,15 +158,6 @@ test('run owner rejects invalid status and backwards transitions', async () => {
 
 test('card admission refuses null and array card fields', () => {
   for (const card of [null, []]) expect(parseCardWrites([{ turns: ['turn'], signal: 'high', card }], new Set(['turn']))).toBe('cards[0]: card is missing or malformed; expected an object with all card fields');
-});
-
-test('run state cannot reset server read budgets', async () => {
-  const f = await rig();
-  try {
-    const ctx = { env: f.serverEnv, projectId: 'proj_1', now: f.now, principal: { kind: 'run' as const, runId: 'run', agentId: 'user', task: 'vault-seed', sessionId: null, runContext: null, model: null, tokenId: f.token.tokenId, allow: runAllowlist([], { dryRun: false }), window: readWindowFor('vault-seed') } };
-    expect(await handleRun({ op: 'state_set', key: 'spore_reads:run', value: '0' }, ctx)).toMatchObject({ ok: false });
-    expect(await handleRun({ op: 'state_set', key: 'work-notes', value: 'safe' }, ctx)).toMatchObject({ applied: true });
-  } finally { f.sqlite.close(); }
 });
 
 test('external reads and filters withhold grant identity and human session labels', async () => {

@@ -84,7 +84,7 @@ interface SourceModule {
   source: string;
   parsed: ts.SourceFile;
   imports: Map<string, { file: string; name: string }>;
-  functions: Map<string, ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression>;
+  functions: Map<string, ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration>;
 }
 const registryFile = 'mcp/run-surface.ts';
 function refusalScope(load: (file: string) => string): {
@@ -123,6 +123,19 @@ function refusalScope(load: (file: string) => string): {
             (ts.isArrowFunction(declaration.initializer) || ts.isFunctionExpression(declaration.initializer))
           )
             functions.set(declaration.name.text, declaration.initializer);
+          // A port's operations, as `<port>.<operation>`.
+          if (declaration.initializer && ts.isObjectLiteralExpression(declaration.initializer))
+            for (const port of declaration.initializer.properties) {
+              if (!port.name) continue;
+              const named = port.name.getText(parsed);
+              const operations = (node: ts.Node) => {
+                const held = ts.isPropertyAssignment(node) ? node.initializer : node;
+                if ((ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node)) && (ts.isArrowFunction(held) || ts.isMethodDeclaration(held)))
+                  functions.set(`${named}.${node.name.getText(parsed)}`, held);
+                ts.forEachChild(node, operations);
+              };
+              ts.forEachChild(port, operations);
+            }
         }
     }
     const result = { source, parsed, imports, functions };
@@ -170,6 +183,10 @@ function refusalScope(load: (file: string) => string): {
       ts.forEachChild(node, gather);
     };
     gather(fn);
+    // A handler's second parameter is the port its type names; a refusal one of its operations answers is the handler's own.
+    const port = fn.parameters[1], type = port?.type;
+    const ported = type && ts.isTypeReferenceNode(type) && type.typeArguments?.[0] && ts.isLiteralTypeNode(type.typeArguments[0])
+      ? { file: module.imports.get(type.typeName.getText(module.parsed))!.file, name: type.typeArguments[0].getText(module.parsed).slice(1, -1) } : null;
     const traced = new Set<string>();
     const forward = (raw: ts.Expression) => {
       const node = unwrap(raw);
@@ -178,6 +195,9 @@ function refusalScope(load: (file: string) => string): {
         const name = node.expression.text;
         if (module.imports.has(name)) queue.push(module.imports.get(name)!);
         else if (module.functions.has(name)) queue.push({ file: held.file, name });
+      } else if (ported && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && node.expression.expression.getText(module.parsed) === port!.name.getText(module.parsed)) {
+        queue.push({ file: ported.file, name: `${ported.name}.${node.expression.name.text}` });
       } else if (ts.isIdentifier(node) && !traced.has(node.text)) {
         traced.add(node.text);
         for (const value of values.get(node.text) ?? []) forward(value);
@@ -246,8 +266,9 @@ it('routes run refusals through the mandatory what, actual and next-call helper,
     ],
     [
       'mcp/tools/future-handler.ts',
-      'import {futureRefusal} from "../../core/future-helper.js"; export function handleFuture(){return futureRefusal();}',
+      'import type {Port} from "../../core/future-port.js"; export function handleFuture(input: unknown, port: Port<"read">){return port.ask();}',
     ],
+    ['core/future-port.ts', 'import {futureRefusal} from "./future-helper.js"; export const ports = {read: () => ({ask: () => futureRefusal()})};'],
     ['core/future-helper.ts', 'export function futureRefusal(){return {ok:false as const,error:"bad"};}'],
   ]);
   expect(scopedBypasses((file) => virtual.get(file)!).find((result) => result.file === 'core/future-helper.ts')!.violations).toContain(

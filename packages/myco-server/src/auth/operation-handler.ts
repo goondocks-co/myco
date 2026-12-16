@@ -24,6 +24,7 @@ import { resolveSemanticSearch, searchAcross, searchDeployment } from '../core/s
 import type { SearchRequest } from '../core/search-query.js';
 import { captureMask, maskWrite, openCaptureMask } from '../core/capture-mask.js';
 import { toolChanges, type ToolChange, type ToolChangeName, type ToolWriter } from '../core/tool-changes.js';
+import { runTools, type HeldRunCall, type RunPort, type RunPortName } from '../core/run-tools.js';
 import type { ContextTimings } from '../core/context-timing.js';
 import { recordProjectRemote } from '../core/remotes.js';
 import { writeSpore } from '../core/spore-admission.js';
@@ -40,7 +41,7 @@ import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import { emit, type Refusal } from '../telemetry.js';
-import { admittedFor, admittedStore, changeAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedAccount, admittedFor, admittedStore, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -236,6 +237,19 @@ export function projectChange<const N extends ToolChangeName>(name: N, declarati
     const guarded = { ...env, db: admittedStore(decision, clock), settle };
     return change(await maskWrite(guarded, input, textFields), Object.freeze(changes[name]({ ...admitted, env: guarded, now })));
   }, change.name, change, textFields);
+}
+
+const ports: { readonly [N in RunPortName]: (call: HeldRunCall) => RunPort<N> } = runTools;
+
+/** A tool only a run holds. Its handler is given the operation it names, bound to the one run its call was decided for, and no store. */
+export function runTool<const N extends RunPortName>(name: N, declaration: AuthorizationDeclaration & { transport: 'mcp'; source: { kind: 'heldRun' } },
+  textFields: TextFields, answer: ToolAnswer<RunPort<N>>): ToolOperation {
+  return new AdmittedOperation(issuer, declaration, async (decision, { env, input, now }, clock) => {
+    const account = admittedAccount(decision, env, now, clock);
+    if (!account) throw new Error('Expected a run admission');
+    const guarded = { ...env, db: admittedStore(decision, clock) };
+    return answer(await maskWrite(guarded, input, textFields), Object.freeze(ports[name]({ ...runAdmission(decision), env: guarded, now, account })));
+  }, answer.name, answer, textFields);
 }
 
 /** A summary of the Deployment for an administrator. Its call still names a Project the caller may see, which the summary is not about. */
