@@ -5,11 +5,14 @@ import { credentialSummaries, deploymentSummaries, type CredentialViewer, type S
 import { githubAppConfigured } from '../core/github-app.js';
 import { remoteMatch } from '../core/github-app-connect.js';
 import { projectRepositories } from '../core/repositories.js';
+import { createJoinedProject, createRequestedProject } from '../core/project-creation.js';
 import { cancelRun } from '../db/runs/lifecycle.js';
+import { capturingProject } from '../db/storage/projects.js';
 import { fleetWaits } from '../db/runs/fleet.js';
 import { drainAfterRelease } from '../core/release.js';
 import { credentialListScope, dashboardPolicies } from './http-authorization.js';
 import { administrationOperations, type Administrator, type Visitor } from './administration.js';
+import { issueIdentityLinkAuthority } from './identity-link.js';
 import { machineExchange, type MachineReport } from './machine-exchange.js';
 import { credentialOperations, ownResources, type CredentialActor, type OwnActor, type PresentedCredential } from './own-resources.js';
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
@@ -26,7 +29,8 @@ import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
-import { admittedFor, authorizedMemberStore, dashboardProject, administrationAdmission, dashboardProjects, ownAdmission, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { emit } from '../telemetry.js';
+import { admittedFor, authorizedMemberStore, bootstrapAdmission, dashboardProject, administrationAdmission, dashboardProjects, joinCreation, lookupDestination, ownAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -613,6 +617,44 @@ const administrationOver = (transport: 'session' | 'credential') => <const N ext
 export const administration = administrationOver('session');
 /** The same over the credential a member presents. */
 export const credentialAdministration = administrationOver('credential');
+
+interface CreationFields { form: BodyForm; name: unknown }
+
+/** Creates a Project from the dashboard. The id asked for is the decision's: the route learns only that none was named. */
+export function createProjectOperation(decode: (fields: CreationFields & { unnamed: boolean }) => { name: string } | Response,
+  present: (result: Awaited<ReturnType<typeof createRequestedProject>>) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.projectCreate, 'member', async (db, decision, _memberId, { now, form, body }) => {
+    const { memberId, requestedId } = requestedCreation(decision);
+    const input = decode({ form, name: body.name, unnamed: requestedId === undefined });
+    if (input instanceof Response) return input;
+    return present(await createRequestedProject({ db, memberId, now }, { projectId: requestedId ?? '', name: input.name }));
+  });
+}
+
+/** Creates a Project over a member's credential, under an id nothing in the request chooses. */
+export function joinProjectOperation(decode: (fields: CreationFields) => { name: string },
+  present: (result: Awaited<ReturnType<typeof createJoinedProject>>) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.joinCreate, 'member', async (db, decision, _memberId, { now, form, body }) =>
+    present(await createJoinedProject({ db, memberId: joinCreation(decision).memberId, now }, decode({ form, name: body.name }))));
+}
+
+/** Names the Project the decision found behind a remote, while it accepts capture. `refuse` judges a remote nothing was looked up for. */
+export function remoteLookupOperation(refuse: () => Response, present: (project: { projectId: string; name: string } | null) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.remoteLookup, 'member', async (db, decision) => {
+    const key = lookupDestination(decision);
+    return key === null ? refuse() : present(await capturingProject(db, key.projectId));
+  });
+}
+
+/** Mints the key that links the first administrator's account. It receives no Project, whatever its request named. */
+export function firstLinkOperation(present: (issued: { key: string; expiresAt: number } | null) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.firstLink, 'member', async (db, decision, _memberId, { now }) => {
+    const { memberId, tokenId } = bootstrapAdmission(decision);
+    const issued = await issueIdentityLinkAuthority(db, memberId, now);
+    if (issued === null) emit({ kind: 'ingest_refused', memberId, tokenId, reason: 'link_requires_admin' });
+    return present(issued);
+  });
+}
 
 function dashboardAdmin({ subject }: Authorized) {
   return subject.role === 'admin' || subject.role === 'owner';

@@ -1,8 +1,6 @@
-import { deploymentSummary, projectCommand } from '../auth/operation-handler.js';
-import { admitProject, PROJECT_NAME_MAX } from '../db/storage/projects.js';
-import type { ServerEnv } from '../core/adapters.js';
-import type { OwnerContext } from '../context.js';
-import { readJsonObject, badRequest, notFound, ok } from './scope.js';
+import { createProjectOperation, deploymentSummary, projectCommand } from '../auth/operation-handler.js';
+import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
+import { badRequest, notFound, ok } from './scope.js';
 
 /** `GET /api/projects`: the projects that accept capture; `?include=archived` lists the archived ones too. */
 export const handleProjects = deploymentSummary('projects', ({ searchParams }) => ({ includeArchived: searchParams.get('include') === 'archived' }),
@@ -38,16 +36,8 @@ export const handleRenameProject = projectCommand('rename', ({ form, fields }) =
 }, (outcome, { projectId, input: name }) => outcome === 'absent' ? notFound() : ok({ projectId, name }));
 
 /** Create a project. The owner API onboards a project so a first token can be minted for it; `scripts/mint-local.ts` remains the break-glass mirror. */
-export async function handleCreateProject(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const body = await readJsonObject(ctx.request);
-  if (body === null) return badRequest('body must be a JSON object');
-  const projectId = body.projectId;
-  const name = body.name;
-  if (typeof projectId !== 'string') {
-    return badRequest('projectId must match the project-id grammar');
-  }
-  if (typeof name !== 'string') return badRequest('name is required');
-  const result = await admitProject(env.db, { projectId, name, now: ctx.now }, { kind: 'member', memberId: ctx.member.id });
-  if (!result.resolved || !result.created) return badRequest(result.resolved ? 'project already exists' : result.reason);
-  return Response.json({ projectId, name: result.name, createdAt: ctx.now }, { status: 201 });
-}
+export const handleCreateProject = createProjectOperation(({ form, unnamed, name }) => {
+  if (form !== 'object') return badRequest('body must be a JSON object');
+  if (unnamed) return badRequest('projectId must match the project-id grammar');
+  return typeof name === 'string' ? { name } : badRequest('name is required');
+}, result => result.refused === undefined ? Response.json(result, { status: 201 }) : badRequest(result.refused === 'exists' ? 'project already exists' : result.refused));

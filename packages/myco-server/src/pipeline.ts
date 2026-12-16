@@ -7,15 +7,15 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CARD_WRITE_BOUND } from './core/turn-card-prompt.js';
 import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
-import { isOperationHandler } from './auth/operation-handler.js';
-import { authorizedMemberStore } from './auth/authorization.js';
+import { isOperationHandler, type SessionOperation } from './auth/operation-handler.js';
+import { authorizedMemberStore, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore } from './auth/write-authority-store.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
 import { admitProject } from './db/storage/projects.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
-import { decodeBody, parseJsonObject } from './api/scope.js';
+import { decodeBody, parseJsonObject, type DecodedBody } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
 import { ContextTimings, withContextServerTiming } from './core/context-timing.js';
 import { githubInstallationReader } from './core/github-app.js';
@@ -24,7 +24,7 @@ import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REV
 import type { ErrorClassifier, OutboundFetch, ServerEnv } from './core/adapters.js';
 import { TURN_END_HEADER } from './ingest/turns.js';
 import { stampRequest, automaticRequest } from './core/activity.js';
-import { isOwnedPath, matchRoute, methodsServing, UNSERVED_PATHS, type Route, type Shape } from './routes.js';
+import { isOwnedPath, matchRoute, methodsServing, UNSERVED_PATHS, type MemberHandler, type Route, type Shape } from './routes.js';
 import { activateSuccessor, authenticateServerMemberToken, releasedRunCredential, detectLineageReplay, LINEAGE_REPLAY_REVOKER, MEMBER_LINEAGE_IDLE_MS, LINEAGE_REPLAYED_CODE, MEMBER_TOKEN_PATTERN, revokedForReplay, revokeMemberLineage, type ExpiryAdmission, type MemberAuth } from './auth/tokens.js';
 import { IN_PROCESS_SCOPE, CONTROL_CAPABILITIES, heldRunOfCredential, runDeadline, runtimeCaller } from './api/run-admission.js';
 import { runWriteStore, RunWriteExpired } from './core/run-write-store.js';
@@ -699,7 +699,7 @@ export function createServer(deps: ServerDeps) {
     const projectId = route.bodyMode === 'json' && route.unbound && header && normalizeRemote(header) ? header : requestedProject(request);
     if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'no_project');
 
-    const admit = async (body?: string): Promise<Response | null> => {
+    const admit = async (body?: string): Promise<Response | Authorized> => {
       const decision = await authorizeHttp(env, route.authorization, principal,
         { projectId, params, capture: captureRoute(route), body: body && route.authorization.resource !== 'protocol' ? parseJsonObject(body) ?? {} : {} }, now);
       if (decision.kind === 'refused') {
@@ -716,11 +716,11 @@ export function createServer(deps: ServerDeps) {
             return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
         }
       }
-      if (decision.scope.kind !== 'register') return null;
+      if (decision.scope.kind !== 'register') return decision;
       const resolution = await admitProject(credentialWrites(env, auth).db, { projectId, name: projectId, now }, { kind: 'member', memberId: auth.memberId });
       if (resolution.resolved) {
         if (captureRoute(route) && resolution.archived) return refuse(auth, shapeOf(route), PROJECT_ARCHIVED, 'project_archived');
-        return null;
+        return decision;
       }
       const kind = resolution.reason === 'auto_create_off' ? 'project_creation_disabled' : 'project_limit_reached';
       emit({ kind, memberId: auth.memberId, tokenId: auth.tokenId });
@@ -739,8 +739,8 @@ export function createServer(deps: ServerDeps) {
       const contentLength = Number(declared);
       if (contentLength > route.maxBodyBytes) return refuse(auth, shapeOf(route), blobCapReason(contentLength, route.maxBodyBytes), 'blob_cap');
       try {
-        const limit = await admit();
-        if (limit !== null) return limit;
+        const admission = await admit();
+        if (admission instanceof Response) return admission;
         const answered = await route.handler(env, request, { projectId, machineId: auth.machineId, tokenId: auth.tokenId, now, clock: deps.now, contentLength, params });
         return await memberMachineSettings(request, env, auth, answered, route);
       } catch (err) {
@@ -759,8 +759,9 @@ export function createServer(deps: ServerDeps) {
         const malformed = emptyBodyRefusal(body.text);
         if (malformed !== null) return refuse(auth, shapeOf(route), malformed.reason, malformed.classifier);
       }
-      const limit = await admit(body.text);
-      if (limit !== null) return limit;
+      const admission = await admit(body.text);
+      if (admission instanceof Response) return admission;
+      if (typeof route.handler !== 'function') return await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now);
       // Capture carries `TOKEN_LIVE` in its own writes, and the tool surface guards at `toolContext` and `grantToolContext`.
       const answered = await route.handler(captureRoute(route) || admitsGrant(route) ? env : credentialWrites(env, auth), {
         contextTimings,
@@ -774,6 +775,14 @@ export function createServer(deps: ServerDeps) {
     }
   }
 
+  /** Runs a registered operation over the credential a member presented. It receives the decision and the body, and no Project the request named. */
+  async function operated(operation: SessionOperation, route: MemberRoute, decision: Authorized, request: Request, env: ServerEnv, auth: MemberAuth, decoded: DecodedBody, now: number): Promise<Response> {
+    if (!isOperationHandler(operation, route.authorization)) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+    return operation.invoke(decision, { env, now, origin: new URL(request.url).origin, params: {}, searchParams: new URLSearchParams(),
+      body: decoded.form === 'object' ? decoded.fields : {}, form: decoded.form,
+      credential: { expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, report: machineContractHeaders(request) } }, deps.now);
+  }
+
   /** A request answered on the presented credential alone — its refresh. It names no Project and creates none, whatever header it carries. */
   async function asCredential(request: Request, env: ServerEnv, auth: MemberAuth, machineId: string, route: CredentialRoute, now: number): Promise<Response> {
     try {
@@ -783,7 +792,7 @@ export function createServer(deps: ServerDeps) {
         const malformed = emptyBodyRefusal(body.text);
         if (malformed !== null) return refuse(auth, shapeOf(route), malformed.reason, malformed.classifier);
       }
-      const decoded = decodeBody(body.text), { form } = decoded;
+      const decoded = decodeBody(body.text);
       const fields = decoded.form === 'object' ? decoded.fields : {};
       const authorization = await authorizeHttp(env, route.authorization,
         { kind: 'member', memberId: auth.memberId, machineId, tokenId: auth.tokenId, lapsed: route.admitsLapsed }, { body: fields }, now);
@@ -802,9 +811,7 @@ export function createServer(deps: ServerDeps) {
           lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, ...machineContractHeaders(request), body: body.text, now, clock: deps.now,
         });
       } else {
-        if (!isOperationHandler(route.credential, route.authorization)) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
-        answered = await route.credential.invoke(authorization, { env, now, origin: new URL(request.url).origin, params: {}, searchParams: new URLSearchParams(), body: fields, form,
-          credential: { expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, report: machineContractHeaders(request) } }, deps.now);
+        answered = await operated(route.credential, route, authorization, request, env, auth, decoded, now);
       }
       return await memberMachineSettings(request, env, auth, answered, route);
     } catch (err) {
@@ -921,7 +928,7 @@ export function createServer(deps: ServerDeps) {
   }
 
   /** The retained runtime channel receives only its credential-bound dispatch and Project. */
-  async function asRunControl(request: Request, env: ServerEnv, auth: MemberAuth, route: Extract<MemberRoute, { bodyMode: 'json'; handler: unknown }>, now: number): Promise<Response> {
+  async function asRunControl(request: Request, env: ServerEnv, auth: MemberAuth, route: Extract<MemberRoute, { bodyMode: 'json'; handler: MemberHandler }>, now: number): Promise<Response> {
     const receipt = async (response: Response): Promise<Response> => {
       const result = await response.clone().json() as Record<string, unknown>;
       const code = runControlRefusalCode(result.code);
