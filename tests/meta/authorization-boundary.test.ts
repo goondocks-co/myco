@@ -26,10 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "myco_run report [handler]", "myco_run state_get [handler]", "myco_run state_set [handler]", "myco_run_spores list [handler]", "myco_run_spores get [handler]", "myco_run_sessions list [handler]",
-  "myco_run_sessions material [handler]", "myco_run_sessions title [handler]", "myco_run_map get [handler]", "myco_run_map write [handler]", "myco_run_curation answer [handler]",
-  "myco_run_plans resolve [handler]", "myco_run_cards material [handler]", "myco_run_cards get [handler]", "myco_run_cards write [handler]", "myco_run_learning material [handler]",
-  "myco_run_learning get [handler]", "myco_run_learning complete [handler]",
   "POST /auth/device/start [handler]", "POST /auth/device/poll [handler]", "GET /health [handler]", "POST /members/join [handler]", "GET /auth/me [handler]", "POST /auth/link [handler]",
   "GET /auth/login [handler]", "GET /auth/callback [handler]", "GET /auth/github-app/installed [handler]", "POST /auth/logout [handler]",
   "POST /v1/traces [handler]", "POST /v1/logs [handler]", "POST /v1/metrics [handler]", "GET /api/telemetry/keys [handler]", "POST /api/telemetry/keys [handler]",

@@ -427,7 +427,7 @@ describe('a run\'s state is a compare-and-set', () => {
   it('refuses run writes to server scheduler control state and leaves it unchanged', async () => {
     using f = await setup();
     await f.dispatch('run_e', SWEEP);
-    for (const key of ['server.schedule.extract-curate.ramp', 'server.schedule.skip.canopy-map', estimateKey('title-summary','codex',{tier:'low',model:'fixture'})]) {
+    for (const key of ['spore_reads:run_e', 'server.schedule.extract-curate.ramp', 'server.schedule.skip.canopy-map', estimateKey('title-summary','codex',{tier:'low',model:'fixture'})]) {
       const result = await f.call(f.harness.token, 'myco_run', { op: 'state_set', key, value: 'oops' });
       expectRunRefusal(result.result, 'is read-only', { tool: 'myco_run', op: 'report' });
       expect(f.sqlite.query('SELECT value FROM agent_state WHERE key=?').get(key)).toBeNull();

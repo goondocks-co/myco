@@ -1,7 +1,8 @@
 import { decisionWriteStore, type DecisionRefusal } from './member-write-store.js';
 import { grantWriteStore } from './write-authority-store.js';
-import { runDeadline } from '../core/run-deadline.js';
+import { attemptOf, runDeadline } from '../core/run-deadline.js';
 import { runWriteStore } from '../core/run-write-store.js';
+import { runAccount, type RunAccount } from '../core/run-account.js';
 import { memberEvidence } from '../db/auth/write-authority.js';
 import { uploadSettlement, type UploadSettlement } from '../db/storage/object-lifecycle.js';
 import { registerProject } from '../core/project-creation.js';
@@ -15,7 +16,7 @@ import { ALWAYS_ALLOWED } from '../mcp/run-allowlist.js';
 import type { HeldEvidence } from '../db/runs/credential-runs.js';
 import { relationFor, type Relation, type ProjectEvidence } from '../db/auth/visibility.js';
 import type { ProjectFilter, ProjectKey } from '../read/scope.js';
-import type { RelationalStore } from '../core/adapters.js';
+import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import { protocolSnapshot, readAuthorization, type AuthorizationSnapshot } from '../db/auth/authorization.js';
 
 import {
@@ -116,7 +117,7 @@ function subjectOf(principal: Principal, transport: Transport, snapshot: Authori
     case 'grant': return { ...base, kind: 'grant', grantId: principal.grantId, projectId: grant?.projectId, live: grant !== null && grant.projectId === principal.projectId };
     case 'runner': return { ...base, kind: 'runner', runnerId: principal.runnerId, tokenId: principal.credentialId, live: worker?.live === 1 };
     case 'run': {
-      const attempt = held?.resumedAt ?? held?.startedAt ?? 0;
+      const attempt = held ? attemptOf(held) : 0;
       const matching = transport === 'http' || (held?.id === principal.runId && attempt === principal.attempt &&
         held?.task === principal.task && (held?.dryRun === 1) === Boolean(principal.dryRun));
       return { ...base, kind: 'run', projectId: held?.projectId, runId: held?.id, tokenId: principal.tokenId, attempt,
@@ -246,8 +247,9 @@ const liveHeld = (snapshot: AuthorizationSnapshot, now: number, control?: string
   return rows.length === 1 ? rows[0] : undefined;
 };
 
-const workAllowed = (held: HeldEvidence | undefined, tool: Selectors['tool']) =>
-  !held || !tool || held.enabled === 1 || (tool.name === ALWAYS_ALLOWED.tool && tool.op === ALWAYS_ALLOWED.op);
+/** A run may report whatever became of its Project's work; every other call it makes is that work. */
+const isRunWork = (tool: NonNullable<Selectors['tool']>) => tool.name !== ALWAYS_ALLOWED.tool || tool.op !== ALWAYS_ALLOWED.op;
+const workAllowed = (held: HeldEvidence | undefined, tool: Selectors['tool']) => !held || !tool || held.enabled === 1 || !isRunWork(tool);
 
 /** Decide solely on the evidence in the operation's serving-store snapshot. */
 function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal: Principal, selectors: Selectors,
@@ -294,7 +296,7 @@ export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: bo
 
 type WriteBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
-  declaration: AuthorizationDeclaration; bind?: WriteBinding; decisionsFor?: (admitted: ProtocolAdmission['principal']) => ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
+  declaration: AuthorizationDeclaration; bind?: WriteBinding; account?: WriteBinding; decisionsFor?: (admitted: ProtocolAdmission['principal']) => ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
   settle?: UploadSettlement; again?: () => Promise<Decision>;
 }>();
 
@@ -429,7 +431,7 @@ export interface ToolDecisions {
 /** Decisions for the one caller a route admitted, fixed here: a run is the attempt its admission held. */
 export function toolDecisions(db: RelationalStore, admitted: ProtocolAdmission['principal']): ToolDecisions {
   const principal: Principal = Object.freeze(admitted.kind !== 'run' ? { ...admitted } : { kind: 'run', tokenId: admitted.tokenId, runId: admitted.run.id,
-    attempt: admitted.run.resumedAt ?? admitted.run.startedAt ?? 0, task: admitted.run.task, dryRun: admitted.run.dryRun === 1 });
+    attempt: attemptOf(admitted.run), task: admitted.run.task, dryRun: admitted.run.dryRun === 1 });
   return Object.freeze({
     decide: (declaration: AuthorizationDeclaration | undefined, input: AdmittedInput, now: number) => authorizeOperation(db, declaration, principal, input, now),
     offer: (now: number) => operationProjection(db, principal, now),
@@ -468,6 +470,21 @@ export function changeAdmission(decision: Authorized) {
   return { caller: callerOf(decision), key: toolProject(scope), action, settle };
 }
 
+/** The one run a tool call was decided for, as the decision read it: its attempt, its task and all its dispatch recorded. */
+export function runAdmission(decision: Authorized) {
+  const caller = callerOf(decision);
+  if (caller.kind !== 'run' || decision.subject.transport !== 'mcp') throw new Error('Expected a run admission');
+  return { key: toolProject(decision.scope), run: caller.run, tokenId: caller.tokenId };
+}
+
+/** Where the run a call was decided for has that call recorded, whatever its Project's switches say by then; null for any other caller, whose calls are no run's work. */
+export function admittedAccount(decision: Authorized, env: Pick<ServerEnv, 'afterResponse'>, now: number, clock: () => number): RunAccount | null {
+  const bind = admissions.get(decision)?.account;
+  if (!bind) return null;
+  const { key, run, tokenId } = runAdmission(decision);
+  return runAccount({ db: bind(clock, () => {}), afterResponse: work => env.afterResponse(work) }, key, { runId: run.id, tokenId }, now);
+}
+
 /** The one Project a tool call was decided for: the one it names, or the one its run holds. */
 export function toolProject(scope: Authorized['scope']): ProjectKey {
   if (scope.kind === 'heldRun') return { projectId: scope.run.projectId };
@@ -489,11 +506,12 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   if ('kind' in selectors) return selectors;
   const protocol = principal.kind === 'public' || principal.kind === 'runner-registration' || principal.kind === 'enrollment';
   if (!protocol && !db) throw new Error('Operation requires a serving store');
-  const snapshot = protocol ? protocolSnapshot() : await readAuthorization(db!, operationQuery(declaration, principal, selectors, now));
+  const query = operationQuery(declaration, principal, selectors, now);
+  const snapshot = protocol ? protocolSnapshot() : await readAuthorization(db!, query);
   const placement = placementOf(snapshot, selectors);
   const decision = resolveAuthorizedScope(declaration, principal, selectors, now, snapshot, placement);
   if (decision.kind !== 'authorized') return decision;
-  let bind: WriteBinding | undefined;
+  let bind: WriteBinding | undefined, account: WriteBinding | undefined;
   if (principal.kind === 'member' && db) {
     const { scope } = decision;
     const placed = scope.kind === 'place' && 'destination' in scope ? scope.destination : undefined;
@@ -510,10 +528,14 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     bind = clock => grantWriteStore(db, { ...principal, clock });
   } else if (principal.kind === 'run' && db) {
     const run = liveHeld(snapshot, now, selectors.control);
-    bind = run && (clock => runWriteStore(db, run.projectId, run.id, { tokenId: principal.tokenId, now, clock, deadline: runDeadline(run) }));
+    const { tool } = selectors;
+    const holding = run && ((work?: { capability: string | null }): WriteBinding => clock =>
+      runWriteStore(db, run.projectId, run.id, { tokenId: principal.tokenId, now, clock, deadline: runDeadline(run), attempt: attemptOf(run) }, work));
+    bind = holding?.(tool && isRunWork(tool) ? { capability: query.capability ?? null } : undefined);
+    account = tool && holding?.();
   }
   const { targetMember: target } = snapshot;
-  admissions.set(decision, { declaration, bind, placement, settle: db && uploadSettlement(db),
+  admissions.set(decision, { declaration, bind, account, placement, settle: db && uploadSettlement(db),
     decisionsFor: db && (admitted => toolDecisions(db, admitted)), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
   return decision;

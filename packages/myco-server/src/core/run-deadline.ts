@@ -30,6 +30,10 @@ export function staleAfter(startedAt: number, runContext: string | null): number
   return startedAt + timeoutSecondsOf(runContext) * 1000 + preparation + RUN_OVERRUN_MARGIN_MS;
 }
 
+/** When a run's current attempt began, which tells it from every attempt the same run made before it. */
+export const attemptOf = (run: Pick<RunRow, 'resumedAt' | 'startedAt'>): number => run.resumedAt ?? run.startedAt ?? 0;
+export const ATTEMPT_SQL = 'COALESCE(resumed_at, started_at, 0)';
+
 /** The deadline of the dispatch's current attempt. */
 export function runDeadline(run: Pick<RunRow, 'resumedAt' | 'startedAt' | 'runContext'>): number {
   const attemptAt = run.resumedAt ?? run.startedAt;

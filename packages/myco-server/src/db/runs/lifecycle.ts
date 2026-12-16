@@ -132,7 +132,7 @@ export function sessionNamedByRun(run: RunRow): string | null {
 }
 
 /** The dispatch credential and admission clock carried into an atomic runtime write. */
-export interface RunCaller { tokenId: string; now: number; deadline: number; clock?: () => number; refusalId?: string }
+export interface RunCaller { tokenId: string; now: number; deadline: number; clock?: () => number; refusalId?: string; /** The attempt admitted (`attemptOf`), where the caller was admitted to one. */ attempt?: number }
 
 const remainingRead = read<[project: string, run: string], { remaining: number }>({ name: 'runs.remainingMs', sql: `SELECT MAX(0, ${runDeadlineSql()} - ${SQL_NOW_MS}) AS remaining FROM agent_runs WHERE project_id = ?1 AND id = ?2` });
 

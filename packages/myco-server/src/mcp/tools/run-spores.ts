@@ -1,6 +1,5 @@
 import { RUN_SPORE_ID_MAX_CHARS as MAX_ID_CHARS, RUN_SPORE_CURSOR_MAX_CHARS as MAX_CURSOR_CHARS } from '../../core/run-tool-contract.js';
 import { runRefusal } from '../../core/run-tool-contract.js';
-import { SPORE_READ_STATE_PREFIX } from '../../constants.js';
 /**
  * `myco_run_spores`: the inventory a run surveys by, and one body in full.
  *
@@ -15,13 +14,10 @@ import { SPORE_READ_STATE_PREFIX } from '../../constants.js';
  * guarded write every other state value is moved by, and is spent before the
  * row is fetched — a read of an id the Project does not hold still costs a unit.
  */
-import { listSporePage, DEFAULT_SPORE_LIMIT, SPORE_STATUSES, type SporeRow } from '../../core/spores.js';
-import { getSpore } from '../../db/spores/records.js';
-import { listSupersededSporeIds, listSupersedingSporeIds } from '../../db/spores/edges.js';
-import { mutateState } from '../../db/runs/state.js';
+import { DEFAULT_SPORE_LIMIT, SPORE_STATUSES, type SporeRow } from '../../core/spores.js';
+import type { RunPort } from '../../core/run-tools.js';
 import { RUN_ANSWER_BYTES, type ReadWindow } from '../../core/read-window.js';
 import { answerBytes } from '../../core/material-pages.js';
-import { runOf, type ToolContext } from '../context.js';
 import { snake } from '../shape.js';
 import type { ToolInput } from '../validate.js';
 
@@ -56,68 +52,44 @@ function fullRead(spore: SporeRow, chars: number, around: { superseded_by: strin
   }
 }
 
-/** Count one full read against this run's budget and answer the running total. */
-async function spendFullRead(ctx: ToolContext, runId: string, agentId: string): Promise<number> {
-  let spent = 0;
-  await mutateState(
-    ctx.env.db,
-    { projectId: ctx.projectId },
-    agentId,
-    `${SPORE_READ_STATE_PREFIX}${runId}`,
-    (current) => {
-      const held = Number(current ?? 0);
-      spent = (Number.isSafeInteger(held) && held > 0 ? held : 0) + 1;
-      return String(spent);
-    },
-    ctx.now,
-  );
-  return spent;
+export async function handleRunSporeGet(input: ToolInput, { window, spend, read }: RunPort<'readSpore'>): Promise<unknown> {
+  const id = str(input.id, MAX_ID_CHARS);
+  if (id === undefined)
+    return runRefusal({
+      read: true,
+      what: 'spore read',
+      actual: `id is ${typeof input.id === 'string' ? input.id.length : 'missing or not text'} characters; expected 1–${MAX_ID_CHARS}`,
+      next: { tool: 'myco_run_spores', op: 'list' },
+    });
+  const spent = await spend();
+  if (spent > window.sporeFullReads) {
+    return {
+      ...runRefusal({
+        read: true,
+        what: 'spore read',
+        actual: `${spent} full reads requested; the limit is ${window.sporeFullReads}`,
+        next: { tool: 'myco_run_spores', op: 'list' },
+        repair: 'Use previews and the bodies already read.',
+      }),
+      spore: null,
+      budget: 'spent',
+    };
+  }
+  const held = await read(id);
+  if (held === null)
+    return runRefusal({ read: true, what: 'spore read', actual: `spore ${id} not found`, next: { tool: 'myco_run_spores', op: 'list' } });
+  const asked = int(input.max_chars);
+  if (input.max_chars !== undefined && (asked === undefined || asked < 1))
+    return runRefusal({
+      read: true,
+      what: 'spore read',
+      actual: `max_chars is ${JSON.stringify(input.max_chars)}; expected a whole number from 1`,
+      next: { tool: 'myco_run_spores', op: 'get', id, max_chars: window.sporeBodyChars },
+    });
+  return fullRead(held.spore, Math.min(asked ?? window.sporeBodyChars, window.sporeBodyChars), held.around);
 }
 
-export async function handleRunSpores(input: ToolInput, ctx: ToolContext): Promise<unknown> {
-  const run = runOf(ctx, 'myco_run_spores');
-  const scope = { projectId: ctx.projectId };
-  const { db } = ctx.env;
-  const { window } = run;
-
-  if (input.op === 'get') {
-    const id = str(input.id, MAX_ID_CHARS);
-    if (id === undefined)
-      return runRefusal({
-        read: true,
-        what: 'spore read',
-        actual: `id is ${typeof input.id === 'string' ? input.id.length : 'missing or not text'} characters; expected 1–${MAX_ID_CHARS}`,
-        next: { tool: 'myco_run_spores', op: 'list' },
-      });
-    const spent = await spendFullRead(ctx, run.runId, run.agentId);
-    if (spent > window.sporeFullReads) {
-      return {
-        ...runRefusal({
-          read: true,
-          what: 'spore read',
-          actual: `${spent} full reads requested; the limit is ${window.sporeFullReads}`,
-          next: { tool: 'myco_run_spores', op: 'list' },
-          repair: 'Use previews and the bodies already read.',
-        }),
-        spore: null,
-        budget: 'spent',
-      };
-    }
-    const spore = await getSpore(db, scope, id);
-    if (spore === null)
-      return runRefusal({ read: true, what: 'spore read', actual: `spore ${id} not found`, next: { tool: 'myco_run_spores', op: 'list' } });
-    const [supersededBy, supersedes] = await Promise.all([listSupersedingSporeIds(db, scope, id), listSupersededSporeIds(db, scope, id)]);
-    const asked = int(input.max_chars);
-    if (input.max_chars !== undefined && (asked === undefined || asked < 1))
-      return runRefusal({
-        read: true,
-        what: 'spore read',
-        actual: `max_chars is ${JSON.stringify(input.max_chars)}; expected a whole number from 1`,
-        next: { tool: 'myco_run_spores', op: 'get', id, max_chars: window.sporeBodyChars },
-      });
-    return fullRead(spore, Math.min(asked ?? window.sporeBodyChars, window.sporeBodyChars), { superseded_by: supersededBy, supersedes });
-  }
-
+export async function handleRunSporeList(input: ToolInput, { window, list }: RunPort<'listSpores'>): Promise<unknown> {
   const asked = input.status === undefined ? 'active' : input.status;
   if (asked !== 'all' && !(SPORE_STATUSES as readonly unknown[]).includes(asked)) {
     return runRefusal({
@@ -133,7 +105,7 @@ export async function handleRunSpores(input: ToolInput, ctx: ToolContext): Promi
     limit: Math.min(int(input.limit) ?? DEFAULT_SPORE_LIMIT, window.sporePage),
     cursor: str(input.cursor, MAX_CURSOR_CHARS),
   };
-  const listed = await listSporePage(db, scope, options);
+  const listed = await list(options);
   if (listed === null)
     return runRefusal({
       read: true,

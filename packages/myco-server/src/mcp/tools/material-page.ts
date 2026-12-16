@@ -5,13 +5,9 @@ import { assignmentOf } from '../../db/run-context.js';
  * One page of a run's material, admitted the same way for every run tool that pages: pages are read in order, later pages
  * carry the revision of the earlier ones, and a write waits until the attempt has read every page.
  */
-import { type RunPrincipal, type ToolContext } from '../context.js';
+import type { PagedMaterial, RunMaterial } from '../../core/run-tools.js';
 import type { ToolInput } from '../validate.js';
 import { MATERIAL_CHANGED, MATERIAL_UNREAD, materialRead, materialRevision } from '../../core/material-pages.js';
-import { recordMaterialRead } from '../../db/runs/lifecycle.js';
-
-/** What says which pages an attempt was served: its run's context, under the credential it runs with. */
-export type RunMaterial = Pick<RunPrincipal, 'runContext' | 'tokenId'>;
 
 /** The refusal that names the next page this attempt must read. */
 const materialTool = (run: RunMaterial) => (assignmentOf(run.runContext, 'cards') === null ? 'myco_run_learning' : 'myco_run_cards');
@@ -39,8 +35,7 @@ export function materialUnread(run: RunMaterial): ReturnType<typeof unreadRefusa
  * `before` makes for it: a call that fails leaves the page unread, so a write cannot pass on text the run never received.
  */
 export async function servePage<E>(
-  ctx: ToolContext,
-  run: RunPrincipal,
+  run: PagedMaterial,
   input: ToolInput,
   entries: readonly unknown[],
   options: {
@@ -104,8 +99,7 @@ export async function servePage<E>(
   if (page > through + 1) return { refusal: unreadRefusal(run, through + 1, revision) };
   await before(served);
   if (page > through)
-    await recordMaterialRead(ctx.env.db, ctx.projectId, run.runId, {
-      tokenId: run.tokenId,
+    await run.credit({
       revision,
       pages: pages.length,
       through: page,
