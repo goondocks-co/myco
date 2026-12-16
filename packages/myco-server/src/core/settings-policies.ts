@@ -67,7 +67,11 @@ interface LeafAnswer {
   meanwhile?: string;
 }
 
-/** What the settings read resolves against: the store, the sealing key and what this target offers. No request's identity, secret or outbound call is among them. */
+/**
+ * What the settings read resolves against: the store, the key that opens its stored secrets, and what this target
+ * offers. Its embedding binding can call a model, and its recovery and maintenance ports can start work. No request's
+ * identity, sign-in secret or general outbound fetch is among them.
+ */
 export type SettingsEnv = Pick<ServerEnv, 'db' | 'platform' | 'wrappingKey' | 'embeddingPlatform' | 'recovery' | 'storeMaintenance' | 'fleet'>;
 
 interface SettingPolicy {
