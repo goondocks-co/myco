@@ -405,8 +405,8 @@ export async function registeredDecision(decision: Authorized, clock: () => numb
   if (!tokenId) throw new Error('Expected a registration');
   await registerProject({ db: authorizedMemberStore(decision, clock), memberId, now }, scope.projectId);
   const again = await held.again!();
-  // The member held the Project's registration a moment ago, so any refusal but the Project's own archive is authority that ended
-  // mid-request: the retry meets it at authentication, where a final answer here would drop what the machine sent.
+  // The member held the Project's registration a moment ago, so any refusal but the Project's own archive is authority that
+  // changed mid-request: a final answer here would misname the cause; the retry gets the true one.
   if (again.kind === 'refused' ? again.code !== 'project_archived' : again.scope.kind === 'register') throw new TokenRevokedError(tokenId);
   return again;
 }
