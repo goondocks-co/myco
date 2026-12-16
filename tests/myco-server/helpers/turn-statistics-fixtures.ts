@@ -107,13 +107,13 @@ export async function turnStatisticsView(env: ServerEnv, projectId: string, now:
     const { results } = await env.db.prepare(`SELECT t.* FROM ${table} t JOIN session_documents d USING (project_id, session_id, generation) WHERE t.project_id = ?`).bind(projectId).all<Record<string, unknown>>();
     view[table] = Object.fromEntries(results.map(({ project_id: _p, generation: _g, ...row }) => [[row.session_id, ...key.map(column => row[column])].join('|'), row]));
   }
-  const scope = { projectId }, ctx = { env, projectId, now, principal: { kind: 'member' as const, memberId: 'member', machineId: 'machine', tokenId: 'fixture' } };
+  const scope = { projectId }, reader = { db: env.db, key: scope, now, grant: false, content: env, family: async () => 'not_found' as const };
   view.turn_detail = {}; view.turn_list = {}; view.myco_sessions = {}; view.tool_inputs = {};
   for (const session of FIXTURE_SESSIONS) {
     const doc = await SessionDocument.open(env, projectId, session);
     for (const record of await readFixtureRecords(env, projectId, session)) if (record.k === 'tool' && record.bodies?.input !== undefined) view.tool_inputs[`${session}|${record.id}`] = await doc!.body(record, 'input');
     view.turn_list[session] = readerAnswer((await listCatalogTurns(env.db, scope, session, { origins: PROMPT_ORIGINS, limit: 100 })).rows);
-    view.myco_sessions[session] = readerAnswer(await handleSessions({ op: 'get', id: session, limit: 100 }, ctx));
+    view.myco_sessions[session] = readerAnswer(await handleSessions({ op: 'get', id: session, limit: 100 }, reader));
   }
   for (const key of Object.keys(view.session_prompts!)) view.turn_detail[key] = readerAnswer(await documentTurnDetail(env, scope, ...key.split('|') as [string, string]));
   return view;

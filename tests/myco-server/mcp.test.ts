@@ -52,8 +52,10 @@ import type { ServedTool } from '@myco-server-worker/core/tool-catalogue.js';
 import { NO_OP, TOOL_REGISTRY, opOf } from '@myco-server-worker/mcp/registry.js';
 import { runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
 import { createServer, NO_LIVE_RUN } from '@myco-server-worker/pipeline.js';
-import { asCaller } from './helpers/capture.js';
-import { blobPost, envelope, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
+import { handlePromptContext } from '@myco-server-worker/api/recall.js';
+import { asCaller, askAsMachine } from './helpers/capture.js';
+import { blobPost, envelope, memberHeaders, RETIRED_BYTE_CEILING, sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { semanticRecall } from './helpers/semantic-recall.js';
 import { changingAtStatement, failingStatementCall } from './helpers/store-faults.js';
 
 /** The Project every fixture request names in its header, and the one a write falls back to here. */
@@ -219,16 +221,10 @@ describe('POST /mcp', () => {
     expect({ isError: missing.body.result.isError, text: JSON.parse(missing.body.result.content[0].text), code: missing.result.code }).toEqual({ isError: true, text: missing.result, code: 'invalid_input' });
     expect((await call(t1.token, 'myco_sessions', { op: 'purge' })).result.code).toBe('invalid_input');
     expect((await call(t1.token, 'myco_search', { query: 'anything' })).result).toMatchObject({ hits: [], mode: 'fts', provider_unavailable: true });
-    for (const args of [{ query: 'a\u0000b' }, { query: 'a\u0000b', limit: 5 }]) {
-      const refused = await call(t1.token, 'myco_search', args);
-      expect({ args, code: refused.result?.code, says: /control characters/.test(String(refused.result?.error)) }).toEqual({ args, code: 'invalid_input', says: true });
-    }
-    const never = await call(t1.token, 'myco_plans', { op: 'delete', id: 'x' });
-    expect({ code: never.result.code, offered: /not offered/.test(never.result.error) }).toEqual({ code: 'not_served', offered: true });
+    expect((await call(t1.token, 'myco_search', { query: 'a\u0000b' })).result).toMatchObject({ code: 'invalid_input', error: expect.stringContaining('control characters') });
+    for (const [name, args] of [['myco_plans', { op: 'delete', id: 'x' }], ['myco_cortex', { op: 'digest' }]] as const)
+      expect((await call(t1.token, name, args)).result, name).toMatchObject({ code: 'not_served', error: expect.stringContaining('not offered') });
     expect((await call(t1.token, 'myco_cortex', { op: 'notifications' })).result.code).toBe('not_served');
-    const digest = await call(t1.token, 'myco_cortex', { op: 'digest' });
-    expect(UNSERVED_OPS.myco_cortex?.digest).toBe('never');
-    expect({ code: digest.result.code, retired: /not offered/.test(digest.result.error) }).toEqual({ code: 'not_served', retired: true });
     expect((await call(t1.token, 'myco_search', { query: 'q', type: 'skill' })).result.code).toBe('invalid_input');
   });
 
@@ -397,14 +393,6 @@ describe('POST /mcp', () => {
     expect((await call(t1.token, 'myco_plans', {})).result).toEqual(NO_PLANS);
   });
 
-  it('pivots myco_agent by Project like every other tool, and refuses an argument the tool does not declare before any handler runs', async () => {
-    const { call, t1 } = await setup();
-    expect((await call(t1.token, 'myco_agent', { project: 'proj_unknown' })).result).toEqual(MISSING);
-    expect((await call(t1.token, 'myco_agent', {})).result).toEqual({ ok: true, op: 'runs', data: { runs: [], cursor: null } });
-    const refused = await call(t1.token, 'myco_plans', { limit: 5, purge: true });
-    expect({ code: refused.result?.code, names: String(refused.result?.error).includes("'purge'") }).toEqual({ code: 'invalid_input', names: true });
-  });
-
   it('caps a spore body, and consolidates all sources or none: a source retired meanwhile refuses the call by name and saves nothing', async () => {
     const { call, sqlite, t1 } = await setup();
     expect((await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x'.repeat(MAX_SPORE_CONTENT_BYTES + 1) })).result).toEqual({ ok: false, error: expect.stringContaining(`content exceeds ${MAX_SPORE_CONTENT_BYTES} bytes`) });
@@ -558,12 +546,44 @@ describe('POST /mcp', () => {
     expect(filtered.data.runs.map((r: any) => r.id)).toEqual(['r_user']);
   });
 
+  it('answers an id two Projects hold from the one the call names, and an id only another Project holds as one never recorded', async () => {
+    const { call, sqlite, t1 } = await setup();
+    const read = async (name: string, args: Record<string, unknown>) => (await call(t1.token, name, args)).result;
+    sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('user', 'user', 'built-in', 1, 0)`);
+    for (const [project, id] of [['proj_1', 'both'], ['proj_2', 'both'], ['proj_2', 'theirs']] as const) {
+      sqlite.run(`INSERT INTO sessions (holds_content, project_id, session_id, title, created_by_token_id, first_received_at, last_received_at) VALUES (1, ?, ?, ?, ?, 1, 1)`, [project, id, `cobalt in ${project}`, t1.tokenId]);
+      sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at) VALUES (?, ?, 'user', ?, 'completed', 1)`, [project, id, project]);
+    }
+    for (const project of ['proj_1', 'proj_2']) {
+      expect((await read('myco_sessions', { op: 'get', id: 'both', project })).title).toBe(`cobalt in ${project}`);
+      expect((await read('myco_agent', { op: 'run', id: 'both', project })).data.run.task).toBe(project);
+      expect([...new Set((await read('myco_search', { query: 'cobalt', type: 'session', project })).hits.map((hit: any) => hit.title))]).toEqual([`cobalt in ${project}`]);
+    }
+    for (const [name, op] of [['myco_sessions', 'get'], ['myco_agent', 'run']] as const) expect(await read(name, { op, id: 'theirs' }), name).toEqual(await read(name, { op, id: 'never' }));
+  });
+
+  it('previews what the prompt hook attaches for the same text, with a stored key masked for both', async () => {
+    const { db, sqlite, serverEnv, t1, now } = await setup();
+    turnOnGatedCapabilities(sqlite, ['proj_1']);
+    sqlite.run(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('recall', 'recall', 'built-in', 1, 0)`);
+    sqlite.run(`INSERT INTO spores (project_id, id, agent_id, content, observation_type, created_at) VALUES ('proj_1', 'sp1', 'recall', 'Retry the delivery once.', 'gotcha', 1)`);
+    const wrappingKey = wrappingKeyFromText(async () => btoa('7'.repeat(32)), 'test'), key = 'stored-provider-key-0123456789', prompt = `How is a delivery retried with ${key}?`;
+    await deploymentSecretStore(db, wrappingKey).put('typesafe', key, 'test', now);
+    const { provider, vectors } = await semanticRecall(db, { projectId: 'proj_1' })(), embedded: string[] = [];
+    const env = { ...serverEnv, wrappingKey, vectors, embeddingProvider: async () => ({ ...provider, embed: async (text: string) => { embedded.push(text); return provider.embed(text); } }) };
+    const caller = { memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId };
+    const { result } = await callTool(asCaller(env, { kind: 'member', ...caller }, { projectId: 'proj_1', now }), 'myco_cortex', { op: 'prompt_preview', prompt });
+    const hook = await (await askAsMachine(handlePromptContext, env, { projectId: 'proj_1', ...caller, now }, { sessionId: 's1', promptId: 'p1', text: prompt })).json() as any;
+    expect(hook.context).toContain('[sp1]');
+    expect(result).toMatchObject({ context: hook.context });
+    expect(embedded).toEqual(Array(2).fill(prompt.replace(key, '*'.repeat(key.length))));
+  });
+
   it('reads another Project through the tenancy argument without creating one, and answers an unknown Project as absent', async () => {
     const { call, sqlite, t1 } = await setup();
     const before = (sqlite.query(`SELECT COUNT(*) c FROM projects`).get() as any).c;
     expect((await call(t1.token, 'myco_plans', { project: 'proj_2' })).result).toEqual(NO_PLANS);
-    expect((await call(t1.token, 'myco_plans', { project: 'proj_unknown' })).result).toEqual(MISSING);
-    expect((await call(t1.token, 'myco_sessions', { project: 'proj_unknown' })).result).toEqual(MISSING);
+    for (const name of ['myco_plans', 'myco_sessions', 'myco_agent']) expect((await call(t1.token, name, { project: 'proj_unknown' })).result, name).toEqual(MISSING);
     expect((sqlite.query(`SELECT COUNT(*) c FROM projects`).get() as any).c).toBe(before);
   });
 
@@ -858,11 +878,12 @@ describe('POST /mcp addressed by git remote', () => {
     sqlite.query('INSERT INTO project_remotes (remote,project_id,first_seen_at) VALUES (?,?,?)').run(NAME, 'proj_1', now);
     const saved = await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'admitted observation' });
     const principal = { kind: 'member' as const, memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: t1.tokenId };
-    const read = await callTool(asCaller(serverEnv, principal, { projectId: 'proj_2', now }), 'myco_spores',
-      { op: 'get', id: saved.result.id, project: REMOTE }, () => {
-        sqlite.query('UPDATE project_remotes SET project_id=? WHERE remote=?').run('proj_2', NAME);
-      });
-    expect(read.result).toMatchObject({ content: 'admitted observation' });
+    const point = (project: string) => sqlite.query('UPDATE project_remotes SET project_id=? WHERE remote=?').run(project, NAME);
+    for (const [name, args, answer] of [['myco_spores', { op: 'get', id: saved.result.id }, { content: 'admitted observation' }], ['myco_cortex', {}, { project_id: 'proj_1' }]] as const) {
+      point('proj_1');
+      const read = await callTool(asCaller(serverEnv, principal, { projectId: 'proj_2', now }), name, { ...args, project: REMOTE }, () => { point('proj_2'); });
+      expect(read.result).toMatchObject(answer);
+    }
   });
 
   it('serves a session block for a checkout whose origin is a path, and binds nothing', async () => {
@@ -1283,16 +1304,10 @@ describe('POST /mcp refuses an argument the schema does not declare', () => {
     expect(() => validateInput(definition, JSON.parse('{"op":"list","__proto__":"x"}'))).toThrow("Unknown argument '__proto__'");
   });
 
-  it('for a member write that mis-spells the tenancy key, naming the mis-spelling rather than the missing one', async () => {
+  it('for a member mis-spelling the tenancy key, naming it: a write is not told its Project is missing, and a read cannot silently land on the header Project', async () => {
     const { t1, call } = await setup();
-    const answered = await call(t1.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'x', project_id: FIXTURE_PROJECT });
-    expect({ code: answered.result?.code, names: String(answered.result?.error).includes("'project_id'") }).toEqual({ code: 'invalid_input', names: true });
-  });
-
-  it('for a member spelling the tenancy key the retired way, so a read cannot silently land on the header Project', async () => {
-    const { t1, call } = await setup();
-    const answered = await call(t1.token, 'myco_sessions', { op: 'list', project_id: 'proj_1' });
-    expect({ code: answered.result?.code, names: String(answered.result?.error).includes("'project_id'") }).toEqual({ code: 'invalid_input', names: true });
+    for (const [name, args] of [['myco_spores', { op: 'save', type: 'gotcha', content: 'x' }], ['myco_sessions', { op: 'list' }]] as const)
+      expect((await call(t1.token, name, { ...args, project_id: FIXTURE_PROJECT })).result, name).toMatchObject({ code: 'invalid_input', error: expect.stringContaining("'project_id'") });
   });
 
   it('for a run and for a grant, on a tool on their surface, with the same shape', async () => {
@@ -1305,8 +1320,9 @@ describe('POST /mcp refuses an argument the schema does not declare', () => {
 
   it('after the surface check, so a tool off the surface stays a tool that does not exist whatever its arguments', async () => {
     const { grant, callAs } = await grantSetup();
-    const answered = await callAs(grant.key, 'myco_plans', { op: 'save', [STRAY]: 'x' });
-    expect(answered.error?.data?.code).toBe('unknown_tool');
+    for (const [name, op] of [['myco_plans', 'save'], ['myco_agent', 'run']] as const) {
+      expect((await callAs(grant.key, name, { op, [STRAY]: 'x' })).error?.data?.code, name).toBe('unknown_tool');
+    }
   });
 });
 

@@ -10,11 +10,11 @@ export function toolOperation<Q extends ObjectSchema, S extends ObjectSchema, Co
   inputSchema: Q, answerSchema: S, statuses: Record<Code, number>,
 ) {
   type Arguments = Partial<Record<keyof Decoded<Q>, unknown>>;
-  return <Input extends object>(
-    admit: (raw: Arguments, ctx: ToolContext) => Promise<{ input: Input } | ToolFailure | Refusal<Code>>,
-    handle: (input: Input, ctx: ToolContext) => Promise<Decoded<S> | Refusal<Code>>,
+  return <Input extends object, Context = ToolContext>(
+    admit: (raw: Arguments, ctx: Context) => Promise<{ input: Input } | ToolFailure | Refusal<Code>>,
+    handle: (input: Input, ctx: Context) => Promise<Decoded<S> | Refusal<Code>>,
   ) => {
-    const handler = async (raw: Arguments, ctx: ToolContext) => {
+    const handler = async (raw: Arguments, ctx: Context) => {
       const admitted = await admit(raw, ctx);
       if ('ok' in admitted) return admitted;
       const result = isRefusal(admitted) ? admitted : await handle(admitted.input, ctx);

@@ -26,9 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "myco_search * [handler]", "myco_cortex instructions [handler]", "myco_cortex canopy_map [handler]", "myco_cortex prompt_preview [handler]", "myco_cortex storage [handler]",
-  "myco_cortex decision_models [handler]", "myco_sessions list [handler]", "myco_sessions get [handler]", "myco_skills list [handler]", "myco_skills get [handler]", "myco_agent runs [handler]",
-  "myco_agent run [handler]",
   "myco_plans list [handler]", "myco_plans get [handler]", "myco_plans save [handler]", "myco_spores list [handler]", "myco_spores get [handler]", "myco_spores save [handler]",
   "myco_spores supersede [handler]", "myco_spores consolidate [handler]", "myco_spores obsolete [handler]", "myco_spores erase [handler]", "myco_outcomes list [handler]",
   "myco_outcomes report [handler]",

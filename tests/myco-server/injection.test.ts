@@ -135,9 +135,7 @@ describe('the gates, in order', () => {
     turnOnGatedCapabilities(sqlite, [SCOPE.projectId]);
     await insertSpore(db, SCOPE, spore('sp1', { agentLine: 'When the selector changes, recalibrate.' }));
     const semantic = await semanticRecall(db, SCOPE, { backgroundSpores: false })();
-    const env = { db, vectors: semantic.vectors, embeddingProvider: async () => semantic.provider } as unknown as ServerEnv;
-    const answer = await handleCortexPromptPreview({ prompt: PROMPT }, { env, projectId: SCOPE.projectId, now: NOW,
-      principal: { kind: 'member', memberId: 'mem_1', machineId: 'machine_1', tokenId: 'fixture' } }) as Record<string, any>;
+    const answer = await handleCortexPromptPreview({ prompt: PROMPT }, { db, key: SCOPE, now: NOW, maskText: async text => text, semantic: async () => semantic }) as Record<string, any>;
     expect([answer.skipped, answer.attached, answer.left_out, answer.counts.spore_hits, answer.counts.spore_calibrated]).toEqual(['too_few_calibrated', [], [], 1, 1]);
     expect(answer.too_few_calibrated).toMatchObject({ calibrated: 1, minimum: SPORE_MIN_CALIBRATION });
     expect(answer.too_few_calibrated.detail).toContain(`1 of the ${SPORE_MIN_CALIBRATION}`);

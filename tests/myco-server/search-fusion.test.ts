@@ -1,5 +1,6 @@
 import { expect, it } from 'bun:test';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
+import { searchDeployment as searchProject } from '@myco-server-worker/core/search.js';
 import { vectorId, vectorMatches } from '@myco-server-worker/core/embedding/vectors.js';
 import { searchToolOperation } from '@myco-server-worker/mcp/tools/search.js';
 import { type embedding_EmbeddingSource as EmbeddingSource } from '@myco-server-worker/read/catalog/embedding.js';
@@ -38,9 +39,7 @@ it('combines ranks on both lists, then pages through one-sided hits and conversa
     f.spore('z-meaning', 'Retry queues back up under load');
     f.card('ps', 'turn-1', 'Renewed the outbox lease by hand');
     const env = await byMeaning(f, { 'z-meaning': 0.9, both: 0.8 });
-    const answer = await searchToolOperation({ query: 'outbox lease', limit: 1 }, {
-      env, projectId: SCOPE.projectId, principal: { kind: 'run', runId: 'run-1' }, now: NOW,
-    } as never);
+    const answer = await searchToolOperation({ query: 'outbox lease', limit: 1 }, { search: request => searchProject(env, SCOPE, request, 'run:run-1', NOW) });
     if ('error' in answer) throw new Error(answer.error);
     expect(answer.hits.map(hit => hit.id)).toEqual(['both']);
     const rest = await searchDeployment(env, SCOPE, { query: 'outbox lease', cursor: answer.nextCursor! }, 'run:run-1', NOW);
