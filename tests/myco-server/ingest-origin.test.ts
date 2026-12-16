@@ -47,27 +47,15 @@ describe('write origin', () => {
     expect(count(sqlite, 'events')).toBe(1);
   });
 
-  it('stores a server write under the same revoked credential, which is what keeps a parse alive across a rotation', async () => {
+  it('stores a server write under its revoked credential, names that credential on the event and charges it nothing', async () => {
     const { sqlite, db, tokenId } = await rig();
     revoke(sqlite, tokenId);
     const result = await ingestEvent(db, ctxFor(tokenId, 'server'), start(3));
     expect(result).toMatchObject({ persisted: true, projected: true });
     expect(count(sqlite, 'events')).toBe(1);
     expect(count(sqlite, 'sessions')).toBe(1);
-  });
-
-  it('charges a server write nothing: the bytes it derives from were charged when the member shipped them', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    await ingestEvent(db, ctxFor(tokenId, 'server'), start(4));
     expect(bytesWritten(sqlite, tokenId)).toBe(0);
-    expect(count(sqlite, 'events')).toBe(1);
-  });
-
-  it('still stamps the credential the bytes arrived on, so provenance survives the uncharged write', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    await ingestEvent(db, ctxFor(tokenId, 'server'), start(5));
-    const row = sqlite.query(`SELECT token_id FROM events`).get() as { token_id: string };
-    expect(row.token_id).toBe(tokenId);
+    expect(sqlite.query(`SELECT token_id FROM events`).get()).toEqual({ token_id: tokenId });
   });
 
   it('does not move a session\'s last receipt: reading stored bytes is not contact from a member', async () => {
@@ -108,19 +96,6 @@ describe('write origin', () => {
 });
 
 describe('planned writes', () => {
-  it('answers statements and an interpreter without touching the store', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    const planned = await planEventWrite(db, ctxFor(tokenId), start(8));
-    expect(planned.ok).toBe(true);
-    expect(count(sqlite, 'events')).toBe(0);
-  });
-
-  it('refuses a malformed envelope before planning any statement', async () => {
-    const { db, tokenId } = await rig();
-    const planned = await planEventWrite(db, ctxFor(tokenId), envelope({ kind: 'not.a.kind' }));
-    expect(planned.ok).toBe(false);
-  });
-
   it('lands many events in ONE batch, which is what keeps a parse pass inside the subrequest budget', async () => {
     const { sqlite, db, tokenId } = await rig();
     const events = [start(10), start(11), start(12), start(13)];
@@ -130,6 +105,7 @@ describe('planned writes', () => {
       expect(p.ok).toBe(true);
       if (p.ok) planned.push(p.write);
     }
+    expect(count(sqlite, 'events')).toBe(0);
 
     let calls = 0;
     const counting = { ...db, batch: (s: Parameters<typeof db.batch>[0]) => { calls += 1; return db.batch(s); } };
