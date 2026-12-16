@@ -80,6 +80,10 @@ describe('MCP authorization declarations', () => {
     const definitions = await authorizedDefinitionsFor(scoped);
     expect(definitions.find((definition) => definition.name === 'myco_spores')?.inputSchema.properties.op?.enum).toEqual(['list', 'get', 'save', 'supersede']);
     expect(definitions.find((definition) => definition.name === 'myco_plans')?.inputSchema.properties.op?.enum).toEqual(['list', 'get']);
+    // The decider is the admitted caller's alone: a context that names an administrator over it still decides for the grant.
+    const erase = TOOL_REGISTRY.myco_spores.ops.erase.authorization, named = { project: 'proj_1' };
+    await expect(authorizeTool(ctx, erase, named, 'myco_spores', 'erase')).resolves.toMatchObject({ kind: 'authorized' });
+    await expect(authorizeTool({ ...scoped, principal: ctx.principal }, erase, named, 'myco_spores', 'erase')).rejects.toMatchObject({ code: 'unknown_tool' });
     for (const principal of [ctx, scoped]) {
       await expect(callTool(principal, 'myco_run', { op: 'report' })).rejects.toMatchObject({ code: 'unknown_tool' });
       expect((await authorizedDefinitionsFor(principal)).some((definition) => definition.name.startsWith('myco_run'))).toBe(false);
@@ -95,16 +99,13 @@ describe('MCP authorization declarations', () => {
     sqlite.run(`UPDATE agent_runs SET status = 'running' WHERE id = 'authorization-run'`);
     const row = await getRun(db, { projectId: 'proj_1' }, 'authorization-run');
     if (row === null) throw new Error('run fixture missing');
-    const run = asCaller(serverEnv, { kind: 'run', tokenId: token.tokenId, run: { ...row, projectId: 'proj_1', enabled: 1 } }, { now });
+    const held = { ...row, projectId: 'proj_1', enabled: 1 }, speaking = (over: Partial<typeof held> = {}, tokenId = token.tokenId) =>
+      asCaller(serverEnv, { kind: 'run', tokenId, run: { ...held, ...over } }, { now });
+    const run = speaking();
     const declaration = RUN_TOOL_REGISTRY.myco_run.ops.report.authorization;
     await expect(authorizeTool(run, declaration, {}, 'myco_run', 'report')).resolves.toMatchObject({ kind: 'authorized' });
-    if (run.principal.kind !== 'run') throw new Error('run principal missing');
-    for (const principal of [
-      { ...run.principal, runId: 'other-run' },
-      { ...run.principal, tokenId: ctx.principal.kind === 'member' ? ctx.principal.tokenId : '' },
-      { ...run.principal, attempt: now + 1 },
-      { ...run.principal, attempt: undefined },
-    ]) await expect(authorizeTool({ ...run, principal }, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'unknown_tool' });
+    for (const other of [speaking({ id: 'other-run' }), speaking({}, ctx.principal.kind === 'member' ? ctx.principal.tokenId : ''), speaking({ resumedAt: now + 1 }), speaking({ startedAt: null })])
+      await expect(authorizeTool(other, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'unknown_tool' });
     await expect(authorizeTool({ ...run, projectId: 'proj_2' }, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'invalid_input' });
     sqlite.run(`UPDATE agent_runs SET resumed_at = ? WHERE id = 'authorization-run'`, [now + 1]);
     await expect(authorizeTool(run, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'unknown_tool' });

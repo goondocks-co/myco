@@ -17,11 +17,11 @@ export const credentialWriteAuthority = assertion<[token: string, member: string
     WHERE c.id=?1 AND c.member_id=?2 AND c.revoked_at IS NULL AND c.expires_at>?3 AND m.revoked_at IS NULL AND m.role IN ('admin','member'))`,
 });
 
-/** A grant is unrevoked, unexpired and still names this Project at the commit that carries it. */
+/** A grant is unrevoked and still names this Project at the commit that carries it, and unexpired by the later of the server's clock and the store's. */
 export const grantWriteAuthority = assertion<[grant: string, project: string, now: number]>({
   name: 'authz.grantWrite',
   refusal: GRANT_ENDED,
-  when: 'EXISTS (SELECT 1 FROM external_grants WHERE id=?1 AND project_id=?2 AND revoked_at IS NULL AND expires_at>?3)',
+  when: `EXISTS (SELECT 1 FROM external_grants WHERE id=?1 AND project_id=?2 AND revoked_at IS NULL AND expires_at>MAX(?3,${SQL_NOW_MS}))`,
 });
 
 /** The member still holds the authority its request carries; `owner` is null when an admin acts for anyone. */

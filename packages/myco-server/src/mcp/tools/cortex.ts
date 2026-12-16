@@ -20,11 +20,12 @@ import { renderMap } from '@goondocks/myco-shared/canopy';
 import { readCanopyMap } from '../../read/canopy.js';
 import type { sessions_listProjects as listProjects } from '../../read/catalog/sessions.js';
 import { instructionsTemplate } from '../../core/settings.js';
-import { failure, scopeOf, type ToolContext } from '../context.js';
+import { failure } from '../context.js';
 import type { ToolInput } from '../validate.js';
+import type { ServerEnv } from '../../core/adapters.js';
+import type { ToolReader } from '../../auth/operation-handler.js';
 import { PROMPT_PREVIEW_MAX_CHARS, previewPromptItems } from '../../core/injection.js';
 import { readRecallLeaves } from '../../core/recall.js';
-import { resolveSemanticSearch } from '../../core/search.js';
 import { settingsWriter } from '../../core/settings.js';
 import { ContextTimings } from '../../core/context-timing.js';
 import { snake } from '../shape.js';
@@ -44,13 +45,11 @@ interface InstructionsResult {
   configured: boolean;
 }
 
-export async function handleCortexInstructions(input: ToolInput, ctx: ToolContext): Promise<unknown> {
-  const scope = await scopeOf(ctx, input);
-  if (scope === null) return failure('Project not found');
-  const template = (await instructionsTemplate(ctx.env.db)).trim();
+export async function handleCortexInstructions(_input: ToolInput, { db, key }: Pick<ToolReader, 'db' | 'key'>): Promise<unknown> {
+  const template = (await instructionsTemplate(db)).trim();
   return {
     content: template.length === 0 ? NO_INSTRUCTIONS_MESSAGE : template,
-    project_id: scope.projectId,
+    project_id: key.projectId,
     configured: template.length > 0,
   } satisfies InstructionsResult;
 }
@@ -69,14 +68,12 @@ interface CanopyMapResult {
 }
 
 /** The Project's repository map, rendered as markdown, with the commit it reflects. */
-export async function handleCortexCanopyMap(input: ToolInput, ctx: ToolContext): Promise<unknown> {
-  const scope = await scopeOf(ctx, input);
-  if (scope === null) return failure('Project not found');
-  const map = await readCanopyMap(ctx.env.db, scope);
-  if (map === null) return { content: '', project_id: scope.projectId, is_empty: true, message: NO_MAP_MESSAGE } satisfies CanopyMapResult;
+export async function handleCortexCanopyMap(_input: ToolInput, { db, key }: Pick<ToolReader, 'db' | 'key'>): Promise<unknown> {
+  const map = await readCanopyMap(db, key);
+  if (map === null) return { content: '', project_id: key.projectId, is_empty: true, message: NO_MAP_MESSAGE } satisfies CanopyMapResult;
   return {
     content: renderMap(map.artifact, map.repository, { includeProvenance: false }),
-    project_id: scope.projectId,
+    project_id: key.projectId,
     generated_at: map.generatedAt,
     revision: map.revision,
     repository: map.repository,
@@ -95,7 +92,7 @@ export const projectsActivity = (projects: Readonly<Awaited<ReturnType<typeof li
 });
 
 /** How full the database is, for an administrator: the answer Settings › Storage shows. */
-export const storageToolOperation = toolOperation(storageContract.options, storageContract.answer, {})(async () => ({ input: {} }), (_input, ctx) => readStorage(ctx.env, ctx.now));
+export const storageToolOperation = toolOperation(storageContract.options, storageContract.answer, {})(async () => ({ input: {} }), (_input, { env, now }: { env: ServerEnv; now: number }) => readStorage(env, now));
 
 /** A valid preview call, named by every preview refusal. */
 export const PROMPT_PREVIEW_EXAMPLE = { op: 'prompt_preview', prompt: 'How do we retry a stalled delivery?' };
@@ -111,24 +108,23 @@ function tooFewCalibrated(calibrated: number): { calibrated: number; minimum: nu
 
 /**
  * What the prompt hook would attach in this Project for `prompt`: the items in order with the score each was chosen by,
- * the scored spores left out nearest the cut and why, the block's text and how long the selection took. Nothing is
- * reserved or recorded as delivered.
+ * the scored spores left out nearest the cut and why, the block's text and how long the selection took. The prompt is
+ * masked first, as the hook's is. Nothing is reserved or recorded as delivered.
  */
-export async function handleCortexPromptPreview(input: ToolInput, ctx: ToolContext): Promise<unknown> {
-  const scope = await scopeOf(ctx, input);
-  if (scope === null) return failure('Project not found');
+export async function handleCortexPromptPreview(input: ToolInput, { db, key, now, maskText, semantic }: Pick<ToolReader, 'db' | 'key' | 'now' | 'maskText' | 'semantic'>): Promise<unknown> {
   const prompt = input.prompt;
   if (typeof prompt !== 'string' || prompt.length === 0)
     return failure(`Not previewed: op "prompt_preview" needs prompt, the text of one prompt of at most ${PROMPT_PREVIEW_MAX_CHARS} characters. Next call: myco_cortex ${JSON.stringify(PROMPT_PREVIEW_EXAMPLE)}`);
   if (prompt.length > PROMPT_PREVIEW_MAX_CHARS)
     return failure(`Not previewed: prompt is ${prompt.length} characters; the limit is ${PROMPT_PREVIEW_MAX_CHARS}. Next call: myco_cortex ${JSON.stringify({ op: 'prompt_preview', prompt: `<its first ${PROMPT_PREVIEW_MAX_CHARS} characters>` })}`);
-  const [leaves, capabilityOn] = await Promise.all([readRecallLeaves(ctx.env.db), settingsWriter(ctx.env.db).capabilityEnabled(scope.projectId, 'cortex')]);
+  const [leaves, capabilityOn] = await Promise.all([readRecallLeaves(db), settingsWriter(db).capabilityEnabled(key.projectId, 'cortex')]);
+  const masked = await maskText(prompt);
   const timings = new ContextTimings();
   const started = performance.now();
-  const preview = await previewPromptItems(ctx.env.db, scope, leaves.injection, capabilityOn, { prompt, now: ctx.now }, () => resolveSemanticSearch(ctx.env), timings);
+  const preview = await previewPromptItems(db, key, leaves.injection, capabilityOn, { prompt: masked, now }, semantic, timings);
   const tookMs = round(performance.now() - started);
   return {
-    project_id: scope.projectId,
+    project_id: key.projectId,
     recorded: false,
     skipped: preview.skipped,
     attached: preview.attached.map((item, index) => ({ rank: index + 1, kind: item.kind, id: item.id, label: item.label, line: item.text,

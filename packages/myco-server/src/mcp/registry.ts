@@ -11,7 +11,7 @@
  * of them serves this registry and the Cortex payload alike.
  */
 import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
-import { projectsTool, type ToolOperation } from '../auth/operation-handler.js';
+import { administratorTool, projectsTool, projectTool, type ToolOperation } from '../auth/operation-handler.js';
 import type { ToolContext } from './context.js';
 import { handleAgent } from './tools/agent.js';
 import { handleCortexCanopyMap, handleCortexInstructions, handleCortexPromptPreview, projectsActivity, storageToolOperation } from './tools/cortex.js';
@@ -31,7 +31,7 @@ type PolicyAction = AuthorizationDeclaration['action'];
 type WriteAction = Exclude<PolicyAction, 'read'>;
 type Policy<A extends PolicyAction> = AuthorizationDeclaration & { transport: 'mcp'; action: A };
 export type RegistryEntry =
-  | { handler: ToolOperation; authorization: Policy<'read'>; textFields?: never }
+  | { handler: ToolOperation; authorization: Policy<'read' | 'admin.read'>; textFields?: never }
   | { handler: ToolHandler; authorization: Policy<'read'>; textFields?: readonly string[] }
   | { handler: ToolHandler; authorization: Policy<WriteAction>; textFields: readonly string[] }
   | { notServed: string; authorization: Policy<'never'> };
@@ -60,6 +60,13 @@ const write = (handler: ToolHandler, resource: ResourceKind, action: WriteAction
 /** An operation bound to the declaration it is decided by, in place of a handler that takes the call's context. */
 const operated = (handler: ToolOperation): RegistryEntry => ({ handler, authorization: handler.declaration });
 
+/** A read of the one Project its call is decided for. */
+const reads = (read: Parameters<typeof projectTool>[1], subjects?: readonly SubjectKind[]): RegistryEntry =>
+  operated(projectTool(toolPolicy({ kind: 'argumentThenHeader' }, 'processed', 'read', subjects), read));
+/** A summary of the Deployment, for an administrator whose call names a Project. */
+const summary = (read: Parameters<typeof administratorTool>[1]): RegistryEntry =>
+  operated(administratorTool(toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']), read));
+
 const planSaveAction: AuthorizationDeclaration['action'] = {
   actions: ['status', 'capture'],
   resolve: (input): Action => isPlanStatusOnly(input) ? 'status' : 'capture',
@@ -69,16 +76,16 @@ const notServed = (tool: ServedTool): Record<string, RegistryEntry> =>
   Object.fromEntries(Object.entries(UNSERVED_OPS[tool] ?? {}).map(([op, by]) => [op, { notServed: by, authorization: toolPolicy({ kind: 'none' }, 'protocol', 'never', ['member']) }]));
 
 export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
-  myco_search: { defaultOp: null, ops: { [NO_OP]: served(searchToolOperation, 'processed') } },
+  myco_search: { defaultOp: null, ops: { [NO_OP]: reads(searchToolOperation) } },
   myco_cortex: {
     defaultOp: 'instructions',
     ops: {
-      instructions: served(handleCortexInstructions, 'processed', 'read', ['member', 'grant']),
-      canopy_map: served(handleCortexCanopyMap, 'processed', 'read', ['member']),
-      prompt_preview: served(handleCortexPromptPreview, 'processed', 'read', ['member']),
+      instructions: reads(handleCortexInstructions, ['member', 'grant']),
+      canopy_map: reads(handleCortexCanopyMap, ['member']),
+      prompt_preview: reads(handleCortexPromptPreview, ['member']),
       projects_activity: operated(projectsTool(toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), projectsActivity)),
-      storage: { handler: storageToolOperation, textFields: [], authorization: toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']) },
-      decision_models: { handler: decisionStateTool, textFields: [], authorization: toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'admin.read', ['member']) },
+      storage: summary(storageToolOperation),
+      decision_models: summary(decisionStateTool),
       ...notServed('myco_cortex'),
     },
   },
@@ -86,8 +93,8 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
     defaultOp: 'list',
     ops: { list: served(handlePlans, 'plan', 'read', ['member', 'grant']), get: served(handlePlans, 'plan', 'read', ['member', 'grant']), save: write(handlePlans, 'plan', planSaveAction, ['content', 'title', 'tags', 'source_path'], ['member']), ...notServed('myco_plans') },
   },
-  myco_sessions: { defaultOp: 'list', ops: { list: served(handleSessions, 'processed', 'read', ['member', 'grant']), get: served(handleSessions, 'processed', 'read', ['member', 'grant']) } },
-  myco_skills: { defaultOp: 'list', ops: { list: served(handleSkills, 'processed', 'read', ['member', 'grant']), get: served(handleSkills, 'processed', 'read', ['member', 'grant']) } },
+  myco_sessions: { defaultOp: 'list', ops: { list: reads(handleSessions, ['member', 'grant']), get: reads(handleSessions, ['member', 'grant']) } },
+  myco_skills: { defaultOp: 'list', ops: { list: reads(handleSkills, ['member', 'grant']), get: reads(handleSkills, ['member', 'grant']) } },
   myco_spores: {
     defaultOp: 'list',
     ops: {
@@ -99,7 +106,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
     },
   },
   myco_outcomes: { defaultOp: 'list', ops: { list: served(handleOutcomes, 'processed', 'read', ['member']), report: write(handleOutcomes, 'processed', 'capture', ['artifact_id', 'url'], ['member']) } },
-  myco_agent: { defaultOp: 'runs', ops: { runs: served(handleAgent, 'processed', 'read', ['member']), run: served(handleAgent, 'processed', 'read', ['member']) } },
+  myco_agent: { defaultOp: 'runs', ops: { runs: reads(handleAgent, ['member']), run: reads(handleAgent, ['member']) } },
 };
 
 /** The op a call resolves to: the argument when given, else the tool's default; `NO_OP` for a tool without one. */

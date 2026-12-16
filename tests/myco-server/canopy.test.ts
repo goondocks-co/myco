@@ -38,8 +38,7 @@ it('publishes the prepared map once, reads it by project and verifies unchanged 
   const first = (await readCanopyMap(r.db, scope))!;
   expect(first.repository).toEqual(repository);
   expect(first.content).toContain('Map Provenance');
-  const answer = await handleCortexCanopyMap({}, { env: r.serverEnv, projectId: scope.projectId, now: 2,
-    principal: { kind: 'member', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: 'fixture' } });
+  const answer = await handleCortexCanopyMap({}, { db: r.db, key: scope });
   expect(answer).toMatchObject({ repository, content: expect.stringContaining('Starts the app') });
   expect(JSON.stringify(answer)).not.toContain(source.sha256);
   expect(await readCanopyMap(r.db, { projectId: 'proj_2' })).toBeNull();

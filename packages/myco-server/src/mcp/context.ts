@@ -20,7 +20,7 @@
  * id, a run id or a grant id. `writerOf` answers both for the handlers that
  * write.
  */
-import { HARNESS_MEMBER_ID, USER_AGENT_ID } from '../constants.js';
+import { USER_AGENT_ID } from '../constants.js';
 import type { ProtocolAdmission, ToolDecisions } from '../auth/authorization.js';
 import type { ServerEnv } from '../core/adapters.js';
 import type { ProjectKey } from '../read/scope.js';
@@ -65,8 +65,6 @@ export interface RunPrincipal {
   model: string | null;
   tokenId: string;
   allow: RunAllowlist;
-  /** The current attempt's start, resolved when the credential is admitted. */
-  attempt?: number;
   /** How much of the Project one pass of this run may read. */
   window: ReadWindow;
 }
@@ -81,7 +79,7 @@ export interface ToolContext {
   now: number;
 }
 
-/** Whom a request was admitted as, before any call of it is decided. It holds no store: `decisions` judges each call afresh. */
+/** Whom a request was admitted as, before any call of it is decided. It holds no store: `decisions` judges each of that caller's calls afresh, and no one else's. */
 export interface ProtocolContext {
   env: Omit<ServerEnv, 'db'>;
   decisions: ToolDecisions;
@@ -115,7 +113,6 @@ export function protocolContext(env: ProtocolContext['env'], { principal, decisi
     principal: {
       kind: 'run', dryRun: run.dryRun === 1, runId: run.id, task: run.task, agentId: run.agentId, sessionId: sessionNamedByRun(run),
       runContext: run.runContext, model: run.model, tokenId,
-      attempt: run.resumedAt ?? run.startedAt ?? 0,
       allow: runAllowlist(taskTools(run.task), { dryRun: run.dryRun === 1 }),
       window: readWindowFor(run.task),
     },
@@ -187,17 +184,6 @@ export function principalFields(ctx: Pick<ToolContext, 'principal'>): Record<str
   if (p.kind === 'member') return { memberId: p.memberId, tokenId: p.tokenId };
   if (p.kind === 'run') return { runId: p.runId, tokenId: p.tokenId };
   return { grantId: p.grantId };
-}
-
-/**
- * Whose machines a principal is shown by name: a member's own; a run's, which are Myco's (`HARNESS_MEMBER_ID`); and a
- * grant's, which are none. Any other machine is shown as the member it belongs to.
- */
-export function viewerOf(ctx: Pick<ToolContext, 'principal'>): string {
-  const p = ctx.principal;
-  if (p.kind === 'member') return p.memberId;
-  if (p.kind === 'run') return HARNESS_MEMBER_ID;
-  return `grant:${p.grantId}`;
 }
 
 /** The one Project a principal is bound to — a run's, a grant's — or null for a member, whose credential spans the Deployment. */

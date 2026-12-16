@@ -268,23 +268,16 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
     'notServed' in entry ? entry.notServed : undefined);
   if ('notServed' in entry) throw unknownTool(name);
   const { handler } = entry;
-  if (typeof handler !== 'function') {
-    if (!isOperationHandler(handler, entry.authorization)) throw unknownTool(name);
-    admitted?.({ tool: name as AnyTool, op });
-    return { tool: name as AnyTool, op, result: await handler.invoke(decision, { now: ctx.now }, ctx.clock) };
-  }
-  const projectId = decision.resource.projectId;
-  if (projectId === undefined) throw unknownTool(name);
-  const scoped = admittedCall(ctx, decision, projectId);
+  const { resource: { projectId }, subject: { kind } } = decision;
+  const scoped = projectId === undefined ? undefined : admittedCall(ctx, decision, projectId);
+  if (typeof handler === 'function' ? scoped === undefined : !isOperationHandler(handler, entry.authorization)) throw unknownTool(name);
   admitted?.({ tool: name as AnyTool, op, ctx: scoped });
   try {
-    const fields = entry.textFields;
-    const scopedInput = Object.hasOwn(input, PROJECT_PIVOT) ? { ...input, [PROJECT_PIVOT]: projectId } : input;
-    const admittedInput = fields === undefined ? scopedInput : await maskWrite(scoped.env, scopedInput, fields);
-    const result = externalFilter(scoped.principal.kind, scopedInput)
-      ? { ok: false, error: 'identity filters are not available' }
-      : projectExternal(scoped.principal.kind, await handler(admittedInput, scoped));
-    return { tool: name as AnyTool, op, result };
+    if (externalFilter(kind, input)) return { tool: name as AnyTool, op, result: { ok: false, error: 'identity filters are not available' } };
+    const { [PROJECT_PIVOT]: named, ...unnamed } = input;
+    const result = typeof handler !== 'function' ? await handler.invoke(decision, { env: ctx.env, input: unnamed, now: ctx.now }, ctx.clock)
+      : await handler(await maskWrite(scoped!.env, named === undefined ? input : { ...input, [PROJECT_PIVOT]: projectId }, entry.textFields ?? []), scoped!);
+    return { tool: name as AnyTool, op, result: projectExternal(kind, result) };
   } catch (error) {
     if (error instanceof RunWriteExpired) throw new ToolError('tool_call_failed', error.message);
     if (error instanceof TokenRevokedError) throw new ToolError('tool_call_failed', MEMBER_WRITE_ENDED);

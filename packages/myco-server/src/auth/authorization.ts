@@ -294,7 +294,7 @@ export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: bo
 
 type WriteBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
-  declaration: AuthorizationDeclaration; bind?: WriteBinding; decisions?: ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
+  declaration: AuthorizationDeclaration; bind?: WriteBinding; decisionsFor?: (admitted: ProtocolAdmission['principal']) => ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
   settle?: UploadSettlement; again?: () => Promise<Decision>;
 }>();
 
@@ -420,18 +420,23 @@ export async function registeredDecision(decision: Authorized, clock: () => numb
   return again;
 }
 
-/** Decides a protocol's calls one at a time, each on what the store holds then. It carries no store itself. */
+/** Decides one caller's calls of a protocol, each on what the store holds then. It carries no store, and takes no other caller. */
 export interface ToolDecisions {
-  decide(declaration: AuthorizationDeclaration | undefined, principal: Principal, input: AdmittedInput, now: number): Promise<Decision>;
-  offer(principal: Principal, now: number): ReturnType<typeof operationProjection>;
+  decide(declaration: AuthorizationDeclaration | undefined, input: AdmittedInput, now: number): Promise<Decision>;
+  offer(now: number): ReturnType<typeof operationProjection>;
 }
 
-export const toolDecisions = (db: RelationalStore): ToolDecisions => Object.freeze({
-  decide: (declaration: AuthorizationDeclaration | undefined, principal: Principal, input: AdmittedInput, now: number) => authorizeOperation(db, declaration, principal, input, now),
-  offer: (principal: Principal, now: number) => operationProjection(db, principal, now),
-});
+/** Decisions for the one caller a route admitted, fixed here: a run is the attempt its admission held. */
+export function toolDecisions(db: RelationalStore, admitted: ProtocolAdmission['principal']): ToolDecisions {
+  const principal: Principal = Object.freeze(admitted.kind !== 'run' ? { ...admitted } : { kind: 'run', tokenId: admitted.tokenId, runId: admitted.run.id,
+    attempt: admitted.run.resumedAt ?? admitted.run.startedAt ?? 0, task: admitted.run.task, dryRun: admitted.run.dryRun === 1 });
+  return Object.freeze({
+    decide: (declaration: AuthorizationDeclaration | undefined, input: AdmittedInput, now: number) => authorizeOperation(db, declaration, principal, input, now),
+    offer: (now: number) => operationProjection(db, principal, now),
+  });
+}
 
-/** Whom a route admitted to speak a protocol, and what decides each call they make of it. */
+/** Whom a route admitted to speak a protocol, and what decides each call they alone make of it. */
 export interface ProtocolAdmission {
   principal: { kind: 'member'; memberId: string; machineId: string; tokenId: string } | { kind: 'grant'; grantId: string; projectId: string }
     | { kind: 'run'; tokenId: string; run: Readonly<HeldEvidence> };
@@ -440,11 +445,12 @@ export interface ProtocolAdmission {
 
 export function protocolAdmission(decision: Authorized): ProtocolAdmission {
   const { subject: { kind, memberId, tokenId, grantId, projectId }, scope, resource } = decision;
-  const { decisions, machineId } = admissions.get(decision) ?? {};
-  if (decisions && resource.kind === 'protocol') {
-    if (kind === 'member' && memberId && tokenId && machineId) return { decisions, principal: { kind, memberId, machineId, tokenId } };
-    if (kind === 'grant' && grantId && projectId) return { decisions, principal: { kind, grantId, projectId } };
-    if (kind === 'run' && tokenId && scope.kind === 'heldRun') return { decisions, principal: { kind, tokenId, run: scope.run } };
+  const { decisionsFor, machineId } = admissions.get(decision) ?? {};
+  if (decisionsFor && resource.kind === 'protocol') {
+    const admitted = (principal: ProtocolAdmission['principal']) => ({ principal, decisions: decisionsFor(principal) });
+    if (kind === 'member' && memberId && tokenId && machineId) return admitted({ kind, memberId, machineId, tokenId });
+    if (kind === 'grant' && grantId && projectId) return admitted({ kind, grantId, projectId });
+    if (kind === 'run' && tokenId && scope.kind === 'heldRun') return admitted({ kind, tokenId, run: scope.run });
   }
   throw new Error('Expected a protocol admission');
 }
@@ -488,7 +494,7 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   }
   const { targetMember: target } = snapshot;
   admissions.set(decision, { declaration, bind, placement, settle: db && uploadSettlement(db),
-    decisions: db && toolDecisions(db), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
+    decisionsFor: db && (admitted => toolDecisions(db, admitted)), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
   return decision;
 }

@@ -31,6 +31,7 @@ import { sessions_listProjects as listProjects } from '../read/catalog/sessions.
 import { readTaskDescriptions } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';
 import { readWorkNow } from '../read/work-now.js';
+import type { ProjectKey } from '../read/scope.js';
 import type { ProjectCursor } from '../db/runs/now.js';
 import type { OperationAnswer, OperationFields, OperationHandler, OperationPort, OperationSubject } from '../context.js';
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
@@ -134,17 +135,22 @@ class RegisteredOperation<D extends MemberDeclaration, Output extends OperationA
 
 export type SessionOperation = RegisteredOperation<MemberDeclaration, Response>;
 
+interface ToolSchemas { inputSchema?: ObjectSchema; answerSchema?: ObjectSchema }
 type Answer<Input, Output> = (decision: Authorized, input: Input, clock: () => number) => Promise<Output>;
 
 /** The same for any principal its declaration admits: what a protocol route speaks, and what one of its calls answers. */
 class AdmittedOperation<D extends AuthorizationDeclaration, Input, Output> {
   readonly #answer: Answer<Input, Output>;
   readonly declaration: D;
+  declare readonly inputSchema?: ObjectSchema;
+  declare readonly answerSchema?: ObjectSchema;
 
-  constructor(key: typeof issuer, declaration: D, answer: Answer<Input, Output>) {
+  constructor(key: typeof issuer, declaration: D, answer: Answer<Input, Output>, readonly name: string, schemas?: ToolSchemas) {
     if (key !== issuer || !validOperation(declaration)) throw new Error('Invalid admitted operation');
     this.declaration = Object.freeze({ ...declaration, source: Object.freeze({ ...declaration.source }), subjects: Object.freeze([...declaration.subjects]) });
     this.#answer = answer;
+    if (schemas?.inputSchema) this.inputSchema = schemas.inputSchema;
+    if (schemas?.answerSchema) this.answerSchema = schemas.answerSchema;
     Object.freeze(this);
   }
 
@@ -173,11 +179,16 @@ export type ProtocolOperation = AdmittedOperation<MemberDeclaration, ProtocolInp
 
 /** One protocol route for every principal its declaration names. Its adapter holds no store: each call is decided, and writes, on its own. */
 export function protocolOperation(declaration: MemberDeclaration, speak: (admission: ProtocolAdmission, input: ProtocolInput, clock: () => number) => Promise<Response>): ProtocolOperation {
-  return new AdmittedOperation(issuer, declaration, (decision, input, clock) => speak(protocolAdmission(decision), input, clock));
+  return new AdmittedOperation(issuer, declaration, (decision, input, clock) => speak(protocolAdmission(decision), input, clock), 'protocol');
 }
 
+/** What a tool call carries past its decision: its arguments without the Project it names, which the decision settled. */
+interface ToolCall extends Pick<SessionInput, 'env' | 'now'> { input: ToolArguments }
+type ToolArguments = Readonly<Record<string, unknown>>;
 type ToolRead = AuthorizationDeclaration & { transport: 'mcp'; action: 'read' };
-export type ToolOperation = AdmittedOperation<ToolRead, { now: number }, unknown>;
+export type ToolOperation = AdmittedOperation<AuthorizationDeclaration & { transport: 'mcp'; action: 'read' | 'admin.read' }, ToolCall, unknown>;
+/** A read behind a tool: the call's arguments, and the one reader its decision admits. */
+type ToolReadHandler<Reader> = ((input: ToolArguments, reader: Reader) => Promise<unknown>) & ToolSchemas;
 type ListedProject = Awaited<ReturnType<typeof listProjects>>[number];
 
 /** A tool call answered with the Projects its caller may see. It addresses none, so a default that names none does not matter. */
@@ -186,7 +197,39 @@ export function projectsTool(declaration: ToolRead & { source: { kind: 'set'; se
     const { scope } = decision;
     if (scope.kind !== 'set') throw new Error('Expected an admission across Projects');
     return present(await listProjects(admittedStore(decision, clock), { within: projectFilter(scope) }), now);
-  });
+  }, present.name);
+}
+
+/** One Project's reads for whoever the decision admitted: a member, a run in its own Project, or an access key in its own. */
+function toolReader(db: RelationalStore, { scope, subject }: Authorized, transport: ToolCall) {
+  const own = scope.kind === 'heldRun' ? { projectId: scope.run.projectId } : scope.kind === 'one' ? projectKey(scope) : null;
+  if (own === null) throw new Error('Expected an admission to one Project');
+  const reader = subject.kind === 'member' ? `member:${subject.memberId}` : subject.kind === 'grant' ? `grant:${subject.grantId}` : `run:${subject.runId}`;
+  return {
+    ...projectReads(db, own, reader, transport),
+    /** An access key is answered no conversation turn, session family or skill body. */
+    grant: subject.kind === 'grant',
+    /** The member whose own machines are shown by name; an access key has none. */
+    viewer: subject.memberId ?? reader,
+    semantic: () => resolveSemanticSearch({ ...transport.env, db }),
+    /** Refuses while a stored key cannot be opened, as the prompt hook does. */
+    maskText: async (text: string) => (await captureMask({ ...transport.env, db }))(text),
+  };
+}
+export type ToolReader = ReturnType<typeof toolReader>;
+
+/** A tool's read of the one Project its call was decided for. */
+export function projectTool(declaration: ToolRead & { source: { kind: 'argumentThenHeader' } }, read: ToolReadHandler<ToolReader>): ToolOperation {
+  return new AdmittedOperation(issuer, declaration, (decision, call, clock) => read(call.input, toolReader(admittedStore(decision, clock), decision, call)), read.name, read);
+}
+
+/** A summary of the Deployment for an administrator. Its call still names a Project the caller may see, which the summary is not about. */
+export function administratorTool(declaration: AuthorizationDeclaration & { transport: 'mcp'; action: 'admin.read'; source: { kind: 'server'; selector: 'requireTenancy' } },
+  read: ToolReadHandler<{ env: ServerEnv; now: number }>): ToolOperation {
+  return new AdmittedOperation(issuer, declaration, (decision, { env, now, input }, clock) => {
+    if (decision.scope.kind !== 'server' || !dashboardAdmin(decision)) throw new Error('Expected an administrator admission');
+    return read(input, { env: { ...env, db: admittedStore(decision, clock) }, now });
+  }, read.name, read);
 }
 
 /** Only transport composition receives the guarded store. The handler cannot supply a different target or operation. */
@@ -261,24 +304,33 @@ function unselected(searchParams: URLSearchParams): URLSearchParams {
   return query;
 }
 
-/** Only the factory sees storage. The bound read takes the decoded child coordinates alone. */
-function readBindings(db: RelationalStore, decision: Authorized, { env, now }: SessionInput) {
-  const { scope, memberId } = dashboardProject(decision);
-  const key = projectKey(scope);
-  const content = { db, blobs: env.blobs };
-  const admin = dashboardAdmin(decision);
-  const familyKey = { ...key, relation: scope.relation };
-  const repositories = projectRepositories({ ...env, db });
+/** The reads of one Project a page and a tool share, so both answer alike. */
+function projectReads(db: RelationalStore, key: ProjectKey, reader: string, { env, now }: Pick<SessionInput, 'env' | 'now'>) {
   const mask = () => openCaptureMask({ ...env, db });
   return {
-    db, mask, key, memberId, now, content, admin,
+    db, key, now, mask, content: { db, blobs: env.blobs },
+    family: (sessionId: string, options: FamilyRequest) => sessionFamily({ db, mask }, key, sessionId, options),
+    search: (request: SearchRequest) => searchDeployment({ ...env, db }, key, request, reader, now),
+  };
+}
+
+/** Only the factory sees storage. The bound read takes the decoded child coordinates alone. */
+function readBindings(db: RelationalStore, decision: Authorized, transport: SessionInput) {
+  const { env, now } = transport;
+  const { scope, memberId } = dashboardProject(decision);
+  const key = projectKey(scope);
+  const reads = projectReads(db, key, `member:${memberId}`, transport);
+  const { content } = reads;
+  const admin = dashboardAdmin(decision);
+  const repositories = projectRepositories({ ...env, db });
+  return {
+    ...reads, memberId, admin,
     fleetWaits: (tasks: readonly (string | null)[]) => fleetWaits({ ...env, db }, tasks, now, admin),
     canCancel: (runId: string, startedBy: string | null) => projectsAction(decision.subject, dashboardPolicies.runsCancel,
       { projectId: key.projectId, runId, requestedBy: startedBy ?? undefined }),
     blob: () => RawResourceReader.admittedBlob(content, decision),
     transcripts: (sessionId: string, options: TranscriptOptions) => RawResourceReader.transcriptPage(content, decision, sessionId, options),
     setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
-    family: (sessionId: string, options: FamilyRequest) => sessionFamily({ db, mask }, familyKey, sessionId, options),
     repository: async () => ({
       repository: await repositories.describe(key.projectId), disconnected: await repositories.disconnected(key.projectId), appConfigured: githubAppConfigured(env),
     }),
@@ -290,7 +342,6 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
       ]);
       return { ...preview, allowance };
     },
-    search: (request: SearchRequest) => searchDeployment({ ...env, db }, key, request, `member:${memberId}`, now),
   };
 }
 
