@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'bun:test';
-import { authorizeOperation, authorizedMemberStore } from '@myco-server-worker/auth/authorization.js';
+import { authorizeOperation, admittedStore } from '@myco-server-worker/auth/authorization.js';
 import { httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import worker from '@myco-server-worker/index.js';
-import { grantToolContext, toolContext, unboundToolContext } from '@myco-server-worker/mcp/context.js';
 import { callTool } from '@myco-server-worker/mcp/server.js';
 import type { PreparedStatement } from '@myco-server-worker/core/adapters.js';
-import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
+import { MAX_PROJECTS, PROJECT_HEADER } from '@myco-server-worker/constants.js';
+import { createServer } from '@myco-server-worker/pipeline.js';
+import { asCaller } from './helpers/capture.js';
 import { envelope, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { sweepChange } from './helpers/store-faults.js';
 import { asOwnerPatch, OWNER_ENV, ownerCookie } from './helpers/owner.js';
@@ -40,7 +41,8 @@ function rig() {
 type Rig = ReturnType<typeof rig>;
 const spores = ({ fixture }: Rig) => (fixture.sqlite.query('SELECT COUNT(*) AS n FROM spores').get() as { n: number }).n;
 const memberToken = ({ fixture }: Rig) => issueMemberToken(fixture.db, { memberId: MEMBER, machineId: MEMBER_MACHINE }, NOW);
-const memberCaller = (tokenId: string) => ({ projectId: 'proj_1', memberId: MEMBER, machineId: MEMBER_MACHINE, tokenId, now: NOW });
+const memberCaller = ({ fixture }: Rig, tokenId: string, projectId?: string) => asCaller(fixture.serverEnv, { kind: 'member', memberId: MEMBER, machineId: MEMBER_MACHINE, tokenId }, { projectId, now: NOW });
+const grantCaller = ({ fixture }: Rig, grantId: string) => asCaller(fixture.serverEnv, { kind: 'grant', projectId: 'proj_1', grantId }, { now: NOW });
 
 const REVOKE_CREDENTIAL = (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE member_credentials SET revoked_at = ? WHERE id = ?', [NOW, id]); };
 const EXPIRE_CREDENTIAL = (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE member_credentials SET expires_at = ? WHERE id = ?', [NOW - 1, id]); };
@@ -53,7 +55,7 @@ describe('a tool write whose authority ended after its authorization', () => {
       try {
         const token = await memberToken(r);
         r.state.change = change(token.tokenId);
-        const call = callTool(toolContext(r.fixture.serverEnv, memberCaller(token.tokenId) as never), 'myco_spores', SAVE);
+        const call = callTool(memberCaller(r, token.tokenId, 'proj_1'), 'myco_spores', SAVE);
         await expect(call).rejects.toMatchObject({ code: 'tool_call_failed', message: expect.stringContaining('Nothing was saved') });
         expect(r.state.fired).toBe(true);
         expect(spores(r)).toBe(0);
@@ -61,23 +63,34 @@ describe('a tool write whose authority ended after its authorization', () => {
     });
   }
 
-  it('saves the same write while the member still holds, including a call that names its Project', async () => {
+  it('saves while the member still holds, and asks an administrator whose role was set again meanwhile to repeat an erase, which then erases', async () => {
     const r = rig();
     try {
-      const token = await memberToken(r);
-      await callTool(toolContext(r.fixture.serverEnv, memberCaller(token.tokenId) as never), 'myco_spores', SAVE);
-      await callTool(unboundToolContext(r.fixture.serverEnv, memberCaller(token.tokenId)), 'myco_spores', { ...SAVE, content: 'a second write from before a Project is named' });
+      r.fixture.sqlite.run("UPDATE members SET role='admin' WHERE id=?", [MEMBER]);
+      const { tokenId } = await memberToken(r), caller = memberCaller(r, tokenId, 'proj_1');
+      const { id } = (await callTool(caller, 'myco_spores', SAVE)).result as { id: string };
+      await callTool(memberCaller(r, tokenId), 'myco_spores', { ...SAVE, content: 'a second write from before a Project is named' });
       expect(spores(r)).toBe(2);
+      Object.assign(r.state, { saw: false, change: () => r.fixture.sqlite.run('UPDATE members SET role_revision=role_revision+1 WHERE id=?', [MEMBER]) });
+      const erase = () => callTool(caller, 'myco_spores', { op: 'erase', project: 'proj_1', id, expect_revision: 0 });
+      await expect(erase()).rejects.toMatchObject({ code: 'tool_call_failed', message: expect.stringContaining('Repeat this call') });
+      expect((await erase()).result).toMatchObject({ spore: id, already: false });
     } finally { r.fixture.sqlite.close(); }
   });
 
-  it('refuses a call that named its Project once the credential is revoked', async () => {
+  it('judges by the clock at its commit a write that takes time, from a grant and from a member naming the Project in the call', async () => {
     const r = rig();
     try {
-      const token = await memberToken(r);
-      r.state.change = REVOKE_CREDENTIAL(token.tokenId);
-      await expect(callTool(unboundToolContext(r.fixture.serverEnv, memberCaller(token.tokenId)), 'myco_spores', SAVE))
-        .rejects.toMatchObject({ code: 'tool_call_failed' });
+      let clock = NOW;
+      const server = createServer({ now: () => clock, sourceOf: () => '127.0.0.1', fetchImpl: fetch });
+      const grant = await issueExternalGrant(r.fixture.db, { projectId: 'proj_1' }, 'key', 'mem_machine_1', NOW);
+      const { project: _project, ...input } = SAVE;
+      for (const [credential, args] of [[grant.key, input], [(await memberToken(r)).token, SAVE]] as const) {
+        Object.assign(r.state, { saw: false, fired: false, change: () => { clock = NOW + 365 * 86_400_000; } });
+        clock = NOW;
+        const response = await server.handleRequest(memberPost(credential, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_spores', arguments: args } }, '/mcp', { [PROJECT_HEADER]: '' }), r.fixture.serverEnv);
+        expect(await response.json()).toMatchObject({ result: { structuredContent: { result: { ok: false, code: 'tool_call_failed', error: expect.stringContaining('Nothing was saved') } } } });
+      }
       expect(spores(r)).toBe(0);
     } finally { r.fixture.sqlite.close(); }
   });
@@ -93,23 +106,13 @@ describe('a tool write whose authority ended after its authorization', () => {
         const grant = await issueExternalGrant(r.fixture.db, { projectId: 'proj_1' }, 'key', 'mem_machine_1', NOW);
         r.state.change = change(grant.id);
         const { project: _project, ...input } = SAVE;
-        const call = callTool(grantToolContext(r.fixture.serverEnv, { projectId: 'proj_1', grantId: grant.id, now: NOW, body: '' }), 'myco_spores', input);
+        const call = callTool(grantCaller(r, grant.id), 'myco_spores', input);
         await expect(call).rejects.toMatchObject({ code: 'tool_call_failed', message: expect.stringContaining('access key') });
         expect(r.state.fired).toBe(true);
         expect(spores(r)).toBe(0);
       } finally { r.fixture.sqlite.close(); }
     });
   }
-
-  it('saves a grant\'s write while the grant still holds', async () => {
-    const r = rig();
-    try {
-      const grant = await issueExternalGrant(r.fixture.db, { projectId: 'proj_1' }, 'key', 'mem_machine_1', NOW);
-      const { project: _project, ...input } = SAVE;
-      await callTool(grantToolContext(r.fixture.serverEnv, { projectId: 'proj_1', grantId: grant.id, now: NOW, body: '' }), 'myco_spores', { ...input, provenance_kind: 'commit', provenance_ref: 'abcdef1' });
-      expect(spores(r)).toBe(1);
-    } finally { r.fixture.sqlite.close(); }
-  });
 });
 
 describe('a member route whose authority ended after its authorization', () => {
@@ -300,7 +303,7 @@ describe('a member route whose authority ended after its authorization', () => {
       const decision = await authorizeOperation(db, httpPolicy({ kind: 'header', operation: 'existing' }, 'plan', 'edit', 'project'),
         { kind: 'member', memberId: MEMBER, tokenId }, { projectId: 'proj_1' }, now);
       if (decision.kind !== 'authorized') throw new Error(decision.code);
-      const scoped = authorizedMemberStore(decision, () => now);
+      const scoped = admittedStore(decision, () => now);
       const update = scoped.prepare("UPDATE projects SET name=? WHERE project_id='proj_1' RETURNING name");
       expect(await update.bind('live').first()).toEqual({ name: 'live' });
       await db.prepare('UPDATE member_credentials SET expires_at=? WHERE id=?').bind(Date.now(), tokenId).run();

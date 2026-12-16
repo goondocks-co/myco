@@ -17,7 +17,7 @@ import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapte
 import { pruneRevokedCredentials } from '@myco-server-worker/db/credential-retention.js';
 import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
-import type { ToolContext } from '@myco-server-worker/mcp/context.js';
+import { asCaller } from './helpers/capture.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
@@ -74,10 +74,8 @@ const build = async (db: RelationalStore) => {
 };
 
 const countOf = async (db: RelationalStore, memberId: string, at = NOW) => (await listMembers(db, at)).rows.find(row => row.id === memberId)!;
-const memberTool = (db: RelationalStore, tokenId: string, memberId: string, machineId = 'machine_1'): ToolContext => ({
-  env: { db } as unknown as ServerEnv, projectId: 'proj_1', now: NOW,
-  principal: { kind: 'member', memberId, machineId, tokenId },
-});
+const memberTool = (db: RelationalStore, tokenId: string, memberId: string, machineId = 'machine_1') =>
+  asCaller({ db }, { kind: 'member', memberId, machineId, tokenId }, { projectId: 'proj_1', now: NOW });
 const LIST = TOOL_REGISTRY.myco_spores.ops.list.authorization;
 /** What one dashboard page answers a member, through the decision its route makes. */
 async function answer(db: RelationalStore, page: typeof handleMembers | typeof handleInvitations | typeof handleCredentials, memberId: string, query: string, now = NOW): Promise<Response> {

@@ -1,7 +1,7 @@
 /**
  * `myco_cortex` over the Deployment's project intelligence: the standing
  * instructions a session starts from, the Project's repository map, and the
- * activity of every Project.
+ * activity of every Project its caller may see.
  *
  * The instructions are the `instructions.template` Settings leaf, which any
  * member edits — static text the Deployment stores and serves, not an artifact
@@ -18,9 +18,9 @@
  */
 import { renderMap } from '@goondocks/myco-shared/canopy';
 import { readCanopyMap } from '../../read/canopy.js';
-import { sessions_listProjects as listProjects } from '../../read/catalog/sessions.js';
+import type { sessions_listProjects as listProjects } from '../../read/catalog/sessions.js';
 import { instructionsTemplate } from '../../core/settings.js';
-import { failure, scopeOf, type ProtocolContext, type ToolContext } from '../context.js';
+import { failure, scopeOf, type ToolContext } from '../context.js';
 import type { ToolInput } from '../validate.js';
 import { PROMPT_PREVIEW_MAX_CHARS, previewPromptItems } from '../../core/injection.js';
 import { readRecallLeaves } from '../../core/recall.js';
@@ -83,19 +83,16 @@ export async function handleCortexCanopyMap(input: ToolInput, ctx: ToolContext):
   } satisfies CanopyMapResult;
 }
 
-/** Every Project of the Deployment with its last activity; `active` when something arrived in the last seven days. */
-export async function handleCortexProjectsActivity(_input: ToolInput, ctx: ProtocolContext): Promise<unknown> {
-  const projects = await listProjects(ctx.env.db);
-  return {
-    projects: projects.map((p) => ({
-      id: p.projectId,
-      name: p.name,
-      session_count: p.sessionCount,
-      last_activity_at: p.lastActivityAt,
-      active: p.lastActivityAt !== null && ctx.now - p.lastActivityAt <= ACTIVE_WINDOW_MS,
-    })),
-  };
-}
+/** Every Project the caller may see with its last activity; `active` when something arrived in the last seven days. */
+export const projectsActivity = (projects: Readonly<Awaited<ReturnType<typeof listProjects>>>, now: number) => ({
+  projects: projects.map((p) => ({
+    id: p.projectId,
+    name: p.name,
+    session_count: p.sessionCount,
+    last_activity_at: p.lastActivityAt,
+    active: p.lastActivityAt !== null && now - p.lastActivityAt <= ACTIVE_WINDOW_MS,
+  })),
+});
 
 /** How full the database is, for an administrator: the answer Settings › Storage shows. */
 export const storageToolOperation = toolOperation(storageContract.options, storageContract.answer, {})(async () => ({ input: {} }), (_input, ctx) => readStorage(ctx.env, ctx.now));

@@ -5,7 +5,7 @@ import { closureOf, codeOf, moduleKey, packageAliases, pathToEntry, runtimeImpor
 const ROOT = path.resolve(REPO_ROOT, 'packages/myco-server/src');
 
 const restricted = new Map([
-  ['auth/authorization.ts', ['authorizedMemberStore']],
+  ['auth/authorization.ts', ['admittedStore']],
   ['pipeline.ts', ['createServer']],
   ['routes.ts', ['ROUTES', 'matchRoute']],
   ['mcp/server.ts', ['callTool', 'createProtocolServer']],
@@ -85,7 +85,7 @@ export function authorityPaths(entries: string[], overrides: Record<string, stri
       for (const name of names ?? ['*']) {
         if (name !== '*' && !sensitive.includes(name)) continue;
         if (from === 'pipeline.ts' && name === 'matchRoute') continue;
-        if ((from === 'pipeline.ts' || from === 'auth/operation-handler.ts') && name === 'authorizedMemberStore') continue;
+        if (['pipeline.ts', 'auth/operation-handler.ts', 'auth/mcp-authorization.ts'].includes(from) && name === 'admittedStore') continue;
         if (from === 'mcp/server.ts' && (name === 'entryFor' || name === 'RUN_TOOL_REGISTRY')) continue;
         if (from === 'mcp/http.ts' && name === 'createProtocolServer') continue;
         fail();

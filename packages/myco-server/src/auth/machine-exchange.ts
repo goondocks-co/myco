@@ -1,11 +1,16 @@
 import type { RelationalStore } from '../core/adapters.js';
-import type { CredentialContext } from '../context.js';
 import { machineBlockFor } from '../core/machine-settings.js';
-import { parseMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
+import { parseMachineSettingsRevision, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import type { MemberAuth } from './tokens.js';
 
 /** What a machine says of the settings it holds: the revision and order it confirms, and what its updates did. */
-export type MachineReport = Pick<CredentialContext, 'machineSettingsFeature' | 'machineSettingsRevision' | 'machineSettingsOrder' | 'machineSettingsInvalidated' | 'machineUpdateReport'>;
+export interface MachineReport {
+  machineSettingsFeature?: boolean;
+  machineSettingsRevision?: string;
+  machineSettingsOrder?: number;
+  machineSettingsInvalidated?: boolean;
+  machineUpdateReport?: MachineUpdateReport;
+}
 
 /**
  * One machine's settings exchange, bound to the credential it presents. The caller words the answer and cannot name

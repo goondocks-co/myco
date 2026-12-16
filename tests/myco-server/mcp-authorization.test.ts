@@ -10,18 +10,15 @@ import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
 import { NO_OP, TOOL_REGISTRY, type RegistryEntry } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
 import { authorizedDefinitionsFor, callTool } from '@myco-server-worker/mcp/server.js';
-import { grantToolContext, runToolContext, type ToolContext } from '@myco-server-worker/mcp/context.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
+import { asCaller } from './helpers/capture.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
 async function setup() {
   const e = sqliteEnv();
   const now = Date.now();
   const credential = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
-  const ctx: ToolContext = {
-    env: e.serverEnv, projectId: 'proj_1', now,
-    principal: { kind: 'member', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: credential.tokenId },
-  };
+  const ctx = asCaller(e.serverEnv, { kind: 'member', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId: credential.tokenId }, { projectId: 'proj_1', now });
   return { ...e, ctx, now, credential };
 }
 
@@ -77,9 +74,9 @@ describe('MCP authorization declarations', () => {
   });
 
   it('preserves grant write semantics and denies ordinary member and grant access to run-only controls', async () => {
-    const { ctx, db, now } = await setup();
+    const { ctx, db, serverEnv, now } = await setup();
     const grant = await issueExternalGrant(db, { projectId: 'proj_1' }, 'review', 'mem_machine_1', now);
-    const scoped = grantToolContext(ctx.env, { projectId: 'proj_1', grantId: grant.id, body: '', now });
+    const scoped = asCaller(serverEnv, { kind: 'grant', projectId: 'proj_1', grantId: grant.id }, { now });
     const definitions = await authorizedDefinitionsFor(scoped);
     expect(definitions.find((definition) => definition.name === 'myco_spores')?.inputSchema.properties.op?.enum).toEqual(['list', 'get', 'save', 'supersede']);
     expect(definitions.find((definition) => definition.name === 'myco_plans')?.inputSchema.properties.op?.enum).toEqual(['list', 'get']);
@@ -90,7 +87,7 @@ describe('MCP authorization declarations', () => {
   });
 
   it('resolves exact run credential, Project and current attempt before any run operation', async () => {
-    const { ctx, db, sqlite, now } = await setup();
+    const { ctx, db, serverEnv, sqlite, now } = await setup();
     await ensureMember(db, HARNESS_MEMBER_ID, now, 'member', 'harness runtime');
     const token = await issueMemberToken(db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, now);
     sqlite.run(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('authorization-agent', 'Authorization', 'built-in', 1, ?)`, [now]);
@@ -98,7 +95,7 @@ describe('MCP authorization declarations', () => {
     sqlite.run(`UPDATE agent_runs SET status = 'running' WHERE id = 'authorization-run'`);
     const row = await getRun(db, { projectId: 'proj_1' }, 'authorization-run');
     if (row === null) throw new Error('run fixture missing');
-    const run = runToolContext(ctx.env, { projectId: 'proj_1', run: { ...row, projectId: 'proj_1' }, tokenId: token.tokenId, body: '', now });
+    const run = asCaller(serverEnv, { kind: 'run', tokenId: token.tokenId, run: { ...row, projectId: 'proj_1', enabled: 1 } }, { now });
     const declaration = RUN_TOOL_REGISTRY.myco_run.ops.report.authorization;
     await expect(authorizeTool(run, declaration, {}, 'myco_run', 'report')).resolves.toMatchObject({ kind: 'authorized' });
     if (run.principal.kind !== 'run') throw new Error('run principal missing');

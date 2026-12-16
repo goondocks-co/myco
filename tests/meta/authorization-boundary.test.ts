@@ -26,7 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /mcp [grant handler run unbound]", "myco_cortex projects_activity [handler]",
   "myco_search * [handler]", "myco_cortex instructions [handler]", "myco_cortex canopy_map [handler]", "myco_cortex prompt_preview [handler]", "myco_cortex storage [handler]",
   "myco_cortex decision_models [handler]", "myco_sessions list [handler]", "myco_sessions get [handler]", "myco_skills list [handler]", "myco_skills get [handler]", "myco_agent runs [handler]",
   "myco_agent run [handler]",
@@ -436,7 +435,7 @@ describe('authorization registry and bypass boundary', () => {
       "import * as api from './api/spores.js'; api.handleSaveSpore(env, ctx);",
       "export { handleSaveSpore } from './api/spores.js';",
       "const handler = await import('./api/spores.js');",
-      'entry.handler(input, context);', 'route.handler(env, context);', 'route.run(env, context);',
+      'entry.handler(input, context);', 'route.handler(env, context);', 'route.protocol(env, context);',
       'env.blobs.get(key);', 'blobs.get(key);', 'const raw = env.blobs; raw.get(key);',
       "route['handler'](env, ctx);", 'route[operation](env, ctx);', 'entry[operation](input, ctx);',
       "env.blobs['get'](key);", "env['blobs'].get(key);", "env['blobs']['get'](key);",

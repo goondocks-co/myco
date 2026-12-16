@@ -60,7 +60,7 @@ describe('route table', () => {
     for (const r of ROUTES) {
       if (r.auth !== 'member') continue;
       expect({ path: r.path, legacy: r.legacyRunRoute === true }).toEqual({ path: r.path, legacy: r.path.startsWith('/runs/') });
-      expect({ path: r.path, run: r.bodyMode === 'json' && r.run !== undefined }).toEqual({ path: r.path, run: r.path === '/mcp' });
+      expect({ path: r.path, run: 'protocol' in r && r.authorization.subjects.includes('run') }).toEqual({ path: r.path, run: r.path === '/mcp' });
     }
   });
 

@@ -27,6 +27,7 @@ import type { ContextTimings } from '../core/context-timing.js';
 import { recordProjectRemote } from '../core/remotes.js';
 import { writeSpore } from '../core/spore-admission.js';
 import { sessionFamily, type FamilyRequest } from '../read/family.js';
+import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import { readTaskDescriptions } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';
 import { readWorkNow } from '../read/work-now.js';
@@ -37,7 +38,7 @@ import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import { emit, type Refusal } from '../telemetry.js';
-import { admittedFor, authorizedMemberStore, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedFor, admittedStore, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -122,7 +123,7 @@ class RegisteredOperation<D extends MemberDeclaration, Output extends OperationA
   async invoke(decision: Authorized, input: SessionInput, clock: () => number, onRefused?: (error: DecisionRefusal) => void): Promise<Output> {
     if (!admittedFor(decision, this.declaration) || decision.subject.kind !== this.subject || !decision.subject.memberId)
       throw new Error('Wrong operation admission');
-    const db = authorizedMemberStore(decision, clock, onRefused);
+    const db = admittedStore(decision, clock, onRefused);
     return this.#serve(db, decision, decision.subject.memberId, input, clock);
   }
 
@@ -132,7 +133,61 @@ class RegisteredOperation<D extends MemberDeclaration, Output extends OperationA
 }
 
 export type SessionOperation = RegisteredOperation<MemberDeclaration, Response>;
-export const isOperationHandler = RegisteredOperation.registered;
+
+type Answer<Input, Output> = (decision: Authorized, input: Input, clock: () => number) => Promise<Output>;
+
+/** The same for any principal its declaration admits: what a protocol route speaks, and what one of its calls answers. */
+class AdmittedOperation<D extends AuthorizationDeclaration, Input, Output> {
+  readonly #answer: Answer<Input, Output>;
+  readonly declaration: D;
+
+  constructor(key: typeof issuer, declaration: D, answer: Answer<Input, Output>) {
+    if (key !== issuer || !validOperation(declaration)) throw new Error('Invalid admitted operation');
+    this.declaration = Object.freeze({ ...declaration, source: Object.freeze({ ...declaration.source }), subjects: Object.freeze([...declaration.subjects]) });
+    this.#answer = answer;
+    Object.freeze(this);
+  }
+
+  async invoke(decision: Authorized, input: Input, clock: () => number): Promise<Output> {
+    if (!admittedFor(decision, this.declaration)) throw new Error('Wrong operation admission');
+    return this.#answer(decision, input, clock);
+  }
+
+  static registered(value: unknown, declaration: AuthorizationDeclaration): boolean {
+    return value instanceof AdmittedOperation && #answer in value && value.declaration === declaration;
+  }
+}
+
+export const isOperationHandler = (value: unknown, declaration: AuthorizationDeclaration): boolean =>
+  RegisteredOperation.registered(value, declaration) || AdmittedOperation.registered(value, declaration);
+
+/** What a protocol adapter is handed beside whom the route admitted: the body as parsed, or null where it is not JSON, and the Project a call that names none addresses. */
+export interface ProtocolInput {
+  env: Omit<ServerEnv, 'db'>;
+  projectId?: string;
+  body: { json: unknown } | null;
+  now: number;
+}
+
+export type ProtocolOperation = AdmittedOperation<MemberDeclaration, ProtocolInput, Response>;
+
+/** One protocol route for every principal its declaration names. Its adapter holds no store: each call is decided, and writes, on its own. */
+export function protocolOperation(declaration: MemberDeclaration, speak: (admission: ProtocolAdmission, input: ProtocolInput, clock: () => number) => Promise<Response>): ProtocolOperation {
+  return new AdmittedOperation(issuer, declaration, (decision, input, clock) => speak(protocolAdmission(decision), input, clock));
+}
+
+type ToolRead = AuthorizationDeclaration & { transport: 'mcp'; action: 'read' };
+export type ToolOperation = AdmittedOperation<ToolRead, { now: number }, unknown>;
+type ListedProject = Awaited<ReturnType<typeof listProjects>>[number];
+
+/** A tool call answered with the Projects its caller may see. It addresses none, so a default that names none does not matter. */
+export function projectsTool(declaration: ToolRead & { source: { kind: 'set'; selector: 'mine' } }, present: (projects: readonly ListedProject[], now: number) => unknown): ToolOperation {
+  return new AdmittedOperation(issuer, declaration, async (decision, { now }, clock) => {
+    const { scope } = decision;
+    if (scope.kind !== 'set') throw new Error('Expected an admission across Projects');
+    return present(await listProjects(admittedStore(decision, clock), { within: projectFilter(scope) }), now);
+  });
+}
 
 /** Only transport composition receives the guarded store. The handler cannot supply a different target or operation. */
 export function operationHandler<const D extends MemberDeclaration, K extends MemberOf<D>, F extends Field,
@@ -687,7 +742,7 @@ export function repositoryOperation<const N extends PlacementName>(
     if (input instanceof Response) return input;
     if (placed === null) throw new Error('Expected a repository on an admitted machine');
     // What follows the answer carries the same decision through a store of its own.
-    const connectLater: PlacementActor['connectLater'] = binding => connectAfterBinding({ ...env, db: authorizedMemberStore(decision, clock) }, binding, clock);
+    const connectLater: PlacementActor['connectLater'] = binding => connectAfterBinding({ ...env, db: admittedStore(decision, clock) }, binding, clock);
     const { machineId, rootKey } = placed;
     return present(await run({ db, memberId, tokenId, now, placed, connectLater }, input), { machineId, rootKey });
   });
@@ -776,7 +831,7 @@ function contextMachine(db: RelationalStore, decision: Authorized, input: Sessio
   const { projectId, machineId, memberId, now } = machine;
   const { writer } = machineAdmission(decision);
   const guarded = { ...env, db };
-  const later = () => ({ ...env, db: authorizedMemberStore(decision, clock) });
+  const later = () => ({ ...env, db: admittedStore(decision, clock) });
   return {
     ...machine, timings,
     classifyError: env.platform?.classifyError,
@@ -821,7 +876,7 @@ export function cancelOperation(present: (runId: string | null) => Response) {
     const cancelled = await cancelRun(db, key, runId, { memberId, admin: dashboardAdmin(decision) }, now);
     if (!cancelled) return present(null);
     // A later queue refusal cannot change the receipt of the committed cancellation.
-    await drainAfterRelease({ ...env, db: authorizedMemberStore(decision, clock) }, now);
+    await drainAfterRelease({ ...env, db: admittedStore(decision, clock) }, now);
     return present(runId);
   });
 }
