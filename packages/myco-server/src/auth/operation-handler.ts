@@ -21,6 +21,7 @@ import { readCookie } from './owner/cookie.js';
 import { OAUTH_STATE_COOKIE } from './owner/github.js';
 import { signInOperations, type SignInExchange } from './owner/sign-in.js';
 import { administrationOperations, type Administrator, type Visitor } from './administration.js';
+import { TELEMETRY_INGEST_POLICY } from './telemetry-policy.js';
 import { issueIdentityLinkAuthority } from './identity-link.js';
 import { machineExchange, type MachineReport } from './machine-exchange.js';
 import { credentialOperations, ownResources, type CredentialActor, type OwnActor, type PresentedCredential } from './own-resources.js';
@@ -29,6 +30,9 @@ import { resolveSemanticSearch, searchAcross, searchDeployment } from '../core/s
 import type { SearchRequest } from '../core/search-query.js';
 import { captureMask, maskWrite, openCaptureMask } from '../core/capture-mask.js';
 import { toolChanges, type ToolChange, type ToolChangeName, type ToolWriter } from '../core/tool-changes.js';
+import { telemetryKeyOperations, type TelemetryKeyActor } from '../core/telemetry-key-operations.js';
+import type { ParsedTraces } from '../core/otlp.js';
+import { storeTelemetrySpans, type StoredTelemetry } from '../db/telemetry/ingest.js';
 import { runTools, type HeldRunCall, type RunPort, type RunPortName } from '../core/run-tools.js';
 import type { ContextTimings } from '../core/context-timing.js';
 import { recordProjectRemote } from '../core/remotes.js';
@@ -46,7 +50,7 @@ import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import { emit, type Refusal } from '../telemetry.js';
-import { admittedAccount, admittedFor, admittedStore, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -233,6 +237,15 @@ export function enrollmentOperation<const N extends EnrollmentName>(name: N, dec
     return input instanceof Response ? input : present(await enrollments[name]({ ...machine, now: clock(), db: admittedStore(decision, clock) }, input));
   }, name);
 }
+
+/** One signal as its receiver decoded it. */
+export type TelemetryBatch = { signal: 'traces'; parsed: ParsedTraces } | { signal: 'logs' | 'metrics'; records: number };
+export type TelemetryOperation = AdmittedOperation<MemberDeclaration, { batch: TelemetryBatch; now: number }, StoredTelemetry | null>;
+
+/** All one telemetry key can do: append spans while it is live. Log records and metric points are checked where they arrive and never kept. */
+export const telemetryIngest: TelemetryOperation = new AdmittedOperation(issuer, TELEMETRY_INGEST_POLICY, async (decision, { batch, now }, clock) =>
+  batch.signal !== 'traces' ? null
+    : storeTelemetrySpans(admittedStore(decision, clock), { key: admittedTelemetryKey(decision), now, spans: batch.parsed.spans, rejected: batch.parsed.rejected }), 'telemetry');
 
 /** What a protocol adapter is handed beside whom the route admitted: the body as parsed, or null where it is not JSON, and the Project a call that names none addresses. */
 export interface ProtocolInput {
@@ -616,6 +629,28 @@ export function deploymentOperation<const N extends DeploymentOperation>(
     const input = decode(commandRequest(transport), scope === null ? 'deployment' : 'project');
     if (input instanceof Response) return input;
     return answered(() => run({ env: { ...transport.env, db }, scope, memberId, now: transport.now }, input), present, refuse);
+  }, answerSchema);
+}
+
+type TelemetryKeys = typeof telemetryKeyOperations;
+type TelemetryKeyName = keyof TelemetryKeys;
+const telemetryKeyPolicies = {
+  list: dashboardPolicies.settings,
+  issue: dashboardPolicies.settings,
+  rotate: dashboardPolicies.telemetryKey,
+  revoke: dashboardPolicies.telemetryKey,
+  forget: dashboardPolicies.telemetryKey,
+} as const satisfies Record<TelemetryKeyName, MemberDeclaration>;
+
+const telemetryKeys: { readonly [N in TelemetryKeyName]: (actor: TelemetryKeyActor, input: AskOf<TelemetryKeys, N>) => Promise<ResultOf<TelemetryKeys, N>> } = telemetryKeyOperations;
+
+/** The same for the keys orchestrators send telemetry with. The key a path names is the decision's, so it is never decoded. */
+export function telemetryKeyOperation<const N extends TelemetryKeyName>(name: N, decode: (body: DecodedBody) => AskOf<TelemetryKeys, N> | Response,
+  present: (result: ResultOf<TelemetryKeys, N>) => Response, answerSchema?: ObjectSchema) {
+  return new RegisteredOperation<(typeof telemetryKeyPolicies)[N], Response>(issuer, telemetryKeyPolicies[name], 'member', async (db, decision, memberId, { now, origin, form, body }) => {
+    const input = decode(form === 'object' ? { form, fields: body } : { form });
+    return input instanceof Response ? input
+      : present(await telemetryKeys[name]({ db, memberId, now, endpoint: origin, keyId: () => admittedTelemetryKey(decision) }, input));
   }, answerSchema);
 }
 

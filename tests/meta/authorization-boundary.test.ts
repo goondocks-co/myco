@@ -26,8 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /v1/traces [handler]", "POST /v1/logs [handler]", "POST /v1/metrics [handler]", "GET /api/telemetry/keys [handler]", "POST /api/telemetry/keys [handler]",
-  "DELETE /api/telemetry/keys/{keyId} [handler]", "POST /api/telemetry/keys/{keyId}/revoke [handler]", "POST /api/telemetry/keys/{keyId}/rotate [handler]",
   "POST /api/device/approve-runner [handler]", "POST /auth/runner/start [handler]", "POST /auth/runner/poll [handler]", "POST /runners/contact [runner]", "POST /runners/rotate [runner]",
   "GET /api/runners/check [handler]", "GET /api/runners/agents [handler]", "POST /api/runners/sign-in [handler]", "POST /api/runners/{runnerId}/update [handler]",
   "POST /api/runners/{runnerId}/sign-in [handler]", "POST /api/runners/{runnerId}/rename [handler]", "POST /api/runners/{runnerId}/recredential [handler]",

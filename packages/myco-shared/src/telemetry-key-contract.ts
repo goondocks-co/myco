@@ -7,7 +7,6 @@ export const telemetryKeyRequest = z.strictObject({
   label: z.string().check(z.regex(/^[ -~]{1,80}$/), z.refine(label => label.trim() !== '')),
   expires_in_days: lifetime,
 });
-export const telemetryKeyTarget = z.object({ keyId: z.string().check(z.minLength(1)) });
 
 function answers(object: typeof z.object | typeof z.strictObject) {
   const window = { id: z.string(), expiresAt: z.number(), ttlDays: z.int() };

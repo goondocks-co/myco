@@ -1,22 +1,10 @@
-import { liveTelemetryCount, liveTelemetryKey } from './keys.js';
+import { liveTelemetryCount } from './keys.js';
 import { telemetryKeyUseSql } from './key-use.js';
-import { workStatus } from './work.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { TelemetrySpan } from '../../core/otlp.js';
-import { TELEMETRY_SPAN_LIMIT, TELEMETRY_SPANS_PER_TRACE } from '../../core/telemetry-policy.js';
-import { assertion, commit, read, rows, write, refusalCode, refused } from '../index.js';
+import { TELEMETRY_HOUR_MS, TELEMETRY_SPAN_LIMIT, TELEMETRY_SPANS_PER_TRACE } from '../../core/telemetry-policy.js';
+import { commit, read, rows, write } from '../index.js';
 
-const keyEnded = refusalCode('telemetry_key_ended');
-const liveKey = assertion<[key: string, now: number]>({
-  name: 'telemetryIngest.liveKey',
-  when: `EXISTS(SELECT 1 FROM telemetry_keys WHERE id=?1 AND ${liveTelemetryKey('?2')})`,
-  refusal: keyEnded,
-});
-const held = read<[payload: string, key: string], { trace_id: string; span_id: string }>({
-  name: 'telemetryIngest.held',
-  sql: `SELECT s.trace_id,s.span_id FROM json_each(?1) j CROSS JOIN telemetry_spans s
-    ON s.trace_id=json_extract(j.value,'$.traceId') AND s.span_id=json_extract(j.value,'$.spanId') WHERE s.key_id=?2`,
-});
 const fields = {
   trace_id: 'traceId',
   span_id: 'spanId',
@@ -37,7 +25,7 @@ const fields = {
 };
 const insert = write<
   [payload: string, key: string, now: number, capacity: number, traceCapacity: number, newest: number],
-  { trace_id: string; span_id: string; before_wake: number }
+  { before_wake: number }
 >({
   name: 'telemetryIngest.spans',
   sql: `WITH incoming AS MATERIALIZED (SELECT j.value,CAST(j.key AS INTEGER) AS ordinal,json_extract(j.value,'$.traceId') AS trace
@@ -51,95 +39,85 @@ const insert = write<
       .map((field) => `json_extract(value,'$.${field}')`)
       .join(',')},?2,?3,?6 FROM ranked
     WHERE rank+held<=?5 LIMIT MAX(0,MIN(?4-(SELECT spans FROM telemetry_totals WHERE id=1),CAST(?4/MAX(1,${liveTelemetryCount('?3')}) AS INTEGER)-(SELECT spans FROM telemetry_keys WHERE id=?2)))
-    ON CONFLICT(key_id,trace_id,span_id) DO NOTHING RETURNING trace_id,span_id,(SELECT wake_revision FROM telemetry_totals WHERE id=1) AS before_wake`,
+    ON CONFLICT(key_id,trace_id,span_id) DO NOTHING RETURNING (SELECT wake_revision FROM telemetry_totals WHERE id=1) AS before_wake`,
 });
-const usage = read<[key: string, now: number], { spans: number; quota: number }>({
-  name: 'telemetryIngest.usage',
-  sql: `SELECT spans,CAST(${TELEMETRY_SPAN_LIMIT}/MAX(1,${liveTelemetryCount('?2')}) AS INTEGER) AS quota FROM telemetry_keys WHERE id=?1`,
+/** How many sent spans the key does not hold, from each distinct span's id and how often it was sent. */
+const refusedSql = (key: string, sent: string) => `(SELECT COALESCE(SUM(json_extract(j.value,'$[2]')),0) FROM json_each(${sent}) j
+    WHERE NOT EXISTS(SELECT 1 FROM telemetry_spans s WHERE s.key_id=${key} AND s.trace_id=json_extract(j.value,'$[0]') AND s.span_id=json_extract(j.value,'$[1]')))`;
+const outcome = read<[key: string, now: number], { spans: number; quota: number; wake_revision: number }>({
+  name: 'telemetryIngest.outcome',
+  sql: `SELECT spans,CAST(${TELEMETRY_SPAN_LIMIT}/MAX(1,${liveTelemetryCount('?2')}) AS INTEGER) AS quota,
+    (SELECT wake_revision FROM telemetry_totals WHERE id=1) AS wake_revision FROM telemetry_keys WHERE id=?1`,
 });
-const touch = write<[key: string, now: number]>({
-  name: 'telemetryIngest.touch',
-  sql: telemetryKeyUseSql('?1', '?2'),
+/** Writes and answers nothing where nothing was rejected. */
+const countRejected = write<[key: string, hour: number, unreadable: number, sent: string], { refused: number }>({
+  name: 'telemetryIngest.countRejected',
+  sql: `INSERT INTO telemetry_counts(key_id,hour,rejected) SELECT ?1,?2,rejected FROM (SELECT ?3+${refusedSql('?1', '?4')} AS rejected) WHERE rejected>0
+    ON CONFLICT(key_id,hour) DO UPDATE SET rejected=rejected+excluded.rejected RETURNING ${refusedSql('?1', '?4')} AS refused`,
 });
-const count = write<
-  [key: string, hour: number, accepted: number, rejected: number, logs: number, metrics: number]
->({
-  name: 'telemetryIngest.count',
-  sql: `INSERT INTO telemetry_counts(key_id,hour,accepted,rejected,logs,metrics) VALUES(?1,?2,?3,?4,?5,?6)
-    ON CONFLICT(key_id,hour) DO UPDATE SET accepted=accepted+excluded.accepted,rejected=rejected+excluded.rejected,
-      logs=logs+excluded.logs,metrics=metrics+excluded.metrics`,
+const touchRejected = write<[key: string, now: number, unreadable: number, sent: string]>({
+  name: 'telemetryIngest.touchRejected',
+  sql: `${telemetryKeyUseSql('?1', '?2')} AND (?3>0 OR ${refusedSql('?1', '?4')}>0)`,
 });
 
-export const telemetryKeyEnded = (error: unknown): boolean => refused(error, keyEnded);
-/** One span insert for the whole request; duplicate ids retain their key's first immutable facts. */
-export async function storeTelemetrySpans(
-  db: RelationalStore,
-  request: { key: string; spans: readonly TelemetrySpan[]; now: number },
-): Promise<{
+/** What became of one export: how many of its spans the key now holds or was refused, and the quota it was judged against. */
+export interface StoredTelemetry {
   accepted: number;
+  rejected: number;
   retained: number;
   quotaReached: boolean;
   usedSpans: number;
   spanQuota: number;
   wake: boolean;
-}> {
-  const unique = new Map<string, TelemetrySpan>();
-  for (const span of request.spans)
-    if (!unique.has(`${span.traceId}/${span.spanId}`)) unique.set(`${span.traceId}/${span.spanId}`, span);
-  const payload = JSON.stringify([...unique.values()]);
-  if (unique.size === 0)
-    return { accepted: 0, retained: 0, quotaReached: false, usedSpans: 0, spanQuota: 0, wake: false };
-  const already = await rows(db, held.bind(payload, request.key));
-  const [, saved, state] = await commit(
+}
+
+/**
+ * One commit for a whole export: the spans, the rejections counted against the key and the key's last use land together
+ * or not at all. `rejected` counts the spans refused before they came here. Duplicate ids retain their key's first
+ * immutable facts and count as accepted.
+ */
+export async function storeTelemetrySpans(
+  db: RelationalStore,
+  { key, now, spans, rejected: unreadable = 0 }: { key: string; now: number; spans: readonly TelemetrySpan[]; rejected?: number },
+): Promise<StoredTelemetry> {
+  const unique = new Map<string, { span: TelemetrySpan; times: number }>();
+  for (const span of spans) {
+    const id = `${span.traceId}/${span.spanId}`, held = unique.get(id);
+    if (held) held.times++;
+    else unique.set(id, { span, times: 1 });
+  }
+  const sent = JSON.stringify([...unique.values()].map(({ span, times }) => [span.traceId, span.spanId, times]));
+  const rejections = [countRejected.bind(key, Math.floor(now / TELEMETRY_HOUR_MS), unreadable, sent), touchRejected.bind(key, now, unreadable, sent)] as const;
+  if (unique.size === 0) {
+    if (unreadable > 0) await commit(db, ...rejections);
+    return { accepted: 0, rejected: unreadable, retained: 0, quotaReached: false, usedSpans: 0, spanQuota: 0, wake: false };
+  }
+  const [saved, facts, rejection] = await commit(
     db,
-    liveKey.bind(request.key, request.now),
     insert.bind(
-      payload,
-      request.key,
-      request.now,
+      JSON.stringify([...unique.values()].map(({ span }) => span)),
+      key,
+      now,
       TELEMETRY_SPAN_LIMIT,
       TELEMETRY_SPANS_PER_TRACE,
-      Math.max(...request.spans.map((span) => span.endMs)),
+      Math.max(...spans.map((span) => span.endMs)),
     ),
-    workStatus.bind(),
+    outcome.bind(key, now),
+    ...rejections,
   );
-  const accepted = new Set([...already, ...saved.results].map((row) => `${row.trace_id}/${row.span_id}`));
-  const current = (await rows(db, usage.bind(request.key, request.now)))[0]!;
+  const refused = rejection.results[0]?.refused ?? 0;
+  const { spans: usedSpans, quota: spanQuota, wake_revision } = facts.results[0]!;
   return {
-    accepted: request.spans.filter((span) => accepted.has(`${span.traceId}/${span.spanId}`)).length,
+    accepted: spans.length - refused,
+    rejected: unreadable + refused,
     retained: saved.results.length,
-    wake: saved.results.length > 0 && saved.results[0]!.before_wake < state.results[0]!.wake_revision,
-    quotaReached: current.spans >= current.quota,
-    usedSpans: current.spans,
-    spanQuota: current.quota,
+    wake: saved.results.length > 0 && saved.results[0]!.before_wake < wake_revision,
+    quotaReached: usedSpans >= spanQuota,
+    usedSpans,
+    spanQuota,
   };
 }
-export async function countTelemetry(
-  db: RelationalStore,
-  request: {
-    key: string;
-    now: number;
-    accepted?: number;
-    rejected?: number;
-    logs?: number;
-    metrics?: number;
-  },
-): Promise<void> {
-  if (!(request.accepted || request.rejected || request.logs || request.metrics)) return;
-  await commit(
-    db,
-    liveKey.bind(request.key, request.now),
-    touch.bind(request.key, request.now),
-    count.bind(
-      request.key,
-      Math.floor(request.now / 3_600_000),
-      request.accepted ?? 0,
-      request.rejected ?? 0,
-      request.logs ?? 0,
-      request.metrics ?? 0,
-    ),
-  );
-}
+
 const counts = read<
   [sinceHour: number],
   { key_id: string; accepted: number; rejected: number; logs: number; metrics: number }
@@ -149,4 +127,4 @@ const counts = read<
  FROM telemetry_counts WHERE hour>=?1 GROUP BY key_id`,
 });
 export const telemetryCounts = (db: RelationalStore, since: number) =>
-  rows(db, counts.bind(Math.floor(since / 3_600_000)));
+  rows(db, counts.bind(Math.floor(since / TELEMETRY_HOUR_MS)));

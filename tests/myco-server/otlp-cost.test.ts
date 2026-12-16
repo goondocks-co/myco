@@ -1,12 +1,11 @@
 import { expect, it } from 'bun:test';
-import { TELEMETRY_INGEST_POLICY } from '@myco-server-worker/auth/telemetry-policy.js';
+import { telemetryIngest } from '@myco-server-worker/auth/operation-handler.js';
 import { receiveTelemetry } from '@myco-server-worker/core/telemetry-receiver.js';
 import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { parseTraces as parseAtReceipt } from '@myco-server-worker/core/otlp.js';
 import {
-  countTelemetry,
   storeTelemetrySpans,
   telemetryCounts,
 } from '@myco-server-worker/db/telemetry/ingest.js';
@@ -25,6 +24,7 @@ import { invocationsForSession } from '@myco-server-worker/core/telemetry-invoca
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 import { telemetryBatch, telemetrySpan, telemetryTrace } from './helpers/telemetry.js';
 const NOW = 1_800_000_000_000;
+const route = { authorization: telemetryIngest.declaration, handler: telemetryIngest };
 const parseTraces = (raw: unknown) => parseAtReceipt(raw, String, NOW);
 
 it('ingest, reported invocations and an unchanged wake remain bounded as settled history grows', async () => {
@@ -233,7 +233,7 @@ it('receiver no-ops write nothing and idle work reads one flag as live keys grow
           now: NOW,
         });
       if (from === 0) {
-        await countTelemetry(db, { key: 'http-0', now: NOW - 2 * 86400000, rejected: 1 });
+        await storeTelemetrySpans(db, { key: 'http-0', spans: [], now: NOW - 2 * 86400000, rejected: 1 });
         await runTelemetryWork(db, NOW);
         expect(await telemetryCounts(db, NOW - 3 * 86400000)).toEqual([]);
       }
@@ -257,6 +257,7 @@ it('receiver no-ops write nothing and idle work reads one flag as live keys grow
         extra: 16,
         run: async (db: Parameters<typeof receiveTelemetry>[0]['db'], at: { scale: number }) => {
           scale = at.scale;
+          const receipt = NOW + (scale * 3 + (index >= 4 ? index - 3 : 0)) * 60000;
           const payload =
             body ??
             telemetryBatch(
@@ -271,9 +272,10 @@ it('receiver no-ops write nothing and idle work reads one flag as live keys grow
               headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
               body: typeof payload === 'string' ? payload : JSON.stringify(payload),
             }),
-            NOW + (scale * 3 + (index >= 4 ? index - 3 : 0)) * 60000,
+            receipt,
             'cost',
-            TELEMETRY_INGEST_POLICY,
+            route,
+            () => receipt,
           );
           expect(response.status).toBe(index === 0 ? 400 : 200);
           while (pending.length) await pending.shift()!();
@@ -294,7 +296,8 @@ it('receiver no-ops write nothing and idle work reads one flag as live keys grow
               }),
               now,
               'cost',
-              TELEMETRY_INGEST_POLICY,
+              route,
+              () => now,
             );
           expect((await reject(store, receipt)).status).toBe(200);
           expect((await reject(db, receipt + 1)).status).toBe(200);

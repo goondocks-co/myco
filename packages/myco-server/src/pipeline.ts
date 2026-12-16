@@ -18,6 +18,7 @@ import { ProjectNotRegistered } from './core/project-creation.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
 import { decodeBody, parseJsonObject, type DecodedBody } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
+import { receiveTelemetry } from './core/telemetry-receiver.js';
 import { ContextTimings, withContextServerTiming } from './core/context-timing.js';
 import { runControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
@@ -370,7 +371,7 @@ export function createServer(deps: ServerDeps) {
     }
     const anonymous = async () => ((await env.sourceLimit.limit({ key: source })).success ? unauthorized() : limited());
 
-    if (matched?.route.auth === 'telemetry') return matched.route.handler(env, request, now, source, matched.route.authorization);
+    if (matched?.route.auth === 'telemetry') return receiveTelemetry(env, request, now, source, matched.route, deps.now);
 
     // The human surface sits BELOW source identity so it is metered like any other
     // credential-free traffic: an auth route makes an outbound call to GitHub, and a

@@ -1,5 +1,5 @@
 import { decisionWriteStore, type DecisionRefusal } from './member-write-store.js';
-import { grantWriteStore } from './write-authority-store.js';
+import { grantWriteStore, telemetryWriteStore } from './write-authority-store.js';
 import { attemptOf, runDeadline } from '../core/run-deadline.js';
 import { runWriteStore } from '../core/run-write-store.js';
 import { runAccount, type RunAccount } from '../core/run-account.js';
@@ -297,7 +297,7 @@ export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: bo
 type WriteBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
 const admissions = new WeakMap<Authorized, {
   declaration: AuthorizationDeclaration; bind?: WriteBinding; account?: WriteBinding; decisionsFor?: (admitted: ProtocolAdmission['principal']) => ToolDecisions; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
-  settle?: UploadSettlement; again?: () => Promise<Decision>;
+  settle?: UploadSettlement; again?: () => Promise<Decision>; telemetryKey?: string;
 }>();
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
@@ -492,6 +492,13 @@ export function toolProject(scope: Authorized['scope']): ProjectKey {
   throw new Error('Expected an admission to one Project');
 }
 
+/** The one telemetry key a decision holds: the one that authenticated an export, or the one an administrator's path names. */
+export function admittedTelemetryKey(decision: Authorized): string {
+  const key = admissions.get(decision)?.telemetryKey;
+  if (!key) throw new Error('Expected an admission to one telemetry key');
+  return key;
+}
+
 /** Only the serving store that answered this operation can carry its writes, and only while whom it admitted still holds. */
 export function admittedStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
   const bind = admissions.get(decision)?.bind;
@@ -526,6 +533,8 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     bind = (clock, onRefused) => decisionWriteStore(db, evidence, onRefused, clock);
   } else if (principal.kind === 'grant' && db) {
     bind = clock => grantWriteStore(db, { ...principal, clock });
+  } else if (principal.kind === 'telemetry' && db) {
+    bind = clock => telemetryWriteStore(db, { keyId: principal.keyId, clock });
   } else if (principal.kind === 'run' && db) {
     const run = liveHeld(snapshot, now, selectors.control);
     const { tool } = selectors;
@@ -537,7 +546,8 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   // Nobody's standing admits these, so none can end under them: each write they make names the account or the one-use key that proves it.
   if (db && declaration.resource === 'protocol' && (principal.kind === 'enrollment' || decision.scope.kind === 'self')) bind = () => db;
   const { targetMember: target } = snapshot;
-  admissions.set(decision, { declaration, bind, account, placement, settle: db && uploadSettlement(db),
+  const telemetryKey = principal.kind === 'telemetry' ? principal.keyId : declaration.source.kind === 'path' && declaration.source.parameter === 'keyId' ? selectors.params.keyId : undefined;
+  admissions.set(decision, { declaration, bind, account, placement, telemetryKey, settle: db && uploadSettlement(db),
     decisionsFor: db && (admitted => toolDecisions(db, admitted)), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
   return decision;

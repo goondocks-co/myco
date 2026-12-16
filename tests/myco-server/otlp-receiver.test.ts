@@ -1,5 +1,5 @@
 import { KEY_DAY_MS } from '@goondocks/myco-shared/key-lifetime';
-import type { IssuedTelemetryKey, TelemetryKeyList } from '@goondocks/myco-shared/telemetry-key-contract';
+import type { IssuedTelemetryKey } from '@goondocks/myco-shared/telemetry-key-contract';
 import { TOKEN_KINDS_STEP } from '@myco-server-worker/db/schema-steps-token-kinds.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 import { applySchemaSteps } from './helpers/migrate.js';
@@ -66,32 +66,31 @@ describe('OpenTelemetry receiver', () => {
       expect((await rotate(issued.id)).status).toBe(404);
       expect((await send(issued.key)).status).toBe(401);
       expect((await send(rotated.key)).status).toBe(200);
-      const keys = async () => ((await (await f.owner(path)).json()) as TelemetryKeyList).keys;
       expect((await runTelemetryWork(f.e.db, rotatedAt)).more).toBe(false);
       expect(await reports()).toEqual([issued.id, rotated.id].sort());
-      expect((await keys()).find(k => k.id === issued.id)).toMatchObject({
+      expect((await f.keys()).find(k => k.id === issued.id)).toMatchObject({
         rotatedTo: rotated.id, revokedAt: null, expiresAt: rotatedAt, usedSpans: 1, accepted: 1,
       });
       f.advance(rotated.expiresAt);
       expect((await send(rotated.key)).status).toBe(401);
       expect((await rotate(rotated.id)).status).toBe(404);
-      const list = await keys();
+      const list = await f.keys();
       expect(list.find(k => k.id === rotated.id)?.expiresAt).toBe(rotated.expiresAt);
       expect(list.find(k => k.id === f.id)?.spanQuota).toBe(TELEMETRY_SPAN_LIMIT);
       expect(JSON.stringify(list)).not.toContain(rotated.key);
       const afterCounts = rotated.expiresAt + TELEMETRY_HOUR_MS;
       f.advance(afterCounts);
       expect((await runTelemetryWork(f.e.db, afterCounts)).more).toBe(false);
-      expect((await keys()).find(k => k.id === rotated.id)).toMatchObject({ accepted: 0, usedSpans: 1 });
+      expect((await f.keys()).find(k => k.id === rotated.id)).toMatchObject({ accepted: 0, usedSpans: 1 });
       expect(await reports()).toEqual([issued.id, rotated.id].sort());
       const afterReports = rotatedAt + TELEMETRY_RETENTION_MS + 1;
       f.advance(afterReports);
       await runTelemetryWork(f.e.db, afterReports);
       expect(await reports()).toEqual([]);
-      expect((await keys()).map(k => k.id)).toEqual([f.id]);
+      expect((await f.keys()).map(k => k.id)).toEqual([f.id]);
       const replacement = await (await rotate(f.id)).json() as IssuedTelemetryKey;
       await runTelemetryWork(f.e.db, afterReports);
-      expect((await keys()).map(k => k.id)).toEqual([replacement.id]);
+      expect((await f.keys()).map(k => k.id)).toEqual([replacement.id]);
     } finally { f.e.sqlite.close(); }
   });
 
@@ -116,10 +115,7 @@ describe('OpenTelemetry receiver', () => {
         )
       ).status,
     ).toBe(200);
-    const listed = (await (await f.owner('/api/telemetry/keys')).json()) as {
-      keys: Record<string, unknown>[];
-    };
-    expect(listed.keys).toEqual([
+    expect(await f.keys()).toEqual([
       expect.objectContaining({
         label: 'test sender', ttlDays: 90, expiresAt: NOW + 90 * KEY_DAY_MS, rotatedTo: null,
         lastUsedAt: NOW,
@@ -246,7 +242,7 @@ describe('OpenTelemetry receiver', () => {
     expect((await invocationsForSession(f.e.db, 'proj_2', 'worker /β')).rows).toEqual([]);
     expect(await startedBy(f.e.db, 'proj_2', 'worker /β')).toBeNull();
     while ((await runTelemetryWork(f.e.db, NOW)).more) {}
-    expect(((await (await f.owner('/api/telemetry/keys')).json()) as TelemetryKeyList).keys).toEqual([]);
+    expect(await f.keys()).toEqual([]);
     f.e.sqlite.close();
   });
 
@@ -339,7 +335,7 @@ describe('OpenTelemetry receiver', () => {
       expect((await f.send(telemetryTrace('lead', 'worker'))).status).toBe(200);
       await reconcileTelemetry(f.e.db, NOW);
       await read();
-      const { key } = await (await f.owner('/api/telemetry/keys', { label: 'second sender' })).json() as { key: string };
+      const { key } = await f.issue('second sender');
       expect((await f.send(telemetryTrace('other-lead', 'worker'), '/v1/traces', { authorization: `Bearer ${key}` })).status).toBe(200);
       await reconcileTelemetry(f.e.db, NOW);
       await read();

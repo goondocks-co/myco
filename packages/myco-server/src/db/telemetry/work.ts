@@ -7,7 +7,7 @@ export interface TelemetryWork {
   work_due: number | null;
   wake_revision: number;
 }
-export const workStatus = read<[], TelemetryWork>({
+const workStatus = read<[], TelemetryWork>({
   name: 'telemetryWork.status',
   sql: 'SELECT keys,work_due,wake_revision FROM telemetry_totals WHERE id=1',
 });
