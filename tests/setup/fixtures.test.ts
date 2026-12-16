@@ -9,7 +9,7 @@ import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { fleetReports, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { producedSql } from '@myco-server-worker/db/runs/run-output.js';
 import { FIRST_MEMBER_KEY } from '@myco-server-worker/core/ownership.js';
-import { handleDevicePoll } from '@myco-server-worker/auth/device.js';
+import { enrollmentOperations } from '@myco-server-worker/auth/device.js';
 import { readRunnerRecord } from '@myco/runner/runner-registry.js';
 import { readLocalRecord, readLocalSecrets } from '@myco/server/local.js';
 import { defaultSpec, servicePaths } from '@myco/server/service.js';
@@ -80,10 +80,8 @@ describe('persisted setup interruption fixtures', () => {
     const fixture = sqliteEnv();
     try {
       const approval = await timedOutApproval(fixture.serverEnv, NOW);
-      const response = await handleDevicePoll(fixture.serverEnv, new Request('https://setup.invalid/auth/device/poll', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device_code: approval.device_code }),
-      }), NOW);
-      expect(await response.json() as { error: string }).toEqual({ error: 'expired_token' });
+      const poll = { db: fixture.serverEnv.db, now: NOW, source: '192.0.2.1', origin: 'https://setup.invalid' };
+      expect(await enrollmentOperations.pollDevice(poll, { deviceCode: approval.device_code })).toEqual({ refused: 'expired_token' });
       expect(fixture.sqlite.query('SELECT decision FROM device_requests').get()).toEqual({ decision: null });
     } finally { fixture.sqlite.close(); }
   });

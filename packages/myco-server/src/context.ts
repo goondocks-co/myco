@@ -1,30 +1,16 @@
 import type { WorkerPrincipal } from './core/worker-lease.js';
 import type { RunnerAuth } from './auth/runners.js';
-import type { OutboundFetch } from './core/adapters.js';
 import type { RuntimeClaims } from './auth/tokens.js';
 import type { OwnerConfig } from './auth/owner/config.js';
 import type { OwnerSession } from './auth/owner/cookie.js';
 import type { Action, AuthorizationDeclaration, AuthorizationSubject, SubjectKind } from './auth/authorization.js';
 import type { DashboardMember } from './auth/identity-link.js';
-import type { InstalledAnswer } from '@goondocks/myco-shared/github-app-setup';
-
-/** Context for a credential-free auth route: the owner configuration and outbound fetch, and deliberately no bindings. */
-export interface AuthContext {
-  deploymentId: string;
-  config: OwnerConfig;
-  fetchImpl: OutboundFetch;
-  now: number;
-  /** The request's own origin, the OAuth redirect URI is built from it so one deployment never redirects to another. */
-  origin: string;
-  /** GitHub's answer for one installation of this Deployment's App, read with the App's key; it reaches no storage. */
-  githubInstallation: (installationId: number) => Promise<InstalledAnswer>;
-}
 
 /** Context for a dashboard session route: the verified session, the member its account is linked to, and the request. */
 export interface OwnerContext {
   request: Request;
   session: OwnerSession;
-  /** The member the session's GitHub account is linked to, admitted at the authority the route declares. Every session route but the two that link an account runs for a member. */
+  /** The member the session's GitHub account is linked to, admitted at the authority the route declares. */
   member: DashboardMember;
   config: OwnerConfig;
   params: Record<string, string>;
@@ -35,9 +21,6 @@ export interface OwnerContext {
 }
 
 export type Admitted<T> = T & { subject: Readonly<AuthorizationSubject> };
-
-/** Context for the two routes that serve a signed-in account ahead of membership: `member` is null for an account no member is linked to. */
-export type SessionContext = Omit<OwnerContext, 'member'> & { member: DashboardMember | null };
 
 /** Context for a json route: the pipeline has read the body. `machineId` is the token's; the pipeline refuses a token without one before any handler runs. The token's lifetime and lineage travel with it for the refresh route. */
 export interface RouteContext {

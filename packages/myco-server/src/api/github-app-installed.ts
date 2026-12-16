@@ -1,5 +1,5 @@
 import { GITHUB_APP_SETUP_PATH, RETURNED_INSTALLATION_PARAM, type InstalledAnswer } from '@goondocks/myco-shared/github-app-setup';
-import type { AuthContext } from '../context.js';
+import { signInOperation } from '../auth/operation-handler.js';
 
 const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const INSTALLATION_ID = /^[1-9][0-9]{0,15}$/;
@@ -35,17 +35,15 @@ function installedPage(answer: Extract<InstalledAnswer, { state: 'installed' }>,
  * change its repositories. It states what GitHub says now of the installation the address names, read with the App's
  * key; it reads no storage and changes nothing, since anyone can open it with any number.
  */
-export async function handleGitHubAppInstalled(request: Request, ctx: AuthContext): Promise<Response> {
-  const raw = new URL(request.url).searchParams.get('installation_id') ?? '';
-  if (!INSTALLATION_ID.test(raw)) {
-    return page('Nothing to show here', ['GitHub returns here after the App is installed, naming the installation. This address names none.'], { words: 'Open Myco', href: '/' });
-  }
-  const installationId = Number(raw);
-  const answer = await ctx.githubInstallation(installationId);
+export const handleGitHubAppInstalled = signInOperation('installation', ({ searchParams }) => {
+  const raw = searchParams.get('installation_id') ?? '';
+  return INSTALLATION_ID.test(raw) ? { installationId: Number(raw) }
+    : page('Nothing to show here', ['GitHub returns here after the App is installed, naming the installation. This address names none.'], { words: 'Open Myco', href: '/' });
+}, ({ installationId, answer }) => {
   switch (answer.state) {
     case 'installed': return installedPage(answer, installationId);
     case 'unknown': return page('No such installation', [`GitHub shows no installation ${installationId} of this server’s App. Nothing changed.`], { words: 'Open Myco', href: repositoriesLink(null) });
     case 'unavailable': return page('GitHub could not be asked', [`Myco could not ask GitHub about installation ${installationId}: ${answer.reason}`, 'Nothing changed. Settings → Repositories checks again.'],
       { words: 'Open Settings → Repositories', href: repositoriesLink(installationId) });
   }
-}
+});

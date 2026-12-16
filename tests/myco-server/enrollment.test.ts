@@ -22,7 +22,7 @@ const NOW = 1_700_000_000_000;
 
 /** Exchanges a key through the one join that spends it, answering what the wire carries. */
 async function joined(db: ServerEnv['db'], key: string, now: number, machineId: string): Promise<{ joined: boolean; code?: string }> {
-  return await (await joinMember({ db } as ServerEnv, { key, machineId }, now)).json() as { joined: boolean; code?: string };
+  return joinMember({ db, now }, { key, machineId });
 }
 
 describe('enrollment authorities', () => {

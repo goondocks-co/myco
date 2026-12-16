@@ -14,7 +14,12 @@ import { captureEvent, refused, type IngestResult } from '../ingest/events.js';
 import { storeUpload, type BlobResult, type Upload } from '../ingest/blobs.js';
 import { noteTurnStarted } from '../ingest/turn-start.js';
 import { drainAfterRelease } from '../core/release.js';
-import { credentialListScope, dashboardPolicies } from './http-authorization.js';
+import { credentialListScope, dashboardPolicies, entryPolicies } from './http-authorization.js';
+import { accountOperations, type SignedInAccount } from './account.js';
+import { enrollmentOperations, type EnrollingMachine } from './device.js';
+import { readCookie } from './owner/cookie.js';
+import { OAUTH_STATE_COOKIE } from './owner/github.js';
+import { signInOperations, type SignInExchange } from './owner/sign-in.js';
 import { administrationOperations, type Administrator, type Visitor } from './administration.js';
 import { issueIdentityLinkAuthority } from './identity-link.js';
 import { machineExchange, type MachineReport } from './machine-exchange.js';
@@ -172,6 +177,62 @@ class AdmittedOperation<D extends AuthorizationDeclaration, Input, Output> {
 
 export const isOperationHandler = (value: unknown, declaration: AuthorizationDeclaration): boolean =>
   RegisteredOperation.registered(value, declaration) || AdmittedOperation.registered(value, declaration);
+
+type Operations = Record<string, (actor: never, input: never) => Promise<unknown>>;
+type AskOf<O extends Operations, N extends keyof O> = Parameters<O[N]> extends [unknown, infer Input] ? Input : undefined;
+type ResultOf<O extends Operations, N extends keyof O> = Awaited<ReturnType<O[N]>>;
+
+export type PublicOperation = AdmittedOperation<MemberDeclaration, undefined, Response>;
+
+/** An answer that is the same for everyone. Its handler is given nothing. */
+export function publicOperation(answer: () => Response): PublicOperation {
+  return new AdmittedOperation(issuer, entryPolicies.anyone, async () => answer(), 'public');
+}
+
+interface SignInInput extends SignInExchange { searchParams: URLSearchParams; cookie: string | null }
+export type SignInOperation = AdmittedOperation<MemberDeclaration, SignInInput, Response>;
+/** What a browser brings back: the address's query, and the state this server planted in it. */
+type SignInQuery = Readonly<{ searchParams: URLSearchParams; planted: string | null }>;
+type SignInName = keyof typeof signInOperations;
+const signIns: { readonly [N in SignInName]: (exchange: SignInExchange, input: AskOf<typeof signInOperations, N>) => Promise<ResultOf<typeof signInOperations, N>> } = signInOperations;
+
+/** One exchange with GitHub for a caller nobody has identified. Its handler holds neither the keys it is made with nor a way to ask anything else. */
+export function signInOperation<const N extends SignInName>(name: N, decode: (query: SignInQuery) => AskOf<typeof signInOperations, N> | Response,
+  present: (result: ResultOf<typeof signInOperations, N>) => Response): SignInOperation {
+  return new AdmittedOperation(issuer, entryPolicies.anyone, async (_decision, { searchParams, cookie, ...exchange }) => {
+    const input = decode({ searchParams, planted: readCookie(cookie, OAUTH_STATE_COOKIE) || null });
+    return input instanceof Response ? input : present(await signIns[name](exchange, input));
+  }, name);
+}
+
+interface AccountInput extends Pick<SignedInAccount, 'classifyError' | 'now' | 'account'> { body: DecodedBody }
+export type AccountOperation = AdmittedOperation<MemberDeclaration, AccountInput, Response>;
+type AccountName = keyof typeof accountOperations;
+const accounts: { readonly [N in AccountName]: (actor: SignedInAccount, input: AskOf<typeof accountOperations, N>) => Promise<ResultOf<typeof accountOperations, N>> } = accountOperations;
+
+/** What a signed-in account does for itself. The account is its session's, and the member beside it the decision's, or none. */
+export function accountOperation<const N extends AccountName>(name: N, decode: (body: DecodedBody) => AskOf<typeof accountOperations, N> | Response,
+  present: (result: ResultOf<typeof accountOperations, N>) => Response): AccountOperation {
+  return new AdmittedOperation(issuer, entryPolicies.account, async (decision, { body, ...session }, clock) => {
+    const input = decode(body);
+    return input instanceof Response ? input
+      : present(await accounts[name]({ ...session, db: admittedStore(decision, clock), subject: decision.subject }, input));
+  }, name);
+}
+
+interface EnrollmentInput extends Omit<EnrollingMachine, 'db'> { body: DecodedBody }
+export type EnrollmentOperation = AdmittedOperation<MemberDeclaration, EnrollmentInput, Response>;
+type EnrollmentName = keyof typeof enrollmentOperations;
+const enrollments: { readonly [N in EnrollmentName]: (machine: EnrollingMachine, input: AskOf<typeof enrollmentOperations, N>) => Promise<ResultOf<typeof enrollmentOperations, N>> } = enrollmentOperations;
+
+/** One step of a machine becoming a member's, before it holds a credential. What it presents is decoded once, and the operation spends it. */
+export function enrollmentOperation<const N extends EnrollmentName>(name: N, decode: (body: DecodedBody) => AskOf<typeof enrollmentOperations, N> | Response,
+  present: (result: ResultOf<typeof enrollmentOperations, N>) => Response): EnrollmentOperation {
+  return new AdmittedOperation(issuer, entryPolicies.enrollment, async (decision, { body, ...machine }, clock) => {
+    const input = decode(body);
+    return input instanceof Response ? input : present(await enrollments[name]({ ...machine, db: admittedStore(decision, clock) }, input));
+  }, name);
+}
 
 /** What a protocol adapter is handed beside whom the route admitted: the body as parsed, or null where it is not JSON, and the Project a call that names none addresses. */
 export interface ProtocolInput {

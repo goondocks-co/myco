@@ -14,6 +14,13 @@ export function httpPolicy<const S extends Exclude<AuthorizationDeclaration['sou
   return { source, resource, action, resolver, subjects: (subjects ?? ['member']) as K, transport: 'http' as const };
 }
 
+/** Who reaches the Deployment ahead of any standing in it: anyone, a signed-in account, and a machine presenting an enrollment key. */
+export const entryPolicies = {
+  anyone: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['public']),
+  account: httpPolicy({ kind: 'self' }, 'protocol', 'protocol', 'protocol', ['account', 'member']),
+  enrollment: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']),
+} as const;
+
 export const invitationAction = {
   actions: ['admin', 'owner'],
   resolve: (input, resource) => {

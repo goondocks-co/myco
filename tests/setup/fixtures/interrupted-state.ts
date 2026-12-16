@@ -2,7 +2,7 @@ import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapte
 import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
 import { setupFirstOwner } from '@myco-server-worker/core/first-owner.js';
 import { IDENTITY_LINK_TTL_MS } from '@myco-server-worker/auth/identity-link.js';
-import { DEVICE_TTL_MS, handleDeviceStart } from '@myco-server-worker/auth/device.js';
+import { DEVICE_TTL_MS, enrollmentOperations } from '@myco-server-worker/auth/device.js';
 import { createLocalDeployment, DEFAULT_LOCAL_RECORD, resolveLocalPaths } from '@myco/server/local.js';
 import { RUNNER_RECORD_VERSION, publishRunnerRecord, withRunnerLock } from '@myco/runner/runner-registry.js';
 import { convertManifestCode, signInPendingPath, writeSignInPending } from '@myco/server/github-app.js';
@@ -31,12 +31,10 @@ export function expiredOwnerLink(db: RelationalStore, now: number) {
 
 /** A genuine pending device request whose approval window has elapsed at `now`. */
 export async function timedOutApproval(env: ServerEnv, now: number) {
-  const response = await handleDeviceStart(env, new Request('https://setup.invalid/auth/device/start', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ machineId: 'machine_setup_pending', machineName: 'Fixture machine', os: 'fixture' }),
-  }), now - DEVICE_TTL_MS - 1, '192.0.2.1');
-  if (!response.ok) throw new Error(`fixture device start refused: ${response.status}`);
-  return response.json() as Promise<{ device_code: string; user_code: string; expires_in: number }>;
+  const started = await enrollmentOperations.startDevice({ db: env.db, now: now - DEVICE_TTL_MS - 1, source: '192.0.2.1', origin: 'https://setup.invalid' },
+    { machineId: 'machine_setup_pending', machineName: 'Fixture machine', os: 'fixture' });
+  if ('refused' in started) throw new Error(`fixture device start refused: ${started.refused}`);
+  return started;
 }
 
 /** Enrollment is durable in the runner registry; no service unit is installed. */

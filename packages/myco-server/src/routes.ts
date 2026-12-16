@@ -10,8 +10,8 @@ import { MAX_REPOSITORY_REQUEST_BYTES } from '@goondocks/myco-shared/repository'
 import { handleSetup } from './api/setup.js';
 import { handleLegacyHistory } from './api/legacy-history.js';
 import { LEGACY_HISTORY_PATH, PROJECT_BY_REMOTE_PATH } from '@goondocks/myco-shared/member-protocol';
-import { handleDeviceStart, handleDevicePoll, handleRunnerDeviceStart, handleRunnerDevicePoll, handleRunnerDeviceApprove } from './auth/device.js';
-import { handleDeviceApprove, handleDeviceDeny, handleDevicePreview } from './api/device.js';
+import { handleRunnerDeviceStart, handleRunnerDevicePoll, handleRunnerDeviceApprove } from './auth/device.js';
+import { handleDeviceApprove, handleDeviceDeny, handleDevicePoll, handleDevicePreview, handleDeviceStart } from './api/device.js';
 import { handleAgentPayers, handleAgentSignIn, handleAgentWorkCheck, handleRunnerCredentialChoice, handleRenameRunner, handleRecredentialRunner, handleRequestRunnerUpdate, handleControlRunner, handleListRunners, handleRemovedRunners, handleRunnerContact, handleRunnerRotate } from './api/runners.js';
 import {
   handleCredentialMemberRole, handleCredentialRoles, handleMemberOwnership, handleMemberOwnershipPreview, handleMemberOwnershipTransfer, handleMemberRawClaim, handleMemberRawClaimPreview,
@@ -21,7 +21,7 @@ import { handleCancelRun } from './api/run-cancel.js';
 import { handleRunnerRuns } from './api/runner-runs.js';
 import { handleFinishedRuns, handleRunHours } from './api/runs-page.js';
 import { dashboardPolicies, httpPolicy } from './auth/http-authorization.js';
-import type { ProtocolOperation, SessionOperation } from './auth/operation-handler.js';
+import { publicOperation, type AccountOperation, type EnrollmentOperation, type ProtocolOperation, type PublicOperation, type SessionOperation, type SignInOperation } from './auth/operation-handler.js';
 import type { AuthorizationDeclaration } from './auth/authorization.js';
 import type { RawAction, RawResource } from './core/raw-resources.js';
 import { handleProcessedBody } from './api/processed.js';
@@ -36,10 +36,9 @@ import { handleMachine, handleMachineActivity, handleMachines, handleRenameMachi
 import { handleConnectUncaptured, handleDismissUncaptured, handleListUncaptured, handleRestoreUncaptured } from './api/uncaptured.js';
 import type { ServerEnv } from './core/adapters.js';
 import type { RunnerContext } from './context.js';
-import type { Admitted, AuthContext, DeploymentContext, OwnerContext, RouteContext, SessionContext } from './context.js';
-import { handleLink, handleMe } from './api/identity.js';
+import type { Admitted, DeploymentContext, OwnerContext, RouteContext } from './context.js';
+import { handleLink, handleLogout, handleMe } from './api/identity.js';
 import { handleLinkGithub } from './auth/members.js';
-import { clearCookie } from './auth/owner/cookie.js';
 import { handleCallback, handleLogin } from './auth/owner/routes.js';
 import { handleArchiveProject, handleCreateProject, handleProjects, handleUnarchiveProject, handleRenameProject } from './api/projects.js';
 import { handleMemberStatus, handleStatus } from './api/status.js';
@@ -91,7 +90,7 @@ import { handlePresence, handleWork, handleWorkNow } from './api/work.js';
 import { handleAttention } from './api/attention.js';
 import { storageOperation } from './api/storage-report.js';
 import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT } from './constants.js';
-import { handleJoin } from './auth/join.js';
+import { handleJoin } from './api/join.js';
 import { handleRefresh } from './auth/refresh.js';
 import { handleMemberCredentialRevoke } from './api/credential-revoke.js';
 import { handleHarnessDispatch } from './api/harness.js';
@@ -100,22 +99,15 @@ import { handleImportPlan } from './api/import.js';
 import { handleMcp } from './mcp/http.js';
 import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps } from './api/worker.js';
 
-/** Public handlers receive the request only; they cannot reach storage or bindings. */
-export type PublicHandler = (request: Request) => Promise<Response>;
 /** Handlers of the retained runtime channel receive the bindings and the consumed request as context; the request stream is spent by the pipeline, which resolves the dispatch they act for. */
 export type MemberHandler = (env: ServerEnv, ctx: RouteContext) => Promise<Response>;
 /** Deployment handlers answer a route scoped to the whole Deployment rather than to one Project: a worker's claim, lease and end. A route declares one to be reached at all, and the pipeline admits the subjects its declaration names: an administrator's legacy worker, and a runner where the declaration names one. */
 type DeploymentHandler = (env: ServerEnv, ctx: DeploymentContext) => Promise<Response>;
-/** Auth handlers require no credential but do need the owner configuration and outbound fetch. They receive a narrowed context and never an `ServerEnv`, so a credential-free route still cannot reach storage or bindings by type. */
-export type AuthHandler = (request: Request, ctx: AuthContext) => Promise<Response>;
 /** Owner handlers run only after a valid session of a linked member the route's authority admits; they receive the bindings and the resolved session. */
 type OwnerHandler = (env: ServerEnv, ctx: Admitted<OwnerContext>) => Promise<Response>;
-
-/** Session handlers run after a valid session whether or not its account is a member; exactly the routes that serve a signed-in non-member carry them. */
-type SessionHandler = (env: ServerEnv, ctx: Admitted<SessionContext>) => Promise<Response>;
 /** Live runner credentials reach contact and rotation handlers. The pipeline answers a removed runner before either handler runs. */
 type RunnerHandler = (env: ServerEnv, ctx: RunnerContext) => Promise<Response>;
-/** Enroll handlers present an enrollment authority rather than a credential, so they reach storage without an authenticated member. They receive the unread request and consume its body themselves, within the bound the pipeline enforces. */
+/** A runner registers itself ahead of any credential, so its handlers reach storage without an authenticated member. They receive the unread request and consume its body themselves, within the bound the pipeline enforces. */
 type EnrollHandler = (env: ServerEnv, request: Request, now: number, source: string) => Promise<Response>;
 
 /** The key a member route answers under: `{<shape>: true|false, …}` on every outcome after authentication, refusals and 503s included. */
@@ -123,7 +115,7 @@ export type Shape = 'persisted' | 'stored' | 'refreshed' | 'answered';
 
 /** `capture: false` marks a member route that is not a member's capture: it is answered on an archived Project, where a capture route is refused. Absent, the route is capture. No route, capture or not, is refused for the bytes a credential has stored. `scope: 'credential'` marks a route answered on the presented credential alone: no Project is read from the request or resolved, whatever header it carries. Only such a route may declare `admitsLapsed: true`, the credential routes where a credential past its own expiry still authenticates — refresh decides against the lineage ceiling, and self-revocation ends its authority; every other route refuses an expired credential. `mintsAuthority: true` marks a member route whose answer is an authority that can outlive the presented credential — a successor token, a key that links a GitHub account and so opens the dashboard's session routes, where invitations, runtimes and grants are minted; a credential its issuer minted not to rotate is refused on every such route. */
 export type Route = { authorization: AuthorizationDeclaration & { transport: 'http' } } & (
-  | { method: string; path: string; auth: 'public'; bodyMode: 'none'; handler: PublicHandler }
+  | { method: string; path: string; auth: 'public'; bodyMode: 'none'; handler: PublicOperation }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; mintsAuthority?: never; handler: MemberHandler; legacyRunRoute: true }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'answered'; capture: false; mintsAuthority?: never; protocol: ProtocolOperation; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; legacyRunRoute?: never }
@@ -131,11 +123,12 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: DeploymentHandler; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; pattern: RegExp; auth: 'member'; bodyMode: 'stream'; shape: 'stored'; capture?: boolean; maxBodyBytes: number; handler: SessionOperation; legacyRunRoute?: true }
   | { method: string; path: string; auth: 'telemetry'; bodyMode: 'json'; maxBodyBytes: number; handler: (env: ServerEnv, request: Request, now: number, source: string, declaration: AuthorizationDeclaration) => Promise<Response> }
-  | { method: string; path: string; auth: 'auth'; unconfiguredSignIn?: 'json' | 'browser'; handler: AuthHandler }
-  | { method: string; path: string; auth: 'enroll'; subject?: 'enrollment' | 'runner-registration'; handler: EnrollHandler }
+  | { method: string; path: string; auth: 'auth'; unconfiguredSignIn?: 'json' | 'browser'; handler: SignInOperation }
+  | { method: string; path: string; auth: 'enroll'; subject?: never; handler: EnrollmentOperation }
+  | { method: string; path: string; auth: 'enroll'; subject: 'runner-registration'; handler: EnrollHandler }
   | { method: string; path: string; auth: 'runner'; bodyMode: 'json'; shape: 'persisted'; admitsLapsed?: true; runner: RunnerHandler }
   | { method: string; path: string; pattern?: RegExp; auth: 'session'; authority: 'admin' | 'member'; raw?: { resource: RawResource['kind']; action: RawAction }; maxBodyBytes?: number; handler: OwnerHandler | SessionOperation }
-  | { method: string; path: string; pattern?: RegExp; auth: 'session'; authority: 'account'; unconfiguredSignIn?: 'json' | 'browser'; handler: SessionHandler });
+  | { method: string; path: string; pattern?: RegExp; auth: 'session'; authority: 'account'; unconfiguredSignIn?: 'json' | 'browser'; handler: AccountOperation });
 
 /**
  * Who a dashboard session route admits, declared on the route and enforced by the pipeline alone:
@@ -149,9 +142,7 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
  */
 export const SESSION_AUTHORITIES = ['admin', 'member', 'account'] as const;
 
-async function health(): Promise<Response> {
-  return Response.json({ ok: true });
-}
+const health = publicOperation(() => Response.json({ ok: true }));
 
 type ProjectPath = `${string}{projectId}${string}`;
 export type CheckedRoute<R> = R extends { path: ProjectPath } ? R & { authorization: { source: { kind: 'path'; parameter?: never } } }
@@ -164,8 +155,8 @@ const ROUTE_DECLARATIONS = [
   { authorization: dashboardPolicies.telemetryKey, method: 'DELETE', path: '/api/telemetry/keys/{keyId}', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleForgetTelemetryKey },
   { authorization: dashboardPolicies.telemetryKey, method: 'POST', path: '/api/telemetry/keys/{keyId}/revoke', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/revoke$/, auth: 'session', authority: 'admin', handler: handleRevokeTelemetryKey },
   { authorization: dashboardPolicies.telemetryKey, method: 'POST', path: '/api/telemetry/keys/{keyId}/rotate', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/rotate$/, auth: 'session', authority: 'admin', handler: rotateTelemetryKeyOperation },
-  { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']), method: 'POST', path: '/auth/device/start', auth: 'enroll', handler: handleDeviceStart },
-  { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']), method: 'POST', path: '/auth/device/poll', auth: 'enroll', handler: handleDevicePoll },
+  { authorization: handleDeviceStart.declaration, method: 'POST', path: '/auth/device/start', auth: 'enroll', handler: handleDeviceStart },
+  { authorization: handleDevicePoll.declaration, method: 'POST', path: '/auth/device/poll', auth: 'enroll', handler: handleDevicePoll },
   { authorization: handleDevicePreview.declaration, method: 'POST', path: '/api/device/preview', auth: 'session', authority: 'member', handler: handleDevicePreview },
   { authorization: handleDeviceApprove.declaration, method: 'POST', path: '/api/device/approve', auth: 'session', authority: 'member', handler: handleDeviceApprove },
   { authorization: handleDeviceDeny.declaration, method: 'POST', path: '/api/device/deny', auth: 'session', authority: 'member', handler: handleDeviceDeny },
@@ -194,7 +185,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleCancelRun.declaration, method: 'POST', path: '/api/projects/{projectId}/runs/{runId}/cancel', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/runs/(?<runId>[^/]{1,384})/cancel$`), auth: 'session', authority: 'member', handler: handleCancelRun },
   { authorization: handleProjectMap.declaration, method: 'GET', path: '/api/projects/{projectId}/canopy-map', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/canopy-map$`), auth: 'session', authority: 'member', handler: handleProjectMap },
   { authorization: projectSearchOperation.declaration, method: 'GET', path: '/api/projects/{projectId}/search', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search$`), auth: 'session', authority: 'member', handler: projectSearchOperation },
-  { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: '/health', auth: 'public', bodyMode: 'none', handler: health },
+  { authorization: health.declaration, method: 'GET', path: '/health', auth: 'public', bodyMode: 'none', handler: health },
   { authorization: handleHarnessDispatch.declaration, method: 'POST', path: '/api/harness/dispatch', auth: 'session', authority: 'member', handler: handleHarnessDispatch },
   { authorization: dashboardPolicies.settings, method: 'POST', path: '/api/wake', auth: 'session', authority: 'admin', handler: handleWake },
   { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/storage-cleanup', auth: 'session', authority: 'admin', handler: handleStorageCleanup },
@@ -244,7 +235,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: httpPolicy({ kind: 'lease', evidence: 'current' }, 'queue', 'lease', 'deployment', ['runner']), method: 'POST', path: '/worker/repository', maxBodyBytes: MAX_REPOSITORY_REQUEST_BYTES, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerRepository },
   { authorization: httpPolicy({ kind: 'self' }, 'queue', 'lease', 'deployment', ['runner']), method: 'POST', path: '/worker/models', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerModels },
   { authorization: handleMcp.declaration, method: 'POST', path: '/mcp', auth: 'member', bodyMode: 'json', shape: 'answered', capture: false, protocol: handleMcp },
-  { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']), method: 'POST', path: '/members/join', auth: 'enroll', handler: handleJoin },
+  { authorization: handleJoin.declaration, method: 'POST', path: '/members/join', auth: 'enroll', handler: handleJoin },
   { authorization: handleLinkGithub.declaration, method: 'POST', path: '/members/link-github', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, mintsAuthority: true, handler: handleLinkGithub },
   // Deployment Settings as a member's CLI reads them: Deployment-wide, so no Project is read or created; writes stay on the dashboard's admin routes.
   { authorization: handleCreateMemberProject.declaration, method: 'POST', path: '/members/projects', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleCreateMemberProject },
@@ -270,8 +261,8 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleRawClaim.declaration, method: 'POST', path: '/api/raw-claims', auth: 'session', authority: 'admin', handler: handleRawClaim },
   { authorization: handleOwnershipPreview.declaration, method: 'GET', path: '/api/ownership', auth: 'session', authority: 'member', handler: handleOwnershipPreview },
   { authorization: handleOwnership.declaration, method: 'POST', path: '/api/ownership', auth: 'session', authority: 'admin', handler: handleOwnership },
-  { authorization: httpPolicy({ kind: 'self' }, 'protocol', 'protocol', 'protocol', ['account', 'member']), method: 'GET', path: '/auth/me', auth: 'session', authority: 'account', unconfiguredSignIn: 'json', handler: handleMe },
-  { authorization: httpPolicy({ kind: 'self' }, 'protocol', 'protocol', 'protocol', ['account', 'member']), method: 'POST', path: '/auth/link', auth: 'session', authority: 'account', handler: handleLink },
+  { authorization: handleMe.declaration, method: 'GET', path: '/auth/me', auth: 'session', authority: 'account', unconfiguredSignIn: 'json', handler: handleMe },
+  { authorization: handleLink.declaration, method: 'POST', path: '/auth/link', auth: 'session', authority: 'account', handler: handleLink },
   { authorization: handleStatus.declaration, method: 'GET', path: '/api/status', auth: 'session', authority: 'member', handler: handleStatus },
   { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/diagnostics', auth: 'session', authority: 'admin', handler: handleDiagnostics },
   { authorization: handleProjects.declaration, method: 'GET', path: '/api/projects', auth: 'session', authority: 'member', handler: handleProjects },
@@ -411,10 +402,10 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleRenameMachine.declaration, method: 'PATCH', path: '/api/machines/{machineId}', pattern: /^\/api\/machines\/(?<machineId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'member', handler: handleRenameMachine },
   { authorization: handleMachineSettings.declaration, method: 'GET', path: '/api/machines/{machineId}/settings', pattern: /^\/api\/machines\/(?<machineId>[A-Za-z0-9._-]{1,64})\/settings$/, auth: 'session', authority: 'member', handler: handleMachineSettings },
   { authorization: handleSetMachineSetting.declaration, method: 'PUT', path: '/api/machines/{machineId}/settings/{leaf}', pattern: /^\/api\/machines\/(?<machineId>[A-Za-z0-9._-]{1,64})\/settings\/(?<leaf>[A-Za-z0-9._]{1,96})$/, auth: 'session', authority: 'member', handler: handleSetMachineSetting },
-  { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: '/auth/login', auth: 'auth', unconfiguredSignIn: 'browser', handler: handleLogin },
-  { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: '/auth/callback', auth: 'auth', handler: handleCallback },
-  { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['public']), method: 'GET', path: GITHUB_APP_INSTALLED_PATH, auth: 'auth', handler: handleGitHubAppInstalled },
-  { authorization: httpPolicy({ kind: 'self' }, 'protocol', 'protocol', 'protocol', ['account', 'member']), method: 'POST', path: '/auth/logout', auth: 'session', authority: 'account', handler: async () => new Response(null, { status: 204, headers: { 'set-cookie': clearCookie() } }) },
+  { authorization: handleLogin.declaration, method: 'GET', path: '/auth/login', auth: 'auth', unconfiguredSignIn: 'browser', handler: handleLogin },
+  { authorization: handleCallback.declaration, method: 'GET', path: '/auth/callback', auth: 'auth', handler: handleCallback },
+  { authorization: handleGitHubAppInstalled.declaration, method: 'GET', path: GITHUB_APP_INSTALLED_PATH, auth: 'auth', handler: handleGitHubAppInstalled },
+  { authorization: handleLogout.declaration, method: 'POST', path: '/auth/logout', auth: 'session', authority: 'account', handler: handleLogout },
 ] as const satisfies readonly Route[];
 
 /** Each HTTP entry point shares the named read refusal boundary. */
