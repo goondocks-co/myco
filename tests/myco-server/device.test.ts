@@ -30,7 +30,7 @@ function rig() {
   const server = createServer({ now: () => now, sourceOf: () => source, fetchImpl: () => { throw new Error('unexpected OAuth'); } });
   const env = { ...e.serverEnv, secrets: OWNER_ENV };
   const post = (path: string, body: unknown, cookie?: string, origin = 'https://s') => server.handleRequest(new Request(`https://s${path}`, {
-    method: 'POST', headers: { origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body),
+    method: 'POST', headers: { origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body instanceof ReadableStream ? body : JSON.stringify(body),
   }), env);
   const start = async (machineId = `device_${crypto.randomUUID()}`) => json(await post('/auth/device/start', { machineId, machineName: 'Test laptop', os: 'darwin' }));
   const poll = (code: string) => post('/auth/device/poll', { device_code: code }).then(json);
@@ -107,6 +107,23 @@ describe('exchanges a backup adds to a recovered copy', () => {
 });
 
 describe('device authorization', () => {
+  it('refuses a key that expires while the request presenting it is still arriving', async () => {
+    const r = rig();
+    const join = await issueEnrollmentAuthority(r.e.db, NOW, { role: 'member', issuer: { kind: 'operator' } }), link = await issueIdentityLinkAuthority(r.e.db, MEMBER, NOW, { issuedBy: OWNER });
+    const device = await r.start();
+    await r.decide(device.user_code);
+    const cookie = await ownerCookie(r.e.db, NOW, '99887766'), held = r.count();
+    r.e.sqlite.run(`UPDATE members SET github_id = NULL WHERE id = '${MEMBER}'`);
+    for (const [path, sent, refusal] of [['/members/join', { key: join.key, machineId: 'late' }, { joined: false, code: 'enrollment_expired' }],
+      ['/auth/link', { key: link!.key, confirm: true }, { error: 'link_denied' }], ['/auth/device/poll', { device_code: device.device_code }, { error: 'expired_token' }]] as const) {
+      const body = new ReadableStream({ pull: (c) => { r.advance(30 * 86_400_000); c.enqueue(new TextEncoder().encode(JSON.stringify(sent))); c.close(); } }, { highWaterMark: 0 });
+      expect(await json(await r.post(path, body, cookie))).toMatchObject(refusal);
+      r.advance(NOW - r.now());
+    }
+    expect(r.count()).toBe(held);
+    r.e.sqlite.close();
+  });
+
   it('refuses approval and issuance for a foreign-lineage held member until the owner re-admits them', async () => {
     const r = rig();
     try {

@@ -1,9 +1,7 @@
 import { PROJECT_ID_SEGMENT } from '@goondocks/myco-shared/member-protocol';
 import { TELEMETRY_BODY_BYTES } from './core/telemetry-policy.js';
-import { receiveTelemetry } from './core/telemetry-receiver.js';
 import { handleSessionInvocations } from './api/telemetry-invocations.js';
-import { TELEMETRY_INGEST_POLICY } from './auth/telemetry-policy.js';
-import { telemetryKeysOperation, issueTelemetryKeyOperation, rotateTelemetryKeyOperation, handleRevokeTelemetryKey, handleForgetTelemetryKey } from './api/telemetry-keys.js';
+import { telemetryKeysOperation, issueTelemetryKeyOperation, rotateTelemetryKeyOperation, revokeTelemetryKeyOperation, forgetTelemetryKeyOperation } from './api/telemetry-keys.js';
 import { handleSporeCurationUndo, handleUndoCuration } from './api/curation-undo.js';
 import { handleCurationAnswer, handleCurationCoverage } from './api/curation.js';
 import { MAX_REPOSITORY_REQUEST_BYTES } from '@goondocks/myco-shared/repository';
@@ -21,7 +19,7 @@ import { handleCancelRun } from './api/run-cancel.js';
 import { handleRunnerRuns } from './api/runner-runs.js';
 import { handleFinishedRuns, handleRunHours } from './api/runs-page.js';
 import { dashboardPolicies, httpPolicy } from './auth/http-authorization.js';
-import { publicOperation, type AccountOperation, type EnrollmentOperation, type ProtocolOperation, type PublicOperation, type SessionOperation, type SignInOperation } from './auth/operation-handler.js';
+import { publicOperation, telemetryIngest, type AccountOperation, type EnrollmentOperation, type ProtocolOperation, type PublicOperation, type SessionOperation, type SignInOperation, type TelemetryOperation } from './auth/operation-handler.js';
 import type { AuthorizationDeclaration } from './auth/authorization.js';
 import type { RawAction, RawResource } from './core/raw-resources.js';
 import { handleProcessedBody } from './api/processed.js';
@@ -122,7 +120,7 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: SessionOperation; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: DeploymentHandler; handler?: never; legacyRunRoute?: never }
   | { method: string; path: string; pattern: RegExp; auth: 'member'; bodyMode: 'stream'; shape: 'stored'; capture?: boolean; maxBodyBytes: number; handler: SessionOperation; legacyRunRoute?: true }
-  | { method: string; path: string; auth: 'telemetry'; bodyMode: 'json'; maxBodyBytes: number; handler: (env: ServerEnv, request: Request, now: number, source: string, declaration: AuthorizationDeclaration) => Promise<Response> }
+  | { method: string; path: string; auth: 'telemetry'; bodyMode: 'json'; maxBodyBytes: number; handler: TelemetryOperation }
   | { method: string; path: string; auth: 'auth'; unconfiguredSignIn?: 'json' | 'browser'; handler: SignInOperation }
   | { method: string; path: string; auth: 'enroll'; subject?: never; handler: EnrollmentOperation }
   | { method: string; path: string; auth: 'enroll'; subject: 'runner-registration'; handler: EnrollHandler }
@@ -149,12 +147,12 @@ export type CheckedRoute<R> = R extends { path: ProjectPath } ? R & { authorizat
   : R extends { path: `/api/telemetry/keys/{keyId}${string}` } ? R & { authorization: { source: { kind: 'path'; parameter: 'keyId' } } } : R;
 
 const ROUTE_DECLARATIONS = [
-  ...(['/v1/traces', '/v1/logs', '/v1/metrics'] as const).map(path => ({ authorization: TELEMETRY_INGEST_POLICY, method: 'POST', path, auth: 'telemetry' as const, bodyMode: 'json' as const, maxBodyBytes: TELEMETRY_BODY_BYTES, handler: receiveTelemetry })),
-  { authorization: dashboardPolicies.settings, method: 'GET', path: '/api/telemetry/keys', auth: 'session', authority: 'admin', handler: telemetryKeysOperation },
-  { authorization: dashboardPolicies.settings, method: 'POST', path: '/api/telemetry/keys', auth: 'session', authority: 'admin', handler: issueTelemetryKeyOperation },
-  { authorization: dashboardPolicies.telemetryKey, method: 'DELETE', path: '/api/telemetry/keys/{keyId}', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleForgetTelemetryKey },
-  { authorization: dashboardPolicies.telemetryKey, method: 'POST', path: '/api/telemetry/keys/{keyId}/revoke', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/revoke$/, auth: 'session', authority: 'admin', handler: handleRevokeTelemetryKey },
-  { authorization: dashboardPolicies.telemetryKey, method: 'POST', path: '/api/telemetry/keys/{keyId}/rotate', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/rotate$/, auth: 'session', authority: 'admin', handler: rotateTelemetryKeyOperation },
+  ...(['/v1/traces', '/v1/logs', '/v1/metrics'] as const).map(path => ({ authorization: telemetryIngest.declaration, method: 'POST', path, auth: 'telemetry' as const, bodyMode: 'json' as const, maxBodyBytes: TELEMETRY_BODY_BYTES, handler: telemetryIngest })),
+  { authorization: telemetryKeysOperation.declaration, method: 'GET', path: '/api/telemetry/keys', auth: 'session', authority: 'admin', handler: telemetryKeysOperation },
+  { authorization: issueTelemetryKeyOperation.declaration, method: 'POST', path: '/api/telemetry/keys', auth: 'session', authority: 'admin', handler: issueTelemetryKeyOperation },
+  { authorization: forgetTelemetryKeyOperation.declaration, method: 'DELETE', path: '/api/telemetry/keys/{keyId}', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})$/, auth: 'session', authority: 'admin', handler: forgetTelemetryKeyOperation },
+  { authorization: revokeTelemetryKeyOperation.declaration, method: 'POST', path: '/api/telemetry/keys/{keyId}/revoke', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/revoke$/, auth: 'session', authority: 'admin', handler: revokeTelemetryKeyOperation },
+  { authorization: rotateTelemetryKeyOperation.declaration, method: 'POST', path: '/api/telemetry/keys/{keyId}/rotate', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/rotate$/, auth: 'session', authority: 'admin', handler: rotateTelemetryKeyOperation },
   { authorization: handleDeviceStart.declaration, method: 'POST', path: '/auth/device/start', auth: 'enroll', handler: handleDeviceStart },
   { authorization: handleDevicePoll.declaration, method: 'POST', path: '/auth/device/poll', auth: 'enroll', handler: handleDevicePoll },
   { authorization: handleDevicePreview.declaration, method: 'POST', path: '/api/device/preview', auth: 'session', authority: 'member', handler: handleDevicePreview },

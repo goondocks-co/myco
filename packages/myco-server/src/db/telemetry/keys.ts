@@ -1,6 +1,7 @@
 import { KEY_DAYS, KEY_DAY_MS, keyExpiry } from '@goondocks/myco-shared/key-lifetime';
 import type { RelationalStore } from '../../core/adapters.js';
-import { commit, first, read, rows, write, type Bound } from '../index.js';
+import { assertion, commit, first, read, refusalCode, rows, write, type Bound } from '../index.js';
+import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { TELEMETRY_KEY_LIMIT, TELEMETRY_SPAN_LIMIT } from '../../core/telemetry-policy.js';
 
 export interface TelemetryKeyRow {
@@ -20,6 +21,14 @@ export interface TelemetryKeyRow {
 }
 export const liveTelemetryKey = (now: string) => `revoked_at IS NULL AND rotated_to IS NULL AND expires_at>${now}`;
 export const liveTelemetryCount = (now: string) => `(SELECT COUNT(*) FROM telemetry_keys WHERE ${liveTelemetryKey(now)})`;
+
+export const TELEMETRY_KEY_ENDED = refusalCode('telemetry_key_ended');
+/** A key is unrevoked, not rotated away, and unexpired by the later of the server's clock and the store's, at the commit that carries it. */
+export const telemetryKeyAuthority = assertion<[key: string, now: number]>({
+  name: 'telemetryIngest.liveKey',
+  when: `EXISTS(SELECT 1 FROM telemetry_keys WHERE id=?1 AND ${liveTelemetryKey(`MAX(?2,${SQL_NOW_MS})`)})`,
+  refusal: TELEMETRY_KEY_ENDED,
+});
 
 const list = read<[now: number], TelemetryKeyRow>({
   name: 'telemetryKeys.list',

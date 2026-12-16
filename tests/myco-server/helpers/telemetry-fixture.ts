@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
+import type { IssuedTelemetryKey, TelemetryKeyList } from '@goondocks/myco-shared/telemetry-key-contract';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ingestEvent } from './capture.js';
 import { TELEMETRY_RETENTION_MS } from '@myco-server-worker/core/telemetry-policy.js';
@@ -26,15 +27,19 @@ export async function telemetryFixture(sqlite?: Database) {
       }),
       env,
     );
-  const issued = await owner('/api/telemetry/keys', { label: 'test sender' });
-  expect(issued.status).toBe(201);
-  const { key, id } = (await issued.json()) as { key: string; id: string };
+  const issue = async (label: string) => {
+    const issued = await owner('/api/telemetry/keys', { label });
+    expect(issued.status).toBe(201);
+    return (await issued.json()) as IssuedTelemetryKey;
+  };
+  const keys = async () => ((await (await owner('/api/telemetry/keys')).json()) as TelemetryKeyList).keys;
+  const { key, id } = await issue('test sender');
   const send = (body: unknown, path = '/v1/traces', headers: Record<string, string> = {}) =>
     server.handleRequest(
       new Request(`https://s${path}`, {
         method: 'POST',
         headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', ...headers },
-        body: typeof body === 'string' ? body : JSON.stringify(body),
+        body: typeof body === 'string' || body instanceof ReadableStream ? body : JSON.stringify(body),
       }),
       env,
     );
@@ -71,6 +76,8 @@ export async function telemetryFixture(sqlite?: Database) {
     env,
     server,
     owner,
+    issue,
+    keys,
     key,
     id,
     send,

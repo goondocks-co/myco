@@ -1,12 +1,14 @@
-import type { OutboundFetch, ServerEnv } from '../../core/adapters.js';
-import { githubInstallationReader } from '../../core/github-app.js';
+import type { OutboundFetch } from '../../core/adapters.js';
+import type { githubInstallationReader } from '../../core/github-app.js';
 import type { OwnerConfig } from './config.js';
 import { SESSION_TTL_MS, signPayload, signSession, verifyPayload } from './cookie.js';
 import { authorizeUrl, exchangeCode, fetchIdentity, OAUTH_STATE_TTL_SECONDS, OAUTH_STATE_TYP, returnPath, type ExchangeRefusal, type OAuthState } from './github.js';
 
 /** Everything an exchange with GitHub is made with. Anyone may ask for one, so an operation answers only what its caller may see. */
-export interface SignInExchange extends Pick<ServerEnv, 'secrets' | 'outbound'> {
+export interface SignInExchange {
   config: OwnerConfig;
+  /** Asks GitHub with the App's key, which the reader keeps to itself. */
+  githubInstallation: ReturnType<typeof githubInstallationReader>;
   fetchImpl: OutboundFetch;
   now: number;
   /** The request's own origin, the OAuth redirect URI is built from it so one deployment never redirects to another. */
@@ -47,6 +49,6 @@ export const signInOperations = {
     return { kind: 'session' as const, next, session: await signSession(config.sessionSecret, { aud: deploymentId, sub: identity.id, login: identity.login, iat: now, exp: now + SESSION_TTL_MS }) };
   },
   /** What GitHub says now of one installation of this Deployment's App, read with the App's key alone. */
-  installation: async ({ now, ...app }: SignInExchange, { installationId }: { installationId: number }) =>
-    ({ installationId, answer: await githubInstallationReader(app, () => now)(installationId) }),
+  installation: async ({ githubInstallation }: SignInExchange, { installationId }: { installationId: number }) =>
+    ({ installationId, answer: await githubInstallation(installationId) }),
 };

@@ -20,6 +20,7 @@ import {
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
 import { unmasked } from './helpers/d1.js';
+import { sweepChange } from './helpers/store-faults.js';
 import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import { eachUnit } from './helpers/two-scale.js';
 const NOW = 1_800_000_000_000;
@@ -49,18 +50,7 @@ it('bounds streaming bodies and coalesces new spans behind one deferred work wak
       controller.enqueue(chunk);
     },
   });
-  expect(
-    (
-      await f.server.handleRequest(
-        new Request('https://s/v1/traces', {
-          method: 'POST',
-          headers: { authorization: `Bearer ${f.key}`, 'content-type': 'application/json' },
-          body,
-        }),
-        f.env,
-      )
-    ).status,
-  ).toBe(413);
+  expect((await f.send(body)).status).toBe(413);
   expect(pending).toHaveLength(0);
   const good = telemetrySpan(1, { at: NOW + 120000 }),
     old = { ...telemetrySpan(2), startTimeUnixNano: 1_000_000, endTimeUnixNano: 2_000_000 };
@@ -68,10 +58,7 @@ it('bounds streaming bodies and coalesces new spans behind one deferred work wak
   expect(await (await f.send(telemetryBatch([good, old, future]))).json()).toMatchObject({
     partialSuccess: { rejectedSpans: '2' },
   });
-  expect(
-    ((await (await f.owner('/api/telemetry/keys')).json()) as { keys: Array<{ clockSkewMs: number }> })
-      .keys[0]!.clockSkewMs,
-  ).toBe(-121000);
+  expect((await f.keys())[0]!.clockSkewMs).toBe(-121000);
   expect(pending).toHaveLength(1);
   expect(wakes).toBe(0);
   await pending.shift()!();
@@ -98,14 +85,8 @@ it('checks the smaller key bucket first and recomputes live-key quotas', async (
   for (let i = 0; i < TELEMETRY_REQUESTS_PER_KEY; i++)
     expect((await f.send({}, '/v1/logs')).status).toBe(200);
   expect((await f.send({}, '/v1/logs')).status).toBe(429);
-  expect(
-    ((await (await f.owner('/api/telemetry/keys')).json()) as { keys: Array<{ spanQuota: number }> }).keys[0]!
-      .spanQuota,
-  ).toBe(TELEMETRY_SPAN_LIMIT);
-  const other = (await (await f.owner('/api/telemetry/keys', { label: 'Other sender' })).json()) as {
-    key: string;
-    id: string;
-  };
+  expect((await f.keys())[0]!.spanQuota).toBe(TELEMETRY_SPAN_LIMIT);
+  const other = await f.issue('Other sender');
   expect((await f.send({}, '/v1/logs', { authorization: `Bearer ${other.key}` })).status).toBe(200);
   f.env.sourceLimit = { limit: async () => ({ success: true }) };
   f.env.tokenLimit = { limit: async () => ({ success: true }) };
@@ -120,21 +101,11 @@ it('checks the smaller key bucket first and recomputes live-key quotas', async (
     NOW,
   );
   for (let i = 2; i < TELEMETRY_KEY_LIMIT; i++)
-    expect((await f.owner('/api/telemetry/keys', { label: `Sender ${i}` })).status).toBe(201);
+    await f.issue(`Sender ${i}`);
   expect((await f.owner('/api/telemetry/keys', { label: 'One too many' })).status).toBe(409);
-  const full = await (await f.owner('/api/telemetry/keys')).json() as { keys: { id: string; label: string }[] };
-  const prior = full.keys.find(k => k.label === 'Sender 2')!;
+  const prior = (await f.keys()).find(k => k.label === 'Sender 2')!;
   expect((await f.owner(`/api/telemetry/keys/${prior.id}/rotate`, {})).status).toBe(201);
-  const list = (await (await f.owner('/api/telemetry/keys')).json()) as {
-    keys: Array<{
-      id: string;
-      usedSpans: number;
-      spanQuota: number;
-      dailySpans: number;
-      quotaReached: boolean;
-    }>;
-  };
-  expect(list.keys.find((row) => row.id === f.id)).toMatchObject({
+  expect((await f.keys()).find((row) => row.id === f.id)).toMatchObject({
     usedSpans: quota + 1,
     spanQuota: quota,
     dailySpans: Math.floor(quota / 30),
@@ -162,10 +133,7 @@ it('lists each key\'s reports as detail and never lets one decide a session\'s f
   await f.start('worker');
   await f.capture('worker', 'prompt', { promptId: uuid(125), text: 'A relayed instruction', origin: 'user' });
   await publishFixture(f.e, NOW);
-  const other = (await (await f.owner('/api/telemetry/keys', { label: 'Other sender' })).json()) as {
-    key: string;
-    id: string;
-  };
+  const other = await f.issue('Other sender');
   const family = async () => {
     const read = (await sessionFamily(unmasked(f.e.db), { projectId: 'proj_1' }, 'worker', { quietBefore: null })) as SessionFamily;
     return { startedBy: read.startedBy, continues: read.continues, chain: read.chain, chainEnd: read.chainEnd };
@@ -213,4 +181,30 @@ it('stores a span with every captured string masked and its other words kept', a
   expect(stored).toMatchObject({ name: `launch ${hidden}`, agent_name: `worker ${hidden}` });
   expect(JSON.parse(stored.attributes)).toMatchObject({ 'vcs.repository.url.full': expect.stringContaining('@host.invalid/team/repo'), 'vcs.ref.head.name': `fix/${hidden}` });
   f.e.sqlite.close();
+});
+
+it('stores an export whole or not at all when its key ends at any point of the request', async () => {
+  const f = await fixture(), { sqlite } = f.e;
+  const stored = () => [sqlite.query('SELECT COUNT(*) AS spans FROM telemetry_spans').get(), sqlite.query('SELECT accepted,rejected FROM telemetry_counts').all(), sqlite.query('SELECT last_used_at FROM telemetry_keys').get()];
+  const nothing = stored(), whole = [{ spans: 1 }, [{ accepted: 1, rejected: 1 }], { last_used_at: NOW }];
+  const ends = [() => sqlite.run(`UPDATE telemetry_keys SET revoked_at=${NOW}`), () => sqlite.run('UPDATE telemetry_keys SET rotated_to=id'), () => f.advance(NOW + TELEMETRY_MATCH_WAIT_MS * 20)];
+  const undo = () => {
+    f.advance(NOW);
+    for (const reset of ['DELETE FROM telemetry_spans', 'DELETE FROM telemetry_counts', 'UPDATE telemetry_keys SET last_used_at=NULL,revoked_at=NULL,rotated_to=NULL']) sqlite.run(reset);
+  };
+  for (const change of ends) {
+    const seen = new Set<number>();
+    await sweepChange(f.e.db, {
+      request: (db) => { f.env.db = db; return f.send(telemetryBatch([telemetrySpan(1), { ...telemetrySpan(2), name: '' }])); },
+      change, undo, stored: () => JSON.stringify(stored()) !== JSON.stringify(nothing),
+      check: async (answer) => {
+        seen.add(answer.status);
+        expect(stored()).toEqual(answer.status === 200 ? whole : nothing);
+        if (answer.status !== 200) expect([answer.headers.get('www-authenticate'), await answer.json()]).toEqual(['Bearer realm="myco-telemetry"', { code: 16, message: 'telemetry key required' }]);
+      },
+    });
+    expect([...seen].sort()).toEqual([200, 401]);
+    undo();
+  }
+  sqlite.close();
 });

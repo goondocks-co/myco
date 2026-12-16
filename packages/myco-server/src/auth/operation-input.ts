@@ -21,7 +21,8 @@ export type Principal =
   | { kind: 'run'; tokenId: string; runId?: string; attempt?: number; task?: string | null; dryRun?: boolean; released?: boolean }
   | { kind: 'grant'; grantId: string; projectId: string }
   | { kind: 'runner'; runnerId: string; credentialId: string; expiry: 'live' | 'lapsed' }
-  | { kind: 'public' | 'runner-registration' | 'account' | 'enrollment' | 'telemetry' };
+  | { kind: 'telemetry'; keyId: string }
+  | { kind: 'public' | 'runner-registration' | 'account' | 'enrollment' };
 
 export interface AdmittedInput {
   body?: Record<string, unknown>;
