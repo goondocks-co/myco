@@ -3,9 +3,10 @@ import { projectCommands, type CommandInput, type CommandResult, type ProjectAct
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
-import { remoteMatch } from '../core/github-app-connect.js';
+import { connectAfterBinding, remoteMatch } from '../core/github-app-connect.js';
 import { projectRepositories } from '../core/repositories.js';
 import { createJoinedProject, createRequestedProject } from '../core/project-creation.js';
+import { placementOperations, type PlacementActor } from '../core/repository-placement.js';
 import { cancelRun } from '../db/runs/lifecycle.js';
 import { capturingProject } from '../db/storage/projects.js';
 import { fleetWaits } from '../db/runs/fleet.js';
@@ -30,7 +31,7 @@ import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import { emit } from '../telemetry.js';
-import { admittedFor, authorizedMemberStore, bootstrapAdmission, dashboardProject, administrationAdmission, dashboardProjects, joinCreation, lookupDestination, ownAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedFor, authorizedMemberStore, bootstrapAdmission, dashboardProject, administrationAdmission, dashboardProjects, joinCreation, lookupDestination, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -475,6 +476,7 @@ const ownPolicies = {
   revokeCredential: dashboardPolicies.credentialStop,
   machines: dashboardPolicies.machineList,
   machine: dashboardPolicies.machineList,
+  uncaptured: dashboardPolicies.machineList,
   machineActivity: dashboardPolicies.machineRead,
   stopMachine: dashboardPolicies.machineStop,
   renameMachine: dashboardPolicies.machines,
@@ -525,6 +527,8 @@ type CredentialResult<N extends CredentialOperation> = Awaited<ReturnType<Creden
 const presentedPolicies = {
   refresh: dashboardPolicies.credentialStop,
   revoke: dashboardPolicies.credentialStop,
+  reportRepository: dashboardPolicies.machineReport,
+  settleRepository: dashboardPolicies.machineReport,
   reportHarnesses: dashboardPolicies.machineReport,
   settings: dashboardPolicies.memberSettings,
 } as const satisfies Record<CredentialOperation, MemberDeclaration>;
@@ -636,6 +640,42 @@ export function joinProjectOperation(decode: (fields: CreationFields) => { name:
   present: (result: Awaited<ReturnType<typeof createJoinedProject>>) => Response) {
   return new RegisteredOperation(issuer, dashboardPolicies.joinCreate, 'member', async (db, decision, _memberId, { now, form, body }) =>
     present(await createJoinedProject({ db, memberId: joinCreation(decision).memberId, now }, decode({ form, name: body.name }))));
+}
+
+type Placements = typeof placementOperations;
+type PlacementName = keyof Placements;
+type PlacementInput<N extends PlacementName> = Parameters<Placements[N]> extends [unknown, infer Input] ? Input : undefined;
+type PlacementResult<N extends PlacementName> = Awaited<ReturnType<Placements[N]>>;
+
+const placementPolicies = {
+  resolve: dashboardPolicies.repositoryResolve,
+  connect: dashboardPolicies.repositoryConnect,
+  dismiss: dashboardPolicies.repositoryAsking,
+  restore: dashboardPolicies.repositoryAsking,
+} as const satisfies Record<PlacementName, MemberDeclaration>;
+
+const placements: { readonly [N in PlacementName]: (actor: PlacementActor, input: PlacementInput<N>) => Promise<PlacementResult<N>> } = placementOperations;
+
+/**
+ * The route names an operation on one repository of a machine, which brings its own policy. The machine, repository,
+ * remote and Project it acts on are the decision's: the route judges the words a request named them in, and the answer
+ * may name the machine and repository again.
+ */
+export function repositoryOperation<const N extends PlacementName>(
+  name: N, decode: (request: { form: BodyForm; fields: Readonly<Record<string, unknown>> }) => PlacementInput<N> | Response,
+  present: (result: PlacementResult<N>, named: { machineId: string; rootKey: string }) => Response,
+) {
+  const run = placements[name];
+  return new RegisteredOperation<(typeof placementPolicies)[N], Response>(issuer, placementPolicies[name], 'member', async (db, decision, _memberId, { env, now, form, body }, clock) => {
+    const { memberId, tokenId = null, placed } = placementAdmission(decision);
+    const input = decode({ form, fields: body });
+    if (input instanceof Response) return input;
+    if (placed === null) throw new Error('Expected a repository on an admitted machine');
+    // What follows the answer carries the same decision through a store of its own.
+    const connectLater: PlacementActor['connectLater'] = binding => connectAfterBinding({ ...env, db: authorizedMemberStore(decision, clock) }, binding, clock);
+    const { machineId, rootKey } = placed;
+    return present(await run({ db, memberId, tokenId, now, placed, connectLater }, input), { machineId, rootKey });
+  });
 }
 
 /** Names the Project the decision found behind a remote, while it accepts capture. `refuse` judges a remote nothing was looked up for. */

@@ -1,7 +1,7 @@
 import { MACHINE_UPDATE_LEAVES } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
-import { assertion, commit, first, read, refusalCode, refused, rows, write } from '../index.js';
-import { clearUncaptured } from '../sessions/uncaptured-reports.js';
+import { assertion, commit, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
+import { rootDocumentsOf, rootDocumentsRead } from './admission.js';
 
 /** The machine's claimant is still the actor and still a live member: a claim revoked mid-request never writes. */
 const claimedBy = (machine: string, member: string): string => `EXISTS (SELECT 1 FROM machine_claims claim JOIN members member ON member.id = claim.member_id
@@ -20,6 +20,8 @@ const leafRow = read<[machine: string, leaf: string], { value: string }>({ name:
 
 export const readClaimant = (db: RelationalStore, machine: string) => first(db, claimant.bind(machine));
 export const readMachineRows = (db: RelationalStore, machine: string) => rows(db, all.bind(machine));
+/** The stored text of the leaves that place a machine's repositories, by leaf, or null where the member does not claim the machine. */
+export const readRootDocuments = async (db: RelationalStore, machine: string, member: string) => rootDocumentsOf(await rows(db, rootDocumentsRead(machine, member)));
 export const readMachineLeaf = (db: RelationalStore, machine: string, leaf: string) => first(db, leafRow.bind(machine, leaf));
 
 const put = write<[machine: string, leaf: string, value: string, now: number, actor: string], { machine_id: string }>({ name: 'machineSettings.put', sql: `INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by)
@@ -103,13 +105,6 @@ const insertRoots = write<[machine: string, leaf: string, value: string, now: nu
 const updateRoots = write<[machine: string, leaf: string, value: string, now: number, actor: string, previous: string], { machine_id: string }>({ name: 'machineSettings.updateRoots', sql: `UPDATE machine_settings SET value=?3,updated_at=?4,updated_by=?5
   WHERE machine_id=?1 AND leaf=?2 AND value IS ?6 AND ${claimedBy('?1', '?5')} RETURNING machine_id` });
 
-/** Replace the roots document only if it still holds the text the edit read; a RETURNING row, not a count, says it landed. */
-export async function writeMachineRoots(db: RelationalStore, input: { machine: string; leaf: string; value: string; actor: string; now: number; previous: string | null }): Promise<boolean> {
-  const { machine, leaf, value, actor, now, previous } = input;
-  const written = previous === null ? insertRoots.bind(machine, leaf, value, now, actor) : updateRoots.bind(machine, leaf, value, now, actor, previous);
-  return (await first(db, written)) !== null;
-}
-
 const reportUpdates = write<[machine: string, member: string, report: string, order: number]>({ name: 'machineSettings.reportUpdates', sql: `UPDATE machine_claims
   SET settings_cached_values=json_set(COALESCE(settings_cached_values,'{}'),'$."$updates"',json(?3))
   WHERE machine_id=?1 AND ${claimedBy('?1', '?2')}
@@ -128,33 +123,32 @@ export const reportMachineUpdates = (db: RelationalStore, input: { machine: stri
   commit(db, reportUpdates.bind(input.machine, input.member, input.report, input.order),
     ...MACHINE_UPDATE_LEAVES.map(leaf => consumeUpdate.bind(input.machine, input.member, input.report, input.order, leaf)));
 
-/**
- * A dismissal from "Needs you" as one commit: the machine's dismissed repositories, optionally its folders never asked
- * about, and the repository's waiting row, together or not at all. Each leaf must still hold the text the edit read and
- * the actor must still claim the machine, or the batch stops and nothing changes.
- */
-export const DISMISSAL_CHANGED = refusalCode('machine_dismissal_changed');
-
-const dismissalLeafHeld = assertion<[machine: string, leaf: string, previous: string | null, actor: string]>({ name: 'machineSettings.dismissalLeafHeld', refusal: DISMISSAL_CHANGED, when:
-  `${claimedBy('?1', '?4')} AND (SELECT value FROM machine_settings WHERE machine_id = ?1 AND leaf = ?2) IS ?3` });
-const dismissalPut = write<[machine: string, leaf: string, value: string, now: number, actor: string]>({ name: 'machineSettings.dismissalPut', sql:
-  `INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4, ?5)
-   ON CONFLICT (machine_id, leaf) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by` });
+const LEAF_MOVED = refusalCode('machine_leaf_moved');
+const landed = assertion<[machine: string, leaf: string, value: string]>({ name: 'machineSettings.leafLanded', refusal: LEAF_MOVED, when:
+  '(SELECT value FROM machine_settings WHERE machine_id = ?1 AND leaf = ?2) IS ?3' });
 
 /** One leaf's edit: the stored text it was computed from (null when absent) and the text it writes. */
 export interface LeafEdit { leaf: string; previous: string | null; value: string }
 
-/** Commit the edits and forget the waiting row; false when a leaf or the claim moved under it, with nothing written. */
-export async function commitDismissal(db: RelationalStore, input: { machine: string; rootKey: string; actor: string; now: number; edits: readonly LeafEdit[] }): Promise<boolean> {
-  const { machine, rootKey, actor, now, edits } = input;
+/**
+ * Leaf edits and what belongs with them, as one commit: `guards`, then each edit over exactly the text it was computed
+ * from while the actor still claims the machine, then `writes`. Answers whether anything changed, or null where a leaf
+ * or the claim moved under it, with nothing written.
+ */
+export async function commitLeafEdits(db: RelationalStore, input: {
+  machine: string; actor: string; now: number; edits: readonly LeafEdit[]; guards?: readonly Bound[]; writes?: readonly Bound[];
+}): Promise<boolean | null> {
+  const { machine, actor, now, edits, guards = [], writes = [] } = input;
   try {
-    await commit(db,
-      ...edits.map((edit) => dismissalLeafHeld.bind(machine, edit.leaf, edit.previous, actor)),
-      ...edits.map((edit) => dismissalPut.bind(machine, edit.leaf, edit.value, now, actor)),
-      clearUncaptured(machine, rootKey));
-    return true;
+    const results = await commitNamed(db, {
+      guards, edits: edits.flatMap(({ leaf, previous, value }) => [
+        previous === null ? insertRoots.bind(machine, leaf, value, now, actor) : updateRoots.bind(machine, leaf, value, now, actor, previous),
+        landed.bind(machine, leaf, value),
+      ]), writes,
+    });
+    return edits.length > 0 || results.writes.some(({ results: changed }) => changed.length > 0);
   } catch (error) {
-    if (refused(error, DISMISSAL_CHANGED)) return false;
+    if (refused(error, LEAF_MOVED)) return null;
     throw error;
   }
 }

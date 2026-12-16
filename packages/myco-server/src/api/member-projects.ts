@@ -10,10 +10,8 @@
  * route makes that creation explicit and named, so the dashboard shows the project before its first session.
  * Renaming, archiving and every other change to a project stay with an admin on the dashboard.
  */
-import type { RelationalStore, ServerEnv } from '../core/adapters.js';
-import type { CredentialContext } from '../context.js';
 import { emptyBody } from '../auth/members.js';
-import { credentialSummary, joinProjectOperation, remoteLookupOperation } from '../auth/operation-handler.js';
+import { credentialOperation, credentialSummary, joinProjectOperation, remoteLookupOperation, repositoryOperation } from '../auth/operation-handler.js';
 import { MAX_PROJECTS } from '../constants.js';
 import {
   HELD_STATES,
@@ -22,15 +20,10 @@ import {
   normalizeRemote,
 } from '@goondocks/myco-shared/member-protocol';
 import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
-import { freshProjectId } from '../core/project-creation.js';
-import { resolveRepository } from '../core/remotes.js';
-import { connectedRoot, connectMachineRoot, disconnectMachineRoot, restoreMachineRoot } from '../core/machine-settings.js';
+import type { RepositoryState } from '../core/repository-placement.js';
 import { ROOT_KEY } from '../core/settings.js';
 import { isUncapturedReason, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
-import { commit } from '../db/index.js';
-import { clearUncaptured, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
-import { listVisibleProjects, ok, parseJsonObject } from './scope.js';
-import { connectAfterBinding } from '../core/github-app-connect.js';
+import { ok } from './scope.js';
 
 /** What a member's machine is told when no Project was created for it. */
 const CREATION_REFUSED = {
@@ -70,23 +63,34 @@ const SESSIONS_MAX = 10_000;
  * machine that says so, what it holds of the repository's capture and how many sessions met it after its last report.
  * A machine that says neither holds the capture and counts one session.
  */
-function repositoryOf(body: Record<string, unknown> | null): { rootKey: string; label: string; remote: string | null; held: HeldState; sessions: number } | string {
-  const rootKey = typeof body?.rootKey === 'string' ? body.rootKey : '';
+function repositoryOf(body: Readonly<Record<string, unknown>>): { rootKey: string; label: string; remote: string | null; held: HeldState; sessions: number } | string {
+  const rootKey = typeof body.rootKey === 'string' ? body.rootKey : '';
   if (!ROOT_KEY.test(rootKey)) return 'rootKey must be a repository key';
-  const label = typeof body?.label === 'string' ? body.label.trim() : '';
+  const label = typeof body.label === 'string' ? body.label.trim() : '';
   if (label.length === 0 || label.length > LABEL_MAX || !LABEL.test(label)) return `label must be a folder name of at most ${LABEL_MAX} characters`;
-  if (body?.remote !== undefined && (typeof body.remote !== 'string' || body.remote.length > MAX_REMOTE_CHARS)) return `remote must be at most ${MAX_REMOTE_CHARS} characters`;
-  const held = body?.held ?? 'held';
+  if (body.remote !== undefined && (typeof body.remote !== 'string' || body.remote.length > MAX_REMOTE_CHARS)) return `remote must be at most ${MAX_REMOTE_CHARS} characters`;
+  const held = body.held ?? 'held';
   if (!(HELD_STATES as readonly unknown[]).includes(held)) return 'held must be held, full or expired';
-  const sessions = body?.sessions ?? 1;
+  const sessions = body.sessions ?? 1;
   if (typeof sessions !== 'number' || !Number.isInteger(sessions) || sessions < 0 || sessions > SESSIONS_MAX) return `sessions must be a whole number from 0 to ${SESSIONS_MAX}`;
-  return { rootKey, label, remote: typeof body?.remote === 'string' ? body.remote : null, held: held as HeldState, sessions };
+  return { rootKey, label, remote: typeof body.remote === 'string' ? body.remote : null, held: held as HeldState, sessions };
 }
 
 /** What `POST /members/projects/resolve` answers. */
 type RepositoryAnswer =
   | { persisted: true; projectId: string; name: string; created: boolean }
-  | { persisted: false; code: UncapturedReason | 'invalid_field'; reason: string };
+  | { persisted: false; code: UncapturedReason | 'invalid_field' | 'no_project'; reason: string };
+
+const invalid = (reason: string): Response => ok({ persisted: false, code: 'invalid_field', reason } satisfies RepositoryAnswer);
+/** What a machine is told when its stored connections kept an edit from landing. */
+const unwritten = ({ refused, detail }: { refused: string; detail?: string }): Response =>
+  Response.json({ persisted: false, code: refused, reason: detail ?? 'the connections changed; retry the edit' }, { status: refused === 'conflict' ? 409 : 400 });
+
+/** Why a repository joined nothing, in the words its machine shows. `of` says whose Project is archived. */
+function missedReason(missed: UncapturedReason, of: 'told' | 'holder' | null): string {
+  if (missed === 'archived') return of === 'told' ? 'the project this repository was connected to no longer accepts capture' : 'the project this repository belongs to is archived';
+  return missed === 'auto_create_off' || missed === 'refused' ? CREATION_REFUSED[missed] : 'a repository with no remote joins only when it is connected from "Needs you"';
+}
 
 /**
  * `POST /members/projects/resolve` with `{ rootKey, label, remote? }`: the project a repository on the member's machine
@@ -95,56 +99,32 @@ type RepositoryAnswer =
  * with no remote joins only when it is told to. A repository that joins is no longer reported; one that cannot is
  * reported for "Needs you", with why.
  */
-export async function handleResolveMemberProject(env: ServerEnv, ctx: CredentialContext): Promise<Response> {
-  const repository = repositoryOf(parseJsonObject(ctx.body));
-  if (typeof repository === 'string') return ok({ persisted: false, code: 'invalid_field', reason: repository } satisfies RepositoryAnswer);
-  const { rootKey, label } = repository;
-  const miss = async (reason: UncapturedReason, detail: string): Promise<Response> => {
-    await commit(env.db, recordUncaptured({ machineId: ctx.machineId, memberId: ctx.memberId, rootKey, label, remote, reason, held: repository.held, sessions: repository.sessions, now: ctx.now }));
-    return ok({ persisted: false, code: reason, reason: detail } satisfies RepositoryAnswer);
-  };
-  const remote = repository.remote === null ? null : normalizeRemote(repository.remote);
-  const told = await connectedRoot(env.db, ctx.machineId, rootKey);
-  if (told !== null && told !== '') {
-    const [project] = (await listVisibleProjects(env.db, { id: ctx.memberId })).filter((p) => p.projectId === told);
-    if (project === undefined) return miss('archived', 'the project this repository was connected to no longer accepts capture');
-    await commit(env.db, clearUncaptured(ctx.machineId, rootKey));
-    return ok({ persisted: true, projectId: project.projectId, name: project.name, created: false } satisfies RepositoryAnswer);
-  }
-  if (remote === null && told === null) return miss('no_remote', 'a repository with no remote joins only when it is connected from "Needs you"');
-  const resolved = await resolveRepository(env.db, {
-    remote, name: label, allowCreate: true, projectId: freshProjectId(), now: ctx.now, maxProjects: MAX_PROJECTS,
-  }, { kind: 'member', memberId: ctx.memberId });
-  if (!resolved.resolved) {
-    return miss(resolved.reason, resolved.reason === 'archived' ? 'the project this repository belongs to is archived' : CREATION_REFUSED[resolved.reason]);
-  }
-  // A repository with no remote keeps the project it is given, so its next resolve joins the same one.
-  if (remote === null) {
-    const written = await connectMachineRoot(env.db, ctx.machineId, rootKey, resolved.projectId, ctx.memberId, ctx.now);
-    if (!written.applied) return Response.json({ persisted: false, code: written.reason, reason: written.detail ?? 'the connections changed; retry the edit' }, { status: written.reason === 'conflict' ? 409 : 400 });
-  }
-  await commit(env.db, clearUncaptured(ctx.machineId, rootKey));
-  // A Project created here bound its remote in the same commit: the first binding connects it when its binder may.
-  if (resolved.created && remote !== null) connectAfterBinding(env, resolved.projectId, ctx.now);
-  return ok({ persisted: true, projectId: resolved.projectId, name: resolved.name, created: resolved.created } satisfies RepositoryAnswer);
-}
+export const handleResolveMemberProject = repositoryOperation('resolve', ({ fields }) => {
+  const repository = repositoryOf(fields);
+  if (typeof repository === 'string') return invalid(repository);
+  const { label, held, sessions } = repository;
+  return { label, held, sessions };
+}, result => {
+  if ('projectId' in result) return ok({ persisted: true, projectId: result.projectId, name: result.name, created: result.created } satisfies RepositoryAnswer);
+  if ('missed' in result) return ok({ persisted: false, code: result.missed, reason: missedReason(result.missed, result.of) } satisfies RepositoryAnswer);
+  if (result.refused === 'no_project') return ok({ persisted: false, code: result.refused, reason: 'Project not found' } satisfies RepositoryAnswer);
+  return unwritten(result);
+});
 
 /**
  * `POST /members/uncaptured` with `{ rootKey, label, remote?, reason }`: a repository the member's machine met and will
  * not join on its own, for "Needs you": outside the folders it captures, or with no remote.
  */
-export async function handleReportUncaptured(env: ServerEnv, ctx: CredentialContext): Promise<Response> {
-  const body = parseJsonObject(ctx.body);
-  const repository = repositoryOf(body);
-  if (typeof repository === 'string') return ok({ persisted: false, code: 'invalid_field', reason: repository });
-  const reason = body?.reason;
-  if (!isUncapturedReason(reason) || (reason !== 'outside_folders' && reason !== 'no_remote')) {
-    return ok({ persisted: false, code: 'invalid_field', reason: 'reason must be outside_folders or no_remote' });
-  }
-  const remote = repository.remote === null ? null : normalizeRemote(repository.remote);
-  const [written] = await commit(env.db, recordUncaptured({ machineId: ctx.machineId, memberId: ctx.memberId, rootKey: repository.rootKey, label: repository.label, remote, reason, held: repository.held, sessions: repository.sessions, now: ctx.now }));
-  return ok({ persisted: written.results.length > 0 });
-}
+export const handleReportUncaptured = credentialOperation('reportRepository', body => {
+  const fields = body.form === 'object' ? body.fields : {};
+  const repository = repositoryOf(fields);
+  if (typeof repository === 'string') return invalid(repository);
+  const { reason } = fields;
+  if (!isUncapturedReason(reason) || (reason !== 'outside_folders' && reason !== 'no_remote')) return invalid('reason must be outside_folders or no_remote');
+  return { ...repository, remote: repository.remote === null ? null : normalizeRemote(repository.remote), reason };
+}, persisted => ok({ persisted }));
+
+const REPOSITORY_STATES: readonly unknown[] = ['connected', 'left', 'quiet', 'withdrawn', 'full', 'expired'] satisfies RepositoryState[];
 
 /**
  * `POST /members/uncaptured/state` with `{ rootKey, state }`: what became of a repository the machine reported.
@@ -154,28 +134,13 @@ export async function handleReportUncaptured(env: ServerEnv, ctx: CredentialCont
  * (`persisted: true`, with `changed` saying whether a report was waiting) even when none was. Otherwise a repository the
  * machine never reported changes nothing.
  */
-export async function handleUncapturedState(env: ServerEnv, ctx: CredentialContext): Promise<Response> {
-  const body = parseJsonObject(ctx.body);
-  const rootKey = typeof body?.rootKey === 'string' ? body.rootKey : '';
-  if (!ROOT_KEY.test(rootKey)) return ok({ persisted: false, code: 'invalid_field', reason: 'rootKey must be a repository key' });
-  const state = body?.state;
-  if (state !== 'connected' && state !== 'left' && state !== 'quiet' && state !== 'withdrawn' && state !== 'full' && state !== 'expired') {
-    return ok({ persisted: false, code: 'invalid_field', reason: 'state must be connected, left, quiet, withdrawn, full or expired' });
-  }
-  if (state === 'left') {
-    // Left on the machine: nothing is asked of "Needs you", and the machine is no longer told to connect it.
-    const untold = await disconnectMachineRoot(env.db, ctx.machineId, rootKey, ctx.memberId, ctx.now);
-    if (!untold.applied) return Response.json({ persisted: false, code: untold.reason, reason: untold.detail ?? 'the connections changed; retry the edit' }, { status: untold.reason === 'conflict' ? 409 : 400 });
-    const [cleared] = await commit(env.db, clearUncaptured(ctx.machineId, rootKey));
-    return ok({ persisted: cleared.results.length > 0 || untold.changed });
-  }
-  if (state === 'quiet' || state === 'withdrawn') {
-    // Accepted whether or not a report was waiting: a report cleared already (dismissed, pruned) is forgotten all the same.
-    const [cleared] = await commit(env.db, clearUncaptured(ctx.machineId, rootKey));
-    return ok({ persisted: true, changed: cleared.results.length > 0 });
-  }
-  const [written] = await commit(env.db, state === 'connected' ? clearUncaptured(ctx.machineId, rootKey) : heldUncaptured(ctx.machineId, rootKey, state));
-  // Connected, it is no longer dismissed: should it ever stop being captured, "Needs you" asks about it again.
-  const restored = state === 'connected' ? await restoreMachineRoot(env.db, ctx.machineId, rootKey, ctx.memberId, ctx.now) : null;
-  return ok({ persisted: written.results.length > 0 || (restored?.applied === true && restored.changed) });
-}
+export const handleUncapturedState = credentialOperation('settleRepository', body => {
+  const { rootKey, state } = body.form === 'object' ? body.fields : {};
+  if (typeof rootKey !== 'string' || !ROOT_KEY.test(rootKey)) return invalid('rootKey must be a repository key');
+  if (!REPOSITORY_STATES.includes(state)) return invalid('state must be connected, left, quiet, withdrawn, full or expired');
+  return { rootKey, state: state as RepositoryState };
+}, settled => {
+  if (!settled.applied) return unwritten({ refused: settled.reason, detail: settled.detail });
+  // Accepted whether or not a report was waiting: a report cleared already (dismissed, pruned) is forgotten all the same.
+  return ok(settled.always ? { persisted: true, changed: settled.changed } : { persisted: settled.changed });
+});

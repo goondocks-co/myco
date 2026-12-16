@@ -39,7 +39,8 @@ import { readStorage } from '@myco-server-worker/core/storage-report.js';
 import { sporeImportEnabled } from '@myco-server-worker/core/import-policy.js';
 import { handleImportPlan } from '@myco-server-worker/api/import.js';
 import { readCredentialStatus } from '@myco-server-worker/core/deployment-status.js';
-import { mayCreateProjects } from '@myco-server-worker/db/storage/projects.js';
+import { first } from '@myco-server-worker/db/index.js';
+import { projectCreationAllowed } from '@myco-server-worker/db/storage/projects.js';
 import { embeddingKeepsAwake } from '@myco-server-worker/core/embedding/jobs.js';
 import { configuredEmbeddingProvider } from '@myco-server-worker/core/embedding/configured-provider.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
@@ -350,7 +351,7 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
     consumer: at('core/storage-report.ts', readStorage), notOn: ['bun'], value: () => 'paid', invalid: () => 'enterprise', observe: async (r) => (await readStorage(r.env, NOW)).limit,
   },
   'capture.auto_create_projects': {
-    consumer: at('db/storage/projects.ts', mayCreateProjects), value: () => false, invalid: () => 0, observe: (r) => mayCreateProjects(r.env.db, MEMBER_PRINCIPAL.id),
+    consumer: at('db/storage/projects.ts', projectCreationAllowed), value: () => false, invalid: () => 0, observe: (r) => first(r.env.db, projectCreationAllowed(MEMBER_PRINCIPAL.id)),
   },
   'import.spores_enabled': { value: () => true, invalid: () => 0, observe: r => sporeImportEnabled(r.env.db) },
   'import.enabled': { consumer: at('api/import.ts', handleImportPlan), value: () => false, invalid: () => 0, observe: importPlan },

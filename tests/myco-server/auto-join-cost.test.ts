@@ -6,8 +6,10 @@ import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { clearUncaptured, heldUncaptured, pruneUncaptured, recordUncaptured } from '@myco-server-worker/db/sessions/uncaptured-reports.js';
-import { remoteHolder, resolveRepository } from '@myco-server-worker/core/remotes.js';
-import { connectedRoot, connectMachineRoot } from '@myco-server-worker/core/machine-settings.js';
+import { remoteProjectId } from '@myco-server-worker/db/storage/project-remotes.js';
+import { joinRepository } from '@myco-server-worker/db/storage/projects.js';
+import { connectMachineRoot } from '@myco-server-worker/core/machine-settings.js';
+import { readRootDocuments } from '@myco-server-worker/db/settings/machines.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const NOW = 1_800_000_000_000;
@@ -47,17 +49,15 @@ it('auto-join reports, resolutions and connections cost D1 the same as reports a
       {
         name: 'resolve a repository',
         run: async (db, { scale }) => {
-          expect(await resolveRepository(db, { remote: 'github.com/acme/widget', name: 'widget', allowCreate: true, projectId: 'proj_unused', now: 1, maxProjects: 1_000 }))
-            .toMatchObject({ resolved: true, projectId: 'proj_0', created: false });
-          expect(await resolveRepository(db, { remote: `github.com/acme/new-${scale + 1}`, name: 'new', allowCreate: true, projectId: `proj_new_${scale + 1}`, now: 1, maxProjects: 1_000 }))
-            .toMatchObject({ resolved: true, created: true });
-          await resolveRepository(db, { remote: null, name: `notes-${scale + 1}`, allowCreate: true, projectId: `proj_notes_${scale + 1}`, now: 1, maxProjects: 1_000 });
+          const member = { memberId: 'mem_1', tokenId: null };
+          expect(await joinRepository(db, { remote: 'github.com/acme/widget', name: 'widget', projectId: 'proj_unused', now: 1 }, member)).toMatchObject({ projectId: 'proj_0', created: false });
+          expect(await joinRepository(db, { remote: `github.com/acme/new-${scale + 1}`, name: 'new', projectId: `proj_new_${scale + 1}`, now: 1 }, member)).toMatchObject({ created: true });
         },
       },
-      { name: 'remote holder', run: async (db) => expect(await remoteHolder(db, 'github.com/acme/widget')).toEqual({ projectId: 'proj_0', archived: false }) },
+      { name: 'remote holder', run: async (db) => expect(await remoteProjectId(db, 'github.com/acme/widget')).toBe('proj_0') },
       { name: 'connect a machine root', run: async (db, { scale }) => {
         await connectMachineRoot(db, 'machine_1', keyOf(scale), '', 'mem_1', 1);
-        await connectedRoot(db, 'machine_1', keyOf(scale));
+        await readRootDocuments(db, 'machine_1', 'mem_1');
       } },
     ],
     warm: true,

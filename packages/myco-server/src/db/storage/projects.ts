@@ -1,12 +1,14 @@
 import { isProjectId } from '@goondocks/myco-shared/member-protocol';
 import { membershipRefusal } from '@goondocks/myco-shared/vocabulary';
-import { commit, assertion, first, read, readSet, refusalCode, refusalDetail, write } from '../index.js';
+import { commit, commitNamed, assertion, first, read, refusalCode, refusalDetail, write, type Bound } from '../index.js';
 import { settingTexts } from '../../core/settings.js';
 import { leafOffChecks } from '../../db/settings/admission.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { MAX_PROJECTS } from '../../constants.js';
 import { emit } from '../../telemetry.js';
+import { visibleProjectSql } from '../auth/visibility.js';
 import { projectRemoteName } from './project-remote-name.js';
+import { PLACEMENT_CHANGED } from './repository-placement.js';
 
 export const PROJECT_NAME_MAX = 200;
 const AUTO_CREATE_LEAF = 'capture.auto_create_projects';
@@ -25,11 +27,12 @@ const allowed = read<Array<string | null>, { allowed: number }>({
   name: 'storage.projectCreationAllowed',
   sql: `SELECT ${POLICY} AS allowed`,
 });
+const stillAllowed = assertion<Array<string | null>>({ name: 'storage.projectCreationStillAllowed', refusal: PLACEMENT_CHANGED, when: POLICY });
 const insert = write<Array<string | number | null>, { project_id: string }>({
   name: 'storage.createProject',
   sql: `
   INSERT OR IGNORE INTO projects(project_id,name,created_at)
-    SELECT ?,?,? WHERE ?=1 AND ${POLICY} AND ${CAPACITY}
+    SELECT ?,?,? WHERE ${POLICY} AND ${CAPACITY}
     AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM project_remotes WHERE remote=?)) RETURNING project_id`,
 });
 const remoteBind = write<[string | null, string, number, string | null]>({
@@ -84,24 +87,25 @@ export async function autoCreateProjects(db: RelationalStore): Promise<boolean> 
   return (await settingTexts(db, [AUTO_CREATE_LEAF])).get(AUTO_CREATE_LEAF) !== JSON.stringify(false);
 }
 
-export async function mayCreateProjects(db: RelationalStore, memberId: string): Promise<boolean> {
-  const [[result]] = await readSet(db, allowed.bind(memberId, memberId, ...autoCreate.params));
-  return result?.allowed === 1;
-}
+/** Reads whether this member's machines may create a Project now. */
+export const projectCreationAllowed = (memberId: string): Bound<{ allowed: number }, 'read'> => allowed.bind(memberId, memberId, ...autoCreate.params);
+/** This member's machines may still create the Project a repository was placed on. */
+export const creationStillAllowed = (memberId: string): Bound => stillAllowed.bind(memberId, memberId, ...autoCreate.params);
 
 const capturing = read<[project: string], { projectId: string; name: string }>({
   name: 'storage.capturingProject', sql: 'SELECT project_id AS projectId,name FROM projects WHERE project_id=?1 AND archived_at IS NULL',
 });
 
+/** Reads a Project by its key while it accepts capture. */
+export const capturingRead = (projectId: string): Bound<{ projectId: string; name: string }, 'read'> => capturing.bind(projectId);
 /** A Project by its key while it accepts capture, or null. */
-export const capturingProject = (db: RelationalStore, projectId: string) => first(db, capturing.bind(projectId));
+export const capturingProject = (db: RelationalStore, projectId: string) => first(db, capturingRead(projectId));
 
 interface ProjectCreation {
   projectId: string;
   name: string;
   now: number;
   remote?: string | null;
-  allowCreate?: boolean;
 }
 
 /** Every Project creator commits the current actor policy, ceiling and optional remote binding together. */
@@ -113,7 +117,7 @@ function projectCreation(request: ProjectCreation, actor: ProjectCreator) {
   const remote = request.remote == null ? null : projectRemoteName(request.remote);
   const actorId = actor.kind === 'operator' ? null : actor.memberId;
   return { remote, actorId, writes: [
-    insert.bind(projectId, name, now, request.allowCreate === false ? 0 : 1, actorId, actorId, ...autoCreate.params, remote, remote),
+    insert.bind(projectId, name, now, actorId, actorId, ...autoCreate.params, remote, remote),
     remoteBind.bind(remote, projectId, now, actorId),
   ] as const };
 }
@@ -135,6 +139,47 @@ export function requireProjectCreation(request: Pick<ProjectCreation, 'projectId
   return creation === null ? [invalidCreation.bind()] : [
     ...creation.writes, createdProject.bind(projectId, memberId, memberId, ...autoCreate.params),
   ];
+}
+
+/** Why a required creation was refused, or null for any other failure. */
+export const creationRefusal = (error: unknown) => refusalDetail(error, creationRefused) as typeof creationFailure[keyof typeof creationFailure] | null;
+
+const JOINABLE = `SELECT 1 FROM project_remotes r JOIN projects p ON p.project_id=r.project_id
+  WHERE r.remote=?1 AND (p.project_id=?2 OR ${visibleProjectSql('p.project_id', '?3', '?4', 'NULL', 'NULL', 'NULL')})`;
+const REPOSITORY_REFUSED = refusalCode('repository_not_joined');
+const joinable = assertion<Array<string | null>>({
+  name: 'storage.repositoryJoinable', refusal: REPOSITORY_REFUSED, when: `EXISTS (${JOINABLE} AND p.archived_at IS NULL)`,
+  detail: `CASE WHEN EXISTS (${JOINABLE}) THEN 'archived' WHEN EXISTS (SELECT 1 FROM project_remotes WHERE remote=?1) THEN 'no_project'
+    WHEN ${POLICY} THEN '${creationFailure.refused}' ELSE '${creationFailure.disabled}' END`,
+});
+type JoinRefusal = 'archived' | 'no_project' | 'refused' | 'auto_create_off';
+
+/**
+ * The Project a repository's remote names, or one created for it. One commit decides it: a Project is created only while
+ * none holds the remote, and the answer is whichever holds it once that has run, so racing machines join one Project. A
+ * holder this member may not reach, or an archived one, joins nothing, and `writes` land only with a Project joined.
+ */
+export async function joinRepository(
+  db: RelationalStore, request: { projectId: string; name: string; now: number; remote: string }, member: { memberId: string; tokenId: string | null },
+  { guards = [], writes = [] }: { guards?: readonly Bound[]; writes?: readonly Bound[] } = {},
+): Promise<{ projectId: string; name: string; created: boolean } | { refused: JoinRefusal }> {
+  const { memberId, tokenId } = member;
+  const creation = projectCreation(request, { kind: 'member', memberId });
+  if (creation === null) return { refused: creationFailure.refused };
+  const { remote, writes: [project, binding] } = creation;
+  try {
+    const { project: created, joined } = await commitNamed(db, {
+      guards, project, binding, joinable: joinable.bind(remote, request.projectId, memberId, tokenId, memberId, memberId, ...autoCreate.params),
+      writes, joined: held.bind(request.projectId, remote),
+    });
+    const { projectId, name } = joined.results[0]!;
+    if (created.results.length === 1) emit({ kind: 'project_created', projectId, actor: memberId });
+    return { projectId, name, created: created.results.length === 1 };
+  } catch (error) {
+    const refused = refusalDetail(error, REPOSITORY_REFUSED);
+    if (refused === null) throw error;
+    return { refused: refused as JoinRefusal };
+  }
 }
 
 export async function admitProject(db: RelationalStore, request: ProjectCreation, actor: ProjectCreator): Promise<ProjectAdmission> {
@@ -159,7 +204,7 @@ export async function admitProject(db: RelationalStore, request: ProjectCreation
       archived: row.archivedAt !== null,
       created: created.results.length === 1,
     };
-  return { resolved: false, reason: request.allowCreate === false || permission.results[0]!.allowed !== 1 ? creationFailure.disabled : creationFailure.refused };
+  return { resolved: false, reason: permission.results[0]!.allowed !== 1 ? creationFailure.disabled : creationFailure.refused };
 }
 
 /** Explicit Project creation returns whether this operation inserted its identity. */

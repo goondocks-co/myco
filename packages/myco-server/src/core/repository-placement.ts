@@ -1,0 +1,199 @@
+/**
+ * Where a repository on a member's machine belongs: the Project it joins, what its machine is told of it, and whether
+ * "Needs you" still asks. A decision reads every fact an operation acts on, each under its own name, in one batch; the
+ * commit that acts on them asserts them again, so a fact that moved in between changes nothing and answers a conflict.
+ */
+import type { HeldState, UncapturedReason } from '@goondocks/myco-shared/member-protocol';
+import { captureFolderRefusal, MACHINE_SETTING_SPECS } from '@goondocks/myco-shared/member-protocol';
+import { commit, commitNamed, refused, type Bound } from '../db/index.js';
+import { clearUncaptured, heldUncaptured, recordUncaptured } from '../db/sessions/uncaptured-reports.js';
+import { decodeUncapturedCursor, listUncaptured, UNCAPTURED_CURSOR_REFUSAL } from '../db/sessions/uncaptured-roots.js';
+import { remoteBinding, type BoundRemote } from '../db/storage/project-remotes.js';
+import { capturingRead, creationRefusal, creationStillAllowed, joinRepository, requireProjectCreation } from '../db/storage/projects.js';
+import { PLACEMENT_CHANGED, stillHeld, stillReported, stillTold } from '../db/storage/repository-placement.js';
+import { ownMachineNames } from '../read/capture.js';
+import type { MachineScope } from '../read/scope.js';
+import { emit } from '../telemetry.js';
+import type { RelationalStore } from './adapters.js';
+import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoot, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
+import { freshProjectId } from './project-creation.js';
+
+/** What one decision read of a repository, each fact apart from the others. */
+export interface Placement {
+  readonly machineId: string;
+  readonly rootKey: string;
+  /** The remote a machine names as it asks. */
+  readonly remote: string | null;
+  /** What this machine reported of the repository for this member, or null where it reported nothing. */
+  readonly reported: Readonly<{ label: string; remote: string | null }> | null;
+  /** What the machine is told to join: a Project, `''` for whichever its remote names, or null where it is told nothing. */
+  readonly told: string | null;
+  /** The stored text of it, which a commit asserts. */
+  readonly entry: string | null;
+  readonly documents: RootDocuments | null;
+  /** Who holds the remote now. `projectId` is null for a Project this member may not reach. */
+  readonly holder: Readonly<{ projectId: string | null; archived: boolean }> | null;
+  /** The Project a dashboard request named, or the one the machine is told to join. */
+  readonly requested: Readonly<{ projectId: string; archived: boolean }> | null;
+  /** Whether this member's machines may create a Project. */
+  readonly mayCreate: boolean;
+}
+
+interface Member { db: RelationalStore; memberId: string; now: number }
+/** A member whose request a decision placed. `connectLater` connects a newly bound remote's repository after the answer. */
+export interface PlacementActor extends Member {
+  tokenId: string | null;
+  placed: Placement;
+  connectLater: (binding: BoundRemote) => void;
+}
+/** A machine reporting over its own credential. */
+interface Reporter extends Member { machineId: string }
+
+/** A repository as its machine names it: its folder name, what the machine holds of its capture, and the sessions that met it since. */
+interface Sighting { label: string; held: HeldState; sessions: number }
+
+type Conflict = { refused: 'conflict'; detail?: undefined };
+
+/** A fact the decision read has moved, so nothing was written. */
+async function unlessMoved<Result>(run: () => Promise<Result>): Promise<Result | Conflict> {
+  try { return await run(); }
+  catch (error) {
+    if (refused(error, PLACEMENT_CHANGED)) return { refused: 'conflict' };
+    throw error;
+  }
+}
+
+/** The Project a machine's repository joins. One that joins is no longer reported. One that cannot is, with why. */
+async function resolve({ db, memberId, tokenId, now, placed, connectLater }: PlacementActor, { label, held, sessions }: Sighting) {
+  const { machineId, rootKey, remote, told, entry, documents, holder } = placed;
+  const guards: Bound[] = [stillTold(machineId, rootKey, entry)];
+  const writes = [clearUncaptured(machineId, rootKey)];
+  const miss = async (missed: UncapturedReason, of: 'told' | 'holder' | null = null) => {
+    await commit(db, ...guards, recordUncaptured({ machineId, memberId, rootKey, label, remote, reason: missed, held, sessions, now }));
+    return { missed, of };
+  };
+  if (told === null && remote === null) return miss('no_remote');
+  if (holder !== null || told) {
+    const destination = told ? placed.requested : holder;
+    if (!destination?.projectId) throw new Error('Expected an admitted destination');
+    if (destination.archived) return miss('archived', told ? 'told' : 'holder');
+    if (!told && remote !== null) guards.push(stillHeld(remote, destination.projectId));
+    const { project } = await commitNamed(db, { guards, writes, project: capturingRead(destination.projectId) });
+    return { ...project.results[0]!, created: false };
+  }
+  const request = { projectId: freshProjectId(), name: label, now };
+  if (remote !== null) {
+    const joined = await joinRepository(db, { ...request, remote }, { memberId, tokenId }, { guards, writes });
+    if (!('refused' in joined)) {
+      // A Project created here bound its remote in the same commit: the first binding connects it when its binder may.
+      if (joined.created) connectLater({ projectId: joined.projectId, remote, boundBy: memberId });
+      return joined;
+    }
+    return joined.refused === 'no_project' ? { refused: joined.refused } : miss(joined.refused, 'holder');
+  }
+  // A repository with no remote keeps the Project it is given, so its next resolve joins the same one: both land, or neither.
+  try {
+    const written = await connectMachineRoot(db, machineId, rootKey, request.projectId, memberId, now,
+      { documents, guards: [...guards, ...requireProjectCreation(request, memberId)], writes });
+    if (!written.applied) return { refused: written.reason, detail: written.detail };
+  } catch (error) {
+    const reason = creationRefusal(error);
+    if (reason === null) throw error;
+    return miss(reason === 'invalid_field' ? 'refused' : reason);
+  }
+  emit({ kind: 'project_created', projectId: request.projectId, actor: memberId });
+  return { projectId: request.projectId, name: label, created: true };
+}
+
+/**
+ * Tells a machine to join its repository: to the Project the request named, where its remote is bound too, or to
+ * whichever its remote names. The machine's member joins at a hook there, and "Needs you" has nothing more to ask.
+ */
+async function connect({ db, memberId, now, placed, connectLater }: PlacementActor, { unreadable }: { unreadable: boolean }) {
+  const { machineId, rootKey, reported, entry, documents, holder, requested, mayCreate } = placed;
+  if (reported === null) return { refused: 'absent' as const };
+  if (unreadable) return { refused: 'unreadable' as const };
+  // A remote an archived project holds joins that project or none: nothing is connected until an admin restores it.
+  if (holder?.archived) return { refused: 'archived' as const };
+  if (requested) {
+    if (requested.archived) return { refused: 'not_capturing' as const };
+    if (holder !== null && holder.projectId !== requested.projectId) return { refused: 'remote_bound' as const };
+    // The machine's own member creates the project when it joins; one who may not is answered here, not at the join.
+  } else if (holder === null && !mayCreate) return { refused: 'auto_create_off' as const };
+  const { remote } = reported;
+  const projectId = requested?.projectId ?? null;
+  const binding = projectId !== null && holder === null && remote !== null ? { projectId, remote, boundBy: memberId } : null;
+  const written = await connectMachineRoot(db, machineId, rootKey, projectId ?? '', memberId, now, {
+    restore: true, documents,
+    guards: [stillReported(machineId, rootKey, memberId, remote), stillTold(machineId, rootKey, entry), ...(remote === null ? [] : [stillHeld(remote, holder?.projectId ?? null)]),
+      ...(projectId === null && holder === null ? [creationStillAllowed(memberId)] : [])],
+    writes: [...(binding ? [remoteBinding(binding, now)] : []), clearUncaptured(machineId, rootKey)],
+  });
+  if (!written.applied) return { refused: written.reason, detail: written.detail };
+  if (binding) connectLater(binding);
+  emit({ kind: 'repository_connected', machineId, actor: memberId });
+  return { machineId, rootKey, projectId };
+}
+
+const QUIET_FOLDERS = MACHINE_SETTING_SPECS['capture.quiet_roots'];
+
+/** Stops asking about a repository, and with `folder`, about any under that folder. Nothing is captured or discarded. */
+async function dismiss({ db, memberId, now, placed }: PlacementActor, { folder }: { folder: unknown }) {
+  const { machineId, rootKey, reported, documents } = placed;
+  if (reported === null) return { refused: 'absent' as const };
+  if (folder !== null) {
+    const detail = typeof folder !== 'string' ? 'expected the folder as text'
+      : folder.length > QUIET_FOLDERS.maxChars ? `expected at most ${QUIET_FOLDERS.maxChars} characters, got ${folder.length}` : captureFolderRefusal(folder);
+    if (detail !== null) return { refused: 'folder' as const, detail };
+  }
+  const kept = folder as string | null;
+  const written = await dismissMachineRoot(db, { machineId, rootKey, label: reported.label, folder: kept, actor: memberId, now },
+    { documents, guards: [stillReported(machineId, rootKey, memberId, reported.remote)], writes: [clearUncaptured(machineId, rootKey)] });
+  if (!written.applied) return { refused: written.reason, detail: written.detail };
+  emit({ kind: 'repository_dismissed', machineId, actor: memberId });
+  return { machineId, rootKey, folder: kept };
+}
+
+/** Asks again about a dismissed repository, so its machine's next report lists it. */
+async function restore({ db, memberId, now, placed: { machineId, rootKey, documents } }: PlacementActor) {
+  const written = await restoreMachineRoot(db, machineId, rootKey, memberId, now, { documents });
+  return written.applied ? { machineId, rootKey, restored: written.changed } : { refused: written.reason, detail: written.detail };
+}
+
+/** What a member does with one repository a decision placed. Each acts on that repository, machine and Project alone. */
+export const placementOperations = {
+  resolve: (actor: PlacementActor, input: Sighting) => unlessMoved(() => resolve(actor, input)),
+  connect: (actor: PlacementActor, input: { unreadable: boolean }) => unlessMoved(() => connect(actor, input)),
+  dismiss: (actor: PlacementActor, input: { folder: unknown }) => unlessMoved(() => dismiss(actor, input)),
+  restore,
+};
+
+/** What became of a repository the machine reported. */
+export type RepositoryState = 'connected' | 'left' | 'quiet' | 'withdrawn' | 'full' | 'expired';
+
+/** A machine's own word on a repository it did not join, and on what became of one it reported. */
+export const repositoryReports = {
+  async report({ db, memberId, machineId, now }: Reporter, { remote, reason, ...repository }: Sighting & { rootKey: string; remote: string | null; reason: UncapturedReason }) {
+    const [written] = await commit(db, recordUncaptured({ machineId, memberId, remote, reason, now, ...repository }));
+    return written.results.length > 0;
+  },
+  /** `always` marks an answer that stands whether or not a report was waiting. */
+  async settle({ db, memberId, machineId, now }: Reporter, { rootKey, state }: { rootKey: string; state: RepositoryState }):
+    Promise<Awaited<ReturnType<typeof restoreMachineRoot>> & { always?: boolean }> {
+    const writes = [clearUncaptured(machineId, rootKey)];
+    // Left on the machine: nothing is asked of "Needs you", and the machine is no longer told to connect it. Connected, it
+    // is no longer dismissed: should it ever stop being captured, "Needs you" asks about it again.
+    if (state === 'left') return disconnectMachineRoot(db, machineId, rootKey, memberId, now, { writes });
+    if (state === 'connected') return restoreMachineRoot(db, machineId, rootKey, memberId, now, { optional: true, writes });
+    const holds = state === 'full' || state === 'expired';
+    const [written] = await commit(db, holds ? heldUncaptured(machineId, rootKey, state) : writes[0]!);
+    return { applied: true as const, changed: written.results.length > 0, always: !holds };
+  },
+};
+
+/** One page of the repositories the machines in scope could not capture, with the viewer's own machines named. */
+export async function uncapturedRepositories({ db, memberId, now, machines }: Member & { machines: MachineScope }, { cursor }: { cursor?: string }) {
+  if (cursor !== undefined && decodeUncapturedCursor(cursor) === null) return { refused: UNCAPTURED_CURSOR_REFUSAL };
+  const page = await listUncaptured(db, machines, now, { cursor });
+  return { ...page, names: await ownMachineNames(db, memberId, now, [...new Set(page.rows.map(row => row.machineId))]) };
+}

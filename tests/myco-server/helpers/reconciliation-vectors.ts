@@ -1,7 +1,7 @@
 import { commit } from '@myco-server-worker/db/index.js';
 import { type IngestContext, type IngestResult } from '@myco-server-worker/ingest/events.js';
 import { ingestEvent } from './capture.js';
-import { connectedRoot, connectMachineRoot, disconnectMachineRoot } from '@myco-server-worker/core/machine-settings.js';
+import { connectMachineRoot, disconnectMachineRoot } from '@myco-server-worker/core/machine-settings.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { resolveEmbedding } from '@myco-server-worker/core/embedding/policy.js';
 import { recordModelCatalog } from '@myco-server-worker/core/model-catalogs.js';
@@ -85,7 +85,7 @@ const provenanceRaces = async (db: RelationalStore): Promise<void> => {
 const machineRootRaces = async (db: RelationalStore): Promise<void> => {
   await seedDeployment(db);
   const key = (name: string, run: number) => `${name}${run.toString(16).padStart(15, '0')}`;
-  const root = (rootKey: string) => connectedRoot(db, MACHINE, rootKey);
+  const root = async (rootKey: string) => JSON.parse((await rows<{ value: string }>(db, "SELECT value FROM machine_settings WHERE machine_id=?1 AND leaf='capture.connect_roots'", MACHINE))[0]!.value)[rootKey] ?? null;
   const connect = (rootKey: string, project: string, at = 100) => (s: RelationalStore) => connectMachineRoot(s, MACHINE, rootKey, project, MEMBER, at);
   const disconnect = (rootKey: string) => (s: RelationalStore) => disconnectMachineRoot(s, MACHINE, rootKey, MEMBER, 90);
   const bothKept = async (results: Array<{ applied: boolean }>, left: string, right: string, at: string) => {

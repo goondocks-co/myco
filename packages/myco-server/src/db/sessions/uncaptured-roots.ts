@@ -1,7 +1,7 @@
 import { HARNESS_MEMBER_ID } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { Page } from '../../read/scope.js';
-import { first, read, rows } from '../index.js';
+import { read, rows } from '../index.js';
 import { machineInContactSql } from '../runners/machine-contact.js';
 
 /**
@@ -60,7 +60,6 @@ const everyAfter = read<[limit: number, now: number, at: number, machine: string
 const ownFirst = read<[limit: number, now: number, member: string], UncapturedRow>({ name: 'uncaptured.ownFirst', sql: `SELECT ${COLUMNS} FROM ${FROM} WHERE u.member_id = ?3 AND ${IN_CONTACT} ${ORDER} LIMIT ?1` });
 const ownAfter = read<[limit: number, now: number, member: string, at: number, machine: string, root: string], UncapturedRow>({ name: 'uncaptured.ownAfter',
   sql: `SELECT ${COLUMNS} FROM ${FROM} WHERE u.member_id = ?3 AND ${IN_CONTACT} AND u.last_seen_at <= ?4 AND ${after('?4', '?5', '?6')} ${ORDER} LIMIT ?1` });
-const one = read<[machine: string, root: string], UncapturedRow>({ name: 'uncaptured.one', sql: `SELECT ${COLUMNS} FROM ${FROM} WHERE u.machine_id = ?1 AND u.root_key = ?2` });
 
 interface UncapturedKey { lastSeenAt: number; machineId: string; rootKey: string }
 
@@ -98,10 +97,4 @@ export async function listUncaptured(db: RelationalStore, scope: UncapturedScope
   const page = more ? found.slice(0, UNCAPTURED_PAGE_LIMIT) : found;
   const last = page.at(-1);
   return { rows: page, cursor: more && last !== undefined ? encodeCursor(last) : null };
-}
-
-/** One repository of one machine, or null where the machine reported none under that key. */
-export async function getUncaptured(db: RelationalStore, machineId: string, rootKey: string): Promise<UncapturedRoot | null> {
-  const row = await first(db, one.bind(machineId, rootKey));
-  return row === null ? null : toRoot(row);
 }

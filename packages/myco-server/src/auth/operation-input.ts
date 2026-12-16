@@ -43,6 +43,8 @@ export interface Selectors {
   projectId?: string;
   requestedNewId?: string;
   selection?: ProjectSelection;
+  /** The repository a request places, on the machine the decision resolves. */
+  root?: { machine: string; root: string };
   control?: string;
   tool?: AdmittedInput['tool'];
   capture?: boolean;
@@ -128,7 +130,7 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       if (source.selector === 'forbidProject' && (Object.hasOwn(body, 'project_id') || query?.has('project_id'))) return deny('malformed', 'a Deployment reset takes no project_id');
       return source.selector === 'requireTenancy' ? tenancy() : selectors;
     case 'self':
-      if (!source.target) return selectors;
+      if (!source.target) return params.rootKey === undefined ? selectors : { ...selectors, root: { machine: selectors.machineId, root: params.rootKey } };
       selectors.register = true;
       return projectId === undefined ? deny('no_selector') : one(projectId);
     case 'argumentThenHeader': return tenancy();
@@ -140,11 +142,13 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       const machine = selectors.machineId;
       if (source.intent === 'connect') {
         const explicit = typeof body.projectId === 'string' ? body.projectId : undefined;
-        return { ...selectors, projectId: explicit, selection: { ids: explicit === undefined ? [] : [explicit], uncaptured: { machine, root: params.rootKey ?? '' } } };
+        const root = { machine, root: params.rootKey ?? '' };
+        return { ...selectors, root, projectId: explicit, selection: { ids: explicit === undefined ? [] : [explicit], uncaptured: root } };
       }
       if (source.intent === 'machineResolve' && typeof body.rootKey === 'string') {
         const remote = typeof body.remote === 'string' ? normalizeRemote(body.remote) : null;
-        return { ...selectors, selection: { ids: [], remote, directive: { machine, root: body.rootKey } } };
+        const root = { machine, root: body.rootKey };
+        return { ...selectors, root, selection: { ids: [], remote, directive: root } };
       }
       return selectors;
     }
@@ -176,6 +180,7 @@ export function operationQuery(declaration: AuthorizationDeclaration, principal:
   const { resolver, resource, source } = declaration;
   const { memberId, machineId, tokenId, params, selection, projectId, body } = selectors;
   query.selection = selection;
+  query.root = selectors.root && { ...selectors.root, reported: selection?.directive === undefined };
   query.control = selectors.control !== undefined;
   if (resolver === 'self-enrollment' || (resolver === 'enrollment' && memberId)) query.targetMember = memberId;
   if (resolver === 'machine' || selection?.directive) query.machines = [machineId];

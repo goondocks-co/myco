@@ -50,11 +50,6 @@ export async function resolveTenancyArgument(db: RelationalStore, principal: Pri
 /** True when the session exists inside the already-resolved scope. Sessions are addressed with their project (`sessions` is keyed `(project_id, session_id)`, so a session id alone is not unique), which is what makes this a containment check rather than a lookup that could pick the wrong project's row. */
 export const sessionInScope = coreSessionInScope;
 
-/** Every project this principal may see. The one read that answers "what is visible at all" rather than "what is in this scope", so it takes the principal for the same reason `resolveProjectScope` does: phase 2's grant query lands here and nowhere else. */
-export async function listVisibleProjects(db: RelationalStore, _principal: Principal): Promise<ProjectRow[]> {
-  return listProjects(db);
-}
-
 /** An instant query parameter in epoch milliseconds: absent, or a refusal naming the parameter when it is not one. */
 export function instantParam(url: Pick<URL, 'searchParams'>, name: string): number | undefined | Response {
   const raw = url.searchParams.get(name);

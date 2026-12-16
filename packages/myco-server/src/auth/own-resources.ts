@@ -3,6 +3,7 @@ import type { ServerEnv } from '../core/adapters.js';
 import { deploymentSettings } from '../core/deployment-settings.js';
 import { recordProvisionedHarnessReport } from '../core/harness-health.js';
 import { readClaimedMachineSettings, resetMachineLeaf, setMachineLeaf } from '../core/machine-settings.js';
+import { repositoryReports, uncapturedRepositories } from '../core/repository-placement.js';
 import { credentialActivity, listCredentials } from '../read/credentials.js';
 import { listMachines, machineActivity, machineSummary, type MachineRow, type MachineScope } from '../read/machines.js';
 import { classify, emit, type Refusal } from '../telemetry.js';
@@ -43,6 +44,8 @@ export const ownResources = {
     const found = await machineSummary(actor.env.db, actor.now, actor.machines, machineId);
     return found === null ? null : { ...found, machine: withStop(actor, found.machine) };
   },
+  /** The repositories the machines in the member's scope could not capture. */
+  uncaptured: ({ env, memberId, now, machines }: OwnActor, ask: { cursor?: string }) => uncapturedRepositories({ db: env.db, memberId, now, machines }, ask),
   machineActivity: ({ env, target, machines }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), machines, ask),
   stopMachine: ({ env, memberId, target, now }: OwnActor) => revokeMachineCredentialsAsMember(env.db, memberId, target(), now),
   /** The name the machine took, or null when it is no longer this member's to name. */
@@ -90,6 +93,10 @@ export const credentialOperations = {
     emit({ kind: 'credential_revoked', tokenId, revokedBy: memberId, revoked: revoked > 0, rows: revoked });
     return revoked;
   },
+  reportRepository: ({ env, memberId, machineId, now }: CredentialActor, report: Parameters<typeof repositoryReports.report>[1]) =>
+    repositoryReports.report({ db: env.db, memberId, machineId, now }, report),
+  settleRepository: ({ env, memberId, machineId, now }: CredentialActor, settled: Parameters<typeof repositoryReports.settle>[1]) =>
+    repositoryReports.settle({ db: env.db, memberId, machineId, now }, settled),
   reportHarnesses: ({ env, machineId, now }: CredentialActor, report: Parameters<typeof recordProvisionedHarnessReport>[2]) => recordProvisionedHarnessReport(env.db, machineId, report, now),
   /**
    * The machine's own settings, where its member claims it, and the Deployment's, redacted. The machine's are read first
