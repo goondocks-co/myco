@@ -65,8 +65,6 @@ export interface RunPrincipal {
   model: string | null;
   tokenId: string;
   allow: RunAllowlist;
-  /** The current attempt's start, resolved when the credential is admitted. */
-  attempt?: number;
   /** How much of the Project one pass of this run may read. */
   window: ReadWindow;
 }
@@ -81,7 +79,7 @@ export interface ToolContext {
   now: number;
 }
 
-/** Whom a request was admitted as, before any call of it is decided. It holds no store: `decisions` judges each call afresh. */
+/** Whom a request was admitted as, before any call of it is decided. It holds no store: `decisions` judges each of that caller's calls afresh, and no one else's. */
 export interface ProtocolContext {
   env: Omit<ServerEnv, 'db'>;
   decisions: ToolDecisions;
@@ -115,7 +113,6 @@ export function protocolContext(env: ProtocolContext['env'], { principal, decisi
     principal: {
       kind: 'run', dryRun: run.dryRun === 1, runId: run.id, task: run.task, agentId: run.agentId, sessionId: sessionNamedByRun(run),
       runContext: run.runContext, model: run.model, tokenId,
-      attempt: run.resumedAt ?? run.startedAt ?? 0,
       allow: runAllowlist(taskTools(run.task), { dryRun: run.dryRun === 1 }),
       window: readWindowFor(run.task),
     },

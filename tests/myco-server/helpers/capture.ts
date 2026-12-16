@@ -31,7 +31,7 @@ export const publishDocuments = (env: Fixture, now: number, limits: Parameters<t
 
 /** Whom the pipeline admitted to speak MCP over the store `env` holds. `projectId` is the default their request named. */
 export const asCaller = (env: Pick<ServerEnv, 'db'>, principal: ProtocolAdmission['principal'], { projectId, now, clock = () => now }: { projectId?: string; now: number; clock?: () => number }) =>
-  protocolContext(env as ServerEnv, { principal, decisions: toolDecisions(env.db) }, { projectId, now, clock });
+  protocolContext(env as ServerEnv, { principal, decisions: toolDecisions(env.db, principal) }, { projectId, now, clock });
 
 type Served = Pick<SessionOperation, 'declaration' | 'invoke'>;
 /** A machine's request served as the pipeline serves it: decided on the store `env` holds, then run under that decision. */
