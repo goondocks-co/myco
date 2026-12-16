@@ -196,7 +196,7 @@ describe('the activity feed', () => {
     await visible();
     expect(await releaseRecoveryHold(r.db, hold, Date.now(), 'complete')).toBe(true);
     await advanceSessionDeletions(r.db, Date.now(), 1);
-    expect(r.sqlite.query('SELECT plan_key FROM plans WHERE project_id=?1 AND session_id=?2').all(PROJECT, 'sess_a')).toEqual([{ plan_key: id }]);
+    expect([await r.setStatus(id, 'completed'), r.sqlite.query('SELECT plan_key,status FROM plans WHERE project_id=?1 AND session_id=?2').all(PROJECT, 'sess_a')]).toEqual([{ ok: false, error: 'Plan not found' }, [{ plan_key: id, status: 'active' }]]);
     await visible();
     await drainSessionDeletions({ db: r.db }, Date.now());
     expect(await planTotals(r.db, { all: true })).toEqual({ state: 'ready', value: { active: 2 } });

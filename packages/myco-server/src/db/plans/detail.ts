@@ -59,14 +59,15 @@ export async function planInSession(db: RelationalStore, projectId: string, sess
 
 /**
  * A plan's status as an administrative edit by a member, stamped strictly after the row so a capture event replayed with
- * the row's old stamp never wins over it. Writes nothing for an unknown plan or one already holding the status. The edit
- * replaces any resolution curation recorded: a past status is resolved at the edit, with no note; a live one is not.
+ * the row's old stamp never wins over it. Writes nothing for an unknown plan, one whose session was deleted, or one
+ * already holding the status. The edit replaces any resolution curation recorded: a past status is resolved at the edit,
+ * with no note; a live one is not.
  */
 const SET_STATUS = write<[status: string, by: string, now: number, project: string, plan: string], { plan_key: string }>({ name: 'planStatus.set',
   sql: `UPDATE plans SET status=?1,updated_by=?2,updated_at=MAX(updated_at+1,?3),
       resolved_at=CASE WHEN ?1 IN (${PAST_PLAN_STATUSES.map(status => `'${status}'`).join(',')}) THEN MAX(updated_at+1,?3) END,
       resolution_note=NULL,superseded_by=NULL,outcome_refs=NULL
-    WHERE project_id=?4 AND plan_key=?5 AND status<>?1 RETURNING plan_key` });
+    WHERE project_id=?4 AND plan_key=?5 AND status<>?1 AND ${notTombstonedSql('plans')} RETURNING plan_key` });
 
 /** True when the edit changed the plan's status. */
 export async function writePlanStatus(db: RelationalStore, edit: { projectId: string; planKey: string; status: string; by: string; now: number }): Promise<boolean> {
