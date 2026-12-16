@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { sqliteD1 } from './helpers/d1.js';
+import { sqliteD1, unmasked } from './helpers/d1.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
 import { FAMILY_CHAIN_DEPTH, FAMILY_PAGE_DEFAULT, sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
@@ -88,7 +88,7 @@ it('reads a bounded family on D1: a parent with 500 children reads what one with
     SELECT 'proj_cost',printf('${prefix}-%05d',i),'m','t',i,i,'codex',? FROM n`).bind(parent).run();
   const read = async (anchor: string, cursor?: string) => {
     const measured = measuredStore(d1);
-    const family = await sessionFamily(measured.db, { projectId: 'proj_cost' }, anchor, { quietBefore: null, cursor }) as SessionFamily;
+    const family = await sessionFamily(unmasked(measured.db), { projectId: 'proj_cost' }, anchor, { quietBefore: null, cursor }) as SessionFamily;
     return { family, rowsRead: measured.reads(), rowsWritten: measured.writes() };
   };
 
@@ -166,7 +166,7 @@ it.each(['launch_parent_session_id', 'parent_session_id'] as const)('reads the s
     ] as never);
     deleted = target;
     const measured = measuredStore(d1);
-    const family = await sessionFamily(measured.db, { projectId }, root, { quietBefore: null }) as SessionFamily;
+    const family = await sessionFamily(unmasked(measured.db), { projectId }, root, { quietBefore: null }) as SessionFamily;
     expect([family.children.length, family.cursor !== null]).toEqual([FAMILY_PAGE_DEFAULT, true]);
     costs.push(measured.reads());
   }

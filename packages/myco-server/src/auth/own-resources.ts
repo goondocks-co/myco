@@ -1,3 +1,4 @@
+import type { CredentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { deploymentSettings } from '../core/deployment-settings.js';
 import { recordProvisionedHarnessReport } from '../core/harness-health.js';
@@ -24,7 +25,7 @@ export interface OwnActor {
 }
 
 interface PageAsk { limit?: number; cursor?: string }
-export interface CredentialAsk extends PageAsk { purpose?: 'run' | 'member' }
+export interface CredentialAsk extends PageAsk { purpose?: CredentialPurpose }
 export type StoppableMachine = MachineRow & { canStop: boolean };
 const withStop = ({ canStop }: OwnActor, machine: MachineRow): StoppableMachine => ({ ...machine, canStop: canStop(machine.member.id) });
 

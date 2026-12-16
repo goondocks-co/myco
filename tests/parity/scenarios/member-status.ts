@@ -49,9 +49,9 @@ export const memberStatus: ParityScenario = {
     expect(health.deploymentId).toBe(target.deploymentId);
     expect(health.target).toBe(target.name === 'cloudflare' ? 'cloudflare' : 'bun');
     expect(health.schema).toEqual({ expected: SERVER_SCHEMA_VERSION, found: SERVER_SCHEMA_VERSION, matches: true });
-    const credentials = await owner<{ rows: Array<{ purpose: string; live: boolean; bytesWritten: number }> }>(target, '/api/credentials?purpose=member');
+    const credentials = await owner<{ rows: Array<{ purpose: string; live: boolean; bytesWritten: number }> }>(target, '/api/credentials?purpose=person');
     expect(credentials.status).toBe(200);
-    const liveMember = credentials.body.rows.filter((row) => row.live && row.purpose === 'member');
+    const liveMember = credentials.body.rows.filter((row) => row.live && row.purpose === 'person');
     expect(liveMember).toHaveLength(1);
     expect(health.stored).toEqual({ state: 'measured', value: liveMember[0]!.bytesWritten, unit: 'bytes' });
     expect(health.retention).toEqual({ transcripts: { state: 'days', days: 30, configured: false, compatibility: 'default' } });

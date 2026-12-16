@@ -1,3 +1,4 @@
+import { JobFailure } from '../../core/job-failure.js';
 import type { BlobStore, RelationalStore } from '../../core/adapters.js';
 import { DocumentObjectMissing, readStoredChunk, type ChunkRow } from '../../content/document-reader.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
@@ -171,7 +172,7 @@ export async function repairPublicationMetadata(db:RelationalStore,blobs:BlobSto
 }
 
 const metadataCatchupPage=async({db,blobs,keys,charge,generation,now}:PageContext):Promise<PagePlan>=>{
-  if(keys.length>0&&blobs===undefined)throw new Error('publication_metadata_blob_store_required');
+  if(keys.length>0&&blobs===undefined)throw new JobFailure('publication_metadata_blob_store_required');
   const metadata=await metadataPage(db,blobs!,keys,charge,generation,now);
   return {statements:metadata.statements,complete:metadata.complete,
     recover:error=>refused(error,DOCUMENT_OWNERSHIP_CONFLICT)?[...metadata.guards,...metadataFailure(keys,generation,now,DOCUMENT_OWNERSHIP_CONFLICT)]:undefined};

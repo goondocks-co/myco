@@ -1,3 +1,5 @@
+import { credentialPurpose } from '@goondocks/myco-shared/vocabulary';
+
 /**
  * The one statement of "this member is live" and "this member carries this
  * very revocation", as SQL fragments every writer and reader composes rather
@@ -15,8 +17,12 @@ export const MEMBER_REVOKED_BY = 'EXISTS (SELECT 1 FROM members WHERE id = ? AND
 export const memberRevokedByParams = (memberId: string, nowMs: number, revokedBy: string): readonly [string, number, string] =>
   [memberId, nowMs, revokedBy];
 
-/** True for a credential minted under the identity every dispatched runtime authenticates as: the run purpose. `alias` qualifies the credential's columns; binds `HARNESS_MEMBER_ID`. */
-export const runCredential = (alias = '', harness = '?'): string => `${alias === '' ? '' : `${alias}.`}member_id = ${harness}`;
+/**
+ * What a credential was issued for. A credential issued without a recorded purpose is a run's when it authenticates as
+ * the identity every dispatched runtime uses, and a person's otherwise. `harness` names the slot holding `HARNESS_MEMBER_ID`.
+ */
+export const credentialPurposeSql = (harness: string): string =>
+  `COALESCE(purpose,CASE WHEN member_id=${harness} THEN '${credentialPurpose.key.run}' ELSE '${credentialPurpose.key.person}' END)`;
 
 /** True for a credential that authenticates: unrevoked, unexpired (binds the clock), and its member live. `alias` qualifies the credential's columns. */
 export const credentialLive = (alias = '', now = '?'): string => {

@@ -346,6 +346,20 @@ test('a session whose publication keeps failing backs off and is recorded while 
   });
 });
 
+test('a store fault whose text reads like a failure code stops nothing: the transcript publishes once the store answers', async () => {
+  await withDocumentStores(async (db, name) => {
+    const t0 = Date.now() - 2 * 60 * MIN;
+    const blobs = memoryBlobStore();
+    const env = await captureDocumentTranscript(db, blobs, 'session', tx, user('turn-1', 'run the tests'), t0, 0, 'codex');
+    const get = blobs.get.bind(blobs);
+    blobs.get = async () => { throw new Error('view_record_too_large'); };
+    await expect(publishDocuments(env, t0 + MIN, limits())).rejects.toThrow('view_record_too_large');
+    blobs.get = get;
+    await publishDocuments(env, Number((await counters(db, 'session'))!.due_at), limits());
+    expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1 });
+  });
+});
+
 /** Drives wake-budget passes over unchanged input: every pass must add to `field` until it reaches `target`. */
 async function convergesUnderWakeBudget(env: Pick<ServerEnv, 'db' | 'blobs'>, session: string, at: number, field: 'tool_calls' | 'replies', target: number, name: string) {
   for (let pass = 0, held = Number((await counters(env.db, session))![field]); held < target; pass += 1) {

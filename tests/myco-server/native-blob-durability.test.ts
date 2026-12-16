@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { diskBlobStore, DIGEST_MISMATCH_MESSAGE } from '@myco-server-worker/platform/bun/blobs.js';
+import { diskBlobStore } from '@myco-server-worker/platform/bun/blobs.js';
+import { BlobDigestMismatchError } from '@myco-server-worker/telemetry.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
@@ -109,7 +110,7 @@ describe('blob publication durability', () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'myco-blob-digest-'));
     try {
       const store = diskBlobStore(root);
-      await expect(store.put('project/content', body(), { sha256: '0'.repeat(64) })).rejects.toThrow(DIGEST_MISMATCH_MESSAGE);
+      await expect(store.put('project/content', body(), { sha256: '0'.repeat(64) })).rejects.toThrow(BlobDigestMismatchError);
       expect(await store.head('project/content')).toBeNull();
     } finally {
       await fs.rm(root, { recursive: true, force: true });

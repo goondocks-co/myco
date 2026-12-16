@@ -20,7 +20,7 @@ import { searchBlobsDue } from '../db/search/blob-index.js';
 import { TRANSCRIPT_PARSE_ADAPTER } from '../constants.js';
 import { RecordSchemeError } from './record-scheme.js';
 import { checkRefusal, planKind, type KindPlan, type ReadRows, type WriteContext } from './projections.js';
-import { DOCUMENT_TEXT_FIELDS, carriesText, documentText, maskPayload, textAttachment } from './document-text.js';
+import { DOCUMENT_TEXT_FIELDS, carriesText, documentText, imageAttachment, maskPayload, textAttachment } from './document-text.js';
 
 import {
   CONTEXT_DELIVERED_KIND,
@@ -256,12 +256,13 @@ export async function planEventWrite(
         }
         if (attachment) {
           bodyProof.push(blobRegistered.bind(ctx.projectId, key, registered.generation, registered.size));
-          if (!textAttachment(registered.media_type)) continue;
+          if (imageAttachment(registered.media_type)) continue;
         }
         let text: string;
         try { text = await documentText(env, ctx.projectId, key, registered); }
         catch (error) {
           if (!(error instanceof ContentTextInvalid)) throw error;
+          if (attachment && !textAttachment(registered.media_type)) continue;
           return { ok: false, ...refusal('Referenced document text must be valid UTF-8', 'invalid_field') };
         }
         if (spec.projection !== 'plans' && !attachment) continue;

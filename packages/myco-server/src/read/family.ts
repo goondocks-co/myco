@@ -4,7 +4,7 @@ import type {
   FamilyChainEnd, FamilyChild, FamilyRelation, FamilySession, RelatedSession, SessionFamily,
 } from '@goondocks/myco-shared/session-family';
 import { fromBase64, toBase64Url } from '../base64.js';
-import { binaryOrder, type ProjectKey } from './scope.js';
+import { binaryOrder, type MaskedSource, type ProjectKey } from './scope.js';
 import {
   familyChain, familyChildren, familySession, familyThreads, newestFamilyChildren,
   type FamilyChainRow, type FamilyChildRow, type FamilySessionRow,
@@ -99,7 +99,7 @@ const byStart = (a: FamilyChildRow, b: FamilyChildRow): number => a.at - b.at ||
  * The family of `sessionId` in its Project: the chain above it and one page of one parent's direct children. Reads one
  * statement for the chain and two bounded statements for the page, whatever the family's size.
  */
-export async function sessionFamily(db: RelationalStore, scope: ProjectKey, sessionId: string, request: FamilyRequest): Promise<SessionFamily | FamilyRefusal> {
+export async function sessionFamily({ db, mask: openMask }: MaskedSource, scope: ProjectKey, sessionId: string, request: FamilyRequest): Promise<SessionFamily | FamilyRefusal> {
   const rows = await familyChain(db, scope.projectId, sessionId, request.quietBefore);
   const anchor = rows.find((row) => row.depth === 0);
   if (anchor === undefined) return 'not_found';
@@ -128,6 +128,8 @@ export async function sessionFamily(db: RelationalStore, scope: ProjectKey, sess
   const children = window.filter((row) => !held.has(row.session_id)).map((row): FamilyChild => ({ relation: row.relation, session: familySessionOf(row) }));
 
   const threads = request.cursor !== undefined || request.threads === false ? null : await familyThreads(db, scope.projectId, sessionId, FAMILY_THREADS_SHOWN + 1);
+  // A thread's label comes from its raw event, which only the uploader may read unmasked: it is withheld while it cannot be masked.
+  const mask = threads?.some((row) => row.label !== null) ? await openMask() : null;
   const top = above.at(-1) ?? anchor;
   return {
     session: familySessionOf(anchor),
@@ -140,7 +142,7 @@ export async function sessionFamily(db: RelationalStore, scope: ProjectKey, sess
     children,
     cursor: more && last !== undefined ? encodeFamilyCursor(scope.projectId, sessionId, of, { at: last.at, sessionId: last.session_id }) : null,
     threads: threads === null ? null : {
-      rows: threads.slice(0, FAMILY_THREADS_SHOWN).map((row) => ({ id: row.thread_id, source: row.source, label: row.label, at: row.at })),
+      rows: threads.slice(0, FAMILY_THREADS_SHOWN).map((row) => ({ id: row.thread_id, source: row.source, label: row.label === null || mask === null ? null : mask(row.label), at: row.at })),
       more: threads.length > FAMILY_THREADS_SHOWN,
     },
   };

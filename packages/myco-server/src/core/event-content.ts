@@ -1,7 +1,9 @@
+import { DocumentFailure } from './document-errors.js';
 import { SHA256 } from '@stablelib/sha256';
 import type { RelationalStore, ContentStore } from './adapters.js';
 import type { Bound } from '../db/index.js';
 import { dropScanCheckpoint, inlineBodySlice, readScanCheckpoint, writeScanCheckpoint } from '../db/events/content-scan.js';
+import { JobFailure } from './job-failure.js';
 import { prepareArchiveBundle,bundleArchiveStatements,readBundleEntry,type PreparedBundle } from './archive-bundle.js';
 import { readVerifiedContentText, type DerivedContentSource, type VerifiedContent } from './registered-content.js';
 import { blobObjectKey } from './blob-objects.js';
@@ -52,7 +54,7 @@ const restoreHash = (serialized: string, offset: number): SHA256 => {
     || (saved.buffer !== null && (!Array.isArray(saved.buffer) || saved.buffer.length !== 128
       || !saved.buffer.every(value => Number.isInteger(value) && value >= 0 && value <= 255)))
     || !Number.isSafeInteger(saved.bufferLength) || saved.bufferLength < 0 || saved.bufferLength >= 64
-    || saved.bytesHashed !== offset) throw new Error('content_scan_checkpoint_invalid');
+    || saved.bytesHashed !== offset) throw new JobFailure('content_scan_checkpoint_invalid');
   return new SHA256().restoreState({ state: Int32Array.from(saved.state),
     buffer: saved.buffer === null ? undefined : Uint8Array.from(saved.buffer),
     bufferLength: saved.bufferLength, bytesHashed: saved.bytesHashed });
@@ -71,9 +73,9 @@ export function sourceBytes(db: RelationalStore, _kind: SourceKind, row: Content
         if (at >= row.bytes) { controller.close(); return; }
         const length = Math.min(CONTENT_SLICE_BYTES, row.bytes-at);
         const held = await inlineBodySlice(db, row, at+1, length);
-        if (held === null) throw new Error('content_source_changed');
+        if (held === null) throw new JobFailure('content_source_changed');
         const bytes = new Uint8Array(held);
-        if (bytes.byteLength !== length) throw new Error('content_source_changed');
+        if (bytes.byteLength !== length) throw new JobFailure('content_source_changed');
         at += length;
         controller.enqueue(bytes);
       },
@@ -94,9 +96,9 @@ export async function measureSource(stream: () => ReadableStream<Uint8Array>, ex
       hash.update(next.value);
       if (at < first.byteLength) first.set(next.value.subarray(0, first.byteLength-at), at);
       at += next.value.byteLength;
-      if (at > expected) throw new Error('content_source_changed');
+      if (at > expected) throw new JobFailure('content_source_changed');
     }
-    if (at !== expected) throw new Error('content_source_changed');
+    if (at !== expected) throw new JobFailure('content_source_changed');
     const digest = [...hash.digest()].map(value => value.toString(16).padStart(2,'0')).join('');
     return { digest, preview: new TextDecoder('utf-8', { fatal: true }).decode(first, { stream: first.byteLength < expected }) };
   } finally { try { await reader.cancel(); } finally { reader.releaseLock(); hash.clean(); } }
@@ -124,11 +126,11 @@ export async function prepareArchiveStep(env: Pick<ContentStore,'db'|'blobs'>,ki
     held=null;
   }
   const at=held?.scanned_bytes??0;
-  if(!Number.isSafeInteger(at)||at<0||at>row.bytes) throw new Error('content_scan_checkpoint_invalid');
+  if(!Number.isSafeInteger(at)||at<0||at>row.bytes) throw new JobFailure('content_scan_checkpoint_invalid');
   const hash=held===null?new SHA256():restoreHash(held.hash_state,at);
   const preview=held===null?[]:JSON.parse(held.preview_bytes) as number[];
   if(!Array.isArray(preview)||preview.length!==Math.min(at,TOOL_INPUT_PREVIEW_BYTES)
-    ||!preview.every(value=>Number.isInteger(value)&&value>=0&&value<=255)) throw new Error('content_scan_checkpoint_invalid');
+    ||!preview.every(value=>Number.isInteger(value)&&value>=0&&value<=255)) throw new JobFailure('content_scan_checkpoint_invalid');
   try {
     if(at===row.bytes) {
       const measured={digest:[...hash.digest()].map(value=>value.toString(16).padStart(2,'0')).join(''),
@@ -144,16 +146,16 @@ export async function prepareArchiveStep(env: Pick<ContentStore,'db'|'blobs'>,ki
     while(next<end) {
       const length=Math.min(CONTENT_SLICE_BYTES,end-next);
       const read=await inlineBodySlice(db,row,next+1,length);
-      if(read===null) throw new Error('content_source_changed');
+      if(read===null) throw new JobFailure('content_source_changed');
       const bytes=new Uint8Array(read);
-      if(bytes.byteLength!==length) throw new Error('content_source_changed');
+      if(bytes.byteLength!==length) throw new JobFailure('content_source_changed');
       hash.update(bytes);
       if(preview.length<TOOL_INPUT_PREVIEW_BYTES) preview.push(...bytes.subarray(0,TOOL_INPUT_PREVIEW_BYTES-preview.length));
       next+=length;
     }
     const stored=await writeScanCheckpoint(db,kind,row,{scanned:next,state:JSON.stringify(snapshot(hash)),preview:JSON.stringify(preview),
       now,heldAt:held===null?null:at});
-    if(!stored) throw new Error('content_scan_source_changed');
+    if(!stored) throw new JobFailure('content_scan_source_changed');
     return {status:'pending',scanned:next-at};
   } finally {hash.clean();}
 }
@@ -161,7 +163,7 @@ export async function prepareArchiveStep(env: Pick<ContentStore,'db'|'blobs'>,ki
 /** Installs lifecycle facts and the discriminator together with the exact archived body. */
 export function eventArchiveStatements(db: RelationalStore, row: ContentRow, archive: PreparedArchive): Bound<never,'write'>[] {
   if(!archive.bundle.items.some(item=>item.kind==='event'&&item.row.project_id===row.project_id&&item.row.event_id===row.event_id))
-    throw new Error('content_bundle_entry_invalid');
+    throw new DocumentFailure('content_bundle_entry_invalid');
   return bundleArchiveStatements(db,archive.bundle);
 }
 
@@ -171,11 +173,11 @@ export async function eventContent(env: Pick<ContentStore,'db'|'blobs'>, project
   if(row===null)return null;
   if(row.payload_format==='inline')return row.payload;
   if(row.payload_format==='blob'){
-    if(row.body_key===null||row.body_size===null)throw new Error('event_content_reference_invalid');
+    if(row.body_key===null||row.body_size===null)throw new DocumentFailure('event_content_reference_invalid');
     return readVerifiedContentText(env,blobObjectKey(projectId,row.body_key,row.body_generation),row.body_size,row.body_key);
   }
-  if(row.payload_format!=='archived')throw new Error('event_content_format_unsupported');
-  if(row.bundle_id===null||row.bundle_entry===null)throw new Error('event_content_reference_invalid');
+  if(row.payload_format!=='archived')throw new DocumentFailure('event_content_format_unsupported');
+  if(row.bundle_id===null||row.bundle_entry===null)throw new DocumentFailure('event_content_reference_invalid');
   return readBundleEntry(env,{projectId,bundleId:row.bundle_id,entry:row.bundle_entry,kind:'event',resourceId:eventId,
     eventId,envelopeHash:row.envelope_hash,tokenId:row.token_id});
 }

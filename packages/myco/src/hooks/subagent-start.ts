@@ -1,3 +1,4 @@
+import { memberMask } from '../member/capture-mask.js';
 import { runMemberHook, type HookMainOptions } from '../member/capture.js';
 import { subagentStartEvent } from '../member/envelope.js';
 import { renderedBlock, type ContextAskRequest } from '../member/context-cache.js';
@@ -10,8 +11,9 @@ import { hookPromptIdentity } from '../member/prompt-context.js';
 /** How long a delegated agent's id or type may be before the ask carries a shortened one. */
 const MAX_NAME_CHARS = 64;
 
+/** Masked before it is shortened: half of a secret no longer looks like one. */
 const name = (value: unknown): string | undefined =>
-  (typeof value === 'string' && value.trim().length > 0 ? value.trim().slice(0, MAX_NAME_CHARS) : undefined);
+  (typeof value === 'string' && value.trim().length > 0 ? memberMask()(value.trim()).slice(0, MAX_NAME_CHARS) : undefined);
 
 /**
  * The Project's instructions, framed for a delegated agent, as this machine holds them.

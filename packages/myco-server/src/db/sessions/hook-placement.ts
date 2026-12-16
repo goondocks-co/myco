@@ -25,13 +25,15 @@ const contextHintsSql = (slots: { identities: string; project: string; session: 
         WHERE r.project_id = pr.project_id AND r.project_id = ${slots.project} AND r.session_id = ${slots.session}) si
       WHERE si.kind = 'plan-nudge' AND si.delivered_at IS NOT NULL`;
 
-const cortexKinds = read<[project: string, session: string], { project_id: string; session_id: string; kind: string }>({ name: 'hookPlacement.cortexKinds', sql:
-  `SELECT r.project_id, r.session_id, r.kind FROM (SELECT r.* FROM projects pr CROSS JOIN session_injections r
+interface SubagentContextRow { project_id: string; session_id: string; kind: string; created_at: number }
+
+const cortexKinds = read<[project: string, session: string], SubagentContextRow>({ name: 'hookPlacement.cortexKinds', sql:
+  `SELECT r.project_id, r.session_id, r.kind, r.created_at FROM (SELECT r.* FROM projects pr CROSS JOIN session_injections r
       WHERE r.project_id = pr.project_id AND r.project_id = ?1 AND r.session_id = ?2) r
     WHERE r.kind >= 'cortex:' AND r.kind < 'cortex;'` });
 
 /** The sub-agent context records a session holds, before their canonical sub-agent ids are derived. */
-export async function subagentContextKinds(db: RelationalStore, project: string, session: string): Promise<{ project_id: string; session_id: string; kind: string }[]> {
+export async function subagentContextKinds(db: RelationalStore, project: string, session: string): Promise<SubagentContextRow[]> {
   const [rows] = await readSet(db, cortexKinds.bind(project, session));
   return rows;
 }

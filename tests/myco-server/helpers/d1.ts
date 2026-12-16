@@ -150,3 +150,6 @@ export function seedCredential(
     .run(id, memberId, machineId, over.hash ?? `h_${id}`, issuedAt, over.expiresAt ?? 9, over.revokedAt ?? null, over.bytesWritten ?? 0, id, issuedAt);
   return id;
 }
+
+/** What a masked read takes, where the test asserts no masking. */
+export const unmasked = (db: RelationalStore) => ({ db, mask: async () => (text: string) => text });

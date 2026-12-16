@@ -153,9 +153,9 @@ export type ErrorClassifier = (message: string) => ErrorClass | null;
 export type BlobStoreFailure = 'digest' | 'other';
 
 /**
- * A platform's recogniser for its own blob-store digest rejection. Each store
- * reports a mismatch in its own vocabulary, which shared code never learns; a
- * message no recogniser claims classifies as a generic failure.
+ * A platform's recogniser for its hosted blob store's digest rejection. The
+ * store reports a mismatch only in its own vocabulary, which shared code never
+ * learns; a message no recogniser claims classifies as a generic failure.
  */
 export type BlobFailureClassifier = (message: string) => BlobStoreFailure | null;
 
@@ -245,8 +245,8 @@ export interface PlatformDescriptor {
   capabilities(): CapabilityStatus[];
   /** Recognises this platform's storage errors; consulted only after the platform-independent causes are ruled out. */
   classifyError: ErrorClassifier;
-  /** Recognises this platform's blob digest rejection. */
-  classifyBlobFailure: BlobFailureClassifier;
+  /** Recognises a hosted blob store's digest rejection; absent where the server runs the store itself. */
+  classifyBlobFailure?: BlobFailureClassifier;
   /** What one pass of a draining job may spend on this platform: store and blob calls, and wall-clock time. */
   jobBudget: JobBudget;
 }

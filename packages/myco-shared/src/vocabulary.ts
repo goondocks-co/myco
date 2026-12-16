@@ -89,7 +89,9 @@ export type MembershipVia = typeof membershipVia.values[number];
 export const membershipKind = vocabulary('start', 'end');
 export type MembershipKind = typeof membershipKind.values[number];
 export const enrollmentPurpose = vocabulary('invite', 'device', 'bootstrap', 'sandbox');
+/** What a credential was issued for: a person's own machine, a sandbox bound to one Project, or one agent run. */
 export const credentialPurpose = vocabulary('person', 'sandbox', 'run');
+export type CredentialPurpose = typeof credentialPurpose.values[number];
 export const membershipUpgradePhase = vocabulary('fresh', 'pending', 'running', 'complete');
 export const membershipUpgradeSource = vocabulary('sessions', 'spores', 'plans', 'machine_settings', 'project_remotes', 'member_credentials', 'enrollment_authorities');
 export const membershipUpgradeRefusal = vocabulary('membership_claim_lost', 'membership_page_changed', 'membership_restore_ahead');

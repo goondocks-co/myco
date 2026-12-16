@@ -4,6 +4,7 @@ import type { RelationalStore, ServerEnv } from './adapters.js';
 import { prepareArchiveStep, type ContentRow } from './event-content.js';
 import { bundleArchiveStatements,discardArchiveBundle,prepareArchiveBundle,ARCHIVE_BUNDLE_BYTES,ARCHIVE_BUNDLE_ENTRIES,projectedBundleMetadata,type BundleItem } from './archive-bundle.js';
 import { measuredContentEnv, remainingContentBudget } from './content-budget.js';
+import { JobFailure } from './job-failure.js';
 import { emit } from '../telemetry.js';
 
 const STORAGE_CLEANUP_ROWS = 100;
@@ -30,14 +31,14 @@ const sameEvidence=(a:ContentRow,b:ContentRow)=>a.project_id===b.project_id&&a.s
 
 const gainsSpace=(removed:number,metadata:number)=>removed>metadata*(1+STORAGE_CLEANUP_GAIN_MARGIN);
 const removedBytes=(items:readonly BundleItem[])=>items.reduce((sum,{kind,row})=>{
-  if(kind!=='event'||!Number.isSafeInteger(row.retained_bytes)||row.retained_bytes!<0)throw new Error('content_retained_bytes_invalid');
+  if(kind!=='event'||!Number.isSafeInteger(row.retained_bytes)||row.retained_bytes!<0)throw new JobFailure('content_retained_bytes_invalid');
   return sum+row.bytes-row.retained_bytes!;
 },0);
 const omissions=(db:RelationalStore,items:readonly BundleItem[],now:number)=>[
   cleanupOmissionStatement(db,now,JSON.stringify(items.map(item=>({kind:item.kind,...item.row})))),
 ];
 const paused=async(db:RelationalStore)=>{const state=await readState(db);
-  if(!state)throw new Error('storage_cleanup_state_missing');return state.paused===1;};
+  if(!state)throw new JobFailure('storage_cleanup_state_missing');return state.paused===1;};
 
 /** Capture and parsing precede bounded session-page archive-and-clear work. */
 export async function storageCleanup(env:Pick<ServerEnv,'db'|'blobs'>,now:number,
@@ -51,7 +52,7 @@ export async function storageCleanup(env:Pick<ServerEnv,'db'|'blobs'>,now:number
     &&measured.usage.blobCalls+BLOB_RESERVE<=limits.blobCalls;
   for(;;){
     if(clock()+longest>=deadline||!room())break;
-    const start=clock();const state=await readState(measured.env.db);if(!state)throw new Error('storage_cleanup_state_missing');
+    const start=clock();const state=await readState(measured.env.db);if(!state)throw new JobFailure('storage_cleanup_state_missing');
     if(state.paused===1)return {changed,more:false};
     if(state.phase===3){await commitPage(measured.env.db,state,[],[],now,0,0,0,true);continue;}
     const consumed:Candidate[]=[];const items:BundleItem[]=[];let bytes=0,end=false,stop=false,budgetStop=false;
@@ -108,7 +109,7 @@ export async function storageCleanup(env:Pick<ServerEnv,'db'|'blobs'>,now:number
           if(clock()>=deadline)return {changed,more:true};
           if(await paused(measured.env.db))return {changed,more:false};
           const cleared=removedBytes(bundle.items);
-          if(!gainsSpace(cleared,bundle.metadataBytes))throw new Error('content_bundle_net_gain_invalid');
+          if(!gainsSpace(cleared,bundle.metadataBytes))throw new JobFailure('content_bundle_net_gain_invalid');
           await commitPage(measured.env.db,state,consumed,bundleArchiveStatements(measured.env.db,bundle),now,
             items.length,cleared,bundle.metadataBytes);
           changed+=items.length;clearedBytes+=cleared;metadataAdded+=bundle.metadataBytes;
@@ -127,11 +128,11 @@ export async function storageCleanup(env:Pick<ServerEnv,'db'|'blobs'>,now:number
 
 /** Pause changes invalidate in-flight adoption while preserving every sweep cursor and bundle. */
 export async function setStorageCleanupPaused(db:RelationalStore,value:boolean,now:number):Promise<CleanupState>{
-  if(!await setCleanupPaused(db,value,now))throw new Error('storage_cleanup_state_missing');
+  if(!await setCleanupPaused(db,value,now))throw new JobFailure('storage_cleanup_state_missing');
   return storageCleanupStatus(db);
 }
 export async function storageCleanupStatus(db:RelationalStore):Promise<CleanupState>{
-  const state=await readState(db);if(!state)throw new Error('storage_cleanup_state_missing');return state;
+  const state=await readState(db);if(!state)throw new JobFailure('storage_cleanup_state_missing');return state;
 }
 /** A primary-key page bounds examined omissions before live inline source checks. */
 export async function storageCleanupRetainedInline(db:RelationalStore,after?:CleanupOmissionCursor):Promise<{
@@ -145,7 +146,7 @@ export async function storageCleanupRetainedInline(db:RelationalStore,after?:Cle
     next:page.length>STORAGE_CLEANUP_ROWS&&last?{project_id:last.project_id,resource_kind:last.resource_kind,resource_id:last.resource_id}:null};
 }
 export async function storageCleanupPending(db:RelationalStore):Promise<boolean>{
-  const state=await readState(db);if(!state)throw new Error('storage_cleanup_state_missing');
+  const state=await readState(db);if(!state)throw new JobFailure('storage_cleanup_state_missing');
   if(state.paused===1)return false;
   return cleanupWorkPending(db,state.complete!==0);
 }

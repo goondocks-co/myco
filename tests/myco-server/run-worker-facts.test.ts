@@ -133,7 +133,7 @@ describe('a credential says what it was minted for', () => {
     const page = await listCredentials(r.db, NOW);
     const byId = new Map(page.rows.map((row) => [row.id, row.purpose]));
     expect(byId.get(r.runCredential.tokenId)).toBe('run');
-    expect(byId.get(r.workerCredential.tokenId)).toBe('member');
+    expect(byId.get(r.workerCredential.tokenId)).toBe('person');
   });
 
   it('leaves a member credential that registered a run of its own a member runtime', async () => {
@@ -145,7 +145,7 @@ describe('a credential says what it was minted for', () => {
       [NOW, r.workerCredential.tokenId],
     );
     const page = await listCredentials(r.db, NOW);
-    expect(page.rows.find((row) => row.id === r.workerCredential.tokenId)?.purpose).toBe('member');
+    expect(page.rows.find((row) => row.id === r.workerCredential.tokenId)?.purpose).toBe('person');
   });
 
   it('counts a member\'s own runtimes and leaves run credentials to their own purpose', async () => {
@@ -173,9 +173,9 @@ describe('a credential says what it was minted for', () => {
     // More run credentials than one page holds, every one minted after the runtime.
     for (let i = 0; i < 60; i++) await issueMemberToken(r.db, { memberId: 'mem_harness', machineId: 'harness' }, NOW + 1_000 + i);
 
-    const runtimes = await listCredentials(r.db, NOW, { purpose: 'member', limit: 50 });
+    const runtimes = await listCredentials(r.db, NOW, { purpose: 'person', limit: 50 });
     expect(runtimes.rows.map((row) => row.id)).toContain(r.workerCredential.tokenId);
-    expect(runtimes.rows.every((row) => row.purpose === 'member')).toBe(true);
+    expect(runtimes.rows.every((row) => row.purpose === 'person')).toBe(true);
 
     // The archive stays readable on a page of its own.
     const runs = await listCredentials(r.db, NOW, { purpose: 'run', limit: 50 });
@@ -187,10 +187,16 @@ describe('a credential says what it was minted for', () => {
   it('serves the purpose through the product surface and refuses one it does not know', async () => {
     const r = await rig();
     await r.claim();
-    const rows = (await r.get('/api/credentials?purpose=member')).rows as Record<string, unknown>[];
-    expect(rows.every((row) => row.purpose === 'member')).toBe(true);
+    const rows = (await r.get('/api/credentials?purpose=person')).rows as Record<string, unknown>[];
+    expect(rows.every((row) => row.purpose === 'person')).toBe(true);
     expect(rows.some((row) => row.id === r.runCredential.tokenId)).toBe(false);
     expect(rows.some((row) => row.id === r.workerCredential.tokenId)).toBe(true);
+
+    // A recorded purpose is served as recorded, on its own page and on its member's.
+    r.sqlite.run(`UPDATE member_credentials SET purpose = 'sandbox', bound_project_id = 'proj_1', source_enrollment_id = 'enrollment_1' WHERE id = ?`, [r.workerCredential.tokenId]);
+    const ids = async (query: string) => ((await r.get(`/api/credentials?${query}`)).rows as { id: string }[]).map((row) => row.id);
+    expect(await ids('purpose=sandbox')).toEqual([r.workerCredential.tokenId]);
+    expect(await ids('purpose=person')).not.toContain(r.workerCredential.tokenId);
 
     const res = await worker.fetch(await asOwner(r.db, '/api/credentials?purpose=elsewhere'), r.env);
     expect(res.status).toBe(400);

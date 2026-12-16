@@ -8,6 +8,7 @@
  * path and are renamed only once the digest holds.
  */
 import { createHash } from 'node:crypto';
+import { BlobDigestMismatchError } from '../../telemetry.js';
 import type { Stats } from 'node:fs';
 import fs, { type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,7 +16,6 @@ import { fileBody } from './file-body.js';
 import type { BlobGetOptions, BlobPutOptions, BlobStore, ListedObject, StoredObject, StoredObjectBody } from '../../core/adapters.js';
 
 /** The message a digest rejection carries. This store's own platform recognises it; shared code matches no message text. */
-export const DIGEST_MISMATCH_MESSAGE = 'stored bytes do not match the declared sha256 digest';
 
 /** Keys are project-prefixed and content-addressed; both segments are server-issued, never caller text. A key that escapes the root is refused rather than written. */
 function resolveWithin(root: string, key: string): string {
@@ -154,7 +154,7 @@ export function diskBlobStore(root: string, sync: SyncHandle = syncHandle): Blob
           }
         }
         if (options?.sha256 !== undefined && digest.digest('hex') !== options.sha256) {
-          throw new Error(DIGEST_MISMATCH_MESSAGE);
+          throw new BlobDigestMismatchError();
         }
         await sync(handle, 'file');
         await handle.close();

@@ -346,8 +346,8 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     }
     case 'unreadable_secrets':
       return {
-        title: 'Session publication is paused',
-        detail: 'Myco can’t read these stored keys — ' + item.slots.join(', ') + '. ' + item.action,
+        title: item.paused,
+        detail: `Myco hides stored keys in captured text, and can’t open these: ${item.slots.join(', ')}. ${item.action}`,
         action: { label: 'Open Provider keys', to: STORED_KEYS_ADDRESS },
       };
     case 'quick_jobs_held': {

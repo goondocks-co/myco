@@ -3,7 +3,7 @@ import type { IssuedTelemetryKey, TelemetryKeyList } from '@goondocks/myco-share
 import { TOKEN_KINDS_STEP } from '@myco-server-worker/db/schema-steps-token-kinds.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 import { applySchemaSteps } from './helpers/migrate.js';
-import { seedCredential, sqliteD1 } from './helpers/d1.js';
+import { seedCredential, sqliteD1, unmasked } from './helpers/d1.js';
 import { LAST_TELEMETRY } from '@myco-server-worker/db/schema-vNEXT-telemetry.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { PROJECT_MEMBERSHIP_STEP } from '@myco-server-worker/db/schema-steps-project-membership.js';
@@ -29,8 +29,8 @@ import {
 } from '@myco-server-worker/core/telemetry-policy.js';
 import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 /** Where a session came from, as its family answers it. */
-const startedBy = async (db: Parameters<typeof sessionFamily>[0], projectId: string, sessionId: string) =>
-  ((await sessionFamily(db, { projectId }, sessionId, { quietBefore: null })) as SessionFamily).startedBy;
+const startedBy = async (db: Parameters<typeof unmasked>[0], projectId: string, sessionId: string) =>
+  ((await sessionFamily(unmasked(db), { projectId }, sessionId, { quietBefore: null })) as SessionFamily).startedBy;
 import { uuid, publishFixture, memberPost } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ownerCookie, seedMemberRoleAccount, MEMBER_SUB } from './helpers/owner.js';
@@ -220,7 +220,7 @@ describe('OpenTelemetry receiver', () => {
     );
     await reconcileTelemetry(f.e.db, NOW);
     // A report decides no relation, and a launcher in another Project is never named.
-    const family = await sessionFamily(f.e.db, { projectId: 'proj_2' }, 'worker /β', { quietBefore: null });
+    const family = await sessionFamily(unmasked(f.e.db), { projectId: 'proj_2' }, 'worker /β', { quietBefore: null });
     expect(family).toMatchObject({ startedBy: null, chain: [] });
     expect(JSON.stringify(family)).not.toContain('lead');
     const facts = await invocationsForSession(f.e.db, 'proj_2', 'worker /β');

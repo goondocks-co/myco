@@ -1,4 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
+import { DocumentFailure } from '../../core/document-errors.js';
 import { emit } from '../../telemetry.js';
 import { commit, read, readSet, write, type Bound } from '../index.js';
 import { jsonKeys } from '../ddl.js';
@@ -43,7 +44,7 @@ const translationPending = read<[string, string], { held: number }>({ name: 'pub
 export const dependencyTranslationPending = (project: string, session: string) => translationPending.bind(project, session);
 
 /** A session whose queued waits are still being translated: its pass waits, and every other session's continues. */
-export class PublicationDependenciesBuilding extends Error {
+export class PublicationDependenciesBuilding extends DocumentFailure {
   constructor() { super('publication_dependencies_building'); }
 }
 

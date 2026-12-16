@@ -187,7 +187,7 @@ it('reports stale failures only as telemetry and defers a card alone when no liv
   const log=spyOn(console,'log').mockImplementation(() => {});
   try {
     await deferDocumentReadFailure(r.db,observed,new Error('document_blob_missing'),100);
-    expect(log.mock.calls.flat().map(value => JSON.parse(String(value)))).toContainEqual(expect.objectContaining({kind:'document_read_failure_stale',error:'document_blob_missing'}));
+    expect(log.mock.calls.flat().map(value => JSON.parse(String(value)))).toContainEqual(expect.objectContaining({kind:'document_read_failure_stale',error:'document_read_failed'}));
     expect((await statusMetadata(r.db)).documentPublishFailure).toBeNull();
   } finally { log.mockRestore(); }
   expect(await deferObservedDocumentRead(r.db,observed,'document_blob_missing',100)).toBe(false);

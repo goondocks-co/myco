@@ -2,6 +2,7 @@ import { read, readSet } from '../index.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { assertRecordIdentityDeclaration, isRecordIdScheme, LEGACY_RECORD_ID_SCHEME, type RecordIdScheme } from '@goondocks/myco-shared/record-identity';
 import type { RelationalStore } from '../../core/adapters.js';
+import { CodedFailure } from '../../core/document-errors.js';
 
 const DECLARED_RECORD_IDENTITIES: Readonly<Record<string, unknown>> = Object.fromEntries(
   CAPTURE_RULE_BUNDLES.filter(bundle => bundle.recordIdentity !== undefined).map(bundle => [bundle.name, bundle.recordIdentity]),
@@ -14,7 +15,7 @@ export const DECLARED_RECORD_SCHEMES: Readonly<Record<string, RecordIdScheme>> =
 
 export type RecordSchemeRefusal = 'record_identity_scheme_conflict' | 'record_identity_scheme_unsupported';
 
-export class RecordSchemeError extends Error {
+export class RecordSchemeError extends CodedFailure {
   constructor(readonly code: RecordSchemeRefusal) {
     super(code);
     this.name = 'RecordSchemeError';

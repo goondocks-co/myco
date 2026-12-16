@@ -15,6 +15,7 @@ import { credentialOperations, ownResources, type CredentialActor, type OwnActor
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
 import { searchAcross, searchDeployment } from '../core/search.js';
 import type { SearchRequest } from '../core/search-query.js';
+import { openCaptureMask } from '../core/capture-mask.js';
 import { sessionFamily, type FamilyRequest } from '../read/family.js';
 import { readTaskDescriptions } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';
@@ -193,15 +194,16 @@ function readBindings(db: RelationalStore, decision: Authorized, { env, now }: S
   const admin = dashboardAdmin(decision);
   const familyKey = { ...key, relation: scope.relation };
   const repositories = projectRepositories({ ...env, db });
+  const mask = () => openCaptureMask({ ...env, db });
   return {
-    db, key, memberId, now, content, admin,
+    db, mask, key, memberId, now, content, admin,
     fleetWaits: (tasks: readonly (string | null)[]) => fleetWaits({ ...env, db }, tasks, now, admin),
     canCancel: (runId: string, startedBy: string | null) => projectsAction(decision.subject, dashboardPolicies.runsCancel,
       { projectId: key.projectId, runId, requestedBy: startedBy ?? undefined }),
     blob: () => RawResourceReader.admittedBlob(content, decision),
     transcripts: (sessionId: string, options: TranscriptOptions) => RawResourceReader.transcriptPage(content, decision, sessionId, options),
     setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
-    family: (sessionId: string, options: FamilyRequest) => sessionFamily(db, familyKey, sessionId, options),
+    family: (sessionId: string, options: FamilyRequest) => sessionFamily({ db, mask }, familyKey, sessionId, options),
     repository: async () => ({
       repository: await repositories.describe(key.projectId), disconnected: await repositories.disconnected(key.projectId), appConfigured: githubAppConfigured(env),
     }),

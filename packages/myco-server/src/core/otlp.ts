@@ -1,4 +1,5 @@
 import { MAX_ID_CHARS } from '@goondocks/myco-shared/member-protocol';
+import type { CaptureMask } from './adapters.js';
 import {
   TELEMETRY_ATTRIBUTE_LIMIT,
   TELEMETRY_BATCH_BYTES,
@@ -93,6 +94,7 @@ function boundedValue(raw: unknown, depth = 0): boolean {
 
 function attributes(
   raw: unknown,
+  mask: CaptureMask,
   allowed: ReadonlySet<string>,
   tokens: ReadonlySet<string> = new Set(),
 ): Record<string, string | number> {
@@ -115,7 +117,7 @@ function attributes(
     const value = object(pair.value)!;
     if (allowed.has(pair.key)) {
       if (!text(value.stringValue)) throw new Error('standard text attribute requires stringValue');
-      out[pair.key] = value.stringValue;
+      out[pair.key] = mask(value.stringValue);
     } else if (tokens.has(pair.key)) {
       const count =
         typeof value.intValue === 'string' && /^\d+$/.test(value.intValue)
@@ -142,8 +144,8 @@ function nano(value: unknown): string {
 const nullable = (attrs: Record<string, string | number>, key: string) =>
   typeof attrs[key] === 'string' && attrs[key] !== '' ? (attrs[key] as string) : null;
 
-/** OTLP/HTTP JSON with hex ids, integer enums and uint64 timestamps as strings or safe integers. */
-export function parseTraces(raw: unknown, now = Date.now()): ParsedTraces {
+/** OTLP/HTTP JSON with hex ids, integer enums and uint64 timestamps as strings or safe integers. Every kept string is masked, at its sent length. */
+export function parseTraces(raw: unknown, mask: CaptureMask, now = Date.now()): ParsedTraces {
   const root = object(raw);
   if (root === null || (root.resourceSpans !== undefined && !Array.isArray(root.resourceSpans)))
     throw new Error('resourceSpans must be an array');
@@ -161,7 +163,7 @@ export function parseTraces(raw: unknown, now = Date.now()): ParsedTraces {
     let resourceAttrs: Record<string, string | number> = {};
     let resourceError: string | null = null;
     try {
-      resourceAttrs = attributes(object(resource.resource)?.attributes, RESOURCE);
+      resourceAttrs = attributes(object(resource.resource)?.attributes, mask, RESOURCE);
     } catch (error) {
       resourceError = (error as Error).message;
     }
@@ -201,7 +203,7 @@ export function parseTraces(raw: unknown, now = Date.now()): ParsedTraces {
             BigInt(endNs) / 1000000n > BigInt(now + TELEMETRY_FUTURE_MS)
           )
             throw new Error('span times must be from 2020 through one day after receipt');
-          const attrs = attributes(span.attributes, STRINGS, TOKENS);
+          const attrs = attributes(span.attributes, mask, STRINGS, TOKENS);
           const conversationId = nullable(attrs, 'gen_ai.conversation.id');
           if (conversationId !== null && conversationId.length > MAX_ID_CHARS)
             throw new Error(`conversation id exceeds ${MAX_ID_CHARS} characters`);
@@ -217,7 +219,7 @@ export function parseTraces(raw: unknown, now = Date.now()): ParsedTraces {
               typeof span.parentSpanId === 'string' && span.parentSpanId !== ''
                 ? span.parentSpanId.toLowerCase()
                 : null,
-            name: span.name,
+            name: mask(span.name),
             kind,
             serviceName: nullable(resourceAttrs, 'service.name'),
             serviceVersion: nullable(resourceAttrs, 'service.version'),

@@ -21,6 +21,7 @@ import {
   type sessions_SessionRow as SessionRow,
 } from '../../read/catalog/sessions.js';
 import { failure, scopeOf, type ToolContext } from '../context.js';
+import { openCaptureMask } from '../../core/capture-mask.js';
 import { FAMILY_COLLECTION, FAMILY_REFUSALS, sessionFamily, type RelatedSession } from '../../read/family.js';
 import type { ToolInput } from '../validate.js';
 
@@ -89,7 +90,7 @@ async function sessions(input: ToolInput, ctx: ToolContext): Promise<unknown> {
     const cursor = str(input.cursor);
     if (promptId === undefined && str(input.collection) === FAMILY_COLLECTION) {
       // The page's family route reads the same function with the same arguments.
-      const family = await sessionFamily(db, scope, id, { of: str(input.of), cursor, limit: typeof input.limit === 'number' ? input.limit : undefined,
+      const family = await sessionFamily({ db, mask: () => openCaptureMask(ctx.env) }, scope, id, { of: str(input.of), cursor, limit: typeof input.limit === 'number' ? input.limit : undefined,
         quietBefore: await sessionQuietBefore(ctx.env, ctx.now) });
       return typeof family === 'string' ? failure(FAMILY_REFUSALS[family]) : family;
     }

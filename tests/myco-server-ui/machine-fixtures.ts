@@ -4,7 +4,7 @@ import type { CredentialRow, MachineRow } from '../../packages/myco-server/ui/sr
 export function machineRows(credentials: readonly CredentialRow[]): MachineRow[] {
   const groups = new Map<string, CredentialRow[]>();
   for (const row of credentials) {
-    if (row.purpose !== 'member' || row.machineId === null) continue;
+    if (row.purpose !== 'person' || row.machineId === null) continue;
     const held = groups.get(row.machineId) ?? [];
     held.push(row);
     groups.set(row.machineId, held);

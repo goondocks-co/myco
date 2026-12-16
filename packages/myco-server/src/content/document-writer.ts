@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../core/document-errors.js';
 import { jsonPages } from '../db/json-pages.js';
 import { PublicationOwnershipBuilding, type KeyOwner, type MetadataShard } from '../db/documents/ownership.js';
 /**
@@ -199,7 +200,7 @@ export class DocumentWriter {
     const held = this.loaded.get(chunkNo);
     if (held !== undefined) return held;
     const row = await this.directory.chunk(chunkNo);
-    if (row === undefined) throw new Error('document_chunk_missing');
+    if (row === undefined) throw new DocumentFailure('document_chunk_missing');
     const decoded = await this.load(row);
     this.reads += 1;
     this.loaded.set(chunkNo, decoded);

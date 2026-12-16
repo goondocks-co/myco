@@ -1,3 +1,4 @@
+import { DocumentFailure } from '../../core/document-errors.js';
 import type { CaptureRuleBundle } from '@goondocks/myco-shared/capture-rules';
 import { getAtPath } from '@goondocks/myco-shared/dot-path';
 import { MAX_FILE_PATH_CHARS, MAX_FILES_AFFECTED } from '@goondocks/myco-shared/member-protocol';
@@ -13,9 +14,9 @@ export async function completedTool(input: ParserInput, capture: CaptureRuleBund
   if (shape === undefined) return null;
   const key = str(getAtPath(value, shape.key));
   const name = shape.name ?? (shape.nameAt === undefined ? undefined : str(getAtPath(value, shape.nameAt)));
-  if (key === undefined || name === undefined) throw new Error('completed_tool_identity_absent');
+  if (key === undefined || name === undefined) throw new DocumentFailure('completed_tool_identity_absent');
   const source = optionalRecordSource(input, agent, { kind: 'tool-call', record: value, role: 'result' });
-  if (source === undefined || !('key' in source) || source.key !== key) throw new Error('completed_tool_source_absent');
+  if (source === undefined || !('key' in source) || source.key !== key) throw new DocumentFailure('completed_tool_source_absent');
   const server = shape.serverAt === undefined ? undefined : str(getAtPath(value, shape.serverAt));
   const output = getAtPath(value, shape.outputAt);
   const exit = shape.exitCodeAt === undefined ? undefined : getAtPath(value, shape.exitCodeAt);

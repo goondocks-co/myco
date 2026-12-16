@@ -1,3 +1,4 @@
+import { credentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import { ENROLLMENT_TTL_MS, EnrollmentAuthorizationError } from '../auth/enrollment.js';
 import { administration, ownResource } from '../auth/operation-handler.js';
 import type { CredentialAsk } from '../auth/own-resources.js';
@@ -65,7 +66,7 @@ export const handleCredentials = ownResource('credentials', ({ searchParams }): 
   const page = paging({ searchParams });
   if (page instanceof Response) return page;
   const purpose = searchParams.get('purpose');
-  if (purpose !== null && purpose !== 'run' && purpose !== 'member') return badRequest('purpose must be run or member');
+  if (purpose !== null && !credentialPurpose.has(purpose)) return badRequest(`purpose must be one of ${credentialPurpose.values.join(', ')}`);
   return { ...page, purpose: purpose ?? undefined };
 });
 

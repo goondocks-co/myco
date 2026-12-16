@@ -32,6 +32,14 @@ export class StorageContractError extends Error {
   }
 }
 
+/** Raised when a blob store this server runs itself receives bytes other than the digest they were declared under. */
+export class BlobDigestMismatchError extends Error {
+  constructor() {
+    super('stored bytes do not match the declared sha256 digest');
+    this.name = 'BlobDigestMismatchError';
+  }
+}
+
 /** Raised when the presented token is found revoked between its authentication and a write that requires it live. */
 export class TokenRevokedError extends Error {
   constructor(readonly tokenId: string) {
@@ -96,11 +104,13 @@ export function readFailureTelemetry(error: unknown, platform?: ErrorClassifier)
 
 /**
  * How a blob store put failed: the received bytes did not match the declared
- * digest, or something else. Every store reports a mismatch in its own wording,
- * so recognising one is entirely the platform's job — shared code matches no
- * message text of its own, and an unrecognised failure is `other`.
+ * digest, or something else. A store this server runs raises its own error; a
+ * hosted store reports a mismatch only in its wording, which its platform
+ * recognises. Shared code matches no message text of its own, and an
+ * unrecognised failure is `other`.
  */
 export function classifyBlobStore(err: unknown, platform?: BlobFailureClassifier): BlobStoreFailure {
+  if (err instanceof BlobDigestMismatchError) return 'digest';
   const message = err instanceof Error ? err.message : String(err);
   return platform?.(message) ?? 'other';
 }

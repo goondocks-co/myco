@@ -14,10 +14,10 @@ export const sessionAuthority: ParityScenario = {
       const refused = await call('POST', `/api/projects/${target.projectId}/archive`);
       expect({ status: refused.status, body: await refused.json() }).toMatchObject({ status: 403, body: { error: 'not_admin' } });
       for (const path of ['/api/status', '/api/projects', '/api/kpis?window=7', `/api/projects/${target.projectId}/sessions`, `/api/projects/${target.projectId}/spores`, `/api/projects/${target.projectId}/plans`, `/api/projects/${target.projectId}/runs`]) expect((await call('GET', path)).status).toBe(200);
-      const listed = await (await call('GET', '/api/credentials?purpose=member')).json() as { rows: { id: string; memberId: string }[] };
+      const listed = await (await call('GET', '/api/credentials?purpose=person')).json() as { rows: { id: string; memberId: string }[] };
       expect(listed.rows.length).toBeGreaterThan(0);
       expect([...new Set(listed.rows.map(row => row.memberId))]).toEqual([joined.memberId]);
-      const everyone = await owner(target, '/api/credentials?purpose=member');
+      const everyone = await owner(target, '/api/credentials?purpose=person');
       const another = everyone.body.rows.find((row: any) => row.memberId !== joined.memberId);
       expect(another).toBeDefined();
       expect((await call('GET', `/api/credentials/${another.id}/activity`)).status).toBe(404);

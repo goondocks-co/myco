@@ -43,7 +43,7 @@ const MEMBERS = { members: [
 
 const credential = (over: Partial<CredentialRow> = {}): CredentialRow => ({
   id: 'mt_Xr4pQ9sLw2Ze8KbN', memberId: ADA, machineId: 'ada_5a2d54af', runtimeLabel: 'Ada’s MacBook', expiresAt: NOW_MS + DAY, revokedAt: null, revokedBy: null,
-  bytesWritten: 2_097_152, lineageRoot: 'mt_Xr4pQ9sLw2Ze8KbN', lineageStartedAt: NOW_MS - DAY, firstUsedAt: null, live: true, purpose: 'member', ...over,
+  bytesWritten: 2_097_152, lineageRoot: 'mt_Xr4pQ9sLw2Ze8KbN', lineageStartedAt: NOW_MS - DAY, firstUsedAt: null, live: true, purpose: 'person', ...over,
 });
 
 const originalFetch = globalThis.fetch;
@@ -182,7 +182,7 @@ describe('People and machines', () => {
     mount(machinePage('ada_5a2d54af'));
     fireEvent.click(await screen.findByRole('button', { name: 'What it sent' }));
     expect(asked.filter((line) => line === 'GET /api/machines/ada_5a2d54af')).toHaveLength(1);
-    expect(credentialPurposes).not.toContain('member');
+    expect(credentialPurposes).not.toContain('person');
     const dialog = await screen.findByRole('dialog', { name: 'What Ada’s MacBook wrote' });
     await waitFor(() => expect(within(dialog).getAllByRole('listitem')).toHaveLength(50));
     expect(asked.filter((line) => line === 'GET /api/machines/ada_5a2d54af/activity')).toHaveLength(1);

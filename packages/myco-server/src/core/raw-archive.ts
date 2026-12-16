@@ -2,6 +2,8 @@ import type { RelationalStore, ServerEnv } from './adapters.js';
 import type { Bound } from '../db/index.js';
 import { commitRawArchivePage, commitRawEventPage, rawEventsStillDue, readRawArchiveState, readSegmentSource, seedSegmentRef, segmentArchive,
   segmentsAfter, type RawArchiveState as State } from '../db/storage/raw-archive.js';
+import { CodedFailure } from './document-errors.js';
+import { JobFailure } from './job-failure.js';
 import { measuredContentEnv, remainingContentBudget } from './content-budget.js';
 import { prepareDerivedContent, prepareDerivedStream, type DerivedContentSource } from './registered-content.js';
 import { verifiedContentSql } from '../db/storage/content-source.js';
@@ -25,8 +27,14 @@ const FINISHED: ArchivePass = { changed: 0, more: false };
 const CONTINUE: ArchivePass = { changed: 0, more: true };
 interface ArchiveAdmission { deadline: number; admitted(): boolean }
 
-export class RawArchiveWallBudgetExhausted extends Error {
+export class RawArchiveWallBudgetExhausted extends JobFailure {
   constructor() { super('raw_archive_wall_budget_exhausted'); }
+}
+
+/** A defect of one stored segment: the pass leaves it hot and moves on, and meets it again on its next sweep. */
+class UnarchivableSegment extends CodedFailure {
+  constructor(readonly code: 'raw_archive_segment_metadata_missing' | 'raw_archive_segment_source_missing'
+    | 'raw_archive_segment_source_changed' | 'raw_archive_segment_registration_missing') { super(code); }
 }
 
 /** The cursor stops before the first eligible row whose archive is still owed. */
@@ -38,13 +46,13 @@ function consumedThrough<T>(page: readonly T[], outstanding: (row: T) => boolean
 /** The stored leaves keep their observed versions through the archive transaction. */
 async function policyGuard(db:RelationalStore,days:number):Promise<{sql:string;params:unknown[]}> {
   const {fact,guard}=await observeTranscriptRetention(db);
-  if(fact.state!=='days'||fact.days!==days) throw new Error('raw_archive_policy_changed');
+  if(fact.state!=='days'||fact.days!==days) throw new JobFailure('raw_archive_policy_changed');
   return {sql:guard.sql,params:guard.params};
 }
 
 /** Source changes and cursor advance commit together. */
 async function commit(db:RelationalStore,s:State,next:Partial<State>,writes:Bound<never,'write'>[]):Promise<void> {
-  if(!await commitRawArchivePage(db,s,next,writes)) throw new Error('raw_archive_cursor_changed');
+  if(!await commitRawArchivePage(db,s,next,writes)) throw new JobFailure('raw_archive_cursor_changed');
 }
 
 /** Historical segment identities are seeded in numeric-offset pages. */
@@ -61,17 +69,17 @@ async function archiveSegment(env:Pick<ServerEnv,'db'|'blobs'>,s:State,args:{row
   const {row,through,now,days}=args;
   const db=env.db;
   if(row.transcript_id===null||row.base_offset===null||row.length===null||row.created_at===null
-    ||row.source_blob_key===null||row.size!==row.length) throw new Error('raw_archive_segment_metadata_missing');
+    ||row.source_blob_key===null||row.size!==row.length) throw new UnarchivableSegment('raw_archive_segment_metadata_missing');
   const sourceRow=await readSegmentSource(db,row.project_id,row.transcript_id,row.base_offset);
-  if(sourceRow===null) throw new Error('raw_archive_segment_source_missing');
-  if(sourceRow.published<row.base_offset+row.length) throw new Error('raw_archive_segment_unpublished');
+  if(sourceRow===null) throw new UnarchivableSegment('raw_archive_segment_source_missing');
+  if(sourceRow.published<row.base_offset+row.length) throw new JobFailure('raw_archive_segment_unpublished');
   if(sourceRow.blob_key!==row.source_blob_key||sourceRow.generation!==row.source_generation
     ||sourceRow.length!==row.length||sourceRow.created_at!==row.created_at||sourceRow.received_at!==row.received_at
-    ||sourceRow.token_id!==row.token_id) throw new Error('raw_archive_segment_source_changed');
+    ||sourceRow.token_id!==row.token_id) throw new UnarchivableSegment('raw_archive_segment_source_changed');
   const source:DerivedContentSource={projectId:row.project_id,sessionId:row.session_id,eventId:sourceRow.event_id,
     tokenId:row.token_id,envelopeHash:sourceRow.envelope_hash,sourceKind:'transcript',resourceId:row.source_id};
   const body=await prepareDerivedStream(env,source,{size:row.length,digest:row.source_blob_key,
-    stream:()=>{throw new Error('raw_archive_segment_registration_missing');}},now);
+    stream:()=>{throw new UnarchivableSegment('raw_archive_segment_registration_missing');}},now);
   const receipt=await prepareDerivedContent(env,{...source,sourceKind:'receipt',resourceId:`transcript:${row.source_id}`},
     JSON.stringify({version:1,source,body,baseOffset:row.base_offset,length:row.length,
       createdAt:row.created_at,receivedAt:row.received_at}),now);
@@ -82,10 +90,6 @@ async function archiveSegment(env:Pick<ServerEnv,'db'|'blobs'>,s:State,args:{row
     transcriptId:row.transcript_id,baseOffset:row.base_offset,cutoff:now-days*DAY_MS,envelopeHash:sourceRow.envelope_hash,
     body,receiptKey:receipt.key,policy,bodyProof,receiptProof}));
 }
-
-/** Defects of one stored segment: the pass leaves it hot and moves on, and meets it again on its next sweep. */
-const UNARCHIVABLE_SEGMENT=new Set(['raw_archive_segment_metadata_missing','raw_archive_segment_source_missing',
-  'raw_archive_segment_source_changed','raw_archive_segment_registration_missing']);
 
 const segmentPosition=(row:DueSegment):Partial<State>=>({cursor_project:row.project_id,cursor_id:row.source_id,
   due_received:row.eligible_at,due_kind:row.source_kind});
@@ -111,8 +115,8 @@ async function archiveDue(env:Pick<ServerEnv,'db'|'blobs'>,s:State,now:number,da
   const through=consumedThrough(page,item=>item!==row&&eligible(item))!;
   try { await archiveSegment(env,s,{row,through,now,days}); }
   catch(err) {
-    if(!(err instanceof Error)||!UNARCHIVABLE_SEGMENT.has(err.message)) throw err;
-    emit({kind:'raw_archive_segment_passed_by',error_code:err.message});
+    if(!(err instanceof UnarchivableSegment)) throw err;
+    emit({kind:'raw_archive_segment_passed_by',error_code:err.code});
     await commit(db,s,segmentPosition(through),[]);
     return {changed:0,more:true};
   }
@@ -130,7 +134,7 @@ async function archiveRawEventPage(env:Pick<ServerEnv,'db'|'blobs'>,state:RawEve
   const heads=await dueRawEvents(db,state,cutoff,RAW_ARCHIVE_WINDOW);
   const advance=async(last:Pick<DueRawEvent,'received_at'|'source_rowid'>|null,writes:Bound<never,'write'>[],policy=false):Promise<void>=>{
     const held=policy?await policyGuard(db,days):null;
-    if(!await commitRawEventPage(db,state,last,writes,held)) throw new Error('raw_event_archive_cursor_changed');
+    if(!await commitRawEventPage(db,state,last,writes,held)) throw new JobFailure('raw_event_archive_cursor_changed');
   };
   if(heads.length===0) {
     if(state.cursor_received!==-1||state.cursor_rowid!==-1) await advance(null,[]);
@@ -161,7 +165,7 @@ async function archiveRawEventPage(env:Pick<ServerEnv,'db'|'blobs'>,state:RawEve
     if(row===undefined) break;
     if(row.session_id!==identity.session_id||row.token_id!==identity.token_id
       ||(row.raw_revision??0)!==identity.raw_revision||row.received_at!==identity.received_at)
-      throw new Error('raw_event_archive_source_changed');
+      throw new JobFailure('raw_event_archive_source_changed');
     if(selected.length>0&&bytes+row.bytes>RAW_EVENT_PAGE_BYTES) break;
     selected.push({kind:'event',row,identity});
     bytes+=row.bytes;
@@ -194,7 +198,7 @@ export async function archiveRawSources(env:ServerEnv,now:number,days:number):Pr
   if(remaining.wallMs<=0) throw new RawArchiveWallBudgetExhausted();
   const measured=measuredContentEnv(env,remaining);
   const state=await readState(measured.env.db);
-  if(state===null) throw new Error('raw_archive_state_missing');
+  if(state===null) throw new JobFailure('raw_archive_state_missing');
   let report=FINISHED;
   if(state.phase===0) await commit(measured.env.db,state,{phase:1,cursor_project:'',cursor_id:'',cursor_offset:-1},[]);
   else if(state.phase===1) await seedSegments(measured.env.db,state);
@@ -204,7 +208,7 @@ export async function archiveRawSources(env:ServerEnv,now:number,days:number):Pr
     const admission={deadline,admitted:()=>{const left=budget();return left.statements>=RAW_EVENT_STATEMENT_RESERVE
       &&left.blobCalls>=RAW_EVENT_BLOB_RESERVE&&left.wallMs>0&&Date.now()<deadline;}};
     const rawState=await rawEventArchiveCursor(measured.env.db);
-    if(rawState===null) throw new Error('raw_event_archive_state_missing');
+    if(rawState===null) throw new JobFailure('raw_event_archive_state_missing');
     const rawFirst=(state.revision+rawState.revision)%2===0;
     const event=(slot:ArchiveAdmission)=>archiveRawEventPage(measured.env,rawState,now,days,slot);
     const segment=(slot:ArchiveAdmission)=>archiveDue(measured.env,state,now,days,slot);
@@ -217,7 +221,7 @@ export async function archiveRawSources(env:ServerEnv,now:number,days:number):Pr
     if(refused!==undefined&&second.changed===0) throw refused;
     report={changed:first.changed+second.changed,more:first.more||second.more||refused!==undefined};
     if(report.changed===0&&report.more&&budget().wallMs<=0) throw new RawArchiveWallBudgetExhausted();
-  } else throw new Error('raw_archive_phase_invalid');
+  } else throw new JobFailure('raw_archive_phase_invalid');
   emit({kind:'raw_archive_pass',rows:report.changed,more:report.more,...measured.usage,elapsed_ms:Date.now()-started});
   return report;
 }

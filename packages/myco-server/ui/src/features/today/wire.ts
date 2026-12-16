@@ -126,7 +126,7 @@ export type AttentionItem =
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: Array<{ projectId: string; runId: string; kind: string; item: number; failures: number; error: string; since: number }>; hasMore: boolean }
   | { kind: 'member_naming_failed'; tone: 'warn'; members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
-  | { kind: 'unreadable_secrets'; tone: 'bad'; slots: string[]; action: string }
+  | { kind: 'unreadable_secrets'; tone: 'bad'; slots: string[]; paused: string; action: string }
   | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
   | { kind: 'decision_provider_held'; tone: 'warn'; provider: DecisionProvider; reason: DecisionHold; answering: DecisionProvider | null; since: number | null; needsKey: boolean }
   | { kind: 'harness_needs_repair'; tone: 'bad'; machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number }

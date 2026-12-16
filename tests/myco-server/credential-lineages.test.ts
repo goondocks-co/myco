@@ -198,7 +198,7 @@ describe('credential lineage heads', () => {
       return {
         tool: await measured(() => authorizeTool(memberTool(meter.db, current.tokenId, ADA), LIST, { op: 'list' }, 'myco_spores', 'list')),
         members: await measured(() => answer(meter.db, handleMembers, ADA, '')),
-        detail: await measured(() => answer(meter.db, handleCredentials, ADA, 'purpose=member&limit=5')),
+        detail: await measured(() => answer(meter.db, handleCredentials, ADA, 'purpose=person&limit=5')),
       };
     });
     const small = await measure(20);

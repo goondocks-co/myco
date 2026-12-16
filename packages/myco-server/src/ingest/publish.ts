@@ -1,3 +1,4 @@
+import { DocumentFailure, type DocumentFailureCode } from '../core/document-errors.js';
 import { SecretOpenError } from '../core/secrets.js';
 import type { CaptureMask } from '../core/adapters.js';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
@@ -86,7 +87,7 @@ const PUBLISH_FAILURES: Readonly<Record<string, string>> = {
   view_parser_absent: 'parser_absent',
   content_text_invalid: 'content_text_invalid',
   document_event_payload_invalid: 'document_event_payload_invalid',
-};
+} satisfies Partial<Record<DocumentFailureCode, string>>;
 /** Stops that can clear on the same bytes. A publication holding one, however it came to, is retried. */
 const CLEARABLE_FAILURES: ReadonlySet<string | null> = new Set(['blob_absent', 'receipt_absent']);
 function publicationOutcome(error: unknown): { failure: string; terminal: boolean; propagate: boolean; subreason?: PublicationRefusal } {
@@ -226,13 +227,13 @@ function spilledInput(text: string): unknown {
 /** A queued event's complete payload, read from its original evidence and verified text references. */
 async function hydratedPayload(env: ContentStore, projectId: string, row: QueuedRow, observe: (payload: Record<string, unknown>) => void): Promise<Record<string, unknown>> {
   const body = row.payload_format === 'inline' ? row.payload : await eventContent(env, projectId, row.event_id);
-  if (body === null) throw new Error('document_event_body_missing');
+  if (body === null) throw new DocumentFailure('document_event_body_missing');
   let payload: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(body);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('document_event_payload_invalid');
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new DocumentFailure('document_event_payload_invalid');
     payload = parsed as Record<string, unknown>;
-  } catch (error) { throw new Error('document_event_payload_invalid', { cause: error }); }
+  } catch (error) { throw new DocumentFailure('document_event_payload_invalid', { cause: error }); }
   observe(payload);
   for (const [reference, field] of Object.entries(DOCUMENT_TEXT_FIELDS[row.kind] ?? {})) {
     const key = payload[reference];
@@ -338,7 +339,7 @@ class SessionPublication {
     this.after = cursor;
     await this.publishQueued(queued);
     const placed = this.batch.writer.changed || this.continuationChanged || this.consumed.length > 0 || this.failedQueued.length > 0 || this.batch.writer.sealing().length > 0;
-    if (leads && this.full && !placed) throw new Error('document_pass_unaffordable');
+    if (leads && this.full && !placed) throw new DocumentFailure('document_pass_unaffordable');
     const written = await this.batch.commit(this.batch.writer.changed || this.continuationChanged, 'live', this.now, (version) =>
       liveGenerationHolderGuard(this.projectId, this.sessionId, doc.generation, version.key, version.sourceId), (versions) => this.frontier(versions));
     const fault = this.publications.find((publication) => publication.fault !== undefined)?.fault
@@ -390,7 +391,7 @@ class SessionPublication {
     const claims = new Map<string, { thread: string; record: string }>();
     const persistence: ParsePersistence = {
       sourceTimes: (offsets) => sourceReceipts(this.db, this.projectId, t.transcript_id, offsets, receipts),
-      checkpoint: async () => { throw new Error('document_continuation_chunked'); },
+      checkpoint: async () => { throw new DocumentFailure('document_continuation_chunked'); },
       owners: async (keys) => {
         await this.batch.writer.readOwners([...keys.keys()]);
         return promptOwners([...this.batch.writer.owners, ...[...claims].filter(([key]) => !this.batch.writer.owners.has(key))]);

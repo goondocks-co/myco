@@ -1,9 +1,11 @@
+import { DocumentFailure } from './document-errors.js';
 import { SHA256 } from '@stablelib/sha256';
 import type { ContentStore, RelationalStore } from './adapters.js';
 import type { Bound } from '../db/index.js';
 import { agedArchivePreparations, bundleArchive, bundleRegistrations, contentProofHeld, preparationLiveGuard, preparationReceiptGuard,
   readArchivePreparation, readStoredBundle, recordArchivePreparation, releaseArchivePreparationRows, stampArchivePreparationReceipt,
   storedBundleEvidence } from '../db/storage/archive-bundles.js';
+import { JobFailure } from './job-failure.js';
 import { blobObjectKey } from './blob-objects.js';
 
 import { readStoredObject } from './stored-object.js';
@@ -44,7 +46,7 @@ function metadataBytes(source:DerivedContentSource,body:VerifiedContent,receipt:
 
 /** Conservative registration, proof, provenance, index and locator admission before publication. */
 export function projectedBundleMetadata(items:readonly BundleItem[]):number {
-  const first=items[0];if(!first)throw new Error('content_bundle_page_invalid');
+  const first=items[0];if(!first)throw new JobFailure('content_bundle_page_invalid');
   const digest='f'.repeat(64);
   const source:DerivedContentSource={projectId:first.row.project_id,sessionId:first.row.session_id,tokenId:first.row.token_id,
     eventId:first.row.event_id,envelopeHash:first.row.envelope_hash,sourceKind:'bundle',resourceId:digest};
@@ -56,18 +58,18 @@ export function projectedBundleMetadata(items:readonly BundleItem[]):number {
 export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>, items: BundleItem[], now: number,
   measured?: Array<{digest:string;preview:string}>,memberTokenId?:string,finishDigest?:(tail:Uint8Array<ArrayBuffer>)=>string): Promise<PreparedBundle> {
   const first=items[0];
-  if(first===undefined||items.length>ARCHIVE_BUNDLE_ENTRIES) throw new Error('content_bundle_page_invalid');
+  if(first===undefined||items.length>ARCHIVE_BUNDLE_ENTRIES) throw new JobFailure('content_bundle_page_invalid');
   if(items.some(item=>item.row.project_id!==first.row.project_id||item.row.session_id!==first.row.session_id
     ||item.row.token_id!==first.row.token_id||item.row.raw_owner!==first.row.raw_owner
-    ||item.row.raw_provenance!==first.row.raw_provenance)) throw new Error('content_bundle_provenance_mixed');
-  if(items.length>1&&items.reduce((sum,item)=>sum+item.row.bytes,0)>ARCHIVE_BUNDLE_BYTES) throw new Error('content_bundle_page_invalid');
+    ||item.row.raw_provenance!==first.row.raw_provenance)) throw new JobFailure('content_bundle_provenance_mixed');
+  if(items.length>1&&items.reduce((sum,item)=>sum+item.row.bytes,0)>ARCHIVE_BUNDLE_BYTES) throw new JobFailure('content_bundle_page_invalid');
   const small=items.reduce((sum,item)=>sum+item.row.bytes,0)<=ARCHIVE_BUNDLE_BYTES;
   const streams=await Promise.all(items.map(async item=>{
     if(item.text!==undefined)return ()=>new Blob([utf8(item.text!)]).stream();
     const stream=sourceBytes(env.db,item.kind,item.row);
     if(!small)return stream;
     const bytes=await new Response(stream()).arrayBuffer();
-    if(bytes.byteLength!==item.row.bytes)throw new Error('content_source_changed');
+    if(bytes.byteLength!==item.row.bytes)throw new JobFailure('content_source_changed');
     return ()=>new Blob([bytes]).stream();
   }));
   const measures=measured??await Promise.all(streams.map((stream,i)=>measureSource(stream,items[i]!.row.bytes)));
@@ -99,7 +101,7 @@ export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>,
   else {
     const hash=new SHA256();const reader=stream().getReader();let counted=0;
     try {for(;;){const next=await reader.read();if(next.done)break;hash.update(next.value);counted+=next.value.byteLength;}
-      if(counted!==size)throw new Error('content_source_changed');
+      if(counted!==size)throw new JobFailure('content_source_changed');
       digest=[...hash.digest()].map(value=>value.toString(16).padStart(2,'0')).join('');
     } finally {try{await reader.cancel();}finally{reader.releaseLock();hash.clean();}}
   }
@@ -113,7 +115,7 @@ export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>,
     const receiptKey=await sha256HexOf(utf8(receiptText));
     const stamped=await stampArchivePreparationReceipt(env.db,{preparationId,projectId:source.projectId,archiveKey:digest},
       receiptKey,Math.max(now,Date.now())+BLOB_RESERVATION_TTL_MS);
-    if(!stamped)throw new Error('content_preparation_expired');
+    if(!stamped)throw new JobFailure('content_preparation_expired');
     const receipt=await prepareDerivedContent(env,{...source,sourceKind:'receipt',resourceId:'bundle:'+body.key},
       receiptText,now,preparationReceiptGuard(preparationId,source.projectId,digest,receiptKey));
     return {preparationId,source,body,receipt,entries,items:items.map((item,i)=>({...item,preview:measures[i]!.preview})),
@@ -126,8 +128,8 @@ export async function prepareArchiveBundle(env: Pick<ContentStore,'db'|'blobs'>,
 
 /** Publishes the bundle and moves its source rows onto compact locators, in the caller's transaction; no per-entry catalogue or index is created. */
 export function bundleArchiveStatements(_db:RelationalStore,bundle:PreparedBundle):Bound<never,'write'>[] {
-  if(bundle.items.length===0||bundle.items.length>ARCHIVE_BUNDLE_ENTRIES)throw new Error('content_bundle_page_invalid');
-  if (bundle.items.some(item => item.kind !== 'event')) throw new Error('content_bundle_kind_unsupported');
+  if(bundle.items.length===0||bundle.items.length>ARCHIVE_BUNDLE_ENTRIES)throw new JobFailure('content_bundle_page_invalid');
+  if (bundle.items.some(item => item.kind !== 'event')) throw new JobFailure('content_bundle_kind_unsupported');
   const sources=JSON.stringify(bundle.items.map(item=>({kind:item.kind,...item.row})));
   const locators=JSON.stringify(bundle.items.map((item,entry)=>({kind:item.kind,project:item.row.project_id,
     id:item.row.resource_id,entry,preview:item.preview,bytes:item.row.bytes})));
@@ -157,46 +159,46 @@ async function parseBundleObjects(blobs:BundleEnv['blobs'],row:BundleRecord,body
   const projectId=row.project_id;
   if(row.version!==ARCHIVE_BUNDLE_VERSION||row.digest!==row.archive_key||body.size!==row.size
     ||!Number.isSafeInteger(row.entry_count)||row.entry_count<1||row.entry_count>ARCHIVE_BUNDLE_ENTRIES)
-    throw new Error('event_content_reference_invalid');
+    throw new DocumentFailure('event_content_reference_invalid');
   const receipt=await readStoredObject(blobs,blobObjectKey(projectId,row.receipt_key,receiptRegistration.generation),receiptRegistration.size);
-  if(receipt.kind!=='read'||await sha256HexOf(receipt.bytes)!==row.receipt_key) throw new Error('event_content_receipt_invalid');
+  if(receipt.kind!=='read'||await sha256HexOf(receipt.bytes)!==row.receipt_key) throw new DocumentFailure('event_content_receipt_invalid');
   const inventory=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(receipt.bytes)) as {version:number;header:Header;body:VerifiedContent};
   const object=await readStoredObject(blobs,blobObjectKey(projectId,row.archive_key,body.generation),row.size);
-  if(object.kind!=='read'||await sha256HexOf(object.bytes)!==row.digest) throw new Error('event_content_archive_invalid');
+  if(object.kind!=='read'||await sha256HexOf(object.bytes)!==row.digest) throw new DocumentFailure('event_content_archive_invalid');
   const trailer=new TextDecoder('utf-8',{fatal:true}).decode(object.bytes.subarray(-9));
-  if(!/^\n[0-9a-f]{8}$/.test(trailer))throw new Error('content_bundle_format_invalid');
+  if(!/^\n[0-9a-f]{8}$/.test(trailer))throw new DocumentFailure('content_bundle_format_invalid');
   const headerLength=parseInt(trailer.slice(1),16);const start=object.bytes.length-9-headerLength;
-  if(start<0)throw new Error('content_bundle_format_invalid');
+  if(start<0)throw new DocumentFailure('content_bundle_format_invalid');
   const header=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(object.bytes.subarray(start,start+headerLength))) as Header;
   if(header.version!==ARCHIVE_BUNDLE_VERSION||header.projectId!==projectId||header.sessionId!==row.session_id||header.tokenId!==row.token_id
     ||header.entries.length!==row.entry_count||JSON.stringify(header)!==JSON.stringify(inventory.header)
     ||inventory.version!==ARCHIVE_BUNDLE_VERSION||inventory.body.key!==row.archive_key||inventory.body.size!==row.size
-    ||inventory.body.digest!==row.digest) throw new Error('event_content_receipt_invalid');
+    ||inventory.body.digest!==row.digest) throw new DocumentFailure('event_content_receipt_invalid');
   let end=0;
   for(const entry of header.entries){
     if((entry.kind!=='event'&&entry.kind!=='tool-input')||typeof entry.resourceId!=='string'||typeof entry.eventId!=='string'
       ||typeof entry.envelopeHash!=='string'||!Number.isSafeInteger(entry.revision)||!Number.isSafeInteger(entry.rawRevision)
       ||typeof entry.digest!=='string'||!/^[0-9a-f]{64}$/.test(entry.digest)
       ||!Number.isSafeInteger(entry.offset)||entry.offset!==end||!Number.isSafeInteger(entry.length)||entry.length<0)
-      throw new Error('content_bundle_format_invalid');
+      throw new DocumentFailure('content_bundle_format_invalid');
     if(await sha256HexOf(object.bytes.subarray(end,end+entry.length))!==entry.digest)
-      throw new Error('content_bundle_entry_digest_mismatch');
+      throw new DocumentFailure('content_bundle_entry_digest_mismatch');
     end+=entry.length;
   }
-  if(end!==start) throw new Error('content_bundle_format_invalid');
+  if(end!==start) throw new DocumentFailure('content_bundle_format_invalid');
   return {header,bytes:new Uint8Array(object.bytes),start:0};
 }
 
 async function loadBundle(env:BundleEnv,projectId:string,bundleId:number):Promise<Loaded>{
   const row=await readStoredBundle(env.db,projectId,bundleId);
-  if(!row) throw new Error('event_content_reference_invalid');
+  if(!row) throw new DocumentFailure('event_content_reference_invalid');
   const source:DerivedContentSource={projectId,sessionId:row.session_id,tokenId:row.token_id,eventId:row.event_id,
     envelopeHash:row.envelope_hash,sourceKind:'bundle',resourceId:row.archive_key};
   const evidence:ContentPublicationGuard[]=[];
   for(const [key,generation,size,kind,id] of [[row.archive_key,row.generation,row.size,'bundle',row.archive_key],
     [row.receipt_key,row.receipt_generation,row.receipt_size,'receipt','bundle:'+row.archive_key]] as const){
     const proof=verifiedContentSql({...source,sourceKind:kind,resourceId:id},{key,generation,size,digest:key});
-    if(!(await contentProofHeld(env.db,proof))) throw new Error('event_content_reference_invalid');
+    if(!(await contentProofHeld(env.db,proof))) throw new DocumentFailure('event_content_reference_invalid');
     evidence.push(proof);
   }
   evidence.push(storedBundleEvidence(projectId,bundleId,row));
@@ -212,9 +214,9 @@ async function readEntry(loaded:Loaded,identity:BundleEntryIdentity):Promise<str
     ||(identity.envelopeHash!==undefined&&entry.envelopeHash!==identity.envelopeHash)
     ||(identity.tokenId!==undefined&&identity.tokenId!==loaded.header.tokenId)
     ||(identity.revision!==undefined&&identity.revision!==entry.revision)
-    ||(identity.rawRevision!==undefined&&identity.rawRevision!==entry.rawRevision)) throw new Error('content_bundle_entry_invalid');
+    ||(identity.rawRevision!==undefined&&identity.rawRevision!==entry.rawRevision)) throw new DocumentFailure('content_bundle_entry_invalid');
   const bytes=loaded.bytes.subarray(loaded.start+entry.offset,loaded.start+entry.offset+entry.length);
-  if(await sha256HexOf(bytes)!==entry.digest) throw new Error('content_bundle_entry_digest_mismatch');
+  if(await sha256HexOf(bytes)!==entry.digest) throw new DocumentFailure('content_bundle_entry_digest_mismatch');
   return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 }
 
@@ -222,18 +224,18 @@ async function readEntry(loaded:Loaded,identity:BundleEntryIdentity):Promise<str
 export async function verifyBundleArtifact(env:BundleEnv,row:BundleRecord,proofs:readonly Record<string,unknown>[],
   locators:readonly BundleEntryIdentity[]):Promise<ReadonlyMap<string,string>>{
   const {body,receipt}=await bundleRegistrations(env.db,row.project_id,row.archive_key,row.receipt_key);
-  if(body===undefined||receipt===undefined||body.size!==row.size)throw new Error('event_content_reference_invalid');
+  if(body===undefined||receipt===undefined||body.size!==row.size)throw new DocumentFailure('event_content_reference_invalid');
   for(const [key,kind,sourceId,size] of [[row.archive_key,'bundle',row.archive_key,body.size],
     [row.receipt_key,'receipt',`bundle:${row.archive_key}`,receipt.size]] as const){
     if(!proofs.some(proof=>proof.project_id===row.project_id&&proof.key===key&&proof.source_kind===kind
       &&proof.source_id===sourceId&&proof.event_id===row.event_id&&proof.envelope_hash===row.envelope_hash
       &&proof.session_id===row.session_id&&proof.digest===key&&proof.size===size&&proof.durable===1))
-      throw new Error('event_content_reference_invalid');
+      throw new DocumentFailure('event_content_reference_invalid');
   }
   const loaded=await parseBundleObjects(env.blobs,row,body,receipt);
   const contents=new Map<string,string>();
   for(const locator of locators){
-    if(locator.projectId!==row.project_id)throw new Error('content_bundle_entry_invalid');
+    if(locator.projectId!==row.project_id)throw new DocumentFailure('content_bundle_entry_invalid');
     contents.set(locator.resourceId,await readEntry(loaded,locator));
   }
   return contents;

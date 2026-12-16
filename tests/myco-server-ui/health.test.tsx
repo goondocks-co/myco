@@ -55,7 +55,7 @@ const STATUS = {
 };
 const credential = (id: string, machineId: string, runtimeLabel: string | null, memberId = ADMIN.member.id) => ({
   id, memberId, machineId, runtimeLabel, expiresAt: NOW + 86_400_000, revokedAt: null, revokedBy: null, bytesWritten: 0,
-  lineageRoot: id, lineageStartedAt: NOW - 86_400_000, firstUsedAt: null, live: true, purpose: 'member',
+  lineageRoot: id, lineageStartedAt: NOW - 86_400_000, firstUsedAt: null, live: true, purpose: 'person',
 });
 /** A restore as the server answers it: running, complete or stopped. */
 const restoreJob = (job: { state: 'running' | 'complete' | 'failed'; rowsDone: number; rowsTotal: number; completedAt?: number;

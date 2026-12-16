@@ -21,7 +21,7 @@ async function onDocumentStores(scenario: ParityScenario): Promise<void> {
     const deploymentId = await deploymentIdentity(db);
     const cookie = `${SESSION_COOKIE}=${await signSession(SESSION_SECRET, { aud: deploymentId, sub: GITHUB_SUB, login: 'fixture', iat: now, exp: now + 3_600_000 })}`;
     const bindings = { MYCO_DB: db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter(),
-      GITHUB_CLIENT_ID: 'fixture', GITHUB_CLIENT_SECRET: 'fixture', SESSION_SECRET };
+      GITHUB_CLIENT_ID: 'fixture', GITHUB_CLIENT_SECRET: 'fixture', SESSION_SECRET, SECRET_WRAP_KEY: { get: async () => btoa('a'.repeat(32)) } };
     const env = serverEnvFromBindings(bindings);
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => worker.fetch(request, bindings) });
     const target: ParityTarget = {

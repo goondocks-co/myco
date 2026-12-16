@@ -1,4 +1,4 @@
-import { CAPTURE_TEXT, MASKED_TEXT } from '../../helpers/secret-corpus.js';
+import { AWS_KEY_ID, CAPTURE_TEXT, MASKED_SERVER_VALUE, MASKED_TEXT, SERVER_VALUE } from '../../helpers/secret-corpus.js';
 import { expect } from 'bun:test';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
 import { sha256Hex, sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
@@ -149,9 +149,13 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
   await event('plan', { planKey, promptId, title: 'shared spilled plan', blob: spilled.key });
   await event('plan', { planKey: inlinePlanKey, promptId, content: 'shared inline plan' });
   await event('tool.use', { toolCallId, promptId, toolName: 'Read', blob: spilled.key, outputBlob: spilled.key, success: true });
-  const textId = crypto.randomUUID();
-  await event('attachment', { attachmentId: textId, blob: spilled.key });
-  expect(await (await get('/api/projects/' + PROJECT + '/processed/attachment/' + textId, other.headers)).text()).toBe(processed);
+  // Text is masked by its bytes: a type that declares no text hides none.
+  const untyped = await upload(uploader, 'untyped ' + CAPTURE_TEXT, undefined, 'application/octet-stream');
+  for (const [blob, shared] of [[spilled.key, processed], [untyped.key, 'untyped ' + MASKED_TEXT]] as const) {
+    const textId = crypto.randomUUID();
+    await event('attachment', { attachmentId: textId, blob });
+    expect(await (await get('/api/projects/' + PROJECT + '/processed/attachment/' + textId, other.headers)).text()).toBe(shared);
+  }
   const attachments: Array<{ attachmentId: string; key: string; mediaType: string; bytes: Uint8Array<ArrayBuffer> }> = [];
   for (const [mediaType, bytes] of [
     ['image/png', ATTACHMENT_PNG],
@@ -166,6 +170,25 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
   await documentsPublished(target, session, PROJECT, requestFetch);
   const turnsPath = '/api/projects/' + PROJECT + '/sessions/' + session + '/turns';
   const turns = await (await get(turnsPath, other.headers)).json() as { rows: { promptId: string; preview: string }[] };
+  // A stored key has no recognisable shape: only the server that holds it can mask it.
+  const stored = await requestFetch(new Request(target.url + '/api/secrets/anthropic', { method: 'PUT', headers: { ...target.ownerHeaders(), origin: target.url, 'content-type': 'application/json' }, body: JSON.stringify({ value: SERVER_VALUE }) }));
+  expect(stored.status).toBe(200);
+  await event('subagent.start', { subagentId: crypto.randomUUID(), agentType: ['reviewer', AWS_KEY_ID, SERVER_VALUE].join(' ') });
+  const threads = expect.arrayContaining([expect.objectContaining({ source: 'hook', label: ['reviewer', '*'.repeat(AWS_KEY_ID.length), MASKED_SERVER_VALUE].join(' ') })]);
+  const family = await get('/api/projects/' + PROJECT + '/sessions/' + session + '/family', other.headers);
+  expect(await family.json()).toMatchObject({ threads: { rows: threads } });
+  const familyTool = await post('/mcp', memberHeadersFor(other.token, PROJECT, { 'content-type': 'application/json' }), JSON.stringify({
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_sessions', arguments: { project: PROJECT, op: 'get', id: session, collection: 'family' } },
+  }));
+  expect(await familyTool.json()).toMatchObject({ result: { structuredContent: { result: { threads: { rows: threads } } } } });
+  // The same name reaches the session by the block a sub-agent is served, recorded under that name.
+  const served = await post('/context/session', memberHeadersFor(uploader.token, PROJECT), JSON.stringify({ sessionId: session, kind: 'subagent', agentType: ['reviewer', AWS_KEY_ID, SERVER_VALUE].join(' ') }));
+  await expectPersisted(served, 'sub-agent context');
+  const context = 'cortex:' + ['reviewer', '*'.repeat(AWS_KEY_ID.length), MASKED_SERVER_VALUE].join(' ');
+  for (const [child, record] of [['context-injections', { kind: context }], ['unplaced', { id: context }]] as const) {
+    const read = await get('/api/projects/' + PROJECT + '/sessions/' + session + '/' + child, other.headers);
+    expect(await read.json()).toMatchObject({ rows: expect.arrayContaining([expect.objectContaining(record)]) });
+  }
   const captured = turns.rows.find(row => row.preview?.startsWith('check credentials'));
   const detail = await (await get(turnsPath + '/' + captured?.promptId, other.headers)).json() as { prompt: { text: string } };
   expect(detail.prompt.text).toBe(MASKED_TEXT);
