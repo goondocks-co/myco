@@ -12,10 +12,11 @@ import { DISMISSED_ROOTS_LEAF, MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, 
 import { DEPLOYMENT_TARGETS, type EffectiveSetting, type SettingSource } from '@goondocks/myco-shared/settings-contract';
 import { sha256Hex } from '../hash.js';
 import type { RelationalStore } from './adapters.js';
+import type { Bound } from '../db/index.js';
 import { leafRuleViolation, type LeafSpec } from './settings.js';
 import {
-  acknowledgeMachineRevision, clearMachineLeaf, invalidateMachineCache, noteMachineContract, publishMachineSnapshot, putMachineLeaf,
-  reportMachineUpdates, readClaimant, readMachineLeaf, readMachineRows, repairMachineLeaf, writeMachineRoots, commitDismissal,
+  acknowledgeMachineRevision, clearMachineLeaf, commitLeafEdits, invalidateMachineCache, noteMachineContract, publishMachineSnapshot, putMachineLeaf,
+  reportMachineUpdates, readClaimant, readMachineLeaf, readMachineRows, readRootDocuments, repairMachineLeaf,
   type LeafEdit, type MachineSettingRow,
 } from '../db/settings/machines.js';
 
@@ -242,91 +243,109 @@ export async function machineBlockFor(
   throw new Error('Machine settings changed while preparing their revision.');
 }
 
-/**
- * Connect one repository of a machine: `project` is the project it joins, or `''` for the one it resolves by its remote
- * or creates. The claimant must still hold the machine when the write lands; the machine's other entries stand.
- */
-export async function connectMachineRoot(db: RelationalStore, machineId: string, rootKey: string, project: string, actor: string, now: number): Promise<MachineWrite> {
-  const result = await editMachineRoots(db, machineId, actor, now, current => ({ ...current, [rootKey]: project }));
-  return result.applied ? { applied: true } : result;
+type RootsWrite = { applied: true; changed: boolean } | Extract<MachineWrite, { applied: false }>;
+/** The stored text of the leaves that place a machine's repositories, by leaf. */
+export type RootDocuments = ReadonlyMap<string, string>;
+
+/** What else lands with an edit of a machine's repositories, in its one commit. */
+export interface Alongside {
+  /** The text the decision read, which the first attempt is computed from. A retry reads it again. */
+  documents?: RootDocuments | null;
+  guards?: readonly Bound[];
+  writes?: readonly Bound[];
 }
 
-/**
- * Dismiss one repository of a machine from "Needs you", and with `folder`, never ask about any repository under that
- * folder: both leaves and the waiting row change in one commit, rechecked against what this read, or nothing does.
- */
-export async function dismissMachineRoot(db: RelationalStore, input: { machineId: string; rootKey: string; label: string; folder: string | null; actor: string; now: number }): Promise<RootsWrite> {
-  const { machineId, rootKey, label, folder, actor, now } = input;
-  for (let attempt = 0; attempt < MACHINE_SETTINGS_SNAPSHOT_ATTEMPTS; attempt++) {
-    if (await machineAccess(db, actor, machineId) !== 'allowed') return { applied: false, reason: 'absent' };
-    const dismissed = await leafEdit<Record<string, string>>(db, machineId, DISMISSED_ROOTS_LEAF, (current) => ({ ...current, [rootKey]: label }));
-    if ('refused' in dismissed) {
-      const full = Object.keys(dismissed.current ?? {}).length >= MACHINE_SETTING_SPECS[DISMISSED_ROOTS_LEAF].maxItems;
-      return { applied: false, reason: 'invalid_value', detail: full
-        ? `this machine already holds ${MACHINE_SETTING_SPECS[DISMISSED_ROOTS_LEAF].maxItems} dismissed repositories; ask again about some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{rootKey}/restore for one`
-        : dismissed.refused };
-    }
-    const quiet = folder === null ? null : await leafEdit<string[]>(db, machineId, QUIET_ROOTS_LEAF, (current) => current.includes(folder) ? current : [...current, folder]);
-    if (quiet !== null && 'refused' in quiet) return { applied: false, reason: 'invalid_value', detail: quiet.refused };
-    if (await commitDismissal(db, { machine: machineId, rootKey, actor, now, edits: [dismissed, ...(quiet === null ? [] : [quiet])] })) return { applied: true, changed: true };
-  }
-  return { applied: false, reason: 'conflict' };
+interface RootEdit {
+  leaf: string;
+  edit(current: object): object;
+  /** Leaves a document this cannot read or may not write as it is, without refusing the rest. */
+  optional?: boolean;
 }
 
-/** Ask again about a dismissed repository: a later report of it is listed. Connecting it does the same. */
-export async function restoreMachineRoot(db: RelationalStore, machineId: string, rootKey: string, actor: string, now: number): Promise<RootsWrite> {
-  return editMachineLeaf<Record<string, string>>(db, machineId, DISMISSED_ROOTS_LEAF, actor, now, current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== rootKey)));
-}
+type Refused = { refused: string; current: object | null };
 
 /** One capture leaf's edit from its stored text, or why the stored value or the edited one breaks the leaf's rule. */
-async function leafEdit<T extends object>(db: RelationalStore, machineId: string, leaf: string, edit: (current: T) => T): Promise<LeafEdit | { refused: string; current: T | null }> {
-  const row = await readMachineLeaf(db, machineId, leaf);
+function leafEdit(documents: RootDocuments, { leaf, edit }: RootEdit): LeafEdit | Refused {
+  const stored = documents.get(leaf) ?? null;
   const spec = MACHINE_LEAF_SPECS[leaf]!.spec;
   let current: unknown = MACHINE_LEAF_SPECS[leaf]!.default;
-  if (row !== null) {
-    try { current = JSON.parse(row.value); }
+  if (stored !== null) {
+    try { current = JSON.parse(stored); }
     catch (error) { if (error instanceof SyntaxError) return { refused: 'the stored value cannot be read', current: null }; throw error; }
   }
   const invalid = leafRuleViolation(spec, current);
   if (invalid !== null) return { refused: invalid, current: null };
-  const next = edit(current as T);
+  const next = edit(current as object);
   const violation = leafRuleViolation(spec, next);
-  return violation === null ? { leaf, previous: row?.value ?? null, value: JSON.stringify(next) } : { refused: violation, current: current as T };
+  return violation === null ? { leaf, previous: stored, value: JSON.stringify(next) } : { refused: violation, current: current as object };
 }
 
-type RootsWrite = { applied: true; changed: boolean } | Extract<MachineWrite, { applied: false }>;
-
-/** Recompute a connection edit from the exact stored text that its conditional write replaces. */
-function editMachineRoots(
-  db: RelationalStore, machineId: string, actor: string, now: number,
-  edit: (current: Record<string, string>) => Record<string, string>,
-): Promise<RootsWrite> {
-  return editMachineLeaf(db, machineId, CONNECT_ROOTS_LEAF, actor, now, edit);
-}
-
-/** Recompute an edit of one capture leaf from the exact stored text that its conditional write replaces; the rest stand. */
-async function editMachineLeaf<T extends object>(
-  db: RelationalStore, machineId: string, leaf: string, actor: string, now: number, edit: (current: T) => T,
+/**
+ * Recompute edits of a machine's capture leaves from the exact stored text their commit replaces, with everything
+ * `alongside` in that commit. A leaf that moved is computed again; `alongside.guards` hold what may not move.
+ */
+async function editMachineRoots(
+  db: RelationalStore, machineId: string, actor: string, now: number, edits: readonly RootEdit[],
+  { documents: admitted, guards, writes = [] }: Alongside, refusal: (edit: RootEdit, refused: Refused) => string = (_edit, { refused }) => refused,
 ): Promise<RootsWrite> {
   for (let attempt = 0; attempt < MACHINE_SETTINGS_SNAPSHOT_ATTEMPTS; attempt++) {
-    if (await machineAccess(db, actor, machineId) !== 'allowed') return { applied: false, reason: 'absent' };
-    const edited = await leafEdit<T>(db, machineId, leaf, edit);
-    if ('refused' in edited) return { applied: false, reason: 'invalid_value', detail: edited.refused };
-    if (edited.value === (edited.previous ?? JSON.stringify(MACHINE_LEAF_SPECS[leaf]!.default))) return { applied: true, changed: false };
-    if (await writeMachineRoots(db, { machine: machineId, leaf, value: edited.value, actor, now, previous: edited.previous })) {
-      return { applied: true, changed: true };
+    const documents = attempt === 0 && admitted ? admitted : await readRootDocuments(db, machineId, actor);
+    const changed: LeafEdit[] = [];
+    for (const edit of edits) {
+      if (documents === null) {
+        if (edit.optional) continue;
+        return { applied: false, reason: 'absent' };
+      }
+      const edited = leafEdit(documents, edit);
+      if ('refused' in edited) {
+        if (edit.optional) continue;
+        return { applied: false, reason: 'invalid_value', detail: refusal(edit, edited) };
+      }
+      if (edited.value !== (edited.previous ?? JSON.stringify(MACHINE_LEAF_SPECS[edit.leaf]!.default))) changed.push(edited);
     }
+    if (changed.length + writes.length === 0) return { applied: true, changed: false };
+    const landed = await commitLeafEdits(db, { machine: machineId, actor, now, edits: changed, guards, writes });
+    if (landed !== null) return { applied: true, changed: landed };
   }
   return { applied: false, reason: 'conflict' };
 }
 
+const without = (leaf: string, rootKey: string): RootEdit => ({ leaf, edit: current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== rootKey)) });
+
+/**
+ * Connect one repository of a machine: `project` is the project it joins, or `''` for the one it resolves by its remote
+ * or creates. The claimant must still hold the machine when the write lands; the machine's other entries stand. With
+ * `restore`, a dismissal of the repository ends in the same commit.
+ */
+export const connectMachineRoot = (
+  db: RelationalStore, machineId: string, rootKey: string, project: string, actor: string, now: number, { restore, ...alongside }: Alongside & { restore?: boolean } = {},
+): Promise<RootsWrite> => editMachineRoots(db, machineId, actor, now, [
+  { leaf: CONNECT_ROOTS_LEAF, edit: current => ({ ...current, [rootKey]: project }) },
+  ...(restore ? [{ ...without(DISMISSED_ROOTS_LEAF, rootKey), optional: true }] : []),
+], alongside);
+
 /** Stop telling a machine to connect a repository, retaining every sibling entry. */
-export async function disconnectMachineRoot(db: RelationalStore, machineId: string, rootKey: string, actor: string, now: number): Promise<RootsWrite> {
-  return editMachineRoots(db, machineId, actor, now, current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== rootKey)));
+export const disconnectMachineRoot = (db: RelationalStore, machineId: string, rootKey: string, actor: string, now: number, alongside: Alongside = {}): Promise<RootsWrite> =>
+  editMachineRoots(db, machineId, actor, now, [without(CONNECT_ROOTS_LEAF, rootKey)], alongside);
+
+/**
+ * Dismiss one repository of a machine from "Needs you", and with `folder`, never ask about any repository under that
+ * folder: both leaves and what is `alongside` change in one commit, rechecked against what this read, or nothing does.
+ */
+export function dismissMachineRoot(
+  db: RelationalStore, input: { machineId: string; rootKey: string; label: string; folder: string | null; actor: string; now: number }, alongside: Alongside = {},
+): Promise<RootsWrite> {
+  const { machineId, rootKey, label, folder, actor, now } = input;
+  const limit = MACHINE_SETTING_SPECS[DISMISSED_ROOTS_LEAF].maxItems;
+  return editMachineRoots(db, machineId, actor, now, [
+    { leaf: DISMISSED_ROOTS_LEAF, edit: current => ({ ...current, [rootKey]: label }) },
+    ...(folder === null ? [] : [{ leaf: QUIET_ROOTS_LEAF, edit: (current: object) => (current as string[]).includes(folder) ? current : [...current as string[], folder] }]),
+  ], alongside, ({ leaf }, { refused, current }) => leaf === DISMISSED_ROOTS_LEAF && Object.keys(current ?? {}).length >= limit
+    ? `this machine already holds ${limit} dismissed repositories; ask again about some on this machine's page under Settings › People and machines, or with POST /api/uncaptured/${machineId}/{rootKey}/restore for one`
+    : refused);
 }
 
-/** What a machine is told to connect a repository to: a project, `''` for any, or null where it is told nothing. */
-export async function connectedRoot(db: RelationalStore, machineId: string, rootKey: string): Promise<string | null> {
-  const map = (await readMachineSettings(db, machineId)).find((leaf) => leaf.leaf === CONNECT_ROOTS_LEAF)?.nextEffective as Record<string, string> | undefined;
-  return map?.[rootKey] ?? null;
-}
+/** Ask again about a dismissed repository: a later report of it is listed. `optional` leaves a list that cannot be read as it is. */
+export const restoreMachineRoot = (
+  db: RelationalStore, machineId: string, rootKey: string, actor: string, now: number, { optional, ...alongside }: Alongside & { optional?: boolean } = {},
+): Promise<RootsWrite> => editMachineRoots(db, machineId, actor, now, [{ ...without(DISMISSED_ROOTS_LEAF, rootKey), optional }], alongside);

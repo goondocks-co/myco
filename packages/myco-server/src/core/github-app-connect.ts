@@ -1,5 +1,6 @@
 import type { RemoteConnection, RemoteMatch } from '@goondocks/myco-shared/github-app-setup';
 import { automaticCandidates, remoteBindings, type RemoteBinding } from '../db/github-app/project-repositories.js';
+import { whileBound, type BoundRemote } from '../db/storage/project-remotes.js';
 import { emit } from '../telemetry.js';
 import type { OutboundFetch, ServerEnv } from './adapters.js';
 import { GitHubAccessRefused, githubAppConfigured, githubAppProjects, OWNER_NAME } from './github-app.js';
@@ -106,14 +107,16 @@ export async function connectByRemote(env: Env, now: number, scope: { projectId:
 }
 
 /**
- * Once the response is sent, connects the Project a GitHub remote was just bound to, when its binder may cause that.
+ * Once the response is sent, connects the Project a GitHub remote was just bound to, when its binder may cause that and
+ * the remote is still bound as that request bound it. The store carries the authority of the request that bound it.
  * Nothing is kept when GitHub refuses or cannot be asked: an administrator's next visit to Settings → Repositories
  * runs the pass again.
  */
-export function connectAfterBinding(env: ServerEnv, projectId: string, now: number): void {
+export function connectAfterBinding(env: ServerEnv, binding: BoundRemote, clock: () => number): void {
   if (!githubAppConfigured(env)) return;
+  const { projectId } = binding;
   env.afterResponse(async () => {
-    try { await connectByRemote(env, now, { projectId }); }
+    try { await connectByRemote({ ...env, db: whileBound(env.db, binding) }, clock(), { projectId }); }
     catch (error) { emit({ kind: 'github_remote_connect_failed', projectId, failure: error instanceof GitHubAccessRefused ? error.failure : 'error' }); }
   });
 }

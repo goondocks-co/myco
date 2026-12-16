@@ -116,3 +116,12 @@ export const readCapabilities = async (db: RelationalStore, project: string, nam
   Object.fromEntries((await rows(db, requested.bind(project, JSON.stringify(names)))).map(row => [row.capability, row.enabled === 1]));
 /** One dirty Project after a saved discovery cursor; admission is checked on that bounded candidate. */
 export const nextCurationProject = (db: RelationalStore, after: string): Promise<{ project_id: string } | null> => first(db, nextCuration.bind(after));
+
+const rootDocuments = read<[machine: string, member: string], { leaf: string | null; value: string | null }>({ name: 'settings.rootDocuments',
+  sql: `SELECT s.leaf,s.value FROM machine_claims c LEFT JOIN machine_settings s ON s.machine_id=c.machine_id
+    AND s.leaf IN ('capture.connect_roots','capture.dismissed_roots','capture.quiet_roots') WHERE c.machine_id=?1 AND c.member_id=?2` });
+/** Reads the leaves that place a machine's repositories: no row where the member does not claim the machine. */
+export const rootDocumentsRead = (machine: string, member: string) => rootDocuments.bind(machine, member);
+/** Their stored text by leaf, or null where the member does not claim the machine. */
+export const rootDocumentsOf = (rows: ReadonlyArray<{ leaf: string | null; value: string | null }>): ReadonlyMap<string, string> | null =>
+  rows.length === 0 ? null : new Map(rows.flatMap(({ leaf, value }) => leaf === null || value === null ? [] : [[leaf, value] as const]));

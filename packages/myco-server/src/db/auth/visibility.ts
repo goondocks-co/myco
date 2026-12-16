@@ -1,7 +1,7 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { rawMemberResourceSql } from '../raw/resources.js';
 import { read } from '../index.js';
-import { projectRemoteName } from '../storage/project-remote-name.js';
+import { projectRemoteName, projectRemoteNameSql } from '../storage/project-remote-name.js';
 
 export interface VisibilitySubject {
   memberId?: string;
@@ -55,7 +55,7 @@ const direct = '(SELECT project_id FROM projects WHERE project_id=k.value)';
 const address = '(SELECT project_id FROM project_remotes WHERE remote=?2)';
 const assigned = `(SELECT j.value FROM machine_settings s, json_each(CASE WHEN json_valid(s.value) THEN s.value END) j
   WHERE s.machine_id=?9 AND s.leaf='capture.connect_roots' AND j.key=?10 AND j.type='text' AND j.value<>'')`;
-const holder = `(SELECT r.project_id FROM uncaptured_roots u JOIN project_remotes r ON r.remote=u.remote
+const holder = `(SELECT r.project_id FROM uncaptured_roots u JOIN project_remotes r ON r.remote=${projectRemoteNameSql('u.remote')}
   WHERE u.machine_id=?11 AND u.root_key=?12 AND u.member_id=?3)`;
 
 const selected = read<[ids: string, remote: string | null, member: string | null, token: string | null, grant: string | null,

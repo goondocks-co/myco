@@ -1,4 +1,3 @@
-import { admitProject, type ProjectCreator } from '../db/storage/projects.js';
 /**
  * Git remotes as Project names: the middle leg of Project Resolution.
  *
@@ -20,17 +19,11 @@ import { admitProject, type ProjectCreator } from '../db/storage/projects.js';
  */
 import type { RelationalStore } from './adapters.js';
 import { emit } from '../telemetry.js';
-import { bindRemote, remoteHolderRow, remoteProjectId } from '../db/storage/project-remotes.js';
+import { bindRemote, remoteProjectId } from '../db/storage/project-remotes.js';
 
 /** The Project a remote names, or null where no Project has claimed it. */
 export async function projectForRemote(db: RelationalStore, remote: string): Promise<string | null> {
   return remoteProjectId(db, remote);
-}
-
-/** The Project a remote names and whether it is archived, or null where no Project has claimed the remote. */
-export async function remoteHolder(db: RelationalStore, remote: string): Promise<{ projectId: string; archived: boolean } | null> {
-  const row = await remoteHolderRow(db, remote);
-  return row === null ? null : { projectId: row.projectId, archived: row.archivedAt !== null };
 }
 
 /**
@@ -46,29 +39,4 @@ export async function recordProjectRemote(db: RelationalStore, projectId: string
   const bound = await bindRemote(db, remote, projectId, now, boundBy);
   if (!bound) emit({ kind: 'remote_bound', remote, projectId, status: 'held' });
   return bound;
-}
-
-/** What resolving a member's repository to a project came to. */
-type RepositoryResolution =
-  | { resolved: true; projectId: string; name: string; created: boolean }
-  | { resolved: false; reason: 'auto_create_off' | 'refused' | 'archived' };
-
-/**
- * The project a member's repository belongs to: the one its remote names, or one created for it and named `name`.
- *
- * One batch decides it, in a transaction: the project is created only while no project holds the remote, the remote is
- * bound only to a project this call created, and the answer is whichever project holds the remote once both have run.
- * Two machines, or two sessions of one, resolving a new repository at once create one project and both answer it: the
- * remote's primary key decides between them. With no remote, a project is created by name; the member holds the only
- * guard against a second, its lock on the repository. `allowCreate` false answers only a project the remote already
- * names.
- */
-export async function resolveRepository(
-  db: RelationalStore, repository: { remote: string | null; name: string; allowCreate: boolean; projectId: string; now: number; maxProjects: number },
-  actor: ProjectCreator = { kind: 'operator' },
-): Promise<RepositoryResolution> {
-  const result = await admitProject(db, repository, actor);
-  if (!result.resolved) return { resolved: false, reason: result.reason === 'invalid_field' ? 'refused' : result.reason };
-  if (result.archived) return { resolved: false, reason: 'archived' };
-  return { resolved: true, projectId: result.projectId, name: result.name, created: result.created };
 }

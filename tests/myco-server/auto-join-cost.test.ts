@@ -1,13 +1,16 @@
 /**
- * Auto-join's reads and writes (a repository a machine reports uncaptured, resolving a repository to its Project, what a
- * machine is told it connected) cost the same on D1 when a Deployment holds ten times the reports and remotes.
+ * Auto-join's reads and writes (a repository a machine reports uncaptured, resolving a repository to its Project,
+ * connecting one from "Needs you"), each with its decision, cost the same on D1 when a Deployment holds ten times the
+ * reports and remotes.
  */
 import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { clearUncaptured, heldUncaptured, pruneUncaptured, recordUncaptured } from '@myco-server-worker/db/sessions/uncaptured-reports.js';
-import { remoteHolder, resolveRepository } from '@myco-server-worker/core/remotes.js';
-import { connectedRoot, connectMachineRoot } from '@myco-server-worker/core/machine-settings.js';
+import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
+import { handleResolveMemberProject } from '@myco-server-worker/api/member-projects.js';
+import { handleConnectUncaptured } from '@myco-server-worker/api/uncaptured.js';
+import { issueMemberToken } from './helpers/member-token.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const NOW = 1_800_000_000_000;
@@ -17,8 +20,18 @@ const keyOf = (scale: number) => ['b', 'c', 'd'][scale + 1]!.repeat(16);
 async function setup(db: RelationalStore) {
   await db.prepare("INSERT INTO members(id,label,created_at) VALUES('mem_1','member',1),('mem_2','other',1)").run();
   await db.prepare("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine_1','mem_1',1)").run();
+  ({ tokenId } = await issueMemberToken(db as never, { memberId: 'mem_1', machineId: 'machine_1' }, NOW));
   for (const project of ['proj_0', 'proj_1']) await db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,1)').bind(project, project).run();
   await db.prepare("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/widget','proj_0',1)").run();
+}
+
+let tokenId = '';
+/** A request decided and served on the measured store, for `mem_1` on `machine_1`. */
+async function serve(db: RelationalStore, operation: typeof handleResolveMemberProject | typeof handleConnectUncaptured, body: Record<string, unknown>, rootKey?: string) {
+  const decision = await authorizeOperation(db, operation.declaration, { kind: 'member', memberId: 'mem_1', tokenId, machineId: 'machine_1' },
+    { body, params: rootKey === undefined ? {} : { machineId: 'machine_1', rootKey } }, NOW);
+  if (decision.kind !== 'authorized') throw new Error(decision.code);
+  return (await operation.invoke(decision, { env: { db, secrets: {} }, now: NOW, form: 'object', body } as never, () => NOW)).json();
 }
 
 /** Each unit is a repository another machine reported recently, a remote one of the Projects holds, and another member's machine told what to connect. */
@@ -46,18 +59,21 @@ it('auto-join reports, resolutions and connections cost D1 the same as reports a
       { name: 'prune stale reports', run: async (db) => expect(await pruneUncaptured(db, NOW, 100)).toBe(0) },
       {
         name: 'resolve a repository',
-        run: async (db, { scale }) => {
-          expect(await resolveRepository(db, { remote: 'github.com/acme/widget', name: 'widget', allowCreate: true, projectId: 'proj_unused', now: 1, maxProjects: 1_000 }))
-            .toMatchObject({ resolved: true, projectId: 'proj_0', created: false });
-          expect(await resolveRepository(db, { remote: `github.com/acme/new-${scale + 1}`, name: 'new', allowCreate: true, projectId: `proj_new_${scale + 1}`, now: 1, maxProjects: 1_000 }))
-            .toMatchObject({ resolved: true, created: true });
-          await resolveRepository(db, { remote: null, name: `notes-${scale + 1}`, allowCreate: true, projectId: `proj_notes_${scale + 1}`, now: 1, maxProjects: 1_000 });
+        run: async (db, { scale, store }) => {
+          const resolve = (remote?: string) => serve(db, handleResolveMemberProject, { rootKey: keyOf(scale), label: 'widget', remote });
+          const told = (project: string) => store.prepare(`INSERT OR REPLACE INTO machine_settings(machine_id,leaf,value,updated_at,updated_by)
+            VALUES('machine_1','capture.connect_roots',?,1,'mem_1')`).bind(JSON.stringify({ [keyOf(scale)]: project })).run();
+          await told('');
+          expect(await resolve('https://github.com/acme/widget')).toMatchObject({ projectId: 'proj_0', created: false });
+          expect(await resolve(`https://github.com/acme/new-${scale + 1}`)).toMatchObject({ created: true });
+          expect(await resolve()).toMatchObject({ created: true });
+          expect(await resolve()).toMatchObject({ persisted: true, created: false });
         },
       },
-      { name: 'remote holder', run: async (db) => expect(await remoteHolder(db, 'github.com/acme/widget')).toEqual({ projectId: 'proj_0', archived: false }) },
-      { name: 'connect a machine root', run: async (db, { scale }) => {
-        await connectMachineRoot(db, 'machine_1', keyOf(scale), '', 'mem_1', 1);
-        await connectedRoot(db, 'machine_1', keyOf(scale));
+      { name: 'connect a reported repository', run: async (db, { scale, store }) => {
+        await store.prepare("DELETE FROM machine_settings WHERE machine_id='machine_1'").run();
+        await commit(store, recordUncaptured({ machineId: 'machine_1', memberId: 'mem_1', rootKey: keyOf(scale), label: 'widget', remote: `github.com/acme/found-${scale + 1}`, reason: 'outside_folders', held: 'held', sessions: 1, now: NOW }));
+        expect(await serve(db, handleConnectUncaptured, { projectId: 'proj_0' }, keyOf(scale))).toMatchObject({ connected: true, projectId: 'proj_0' });
       } },
     ],
     warm: true,

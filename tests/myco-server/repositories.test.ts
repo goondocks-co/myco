@@ -19,7 +19,9 @@ function rig(options: { key?: boolean } = {}) {
   const fixture = sqliteEnv();
   seedMemberRoleAccount(fixture.sqlite);
   const github = githubFixture();
-  const outbound = github.fetchImpl;
+  /** Runs as GitHub is first asked. */
+  let asked: (() => void) | undefined;
+  const outbound: typeof github.fetchImpl = (...request) => { asked?.(); asked = undefined; return github.fetchImpl(...request); };
   let now = Date.now();
   const server = createServer({ now: () => ++now, sourceOf: cloudflareSourceOf, fetchImpl: outbound });
   /** Work a response defers, settled by `settled()`. */
@@ -44,7 +46,8 @@ function rig(options: { key?: boolean } = {}) {
   /** The page GitHub returns a person to after installing, opened with no session, as anyone can. */
   const returned = async (query: string) => (await server.handleRequest(new Request(`${ORIGIN}/auth/github-app/installed${query}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env())).text();
   /** A Project created by a machine's join from `remote`, by `member`'s machine, and the deferred work that join started. */
-  const join = async (label: string, remote: string, member: { id: string } = PRINCIPAL) => {
+  const join = async (label: string, remote: string, member: { id: string } = PRINCIPAL, meanwhile?: () => void) => {
+    asked = meanwhile;
     const machineId = `machine_of_${member.id}`;
     fixture.sqlite.run(`INSERT OR IGNORE INTO machine_claims (machine_id, member_id, claimed_at, label) VALUES (?, ?, 0, 'laptop')`, [machineId, member.id]);
     const token = (await issueMemberToken(fixture.db, { memberId: member.id, machineId }, Date.now())).token;
@@ -218,6 +221,14 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     // An administrator's machine joining from a readable repository's remote creates its Project connected.
     const joined = await r.join('fork', 'ssh://git@ssh.github.com:443/Operat0r-Org/Source.git');
     expect(await r.connection(joined)).toMatchObject({ url: 'https://github.com/operat0r-org/source', updatedBy: 'myco:remote' });
+    // One whose remote another administrator binds, or whose own administrator is demoted, as GitHub is asked stays unconnected.
+    for (const [index, change] of ["UPDATE project_remotes SET bound_by='mem_other' WHERE remote LIKE '%/late-0'", `UPDATE members SET role='member' WHERE id='${PRINCIPAL.id}'`].entries()) {
+      r.github.repositories.get(OPERATOR.installationId)!.push({ id: 4600000 + index, full_name: `example/late-${index}`, default_branch: 'main', private: true });
+      r.sqlite.run("INSERT OR IGNORE INTO members(id,label,role,created_at) VALUES('mem_other','other','admin',1)");
+      const late = await r.join(`late ${index}`, `https://github.com/example/late-${index}`, PRINCIPAL, () => r.sqlite.run(change));
+      expect(r.sqlite.query('SELECT COUNT(*) AS n FROM project_repositories WHERE project_id=?').get(late)).toEqual({ n: 0 });
+      r.sqlite.run("UPDATE members SET role='admin' WHERE id=?", [PRINCIPAL.id]);
+    }
     for (const [method, path] of [['POST', '/api/github-app/connect'], ['GET', '/api/projects/proj_other/repository/remote'], ['POST', '/api/projects/proj_other/repository/remote'], ['GET', '/api/github-app/remote-projects']]) {
       expect(await r.asMember(method!, path!)).toBe(403);
     }

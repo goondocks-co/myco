@@ -10,7 +10,7 @@ import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.j
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { SESSION_CONTENT_STEPS } from '@myco-server-worker/db/schema-steps-session-content.js';
 import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
-import { decodeUncapturedCursor, getUncaptured, listUncaptured } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
+import { decodeUncapturedCursor, listUncaptured } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
 import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { sessionQuietBefore } from '@myco-server-worker/core/session-quiet.js';
 import { ingestEvent } from './helpers/capture.js';
@@ -270,8 +270,6 @@ describe('the repositories machines could not capture', () => {
     expect(await walk({ all: false, memberId: 'mem_a' })).toEqual(['m2/k1', 'm1/k2', 'm1/k1']);
     await issueMemberToken(r.db, { memberId: 'mem_a', machineId: 'm_former' }, NOW);
     expect(await walk({ all: false, memberId: 'mem_a' })).toEqual(['m_former/k4', 'm2/k1', 'm1/k2', 'm1/k1']);
-    expect(await getUncaptured(r.db, 'm1', 'k3')).toMatchObject({ machineId: 'm1', rootKey: 'k3', lastSeenAt: 50 });
-    expect(await getUncaptured(r.db, 'm1', 'absent')).toBeNull();
   });
 
   it('refuses a cursor it did not issue', async () => {

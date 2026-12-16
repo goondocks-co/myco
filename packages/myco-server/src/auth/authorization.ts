@@ -1,6 +1,7 @@
 import { decisionWriteStore, type DecisionRefusal } from './member-write-store.js';
 import { memberEvidence } from '../db/auth/write-authority.js';
-import { resolveMachineSetting } from '@goondocks/myco-shared/member-protocol';
+import { placementOf } from './placement.js';
+import type { Placement } from '../core/repository-placement.js';
 import { selectorsOf, identityQuery, operationQuery, deny, type Denial, type Principal, type Selectors, type AdmittedInput } from './operation-input.js';
 import { decideRunControl, isLiveRun } from '../api/run-admission.js';
 import { parseJsonObject } from '../api/scope.js';
@@ -173,7 +174,7 @@ const destination = ({ projectId, archivedAt, startRevision }: ProjectEvidence):
   Object.freeze({ projectId, archivedAt, startRevision });
 
 function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationSubject, selectors: Selectors,
-  snapshot: AuthorizationSnapshot, held?: HeldEvidence): Scope | Denial {
+  snapshot: AuthorizationSnapshot, held?: HeldEvidence, placement: Placement | null = null): Scope | Denial {
   const { source } = declaration;
   const { projects, lease } = snapshot;
   const { selection, projectId } = selectors;
@@ -183,15 +184,11 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
   }
   if (source.kind === 'place') {
     if (source.intent === 'dashboardCreate') return { kind: 'place', intent: source.intent, requestedNewId: selectors.requestedNewId };
-    const root = selection?.directive?.root;
-    let target = projectId;
-    if (root) {
-      if (snapshot.machineClaims.length && snapshot.machineClaims[0]?.member_id !== subject.memberId) return deny('not_claimant');
-      const map = resolveMachineSetting('capture.connect_roots', parseJsonObject(snapshot.directive ?? '')).effective as Record<string, string>;
-      target = map[root] || undefined;
-    }
-    const project = target === undefined ? projects[0] : projects.find(p => p.projectId === target);
-    if (target !== undefined && !project) return deny('no_project');
+    if (selection?.directive && snapshot.machineClaims.length && snapshot.machineClaims[0]?.member_id !== subject.memberId) return deny('not_claimant');
+    // What the request or the machine's directive names comes first, then the Project its remote names.
+    const wanted = (selection?.directive ? placement?.told || null : projectId) ?? snapshot.remoteHolder;
+    const project = projects.find(row => row.projectId === wanted);
+    if (wanted !== null && !project) return deny('no_project');
     return { kind: 'place', intent: source.intent, destination: project && destination(project) };
   }
   if (source.kind === 'set') {
@@ -248,7 +245,7 @@ const workAllowed = (held: HeldEvidence | undefined, tool: Selectors['tool']) =>
 
 /** Decide solely on the evidence in the operation's serving-store snapshot. */
 function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal: Principal, selectors: Selectors,
-  now: number, snapshot: AuthorizationSnapshot): Decision {
+  now: number, snapshot: AuthorizationSnapshot, placement: Placement | null): Decision {
   const { control, body, tool } = selectors;
   const held = liveHeld(snapshot, now, control);
   const subject = subjectOf(principal, declaration.transport, snapshot, held);
@@ -269,7 +266,7 @@ function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal
   if (!allowed && (action === 'bootstrap' || action === 'claimant.edit' || action === 'claimant.read' ||
     (action === 'owner' && body.role === 'admin' && subject.role !== 'owner'))) return refusedAction(declaration, action, resource);
   if (!workAllowed(held, tool)) return deny('unserved');
-  const scope = scopeFor(declaration, subject, selectors, snapshot, held);
+  const scope = scopeFor(declaration, subject, selectors, snapshot, held, placement);
   if (scope.kind === 'refused') return scope;
   if (!allowed) return refusedAction(declaration, action, resource);
   let settled: Response | undefined;
@@ -290,7 +287,9 @@ function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal
 export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: boolean }>;
 
 type MemberBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
-const admissions = new WeakMap<Authorized, { declaration: AuthorizationDeclaration; bind?: MemberBinding; machineId?: string | null; target?: AdmittedTarget | null }>();
+const admissions = new WeakMap<Authorized, {
+  declaration: AuthorizationDeclaration; bind?: MemberBinding; machineId?: string | null; target?: AdmittedTarget | null; placement?: Placement | null;
+}>();
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
   return !!declaration && admissions.get(decision)?.declaration === declaration;
@@ -359,6 +358,13 @@ export function joinCreation(decision: Authorized) {
   return { memberId };
 }
 
+/** What the decision read of the one repository a request places, or null where it named none. */
+export function placementAdmission(decision: Authorized) {
+  const { scope } = decision;
+  const { memberId, tokenId } = admittedMember(decision, scope.kind === 'place' || scope.kind === 'self', 'a placement admission');
+  return { memberId, tokenId, placed: admissions.get(decision)?.placement ?? null };
+}
+
 /** The Project a remote led to, or null where the request named no remote to look up. */
 export function lookupDestination(decision: Authorized): ProjectKey | null {
   const { scope, subject } = decision;
@@ -387,23 +393,25 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
   const protocol = principal.kind === 'public' || principal.kind === 'runner-registration' || principal.kind === 'enrollment';
   if (!protocol && !db) throw new Error('Operation requires a serving store');
   const snapshot = protocol ? protocolSnapshot() : await readAuthorization(db!, operationQuery(declaration, principal, selectors, now));
-  const decision = resolveAuthorizedScope(declaration, principal, selectors, now, snapshot);
+  const placement = placementOf(snapshot, selectors);
+  const decision = resolveAuthorizedScope(declaration, principal, selectors, now, snapshot, placement);
   if (decision.kind !== 'authorized') return decision;
   let bind: MemberBinding | undefined;
   if (principal.kind === 'member' && db) {
     const { scope } = decision;
+    const placed = scope.kind === 'place' && 'destination' in scope ? scope.destination : undefined;
     const targets = scope.kind === 'one' ? [SingleProject.destination(scope)] : scope.kind === 'set' ? SelectedProjects.destinations(scope)
-      : scope.kind === 'place' && 'destination' in scope && scope.destination ? [scope.destination] : undefined;
+      : placed && [placed];
     const evidence = memberEvidence(snapshot, {
-      targets, active: selectors.capture, linked: principal.githubId, lapsed: principal.lapsed,
-      machine: declaration.resolver === 'machine' ? selectors.machineId : undefined,
+      targets, active: selectors.capture || placed?.archivedAt === null, linked: principal.githubId, lapsed: principal.lapsed,
+      machine: declaration.resolver === 'machine' || selectors.root ? selectors.machineId : undefined,
       credential: declaration.resolver === 'credential' ? selectors.tokenId : undefined,
       requester: declaration.resolver === 'run' ? decision.resource.runId : undefined,
     });
     bind = (clock, onRefused) => decisionWriteStore(db, evidence, onRefused, clock);
   }
   const { targetMember: target } = snapshot;
-  admissions.set(decision, { declaration, bind, machineId: snapshot.liveCredential?.machine_id,
+  admissions.set(decision, { declaration, bind, placement, machineId: snapshot.liveCredential?.machine_id,
     target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
   return decision;
 }

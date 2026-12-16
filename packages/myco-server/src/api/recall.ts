@@ -205,7 +205,9 @@ export async function handleSessionContext(env: ServerEnv, ctx: RouteContext): P
       return Response.json(refused(ctx, refusal(`remote must be a string of at most ${MAX_REMOTE_CHARS} characters`, 'parse')));
     }
     const remote = normalizeRemote(named);
-    if (remote !== null && await recordProjectRemote(env.db, ctx.projectId, remote, ctx.now, ctx.memberId)) connectAfterBinding(env, ctx.projectId, ctx.now);
+    if (remote !== null && await recordProjectRemote(env.db, ctx.projectId, remote, ctx.now, ctx.memberId)) {
+      connectAfterBinding(env, { projectId: ctx.projectId, remote, boundBy: ctx.memberId }, ctx.clock ?? (() => ctx.now));
+    }
   }
 
   const asked = await maskedIdentity(env, identity);

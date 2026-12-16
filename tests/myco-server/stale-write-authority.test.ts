@@ -178,6 +178,32 @@ describe('a member route whose authority ended after its authorization', () => {
     } finally { r.fixture.sqlite.close(); }
   });
 
+  for (const [name, remote, body, change, status] of [
+    ['another Project took its remote', 'github.com/acme/kept', { projectId: 'proj_1' }, "INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/kept','proj_2',1)", 409],
+    ['another member claimed its machine', 'github.com/acme/kept', { projectId: 'proj_1' }, `UPDATE machine_claims SET member_id='mem_machine_1' WHERE machine_id='${MEMBER_MACHINE}'`, 404],
+    ['creating its Project was turned off', null, {}, "INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('capture.auto_create_projects','false',1,'mem_machine_1')", 409],
+    ['its machine was told to join another', null, null, `UPDATE machine_settings SET value='{"aaaaaaaaaaaaaaaa":"proj_2"}'`, 409],
+  ] as const) {
+    it(`places no repository once ${name} after the authorization, and keeps asking about it`, async () => {
+      const r = rig();
+      try {
+        const q = r.fixture.sqlite, key = 'a'.repeat(16);
+        q.run("UPDATE members SET github_id='770002',role='member' WHERE id=?", [MEMBER]);
+        const { token } = await memberToken(r);
+        q.run('INSERT OR REPLACE INTO machine_claims(machine_id,member_id,claimed_at) VALUES(?,?,1)', [MEMBER_MACHINE, MEMBER]);
+        q.run("INSERT INTO uncaptured_roots(machine_id,root_key,member_id,label,remote,reason,held,first_seen_at,last_seen_at) VALUES(?,?,?,'kept',?,'no_remote','held',1,1)", [MEMBER_MACHINE, key, MEMBER, remote]);
+        q.run(`INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES(?,'capture.connect_roots','{"${key}":""}',1,?)`, [MEMBER_MACHINE, MEMBER]);
+        const stored = () => ['projects', 'project_remotes', 'machine_settings', 'uncaptured_roots'].map(table => q.query(`SELECT * FROM ${table}`).all());
+        let after: unknown[][] = [];
+        r.state.change = f => { f.sqlite.run(change); after = stored(); };
+        const response = await worker.fetch(body === null ? memberPost(token, { rootKey: key, label: 'kept' }, '/members/projects/resolve')
+          : new Request(`https://s/api/uncaptured/${MEMBER_MACHINE}/${key}/connect`, { method: 'POST', body: JSON.stringify(body),
+            headers: { cookie: await ownerCookie(r.fixture.db, NOW, '770002'), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), { ...r.fixture.env, ...OWNER_ENV });
+        expect([r.state.fired, response.status, stored()]).toEqual([true, status, after]);
+      } finally { r.fixture.sqlite.close(); }
+    });
+  }
+
   for (const [name, path, seed, change, status, code] of [
     ['Project for a credential that was revoked', '/members/projects', '', 'UPDATE member_credentials SET revoked_at=1', 503, 'unavailable'],
     ['Project for a member once creation was turned off', '/members/projects', "UPDATE members SET role='member' WHERE id='mem_machine_2'",
