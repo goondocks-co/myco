@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { memberSubject } from '@myco-server-worker/auth/authorization.js';
 import { EnrollmentAuthorizationError, issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
-import { PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
+import { HARNESS_MEMBER_ID, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { changingAt, counting } from './helpers/store-faults.js';
@@ -159,12 +159,11 @@ describe('enrollment resulting-authority policy', () => {
     const r = rig();
     try {
       const before = r.counts();
-      await expect(issueEnrollmentAuthority(r.e.db, NOW, {
-        issuer: { kind: 'member', memberId: MEMBERS.admin.id }, memberId: MEMBERS.owner.id, role: 'member',
-      })).rejects.toBeInstanceOf(EnrollmentAuthorizationError);
-      await expect(issueEnrollmentAuthority(r.e.db, NOW, {
-        issuer: { kind: 'member', memberId: MEMBERS.member.id }, role: 'member',
-      })).rejects.toBeInstanceOf(EnrollmentAuthorizationError);
+      r.e.sqlite.run("INSERT INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', 1, 'admin') ON CONFLICT(id) DO UPDATE SET role = 'admin'", [HARNESS_MEMBER_ID]);
+      for (const [issuer, memberId] of [[MEMBERS.admin.id, MEMBERS.owner.id], [MEMBERS.member.id, null], [HARNESS_MEMBER_ID, null]] as const) {
+        await expect(issueEnrollmentAuthority(r.e.db, NOW, { issuer: { kind: 'member', memberId: issuer }, memberId, role: 'member' }), issuer)
+          .rejects.toBeInstanceOf(EnrollmentAuthorizationError);
+      }
       expect(r.counts()).toEqual(before);
 
       const owner = await issueEnrollmentAuthority(r.e.db, NOW, {
@@ -245,9 +244,10 @@ describe('enrollment authority stays live through redemption', () => {
           expect({ at, status: response.status, refused: response.status >= 400 && response.status < 500, counts: r.counts() })
             .toEqual({ at, status: response.status, refused: true, counts: before });
         }
-        // Landing just before the invitation stores, past every read of the request, the insert itself refuses it.
+        // Landing just before the invitation stores, past every read of the request, the insert itself refuses it: a changed recipient is a conflict, never the issuer's lack of authority.
         const last = outcomes.filter(outcome => !outcome.committed).at(-1)!;
-        expect({ at: last.at, status: last.response.status }).toEqual({ at: last.at, status: 403 });
+        const [status, error] = scenario.name.startsWith('the recipient') ? [409, 'revision_conflict'] : [403, 'not_admin'];
+        expect({ at: last.at, status: last.response.status, error: (await json(last.response)).error }).toEqual({ at: last.at, status, error });
       } finally { for (const { r } of outcomes) r.close(); }
     });
   }

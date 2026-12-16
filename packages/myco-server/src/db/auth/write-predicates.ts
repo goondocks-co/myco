@@ -20,7 +20,7 @@ export function enrollmentAuthorityPredicate(alias: string): string {
     AND (${alias}.member_id IS NULL OR EXISTS (SELECT 1 FROM members recipient
       WHERE recipient.id = ${alias}.member_id AND recipient.revoked_at IS NULL AND recipient.role IN (${MEMBER_ROLES_SQL})))
     AND (${alias}.created_by_member IS NULL OR EXISTS (SELECT 1 FROM members issuer
-      WHERE issuer.id = ${alias}.created_by_member AND issuer.revoked_at IS NULL AND issuer.role IN (${MEMBER_ROLES_SQL})
+      WHERE issuer.id = ${alias}.created_by_member AND ${personMemberSql('issuer.id')} AND issuer.revoked_at IS NULL AND issuer.role IN (${MEMBER_ROLES_SQL})
         AND (issuer.role = 'admin' OR (${alias}.member_id = issuer.id AND EXISTS (SELECT 1 FROM device_requests device WHERE device.id = ${alias}.id))
           OR EXISTS (SELECT 1 FROM deployment_ownership o WHERE o.id = 1 AND o.member_id = issuer.id))
         AND (EXISTS (SELECT 1 FROM deployment_ownership o WHERE o.id = 1 AND o.member_id = issuer.id)

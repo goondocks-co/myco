@@ -52,7 +52,7 @@ export const handleMintInvitation = administration('invite', ({ form, fields: { 
   const granted = asMemberRole(role);
   return granted === null ? badRequest('role must be admin or member') : { role: granted, ttlMs: ttlMinutes === undefined ? ENROLLMENT_TTL_MS : ttlMinutes * MINUTE_MS };
 }, issued => Response.json(issued, { status: 201 }), error => {
-  if (error instanceof EnrollmentAuthorizationError) return forbiddenToMember();
+  if (error instanceof EnrollmentAuthorizationError) return error.recipientChanged ? Response.json({ error: 'revision_conflict' }, { status: 409 }) : forbiddenToMember();
   throw error;
 });
 
