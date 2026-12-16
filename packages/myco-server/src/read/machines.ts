@@ -102,12 +102,13 @@ async function summarize(db: RelationalStore, nowMs: number, visible: readonly C
 export async function machineActivity(
   db: RelationalStore,
   machineId: string,
+  scope: MachineScope,
   opts: { limit?: number; cursor?: string } = {},
 ): Promise<Page<ActivityRow>> {
   const limit = clampLimit(opts.limit);
   const after = opts.cursor === undefined ? null : decodeCursor(opts.cursor);
   if (opts.cursor !== undefined && after === null) return { rows: [], cursor: null };
-  const results = await machineEvents(db, machineId, limit + 1, after === null ? null : { at: after.createdAt, ...cursorEvent(after.id) });
+  const results = await machineEvents(db, machineId, scope.all ? null : scope.memberId, limit + 1, after === null ? null : { at: after.createdAt, ...cursorEvent(after.id) });
   const rows = results.map(
     (r): ActivityRow => ({ eventId: r.event_id, projectId: r.project_id, sessionId: r.session_id, kind: r.kind, createdAt: r.created_at, receivedAt: r.received_at }),
   );

@@ -3,11 +3,14 @@
  * The machine is the path's alone: a body naming another machine changes nothing about which one is written.
  * Setting a leaf to its default resets it. The machine picks a change up at its next session start.
  */
+import { sessionRefusal } from '../auth/http-authorization.js';
 import { ownResource } from '../auth/operation-handler.js';
+import { deny } from '../auth/operation-input.js';
 import { notFound, ok } from './scope.js';
 
 /** Every leaf of one machine. */
-export const handleMachineSettings = ownResource('machineSettings', () => undefined);
+export const handleMachineSettings = ownResource('machineSettings', () => undefined,
+  held => held === null ? sessionRefusal(deny('not_claimant')) : ok(held));
 
 /** Set one leaf of one machine; its default resets it. */
 export const handleSetMachineSetting = ownResource('setMachineSetting', ({ leaf, form, fields }) => form !== 'object' || !('value' in fields)

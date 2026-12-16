@@ -396,7 +396,7 @@ describe('activity of a deleted session', () => {
     await accept(e);
     const sessions = (await credentialEvents(e.serverEnv.db, e.ctx.tokenId, null, 50)).map(row => row.session_id);
     expect(sessions).toEqual(['other']);
-    const machine = await machineActivity(e.serverEnv.db, 'machine_1', {});
+    const machine = await machineActivity(e.serverEnv.db, 'machine_1', { all: true });
     expect([...new Set(machine.rows.map(row => row.sessionId))]).toEqual(['other']);
   });
 });

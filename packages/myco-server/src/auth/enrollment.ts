@@ -1,7 +1,7 @@
 import { MYCO_TOKENS, invitationToken, ENROLLMENT_KEY_PATTERN } from '@goondocks/myco-shared/secret-shapes';
 import type { enrollmentCodes } from '@goondocks/myco-shared/member-protocol';
 import type { Bound } from '../db/index.js';
-import { commitNamed, first, rows } from '../db/index.js';
+import { first, rows } from '../db/index.js';
 import { machineRename, memberIdentityInsert, enrollmentExplanation, enrollmentMint, enrollmentRevoke, enrollmentTargetRead } from '../db/identity/enrollment.js';
 /**
  * Enrollment authorities — evidence exchanged for a member credential by the
@@ -22,8 +22,6 @@ import { memberWriteOutcome } from './member-write-refusal.js';
 import { asMemberRole, type MemberRole } from './roles.js';
 import { invitationPage } from '../db/identity/access-pages.js';
 import type { Page } from '../read/scope.js';
-import { authorize, enrollmentResourceOf, memberSubjectOf } from './authorization.js';
-import { readAuthorization } from '../db/auth/authorization.js';
 
 type EnrollmentIssuer = { kind: 'member'; memberId: string } | { kind: 'operator' };
 
@@ -93,18 +91,13 @@ export function enrollmentMintWrite(
   };
 }
 
-/** Sole enrollment minter. Stores the digest and returns the raw key once. `role` grants a new member's authority; existing members keep their authority. */
+/** Sole enrollment minter. Stores the digest and returns the raw key once. `role` grants a new member's authority; existing members keep their authority. The stored write itself refuses an issuer who may not grant it. */
 export async function issueEnrollmentAuthority(
   db: RelationalStore, nowMs: number,
   options: { role: MemberRole; issuer: EnrollmentIssuer; ttlMs?: number; memberId?: string | null; projectId?: string | null },
 ): Promise<IssuedEnrollmentAuthority> {
   const createdByMember = enrollmentIssuerMember(options.issuer);
   const issuer: EnrollmentIssuer = createdByMember === null ? { kind: 'operator' } : { kind: 'member', memberId: createdByMember };
-  if (createdByMember !== null) {
-    const target = options.memberId ?? null;
-    const snapshot = await readAuthorization(db, target === null ? { subjectMember: createdByMember } : { subjectMember: createdByMember, targetMember: target });
-    if (!authorize(memberSubjectOf(snapshot, createdByMember, 'http'), options.role === 'admin' ? 'owner' : 'admin', enrollmentResourceOf(snapshot, target, options.role))) throw new EnrollmentAuthorizationError();
-  }
   const { key, hash } = await newEnrollmentKey(options.projectId);
   const id = `${ENROLLMENT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_ID_BYTES)))}`;
   const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, hash, id, options);

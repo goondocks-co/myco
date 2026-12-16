@@ -13,9 +13,14 @@ export class OwnershipRefusal extends Error {
 
 /** The named operation's state no longer holds at its commit; nothing in the batch applied. */
 const OWNERSHIP_STATE_CHANGED = refusalCode('ownership_state_changed');
-const conflictIfStateChanged = (error: unknown): never => {
-  throw refused(error, OWNERSHIP_STATE_CHANGED) ? new OwnershipRefusal('revision_conflict') : error;
-};
+/** A state that moved, and an actor or target the request's own decision no longer describes, are one conflict: read again and retry. */
+async function revisionBound<T>(write: () => Promise<T>): Promise<T> {
+  const outcome = await memberWriteOutcome(write).catch((error: unknown): never => {
+    throw refused(error, OWNERSHIP_STATE_CHANGED) ? new OwnershipRefusal('revision_conflict') : error;
+  });
+  if (!outcome.admitted) throw new OwnershipRefusal('revision_conflict');
+  return outcome.value;
+}
 
 const ownershipAdmitted = read<[member: string], { admitted: number }>({
   name: 'ownership.isOwner', sql: `SELECT ${deploymentOwnerSql('?1')} AS admitted`,
@@ -69,11 +74,11 @@ export async function transferOwnership(db: RelationalStore, actor: string, cand
   await requireOwner(db, actor);
   if (actor === candidate) throw new OwnershipRefusal('invalid_owner');
   if (await first(db, linkedHumanAdmin.bind(candidate)) === null) throw new OwnershipRefusal('invalid_owner');
-  await commitNamed(db, {
+  await revisionBound(() => commitNamed(db, {
     admitted: transferAdmitted.bind(actor, revision, candidate),
     transfer: transfer.bind(candidate, actor),
     audit: transferAudit.bind(actor, now, actor, candidate),
-  }).catch(conflictIfStateChanged);
+  }));
   return ownershipPreview(db);
 }
 
@@ -111,11 +116,11 @@ export async function changeMemberRole(db: RelationalStore, actor: string, membe
   if (String(before.role_revision) !== revision) throw new OwnershipRefusal('revision_conflict');
   if (before.role === role && !held) return { memberId, role, roleRevision: revision };
   if (memberId === actor && role === 'member') throw new OwnershipRefusal('active_owner');
-  const { change } = await commitNamed(db, {
+  const { change } = await revisionBound(() => commitNamed(db, {
     admitted: roleChangeAdmitted.bind(memberId, held ? 1 : 0, FOREIGN_LINEAGE_REVOKER, revision, before.role, actor, role),
     change: roleChange.bind(role, memberId),
     audit: roleChangeAudit.bind(before.role, actor, now, memberId),
-  }).catch(conflictIfStateChanged);
+  }));
   const current = change.results[0];
   if (current === undefined) throw new Error('Changed member is missing');
   return { memberId, ...current };
@@ -146,12 +151,11 @@ export async function bootstrapOwnership(db: RelationalStore, actor: string, can
   if (current.ownerMemberId !== null) throw new OwnershipRefusal('owner_already_recorded');
   if (current.revision !== revision) throw new OwnershipRefusal('revision_conflict');
   if (await first(db, linkedHumanAdmin.bind(candidate)) === null) throw new OwnershipRefusal('invalid_owner');
-  const outcome = await memberWriteOutcome(() => commitNamed(db, {
+  await revisionBound(() => commitNamed(db, {
     admitted: bootstrapAdmitted.bind(revision, actor, candidate),
     bootstrap: bootstrap.bind(candidate),
     audit: bootstrapAudit.bind(actor, now, candidate),
-  })).catch(conflictIfStateChanged);
-  if (!outcome.admitted) throw new OwnershipRefusal('revision_conflict');
+  }));
   return ownershipPreview(db);
 }
 

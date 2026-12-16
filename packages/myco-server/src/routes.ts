@@ -10,16 +10,19 @@ import { MAX_REPOSITORY_REQUEST_BYTES } from '@goondocks/myco-shared/repository'
 import { handleSetup } from './api/setup.js';
 import { handleLegacyHistory } from './api/legacy-history.js';
 import { LEGACY_HISTORY_PATH, PROJECT_BY_REMOTE_PATH } from '@goondocks/myco-shared/member-protocol';
-import { handleDeviceStart, handleDevicePoll, handleDevicePreview, handleDeviceApprove, handleDeviceDeny, handleRunnerDeviceStart, handleRunnerDevicePoll, handleRunnerDeviceApprove } from './auth/device.js';
+import { handleDeviceStart, handleDevicePoll, handleRunnerDeviceStart, handleRunnerDevicePoll, handleRunnerDeviceApprove } from './auth/device.js';
+import { handleDeviceApprove, handleDeviceDeny, handleDevicePreview } from './api/device.js';
 import { handleAgentPayers, handleAgentSignIn, handleAgentWorkCheck, handleRunnerCredentialChoice, handleRenameRunner, handleRecredentialRunner, handleRequestRunnerUpdate, handleControlRunner, handleListRunners, handleRemovedRunners, handleRunnerContact, handleRunnerRotate } from './api/runners.js';
-import { handleCredentialRoles, handleOwnershipTransfer, handleMemberOwnershipTransfer, handleMemberRole, handleCredentialMemberRole } from './api/ownership.js';
+import {
+  handleCredentialMemberRole, handleCredentialRoles, handleMemberOwnership, handleMemberOwnershipPreview, handleMemberOwnershipTransfer, handleMemberRawClaim, handleMemberRawClaimPreview,
+  handleMemberRole, handleOwnership, handleOwnershipPreview, handleOwnershipTransfer, handleRawClaim, handleRawClaimPreview,
+} from './api/ownership.js';
 import { handleCancelRun } from './api/run-cancel.js';
 import { handleRunnerRuns } from './api/runner-runs.js';
 import { handleFinishedRuns, handleRunHours } from './api/runs-page.js';
-import { dashboardPolicies, memberRevocationAction, sporeWriteAction, httpPolicy, invitationAction } from './auth/http-authorization.js';
+import { dashboardPolicies, sporeWriteAction, httpPolicy } from './auth/http-authorization.js';
 import type { SessionOperation } from './auth/operation-handler.js';
 import type { AuthorizationDeclaration } from './auth/authorization.js';
-import { handleRawClaimPreview, handleRawClaim, handleMemberRawClaimPreview, handleMemberRawClaim, handleOwnershipPreview, handleOwnership, handleMemberOwnershipPreview, handleMemberOwnership } from './api/raw-claims.js';
 import type { RawAction, RawResource } from './core/raw-resources.js';
 import { handleProcessedBody } from './api/processed.js';
 import { handleReleaseProvenance, handleRequestReleaseCheck, handleSaveReleaseProvenance } from './api/release-provenance.js';
@@ -173,9 +176,9 @@ const ROUTE_DECLARATIONS = [
   { authorization: dashboardPolicies.telemetryKey, method: 'POST', path: '/api/telemetry/keys/{keyId}/rotate', pattern: /^\/api\/telemetry\/keys\/(?<keyId>[A-Za-z0-9_-]{1,64})\/rotate$/, auth: 'session', authority: 'admin', handler: rotateTelemetryKeyOperation },
   { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']), method: 'POST', path: '/auth/device/start', auth: 'enroll', handler: handleDeviceStart },
   { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['enrollment']), method: 'POST', path: '/auth/device/poll', auth: 'enroll', handler: handleDevicePoll },
-  { authorization: httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment'), method: 'POST', path: '/api/device/preview', auth: 'session', authority: 'member', handler: handleDevicePreview },
-  { authorization: httpPolicy({ kind: 'self' }, 'enrollment', 'enroll.self', 'self-enrollment'), method: 'POST', path: '/api/device/approve', auth: 'session', authority: 'member', handler: handleDeviceApprove },
-  { authorization: httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment'), method: 'POST', path: '/api/device/deny', auth: 'session', authority: 'member', handler: handleDeviceDeny },
+  { authorization: handleDevicePreview.declaration, method: 'POST', path: '/api/device/preview', auth: 'session', authority: 'member', handler: handleDevicePreview },
+  { authorization: handleDeviceApprove.declaration, method: 'POST', path: '/api/device/approve', auth: 'session', authority: 'member', handler: handleDeviceApprove },
+  { authorization: handleDeviceDeny.declaration, method: 'POST', path: '/api/device/deny', auth: 'session', authority: 'member', handler: handleDeviceDeny },
   { authorization: httpPolicy({ kind: 'server' }, 'runner', 'admin', 'deployment'), method: 'POST', path: '/api/device/approve-runner', auth: 'session', authority: 'admin', handler: handleRunnerDeviceApprove },
   { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['runner-registration']), method: 'POST', path: '/auth/runner/start', auth: 'enroll', subject: 'runner-registration', handler: handleRunnerDeviceStart },
   { authorization: httpPolicy({ kind: 'none' }, 'protocol', 'protocol', 'protocol', ['runner-registration']), method: 'POST', path: '/auth/runner/poll', auth: 'enroll', subject: 'runner-registration', handler: handleRunnerDevicePoll },
@@ -264,19 +267,19 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleMemberSettings.declaration, method: 'POST', path: '/members/settings', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberSettings },
   // Deployment health as a member's `myco stats` reads it: Deployment-wide facts, the credential's own stored bytes and the transcript retention window, so no Project is read or created.
   { authorization: handleMemberStatus.declaration, method: 'POST', path: '/members/status', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberStatus },
-  { authorization: httpPolicy({ kind: 'server' }, 'raw', 'owner', 'deployment', ['member']), method: 'GET', path: '/members/raw-claims', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberRawClaimPreview },
-  { authorization: httpPolicy({ kind: 'server' }, 'raw', 'owner', 'deployment', ['member']), method: 'POST', path: '/members/raw-claims', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberRawClaim },
-  { authorization: httpPolicy({ kind: 'server' }, 'member', 'read', 'deployment', ['member']), method: 'GET', path: '/members/ownership', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberOwnershipPreview },
-  { authorization: dashboardPolicies.settings, method: 'POST', path: '/members/ownership', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleMemberOwnership },
-  { authorization: httpPolicy({ kind: 'server' }, 'member', 'owner', 'deployment'), method: 'POST', path: '/members/ownership/transfer', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleMemberOwnershipTransfer },
-  { authorization: httpPolicy({ kind: 'server' }, 'member', 'read', 'deployment'), method: 'GET', path: '/members/roles', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleCredentialRoles },
-  { authorization: httpPolicy({ kind: 'server' }, 'member', 'owner', 'deployment'), method: 'POST', path: '/members/roles', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleCredentialMemberRole },
-  { authorization: httpPolicy({ kind: 'server' }, 'member', 'owner', 'deployment'), method: 'POST', path: '/api/ownership/transfer', auth: 'session', authority: 'admin', handler: handleOwnershipTransfer },
-  { authorization: dashboardPolicies.roles, method: 'POST', path: '/api/members/{memberId}/role', pattern: new RegExp(`^/api/members/(?<memberId>${MEMBER_ID_SEGMENT})/role$`), auth: 'session', authority: 'admin', handler: handleMemberRole },
-  { authorization: httpPolicy({ kind: 'server' }, 'raw', 'owner', 'deployment', ['member']), method: 'GET', path: '/api/raw-claims', auth: 'session', authority: 'admin', handler: handleRawClaimPreview },
-  { authorization: httpPolicy({ kind: 'server' }, 'raw', 'owner', 'deployment', ['member']), method: 'POST', path: '/api/raw-claims', auth: 'session', authority: 'admin', handler: handleRawClaim },
-  { authorization: httpPolicy({ kind: 'server' }, 'member', 'read', 'deployment', ['member']), method: 'GET', path: '/api/ownership', auth: 'session', authority: 'member', handler: handleOwnershipPreview },
-  { authorization: dashboardPolicies.settings, method: 'POST', path: '/api/ownership', auth: 'session', authority: 'admin', handler: handleOwnership },
+  { authorization: handleMemberRawClaimPreview.declaration, method: 'GET', path: '/members/raw-claims', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberRawClaimPreview },
+  { authorization: handleMemberRawClaim.declaration, method: 'POST', path: '/members/raw-claims', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberRawClaim },
+  { authorization: handleMemberOwnershipPreview.declaration, method: 'GET', path: '/members/ownership', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleMemberOwnershipPreview },
+  { authorization: handleMemberOwnership.declaration, method: 'POST', path: '/members/ownership', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleMemberOwnership },
+  { authorization: handleMemberOwnershipTransfer.declaration, method: 'POST', path: '/members/ownership/transfer', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleMemberOwnershipTransfer },
+  { authorization: handleCredentialRoles.declaration, method: 'GET', path: '/members/roles', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', credential: handleCredentialRoles },
+  { authorization: handleCredentialMemberRole.declaration, method: 'POST', path: '/members/roles', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleCredentialMemberRole },
+  { authorization: handleOwnershipTransfer.declaration, method: 'POST', path: '/api/ownership/transfer', auth: 'session', authority: 'admin', handler: handleOwnershipTransfer },
+  { authorization: handleMemberRole.declaration, method: 'POST', path: '/api/members/{memberId}/role', pattern: new RegExp(`^/api/members/(?<memberId>${MEMBER_ID_SEGMENT})/role$`), auth: 'session', authority: 'admin', handler: handleMemberRole },
+  { authorization: handleRawClaimPreview.declaration, method: 'GET', path: '/api/raw-claims', auth: 'session', authority: 'admin', handler: handleRawClaimPreview },
+  { authorization: handleRawClaim.declaration, method: 'POST', path: '/api/raw-claims', auth: 'session', authority: 'admin', handler: handleRawClaim },
+  { authorization: handleOwnershipPreview.declaration, method: 'GET', path: '/api/ownership', auth: 'session', authority: 'member', handler: handleOwnershipPreview },
+  { authorization: handleOwnership.declaration, method: 'POST', path: '/api/ownership', auth: 'session', authority: 'admin', handler: handleOwnership },
   { authorization: httpPolicy({ kind: 'self' }, 'protocol', 'protocol', 'protocol', ['account', 'member']), method: 'GET', path: '/auth/me', auth: 'session', authority: 'account', unconfiguredSignIn: 'json', handler: handleMe },
   { authorization: httpPolicy({ kind: 'self' }, 'protocol', 'protocol', 'protocol', ['account', 'member']), method: 'POST', path: '/auth/link', auth: 'session', authority: 'account', handler: handleLink },
   { authorization: handleStatus.declaration, method: 'GET', path: '/api/status', auth: 'session', authority: 'member', handler: handleStatus },
@@ -308,12 +311,12 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleSessionTurnToolCalls.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}/tool-calls', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions/(?<sessionId>[^/]{1,384})/turns/(?<promptId>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/tool-calls$`), auth: 'session', authority: 'member', handler: handleSessionTurnToolCalls },
   { authorization: handleProcessedBody.declaration, method: 'GET', path: '/api/projects/{projectId}/processed/{kind}/{id}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/processed/(?<kind>prompt|response|plan|tool-input|tool-output|attachment)/(?<id>[^/]{1,384})$`), auth: 'session', authority: 'member', handler: handleProcessedBody },
   { authorization: handleBlobRead.declaration, method: 'GET', path: '/api/projects/{projectId}/blobs/{key}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/blobs/(?<key>[0-9a-f]{64})$`), auth: 'session', authority: 'member', raw: { resource: 'blob', action: 'read' }, handler: handleBlobRead },
-  { authorization: httpPolicy({ kind: 'server' }, 'directory', 'read', 'deployment', ['member']), method: 'GET', path: '/api/members', auth: 'session', authority: 'member', handler: handleMembers },
-  { authorization: httpPolicy({ kind: 'server' }, 'member', memberRevocationAction, 'member', ['member']), method: 'POST', path: '/api/members/{memberId}/revoke', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeMember },
-  { authorization: dashboardPolicies.people, method: 'POST', path: '/api/members/{memberId}/link-github', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/link-github$`), auth: 'session', authority: 'admin', handler: handleIssueMemberLink },
-  { authorization: httpPolicy({ kind: 'server' }, 'enrollment', 'admin', 'deployment', ['member']), method: 'GET', path: '/api/enrollment', auth: 'session', authority: 'admin', handler: handleInvitations },
-  { authorization: httpPolicy({ kind: 'body', operation: 'enrollment' }, 'enrollment', invitationAction, 'enrollment'), method: 'POST', path: '/api/enrollment', auth: 'session', authority: 'admin', handler: handleMintInvitation },
-  { authorization: httpPolicy({ kind: 'server' }, 'enrollment', 'admin', 'deployment', ['member']), method: 'POST', path: '/api/enrollment/{id}/revoke', pattern: /^\/api\/enrollment\/(?<id>[A-Za-z0-9._-]{1,64})\/revoke$/, auth: 'session', authority: 'admin', handler: handleRevokeInvitation },
+  { authorization: handleMembers.declaration, method: 'GET', path: '/api/members', auth: 'session', authority: 'member', handler: handleMembers },
+  { authorization: handleRevokeMember.declaration, method: 'POST', path: '/api/members/{memberId}/revoke', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeMember },
+  { authorization: handleIssueMemberLink.declaration, method: 'POST', path: '/api/members/{memberId}/link-github', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/link-github$`), auth: 'session', authority: 'admin', handler: handleIssueMemberLink },
+  { authorization: handleInvitations.declaration, method: 'GET', path: '/api/enrollment', auth: 'session', authority: 'admin', handler: handleInvitations },
+  { authorization: handleMintInvitation.declaration, method: 'POST', path: '/api/enrollment', auth: 'session', authority: 'admin', handler: handleMintInvitation },
+  { authorization: handleRevokeInvitation.declaration, method: 'POST', path: '/api/enrollment/{id}/revoke', pattern: /^\/api\/enrollment\/(?<id>[A-Za-z0-9._-]{1,64})\/revoke$/, auth: 'session', authority: 'admin', handler: handleRevokeInvitation },
   { authorization: handleCredentials.declaration, method: 'GET', path: '/api/credentials', auth: 'session', authority: 'member', handler: handleCredentials },
   { authorization: handleRevokeCredential.declaration, method: 'POST', path: '/api/credentials/{id}/revoke', pattern: /^\/api\/credentials\/(?<id>[A-Za-z0-9._-]{1,64})\/revoke$/, auth: 'session', authority: 'member', handler: handleRevokeCredential },
   { authorization: handleCredentialActivity.declaration, method: 'GET', path: '/api/credentials/{id}/activity', pattern: /^\/api\/credentials\/(?<id>[A-Za-z0-9._-]{1,64})\/activity$/, auth: 'session', authority: 'member', handler: handleCredentialActivity },

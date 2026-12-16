@@ -286,8 +286,11 @@ function resolveAuthorizedScope(declaration: AuthorizationDeclaration, principal
     action, scope, cacheIdentity, settled });
 }
 
+/** The member a request names, as the decision read them. */
+export type AdmittedTarget = Readonly<{ id: string; revoked: boolean; linked: boolean }>;
+
 type MemberBinding = (clock: () => number, onRefused: (error: DecisionRefusal) => void) => RelationalStore;
-const admissions = new WeakMap<Authorized, { declaration: AuthorizationDeclaration; bind?: MemberBinding; machineId?: string | null }>();
+const admissions = new WeakMap<Authorized, { declaration: AuthorizationDeclaration; bind?: MemberBinding; machineId?: string | null; target?: AdmittedTarget | null }>();
 
 export function admittedFor(decision: Authorized, declaration: AuthorizationDeclaration): boolean {
   return !!declaration && admissions.get(decision)?.declaration === declaration;
@@ -333,6 +336,15 @@ export function ownAdmission(decision: Authorized) {
   return { memberId: subject.memberId, target: resource.id, tokenId: subject.tokenId, machineId: held.machineId };
 }
 
+/** A member acting on people: whom the decision read as their target, and the one Project it admitted, if it named one. */
+export function administrationAdmission(decision: Authorized) {
+  const { scope, subject } = decision;
+  const held = admissions.get(decision);
+  if ((scope.kind !== 'server' && scope.kind !== 'self' && scope.kind !== 'one') || !held?.bind
+    || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http') throw new Error('Expected an administration admission');
+  return { memberId: subject.memberId, tokenId: subject.tokenId, target: held.target ?? null, projectId: scope.kind === 'one' ? projectKey(scope).projectId : null };
+}
+
 /** Only the serving store that answered this operation can carry its writes. */
 export function authorizedMemberStore(decision: Authorized, clock: () => number, onRefused: (error: DecisionRefusal) => void = () => {}): RelationalStore {
   const bind = admissions.get(decision)?.bind;
@@ -363,7 +375,9 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     });
     bind = (clock, onRefused) => decisionWriteStore(db, evidence, onRefused, clock);
   }
-  admissions.set(decision, { declaration, bind, machineId: snapshot.liveCredential?.machine_id });
+  const { targetMember: target } = snapshot;
+  admissions.set(decision, { declaration, bind, machineId: snapshot.liveCredential?.machine_id,
+    target: target && Object.freeze({ id: target.id, revoked: target.revoked_at !== null, linked: target.github_id !== null }) });
   return decision;
 }
 

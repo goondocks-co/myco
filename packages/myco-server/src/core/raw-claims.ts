@@ -1,5 +1,6 @@
 import type { RawClaimPreview, RawClaimOutcome } from '@goondocks/myco-shared/raw-claims';
 import type { RelationalStore } from './adapters.js';
+import { memberWriteOutcome } from '../auth/member-write-refusal.js';
 
 import { isDeploymentOwner, OwnershipRefusal as RawClaimRefusal } from '../db/identity/ownership.js';
 import { rawClaimProjectNames, rawClaimState, rawProvenanceRevision, recordRawClaim, reserveRawRestoreRevisions, unclaimedRawCounts } from '../db/raw/claims.js';
@@ -25,7 +26,8 @@ export async function claimUnknownRaw(db: RelationalStore, actor: string, revisi
   if (preview.projects.length === 0) return { claimId: null, preview };
   if (revision !== preview.revision) throw new RawClaimRefusal('revision_conflict');
   const id = crypto.randomUUID();
-  if (!await recordRawClaim(db, { id, owner: actor, now, preview: JSON.stringify(preview), revision })) throw new RawClaimRefusal('revision_conflict');
+  const recorded = await memberWriteOutcome(() => recordRawClaim(db, { id, owner: actor, now, preview: JSON.stringify(preview), revision }));
+  if (!recorded.admitted || !recorded.value) throw new RawClaimRefusal('revision_conflict');
   return { claimId: id, preview: await rawClaimPreview(db, actor) };
 }
 

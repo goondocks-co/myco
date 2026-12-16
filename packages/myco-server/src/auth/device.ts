@@ -1,5 +1,4 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { isAdmin } from './roles.js';
 import { parseRunnerCredentialChoices, type RunnerCredentialChoices } from '@goondocks/myco-shared/runner-fleet';
 import { tryNameMemberFromLogin } from './members-admin.js';
 import { AUTH_SETUP_CODES, type DeviceRefusal } from '@goondocks/myco-shared/member-protocol';
@@ -17,9 +16,9 @@ import {
   candidateDigestKnown, machineClaimant, memberPollRow, pacePollRow, requestByUserHash, runnerPollRow, runnersNamed, startDeviceRequest as storeDeviceRequest,
   type DeviceRequestRow,
 } from '../db/identity/device-requests.js';
-import { memberRoleRow } from '../db/identity/member-standing.js';
 import { joinMember } from './join.js';
-import { asMemberRole } from './roles.js';
+import { memberWriteOutcome } from './member-write-refusal.js';
+import type { Administrator } from './administration.js';
 import { deploymentIdentity } from './authorization.js';
 import { registerRunner, runnerOfRegistration, RUNNER_NAME_PATTERN, RUNNER_TOKEN_PATTERN } from './runners.js';
 
@@ -44,7 +43,7 @@ export function expireCarriedDeviceRequest(row: Record<string, unknown>, now: nu
   return row.decision === null && typeof row.expires_at === 'number' && row.expires_at > now ? { ...row, expires_at: now } : row;
 }
 
-const deviceError = (error: DeviceRefusal, status = 400, interval?: number): Response =>
+export const deviceError = (error: DeviceRefusal, status = 400, interval?: number): Response =>
   Response.json({ error, ...(interval === undefined ? {} : { interval }) }, { status });
 
 function newUserCode(): string {
@@ -163,51 +162,67 @@ async function pacePoll(env: ServerEnv, row: DeviceRow, hash: string, now: numbe
   return null;
 }
 
-export async function requestByUserCode(env: ServerEnv, request: Request): Promise<DeviceRow | Response> {
-  const body = await readJsonObject(request);
+/** The normalised code a body names, or why it names none. It is digested before anything is looked up. */
+export function deviceUserCode(body: Record<string, unknown> | null): string | Response {
   if (body === null || Object.keys(body).some(k => k !== 'user_code') || typeof body.user_code !== 'string') return badRequest('user_code required');
   const code = body.user_code.trim().toUpperCase().replace('-', '');
-  if (code.length !== USER_CODE_LENGTH || [...code].some(c => !USER_ALPHABET.includes(c))) return deviceError('invalid_user_code', 404);
-  const row = await requestByUserHash(env.db, await sha256Hex(code));
-  return row ?? deviceError('invalid_user_code', 404);
+  return code.length !== USER_CODE_LENGTH || [...code].some(c => !USER_ALPHABET.includes(c)) ? deviceError('invalid_user_code', 404) : code;
 }
+const requestOf = async (db: RelationalStore, code: string): Promise<DeviceRow | null> => requestByUserHash(db, await sha256Hex(code));
+
+export async function requestByUserCode(env: ServerEnv, request: Request): Promise<DeviceRow | Response> {
+  const code = deviceUserCode(await readJsonObject(request));
+  return code instanceof Response ? code : await requestOf(env.db, code) ?? deviceError('invalid_user_code', 404);
+}
+
+type DeviceAsk = { userCode: string };
+/** Why a request cannot be shown or decided, in the code its page knows. */
+type DeviceRefused = { refused: DeviceRefusal; status?: number };
+const UNKNOWN_CODE: DeviceRefused = { refused: 'invalid_user_code', status: 404 };
 
 /** The dashboard sees requesting metadata and the request's subject — a membership or a runner and its name — never a device secret or digest. */
-export async function handleDevicePreview(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const row = await requestByUserCode(env, ctx.request);
-  if (row instanceof Response) return row;
-  if (row.expires_at <= ctx.now) return deviceError('expired_token');
-  if (row.decision !== null) return deviceError('request_finished', 409);
-  const shared = { machineName: row.machine_name, os: row.os, ip: row.source_ip, approverIp: ctx.source,
-    ageSeconds: Math.max(0, Math.floor((ctx.now - row.created_at) / 1000)), expiresAt: row.expires_at };
-  if (row.subject === 'runner') return Response.json({ ...shared, subject: 'runner', runnerName: row.runner_name, replacingRunnerId: row.replacing_runner_id, ...(isAdmin(ctx.member.role) ? { credentialChoices: parseRunnerCredentialChoices(row.runner_credential_choices) } : {}), scope: 'runner' });
-  const claimant = await machineClaimant(env.db, row.machine_id);
-  return Response.json({ ...shared, subject: 'member', alreadyYours: claimant === ctx.member.id, scope: 'membership' });
+export async function previewDevice({ env, memberId, role, now, visitor }: Administrator, { userCode }: DeviceAsk) {
+  const row = await requestOf(env.db, userCode);
+  if (row === null) return UNKNOWN_CODE;
+  if (row.expires_at <= now) return { refused: 'expired_token' } satisfies DeviceRefused;
+  if (row.decision !== null) return { refused: 'request_finished', status: 409 } satisfies DeviceRefused;
+  const shared = { machineName: row.machine_name, os: row.os, ip: row.source_ip, approverIp: visitor().source,
+    ageSeconds: Math.max(0, Math.floor((now - row.created_at) / 1000)), expiresAt: row.expires_at };
+  if (row.subject === 'runner') return { ...shared, subject: 'runner', runnerName: row.runner_name, replacingRunnerId: row.replacing_runner_id, ...(role === 'admin' ? { credentialChoices: parseRunnerCredentialChoices(row.runner_credential_choices) } : {}), scope: 'runner' };
+  return { ...shared, subject: 'member', alreadyYours: await machineClaimant(env.db, row.machine_id) === memberId, scope: 'membership' };
 }
 
-/** A decision and its immutable audit receipt commit together; a pending request admits exactly one decision. */
-async function decideDevice(env: ServerEnv, ctx: OwnerContext, row: DeviceRow, decision: 'approved' | 'denied', enrollment?: Bound<{ id: string }>): Promise<boolean> {
-  const writes = deviceDecisionWrites({ id: row.id, now: ctx.now, decision, actor: ctx.member.id, sourceHash: await sha256Hex(row.source_ip) });
+/**
+ * A decision and its immutable audit receipt commit together; a pending request admits exactly one decision. One lost
+ * to another decision, or to the member's own standing changing first, records nothing and answers false.
+ */
+async function decideDevice({ env, memberId, now }: Administrator, row: DeviceRow, decision: 'approved' | 'denied', enrollment?: Bound<{ id: string }>): Promise<boolean> {
+  const writes = deviceDecisionWrites({ id: row.id, now, decision, actor: memberId, sourceHash: await sha256Hex(row.source_ip) });
   try {
-    if (enrollment === undefined) await commitNamed(env.db, writes);
-    else await commitNamed(env.db, { admitted: writes.admitted, enrollment, minted: writes.minted!, decided: writes.decided, audit: writes.audit });
-    return true;
+    return (await memberWriteOutcome<unknown>(() => enrollment === undefined ? commitNamed(env.db, writes)
+      : commitNamed(env.db, { admitted: writes.admitted, enrollment, minted: writes.minted!, decided: writes.decided, audit: writes.audit }))).admitted;
   } catch (error) {
     if (refused(error, DEVICE_DECISION_REFUSED)) return false;
     throw error;
   }
 }
 
-/** Approval records the approving member and enrolls only that same member at their live authority. */
-export async function handleDeviceApprove(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const row = await requestByUserCode(env, ctx.request);
-  if (row instanceof Response) return row;
-  await tryNameMemberFromLogin(env.db, ctx.member.id, ctx.session.sub, ctx.session.login, env.platform.classifyError);
-  const role = asMemberRole(await memberRoleRow(env.db, ctx.member.id) ?? undefined);
-  if (role === null) return deviceError('access_denied', 403);
-  const mint = enrollmentMintWrite(ctx.now, row.expires_at - ctx.now, { kind: 'member', memberId: ctx.member.id }, row.device_hash, row.id, { role, memberId: ctx.member.id });
-  if (!await decideDevice(env, ctx, row, 'approved', mint.write)) return deviceError('approval_refused', 409);
-  return Response.json({ approved: true });
+/** Approval records the approving member and enrolls only that same member, at the role the decision read. */
+export async function approveDevice(actor: Administrator, { userCode }: DeviceAsk) {
+  const { env, memberId, role, now, visitor } = actor;
+  const row = await requestOf(env.db, userCode);
+  if (row === null) return UNKNOWN_CODE;
+  const { sub, login } = visitor();
+  await tryNameMemberFromLogin(env.db, memberId, sub, login, env.platform.classifyError);
+  const mint = enrollmentMintWrite(now, row.expires_at - now, { kind: 'member', memberId }, row.device_hash, row.id, { role, memberId });
+  return await decideDevice(actor, row, 'approved', mint.write) ? { approved: true } : { refused: 'approval_refused', status: 409 } satisfies DeviceRefused;
+}
+
+/** A decision is single-use and attributed; an expired request receives no decision. */
+export async function denyDevice(actor: Administrator, { userCode }: DeviceAsk) {
+  const row = await requestOf(actor.env.db, userCode);
+  if (row === null) return UNKNOWN_CODE;
+  return await decideDevice(actor, row, 'denied') ? { denied: true } : { refused: 'request_finished', status: 409 } satisfies DeviceRefused;
 }
 
 /**
@@ -222,10 +237,3 @@ export const handleRunnerDeviceApprove = withRunnerSignInRefusal(async (env: Ser
   if (registered === null) return deviceError('approval_refused', 409);
   return Response.json({ approved: true, runnerId: registered.runnerId });
 });
-
-/** A decision is single-use and attributed; an expired request receives no decision. */
-export async function handleDeviceDeny(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const row = await requestByUserCode(env, ctx.request);
-  if (row instanceof Response) return row;
-  return await decideDevice(env, ctx, row, 'denied') ? Response.json({ denied: true }) : deviceError('request_finished', 409);
-}

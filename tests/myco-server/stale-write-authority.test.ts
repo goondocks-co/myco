@@ -137,6 +137,36 @@ describe('a member route whose authority ended after its authorization', () => {
     }
   });
 
+  it('reads a member neither the setting nor the event of whoever claimed their machine after the authorization', async () => {
+    const r = rig();
+    try {
+      const q = r.fixture.sqlite;
+      q.run("UPDATE members SET github_id='770002',role='member' WHERE id=?", [MEMBER]);
+      const mine = await memberToken(r);
+      const read = async (leaf: string) => {
+        q.run('INSERT OR REPLACE INTO machine_claims(machine_id,member_id,claimed_at) VALUES(?,?,1)', [MEMBER_MACHINE, MEMBER]);
+        r.state.saw = r.state.fired = false;
+        const response = await worker.fetch(new Request(`https://s/api/machines/${MEMBER_MACHINE}/${leaf}`, { headers: { cookie: await ownerCookie(r.fixture.db, NOW, '770002'), 'cf-connecting-ip': '1.2.3.4' } }), { ...r.fixture.env, ...OWNER_ENV });
+        return { status: response.status, body: await response.text() };
+      };
+      const written = (id: string, tokenId: string) => q.run(`INSERT INTO events(project_id,session_id,event_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
+        VALUES('proj_1','s',?,?,'prompt','cli','{}','h',?,?)`, [id, tokenId, NOW, NOW]);
+      q.run("INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s',?,0,0)", [mine.tokenId]);
+      written('my_event', mine.tokenId);
+      expect([await read('settings'), await read('activity')]).toEqual([{ status: 200, body: expect.stringContaining('capture.plan_dirs') }, { status: 200, body: expect.stringContaining('my_event') }]);
+      const theirs = await issueMemberToken(r.fixture.db, { memberId: 'mem_machine_1', machineId: MEMBER_MACHINE }, NOW);
+      let moved = 0;
+      r.state.change = f => {
+        f.sqlite.run("UPDATE machine_claims SET member_id='mem_machine_1' WHERE machine_id=?", [MEMBER_MACHINE]);
+        f.sqlite.run("INSERT OR REPLACE INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES(?,'capture.plan_dirs','[\"their/plans\"]',1,'mem_machine_1')", [MEMBER_MACHINE]);
+        written(`their_event_${++moved}`, theirs.tokenId);
+      };
+      const settings = await read('settings');
+      expect([settings.status, settings.body.includes('their/plans'), r.state.fired]).toEqual([403, false, true]);
+      expect([await read('activity'), r.state.fired]).toEqual([{ status: 200, body: '{"rows":[],"cursor":null}' }, true]);
+    } finally { r.fixture.sqlite.close(); }
+  });
+
   it('refuses to set a machine that another member claimed after the authorization', async () => {
     const r = rig();
     try {

@@ -458,21 +458,18 @@ export function createServer(deps: ServerDeps) {
         if (matched.route.authority === 'account') return await matched.route.handler(env, { ...context, subject, member: admittedMember });
         if (!admittedMember) return forbiddenToMember();
         if (!automaticRequest(bounded)) await stampRequest(env.db, now);
-        // A device decision asserts live authority in its own SQL and answers a lost race as 409.
-        const wrapWrites = matched.route.authority === 'admin' ? authorization.action !== 'owner'
-          : !matched.route.path.startsWith('/api/device/');
         let writeRefused: DecisionRefusal | undefined;
         const refused = (error: DecisionRefusal) => { writeRefused = error; };
         try {
           let response: Response;
           if (typeof matched.route.handler === 'function') {
-            const guarded = wrapWrites ? { ...env, db: authorizedMemberStore(authorization, deps.now, refused) } : env;
+            const guarded = { ...env, db: authorizedMemberStore(authorization, deps.now, refused) };
             response = await matched.route.handler(guarded, { ...context, subject, member: admittedMember });
           } else {
             const operation = matched.route.handler;
             if (!isOperationHandler(operation, matched.route.authorization)) return forbiddenToMember();
             response = await operation.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body, form: decoded.form,
-              ifMatch: bounded.headers.get('if-match') ?? undefined }, deps.now, refused);
+              ifMatch: bounded.headers.get('if-match') ?? undefined, visitor: { source, sub: session.sub, login: session.login } }, deps.now, refused);
           }
           if (writeRefused && (response.status < 400 || writeRefused instanceof ProjectWriteRefused)) throw writeRefused;
           return response;
