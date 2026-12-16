@@ -97,7 +97,7 @@ describe('a tool write whose authority ended after its authorization', () => {
 
   for (const [name, change] of [
     ['revoked', (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE external_grants SET revoked_at = ? WHERE id = ?', [NOW, id]); }],
-    ['expired', (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE external_grants SET expires_at = ? WHERE id = ?', [NOW - 1, id]); }],
+    ["expired by the store's clock, though not by the server's", (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE external_grants SET expires_at = ? WHERE id = ?', [NOW + 1, id]); }],
     ['moved to another Project', (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run("UPDATE external_grants SET project_id = 'proj_2' WHERE id = ?", [id]); }],
   ] as const) {
     it(`refuses a grant's write when it is ${name}, and saves nothing`, async () => {
