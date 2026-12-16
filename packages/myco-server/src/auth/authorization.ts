@@ -296,12 +296,16 @@ export function admittedFor(decision: Authorized, declaration: AuthorizationDecl
   return !!declaration && admissions.get(decision)?.declaration === declaration;
 }
 
-function dashboardViewer(decision: Authorized): string {
+/** What a decision holds of the member it admitted, where `admits` finds it issued for the operation asking. */
+function admittedMember(decision: Authorized, admits: boolean, expected: string) {
   const { subject } = decision;
-  if (!admissions.get(decision)?.bind || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http' || subject.tokenId)
-    throw new Error('Expected a dashboard admission');
-  return subject.memberId;
+  const held = admissions.get(decision);
+  if (!admits || !held?.bind || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http') throw new Error(`Expected ${expected}`);
+  return { memberId: subject.memberId, tokenId: subject.tokenId, machineId: held.machineId, target: held.target ?? null };
 }
+
+const dashboardViewer = (decision: Authorized): string =>
+  admittedMember(decision, !decision.subject.tokenId, 'a dashboard admission').memberId;
 
 /** Only a dashboard decision issued for one Project may supply a viewer to its child readers. */
 export function dashboardProject(decision: Authorized) {
@@ -322,27 +326,50 @@ export function summaryViewer(decision: Authorized) {
   const { scope, subject } = decision;
   const summary = scope.kind === 'set' ? SelectedProjects.destinations(scope) === undefined
     : scope.kind === 'own' || scope.kind === 'self' || scope.kind === 'server';
-  if (!summary || !admissions.get(decision)?.bind || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http')
-    throw new Error('Expected a summary admission');
-  return { projects: new SelectedProjects(issuer, relationFor(subject)), memberId: subject.memberId, tokenId: subject.tokenId };
+  const { memberId, tokenId } = admittedMember(decision, summary, 'a summary admission');
+  return { projects: new SelectedProjects(issuer, relationFor(subject)), memberId, tokenId };
 }
 
 /** A member's own resources: the one credential or machine the decision resolved, and the credential presented with its machine. */
 export function ownAdmission(decision: Authorized) {
-  const { scope, subject, resource } = decision;
-  const held = admissions.get(decision);
-  if ((scope.kind !== 'own' && scope.kind !== 'self') || !held?.bind || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http')
-    throw new Error('Expected an admission to the member\'s own resources');
-  return { memberId: subject.memberId, target: resource.id, tokenId: subject.tokenId, machineId: held.machineId };
+  const { scope, resource } = decision;
+  const { memberId, tokenId, machineId } = admittedMember(decision, scope.kind === 'own' || scope.kind === 'self', 'an admission to the member\'s own resources');
+  return { memberId, target: resource.id, tokenId, machineId };
 }
 
 /** A member acting on people: whom the decision read as their target, and the one Project it admitted, if it named one. */
 export function administrationAdmission(decision: Authorized) {
+  const { scope } = decision;
+  const { memberId, tokenId, target } = admittedMember(decision, scope.kind === 'server' || scope.kind === 'self' || scope.kind === 'one', 'an administration admission');
+  return { memberId, tokenId, target, projectId: scope.kind === 'one' ? projectKey(scope).projectId : null };
+}
+
+/** An administrator creating a Project from the dashboard, and the id their request asked for, if it named one. */
+export function requestedCreation(decision: Authorized) {
+  const { scope } = decision;
+  const requested = scope.kind === 'place' && scope.intent === 'dashboardCreate' ? scope : undefined;
+  const { memberId } = admittedMember(decision, requested !== undefined && !decision.subject.tokenId, 'a dashboard creation');
+  return { memberId, requestedId: requested?.requestedNewId };
+}
+
+/** A member whose machine asks for a new Project to connect a folder to. */
+export function joinCreation(decision: Authorized) {
   const { scope, subject } = decision;
-  const held = admissions.get(decision);
-  if ((scope.kind !== 'server' && scope.kind !== 'self' && scope.kind !== 'one') || !held?.bind
-    || subject.kind !== 'member' || !subject.memberId || subject.transport !== 'http') throw new Error('Expected an administration admission');
-  return { memberId: subject.memberId, tokenId: subject.tokenId, target: held.target ?? null, projectId: scope.kind === 'one' ? projectKey(scope).projectId : null };
+  const { memberId } = admittedMember(decision, scope.kind === 'place' && scope.intent === 'joinCreate' && !!subject.tokenId, 'a join creation');
+  return { memberId };
+}
+
+/** The Project a remote led to, or null where the request named no remote to look up. */
+export function lookupDestination(decision: Authorized): ProjectKey | null {
+  const { scope, subject } = decision;
+  admittedMember(decision, (scope.kind === 'one' || scope.kind === 'none') && !!subject.tokenId, 'a lookup admission');
+  return scope.kind === 'one' ? projectKey(scope) : null;
+}
+
+/** An administrator linking their own account while nobody has. The Project their request names stays with the decision. */
+export function bootstrapAdmission(decision: Authorized) {
+  const { memberId, tokenId } = admittedMember(decision, decision.action === 'bootstrap' && !!decision.subject.tokenId, 'a bootstrap admission');
+  return { memberId, tokenId };
 }
 
 /** Only the serving store that answered this operation can carry its writes. */

@@ -22,7 +22,7 @@ describe('a member\'s projects', () => {
     expect(listed.persisted).toBe(true);
     expect(listed.projects.map((p) => p.projectId)).toEqual(['proj_1']);
 
-    const made = await (await worker.fetch(post('/members/projects', t.token, { name: '  billing-service ' }), e.env)).json() as { persisted: boolean; projectId: string; name: string };
+    const made = await (await worker.fetch(post('/members/projects', t.token, { name: '  billing-service ', projectId: 'proj_asked_for' }), e.env)).json() as { persisted: boolean; projectId: string; name: string };
     expect(made).toMatchObject({ persisted: true, name: 'billing-service' });
     expect(made.projectId).toMatch(/^proj_[0-9a-f]{32}$/);
     expect(e.sqlite.query('SELECT name FROM projects WHERE project_id = ?').get(made.projectId)).toEqual({ name: 'billing-service' });
@@ -47,10 +47,16 @@ describe('a member\'s projects', () => {
     expect(first).toMatchObject({ persisted: true, created: true });
     expect(await resolve('ssh://git@ssh.github.com:443/acme/engine.git', 'fedcba9876543210'))
       .toEqual({ persisted: true, projectId: first.projectId, name: 'engine', created: false });
-    const lookup = await worker.fetch(post('/members/projects/by-remote', token, { remote: 'ssh.github.com/Acme/Engine' }), e.env);
-    expect(await lookup.json()).toEqual({ persisted: true, project: { projectId: first.projectId, name: 'engine' } });
+    const lookup = async (presented = token) => (await worker.fetch(post('/members/projects/by-remote', presented, { remote: 'ssh.github.com/Acme/Engine' }), e.env)).json();
+    expect(await lookup()).toEqual({ persisted: true, project: { projectId: first.projectId, name: 'engine' } });
     expect(e.sqlite.query('SELECT remote, project_id FROM project_remotes').all())
       .toEqual([{ remote: 'github.com/acme/engine', project_id: first.projectId }]);
+    // A credential bound to another Project, and an archived Project, each answer as if nothing held the remote.
+    const bound = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    e.sqlite.run(`UPDATE member_credentials SET rotates = 0, purpose = 'sandbox', bound_project_id = 'proj_2', source_enrollment_id = 'enr_1' WHERE id = ?`, [bound.tokenId]);
+    expect(await lookup(bound.token)).toEqual({ persisted: true, project: null });
+    e.sqlite.run('UPDATE projects SET archived_at = 1 WHERE project_id = ?', [first.projectId]);
+    expect(await lookup()).toEqual({ persisted: true, project: null });
   });
 
   it('refuses a name it cannot hold and a Deployment at its ceiling, creating nothing', async () => {

@@ -1,6 +1,6 @@
 import { isProjectId } from '@goondocks/myco-shared/member-protocol';
 import { membershipRefusal } from '@goondocks/myco-shared/vocabulary';
-import { commit, assertion, read, readSet, refusalCode, refusalDetail, write } from '../index.js';
+import { commit, assertion, first, read, readSet, refusalCode, refusalDetail, write } from '../index.js';
 import { settingTexts } from '../../core/settings.js';
 import { leafOffChecks } from '../../db/settings/admission.js';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -88,6 +88,13 @@ export async function mayCreateProjects(db: RelationalStore, memberId: string): 
   const [[result]] = await readSet(db, allowed.bind(memberId, memberId, ...autoCreate.params));
   return result?.allowed === 1;
 }
+
+const capturing = read<[project: string], { projectId: string; name: string }>({
+  name: 'storage.capturingProject', sql: 'SELECT project_id AS projectId,name FROM projects WHERE project_id=?1 AND archived_at IS NULL',
+});
+
+/** A Project by its key while it accepts capture, or null. */
+export const capturingProject = (db: RelationalStore, projectId: string) => first(db, capturing.bind(projectId));
 
 interface ProjectCreation {
   projectId: string;

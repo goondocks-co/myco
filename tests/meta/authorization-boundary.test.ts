@@ -26,7 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /members/link-github [handler]", "POST /members/projects [credential]", "POST /members/projects/by-remote [credential]", "POST /api/projects [handler]",
   "POST /members/projects/resolve [credential]", "POST /members/uncaptured [credential]", "POST /members/uncaptured/state [credential]", "GET /api/uncaptured [handler]",
   "POST /api/uncaptured/{machineId}/{rootKey}/connect [handler]", "POST /api/uncaptured/{machineId}/{rootKey}/dismiss [handler]", "POST /api/uncaptured/{machineId}/{rootKey}/restore [handler]",
   "POST /events [handler]",

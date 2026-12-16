@@ -90,6 +90,10 @@ export const dashboardPolicies = {
   invite: httpPolicy({ kind: 'body', operation: 'enrollment' }, 'enrollment', invitationAction, 'enrollment'),
   deviceRequest: httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment'),
   deviceApproval: httpPolicy({ kind: 'self' }, 'enrollment', 'enroll.self', 'self-enrollment'),
+  projectCreate: httpPolicy({ kind: 'place', intent: 'dashboardCreate', requestedNewId: 'projectId' }, 'settings', 'admin', 'deployment'),
+  joinCreate: httpPolicy({ kind: 'place', intent: 'joinCreate' }, 'project', 'create', 'deployment'),
+  remoteLookup: httpPolicy({ kind: 'body', operation: 'lookup' }, 'processed', 'read', 'deployment'),
+  firstLink: httpPolicy({ kind: 'self', target: 'bootstrapHeader' }, 'member', 'bootstrap', 'member'),
 } as const;
 
 export function credentialListScope(subject: AuthorizationSubject): { memberId?: string; excludedMemberId?: string } {

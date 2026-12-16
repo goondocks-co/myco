@@ -178,15 +178,38 @@ describe('a member route whose authority ended after its authorization', () => {
     } finally { r.fixture.sqlite.close(); }
   });
 
-  it('creates no Project for a credential revoked after its authorization', async () => {
+  for (const [name, path, seed, change, status, code] of [
+    ['Project for a credential that was revoked', '/members/projects', '', 'UPDATE member_credentials SET revoked_at=1', 503, 'unavailable'],
+    ['Project for a member once creation was turned off', '/members/projects', "UPDATE members SET role='member' WHERE id='mem_machine_2'",
+      "INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('capture.auto_create_projects','false',1,'mem_machine_1')", 200, 'auto_create_off'],
+    ['link key for an administrator who was demoted', '/members/link-github', 'UPDATE members SET github_id=NULL',
+      "UPDATE members SET role='member',role_revision=role_revision+1 WHERE id='mem_machine_2'", 503, 'unavailable'],
+    ['link key once another administrator had linked', '/members/link-github', 'UPDATE members SET github_id=NULL',
+      "UPDATE members SET github_id='5' WHERE id='mem_machine_3'", 200, 'link_requires_admin'],
+  ] as const) {
+    it(`creates no ${name} after the authorization`, async () => {
+      const r = rig();
+      try {
+        const { token } = await memberToken(r);
+        if (seed) r.fixture.sqlite.run(seed);
+        const held = () => r.fixture.sqlite.query('SELECT (SELECT COUNT(*) FROM projects) AS projects,(SELECT COUNT(*) FROM identity_link_authorities) AS keys').get();
+        const before = held();
+        r.state.change = f => { f.sqlite.run(change); };
+        const response = await worker.fetch(memberPost(token, path === '/members/projects' ? { name: 'Stale project' } : {}, path), r.fixture.env);
+        expect({ fired: r.state.fired, status: response.status, body: await response.json() }).toMatchObject({ fired: true, status, body: { persisted: false, code } });
+        expect(held()).toEqual(before);
+      } finally { r.fixture.sqlite.close(); }
+    });
+  }
+
+  it('leaves a Project that took the requested id after the authorization to its creator', async () => {
     const r = rig();
     try {
-      const token = await memberToken(r);
-      r.state.change = REVOKE_CREDENTIAL(token.tokenId);
-      const before = r.fixture.sqlite.query('SELECT COUNT(*) AS n FROM projects').get() as { n: number };
-      const response = await worker.fetch(memberPost(token.token, { name: 'Stale project' }, '/members/projects'), r.fixture.env);
-      expect(response.status).toBe(503);
-      expect(r.fixture.sqlite.query('SELECT COUNT(*) AS n FROM projects').get()).toEqual(before);
+      r.state.change = f => { f.sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_wanted','Theirs',1)"); };
+      const response = await worker.fetch(new Request('https://s/api/projects', { method: 'POST', body: '{"projectId":"proj_wanted","name":"Mine"}',
+        headers: { cookie: await ownerCookie(r.fixture.db, NOW), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), { ...r.fixture.env, ...OWNER_ENV });
+      expect([response.status, (await response.json() as { reason: string }).reason]).toEqual([400, 'project already exists']);
+      expect(r.fixture.sqlite.query("SELECT name FROM projects WHERE project_id='proj_wanted'").get()).toEqual({ name: 'Theirs' });
     } finally { r.fixture.sqlite.close(); }
   });
 

@@ -13,7 +13,7 @@
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { CredentialContext } from '../context.js';
 import { emptyBody } from '../auth/members.js';
-import { credentialSummary } from '../auth/operation-handler.js';
+import { credentialSummary, joinProjectOperation, remoteLookupOperation } from '../auth/operation-handler.js';
 import { MAX_PROJECTS } from '../constants.js';
 import {
   HELD_STATES,
@@ -21,8 +21,9 @@ import {
   MAX_REMOTE_CHARS,
   normalizeRemote,
 } from '@goondocks/myco-shared/member-protocol';
-import { admitProject, PROJECT_NAME_MAX } from '../db/storage/projects.js';
-import { projectForRemote, resolveRepository } from '../core/remotes.js';
+import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
+import { freshProjectId } from '../core/project-creation.js';
+import { resolveRepository } from '../core/remotes.js';
 import { connectedRoot, connectMachineRoot, disconnectMachineRoot, restoreMachineRoot } from '../core/machine-settings.js';
 import { ROOT_KEY } from '../core/settings.js';
 import { isUncapturedReason, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
@@ -31,39 +32,29 @@ import { clearUncaptured, heldUncaptured, recordUncaptured } from '../db/session
 import { listVisibleProjects, ok, parseJsonObject } from './scope.js';
 import { connectAfterBinding } from '../core/github-app-connect.js';
 
-/** A fresh project id in the `proj_<32 hex>` form every project a machine has named uses. */
-const freshProjectId = (): string => `proj_${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+/** What a member's machine is told when no Project was created for it. */
+const CREATION_REFUSED = {
+  invalid_field: `name is required, at most ${PROJECT_NAME_MAX} characters`,
+  auto_create_off: 'this server creates projects only on the dashboard; an admin connects this repository',
+  refused: `this server already holds ${MAX_PROJECTS} projects; an admin can archive one from the dashboard`,
+};
 
 /** `POST /members/projects/list`: every project that accepts capture, newest activity first, with its session count. */
 export const handleMemberProjectList = credentialSummary('projects', emptyBody, projects =>
   ok({ persisted: true, projects: projects.map((p) => ({ projectId: p.projectId, name: p.name, sessionCount: p.sessionCount, lastActivityAt: p.lastActivityAt })) }));
 
-/** Look up a canonical remote's binding among the Projects that accept this member's capture. */
-export async function handleMemberProjectByRemote(env: ServerEnv, ctx: CredentialContext): Promise<Response> {
-  const remote = parseJsonObject(ctx.body)?.remote;
-  if (typeof remote !== 'string' || remote.length === 0 || remote.length > MAX_REMOTE_CHARS) {
-    return ok({ persisted: false, code: 'invalid_field', reason: `remote must be a nonempty canonical remote of at most ${MAX_REMOTE_CHARS} characters` });
-  }
-  const projectId = await projectForRemote(env.db, remote);
-  const project = projectId === null ? undefined : (await listVisibleProjects(env.db, { id: ctx.memberId })).find(p => p.projectId === projectId);
-  return ok({ persisted: true, project: project === undefined ? null : { projectId: project.projectId, name: project.name } });
-}
+/** `POST /members/projects/by-remote` with `{ remote }`: the Project a canonical remote is bound to, or null where none that accepts this member's capture is. */
+export const handleMemberProjectByRemote = remoteLookupOperation(
+  () => ok({ persisted: false, code: 'invalid_field', reason: `remote must be a nonempty canonical remote of at most ${MAX_REMOTE_CHARS} characters` }),
+  project => ok({ persisted: true, project }));
 
 /**
  * `POST /members/projects` with `{ name }`: create a project for the member to connect a folder to, under the same
  * ceiling capture creates projects under. Answers the new project's id; a Deployment at its ceiling creates nothing and
  * says so.
  */
-export async function handleCreateMemberProject(env: ServerEnv, ctx: CredentialContext): Promise<Response> {
-  const body = parseJsonObject(ctx.body);
-  const name = typeof body?.name === 'string' ? body.name : '';
-  const projectId = freshProjectId();
-  const result = await admitProject(env.db, { projectId, name, now: ctx.now }, { kind: 'member', memberId: ctx.memberId });
-  if (!result.resolved && result.reason === 'invalid_field') return ok({ persisted: false, code: result.reason, reason: `name is required, at most ${PROJECT_NAME_MAX} characters` });
-  if (!result.resolved && result.reason === 'auto_create_off') return ok({ persisted: false, code: result.reason, reason: 'this server creates projects only on the dashboard; an admin connects this repository' });
-  if (!result.resolved) return ok({ persisted: false, code: 'refused', reason: `this server already holds ${MAX_PROJECTS} projects; an admin can archive one from the dashboard` });
-  return ok({ persisted: true, projectId, name: result.name });
-}
+export const handleCreateMemberProject = joinProjectOperation(({ name }) => ({ name: typeof name === 'string' ? name : '' }), result =>
+  ok(result.refused === undefined ? { persisted: true, ...result } : { persisted: false, code: result.refused, reason: CREATION_REFUSED[result.refused] }));
 
 /** The longest folder name a repository is reported under. */
 const LABEL_MAX = 128;
@@ -125,10 +116,7 @@ export async function handleResolveMemberProject(env: ServerEnv, ctx: Credential
     remote, name: label, allowCreate: true, projectId: freshProjectId(), now: ctx.now, maxProjects: MAX_PROJECTS,
   }, { kind: 'member', memberId: ctx.memberId });
   if (!resolved.resolved) {
-    const detail = resolved.reason === 'auto_create_off' ? 'this server creates projects only on the dashboard; an admin connects this repository'
-      : resolved.reason === 'archived' ? 'the project this repository belongs to is archived'
-      : `this server already holds ${MAX_PROJECTS} projects; an admin can archive one from the dashboard`;
-    return miss(resolved.reason, detail);
+    return miss(resolved.reason, resolved.reason === 'archived' ? 'the project this repository belongs to is archived' : CREATION_REFUSED[resolved.reason]);
   }
   // A repository with no remote keeps the project it is given, so its next resolve joins the same one.
   if (remote === null) {
