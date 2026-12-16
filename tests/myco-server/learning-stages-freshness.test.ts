@@ -20,6 +20,10 @@ import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { NOW, HOUR, DAY, capture, publish, cardAll, GOTCHAS, EMPTY_CARD, cardWorker, cardRun, plainTurns } from './helpers/learning-stages.ts';
 
+/** The worker ends the run it claimed at `now`. */
+const end = (harness: Awaited<ReturnType<typeof cardWorker>>, { id: runId, attemptId }: { id: string; attemptId: string }, now: number, status: 'completed' | 'failed', error?: string, projectId = 'project') =>
+  endLeasedRun(harness.env, { principal: harness.principal, now }, { projectId, runId, attemptId, status, ...(error === undefined ? {} : { error }) });
+
 it('admits long-idle sessions just before the learning window ends', async () => {
   await withDocumentStores(async db => {
     const harness = await cardWorker(db);
@@ -61,9 +65,7 @@ for (const mode of ['not-live', 'recovered-before-write', 'changed-after-read'])
     } else expect(await answer.json()).toMatchObject({ result: { isError: true, structuredContent: { result: { code: 'tool_call_failed' } } } });
     expect((await db.prepare("SELECT turn_key,state,changes FROM turn_cards ORDER BY turn_key").all()).results).toEqual(before);
     await run.harness.call(run.claimed.run.runToken, 'myco_run', { op: 'report', action: CARD_REPORT_ACTION, summary: 'document not live', audit: RUN_AUDIT });
-    expect(await endLeasedRun(run.env, { principal: run.principal, now: NOW + DAY + 1 }, {
-      projectId: 'project', runId: run.claimed.run.id, attemptId: run.claimed.run.attemptId, status: 'completed',
-    })).toEqual({ ended: true, status: 'failed' });
+    expect(await end(run.harness, run.claimed.run, NOW + DAY + 1, 'completed')).toEqual({ ended: true, status: 'failed' });
     expect(await db.prepare("SELECT pending_cards,card_failures,card_retry_at FROM learning_sessions WHERE session_id='long'").first())
       .toEqual({ pending_cards: keys.length, card_failures: 1, card_retry_at: NOW + DAY + 1 + HOUR });
     await db.prepare("UPDATE session_documents SET state='live' WHERE session_id='long'").run();
@@ -121,9 +123,24 @@ for (const atBatch of [false, true]) it(`refuses card writes retryably if the do
     expect((await db.prepare("SELECT state,input_hash IS NOT NULL AS hashed FROM turn_cards ORDER BY turn_key").all()).results)
       .toEqual([{ state: 'carded', hashed: 1 }, { state: 'carded', hashed: 1 }]);
     await run.harness.call(run.claimed.run.runToken, 'myco_run', { op: 'report', action: CARD_REPORT_ACTION, summary: 'carded after recovery', audit: RUN_AUDIT });
-    expect(await endLeasedRun(run.env, { principal: run.principal, now: NOW + DAY + 1 }, {
-      projectId: 'project', runId: run.claimed.run.id, attemptId: run.claimed.run.attemptId, status: 'completed',
-    })).toEqual({ ended: true, status: 'completed' });
+    expect(await end(run.harness, run.claimed.run, NOW + DAY + 1, 'completed')).toEqual({ ended: true, status: 'completed' });
+  });
+});
+
+for (const wrote of [true, false]) it(wrote ? 'completes a card run whose cards were all stored before the Project turned learning off, though the switch stopped its last record'
+  : 'fails a card run that never wrote, though every turn it was given has since changed', async () => {
+  await withDocumentStores(async db => {
+    const turns = plainTurns(2, 1150);
+    const run = await cardRun(db, turns);
+    const { revision } = await run.readAll();
+    const off = changingAtStatement(db, 'runs.attributeWrite', () => settingsWriter(db).setCapability('project', 'vault_evolution', false, 'owner', NOW));
+    run.bindings.MYCO_DB = off.store;
+    if (wrote) expect(await run.harness.call(run.claimed.run.runToken, 'myco_run_cards', { op: 'write', revision,
+      cards: turns.map(turn => ({ turns: [turn.id], signal: 'high', card: EMPTY_CARD })) })).toMatchObject({ code: 'tool_call_failed' });
+    else await db.prepare('UPDATE turn_cards SET changes=changes+1').run();
+    expect(off.landed()).toBe(wrote);
+    await run.harness.call(run.claimed.run.runToken, 'myco_run', { op: 'report', action: CARD_REPORT_ACTION, summary: 'carded', audit: RUN_AUDIT });
+    expect(await end(run.harness, run.claimed.run, NOW + DAY + 1, 'completed')).toEqual({ ended: true, status: wrote ? 'completed' : 'failed' });
   });
 });
 
@@ -158,9 +175,7 @@ it('retains learning claim deadlines when hash mismatches cover zero, rather tha
         expect(await db.prepare("SELECT eligible_at,failures,handoff FROM learning_sessions WHERE session_id=?").bind(session).first())
           .toEqual({ ...held!, handoff: 'retained handoff' });
         await harness.call(claim.run.runToken, 'myco_run', { op: 'report', action: EXTRACTION_REPORT_ACTION, summary: 'no matching cards', audit: RUN_AUDIT });
-        expect(await endLeasedRun(harness.env, { principal: harness.principal, now: at + 1 }, {
-          projectId: 'project', runId: claim.run.id, attemptId: claim.run.attemptId, status: attempt === 1 ? 'failed' : 'completed',
-        })).toEqual({ ended: true, status: attempt === 1 ? 'failed' : 'completed' });
+        expect(await end(harness, claim.run, at + 1, attempt === 1 ? 'failed' : 'completed')).toEqual({ ended: true, status: attempt === 1 ? 'failed' : 'completed' });
         for (const now of [at + 2, at + 2000, held!.eligible_at - 1]) expect(await harness.poll(now)).toMatchObject({ claimed: false });
         const hash = await db.prepare("SELECT input_hash AS hash FROM session_prompts WHERE session_id=? AND prompt_id=?").bind(session, turn).first<{ hash: string }>();
         await db.prepare("UPDATE turn_cards SET input_hash=? WHERE session_id=?").bind(hash!.hash, session).run();
@@ -186,17 +201,14 @@ for (const task of ['turn-cards', 'extract-curate'] as const) it(`does not charg
       const claim = await harness.poll(at);
       if (!claim.claimed) throw new Error(`sign-in attempt ${index} was not claimed: ${claim.reason}`);
       expect(claim.run.task).toBe(task);
-      const end = () => endLeasedRun(harness.env, { principal: harness.principal, now: at + 1 }, {
-        projectId: 'project', runId: claim.run.id, attemptId: claim.run.attemptId, status: 'failed',
-        error: 'the harness stopped: error (login_missing; exit code 1)',
-      });
-      expect(await end()).toMatchObject({ ended: true, status: 'failed' });
+      const fail = () => end(harness, claim.run, at + 1, 'failed', 'the harness stopped: error (login_missing; exit code 1)');
+      expect(await fail()).toMatchObject({ ended: true, status: 'failed' });
       expect(await db.prepare('SELECT error_code FROM agent_runs WHERE id=?').bind(claim.run.id).first())
         .toEqual({ error_code: 'agent_not_signed_in' });
       expect(await db.prepare('SELECT failures,eligible_at,card_failures,card_retry_at FROM learning_sessions WHERE session_id=?')
         .bind(session).first()).toEqual(before);
       expect((await db.prepare('SELECT turn_key,due_at FROM turn_cards WHERE session_id=?').bind(session).all()).results).toEqual(turnsBefore);
-      expect(await end()).toMatchObject({ ended: false });
+      expect(await fail()).toMatchObject({ ended: false });
     }
   });
 });
@@ -208,16 +220,11 @@ it('retains earlier card failure backoff after a runner sign-in failure', async 
     await publish(db, NOW, harness.bindings.BUCKET);
     const failed = await harness.poll(NOW);
     if (!failed.claimed) throw new Error('no initial card claim');
-    await endLeasedRun(harness.env, { principal: harness.principal, now: NOW + 1 }, {
-      projectId: 'project', runId: failed.run.id, attemptId: failed.run.attemptId, status: 'failed', error: 'model failed',
-    });
+    await end(harness, failed.run, NOW + 1, 'failed', 'model failed');
     const before = await db.prepare("SELECT card_failures,card_retry_at FROM learning_sessions WHERE session_id='prior-backoff'").first();
     const claim = await harness.poll(NOW + HOUR + 1);
     if (!claim.claimed) throw new Error('no card retry');
-    await endLeasedRun(harness.env, { principal: harness.principal, now: NOW + HOUR + 2 }, {
-      projectId: 'project', runId: claim.run.id, attemptId: claim.run.attemptId, status: 'failed',
-      error: 'the harness stopped: error (login_missing)',
-    });
+    await end(harness, claim.run, NOW + HOUR + 2, 'failed', 'the harness stopped: error (login_missing)');
     expect(await db.prepare("SELECT card_failures,card_retry_at FROM learning_sessions WHERE session_id='prior-backoff'").first()).toEqual(before);
   });
 });
@@ -229,9 +236,7 @@ it('closes old work without retrying it and admits a resumed session after new c
     await publish(db, NOW + HOUR, harness.bindings.BUCKET);
     const first = await harness.poll(NOW + HOUR);
     if (!first.claimed) throw new Error('initial card work was not claimed');
-    await endLeasedRun(harness.env, { principal: harness.principal, now: NOW + HOUR + 1 }, {
-      projectId: 'project', runId: first.run.id, attemptId: first.run.attemptId, status: 'failed', error: 'model unavailable',
-    });
+    await end(harness, first.run, NOW + HOUR + 1, 'failed', 'model unavailable');
     const at = NOW + LEARNING_WINDOW_MS - 4 * HOUR;
     await advanceLearningDeadlines(db, at, { page: LEARNING_ADVANCE_PAGE, age: true });
     const status = await readLearningStatus(db, at);
@@ -278,9 +283,7 @@ it('cards pending turns before learning an aged-out session named by a hand star
     expect(await harness.call(later.run.runToken, 'myco_run_learning', { op: 'material' }, 'other')).toMatchObject({ session_id: 'later' });
     await harness.call(later.run.runToken, 'myco_run_learning', { op: 'complete', handoff: '' }, 'other');
     await harness.call(later.run.runToken, 'myco_run', { op: 'report', action: EXTRACTION_REPORT_ACTION, summary: 'learned', audit: RUN_AUDIT }, 'other');
-    expect(await endLeasedRun(harness.env, { principal: harness.principal, now: at + 3 }, {
-      projectId: 'other', runId: later.run.id, attemptId: later.run.attemptId, status: 'completed',
-    })).toMatchObject({ ended: true, status: 'completed' });
+    expect(await end(harness, later.run, at + 3, 'completed', undefined, 'other')).toMatchObject({ ended: true, status: 'completed' });
     const card = await harness.poll(at + 4);
     if (!card.claimed) throw new Error('manual learning did not admit prerequisite cards');
     expect(card.run.task).toBe('turn-cards');
@@ -288,9 +291,7 @@ it('cards pending turns before learning an aged-out session named by a hand star
     expect(await harness.call(card.run.runToken, 'myco_run_cards', { op: 'write', revision: material.revision,
       cards: [{ turns: [uuid(1210)], signal: 'high', card: EMPTY_CARD }] })).toMatchObject({ written: 1 });
     await harness.call(card.run.runToken, 'myco_run', { op: 'report', action: CARD_REPORT_ACTION, summary: 'carded', audit: RUN_AUDIT });
-    expect(await endLeasedRun(harness.env, { principal: harness.principal, now: at + 5 }, {
-      projectId: 'project', runId: card.run.id, attemptId: card.run.attemptId, status: 'completed',
-    })).toMatchObject({ ended: true, status: 'completed' });
+    expect(await end(harness, card.run, at + 5, 'completed')).toMatchObject({ ended: true, status: 'completed' });
     const claim = await harness.poll(at + 6);
     if (!claim.claimed) throw new Error(`named hand start did not claim the aged-out session: ${claim.reason}`);
     expect(claim.run.task).toBe('extract-curate');

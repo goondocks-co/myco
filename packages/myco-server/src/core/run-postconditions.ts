@@ -2,6 +2,7 @@ import { runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabu
 import { curationAnswerPresent } from '../db/spores/curation-answer.js';
 import { curationOutcomeCounts } from '../db/spores/curation-run.js';
 import { runCardsFinished } from './turn-cards.js';
+import { runWroteCard } from '../db/learning/cards.js';
 import { assignmentOf } from '../db/run-context.js';
 import type { CardAssignment } from './learning-stages.js';
 import { emit } from '../telemetry.js';
@@ -127,10 +128,15 @@ export async function learningCompletedBy(db: RelationalStore, scope: ProjectKey
   return runRecordedWrite(db, scope, run.id, LEARNING_TOOL);
 }
 
-/** Whether THIS run completed its card assignment. */
+/**
+ * Whether THIS run completed its card assignment. Each stored card names its run, so cards prove the write where the
+ * Project stopped the run's work before the record landed. One of the two is owed: a run whose turns all changed still
+ * has to call for its write.
+ */
 export async function cardsWrittenBy(db: RelationalStore, scope: ProjectKey, run: RunRow): Promise<boolean> {
   const held = assignmentOf<CardAssignment>(run.runContext, 'cards');
-  return held !== null && await runRecordedWrite(db, scope, run.id, CARD_TOOL)
+  return held !== null
+    && (await runRecordedWrite(db, scope, run.id, CARD_TOOL) || await runWroteCard(db, scope.projectId, held.sessionId, run.id))
     && await runCardsFinished(db, scope.projectId, held.sessionId, run.id, held.assignment.turns);
 }
 

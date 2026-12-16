@@ -221,7 +221,8 @@ function scopedBypasses(load: (file: string) => string): { file: string; violati
   const scope = refusalScope(load);
   return [...scope.helpers].map(([file, names]) => {
     const source = load(file);
-    if (scope.handlers.has(file)) return { file, violations: bypasses(source) };
+    // An operation is a member of its map, so its body has no top-level name to look up.
+    if (scope.handlers.has(file) || [...names].some((name) => name.includes('.'))) return { file, violations: bypasses(source) };
     const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     const fragments: ts.Node[] = [];
     for (const statement of parsed.statements) {

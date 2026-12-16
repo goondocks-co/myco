@@ -23,7 +23,7 @@ async function setup() {
 }
 
 for (const target of ['cloudflare', 'native'] as const) describe(`${target}: MCP mutation authority`, () => {
-  for (const op of ['state_set', 'report'] as const) for (const bound of ['lease', 'deadline', 'credential', 'revocation', 'terminal', 'attempt'] as const) {
+  for (const op of ['state_set', 'report'] as const) for (const bound of ['lease', 'deadline', 'credential', 'revocation', 'server-clock expiry', 'terminal', 'attempt'] as const) {
     it(`${op} refuses ${bound} lost between admission and mutation`, async () => {
       let now = Date.now();
       const f = await setup();
@@ -43,8 +43,9 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: MCP
           if (bound === 'attempt') f.sqlite.run("UPDATE agent_runs SET resumed_at = started_at + 1 WHERE id = 'target'");
           if (bound === 'terminal') f.sqlite.run("UPDATE agent_runs SET status = 'failed' WHERE id = 'target'");
           if (bound === 'revocation') f.sqlite.run('UPDATE member_credentials SET revoked_at = 1 WHERE id = ?', [f.holder.tokenId]);
+          if (bound === 'server-clock expiry') now += 365 * 86_400_000;
         };
-        const name = bound === 'deadline' ? (op === 'state_set' ? 'runs.stateRead' : 'runs.getRun') : (op === 'state_set' ? 'runs.stateInsert' : 'runs.insertReportAny');
+        const name = bound === 'deadline' || bound === 'server-clock expiry' ? (op === 'state_set' ? 'runs.stateRead' : 'runs.getRun') : (op === 'state_set' ? 'runs.stateInsert' : 'runs.insertReportAny');
         const landing = changingAtStatement(f.db, name, lose);
         const response = await pipeline.handleRequest(request(), envFor(landing.store));
         expect(landing.landed()).toBe(true);
