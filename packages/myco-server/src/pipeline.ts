@@ -18,7 +18,6 @@ import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
 import { decodeBody, parseJsonObject, type DecodedBody } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
 import { ContextTimings, withContextServerTiming } from './core/context-timing.js';
-import { githubInstallationReader } from './core/github-app.js';
 import { runControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
 import type { ErrorClassifier, OutboundFetch, ServerEnv } from './core/adapters.js';
@@ -350,10 +349,6 @@ function machineContractHeaders(request: Request): { machineSettingsFeature?: tr
 }
 
 /** Order: route → public → source identity → credential shape → authenticate → successor activation (a successor's first authenticated use takes over its predecessor's held bytes and revokes it, once) → token limit → protocol window → route kind → machine identity (a token without one is refused every write, on every member route, in the route's shape) → project header (a request naming no Project in grammar is refused before its body is read) → body (json routes: bounded read; stream routes: content-length required and capped, body left to the handler) → project resolution (the first write on the path, so it runs after every refusal the caller cannot retry into success; a Deployment at its Project ceiling answers 503 with retry-after rather than a refusal: nothing the caller sends differs next time) → handler. The source bucket is charged only when a request ends without a member identity: that refusal answers 429 once the bucket is exhausted and 401 before. An authenticated member never charges the source bucket and is never refused by source, on matched and unmatched routes alike. After authentication, a failure of the caller's own request answers 200 with a reason and is never retried; a failure on the server's side — a limiter, a handler, or the storage behind it — answers 503 with retry-after and is retried, in the route's own refusal shape once the route is known. Every response after authentication carries the server's protocol number; responses before it do not. */
-async function protocolAdmitted(route: Route, kind: 'public' | 'enrollment' | 'runner-registration', now: number) {
-  return (await authorizeHttp(undefined, route.authorization, { kind }, {}, now)).kind === 'authorized';
-}
-
 export function createServer(deps: ServerDeps) {
   async function run(request: Request, env: ServerEnv, contextTimings?: ContextTimings): Promise<Response> {
     const url = new URL(request.url);
@@ -361,7 +356,11 @@ export function createServer(deps: ServerDeps) {
     if (matched === null && isOwnedPath(url.pathname, UNSERVED_PATHS)) return Response.json({ error: 'not_found' }, { status: 404 });
     const now = deps.now();
 
-    if (matched?.route.auth === 'public') return (await protocolAdmitted(matched.route, 'public', now)) ? matched.route.handler(request) : unauthorized();
+    if (matched?.route.auth === 'public') {
+      const { authorization, handler } = matched.route;
+      const decision = await authorizeHttp(undefined, authorization, { kind: 'public' }, {}, now);
+      return decision.kind === 'authorized' && isOperationHandler(handler, authorization) ? handler.invoke(decision, undefined, deps.now) : unauthorized();
+    }
 
     const source = deps.sourceOf(request);
     if (source === null) {
@@ -383,12 +382,15 @@ export function createServer(deps: ServerDeps) {
     // cost of one conditional update each time.
     if (matched?.route.auth === 'enroll') {
       if (!(await env.sourceLimit.limit({ key: source })).success) return limited();
-      if (!(await protocolAdmitted(matched.route, matched.route.subject ?? 'enrollment', now))) return unauthorized();
+      const { authorization, handler } = matched.route;
+      const decision = await authorizeHttp(env, authorization, { kind: matched.route.subject ?? 'enrollment' }, {}, now);
+      if (decision.kind === 'refused') return unauthorized();
       const bodyBound = (matched.route as { maxBodyBytes?: number }).maxBodyBytes ?? MAX_BODY_BYTES;
       const bounded = await boundedRequest(request, bodyBound);
       if (bounded === null) return refuseOversized(bodyBound);
       try {
-        return await matched.route.handler(env, bounded, now, source);
+        if (typeof handler === 'function') return await handler(env, bounded, now, source);
+        return isOperationHandler(handler, authorization) ? await handler.invoke(decision, { now, source, origin: url.origin, body: decodeBody(await bounded.text()) }, deps.now) : unauthorized();
       } catch (err) {
         emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
         return unavailable();
@@ -424,8 +426,11 @@ export function createServer(deps: ServerDeps) {
         return unavailable();
       }
       if (matched.route.auth === 'auth') {
-        if (!(await protocolAdmitted(matched.route, 'public', now))) return unauthorized();
-        return matched.route.handler(request, { config, fetchImpl: deps.fetchImpl, now, origin: url.origin, deploymentId, githubInstallation: githubInstallationReader(env, () => now) });
+        const { authorization, handler } = matched.route;
+        const decision = await authorizeHttp(undefined, authorization, { kind: 'public' }, {}, now);
+        if (decision.kind === 'refused' || !isOperationHandler(handler, authorization)) return unauthorized();
+        return handler.invoke(decision, { secrets: env.secrets, outbound: env.outbound, config, fetchImpl: deps.fetchImpl, now, origin: url.origin, deploymentId,
+          searchParams: url.searchParams, cookie: request.headers.get('cookie') }, deps.now);
       }
       const session = presented === null ? null : await verifySession(config.sessionSecret, presented, now, deploymentId);
       if (session === null) return anonymous();
@@ -455,12 +460,16 @@ export function createServer(deps: ServerDeps) {
           params: matched.params, query: url.searchParams, body, rawKind: 'raw' in matched.route ? matched.route.raw?.resource : undefined,
         }, now);
         if (authorization.kind === 'refused') return sessionRefusal(authorization, member?.id);
+        if (matched.route.authority === 'account') {
+          const { handler } = matched.route;
+          return isOperationHandler(handler, matched.route.authorization)
+            ? await handler.invoke(authorization, { classifyError: env.platform.classifyError, now, account: { sub: session.sub, login: session.login }, body: decoded }, deps.now) : unauthorized();
+        }
         freshDispatch = authorization.resource.kind === 'run' && authorization.action === 'admin' && matched.route.authorization.source.kind === 'body';
         const { subject } = authorization;
         const admittedMember = subject.memberId === undefined ? null : {
           id: subject.memberId, label: subject.label ?? null, role: subject.role === 'member' ? 'member' as const : 'admin' as const,
         };
-        if (matched.route.authority === 'account') return await matched.route.handler(env, { ...context, subject, member: admittedMember });
         if (!admittedMember) return forbiddenToMember();
         if (!automaticRequest(bounded)) await stampRequest(env.db, now);
         let writeRefused: DecisionRefusal | undefined;
@@ -663,7 +672,6 @@ export function createServer(deps: ServerDeps) {
     }
     if (!matched) return wrongMethod(request.method, url.pathname, (r) => r.auth === 'member') ?? unauthorized();
     const { route, params } = matched;
-    if (route.auth === 'public') return route.handler(request);
     if (route.auth !== 'member') return unauthorized();
     // Run control resolves its dispatch principal before member Project resolution.
     if (route.legacyRunRoute === true) {

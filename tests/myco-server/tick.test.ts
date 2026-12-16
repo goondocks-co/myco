@@ -30,7 +30,7 @@ import { seedCredential } from './helpers/d1.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
 import { ENROLLMENT_RETENTION_MS } from '@myco-server-worker/db/identity/authority-retention.js';
-import { handleDeviceStart } from '@myco-server-worker/auth/device.js';
+import { enrollmentOperations } from '@myco-server-worker/auth/device.js';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -75,7 +75,7 @@ describe('when the Deployment last saw activity', () => {
     const f = fixture();
     try {
       expect((await runTick(f.env, NOW)).state).toBe('deep_sleep');
-      expect((await handleDeviceStart(f.env, new Request('https://s/auth/device/start', { method: 'POST', body: JSON.stringify({ machineId: 'sleep_device', machineName: 'Laptop', os: 'linux' }) }), NOW, '192.0.2.10')).status).toBe(200);
+      expect(await enrollmentOperations.startDevice({ db: f.env.db, now: NOW, source: '192.0.2.10', origin: 'https://s' }, { machineId: 'sleep_device', machineName: 'Laptop', os: 'linux' })).toHaveProperty('device_code');
       expect(await runTick(f.env, NOW)).toMatchObject({ state: 'sleep', heldBy: 'device:pending' });
       expect(await runTick(f.env, NOW + 10 * 60_000)).toMatchObject({ state: 'sleep', heldBy: 'device:pending' });
       expect(f.count('device_requests')).toBe(0);
@@ -85,7 +85,7 @@ describe('when the Deployment last saw activity', () => {
   it('due decided device rows hold housekeeping on an inactive Deployment while their durable audits remain', async () => {
     const f = fixture();
     try {
-      await handleDeviceStart(f.env, new Request('https://s/auth/device/start', { method: 'POST', body: JSON.stringify({ machineId: 'decided_device', machineName: 'Laptop', os: 'linux' }) }), NOW, '192.0.2.10');
+      await enrollmentOperations.startDevice({ db: f.env.db, now: NOW, source: '192.0.2.10', origin: 'https://s' }, { machineId: 'decided_device', machineName: 'Laptop', os: 'linux' });
       f.sqlite.run("UPDATE device_requests SET decision = 'denied', decided_by = 'mem_machine_1', decided_at = ?", [NOW]);
       f.sqlite.run("INSERT INTO device_decision_audit(request_id,member_id,machine_id,machine_name,os,source_hash,decision,decided_at) SELECT id,decided_by,machine_id,machine_name,os,'source-digest',decision,decided_at FROM device_requests");
       expect((await runTick(f.env, NOW)).state).toBe('deep_sleep');

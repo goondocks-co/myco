@@ -91,12 +91,12 @@ export function clearCookie(): string {
   return `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
 }
 
-/** The session cookie's value out of a `Cookie` header, or null. */
-export function readCookie(header: string | null): string | null {
+/** One cookie's value out of a `Cookie` header, the session's unless another is named, or null. */
+export function readCookie(header: string | null, name: string = SESSION_COOKIE): string | null {
   if (header === null) return null;
   for (const part of header.split(';')) {
     const trimmed = part.trim();
-    if (trimmed.startsWith(`${SESSION_COOKIE}=`)) return trimmed.slice(SESSION_COOKIE.length + 1);
+    if (trimmed.startsWith(`${name}=`)) return trimmed.slice(name.length + 1);
   }
   return null;
 }

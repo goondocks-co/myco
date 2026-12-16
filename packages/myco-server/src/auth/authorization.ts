@@ -534,6 +534,8 @@ export async function authorizeOperation(db: RelationalStore | undefined, declar
     bind = holding?.(tool && isRunWork(tool) ? { capability: query.capability ?? null } : undefined);
     account = tool && holding?.();
   }
+  // Nobody's standing admits these, so none can end under them: each write they make names the account or the one-use key that proves it.
+  if (db && declaration.resource === 'protocol' && (principal.kind === 'enrollment' || decision.scope.kind === 'self')) bind = () => db;
   const { targetMember: target } = snapshot;
   admissions.set(decision, { declaration, bind, account, placement, settle: db && uploadSettlement(db),
     decisionsFor: db && (admitted => toolDecisions(db, admitted)), again: () => authorizeOperation(db, declaration, principal, admittedInput, now), machineId: snapshot.liveCredential?.machine_id,

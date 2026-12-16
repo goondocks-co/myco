@@ -1,25 +1,14 @@
 import { AUTH_SETUP_CODES } from '@goondocks/myco-shared/member-protocol';
-import type { ServerEnv } from '../core/adapters.js';
-import type { Admitted, SessionContext } from '../context.js';
-import { accountMembership, hasLinkedAdmin, IDENTITY_LINK_KEY_PATTERN, previewIdentityLinkAuthority, spendIdentityLinkAuthority, type IdentityLinkRefusal } from '../auth/identity-link.js';
-import { badRequest, ok, readJsonObject } from './scope.js';
-import { tryNameMemberFromLogin } from '../auth/members-admin.js';
-import { dashboardPermissions } from '../auth/dashboard-permissions.js';
+import { IDENTITY_LINK_KEY_PATTERN, type IdentityLinkRefusal } from '../auth/identity-link.js';
+import { accountOperation } from '../auth/operation-handler.js';
+import { clearCookie } from '../auth/owner/cookie.js';
+import { badRequest, ok } from './scope.js';
 
 /**
- * `GET /auth/me`: the signed-in account, and the member it is linked to, or null. The one read that tells "signed in"
- * from "a member". A linked member with no name yet takes the account's GitHub login as its name here, the first read
- * a sign-in makes.
+ * `GET /auth/me`: the signed-in account, and the member it is linked to, or null. A linked member with no name yet
+ * takes the account's GitHub login as its name here, the first read a sign-in makes.
  */
-export async function handleMe(env: ServerEnv, ctx: Admitted<SessionContext>): Promise<Response> {
-  let member = ctx.member;
-  if (member !== null) {
-    const named = await tryNameMemberFromLogin(env.db, member.id, ctx.session.sub, ctx.session.login, env.platform.classifyError);
-    if (named !== null) member = { ...member, label: named };
-  }
-  const membership = await accountMembership(env.db, ctx.session.sub);
-  return ok({ sub: ctx.session.sub, login: ctx.session.login, member, membership, owner: ctx.subject.role === 'owner', permissions: dashboardPermissions(ctx.subject) });
-}
+export const handleMe = accountOperation('me', () => undefined, ok);
 
 const STATUS: Record<IdentityLinkRefusal, number> = { denied: 400, identity_taken: 409, member_linked: 409, member_revoked: 403, link_requires_admin: 403 };
 const CODE: Record<IdentityLinkRefusal, string> = { denied: 'link_denied', identity_taken: 'identity_taken', member_linked: 'member_linked', member_revoked: 'member_revoked', link_requires_admin: 'link_requires_admin' };
@@ -30,24 +19,14 @@ const CODE: Record<IdentityLinkRefusal, string> = { denied: 'link_denied', ident
  * with `confirm: true`, the spend that binds the signed-in account to that
  * member. The account is the session's, never the body's.
  */
-export async function handleLink(env: ServerEnv, ctx: SessionContext): Promise<Response> {
-  const body = await readJsonObject(ctx.request);
-  if (body === null) return badRequest('body must be a JSON object');
-  if (typeof body.key !== 'string' || !IDENTITY_LINK_KEY_PATTERN.test(body.key)) return badRequest('key must be a link key');
-  if (body.confirm !== true) {
-    const preview = await previewIdentityLinkAuthority(env.db, body.key, ctx.now);
-    return preview.ok ? ok({ preview: { member: preview.member } }) : linkRefusal(env, preview.reason);
-  }
-  const result = await spendIdentityLinkAuthority(env.db, body.key, ctx.session.sub, ctx.now);
-  if (result.ok) {
-    // Record the linked GitHub login and fill an unnamed member's display name.
-    const named = await tryNameMemberFromLogin(env.db, result.member.id, ctx.session.sub, ctx.session.login, env.platform.classifyError);
-    return ok({ linked: true, member: named === null ? result.member : { ...result.member, label: named } });
-  }
-  return linkRefusal(env, result.reason);
-}
+export const handleLink = accountOperation('link', (body) => {
+  if (body.form !== 'object') return badRequest('body must be a JSON object');
+  const { key, confirm } = body.fields;
+  return typeof key === 'string' && IDENTITY_LINK_KEY_PATTERN.test(key) ? { key, confirm: confirm === true } : badRequest('key must be a link key');
+}, (result) => {
+  if (result.refused) return Response.json({ error: result.ownerless ? AUTH_SETUP_CODES.ownerLinkDenied : CODE[result.refused] }, { status: STATUS[result.refused] });
+  return ok(result.linked ? { linked: true, member: result.linked } : { preview: { member: result.preview } });
+});
 
-async function linkRefusal(env: ServerEnv, reason: IdentityLinkRefusal): Promise<Response> {
-  const code = reason === 'denied' && !await hasLinkedAdmin(env.db) ? AUTH_SETUP_CODES.ownerLinkDenied : CODE[reason];
-  return Response.json({ error: code }, { status: STATUS[reason] });
-}
+/** `POST /auth/logout`: clears the session cookie, for an account no member is linked to any longer as well. */
+export const handleLogout = accountOperation('signOut', () => undefined, () => new Response(null, { status: 204, headers: { 'set-cookie': clearCookie() } }));

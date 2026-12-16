@@ -16,7 +16,7 @@ import {
   candidateDigestKnown, machineClaimant, memberPollRow, pacePollRow, requestByUserHash, runnerPollRow, runnersNamed, startDeviceRequest as storeDeviceRequest,
   type DeviceRequestRow,
 } from '../db/identity/device-requests.js';
-import { joinMember } from './join.js';
+import { joinMember, type JoinRequest } from './join.js';
 import { memberWriteOutcome } from './member-write-refusal.js';
 import type { Administrator } from './administration.js';
 import { deploymentIdentity } from './authorization.js';
@@ -46,6 +46,21 @@ export function expireCarriedDeviceRequest(row: Record<string, unknown>, now: nu
 export const deviceError = (error: DeviceRefusal, status = 400, interval?: number): Response =>
   Response.json({ error, ...(interval === undefined ? {} : { interval }) }, { status });
 
+/** Why a request cannot be started, shown, decided or redeemed, in the code its page or its machine knows, and how long to wait where waiting helps. */
+interface DeviceRefused { refused: DeviceRefusal; status?: number; interval?: number }
+export const deviceAnswer = (result: object | DeviceRefused): Response =>
+  'refused' in result ? deviceError(result.refused, result.status, result.interval) : Response.json(result);
+
+/** A machine asking to become a member's, before anyone has answered for it. */
+export interface EnrollingMachine {
+  db: RelationalStore;
+  now: number;
+  /** Source identity established by the serving entry, never a caller-supplied body or header. */
+  source: string;
+  /** The request's own origin, where the approval page is. */
+  origin: string;
+}
+
 function newUserCode(): string {
   let code = '';
   const ceiling = Math.floor(256 / USER_ALPHABET.length) * USER_ALPHABET.length;
@@ -56,18 +71,8 @@ function newUserCode(): string {
   return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
 
-function metadata(value: unknown): value is string {
+export function metadata(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_METADATA_LENGTH && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value);
-}
-
-/** Starts a request with digest-only codes; the source is resolved by the serving entry, never by the request body. */
-export async function handleDeviceStart(env: ServerEnv, request: Request, now: number, source: string): Promise<Response> {
-  const body = await readJsonObject(request);
-  if (body === null || Object.keys(body).some(k => !['machineId', 'machineName', 'os'].includes(k))
-    || typeof body.machineId !== 'string' || !ENROLLMENT_IDENTITY_PATTERN.test(body.machineId) || !metadata(body.machineName) || !metadata(body.os)) {
-    return badRequest('machineId, machineName and os are required');
-  }
-  return startDeviceRequest(env, request, now, source, { machineId: body.machineId, machineName: body.machineName, os: body.os, runner: null });
 }
 
 /**
@@ -91,46 +96,52 @@ export async function handleRunnerDeviceStart(env: ServerEnv, request: Request, 
   if (body.replace === true && targets.length !== 1) return deviceError(targets.length === 0 ? 'runner_not_found' : 'runner_name_ambiguous', 409);
   const candidateHash = await sha256Hex(body.candidate);
   if (await candidateDigestKnown(env.db, candidateHash)) return badRequest('stage a fresh candidate');
-  return startDeviceRequest(env, request, now, source, { machineId: body.machineId, machineName: body.machineName, os: body.os, runner: { name: body.name, candidateHash, credentialChoices, replacingId: targets[0] ?? null } });
+  return deviceAnswer(await startDeviceRequest({ db: env.db, now, source, origin: new URL(request.url).origin },
+    { machineId: body.machineId, machineName: body.machineName, os: body.os, runner: { name: body.name, candidateHash, credentialChoices, replacingId: targets[0] ?? null } }));
 }
 
-/** One device request of either subject, admitted under the shared per-source bounds. */
-async function startDeviceRequest(env: ServerEnv, request: Request, now: number, source: string,
-  device: { machineId: string; machineName: string; os: string; runner: { name: string; candidateHash: string; credentialChoices: RunnerCredentialChoices; replacingId: string | null } | null }): Promise<Response> {
-  if (!await hasLinkedAdmin(env.db)) return deviceError(AUTH_SETUP_CODES.noOwner, 409);
+interface DeviceMachine { machineId: string; machineName: string; os: string }
+
+/** One device request of either subject, admitted under the shared per-source bounds. It stores only digests of its codes. */
+async function startDeviceRequest({ db, now, source, origin }: EnrollingMachine,
+  device: DeviceMachine & { runner: { name: string; candidateHash: string; credentialChoices: RunnerCredentialChoices; replacingId: string | null } | null }) {
+  if (!await hasLinkedAdmin(db)) return { refused: AUTH_SETUP_CODES.noOwner, status: 409 } satisfies DeviceRefused;
   const kind = device.runner === null ? MYCO_TOKENS.device : MYCO_TOKENS.registration;
   const deviceCode = kind.format(toBase64Url(crypto.getRandomValues(new Uint8Array(kind.bytes))));
   const userCode = newUserCode();
   const id = `en_device_${crypto.randomUUID()}`;
-  const inserted = await storeDeviceRequest(env.db, {
+  const inserted = await storeDeviceRequest(db, {
     id, deviceHash: await sha256Hex(kind.digestInput(deviceCode)), userHash: await sha256Hex(userCode.replace('-', '')),
     machineId: device.machineId, machineName: device.machineName, os: device.os, source, now, expiresAt: now + DEVICE_TTL_MS, intervalSeconds: DEVICE_POLL_SECONDS,
     runner: device.runner === null ? null : { name: device.runner.name, candidateHash: device.runner.candidateHash, replacingId: device.runner.replacingId, credentialChoices: JSON.stringify(device.runner.credentialChoices) },
     limits: { pending: DEVICE_PENDING_PER_SOURCE, perWindow: DEVICE_STARTS_PER_MINUTE, windowStart: now - DEVICE_START_WINDOW_MS },
   });
-  if (!inserted) return deviceError('slow_down', 429, DEVICE_START_WINDOW_MS / 1000);
-  const verificationUri = `${new URL(request.url).origin}/device`;
-  return Response.json({ device_code: deviceCode, user_code: userCode, verification_uri: verificationUri, verification_uri_complete: `${verificationUri}?code=${encodeURIComponent(userCode)}`,
-    expires_in: DEVICE_TTL_MS / 1000, interval: DEVICE_POLL_SECONDS });
+  if (!inserted) return { refused: 'slow_down', status: 429, interval: DEVICE_START_WINDOW_MS / 1000 } satisfies DeviceRefused;
+  const verificationUri = `${origin}/device`;
+  return { device_code: deviceCode, user_code: userCode, verification_uri: verificationUri, verification_uri_complete: `${verificationUri}?code=${encodeURIComponent(userCode)}`,
+    expires_in: DEVICE_TTL_MS / 1000, interval: DEVICE_POLL_SECONDS };
 }
 
 /** Polling cadence is advanced atomically, including each persistent RFC 8628 five-second slowdown. A runner request is never redeemed here. */
-export async function handleDevicePoll(env: ServerEnv, request: Request, now: number): Promise<Response> {
-  const body = await readJsonObject(request);
-  if (body === null || Object.keys(body).some(k => k !== 'device_code') || typeof body.device_code !== 'string') return deviceError('invalid_request');
-  if (!MYCO_TOKENS.device.pattern.test(body.device_code)) return deviceError('invalid_grant');
-  const hash = await sha256Hex(MYCO_TOKENS.device.digestInput(body.device_code));
-  const row = await memberPollRow(env.db, hash);
-  if (row === null || row.used_at !== null) return deviceError('invalid_grant');
-  const paced = await pacePoll(env, row, hash, now);
+async function pollDevice({ db, now }: EnrollingMachine, { deviceCode }: { deviceCode: string }) {
+  if (!MYCO_TOKENS.device.pattern.test(deviceCode)) return { refused: 'invalid_grant' } satisfies DeviceRefused;
+  const hash = await sha256Hex(MYCO_TOKENS.device.digestInput(deviceCode));
+  const row = await memberPollRow(db, hash);
+  if (row === null || row.used_at !== null) return { refused: 'invalid_grant' } satisfies DeviceRefused;
+  const paced = await pacePoll(db, row, hash, now);
   if (paced !== null) return paced;
-  const joined = await joinMember(env, {
-    key: body.device_code, machineId: row.machine_id, runtimeLabel: row.machine_name.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64), runtimeKind: 'persistent',
-  }, now, 'device');
-  const answer = await joined.json() as Record<string, unknown>;
-  if (answer.joined !== true) return deviceError(answer.code === 'identity_claimed' ? 'identity_claimed' : 'invalid_grant');
-  return Response.json(answer);
+  const answer = await joinMember({ db, now }, {
+    key: deviceCode, machineId: row.machine_id, runtimeLabel: row.machine_name.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64), runtimeKind: 'persistent',
+  }, 'device');
+  return answer.joined ? answer : { refused: answer.code === 'identity_claimed' ? 'identity_claimed' : 'invalid_grant' } satisfies DeviceRefused;
 }
+
+/** What a machine does to become a member's: ask, wait for a person's answer, or spend the invitation it was handed. */
+export const enrollmentOperations = {
+  startDevice: (machine: EnrollingMachine, device: DeviceMachine) => startDeviceRequest(machine, { ...device, runner: null }),
+  pollDevice,
+  join: (machine: EnrollingMachine, invitation: JoinRequest) => joinMember(machine, invitation),
+};
 
 /**
  * A runner registration's poll. The approval already committed the runner and bound its candidate, so an approved
@@ -144,21 +155,21 @@ export async function handleRunnerDevicePoll(env: ServerEnv, request: Request, n
   const hash = await sha256Hex(MYCO_TOKENS.registration.digestInput(body.device_code));
   const row = await runnerPollRow(env.db, hash);
   if (row === null) return deviceError('invalid_grant');
-  const paced = await pacePoll(env, row, hash, now);
-  if (paced !== null) return paced;
+  const paced = await pacePoll(env.db, row, hash, now);
+  if (paced !== null) return deviceAnswer(paced);
   const runner = await runnerOfRegistration(env.db, row.id);
   if (runner === null) return deviceError('invalid_grant');
   return Response.json({ registered: true, runnerId: runner.id, name: runner.name, deploymentId: await deploymentIdentity(env.db) });
 }
 
 /** The poll's answer while the request is not yet redeemable, or null once it is approved. */
-async function pacePoll(env: ServerEnv, row: DeviceRow, hash: string, now: number): Promise<Response | null> {
-  if (row.expires_at <= now) return deviceError('expired_token');
-  if (row.decision === 'denied') return deviceError('access_denied');
-  const pacing = await pacePollRow(env.db, hash, now, DEVICE_SLOW_DOWN_SECONDS);
-  if (pacing === null) return deviceError('expired_token');
-  if (pacing.slowed === 1) return deviceError('slow_down', 400, pacing.interval_seconds);
-  if (row.decision !== 'approved') return deviceError('authorization_pending');
+async function pacePoll(db: RelationalStore, row: DeviceRow, hash: string, now: number): Promise<DeviceRefused | null> {
+  if (row.expires_at <= now) return { refused: 'expired_token' };
+  if (row.decision === 'denied') return { refused: 'access_denied' };
+  const pacing = await pacePollRow(db, hash, now, DEVICE_SLOW_DOWN_SECONDS);
+  if (pacing === null) return { refused: 'expired_token' };
+  if (pacing.slowed === 1) return { refused: 'slow_down', interval: pacing.interval_seconds };
+  if (row.decision !== 'approved') return { refused: 'authorization_pending' };
   return null;
 }
 
@@ -176,8 +187,6 @@ export async function requestByUserCode(env: ServerEnv, request: Request): Promi
 }
 
 type DeviceAsk = { userCode: string };
-/** Why a request cannot be shown or decided, in the code its page knows. */
-type DeviceRefused = { refused: DeviceRefusal; status?: number };
 const UNKNOWN_CODE: DeviceRefused = { refused: 'invalid_user_code', status: 404 };
 
 /** The dashboard sees requesting metadata and the request's subject — a membership or a runner and its name — never a device secret or digest. */

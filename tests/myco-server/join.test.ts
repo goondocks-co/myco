@@ -6,7 +6,7 @@ import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { ENROLLMENT_TTL_MS, issueEnrollmentAuthority, revokeEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { ENROLLMENT_RETENTION_MS } from '@myco-server-worker/db/identity/authority-retention.js';
-import { handleJoin } from '@myco-server-worker/auth/join.js';
+import { joinMember } from '@myco-server-worker/auth/join.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { MACHINE_IDENTITY_NOTE } from '@goondocks/myco-shared/member-protocol';
 import { MEMBER_TOKEN_PATTERN } from '@myco-server-worker/auth/tokens.js';
@@ -320,7 +320,7 @@ describe('a refused join leaves no trace', () => {
     const target = stage === 'credential' ? "member_credentials WHEN NEW.machine_id = 'fresh_machine'" : "schema_meta WHEN NEW.key = 'last_request_at'";
     r.e.sqlite.exec(`CREATE TRIGGER fail_join_write BEFORE INSERT ON ${target}
       BEGIN SELECT RAISE(ABORT, 'storage fault'); END`);
-    await expect(handleJoin({ ...r.e.env, db: r.e.db }, joinRequest({ key: key.key, machineId: 'fresh_machine' }), r.now)).rejects.toThrow('storage fault');
+    await expect(joinMember({ db: r.e.db, now: r.now }, { key: key.key, machineId: 'fresh_machine' })).rejects.toThrow('storage fault');
     expect(counts(r.e)).toEqual(before);
     expect(unspent(r.e)).toBe(1);
     expect(r.e.sqlite.query("SELECT value FROM schema_meta WHERE key = 'last_request_at'").get()).toBeNull();
@@ -379,16 +379,14 @@ describe('a refused join leaves no trace', () => {
         return results;
       },
     };
-    const response = await handleJoin({ ...r.e.env, db }, joinRequest({ key: key.key, machineId: 'admin_machine' }), r.now);
-    expect(await json(response)).toMatchObject({ joined: true, role: 'admin', memberLabel: null, owner: false });
+    expect(await joinMember({ db, now: r.now }, { key: key.key, machineId: 'admin_machine' })).toMatchObject({ joined: true, role: 'admin', memberLabel: null, owner: false });
     expect(committed).toBe(true);
   });
 
   it('refuses a malformed key without depending on storage', async () => {
     const r = await rig();
     const db = { ...r.e.db, prepare: () => { throw new Error('storage unavailable'); } };
-    const response = await handleJoin({ ...r.e.env, db }, joinRequest({ key: 'malformed', machineId: 'fresh_machine' }), r.now);
-    expect(await json(response)).toMatchObject({ joined: false, code: 'enrollment_unknown' });
+    expect(await joinMember({ db, now: r.now }, { key: 'malformed', machineId: 'fresh_machine' })).toMatchObject({ joined: false, code: 'enrollment_unknown' });
   });
 
   it('refuses a root credential whose admission fails, rather than issuing one unconditionally', async () => {

@@ -96,6 +96,14 @@ export async function cardsRemaining(db: RelationalStore, project: string, sessi
   return { count: count?.remaining ?? 0, keys: keys.map(row => row.turnKey) };
 }
 
+const wroteCard = read<[project: string, session: string, run: string], { one: number }>({ name: 'learningCards.wroteCard', sql:
+  `SELECT 1 AS one FROM turn_cards WHERE project_id=?1 AND session_id=?2 AND run_id=?3 AND state='carded' LIMIT 1` });
+
+/** Whether any carded turn of the session names this run. */
+export async function runWroteCard(db: RelationalStore, project: string, session: string, run: string): Promise<boolean> {
+  return (await readSet(db, wroteCard.bind(project, session, run)))[0].length > 0;
+}
+
 interface ClaimableTurn { turnKey: string; changes: number; chars: number | null }
 const claimableTurns = read<[project: string, session: string, now: number, limit: number], ClaimableTurn>({
   name: 'learningCards.claimable', sql: `SELECT turn_key AS turnKey,changes,input_chars AS chars FROM turn_cards INDEXED BY idx_turn_cards_model_due

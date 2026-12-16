@@ -43,7 +43,7 @@ describe('membership is a boundary at authentication', () => {
     const e = sqliteEnv();
     const issued = await issueEnrollmentAuthority(e.db, NOW, { issuer: { kind: 'operator' }, role: 'member', memberId: 'mem_machine_2' });
     e.sqlite.query(`UPDATE members SET revoked_at = ? WHERE id = 'mem_machine_2'`).run(NOW);
-    expect(await (await joinMember(e.serverEnv, { key: issued.key, machineId: 'runtime' }, NOW + 1)).json()).toMatchObject({ joined: false, code: 'enrollment_revoked' });
+    expect(await joinMember({ db: e.db, now: NOW + 1 }, { key: issued.key, machineId: 'runtime' })).toMatchObject({ joined: false, code: 'enrollment_revoked' });
   });
 });
 
@@ -74,7 +74,7 @@ describe('revoking a member', () => {
       .toEqual([forThem.id, byThem.id, byThemForOther.id].sort().map((id) => ({ id, revoked_by: PRINCIPAL.id })));
     expect(e.sqlite.query(`SELECT revoked_by FROM identity_link_authorities WHERE id = ?`).get(link.id)).toEqual({ revoked_by: PRINCIPAL.id });
     expect(e.sqlite.query(`SELECT member_id FROM machine_claims WHERE machine_id = 'machine_2'`).get()).toEqual({ member_id: 'mem_machine_2' });
-    expect(await (await joinMember(e.serverEnv, { key: byThem.key, machineId: 'runtime' }, NOW + 1)).json()).toMatchObject({ joined: false, code: 'enrollment_revoked' });
+    expect(await joinMember({ db: e.db, now: NOW + 1 }, { key: byThem.key, machineId: 'runtime' })).toMatchObject({ joined: false, code: 'enrollment_revoked' });
   });
 
   it('refuses to leave the Deployment with no live linked member, changing nothing', async () => {
@@ -204,7 +204,7 @@ describe('a revoked minter', () => {
     const minted = await issueEnrollmentAuthority(e.db, NOW, { role: 'member', issuer: { kind: 'member', memberId: 'mem_machine_2' } });
     e.sqlite.query(`UPDATE members SET revoked_at = ? WHERE id = 'mem_machine_2'`).run(NOW);
     expect((await (await worker.fetch(await asOwner(e.db, '/api/enrollment'), env)).json() as { invitations: unknown[] }).invitations).toEqual([]);
-    expect(await (await joinMember(e.serverEnv, { key: minted.key, machineId: 'runtime' }, NOW + 1)).json()).toMatchObject({ joined: false, code: 'enrollment_revoked' });
+    expect(await joinMember({ db: e.db, now: NOW + 1 }, { key: minted.key, machineId: 'runtime' })).toMatchObject({ joined: false, code: 'enrollment_revoked' });
     const credentials = await (await worker.fetch(await asOwner(e.db, '/api/credentials'), env)).json() as { rows: { memberId: string; live: boolean }[] };
     expect(credentials.rows.filter((r) => r.memberId === 'mem_machine_2').every((r) => r.live === false)).toBe(true);
   });

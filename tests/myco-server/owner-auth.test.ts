@@ -250,15 +250,19 @@ describe('sign-in', () => {
     expect(projects.status).toBe(401);
     const me = await worker.fetch(new Request('https://s/auth/me', { headers: { cookie: `${SESSION_COOKIE}=${session}`, 'cf-connecting-ip': '1.2.3.4' } }), env);
     expect({ status: me.status, body: await me.json() }).toMatchObject({ status: 200, body: { sub: '999999', login: 'octocat', owner: false, member: null } });
+    const out = await worker.fetch(new Request('https://s/auth/logout', { method: 'POST', headers: { cookie: `${SESSION_COOKIE}=${session}`, 'cf-connecting-ip': '1.2.3.4', origin: 'https://s' } }), env);
+    expect([out.status, out.headers.get('set-cookie')]).toEqual([204, setCookie('', 0)]);
   });
 
-  it('refuses a callback whose state does not match the planted cookie', async () => {
-    const e = sqliteEnv();
-    const res = await worker.fetch(
-      new Request('https://s/auth/callback?code=c&state=attacker', { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=planted` } }),
-      { ...e.env, ...OWNER_ENV }
-    );
-    expect(res.status).toBe(400);
+  it('refuses a callback in any browser but the one its state was planted in, however well signed, without asking GitHub', async () => {
+    const env = { ...sqliteEnv().env, ...OWNER_ENV };
+    const begin = async () => cookieValue((await worker.fetch(new Request('https://s/auth/login', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env)).headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
+    const state = await begin();
+    for (const planted of ['', await begin()]) {
+      const res = await withFetch(new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${planted}` } }), env,
+        () => { throw new Error('a refused sign-in asked GitHub'); });
+      expect([res.status, cookieValue(res.headers.get('set-cookie')!, SESSION_COOKIE)]).toEqual([400, null]);
+    }
   });
 
   it('shows recovery guidance when GitHub returns after sign-in expires', async () => {

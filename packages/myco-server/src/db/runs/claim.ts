@@ -200,14 +200,15 @@ export function ensureAgentWrite(db: RelationalStore, agent: AgentIdentity, now:
   return agentIdentityWrite.bind(agent.id, agent.name, agent.provider, agent.model, agent.enabled ? 1 : 0, now, now);
 }
 
+/** The run is still its caller's to write, and the caller's credential unexpired by the later of the server's clock and the store's. */
 export function runCallerGuard(caller: RunCaller | undefined, statuses = LIVE_RUN_STATUSES): { sql: string; params: (string | number)[] } {
   if (caller === undefined) return { sql: '', params: [] };
   return {
     sql: ` AND dispatched_by = ? AND ${statuses} AND (lease_expires_at IS NULL OR lease_expires_at > ${SQL_NOW_MS}) AND ? > ${SQL_NOW_MS}
       AND ${runDeadlineSql()} > ${SQL_NOW_MS} AND ${runParentLive()}
       AND EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id = c.member_id
-        WHERE c.id = ? AND c.revoked_at IS NULL AND c.expires_at > ${SQL_NOW_MS} AND m.revoked_at IS NULL)`,
-    params: [caller.tokenId, caller.deadline, caller.tokenId],
+        WHERE c.id = ? AND c.revoked_at IS NULL AND c.expires_at > MAX(?, ${SQL_NOW_MS}) AND m.revoked_at IS NULL)`,
+    params: [caller.tokenId, caller.deadline, caller.tokenId, caller.clock?.() ?? caller.now],
   };
 }
 

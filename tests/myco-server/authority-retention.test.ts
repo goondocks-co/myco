@@ -33,7 +33,7 @@ async function link(db: ServerEnv['db'], memberId: string, now: number, ttlMs?: 
   return issued;
 }
 const joined = async (env: ServerEnv, key: string, now: number, machineId: string) =>
-  await (await joinMember(env, { key, machineId }, now)).json() as { joined: boolean; code?: string };
+  await joinMember({ db: env.db, now }, { key, machineId }) as { joined: boolean; code?: string };
 
 describe('authority deadlines', () => {
   it('derives a deadline from the row at mint, spend and revoke, in the commit that finishes the row', async () => {
