@@ -10,8 +10,9 @@ import { placementOperations, type PlacementActor } from '../core/repository-pla
 import { cancelRun } from '../db/runs/lifecycle.js';
 import { capturingProject } from '../db/storage/projects.js';
 import { fleetWaits } from '../db/runs/fleet.js';
-import { captureEvent, type IngestResult } from '../ingest/events.js';
+import { captureEvent, refused, type IngestResult } from '../ingest/events.js';
 import { storeUpload, type BlobResult, type Upload } from '../ingest/blobs.js';
+import { noteTurnStarted } from '../ingest/turn-start.js';
 import { drainAfterRelease } from '../core/release.js';
 import { credentialListScope, dashboardPolicies } from './http-authorization.js';
 import { administrationOperations, type Administrator, type Visitor } from './administration.js';
@@ -19,9 +20,12 @@ import { issueIdentityLinkAuthority } from './identity-link.js';
 import { machineExchange, type MachineReport } from './machine-exchange.js';
 import { credentialOperations, ownResources, type CredentialActor, type OwnActor, type PresentedCredential } from './own-resources.js';
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
-import { searchAcross, searchDeployment } from '../core/search.js';
+import { resolveSemanticSearch, searchAcross, searchDeployment } from '../core/search.js';
 import type { SearchRequest } from '../core/search-query.js';
-import { openCaptureMask } from '../core/capture-mask.js';
+import { captureMask, openCaptureMask } from '../core/capture-mask.js';
+import type { ContextTimings } from '../core/context-timing.js';
+import { recordProjectRemote } from '../core/remotes.js';
+import { writeSpore } from '../core/spore-admission.js';
 import { sessionFamily, type FamilyRequest } from '../read/family.js';
 import { readTaskDescriptions } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';
@@ -32,8 +36,8 @@ import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
-import { emit } from '../telemetry.js';
-import { admittedFor, authorizedMemberStore, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { emit, type Refusal } from '../telemetry.js';
+import { admittedFor, authorizedMemberStore, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -86,12 +90,14 @@ interface SessionInput {
   delivery?: { bodyBytes: number; sentAt?: number; turnEnd: boolean };
   /** An upload whose body nothing has read yet. */
   upload?: Upload;
+  /** Where a context request's stages are timed for its answer's header. */
+  timings?: ContextTimings;
   /** The signed-in account behind a dashboard session and where its request came from. */
   visitor?: Visitor;
 }
 
-/** What only a capture route's request carries beside its body's fields. */
-export type CarriedInput = Pick<SessionInput, 'delivery' | 'upload'>;
+/** What a machine's request carries beside its body's fields. */
+export type CarriedInput = Pick<SessionInput, 'delivery' | 'upload' | 'timings'>;
 
 type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
 
@@ -718,6 +724,78 @@ export function uploadOperation(present: (result: BlobResult | null) => Response
     if (!upload) throw new Error('Expected an upload');
     return present(await storeUpload({ db, blobs: env.blobs, platform: env.platform, settle }, { projectId, tokenId, memberId, now, clock }, upload));
   });
+}
+
+type MachineDeclaration = MemberDeclaration & { source: { kind: 'header' }; resolver: 'project'; subjects: readonly ['member'] };
+
+/** A machine at the Project its request named. The decision supplies all three, and its store carries every write. */
+function projectMachine(db: RelationalStore, decision: Authorized, { now }: SessionInput) {
+  const { memberId, writer } = machineAdmission(decision);
+  const { projectId, machineId } = writer;
+  return {
+    db, projectId, machineId, memberId, now,
+    /** Answers a fault of the request's own making, which sending it again would not mend. `facts` join the answer. */
+    refuse: (refusal: Refusal, facts: Readonly<Record<string, unknown>> = {}) => Response.json({ ...refused(writer, refusal), ...facts }),
+  };
+}
+export type ProjectMachine = ReturnType<typeof projectMachine>;
+
+/** The body as the request sent it, without a Project it names: that one is the decision's to admit. */
+function machineBody({ form, body: { projectId: _project, ...fields } }: SessionInput): DecodedBody {
+  return form === 'object' ? { form, fields } : { form };
+}
+
+/** What a machine reads or settles at the Project its request named. */
+export function machineOperation<const D extends MachineDeclaration>(declaration: D, serve: (machine: ProjectMachine, body: DecodedBody) => Promise<Response>) {
+  return new RegisteredOperation<D, Response>(issuer, declaration, 'member', (db, decision, _memberId, input) => serve(projectMachine(db, decision, input), machineBody(input)));
+}
+
+/** The same with the Project's one spore writer, bound to who is writing. A decision that admitted an import admitted an administrator. */
+function sporeMachine(db: RelationalStore, decision: Authorized, input: SessionInput) {
+  const machine = projectMachine(db, decision, input);
+  const { projectId, machineId, memberId, now } = machine;
+  return {
+    ...machine,
+    write: (change: Record<string, unknown>, saveId?: string) => writeSpore(change,
+      { env: { ...input.env, db }, projectId, now, saveId, principal: { kind: 'member', memberId, machineId, imports: decision.action === 'admin' } }),
+  };
+}
+export type SporeMachine = ReturnType<typeof sporeMachine>;
+
+export function sporeOperation(serve: (machine: SporeMachine, body: DecodedBody) => Promise<Response>) {
+  return new RegisteredOperation(issuer, dashboardPolicies.machineSporeWrites, 'member', (db, decision, _memberId, input) => serve(sporeMachine(db, decision, input), machineBody(input)));
+}
+
+/**
+ * The same with what composing a block takes. A remote the machine reports is bound to the admitted Project and chooses
+ * none. What follows the answer carries the same decision through a store of its own.
+ */
+function contextMachine(db: RelationalStore, decision: Authorized, input: SessionInput, clock: () => number) {
+  const { env, credential, timings } = input;
+  const machine = projectMachine(db, decision, input);
+  const { projectId, machineId, memberId, now } = machine;
+  const { writer } = machineAdmission(decision);
+  const guarded = { ...env, db };
+  const later = () => ({ ...env, db: authorizedMemberStore(decision, clock) });
+  return {
+    ...machine, timings,
+    classifyError: env.platform?.classifyError,
+    mask: () => captureMask(guarded),
+    semantic: () => resolveSemanticSearch(guarded),
+    startTurnLater: (sessionId: string, promptId: string | null, askedAt: number | null) => noteTurnStarted(later(), { ...writer, now }, sessionId, promptId, askedAt),
+    async bindRemote(remote: string) {
+      if (await recordProjectRemote(db, projectId, remote, now, memberId)) connectAfterBinding(later(), { projectId, remote, boundBy: memberId }, clock);
+    },
+    settings() {
+      if (!credential) throw new Error('Expected a credential admission');
+      return machineExchange(db, { memberId, machineId }, credential.report, clock).settings();
+    },
+  };
+}
+export type ContextMachine = ReturnType<typeof contextMachine>;
+
+export function contextOperation(serve: (machine: ContextMachine, body: DecodedBody) => Promise<Response>) {
+  return new RegisteredOperation(issuer, dashboardPolicies.machineMemory, 'member', (db, decision, _memberId, input, clock) => serve(contextMachine(db, decision, input, clock), machineBody(input)));
 }
 
 /** Mints the key that links the first administrator's account. The Project its request is first to name is created with it. */

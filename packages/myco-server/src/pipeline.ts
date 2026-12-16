@@ -759,12 +759,11 @@ export function createServer(deps: ServerDeps) {
       if (admission instanceof Response) return admission;
       if (typeof route.handler !== 'function') {
         const answered = await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now,
-          { delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
+          { timings: contextTimings, delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
         return await memberMachineSettings(request, env, auth, answered, route);
       }
       // The tool surface guards at `toolContext` and `grantToolContext`.
       const answered = await route.handler(admitsGrant(route) ? env : credentialWrites(env, auth), {
-        contextTimings,
         projectId, memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId,
         expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime,
         ...machineContractHeaders(request), body: body.text, now, clock: deps.now, origin: url.origin,

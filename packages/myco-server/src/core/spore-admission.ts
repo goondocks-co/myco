@@ -20,14 +20,12 @@ import { AGENT_LINE_GUIDANCE } from './injection.js';
 import { nearSpores, SAVE_NEAR_MATCHES } from './spore-near-matches.js';
 import { USER_AGENT_ID } from '../constants.js';
 import { importPolicy, sporeImportEnabled, SPORE_IMPORT_DISABLED, SPORE_IMPORT_NOT_ADMIN, SPORE_IMPORT_MACHINE_REQUIRED } from './import-policy.js';
-import { authorize, memberSubject } from '../auth/authorization.js';
 import type { Classifier, Refusal } from '../telemetry.js';
-import { ensureAgent } from '../db/runs/state.js';
 import type { RelationalStore, ServerEnv } from './adapters.js';
 import type { ProjectKey } from '../read/scope.js';
 
-/** A member writes from a machine, or from the dashboard with none (`machineId: null`), where no session can be cited. */
-type SporePrincipal = { kind: 'member'; memberId: string; machineId: string | null } | { kind: 'grant'; grantId: string }
+/** A member writes from a machine, or from the dashboard with none (`machineId: null`), where no session can be cited. `imports` is set when the decision behind the write admitted an administrator importing. */
+type SporePrincipal = { kind: 'member'; memberId: string; machineId: string | null; imports?: boolean } | { kind: 'grant'; grantId: string }
   | { kind: 'run'; runId: string; task: string | null; agentId: string; sessionId: string | null };
 interface SporeWriteContext { env: ServerEnv; projectId: string; principal: SporePrincipal; now: number; saveId?: string }
 type SporeWriteInput = Record<string, unknown>;
@@ -209,10 +207,7 @@ async function admittedSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext
   if (invalid !== null) return failure(invalid);
   try { return await admitSporeWrite(input, ctx); }
   catch (error) {
-    if (input.channel === 'import') {
-      if (error instanceof MemberWriteRefused) return importFailure(SPORE_IMPORT_NOT_ADMIN);
-      if (importRefused(error)) return importFailure(SPORE_IMPORT_DISABLED);
-    }
+    if (input.channel === 'import' && importRefused(error)) return importFailure(SPORE_IMPORT_DISABLED);
     if (error instanceof ServedSessionRefused) return failure(SESSION_NOT_SERVED,{tool:'myco_run_learning',op:'material',page:1});
     throw error;
   }
@@ -337,15 +332,13 @@ async function admitSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext): 
   return failure('unknown spore operation');
 }
 
-/** Admins import their own history while the Deployment explicitly admits spore import. */
+/** Admins import their own history while the Deployment explicitly admits spore import. The caller's decision says who is one, and its store holds that to the commit. */
 async function importSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext): Promise<unknown> {
   const p = ctx.principal;
   if (p.kind !== 'member') return importFailure(SPORE_IMPORT_NOT_ADMIN);
-  const subject = await memberSubject(ctx.env.db, p.memberId, 'http');
-  if (!authorize(subject, 'admin', { kind: 'project', deploymentId: subject.deploymentId, projectId: ctx.projectId, exists: true })) return importFailure(SPORE_IMPORT_NOT_ADMIN);
   if (p.machineId === null) return importFailure(SPORE_IMPORT_MACHINE_REQUIRED);
+  if (!p.imports) return importFailure(SPORE_IMPORT_NOT_ADMIN);
   if (!(await sporeImportEnabled(ctx.env.db)) || !(await importPolicy(ctx.env.db)).enabled) return importFailure(SPORE_IMPORT_DISABLED);
-  ctx = { ...ctx, env: { ...ctx.env, db: memberWriteStore(ctx.env.db, p.memberId, 'admin') } };
   const scope = { projectId: ctx.projectId };
   const session = await sessionOf(ctx, scope, input);
   if (!session.ok) return session;
@@ -353,7 +346,6 @@ async function importSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext):
   if (!cited.ok) return cited;
   const agentId = str(input.agent_id);
   if (agentId === undefined || agentId.length > MAX_SPORE_ID_CHARS) return failure('agentId is required for import');
-  await ensureAgent(ctx.env.db, { id: agentId, name: agentId, provider: null, model: null, enabled: true }, ctx.now);
   const at = int(input.created_at) ?? ctx.now;
   if (input.op === 'save') {
     const id = str(input.id), content = str(input.content), type = str(input.type);

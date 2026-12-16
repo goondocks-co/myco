@@ -20,7 +20,7 @@ import {
 import { handleCancelRun } from './api/run-cancel.js';
 import { handleRunnerRuns } from './api/runner-runs.js';
 import { handleFinishedRuns, handleRunHours } from './api/runs-page.js';
-import { dashboardPolicies, sporeWriteAction, httpPolicy } from './auth/http-authorization.js';
+import { dashboardPolicies, httpPolicy } from './auth/http-authorization.js';
 import type { SessionOperation } from './auth/operation-handler.js';
 import type { AuthorizationDeclaration } from './auth/authorization.js';
 import type { RawAction, RawResource } from './core/raw-resources.js';
@@ -129,10 +129,10 @@ type EnrollHandler = (env: ServerEnv, request: Request, now: number, source: str
 /** The key a member route answers under: `{<shape>: true|false, …}` on every outcome after authentication, refusals and 503s included. */
 export type Shape = 'persisted' | 'stored' | 'refreshed' | 'answered';
 
-/** `capture: false` marks a member route that is not a member's capture: it is answered on an archived Project, where a capture route is refused. Absent, the route is capture. `createProject: false` keeps a read from creating a missing Project. No route, capture or not, is refused for the bytes a credential has stored. `scope: 'credential'` marks a route answered on the presented credential alone: no Project is read from the request or resolved, whatever header it carries. Only such a route may declare `admitsLapsed: true`, the credential routes where a credential past its own expiry still authenticates — refresh decides against the lineage ceiling, and self-revocation ends its authority; every other route refuses an expired credential. `mintsAuthority: true` marks a member route whose answer is an authority that can outlive the presented credential — a successor token, a key that links a GitHub account and so opens the dashboard's session routes, where invitations, runtimes and grants are minted; a credential its issuer minted not to rotate is refused on every such route. */
+/** `capture: false` marks a member route that is not a member's capture: it is answered on an archived Project, where a capture route is refused. Absent, the route is capture. No route, capture or not, is refused for the bytes a credential has stored. `scope: 'credential'` marks a route answered on the presented credential alone: no Project is read from the request or resolved, whatever header it carries. Only such a route may declare `admitsLapsed: true`, the credential routes where a credential past its own expiry still authenticates — refresh decides against the lineage ceiling, and self-revocation ends its authority; every other route refuses an expired credential. `mintsAuthority: true` marks a member route whose answer is an authority that can outlive the presented credential — a successor token, a key that links a GitHub account and so opens the dashboard's session routes, where invitations, runtimes and grants are minted; a credential its issuer minted not to rotate is refused on every such route. */
 export type Route = { authorization: AuthorizationDeclaration & { transport: 'http' } } & (
   | { method: string; path: string; auth: 'public'; bodyMode: 'none'; handler: PublicHandler }
-  | ({ method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: Exclude<Shape, 'stored'>; capture?: boolean; createProject?: false; mintsAuthority?: true; handler: MemberHandler; grant?: GrantHandler; run?: RunHandler; legacyRunRoute?: true }
+  | ({ method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: Exclude<Shape, 'stored'>; capture?: boolean; mintsAuthority?: true; handler: MemberHandler; grant?: GrantHandler; run?: RunHandler; legacyRunRoute?: true }
     & ({ unbound?: never } | { shape: 'answered'; capture: false; unbound: UnboundMemberHandler }))
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; unbound?: never; grant?: never; run?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: CredentialHandler | SessionOperation; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
@@ -219,25 +219,25 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleRefresh.declaration, method: 'POST', path: '/tokens/refresh', auth: 'member', bodyMode: 'json', shape: 'refreshed', capture: false, scope: 'credential', admitsLapsed: true, mintsAuthority: true, credential: handleRefresh },
   { authorization: handleMemberCredentialRevoke.declaration, method: 'POST', path: '/members/credential/revoke', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', admitsLapsed: true, credential: handleMemberCredentialRevoke },
   // #1148 — bounded import and backfill
-  { authorization: httpPolicy({ kind: 'header', operation: 'register' }, 'plan', 'capture', 'project', ['member']), method: 'POST', path: '/import/plan', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleImportPlan },
-  { authorization: httpPolicy({ kind: 'header', operation: 'existing' }, 'processed', 'read', 'project', ['member']), method: 'POST', path: LEGACY_HISTORY_PATH, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, createProject: false, handler: handleLegacyHistory },
+  { authorization: handleImportPlan.declaration, method: 'POST', path: '/import/plan', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleImportPlan },
+  { authorization: handleLegacyHistory.declaration, method: 'POST', path: LEGACY_HISTORY_PATH, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleLegacyHistory },
   // The retained runtime channel binds every operation to its dispatch credential,
   // Project, lifecycle and task capability at the pipeline. It is not member capture.
   { authorization: httpPolicy({ kind: 'heldRun' }, 'run', 'execute', 'run', ['run']), method: 'POST', path: '/runs/claim', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleClaimRun },
   { authorization: httpPolicy({ kind: 'heldRun' }, 'run', 'execute', 'run', ['run']), method: 'POST', path: '/runs/update', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleUpdateRun },
   { authorization: httpPolicy({ kind: 'heldRun' }, 'run', 'execute', 'run', ['run']), method: 'POST', path: '/runs/report', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleWriteReport },
   { authorization: httpPolicy({ kind: 'heldRun' }, 'run', 'execute', 'run', ['run']), method: 'POST', path: '/runs/embedding-step', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleEmbeddingStep },
-  { authorization: httpPolicy({ kind: 'header', operation: 'existing' }, 'spore', sporeWriteAction, 'project', ['member']), method: 'POST', path: '/spores/save', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleSaveSpore },
-  { authorization: httpPolicy({ kind: 'header', operation: 'existing' }, 'spore', 'read', 'project', ['member']), method: 'POST', path: '/spores/list', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleListSpores },
-  { authorization: httpPolicy({ kind: 'header', operation: 'existing' }, 'spore', 'read', 'project', ['member']), method: 'POST', path: '/spores/get', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleGetSpore },
-  { authorization: httpPolicy({ kind: 'header', operation: 'existing' }, 'spore', sporeWriteAction, 'project', ['member']), method: 'POST', path: '/spores/resolve', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleResolveSpore },
+  { authorization: handleSaveSpore.declaration, method: 'POST', path: '/spores/save', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleSaveSpore },
+  { authorization: handleListSpores.declaration, method: 'POST', path: '/spores/list', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleListSpores },
+  { authorization: handleGetSpore.declaration, method: 'POST', path: '/spores/get', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleGetSpore },
+  { authorization: handleResolveSpore.declaration, method: 'POST', path: '/spores/resolve', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleResolveSpore },
   // What a prompt is served: the plan nudge and the session's unseen spores.
   // `capture: false`: this route answers a read of the Project's own intelligence.
-  { authorization: httpPolicy({ kind: 'header', operation: 'existing' }, 'processed', 'read', 'project', ['member']), method: 'POST', path: '/context/discard', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleDiscardContext },
-  { authorization: httpPolicy({ kind: 'header', operation: 'existing' }, 'processed', 'read', 'project', ['member']), method: 'POST', path: '/context/prompt', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handlePromptContext },
+  { authorization: handleDiscardContext.declaration, method: 'POST', path: '/context/discard', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleDiscardContext },
+  { authorization: handlePromptContext.declaration, method: 'POST', path: '/context/prompt', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handlePromptContext },
   // What a starting session or a starting subagent is served: the Project's
   // instructions.
-  { authorization: httpPolicy({ kind: 'header', operation: 'existing' }, 'processed', 'read', 'project', ['member']), method: 'POST', path: '/context/session', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleSessionContext },
+  { authorization: handleSessionContext.declaration, method: 'POST', path: '/context/session', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleSessionContext },
   // The tool surface: the seven MCP tools over the Deployment for a member, the
   // read-only six for an External Agent grant, answered as JSON-RPC. `answered`
   // is its refusal shape — an error envelope, at 400 or 503.

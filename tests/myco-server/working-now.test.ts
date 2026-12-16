@@ -13,7 +13,6 @@ import { mkdtempSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
-import { schemaSqlite } from './helpers/schema-template.js';
 import { handlePromptContext } from '@myco-server-worker/api/recall.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -27,7 +26,8 @@ import { blobPost, envelope, memberHeaders, memberPost, recordingDeferred, sqlit
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { FEATURES_HEADER, featuresNamed, TURN_END_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
-import { failingStatement, hangingStatement } from './helpers/store-faults.js';
+import { askAsMachine } from './helpers/capture.js';
+import { changingAtStatement, failingStatement, hangingStatement } from './helpers/store-faults.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 
 const TURN_STAMPS = ['sessions.startTurn', 'sessions.startTurnFromEvent'] as const;
@@ -280,59 +280,45 @@ describe('a session working now', () => {
   });
 
   it('opens the turn though the answer is never composed: the stamp is registered first and waits on nothing the answer reads', async () => {
-    // A client that stops waiting mid-compose, or a compose that never ends, must not cost the session its turn. Every
-    // statement but the stamp hangs, so nothing the answer reads (settings, the capability, spores) ever lands.
-    const sqlite = schemaSqlite();
-    const now = Date.now();
-    sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'p', 0)`);
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', 'sess_1', 'machine_1', 'tok', ?, ?)`, [now, now]);
-    const bun = serverEnvFromBunConfig({ sqlite, blobDir: mkdtempSync(join(tmpdir(), 'myco-blobs-')) });
-    const inner = bun.db;
-    const never = new Promise<never>(() => {});
-    const hung = (statement: ReturnType<typeof inner.prepare>) => {
-      const stalled = { ...statement, all: () => never, first: () => never, run: () => never, raw: () => never };
-      return { ...stalled, bind: (...values: unknown[]) => ({ ...statement.bind(...values), all: () => never, first: () => never, run: () => never, raw: () => never }) };
-    };
-    // Only a batch of stamps lands; every other batch hangs.
-    const stamps = new WeakSet<object>();
-    const stamp = (statement: ReturnType<typeof inner.prepare>) => ({ bind: (...values: unknown[]) => { const bound = statement.bind(...values); stamps.add(bound); return bound; } });
-    const db = { ...inner, prepare: (sql: string) => (/SET working_since = \?/.test(sql) ? stamp(inner.prepare(sql)) : hung(inner.prepare(sql))),
-      batch: (statements: readonly object[]) => (statements.every((statement) => stamps.has(statement)) ? inner.batch(statements as never) : never) };
-    const at = now - 1_000;
+    // A client that stops waiting mid-compose, or a compose that never ends, must not cost the session its turn. The
+    // answer's first read never returns, so nothing after it runs.
+    const r = await rig();
+    const hanging = hangingStatement(r.e.env.MYCO_DB, 'capture.sessionTombstone');
+    const deferred = recordingDeferred();
+    const at = r.now - 1_000;
     let answered = false;
-    void handlePromptContext({ ...bun, db } as never, {
-      projectId: 'proj_1', memberId: 'mem_1', machineId: 'machine_1', tokenId: 'tok', expiresAt: now + 60_000, lineageRoot: 'tok', lineageStartedAt: now,
-      runtime: { runtimeLabel: null, runtimeKind: null }, body: JSON.stringify({ sessionId: 'sess_1', promptId: promptIdAt(at), text: 'keep going' }), now, origin: 'https://s',
-    }).then(() => { answered = true; });
-    await bun.settle();
-    expect(answered).toBe(false);
-    expect((sqlite.query(`SELECT working_since FROM sessions WHERE session_id = 'sess_1'`).get() as { working_since: number }).working_since).toBe(at);
+    void worker.fetch(memberPost(r.token, { sessionId: 'sess_1', promptId: promptIdAt(at), text: 'keep going' }, '/context/prompt'), { ...r.e.env, MYCO_DB: hanging.store }, deferred).then(() => { answered = true; });
+    while (!hanging.landed()) await Bun.sleep(1);
+    await deferred.settle();
+    expect({ answered, workingSince: r.workingSince('sess_1') }).toEqual({ answered: false, workingSince: at });
+  });
+
+  it('opens no turn once the credential behind the prompt ends before the stamp, and the next prompt is refused', async () => {
+    const r = await rig();
+    const ending = changingAtStatement(r.e.env.MYCO_DB, 'sessions.startTurn', () => r.e.sqlite.run(`UPDATE member_credentials SET revoked_at = ? WHERE member_id = 'mem_machine_1'`, [r.now]));
+    await r.prompt('sess_1', promptIdAt(r.now - 1_000), { env: { ...r.e.env, MYCO_DB: ending.store } });
+    expect({ landed: ending.landed(), workingSince: r.workingSince('sess_1') }).toEqual({ landed: true, workingSince: null });
+    expect((await r.prompt('sess_1', promptIdAt(r.now - 500))).status).toBe(401);
   });
 
   it('on the self-hosted target, writes the stamp before the answer\'s reads, and composes the answer as before', async () => {
-    const sqlite = schemaSqlite();
-    const now = Date.now();
-    sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'p', 0)`);
-    sqlite.run(`INSERT INTO members (id, label, created_at) VALUES ('mem_1', 'm', 0)`);
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', 'sess_1', 'machine_1', 'tok', ?, ?)`, [now, now]);
+    const r = await rig();
     // Recall on, and a prompt with planning intent, so composing the answer runs statements of its own.
-    sqlite.run(`INSERT INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES ('proj_1', 'cortex', 1, ?, 'test')`, [now]);
-    const bun = serverEnvFromBunConfig({ sqlite, blobDir: mkdtempSync(join(tmpdir(), 'myco-blobs-')) });
+    r.e.sqlite.run(`INSERT OR REPLACE INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES ('proj_1', 'cortex', 1, ?, 'test')`, [r.now]);
+    const bun = serverEnvFromBunConfig({ sqlite: r.e.sqlite, blobDir: mkdtempSync(join(tmpdir(), 'myco-blobs-')) });
     const order: string[] = [];
     const inner = bun.db;
     const db = { ...inner, prepare: (sql: string) => { order.push(sql); return inner.prepare(sql); }, batch: inner.batch.bind(inner) };
-    const at = now - 1_000;
-    const answer = await handlePromptContext({ ...bun, db } as never, {
-      projectId: 'proj_1', memberId: 'mem_1', machineId: 'machine_1', tokenId: 'tok', expiresAt: now + 60_000, lineageRoot: 'tok', lineageStartedAt: now,
-      runtime: { runtimeLabel: null, runtimeKind: null }, body: JSON.stringify({ sessionId: 'sess_1', promptId: promptIdAt(at), text: 'draft the implementation plan' }), now, origin: 'https://s',
-    });
+    const at = r.now - 1_000;
+    const { token_id: tokenId } = r.e.sqlite.query(`SELECT id AS token_id FROM member_credentials WHERE member_id = 'mem_machine_1'`).get() as { token_id: string };
+    const answer = await askAsMachine(handlePromptContext, { ...bun, db }, { projectId: 'proj_1', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId, now: r.now },
+      { sessionId: 'sess_1', promptId: promptIdAt(at), text: 'draft the implementation plan' });
     expect(answer.status).toBe(200);
     await bun.settle();
-    const stamp = order.findIndex((sql) => /SET working_since = \?/.test(sql));
-    // The stamp is registered before anything is read, and on this target deferred work starts at once.
-    expect(stamp).toBe(0);
-    expect(order.some((sql) => /session_injections/.test(sql))).toBe(true);
-    expect((sqlite.query(`SELECT working_since FROM sessions WHERE session_id = 'sess_1'`).get() as { working_since: number }).working_since).toBe(at);
+    // The stamp is registered before anything the answer is made of is read, and on this target deferred work starts at once.
+    const [stamp, read, record] = [/SET working_since = \?/, /FROM session_tombstones/, /session_injections/].map((sql) => order.findIndex((one) => sql.test(one)));
+    expect([stamp! >= 0, stamp! < read!, read! < record!]).toEqual([true, true, true]);
+    expect(r.workingSince('sess_1')).toBe(at);
   });
 
   it('answers the prompt without waiting on the stamp, which may never finish', async () => {

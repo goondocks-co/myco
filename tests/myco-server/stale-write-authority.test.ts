@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { authorizeOperation, authorizedMemberStore } from '@myco-server-worker/auth/authorization.js';
 import { httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
+import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -124,6 +125,19 @@ describe('a member route whose authority ended after its authorization', () => {
       expect(r.state.fired).toBe(true);
       expect(spores(r)).toBe(0);
       expect((await worker.fetch(memberPost(token.token, save, '/spores/save'), r.fixture.env)).status).toBe(401);
+    } finally { r.fixture.sqlite.close(); }
+  });
+
+  it('imports nothing once its administrator is demoted, not even the agent the record names, and says so when asked again', async () => {
+    const r = rig();
+    try {
+      const { token } = await memberToken(r);
+      r.fixture.sqlite.run("UPDATE members SET role='admin' WHERE id=?", [MEMBER]);
+      await settingsWriter(r.fixture.db).setLeaf('import.spores_enabled', true, 'mem_machine_1', NOW);
+      r.state.change = f => { f.sqlite.run("UPDATE members SET role='member' WHERE id=?", [MEMBER]); };
+      const imported = async () => (await worker.fetch(memberPost(token, { ...save, channel: 'import', agentId: 'importing-agent' }, '/spores/save'), r.fixture.env)).json();
+      expect([await imported(), await imported()]).toMatchObject([{ persisted: false, code: 'unavailable' }, { persisted: false, code: 'not_admin' }]);
+      expect([r.state.fired, spores(r), r.fixture.sqlite.query("SELECT id FROM agents WHERE id='importing-agent'").all()]).toEqual([true, 0, []]);
     } finally { r.fixture.sqlite.close(); }
   });
 

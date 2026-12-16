@@ -1,3 +1,5 @@
+import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
+import type { SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
 import type { ContentStore, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { ingestEvent as ingest, planEventWrite as plan, type IngestContext } from '@myco-server-worker/ingest/events.js';
 import { storeUpload } from '@myco-server-worker/ingest/blobs.js';
@@ -25,3 +27,11 @@ export async function uploadBlob(env: Fixture, { projectId, tokenId, now }: Pick
   return key;
 }
 export const publishDocuments = (env: Fixture, now: number, limits: Parameters<typeof publish>[2]) => publish(capture(env.db, env), now, limits);
+
+type Served = Pick<SessionOperation, 'declaration' | 'invoke'>;
+/** A machine's request served as the pipeline serves it: decided on the store `env` holds, then run under that decision. */
+export async function askAsMachine(operation: Served, env: Partial<ServerEnv>, { projectId, memberId, machineId, tokenId, now }: Pick<IngestContext, 'projectId' | 'machineId' | 'tokenId' | 'now'> & { memberId: string }, body: object): Promise<Response> {
+  const decision = await authorizeOperation(env.db, operation.declaration, { kind: 'member', memberId, machineId, tokenId }, { projectId, body: { ...body } }, now);
+  if (decision.kind !== 'authorized') throw new Error(decision.code);
+  return operation.invoke(decision, { env, now, form: 'object', body } as never, () => now);
+}

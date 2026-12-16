@@ -5,6 +5,7 @@ import { MAX_SPORE_LIMIT, type SporeInsert, type SporeRow } from '../../core/spo
 import type { ProjectKey } from '../../read/scope.js';
 import { assertion, commitNamed, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
 import { leafOnSql } from '../settings/admission.js';
+import { SQL_NOW_MS } from '../../core/run-deadline.js';
 import { SPORE_COLUMNS, SPORE_READ_COLUMNS } from './browse.js';
 
 /** One spore row: how it is written, repaired from an import, and read back by id. */
@@ -27,6 +28,13 @@ const insertSql = (conflict: string) => `INSERT INTO spores (project_id,id,agent
 
 /** Aborts the batch on an id the Project already holds. */
 const insertRow = write<InsertSlots, SporeRow>({ name: 'spores.insert', sql: insertSql('') });
+const importedAgent = write<[agent: string, project: string | null, spore: string | null]>({ name: 'spores.importedAgent', sql:
+  `INSERT INTO agents (id,name,source,enabled,created_at,updated_at) SELECT ?1,?1,'built-in',1,${SQL_NOW_MS},${SQL_NOW_MS}
+    WHERE NOT EXISTS (SELECT 1 FROM spores WHERE project_id=?2 AND id=?3) ON CONFLICT (id) DO NOTHING` });
+/** The agent an imported record names, declared in the commit that stores the record. `unlessHeld` is the spore whose being held already stores nothing. */
+export const importedAgentWrite = (agentId: string, unlessHeld?: { projectId: string; id: string }): Bound =>
+  importedAgent.bind(agentId, unlessHeld?.projectId ?? null, unlessHeld?.id ?? null);
+
 /** Leaves a held id as it is and returns nothing. */
 const insertUnlessHeld = write<InsertSlots, SporeRow>({ name: 'spores.insertUnlessHeld', sql: insertSql('ON CONFLICT (project_id, id) DO NOTHING') });
 
@@ -61,7 +69,7 @@ export const sporeInsertWrite = (scope: ProjectKey, row: SporeInsert): Bound<Spo
 export async function insertSpore(db: RelationalStore, scope: ProjectKey, row: SporeInsert): Promise<SporeRow | null> {
   const insert = insertUnlessHeld.bind(...insertSlots(scope, row));
   if (row.channel !== 'import') return first(db, insert);
-  return (await commitNamed(db, { imported: importAdmittedAssertion(), insert })).insert.results[0] ?? null;
+  return (await commitNamed(db, { imported: importAdmittedAssertion(), agent: importedAgentWrite(row.agentId, { ...scope, id: row.id }), insert })).insert.results[0] ?? null;
 }
 
 export const getSpore = (db: RelationalStore, scope: ProjectKey, id: string): Promise<SporeWithSource | null> => first(db, sporeById.bind(scope.projectId, id));

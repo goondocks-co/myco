@@ -2,7 +2,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import type { ResolutionAction, SporeInsert, SporeProvenance, SporeRow, SporeStatus } from '../../core/spores.js';
 import type { ProjectKey } from '../../read/scope.js';
 import { assertion, commitNamed, refusalCode, refusalDetail, write } from '../index.js';
-import { importAdmittedAssertion, importRefused, sporeInsertWrite } from './records.js';
+import { importAdmittedAssertion, importedAgentWrite, importRefused, sporeInsertWrite } from './records.js';
 import { curationMergeHistory, curationResolutionHistory } from './curation-history.js';
 
 /**
@@ -112,6 +112,7 @@ export async function resolveSpore(db: RelationalStore, scope: ProjectKey, reque
       imported: imported ? [importAdmittedAssertion()] : [],
       admitted: resolveAdmitted.bind(scope.projectId, event.id, event.sporeId, expected, imported ? 1 : 0, expect.revision ?? null, grantOf(authority),
         event.newSporeId, imported ? 0 : 1),
+      agent: imported ? [importedAgentWrite(event.agentId)] : [],
       event: insertEvent.bind(scope.projectId, event.id, event.agentId, event.sporeId, event.action, event.newSporeId, event.reason, event.sessionId,
         event.author, event.provenance?.kind ?? null, event.provenance?.ref ?? null, event.createdAt),
       history: !imported && expected==='active' && event.newSporeId!==null && (event.action==='consolidate'||event.action==='supersede')

@@ -38,12 +38,14 @@ import { maintenanceDue } from '@myco-server-worker/core/store-maintenance.js';
 import { readStorage } from '@myco-server-worker/core/storage-report.js';
 import { sporeImportEnabled } from '@myco-server-worker/core/import-policy.js';
 import { handleImportPlan } from '@myco-server-worker/api/import.js';
+import { importPolicy } from '@myco-server-worker/core/import-policy.js';
 import { readCredentialStatus } from '@myco-server-worker/core/deployment-status.js';
 import { first } from '@myco-server-worker/db/index.js';
 import { projectCreationAllowed } from '@myco-server-worker/db/storage/projects.js';
 import { embeddingKeepsAwake } from '@myco-server-worker/core/embedding/jobs.js';
 import { configuredEmbeddingProvider } from '@myco-server-worker/core/embedding/configured-provider.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
+import { askAsMachine } from '../../myco-server/helpers/capture.js';
 import { issueMemberToken } from '../../myco-server/helpers/member-token.js';
 import { seededSqlite } from '../../myco-server/helpers/d1.js';
 import { indexFixture } from '../../myco-server/helpers/vector-index.js';
@@ -354,9 +356,9 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
     consumer: at('db/storage/projects.ts', projectCreationAllowed), value: () => false, invalid: () => 0, observe: (r) => first(r.env.db, projectCreationAllowed(MEMBER_PRINCIPAL.id)),
   },
   'import.spores_enabled': { value: () => true, invalid: () => 0, observe: r => sporeImportEnabled(r.env.db) },
-  'import.enabled': { consumer: at('api/import.ts', handleImportPlan), value: () => false, invalid: () => 0, observe: importPlan },
-  'import.window_days': { consumer: at('api/import.ts', handleImportPlan), value: () => 7, invalid: () => 2.5, observe: importPlan },
-  'import.max_sessions_per_harness': { consumer: at('api/import.ts', handleImportPlan), value: () => 1, invalid: () => 1.5, observe: importPlan },
+  'import.enabled': { consumer: at('core/import-policy.ts', importPolicy), value: () => false, invalid: () => 0, observe: importPlan },
+  'import.window_days': { consumer: at('core/import-policy.ts', importPolicy), value: () => 7, invalid: () => 2.5, observe: importPlan },
+  'import.max_sessions_per_harness': { consumer: at('core/import-policy.ts', importPolicy), value: () => 1, invalid: () => 1.5, observe: importPlan },
   'single_turn.provider': {
     // A stored provider Myco does not offer is a held choice: nothing answers, and no other answerer takes its work.
     value: () => 'anthropic', invalid: () => 'not-bundled', invalidMeans: { observed: 'held: not_offered' }, observe: (r) => completionObservation(r, 'url'),
@@ -404,11 +406,8 @@ async function heldDispatch(r: Rig): Promise<unknown> {
 /** The import plan the server answers for three transcripts of one agent, ten days old: what it admits, under what policy. */
 async function importPlan(r: Rig): Promise<unknown> {
   const { tokenId } = await issueMemberToken(r.env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-  const body = JSON.stringify({
-    candidates: [1, 2, 3].map((n) => ({ sessionId: `s_import_${n}`, transcriptId: `tx_import_${n}`, agent: 'claude-code', sizeBytes: 1000, modifiedAt: NOW - 10 * DAY, headHash: null })),
-  });
-  const ctx = { projectId: 'proj_1', machineId: 'machine_1', tokenId, bodyBytes: body.length, now: NOW, body, origin: null } as never;
-  const answer = await json(await handleImportPlan(r.env, ctx));
+  const candidates = [1, 2, 3].map((n) => ({ sessionId: `s_import_${n}`, transcriptId: `tx_import_${n}`, agent: 'claude-code', sizeBytes: 1000, modifiedAt: NOW - 10 * DAY, headHash: null }));
+  const answer = await json(await askAsMachine(handleImportPlan, r.env, { projectId: 'proj_1', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId, now: NOW }, { candidates }));
   return { policy: answer.policy ?? null, counts: answer.counts ?? null, refused: answer.code ?? answer.reason ?? null };
 }
 
