@@ -152,6 +152,10 @@ const withFetch = (request: Request, env: unknown, fetchImpl: OutboundFetch) =>
   createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, fetchImpl })
     .handleRequest(request, serverEnvFromBindings(env as never));
 
+/** GitHub answering a sign-in: a token for the code, and this account for the token. */
+const github = (id: number): OutboundFetch => async (input) => String((input as Request).url ?? input).includes('api.github.com')
+  ? Response.json({ id, login: 'octocat' }) : Response.json({ access_token: 'gho_test' });
+
 const cookieValue = (header: string, name: string): string | null => {
   for (const set of header.split(/,(?=[^ ;]+=)/)) {
     const t = set.trim();
@@ -159,6 +163,10 @@ const cookieValue = (header: string, name: string): string | null => {
   }
   return null;
 };
+
+/** Starts a sign-in meant to end on `next`, and answers the state it plants. */
+const begin = async (env: Parameters<typeof worker.fetch>[1], next = ''): Promise<string> =>
+  cookieValue((await worker.fetch(new Request(`https://s/auth/login${next && `?next=${encodeURIComponent(next)}`}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env)).headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
 
 describe('sign-in', () => {
   it('redirects to github and plants a state cookie the callback can check', async () => {
@@ -175,14 +183,8 @@ describe('sign-in', () => {
   it('signs the owner in and sets the session cookie', async () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
-    const login = await worker.fetch(new Request('https://s/auth/login', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env);
-    const state = cookieValue(login.headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
-    const res = await createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, fetchImpl: (async (input) => (String((input as Request).url ?? input).includes('api.github.com')
-          ? Response.json({ id: 583231, login: 'octocat' })
-          : Response.json({ access_token: 'gho_test' }))) as OutboundFetch }).handleRequest(
-      new Request(`https://s/auth/callback?code=the-code&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }),
-      serverEnvFromBindings(env as never)
-    );
+    const state = await begin(env);
+    const res = await withFetch(new Request(`https://s/auth/callback?code=the-code&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }), env, github(583231));
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/');
     const session = cookieValue(res.headers.get('set-cookie')!, SESSION_COOKIE)!;
@@ -192,13 +194,9 @@ describe('sign-in', () => {
   it('returns a signed-out person to the dashboard page they asked for, and to the start for any other address', async () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
-    const server = createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, fetchImpl: (async (input) => (String((input as Request).url ?? input).includes('api.github.com')
-      ? Response.json({ id: 583231, login: 'octocat' }) : Response.json({ access_token: 'gho_test' }))) as OutboundFetch });
     const landing = async (next: string) => {
-      const login = await worker.fetch(new Request(`https://s/auth/login?next=${encodeURIComponent(next)}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env);
-      const state = cookieValue(login.headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
-      const res = await server.handleRequest(new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }),
-        serverEnvFromBindings(env as never));
+      const state = await begin(env, next);
+      const res = await withFetch(new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }), env, github(583231));
       expect(res.status).toBe(302);
       return res.headers.get('location');
     };
@@ -211,8 +209,7 @@ describe('sign-in', () => {
     const env = { ...e.env, ...OWNER_ENV };
     const callback = async (answers: Response[]) => {
       let asked = 0;
-      const login = await worker.fetch(new Request('https://s/auth/login?next=%2Fsettings%2Frepositories', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env);
-      const state = cookieValue(login.headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
+      const state = await begin(env, '/settings/repositories');
       const server = createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, fetchImpl: (async (input) => {
         if (String((input as Request).url ?? input).includes('api.github.com')) return Response.json({ id: 583231, login: 'octocat' });
         asked += 1;
@@ -235,14 +232,8 @@ describe('sign-in', () => {
   it('signs in an account no member is linked to, and that session reaches no member route: membership is decided per request, not at the door', async () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
-    const login = await worker.fetch(new Request('https://s/auth/login', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env);
-    const state = cookieValue(login.headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
-    const res = await createServer({ now: () => Date.now(), sourceOf: cloudflareSourceOf, fetchImpl: (async (input) => (String((input as Request).url ?? input).includes('api.github.com')
-          ? Response.json({ id: 999999, login: 'octocat' })
-          : Response.json({ access_token: 'gho_test' }))) as OutboundFetch }).handleRequest(
-      new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }),
-      serverEnvFromBindings(env as never)
-    );
+    const state = await begin(env);
+    const res = await withFetch(new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` } }), env, github(999999));
     expect(res.status).toBe(302);
     const session = cookieValue(res.headers.get('set-cookie')!, SESSION_COOKIE)!;
     expect((await verifySession(SESSION_SECRET, session, Date.now(), await deploymentIdentity(e.db)))?.sub).toBe('999999');
@@ -254,11 +245,10 @@ describe('sign-in', () => {
     expect([out.status, out.headers.get('set-cookie')]).toEqual([204, setCookie('', 0)]);
   });
 
-  it('refuses a callback in any browser but the one its state was planted in, however well signed, without asking GitHub', async () => {
+  it('refuses a callback in any browser but the one its state was planted in, and a planted state this server never signed, without asking GitHub', async () => {
     const env = { ...sqliteEnv().env, ...OWNER_ENV };
-    const begin = async () => cookieValue((await worker.fetch(new Request('https://s/auth/login', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env)).headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
-    const state = await begin();
-    for (const planted of ['', await begin()]) {
+    const signed = await begin(env);
+    for (const [state, planted] of [[signed, ''], [signed, await begin(env)], ['zzz.yyy', 'zzz.yyy']]) {
       const res = await withFetch(new Request(`https://s/auth/callback?code=c&state=${state}`, { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${planted}` } }), env,
         () => { throw new Error('a refused sign-in asked GitHub'); });
       expect([res.status, cookieValue(res.headers.get('set-cookie')!, SESSION_COOKIE)]).toEqual([400, null]);
@@ -435,8 +425,7 @@ describe('the session cookie a browser actually receives', () => {
   it('carries every flag on the real Set-Cookie of a completed sign-in', async () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
-    const login = await worker.fetch(new Request('https://s/auth/login', { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env);
-    const state = cookieValue(login.headers.get('set-cookie')!, OAUTH_STATE_COOKIE)!;
+    const state = await begin(env);
     const res = await withFetch(
       new Request(`https://s/auth/callback?code=the-code&state=${encodeURIComponent(state)}`, {
         headers: { 'cf-connecting-ip': '1.2.3.4', cookie: `${OAUTH_STATE_COOKIE}=${state}` },

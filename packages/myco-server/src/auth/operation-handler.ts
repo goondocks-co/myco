@@ -205,32 +205,32 @@ export function signInOperation<const N extends SignInName>(name: N, decode: (qu
   }, name);
 }
 
-interface AccountInput extends Pick<SignedInAccount, 'classifyError' | 'now' | 'account'> { body: DecodedBody }
+interface AccountInput extends Pick<SignedInAccount, 'classifyError' | 'account'> { body: DecodedBody }
 export type AccountOperation = AdmittedOperation<MemberDeclaration, AccountInput, Response>;
 type AccountName = keyof typeof accountOperations;
 const accounts: { readonly [N in AccountName]: (actor: SignedInAccount, input: AskOf<typeof accountOperations, N>) => Promise<ResultOf<typeof accountOperations, N>> } = accountOperations;
 
-/** What a signed-in account does for itself. The account is its session's, and the member beside it the decision's, or none. */
+/** What a signed-in account does for itself. The account is its session's, the member beside it the decision's, or none, and the time the one its body had arrived by. */
 export function accountOperation<const N extends AccountName>(name: N, decode: (body: DecodedBody) => AskOf<typeof accountOperations, N> | Response,
   present: (result: ResultOf<typeof accountOperations, N>) => Response): AccountOperation {
   return new AdmittedOperation(issuer, entryPolicies.account, async (decision, { body, ...session }, clock) => {
     const input = decode(body);
     return input instanceof Response ? input
-      : present(await accounts[name]({ ...session, db: admittedStore(decision, clock), subject: decision.subject }, input));
+      : present(await accounts[name]({ ...session, now: clock(), db: admittedStore(decision, clock), subject: decision.subject }, input));
   }, name);
 }
 
-interface EnrollmentInput extends Omit<EnrollingMachine, 'db'> { body: DecodedBody }
+interface EnrollmentInput extends Omit<EnrollingMachine, 'db' | 'now'> { body: DecodedBody }
 export type EnrollmentOperation = AdmittedOperation<MemberDeclaration, EnrollmentInput, Response>;
 type EnrollmentName = keyof typeof enrollmentOperations;
 const enrollments: { readonly [N in EnrollmentName]: (machine: EnrollingMachine, input: AskOf<typeof enrollmentOperations, N>) => Promise<ResultOf<typeof enrollmentOperations, N>> } = enrollmentOperations;
 
-/** One step of a machine becoming a member's, before it holds a credential. What it presents is decoded once, and the operation spends it. */
+/** One step of a machine becoming a member's, before it holds a credential. What it presents is decoded once, and the operation spends it at the time its body had arrived by. */
 export function enrollmentOperation<const N extends EnrollmentName>(name: N, decode: (body: DecodedBody) => AskOf<typeof enrollmentOperations, N> | Response,
   present: (result: ResultOf<typeof enrollmentOperations, N>) => Response): EnrollmentOperation {
   return new AdmittedOperation(issuer, entryPolicies.enrollment, async (decision, { body, ...machine }, clock) => {
     const input = decode(body);
-    return input instanceof Response ? input : present(await enrollments[name]({ ...machine, db: admittedStore(decision, clock) }, input));
+    return input instanceof Response ? input : present(await enrollments[name]({ ...machine, now: clock(), db: admittedStore(decision, clock) }, input));
   }, name);
 }
 

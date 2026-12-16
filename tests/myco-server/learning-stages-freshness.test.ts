@@ -128,7 +128,7 @@ for (const atBatch of [false, true]) it(`refuses card writes retryably if the do
 });
 
 for (const wrote of [true, false]) it(wrote ? 'completes a card run whose cards were all stored before the Project turned learning off, though the switch stopped its last record'
-  : 'fails a card run that never wrote, though every turn it was given has since changed', async () => {
+  : 'fails a card run that never wrote, though every turn it was given has since changed and another run carded one', async () => {
   await withDocumentStores(async db => {
     const turns = plainTurns(2, 1150);
     const run = await cardRun(db, turns);
@@ -137,7 +137,7 @@ for (const wrote of [true, false]) it(wrote ? 'completes a card run whose cards 
     run.bindings.MYCO_DB = off.store;
     if (wrote) expect(await run.harness.call(run.claimed.run.runToken, 'myco_run_cards', { op: 'write', revision,
       cards: turns.map(turn => ({ turns: [turn.id], signal: 'high', card: EMPTY_CARD })) })).toMatchObject({ code: 'tool_call_failed' });
-    else await db.prepare('UPDATE turn_cards SET changes=changes+1').run();
+    else await db.prepare("UPDATE turn_cards SET changes=changes+1,run_id='another_run',state=CASE turn_key WHEN ?1 THEN 'carded' ELSE state END").bind(turns[0].id).run();
     expect(off.landed()).toBe(wrote);
     await run.harness.call(run.claimed.run.runToken, 'myco_run', { op: 'report', action: CARD_REPORT_ACTION, summary: 'carded', audit: RUN_AUDIT });
     expect(await end(run.harness, run.claimed.run, NOW + DAY + 1, 'completed')).toEqual({ ended: true, status: wrote ? 'completed' : 'failed' });

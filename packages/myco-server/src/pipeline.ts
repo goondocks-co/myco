@@ -1,6 +1,7 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { isProjectId, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import { MACHINE_UPDATE_HEADER, machineUpdateReport, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
+import { githubInstallationReader } from './core/github-app.js';
 import { SPORE_IMPORT_NOT_ADMIN } from './core/import-policy.js';
 import { machineExchange } from './auth/machine-exchange.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
@@ -390,7 +391,7 @@ export function createServer(deps: ServerDeps) {
       if (bounded === null) return refuseOversized(bodyBound);
       try {
         if (typeof handler === 'function') return await handler(env, bounded, now, source);
-        return isOperationHandler(handler, authorization) ? await handler.invoke(decision, { now, source, origin: url.origin, body: decodeBody(await bounded.text()) }, deps.now) : unauthorized();
+        return isOperationHandler(handler, authorization) ? await handler.invoke(decision, { source, origin: url.origin, body: decodeBody(await bounded.text()) }, deps.now) : unauthorized();
       } catch (err) {
         emit({ kind: 'request_error', error_class: classify(err, errorClassifierOf(env)) });
         return unavailable();
@@ -429,7 +430,7 @@ export function createServer(deps: ServerDeps) {
         const { authorization, handler } = matched.route;
         const decision = await authorizeHttp(undefined, authorization, { kind: 'public' }, {}, now);
         if (decision.kind === 'refused' || !isOperationHandler(handler, authorization)) return unauthorized();
-        return handler.invoke(decision, { secrets: env.secrets, outbound: env.outbound, config, fetchImpl: deps.fetchImpl, now, origin: url.origin, deploymentId,
+        return handler.invoke(decision, { githubInstallation: githubInstallationReader(env, () => now), config, fetchImpl: deps.fetchImpl, now, origin: url.origin, deploymentId,
           searchParams: url.searchParams, cookie: request.headers.get('cookie') }, deps.now);
       }
       const session = presented === null ? null : await verifySession(config.sessionSecret, presented, now, deploymentId);
@@ -463,7 +464,7 @@ export function createServer(deps: ServerDeps) {
         if (matched.route.authority === 'account') {
           const { handler } = matched.route;
           return isOperationHandler(handler, matched.route.authorization)
-            ? await handler.invoke(authorization, { classifyError: env.platform.classifyError, now, account: { sub: session.sub, login: session.login }, body: decoded }, deps.now) : unauthorized();
+            ? await handler.invoke(authorization, { classifyError: env.platform.classifyError, account: { sub: session.sub, login: session.login }, body: decoded }, deps.now) : unauthorized();
         }
         freshDispatch = authorization.resource.kind === 'run' && authorization.action === 'admin' && matched.route.authorization.source.kind === 'body';
         const { subject } = authorization;
