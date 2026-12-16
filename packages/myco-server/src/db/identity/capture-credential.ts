@@ -9,8 +9,9 @@ import { first, read } from '../index.js';
 const CARRIED_RESERVATIONS = 256;
 
 /**
- * A credential admits a member's capture by being live, and by nothing else it
- * carries. Capture is never refused for
+ * A member's capture is admitted by its request's decision: the credential unexpired,
+ * unrevoked and still bound as it was, the member still in their role, and the Project
+ * taking capture. Capture is never refused for
  * volume: `member_credentials.bytes_written` is a reporting counter, charged for
  * every stored event body and blob byte and carried to a rotated successor, and
  * no admission compares it (#1416). Abuse is bounded by the per-request size caps

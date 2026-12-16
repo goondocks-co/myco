@@ -320,19 +320,23 @@ test('an import disabled at its insert is refused and can be retried after admis
   try {
     await settingsWriter(f.db).setLeaf('import.spores_enabled', true, 'mem_machine_1', f.now);
     const token = await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, f.now);
-    const post = async (sessionId: string | null = null, fault = false) => {
+    const post = async (sessionId: string | null = null, fault = false, over = {}) => {
       const landing = fault ? changingAtStatement(f.db, 'spores.insertUnlessHeld', () => {
         f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('import.enabled','false',0,'test')");
       }) : undefined;
       f.env.MYCO_DB = landing?.store ?? f.db;
-      const body = await (await worker.fetch(memberPost(token.token, { ...spore('racing-import'), channel: 'import', sessionId }, '/spores/save'), f.env)).json() as Record<string, unknown>;
+      const body = await (await worker.fetch(memberPost(token.token, { ...spore('racing-import'), channel: 'import', agentId: 'import-agent', sessionId, ...over }, '/spores/save'), f.env)).json() as Record<string, unknown>;
       if (landing !== undefined) expect(landing.landed()).toBe(true);
       return body;
     };
+    const agents = () => f.sqlite.query("SELECT id FROM agents WHERE id LIKE 'import-agent%'").all();
     expect(await post(null, true)).toMatchObject({ persisted: false });
-    expect(f.sqlite.query("SELECT id FROM spores WHERE id='racing-import'").get()).toBeNull();
+    expect([f.sqlite.query("SELECT id FROM spores WHERE id='racing-import'").get(), agents()]).toEqual([null, []]);
     f.sqlite.run("DELETE FROM deployment_settings WHERE leaf='import.enabled'");
-    expect(await post()).toMatchObject({ persisted: true, spore: { id: 'racing-import' } });
+    expect(await post()).toMatchObject({ persisted: true, spore: { id: 'racing-import', agentId: 'import-agent' } });
+    expect(await post(null, false, { agentId: 'import-agent-2' })).toMatchObject({ persisted: true, duplicate: true });
+    expect(await post(null, false, { id: 'unwritten-import', agentId: 'import-agent-2', content: undefined })).toMatchObject({ persisted: false });
+    expect(agents()).toEqual([{ id: 'import-agent' }]);
     f.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','sess_1','machine_1','tok_1',1,1)");
     expect(await post('sess_1', true)).toMatchObject({ persisted: false });
     expect(f.sqlite.query("SELECT session_id FROM spores WHERE id='racing-import'").get()).toEqual({ session_id: null });

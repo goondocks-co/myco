@@ -222,7 +222,7 @@ describe('erasing a spore', () => {
     ]) expect({ op: again.op, ...await h.tool(again) }).toMatchObject({ op: again.op, ok: false, code: 'spore_erased' });
     await settingsWriter(h.db).setLeaf('import.spores_enabled', true, PRINCIPAL.id, NOW);
     const imported = (event: Record<string, unknown>) => writeSpore({ channel: 'import', agent_id: AGENT, created_at: NOW - 5, reason: `it held ${WORD}`, ...event },
-      { ...h.at, principal: { ...h.at.principal, machineId: 'machine_1' } });
+      { ...h.at, principal: { ...h.at.principal, machineId: 'machine_1', imports: true } });
     expect(await imported({ op: 'obsolete', id: 'sp1', event_id: 'older-history', status: 'obsolete' })).toMatchObject({ ok: false, code: 'spore_erased' });
     expect(await h.read()).toEqual(held);
     expect(JSON.stringify(h.sqlite.query('SELECT * FROM resolution_events').all())).not.toContain(WORD);

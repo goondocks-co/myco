@@ -20,6 +20,7 @@ import { handleImportPlan } from '@myco-server-worker/api/import.js';
 import { LEGACY_IMPORT_ADAPTER } from '@goondocks/myco-shared/member-protocol';
 import { IMPORT_MAX_SESSIONS_DEFAULT, IMPORT_WINDOW_DAYS_DEFAULT } from '@myco-server-worker/core/import-policy.js';
 import { RETIRED_BYTE_CEILING } from './helpers/fixtures.js';
+import { askAsMachine } from './helpers/capture.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { sqliteEnv, count } from './helpers/fixtures.js';
@@ -69,15 +70,14 @@ async function rig() {
     sqlite.run(`UPDATE member_credentials SET bytes_written = ? WHERE id = ?`, [bytes, issued.tokenId]);
 
   const plan = async (offers: readonly Offer[], over: Record<string, unknown> = {}) => {
-    const body = JSON.stringify({
+    const body = {
       ...over,
       candidates: offers.map((o) => ({
         sessionId: o.sessionId, transcriptId: o.transcriptId, agent: o.agent ?? 'claude-code',
         sizeBytes: o.sizeBytes ?? 1000, modifiedAt: o.modifiedAt ?? NOW, headHash: o.headHash ?? null,
       })),
-    });
-    const ctx = { projectId: PROJECT, machineId: MACHINE, tokenId: issued.tokenId, bodyBytes: body.length, now: NOW, body, origin: null } as never;
-    return await jsonBody<Record<string, unknown>>(await handleImportPlan(serverEnv, ctx));
+    };
+    return await jsonBody<Record<string, unknown>>(await askAsMachine(handleImportPlan, serverEnv, { projectId: PROJECT, memberId: 'mem_machine_1', machineId: MACHINE, tokenId: issued.tokenId, now: NOW }, body));
   };
 
   /** Every candidate's answer, keyed by identity, so an assertion names the transcript rather than a position. */

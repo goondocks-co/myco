@@ -28,8 +28,10 @@
  * here and are cooperative; the switch is a property of the Deployment and is
  * an admission as well.
  */
-import type { ServerEnv } from '../core/adapters.js';
-import type { RouteContext } from '../context.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { machineOperation } from '../auth/operation-handler.js';
+import type { RelationalStore } from '../core/adapters.js';
+import type { ProjectKey } from '../read/scope.js';
 import { IMPORT_PLAN_MAX_CANDIDATES } from '../constants.js';
 import { importPolicy, IMPORT_DISABLED } from '../core/import-policy.js';
 import { tombstonedAmong } from '../db/sessions/tombstones.js';
@@ -40,7 +42,6 @@ import {
   sessions_sessionsWithImportedPrompts as sessionsWithImportedPrompts,
 } from '../read/catalog/sessions.js';
 import { LEGACY_IMPORT_ADAPTER } from '@goondocks/myco-shared/member-protocol';
-import { refused } from '../ingest/events.js';
 import { emit, refusal } from '../telemetry.js';
 
 const DAY_MS = 86_400_000;
@@ -156,30 +157,29 @@ function planCandidates(candidates: readonly Candidate[], held: readonly HeldTra
   return { answers, counts, uncompared };
 }
 
-export async function handleImportPlan(env: ServerEnv, ctx: RouteContext): Promise<Response> {
-  let body: unknown;
-  try { body = JSON.parse(ctx.body); } catch { return Response.json(refused(ctx, BAD_BODY)); }
-  if (!isRecord(body)) return Response.json(refused(ctx, BAD_BODY));
+export const handleImportPlan = machineOperation(dashboardPolicies.importPlan, async (machine, request) => {
+  if (request.form !== 'object') return machine.refuse(BAD_BODY);
+  const { db, projectId, now } = machine, body = request.fields, scope = { projectId };
 
   const offered = Array.isArray(body.candidates) ? body.candidates : null;
-  if (offered === null) return Response.json(refused(ctx, BAD_BODY));
-  if (offered.length > IMPORT_PLAN_MAX_CANDIDATES) return Response.json(refused(ctx, TOO_MANY));
+  if (offered === null) return machine.refuse(BAD_BODY);
+  if (offered.length > IMPORT_PLAN_MAX_CANDIDATES) return machine.refuse(TOO_MANY);
   const probed = parseProbe(body.sessions);
-  if (probed === null) return Response.json(refused(ctx, BAD_BODY));
-  if (probed.length > IMPORT_PLAN_MAX_CANDIDATES) return Response.json(refused(ctx, TOO_MANY));
+  if (probed === null) return machine.refuse(BAD_BODY);
+  if (probed.length > IMPORT_PLAN_MAX_CANDIDATES) return machine.refuse(TOO_MANY);
   const candidates: Candidate[] = [];
   for (const value of offered) {
     const parsed = parseCandidate(value);
-    if (parsed === null) return Response.json(refused(ctx, BAD_BODY));
+    if (parsed === null) return machine.refuse(BAD_BODY);
     candidates.push(parsed);
   }
 
-  const policy = await importPolicy(env.db, { windowDays: positiveInt(body.windowDays), maxPerAgent: positiveInt(body.maxPerAgent) });
+  const policy = await importPolicy(db, { windowDays: positiveInt(body.windowDays), maxPerAgent: positiveInt(body.maxPerAgent) });
   if (!policy.enabled) {
-    emit({ kind: 'import_plan_refused', projectId: ctx.projectId, reason: 'import_disabled' });
-    return Response.json(refused(ctx, IMPORT_DISABLED));
+    emit({ kind: 'import_plan_refused', projectId, reason: 'import_disabled' });
+    return machine.refuse(IMPORT_DISABLED);
   }
-  const sessions = probed.length === 0 ? {} : { sessions: await sessionsHeld(env, ctx.projectId, probed, body.includeLegacyOwnership === true) };
+  const sessions = probed.length === 0 ? {} : { sessions: await sessionsHeld(db, scope, probed, body.includeLegacyOwnership === true) };
   if (candidates.length === 0) return Response.json({ persisted: true, policy, candidates: [], ...sessions });
 
   const sessionIds = [...new Set(candidates.map((c) => c.sessionId))];
@@ -187,15 +187,15 @@ export async function handleImportPlan(env: ServerEnv, ctx: RouteContext): Promi
 
   // Each read through the module that owns its table: the transcripts a Project
   // holds and the sessions it has deleted.
-  const held = await heldTranscriptsFor(env.db, { projectId: ctx.projectId }, sessionIds, identities);
-  const tombstoned = await tombstonedAmong(env.db, ctx.projectId, sessionIds);
-  const vaultSourced = await sessionsWithImportedPrompts(env.db, { projectId: ctx.projectId }, sessionIds, LEGACY_IMPORT_ADAPTER);
+  const held = await heldTranscriptsFor(db, scope, sessionIds, identities);
+  const tombstoned = await tombstonedAmong(db, projectId, sessionIds);
+  const vaultSourced = await sessionsWithImportedPrompts(db, scope, sessionIds, LEGACY_IMPORT_ADAPTER);
 
-  const { answers, counts, uncompared } = planCandidates(candidates, held, tombstoned, vaultSourced, ctx.now, policy.windowDays, policy.maxPerAgent);
-  emit({ kind: 'import_planned', projectId: ctx.projectId, offered: candidates.length, admitted: counts.take ?? 0 });
-  if (uncompared > 0) emit({ kind: 'import_identity_uncompared', projectId: ctx.projectId, pairs: uncompared });
+  const { answers, counts, uncompared } = planCandidates(candidates, held, tombstoned, vaultSourced, now, policy.windowDays, policy.maxPerAgent);
+  emit({ kind: 'import_planned', projectId, offered: candidates.length, admitted: counts.take ?? 0 });
+  if (uncompared > 0) emit({ kind: 'import_identity_uncompared', projectId, pairs: uncompared });
   return Response.json({ persisted: true, policy, candidates: answers, counts, ...sessions });
-}
+});
 
 /** The session ids a caller asks about, or null for a value that is not a list of non-empty strings. Absent is an empty list. */
 function parseProbe(value: unknown): string[] | null {
@@ -211,14 +211,13 @@ function parseProbe(value: unknown): string[] | null {
  * sending a session's facts or content, so a session already captured keeps
  * what live capture recorded and none is held twice.
  */
-async function sessionsHeld(env: ServerEnv, projectId: string, sessionIds: readonly string[], includeLegacyOwnership: boolean): Promise<{ held: string[]; withTranscript: string[]; tombstoned: string[]; vaultSourced: string[]; legacyOwned?: string[] }> {
-  const scope = { projectId };
+async function sessionsHeld(db: RelationalStore, scope: ProjectKey, sessionIds: readonly string[], includeLegacyOwnership: boolean): Promise<{ held: string[]; withTranscript: string[]; tombstoned: string[]; vaultSourced: string[]; legacyOwned?: string[] }> {
   const [held, transcripts, tombstoned, vaultSourced, legacyOwned] = await Promise.all([
-    heldSessionIds(env.db, scope, sessionIds),
-    sessionsWithTranscript(env.db, scope, sessionIds),
-    tombstonedAmong(env.db, projectId, sessionIds),
-    sessionsWithImportedPrompts(env.db, scope, sessionIds, LEGACY_IMPORT_ADAPTER),
-    includeLegacyOwnership ? sessionsOwnedByImporter(env.db, scope, sessionIds, LEGACY_IMPORT_ADAPTER) : undefined,
+    heldSessionIds(db, scope, sessionIds),
+    sessionsWithTranscript(db, scope, sessionIds),
+    tombstonedAmong(db, scope.projectId, sessionIds),
+    sessionsWithImportedPrompts(db, scope, sessionIds, LEGACY_IMPORT_ADAPTER),
+    includeLegacyOwnership ? sessionsOwnedByImporter(db, scope, sessionIds, LEGACY_IMPORT_ADAPTER) : undefined,
   ]);
   return {
     held: [...held].sort(), withTranscript: [...transcripts].sort(),

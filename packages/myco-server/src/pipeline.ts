@@ -322,9 +322,7 @@ function failed(env: ServerEnv, auth: MemberAuth, route: MemberRoute, err: unkno
   // Creation that is off or at its ceiling is 503 with retry-after, NOT a terminal refusal. Both are the Deployment's
   // and only an operator can clear them — nothing the member sends differs next time,
   // which is the definition of the retryable side of a member route's contract. A
-  // terminal answer here would misname the cause, and a refusal carrying no
-  // `refreshAfter` marks the credential's rotation terminal, so the machine never
-  // rotates again.
+  // terminal answer here would misname the cause.
   if (err instanceof ProjectNotRegistered) {
     emit({ kind: err.off ? 'project_creation_disabled' : 'project_limit_reached', memberId: auth.memberId, tokenId: auth.tokenId });
     return unavailableFor(route);
@@ -761,12 +759,11 @@ export function createServer(deps: ServerDeps) {
       if (admission instanceof Response) return admission;
       if (typeof route.handler !== 'function') {
         const answered = await operated(route.handler, route, admission, request, env, auth, decodeBody(body.text), now,
-          { delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
+          { timings: contextTimings, delivery: { bodyBytes: body.bytes, sentAt: sentAt === null ? undefined : Number(sentAt), turnEnd: request.headers.get(TURN_END_HEADER) === '1' } });
         return await memberMachineSettings(request, env, auth, answered, route);
       }
       // The tool surface guards at `toolContext` and `grantToolContext`.
       const answered = await route.handler(admitsGrant(route) ? env : credentialWrites(env, auth), {
-        contextTimings,
         projectId, memberId: auth.memberId, machineId: auth.machineId, tokenId: auth.tokenId,
         expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime,
         ...machineContractHeaders(request), body: body.text, now, clock: deps.now, origin: url.origin,

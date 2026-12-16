@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { noteTurnStarted } from '@myco-server-worker/api/recall.js';
+import { noteTurnStarted } from '@myco-server-worker/ingest/turn-start.js';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
 
 const ROOT = path.resolve(import.meta.dir, '../../..');
@@ -41,7 +41,7 @@ function record(target: string, order: string, stamped: unknown, at: number, abo
 
 // ---------- workerd ----------
 const entry = path.join(RUN, 'entry.ts');
-fs.writeFileSync(entry, `export { noteTurnStarted } from ${JSON.stringify(path.join(ROOT, 'packages/myco-server/src/api/recall.ts'))};\n`);
+fs.writeFileSync(entry, `export { noteTurnStarted } from ${JSON.stringify(path.join(ROOT, 'packages/myco-server/src/ingest/turn-start.ts'))};\n`);
 const bundle = await Bun.build({ entrypoints: [entry], format: 'esm', target: 'browser', root: ROOT, tsconfig: path.join(ROOT, 'tsconfig.json') });
 if (!bundle.success) throw new Error(bundle.logs.map(String).join('\n'));
 const stamp = await bundle.outputs[0]!.text();
@@ -102,7 +102,7 @@ const server = Bun.serve({
     const url = new URL(request.url);
     const session = url.searchParams.get('session')!;
     sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id) VALUES ('proj_1', ?, 'machine_1')`, [session]);
-    const routeCtx = { projectId: 'proj_1', machineId: 'machine_1', tokenId: 'tok', now: Date.now() } as never;
+    const routeCtx = { projectId: 'proj_1', machineId: 'machine_1', tokenId: 'tok', now: Date.now() };
     const promptId = url.searchParams.get('prompt')!;
     if (url.pathname === '/first') noteTurnStarted(bun, routeCtx, session, promptId);
     await Bun.sleep(STALL_MS);

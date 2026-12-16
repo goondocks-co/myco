@@ -383,14 +383,19 @@ export function bootstrapAdmission(decision: Authorized) {
   return { memberId, tokenId, registers: scope.kind === 'register' ? scope.projectId : undefined };
 }
 
-/** A machine writing to the one Project its request named. `settle` releases an upload even once that authority has ended. */
-export function captureAdmission(decision: Authorized) {
+/** A machine at the one Project its request named. */
+export function machineAdmission(decision: Authorized) {
   const { scope } = decision;
-  const { memberId, tokenId, machineId } = admittedMember(decision,
-    scope.kind === 'one' && (decision.action === 'capture' || (decision.action === 'append' && decision.resource.kind === 'raw')), 'a capture admission');
+  const { memberId, tokenId, machineId } = admittedMember(decision, scope.kind === 'one', 'a machine at one Project');
+  if (scope.kind !== 'one' || !tokenId || !machineId) throw new Error('Expected a machine at one Project');
+  return { memberId, writer: { projectId: projectKey(scope).projectId, machineId, tokenId } };
+}
+
+/** The same for what it captures. `settle` releases an upload even once that authority has ended. */
+export function captureAdmission(decision: Authorized) {
   const settle = admissions.get(decision)?.settle;
-  if (scope.kind !== 'one' || !tokenId || !machineId || !settle) throw new Error('Expected a capture admission');
-  return { memberId, writer: { projectId: projectKey(scope).projectId, machineId, tokenId }, settle };
+  if (!settle || !(decision.action === 'capture' || (decision.action === 'append' && decision.resource.kind === 'raw'))) throw new Error('Expected a capture admission');
+  return { ...machineAdmission(decision), settle };
 }
 
 /**

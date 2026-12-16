@@ -98,6 +98,10 @@ export const dashboardPolicies = {
   remoteLookup: httpPolicy({ kind: 'body', operation: 'lookup' }, 'processed', 'read', 'deployment'),
   events: httpPolicy({ kind: 'header', operation: 'register' }, 'processed', 'capture', 'project'),
   upload: httpPolicy({ kind: 'header', operation: 'register' }, 'raw', 'append', 'project', ['member']),
+  importPlan: httpPolicy({ kind: 'header', operation: 'register' }, 'plan', 'capture', 'project', ['member']),
+  machineMemory: httpPolicy({ kind: 'header', operation: 'existing' }, 'processed', 'read', 'project', ['member']),
+  machineSpores: httpPolicy({ kind: 'header', operation: 'existing' }, 'spore', 'read', 'project', ['member']),
+  machineSporeWrites: httpPolicy({ kind: 'header', operation: 'existing' }, 'spore', sporeWriteAction, 'project', ['member']),
   firstLink: httpPolicy({ kind: 'self', target: 'bootstrapHeader' }, 'member', 'bootstrap', 'member'),
 } as const;
 
