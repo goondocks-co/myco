@@ -3,7 +3,8 @@ import { servedAnswer } from '../../helpers/served-answer.js';
 import { setCookie, signSession } from '@myco-server-worker/auth/owner/cookie.js';
 import { deploymentIdentity } from '@myco-server-worker/auth/authorization.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { settingsRevisions } from '@myco-server-worker/core/settings.js';
+import { EMBEDDING_SELECTION_LEAVES } from '@myco-server-worker/core/embedding/policy.js';
+import { QUICK_JOBS_CHOICE_LEAVES, settingsRevisions } from '@myco-server-worker/core/settings.js';
 
 /** A session secret at the enforced minimum length, so the fixture exercises the real floor. */
 export const SESSION_SECRET = 'test-session-secret-of-sufficient-length';
@@ -43,9 +44,9 @@ export async function settingsRevisionHeaders(db: RelationalStore, path: string,
     const revisions = await settingsRevisions(db, typeof project === 'string' ? project : '');
     return { 'if-match': String(revisions[decodeURIComponent(leaf)] ?? 0) };
   }
-  if (path === '/api/embedding') {
+  if (path === '/api/embedding' || path === '/api/quick-jobs/answerer') {
     const revisions = await settingsRevisions(db);
-    return { 'if-match': JSON.stringify(Object.fromEntries(['embedding.provider', 'embedding.model', 'embedding.base_url'].map(name => [name, revisions[name] ?? 0]))) };
+    return { 'if-match': JSON.stringify(Object.fromEntries((path === '/api/embedding' ? EMBEDDING_SELECTION_LEAVES : QUICK_JOBS_CHOICE_LEAVES).map(name => [name, revisions[name] ?? 0]))) };
   }
   if (path === '/api/titling-backfill') return { 'if-match': String((await settingsRevisions(db))['agent.tasks'] ?? 0) };
   const capability = /^\/api\/projects\/([^/]+)\/capabilities\/([^/?]+)/.exec(path);

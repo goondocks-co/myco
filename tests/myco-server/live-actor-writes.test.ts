@@ -43,6 +43,12 @@ const operations: Operation[] = [
   { name: 'spore retirement', method: 'POST', path: '/api/projects/proj_1/spores/sp1/retire', body: { revision: 0, reason: 'no longer true' },
     seed: `INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('a1', 'a', 'built-in', 1, 1); INSERT INTO spores (project_id, id, agent_id, observation_type, content, status, created_at) VALUES ('proj_1', 'sp1', 'a1', 'gotcha', 'body', 'active', 1)` },
   { name: 'secret', method: 'PUT', path: '/api/secrets/openai', body: { value: 'fixture-value' } },
+  { name: 'secret removal', method: 'DELETE', path: '/api/secrets/anthropic' },
+  { name: 'embedding choice', method: 'PUT', path: '/api/embedding', body: { provider: 'openrouter' } },
+  { name: 'quick jobs choice', method: 'PUT', path: '/api/quick-jobs/answerer', body: { provider: 'openai' } },
+  { name: 'model switch', method: 'POST', path: '/api/embedding/switch', body: { provider: 'workers-ai', model: '@cf/baai/bge-large-en-v1.5', confirm: true }, seed: `INSERT INTO embedding_receipts (project_id, model_key, id, type, record_id, revision, ready, updated_at) VALUES ('proj_1', '["cloudflare","@cf/baai/bge-m3"]', 'v1', 'spore', 'v1', 'r1', 1, 1)` },
+  { name: 'model switch cancel', method: 'DELETE', path: '/api/embedding/switch/sw1', seed: `INSERT INTO embedding_switches (slot, id, provider, model, model_key, from_model_key, estimated_tokens, estimated_sources, state, progressed_at, started_at, started_by, updated_at) VALUES ('deployment', 'sw1', 'workers-ai', '@cf/baai/bge-large-en-v1.5', 'new', 'old', 1, 1, 'building', 1, 1, 'seed', 1)` },
+  { name: 'model switch resume', method: 'POST', path: '/api/embedding/switch/sw1/resume', body: {}, seed: `INSERT INTO embedding_switches (slot, id, provider, model, model_key, from_model_key, estimated_tokens, estimated_sources, state, progressed_at, started_at, started_by, updated_at) VALUES ('deployment', 'sw1', 'workers-ai', '@cf/baai/bge-large-en-v1.5', 'new', 'old', 1, 1, 'paused', 1, 1, 'seed', 1)` },
   { name: 'backup', method: 'POST', path: '/api/backups', body: {} },
   { name: 'recovery forget', method: 'POST', path: '/api/recovery/exports/forget-unsettled', body: {} },
   { name: 'runtime dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: 'embedding-reconcile', projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
@@ -51,7 +57,7 @@ const operations: Operation[] = [
 
 function snapshot(f: ReturnType<typeof sqliteEnv>) {
   const unpublished = new Set(f.sqlite.query<{ key: string }, []>('SELECT key FROM backup_publications').all().map(row => row.key));
-  return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'recovery_forget_commands',
+  return { objects: [...f.bucket.objects.keys()].filter(key => !unpublished.has(key)), rows: Object.fromEntries(['deployment_settings', 'deployment_setting_resets', 'embedding_switches', 'project_capabilities', 'projects', 'deployment_secrets', 'agent_runs', 'agents', 'member_credentials', 'members', 'backups', 'recovery_forget_commands',
     'session_tombstones', 'session_deletion_jobs', 'external_grants', 'spores', 'resolution_events']
     .map(table => [table, f.sqlite.query(table === 'members' ? 'SELECT COUNT(*) AS n FROM members' : `SELECT * FROM ${table} ORDER BY 1, 2`).all()])) };
 }

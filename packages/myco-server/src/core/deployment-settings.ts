@@ -3,11 +3,10 @@ import { isReasoningTier, type ReasoningTier } from '@goondocks/myco-shared/exec
 import type { EffectiveSetting, EmbeddingChoices, IdleCloseDeadlines, QuickJobs } from '@goondocks/myco-shared/settings-contract';
 import { readQuietPolicy } from '../db/learning/quiet-policy.js';
 import { classify, emit } from '../telemetry.js';
-import type { ServerEnv } from './adapters.js';
 import { readQuickJobs } from './completion/configured-provider.js';
 import { IDLE_CLOSE_LEAF } from './settings-writer.js';
 import { cleanTaskDocument, DEPLOYMENT_LEAVES, RETIRED_LEAVES, settingsRevisions, settingsSnapshot, settingsWriter, taskOverridesMetadata } from './settings.js';
-import { effectiveSettings, embeddingChoices, retiredAnswer } from './settings-policies.js';
+import { effectiveSettings, embeddingChoices, retiredAnswer, type SettingsEnv } from './settings-policies.js';
 import { OUTCOME_TASKS, TASK_TIERS, TASK_WORDS, type RetainedTask } from './task-catalogue.js';
 
 /** An outcome's effective tier and whether a task override supplies it, with the task's name as the catalogue declares it. */
@@ -58,8 +57,8 @@ export type SettingsLeafRow = {
  * through (`core/settings-policies.ts`); the embedding picker's choices, or null where they cannot be read; and every
  * outcome's tier; and who answers quick jobs. The settings table is read once for all of it. URL secrets are redacted for non-admin readers.
  */
-export async function deploymentSettings(env: ServerEnv, redacted: boolean): Promise<{ leaves: SettingsLeafRow[]; taskTiers: TaskTierRow[]; embedding: EmbeddingChoices | null; quickJobs: QuickJobs }> {
-  const read: ServerEnv = { ...env, db: await settingsSnapshot(env.db) };
+export async function deploymentSettings(env: SettingsEnv, redacted: boolean): Promise<{ leaves: SettingsLeafRow[]; taskTiers: TaskTierRow[]; embedding: EmbeddingChoices | null; quickJobs: QuickJobs }> {
+  const read: SettingsEnv = { ...env, db: await settingsSnapshot(env.db) };
   const stored = await settingsWriter(read.db).leaves();
   const revisions = await settingsRevisions(read.db);
   const effective = await effectiveSettings(read);

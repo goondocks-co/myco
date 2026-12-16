@@ -26,10 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "GET /api/settings [handler]", "POST /api/settings/agent.tasks/repair [handler]", "PATCH /api/settings/agent.tasks [handler]", "PUT /api/embedding [handler]",
-  "GET /api/decision-models [handler]", "PUT /api/quick-jobs/answerer [handler]", "POST /api/embedding/switch [handler]", "POST /api/embedding/switch/estimate [handler]",
-  "DELETE /api/embedding/switch/{switchId} [handler]", "POST /api/embedding/switch/{switchId}/resume [handler]", "GET /api/secrets [handler]", "PUT /api/secrets/{name} [handler]",
-  "DELETE /api/secrets/{name} [handler]",
   "POST /members/link-github [handler]", "POST /members/projects [credential]", "POST /members/projects/by-remote [credential]", "POST /api/projects [handler]",
   "POST /members/projects/resolve [credential]", "POST /members/uncaptured [credential]", "POST /members/uncaptured/state [credential]", "GET /api/uncaptured [handler]",
   "POST /api/uncaptured/{machineId}/{rootKey}/connect [handler]", "POST /api/uncaptured/{machineId}/{rootKey}/dismiss [handler]", "POST /api/uncaptured/{machineId}/{rootKey}/restore [handler]",

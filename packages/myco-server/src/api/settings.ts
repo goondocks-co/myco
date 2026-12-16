@@ -1,21 +1,15 @@
 import { settingsWriteRefusal } from '@goondocks/myco-shared/vocabulary';
-import type { ServerEnv } from '../core/adapters.js';
-import { rearmPublication, writerFor } from '../core/settings-writer.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { credentialOperation, deploymentOperation, deploymentSummary, projectCommand, projectRead, type CommandRequest } from '../auth/operation-handler.js';
-import { deploymentSettings, record } from '../core/deployment-settings.js';
-import type { OwnerContext } from '../context.js';
+import { record } from '../core/deployment-settings.js';
 import { emptyBody } from '../auth/members.js';
-import { isAdmin } from '../auth/roles.js';
-import { notFound, ok, readJsonObject } from './scope.js';
-import { SecretValueError, deploymentSecretStore, type SecretDescription } from '../core/secrets.js';
-import { SECRET_SLOT_NAMES } from '@goondocks/myco-shared/secret-slots';
-import { projectSettingsEditor, type SettingsRefusal, type SettingsResult, QUICK_JOBS_CHOICE_LEAVES } from '../core/settings.js';
+import { notFound, ok } from './scope.js';
+import { isSecretSlotName } from '@goondocks/myco-shared/secret-slots';
+import { projectSettingsEditor, type EmbeddingChoice, type SettingsRefusal, type SettingsResult, QUICK_JOBS_CHOICE_LEAVES } from '../core/settings.js';
 import { EMBEDDING_SELECTION_LEAVES } from '../core/embedding/policy.js';
 import type { QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import type { ReasoningTier } from '@goondocks/myco-shared/execution-profile';
-import { readModelCatalogs, type StoredModelCatalog } from '../core/model-catalogs.js';
-import { cancelEmbeddingSwitch, estimateEmbeddingSwitch, resumeEmbeddingSwitch, startEmbeddingSwitch, type SwitchAnswer } from '../core/embedding/switch.js';
+import type { SwitchAnswer } from '../core/embedding/switch.js';
 
 /**
  * The Deployment Settings surface.
@@ -28,9 +22,6 @@ import { cancelEmbeddingSwitch, estimateEmbeddingSwitch, resumeEmbeddingSwitch, 
  * `/members/settings`; only an admin writes one, or reads or writes a credential
  * slot. The route table declares which (`routes.ts`), and the pipeline enforces it.
  */
-
-/** The credential slots this Deployment stores, each with the one use it serves (`secret-slots.ts`). */
-const SECRET_SLOTS = SECRET_SLOT_NAMES;
 
 const refusalStatus = (r: SettingsRefusal): number => (r.reason === 'unauthorized' ? 403 : r.reason === 'conflict' ? 409 : 400);
 
@@ -56,19 +47,8 @@ const malformed = (leaf: string, reason: string): Response =>
  */
 const MAX_SECRET_CHARS = 4096;
 
-/** One harness's models as a machine's worker last listed them, as Settings offers them: the models, how and when. */
-type SettingsModelCatalog = StoredModelCatalog;
-
-/**
- * `GET /api/settings`: the Deployment's leaves on the dashboard, raw to an admin and redacted to every other member.
- * An admin is also answered the models each machine's worker listed lately for each harness it offers, which say
- * which providers each machine is signed in to; no other member is.
- */
-export async function handleSettings(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const admin = isAdmin(ctx.member.role);
-  const models: SettingsModelCatalog[] | undefined = admin ? await readModelCatalogs(env.db, ctx.now) : undefined;
-  return ok({ persisted: true, ...await deploymentSettings(env, !admin), ...(models === undefined ? {} : { models }) });
-}
+/** `GET /api/settings`: the Deployment's leaves on the dashboard, as `deploymentSummaries.settings` lets this member see them. */
+export const handleSettings = deploymentSummary('settings', () => undefined, settings => ok({ persisted: true, ...settings }));
 
 /**
  * The same leaves to a member credential, Deployment-wide, over a member json
@@ -101,60 +81,53 @@ const revisionRequired = (leaf: string, shape: string): Response => Response.jso
   detail: `Every settings change carries the revision it was made against; nothing was saved. Read it from ${REVISION_SOURCE}, then repeat this request with an If-Match header holding ${shape}.`,
 }, { status: 428 });
 
-type RevisionHandler<Revision> = (env: ServerEnv, ctx: OwnerContext, revision: Revision) => Promise<Response>;
-
 /** The revision a request was made against, or the answer that says how to send one. */
 function revisionOf<Revision>(leaf: string, text: string | null | undefined, read: (text: string) => Revision | null, shape: string): Revision | Response {
   if (text == null) return revisionRequired(leaf, shape);
   return read(text) ?? invalidRevision(leaf, shape);
 }
 
-const withRevision = <Revision>(leaf: string, read: (text: string) => Revision | null, handler: RevisionHandler<Revision>, shape = ONE_REVISION) =>
-  async (env: ServerEnv, ctx: OwnerContext): Promise<Response> => {
-    const revision = revisionOf(leaf, ctx.request.headers.get('if-match'), read, shape);
-    return revision instanceof Response ? revision : handler(env, ctx, revision);
-  };
-
-/** Settings mutation routes refuse a change that does not carry the revision the editor read. */
-export const settingRevisionRoute = (leaf: string, handler: RevisionHandler<number>) => withRevision(leaf, expectedSettingRevision, handler);
-
-const leafRevision = (leaf: string, { ifMatch }: CommandRequest) => revisionOf(leaf, ifMatch, expectedSettingRevision, ONE_REVISION);
+/** The revision a change to one leaf was made against, or the refusal of a change that does not carry it. */
+export const leafRevision = (leaf: string, ifMatch: string | null | undefined) => revisionOf(leaf, ifMatch, expectedSettingRevision, ONE_REVISION);
 
 const settingsAnswer = (result: SettingsResult): Response => result.applied ? ok({ applied: true }) : refused(result.refusal);
 
-function expectedEmbeddingRevisions(text: string): Record<string, number> | null {
+/** One revision for each of several leaves written together. */
+const revisionsOf = (leaves: readonly string[]) => (text: string): Record<string, number> | null => {
   let revisions: unknown;
   try { revisions = JSON.parse(text); } catch { return null; }
   const expected = record(revisions);
-  return expected === null || EMBEDDING_SELECTION_LEAVES.some(leaf => !Number.isSafeInteger(expected[leaf]) || Number(expected[leaf]) < 0)
+  return expected === null || leaves.some(leaf => !Number.isSafeInteger(expected[leaf]) || Number(expected[leaf]) < 0)
     ? null : expected as Record<string, number>;
-}
+};
 
 /** Set one leaf, of the Project the body names or of the Deployment. */
 export const handleSetSetting = deploymentOperation('setLeaf', request => {
   const { params: { leaf }, fields } = request;
-  const revision = leafRevision(leaf, request);
+  const revision = leafRevision(leaf, request.ifMatch);
   if (revision instanceof Response) return revision;
   return 'value' in fields ? { leaf, value: fields.value, revision } : malformed(leaf, 'body must be a JSON object carrying a value');
 }, settingsAnswer);
 
 /** The embedding choice a request body names: a provider, and its model and endpoint where the body carries them. */
-const choiceOf = (body: Record<string, unknown>) =>
-  ({ provider: body.provider, ...('model' in body && body.model !== null ? { model: body.model } : {}), ...('endpoint' in body && body.endpoint !== null ? { endpoint: body.endpoint } : {}) });
+const choiceOf = ({ fields }: CommandRequest): EmbeddingChoice | Response => !('provider' in fields)
+  ? malformed('embedding.provider', 'body must be an object carrying a provider')
+  : { provider: fields.provider, ...(fields.model == null ? {} : { model: fields.model }), ...(fields.endpoint == null ? {} : { endpoint: fields.endpoint }) };
 
 /** `PUT /api/embedding`: set the embedding provider, and its model and endpoint, in one write. */
-export const handleSetEmbedding = withRevision('embedding.provider', expectedEmbeddingRevisions, async (env, ctx, revisions) => {
-  const body = await readJsonObject(ctx.request);
-  if (body === null || !('provider' in body)) return malformed('embedding.provider', 'body must be an object carrying a provider');
-  const choice = choiceOf(body);
-  const result = await writerFor(env).setEmbedding(choice, ctx.member.id, ctx.now, revisions);
-  return result.applied ? ok({ applied: true }) : refused(result.refusal);
-}, EMBEDDING_REVISIONS);
+export const handleSetEmbedding = deploymentOperation('setEmbedding', request => {
+  const revisions = revisionOf('embedding.provider', request.ifMatch, revisionsOf(EMBEDDING_SELECTION_LEAVES), EMBEDDING_REVISIONS);
+  if (revisions instanceof Response) return revisions;
+  const choice = choiceOf(request);
+  return choice instanceof Response ? choice : { choice, revisions };
+}, settingsAnswer);
 
-/** A switch operation's answer: the switch as it now stands, or the refusal in this surface's shape. */
-const switchAnswer = (answer: SwitchAnswer): Response => answer.applied
-  ? ok({ applied: true, switch: answer.switch })
-  : Response.json({ applied: false, leaf: 'embedding.model', ...answer.refusal }, { status: answer.refusal.reason === 'conflict' ? 409 : 400 });
+/** A refused switch operation, in this surface's shape. */
+const switchRefused = (refusal: Extract<SwitchAnswer, { applied: false }>['refusal']): Response =>
+  Response.json({ applied: false, leaf: 'embedding.model', ...refusal }, { status: refusal.reason === 'conflict' ? 409 : 400 });
+
+/** A switch operation's answer: the switch as it now stands, or its refusal. */
+const switchAnswer = (answer: SwitchAnswer): Response => answer.applied ? ok({ applied: true, switch: answer.switch }) : switchRefused(answer.refusal);
 
 /** `GET /api/embedding/passed-over`: the sources search by meaning passes over, each named with why, for Health. */
 export const handlePassedOverSources = deploymentSummary('passedOver', () => undefined);
@@ -166,57 +139,39 @@ export const handleEmbeddingSwitch = deploymentSummary('embeddingSwitch', () => 
  * `POST /api/embedding/switch`: start switching search to the provider and model the body names. The body carries
  * `confirm: true`, the answer to the confirmation the page asks for: the switch rebuilds search in the background.
  */
-export async function handleStartEmbeddingSwitch(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const body = await readJsonObject(ctx.request);
-  if (body === null || !('provider' in body)) return malformed('embedding.provider', 'body must be an object carrying a provider');
-  if (body.confirm !== true) return malformed('embedding.model', 'a switch of the embedding model must be confirmed');
-  const choice = choiceOf(body);
-  return switchAnswer(await startEmbeddingSwitch(env, choice, ctx.member.id, ctx.now));
-}
+export const handleStartEmbeddingSwitch = deploymentOperation('startSwitch', request => {
+  const choice = choiceOf(request);
+  if (choice instanceof Response) return choice;
+  return request.fields.confirm === true ? { choice } : malformed('embedding.model', 'a switch of the embedding model must be confirmed');
+}, switchAnswer);
 
 /**
  * `POST /api/embedding/switch/estimate`: what switching search to the provider and model the body names would read and
  * cost, judged as starting the switch is. The page shows it in the confirmation before the switch starts.
  */
-export async function handleEstimateEmbeddingSwitch(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const body = await readJsonObject(ctx.request);
-  if (body === null || !('provider' in body)) return malformed('embedding.provider', 'body must be an object carrying a provider');
-  const answer = await estimateEmbeddingSwitch(env, choiceOf(body), ctx.now);
-  return answer.applied ? ok({ applied: true, estimate: answer.estimate })
-    : Response.json({ applied: false, leaf: 'embedding.model', ...answer.refusal }, { status: answer.refusal.reason === 'conflict' ? 409 : 400 });
-}
+export const handleEstimateEmbeddingSwitch = deploymentOperation('estimateSwitch', request => {
+  const choice = choiceOf(request);
+  return choice instanceof Response ? choice : { choice };
+}, answer => answer.applied ? ok({ applied: true, estimate: answer.estimate }) : switchRefused(answer.refusal));
 
 /** `DELETE /api/embedding/switch/{switchId}`: cancel the switch; search keeps its current model. */
-export async function handleCancelEmbeddingSwitch(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  return switchAnswer(await cancelEmbeddingSwitch(env, ctx.params.switchId));
-}
+export const handleCancelEmbeddingSwitch = deploymentOperation('cancelSwitch', ({ params }) => ({ id: params.switchId }), switchAnswer);
 
 /** `POST /api/embedding/switch/{switchId}/resume`: resume a paused switch once its model can be reached. */
-export async function handleResumeEmbeddingSwitch(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  return switchAnswer(await resumeEmbeddingSwitch(env, ctx.params.switchId, ctx.now));
-}
+export const handleResumeEmbeddingSwitch = deploymentOperation('resumeSwitch', ({ params }) => ({ id: params.switchId }), switchAnswer);
 
 /** Clear one configured leaf so its built-in value applies. */
 export const handleResetSetting = deploymentOperation('resetLeaf', request => {
   const { leaf } = request.params;
-  const revision = leafRevision(leaf, request);
+  const revision = leafRevision(leaf, request.ifMatch);
   return revision instanceof Response ? revision : { leaf, revision };
 }, settingsAnswer);
 
 const QUICK_JOBS_REVISIONS = `an object of every quick-jobs revision, such as {${QUICK_JOBS_CHOICE_LEAVES.map(leaf => `"${leaf}":0`).join(',')}}`;
 
-function expectedQuickJobsRevisions(text: string): Record<string, number> | null {
-  let revisions: unknown;
-  try { revisions = JSON.parse(text); } catch { return null; }
-  const expected = record(revisions);
-  return expected === null || QUICK_JOBS_CHOICE_LEAVES.some(leaf => !Number.isSafeInteger(expected[leaf]) || Number(expected[leaf]) < 0)
-    ? null : expected as Record<string, number>;
-}
-
 /** A quick-jobs choice as its body names it, or null where the body names none. */
-function quickJobsChoice(body: Record<string, unknown>): QuickJobsChoiceBody | null {
-  const keys = Object.keys(body);
-  if (keys.length !== 1) return null;
+function quickJobsChoice({ fields: body, unread }: CommandRequest): QuickJobsChoiceBody | null {
+  if (unread || Object.keys(body).length !== 1) return null;
   if ('provider' in body) return body.provider === null || typeof body.provider === 'string' ? { provider: body.provider } as QuickJobsChoiceBody : null;
   const address = record(body.address);
   return address !== null && typeof address.base_url === 'string' && typeof address.model === 'string'
@@ -228,33 +183,29 @@ function quickJobsChoice(body: Record<string, unknown>): QuickJobsChoiceBody | n
  * revision. `{ provider: "<id>" }` stores a bundled provider; `{ address: { base_url, model } }` stores an address and
  * its model; `{ provider: null }` returns quick jobs to this server's own answerer. Each removes what the others store.
  */
-export const handleChooseQuickJobs = withRevision(QUICK_JOBS_CHOICE_LEAVES[0], expectedQuickJobsRevisions, async (env, ctx, revisions) => {
-  const body = await readJsonObject(ctx.request);
-  const choice = body === null ? null : quickJobsChoice(body);
-  if (choice === null) {
-    return malformed(QUICK_JOBS_CHOICE_LEAVES[0], 'body must carry a provider id, an address with its model, or a provider of null for this server\'s own answerer');
-  }
-  const result = await writerFor(env).chooseQuickJobs(choice, ctx.member.id, ctx.now, revisions);
-  return result.applied ? ok({ applied: true }) : refused(result.refusal);
-}, QUICK_JOBS_REVISIONS);
+export const handleChooseQuickJobs = deploymentOperation('chooseQuickJobs', request => {
+  const revisions = revisionOf(QUICK_JOBS_CHOICE_LEAVES[0], request.ifMatch, revisionsOf(QUICK_JOBS_CHOICE_LEAVES), QUICK_JOBS_REVISIONS);
+  if (revisions instanceof Response) return revisions;
+  const choice = quickJobsChoice(request);
+  return choice === null
+    ? malformed(QUICK_JOBS_CHOICE_LEAVES[0], 'body must carry a provider id, an address with its model, or a provider of null for this server\'s own answerer')
+    : { choice, revisions };
+}, settingsAnswer);
 
 /** Remove task override entries and fields that no longer have a Deployment consumer. */
-export const handleRepairTaskDocument = settingRevisionRoute('agent.tasks', async (env, ctx, revision) => {
-  const body = await readJsonObject(ctx.request);
-  if (body === null || Object.keys(body).length !== 0) return malformed('agent.tasks', 'body must be an empty JSON object');
-  const result = await writerFor(env).repairTaskDocument(ctx.member.id, ctx.now, revision);
-  return result.applied ? ok({ applied: true }) : refused(result.refusal);
-});
+export const handleRepairTaskDocument = deploymentOperation('repairTasks', ({ form, fields, unread, ifMatch }) => {
+  const revision = leafRevision('agent.tasks', ifMatch);
+  if (revision instanceof Response) return revision;
+  return form !== 'object' || unread || Object.keys(fields).length !== 0 ? malformed('agent.tasks', 'body must be an empty JSON object') : { revision };
+}, settingsAnswer);
 
 /** Change one task tier while preserving the live task overrides document. */
-export const handleSetTaskTier = settingRevisionRoute('agent.tasks', async (env, ctx, revision) => {
-  const body = await readJsonObject(ctx.request);
-  if (body === null || typeof body.task !== 'string' || !('tier' in body) || !(body.tier === null || typeof body.tier === 'string')) {
-    return malformed('agent.tasks', 'body must carry a task and a tier or null');
-  }
-  const result = await writerFor(env).setTaskTier(body.task, body.tier as ReasoningTier | null, ctx.member.id, ctx.now, revision);
-  return result.applied ? ok({ applied: true }) : refused(result.refusal);
-});
+export const handleSetTaskTier = deploymentOperation('setTaskTier', ({ fields: { task, tier }, ifMatch }) => {
+  const revision = leafRevision('agent.tasks', ifMatch);
+  if (revision instanceof Response) return revision;
+  return typeof task !== 'string' || !(tier === null || typeof tier === 'string')
+    ? malformed('agent.tasks', 'body must carry a task and a tier or null') : { task, tier: tier as ReasoningTier | null, revision };
+}, settingsAnswer);
 
 /** Every capability's effective admission for this Project, including defaults. */
 export const handleProjectCapabilities = projectRead(dashboardPolicies.processed, () => undefined,
@@ -263,63 +214,20 @@ export const handleProjectCapabilities = projectRead(dashboardPolicies.processed
 /** Admit or withdraw one capability for one Project. */
 export const handleSetProjectCapability = projectCommand('setCapability', request => {
   const { params: { capability }, fields: { enabled } } = request;
-  const revision = leafRevision(`project.${capability}`, request);
+  const revision = leafRevision(`project.${capability}`, request.ifMatch);
   if (revision instanceof Response) return revision;
   return typeof enabled === 'boolean' ? { capability, enabled, revision } : malformed(`project.${capability}`, 'body must carry a boolean `enabled`');
 }, settingsAnswer);
 
-/**
- * What is configured, never what it is.
- *
- * The list is the fixed slot set rather than whatever happens to be stored, so a
- * surface renders the same rows on a fresh Deployment as on a configured one and
- * an absent credential is visibly absent rather than missing from the response.
- */
-export async function handleSecrets(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  const store = deploymentSecretStore(env.db, env.wrappingKey);
-  const described = await Promise.all(SECRET_SLOTS.map(async (name) => ({ name, ...(await store.describe(name)) })));
-  return ok({ secrets: described });
-}
+/** What is configured, never what it is. */
+export const handleSecrets = deploymentOperation('secrets', () => undefined, secrets => ok({ secrets }));
 
-/**
- * Store a provider credential. The value is written and never returned.
- *
- * A member session is the whole authorization. The risks that matter are answered
- * in structure: the stored value is write-only and masked, a credentialed
- * provider's key travels only to its provider's own fixed endpoint, and every
- * write records its actor.
- */
-export async function handleSetSecret(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  if (!(SECRET_SLOTS as readonly string[]).includes(ctx.params.name)) return notFound();
-  const body = await readJsonObject(ctx.request);
-  const slot = `secret.${ctx.params.name}`;
-  if (body === null || typeof body.value !== 'string' || body.value.length === 0) return malformed(slot, 'body must carry a non-empty string `value`');
-  if (body.value.length > MAX_SECRET_CHARS) return malformed(slot, `value must be at most ${MAX_SECRET_CHARS} characters`);
+/** Store a provider credential. The answer is its description, what every other reader may learn about it. */
+export const handleSetSecret = deploymentOperation('storeSecret', ({ params: { name }, fields: { value } }) => {
+  if (!isSecretSlotName(name)) return notFound();
+  if (typeof value !== 'string' || value.length === 0) return malformed(`secret.${name}`, 'body must carry a non-empty string `value`');
+  return value.length > MAX_SECRET_CHARS ? malformed(`secret.${name}`, `value must be at most ${MAX_SECRET_CHARS} characters`) : { name, value };
+}, stored => stored.refused !== undefined ? malformed(`secret.${stored.name}`, stored.refused) : ok(stored));
 
-  try {
-    await deploymentSecretStore(env.db, env.wrappingKey).put(ctx.params.name, body.value, ctx.member.id, ctx.now);
-  } catch (error) {
-    if (error instanceof SecretValueError) return malformed(slot, error.reason);
-    throw error;
-  }
-  await rearmPublication(env);
-  // The answer is the description, so a caller that just wrote a value learns only
-  // what every other reader may learn about it.
-  const description: SecretDescription = await deploymentSecretStore(env.db, env.wrappingKey).describe(ctx.params.name);
-  return ok({ name: ctx.params.name, ...description });
-}
-
-/**
- * Remove a stored provider credential.
- *
- * Gated with the write. Removal is the quieter half of the same authority: it
- * silences Deployment intelligence, and a member who can do it unauthenticated can
- * do it repeatedly.
- */
-export async function handleDeleteSecret(env: ServerEnv, ctx: OwnerContext): Promise<Response> {
-  if (!(SECRET_SLOTS as readonly string[]).includes(ctx.params.name)) return notFound();
-  const result = await deploymentSecretStore(env.db, env.wrappingKey).delete(ctx.params.name, ctx.member.id, ctx.now);
-  await rearmPublication(env);
-  return ok(result);
-}
-
+/** Remove a stored provider credential, under the same authority as storing one: removal silences what reads it. */
+export const handleDeleteSecret = deploymentOperation('deleteSecret', ({ params: { name } }) => isSecretSlotName(name) ? { name } : notFound(), ok);

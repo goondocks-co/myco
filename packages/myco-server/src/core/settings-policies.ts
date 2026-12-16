@@ -67,6 +67,9 @@ interface LeafAnswer {
   meanwhile?: string;
 }
 
+/** What the settings read resolves against: the store, the sealing key and what this target offers. No request's identity, secret or outbound call is among them. */
+export type SettingsEnv = Pick<ServerEnv, 'db' | 'platform' | 'wrappingKey' | 'embeddingPlatform' | 'recovery' | 'storeMaintenance' | 'fleet'>;
+
 interface SettingPolicy {
   id: string;
   leaves: readonly string[];
@@ -74,13 +77,13 @@ interface SettingPolicy {
   owners: readonly string[];
   /** The policy reports its leaves' states whole, judging stored values itself. */
   selfJudged?: true;
-  resolve(env: ServerEnv): Promise<Readonly<Record<string, LeafAnswer>>>;
+  resolve(env: SettingsEnv): Promise<Readonly<Record<string, LeafAnswer>>>;
 }
 
 const SCHEDULE_OFF = 'Work on its own is off, so this waits until it is turned on.';
 
 /** The embedding platform a Deployment resolves against. */
-const embeddingPlatformOf = (env: ServerEnv): EmbeddingPlatform => env.embeddingPlatform ?? { target: env.platform.name };
+const embeddingPlatformOf = (env: SettingsEnv): EmbeddingPlatform => env.embeddingPlatform ?? { target: env.platform.name };
 
 const scheduling: SettingPolicy = {
   id: 'scheduling',
@@ -408,9 +411,9 @@ export const SETTING_POLICIES: readonly SettingPolicy[] = [
 export const LIVE_LEAVES: readonly string[] = DEPLOYMENT_LEAVES.filter((leaf) => !RETIRED_LEAVES.has(leaf));
 
 /** The effective answer for every live leaf, from the policy each is bound to. */
-export async function effectiveSettings(env: ServerEnv): Promise<Map<string, EffectiveSetting>> {
+export async function effectiveSettings(env: SettingsEnv): Promise<Map<string, EffectiveSetting>> {
   const db = await settingsSnapshot(env.db);
-  const read: ServerEnv = { ...env, db };
+  const read: SettingsEnv = { ...env, db };
   const stored = await settingsWriter(db).leaves();
   const revisions = await settingsRevisions(db);
   const resolved = await Promise.all(SETTING_POLICIES.map(async (policy) => {
@@ -455,7 +458,7 @@ export async function effectiveSettings(env: ServerEnv): Promise<Map<string, Eff
 }
 
 /** What the embedding picker offers on this server: each provider's models, and why one cannot be chosen now. */
-export async function embeddingChoices(env: ServerEnv): Promise<EmbeddingChoices> {
+export async function embeddingChoices(env: SettingsEnv): Promise<EmbeddingChoices> {
   const target = env.platform.name;
   const [resolution, held, stored, underWay] = await Promise.all([
     embeddingResolution(env.db, env.wrappingKey, embeddingPlatformOf(env)), heldPartitions(env.db), storedEmbedding(env.db), embeddingSwitchStatus(env, Date.now()),

@@ -5,9 +5,11 @@ import { listAgents } from '../db/runs/state.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import type { ProjectFilter } from '../read/scope.js';
 import type { ServerEnv } from './adapters.js';
+import { deploymentSettings } from './deployment-settings.js';
 import { readCredentialStatus, readDeploymentStatus } from './deployment-status.js';
 import { embeddingSwitchStatus, passedOverForHealth } from './embedding/switch.js';
 import { fleetTotals, pageRunners, type FleetPage } from './fleet-page.js';
+import { readModelCatalogs } from './model-catalogs.js';
 import { readSetup } from './setup.js';
 import { readRemovedRunners } from './worker-contacts.js';
 
@@ -23,6 +25,14 @@ export interface SummaryViewer {
 
 /** Reads of the Deployment that name no Project. Runner and storage detail an administrator alone may see follows the viewer. */
 export const deploymentSummaries = {
+  /**
+   * The Deployment's leaves, raw to an administrator and redacted to every other member. An administrator is also
+   * answered the models each machine's worker listed lately, which say which providers each machine is signed in to.
+   */
+  async settings({ env, admin, now }: SummaryViewer) {
+    const models = admin ? await readModelCatalogs(env.db, now) : undefined;
+    return { ...await deploymentSettings(env, !admin), ...(models === undefined ? {} : { models }) };
+  },
   projects: ({ env, projects }: SummaryViewer, { includeArchived }: { includeArchived: boolean }) => listProjects(env.db, { includeArchived, within: projects }),
   status: (viewer: SummaryViewer) => readDeploymentStatus(viewer.env, viewer),
   setup: ({ env, memberId, owner, admin, now }: SummaryViewer) =>

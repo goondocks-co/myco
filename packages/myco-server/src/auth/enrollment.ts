@@ -29,7 +29,8 @@ type EnrollmentIssuer = { kind: 'member'; memberId: string } | { kind: 'operator
 export const ENROLLMENT_IDENTITY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 export class EnrollmentAuthorizationError extends Error {
-  constructor() { super('enrollment authority refused'); }
+  /** `recipientChanged`: the issuer may still invite, but the member invited is no longer as the request was admitted for. */
+  constructor(readonly recipientChanged = false) { super('enrollment authority refused'); }
 }
 
 function enrollmentIssuerMember(issuer: EnrollmentIssuer): string | null {
@@ -102,7 +103,8 @@ export async function issueEnrollmentAuthority(
   const id = `${ENROLLMENT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_ID_BYTES)))}`;
   const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, hash, id, options);
   const outcome = await memberWriteOutcome(() => rows(db, mint.write));
-  if (!outcome.admitted || outcome.value.length !== 1) throw new EnrollmentAuthorizationError();
+  if (!outcome.admitted) throw new EnrollmentAuthorizationError(outcome.resourceChanged);
+  if (outcome.value.length !== 1) throw new EnrollmentAuthorizationError();
   const { expiresAt } = mint;
   return { key, id, expiresAt };
 }
