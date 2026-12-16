@@ -1,5 +1,4 @@
 import { isRefusal, type Decoded, type ObjectSchema, type Refusal } from '@goondocks/myco-shared/contract';
-import type { ToolContext, ToolFailure } from './context.js';
 import { ToolError } from './validate.js';
 
 function toolRefusal<Code extends string>(statuses: Record<Code, number>, refusal: Refusal<Code>): never {
@@ -10,14 +9,13 @@ export function toolOperation<Q extends ObjectSchema, S extends ObjectSchema, Co
   inputSchema: Q, answerSchema: S, statuses: Record<Code, number>,
 ) {
   type Arguments = Partial<Record<keyof Decoded<Q>, unknown>>;
-  return <Input extends object, Context = ToolContext>(
-    admit: (raw: Arguments, ctx: Context) => Promise<{ input: Input } | ToolFailure | Refusal<Code>>,
-    handle: (input: Input, ctx: Context) => Promise<Decoded<S> | Refusal<Code>>,
+  return <Input extends object, Access>(
+    admit: (raw: Arguments) => Promise<{ input: Input } | Refusal<Code>>,
+    handle: (input: Input, access: Access) => Promise<Decoded<S> | Refusal<Code>>,
   ) => {
-    const handler = async (raw: Arguments, ctx: Context) => {
-      const admitted = await admit(raw, ctx);
-      if ('ok' in admitted) return admitted;
-      const result = isRefusal(admitted) ? admitted : await handle(admitted.input, ctx);
+    const handler = async (raw: Arguments, access: Access) => {
+      const admitted = await admit(raw);
+      const result = isRefusal(admitted) ? admitted : await handle(admitted.input, access);
       return isRefusal(result) ? toolRefusal(statuses, result) : result;
     };
     return Object.assign(handler, { inputSchema, answerSchema });

@@ -274,9 +274,9 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   admitted?.({ tool: name as AnyTool, op, ctx: scoped });
   try {
     if (externalFilter(kind, input)) return { tool: name as AnyTool, op, result: { ok: false, error: 'identity filters are not available' } };
-    const { [PROJECT_PIVOT]: named, ...unnamed } = input;
+    const { [PROJECT_PIVOT]: _named, ...unnamed } = input;
     const result = typeof handler !== 'function' ? await handler.invoke(decision, { env: ctx.env, input: unnamed, now: ctx.now }, ctx.clock)
-      : await handler(await maskWrite(scoped!.env, named === undefined ? input : { ...input, [PROJECT_PIVOT]: projectId }, entry.textFields ?? []), scoped!);
+      : await handler(await maskWrite(scoped!.env, unnamed, entry.textFields ?? []), scoped!);
     return { tool: name as AnyTool, op, result: projectExternal(kind, result) };
   } catch (error) {
     if (error instanceof RunWriteExpired) throw new ToolError('tool_call_failed', error.message);

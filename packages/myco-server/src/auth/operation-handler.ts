@@ -22,7 +22,8 @@ import { credentialOperations, ownResources, type CredentialActor, type OwnActor
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
 import { resolveSemanticSearch, searchAcross, searchDeployment } from '../core/search.js';
 import type { SearchRequest } from '../core/search-query.js';
-import { captureMask, openCaptureMask } from '../core/capture-mask.js';
+import { captureMask, maskWrite, openCaptureMask } from '../core/capture-mask.js';
+import { toolChanges, type ToolChange, type ToolChangeName, type ToolWriter } from '../core/tool-changes.js';
 import type { ContextTimings } from '../core/context-timing.js';
 import { recordProjectRemote } from '../core/remotes.js';
 import { writeSpore } from '../core/spore-admission.js';
@@ -39,7 +40,7 @@ import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
 import { badRequest, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import { emit, type Refusal } from '../telemetry.js';
-import { admittedFor, admittedStore, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { admittedFor, admittedStore, changeAdmission, toolProject, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, joinCreation, lookupDestination, machineAdmission, ownAdmission, placementAdmission, requestedCreation, projectFilter, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
 
 type Scope = Authorized['scope'];
 type ScopeFor<D extends AuthorizationDeclaration, K extends OperationSubject<D>> =
@@ -103,6 +104,12 @@ export type CarriedInput = Pick<SessionInput, 'delivery' | 'upload' | 'timings'>
 
 type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
 
+function frozen<D extends AuthorizationDeclaration>(declaration: D): D {
+  const { action, source, subjects } = declaration;
+  return Object.freeze({ ...declaration, source: Object.freeze({ ...source }), subjects: Object.freeze([...subjects]),
+    action: typeof action === 'string' ? action : Object.freeze({ ...action, actions: Object.freeze([...action.actions]) }) });
+}
+
 class RegisteredOperation<D extends MemberDeclaration, Output extends OperationAnswer> {
   readonly #serve: Serve<Output>;
   readonly declaration: D;
@@ -111,11 +118,7 @@ class RegisteredOperation<D extends MemberDeclaration, Output extends OperationA
   constructor(key: typeof issuer, declaration: D, readonly subject: 'member', serve: Serve<Output>, answerSchema?: ObjectSchema) {
     if (key !== issuer || !validOperation(declaration) || declaration.transport !== 'http'
       || subject !== 'member' || !declaration.subjects.includes(subject)) throw new Error('Invalid session operation');
-    const { action } = declaration;
-    this.declaration = Object.freeze({
-      ...declaration, source: Object.freeze({ ...declaration.source }), subjects: Object.freeze([...declaration.subjects]),
-      action: typeof action === 'string' ? action : Object.freeze({ ...action, actions: Object.freeze([...action.actions]) }),
-    });
+    this.declaration = frozen(declaration);
     this.#serve = serve;
     if (answerSchema) this.answerSchema = answerSchema;
     Object.freeze(this);
@@ -136,6 +139,8 @@ class RegisteredOperation<D extends MemberDeclaration, Output extends OperationA
 export type SessionOperation = RegisteredOperation<MemberDeclaration, Response>;
 
 interface ToolSchemas { inputSchema?: ObjectSchema; answerSchema?: ObjectSchema }
+/** The fields of a tool's input that carry text, masked before its handler reads them. */
+type TextFields = readonly string[];
 type Answer<Input, Output> = (decision: Authorized, input: Input, clock: () => number) => Promise<Output>;
 
 /** The same for any principal its declaration admits: what a protocol route speaks, and what one of its calls answers. */
@@ -145,9 +150,9 @@ class AdmittedOperation<D extends AuthorizationDeclaration, Input, Output> {
   declare readonly inputSchema?: ObjectSchema;
   declare readonly answerSchema?: ObjectSchema;
 
-  constructor(key: typeof issuer, declaration: D, answer: Answer<Input, Output>, readonly name: string, schemas?: ToolSchemas) {
+  constructor(key: typeof issuer, declaration: D, answer: Answer<Input, Output>, readonly name: string, schemas?: ToolSchemas, readonly textFields?: TextFields) {
     if (key !== issuer || !validOperation(declaration)) throw new Error('Invalid admitted operation');
-    this.declaration = Object.freeze({ ...declaration, source: Object.freeze({ ...declaration.source }), subjects: Object.freeze([...declaration.subjects]) });
+    this.declaration = frozen(declaration);
     this.#answer = answer;
     if (schemas?.inputSchema) this.inputSchema = schemas.inputSchema;
     if (schemas?.answerSchema) this.answerSchema = schemas.answerSchema;
@@ -186,9 +191,9 @@ export function protocolOperation(declaration: MemberDeclaration, speak: (admiss
 interface ToolCall extends Pick<SessionInput, 'env' | 'now'> { input: ToolArguments }
 type ToolArguments = Readonly<Record<string, unknown>>;
 type ToolRead = AuthorizationDeclaration & { transport: 'mcp'; action: 'read' };
-export type ToolOperation = AdmittedOperation<AuthorizationDeclaration & { transport: 'mcp'; action: 'read' | 'admin.read' }, ToolCall, unknown>;
-/** A read behind a tool: the call's arguments, and the one reader its decision admits. */
-type ToolReadHandler<Reader> = ((input: ToolArguments, reader: Reader) => Promise<unknown>) & ToolSchemas;
+export type ToolOperation = AdmittedOperation<AuthorizationDeclaration & { transport: 'mcp' }, ToolCall, unknown>;
+/** What a tool does: the call's arguments, and the one reader or change its decision admits. */
+type ToolAnswer<Access> = ((input: ToolArguments, access: Access) => Promise<unknown>) & ToolSchemas;
 type ListedProject = Awaited<ReturnType<typeof listProjects>>[number];
 
 /** A tool call answered with the Projects its caller may see. It addresses none, so a default that names none does not matter. */
@@ -202,11 +207,9 @@ export function projectsTool(declaration: ToolRead & { source: { kind: 'set'; se
 
 /** One Project's reads for whoever the decision admitted: a member, a run in its own Project, or an access key in its own. */
 function toolReader(db: RelationalStore, { scope, subject }: Authorized, transport: ToolCall) {
-  const own = scope.kind === 'heldRun' ? { projectId: scope.run.projectId } : scope.kind === 'one' ? projectKey(scope) : null;
-  if (own === null) throw new Error('Expected an admission to one Project');
   const reader = subject.kind === 'member' ? `member:${subject.memberId}` : subject.kind === 'grant' ? `grant:${subject.grantId}` : `run:${subject.runId}`;
-  return {
-    ...projectReads(db, own, reader, transport),
+  return Object.freeze({
+    ...projectReads(db, toolProject(scope), reader, transport),
     /** An access key is answered no conversation turn, session family or skill body. */
     grant: subject.kind === 'grant',
     /** The member whose own machines are shown by name; an access key has none. */
@@ -214,18 +217,30 @@ function toolReader(db: RelationalStore, { scope, subject }: Authorized, transpo
     semantic: () => resolveSemanticSearch({ ...transport.env, db }),
     /** Refuses while a stored key cannot be opened, as the prompt hook does. */
     maskText: async (text: string) => (await captureMask({ ...transport.env, db }))(text),
-  };
+  });
 }
 export type ToolReader = ReturnType<typeof toolReader>;
 
 /** A tool's read of the one Project its call was decided for. */
-export function projectTool(declaration: ToolRead & { source: { kind: 'argumentThenHeader' } }, read: ToolReadHandler<ToolReader>): ToolOperation {
+export function projectTool(declaration: ToolRead & { source: { kind: 'argumentThenHeader' } }, read: ToolAnswer<ToolReader>): ToolOperation {
   return new AdmittedOperation(issuer, declaration, (decision, call, clock) => read(call.input, toolReader(admittedStore(decision, clock), decision, call)), read.name, read);
+}
+
+const changes: { readonly [N in ToolChangeName]: (writer: ToolWriter) => ToolChange<N> } = toolChanges;
+
+/** A tool's change to the one Project its call was decided for. Its handler is given the change it names, bound to who is writing, and no store. */
+export function projectChange<const N extends ToolChangeName>(name: N, declaration: AuthorizationDeclaration & { transport: 'mcp'; source: { kind: 'argumentThenHeader' } },
+  textFields: TextFields, change: ToolAnswer<ToolChange<N>>): ToolOperation {
+  return new AdmittedOperation(issuer, declaration, async (decision, { env, input, now }, clock) => {
+    const { settle, ...admitted } = changeAdmission(decision);
+    const guarded = { ...env, db: admittedStore(decision, clock), settle };
+    return change(await maskWrite(guarded, input, textFields), Object.freeze(changes[name]({ ...admitted, env: guarded, now })));
+  }, change.name, change, textFields);
 }
 
 /** A summary of the Deployment for an administrator. Its call still names a Project the caller may see, which the summary is not about. */
 export function administratorTool(declaration: AuthorizationDeclaration & { transport: 'mcp'; action: 'admin.read'; source: { kind: 'server'; selector: 'requireTenancy' } },
-  read: ToolReadHandler<{ env: ServerEnv; now: number }>): ToolOperation {
+  read: ToolAnswer<{ env: ServerEnv; now: number }>): ToolOperation {
   return new AdmittedOperation(issuer, declaration, (decision, { env, now, input }, clock) => {
     if (decision.scope.kind !== 'server' || !dashboardAdmin(decision)) throw new Error('Expected an administrator admission');
     return read(input, { env: { ...env, db: admittedStore(decision, clock) }, now });

@@ -39,6 +39,7 @@ function rig() {
   return { fixture, state };
 }
 type Rig = ReturnType<typeof rig>;
+const stored = ({ fixture }: Rig) => ['spores', 'plans', 'events', 'session_artifacts'].flatMap(table => fixture.sqlite.query(`SELECT * FROM ${table}`).all());
 const spores = ({ fixture }: Rig) => (fixture.sqlite.query('SELECT COUNT(*) AS n FROM spores').get() as { n: number }).n;
 const memberToken = ({ fixture }: Rig) => issueMemberToken(fixture.db, { memberId: MEMBER, machineId: MEMBER_MACHINE }, NOW);
 const memberCaller = ({ fixture }: Rig, tokenId: string, projectId?: string) => asCaller(fixture.serverEnv, { kind: 'member', memberId: MEMBER, machineId: MEMBER_MACHINE, tokenId }, { projectId, now: NOW });
@@ -46,19 +47,25 @@ const grantCaller = ({ fixture }: Rig, grantId: string) => asCaller(fixture.serv
 
 const REVOKE_CREDENTIAL = (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE member_credentials SET revoked_at = ? WHERE id = ?', [NOW, id]); };
 const EXPIRE_CREDENTIAL = (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE member_credentials SET expires_at = ? WHERE id = ?', [NOW - 1, id]); };
+const END_BINDING = (id: string) => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE member_credentials SET binding_ended_at = ? WHERE id = ?', [NOW, id]); };
 const REMOVE_MEMBER = () => (f: ReturnType<typeof sqliteEnv>) => { f.sqlite.run('UPDATE members SET revoked_at = ? WHERE id = ?', [NOW, MEMBER]); };
 
 describe('a tool write whose authority ended after its authorization', () => {
-  for (const [name, change] of [['credential revoked', REVOKE_CREDENTIAL], ['credential expired', EXPIRE_CREDENTIAL], ['member removed', REMOVE_MEMBER]] as const) {
+  for (const [name, change, tool, args] of [['credential revoked', REVOKE_CREDENTIAL, 'myco_spores', SAVE],
+    ['credential expired', EXPIRE_CREDENTIAL, 'myco_plans', { op: 'save', project: 'proj_1', session_id: 'held', plan_key: 'k', content: 'c' }],
+    ['member removed', REMOVE_MEMBER, 'myco_outcomes', { op: 'report', project: 'proj_1', session_id: 'held', kind: 'tag', artifact_id: 'v1', url: 'https://example.com/v1' }],
+    ['credential\'s binding to its Project ended', END_BINDING, 'myco_spores', SAVE]] as const) {
     it(`refuses a member's write when the ${name}, and saves nothing`, async () => {
       const r = rig();
       try {
         const token = await memberToken(r);
+        r.fixture.sqlite.run("INSERT INTO sessions (project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES ('proj_1','held',?,?,1,1)", [MEMBER_MACHINE, token.tokenId]);
+        if (change === END_BINDING) r.fixture.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE id=?", [token.tokenId]);
         r.state.change = change(token.tokenId);
-        const call = callTool(memberCaller(r, token.tokenId, 'proj_1'), 'myco_spores', SAVE);
+        const call = callTool(memberCaller(r, token.tokenId, 'proj_1'), tool, args);
         await expect(call).rejects.toMatchObject({ code: 'tool_call_failed', message: expect.stringContaining('Nothing was saved') });
         expect(r.state.fired).toBe(true);
-        expect(spores(r)).toBe(0);
+        expect(stored(r)).toEqual([]);
       } finally { r.fixture.sqlite.close(); }
     });
   }

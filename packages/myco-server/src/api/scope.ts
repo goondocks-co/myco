@@ -1,51 +1,6 @@
 import { agentSignInRefusal } from '@goondocks/myco-shared/vocabulary';
 import { RunnerSignInUnavailable } from '../auth/runners.js';
-import type { RelationalStore } from '../core/adapters.js';
-import type { DashboardMember } from '../auth/identity-link.js';
-import type { ProjectKey } from '../read/scope.js';
-import {
-  sessions_listProjects as listProjects,
-  sessions_projectExists as projectExists,
-  sessions_sessionInScope as coreSessionInScope,
-  type sessions_ProjectRow as ProjectRow,
-} from '../read/catalog/sessions.js';
-import { projectForRemote } from '../core/remotes.js';
-import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
-
-/**
- * Who is asking. Today there is one owner and every project is theirs, so this is
- * not read — but a chokepoint whose signature omits the caller localizes nothing:
- * adding per-project grants would change every call site, which is the whole
- * reason the chokepoint exists. It is taken now so phase 2 is one edit here.
- *
- * Narrowed to the id. Scope is a property of the identity, never of what that
- * identity may administer, so a caller that holds only an id — an MCP principal,
- * say — passes what it has instead of inventing a role to satisfy a type.
- */
-type Principal = Pick<DashboardMember, 'id'>;
-
-/** The scope a project id resolves to for this principal, or null when there is no such project it may see. A project the principal does not hold is indistinguishable from one that does not exist. */
-export async function resolveProjectScope(db: RelationalStore, _principal: Principal, projectId: string): Promise<ProjectKey | null> {
-  return (await projectExists(db, projectId)) ? { projectId } : null;
-}
-
-/**
- * The scope a tool's tenancy argument resolves to: a project id, or a git
- * remote bound to one.
- *
- * The Project Resolution rule in order — a portable Project id first, then a
- * normalized git remote. A value that is neither, and a remote no Project has
- * claimed, answer null: the same answer a Project the caller may not see gets,
- * so nothing about the Deployment's contents leaks through the difference.
- */
-export async function resolveTenancyArgument(db: RelationalStore, principal: Principal, named: string): Promise<ProjectKey | null> {
-  const direct = await resolveProjectScope(db, principal, named);
-  if (direct !== null) return direct;
-  const remote = normalizeRemote(named);
-  if (remote === null) return null;
-  const projectId = await projectForRemote(db, remote);
-  return projectId === null ? null : { projectId };
-}
+import { sessions_sessionInScope as coreSessionInScope } from '../read/catalog/sessions.js';
 
 /** True when the session exists inside the already-resolved scope. Sessions are addressed with their project (`sessions` is keyed `(project_id, session_id)`, so a session id alone is not unique), which is what makes this a containment check rather than a lookup that could pick the wrong project's row. */
 export const sessionInScope = coreSessionInScope;

@@ -1,9 +1,11 @@
 import { expect, it } from 'bun:test';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { searchDeployment as searchProject } from '@myco-server-worker/core/search.js';
+import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { vectorId, vectorMatches } from '@myco-server-worker/core/embedding/vectors.js';
-import { searchToolOperation } from '@myco-server-worker/mcp/tools/search.js';
+import { callTool } from '@myco-server-worker/mcp/server.js';
 import { type embedding_EmbeddingSource as EmbeddingSource } from '@myco-server-worker/read/catalog/embedding.js';
+import { asCaller } from './helpers/capture.js';
+import { issueMemberToken } from './helpers/member-token.js';
 import { searchDeployment, searchFixture } from './helpers/search-fixture.js';
 
 const NOW = 1_800_000_000_000;
@@ -31,7 +33,7 @@ async function byMeaning(f: ReturnType<typeof searchFixture>, scores: Record<str
   return env;
 }
 
-it('combines ranks on both lists, then pages through one-sided hits and conversations', async () => {
+it('combines ranks on both lists, then pages through one-sided hits and conversations, for the caller who asked alone', async () => {
   const f = searchFixture();
   try {
     f.spore('both', 'An outbox lease expires');
@@ -39,10 +41,12 @@ it('combines ranks on both lists, then pages through one-sided hits and conversa
     f.spore('z-meaning', 'Retry queues back up under load');
     f.card('ps', 'turn-1', 'Renewed the outbox lease by hand');
     const env = await byMeaning(f, { 'z-meaning': 0.9, both: 0.8 });
-    const answer = await searchToolOperation({ query: 'outbox lease', limit: 1 }, { search: request => searchProject(env, SCOPE, request, 'run:run-1', NOW) });
-    if ('error' in answer) throw new Error(answer.error);
-    expect(answer.hits.map(hit => hit.id)).toEqual(['both']);
-    const rest = await searchDeployment(env, SCOPE, { query: 'outbox lease', cursor: answer.nextCursor! }, 'run:run-1', NOW);
+    const { tokenId } = await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, NOW);
+    const ask = async (caller: Parameters<typeof asCaller>[1], args = {}) => (await callTool(asCaller(env, caller, { ...SCOPE, now: NOW }), 'myco_search', { query: 'outbox lease', ...args })).result as any;
+    const answer = await ask({ kind: 'member', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId }, { limit: 1 });
+    expect(answer.hits.map((hit: { id: string }) => hit.id)).toEqual(['both']);
+    const rest = await searchDeployment(env, SCOPE, { query: 'outbox lease', cursor: answer.nextCursor }, 'member:mem_machine_1', NOW);
     expect(rest.hits.map(hit => hit.id)).toEqual(['z-meaning', 'a-words', 'turn-1']);
+    await expect(ask({ kind: 'grant', ...SCOPE, grantId: (await issueExternalGrant(f.db, SCOPE, 'review', 'mem_machine_1', NOW)).id }, { cursor: answer.nextCursor })).rejects.toThrow('cursor_foreign');
   } finally { f.sqlite.close(); }
 });

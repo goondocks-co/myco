@@ -9,7 +9,7 @@ import { listRecordedSuccessorIds } from '../db/spores/edges.js';
 import { getSpore } from '../db/spores/records.js';
 import { sessions_projectHoldsSession as projectHoldsSession } from '../read/catalog/sessions.js';
 
-interface SporeEraseRequest { env: ServerEnv; projectId: string; memberId: string | null; now: number; id: string; revision: number }
+interface SporeEraseRequest { env: ServerEnv; projectId: string; memberId: string; now: number; id: string; revision: number }
 
 const eraseRefused = (code: SporeEraseRefusal, message: string): Refusal<SporeEraseRefusal> => ({ kind: 'refused', code, message });
 
@@ -36,7 +36,6 @@ async function notErased({ env, projectId, id }: SporeEraseRequest): Promise<Spo
 /** Erase one spore for an administrator; a second erase answers the first and changes nothing. */
 export async function answerSporeErase(request: SporeEraseRequest): Promise<SporeEraseAnswer | Refusal<SporeEraseRefusal>> {
   const { env, projectId, memberId, now, id } = request;
-  if (memberId === null) return eraseRefused('not_admin', 'Only the owner or an administrator can erase a spore. Nothing was erased.');
   const outcome = await writeSpore({ op: 'erase', id, expect_revision: request.revision }, { env, projectId, now, principal: { kind: 'member', memberId, machineId: null } }) as SporeEraseResult;
   if (outcome === 'not_admin') return eraseRefused('not_admin', 'Only the owner or an administrator can erase a spore. Nothing was erased.');
   if (outcome === null) return eraseRefused('spore_not_found', 'This Project holds no spore with that id. Nothing was erased.');

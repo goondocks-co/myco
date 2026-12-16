@@ -10,9 +10,12 @@ import type { ToolInput } from '../validate.js';
 import { MATERIAL_CHANGED, MATERIAL_UNREAD, materialRead, materialRevision } from '../../core/material-pages.js';
 import { recordMaterialRead } from '../../db/runs/lifecycle.js';
 
+/** What says which pages an attempt was served: its run's context, under the credential it runs with. */
+export type RunMaterial = Pick<RunPrincipal, 'runContext' | 'tokenId'>;
+
 /** The refusal that names the next page this attempt must read. */
-const materialTool = (run: RunPrincipal) => (assignmentOf(run.runContext, 'cards') === null ? 'myco_run_learning' : 'myco_run_cards');
-const unreadRefusal = (run: RunPrincipal, nextPage: number, revision: string | undefined) => ({
+const materialTool = (run: RunMaterial) => (assignmentOf(run.runContext, 'cards') === null ? 'myco_run_learning' : 'myco_run_cards');
+const unreadRefusal = (run: RunMaterial, nextPage: number, revision: string | undefined) => ({
   ...runRefusal({
     what: 'material-dependent operation',
     actual: `material page ${nextPage} has not been read by this attempt`,
@@ -24,7 +27,7 @@ const unreadRefusal = (run: RunPrincipal, nextPage: number, revision: string | u
 });
 
 /** The refusal of a write ahead of the pages served, or null once this attempt has read every page of the last revision it started. */
-export function materialUnread(run: RunPrincipal): ReturnType<typeof unreadRefusal> | null {
+export function materialUnread(run: RunMaterial): ReturnType<typeof unreadRefusal> | null {
   const read = materialRead(run.runContext, run.tokenId);
   if (read !== null && read.sources === undefined) return unreadRefusal(run, 1, undefined);
   return read === null || read.through < read.pages ? unreadRefusal(run, (read?.through ?? 0) + 1, read?.revision)

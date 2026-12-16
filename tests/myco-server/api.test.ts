@@ -2,24 +2,10 @@ import { registerBlob } from './helpers/d1.js';
 import { jsonBody } from '../helpers/json-body.js';
 import { describe, it, expect } from 'bun:test';
 import { publishFixture, sqliteEnv } from './helpers/fixtures.js';
-import { resolveProjectScope } from '@myco-server-worker/api/scope.js';
 import worker from '@myco-server-worker/index.js';
 import { MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, ownerCookie, PRINCIPAL, asOwner, asOwnerPost, seedMemberRoleAccount } from './helpers/owner.js';
 import { MEMBER_TOKEN_PATTERN } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
-
-/** The principal the chokepoint takes. Unread today; present so a grant check is one edit. */
-describe('api scope resolution', () => {
-  it('resolves a known project', async () => {
-    const { db } = sqliteEnv();
-    expect(await resolveProjectScope(db, PRINCIPAL, 'proj_1')).toEqual({ projectId: 'proj_1' });
-  });
-
-  it('resolves nothing for an unknown project — existence is not confirmed', async () => {
-    const { db } = sqliteEnv();
-    expect(await resolveProjectScope(db, PRINCIPAL, 'proj_missing')).toBeNull();
-  });
-});
 
 describe('GET /api/projects', () => {
   it('lists projects for the owner', async () => {
