@@ -322,9 +322,7 @@ function failed(env: ServerEnv, auth: MemberAuth, route: MemberRoute, err: unkno
   // Creation that is off or at its ceiling is 503 with retry-after, NOT a terminal refusal. Both are the Deployment's
   // and only an operator can clear them — nothing the member sends differs next time,
   // which is the definition of the retryable side of a member route's contract. A
-  // terminal answer here would misname the cause, and a refusal carrying no
-  // `refreshAfter` marks the credential's rotation terminal, so the machine never
-  // rotates again.
+  // terminal answer here would misname the cause.
   if (err instanceof ProjectNotRegistered) {
     emit({ kind: err.off ? 'project_creation_disabled' : 'project_limit_reached', memberId: auth.memberId, tokenId: auth.tokenId });
     return unavailableFor(route);
