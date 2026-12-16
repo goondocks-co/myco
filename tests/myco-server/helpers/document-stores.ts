@@ -2,15 +2,13 @@ import { Database } from 'bun:sqlite';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { BlobStore, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { ingestEvent } from './capture.js';
+import { ingestEvent, uploadBlob } from './capture.js';
 import { SERVER_PROTOCOL, TRANSCRIPT_PARSE_ADAPTER } from '@myco-server-worker/constants.js';
 const TRANSCRIPT_PRODUCER = { adapter: TRANSCRIPT_PARSE_ADAPTER, version: String(SERVER_PROTOCOL) };
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './member-token.js';
 import { envelope, uuid,recordingLimiter } from './fixtures.js';
 import {serverEnvFromBindings} from '@myco-server-worker/platform/cloudflare/env.js';
-import { handleBlob } from '@myco-server-worker/ingest/blobs.js';
-import { sha256Hex } from '@myco-server-worker/hash.js';
 import { schemaD1Root, schemaSqlite } from './schema-template.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -91,11 +89,9 @@ export async function captureTranscriptIn(env: ServerEnv, input: {
   const { projectId, session, transcript, text, now, baseOffset, agent } = input;
   await ensureMember(db,'member',now,'member');
   const issued=await issueMemberToken(db,{memberId:'member',machineId:'machine'},now);
-  const key=await sha256Hex(text),bytes=new TextEncoder().encode(text);
-  const response=await handleBlob(env,new Request('http://127.0.0.1/blobs/'+key,{method:'PUT',headers:{'content-type':'text/plain'},body:bytes}),
-    {projectId,machineId:'machine',tokenId:issued.tokenId,now,clock:()=>now,contentLength:bytes.length,params:{key}});
-  if(!(await response.json() as {stored:boolean}).stored)throw new Error('fixture transcript upload refused');
-  const result=await ingestEvent(db,{projectId,machineId:'machine',tokenId:issued.tokenId,bodyBytes:bytes.length,now},
+  const bytes=new TextEncoder().encode(text),ctx={projectId,machineId:'machine',tokenId:issued.tokenId,bodyBytes:bytes.length,now};
+  const key=await uploadBlob(env,ctx,bytes);
+  const result=await ingestEvent(db,ctx,
     envelope({eventId:crypto.randomUUID(),sessionId:session,kind:'transcript.segment',createdAt:now,
       payload:{transcriptId:transcript,agent,blob:key,baseOffset,length:bytes.length,originPath:'fixture.jsonl',role:'primary'}}),env);
   if(!result.persisted)throw new Error(JSON.stringify(result));

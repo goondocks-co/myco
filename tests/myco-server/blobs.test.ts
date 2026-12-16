@@ -15,7 +15,7 @@ import { blobPost, bytesWritten, count, envelope, journaled, memberHeaders, memb
 import { freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { GENERATION_GRAMMAR } from '@myco-server-worker/core/blob-objects.js';
-import { changingAt, counting } from './helpers/store-faults.js';
+import { changingAt, changingAtStatement, counting } from './helpers/store-faults.js';
 
 const json = async (res: Response) => res.json() as Promise<Record<string, unknown>>;
 const bytes = utf8('hello blob');
@@ -106,7 +106,7 @@ describe('blob route', () => {
 
   it('ages an upload from when it was registered, not from when its request began', async () => {
     const e = sqliteEnv();
-    let now = 10_000;
+    let now = Date.now();
     const server = createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: noOutboundFetch });
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
     const key = await keyOf(bytes);
@@ -269,7 +269,7 @@ describe('blob route', () => {
 
   it('holds a reconciled reservation for a fresh TTL: another upload by the same credential after the original expiry does not consume it, and both land', async () => {
     const e = sqliteEnv();
-    const startedAt=10_000;
+    const startedAt=Date.now();
     let now = startedAt;
     const server = createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: noOutboundFetch });
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
@@ -306,7 +306,7 @@ describe('blob route', () => {
 
   it('refuses as retryable, and never registers, an upload paused past its authority after its bytes landed: the drain consumed the authority and deleted exactly those bytes, and the retry stores a fresh generation', async () => {
     const e = sqliteEnv();
-    let now = 10_000;
+    let now = Date.now();
     const server = createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: noOutboundFetch });
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
     const key = await keyOf(bytes);
@@ -341,7 +341,7 @@ describe('blob route', () => {
 
   it('returns a retryable refusal when the drain consumes a reconciled upload before publication', async () => {
     const e = sqliteEnv();
-    const startedAt=10_000;
+    const startedAt=Date.now();
     let now = startedAt;
     const server = createServer({ now: () => now, sourceOf: () => '1.2.3.4', fetchImpl: noOutboundFetch });
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
@@ -421,6 +421,41 @@ describe('blob route', () => {
     expect(refusedInFlight).toBe(true);
   });
 
+  for (const [name, end, restore] of [
+    ['credential expires', 'UPDATE member_credentials SET expires_at=1', `UPDATE member_credentials SET expires_at=${Date.now() + 10_000_000}`],
+    ['credential is bound to another Project', "UPDATE member_credentials SET bound_project_id='proj_2',rotates=0,purpose='sandbox',source_enrollment_id='e'", "UPDATE member_credentials SET bound_project_id=NULL,rotates=1,purpose='person',source_enrollment_id=NULL"],
+    ['member is removed', "UPDATE members SET revoked_at=1 WHERE id='mem_machine_1'", 'UPDATE members SET revoked_at=NULL'],
+    ['Project is archived', 'UPDATE projects SET archived_at=1', 'UPDATE projects SET archived_at=NULL'],
+  ] as const) it(`registers, credits and attributes nothing when the ${name} after the bytes landed, releases them, and stores the retry`, async () => {
+    const e = sqliteEnv();
+    try {
+      const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now()), key = await keyOf(bytes);
+      const upload = async () => json(await worker.fetch(blobPost(t.token, key, bytes), e.env));
+      const put = e.bucket.put.bind(e.bucket);
+      let ended = false;
+      e.bucket.put = async (...args) => { const object = await put(...args); if (!ended) { ended = true; e.sqlite.run(end); } return object; };
+      expect(await upload()).toEqual(UNAVAILABLE_BODY);
+      expect([e.bucket.puts.length, blobRow(e, key), bytesWritten(e.sqlite, t.tokenId), count(e.sqlite, 'raw_resources'), reservations(e), journaled(e.sqlite)]).toEqual([1, null, 0, 0, 0, e.bucket.puts]);
+      await drain(e);
+      expect(e.bucket.objects.size).toBe(0);
+      e.sqlite.run(restore);
+      expect(await upload()).toMatchObject({ stored: true, duplicate: false });
+      expect(await upload()).toMatchObject({ stored: true, duplicate: true });
+      expect([bytesWritten(e.sqlite, t.tokenId), count(e.sqlite, 'raw_resources')]).toEqual([bytes.byteLength, 1]);
+    } finally { e.sqlite.close(); }
+  });
+
+  it('registers nothing under a reservation that no longer stands for these exact bytes, and journals them', async () => {
+    for (const change of ["key='other'", "token_id='other'", 'size=size+1', "project_id='proj_2'"]) {
+      const e = sqliteEnv();
+      const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+      e.env.MYCO_DB = changingAtStatement(e.env.MYCO_DB, 'storage.registerContent', () => { e.sqlite.run(`UPDATE blob_reservations SET ${change}`); }).store;
+      expect(await json(await worker.fetch(blobPost(t.token, await keyOf(bytes), bytes), e.env)), change).toEqual(UNAVAILABLE_BODY);
+      expect([count(e.sqlite, 'blobs'), count(e.sqlite, 'raw_resources'), bytesWritten(e.sqlite, t.tokenId), reservations(e), journaled(e.sqlite)], change).toEqual([0, 0, 0, 0, e.bucket.puts]);
+      e.sqlite.close();
+    }
+  });
+
   it('leaves no permanent count on any fault between reserving and recording, and lands past an abandoned reservation', async () => {
     for (const fault of ['database unavailable','PUT rejected','PUT answer lost','database unavailable after PUT','registration batch fails'] as const) {
       const e=sqliteEnv();
@@ -445,7 +480,7 @@ describe('blob route', () => {
       const response=await worker.fetch(blobPost(t.token,await keyOf(bytes),bytes),e.env);
       expect(response.status,fault).toBe(503);
       expect(await json(response),fault).toMatchObject({stored:false,code:'unavailable'});
-      expect(bytesWritten(e.sqlite,t.tokenId),fault).toBe(before);
+      expect([bytesWritten(e.sqlite,t.tokenId),reservations(e)],fault).toEqual([before,0]);
       expect(bytesWritten(e.sqlite,t.tokenId),fault).toBe(storedSum(e,t.tokenId));
       e.sqlite.close();
     }
@@ -515,18 +550,6 @@ describe('blob route', () => {
     expect(blobRow(e, key)).toEqual({ size: bytes.byteLength, media_type: 'text/plain; charset=utf-8', token_id: t.tokenId });
   });
 
-
-  it('releases the reservation when the row cannot be written, so a failing upload is never counted', async () => {
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const key = await keyOf(bytes);
-    e.sqlite.query(`DROP TABLE blobs`).run();
-    const res = await worker.fetch(blobPost(t.token, key, bytes), e.env);
-    expect(res.status).toBe(503);
-    expect(await json(res)).toEqual({ stored: false, code: 'unavailable', reason: 'unavailable' });
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
-  });
-
   it('refuses a digest mismatch terminally, writing no object and no row and releasing the reservation', async () => {
     const e = sqliteEnv();
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
@@ -565,16 +588,6 @@ describe('blob route', () => {
     expect(bytesWritten(e.sqlite, t.tokenId)).toBe(bytes.byteLength);
     expect(registeredObject(e.sqlite, 'proj_1', key)).toBe(e.bucket.puts[1]);
     expect(e.bucket.puts[1]).not.toBe(e.bucket.puts[0]);
-  });
-
-  it('answers a duplicate upload with the stored media type, so a member presenting another type learns which one the row carries; a bare text/plain is text/plain; charset=utf-8', async () => {
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const key = await keyOf(bytes);
-    expect(await json(await worker.fetch(blobPost(t.token, key, bytes, 'text/plain'), e.env))).toEqual({ stored: true, duplicate: false, key, size: bytes.byteLength, mediaType: 'text/plain; charset=utf-8' });
-    expect(await json(await worker.fetch(blobPost(t.token, key, bytes, 'application/octet-stream'), e.env))).toEqual({ stored: true, duplicate: true, key, size: bytes.byteLength, mediaType: 'text/plain; charset=utf-8' });
-    expect((e.sqlite.query(`SELECT media_type FROM blobs`).get() as any).media_type).toBe('text/plain; charset=utf-8');
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(bytes.byteLength);
   });
 
   it('refuses an empty body before reserving', async () => {

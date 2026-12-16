@@ -11,6 +11,7 @@ import { cancelRun } from '../db/runs/lifecycle.js';
 import { capturingProject } from '../db/storage/projects.js';
 import { fleetWaits } from '../db/runs/fleet.js';
 import { captureEvent, type IngestResult } from '../ingest/events.js';
+import { storeUpload, type BlobResult, type Upload } from '../ingest/blobs.js';
 import { drainAfterRelease } from '../core/release.js';
 import { credentialListScope, dashboardPolicies } from './http-authorization.js';
 import { administrationOperations, type Administrator, type Visitor } from './administration.js';
@@ -83,9 +84,14 @@ interface SessionInput {
   credential?: PresentedCredential & { report: MachineReport };
   /** What came with an event beside its envelope: its length, its sender's clock and whether it ends a turn. */
   delivery?: { bodyBytes: number; sentAt?: number; turnEnd: boolean };
+  /** An upload whose body nothing has read yet. */
+  upload?: Upload;
   /** The signed-in account behind a dashboard session and where its request came from. */
   visitor?: Visitor;
 }
+
+/** What only a capture route's request carries beside its body's fields. */
+export type CarriedInput = Pick<SessionInput, 'delivery' | 'upload'>;
 
 type Serve<Output> = (db: RelationalStore, decision: Authorized, memberId: string, input: SessionInput, clock: () => number) => Promise<Output>;
 
@@ -698,6 +704,19 @@ export function eventOperation(present: (result: IngestResult) => Response) {
     const { writer, settle } = captureAdmission(decision);
     if (!delivery) throw new Error('Expected a delivered event');
     return present(await captureEvent({ ...env, db, settle }, { ...writer, ...delivery, now }, form === 'object' ? body : form === 'json' ? null : undefined));
+  });
+}
+
+/**
+ * Stores the bytes a machine uploads. It receives their digest, media type, declared length and unread stream, and takes
+ * the Project, the credential and the member from the decision. The store guards each step by itself, so bytes the object
+ * store already holds are published only under authority that still stands. Null when the upload outlived its reservation.
+ */
+export function uploadOperation(present: (result: BlobResult | null) => Response) {
+  return new RegisteredOperation(issuer, dashboardPolicies.upload, 'member', async (db, decision, _memberId, { env, now, upload }, clock) => {
+    const { memberId, writer: { projectId, tokenId }, settle } = captureAdmission(decision);
+    if (!upload) throw new Error('Expected an upload');
+    return present(await storeUpload({ db, blobs: env.blobs, platform: env.platform, settle }, { projectId, tokenId, memberId, now, clock }, upload));
   });
 }
 

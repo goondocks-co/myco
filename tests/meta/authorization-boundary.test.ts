@@ -26,7 +26,6 @@ const RAW_READ_CAPABILITIES = new Set([
 ]);
 
 const UNMOVED = [
-  "POST /blobs/{sha256} [handler]",
   "POST /import/plan [handler]", "POST /import/legacy-history [handler]", "POST /spores/save [handler]", "POST /spores/list [handler]", "POST /spores/get [handler]",
   "POST /spores/resolve [handler]", "POST /context/discard [handler]", "POST /context/prompt [handler]", "POST /context/session [handler]",
   "POST /mcp [grant handler run unbound]", "myco_cortex projects_activity [handler]",

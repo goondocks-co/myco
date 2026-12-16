@@ -386,10 +386,11 @@ export function bootstrapAdmission(decision: Authorized) {
 /** A machine writing to the one Project its request named. `settle` releases an upload even once that authority has ended. */
 export function captureAdmission(decision: Authorized) {
   const { scope } = decision;
-  const { tokenId, machineId } = admittedMember(decision, scope.kind === 'one' && decision.action === 'capture', 'a capture admission');
+  const { memberId, tokenId, machineId } = admittedMember(decision,
+    scope.kind === 'one' && (decision.action === 'capture' || (decision.action === 'append' && decision.resource.kind === 'raw')), 'a capture admission');
   const settle = admissions.get(decision)?.settle;
   if (scope.kind !== 'one' || !tokenId || !machineId || !settle) throw new Error('Expected a capture admission');
-  return { writer: { projectId: projectKey(scope).projectId, machineId, tokenId }, settle };
+  return { memberId, writer: { projectId: projectKey(scope).projectId, machineId, tokenId }, settle };
 }
 
 /**
@@ -405,8 +406,8 @@ export async function registeredDecision(decision: Authorized, clock: () => numb
   if (!tokenId) throw new Error('Expected a registration');
   await registerProject({ db: authorizedMemberStore(decision, clock), memberId, now }, scope.projectId);
   const again = await held.again!();
-  // The member held the Project's registration a moment ago, so any refusal but the Project's own archive is authority that ended
-  // mid-request: the retry meets it at authentication, where a final answer here would drop what the machine sent.
+  // The member held the Project's registration a moment ago, so any refusal but the Project's own archive is authority that
+  // changed mid-request: a final answer here would misname the cause; the retry gets the true one.
   if (again.kind === 'refused' ? again.code !== 'project_archived' : again.scope.kind === 'register') throw new TokenRevokedError(tokenId);
   return again;
 }

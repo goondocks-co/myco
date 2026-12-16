@@ -97,6 +97,7 @@ export const dashboardPolicies = {
   joinCreate: httpPolicy({ kind: 'place', intent: 'joinCreate' }, 'project', 'create', 'deployment'),
   remoteLookup: httpPolicy({ kind: 'body', operation: 'lookup' }, 'processed', 'read', 'deployment'),
   events: httpPolicy({ kind: 'header', operation: 'register' }, 'processed', 'capture', 'project'),
+  upload: httpPolicy({ kind: 'header', operation: 'register' }, 'raw', 'append', 'project', ['member']),
   firstLink: httpPolicy({ kind: 'self', target: 'bootstrapHeader' }, 'member', 'bootstrap', 'member'),
 } as const;
 

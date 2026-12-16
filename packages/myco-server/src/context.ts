@@ -121,20 +121,6 @@ export interface GrantContext {
   now: number;
 }
 
-/** Context for a stream route: the pipeline has not read the body; the handler streams it. */
-export interface StreamContext {
-  projectId: string;
-  machineId: string;
-  tokenId: string;
-  now: number;
-  /** The server clock, read at the moment of the call; `now` is the single reading taken at this request's admission. */
-  clock: () => number;
-  /** The declared body length; required on stream routes and bounded by the route's cap before the handler runs. */
-  contentLength: number;
-  /** Named captures of the route's path pattern. */
-  params: Record<string, string>;
-}
-
 /** Decoders opt in to individual non-target values. */
 export interface OperationFields {
   cursor?: string;

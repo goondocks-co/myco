@@ -1,5 +1,8 @@
 import type { ContentStore, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { ingestEvent as ingest, planEventWrite as plan, type IngestContext } from '@myco-server-worker/ingest/events.js';
+import { storeUpload } from '@myco-server-worker/ingest/blobs.js';
+import { uploadSettlement } from '@myco-server-worker/db/storage/object-lifecycle.js';
+import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { publishDocuments as publish } from '@myco-server-worker/ingest/publish.js';
 import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
 import { memoryBlobStore } from './memory-blob-store.js';
@@ -13,4 +16,12 @@ const capture = (db: RelationalStore, env?: Fixture) => ({
 
 export const ingestEvent = (db: RelationalStore, ctx: IngestContext, body: unknown, env?: Fixture) => ingest(capture(db, env), ctx, body);
 export const planEventWrite = (db: RelationalStore, ctx: IngestContext, body: unknown, env?: Fixture) => plan(capture(db, env), ctx, body);
+/** Stores `content` as an upload of `member`'s and answers its key. */
+export async function uploadBlob(env: Fixture, { projectId, tokenId, now }: Pick<IngestContext, 'projectId' | 'tokenId' | 'now'>, content: string | Uint8Array<ArrayBuffer>, mediaType = 'text/plain'): Promise<string> {
+  const bytes = typeof content === 'string' ? utf8(content) : content, key = await sha256HexOf(bytes);
+  const result = await storeUpload({ ...env, settle: uploadSettlement(env.db) }, { projectId, tokenId, memberId: 'member', now, clock: () => now },
+    { key, mediaType, contentLength: bytes.byteLength, body: new Response(bytes).body });
+  if (result?.stored !== true) throw new Error(`fixture upload refused: ${JSON.stringify(result)}`);
+  return key;
+}
 export const publishDocuments = (env: Fixture, now: number, limits: Parameters<typeof publish>[2]) => publish(capture(env.db, env), now, limits);

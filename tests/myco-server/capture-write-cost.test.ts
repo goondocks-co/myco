@@ -1,16 +1,17 @@
 /**
- * Capture writes whose admissions are switched on by what the event names (an uploaded blob, a continued row, a referenced
+ * An upload, and capture writes whose admissions are switched on by what the event names (an uploaded blob, a continued row, a referenced
  * prompt, a delivery's prompt scheme) cost D1 the same as the Project's history grows, each with the decision it is served under.
  */
 import { expect, it } from 'bun:test';
 import { HOOK_NAMED_SCHEMES } from '@goondocks/myco-shared/prompt-identity';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
+import { handleBlobUpload } from '@myco-server-worker/api/blobs.js';
 import { handleEvents } from '@myco-server-worker/api/events.js';
 import { authorizeOperation } from '@myco-server-worker/auth/authorization.js';
-import { handleBlob } from '@myco-server-worker/ingest/blobs.js';
 import { type IngestResult } from '@myco-server-worker/ingest/events.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
+import { uploadBlob } from './helpers/capture.js';
 import { memoryBlobStore, recordingLimiter } from './helpers/fixtures.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
@@ -24,12 +25,20 @@ it('D1 capture of tool calls, attachments, segments, plans and deliveries costs 
   const blobs = memoryBlobStore();
   let env: ServerEnv;
   const sessionOf = (scale: number) => `capture-${scale}`;
-  const event = async (db: RelationalStore, scale: number, kind: string, payload: Record<string, unknown>, expected: IngestResult) => {
-    const { projectId, machineId, tokenId, now, bodyBytes } = CONTEXT;
-    const decision = await authorizeOperation(db, handleEvents.declaration, { kind: 'member', memberId: 'member', machineId, tokenId }, { projectId, capture: true }, now);
+  const { projectId, machineId, tokenId, now, bodyBytes } = CONTEXT;
+  const decide = async (db: RelationalStore, declaration: typeof handleEvents.declaration | typeof handleBlobUpload.declaration) => {
+    const decision = await authorizeOperation(db, declaration, { kind: 'member', memberId: 'member', machineId, tokenId }, { projectId, capture: true }, now);
     if (decision.kind !== 'authorized') throw new Error(decision.code);
+    return decision;
+  };
+  const upload = async (db: RelationalStore, text: string, duplicate: boolean) => {
+    const answer = await handleBlobUpload.invoke(await decide(db, handleBlobUpload.declaration), { env, now,
+      upload: { key: await sha256Hex(text), mediaType: 'text/plain', contentLength: text.length, body: new Response(text).body } } as never, () => now);
+    expect(await answer.json()).toMatchObject({ stored: true, duplicate });
+  };
+  const event = async (db: RelationalStore, scale: number, kind: string, payload: Record<string, unknown>, expected: IngestResult) => {
     const body = { eventId: crypto.randomUUID(), sessionId: sessionOf(scale), kind, createdAt: 1_000, channel: 'cli', producer: { adapter: 'claude-code', version: '1' }, payload };
-    const answer = await handleEvents.invoke(decision, { env: { ...env, afterResponse() {} }, now, form: 'object', body, delivery: { bodyBytes, turnEnd: false } } as never, () => now);
+    const answer = await handleEvents.invoke(await decide(db, handleEvents.declaration), { env: { ...env, afterResponse() {} }, now, form: 'object', body, delivery: { bodyBytes, turnEnd: false } } as never, () => now);
     expect(await answer.json()).toEqual(expected);
   };
   const projected = { persisted: true, projected: true } as const;
@@ -42,9 +51,7 @@ it('D1 capture of tool calls, attachments, segments, plans and deliveries costs 
       await db.prepare(`INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at)
         VALUES('credential','member','machine','hash',1,${Date.now() + 10_000_000},'credential',1)`).run();
       env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() });
-      const uploaded = await handleBlob(env, new Request(`http://127.0.0.1/blobs/${BLOB}`, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'x' }),
-        { ...CONTEXT, now: 1, clock: () => 1, contentLength: 1, params: { key: BLOB } });
-      expect(await uploaded.json()).toMatchObject({ stored: true });
+      await uploadBlob({ db, blobs }, { ...CONTEXT, now: 1 }, 'x');
     },
     grow: async (db, from, to) => {
       await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
@@ -63,6 +70,8 @@ it('D1 capture of tool calls, attachments, segments, plans and deliveries costs 
         SELECT ?3,printf('plan-%06d',i),printf('seed-%06d',i),printf('seed-event-%06d',i),'machine','body','hash','active',1,1,'credential',1 FROM n`, PROJECT);
     },
     cases: [
+      { name: 'upload of new bytes', extra: BOUNDED_EXTRA, run: (db) => upload(db, crypto.randomUUID(), false) },
+      { name: 'upload of bytes its member already uploaded', extra: BOUNDED_EXTRA, run: (db) => upload(db, 'x', true) },
       { name: 'session.start', run: (db, { scale }) => event(db, scale, 'session.start', { agent: 'claude-code' }, projected) },
       { name: 'tool call naming its prompt, input in an uploaded blob', extra: BOUNDED_EXTRA, run: (db, { scale }) =>
         event(db, scale, 'tool.use', { toolCallId: crypto.randomUUID(), promptId: crypto.randomUUID(), toolName: 'Read', blob: BLOB, success: true }, projected) },

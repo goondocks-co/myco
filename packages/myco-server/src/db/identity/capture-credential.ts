@@ -17,7 +17,7 @@ const CARRIED_RESERVATIONS = 256;
  * (`body_cap`, `blob_cap`), the token and source rate limits, and revocation.
  */
 
-/** A token that is still live, as SQL over one bound id: what a blob reservation and a runner's claim place on the token they act for. An event's authority is its request's decision, held by the store it is written through. */
+/** A token that is still live, as SQL over one bound id: what a runner's claim places on the token it acts for. A member's capture is authorized by its request's decision, held by the store it is written through. */
 export const TOKEN_LIVE = 'EXISTS (SELECT 1 FROM member_credentials WHERE id = ? AND revoked_at IS NULL)';
 
 const stored = read<[token: string], { bytes_written: number }>({ name: 'identity.storedBytes', sql: 'SELECT bytes_written FROM member_credentials WHERE id = ?1' });

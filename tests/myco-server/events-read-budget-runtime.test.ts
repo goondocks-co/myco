@@ -8,9 +8,8 @@ import { memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { preparePromptAcknowledgement } from './helpers/extraction.js';
 import { expect, it } from 'bun:test';
-import { planEventWrite } from './helpers/capture.js';
+import { planEventWrite, uploadBlob } from './helpers/capture.js';
 import { commit } from '@myco-server-worker/db/index.js';
-import { handleBlob, type BlobResult } from '@myco-server-worker/ingest/blobs.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { rawMemberResourceSql } from '@myco-server-worker/db/raw/resources.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -65,12 +64,7 @@ it('D1 event admission costs the same as unrelated archive bundles, events and b
         VALUES(?,'session','machine','credential',1,1)`).bind(PROJECT).run();
       // A session whose lifecycle facts already stand: a first touch reconciles history once, and this reads the steady state after it.
       await db.prepare("INSERT INTO session_lifecycle_facts(project_id,session_id) VALUES(?,'session')").bind(PROJECT).run();
-      const env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() });
-      const uploaded = await handleBlob(env, new Request(`http://127.0.0.1/blobs/${BLOB}`, {
-        method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'x',
-      }), { ...CONTEXT, now: 1, clock: () => 1, contentLength: 1, params: { key: BLOB } });
-      const stored = await uploaded.json() as BlobResult;
-      if (!stored.stored) throw new Error(JSON.stringify(stored));
+      await uploadBlob({ db, blobs }, { ...CONTEXT, now: 1 }, 'x');
       await db.prepare("INSERT INTO session_documents(project_id,session_id,state,generation,updated_at,due_at) VALUES(?,'session','live',1,1,0)").bind(PROJECT).run();
       // The credential's first admission records its owner once; every admission measured after it is the steady state.
       await admitPrompt(db, db, blobs, 'first-admission');

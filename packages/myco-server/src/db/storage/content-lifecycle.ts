@@ -24,13 +24,6 @@ export async function contentRegistration(db: RelationalStore, project: string, 
   return row ?? null;
 }
 
-const memberOfCredential = read<[token: string], { member_id: string }>({ name: 'storage.credentialMember', sql: 'SELECT member_id FROM member_credentials WHERE id=?1' });
-/** The member holding a credential, or null when it is unknown. */
-export async function credentialMember(db: RelationalStore, token: string): Promise<string | null> {
-  const [[row]] = await readSet(db, memberOfCredential.bind(token));
-  return row?.member_id ?? null;
-}
-
 const durableProof = read<[project: string, key: string, generation: string | null, size: number], { held: number }>({ name: 'storage.contentDurableProof', sql:
   'SELECT 1 AS held FROM registered_content_proofs WHERE project_id=?1 AND key=?2 AND generation IS ?3 AND digest=?2 AND size=?4 AND durable=1 LIMIT 1' });
 /** Whether a proof already holds this exact registration as durable. */
@@ -39,10 +32,15 @@ export async function durableProofHeld(db: RelationalStore, project: string, key
   return rows.length === 1;
 }
 
-/** The one registration statement: while the authority is live it registers the bytes under the authority's own generation, and a key already registered keeps its row. */
+/** The live authority for exactly these bytes: the generation, Project, digest, credential and size it was taken for, at `at`. */
+const authorityStands = (slots: { reservation: string; project: string; key: string; token: string; size: string; at: string }): string =>
+  `EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=${slots.reservation} AND project_id=${slots.project} AND key=${slots.key}
+    AND token_id=${slots.token} AND size=${slots.size} AND expires_at>${slots.at})`;
+
+/** The one registration statement: while the authority stands it registers the bytes under the authority's own generation, and a key already registered keeps its row. */
 const registerContent = write<[project: string, key: string, size: number, mediaType: string, token: string, at: number, reservation: string]>({ name: 'storage.registerContent', sql:
   `INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)
-    SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?7 AND expires_at>?6)
+    SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE ${authorityStands({ reservation: '?7', project: '?1', key: '?2', token: '?5', size: '?3', at: '?6' })}
     ON CONFLICT(project_id,key) DO NOTHING` });
 const proof = write<[project: string, key: string, generation: string | null, sourceKind: string, sourceId: string, eventId: string, envelopeHash: string, session: string, size: number, at: number]>({ name: 'storage.recordContentProof', sql:
   `INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
@@ -53,30 +51,30 @@ export const blobRegistered = assertion<[project: string, key: string, generatio
 
 const creditBytes = write<[size: number, token: string, project: string, key: string, generation: string]>({ name: 'storage.creditUploadBytes', sql:
   'UPDATE member_credentials SET bytes_written=bytes_written+?1 WHERE id=?2 AND EXISTS(SELECT 1 FROM blobs WHERE project_id=?3 AND key=?4 AND generation=?5)' });
-const blobRawReference = write<[project: string, key: string, token: string, reservation: string, at: number]>({ name: 'storage.recordUploadProvenance', sql:
+const blobRawReference = write<[project: string, key: string, token: string, reservation: string, at: number, size: number]>({ name: 'storage.recordUploadProvenance', sql:
   `INSERT INTO raw_resources(project_id,kind,resource_id,reference_id,owner_member_id,machine_id,token_id,revision)
     SELECT ?1,'blob',?2,c.id,${rawCredentialOwner('c.id')},c.machine_id,c.id,(SELECT revision+1 FROM raw_provenance_state WHERE id=1) FROM member_credentials c
       WHERE c.id=?3 AND c.machine_id IS NOT NULL AND c.revoked_at IS NULL
-        AND EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?4 AND expires_at>?5)
+        AND ${authorityStands({ reservation: '?4', project: '?1', key: '?2', token: '?3', size: '?6', at: '?5' })}
         AND EXISTS(SELECT 1 FROM blobs WHERE project_id=?1 AND key=?2) ON CONFLICT DO NOTHING` });
-const journalUnpublished = write<[physical: string, at: number, reservation: string, project: string, key: string]>({ name: 'storage.journalUnpublishedUpload', sql:
+const journalUnpublished = write<[physical: string, at: number, reservation: string, project: string, key: string, token: string, size: number]>({ name: 'storage.journalUnpublishedUpload', sql:
   objectJournalSql(`SELECT ?1,'upload',?2 WHERE EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?3)
-    AND (NOT EXISTS(SELECT 1 FROM blob_reservations WHERE reservation_id=?3 AND expires_at>?2) OR EXISTS(SELECT 1 FROM blobs WHERE project_id=?4 AND key=?5))`) });
+    AND (NOT ${authorityStands({ reservation: '?3', project: '?4', key: '?5', token: '?6', size: '?7', at: '?2' })} OR EXISTS(SELECT 1 FROM blobs WHERE project_id=?4 AND key=?5))`) });
 
 export interface MemberUpload { physical: string; reservation: string; projectId: string; key: string; size: number; mediaType: string; tokenId: string; at: number }
 
 /**
  * Publishes a stored member upload: registers it and consumes its authority, or journals its bytes when another upload
- * registered the key first or the authority lapsed, and resolves its settlement intent, in one commit. Answers what
+ * registered the key first or the authority no longer stands, and resolves its settlement intent, in one commit. Answers what
  * registers the key afterwards.
  */
 export async function publishMemberUpload(db: RelationalStore, upload: MemberUpload): Promise<ContentRegistration | null> {
   const { physical, reservation, projectId, key, size, mediaType, tokenId, at } = upload;
   const { current } = await commitNamed(db, {
-    journal: journalUnpublished.bind(physical, at, reservation, projectId, key),
+    journal: journalUnpublished.bind(physical, at, reservation, projectId, key, tokenId, size),
     register: registerContent.bind(projectId, key, size, mediaType, tokenId, at, reservation),
     bytes: creditBytes.bind(size, tokenId, projectId, key, reservation),
-    provenance: blobRawReference.bind(projectId, key, tokenId, reservation, at),
+    provenance: blobRawReference.bind(projectId, key, tokenId, reservation, at, size),
     consume: consumeAuthority.bind(reservation),
     settled: clearSettledIntent.bind(physical),
     current: registration.bind(projectId, key),
