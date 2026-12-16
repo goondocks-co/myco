@@ -36,7 +36,7 @@ import { handleMachine, handleMachineActivity, handleMachines, handleRenameMachi
 import { handleConnectUncaptured, handleDismissUncaptured, handleListUncaptured, handleRestoreUncaptured } from './api/uncaptured.js';
 import type { ServerEnv } from './core/adapters.js';
 import type { CredentialContext, RunnerContext, UnboundMemberContext } from './context.js';
-import type { Admitted, AuthContext, DeploymentContext, GrantContext, OwnerContext, RouteContext, RunContext, SessionContext, StreamContext } from './context.js';
+import type { Admitted, AuthContext, DeploymentContext, GrantContext, OwnerContext, RouteContext, RunContext, SessionContext } from './context.js';
 import { handleLink, handleMe } from './api/identity.js';
 import { handleLinkGithub } from './auth/members.js';
 import { clearCookie } from './auth/owner/cookie.js';
@@ -64,7 +64,7 @@ import {
 } from './api/backups.js';
 import { handleForgetUnsettledExport, handleRecoveryExportStatus, handleStartRecoveryExport } from './api/recovery.js';
 import { MAX_UPLOAD_BODY_BYTES } from './core/backup.js';
-import { handleBlobRead } from './api/blobs.js';
+import { handleBlobRead, handleBlobUpload } from './api/blobs.js';
 import { handleGetSpore, handleListSpores, handleResolveSpore, handleSaveSpore } from './api/spores.js';
 import { sporeEraseOperation } from './api/spore-erase.js';
 import { handleRestoreSpore, handleRetireSpore } from './api/spore-retirement.js';
@@ -94,7 +94,6 @@ import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT } from './constants.js';
 import { handleJoin } from './auth/join.js';
 import { handleRefresh } from './auth/refresh.js';
 import { handleMemberCredentialRevoke } from './api/credential-revoke.js';
-import { handleBlob } from './ingest/blobs.js';
 import { handleHarnessDispatch } from './api/harness.js';
 import { handleEvents } from './api/events.js';
 import { handleImportPlan } from './api/import.js';
@@ -115,8 +114,6 @@ type GrantHandler = (env: ServerEnv, ctx: GrantContext) => Promise<Response>;
 type RunHandler = (env: ServerEnv, ctx: RunContext) => Promise<Response>;
 /** Deployment handlers answer a route scoped to the whole Deployment rather than to one Project: a worker's claim, lease and end. A route declares one to be reached at all, and the pipeline admits the subjects its declaration names: an administrator's legacy worker, and a runner where the declaration names one. */
 type DeploymentHandler = (env: ServerEnv, ctx: DeploymentContext) => Promise<Response>;
-/** Member handlers on stream routes receive the unread request; the handler alone consumes the body. */
-type StreamHandler = (env: ServerEnv, request: Request, ctx: StreamContext) => Promise<Response>;
 /** Auth handlers require no credential but do need the owner configuration and outbound fetch. They receive a narrowed context and never an `ServerEnv`, so a credential-free route still cannot reach storage or bindings by type. */
 export type AuthHandler = (request: Request, ctx: AuthContext) => Promise<Response>;
 /** Owner handlers run only after a valid session of a linked member the route's authority admits; they receive the bindings and the resolved session. */
@@ -140,7 +137,7 @@ export type Route = { authorization: AuthorizationDeclaration & { transport: 'ht
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture?: false; mintsAuthority?: true; handler: SessionOperation; unbound?: never; grant?: never; run?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'refreshed' | 'persisted'; capture: false; scope: 'credential'; admitsLapsed?: true; mintsAuthority?: true; credential: CredentialHandler | SessionOperation; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
   | { method: string; path: string; auth: 'member'; bodyMode: 'json'; shape: 'persisted'; capture: false; scope: 'deployment'; maxBodyBytes?: number; mintsAuthority?: true; deployment: DeploymentHandler; handler?: never; grant?: never; run?: never; legacyRunRoute?: never }
-  | { method: string; path: string; pattern: RegExp; auth: 'member'; bodyMode: 'stream'; shape: 'stored'; capture?: boolean; maxBodyBytes: number; handler: StreamHandler; legacyRunRoute?: true }
+  | { method: string; path: string; pattern: RegExp; auth: 'member'; bodyMode: 'stream'; shape: 'stored'; capture?: boolean; maxBodyBytes: number; handler: SessionOperation; legacyRunRoute?: true }
   | { method: string; path: string; auth: 'telemetry'; bodyMode: 'json'; maxBodyBytes: number; handler: (env: ServerEnv, request: Request, now: number, source: string, declaration: AuthorizationDeclaration) => Promise<Response> }
   | { method: string; path: string; auth: 'auth'; unconfiguredSignIn?: 'json' | 'browser'; handler: AuthHandler }
   | { method: string; path: string; auth: 'enroll'; subject?: 'enrollment' | 'runner-registration'; handler: EnrollHandler }
@@ -218,7 +215,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleRereadTranscripts.declaration, method: 'POST', path: '/api/transcripts/reread', auth: 'session', authority: 'admin', handler: handleRereadTranscripts },
   { authorization: handleRereadJob.declaration, method: 'GET', path: '/api/transcripts/reread/{jobId}', pattern: /^\/api\/transcripts\/reread\/(?<jobId>[^/]{1,64})$/, auth: 'session', authority: 'admin', handler: handleRereadJob },
   { authorization: handleEvents.declaration, method: 'POST', path: '/events', auth: 'member', bodyMode: 'json', shape: 'persisted', handler: handleEvents },
-  { authorization: httpPolicy({ kind: 'header', operation: 'register' }, 'raw', 'append', 'project', ['member']), method: 'POST', path: '/blobs/{sha256}', pattern: /^\/blobs\/(?<key>[0-9a-f]{64})$/, auth: 'member', bodyMode: 'stream', shape: 'stored', maxBodyBytes: MAX_BLOB_BYTES, handler: handleBlob },
+  { authorization: handleBlobUpload.declaration, method: 'POST', path: '/blobs/{sha256}', pattern: /^\/blobs\/(?<key>[0-9a-f]{64})$/, auth: 'member', bodyMode: 'stream', shape: 'stored', maxBodyBytes: MAX_BLOB_BYTES, handler: handleBlobUpload },
   { authorization: handleRefresh.declaration, method: 'POST', path: '/tokens/refresh', auth: 'member', bodyMode: 'json', shape: 'refreshed', capture: false, scope: 'credential', admitsLapsed: true, mintsAuthority: true, credential: handleRefresh },
   { authorization: handleMemberCredentialRevoke.declaration, method: 'POST', path: '/members/credential/revoke', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', admitsLapsed: true, credential: handleMemberCredentialRevoke },
   // #1148 — bounded import and backfill

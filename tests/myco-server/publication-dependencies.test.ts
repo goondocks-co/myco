@@ -11,12 +11,10 @@ import { continueWakeStatement, DEPENDENCY_PHASE, DEPENDENCY_WAKE_PAGE, inspectP
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { ingestEvent } from './helpers/capture.js';
-import { handleBlob } from '@myco-server-worker/ingest/blobs.js';
+import { ingestEvent, uploadBlob } from './helpers/capture.js';
 import { PUBLISH_BACKOFF_MAX_MS } from '@myco-server-worker/ingest/publish.js';
 import { publishDocuments } from './helpers/capture.js';
 import { readPage } from '@myco-server-worker/content/document-reader.js';
-import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 
@@ -28,13 +26,7 @@ async function rig(db: RelationalStore) {
   const issued = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, now);
   const env = { ...serverEnvFromBindings({ MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() }), blobs };
   const ctx = { projectId: 'project', machineId: 'machine', tokenId: issued.tokenId, bodyBytes: 1, now };
-  const upload = async (text: string) => {
-    const bytes = new TextEncoder().encode(text), key = await sha256HexOf(bytes);
-    const answer = await handleBlob(env, new Request('http://127.0.0.1/blobs/' + key, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: bytes }),
-      { projectId: 'project', machineId: 'machine', tokenId: issued.tokenId, now, clock: () => now, contentLength: bytes.length, params: { key } });
-    expect(await answer.json()).toMatchObject({ stored: true });
-    return key;
-  };
+  const upload = (text: string) => uploadBlob(env, ctx, text);
   const send = async (event: Parameters<typeof envelope>[0]) => expect((await ingestEvent(db, ctx, envelope(event), env)).persisted).toBe(true);
   return { now, blobs, env, ctx, upload, send };
 }

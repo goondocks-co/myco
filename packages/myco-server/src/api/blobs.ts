@@ -1,14 +1,21 @@
-import { projectRead } from '../auth/operation-handler.js';
+import { projectRead, uploadOperation } from '../auth/operation-handler.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { RAW_CACHE_HEADERS } from '../core/raw-resources.js';
+import { RETRY_AFTER_SECONDS } from '../constants.js';
+import { UNAVAILABLE } from '../telemetry.js';
 import { notFound } from './scope.js';
+
+/** `POST /blobs/{sha256}`: what became of the uploaded bytes, or retryable where the upload outlived its reservation. */
+export const handleBlobUpload = uploadOperation(result => result === null
+  ? Response.json({ stored: false, code: UNAVAILABLE, reason: UNAVAILABLE }, { status: 503, headers: { 'retry-after': String(RETRY_AFTER_SECONDS) } })
+  : Response.json(result));
 
 /**
  * Media types served with their stored type. Everything else is served as an opaque
  * download.
  *
  * A member token is a write-only machine credential, and `canonicalMediaType`
- * (`ingest/blobs.ts:26`) accepts any well-formed `token/token`, so an uploader chooses the
+ * (`ingest/blobs.ts`) accepts any well-formed `token/token`, so an uploader chooses the
  * type. Reflecting `text/html` onto the owner origin is script execution under the owner's
  * session on a top-level navigation — the way the transcript and spilled-text links are
  * meant to be followed.

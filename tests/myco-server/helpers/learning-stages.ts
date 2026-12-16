@@ -1,13 +1,11 @@
-import { handleBlob } from '@myco-server-worker/ingest/blobs.js';
 import { UNSIGNED_APP } from './github-app.js';
-import { sha256Hex } from '@myco-server-worker/hash.js';
 import { MAX_PAYLOAD_BYTES } from '@myco-server-worker/ingest/envelope.js';
 import { type CardFields } from '@goondocks/myco-shared/turn-card';
 import { expect, it } from 'bun:test';
 import type { RelationalStore, SecretWrappingKey } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './member-token.js';
-import { ingestEvent } from './capture.js';
+import { ingestEvent, uploadBlob } from './capture.js';
 import { writeRunCards, type CardMaterial } from '@myco-server-worker/core/turn-cards.js';
 import { trimTurn } from '@myco-server-worker/core/turn-card-rules.js';
 import { documentTurnInput } from '@myco-server-worker/content/turn-material.js';
@@ -50,14 +48,8 @@ export async function capture(db: RelationalStore, sessionId: string, turns: rea
     const field = event.kind === 'prompt' || event.kind === 'response' ? 'text' : 'input';
     const text = typeof payload[field] === 'string' ? payload[field] as string : JSON.stringify(payload[field]);
     if (text !== undefined && new TextEncoder().encode(text).length > MAX_PAYLOAD_BYTES) {
-      const key = await sha256Hex(text);
-      const env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: BLOBS, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() });
-      const uploaded = await handleBlob(env, new Request(`https://myco.test/blobs/${key}`, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: text }),
-        { projectId, machineId: 'machine', tokenId: issued.tokenId, now: receiptAt, clock: () => receiptAt, contentLength: new TextEncoder().encode(text).length, params: { key } });
-      const upload = await uploaded.json() as { stored: boolean; reason?: string };
-      if (!upload.stored) throw new Error(upload.reason);
       delete payload[field];
-      payload.blob = key;
+      payload.blob = await uploadBlob({ db, blobs: BLOBS }, ctx, text);
     }
     const result = await ingestEvent(db, ctx, envelope({ eventId: uuid(100_000 + ++serial), sessionId, ...event }), { db, blobs: BLOBS, wrappingKey });
     if (!result.persisted) throw new Error(JSON.stringify(result));

@@ -4,8 +4,7 @@ import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { ingestEvent } from './helpers/capture.js';
-import { handleBlob } from '@myco-server-worker/ingest/blobs.js';
+import { ingestEvent, uploadBlob } from './helpers/capture.js';
 import { PUBLISH_BACKOFF_MIN_MS, PUBLISH_BACKOFF_MAX_MS } from '@myco-server-worker/ingest/publish.js';
 import { publishDocuments } from './helpers/capture.js';
 import { inspectPublicationCycles } from '@myco-server-worker/db/documents/dependencies.js';
@@ -29,11 +28,8 @@ async function queuedTurn(db: RelationalStore) {
   await ensureMember(db, 'member', now, 'member');
   const issued = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, now);
   const env = { ...serverEnvFromBindings({ MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() }), blobs };
-  const bytes = new TextEncoder().encode('retained prompt'), key = await sha256HexOf(bytes);
-  const uploaded = await handleBlob(env, new Request('http://127.0.0.1/blobs/' + key, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: bytes }),
-    { projectId: 'project', machineId: 'machine', tokenId: issued.tokenId, now, clock: () => now, contentLength: bytes.length, params: { key } });
-  expect(await uploaded.json()).toMatchObject({ stored: true });
   const ctx = { projectId: 'project', machineId: 'machine', tokenId: issued.tokenId, bodyBytes: 1, now };
+  const bytes = new TextEncoder().encode('retained prompt'), key = await uploadBlob(env, ctx, bytes);
   for (const event of [
     envelope({ eventId: uuid(1), sessionId: 'session', kind: 'session.start', payload: { agent: 'claude-code', startedAt: now } }),
     envelope({ eventId: uuid(2), sessionId: 'session', kind: 'prompt', payload: { promptId: uuid(20), blob: key, origin: 'user' } }),

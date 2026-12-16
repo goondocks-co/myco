@@ -386,10 +386,11 @@ export function bootstrapAdmission(decision: Authorized) {
 /** A machine writing to the one Project its request named. `settle` releases an upload even once that authority has ended. */
 export function captureAdmission(decision: Authorized) {
   const { scope } = decision;
-  const { tokenId, machineId } = admittedMember(decision, scope.kind === 'one' && decision.action === 'capture', 'a capture admission');
+  const { memberId, tokenId, machineId } = admittedMember(decision,
+    scope.kind === 'one' && (decision.action === 'capture' || (decision.action === 'append' && decision.resource.kind === 'raw')), 'a capture admission');
   const settle = admissions.get(decision)?.settle;
   if (scope.kind !== 'one' || !tokenId || !machineId || !settle) throw new Error('Expected a capture admission');
-  return { writer: { projectId: projectKey(scope).projectId, machineId, tokenId }, settle };
+  return { memberId, writer: { projectId: projectKey(scope).projectId, machineId, tokenId }, settle };
 }
 
 /**

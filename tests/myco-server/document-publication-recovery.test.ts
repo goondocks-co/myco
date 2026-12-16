@@ -5,8 +5,7 @@ import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
 import { PUBLISH_BACKOFF_MIN_MS } from '@myco-server-worker/ingest/publish.js';
 import { publishDocuments } from './helpers/capture.js';
 import { rereadTranscripts } from './helpers/reread.js';
-import { ingestEvent } from './helpers/capture.js';
-import { handleBlob } from '@myco-server-worker/ingest/blobs.js';
+import { ingestEvent, uploadBlob } from './helpers/capture.js';
 import { documentRecord } from '@myco-server-worker/content/document-records.js';
 import { assertSessionMaterialReady } from '@myco-server-worker/db/sessions/material.js';
 import { readDocumentStatus } from '@myco-server-worker/db/documents/status.js';
@@ -119,10 +118,7 @@ test('referenced document text is admitted as UTF-8 for every text-bearing kind'
     const now = Date.now(), blobs = memoryBlobStore();
     const env = await captureDocumentTranscript(db, blobs, 'session', tx, codex, now, 0, 'codex');
     const token = await db.prepare(`SELECT created_by_token_id tokenId FROM sessions WHERE session_id='session'`).first<{ tokenId: string }>();
-    const bytes = new Uint8Array([0xff]), key = await sha256HexOf(bytes);
-    const uploaded = await handleBlob(env, new Request('http://127.0.0.1/blobs/' + key, { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: bytes }),
-      { projectId: 'project', machineId: 'machine', tokenId: token!.tokenId, now, clock: () => now, contentLength: bytes.length, params: { key } });
-    expect(await uploaded.json(), target).toMatchObject({ stored: true });
+    const key = await uploadBlob(env, { projectId: 'project', tokenId: token!.tokenId, now }, new Uint8Array([0xff]), 'application/octet-stream');
     const payloads = [
       ['prompt', { promptId: uuid(901), blob: key, origin: 'user' }],
       ['response', { responseId: uuid(902), blob: key }],
